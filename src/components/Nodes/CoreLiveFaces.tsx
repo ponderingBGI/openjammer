@@ -22,7 +22,8 @@ import type { NodeData } from '../../engine/types';
 import { useCoreValue } from '../../core/useCoreValue';
 import { LOOPER_HELD, LOOPER_LAYERS, LOOPER_STATES, looperMute } from '../../core/liveFaces';
 import type { GraphNode } from '../../engine/types';
-import { pressKey, releaseKey, labelForKey, togglePlaying, toggleWebMidi, useCoreKeys, KEY_VELOCITY, ROW_CODES, ROW_BASES, capOf, pressPedal, releasePedal } from '../../core/coreKeys';
+import { pressKey, releaseKey, labelForKey, togglePlaying, toggleWebMidi, useCoreKeys, KEY_VELOCITY, ROW_CODES, ROW_BASES, pressPedal, releasePedal } from '../../core/coreKeys';
+import { capOf, useKeyCaps } from '../../core/keyCaps';
 import { ROW_OUTPUTS } from '../../core/keysModes';
 import { useCoreLive } from '../../core/coreLiveStore';
 import { useCoreRuntime } from '../../core/coreRuntime';
@@ -92,6 +93,7 @@ const Piano = memo(function Piano({ node, live }: { node: string; live: boolean 
         releaseKey(node, key);
     };
     const whites = keys.filter((key) => !BLACK.has(key % 12));
+    useKeyCaps();
     return <div className="core-piano" role="group" aria-label={`${node} piano`} onMouseDown={(event) => event.stopPropagation()}>
         {keys.map((key) => {
             const black = BLACK.has(key % 12);
@@ -125,6 +127,7 @@ const Piano = memo(function Piano({ node, live }: { node: string; live: boolean 
  */
 const RowKeys = memo(function RowKeys({ node }: { node: string }) {
     const octave = useCoreKeys((state) => state.octave);
+    const { caps } = useKeyCaps();
     const pedal = useCoreKeys((state) => state.pedal === node);
     const held = useHeld(node);
     const pointerKeys = useRef(new Map<number, { key: number; row: number }>());
@@ -176,10 +179,10 @@ const RowKeys = memo(function RowKeys({ node }: { node: string }) {
                     variant="key"
                     size={22}
                     className="core-rows__key"
-                    label={capOf(code)}
+                    label={capOf(code, caps)}
                     active={held.has(key)}
                     aria-pressed={held.has(key)}
-                    aria-label={`Row ${i + 1} ${capOf(code)}: ${noteName(key)}`}
+                    aria-label={`Row ${i + 1} ${capOf(code, caps)}: ${noteName(key)}`}
                     tabIndex={-1}
                     onPointerDown={down(key, i + 1)}
                     onPointerUp={up}

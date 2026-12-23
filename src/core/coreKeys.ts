@@ -29,6 +29,7 @@
 
 import { create } from 'zustand';
 import type { CoreSession } from './CoreSession';
+import { capOf, learnCap, readCaps } from './keyCaps';
 import { midiLine, noteLine } from './coreLive';
 import { getBindingSets } from '../keymap/registry';
 import { useAudioStore } from '../store/audioStore';
@@ -78,12 +79,6 @@ export function rowKeyForCode(code: string): { row: number; key: number } | unde
         if (at >= 0) return { row: i + 1, key: ROW_BASES[i]! + at };
     }
     return undefined;
-}
-
-/** The letter on a physical key, as its cap shows it. */
-export function capOf(code: string): string {
-    const names: Record<string, string> = { Comma: ',', Period: '.', Semicolon: ';', Slash: '/', BracketLeft: '[' };
-    return names[code] ?? code.replace(/^Key|^Digit/, '');
 }
 
 /** The letter a physical key shows, for the hint on a piano key: one that is no way in or out now ({@link doorsNow}). */
@@ -383,7 +378,9 @@ export function installCoreKeys(
     target = session;
     const held = new Map<string, { node: string; key: number; row: number }>();
 
+    void readCaps();
     const down = (event: KeyboardEvent) => {
+        learnCap(event);
         // A key let go is always heard (`up`), so a note held before is never stuck.
         if (event.ctrlKey || event.metaKey || event.altKey || typing(event) || heldByModal()) return;
         const take = () => {
