@@ -9,15 +9,14 @@
 import type { Position } from '../../engine/types';
 import type { CoreGraphBinding } from '../../core/coreGraph';
 import { barBeat, seekPlace, rollCoreTransport, setCoreTempo, useCoreTransport } from '../../core/coreTransport';
-import { useGraphStore } from '../../store/graphStore';
 import { useCoreRuntime } from '../../core/coreRuntime';
 import { changeAddons } from './addons';
 import { runDevices } from './devices';
 import { exportSong } from './exportSong';
 import { lookAtNode, lookAtSound } from './listen';
-import { canvasInSight, cardsOnScreen, pebbleCorner } from '../../utils/canvasInSight';
+import { placesOnCanvas } from '../../utils/canvasInSight';
 import { stepBackFor } from '../../utils/stepBack';
-import { KINDS_LEGEND, planEdit, printKinds, printPatch, type EditPlace, type PlannedEdit } from './patchText';
+import { KINDS_LEGEND, planEdit, printKinds, printPatch, type PlannedEdit } from './patchText';
 import { changeSettings, readSettings, type AskSettingsPatch } from './settings';
 import { editSong, readSong } from './song';
 import { isAskToolName } from './toolbox';
@@ -101,14 +100,6 @@ async function run(binding: CoreGraphBinding, name: Parameters<typeof isAskToolN
     }
 }
 
-/** The canvas as it is now, for what an edit adds to find its place on. */
-export function onCanvas(at?: Position): EditPlace {
-    const { nodes } = useGraphStore.getState();
-    const sizes = cardsOnScreen();
-    const view = canvasInSight();
-    return { at, placeOf: (id) => nodes.get(id)?.position, sizeOf: (id) => sizes.get(id), view, kept: pebbleCorner(view) };
-}
-
 /** When the patch was last changed from here, and how long what it plays needs to follow, the meters included. */
 let changedAt = -Infinity;
 const HEARD_AFTER_MS = 400;
@@ -116,7 +107,7 @@ const HEARD_AFTER_MS = 400;
 async function edit(binding: CoreGraphBinding, lines: string, place: ToolPlace): Promise<ToolAnswer> {
     let planned: PlannedEdit | { refused: string } | undefined;
     const answer = await binding.applyEdit((model, claimed) => {
-        planned = planEdit(model, claimed, lines, onCanvas(place.at));
+        planned = planEdit(model, claimed, lines, placesOnCanvas(place.at));
         return 'refused' in planned || !planned.lines.length ? null : planned.lines;
     }, place.label ?? 'Ask');
     if (!planned) return no(answer.reasons.join('; ') || 'the engine is not connected');

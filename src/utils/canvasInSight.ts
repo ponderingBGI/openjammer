@@ -1,5 +1,6 @@
 import { canvasCovered, useCanvasStore } from '../store/canvasStore';
 import { getNodeDimensions, useGraphStore } from '../store/graphStore';
+import type { EditPlace } from '../ai/ask/patchText';
 import type { Position } from '../engine/types';
 import { freePlace, measureRenderedCards, type CardBox, type CardSize, type SpawnBounds } from './spawnPlacement';
 
@@ -47,4 +48,13 @@ export function placeInSight(size: CardSize, level: string | null, at?: Position
         .map((node) => ({ ...node.position, ...(sizes.get(node.id) ?? getNodeDimensions(node)) }));
     const middle = view ? { x: (view.left + view.right - size.width) / 2, y: (view.top + view.bottom - size.height) / 2 } : { x: 200, y: 200 };
     return freePlace(at ?? middle, size, [...taken, ...pebbleCorner(view)], view);
+}
+
+/** The canvas as it is now, for what an edit adds to a level to find its place on ({@link planEdit}). */
+export function placesOnCanvas(at?: Position, level: string | null = null): EditPlace {
+    const { nodes } = useGraphStore.getState();
+    const sizes = cardsOnScreen();
+    const view = canvasInSight();
+    const named = (id: string) => (level ? `${level}/${id}` : id);
+    return { at, placeOf: (id) => nodes.get(named(id))?.position, sizeOf: (id) => sizes.get(named(id)), view, kept: pebbleCorner(view) };
 }

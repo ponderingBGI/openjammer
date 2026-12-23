@@ -168,6 +168,11 @@ that side leans, so moving a wired patch around joins nothing. What goes where i
 (`src/core/cables.ts`): sound, notes and pictures, and with notes the bend and the pedal of the
 same name. Never another number, because that is somebody's dial.
 
+**What is added plays.** An effect goes behind the card that is chosen, else before the speaker;
+an instrument hears the keyboard and goes to the speaker beside what is there
+(`src/core/playsAtOnce.ts`). The card and its cables are one `Ctrl+Z`. Where two answers are
+possible it stays loose, and so does a tone, because it would sound by itself.
+
 There is no cable-**body** drag. `Cable`'s hit path is a *select* target (then `Delete`), not a
 handle; the way to move a cable is its input end.
 
