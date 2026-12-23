@@ -57,6 +57,12 @@ Object.defineProperty(window, 'matchMedia', {
     })),
 });
 
+// jsdom lets only a pointer that is really down be held, and one in a test never
+// is: `setPointerCapture` would throw in the middle of a press.
+HTMLElement.prototype.setPointerCapture = () => {};
+HTMLElement.prototype.releasePointerCapture = () => {};
+HTMLElement.prototype.hasPointerCapture = () => false;
+
 // jsdom ships no ResizeObserver; the windowed DevLog list (and any other
 // size-aware component) needs one to mount. A no-op observer is enough for tests.
 if (typeof globalThis.ResizeObserver === 'undefined') {

@@ -21,6 +21,7 @@
  *   { type: 'give', hash, bytes }    a blob's bytes the patch names, from the project's files
  *   { type: 'answered', ask, answer }    the answer to an `aside` request
  *   { type: 'decoded', hash, sound | why }    a sound the song plays, decoded off this thread
+ *   { type: 'pictures', port | why }    the worker that makes the pictures is at the other end of `port`, or it stopped
  * and to it:
  *   { type: 'booted', problems, stamped } | { type: 'failed', reasons }
  *                                `failed` also comes later, once, if the engine stops (a trap):
@@ -34,6 +35,7 @@
  *   { type: 'aside', ask, line, context }    a request about blobs, for the main thread to answer
  *   { type: 'lacking', hashes }    the patch names blobs the engine lacks; `booted` says them too
  *   { type: 'addons', chosen }    which add-ons are on now, to keep in this browser
+ *   { type: 'pictures' }    the patch has pictures: a worker is to make them (`pictureLink.ts`)
  *   { type: 'sounds', hashes }    the song plays sounds to decode; `booted` says them too
  */
 
@@ -41,7 +43,8 @@ import type { Addon } from '../protocol';
 import { bootProject, type ProjectStart } from './webBoot';
 import { WebHub, lackingOf, servePort, snapshotOf, soundsOf } from './webDoor';
 import type { BlobAnswer } from './webBlobs';
-import { BLOCK, GuardedEngine, WebEngine, type DecodedSound, type WebKind } from './webEngine';
+import { PictureLink } from './pictureLink';
+import { BLOCK, GuardedEngine, WebEngine, modulesFor, type DecodedSound, type WebKind } from './webEngine';
 
 /**
  * The AudioWorklet's own globals, read from the scope rather than declared
@@ -75,6 +78,7 @@ type Message =
     | { type: 'snapshot'; ask: number; render?: boolean }
     | { type: 'restore'; ask: number; patch: string; layout: string; song?: string; own?: string }
     | { type: 'give'; hash: string; bytes: Uint8Array }
+    | { type: 'pictures'; port?: MessagePort; why?: string }
     | { type: 'answered'; ask: number; answer: BlobAnswer }
     | { type: 'decoded'; hash: string; sound?: DecodedSound; why?: string };
 
@@ -89,6 +93,8 @@ class OjWebProcessor extends scope.AudioWorkletProcessor {
     /** Why the engine stopped or did not start, once it did. */
     private why: string | null = null;
     private hub: WebHub | null = null;
+    /** The engine with the one that makes its pictures: everything but the sound goes through it. */
+    private pictures: PictureLink | null = null;
     private played = 0;
     private running = false;
     private latencyMs = 0;
@@ -144,11 +150,14 @@ class OjWebProcessor extends scope.AudioWorkletProcessor {
             if (taken && this.why === null) this.port.postMessage({ type: 'snapshot', ask: data.ask, ...taken });
             else this.port.postMessage({ type: 'snapshot', ask: data.ask, why: this.why ?? 'the engine is not up' });
         } else if (data.type === 'give') {
-            const said = this.engine?.give(data.hash, data.bytes) ?? 'refused';
+            const said = this.pictures?.give(data.hash, data.bytes) ?? 'refused';
             if (said !== 'ok') this.port.postMessage({ type: 'problem', text: `blob ${data.hash}: ${said.replace(/\nrefused$/, '')}` });
         } else if (data.type === 'decoded') {
             if (data.sound) this.engine?.giveSound(data.hash, data.sound);
             else this.engine?.unplayable(data.hash, data.why ?? 'it could not be decoded');
+        } else if (data.type === 'pictures') {
+            if (data.port) this.pictures?.connect(data.port);
+            else this.pictures?.ended(data.why ?? 'the browser did not say why');
         } else if (data.type === 'answered') {
             this.asked.get(data.ask)?.(data.answer);
             this.asked.delete(data.ask);
@@ -161,7 +170,7 @@ class OjWebProcessor extends scope.AudioWorkletProcessor {
     private boot(boot: Boot): void {
         try {
             const raw = new WebEngine(boot.engine);
-            const problems = raw.loadKinds(boot.kinds);
+            const problems = raw.loadKinds(modulesFor(boot.kinds, 'sound'));
             const booted = bootProject(raw, boot.start, boot.peer, scope.sampleRate);
             // From here on the engine is asked only through its guard: a trap stops it for good, and says so.
             const engine = new GuardedEngine(raw, (why) => this.stopped(why));
@@ -171,8 +180,15 @@ class OjWebProcessor extends scope.AudioWorkletProcessor {
             this.engine = engine;
             this.latencyMs = boot.latencyMs;
             this.chosen = boot.chosen;
-            this.hub = new WebHub(
+            const pictures = new PictureLink(
                 engine,
+                scope.sampleRate,
+                () => this.port.postMessage({ type: 'pictures' }),
+                (lines) => this.hub?.said(lines),
+            );
+            this.pictures = pictures;
+            this.hub = new WebHub(
+                pictures,
                 boot.word,
                 () => ({ rate: scope.sampleRate, running: this.running, latencyMs: this.latencyMs, played: this.played }),
                 {
@@ -180,7 +196,7 @@ class OjWebProcessor extends scope.AudioWorkletProcessor {
                     keep: (stamped) => this.port.postMessage({ type: 'keep', stamped }),
                     // A patch that did not compile runs once an edit mends it.
                     edited: () => {
-                        if (!running) running = engine.say(`run ${scope.sampleRate}`).endsWith('ok');
+                        if (!running) running = engine.say(`run ${scope.sampleRate} sound`).endsWith('ok');
                     },
                     aside: (line, context) =>
                         new Promise<BlobAnswer>((resolve) => {
@@ -214,6 +230,7 @@ class OjWebProcessor extends scope.AudioWorkletProcessor {
         } catch (error) {
             this.engine = null;
             this.hub = null;
+            this.pictures = null;
             this.stopped(error instanceof Error ? error.message : String(error));
         }
     }
@@ -254,6 +271,7 @@ class OjWebProcessor extends scope.AudioWorkletProcessor {
             for (let f = 0; f < frames; f++) channel[f] = samples[f * channels + from]!;
         }
         this.played += frames;
+        this.pictures?.ran();
         this.hub?.tick(frames, scope.sampleRate);
         return true;
     }

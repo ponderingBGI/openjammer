@@ -112,6 +112,7 @@ function loadSong(engine: Engine, ops: readonly string[], problems: string[]): s
 /**
  * Start a project in an engine that knows its kinds. `peer` names this page's
  * edits (letters, digits, `.`, `_`, `-`); `rate` is the page's sample rate.
+ * It runs the sound alone: the pictures have an engine of their own (`pictureLink.ts`).
  */
 export function bootProject(engine: Engine, start: ProjectStart, peer: string, rate: number): Booted {
     const problems: string[] = [];
@@ -145,7 +146,7 @@ export function bootProject(engine: Engine, start: ProjectStart, peer: string, r
         const song = loadSong(engine, (start.song ?? '').split('\n'), problems);
         if (song.length) stamped.song = song;
     }
-    const started = engine.say(`run ${rate}`);
+    const started = engine.say(`run ${rate} sound`);
     const running = ok(started);
     if (!running) problems.push(`the patch does not run: ${whys(started).join('; ')}`);
     return { stamped, problems, running };

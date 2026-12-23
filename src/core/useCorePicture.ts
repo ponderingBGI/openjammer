@@ -124,9 +124,12 @@ export function useCorePicture(ref: string | null, options: PictureOptions): { s
 
     // A poll, only while on screen: a tiny picture first, the full one only
     // when it changed. A picture that moves is asked for again as fast as it
-    // is drawn, one request at a time, until it stands still.
+    // is drawn, one request at a time, until it stands still. An engine in this
+    // page says each new picture itself.
     useEffect(() => {
-        if (!feed || poll <= 0 || !visible) return undefined;
+        if (!feed || !visible) return undefined;
+        if (feed.follows) return feed.follow();
+        if (poll <= 0) return undefined;
         let timer: ReturnType<typeof setTimeout> | undefined;
         let left = 0;
         let ended = false;

@@ -612,7 +612,7 @@ enum Said {
     Scanned(Result<crate::plugins::Scanned, String>),
     /// A ComfyUI workflow was made a kind, or could not be: for which client,
     /// which ask, and the kind or why not.
-    Workflow(u64, u64, Result<String, String>),
+    Workflow(u64, u64, Result<crate::comfy::add::Added, String>),
     /// The person's ComfyUI was found at this address, or is not there.
     ComfyUi(Option<String>),
     /// A problem found off the engine's thread, to say to every client as
@@ -5374,9 +5374,10 @@ impl Service {
     /// so a node of it added right after is taken. The person at this
     /// computer brought it, to their own ComfyUI: that is the yes a kind
     /// from somebody else's patch still asks for, and it runs when pressed.
-    fn workflow_added(&mut self, added: Result<String, String>) -> Vec<String> {
-        let id = match added {
-            Ok(id) => id,
+    /// A picture it was read from is shown by its first node, not made again.
+    fn workflow_added(&mut self, added: Result<crate::comfy::add::Added, String>) -> Vec<String> {
+        let (id, made) = match added {
+            Ok(added) => (added.kind, added.made),
             Err(why) => return refusal(vec![why]),
         };
         self.find_kinds();
@@ -5389,6 +5390,9 @@ impl Service {
         self.tell_all("kinds changed comfyui");
         for problem in problems {
             self.tell_all(&format!("problem {problem}"));
+        }
+        if let Some(picture) = made {
+            self.player.sandbox.bring(&id, picture.into());
         }
         vec![format!("workflow {id}"), "ok".to_string()]
     }
