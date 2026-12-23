@@ -60,7 +60,7 @@ impl OwnKind {
     /// Every line that makes this kind from nothing, `own` ones.
     fn lines(&self, kind: &str) -> Vec<String> {
         let ports = self.manifest.lines().map(str::trim);
-        let ports = ports.filter(|l| l.starts_with("in ") || l.starts_with("out "));
+        let ports = ports.filter(|l| matches!(l.split_whitespace().next(), Some("in" | "out")));
         let mut lines = vec![format!("own {kind}")];
         lines.extend(ports.map(|line| format!("own {kind} {line}")));
         let ops = self.patch.ops();
@@ -491,6 +491,16 @@ mod tests {
         taken(&mut s, &format!("inside group.1 {port}"));
         let answer = s.say("group group.1 g lp", 3);
         assert!(answer.contains("there is a kind 'group.1' already"));
+    }
+
+    #[test]
+    fn a_port_written_with_a_tab_is_kept_with_its_group() {
+        let mut s = session();
+        taken(&mut s, "group group.1 g osc lp");
+        let port = "in\tfreq value number default=220 min=20 max=20000 -> osc.freq";
+        taken(&mut s, &format!("inside group.1 {port}"));
+        let own = said(&taken(&mut s, "own"), "own");
+        assert!(own.contains(&format!("group.1 {port}")), "{own:?}");
     }
 
     #[test]
