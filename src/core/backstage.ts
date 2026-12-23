@@ -70,6 +70,23 @@ function isStrip(patch: CoreDoc, id: string): boolean {
     return turned !== undefined && patch.nodes.get(splitRef(turned)[0])?.kind === TRACK_KIND;
 }
 
+/** The levels a track's mix turns: what comes out of them is heard at the track's level. */
+export const levelsOf = (patch: CoreDoc, track: string): string[] => [...patch.wires].flatMap(([to, from]) => {
+    const [node, port] = splitRef(to);
+    return from === `${track}.level` && port === 'gain' && patch.nodes.get(node)?.kind === 'audio.gain' ? [node] : [];
+});
+
+/** Whether `id` is a track other tracks go through: what comes into it has been through their mix. A microphone's hears that alone. */
+export function isGroupNode(patch: CoreDoc, id: string): boolean {
+    return patch.nodes.get(id)?.kind === TRACK_KIND && wiresInto(patch, `${id}.sound`).some(({ from }) => isStrip(patch, splitRef(from)[0]));
+}
+
+/** Whether the input `to` is where a group takes its tracks in. */
+export function ledIntoGroup(patch: CoreDoc, to: string): boolean {
+    const [node, port] = splitRef(to);
+    return port === 'sound' && isGroupNode(patch, node);
+}
+
 /** Whether `id` is a track whose sounds are heard and that plays no instrument, nor a microphone's. */
 export function isSoundTrack(patch: CoreDoc, id: string): boolean {
     if (patch.nodes.get(id)?.kind !== TRACK_KIND || patch.wires.has(`${id}.sound`)) return false;
@@ -82,7 +99,7 @@ export function trackHearing(patch: CoreDoc, input: string): MicTrack | null {
     for (const [to, from] of patch.wires) {
         const [id, port] = splitRef(to);
         const track = port === 'sound' && splitRef(from)[0] === input ? patch.nodes.get(id) : undefined;
-        if (track?.kind === TRACK_KIND) return { id, live: Number(track.sets.get('monitor') ?? 1) >= 0.5 };
+        if (track?.kind === TRACK_KIND && !isGroupNode(patch, id)) return { id, live: Number(track.sets.get('monitor') ?? 1) >= 0.5 };
     }
     return null;
 }
@@ -123,6 +140,7 @@ export function throughCables(patch: CoreDoc, hidden: ReadonlySet<string>): Thro
             const known = wire.to === at ? id : wire.to;
             if (!hidden.has(node)) cables.push({ id: known, from: wire.from, to, ...(track ? { track } : {}) });
             else if (isStrip(patch, node)) follow(`${node}.audio`, to, known, track);
+            else if (port === 'audio' && isGroupNode(patch, node)) follow(`${node}.sound`, to, `${node}.sound`, track);
             else if (port === 'audio') follow(`${node}.sound`, to, known, node);
             else if (port === 'notes' && !drawn.has(node)) {
                 drawn.add(node);
@@ -157,7 +175,7 @@ export function throughTrack(patch: CoreDoc, to: string): string {
 export function afterStrip(patch: CoreDoc, from: string): string {
     for (const [to, by] of patch.wires) {
         const [node, port] = splitRef(to);
-        if (by === from && (port === 'audio' ? isStrip(patch, node) : port === 'sound' && patch.nodes.get(node)?.kind === TRACK_KIND)) return afterStrip(patch, `${node}.audio`);
+        if (by === from && (port === 'audio' ? isStrip(patch, node) : port === 'sound' && patch.nodes.get(node)?.kind === TRACK_KIND && !isGroupNode(patch, node))) return afterStrip(patch, `${node}.audio`);
     }
     return from;
 }

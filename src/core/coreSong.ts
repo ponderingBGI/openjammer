@@ -53,7 +53,9 @@ import { buildTempoMap, tickToSample } from '../song/tempoMap';
 import type { Arrangement, ArrangementClip, ArrangementTrack, AudioSource, AutomationLane, ClipFade, FadeShape, Location, LocationKind, MidiSource, Source } from '../song/types';
 import type { CoreAnswer, CoreSession } from './CoreSession';
 import { cloneDoc, EDIT_LINES_AHEAD, emptyDoc, formatNumber, parseConst, quoteText, songOpGroups, splitRef, type CoreConst, type CoreDoc, type CoreNode, type Kind } from './protocol';
-import { backstage, isSoundTrack, TRACK_KIND } from './backstage';
+import { backstage, isGroupNode, isSoundTrack, TRACK_KIND } from './backstage';
+import { groupLines } from './trackGroups';
+import { isGroup } from '../song/groups';
 import { AUDIO_IN_KIND } from './nodeKeys';
 import { givenToNew, handedOn } from './keyboardInHand';
 import { notesInto, notesReach, playedBy, wiresOut } from './passes';
@@ -180,6 +182,7 @@ export function songFromArrangement(arr: Arrangement, names?: SongNames, header?
             ['mute', track.mute ? '1' : null],
             ['solo', track.solo ? '1' : null],
             ...trackMix(track),
+            ['into', track.into ? quoteText(nameOf(track.into)) : null],
         ]));
         track.clips.forEach((clip, index) => {
             if (!midi.has(clip.sourceId)) return;
@@ -342,6 +345,8 @@ export function arrangementFromSong(song: CoreDoc, context: SongContext, keep?: 
         if (gain !== 1) track.gainDb = dbFromGain(gain);
         const pan = Math.max(-1, Math.min(1, num(n, 'pan', 0)));
         if (pan !== 0) track.pan = pan;
+        const into = text(n, 'into');
+        if (into && into !== id && song.nodes.get(into)?.kind === 'track') track.into = idOf(into);
         return track;
     });
     tracks.sort((a, b) => a.order - b.order || (a.id! < b.id! ? -1 : 1));
@@ -421,7 +426,7 @@ function trackLeads(patch: CoreDoc): (node: string, only?: 'notes') => string | 
     const heard = new Map<string, string>();
     for (const [to, from] of patch.wires) {
         const [target, port] = splitRef(to);
-        if (port === 'sound') heard.set(target, splitRef(from)[0]);
+        if (port === 'sound' && !isGroupNode(patch, target)) heard.set(target, splitRef(from)[0]);
         if (!targets.has(from)) targets.set(from, target);
         if (port === 'start' && !starts.has(from) && patch.nodes.get(target)?.kind === RECORDER_KIND) starts.set(from, target);
     }
@@ -692,6 +697,12 @@ export function trackPatchLines(arr: Arrangement, patch: CoreDoc, asked: Readonl
         if (!transport) {
             transport = freeId(patch, 'transport', taken);
             lines.push(transportLine(transport, arr));
+        }
+        // A group plays what its tracks do: they are led into it once it is there.
+        if (isGroup(arr.tracks, track.id ?? track.ref)) {
+            lines.push(`node ${id} ${TRACK_KIND}`, `wire ${transport}.beat -> ${id}.clock`);
+            tracks.push(id);
+            continue;
         }
         if (patch.nodes.get(track.ref)?.kind === AUDIO_IN_KIND && ![...patch.wires].some(([to, from]) => to.endsWith('.sound') && splitRef(from)[0] === track.ref) && !joined.has(track.ref)) {
             joined.add(track.ref);
@@ -1506,7 +1517,12 @@ export function attachCoreSong(session: CoreSession, passOver?: (line: string, u
         if (sounding.length) patchEdit(() => soundCardLines(session.patch, session.layout, sounding.map(nodeOf), session.kinds), showCards);
         const noted = tracksWithFirstNotes(arr, before);
         if (noted.length) patchEdit(() => givenToNew(session, noted.filter((track) => !trackLeads(session.patch)(nodeOf(track), 'notes')).flatMap((track) => voiceLines(session.patch, nodeOf(track), track, new Set()))));
-        if (mixed.length) giveStrips(mixed);
+        // Into another group, or out of one: its sound goes there, after its own mix.
+        const were = new Map(before?.tracks.map((track) => [trackOf(track), track.into]));
+        const moved = arr.tracks.filter((track) => track.into !== were.get(trackOf(track)));
+        const strips = [...new Set([...mixed, ...moved.map(trackOf)])];
+        if (strips.length) giveStrips(strips);
+        if (moved.length) patchEdit(() => groupLines(session, moved.map((track) => ({ node: nodeOf(track), into: track.into === undefined ? undefined : songId(track.into, names) })), (base, patch) => freeId(patch, base, new Set())));
         const node = transportNode();
         if (!node) return;
         tellTime(arr, node);
