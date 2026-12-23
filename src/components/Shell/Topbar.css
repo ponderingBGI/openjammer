@@ -91,34 +91,6 @@
 .oj-topbar__history { display: inline-flex; gap: var(--space-xs); transition: opacity var(--motion-fast); }
 .oj-topbar__history:not(:has(:enabled)) { opacity: 0; pointer-events: none; }
 
-/*
- * The menu bar's in-UI confirm (`role="alertdialog"`), where a native confirm()
- * used to blank the instrument. It hangs from the bar it was asked in, so the
- * answer never arrives detached from the question.
- */
-.oj-menu-confirm {
-    position: absolute;
-    top: calc(100% + var(--space-xs));
-    left: 0;
-    z-index: var(--z-popover);
-    width: 320px;
-    text-align: left;
-}
-
-.oj-menu-confirm__body {
-    margin: 0;
-    font-size: var(--text-sm);
-    line-height: 1.5;
-    color: var(--text-secondary);
-}
-
-.oj-menu-confirm__actions {
-    display: flex;
-    justify-content: flex-end;
-    gap: var(--space-xs);
-    margin-top: var(--space-sm);
-}
-
 .file-input-hidden {
     display: none;
 }
