@@ -2,6 +2,7 @@ import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Page } from '@playwright/test';
 import { expect, test } from './helpers/coreTest';
+import { keyboardOn } from './helpers/keyboardOn';
 
 /**
  * The library is a shelf of sounds that are picked by ear
@@ -81,6 +82,7 @@ test('sounds are heard on the shelf, and nothing else changes', async ({ page })
     expect(await patch(page)).toEqual(before);
     await expect(page.getByRole('button', { name: /^Undo/ })).toBeDisabled();
     // The letters are notes all the while, and Space is the song's.
+    await keyboardOn(page);
     await page.keyboard.down('z');
     await expect(page.locator('[data-core-key][aria-pressed="true"]')).toHaveCount(1);
     await page.keyboard.up('z');

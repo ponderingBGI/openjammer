@@ -52,7 +52,8 @@ export function fittingCommands(query: string, ctx: ActionCtx): Fitting[] {
             const called = isCalled(said, action);
             const adds = action.surfaces?.includes('menu');
             // A name beats another name for it, that a habit, a habit what can be added, and that what the app does.
-            return { action, named: named > 0 || called, worth: named * 1e6 + (called ? 5e5 : 0) + (key === winner ? 1e5 : 0) + (adds ? 5e4 : 0) + fits + learned.scoreFor(key, ctx) };
+            // Of a family of plugins the one that plays is meant, then the one with the plainest name.
+            return { action, named: named > 0 || called, worth: named * 1e6 + (called ? 5e5 : 0) + (key === winner ? 1e5 : 0) + (adds ? 5e4 : 0) + (action.plays ? 2e4 : 0) + fits + learned.scoreFor(key, ctx) - bare(action.title).length / 100 };
         })
         .sort((a, b) => b.worth - a.worth)
         .slice(0, MOST)

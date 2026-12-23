@@ -10,7 +10,7 @@ import { songCommands } from '../songCommands';
 import { commandNamed, firstCommands, fittingCommands, pickCommand } from '../commands';
 
 const run = vi.fn();
-const add = (id: string, title: string, more: { keywords?: string[]; aka?: string[]; disabledReason?: string } = {}) => register({ id, title, group: 'Nodes', targets: ['global'], run, ...more });
+const add = (id: string, title: string, more: { keywords?: string[]; aka?: string[]; plays?: boolean; disabledReason?: string } = {}) => register({ id, title, group: 'Nodes', targets: ['global'], run, ...more });
 const fitting = (words: string) => fittingCommands(words, buildPaletteCtx()).map(({ action, named }) => [action.title, named]);
 
 beforeEach(() => {
@@ -41,6 +41,13 @@ describe('the commands that fit', () => {
         expect(fitting('room').map(([title]) => title)).toEqual(['Add Room', 'Add Delay', 'Add Reverb']);
         // One letter is no name yet, or most of them would be what Enter adds.
         expect(fitting('e')).toEqual([]);
+    });
+
+    it('of a family of plugins, begin with the one that plays, then the plainest name', () => {
+        for (const title of ['Add Surge Filter Mono', 'Add Surge XT Effects', 'Add Dragonfly Early Reflections', 'Add Dragonfly Hall Reverb']) add(title, title);
+        add('surge', 'Add Surge XT', { plays: true });
+        expect(fitting('surge').map(([title]) => title)).toEqual(['Add Surge XT', 'Add Surge XT Effects', 'Add Surge Filter Mono']);
+        expect(fitting('dragon')[0]).toEqual(['Add Dragonfly Hall Reverb', true]);
     });
 
     it('are the other projects and the examples too, by name', () => {

@@ -99,7 +99,7 @@ test('after the first Play, undo takes back the card that was added, and the son
     await expect(page.locator('[data-core-key]').first()).toBeVisible({ timeout: 30_000 });
     await showCanvas(page);
     await page.mouse.click(640, 560, { button: 'right' });
-    await page.keyboard.type('string');
+    await page.keyboard.type('guitar');
     await expect(page.getByRole('listbox', { name: 'Commands' }).getByRole('option').first()).toBeVisible();
     await page.keyboard.press('Enter');
     await expect(card(page, 'string')).toBeVisible();

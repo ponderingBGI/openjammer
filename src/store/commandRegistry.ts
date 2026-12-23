@@ -83,6 +83,8 @@ export interface Action {
     keywords?: string[];
     /** Other names people have for it: said, they mean it as its title does. */
     aka?: readonly string[];
+    /** What it adds plays by itself: of two named alike, it comes before what only shapes a sound. */
+    plays?: boolean;
     /** Stable key for frecency learning (defaults to `id` on normalisation). */
     frecencyKey?: string;
     /** Target kinds this action applies to (must intersect the context's). */
