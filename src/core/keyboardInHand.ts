@@ -106,6 +106,13 @@ function chosenInstrument(model: CoreModel, chosen: { node?: string; track?: str
     return id !== undefined && isInstrument(kindOf(model, id)) ? id : undefined;
 }
 
+/** The one track all of the clips `ids` lie on. */
+function trackOfClips(ids: readonly string[]): string | undefined {
+    const tracks = useArrangementStore.getState().arrangement?.tracks ?? [];
+    const track = only(tracks.filter(({ clips }) => clips.some(({ id }) => id !== undefined && ids.includes(id))));
+    return track && (track.id ?? track.ref);
+}
+
 /** Give the keyboard to what the person chooses. No edit of theirs: undo passes over it. */
 export function attachKeyboardInHand(session: CoreSession, binding: Pick<CoreGraphBinding, 'applyEdit'>): () => void {
     const give = (chosen: { node?: string; track?: string }) => {
@@ -124,8 +131,13 @@ export function attachKeyboardInHand(session: CoreSession, binding: Pick<CoreGra
             if (selectedNodeIds !== before.selectedNodeIds && selectedNodeIds.size === 1) give({ node: [...selectedNodeIds][0]! });
         }),
         useEditingContextStore.subscribe(({ viewports }, before) => {
-            const { trackIds } = viewports.arrangement.selection;
-            if (trackIds !== before.viewports.arrangement.selection.trackIds && trackIds.length === 1) give({ track: trackIds[0]! });
+            const { trackIds, clipIds } = viewports.arrangement.selection;
+            const had = before.viewports.arrangement.selection;
+            if (trackIds !== had.trackIds && trackIds.length === 1) give({ track: trackIds[0]! });
+            else if (clipIds !== had.clipIds && clipIds.length) {
+                const track = trackOfClips(clipIds);
+                if (track) give({ track });
+            }
         }),
         // Inside a clip, what is played goes into it.
         useTrackLaneViewStore.subscribe(({ inside }, before) => {

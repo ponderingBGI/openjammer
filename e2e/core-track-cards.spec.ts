@@ -141,6 +141,13 @@ test('an instrument taken off the canvas leaves the song with its track, and the
     await keep(1);
     // The lane is there at once, the cables of its track a moment later.
     await expect.poll(async () => (await cabled(page)).some((wire) => /^track-\S+\.notes -> voice\.notes$/.test(wire))).toBe(true);
+    const played = async () => (await cabled(page)).filter((wire) => wire.startsWith('keys.notes'));
+    const bassPlayed = await played();
+    // A clip chosen puts its part under the hand, and the other one's gives it back.
+    await page.locator('.arrangement-lane').nth(0).locator('.arrangement-clip').click();
+    await expect.poll(played).toEqual(['keys.notes -> track-1.input']);
+    await page.locator('.arrangement-lane').nth(1).locator('.arrangement-clip').click();
+    await expect.poll(played).toEqual(bassPlayed);
     const made = await cabled(page);
     const cards = page.locator('[data-canvas-node-root]');
     await expect(cards).toHaveCount(4);
@@ -148,7 +155,7 @@ test('an instrument taken off the canvas leaves the song with its track, and the
     const gone = async () => {
         await expect(lanes(page)).toHaveCount(1);
         await expect(cards).toHaveCount(3);
-        await expect.poll(async () => (await cabled(page)).filter((wire) => wire.startsWith('keys.notes'))).toEqual(['keys.notes -> track-1.input']);
+        await expect.poll(played).toEqual(['keys.notes -> track-1.input']);
     };
     await bass.locator('.oj-node__header').click();
     await page.keyboard.press('Delete');

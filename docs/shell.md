@@ -186,7 +186,7 @@ that side leans, so moving a wired patch around joins nothing. What goes where i
 same name. Never another number, because that is somebody's dial.
 
 **One keyboard plays the whole song.** Its cable goes to the instrument in hand: the one just added,
-or chosen by its card, its track or a clip gone into (`src/core/keyboardInHand.ts`). So each part is
+or chosen by its card, its track or a clip of it (`src/core/keyboardInHand.ts`). So each part is
 played alone and kept in its own lane, and what was played before stays with its instrument. Undo
 passes over that move. A layer, a split, a cable pulled out or a second keyboard is somebody's own
 patch, and stays; so does the keyboard while a take is recorded.
