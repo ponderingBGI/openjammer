@@ -332,6 +332,7 @@ out audio  stream formats=as:audio   # gives what it was given
 | `audio.sampler` | plays notes on up to eight WAV blobs spread across the keyboard: pitch from a root note, loops, an envelope, sixteen voices (the old app's Sampler) |
 | `audio.soundfont` | plays notes on a SoundFont 2 blob, a preset of a bank: zones, loops, envelopes, LFOs, filter (the old app's SoundFont node) |
 | `audio.voice` | the old app's drawn instrument voices (keys, piano, strings, reed, ...) in sixteen families, played across the keyboard with no sample file (the old keys, strings and winds nodes) |
+| `audio.drums` | a drum kit drawn from sines, squares and noise, played by the General MIDI drum keys (36 kick, 38 snare, 42 closed hat, ...) |
 | `audio.string` | a plucked string (Karplus-Strong) with sixteen voices, damping and a gate (the old app's Karplus String, its pluck and bass voices) |
 | `audio.looper` | records a phrase and loops it, with layers laid over it, `undo` of the last one, `stop`, `play`, `pause` and `clear`, and a mute for each layer that fades; a `beat` keeps the loop a whole number of beats long, from the patch's `ctl.transport` with no wire (`kinds/audio.looper/README.md`, `examples/layers.oj`) |
 | `audio.recorder` | records a stream into a WAV kept as a blob, between a `start` and a `stop` trigger or while `gate` is open, at most `seconds` long; a host kind (`oj/host/audio.recorder/README.md`) |
@@ -341,7 +342,7 @@ out audio  stream formats=as:audio   # gives what it was given
 | `audio.gain`, `audio.mix`, `audio.pan`, `audio.mono`, `audio.widen` | level, sum, place in stereo, convert channels |
 | `audio.width`, `audio.multiply`, `audio.subtract`, `audio.limiter` | stereo width by mid and side, one sound times or minus another, a soft ceiling (the old app's Width, Multiplier, Subtract and master limiter) |
 | `audio.envelope`, `audio.sweep` | follow a level as a value; a filter swept by an LFO (a kind made of a patch) |
-| `ctl.lfo`, `ctl.pulse`, `note.steps` | a slow wave, a steady beat of triggers, a step sequence of notes |
+| `ctl.lfo`, `ctl.pulse`, `note.steps`, `note.range` | a slow wave, a steady beat of triggers, a step sequence of notes, the notes between two keys (a split keyboard) |
 | `ctl.transport` | the patch's clock of beats: play, pause, stop, seek, tempo with glides, meter, loop, count-in and tempo maps; beats and bars as triggers on their exact frames (a host kind; see [The transport](#the-transport)) |
 | `audio.click` | a metronome: a click on each beat of the transport, louder and higher on the first of a bar, with no wire needed |
 | `ctl.scale`, `ctl.add`, `ctl.subtract`, `ctl.multiply` | maths on values: 0..1 onto a range, `a + b`, `a - b`, `a * b` |

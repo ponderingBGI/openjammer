@@ -2546,3 +2546,90 @@ fn a_string_moves_damps_and_holds_with_its_inputs() {
     assert!(peak(&held[13_000..14_000]) > 0.05, "pedal let it go");
     assert!(peak(&held[19_500..24_000]) == 0.0, "pedal held it on");
 }
+
+// ---- audio.drums, and note.range ----------------------------------------------------
+
+/// The kit, hit once on `key` at the start.
+fn hit(name: &str, key: u8, more: &str) -> Vec<f32> {
+    let patch = format!(
+        "node n test.notes key={key} off=0.05\nnode kit audio.drums {more}\nnode out audio.out\n\
+         wire n.notes -> kit.notes\nwire kit.audio -> out.audio\n"
+    );
+    Scratch::new(name).render(&patch, &[], "1")
+}
+
+/// How often a sound crosses zero in its first tenth of a second: low for a drum, high for a cymbal.
+fn crossings(samples: &[f32]) -> usize {
+    samples[..4800]
+        .windows(2)
+        .filter(|pair| (pair[0] < 0.0) != (pair[1] < 0.0))
+        .count()
+}
+
+#[test]
+fn every_drum_sounds_at_once_and_stops_by_itself() {
+    for key in [36, 37, 38, 39, 41, 42, 45, 46, 48, 49, 51, 54, 56] {
+        let sound = hit("drums", key, "");
+        assert!(sound.iter().all(|x| x.is_finite()), "key {key}");
+        let loudest = peak(&sound);
+        assert!(
+            (0.1..1.0).contains(&loudest),
+            "key {key} peaks at {loudest}"
+        );
+        assert!(peak(&sound[..1440]) > loudest * 0.3, "key {key} comes late");
+        assert!(
+            rms(&sound[43_200..]) < rms(&sound[..4800]) * 0.6,
+            "key {key} does not fade"
+        );
+    }
+    let (kick, hat) = (
+        crossings(&hit("drums", 36, "")),
+        crossings(&hit("drums", 42, "")),
+    );
+    assert!(kick < 40 && hat > 800, "kick {kick}, hat {hat}");
+}
+
+#[test]
+fn a_kit_is_on_every_octave_of_a_keyboard() {
+    // C of any octave past the drum keys is the kick.
+    assert_eq!(hit("octave", 36, ""), hit("octave", 72, ""));
+    assert_eq!(hit("octave", 38, ""), hit("octave", 26, ""));
+}
+
+#[test]
+fn a_closed_hat_stops_the_open_one() {
+    let patch = |second: u8| {
+        format!(
+            "node n test.notes key=46 off=0.05 key2={second} count2=1 on2=0.1 off2=0.15\nnode kit audio.drums\nnode out audio.out\n\
+             wire n.notes -> kit.notes\nwire kit.audio -> out.audio\n"
+        )
+    };
+    let scratch = Scratch::new("hats");
+    let closed = scratch.render(&patch(42), &[], "0.5");
+    let rung = hit("hats", 46, "");
+    assert!(rms(&closed[14_400..19_200]) < rms(&rung[14_400..19_200]) * 0.2);
+}
+
+#[test]
+fn a_range_lets_its_keys_through_and_moves_them() {
+    let scratch = Scratch::new("range");
+    let heard = |key: u8, range: &str| {
+        scratch.render(
+            &format!(
+                "node n test.notes key={key} off=0.4\nnode r note.range {range}\nnode s audio.poly\nnode out audio.out\n\
+                 wire n.notes -> r.notes\nwire r.notes -> s.notes\nwire s.audio -> out.audio\n"
+            ),
+            &[],
+            "1",
+        )
+    };
+    let whole = heard(57, "");
+    assert!(peak(&whole) > 0.1);
+    // Both ends are in it, and what is outside is not heard.
+    assert_eq!(heard(57, "low=57 high=57"), whole);
+    assert_eq!(peak(&heard(57, "low=58")), 0.0);
+    assert_eq!(peak(&heard(57, "high=56")), 0.0);
+    // Moved, it plays the other key, and that key ends with the one that was pressed.
+    assert_eq!(heard(45, "high=45 transpose=12"), whole);
+    assert!(peak(&whole[43_200..]) < 0.01);
+}
