@@ -36,7 +36,8 @@ There are two ways in, and one toolbox behind both.
 `edit` speaks the engine's own language (`core/README.md`): `node`, `wire`,
 `unwire`, `set`, `unset`, `kind`, `del`. The page adds only what a person would
 expect (`patchText.ts`): a taken name becomes a free one, a wire into a taken
-input replaces the old one, and new nodes find a free place in sight, near what
+input adds up with what is there (sound, notes) or takes its place (a value, a
+picture), and new nodes find a free place in sight, near what
 they are wired to. The engine's refusal goes back to the agent in the engine's
 words.
 
@@ -53,6 +54,7 @@ loop 1 4
 A track plays the `notes` input of the instrument it names. The nodes the
 timeline works with (the track itself, its pan and level, the transport) are
 backstage: they are not in the text, and a wire of the text goes through them.
+So is what adds two cables up in one input ([bundled-cables.md](bundled-cables.md)).
 The patch and the song are two steps of the person's undo.
 
 `write_node` writes `kinds/made.<name>/` through the desktop app's one write

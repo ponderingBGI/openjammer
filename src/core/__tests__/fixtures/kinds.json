@@ -734,7 +734,8 @@
         "flow": "stream",
         "type": "audio",
         "formats": [
-          "1"
+          "1",
+          "2"
         ]
       },
       {
@@ -742,7 +743,8 @@
         "flow": "stream",
         "type": "audio",
         "formats": [
-          "1"
+          "1",
+          "2"
         ]
       }
     ],
@@ -752,8 +754,10 @@
         "flow": "stream",
         "type": "audio",
         "formats": [
-          "1"
+          "1",
+          "2"
         ],
+        "as": "a,b",
         "fail": "zero"
       }
     ],
@@ -2809,6 +2813,31 @@
         "type": "number",
         "default": 0,
         "fail": "hold"
+      }
+    ],
+    "shipped": true
+  },
+  {
+    "id": "note.mix",
+    "dir": "core/kinds/note.mix",
+    "in": [
+      {
+        "name": "a",
+        "flow": "event",
+        "type": "note"
+      },
+      {
+        "name": "b",
+        "flow": "event",
+        "type": "note"
+      }
+    ],
+    "out": [
+      {
+        "name": "notes",
+        "flow": "event",
+        "type": "note",
+        "fail": "zero"
       }
     ],
     "shipped": true

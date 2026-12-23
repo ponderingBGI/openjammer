@@ -13,6 +13,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { useArrangementStore } from '../../../store/arrangementStore';
+import { useGraphStore } from '../../../store/graphStore';
 import { useHistoryStore } from '../../../store/historyStore';
 import { attachCoreGraph, type CoreGraphBinding } from '../../../core/coreGraph';
 import { CoreSession } from '../../../core/CoreSession';
@@ -207,6 +208,32 @@ describe.skipIf(!OJ)('the agent\'s tools on a served patch', () => {
         expect(history().entries).toHaveLength(0);
         expect((await tool('settings', { patch: { latencyMs: 40 } })).ok).toBe(true);
     });
+
+    it('adds a second sound to an output, and the person pulls one cable out and puts it back in one step each', async () => {
+        await given(['node osc audio.sine freq=220 level=0.5', 'node out audio.out', 'wire osc.audio -> out.audio']);
+        const into = () => [...useGraphStore.getState().connections.values()].filter((wire) => wire.targetNodeId === 'out' && wire.targetPortId === 'audio');
+        const heard = () => into().map((wire) => wire.sourceNodeId).sort().join(' ');
+        const before = [...patchNow().nodes.keys()].sort();
+        expect((await edit('node fifth audio.sine freq=330 level=0.3', 'wire fifth.audio -> out.audio'))).toMatchObject({ ok: true, touched: ['fifth', 'out'] });
+        await until('two cables', () => heard() === 'fifth osc');
+        expect(useGraphStore.getState().nodes.has('mix')).toBe(false);
+        expect((await tool('look', { what: 'patch' })).text).toMatch(/wire osc\.audio -> out\.audio\n(.*\n)*wire fifth\.audio -> out\.audio/);
+
+        useGraphStore.getState().removeConnection(into().find((wire) => wire.sourceNodeId === 'osc')!.id);
+        await until('one cable', () => heard() === 'fifth');
+        expect(patchNow().wires.get('out.audio')).toBe('fifth.audio');
+        expect([...patchNow().nodes.keys()].sort()).toEqual([...before, 'fifth'].sort());
+        history().undo();
+        await until('both again', () => heard() === 'fifth osc');
+
+        // What is in the socket already is not added a second time, and is no step.
+        useGraphStore.getState().addConnection('osc', 'audio', 'out', 'audio');
+        await binding.idle();
+        expect(heard()).toBe('fifth osc');
+        history().undo();
+        await until('the edit taken back', () => heard() === 'osc');
+        expect([...patchNow().nodes.keys()].sort()).toEqual(before);
+    }, 30_000);
 
     it('plays and pauses as asked, however often it is asked', async () => {
         const state = () => useCoreTransport.getState().status?.state;

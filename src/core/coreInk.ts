@@ -8,6 +8,7 @@ import { songClock, useArrangementStore } from '../store/arrangementStore';
 import { useGraphStore } from '../store/graphStore';
 import { useHistoryStore, type HistoryEntry } from '../store/historyStore';
 import { useMIDIStore } from '../store/midiStore';
+import { playsTrack } from '../song/beginSong';
 import { useInk, type InkPlace } from '../song/ink';
 import { DEFAULT_PPQ as PPQ, timebase } from '../song/time';
 import { COUNTING_IN } from '../song/transportFrame';
@@ -15,7 +16,6 @@ import type { Verb } from '../song/verbs';
 import type { CoreSession } from './CoreSession';
 import { parseNote, type CoreNote } from './coreLive';
 import { inputNamed, nodesHearingInput } from './coreMidiDevices';
-import { songId } from './coreSongNotes';
 import { CORE_KIND_KEY } from './nodeKeys';
 
 const KEYBOARDS = new Set(['keys.in', 'midi.in']);
@@ -44,8 +44,7 @@ function isTaken(keyboard: string, tick: number): boolean {
     if (!isRecording) return false;
     const punch = punchEnabled ? arrangement?.locations?.find((location) => location.kind === 'punch') : undefined;
     if (punch?.endTick !== undefined && (tick < punch.startTick || tick >= punch.endTick)) return false;
-    const { connections } = useGraphStore.getState();
-    return armedTrackIds.some((track) => connections.get(`${songId(track)}.input`)?.sourceNodeId === keyboard);
+    return armedTrackIds.some((track) => playsTrack(keyboard, track));
 }
 
 /** The ids of the notes a step of the history wrote into the song. */

@@ -48,15 +48,20 @@ export function beginSong(lane: OpenLane | undefined = openLanes()[0]): Arrangem
 /** Where what is played on `keys` belongs: the track it plays, or the instrument that has none yet. */
 export function laneOf(keys: string): string | OpenLane | undefined {
     const tracks = useArrangementStore.getState().arrangement?.tracks ?? [];
-    const track = tracks.find((item) => keysOfTrack(item) === keys);
+    const track = tracks.find((item) => playsTrack(keys, item.id ?? item.ref));
     return track ? track.id ?? track.ref : openLanes().find((lane) => lane.keys === keys);
 }
 
 /** The keyboard that plays an instrument through `track`. One whose instrument is gone is played by nothing. */
 export function keysOfTrack(track: ArrangementTrack, connections: Graph['connections'] = useGraphStore.getState().connections): string | undefined {
     const id = songId(track.id ?? track.ref);
-    const wire = connections.get(`${id}.input`);
-    return wire?.track === id ? wire.sourceNodeId : undefined;
+    return [...connections.values()].find((wire) => wire.track === id)?.sourceNodeId;
+}
+
+/** Whether `keys` is one of the keyboards that play the track `trackId`. */
+export function playsTrack(keys: string, trackId: string): boolean {
+    const id = songId(trackId);
+    return [...useGraphStore.getState().connections.values()].some((wire) => wire.track === id && wire.sourceNodeId === keys);
 }
 
 /** A track for a lane: the one it is, or a new one for an instrument that has none, with the verbs that make it. */

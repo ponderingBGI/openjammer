@@ -101,7 +101,7 @@ A `bytes` input (a sample, a saved state, a key map) takes stored bytes named by
 
 Rules the compiler enforces:
 
-- An input takes one wire. To combine two sources, add a mix node.
+- An input takes one wire. To combine two sources, add a mix node: `audio.mix` for sound, `note.mix` for notes. The app draws such a node as two cables in one socket.
 - A wire joins two ports of the same flow (`stream`, `value` or `event`) and the same type. Put a converter kind between them (`audio.envelope` turns a stream into a value). `oj kinds` shows a stream port as `name~`, a number as `name=default`, any other value as `name:type` and an event as `name!type`. A picture or a dotted type of a kind's own cannot be written in a patch: wire one in. Bytes are written only as a `blob:` constant.
 - Audio is mono unless a port says otherwise (`oj kinds` shows `audio~2` or `audio~1,2`). Wire mono into stereo or stereo into mono freely: the compiler puts `audio.widen` or `audio.mono` on the wire, and `oj check <patch> --formats` shows what each wire carries. `audio.pan` makes stereo from mono; a render is stereo when an `audio.out` gets a stereo stream.
 - No feedback loops.

@@ -15,6 +15,17 @@ their count on it in a small pill, splitting into short strands at each end so
 every strand still meets its own socket. Pointing at it, or choosing it, fans
 it out into its single wires, each of which can be chosen on its own.
 
+**Two cables in one input.** Sounds and notes add up. The input still has one
+wire: an `audio.mix` or a `note.mix` stands between it and the sources
+(`src/core/joins.ts`), and is no card. Every such node with both inputs wired
+and one reader is hidden, whoever made it, and each source is drawn as a cable
+of its own to the real socket; the cable's id is the input its wire ends in
+(`mix.a`). Taking one out takes the node out too, in the same step, and leaves
+the other as it was. An effect wired into an input takes the place of a sound
+it hears itself, so putting an echo between a drum and the speaker is two
+cables, and an edit that asks for the dry sound as well gets both. A track's
+level moves from an output it now shares to a gain of its own.
+
 **Editing a cable.** A click on the rope chooses all its wires; Delete deletes
 them; dragging the rope to another node moves them there. Each is ONE edit of
 op lines (`unwire ...`, `wire ...`), asked for with `together`, so the engine

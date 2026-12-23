@@ -2,7 +2,7 @@
 
 import { describe, expect, it } from 'vitest';
 import shipped from '../../../core/__tests__/fixtures/kinds.json';
-import { docFromLines, type Kind } from '../../../core/protocol';
+import { docFromLines, type CoreDoc, type Kind } from '../../../core/protocol';
 import type { CoreModel } from '../../../core/projection';
 import { planEdit, printKinds, printPatch, type EditPlace, type PlannedEdit } from '../patchText';
 
@@ -19,6 +19,7 @@ const planned = (...args: Parameters<typeof plan>): PlannedEdit => {
     if ('refused' in made) throw new Error(made.refused);
     return made;
 };
+const docLines = (doc: CoreDoc) => [...[...doc.nodes].map(([id, node]) => `node ${id} ${node.kind}`), ...[...doc.wires].map(([to, from]) => `wire ${from} -> ${to}`)];
 const ops = (made: PlannedEdit) => made.lines.filter((line) => !line.startsWith('layout '));
 const placeOf = (made: PlannedEdit, id: string) => {
     const found = made.lines.map((line) => new RegExp(`^layout node ${id} place x=(-?\\d+) y=(-?\\d+)$`).exec(line)).find(Boolean)!;
@@ -60,8 +61,39 @@ describe('an edit an agent writes', () => {
 
     it('gives a new node another name when its own is taken or on its way, and follows it through', () => {
         const made = planned('node osc audio.saw\nwire osc.audio -> out.audio\nset osc.freq 110', { claimed: ['osc2'] });
-        expect(ops(made)).toEqual(['node osc3 audio.saw', 'unwire out.audio', 'wire osc3.audio -> out.audio', 'set osc3.freq 110']);
+        expect(ops(made)).toEqual(['node osc3 audio.saw', 'unwire out.audio', 'node mix audio.mix', 'wire osc.audio -> mix.a', 'wire osc3.audio -> mix.b', 'wire mix.audio -> out.audio', 'set osc3.freq 110']);
         expect(made.renamed).toEqual(new Map([['osc', 'osc3']]));
+    });
+
+    it('adds a sound to those that are there, tells each wire of its own, and pulls out one of them or all', () => {
+        const patch = docLines(planned('node saw audio.saw\nwire saw.audio -> out.audio\nnode bell audio.pluck\nwire bell.audio -> out.audio').after);
+        const wires = (after: CoreDoc) => printPatch({ patch: after }).split('\n').filter((line) => line.startsWith('wire '));
+        expect(wires(docFromLines(patch))).toEqual(['wire osc.audio -> out.audio', 'wire saw.audio -> out.audio', 'wire bell.audio -> out.audio']);
+        expect(printPatch({ patch: docFromLines(patch) })).not.toContain('mix');
+
+        const pulled = planned('unwire saw.audio -> out.audio', { patch });
+        expect(wires(pulled.after)).toEqual(['wire osc.audio -> out.audio', 'wire bell.audio -> out.audio']);
+        expect(pulled.touched).toEqual(['out']);
+        const none = planned('unwire out.audio\nwire bell.audio -> out.audio', { patch }).after;
+        expect([...none.wires]).toEqual([['out.audio', 'bell.audio']]);
+        expect(none.nodes.size).toBe(4);
+        expect(wires(planned('del osc', { patch }).after)).toHaveLength(2);
+    });
+
+    it('puts an effect in the place of the sound it hears, unless the edit keeps that sound too', () => {
+        const echo = 'node echo audio.delay\nwire osc.audio -> echo.audio\nwire echo.audio -> out.audio';
+        expect(printPatch({ patch: planned(echo).after })).not.toContain('wire osc.audio -> out.audio');
+        for (const both of [`${echo}\nwire osc.audio -> out.audio`, `wire osc.audio -> out.audio\n${echo}`]) {
+            const told = printPatch({ patch: planned(both).after });
+            expect(told).toContain('wire osc.audio -> out.audio');
+            expect(told).toContain('wire echo.audio -> out.audio');
+        }
+    });
+
+    it('gives a mixer the agent wrote itself no place and no name: it is two wires', () => {
+        const made = planned('node saw audio.saw\nnode m audio.mix\nunwire out.audio\nwire osc.audio -> m.a\nwire saw.audio -> m.b\nwire m.audio -> out.audio');
+        expect(made.added).toEqual(['saw']);
+        expect(made.lines.some((line) => line.startsWith('layout node m '))).toBe(false);
     });
 
     it('names a stored file whole again', () => {
@@ -115,7 +147,7 @@ describe('what the timeline keeps backstage', () => {
         expect(ops(planned('node echo audio.delay\nwire synth.audio -> echo.audio\nwire echo.audio -> out.audio', { patch: PLAYED }))).toEqual([
             'node echo audio.delay', 'wire g.audio -> echo.audio', 'unwire out.audio', 'wire echo.audio -> out.audio',
         ]);
-        expect(ops(planned('node pads midi.in\nwire pads.notes -> synth.notes', { patch: PLAYED }))).toEqual(['node pads midi.in', 'unwire t1.input', 'wire pads.notes -> t1.input']);
+        expect(ops(planned('node pads midi.in\nwire pads.notes -> synth.notes', { patch: PLAYED }))).toEqual(['node pads midi.in', 'unwire t1.input', 'node mix note.mix', 'wire keys.notes -> mix.a', 'wire pads.notes -> mix.b', 'wire mix.notes -> t1.input']);
         expect(ops(planned('unwire synth.notes', { patch: PLAYED }))).toEqual(['unwire t1.input']);
     });
 });

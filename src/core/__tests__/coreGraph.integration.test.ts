@@ -323,9 +323,11 @@ describe.skipIf(SKIP)('the graph store on a served patch', () => {
         expect(completeConnectionAt(store().nodes.get('out')!, 'audio').ok).toBe(true);
         await settle();
 
-        expect(patch().wires.get('out.audio')).toBe(`${fx}.audio`);
+        // It adds to what else the speaker plays, and what it hears itself is not played beside it.
+        const played = [...store().connections.values()].filter((wire) => wire.targetNodeId === 'out' && wire.targetPortId === 'audio');
+        expect(played.at(-1)).toMatchObject({ sourceNodeId: fx, sourcePortId: output.id });
+        expect(played.map((wire) => wire.sourceNodeId)).not.toContain('osc');
         expect(patch().wires.get(`${fx}.audio`)).toBe('osc.audio');
-        expect(store().connections.get('out.audio')).toMatchObject({ sourceNodeId: fx, sourcePortId: output.id });
     });
 
     it('gives two keyboards added before the engine answers two numbers', async () => {

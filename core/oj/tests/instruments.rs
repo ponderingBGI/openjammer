@@ -547,13 +547,12 @@ fn a_sampler_matches_the_old_one_note_for_note() {
     // One events input takes one wire, so the two note sources are two
     // samplers whose sum is compared with two old ones.
     let patch = format!(
-        "{patch}node smp2 audio.sampler\nnode mix audio.mix\n\
+        "{patch}node smp2 audio.sampler\nnode mix audio.mix\nnode mono audio.mono\n\
          wire a.notes -> smp.notes\nwire b.notes -> smp2.notes\n\
-         wire smp.audio -> mix.a\nwire smp2.audio -> mix.b\nwire mix.audio -> out.audio\n"
+         wire smp.audio -> mix.a\nwire smp2.audio -> mix.b\nwire mix.audio -> mono.audio\nwire mono.audio -> out.audio\n"
     );
-    // audio.mix is mono, so the samplers give one channel: the old engine's
-    // left lane for a mono reader was the left channel, the new one mixes
-    // both. Compare the mix with the mean of the old sides.
+    // One channel is compared: the old engine's left lane for a mono reader
+    // was the left channel, the new one mixes both. Compare the mix with the mean of the old sides.
     let out = scratch.render(
         &patch,
         &[(&file, "smp.zone1"), (&file, "smp2.zone1")],
@@ -2608,6 +2607,54 @@ fn a_closed_hat_stops_the_open_one() {
     let closed = scratch.render(&patch(42), &[], "0.5");
     let rung = hit("hats", 46, "");
     assert!(rms(&closed[14_400..19_200]) < rms(&rung[14_400..19_200]) * 0.2);
+}
+
+#[test]
+fn two_sources_play_one_instrument_and_a_key_held_on_both_ends_with_the_last() {
+    let scratch = Scratch::new("note_mix");
+    let heard = |a: &str, b: &str| {
+        scratch.render(
+            &format!(
+                "node x test.notes {a}\nnode y test.notes {b}\nnode m note.mix\nnode s audio.poly\nnode out audio.out\n\
+                 wire x.notes -> m.a\nwire y.notes -> m.b\nwire m.notes -> s.notes\nwire s.audio -> out.audio\n"
+            ),
+            &[],
+            "1",
+        )
+    };
+    let silent = |x: &[f32]| peak(x) < 0.01;
+    // One after the other: both are heard, whichever input they come in on.
+    let (one, other) = (
+        heard("key=57 off=0.2", "key=57 on=0.6 off=0.8"),
+        heard("key=57 on=0.6 off=0.8", "key=57 off=0.2"),
+    );
+    assert_eq!(one, other);
+    assert!(
+        !silent(&one[4800..9600]) && silent(&one[24_000..28_000]) && !silent(&one[30_000..38_000])
+    );
+    // The same key on both: the first to let go leaves it held.
+    let both = heard("key=57 off=0.2", "key=57 on=0.1 off=0.6");
+    assert!(!silent(&both[20_000..28_000]) && silent(&both[43_200..]));
+}
+
+#[test]
+fn a_mix_is_stereo_when_one_of_its_sounds_is() {
+    let scratch = Scratch::new("wide_mix");
+    let mix = |a: &str, b: &str| {
+        let out = scratch.render(&format!(
+            "node tone audio.sine freq=440 level=0.5\nnode pan audio.pan pan=-1\nnode m audio.mix\nnode w audio.pan pan=0\nnode out audio.out\n\
+             wire tone.audio -> pan.audio\nwire {a}.audio -> m.a\nwire {b}.audio -> m.b\nwire m.audio -> w.audio\nwire w.audio -> out.audio\n"
+        ), &[], "0.2");
+        let (left, right) = sides(&out);
+        (peak(&left), peak(&right))
+    };
+    // Left alone on the left, and the plain tone on both sides beside it.
+    for (left, right) in [mix("pan", "tone"), mix("tone", "pan")] {
+        assert!(
+            right > 0.4 && left > right * 1.5,
+            "left {left}, right {right}"
+        );
+    }
 }
 
 #[test]

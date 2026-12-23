@@ -145,12 +145,13 @@ control in another and fold its label into the key's own name.
 
 **The cable grammar, in one line each (U5).** An **output** is a fan-out point with no
 cardinality, so grabbing a connected output starts a **new** cable and every cable already
-leaving it stays — one voice can feed the speaker and the looper at once. An **input** holds
-exactly one cable, so grabbing a connected input **picks that cable up**: drop it on another
+leaving it stays — one voice can feed the speaker and the looper at once. An **input** is
+where a cable is taken in hand, so grabbing a connected input **picks its cable up** (of several,
+the last one plugged in): drop it on another
 input and the cable's destination moves (announced "Moved cable from X to Y", one `Ctrl+Z`);
-drop it on an output and the cable's *source* changes instead. Dropping onto an occupied audio
-input replaces what was there, which is what `graphStore.addConnection` has always done and is
-now reachable by mouse — a settled cable's 14px hit path goes inert for the duration of a drag,
+drop it on an output and the cable's *source* changes instead. Dropping onto an occupied
+input adds up where it takes sound or notes, and replaces what was there where it takes a value
+or a picture ([bundled-cables.md](bundled-cables.md)) — a settled cable's 14px hit path goes inert for the duration of a drag,
 so the drop always lands on the port underneath rather than on the wire drawn over it. A card
 cannot be wired to itself, on either route: the executor compiles an acyclic schedule, so the
 rule lives in `addConnection` where both the pointer and the keyboard read it.

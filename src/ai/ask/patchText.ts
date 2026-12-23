@@ -8,14 +8,15 @@
  *     wire echo.audio -> out.audio
  *
  * {@link planEdit} makes the lines the engine is asked for: it takes only ops
- * of the patch, gives a new node another name when its own is taken, takes
- * away a wire an input already has, and finds each new node a free place
- * beside what it is wired to. Whether the edit is right is the engine's word.
+ * of the patch, gives a new node another name when its own is taken, adds a
+ * sound to those an input already has and puts a value in the place of the
+ * old one, and finds each new node a free place beside what it is wired to. Whether the edit is right is the engine's word.
  */
 
 import type { Position } from '../../engine/types';
 import { deleteLines, emptyOverlay, freeName, moveLines, restingSize, type CoreModel } from '../../core/projection';
-import { afterStrip, backstage, stripsAfter, throughCables, throughTrack } from '../../core/backstage';
+import { afterStrip, backstage, throughCables, throughTrack } from '../../core/backstage';
+import { JOINT_KINDS, patchAfter, tidyLines, wireLines, wiresInto } from '../../core/joins';
 import { VOICE_FAMILIES } from '../../core/liveFaces';
 import { BELOW, freePlace, type CardBox, type CardSize } from '../../utils/spawnPlacement';
 import { formatNumber, parseOp, printOp, splitRef, type CoreDoc, type CoreOp, type Kind, type KindPort } from '../../core/protocol';
@@ -45,7 +46,6 @@ const CHOICES: Record<string, readonly string[]> = {
 /** What a kind's name and ports do not say, and an agent gets wrong. */
 const REMARKS: Record<string, string> = {
     'keys.in': 'what the person plays, on the computer keyboard and on MIDI keys; it plays everything wired from it, so wire from the one that is there and add no second',
-    'audio.mix': 'joins two sounds into one, such as two instruments before the same audio.out',
 };
 
 /** How to read a line of {@link printKinds}. */
@@ -67,7 +67,8 @@ function printPort(kind: string, port: KindPort): string {
 /** Every kind the engine knows, one a line: its id, its inputs, its outputs. */
 export function printKinds(kinds: ReadonlyMap<string, Kind>): string {
     return [...kinds.values()]
-        .filter((kind) => !kind.converts)
+        // Wires into one input add up by themselves.
+        .filter((kind) => !kind.converts && !JOINT_KINDS.has(kind.id))
         .sort((a, b) => a.id.localeCompare(b.id))
         .map((kind) => {
             const notes = [
@@ -111,15 +112,17 @@ export interface EditPlace {
 
 /** The lines for an edit written as patch text, or why it is none. */
 export function planEdit(model: CoreModel, claimed: ReadonlySet<string>, text: string, place: EditPlace): PlannedEdit | { refused: string } {
-    const ops: CoreOp[] = [];
+    // `unwire <node.out> -> <node.in>` pulls one of several wires out: the core's own op names only the input.
+    const ops: Array<CoreOp & { from?: string }> = [];
     for (const [i, raw] of text.split('\n').entries()) {
         const line = raw.trim();
         if (!line) continue;
         try {
-            const op = parseOp(line);
-            if (op) ops.push(op);
+            const one = line.match(/^unwire (\S+) -> (\S+)$/);
+            const op = parseOp(one ? `unwire ${one[2]}` : line);
+            if (op) ops.push(one ? { ...op, from: one[1] } : op);
         } catch {
-            return { refused: `line ${i + 1} is not an op: ${line}\nAn op is: node <id> <kind> port=value ... | wire <node.out> -> <node.in> | unwire <node.in> | set <node.port> <value> | unset <node.port> | kind <id> <kind> | del <id>` };
+            return { refused: `line ${i + 1} is not an op: ${line}\nAn op is: node <id> <kind> port=value ... | wire <node.out> -> <node.in> | unwire <node.in> | unwire <node.out> -> <node.in> | set <node.port> <value> | unset <node.port> | kind <id> <kind> | del <id>` };
         }
     }
     if (!ops.length) return { refused: 'the edit holds no line' };
@@ -144,80 +147,84 @@ export function planEdit(model: CoreModel, claimed: ReadonlySet<string>, text: s
 
     const lines: string[] = [];
     const touched = new Set<string>();
-    const wires = new Map(model.patch.wires);
-    const nodes = new Map(model.patch.nodes);
-    // What the timeline keeps backstage is not in the text ({@link printPatch}): a wire of the text goes through it.
-    const end = (ref: string) => throughTrack({ ...model.patch, wires }, named(ref));
-    const start = (ref: string) => afterStrip({ ...model.patch, wires }, named(ref));
+    let after: CoreDoc = model.patch;
+    const say = (...more: string[]) => {
+        lines.push(...more);
+        after = patchAfter(after, more);
+    };
+    /** `more`, and what it leaves over of wires that added up in one input. */
+    const pull = (...more: string[]) => say(...more, ...tidyLines(after, more));
+    // What is kept backstage is not in the text ({@link printPatch}): a wire of the text goes through it.
+    const end = (ref: string) => throughTrack(after, named(ref));
+    const start = (ref: string) => afterStrip(after, named(ref));
     const touch = (ref: string) => touched.add(splitRef(ref)[0]);
+    const mint = (base: string) => {
+        const id = freeName(model, base, taken);
+        taken.add(id);
+        return id;
+    };
     for (const [i, op] of ops.entries()) {
         switch (op.op) {
             case 'node': {
                 const id = names.get(op.id)!;
-                lines.push(printOp({ ...op, id, sets: op.sets.map(([port, value]) => [port, wholeBlobs(model, value)]) }));
-                nodes.set(id, { kind: op.kind, sets: new Map(op.sets) });
+                say(printOp({ ...op, id, sets: op.sets.map(([port, value]) => [port, wholeBlobs(model, value)]) }));
                 touched.add(id);
                 break;
             }
             case 'wire': {
                 const to = end(op.to);
                 const from = start(op.from);
-                if (wires.get(to) === from) break;
-                if (wires.has(to)) lines.push(`unwire ${to}`);
-                wires.set(to, from);
-                lines.push(printOp({ op: 'wire', from, to }));
+                // What the edit itself wires there stays beside it.
+                const asked = new Set(ops.flatMap((one) => (one.op === 'wire' && end(one.to) === to ? [start(one.from)] : [])));
+                say(...wireLines(after, model.kinds, from, to, mint, (other) => asked.has(other)));
                 touch(to);
                 touch(from);
                 break;
             }
             case 'unwire': {
                 const to = end(op.to);
-                if (!wires.delete(to)) break;
-                lines.push(`unwire ${to}`);
-                touch(to);
+                const from = op.from && start(op.from);
+                const wires = from ? wiresInto(after, to).filter((wire) => wire.from === from).map((wire) => wire.to) : [to].filter((ref) => after.wires.has(ref));
+                for (const wire of wires) pull(`unwire ${wire}`);
+                if (wires.length) touch(to);
                 break;
             }
             case 'set':
-                lines.push(printOp({ op: 'set', ref: named(op.ref), value: wholeBlobs(model, op.value) }));
+                say(printOp({ op: 'set', ref: named(op.ref), value: wholeBlobs(model, op.value) }));
                 touch(named(op.ref));
                 break;
             case 'unset':
-                lines.push(printOp({ op: 'unset', ref: named(op.ref) }));
+                say(printOp({ op: 'unset', ref: named(op.ref) }));
                 touch(named(op.ref));
                 break;
-            case 'kind':
+            case 'kind': {
                 if (!model.kinds.has(op.kind)) return { refused: `there is no kind ${op.kind}${nearest(op.kind, model.kinds)}` };
+                const id = names.get(op.id) ?? op.id;
                 // The engine drops the wires that do not fit the new kind. One that a later line
                 // is about goes first, so that what that line asks for does not hang on it.
                 for (const later of ops.slice(i + 1)) {
                     if (later.op !== 'wire' && later.op !== 'unwire') continue;
-                    const to = named(later.to);
-                    const ends = wires.has(to) ? [to, wires.get(to)!].map((ref) => splitRef(ref)[0]) : [];
-                    if (!ends.includes(names.get(op.id) ?? op.id)) continue;
-                    wires.delete(to);
-                    lines.push(`unwire ${to}`);
+                    for (const wire of wiresInto(after, named(later.to))) if ([wire.to, named(later.to), wire.from].some((ref) => splitRef(ref)[0] === id)) pull(`unwire ${wire.to}`);
                 }
-                lines.push(printOp({ ...op, id: names.get(op.id) ?? op.id }));
-                touched.add(names.get(op.id) ?? op.id);
-                nodes.set(names.get(op.id) ?? op.id, { kind: op.kind, sets: nodes.get(names.get(op.id) ?? op.id)?.sets ?? new Map() });
+                say(printOp({ ...op, id }));
+                touched.add(id);
                 break;
+            }
             case 'del':
                 if (!model.patch.nodes.has(op.id)) return { refused: `there is no node ${op.id}` };
-                lines.push(...deleteLines(model, [op.id]));
-                for (const id of [op.id, ...stripsAfter(model.patch, op.id)]) nodes.delete(id);
-                for (const [to, from] of [...wires]) if (splitRef(to)[0] === op.id || splitRef(from)[0] === op.id) wires.delete(to);
+                pull(...deleteLines({ ...model, patch: after }, [op.id]));
                 break;
         }
     }
     for (const id of removed) touched.delete(id);
 
-    const added = [...names.values()];
-    const after: CoreDoc = { ...model.patch, nodes, wires };
+    const hidden = backstage(after);
+    const added = [...names.values()].filter((id) => !hidden.has(id));
     const { placed, pushed } = placeNew(model, after, added, place);
     for (const [id, at] of placed) lines.push(`layout node ${id} place x=${Math.round(at.x)} y=${Math.round(at.y)}`);
     if (placed.size || pushed.size) {
         // The others get the places they are seen at written too, or the next look at the patch would lay them out anew.
-        const there = new Map([...model.patch.nodes].filter(([id]) => nodes.has(id)));
+        const there = new Map([...model.patch.nodes].filter(([id]) => after.nodes.has(id)));
         const positions = new Map([...there.keys()].flatMap((id) => (place.placeOf(id) ? [[id, place.placeOf(id)!] as const] : [])));
         lines.push(...moveLines({ ...model, patch: { ...model.patch, nodes: there } }, { ...emptyOverlay(), positions }, pushed));
     }

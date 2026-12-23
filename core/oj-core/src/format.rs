@@ -65,14 +65,17 @@ pub(crate) fn decide(
     }
     for &i in order {
         for (o, port) in specs[i].outs.iter().enumerate() {
-            let supply: Vec<String> = match &port.follows {
-                Some(input) => {
-                    let at = specs[i].ins.iter().position(|p| p.name == *input);
-                    at.and_then(|at| found.ins[i][at].clone())
+            let supply: Vec<String> = match port.follows.is_empty() {
+                true => port.formats.clone(),
+                // The widest of the inputs it follows.
+                false => {
+                    let ins = specs[i].ins.iter().enumerate();
+                    ins.filter(|(_, p)| port.follows.contains(&p.name))
+                        .filter_map(|(at, _)| found.ins[i][at].clone())
+                        .max_by_key(|format| format.parse::<u8>().unwrap_or(0))
                         .into_iter()
                         .collect()
                 }
-                None => port.formats.clone(),
             };
             let takes = |reader: &(usize, usize)| &specs[reader.0].ins[reader.1].formats;
             let wanted = |format: &String| {

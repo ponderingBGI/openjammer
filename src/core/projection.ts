@@ -31,6 +31,7 @@ import { getNodeDefinition } from '../engine/registry';
 import { faceData, faceForKind, faceValues, facesForType, kindForFaceData, OLD_TYPES_AS_LIVE_KIND, ownedKeys, type FaceEntry } from './faces';
 import { formatNumber, parseConst, printConst, quoteText, splitRef, type CoreDoc, type Kind, type KindPort } from './protocol';
 import { backstage, stripsAfter, throughCables } from './backstage';
+import { jointsOf, tidyLines, wireLines } from './joins';
 import { CORE_DRIVEN_KEY, CORE_KIND_KEY, CORE_PLUGIN_PREFIX } from './nodeKeys';
 
 export { CORE_DRIVEN_KEY, CORE_KIND_KEY, CORE_PLUGIN_PREFIX };
@@ -708,14 +709,22 @@ export interface CoreClip {
 /** Copy nodes as they are now: what `taken()` in `canvas.js` takes. Null when none is a node. */
 export function takeCopy(model: CoreModel, overlay: CoreOverlay, ids: Iterable<string>): CoreClip | null {
     const nodes: CoreClip['nodes'] = [];
-    for (const id of ids) {
+    const chosen = new Set(ids);
+    // Two cables in a socket of a copy are two cables again: what adds them up comes along.
+    const joints = jointsOf(model.patch);
+    for (let more = true; more;) {
+        more = false;
+        for (const [id, to] of joints) if (!chosen.has(id) && chosen.has(splitRef(to)[0])) more = Boolean(chosen.add(id));
+    }
+    for (const id of chosen) {
         const node = model.patch.nodes.get(id);
         if (node) nodes.push({ id, kind: node.kind, sets: [...node.sets], at: { ...positionOf(model, overlay, id) } });
     }
     if (!nodes.length) return null;
     const copied = new Set(nodes.map((node) => node.id));
     const wires = [...model.patch.wires].filter(([to]) => copied.has(splitRef(to)[0])).map(([to, from]) => ({ from, to }));
-    const corner = { x: Math.min(...nodes.map((node) => node.at.x)), y: Math.min(...nodes.map((node) => node.at.y)) };
+    const seen = nodes.filter((node) => !joints.has(node.id));
+    const corner = { x: Math.min(...seen.map((node) => node.at.x)), y: Math.min(...seen.map((node) => node.at.y)) };
     return { nodes, wires, corner };
 }
 
@@ -738,6 +747,7 @@ export function againLines(
     const names = new Map<string, string>();
     const claimed = new Set(reserved);
     const lines: string[] = [];
+    const joints = jointsOf({ ...model.patch, nodes: new Map(clip.nodes.map((node) => [node.id, { kind: node.kind, sets: new Map(node.sets) }])), wires: new Map(clip.wires.map(({ from, to }) => [to, from])) });
     // A pasted keys.in is a new keyboard: the next free number, not the original's.
     const modes: number[] = [];
     for (const node of clip.nodes) {
@@ -745,6 +755,7 @@ export function againLines(
         claimed.add(name);
         names.set(node.id, name);
         lines.push([`node ${name} ${node.kind}`, ...node.sets.map(([port, value]) => `${port}=${value}`)].join(' '));
+        if (joints.has(node.id)) continue;
         const key = node.kind === KEYS_KIND ? newKeysMode(model, modes) : undefined;
         if (key !== undefined) modes.push(key);
         lines.push(`layout node ${name} place x=${round(node.at.x + dx)} y=${round(node.at.y + dy)}${key !== undefined ? ` key=${key}` : ''}`);
@@ -757,6 +768,9 @@ export function againLines(
         if (!names.has(source) && (!sameLevel || !model.patch.nodes.has(source))) continue;
         lines.push(`wire ${names.get(source) ?? source}.${output} -> ${names.get(target)}.${input}`);
     }
+    lines.push(...tidyLines(model.patch, lines, [...joints.keys()].map((id) => names.get(id)!)));
+    // What adds two cables up is nothing to choose.
+    for (const id of joints.keys()) names.delete(id);
     return { lines, names };
 }
 
@@ -809,9 +823,12 @@ export function kindForNewNode(type: NodeType, initialData: Readonly<Record<stri
     return kindForFaceData(first, merged) ?? { refused: `${getNodeDefinition(type).name} with these settings has no core kind` };
 }
 
-/** Wire an output into an input, replacing what was wired there. */
-export function connectLines(model: CoreModel, from: string, to: string): string[] {
-    return [...(model.patch.wires.has(to) ? [`unwire ${to}`] : []), `wire ${from} -> ${to}`];
+/**
+ * Wire an output into an input, beside the sounds or the notes that go in
+ * there already ({@link wireLines}), or in the place of a value.
+ */
+export function connectLines(model: CoreModel, from: string, to: string, reserved: ReadonlySet<string> = new Set()): string[] {
+    return wireLines(model.patch, model.kinds, from, to, (base) => freeName(model, base, reserved));
 }
 
 /** Remove nodes (and their places) and wires. Wires of removed nodes go with them. */

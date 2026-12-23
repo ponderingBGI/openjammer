@@ -78,6 +78,7 @@ import {
     type CoreOverlay,
 } from './projection';
 import { afterStrip, throughTrack } from './backstage';
+import { patchAfter, tidyLines, withJoints } from './joins';
 import { isOpLine, parseOp, quoteText, songOpGroups, splitRef } from './protocol';
 import { changedSince, describeThing, keepOnly, noteHolds, noteTaken, settle, touchedBy, unreadSince, unsettled, type GuardModel } from './coreUndoGuard';
 import {
@@ -722,6 +723,20 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
         useHistoryStore.getState().record(verbs, inverse, label, 'graph');
     };
 
+    /** `lines` with what they leave over of two cables in one socket taken away (`joins.ts`), at every level they edit. */
+    const tidied = (lines: string[]): string[] => {
+        const levels = new Map<string | null, string[]>();
+        for (const line of lines) {
+            const [, kind, op] = line.match(/^inside (\S+) (.+)$/) ?? [];
+            const level = kind ?? null;
+            levels.set(level, [...(levels.get(level) ?? []), op ?? line]);
+        }
+        return [...lines, ...[...levels].flatMap(([kind, ops]) => {
+            const patch = kind === null ? session.patch : session.insides.get(kind)?.patch;
+            return patch ? scopedLines(kind, tidyLines(patch, ops)) : [];
+        })];
+    };
+
     const pump = async () => {
         if (running) return;
         running = true;
@@ -729,7 +744,7 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
             while (queue.length) {
                 const item = queue[0]!;
                 item.started = true;
-                const asked = item.build();
+                const asked = item.each || item.history ? item.build() : tidied(item.build());
                 item.lines = asked;
                 const result: CoreEditResult = item.each
                     ? await editEach(item, asked, item.each)
@@ -1314,6 +1329,14 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
                 refuse('the Inputs panel hands signals in, the Outputs panel takes them out: drag from Inputs, or to Outputs');
                 return null;
             }
+            /** The cable's lines, once the one it takes the place of (`moved`) is pulled out. */
+            const cable = (level: Scope, moved?: string): string[] => {
+                const { patch } = level.model;
+                const pulled = moved && patch.wires.has(moved) ? [`unwire ${moved}`] : [];
+                pulled.push(...tidyLines(patch, pulled));
+                const taken = new Set([...reservedOf(levelOf(level)), ...patch.nodes.keys()]);
+                return [...pulled, ...connectLines({ ...level.model, patch: patchAfter(patch, pulled) }, from, to, taken)];
+            };
             const build = () => {
                 const level = scope(holder);
                 if (!level) return [];
@@ -1345,19 +1368,18 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
                     }
                     return [...before, ...lines, ...after];
                 }
-                const lines = connectLines(level.model, from, to);
-                if (replacingConnectionId && !replaced) {
-                    const local = holder === null ? replacingConnectionId : replacingConnectionId.slice(prefix.length);
-                    if (local !== to && level.model.patch.wires.has(local)) lines.unshift(`unwire ${local}`);
-                }
+                const lines = cable(level, replaced ? undefined : replacingConnectionId?.slice(prefix.length));
                 // An input listens to one thing: a port of the group leading to it lets go of it.
                 if (kind) before.push(...dropLeadLines(model(), session.insides, kind, (side, _port, lead) => side === 'in' && lead === to));
                 return [...before, ...scopedLines(level.kind, lines)];
             };
+            const level = scope(holder);
+            // Where the cable's own wire ends: in the socket, or in what adds it to those that are there.
+            const end = level && cable(level, replacingConnectionId?.slice(prefix.length)).map((line) => line.split(' -> ')).find(([wire]) => wire === `wire ${from}`)?.[1];
             enqueue({ build, record: true, label: 'Connect' });
             if (source.local === PANEL_IN) return leadConnectionId(prefix, 'in', sourcePortId, to);
             if (target.local === PANEL_OUT) return leadConnectionId(prefix, 'out', targetPortId);
-            return `${prefix}${to}`;
+            return `${prefix}${end ?? to}`;
         },
         reconnectConnection: (connectionId, sourceNodeId, sourcePortId, targetNodeId, targetPortId) => {
             return replacement.addConnection(sourceNodeId, sourcePortId, targetNodeId, targetPortId, connectionId);
@@ -1608,7 +1630,7 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
             let made = false;
             enqueue({
                 // Each member keeps where it is seen: the group's places come from theirs.
-                build: () => [...moveLines(model(), overlay, new Map()), `group ${kind} ${id} ${chosen.join(' ')}`],
+                build: () => [...moveLines(model(), overlay, new Map()), `group ${kind} ${id} ${withJoints(session.patch, chosen).join(' ')}`],
                 record: true,
                 label: 'Group',
                 after: (ok) => {
