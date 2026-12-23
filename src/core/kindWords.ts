@@ -8,7 +8,6 @@
 import { INSTRUMENT_DEFINITIONS } from '../audio/instrumentCatalog';
 import type { Action, ActionCtx } from '../store/commandRegistry';
 import { familyOf } from './coreInstruments';
-import { BEGIN_WITH } from './kindActions';
 import { VOICE_FAMILIES } from './liveFaces';
 
 /** By kind, separated by commas: a word can be two. */
@@ -99,23 +98,26 @@ const FAMILY_WORDS: Readonly<Record<string, string>> = {
     Pad: 'pads, choir, ambient',
 };
 
+/** The action that adds an instrument, by its family. */
+export const instrumentActionId = (family: number) => `node.add.instrument.${family}`;
+
 /**
  * One action per instrument the engine plays by itself, named after it: "Add
  * Piano". Found by the name of every instrument the catalogue has that it
- * stands for ("trumpet" is Brass). The ones music
- * begins with are offered first too (`BEGIN_WITH`). Its first family, plain
- * synth keys, is what the kind itself adds.
+ * stands for ("trumpet" is Brass). Its first family, plain synth keys, is what
+ * the kind itself adds.
  */
 export function instrumentActions(add: (kind: string, sets: ReadonlyMap<string, number>, ctx?: ActionCtx) => void): Action[] {
     const played = VOICE_FAMILIES.map((): string[] => []);
     for (const definition of INSTRUMENT_DEFINITIONS) played[familyOf(definition)]!.push(definition.name.toLowerCase());
     return VOICE_FAMILIES.map((name, family): Action => ({
-        id: `node.add.instrument.${family}`,
+        id: instrumentActionId(family),
+        kind: VOICE,
         title: `Add ${name}`,
         group: 'Instruments',
         aka: [...listed(FAMILY_WORDS[name] ?? name), ...played[family]!],
         targets: ['global', 'canvasPoint', 'selection'],
-        surfaces: BEGIN_WITH.includes(`node.add.instrument.${family}`) ? ['palette', 'menu'] : ['palette'],
+        surfaces: ['palette'],
         run: (ctx) => add(VOICE, new Map([['family', family]]), ctx),
     })).slice(1);
 }

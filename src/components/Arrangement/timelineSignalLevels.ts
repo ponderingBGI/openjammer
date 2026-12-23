@@ -2,7 +2,7 @@ import { registerTimelineFrameWriter } from './sharedAnimationFrame';
 
 /**
  * Where the timeline's levels come from: something that hands every level it
- * knows, keyed by node or track (and `__master__` for the whole), each time
+ * knows, keyed by node or track, each time
  * they change, until the function it returns is called.
  */
 export type TimelineLevelSource = (deliver: (levels: ReadonlyMap<string, number>) => void) => () => void;

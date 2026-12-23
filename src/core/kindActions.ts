@@ -54,20 +54,8 @@ const rank = (kind: string) => {
     return at < 0 ? order.length : at;
 };
 
-/**
- * What music begins with, in the order it is offered: also from an add-on that
- * is not on yet, which comes along when it is chosen. A family of the plain
- * voice (`instrumentActions`) is offered by its own name.
- */
-export const BEGIN_WITH: readonly string[] = [
-    'node.add.instrument.1', // Piano
-    kindActionId('audio.drums'), kindActionId('audio.poly'),
-    'node.add.instrument.7', // Bass
-    ...['audio.string', 'audio.in', 'audio.sampler', 'audio.looper', 'note.steps', 'audio.reverb', 'audio.delay', 'keys.in', 'audio.out'].map(kindActionId),
-];
-
-/** Found by name, and not offered before a word is typed: tools of who builds nodes, and what the app puts in by itself. */
-const BY_NAME_ONLY: ReadonlySet<string> = new Set(['ctl.print', 'ctl.probe', 'audio.mono', 'audio.widen', 'timeline.track']);
+/** The timeline makes its own tracks. */
+const TRACK = 'timeline.track';
 
 /** Whether a kind can go on a sound wire: it takes a sound in and gives one out, and is no instrument. */
 export const goesOnAWire = (kind: Kind): boolean => !kind.plugin?.instrument && [kind.in, kind.out].every((ports) => ports.some((port) => port.flow === 'stream'));
@@ -80,7 +68,8 @@ const shipped = (kind: Kind) => Boolean(kind.comfyui && !kind.comfyui.file);
  * by name. `add` runs with the surface's context (the clicked canvas point).
  * One that another replaced is not offered.
  * A kind of an add-on that is not on (`on`) is found by searching and is in no
- * menu, but for what music begins with: choosing it adds it.
+ * menu: choosing it adds it. So are the parts every patch is made of, which
+ * come with the app: few people look for a gain.
  */
 export function kindActions(kinds: Iterable<Kind>, add: (kind: string, ctx?: ActionCtx) => void, on: (kind: Kind) => boolean = () => true): Action[] {
     // Two cables in one socket add up by themselves: what does it is no card to pick.
@@ -89,12 +78,13 @@ export function kindActions(kinds: Iterable<Kind>, add: (kind: string, ctx?: Act
         const group = kindGroup(kind.id);
         return {
             id: kindActionId(kind.id),
+            kind: kind.id,
             title: `Add ${kindTitle(kind)}`,
             group,
             keywords: [...(shipped(kind) ? [] : [kind.id, kindPrefix(kind.id)]), ...(kind.plugin ? [kind.plugin.name, kind.plugin.vendor, 'plugin', ...(kind.plugin.features ?? [])] : []), ...(kind.comfyui && !shipped(kind) ? ['comfyui', 'workflow'] : []), ...kind.in.map((port) => port.name), ...kind.out.map((port) => port.name), 'add', 'node', 'create'],
             aka: wordsForKind(kind.id),
             targets: ['global', 'canvasPoint', 'selection'],
-            surfaces: !BY_NAME_ONLY.has(kind.id) && (on(kind) || BEGIN_WITH.includes(kindActionId(kind.id))) ? ['palette', 'menu'] : ['palette'],
+            surfaces: on(kind) && kind.addon !== 'core' && kind.id !== TRACK ? ['palette', 'menu'] : ['palette'],
             run: (ctx) => add(kind.id, ctx),
         };
     });
