@@ -5,7 +5,8 @@
  */
 
 import { describe, expect, it } from 'vitest';
-import { logText, readLog, stampsOf } from '../webLog';
+import { namedBlobs } from '../webBlobs';
+import { insidesText, logText, readLog, stampsOf } from '../webLog';
 import { ProjectSaving, ProjectWriter, byteLength, chooseProject, exampleProjectName, projectFromExample, readStart, startText, type ChooseOptions, type SaveState } from '../webProjects';
 import { cleanName, isProjectId, newProjectId, type ProjectStorage } from '../webStorage';
 import { memory } from './memoryStorage';
@@ -25,6 +26,20 @@ describe('the log', () => {
         expect(readLog(`${text}p 3@p set a.b`)).toEqual(readLog(text));
         expect(readLog(`x what\n${text}`)).toEqual(readLog(text));
         expect(readLog('')).toEqual({ patch: [], layout: [] });
+    });
+
+    it('keeps the project’s own kinds, each before the nodes of it', () => {
+        const stamped = stampsOf(['own group.1', 'own group.1 node a audio.saw', 'stamped 1@p node g group.1', 'ok']);
+        const text = logText(stamped);
+        expect(text).toBe('k group.1\nk group.1 node a audio.saw\np 1@p node g group.1\n');
+        expect(readLog(text)).toEqual({ patch: ['1@p node g group.1'], layout: [], own: ['group.1', 'group.1 node a audio.saw'] });
+    });
+
+    it('finds the sounds a group names inside', () => {
+        const hash = 'a'.repeat(64);
+        const own = `group.1\ngroup.1 in level value number -> s.level\ngroup.1 node s audio.sample sample=blob:${hash}:kick.wav\ngroup.1 layout node s place x=1 y=2\n`;
+        expect(insidesText(own)).toBe(`node group.1/s audio.sample sample=blob:${hash}:kick.wav\n`);
+        expect([...namedBlobs(insidesText(own)).keys()]).toEqual([hash]);
     });
 
     it('counts bytes as UTF-8', () => {
@@ -100,6 +115,9 @@ describe('chooseProject', () => {
         expect(readStart('{"patch":1}')).toBeNull();
         expect(readStart('not json')).toBeNull();
         expect(readStart(startText({ patch: '', layout: '', summary: 'x'.repeat(99) }))?.summary).toHaveLength(40);
+        // Of the groups, only requests that make them.
+        const groups = ['group group.1 g a b', 'layout set g.x 4', 'own load', 'group group.2 h\nload'];
+        expect(readStart(startText({ patch: '', layout: '', summary: 'Imported', groups }))?.groups).toEqual(groups.slice(0, 2));
     });
 
     it('makes a first project of the example, and remembers it', async () => {

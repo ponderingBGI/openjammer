@@ -8,11 +8,14 @@
  *
  * What `oj-web` answers by itself is passed through (`patch`, `layout`,
  * `check`, `kinds`, ops, `watch`, `song`, `transport`, `record`, `time`);
+ * and so is what is inside a group (`inside <kind>`, `inside <kind> layout`);
  * `pixels` is answered with the picture in the line, as a served engine
  * answers it, from the bytes `oj-web` holds aside.
  * What a served engine tells every client of an edit (`op`, `layout`,
  * `song`) is told here as the engine takes it, and so is what its transports
- * and its recording do (`transport`, `record`, `took`). What it does not do
+ * and its recording do (`transport`, `record`, `took`). `group`, `ungroup`
+ * and a change `inside` a group come back from the engine with what to tell
+ * and what to keep, and go out as a served engine's do. What it does not do
  * in a page (files, devices, plugins, renders, ...) is refused with a reason,
  * as a served engine refuses what it cannot do, so each part of the
  * interface says so in its own place.
@@ -49,7 +52,7 @@ export interface Door {
 }
 
 import { splitSongOps } from '../protocol';
-import { stampsOf, type Stamped } from './webLog';
+import { insidesText, stampsOf, type Stamped } from './webLog';
 import { base64, shrinkPicture } from './webPixels';
 import type { BlobAnswer, BlobContext } from './webBlobs';
 import type { DecodedSound } from './webEngine';
@@ -77,7 +80,7 @@ export const RECORDING = 'recording: stop recording first';
 export interface HubOptions {
     /** The project is open in another tab: every edit is refused. */
     readOnly?: boolean;
-    /** The stamped lines of each edit taken, and the ops of the song, to be kept in the project's log. */
+    /** The stamped lines of each edit taken, the ops of the song, and the changes of the project's own kinds, to be kept in the project's log. */
     keep?: (stamped: Stamped) => void;
     /** Runs after each edit taken. */
     edited?: () => void;
@@ -119,24 +122,27 @@ export function soundsOf(engine: Engine): string[] {
     return missingIn(engine.say('missing'), 'sound');
 }
 
-/** An edit that takes something away, which the version history keeps the project from before. */
-const DESTRUCTIVE = /^(del|kind) /;
+/** An edit that takes something away, in the patch or inside a group, which the version history keeps the project from before. */
+const DESTRUCTIVE = /^(inside \S+ )?(del|kind|remove) /;
 
-/** The patch, its layout and its song as text the engine loads: its `is` and `at` lines with their word taken off. */
-export function snapshotOf(engine: Engine): { patch: string; layout: string; song: string } {
+/** The patch, its layout, its song and the project's own kinds as text the engine loads: its `is`, `at` and `own` lines with their word taken off. */
+export function snapshotOf(engine: Engine): { patch: string; layout: string; song: string; own: string } {
     const text = (answer: string, word: string) =>
         answer
             .split('\n')
             .filter((l) => l.startsWith(`${word} `))
             .map((l) => `${l.slice(word.length + 1)}\n`)
             .join('');
-    return { patch: text(engine.say('patch'), 'is'), layout: text(engine.say('layout'), 'at'), song: text(engine.say('song'), 'at') };
+    return { patch: text(engine.say('patch'), 'is'), layout: text(engine.say('layout'), 'at'), song: text(engine.say('song'), 'at'), own: text(engine.say('own'), 'own') };
 }
 
 /** What the engine's answer to `takes` and `news` says, to tell every client: its lines but the last. */
 const NEWS = /^(transport|record|took|song|problem) /;
 
 const isStamp = (line: string) => line.startsWith('stamped ') || line.startsWith('layout stamped ');
+
+/** What a change of groups says to tell every client, as it is. */
+const GROUPED = /^(op|layout|inside|kinds changed|problem) /;
 
 interface Client {
     send(text: string): void;
@@ -325,9 +331,9 @@ export class WebHub {
 
     private answerAside(client: Client, line: string, aside: NonNullable<HubOptions['aside']>): void {
         client.busy = true;
-        // What the song names counts as named: its sounds are listed, fetched and kept as the patch's are.
+        // What the song and the groups name counts as named: those sounds are listed, fetched and kept as the patch's are.
         const snapshot = snapshotOf(this.engine);
-        const context: BlobContext = { patch: snapshot.patch + snapshot.song, lacking: lackingOf(this.engine) };
+        const context: BlobContext = { patch: snapshot.patch + insidesText(snapshot.own) + snapshot.song, lacking: lackingOf(this.engine) };
         aside(line, context)
             .then((answer) => {
                 let text = answer.text;
@@ -399,6 +405,13 @@ export class WebHub {
             case 'kinds':
                 if (words.length === 1) return this.kinds();
                 break;
+            case 'inside':
+                // `inside <kind>` and `inside <kind> layout` read; anything after is a change.
+                if (words.length === 2 || (words.length === 3 && words[2] === 'layout')) return this.engine.say(line);
+                return this.regroup(line);
+            case 'group':
+            case 'ungroup':
+                return this.regroup(line);
             case 'watch':
                 if (words.length === 2) return this.watch(client, words[1]!);
                 break;
@@ -451,8 +464,37 @@ export class WebHub {
             else if (!isStamp(said)) answer.push(said);
         }
         this.took(lines);
-        if (line.includes('blob:')) this.lookForLacking();
+        // A node of a group brings what is inside it: its sounds may have left the engine with the last one.
+        if (line.includes('blob:') || (!layout && this.ofOwnKind(line))) this.lookForLacking();
         return [...answer, 'ok'].join('\n');
+    }
+
+    /** Whether an op brings a node of a kind of the project (a group) into the patch. */
+    private ofOwnKind(op: string): boolean {
+        const [word, , kind] = op.split(/\s+/);
+        return (word === 'node' || word === 'kind') && this.ownKinds().has(kind ?? '');
+    }
+
+    /** The kinds of the project: every other kind came with the page. */
+    private ownKinds(): Set<string> {
+        const { lines } = body(this.engine.say('own'));
+        return new Set(lines.filter((l) => l.startsWith('own ')).map((l) => l.split(' ', 2)[1]!));
+    }
+
+    /**
+     * `group`, `ungroup`, or a change `inside` a group: one edit, all or
+     * none. The engine says what to tell every client, in order, and what to
+     * keep; the answer keeps the `undo` lines.
+     */
+    private regroup(line: string): string {
+        if (this.options.readOnly) return refusal(READ_ONLY);
+        if (DESTRUCTIVE.test(line)) this.options.before?.();
+        const { lines, ok } = body(this.engine.say(line));
+        if (!ok) return [...lines, 'refused'].join('\n');
+        for (const said of lines) if (!isStamp(said) && GROUPED.test(said)) this.tellAll(said);
+        this.took(lines);
+        this.lookForLacking();
+        return [...lines.filter((l) => l.startsWith('undo ')), 'ok'].join('\n');
     }
 
     /** An op of the song: told to every client as `song <op>` and kept, as a served engine keeps it in the song file. */
@@ -548,20 +590,29 @@ export class WebHub {
     }
 
     /**
-     * Put the patch, its layout and its song back as a version holds them, as one edit:
-     * the engine stamps what changed, and every client is told to read the
-     * patch again (`reloaded`). Returns why it could not, or null: refused
+     * Put the patch, its layout, its song and the groups it uses back as a
+     * version holds them, as one edit: the engine stamps what changed, and
+     * every client is told to read the patch again (`reloaded`). A group the
+     * version does not know stays among the kinds, as `ungroup` leaves it. Returns why it could not, or null: refused
      * while the song records, a pass it recorded is still open, or one went
      * into the song after the last snapshot was asked for.
      */
-    restore(patch: string, layout: string, song = ''): string | null {
+    restore(patch: string, layout: string, song = '', own = ''): string | null {
         if (this.options.readOnly) return READ_ONLY;
         // A pass still open would go into the song put back, as notes it never had;
         // one that went in after the last snapshot is in no version yet, so the step back is asked again.
         if (this.taking() || this.landed) return RECORDING;
+        // The groups before the nodes of them, and as they were again when the patch does not load.
+        const held = own ? snapshotOf(this.engine).own : '';
+        const grouped = own ? body(this.engine.say(`own load\n${own}`)).lines : [];
         const loaded = this.engine.say(`load\n${patch}`);
         const lines = loaded.split('\n');
-        if (lines[lines.length - 1] !== 'ok') return lines.filter((l) => l.startsWith('why ')).map((l) => l.slice(4)).join('; ') || 'the engine refused it';
+        if (lines[lines.length - 1] !== 'ok') {
+            if (held) grouped.push(...body(this.engine.say(`own load\n${held}`)).lines);
+            if (grouped.length) this.took(grouped);
+            return lines.filter((l) => l.startsWith('why ')).map((l) => l.slice(4)).join('; ') || 'the engine refused it';
+        }
+        lines.push(...grouped);
         const placed = this.engine.say(`layout load\n${layout}`).split('\n');
         // A layout that no longer fits is left as it is: the canvas places what has no place.
         if (placed[placed.length - 1] === 'ok') lines.push(...placed);
@@ -571,6 +622,8 @@ export class WebHub {
         if (ops.length) this.options.keep?.({ patch: [], layout: [], song: ops });
         this.took(lines);
         this.lookForLacking();
+        // The kinds are read again before the nodes of them.
+        for (const said of grouped) if (said.startsWith('kinds changed ')) this.tellAll(said);
         this.tellAll('reloaded');
         if (ops.length) this.tellAll('song reloaded');
         return null;
@@ -579,15 +632,17 @@ export class WebHub {
     /** An edit was taken: its stamps go to be kept, and whoever follows edits hears of it. */
     private took(lines: readonly string[]): void {
         const stamped = stampsOf(lines);
-        if (stamped.patch.length || stamped.layout.length) this.options.keep?.(stamped);
+        if (stamped.patch.length || stamped.layout.length || stamped.own) this.options.keep?.(stamped);
         this.options.edited?.();
     }
 
-    /** The kinds as a served engine says them. Every kind in a page came with it, so each is shipped. */
+    /** The kinds as a served engine says them. Every kind in a page came with it, so each is shipped, but the project's own (its groups). */
     private kinds(): string {
         const { lines, ok } = body(this.engine.say('kinds'));
         if (!ok) return [...lines, 'refused'].join('\n');
-        return [...lines.map((l) => (l.startsWith('kind {') && l.endsWith('}') ? `${l.slice(0, -1)},"shipped":true}` : l)), 'ok'].join('\n');
+        const own = this.ownKinds();
+        const shipped = (l: string) => l.startsWith('kind {') && l.endsWith('}') && !own.has(/"id":"([^"]*)"/.exec(l)?.[1] ?? '');
+        return [...lines.map((l) => (shipped(l) ? `${l.slice(0, -1)},"shipped":true}` : l)), 'ok'].join('\n');
     }
 
     /**

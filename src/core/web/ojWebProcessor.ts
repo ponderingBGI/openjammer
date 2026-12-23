@@ -15,8 +15,8 @@
  *   { type: 'boot', engine, kinds, start, peer, readOnly, word, latencyMs }
  *   { type: 'connect', port }    a client's port; its lines go through a door
  *   { type: 'sound', running, latencyMs }
- *   { type: 'snapshot', ask, render? }    the patch, layout and song now, for a version, or for a render (kept by no version)
- *   { type: 'restore', ask, patch, layout, song }    go back to a version, as an edit
+ *   { type: 'snapshot', ask, render? }    the patch, layout, song and own kinds now, for a version, or for a render (kept by no version)
+ *   { type: 'restore', ask, patch, layout, song, own }    go back to a version, as an edit
  *   { type: 'give', hash, bytes }    a blob's bytes the patch names, from the project's files
  *   { type: 'answered', ask, answer }    the answer to an `aside` request
  *   { type: 'decoded', hash, sound | why }    a sound the song plays, decoded off this thread
@@ -25,8 +25,8 @@
  *                                `failed` also comes later, once, if the engine stops (a trap):
  *                                from then on every block is silence, every request is refused
  *                                with why, and every question asked of it is answered with `why`
- *   { type: 'keep', stamped }    an edit's stamped lines, or ops of the song, to append to the project's log
- *   { type: 'snapshot', ask, patch, layout, song }    the answer to `snapshot`; with
+ *   { type: 'keep', stamped }    an edit's stamped lines, ops of the song, or changes of the project's own kinds, to append to the project's log
+ *   { type: 'snapshot', ask, patch, layout, song, own }    the answer to `snapshot`; with
  *                                no `ask`, the project just before a destructive edit
  *   { type: 'restored', ask, why }    the answer to `restore`; `why` is null when it was done
  *   { type: 'snapshot', ask, why }    `snapshot` asked of an engine that is not up or stopped
@@ -67,7 +67,7 @@ type Message =
     | { type: 'connect'; port: MessagePort }
     | { type: 'sound'; running: boolean; latencyMs: number }
     | { type: 'snapshot'; ask: number; render?: boolean }
-    | { type: 'restore'; ask: number; patch: string; layout: string; song?: string }
+    | { type: 'restore'; ask: number; patch: string; layout: string; song?: string; own?: string }
     | { type: 'give'; hash: string; bytes: Uint8Array }
     | { type: 'answered'; ask: number; answer: BlobAnswer }
     | { type: 'decoded'; hash: string; sound?: DecodedSound; why?: string };
@@ -141,7 +141,7 @@ class OjWebProcessor extends scope.AudioWorkletProcessor {
             this.asked.get(data.ask)?.(data.answer);
             this.asked.delete(data.ask);
         } else if (data.type === 'restore') {
-            const why = this.why ?? (this.hub ? this.hub.restore(data.patch, data.layout, data.song ?? '') : 'the engine is not up');
+            const why = this.why ?? (this.hub ? this.hub.restore(data.patch, data.layout, data.song ?? '', data.own ?? '') : 'the engine is not up');
             this.port.postMessage({ type: 'restored', ask: data.ask, why });
         }
     }

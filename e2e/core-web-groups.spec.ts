@@ -1,0 +1,127 @@
+import { existsSync } from 'node:fs';
+import { join } from 'node:path';
+import type { Page } from '@playwright/test';
+import { expect, test } from './helpers/coreTest';
+
+/**
+ * Groups in a page with no engine on the computer (`?core=web`): two nodes
+ * made one, gone into, changed inside and heard, left, and all of it there
+ * after a reload; then undone, the group going from under the person inside
+ * it. The steps with every port and lead are `webGroups.integration.test.ts`.
+ */
+
+const STAGED = join(import.meta.dirname, '..', 'public', 'core-web', 'index.json');
+test.skip(!existsSync(STAGED), 'the engine for a page is not staged: run `bun run build:core-web`');
+
+const node = (page: Page, id: string) => page.locator(`[data-canvas-node-root="${id}"]`);
+
+/** How loud the engine's node plays now: the loudest of a few blocks, read off an analyser beside it. */
+const loudness = (page: Page) =>
+    page.evaluate(async () => {
+        const web = (window as unknown as { __ojWebCore: { context: AudioContext; node: AudioWorkletNode; analyser?: AnalyserNode } }).__ojWebCore;
+        if (!web.analyser) {
+            web.analyser = web.context.createAnalyser();
+            web.node.connect(web.analyser);
+        }
+        const samples = new Float32Array(web.analyser.fftSize);
+        let most = 0;
+        for (let i = 0; i < 5; i++) {
+            await new Promise((resolve) => setTimeout(resolve, 60));
+            web.analyser.getFloatTimeDomainData(samples);
+            for (const sample of samples) most = Math.max(most, Math.abs(sample));
+        }
+        return most;
+    });
+
+type Read = { lines: Array<{ head: string; rest: string }> };
+
+/** What the engine holds inside a group's kind, a line each. */
+const inside = (page: Page, kind: string) =>
+    page.evaluate(
+        (request) =>
+            (window as unknown as { __ojCore: { session: { request(line: string): Promise<Read> } } }).__ojCore.session.request(request).then((answer) => answer.lines.map((line) => line.rest)),
+        `inside ${kind}`,
+    );
+
+/** Every edit is answered and on disk, and none was refused. */
+const saved = async (page: Page) =>
+    expect(await page.evaluate(() => (window as unknown as { __ojWebCore: { saved(): Promise<unknown> } }).__ojWebCore.saved())).toEqual({ refused: [], written: true });
+
+const header = (page: Page, id: string) => node(page, id).locator('.oj-node__title').first();
+
+/** The saw and the filter made a group, from the menu on them. */
+async function groupTwo(page: Page) {
+    await header(page, 'osc').click();
+    await header(page, 'lp').click({ modifiers: ['Shift'] });
+    await header(page, 'lp').click({ button: 'right' });
+    await page.getByRole('menuitem', { name: 'Groups' }).click();
+    await page.getByRole('menuitem', { name: 'Group selection' }).click();
+}
+
+test('two nodes are made a group, gone into, changed inside, left, kept across a reload, and undone', async ({ page }, testInfo) => {
+    const errors: string[] = [];
+    page.on('pageerror', (error) => errors.push(error.message));
+    await page.goto('/?core=web');
+    for (const id of ['lfo', 'sweep', 'osc', 'lp', 'out']) await expect(node(page, id)).toBeVisible({ timeout: 30_000 });
+    await page.locator('body').click({ position: { x: 700, y: 700 } });
+    await expect.poll(() => loudness(page), { timeout: 10_000 }).toBeGreaterThan(0.01);
+
+    // Grouped from the menu on the two: one card in their place, and it still plays.
+    await groupTwo(page);
+    await expect(node(page, 'group')).toBeVisible();
+    await expect(node(page, 'group')).toContainText('2 INSIDE');
+    await expect(node(page, 'osc')).toHaveCount(0);
+    await expect.poll(() => loudness(page), { timeout: 10_000 }).toBeGreaterThan(0.01);
+    await page.screenshot({ path: testInfo.outputPath('grouped.png') });
+
+    // Inside: the two as they were, between the group's inputs and outputs. The saw all the way down is heard.
+    await header(page, 'group').click();
+    await page.keyboard.press('e');
+    await expect(node(page, 'group/osc')).toBeVisible();
+    await expect(node(page, 'group/lp')).toBeVisible();
+    await expect(node(page, 'out')).toHaveCount(0);
+    await page.screenshot({ path: testInfo.outputPath('inside.png') });
+    const level = node(page, 'group/osc').getByRole('slider', { name: 'level' });
+    await level.focus();
+    await level.press('Home');
+    await expect.poll(async () => (await inside(page, 'group.1')).find((line) => line.startsWith('node osc '))).toContain('level=0');
+    await expect.poll(() => loudness(page), { timeout: 10_000 }).toBeLessThan(0.001);
+
+    // Out again, and a reload: the group, and what was changed in it, are there.
+    await level.blur();
+    await page.keyboard.press('q');
+    await expect(node(page, 'out')).toBeVisible();
+    await expect(node(page, 'group/osc')).toHaveCount(0);
+    const held = await inside(page, 'group.1');
+    await saved(page);
+    await page.reload();
+    await expect(node(page, 'group')).toContainText('2 INSIDE', { timeout: 30_000 });
+    expect(await inside(page, 'group.1')).toEqual(held);
+
+    // The group that came back is changed like any other, and undo takes the change back from inside it.
+    await header(page, 'group').click();
+    await page.keyboard.press('e');
+    await level.focus();
+    await level.press('End');
+    await expect.poll(async () => (await inside(page, 'group.1')).find((line) => line.startsWith('node osc '))).toContain('level=1');
+    await level.blur();
+    await page.keyboard.press('Control+z');
+    await expect.poll(() => inside(page, 'group.1')).toEqual(held);
+    expect(errors).toEqual([]);
+});
+
+test('undoing the group from inside it brings its nodes back and the person out', async ({ page }) => {
+    await page.goto('/?core=web');
+    for (const id of ['osc', 'lp', 'out']) await expect(node(page, id)).toBeVisible({ timeout: 30_000 });
+    await groupTwo(page);
+    await header(page, 'group').click();
+    await page.keyboard.press('e');
+    await expect(node(page, 'group/osc')).toBeVisible();
+    await page.keyboard.press('Control+z');
+    for (const id of ['lfo', 'sweep', 'osc', 'lp', 'out']) await expect(node(page, id)).toBeVisible();
+    await expect(node(page, 'group')).toHaveCount(0);
+    await saved(page);
+    await page.reload();
+    await expect(node(page, 'osc')).toBeVisible({ timeout: 30_000 });
+    await expect(node(page, 'group')).toHaveCount(0);
+});

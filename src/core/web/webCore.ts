@@ -15,7 +15,7 @@ import processorUrl from './ojWebProcessor.ts?worker&url';
 import { loadBundle, loadExample, type WebBundle } from './webAssets';
 import { portSocketFactory } from './portSocket';
 import type { SocketFactory } from '../CoreSession';
-import type { Stamped } from './webLog';
+import { insidesText, type Stamped } from './webLog';
 import { ProjectSaving, ProjectWriter, chooseProject, lockProject, projectFromExample, rememberProject, rememberedProject, spillProject, spilledProject, unspillProject, type ProjectChoice, type SaveState } from './webProjects';
 import { useWebProject } from './webProjectStore';
 import { opfsStorage, type ProjectMeta } from './webStorage';
@@ -220,7 +220,7 @@ export async function startWebCore(example = FIRST_EXAMPLE, before?: BeforeOpen)
                 keeper?.edited(said.stamped.song?.length ? songStart.take() : undefined);
             } else if (said.type === 'snapshot' && said.patch !== undefined && said.layout !== undefined) {
                 // The project just before a destructive edit.
-                void keeper?.before({ patch: said.patch, layout: said.layout, song: said.song ?? '', at: writer?.accepted ?? 0 }).catch(() => undefined);
+                void keeper?.before({ patch: said.patch, layout: said.layout, song: said.song ?? '', own: said.own ?? '', at: writer?.accepted ?? 0 }).catch(() => undefined);
             } else if (said.type === 'lacking' && said.hashes) {
                 void give(said.hashes);
             } else if (said.type === 'sounds' && said.hashes) {
@@ -271,14 +271,14 @@ export async function startWebCore(example = FIRST_EXAMPLE, before?: BeforeOpen)
             const said = await ask({ type: 'snapshot', render: true });
             // As for a version: an engine that stopped gives no snapshot, and nothing is rendered of nothing.
             if (said.patch === undefined) throw new Error(said.why ?? 'the engine gave no snapshot');
-            return { patch: said.patch, song: said.song ?? '' };
+            return { patch: said.patch, song: said.song ?? '', own: said.own ?? '' };
         },
         bytes: (hash) => desk.bytes(hash),
     });
     // Once the project as it opened is a version, a sound no version, the patch nor the library names is let go.
     void keeper
         ?.opened(project.firstSummary)
-        .then(() => desk.collect(keeper.list().map((v) => v.patch + (v.song ?? ''))))
+        .then(() => desk.collect(keeper.list().map((v) => v.patch + insidesText(v.own ?? '') + (v.song ?? ''))))
         .catch(() => undefined);
     // For a browser test: the page's audio and the engine's node, to listen to what it plays,
     // and `saved`, to know that what the page shows is the engine's and on disk.
@@ -343,6 +343,7 @@ interface Said {
     patch?: string;
     layout?: string;
     song?: string;
+    own?: string;
     why?: string | null;
     line?: string;
     context?: BlobContext;
@@ -367,13 +368,15 @@ function makeKeeper(
             const said = await ask({ type: 'snapshot' });
             // No snapshot from an engine that stopped: no version is taken of nothing.
             if (said.patch === undefined || said.layout === undefined) throw new Error(said.why ?? 'the engine gave no snapshot');
-            return { patch: said.patch, layout: said.layout, song: said.song ?? '', at: writer.accepted };
+            return { patch: said.patch, layout: said.layout, song: said.song ?? '', own: said.own ?? '', at: writer.accepted };
         },
         async restore(snapshot: Snapshot) {
             // A version from before songs were kept had none.
             const song = snapshot.song ?? '';
-            await giveFor(snapshot.patch + song);
-            const said = await ask({ type: 'restore', patch: snapshot.patch, layout: snapshot.layout, song });
+            // One from before groups has none, and leaves those there are.
+            const own = snapshot.own ?? '';
+            await giveFor(snapshot.patch + insidesText(own) + song);
+            const said = await ask({ type: 'restore', patch: snapshot.patch, layout: snapshot.layout, song, own });
             if (said.why) throw new Error(said.why);
         },
         persist: async (text) => {

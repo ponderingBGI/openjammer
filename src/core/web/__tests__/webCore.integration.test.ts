@@ -550,7 +550,12 @@ describe.skipIf(skip)('the sounds of a project in a page', () => {
         const { engine, booted } = await bootEngine(choice.start, 'page-f');
         // What the page cannot run (kinds that reach the network, plugins) is said, the rest runs.
         expect(booted.running).toBe(true);
-        expect(snapshotOf(engine).patch).toContain(`blob:${hash}`);
+        expect(snapshotOf(engine).patch + snapshotOf(engine).own).toContain(`blob:${hash}`);
+        // Its old container is a group again, with what was in it inside, and is kept so.
+        expect(booted.problems.filter((p) => p.includes('group'))).toEqual([]);
+        expect(snapshotOf(engine).patch).toMatch(/^node \S+ group\.1\b/m);
+        expect(snapshotOf(engine).own).toMatch(/^group\.1 node /m);
+        expect(booted.stamped.own?.length).toBeGreaterThan(1);
         const desk = new BlobDesk(world.storage, meta.id, true, () => {});
         await desk.open();
         for (const lacking of lackingOf(engine)) expect(engine.give(lacking, (await desk.bytes(lacking))!)).toBe('ok');

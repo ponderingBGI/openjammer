@@ -104,7 +104,7 @@ export async function chooseProject(options: ChooseOptions): Promise<ProjectChoi
         if (!log) {
             const made = readStart(await storage.readNote(meta.id, 'start.json'));
             if (made) {
-                choice.start = { patch: made.patch, layout: made.layout, lenient: true, ...(made.song ? { song: made.song } : {}) };
+                choice.start = { patch: made.patch, layout: made.layout, lenient: true, ...(made.song ? { song: made.song } : {}), ...(made.groups ? { groups: made.groups } : {}) };
                 choice.firstSummary = made.summary;
             }
         }
@@ -122,6 +122,8 @@ export interface StartNote {
     summary: string;
     /** The song beside the patch, as a song file holds it. */
     song?: string;
+    /** The requests that make the old containers groups again (`CoreImport.groups`). */
+    groups?: string[];
     /** Made of this browser's old song (`webImportOld.ts`): kept with the project, so it holds where local storage cannot. */
     oldSong?: true;
 }
@@ -160,6 +162,8 @@ export function readStart(text: string): StartNote | null {
         if (typeof note.patch !== 'string' || typeof note.layout !== 'string') return null;
         const start: StartNote = { patch: note.patch, layout: note.layout, summary: typeof note.summary === 'string' ? note.summary.slice(0, 40) : 'Imported' };
         if (typeof note.song === 'string' && note.song) start.song = note.song;
+        const groups = Array.isArray(note.groups) ? note.groups.filter((line) => typeof line === 'string' && /^(group|inside|layout|set|wire) [^\n\r]+$/.test(line)) : [];
+        if (groups.length) start.groups = groups;
         if (note.oldSong === true) start.oldSong = true;
         return start;
     } catch {
