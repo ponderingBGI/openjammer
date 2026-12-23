@@ -357,6 +357,34 @@ describe('everything the old app had', () => {
         expect(made.report.dropped.map((d) => d.why)).toEqual([expect.stringMatching(/Synth by Other is not among the plugins/), expect.stringMatching(/Faust/)]);
     });
 
+    /**
+     * `agent-effect.workflow.json` was written by the old app's own agent, store and `exportWorkflow` at
+     * 76cf4013 (16 June 2026), the first that let the agent write an effect: a piano, the effect, a speaker.
+     * An effect had no plugin id then, and beside its Faust it kept the settings of a new Effect node: a distortion.
+     */
+    it('an effect the agent wrote before plugin ids is said, never a distortion in its place', async () => {
+        const made = await importOldProject(fixture('agent-effect.workflow.json'), KINDS);
+        expect(made.report.carried.map((c) => c.kind)).toEqual(['audio.voice', 'audio.out']);
+        expect(made.report.dropped).toEqual([expect.objectContaining({ type: 'effect', name: 'Tape Echo', why: expect.stringMatching(/Faust/) })]);
+        expect(made.report.lost.map((l) => `${l.where}: ${l.what}`)).toEqual([
+            'piano → Tape Echo: the wire to Tape Echo that was not carried over',
+            'Tape Echo → out: the wire from Tape Echo that was not carried over',
+        ]);
+    });
+
+    it('a plugin whose id an undo took away is still that plugin, never a distortion', async () => {
+        // The old store added a plugin's node, then gave it its id, as two steps of undo: one undo
+        // left the node like this (the store of 99620cd3, run), and the canvas was saved as it stood.
+        const node = (id: string, uid: string) => ({
+            id, type: 'effect', category: 'effects', position: { x: 80, y: 80 }, ports: [],
+            data: { effectType: 'distortion', params: { amount: 0.5 }, Mix: 0.5, hostedPluginDescriptor: { uid, name: 'Verb', vendor: 'Acme', path: '/p/Verb.clap', format: 'clap', is_instrument: false, ports: { audio_in: 2, audio_out: 2 }, param_count: 1, latency_samples: 0 } },
+        });
+        const plugin: Kind = { id: 'clap.com.acme.verb', dir: null, in: [{ name: 'audio', flow: 'stream', type: 'audio' }, { name: 'mix', flow: 'value', type: 'number', min: 0, max: 1, default: 1 }], out: [{ name: 'audio', flow: 'stream', type: 'audio' }], plugin: { format: 'clap', id: 'com.acme.verb', name: 'Verb', vendor: 'Acme', instrument: false, installed: true } };
+        const made = await importOldProject({ version: '1.1.0', name: 'P', connections: [], nodes: [node('here', 'com.acme.verb'), node('gone', 'com.acme.gone')] }, new Map([...KINDS, [plugin.id, plugin]]));
+        expect(made.patch).toEqual(['node plugin clap.com.acme.verb mix=0.5']);
+        expect(made.report.dropped).toEqual([expect.objectContaining({ old: 'gone', why: expect.stringMatching(/Verb by Acme is not among the plugins/) })]);
+    });
+
     it('a plugin without saved state keeps the parameter values that have an input', async () => {
         const plugin: Kind = { id: 'clap.com.acme.verb', dir: null, in: [{ name: 'audio', flow: 'stream', type: 'audio' }, { name: 'mix', flow: 'value', type: 'number', min: 0, max: 1, default: 0.5 }, { name: 'state', flow: 'value', type: 'bytes' }], out: [{ name: 'audio', flow: 'stream', type: 'audio' }], plugin: { format: 'clap', id: 'com.acme.verb', name: 'Verb', vendor: 'Acme', instrument: false, installed: true } };
         const kinds = new Map([...KINDS, [plugin.id, plugin]]);

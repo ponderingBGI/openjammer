@@ -1,6 +1,7 @@
 /* ContainerNode — the "go inside" faceplate.
  *
- * A container has no controls, so the card is a window you go in through. */
+ * A window you go in through, and over it the dials of the numbers that lead
+ * inside. */
 
 /* Wider than the utility cards: the title is a name the player wrote, and a
    name that ellipsises at eight characters is not a name. */

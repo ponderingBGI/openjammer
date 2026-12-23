@@ -187,7 +187,7 @@ function ownMixLines(patch: CoreDoc, to: string, name: (base: string) => string)
     ];
 }
 
-/** The patch as `lines` leave it, as far as its nodes and wires go. Lines that are no op of a patch change neither. */
+/** The patch as `lines` leave it. Lines that are no op of a patch change nothing. */
 export function patchAfter(patch: CoreDoc, lines: Iterable<string>): CoreDoc {
     const after: CoreDoc = { ...patch, nodes: new Map(patch.nodes), wires: new Map(patch.wires) };
     for (const line of lines) {
@@ -201,7 +201,15 @@ export function patchAfter(patch: CoreDoc, lines: Iterable<string>): CoreDoc {
         else if (op?.op === 'kind' && after.nodes.has(op.id)) after.nodes.set(op.id, { ...after.nodes.get(op.id)!, kind: op.kind });
         else if (op?.op === 'wire') after.wires.set(op.to, op.from);
         else if (op?.op === 'unwire') after.wires.delete(op.to);
-        else if (op?.op === 'del') {
+        else if (op?.op === 'set' || op?.op === 'unset') {
+            const [id, port] = splitRef(op.ref);
+            const node = after.nodes.get(id);
+            if (!node) continue;
+            const sets = new Map(node.sets);
+            if (op.op === 'set') sets.set(port, op.value);
+            else sets.delete(port);
+            after.nodes.set(id, { ...node, sets });
+        } else if (op?.op === 'del') {
             after.nodes.delete(op.id);
             for (const [to, from] of after.wires) if (splitRef(to)[0] === op.id || splitRef(from)[0] === op.id) after.wires.delete(to);
         }

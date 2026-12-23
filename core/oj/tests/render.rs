@@ -5,15 +5,13 @@
 //! The clients here meet the engine at its socket file, which Windows has not.
 #![cfg(unix)]
 
+mod quiet;
+
 use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::mpsc::Receiver;
 use std::time::{Duration, Instant};
-
-/// Held to write by the test that counts underruns, and to read by the
-/// others, so that no render of another test makes it miss a deadline.
-static QUIET: std::sync::RwLock<()> = std::sync::RwLock::new(());
 
 fn oj(args: &[&str]) -> (bool, String) {
     let output = Command::new(env!("CARGO_BIN_EXE_oj"))
@@ -259,7 +257,7 @@ const WIDE: &str = include_str!("../../examples/wide.oj");
 
 #[test]
 fn a_requested_render_is_the_file_oj_render_writes_in_each_format() {
-    let _shared = QUIET.read().unwrap_or_else(|e| e.into_inner());
+    let _shared = quiet::beside();
     let scratch = Scratch::new("formats");
     let patch = scratch.write("wide.oj", WIDE);
     let _serving = Serving::start(&patch);
@@ -412,7 +410,7 @@ const SONG: &str = "node song song name=\"Test\" ppq=960\n\
 
 #[test]
 fn the_song_is_rendered_to_its_end_and_then_its_tail() {
-    let _shared = QUIET.read().unwrap_or_else(|e| e.into_inner());
+    let _shared = quiet::beside();
     let scratch = Scratch::new("song");
     let patch = scratch.write("p.oj", PATCH);
     scratch.write("p.oj.song", SONG);
@@ -484,7 +482,7 @@ fn the_song_is_rendered_to_its_end_and_then_its_tail() {
 #[test]
 fn a_served_patch_plays_on_while_it_renders() {
     // It counts underruns: no other render of these tests runs meanwhile.
-    let _alone = QUIET.write().unwrap_or_else(|e| e.into_inner());
+    let _alone = quiet::alone();
     let scratch = Scratch::new("plays-on");
     let patch = scratch.write("wide.oj", WIDE);
     let _serving = Serving::start(&patch);
@@ -554,7 +552,7 @@ fn a_served_patch_plays_on_while_it_renders() {
 #[test]
 fn a_served_patch_plays_on_while_a_large_render_is_fetched() {
     // It counts underruns and times answers: nothing else renders meanwhile.
-    let _alone = QUIET.write().unwrap_or_else(|e| e.into_inner());
+    let _alone = quiet::alone();
     let scratch = Scratch::new("fetch-large");
     let patch = scratch.write("wide.oj", WIDE);
     let _serving = Serving::start(&patch);
@@ -619,7 +617,7 @@ fn a_served_patch_plays_on_while_a_large_render_is_fetched() {
 #[test]
 fn a_served_patch_plays_on_while_a_large_sound_is_read_for_the_song() {
     // It counts underruns and times answers: nothing else renders meanwhile.
-    let _alone = QUIET.write().unwrap_or_else(|e| e.into_inner());
+    let _alone = quiet::alone();
     let scratch = Scratch::new("sound-large");
     let patch = scratch.write("wide.oj", WIDE);
     // Two minutes of stereo floats kept beside the patch, 46 MB: read,
@@ -701,7 +699,7 @@ fn a_served_patch_plays_on_while_a_large_sound_is_read_for_the_song() {
 #[test]
 fn the_fetches_of_a_client_that_left_are_not_read() {
     // It times fetches: nothing else renders meanwhile.
-    let _alone = QUIET.write().unwrap_or_else(|e| e.into_inner());
+    let _alone = quiet::alone();
     let scratch = Scratch::new("fetch-left");
     let patch = scratch.write("wide.oj", WIDE);
     let _serving = Serving::start(&patch);
@@ -732,7 +730,7 @@ fn the_fetches_of_a_client_that_left_are_not_read() {
 
 #[test]
 fn a_render_is_one_at_a_time_and_can_be_cancelled() {
-    let _shared = QUIET.read().unwrap_or_else(|e| e.into_inner());
+    let _shared = quiet::beside();
     let scratch = Scratch::new("cancel");
     let patch = scratch.write("wide.oj", WIDE);
     let _serving = Serving::start(&patch);
@@ -768,7 +766,7 @@ fn a_render_is_one_at_a_time_and_can_be_cancelled() {
 
 #[test]
 fn a_render_of_a_patch_with_any_name_says_a_constant_and_a_path_that_read_back() {
-    let _shared = QUIET.read().unwrap_or_else(|e| e.into_inner());
+    let _shared = quiet::beside();
     let scratch = Scratch::new("a space");
     let patch = scratch.write("My Song+.oj", WIDE);
     let _serving = Serving::start(&patch);
@@ -794,7 +792,7 @@ fn a_render_of_a_patch_with_any_name_says_a_constant_and_a_path_that_read_back()
 
 #[test]
 fn a_render_is_kept_beside_the_patch_and_nowhere_else() {
-    let _shared = QUIET.read().unwrap_or_else(|e| e.into_inner());
+    let _shared = quiet::beside();
     let scratch = Scratch::new("where");
     let patch = scratch.write("wide.oj", WIDE);
     let _serving = Serving::start(&patch);
@@ -953,7 +951,7 @@ fn a_song_whose_transport_waits_for_play_is_rendered_from_its_start() {
 
 #[test]
 fn oj_render_reads_its_settings_as_a_served_engine_does() {
-    let _shared = QUIET.read().unwrap_or_else(|e| e.into_inner());
+    let _shared = quiet::beside();
     let scratch = Scratch::new("alike");
     let patch = scratch.write("wide.oj", WIDE);
     let _serving = Serving::start(&patch);
@@ -1020,7 +1018,7 @@ fn oj_render_reads_its_settings_as_a_served_engine_does() {
 
 #[test]
 fn a_render_says_what_it_leaves_out_of_a_live_patch() {
-    let _shared = QUIET.read().unwrap_or_else(|e| e.into_inner());
+    let _shared = quiet::beside();
     let scratch = Scratch::new("live");
     // A sound card's input is not heard in a render: it hears silence and
     // says so, as `oj render` does without --input-file.

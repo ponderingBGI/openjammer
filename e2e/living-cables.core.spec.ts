@@ -173,6 +173,8 @@ test('a cable pulled out and let go on paper is out, and a miss takes nothing ou
 });
 
 test('two cables in one socket lie side by side, and the one that is taken comes out alone', async ({ page }) => {
+    // It waits for the cables to hang still five times, and a browser in CI draws slowly.
+    test.setTimeout(90_000);
     await open(page);
     const sounds = page.locator('.oj-cable.oj-cable--audio:not(.is-temp)');
     for (const line of ['node second audio.poly', 'node mix audio.mix', 'unwire out.audio', 'wire synth.audio -> mix.a', 'wire second.audio -> mix.b', 'wire mix.audio -> out.audio']) expect(await ask(page, line), line).toMatchObject({ ok: true });
@@ -181,32 +183,43 @@ test('two cables in one socket lie side by side, and the one that is taken comes
     const ends = () => sounds.evaluateAll((all) => all.map((path) => path.getAttribute('d')!.trim().split(/[ ,]+/).slice(-2).map(Number)).sort((a, b) => a[1]! - b[1]!));
     await expect.poll(async () => { const [a, b] = await ends(); return Math.round(b![1]! - a![1]!); }).toBe(10);
 
-    // By its body, in the middle of the synth's cable. The second synth's runs over it there, so that one is taken.
-    const middle = await page.evaluate(() => {
-        const cable = [...document.querySelectorAll<SVGPathElement>('.oj-cable-group')].find((group) => group.querySelector('.oj-cable--audio'))!;
-        const line = cable.querySelector<SVGPathElement>('.oj-cable__hit')!;
-        const at = line.getPointAtLength(line.getTotalLength() / 2).matrixTransform(line.getScreenCTM()!);
-        return { x: at.x, y: at.y };
-    });
-    const before = await wires(page);
-    await page.mouse.move(middle.x, middle.y);
-    await page.mouse.down();
-    await page.mouse.move(middle.x + 10, middle.y + 30, { steps: 4 });
-    await expect(page.locator('.oj-cable.is-temp')).toHaveCount(1);
-    await page.mouse.up();
-    await expect(page.locator('.oj-cable.is-temp')).toHaveCount(0);
-    expect(await wires(page)).toEqual(before);
+    /** A point on the line of a cable at rest, so many pixels before its socket. */
+    const on = async (id: string, before: number) => {
+        // While the two swing, it would be somewhere else by the time it is pressed.
+        for (const cable of await sounds.all()) await expect.poll(() => changes(cable, 12), { timeout: 20_000 }).toBe(1);
+        return page.locator(`[data-cable="${id}"] .oj-cable__hit`).evaluate((path, before) => {
+            const line = path as SVGPathElement;
+            const at = line.getPointAtLength(line.getTotalLength() - before).matrixTransform(line.getScreenCTM()!);
+            return { x: at.x, y: at.y };
+        }, before);
+    };
+    const all = await wires(page);
+    const pull = async ({ x, y }: { x: number; y: number }, by: [number, number]) => {
+        await page.mouse.move(x, y);
+        await page.mouse.down();
+        await page.mouse.move(x + by[0], y + by[1], { steps: 8 });
+        await expect(page.locator('.oj-cable.is-temp')).toHaveCount(1);
+        await page.mouse.up();
+        await expect(page.locator('.oj-cable.is-temp')).toHaveCount(0);
+    };
 
-    await page.mouse.move(middle.x, middle.y);
-    await page.mouse.down();
-    await page.mouse.move(middle.x + 10, middle.y + 130, { steps: 8 });
-    await page.mouse.up();
-    // The other goes on into the speakers by itself, in the middle of the socket.
-    await expect(sounds).toHaveCount(1);
-    await expect.poll(async () => (await wires(page)).filter((wire) => wire.endsWith('-> out.audio') || wire.startsWith('mix.'))).toEqual(['synth.audio -> out.audio']);
-    await page.keyboard.press('Control+z');
-    await expect.poll(() => wires(page)).toEqual(before);
-    await expect(sounds).toHaveCount(2);
+    // By its body: a short pull takes nothing out.
+    await pull(await on('mix.a', 60), [10, 30]);
+    expect(await wires(page)).toEqual(all);
+
+    // Beside the card they lie over each other. The one that is pointed at comes, and the other
+    // goes on into the speakers by itself, in the middle of the socket.
+    for (const [id, left] of [['mix.a', 'second.audio -> out.audio'], ['mix.b', 'synth.audio -> out.audio']] as const) {
+        const at = await on(id, 40);
+        const under = await page.evaluate(({ x, y }) => document.elementsFromPoint(x, y).filter((one) => one.matches('.oj-cable__hit')).length, at);
+        expect(under, 'both cables are under the pointer').toBe(2);
+        await pull(at, [-20, 130]);
+        await expect(sounds).toHaveCount(1);
+        await expect.poll(async () => (await wires(page)).filter((wire) => wire.endsWith('-> out.audio') || wire.startsWith('mix.'))).toEqual([left]);
+        await page.keyboard.press('Control+z');
+        await expect.poll(() => wires(page)).toEqual(all);
+        await expect(sounds).toHaveCount(2);
+    }
 
     // By the socket: the lower one, which comes from the second synth below.
     const socket = (await card(page, 'out').locator('[data-port-id]').first().boundingBox())!;

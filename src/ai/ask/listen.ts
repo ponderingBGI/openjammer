@@ -6,8 +6,9 @@
 import type { CoreGraphBinding } from '../../core/coreGraph';
 import { useCoreLive } from '../../core/coreLiveStore';
 import { useCoreRuntime } from '../../core/coreRuntime';
-import { scopeOf, splitStoreId } from '../../core/coreGroups';
-import { splitRef } from '../../core/protocol';
+import { PANEL_IN, PANEL_OUT, scopeOf, splitStoreId } from '../../core/coreGroups';
+import type { CoreModel } from '../../core/projection';
+import { splitRef, type CoreDoc, type Kind } from '../../core/protocol';
 import { useLogStore } from '../../store/logStore';
 import { gatherDiagnostics } from '../../utils/diagnostics';
 import type { Found } from './runTool';
@@ -81,12 +82,34 @@ function levelOf(binding: CoreGraphBinding, nodeId: string) {
     const { holder, local } = splitStoreId(nodeId);
     const root = binding.model();
     const level = scopeOf(root, binding.session.insides, holder);
-    return { holder, local, prefix: level?.prefix ?? '', model: level?.model ?? { ...root, patch: { ...root.patch, nodes: new Map(), wires: new Map() } } };
+    return { holder, local, prefix: level?.prefix ?? '', group: root.kinds.get(level?.kind ?? ''), model: level?.model ?? { ...root, patch: { ...root.patch, nodes: new Map(), wires: new Map() } } };
+}
+
+/** Which output an input hears, by the name the engine runs it under: out of the group it is in and into the group it comes from. */
+function sourceOf(root: CoreModel, insides: Parameters<typeof scopeOf>[1], nodeId: string, input: string): string | undefined {
+    const { holder, local } = splitStoreId(nodeId);
+    const level = scopeOf(root, insides, holder);
+    let ref = level?.model.patch.wires.get(`${local}.${input}`);
+    if (!ref || !level) {
+        const port = root.kinds.get(level?.kind ?? '')?.in.find(({ inside }) => inside?.includes(`${local}.${input}`));
+        return port && holder !== null ? sourceOf(root, insides, holder, port.name) : undefined;
+    }
+    let { prefix } = level;
+    for (let patch: CoreDoc | undefined = level.model.patch; patch; ) {
+        const [id, output] = splitRef(ref);
+        const kind: string = patch.nodes.get(id)?.kind ?? '';
+        const lead = root.kinds.get(kind)?.out.find(({ name }) => name === output)?.inside?.[0];
+        patch = insides.get(kind)?.patch;
+        if (!lead || !patch) break;
+        prefix += `${id}/`;
+        ref = lead;
+    }
+    return prefix + ref;
 }
 
 /** One node: what it is set to and wired to, what the engine said of it, and how loud it is. */
 export async function lookAtNode(binding: CoreGraphBinding, nodeId: string): Promise<Found> {
-    const { model, prefix, local } = levelOf(binding, nodeId);
+    const { model, prefix, local, group } = levelOf(binding, nodeId);
     const node = model.patch.nodes.get(local);
     if (!node) return { ok: false, summary: `There is no node ${nodeId || '(say which with `of`)'}.` };
     const kind = model.kinds.get(node.kind);
@@ -96,7 +119,10 @@ export async function lookAtNode(binding: CoreGraphBinding, nodeId: string): Pro
         if (splitRef(to)[0] === local) wiredIn[splitRef(to)[1]] = prefix + from;
         if (splitRef(from)[0] === local) wiredOut.push(`${splitRef(from)[1]} -> ${prefix}${to}`);
     }
-    const picture = node.kind === SCREEN_KIND ? (wiredIn.picture ?? '') : kind?.out.find((port) => port.type === 'picture' && port.flow === 'value')?.name;
+    // The group's own ports lead to it too.
+    for (const port of group?.in ?? []) for (const lead of port.inside ?? []) if (splitRef(lead)[0] === local) wiredIn[splitRef(lead)[1]] = `${prefix}${PANEL_IN}.${port.name}`;
+    for (const port of group?.out ?? []) for (const lead of port.inside ?? []) if (splitRef(lead)[0] === local) wiredOut.push(`${splitRef(lead)[1]} -> ${prefix}${PANEL_OUT}.${port.name}`);
+    const picture = node.kind === SCREEN_KIND ? (sourceOf(binding.model(), binding.session.insides, nodeId, 'picture') ?? '') : kind?.out.find((port) => port.type === 'picture' && port.flow === 'value')?.name;
     const shows = picture === undefined ? null : seen(binding, nodeId, node.kind === SCREEN_KIND ? picture : `${nodeId}.${picture}`);
     const [heard, plugins] = await Promise.all([shows ?? level(binding, nodeId), kind?.plugin ? binding.session.plugins() : null]);
     const recentLogs = coreLogs(nodeId);
@@ -163,12 +189,23 @@ async function seen(binding: CoreGraphBinding, nodeId: string, ref: string): Pro
     return says(size === '0x0' ? `${nodeId} holds no picture yet: look again.` : `${nodeId} shows a picture.`);
 }
 
-/** Says which screens of those `among` show an empty frame. */
-export async function unseen(binding: CoreGraphBinding, among: readonly string[]): Promise<string> {
-    const { nodes, wires } = binding.model().patch;
-    const screens = among.filter((id) => nodes.get(id)?.kind === SCREEN_KIND && wires.has(`${id}.picture`));
-    const looks = await Promise.all(screens.map((id) => seen(binding, id, wires.get(`${id}.picture`)!)));
-    return looks.filter(({ hidden }) => hidden).map(({ summary }) => ` ${summary}`).join('');
+/**
+ * Says which screens of those `among` show an empty frame. `groups` is what an
+ * edit left inside groups, which the page may not have read yet. A picture that
+ * is not there yet is no fault: right after an edit most are still being made.
+ */
+export async function unseen(binding: CoreGraphBinding, among: readonly string[], groups: ReadonlyMap<string, { kind: Kind; patch: CoreDoc }> = new Map()): Promise<string> {
+    const model = binding.model();
+    const root = { ...model, kinds: new Map([...model.kinds, ...[...groups].map(([id, { kind }]) => [id, kind] as const)]) };
+    const insides = new Map(binding.session.insides);
+    for (const [id, { patch }] of groups) insides.set(id, { layout: { nodes: new Map(), wires: new Map() }, ...insides.get(id), patch });
+    const looks = await Promise.all(among.map(async (id) => {
+        const { holder, local } = splitStoreId(id);
+        if (scopeOf(root, insides, holder)?.model.patch.nodes.get(local)?.kind !== SCREEN_KIND) return null;
+        const source = sourceOf(root, insides, id, 'picture');
+        return source ? seen(binding, id, source) : null;
+    }));
+    return looks.flatMap((look) => (look?.hidden ? [` ${look.summary}`] : [])).join('');
 }
 
 /**

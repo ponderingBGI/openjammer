@@ -109,6 +109,25 @@ describe('CoreSession', () => {
         expect(loaded.mock.calls[0]![0].patch.nodes.get('lfo').sets.get('rate')).toBe('2');
     });
 
+    it('has the inside of a group once its places are heard too, with what changed in between', async () => {
+        const engine = new FakeEngine();
+        const answer = engine.answer.bind(engine);
+        const between: boolean[] = [];
+        engine.answer = (line) => {
+            if (line === 'inside group.1') return ['is node lp audio.lowpass', 'ok'];
+            // Another canvas edits after the engine answered with the patch and before it answers with the places.
+            if (line === 'inside group.1 layout') return ['inside group.1 set lp.cutoff 300', 'at node lp place x=40 y=60', 'ok'];
+            return answer(line);
+        };
+        const session = new CoreSession({ url: 'ws://127.0.0.1:1', word: 'secret', socket: engine.open });
+        session.on('inside', () => between.push(session.insides.has('group.1')));
+        await session.connect();
+        const inside = await session.readInside('group.1');
+        expect(between).toEqual([false]);
+        expect(inside!.patch.nodes.get('lp')!.sets.get('cutoff')).toBe('300');
+        expect(inside!.layout.nodes.get('lp')!.sets.get('x')).toBe('40');
+    });
+
     it('reads the kinds again when the engine says a worker was allowed', async () => {
         const engine = new FakeEngine();
         const session = new CoreSession({ url: 'ws://127.0.0.1:1', word: 'secret', socket: engine.open });

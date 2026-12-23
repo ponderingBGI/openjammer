@@ -133,17 +133,16 @@ export function readSong(): Found {
 }
 
 /**
- * Change the song by `verbs` or by `ops`. A page with no song yet starts an
+ * Change the song by `verbs`, then by `ops`, as one step. A page with no song yet starts an
  * empty one for it, as the timeline's own "add a track" does.
  */
 export function editSong(binding: CoreGraphBinding, args: { verbs?: Verb[]; ops?: TimelineOp[] }): Found {
     const verbs = args.verbs ?? [];
     const ops = args.ops ?? [];
-    if (verbs.length && ops.length) return { ok: false, summary: 'edit_song: nothing was applied: send verbs or ops, not both in one call.' };
     if (!verbs.length && !ops.length) return { ok: false, summary: 'edit_song: there are no verbs and no ops in it.' };
     const refused = notHeld(verbs);
     if (refused) return { ok: false, summary: `edit_song: nothing was applied: ${refused}` };
-    return inSong(binding, 'Edit the song', () => (ops.length ? applyOps(ops) : applyVerbList(verbs)));
+    return inSong(binding, 'Edit the song', () => apply(verbs, ops));
 }
 
 /** Why the music of an edit cannot be written on the patch `after` it, or null. */
@@ -222,7 +221,7 @@ function whyNot(error: unknown): string {
     return error instanceof Error ? error.message : String(error);
 }
 
-function applyOps(ops: TimelineOp[]): Found {
+function apply(asked: readonly Verb[], ops: readonly TimelineOp[]): Found {
     const store = useArrangementStore.getState();
     const arrangement = store.arrangement;
     if (!arrangement) return { ok: false, summary: 'No song is open on the timeline to edit.' };
@@ -230,7 +229,11 @@ function applyOps(ops: TimelineOp[]): Found {
     let projected = arrangement;
     let selectedClipIds: string[] | undefined;
     let selectedNoteIds: string[] | undefined;
+    let application: { status: string };
     try {
+        verbs.push(...asked.map((verb) => withMintedIds(verb, store.mintId)));
+        // Verbs alone go to the song as they are: what they are about may be under the person's hand, and come back.
+        if (ops.length) projected = applyVerbs(projected, verbs).next;
         for (const operation of ops) {
             let result: OpResult = { verbs: [] };
             switch (operation.op) {
@@ -300,46 +303,18 @@ function applyOps(ops: TimelineOp[]): Found {
             selectedClipIds = result.selectedClipIds ?? selectedClipIds;
             selectedNoteIds = result.selectedNoteIds ?? selectedNoteIds;
         }
+        // One entry of the history, all or nothing: what is wrong throws before anything is changed.
+        application = verbs.length ? store.apply(verbs) : { status: 'applied' };
     } catch (error) {
         return { ok: false, summary: `edit_song failed: ${whyNot(error)}` };
     }
-    const application = verbs.length ? store.apply(verbs) : { status: 'applied' as const };
     if (selectedClipIds) useEditingContextStore.getState().setSelection('arrangement', { clipIds: selectedClipIds });
     if (selectedNoteIds) useEditingContextStore.getState().setSelection('arrangement', { noteIds: selectedNoteIds });
     if (application.status === 'queued') {
         return {
             ok: true,
-            summary: `Queued ${ops.length} timeline operation(s); they will land when the person lets go of what they are dragging.`,
+            summary: `Queued ${asked.length + ops.length} timeline edit(s); they will land when the person lets go of what they are dragging.`,
         };
     }
-    return { ok: true, summary: `Applied ${ops.length} timeline operation(s).` };
-}
-
-function applyVerbList(verbs: Verb[]): Found {
-    const s = useArrangementStore.getState();
-    if (!s.arrangement) {
-        return { ok: false, summary: 'No song is open on the timeline to edit.' };
-    }
-    try {
-        const minted = verbs.map((v) => withMintedIds(v, s.mintId));
-        // One store.apply = one command-log entry = one Ctrl+Z (atomic: a bad
-        // verb throws inside applyVerbs BEFORE any state commits, so the edit is
-        // all-or-nothing).
-        const application = s.apply(minted);
-        if (application.status === 'queued') {
-            return {
-                ok: true,
-                    summary: `Queued ${verbs.length} timeline edit(s); they will land when the person lets go of what they are dragging.`,
-            };
-        }
-    } catch (err) {
-        return {
-            ok: false,
-            summary: `edit_song failed: ${whyNot(err)}`,
-        };
-    }
-    return {
-        ok: true,
-        summary: `Applied ${verbs.length} timeline edit(s).`,
-    };
+    return { ok: true, summary: `Applied ${asked.length + ops.length} timeline edit(s).` };
 }
