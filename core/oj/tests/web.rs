@@ -446,6 +446,44 @@ fn a_page_watches_the_wave_and_the_notes_that_its_cables_carry() {
 }
 
 #[test]
+fn a_page_watches_what_comes_out_of_a_group_and_of_a_group_in_a_group() {
+    let examples = Path::new(env!("CARGO_MANIFEST_DIR")).join("../examples");
+    let loaded = oj::load(&examples.join("start.oj"), &[]).unwrap();
+    let mut page = page_with_kinds(&loaded.library);
+    for (id, port, inside) in [
+        ("small", "synth", "node synth audio.poly"),
+        ("large", "small", "node small small"),
+    ] {
+        let kind = format!(
+            "kind {id}\nin notes event note -> {port}.notes\nout sound stream audio <- {port}.{}",
+            if id == "small" { "audio" } else { "sound" }
+        );
+        assert_eq!(page.say(&format!("kind\n{kind}")), "ok");
+        assert_eq!(page.say(&format!("inside {id}\n{inside}")), "ok");
+    }
+    let patch = "node keys keys.in\nnode g large\nnode out audio.out\n\
+                 wire keys.notes -> g.notes\nwire g.sound -> out.audio";
+    assert_eq!(page.say(&format!("load\n{patch}")), "ok");
+    assert_eq!(page.say("run 48000"), "ok");
+    page.run(oj::BLOCK);
+    let outputs = ["g.sound", "g/small.sound", "g/small/synth.audio"];
+    for output in outputs {
+        let said = page.say(&format!("watch {output}"));
+        assert_eq!(said, format!("value {output} 0\nok"));
+    }
+    assert_eq!(page.say("note keys on 60"), "ok");
+    for _ in 0..2048usize.div_ceil(oj::BLOCK) {
+        page.run(oj::BLOCK);
+    }
+    let waves = outputs.map(|output| {
+        let said = page.say(&format!("watch {output}"));
+        said.replace(output, "")
+    });
+    assert_eq!(waves[0].split(' ').count(), 67, "{}", waves[0]);
+    assert!(waves.iter().all(|wave| *wave == waves[0]), "{waves:?}");
+}
+
+#[test]
 fn the_core_runs_as_one_module_with_no_imports() {
     let core = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
     let bytes = module();

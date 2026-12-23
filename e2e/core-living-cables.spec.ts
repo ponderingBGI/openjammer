@@ -58,6 +58,21 @@ test('a cable moves while sound is in it, and is still again after', async ({ pa
     expect(await sound(page).getAttribute('d')).toBe(rest);
 });
 
+test('the sound that comes out of a group is in its cable, outside and inside', async ({ page }) => {
+    await open(page);
+    await ask(page, 'group group.1 g synth');
+    await expect.poll(() => wires(page)).toContain('g.audio -> out.audio');
+    await page.keyboard.down('KeyZ');
+    const signal = () => page.locator('.oj-cable-group').filter({ has: page.locator('.oj-cable--audio') }).first()
+        .evaluate((cable) => Number(getComputedStyle(cable).getPropertyValue('--oj-cable-signal')) || 0);
+    await expect.poll(signal, { timeout: 10_000 }).toBeGreaterThan(0.1);
+    await card(page, 'g').locator('.porthole').click();
+    await expect(card(page, 'g/synth')).toBeVisible();
+    await expect.poll(signal, { timeout: 10_000 }).toBeGreaterThan(0.1);
+    await page.keyboard.up('KeyZ');
+    await expect.poll(signal, { timeout: 10_000 }).toBe(0);
+});
+
 test('with reduced motion a cable keeps its shape while sound is in it, and still shows that there is some', async ({ page }) => {
     await page.emulateMedia({ reducedMotion: 'reduce' });
     await open(page);

@@ -1284,9 +1284,13 @@ impl Stage {
             .as_ref()
             .ok_or("nothing runs: say 'run <sample rate>' first")?;
         let program = going.engine.program();
-        let (node, name) = port
-            .rsplit_once('.')
-            .ok_or_else(|| format!("expected <node>.<port>, found '{port}'"))?;
+        // An output of a group is the output inside that it comes from.
+        let (node, name) = match program.leads.get(port) {
+            Some(inside) => (inside.node.as_str(), inside.port.as_str()),
+            None => port
+                .rsplit_once('.')
+                .ok_or_else(|| format!("expected <node>.<port>, found '{port}'"))?,
+        };
         let step = program
             .all_steps()
             .find(|step| program.nodes[step.node as usize] == node)

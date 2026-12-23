@@ -7764,22 +7764,12 @@ pub fn output_slot(
     port: &str,
 ) -> Result<Output, Vec<String>> {
     let refuse = |why: String| vec![why];
-    let (node, name) = port
-        .rsplit_once('.')
-        .ok_or_else(|| refuse(format!("expected <node>.<port>, found '{port}'")))?;
-    let (mut inner, mut name) = (node.to_string(), name.to_string());
-    let mut kind = patch.node(node).map(|n| n.kind.clone());
-    while let Some(spec) = kind.as_deref().and_then(|kind| kinds.get(kind)) {
-        let Some(body) = &spec.patch else { break };
-        let leads = spec.outs.iter().find(|p| p.name == name);
-        let Some(from) = leads.and_then(|p| p.inner.first()) else {
-            break;
-        };
-        kind = body.node(&from.node).map(|n| n.kind.clone());
-        inner = format!("{inner}/{}", from.node);
-        name = from.port.clone();
-    }
-    let (node, name) = (inner.as_str(), name.as_str());
+    let (node, name) = match program.leads.get(port) {
+        Some(inside) => (inside.node.as_str(), inside.port.as_str()),
+        None => port
+            .rsplit_once('.')
+            .ok_or_else(|| refuse(format!("expected <node>.<port>, found '{port}'")))?,
+    };
     let step = program
         .all_steps()
         .find(|step| program.nodes[step.node as usize] == node)
