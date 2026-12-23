@@ -155,8 +155,9 @@ so the drop always lands on the port underneath rather than on the wire drawn ov
 cannot be wired to itself, on either route: the executor compiles an acyclic schedule, so the
 rule lives in `addConnection` where both the pointer and the keyboard read it.
 
-A cable that is picked up hangs from its output in the hand. Dropped on paper it swings back to
-where it was: `Delete` takes a cable out, a miss never does.
+A cable that is picked up hangs from its output in the hand. Let go on open paper, away from its
+socket, it is out: its loose end runs back into the output, and one `Ctrl+Z` plugs it in again. A
+miss takes nothing out: let go near its socket or on a card, it swings back to where it was.
 
 **Two cards brought together join.** Carry a card to the side of another that it has something
 for, and both lean in while a cable reaches across; let go while it touches and they are

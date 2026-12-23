@@ -33,8 +33,6 @@ export interface CableBundleProps {
     ropeKey?: string;
     /** In hand, from a bundle handle or a rope being moved: its count by the pointer, nothing to click. */
     temp?: boolean;
-    /** Picked up and being moved: drawn faint where it was until it lands. */
-    lifted?: boolean;
 }
 
 /**
@@ -58,7 +56,6 @@ const CableBundleBase = forwardRef<CableHandle, CableBundleProps>(function Cable
     onRopeMouseDown,
     ropeKey,
     temp = false,
-    lifted = false,
 }, ref) {
     const live = useRef<SVGGElement>(null);
     const hit = useRef<SVGPathElement>(null);
@@ -88,7 +85,7 @@ const CableBundleBase = forwardRef<CableHandle, CableBundleProps>(function Cable
     }));
     const count = String(wires.length);
     const pillWidth = 10 + count.length * 7;
-    const states = [open || some ? 'is-open' : '', all ? 'is-selected' : '', temp ? 'is-temp' : '', lifted ? 'is-lifted' : ''].filter(Boolean);
+    const states = [open || some ? 'is-open' : '', all ? 'is-selected' : '', temp ? 'is-temp' : ''].filter(Boolean);
 
     return (
         <g
@@ -163,7 +160,6 @@ function areEqual(prev: CableBundleProps, next: CableBundleProps): boolean {
         prev.open === next.open &&
         prev.ropeKey === next.ropeKey &&
         prev.temp === next.temp &&
-        prev.lifted === next.lifted &&
         prev.onSelectAll === next.onSelectAll &&
         prev.onSelectWire === next.onSelectWire &&
         prev.onRopeMouseDown === next.onRopeMouseDown &&

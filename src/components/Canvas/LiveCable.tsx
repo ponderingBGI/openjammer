@@ -1,7 +1,8 @@
 /** The cables of the canvas: `Cable` and `CableBundle`, hung and driven by `cableMotion.ts`. */
 
-import { useLayoutEffect, useRef, type RefObject } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { bundleGeometry, Cable, CableBundle, type CableBundleProps, type CableHandle, type CablePoint, type CableProps } from '@openjammer/oj-ui';
+import { Spring } from '../../motion/spring';
 import { CableMotion } from './cableMotion';
 import type { CableFeed } from './cableSignal';
 
@@ -35,4 +36,17 @@ export function LiveCable({ feeds = NONE, ...cable }: Omit<CableProps, 'ref'> & 
 export function LiveBundle({ feeds = NONE, ...bundle }: CableBundleProps & Carries) {
     const { ropeStart, ropeEnd } = bundleGeometry(bundle.wires);
     return <CableBundle ref={useCableMotion(ropeStart, ropeEnd, feeds)} {...bundle} />;
+}
+
+/** A cable that was pulled out and let go: its loose end runs back into the output it hangs from, and it is gone. */
+export function LooseCable({ start, end, kind, onGone }: Pick<CableProps, 'start' | 'end' | 'kind'> & { onGone: () => void }) {
+    const [out, setOut] = useState(1);
+    const gone = useRef(onGone);
+    useEffect(() => { gone.current = onGone; });
+    useEffect(() => {
+        const spring = new Spring(1, { response: 0.26, rest: 0.02, onFrame: setOut, onRest: () => gone.current() });
+        spring.to(0);
+        return () => spring.stop();
+    }, []);
+    return <LiveCable temp start={start} end={{ x: start.x + (end.x - start.x) * out, y: start.y + (end.y - start.y) * out }} kind={kind} />;
 }

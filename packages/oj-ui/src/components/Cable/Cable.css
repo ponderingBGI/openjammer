@@ -202,7 +202,3 @@
 .oj-bundle.is-temp .oj-bundle__fan {
     display: none;
 }
-
-.oj-bundle.is-lifted {
-    opacity: 0.3;
-}

@@ -126,11 +126,6 @@ describe('CableBundle', () => {
         expect(container.querySelector('.oj-bundle__count')!.getAttribute('transform')).toBe(`translate(${ropeEnd.x} ${ropeEnd.y})`);
     });
 
-    it('draws a cable being moved faint where it was', () => {
-        const { container } = renderInSvg(<CableBundle wires={ROWS} kind="control" lifted />);
-        expect(container.querySelector('.oj-bundle')!.getAttribute('class')).toContain('is-lifted');
-    });
-
     it('a count of two digits gets a wider pill', () => {
         const many = Array.from({ length: 12 }, (_, i) => ({ id: `w${i}`, start: { x: 0, y: i * 10 }, end: { x: 300, y: i * 10 } }));
         const { container } = renderInSvg(<CableBundle wires={many} kind="control" />);
