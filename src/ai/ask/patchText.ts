@@ -316,7 +316,7 @@ const BESIDE = 70;
  * What is on the canvas already stays where it is, but for two cases: put in
  * the middle of a wire, they push what comes after it to the right, as far as
  * they need, so that the sound still reads from left to right; and a node that
- * grew with its new kind pushes away what it would lie on.
+ * grew with its new kind or cables pushes away what it would lie on.
  */
 function placeNew(model: CoreModel, after: CoreDoc, added: readonly string[], place: EditPlace): { placed: Map<string, CardBox>; pushed: Map<string, CardBox> } {
     const boxes = new Map<string, CardBox>();
@@ -328,7 +328,10 @@ function placeNew(model: CoreModel, after: CoreDoc, added: readonly string[], pl
         const at = model.patch.nodes.has(id) ? place.placeOf(id) : undefined;
         if (!at) continue;
         boxes.set(id, { ...at, ...sizeOf(id) });
-        if (model.patch.nodes.get(id)!.kind !== kind) grown.push(id);
+        const was = place.sizeOf?.(id);
+        const now = boxes.get(id)!;
+        // By its new kind, or by what its new cables bring out on it.
+        if (model.patch.nodes.get(id)!.kind !== kind || (was && (now.width > was.width || now.height > was.height))) grown.push(id);
     }
     for (const id of grown) {
         const box = boxes.get(id)!;

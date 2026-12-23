@@ -159,7 +159,7 @@ async function placeNode(binding: CoreGraphBinding, kind: string, at: Position |
         if (!go()) return null;
         id = planned.added[0]!;
         return planned.lines;
-    }, `Write ${kind}`);
+    }, `Write ${kind}`, { quiet: true });
     return answer.ok && id ? { ok: true, summary: '', nodeId: id } : { ok: false, summary: answer.reasons.join('; ') || refused };
 }
 

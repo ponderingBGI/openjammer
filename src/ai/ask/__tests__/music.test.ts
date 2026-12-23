@@ -93,6 +93,12 @@ describe('music lines', () => {
         expect(said.join(' ')).toContain('piano-2');
     });
 
+    it('are found by a name with an underscore, which the engine would read as another', () => {
+        const { song } = write('track kick_line -> drums\nnotes kick_line 1 kick\nname kick_line Kick');
+        expect(song.tracks.map(({ id, name }) => [id, name])).toEqual([['kick-line', 'Kick']]);
+        expect(notesOf(write('notes kick_line 2 kick', song).song)).toHaveLength(2);
+    });
+
     it('keep thirds of a beat in time over many bars', () => {
         const { song } = write('track beat -> drums\nnotes beat 1 x16 hat:1/3 hat hat');
         const ticks = notesOf(song).map(([tick]) => tick!);
