@@ -1,6 +1,7 @@
 /**
  * Room for a card that is being opened. As it grows past the edge of what can
- * be seen, the canvas slides along with it, and slides back as it closes.
+ * be seen, the canvas slides along with it, and steps back where the card is
+ * taller than that. It goes back to where it was as the card closes.
  */
 
 import { canvasCovered, useCanvasStore } from '../../store/canvasStore';
@@ -9,41 +10,70 @@ import { prefersReducedMotion } from '../../motion/spring';
 /** As long as a card takes to unfold (`--motion-unfold`), and a frame or two. */
 const UNFOLDING_MS = 320;
 const CLEAR = 16;
+/** How far it steps back at most: past that the card could not be read. */
+const LEAST = 0.6;
 
-/** How far the canvas has slid for the card that is open, and where that left it. */
-let given = 0;
-let left = 0;
-let frame = 0;
-
-function slide(card: HTMLElement | null): void {
-    if (!card) return;
-    const covered = canvasCovered();
-    const box = card.getBoundingClientRect();
-    const { top, height } = useCanvasStore.getState().canvasRect;
-    const over = box.bottom + given - (top + height - covered.bottom - CLEAR);
-    const spare = box.top + given - (top + covered.top);
-    slideTo(Math.max(0, Math.min(over, spare)));
+interface View {
+    pan: { x: number; y: number };
+    zoom: number;
 }
 
-function slideTo(wanted: number): void {
-    if (wanted === given) return;
-    useCanvasStore.getState().panBy({ x: 0, y: given - wanted });
-    given = wanted;
-    left = useCanvasStore.getState().pan.y;
+const viewNow = (): View => {
+    const { pan, zoom } = useCanvasStore.getState();
+    return { pan, zoom };
+};
+
+/** Where the canvas was before a card was opened, and where that has put it. */
+let home: View | null = null;
+let mine: View | null = null;
+let frame = 0;
+
+/** The canvas as `from` has it, moved so that all of this card is seen. */
+function roomFor(card: HTMLElement, from: View): View {
+    const { canvasRect, pan, zoom } = useCanvasStore.getState();
+    const covered = canvasCovered();
+    const box = card.getBoundingClientRect();
+    // The card in canvas units, which no view changes.
+    const middle = (box.left + box.width / 2 - canvasRect.left - pan.x) / zoom;
+    const top = (box.top - canvasRect.top - pan.y) / zoom;
+    const height = box.height / zoom;
+    const room = canvasRect.height - covered.top - covered.bottom - CLEAR;
+    const nearer = Math.min(from.zoom, Math.max(from.zoom * LEAST, room / height));
+    // It steps back about the card's own head, so that stays where it was pressed as long as it can.
+    const head = from.pan.y + top * from.zoom;
+    const over = head + height * nearer - (canvasRect.height - covered.bottom - CLEAR);
+    const up = Math.max(0, Math.min(over, head - covered.top));
+    return nearer === from.zoom && up === 0 ? from : {
+        zoom: nearer,
+        pan: { x: from.pan.x + middle * (from.zoom - nearer), y: head - up - top * nearer },
+    };
 }
 
 /** Follow this card while it opens; with none, give the room back as the last one closes. */
 export function makeRoomFor(nodeId: string | null): void {
     cancelAnimationFrame(frame);
     const start = performance.now();
-    const until = start + (prefersReducedMotion() ? 0 : UNFOLDING_MS);
-    const from = given;
+    const during = prefersReducedMotion() ? 0 : UNFOLDING_MS;
+    let from = viewNow();
     const step = (now: number) => {
+        const canvas = useCanvasStore.getState();
         // A hand has moved the canvas since: it stays where it was put.
-        if (given !== 0 && Math.abs(useCanvasStore.getState().pan.y - left) > 0.5) given = 0;
-        if (nodeId) slide(document.querySelector<HTMLElement>(`[data-canvas-node-root="${CSS.escape(nodeId)}"] > *`));
-        else slideTo(now >= until ? 0 : given && from * (1 - (now - start) / (until - start)) ** 3);
-        if (now < until) frame = requestAnimationFrame(step);
+        if (mine && (canvas.pan !== mine.pan || canvas.zoom !== mine.zoom)) {
+            home = mine = null;
+            from = viewNow();
+        }
+        const card = nodeId === null ? null : document.querySelector<HTMLElement>(`[data-canvas-node-root="${CSS.escape(nodeId)}"] > *`);
+        if (card && !home) home = mine = viewNow();
+        if (!home) return;
+        const to = card ? roomFor(card, home) : home;
+        const part = during ? 1 - Math.max(0, 1 - (now - start) / during) ** 3 : 1;
+        const along = (a: number, b: number) => a + (b - a) * part;
+        if (to.zoom !== canvas.zoom || to.pan.x !== canvas.pan.x || to.pan.y !== canvas.pan.y) {
+            useCanvasStore.setState({ zoom: along(from.zoom, to.zoom), pan: { x: along(from.pan.x, to.pan.x), y: along(from.pan.y, to.pan.y) } });
+            mine = viewNow();
+        }
+        if (now - start < during) frame = requestAnimationFrame(step);
+        else if (!card) home = mine = null;
     };
     frame = requestAnimationFrame(step);
 }

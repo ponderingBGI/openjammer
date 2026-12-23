@@ -137,7 +137,7 @@ test('an ask at the timeline opens just above it and is about the clip that is c
     await page.keyboard.press('Enter');
     await page.getByLabel('A key from Claude, OpenAI or OpenRouter').fill('sk-or-v1-0123456789abcdef0123456789abcdef');
     await expect(page.getByRole('status').filter({ hasText: 'An octave higher.' })).toBeVisible();
-    expect(asked[0]!.input[0]!.content).toContain('lead, bar 1: the clip Lead');
+    expect(asked[0]!.input[0]!.content).toContain('lead, bar 1: the clip\n');
     expect((await tool(page, 'look', { what: 'patch' })).text).toContain('notes lead 1 C5 E5 G5 C6');
 
     await page.keyboard.press('Control+z');

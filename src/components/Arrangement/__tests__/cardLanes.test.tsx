@@ -29,7 +29,7 @@ describe('a card and its lane', () => {
 
     it('have none when two tracks play the card, for it would have to be both', () => {
         const { result } = renderHook(() => useCardLane('bass'));
-        act(() => useArrangementStore.getState().apply([{ kind: 'addTrack', index: 2, track: { id: 'more', ref: 'bass', clips: [] } }]));
+        act(() => { useArrangementStore.getState().apply([{ kind: 'addTrack', index: 2, track: { id: 'more', ref: 'bass', clips: [] } }]); });
         expect(result.current.tint).toBeUndefined();
     });
 
