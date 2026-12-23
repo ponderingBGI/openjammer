@@ -79,7 +79,8 @@ in order value default=0 min=-1000000 max=1000000
 in mute value default=0 min=0 max=1
 in solo value default=0 min=0 max=1
 in gain value default=1 min=0 max=4 unit=x
-in pan value default=0 min=-1 max=1",
+in pan value default=0 min=-1 max=1
+in into value text",
     "kind midi
 in name value text
 in len value default=3840 min=0 max=16777216 unit=ticks",
@@ -529,7 +530,8 @@ pub fn clip_key(id: &str) -> u64 {
 /// What one track plays.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Track {
-    /// Whether it is heard: not muted, and soloed when any track is.
+    /// Whether it is heard: not muted, and soloed when any track is, or the
+    /// group it is in is, or a track in it.
     pub audible: bool,
     /// Its level in the mix, from 0 to 4 (1 is as it is): what its
     /// `timeline.track` node gives on its `gain` output.
@@ -543,6 +545,48 @@ pub struct Track {
     /// The stretches of sound it plays, in the order they start. Empty
     /// when it is not heard.
     pub audio: Vec<Audio>,
+}
+
+/// Whether the track `n` is soloed.
+fn soloed(n: &Node) -> bool {
+    number(n, "solo", 0.0) >= 0.5
+}
+
+/// Which tracks the solos of a song leave to be heard.
+struct Solo<'a>(Option<BTreeSet<&'a str>>);
+
+impl<'a> Solo<'a> {
+    /// With none soloed, all. Else those that are, with all that is in them
+    /// and every group they are in, which their sound goes through.
+    fn of(song: &'a Patch) -> Solo<'a> {
+        let tracks = || song.nodes.iter().filter(|n| n.kind == "track");
+        if !tracks().any(soloed) {
+            return Solo(None);
+        }
+        let own: BTreeSet<&str> = tracks().filter(|n| soloed(n)).map(|n| &*n.id).collect();
+        let into: BTreeMap<&str, &str> = tracks().map(|n| (&*n.id, text(n, "into"))).collect();
+        let mut heard = own.clone();
+        for id in into.keys() {
+            // A group that would be in itself goes round once.
+            let mut way = vec![*id];
+            while let Some(up) = into.get(way[way.len() - 1]) {
+                if up.is_empty() || way.contains(up) {
+                    break;
+                }
+                way.push(up);
+            }
+            if own.contains(id) {
+                heard.extend(&way);
+            } else if way.iter().any(|up| own.contains(up)) {
+                heard.insert(id);
+            }
+        }
+        Solo(Some(heard))
+    }
+
+    fn lets(&self, id: &str) -> bool {
+        self.0.as_ref().is_none_or(|heard| heard.contains(id))
+    }
 }
 
 /// A song as the timeline plays it: each track's notes in beats, worked
@@ -681,10 +725,15 @@ impl Song {
     /// as [`Song::from_patch`] makes of it.
     pub fn update(&mut self, song: &Patch, before: &[Node], after: &[Node]) {
         let touched = || before.iter().chain(after);
-        let solo = |n: &Node| n.kind == "track" && number(n, "solo", 0.0) >= 0.5;
         // The beat's ticks, or which tracks are heard, change them all.
-        let solos = |nodes: &[Node]| nodes.iter().filter(|n| solo(n)).count();
-        if touched().any(|n| n.kind == "song") || solos(before) != solos(after) {
+        let heard = |nodes: &[Node]| -> BTreeSet<(String, bool, String)> {
+            let tracks = nodes.iter().filter(|n| n.kind == "track");
+            tracks
+                .map(|n| (n.id.clone(), soloed(n), text(n, "into").to_string()))
+                .filter(|(_, solo, into)| *solo || !into.is_empty())
+                .collect()
+        };
+        if touched().any(|n| n.kind == "song") || heard(before) != heard(after) {
             *self = Song::from_patch(song);
             return;
         }
@@ -720,10 +769,7 @@ impl Song {
     fn build(song: &Patch, only: Option<&BTreeSet<&str>>) -> Song {
         let head = song.nodes.iter().find(|n| n.kind == "song");
         let ppq = head.map_or(PPQ, |n| number(n, "ppq", PPQ)).max(1.0);
-        let any_solo = song
-            .nodes
-            .iter()
-            .any(|n| n.kind == "track" && number(n, "solo", 0.0) >= 0.5);
+        let solo = Solo::of(song);
         let built = |track: &str| only.is_none_or(|only| only.contains(track));
         // The notes of the sources a clip of a track built shows.
         let mut shown: BTreeSet<&str> = BTreeSet::new();
@@ -754,8 +800,7 @@ impl Song {
             .filter(|n| n.kind == "track" && built(&n.id))
         {
             let muted = number(n, "mute", 0.0) >= 0.5;
-            let solo = number(n, "solo", 0.0) >= 0.5;
-            let audible = !muted && (!any_solo || solo);
+            let audible = !muted && solo.lets(&n.id);
             let track = Track {
                 audible,
                 gain: number(n, "gain", 1.0).clamp(0.0, 4.0) as f32,
@@ -1041,6 +1086,34 @@ node c5 clip track=\"nobody\" source=\"m\"";
         assert_eq!(s.tracks["t2"].notes.len(), 1);
         let s = song(&format!("{base}\nset t1.mute 1"));
         assert!(s.tracks["t1"].notes.is_empty());
+    }
+
+    #[test]
+    fn a_solo_reaches_through_groups() {
+        let base = "node all track
+node drums track into=\"all\"
+node kick track into=\"drums\"
+node snare track into=\"drums\"
+node bass track";
+        let heard = |more: &str| -> Vec<String> {
+            let s = song(&format!("{base}{more}"));
+            let on = s.tracks.iter().filter(|(_, t)| t.audible);
+            on.map(|(id, _)| id.clone()).collect()
+        };
+        assert_eq!(heard(""), ["all", "bass", "drums", "kick", "snare"]);
+        assert_eq!(heard("\nset kick.solo 1"), ["all", "drums", "kick"]);
+        assert_eq!(
+            heard("\nset drums.solo 1"),
+            ["all", "drums", "kick", "snare"]
+        );
+        assert_eq!(
+            heard("\nset drums.solo 1\nset kick.mute 1"),
+            ["all", "drums", "snare"]
+        );
+        assert_eq!(heard("\nset bass.solo 1"), ["bass"]);
+        // One in itself, and one in a group that is not there, are as any other.
+        assert_eq!(heard("\nset all.into \"drums\"\nset bass.solo 1"), ["bass"]);
+        assert_eq!(heard("\nset bass.into \"gone\"\nset bass.solo 1"), ["bass"]);
     }
 
     #[test]
