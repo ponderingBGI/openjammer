@@ -218,7 +218,7 @@ export function songFromArrangement(arr: Arrangement, names?: SongNames, header?
     let head = header && free(header) ? header : 'song';
     for (let n = 2; !free(head); n++) head = `song-${n}`;
     const body = [...doc.nodes];
-    doc.nodes = new Map([[head, node('song', [['name', quoteText(arr.name ?? '')], ['ppq', int(arr.ppq ?? PPQ)]])], ...body]);
+    doc.nodes = new Map([[head, node('song', [['name', quoteText(arr.name ?? '')], ['ppq', int(arr.ppq ?? PPQ)], ['key', arr.key ? quoteText(arr.key) : null]])], ...body]);
     return doc;
 }
 
@@ -403,6 +403,8 @@ export function arrangementFromSong(song: CoreDoc, context: SongContext, keep?: 
         tracks: tracks.map(({ order: _order, ...track }) => track),
     };
     const all: Source[] = [...sources.values(), ...sounds.values()];
+    const key = head && text(head, 'key');
+    if (key) arr.key = key;
     if (all.length) arr.sources = Object.fromEntries(all.map((source) => [source.id, source]));
     if (locations.length) arr.locations = locations;
     return arr;

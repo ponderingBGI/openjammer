@@ -1,0 +1,140 @@
+// src/music/key.ts — the key of a song: found from its notes, moved about in, and chords built from it (MIDI-integer, pure).
+
+import { clampMidi } from './note';
+import { INTERVALS, type Mode } from './scale';
+
+export interface Key {
+    /** 0 for C to 11 for B. */
+    root: number;
+    mode: Mode;
+}
+
+const ROOTS = ['C', 'C♯', 'D', 'E♭', 'E', 'F', 'F♯', 'G', 'A♭', 'A', 'B♭', 'B'] as const;
+
+/** The scales a song can be set to, as a person says them. */
+export const MODE_NAMES: Readonly<Record<Mode, string>> = {
+    major: 'major',
+    minor: 'minor',
+    harmonicMinor: 'harmonic minor',
+    dorian: 'dorian',
+    phrygian: 'phrygian',
+    lydian: 'lydian',
+    mixolydian: 'mixolydian',
+    locrian: 'locrian',
+    majorPentatonic: 'major pentatonic',
+    minorPentatonic: 'minor pentatonic',
+};
+
+const pitchClass = (pitch: number): number => ((pitch % 12) + 12) % 12;
+
+export const rootName = (root: number): string => ROOTS[pitchClass(root)]!;
+
+/** As the song's file holds it: `C minor`, `E♭ major pentatonic`. */
+export const keyName = ({ root, mode }: Key): string => `${rootName(root)} ${MODE_NAMES[mode]}`;
+
+export function readKey(name: string | undefined): Key | null {
+    const [, root, words] = /^(\S+) (.+)$/.exec(name ?? '') ?? [];
+    const at = ROOTS.findIndex((item) => item === root);
+    const mode = (Object.keys(MODE_NAMES) as Mode[]).find((item) => MODE_NAMES[item] === words);
+    return at >= 0 && mode ? { root: at, mode } : null;
+}
+
+export const inKey = (pitch: number, { root, mode }: Key): boolean => INTERVALS[mode].includes(pitchClass(pitch - root));
+
+/** The nearest pitch of the key, the lower of two as near. */
+export function toKey(pitch: number, key: Key): number {
+    for (let away = 0; away < 12; away++) {
+        if (pitch - away >= 0 && inKey(pitch - away, key)) return pitch - away;
+        if (pitch + away <= 127 && inKey(pitch + away, key)) return pitch + away;
+    }
+    return pitch;
+}
+
+/** How many steps of the key lie below a pitch, from the lowest root there is. */
+function stepOf(pitch: number, { root, mode }: Key): number {
+    const scale = INTERVALS[mode];
+    const above = pitch - root;
+    return Math.floor(above / 12) * scale.length + scale.filter((step) => step < pitchClass(above)).length;
+}
+
+/** `steps` up or down in the key, never out of what a note can be. */
+export function stepInKey(pitch: number, steps: number, key: Key): number {
+    const scale = INTERVALS[key.mode];
+    const at = stepOf(toKey(pitch, key), key) + steps;
+    const to = key.root + Math.floor(at / scale.length) * 12 + scale[((at % scale.length) + scale.length) % scale.length]!;
+    return toKey(clampMidi(to), key);
+}
+
+/** How many steps of the key it is from one pitch to another. */
+export const stepsBetween = (from: number, to: number, key: Key): number => stepOf(toKey(to, key), key) - stepOf(toKey(from, key), key);
+
+/*
+ * How much each step of the octave belongs to a key, as listeners judged it:
+ * the major and minor profiles of Krumhansl and Kessler (1982).
+ */
+const PROFILES = {
+    major: [6.35, 2.23, 3.48, 2.33, 4.38, 4.09, 2.52, 5.19, 2.39, 3.66, 2.29, 2.88],
+    minor: [6.33, 2.68, 3.52, 5.38, 2.6, 3.53, 2.54, 4.75, 3.98, 2.69, 3.34, 3.17],
+} as const;
+
+/** How alike two rows of twelve are, -1 to 1. */
+function alike(a: readonly number[], b: readonly number[]): number {
+    const mean = (row: readonly number[]) => row.reduce((sum, value) => sum + value, 0) / row.length;
+    const [ma, mb] = [mean(a), mean(b)];
+    let [both, aa, bb] = [0, 0, 0];
+    for (let i = 0; i < a.length; i++) {
+        const [da, db] = [a[i]! - ma, b[i]! - mb];
+        both += da * db;
+        aa += da * da;
+        bb += db * db;
+    }
+    return aa && bb ? both / Math.sqrt(aa * bb) : 0;
+}
+
+/** How much likelier another key must be before the one found earlier gives way, so that it does not flicker while notes are put in. */
+const SURE = 0.06;
+
+/** The key a song is most likely in, by how long each pitch is heard; `was` is what was found before. Fewer than three different ones say nothing. */
+export function findKey(notes: Iterable<{ pitch: number; durTick: number }>, was: Key | null = null): Key | null {
+    const heard = Array.from({ length: 12 }, () => 0);
+    for (const { pitch, durTick } of notes) heard[pitchClass(pitch)]! += durTick;
+    if (heard.filter(Boolean).length < 3) return null;
+    let best: Key | null = null;
+    let most = -Infinity;
+    for (const mode of ['major', 'minor'] as const) for (let root = 0; root < 12; root++) {
+        const likely = alike(PROFILES[mode], heard.map((_, step) => heard[(root + step) % 12]!)) + (was?.root === root && was.mode === mode ? SURE : 0);
+        if (likely > most) [best, most] = [{ root, mode }, likely];
+    }
+    return best;
+}
+
+/** Chords stand on every other step of seven: a scale of five borrows them from the one it is part of. */
+const forChords = ({ root, mode }: Key): Key => ({ root, mode: mode === 'majorPentatonic' ? 'major' : mode === 'minorPentatonic' ? 'minor' : mode });
+
+const stacked = (root: number, size: number, key: Key): number[] => Array.from({ length: size }, (_, index) => (index ? stepInKey(root, index * 2, key) : root)).filter((pitch, index, all) => !all.slice(0, index).includes(pitch));
+
+/**
+ * The next chord on what is held: one note becomes the key's triad on it, that
+ * a seventh, that a ninth, and that the one note again. Anything else is a
+ * chord of the player's own and `null` is said of it.
+ */
+export function nextChord(pitches: readonly number[], key: Key): number[] | null {
+    const own = forChords(key);
+    const held = [...new Set(pitches)].sort((a, b) => a - b);
+    const [root] = held;
+    if (root === undefined) return null;
+    if (held.length === 1) return stacked(root, 3, own);
+    if (stacked(root, held.length, own).join() !== held.join()) return null;
+    return held.length < 3 ? null : held.length < 5 ? stacked(root, held.length + 1, own) : [root];
+}
+
+/** The same chord with its lowest note on top; once every note was there, it is back where it began. `from` to `to`, note by note. */
+export function invertChord(pitches: readonly number[], key: Key): Map<number, number> {
+    const held = [...new Set(pitches)].sort((a, b) => a - b);
+    if (held.length < 2 || held[0]! + 12 > 127) return new Map();
+    const up = held.map((pitch, index) => (index ? pitch : pitch + 12));
+    const sorted = [...up].sort((a, b) => a - b);
+    // Stacked in thirds from its own root again: a whole octave up, so it goes back down.
+    const whole = stacked(sorted[0]!, sorted.length, forChords(key)).join() === sorted.join() ? 12 : 0;
+    return new Map(held.map((pitch, index) => [pitch, up[index]! - whole]));
+}
