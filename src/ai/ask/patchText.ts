@@ -270,6 +270,8 @@ function nearest(asked: string, kinds: ReadonlyMap<string, Kind>): string {
 
 /** Room left between a node and the ones that feed it, for the wires. */
 const BESIDE = 70;
+/** What one more socket adds to the height of a card. */
+const SOCKET_ROW = 32;
 
 /**
  * Places for new nodes. Those wired to each other are laid out together, sound
@@ -288,11 +290,14 @@ function placeNew(model: CoreModel, after: CoreDoc, added: readonly string[], pl
     const placed = new Map<string, CardBox>();
     const pushed = new Map<string, CardBox>();
     const grown: string[] = [];
+    // A new cable can give a card a row for its socket: room for one is kept under it.
+    const wired = new Set([...after.wires].flatMap(([to, from]) => (model.patch.wires.get(to) === from ? [] : [splitRef(to)[0], splitRef(from)[0]])));
     for (const [id, { kind }] of after.nodes) {
         const at = model.patch.nodes.has(id) ? place.placeOf(id) : undefined;
         if (!at) continue;
         const same = model.patch.nodes.get(id)!.kind === kind;
-        boxes.set(id, { ...at, ...((same && place.sizeOf?.(id)) || restingSize(model, kind, id)) });
+        const size = (same && place.sizeOf?.(id)) || restingSize(model, kind, id);
+        boxes.set(id, { ...at, width: size.width, height: size.height + (same && wired.has(id) ? SOCKET_ROW : 0) });
         if (!same) grown.push(id);
     }
     for (const id of grown) {
