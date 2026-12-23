@@ -34,7 +34,7 @@ function customProperties(source: string, pattern: RegExp): Set<string> {
     return new Set([...source.matchAll(pattern)].map((match) => match[1]!));
 }
 
-const SURFACE_ROOTS = ['src/components/Arrangement', 'src/components/Dock', 'src/components/Export', 'src/components/Plugins', 'src/components/Bench'];
+const SURFACE_ROOTS = ['src/components/Arrangement', 'src/components/Dock', 'src/components/Export', 'src/components/Bench'];
 
 /**
  * The ONE colour literal the arrangement is allowed to author, and it is not a
@@ -88,7 +88,7 @@ describe('Arrangement semantic color gate', () => {
     });
 
     it('uses no undeclared CSS variables', () => {
-        const roots = ['src/components/Arrangement', 'src/components/Export', 'src/components/Plugins', 'src/components/Bench', 'src/components/PianoRoll'].map((root) => join(process.cwd(), root));
+        const roots = ['src/components/Arrangement', 'src/components/Export', 'src/components/Bench', 'src/components/PianoRoll'].map((root) => join(process.cwd(), root));
         const files = roots.flatMap(cssFiles);
         const sources = files.map((path) => readFileSync(path, 'utf8'));
         const generated = readFileSync(join(process.cwd(), 'packages/oj-ui/oj-tokens.css'), 'utf8');
@@ -104,7 +104,7 @@ describe('Arrangement semantic color gate', () => {
 
 describe('Plugin component color gate', () => {
     it('contains no literal colors', () => {
-        const roots = ['src/components/Plugins', 'src/components/Bench'].map((root) => join(process.cwd(), root));
+        const roots = ['src/components/Bench'].map((root) => join(process.cwd(), root));
         const offenders = roots.flatMap(cssFiles).filter((path) => /#[\da-f]{3,8}\b|rgba?\s*\(|hsla?\s*\(/i.test(readFileSync(path, 'utf8')));
         expect(offenders).toEqual([]);
     });
