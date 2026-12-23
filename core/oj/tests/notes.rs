@@ -2,6 +2,8 @@
 //! and from MIDI devices, here virtual ones. The sound is taken by the null
 //! device, so none of this needs a sound card or a controller.
 
+mod quiet;
+
 use oj::notes::{Play, To};
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -10,9 +12,6 @@ use std::sync::mpsc::{self, Receiver};
 use std::time::{Duration, Instant};
 
 const RATE: u64 = 48_000;
-/// Held to read by the tests that time the sound, and to write by one that
-/// loads the computer, so that it never makes them miss a deadline.
-static QUIET: std::sync::RwLock<()> = std::sync::RwLock::new(());
 /// A patch played from `keys`, with a voice that ends soon after its key
 /// comes up.
 const PLAYED: &str = "node keys keys.in\nnode synth audio.poly release=0.01 attack=0.001\n\
@@ -346,7 +345,7 @@ fn a_key_two_rows_hold_into_a_track_ends_on_its_instrument_when_both_let_go() {
 
 #[test]
 fn a_note_is_heard_on_its_frame_its_off_ends_it_and_nothing_is_written() {
-    let _quiet = QUIET.read().unwrap_or_else(|e| e.into_inner());
+    let _quiet = quiet::beside();
     let scratch = Scratch::new("frame");
     let patch = scratch.write("p.oj", PLAYED);
     let capture = scratch.path("heard.wav");
@@ -420,7 +419,7 @@ fn a_burst_of_a_thousand_notes_is_all_taken_without_an_underrun() {
     // It counts underruns, and the servers of the other tests that time the
     // sound take the cores its engine needs: it waits for them, and they
     // for it.
-    let _alone = QUIET.write().unwrap_or_else(|e| e.into_inner());
+    let _alone = quiet::alone();
     let scratch = Scratch::new("burst");
     let patch = scratch.write("p.oj", PLAYED);
     let serving = Serving::start(&patch, &["--device", "null", "--latency", "40"]);
@@ -611,7 +610,7 @@ fn a_device_plugged_in_later_is_played_and_one_pulled_out_is_survived() {
 /// it was sent is turned into a frame with `time`.
 #[test]
 fn a_note_sent_now_is_heard_one_latency_later_and_steadily() {
-    let _quiet = QUIET.read().unwrap_or_else(|e| e.into_inner());
+    let _quiet = quiet::beside();
     let scratch = Scratch::new("latency");
     let patch = scratch.write("p.oj", PLAYED);
     let capture = scratch.path("heard.wav");
@@ -736,7 +735,7 @@ fn from_midi(with: &str) -> String {
 #[test]
 fn a_device_pulled_out_with_a_key_down_lets_it_go() {
     // It keeps a core busy: the tests that time the sound wait for it.
-    let _alone = QUIET.write().unwrap_or_else(|e| e.into_inner());
+    let _alone = quiet::alone();
     let scratch = Scratch::new("pulled");
     let mut patch = Offline::new(&scratch, &from_midi("device=1"));
     patch.player.sandbox.notes.listed = vec![5];
@@ -751,7 +750,7 @@ fn a_device_pulled_out_with_a_key_down_lets_it_go() {
 #[test]
 fn a_key_up_reaches_the_node_its_key_down_did_when_what_it_hears_changed() {
     // It keeps a core busy: the tests that time the sound wait for it.
-    let _alone = QUIET.write().unwrap_or_else(|e| e.into_inner());
+    let _alone = quiet::alone();
     let scratch = Scratch::new("moved");
     // Another device is plugged in and listed before the one played.
     let mut patch = Offline::new(&scratch, &from_midi("device=1"));
@@ -782,7 +781,7 @@ fn a_key_up_reaches_the_node_its_key_down_did_when_what_it_hears_changed() {
 #[test]
 fn a_release_of_more_keys_than_a_block_holds_lets_every_one_go() {
     // It keeps a core busy: the tests that time the sound wait for it.
-    let _alone = QUIET.write().unwrap_or_else(|e| e.into_inner());
+    let _alone = quiet::alone();
     let scratch = Scratch::new("release");
     let keys = To::Node("m".into());
     // 63 keys go down and `off all` comes in the same block: 63 note-offs
@@ -819,7 +818,7 @@ fn a_release_of_more_keys_than_a_block_holds_lets_every_one_go() {
 #[test]
 fn a_device_pulled_out_with_its_pedal_down_lifts_it() {
     // It keeps a core busy: the tests that time the sound wait for it.
-    let _alone = QUIET.write().unwrap_or_else(|e| e.into_inner());
+    let _alone = quiet::alone();
     let scratch = Scratch::new("pedal");
     let mut patch = Offline::new(
         &scratch,
@@ -1009,7 +1008,7 @@ fn a_page_that_leaves_lets_go_of_a_key_one_row_still_holds_when_another_let_it_g
 
 #[test]
 fn a_page_that_does_not_read_is_let_go_and_so_are_its_keys() {
-    let _alone = QUIET.write().unwrap_or_else(|e| e.into_inner());
+    let _alone = quiet::alone();
     let silent = heard_after("evicted", |patch, client| {
         let mut page = Page::open(patch);
         page.ask("note keys on 69 1");
@@ -1032,7 +1031,7 @@ fn a_page_that_does_not_read_is_let_go_and_so_are_its_keys() {
 
 #[test]
 fn a_flood_of_requests_does_not_starve_the_sound() {
-    let _quiet = QUIET.write().unwrap_or_else(|e| e.into_inner());
+    let _quiet = quiet::alone();
     let scratch = Scratch::new("flood");
     let patch = scratch.write("p.oj", PLAYED);
     let serving = Serving::start(&patch, &["--device", "null", "--latency", "40"]);
@@ -1091,7 +1090,7 @@ fn a_client_that_asks_for_long_answers_and_never_reads_is_let_go() {
 #[test]
 fn a_voice_is_one_key_on_one_channel_and_a_stolen_one_starts_quiet() {
     // It keeps a core busy: the tests that time the sound wait for it.
-    let _alone = QUIET.write().unwrap_or_else(|e| e.into_inner());
+    let _alone = quiet::alone();
     let scratch = Scratch::new("voices");
     let keys = To::Node("m".into());
     // The same key on two channels: letting one go leaves the other.

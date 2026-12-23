@@ -115,16 +115,12 @@ interface GraphStore {
     endGesture: () => void;
 
     // Getters
-    getNode: (nodeId: string) => GraphNode | undefined;
-    getNodesByType: (type: NodeType) => GraphNode[];
     getNodesBounds: () => NodeBounds | null;
-
-    // Hierarchy traversal helpers (flat normalized structure)
-    getNodeChildren: (nodeId: string) => GraphNode[];
-    getRootNodes: () => GraphNode[];
 
     // Internal helper
     _rebuildConnectionIndex: (connections: Map<string, Connection>) => Map<string, Set<string>>;
+
+    // Hierarchy traversal helpers (flat normalized structure)
     getNodesAtLevel: (parentId: string | null) => GraphNode[];  // null = root level
     getConnectionsAtLevel: (parentId: string | null) => Connection[];  // Connections between nodes at this level
 }
@@ -293,12 +289,6 @@ export const useGraphStore = create<GraphStore>()((set, get) => ({
     },
 
     // Getters
-    getNode: (nodeId) => get().nodes.get(nodeId),
-
-    getNodesByType: (type) => {
-        return Array.from(get().nodes.values()).filter(node => node.type === type);
-    },
-
     getNodesBounds: () => {
         const { nodes } = get();
         if (nodes.size === 0) return null;
@@ -325,22 +315,6 @@ export const useGraphStore = create<GraphStore>()((set, get) => ({
     },
 
     // Hierarchy traversal helpers (flat normalized structure)
-    getNodeChildren: (nodeId) => {
-        const state = get();
-        const node = state.nodes.get(nodeId);
-        if (!node?.childIds) return [];
-        return node.childIds
-            .map(id => state.nodes.get(id))
-            .filter((n): n is GraphNode => n !== undefined);
-    },
-
-    getRootNodes: () => {
-        const state = get();
-        return state.rootNodeIds
-            .map(id => state.nodes.get(id))
-            .filter((n): n is GraphNode => n !== undefined);
-    },
-
     getNodesAtLevel: (parentId) => {
         const state = get();
         if (parentId === null) {

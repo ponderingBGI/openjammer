@@ -211,6 +211,9 @@ export function readOldProject(json: unknown): OldProject {
     throw new Error('the file holds no nodes and connections of an OpenJammer workflow or project');
 }
 
+/** What an old port or wire carries. The app's first week called notes and numbers `technical`. */
+const carried = (type: string): string => (type === 'technical' ? 'control' : type);
+
 function readNode(raw: unknown, index: number): OldNode {
     if (!isRecord(raw) || typeof raw.id !== 'string' || typeof raw.type !== 'string') throw new Error(`node ${index + 1} has no id or type`);
     const at = isRecord(raw.position) ? raw.position : {};
@@ -222,7 +225,7 @@ function readNode(raw: unknown, index: number): OldNode {
         position: { x: coord(at.x), y: coord(at.y) },
         data: isRecord(raw.data) ? raw.data : {},
         ...(typeof raw.pluginId === 'string' ? { pluginId: raw.pluginId } : {}),
-        ports: Array.isArray(raw.ports) ? raw.ports.filter(isRecord).map((p) => ({ id: String(p.id), name: typeof p.name === 'string' ? p.name : undefined, type: typeof p.type === 'string' ? p.type : undefined, direction: typeof p.direction === 'string' ? p.direction : undefined })) : [],
+        ports: Array.isArray(raw.ports) ? raw.ports.filter(isRecord).map((p) => ({ id: String(p.id), name: typeof p.name === 'string' ? p.name : undefined, type: typeof p.type === 'string' ? carried(p.type) : undefined, direction: typeof p.direction === 'string' ? p.direction : undefined })) : [],
         ...(typeof raw.parentId === 'string' ? { parentId: raw.parentId } : {}),
     });
 }
@@ -235,7 +238,7 @@ function readWire(raw: unknown, index: number): OldWire {
         sourcePortId: text('sourcePortId'),
         targetNodeId: text('targetNodeId'),
         targetPortId: text('targetPortId'),
-        ...(typeof raw.type === 'string' ? { type: raw.type } : {}),
+        ...(typeof raw.type === 'string' ? { type: carried(raw.type) } : {}),
     };
 }
 
@@ -272,7 +275,21 @@ interface NewNode {
 
 const num = (value: unknown): number | undefined => (typeof value === 'number' && Number.isFinite(value) ? value : undefined);
 
+/**
+ * What an old Effect node with no plugin id says it is: a plugin, or an
+ * effect the agent wrote. The first agent wrote its effects without an id,
+ * and an undo could take an id away again. Such a node also holds the
+ * settings of a new Effect node, a distortion nobody chose.
+ */
+function effectWithoutId(node: OldNode): 'hosted' | 'agent' | undefined {
+    if (node.pluginId || node.type !== 'effect') return undefined;
+    if (isRecord(node.data.hostedPluginDescriptor)) return 'hosted';
+    return typeof node.data.faustSource === 'string' || node.data.aiDsp ? 'agent' : undefined;
+}
+
 function oldName(node: OldNode): string {
+    // What the agent called the effect it wrote.
+    if (typeof node.data.aiDspName === 'string' && node.data.aiDspName) return node.data.aiDspName;
     try {
         const definition = getNodeDefinition(node.type as NodeType);
         if (definition && definition.type === node.type) return definition.name;
@@ -893,12 +910,14 @@ async function planNode(node: OldNode, { kinds, blobs, options, arithmetic }: Pl
         known(kind) ? { kind, sets, lost, ...(family ? { family } : {}) } : { why: `the engine has no kind ${kind}` };
 
     // A plugin of the old app's own registry: hosted (a CLAP) or written by the agent (Faust).
-    if (node.pluginId) {
-        if (node.pluginId.startsWith('host.plugin.')) {
+    const unnamed = effectWithoutId(node);
+    if (node.pluginId || unnamed) {
+        const pluginId = node.pluginId ?? '';
+        if (unnamed === 'hosted' || pluginId.startsWith('host.plugin.')) {
             const desc = isRecord(node.data.hostedPluginDescriptor) ? node.data.hostedPluginDescriptor : {};
             const format = typeof desc.format === 'string' ? desc.format.toLowerCase() : 'clap';
             const uid = typeof desc.uid === 'string' ? desc.uid : '';
-            const label = typeof desc.name === 'string' ? `${desc.name}${typeof desc.vendor === 'string' ? ` by ${desc.vendor}` : ''}` : node.pluginId;
+            const label = typeof desc.name === 'string' ? `${desc.name}${typeof desc.vendor === 'string' ? ` by ${desc.vendor}` : ''}` : pluginId || 'with no name';
             const kind = [...kinds.values()].find((k) => k.plugin && k.plugin.format === format && (k.plugin.id === uid || k.id === `${format}.${uid}`))?.id;
             if (!kind) return { why: `the plugin ${label} is not among the plugins this computer's engine found (oj plugins scan)` };
             const state = node.data.hostedPluginState;
@@ -918,11 +937,11 @@ async function planNode(node: OldNode, { kinds, blobs, options, arithmetic }: Pl
             }
             return plan(kind);
         }
-        if (node.pluginId.startsWith('ai.')) return { why: 'a node the agent wrote in Faust; the core\'s kinds are written in Rust, and Faust is not on the core' };
-        if (node.pluginId.startsWith(CORE_PLUGIN_PREFIX)) {
+        if (unnamed === 'agent' || pluginId.startsWith('ai.')) return { why: 'a node the agent wrote in Faust; the core\'s kinds are written in Rust, and Faust is not on the core' };
+        if (pluginId.startsWith(CORE_PLUGIN_PREFIX)) {
             // A node made on the core and written back by this app's projection
             // (its generic face): its kind is its id, its inputs `data[<input>]`.
-            const kind = node.pluginId.slice(CORE_PLUGIN_PREFIX.length);
+            const kind = pluginId.slice(CORE_PLUGIN_PREFIX.length);
             if (!known(kind)) return { why: `the engine has no kind ${kind}` };
             const driven = isRecord(node.data[CORE_DRIVEN_KEY]) ? node.data[CORE_DRIVEN_KEY] : {};
             for (const port of kinds.get(kind)!.in) {
