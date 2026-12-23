@@ -2,10 +2,21 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useCanvasStore } from '../../store/canvasStore';
+import { getNodeDimensions, useGraphStore } from '../../store/graphStore';
 import { canvasInSight } from '../canvasInSight';
 import { stepBackFor } from '../stepBack';
 
 const canvas = () => useCanvasStore.getState();
+/** One card on the canvas; returns the box it is in. */
+const put = (x: number, y: number) => {
+    const node = { id: 'a', type: 'core', kind: 'audio.gain', position: { x, y }, parentId: null, data: {}, ports: [] };
+    useGraphStore.setState({ nodes: new Map([['a', node]]) } as never);
+    return { x, y, ...getNodeDimensions(node as never) };
+};
+const inView = (box: { x: number; y: number; width: number; height: number }) => {
+    const view = canvasInSight()!;
+    return box.x >= view.left && box.y >= view.top && box.x + box.width <= view.right && box.y + box.height <= view.bottom;
+};
 
 describe('stepping back', () => {
     beforeEach(() => {
@@ -14,36 +25,51 @@ describe('stepping back', () => {
         vi.stubGlobal('innerWidth', 1440);
         vi.stubGlobal('innerHeight', 900);
         useCanvasStore.setState({ pan: { x: 0, y: 0 }, zoom: 1, canvasRect: { left: 0, top: 50, width: 1440, height: 850 }, isDragging: false });
+        useGraphStore.setState({ nodes: new Map() });
     });
-    afterEach(() => vi.unstubAllGlobals());
+    afterEach(() => {
+        useGraphStore.setState({ nodes: new Map() });
+        vi.unstubAllGlobals();
+    });
 
-    it('shows what was made, and still all that was in view', () => {
-        const before = canvasInSight()!;
+    it('shows what was made, and still the cards that were in view', () => {
+        const card = put(100, 60);
         const made = { x: 200, y: 700, width: 1500, height: 500 };
         stepBackFor(made);
-        const now = canvasInSight()!;
         expect(canvas().zoom).toBeLessThan(1);
-        expect(now.left).toBeLessThanOrEqual(before.left + 0.01);
-        expect(now.top).toBeLessThanOrEqual(before.top + 0.01);
-        expect(now.right).toBeGreaterThan(made.x + made.width);
-        expect(now.bottom).toBeGreaterThan(made.y + made.height);
+        expect([inView(card), inView(made)]).toEqual([true, true]);
+    });
+
+    it('comes no further away while there is empty canvas to give up', () => {
+        const card = put(700, 400);
+        const made = { x: 1100, y: 500, width: 700, height: 400 };
+        stepBackFor(made);
+        expect(canvas().zoom).toBe(1);
+        expect([inView(card), inView(made)]).toEqual([true, true]);
     });
 
     it('goes as far as can be read for what is wider than that', () => {
-        const before = canvasInSight()!;
+        const card = put(100, 100);
         stepBackFor({ x: 200, y: 100, width: 4000, height: 500 });
-        const now = canvasInSight()!;
         expect(canvas().zoom).toBeCloseTo(0.4);
-        expect(now.left).toBeCloseTo(before.left);
-        expect(now.right).toBeGreaterThan(3000);
+        expect(inView(card)).toBe(true);
+        expect(canvasInSight()!.right).toBeGreaterThan(3000);
     });
 
     it('stays where it is for what is in view, under a hand, and when it would be too far to read', () => {
+        put(100, 100);
         const { pan } = canvas();
         stepBackFor({ x: 100, y: 100, width: 300, height: 200 });
         stepBackFor({ x: 9000, y: 100, width: 300, height: 200 });
         useCanvasStore.setState({ isDragging: true });
         stepBackFor({ x: 200, y: 700, width: 1500, height: 500 });
         expect(canvas()).toMatchObject({ pan, zoom: 1 });
+    });
+
+    it('goes to what was made when nothing is in view', () => {
+        const made = { x: 9000, y: 100, width: 300, height: 200 };
+        stepBackFor(made);
+        expect(canvas().zoom).toBe(1);
+        expect(inView(made)).toBe(true);
     });
 });
