@@ -2554,6 +2554,42 @@ mod tests {
     }
 
     #[test]
+    fn a_key_held_since_before_its_track_outlasts_the_songs_note_of_that_key() {
+        let mut s = song_session();
+        assert_eq!(s.say("kind\nkind synth\nin notes event note", 0), "ok");
+        let wired = "node clock ctl.transport autoplay=0\nnode keys keys.in\nnode synth synth\n\
+                     wire keys.notes -> synth.notes";
+        assert_eq!(s.say(&format!("load\n{wired}"), 0), "ok");
+        assert_eq!(s.say("note keys on 60 0.8", 0), "ok");
+        block(&mut s);
+        // The first Play puts a track between them, with that very key in it.
+        let through = "node bass timeline.track\nwire clock.beat -> bass.clock\n\
+                       wire keys.notes -> bass.input\nwire bass.notes -> synth.notes";
+        let tracked = wired.replace("wire keys.notes -> synth.notes", through);
+        assert_eq!(s.say(&format!("load\n{tracked}"), 0), "ok");
+        let song = "song load\nnode song song ppq=960\nnode bass track\nnode m0 midi len=7680\n\
+                    node m0.n0 note of=\"m0\" at=0 len=96 key=60\n\
+                    node c0 clip track=\"bass\" source=\"m0\" at=0 start=0 len=7680";
+        assert!(s.say(song, 0).ends_with("ok"));
+        s.say("watch bass.notes", 0);
+        // Whether the cable holds the key, some blocks on.
+        let held = |s: &mut Session| {
+            for _ in 0..60 {
+                block(s);
+            }
+            let said = s.say("watch bass.notes", 0);
+            said.split([' ', '\n']).any(|word| word == "60")
+        };
+        // The song's note begins and ends, and the hand's goes on.
+        assert_eq!(s.say("transport play", 0), "ok");
+        assert!(held(&mut s));
+        assert_eq!(s.say("transport pause", 0), "ok");
+        assert!(held(&mut s));
+        assert_eq!(s.say("note keys off 60", 0), "ok");
+        assert!(!held(&mut s));
+    }
+
+    #[test]
     fn the_song_plays_on_as_it_was_until_an_edit_of_it_is_whole() {
         let mut s = song_session();
         assert_eq!(s.say("kind\nkind synth\nin notes event note", 0), "ok");
