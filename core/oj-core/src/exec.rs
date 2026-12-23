@@ -1,7 +1,7 @@
 //! The block executor: runs a compiled program one block at a time.
 
 use crate::compile::{Input, Program, Slot, Step, AUDIO, MAIN, NO_BLOB, NO_EVENTS, SILENCE};
-use crate::tap::Tap;
+use crate::tap::{Piece, Tap};
 use alloc::collections::{BTreeMap, VecDeque};
 use alloc::string::String;
 use alloc::sync::Arc;
@@ -1029,7 +1029,11 @@ impl Engine {
             Slot::Stream(b) => {
                 let channel = |c: usize| &self.streams[(b as usize + c) * self.block..];
                 let right = usize::from(step.channels[tap.out] > 1);
-                tap.wave(&channel(0)[..self.last], &channel(right)[..self.last]);
+                tap.stream(
+                    self.now,
+                    &channel(0)[..self.last],
+                    &channel(right)[..self.last],
+                );
             }
             Slot::Event(e) => {
                 let from = e as usize * EVENTS_PER_BLOCK;
@@ -1062,7 +1066,8 @@ impl Engine {
                 self.taps.push(tap);
             }
         }
-        self.taps.sort_by_key(|tap| (tap.step, tap.out));
+        self.taps
+            .sort_by_key(|tap| (tap.step, tap.out, tap.is_whole()));
         self.tapped = self.taps.len();
     }
 
@@ -1073,17 +1078,49 @@ impl Engine {
     /// next ask. Call it between blocks: it makes memory. `None` for an
     /// output that is neither, or whose node is not on the audio clock.
     pub fn listen(&mut self, node: u32, out: usize, notes: bool) -> Option<&Tap> {
+        self.follow(node, out, false, |step, slot, _| {
+            Tap::new(step, out, slot, notes)
+        })
+    }
+
+    /// The sound of the stream output `out` of a node, every sample of its
+    /// first two channels, from the frame `since` of the audio clock on (see
+    /// [`Engine::now`]). It is kept from the first ask on, for two seconds,
+    /// so one who asks a few times a second misses nothing; one who asks
+    /// later gets what is still there, which begins at [`Piece::frame`].
+    /// Call it between blocks, as [`Engine::listen`]. `None` for an output
+    /// that is no stream, or whose node is not on the audio clock.
+    pub fn overhear(&mut self, node: u32, out: usize, since: u64) -> Option<Piece> {
+        let (kept, next) = (self.sample_rate as usize * 2, self.now + self.last as u64);
+        self.follow(node, out, true, |step, slot, wide| {
+            Tap::whole(step, out, slot, wide, kept, next)
+        })?
+        .piece(since)
+    }
+
+    /// The tap on an output, put there by `new` when there is none: with the
+    /// step it is of, where that lies, and whether it has two channels.
+    fn follow(
+        &mut self,
+        node: u32,
+        out: usize,
+        whole: bool,
+        new: impl FnOnce(usize, Slot, bool) -> Option<Tap>,
+    ) -> Option<&Tap> {
         // What the last block gave is copied before the taps move.
         self.tap(self.program.steps.len());
         let (now, patience) = (self.now, self.sample_rate as u64 * 2);
         let step = self.program.steps.iter().position(|s| s.node == node)?;
+        let key = |tap: &Tap| (tap.step, tap.out, tap.is_whole());
         self.taps
-            .retain(|tap| (tap.step, tap.out) == (step, out) || tap.asked + patience >= now);
-        let at = self.taps.partition_point(|t| (t.step, t.out) < (step, out));
-        let found = self.taps.get(at).map(|t| (t.step, t.out)) == Some((step, out));
-        if !found {
-            let slot = *self.program.steps[step].outs.get(out)?;
-            self.taps.insert(at, Tap::new(step, out, slot, notes)?);
+            .retain(|tap| key(tap) == (step, out, whole) || tap.asked + patience >= now);
+        let at = self
+            .taps
+            .partition_point(|tap| key(tap) < (step, out, whole));
+        if self.taps.get(at).map(key) != Some((step, out, whole)) {
+            let of = &self.program.steps[step];
+            let tap = new(step, *of.outs.get(out)?, of.channels[out] > 1)?;
+            self.taps.insert(at, tap);
         }
         self.tapped = self.taps.len();
         self.taps[at].asked = now;

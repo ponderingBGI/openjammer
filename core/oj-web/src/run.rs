@@ -1545,6 +1545,17 @@ impl Stage {
         held.get(abi::PICTURE_HEAD..).unwrap_or_default()
     }
 
+    /// What was in a stream output from the frame `since` on, as it is
+    /// written in a `tap` line.
+    pub fn tap(&mut self, port: &str, since: u64) -> Result<String, String> {
+        let (.., node, at) = self.output(port)?;
+        let engine = self.going.as_mut().map(|going| &mut going.engine);
+        let piece = engine.and_then(|engine| engine.overhear(node, at, since));
+        piece
+            .map(|piece| piece.say(self.sample_rate))
+            .ok_or_else(|| format!("{port} is no stream on the audio clock"))
+    }
+
     /// What an output holds or carries now, as it is written in a `value` line.
     pub fn read(&mut self, port: &str) -> Result<String, String> {
         let (going, ty, slot, node, at) = self.output(port)?;

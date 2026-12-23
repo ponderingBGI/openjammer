@@ -33,6 +33,7 @@
 extern crate alloc;
 
 pub mod abi;
+pub mod base64;
 mod beat;
 mod compile;
 mod exec;
@@ -61,5 +62,5 @@ pub use layout::{
 };
 pub use patch::{fit, Node, Op, Patch, PortRef, Wire};
 pub use sync::{diff, diff_with, Clock, Doc, Stamp, Stamped};
-pub use tap::Tap;
+pub use tap::{Piece, Tap};
 pub use text::{Const, Error};

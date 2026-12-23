@@ -78,6 +78,11 @@ impl Player {
         Some(self.engine.listen(node, out, notes)?.say())
     }
 
+    /// What was in a stream output from a frame on (see [`Engine::overhear`]).
+    pub fn overhear(&mut self, node: u32, out: usize, since: u64) -> Option<oj_core::Piece> {
+        self.engine.overhear(node, out, since)
+    }
+
     /// Give an event to an input of the node with this id, on the first
     /// frame of the next block. See [`Engine::give_event`].
     pub fn give_event(&mut self, node: &str, input: usize, event: Event) -> bool {

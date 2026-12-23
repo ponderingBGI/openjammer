@@ -22,6 +22,7 @@ use crate::song::{check, check_part, Lane, Target};
 use crate::take::{peaks, Kept};
 use oj_core::{
     Engine, Event, Io, KindSpec, Node, Op, Patch, Program, Slot, Step, EVENTS_PER_BLOCK, NO_EVENTS,
+    SILENCE,
 };
 use std::collections::{BTreeSet, HashMap, HashSet};
 
@@ -277,7 +278,7 @@ pub fn run_track(
     if io.frames == 0 {
         return give_mix(conductor, node, step, io);
     }
-    // Inputs: clock, input, arm. Outputs: notes, recording, start, stop,
+    // Inputs: clock, input, arm, sound, monitor. Outputs: notes, recording, start, stop,
     // audio, gain, pan, muted, level.
     let input = step.ins.get(1).map_or(&[][..], |i| io.events(i));
     // Copied, so that the output can be written while it is read: at most
@@ -321,7 +322,9 @@ pub fn run_track(
 const SHORT: usize = 256;
 
 /// A track's recorded sound for `frames` frames, made in room for `N`, on
-/// both sides of its `audio` output.
+/// both sides of its `audio` output, and with it the sound that comes into
+/// its `sound` input while `monitor` is on, as its instrument's live notes
+/// go with those of the song.
 fn give_sound<const N: usize>(
     conductor: &mut Conductor,
     node: &str,
@@ -337,6 +340,16 @@ fn give_sound<const N: usize>(
         &mut left[..frames],
         &mut right[..frames],
     );
+    let live = step.ins.get(3).filter(|i| i.slot != Slot::Stream(SILENCE));
+    if let Some(live) = live.filter(|_| step.ins.get(4).is_some_and(|i| io.value(i) >= 0.5)) {
+        for (channel, side) in sides.iter_mut().enumerate() {
+            // A mono sound is in the middle.
+            let from = io.channel(live, channel.min(live.channels as usize - 1));
+            for (out, sample) in side.iter_mut().zip(from) {
+                *out += sample;
+            }
+        }
+    }
     for (channel, side) in sides.iter().enumerate() {
         let out = io.channel_out(step, 4, channel);
         let n = out.len().min(frames);
