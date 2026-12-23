@@ -15,7 +15,9 @@
  *   public/core-web/kinds/<id>.oj         a kind's manifest
  *   public/core-web/kinds/<id>.wasm       a built kind's module
  *   public/core-web/kinds/<id>.patch.oj   the patch a kind made of a patch holds
- *   public/core-web/examples/<name>.oj    a patch the page can start with
+ *   public/core-web/examples/<name>.oj    a patch the page can start with, and beside it, when it has them,
+ *   public/core-web/examples/<name>.oj.layout   where its cards are
+ *   public/core-web/examples/<name>.oj.song     its song on the timeline
  *   public/core-web/examples/<name>.blobs/<hash>   the bytes it names
  *
  * Only kinds shipped with Openjammer are staged: plugins, kinds run by a
@@ -38,7 +40,9 @@ const core = join(root, 'core');
 const out = join(root, 'public', 'core-web');
 const debug = process.argv.slice(2).includes('--debug');
 /** The patches a page can start a project from, the first the one a first project is; with the bytes they name. */
-const EXAMPLES = ['start', 'wobble', 'sampler', 'soundfont'];
+const EXAMPLES = ['start', 'beat', 'loop-station', 'lofi'];
+/** Patches the tests open in a page: staged like the others, offered to nobody. */
+const FOR_TESTS = ['wobble', 'sampler', 'soundfont'];
 
 function fail(message: string): never {
   console.error(`[core-web] ${message}`);
@@ -107,8 +111,13 @@ const kinds = ids.map((id) => {
   if (existsSync(join(built, `${id}.wasm`))) entry.module = put(join(built, `${id}.wasm`), `kinds/${id}.wasm`);
   return entry;
 });
-const examples = EXAMPLES.map((name) => {
+const examples = [...EXAMPLES, ...FOR_TESTS].map((name) => {
   const entry: Record<string, unknown> = { name, patch: put(join(core, 'examples', `${name}.oj`), `examples/${name}.oj`) };
+  if (FOR_TESTS.includes(name)) entry.unlisted = true;
+  for (const beside of ['layout', 'song']) {
+    const file = `${name}.oj.${beside}`;
+    if (existsSync(join(core, 'examples', file))) entry[beside] = put(join(core, 'examples', file), `examples/${file}`);
+  }
   // The bytes the example names, under their hash: checked here, and again by the page.
   const stored = join(core, 'examples', `${name}.oj.blobs`);
   if (existsSync(stored)) {

@@ -52,10 +52,10 @@ describe('the commands that fit', () => {
 
     it('are the other projects and the examples too, by name', () => {
         const open = vi.fn();
-        registerAll(projectCommands([{ id: '1', name: 'Late Train', open }], [{ id: 'wobble', name: 'Wobble', open: run }]));
+        registerAll(projectCommands([{ id: '1', name: 'Late Train', open }], [{ id: 'loop-station', name: 'Loop station', open: run }]));
         expect(fitting('late')).toEqual([['Open Late Train', true]]);
         expect(fitting('open')).toEqual([['Open Late Train', true]]);
-        expect(fitting('example')).toEqual([['New from Wobble', false]]);
+        expect(fitting('example')).toEqual([['New from Loop station', false]]);
         commandNamed('Open Late Train.', buildPaletteCtx())!.run(buildPaletteCtx());
         expect(open).toHaveBeenCalledOnce();
     });

@@ -1,14 +1,14 @@
 /**
  * The projects a person can go to from this one, for the File menu and the
- * field: those opened lately, and in the page the examples to begin from.
+ * field: those opened lately, and the examples to begin from.
  */
 
 import { useEffect, useMemo, useState } from 'react';
 import { toast } from 'sonner';
 import { useCoreRuntime } from '../../core/coreRuntime';
 import { inDesktopCore, inWebCore } from '../../core/coreSwitch';
-import { desktopProjects, openRecentDesktopProject, type DesktopProjects } from '../../core/desktopBridge';
-import { useWebProject } from '../../core/web/webProjectStore';
+import { DESKTOP_STARTERS, desktopProjects, newDesktopStarter, openRecentDesktopProject, type DesktopProjects } from '../../core/desktopBridge';
+import { exampleTitle, useWebProject } from '../../core/web/webProjectStore';
 
 export interface OtherProject {
     id: string;
@@ -34,6 +34,8 @@ export function useDesktopProjects(): DesktopProjects | null {
     return list;
 }
 
+const notOpened = (err: unknown) => toast.error('The project could not be opened', { description: err instanceof Error ? err.message : String(err) });
+
 /** The projects opened lately, the last first, without the one that is open. */
 export function useOtherProjects(): OtherProject[] {
     const desktop = useDesktopProjects();
@@ -45,7 +47,7 @@ export function useOtherProjects(): OtherProject[] {
         return (desktop?.recent ?? []).filter(({ patch }) => patch !== served).map(({ name, patch }) => ({
             id: patch,
             name,
-            open: () => { openRecentDesktopProject(patch).catch((err: unknown) => toast.error('The project could not be opened', { description: err instanceof Error ? err.message : String(err) })); },
+            open: () => { openRecentDesktopProject(patch).catch(notOpened); },
         }));
     }, [desktop, served, recent, actions]);
 }
@@ -54,9 +56,12 @@ export function useOtherProjects(): OtherProject[] {
 export function useExamples(): OtherProject[] {
     const examples = useWebProject((s) => s.examples);
     const actions = useWebProject((s) => s.actions);
-    return useMemo(() => (inWebCore() && actions ? examples : []).map((id) => ({
-        id,
-        name: id[0]!.toUpperCase() + id.slice(1),
-        open: () => { actions!.createFrom(id).catch((err: unknown) => console.warn(`[core] the example ${id} did not open:`, err)); },
-    })), [examples, actions]);
+    return useMemo(() => {
+        if (inDesktopCore()) return DESKTOP_STARTERS.map((id) => ({ id, name: exampleTitle(id), open: () => { newDesktopStarter(id).catch(notOpened); } }));
+        return (inWebCore() && actions ? examples : []).map((id) => ({
+            id,
+            name: exampleTitle(id),
+            open: () => { actions!.createFrom(id).catch((err: unknown) => console.warn(`[core] the example ${id} did not open:`, err)); },
+        }));
+    }, [examples, actions]);
 }

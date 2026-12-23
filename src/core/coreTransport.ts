@@ -49,6 +49,8 @@ export interface CoreTransportStatus {
     meter: [number, number];
     /** Whether a tempo map sets the time. */
     map: boolean;
+    /** Whether it goes round a loop. */
+    loop: boolean;
 }
 
 const STATES = new Set<CoreTransportState>(['playing', 'paused', 'stopped', 'counting']);
@@ -75,6 +77,7 @@ export function parseTransportLine(rest: string): CoreTransportStatus | null {
         bpm: number('bpm', 120),
         meter: [Number.isFinite(n) && n! > 0 ? n! : 4, Number.isFinite(d) && d! > 0 ? d! : 4],
         map: fields.get('map') === 'given',
+        loop: (fields.get('loop') ?? 'off') !== 'off',
     };
 }
 

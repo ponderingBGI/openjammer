@@ -36,6 +36,19 @@ describe('the File menu of a served patch', () => {
     });
 });
 
+describe('New from Example', () => {
+    it('makes a project of a starter in the desktop app too', () => {
+        window.history.replaceState(null, '', '/?core=1&desktop=1');
+        const invoke = vi.fn(async () => null);
+        (window as unknown as { __TAURI__: unknown }).__TAURI__ = { core: { invoke }, event: { listen: vi.fn() } };
+        render(<AppMenuBar />);
+        act(() => { fireEvent.click(screen.getByRole('button', { name: 'File' })); });
+        act(() => { fireEvent.mouseEnter(screen.getByText('New from Example')); });
+        act(() => { fireEvent.click(screen.getByText('Loop station')); });
+        expect(invoke).toHaveBeenCalledWith('core_new_starter', { starter: 'loop-station' });
+    });
+});
+
 describe('New Project', () => {
     it('asks the desktop app for a folder', () => {
         window.history.replaceState(null, '', '/?core=1&desktop=1');

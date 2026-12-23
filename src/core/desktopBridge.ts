@@ -78,6 +78,15 @@ export function openRecentDesktopProject(patch: string, bridge: DesktopBridge | 
     return bridge.invoke<string>('core_open_recent', { patch });
 }
 
+/** The starter sets the app makes a project of (`src-tauri/src/core_engine/starters.rs`). */
+export const DESKTOP_STARTERS: readonly string[] = ['beat', 'loop-station', 'lofi'];
+
+/** Make a new project of a starter, in a folder of its own beside the default one, and serve it. */
+export function newDesktopStarter(starter: string, bridge: DesktopBridge | null = tauriBridge()): Promise<string> {
+    if (!bridge) return Promise.reject(new Error('projects are made this way in the desktop app only'));
+    return bridge.invoke<string>('core_new_starter', { starter });
+}
+
 /**
  * Copy the served project (its patch, layout, stored bytes, plugin copies and
  * kinds) into a new folder inside one the person picks. Resolves to that

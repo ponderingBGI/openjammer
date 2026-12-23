@@ -23,6 +23,11 @@ its number (`2` to `9`) or a press on that number on the card, and only in the r
 `Esc` or `1` switches it off (`src/core/coreKeys.ts`). A browser starts sound on a person's first
 touch, and that number is one.
 
+**Starter sets** to begin from instead, in File ▸ New from Example and in the field, in the page and in
+the desktop app (`src-tauri/src/core_engine/starters.rs`): Beat, Loop station and Lofi, each a patch in
+`core/examples` with its layout beside it, Lofi with its song too. Each waits for Play, opens whole and
+in sight, and has a keyboard to play over it.
+
 ## A card at rest
 
 `packages/oj-ui/src/components/NodeShell/`, `NodeWrapper.tsx`, `src/components/Canvas/cardRoom.ts`.
