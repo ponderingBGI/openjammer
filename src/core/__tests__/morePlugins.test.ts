@@ -14,7 +14,7 @@ import { useGraphStore } from '../../store/graphStore';
 import { useAddonAsks } from '../addonAsks';
 import type { CoreGraphBinding } from '../coreGraph';
 import type { DesktopBridge } from '../desktopBridge';
-import { fetchPlugin, morePluginActions, offeredPlugins, type Offered } from '../morePlugins';
+import { fetchFor, fetchPlugin, morePluginActions, offeredFor, offeredPlugins, type Offered } from '../morePlugins';
 import type { Kind } from '../protocol';
 
 const DEXED: Offered = { id: 'asb2m10/dexed', name: 'Dexed', by: 'Digital Suburban', words: ['synth', 'fm'] };
@@ -115,5 +115,44 @@ describe('plugins to fetch', () => {
         end().no('github.com does not answer\nsome detail');
         await fetched;
         expect(asks()).toMatchObject([{ names: ['Dexed'], state: 'failed', why: 'github.com does not answer' }]);
+    });
+});
+
+describe('a plugin a song uses that is not here', () => {
+    const SURGE: Offered = { id: 'surge-synthesizer/surge', name: 'Surge XT', by: 'Surge Synth Team', words: [] };
+    const stub = (id: string, name: string, format = 'clap') => ({ id, in: [], out: [], plugin: { format, name, installed: false } }) as unknown as Kind;
+    const AT = { x: 1, y: 2 };
+
+    it('is found by the name the song keeps of it, else by how its id ends, and only when that is all of the name', () => {
+        const offered = [DEXED, SURGE];
+        expect(offeredFor(offered, 'vst3.abcdef', stub('vst3.abcdef', 'Surge XT', 'vst3'))).toBe(SURGE);
+        expect(offeredFor(offered, 'clap.org.surge-synth-team.surge-xt')).toBe(SURGE);
+        for (const id of ['clap.org.surge-synth-team.surge-xt-fx', 'clap.com.surge', 'vst3.dexed', 'clap.']) expect(offeredFor(offered, id), id).toBeUndefined();
+    });
+
+    it('comes to the card that misses it: nothing new is put on the canvas', async () => {
+        const { bridge, invoke, tell, end } = app();
+        const missing = stub(KIND.id, 'Dexed');
+        const kinds = new Map([[KIND.id, missing]]);
+        const fetched = fetchFor({ session: { kinds } } as unknown as CoreGraphBinding, DEXED, missing, bridge, AT, null);
+        await settled();
+        tell(0.5);
+        expect(invoke).toHaveBeenCalledWith('core_fetch_plugin', { id: DEXED.id });
+        expect(asks()).toMatchObject([{ names: ['Dexed'], at: AT, done: 0.5 }]);
+        kinds.set(KIND.id, { ...KIND, plugin: { ...KIND.plugin!, installed: true } });
+        end().yes({ kinds: [KIND.id], refused: [] });
+        await fetched;
+        expect(placed.placePlugins).not.toHaveBeenCalled();
+        expect(asks()).toEqual([]);
+    });
+
+    it('that came in another format than the song plays says so', async () => {
+        const { bridge, end } = app();
+        const missing = stub('vst3.dexed', 'Dexed', 'vst3');
+        const fetched = fetchFor({ session: { kinds: new Map([[missing.id, missing], [KIND.id, KIND]]) } } as unknown as CoreGraphBinding, DEXED, missing, bridge, AT, null);
+        await settled();
+        end().yes({ kinds: [KIND.id], refused: [] });
+        await fetched;
+        expect(asks()).toMatchObject([{ state: 'failed', names: ['Dexed'], why: 'it is here now, but not as the VST3 this song plays' }]);
     });
 });

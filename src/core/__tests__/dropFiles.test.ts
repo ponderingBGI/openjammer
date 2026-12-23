@@ -25,6 +25,7 @@ import { applyOp, docFromLines, parseOp, type Addon, type Kind } from '../protoc
 import { dismissAsk, useAddonAsks } from '../addonAsks';
 import { acceptAsk, dropFiles } from '../dropFiles';
 import { packed, pluginsIn } from '../dropPlugin';
+import { useMorePlugins } from '../morePlugins';
 import { writeWav } from '../coreSamples';
 import shipped from './fixtures/kinds.json';
 
@@ -392,6 +393,32 @@ describe('a plugin', () => {
         app(() => ({ kinds: [], refused: [] }));
         await dropFiles([file('Surge.clap')], AT, null);
         expect([asks(), edits, asked]).toEqual([[], [], []]);
+    });
+
+    it('that a patch lacks and the app can fetch is fetched, and then the patch lands; after a no it says what it lacks, by name', async () => {
+        const { edits } = engine();
+        useMorePlugins.setState({ offered: [{ id: 'surge/surge', name: 'Surge', by: 'Surge Synth Team', words: [] }] });
+        const kinds = useCoreRuntime.getState().binding!.session.kinds as Map<string, Kind>;
+        // The look finds nothing until it was fetched.
+        let here = false;
+        useCoreRuntime.getState().binding!.session.scan = (async () => {
+            if (here) kinds.set('clap.org.surge', { id: 'clap.org.surge', in: [], out: [], plugin: { format: 'clap', name: 'Surge', installed: true } } as unknown as Kind);
+            useCorePlugins.setState({ scan: { running: false, result: null } });
+            return { ok: true, reasons: [], lines: [] };
+        }) as never;
+        const invoke = app(() => ({ kinds: here ? ['clap.org.surge'] : [], refused: [] }));
+        const song = () => file('pad.oj', 'node s clap.org.surge\nnode out audio.out\n');
+        await dropFiles([song()], AT, null);
+        await acceptAsk(asks()[0]!.id);
+        expect(invoke).toHaveBeenLastCalledWith('core_fetch_plugin', { id: 'surge/surge' });
+        expect(asks()).toMatchObject([{ state: 'failed', names: ['pad.oj'], why: 'it needs Surge' }]);
+        expect(edits).toEqual([]);
+        here = true;
+        useAddonAsks.setState({ asks: [] });
+        await dropFiles([song()], AT, null);
+        expect(edits[0]!.lines[0]).toBe('node s clap.org.surge');
+        expect(asks()).toEqual([]);
+        useMorePlugins.setState({ offered: [] });
     });
 
     it('that does not load says why where it was let go', async () => {

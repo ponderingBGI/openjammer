@@ -11,8 +11,9 @@
  * closed. Sounds dropped together may be one sampler (`dropSounds.ts`). Files
  * dropped together are one step of undo per add-on. A zip is the
  * folder it holds (`unzipped.ts`). Notes go into the song (`dropSong.ts`). A
- * patch (`dropPatch.ts`) asks once for all it needs. Plugins (`dropPlugin.ts`)
- * are installed by the desktop app, which asks in the system's own dialog.
+ * patch (`dropPatch.ts`) asks once for all it needs, and fetches the free
+ * plugins it lacks (`morePlugins.ts`). Plugins (`dropPlugin.ts`) are installed
+ * by the desktop app, which asks in the system's own dialog.
  */
 
 import { toast } from 'sonner';
@@ -39,6 +40,7 @@ import { needsOf, patchesIn, placePatch, type DroppedPatch } from './dropPatch';
 import { dropInSong, OPENS_SONG } from './dropSong';
 import { intoPads, nodesOfSounds, type KeptSound } from './dropSounds';
 import { cameIn, installPlugins, pluginsIn, type DroppedPlugin } from './dropPlugin';
+import { fetchMissing } from './morePlugins';
 import { PHOTO_KIND } from './pictureRefs';
 import { choose, chooseWire, placeNodes, placePlugins, STEP, type Making } from './placeNodes';
 import { quoteText, splitRef, type Addon } from './protocol';
@@ -56,6 +58,9 @@ interface Becomes {
     /** What is known of a sound, which may share a node with others ({@link nodesOfSounds}). */
     sound?: KeptSound;
 }
+
+/** How far under a patch that waits the plugins it lacks are fetched. */
+const UNDER = 64;
 
 /** The longest text an input takes from a file: a song's words are a few thousand characters. */
 const TEXT_MAX = 256 * 1024;
@@ -147,7 +152,7 @@ function patchTogether(dropped: DroppedPatch, addons: readonly Addon[], binding:
         place: async (bound, at, holder) => {
             // Their format may have come in only now, or they were installed since the last look.
             if (plugins.length) await findPlugins();
-            const lacks = plugins.filter((id) => !bound.session.kinds.has(id));
+            const lacks = await fetchMissing(bound, plugins.filter((id) => !bound.session.kinds.has(id)), { x: at.x, y: at.y + UNDER }, holder);
             if (lacks.length) return [{ file, why: `it needs ${lacks.join(', ')}` }];
             const placed = await placePatch(bound, dropped, at, holder);
             if ('why' in placed) return [{ file, why: placed.why }];

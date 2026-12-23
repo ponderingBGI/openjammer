@@ -893,6 +893,7 @@ the rope but not the wave, so a cable stays easy to grab while it plays.
 - **On its way** (`.addon-ask`, `src/components/Addons/AddonAsks.tsx`) — a plugin that is fetched
   waits as an outline where it will stand and fills with `--accent-primary` as it comes, an × to
   stop it. In the field what would be fetched first comes last, with a small arrow into a tray.
+  The card of a plugin a song uses that is not here has one button, with that arrow, that gets it.
 - **Track face** (`.track-face`, `src/components/Nodes/TrackFace.tsx`) — a sound of the song on
   the canvas: its wave in `--timeline-waveform-fill` on 14% of the track's colour, as its clips
   are, with the playhead in `--accent-primary` and the socket at the end of the wave. At 40%
