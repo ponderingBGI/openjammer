@@ -526,7 +526,8 @@ pub(crate) mod alsa_card {
     use alsa::poll::{pollfd, Descriptors, Flags};
     use alsa::{Direction, ValueOr};
     use std::collections::HashMap;
-    use std::io::{BufRead, BufReader};
+    use std::io::{BufRead, BufReader, Write};
+    use std::path::PathBuf;
     use std::process::{Child, Command, Stdio};
     use std::sync::{mpsc, Arc, Mutex, Weak};
     use std::time::{Duration, Instant};
@@ -734,11 +735,20 @@ pub(crate) mod alsa_card {
     /// as this is kept: other programs then play on another card, and get
     /// this one back afterwards. PipeWire has a program of its own to ask
     /// for that, and without it the card is opened if it is free.
-    struct Reserved(Child);
+    ///
+    /// When this program ends without a word it is kept for a moment more:
+    /// an engine that crashed is started again, and has the card at once
+    /// where the sound server would otherwise be given it in between.
+    struct Reserved {
+        asks: Child,
+        /// The process that holds it.
+        by: u32,
+    }
 
     /// A card this program plays on, or is about to.
     struct Kept {
-        _reserved: Option<Reserved>,
+        number: String,
+        reserved: Option<Reserved>,
         /// The rate it was last opened at, and since when it has that. A card
         /// that another program had before may have had any.
         rate: Mutex<Option<(u32, Instant)>>,
@@ -755,9 +765,17 @@ pub(crate) mod alsa_card {
             if let Some(kept) = known.and_then(|(_, kept)| kept.upgrade()) {
                 return kept;
             }
+            let left = Left::find(number);
+            let reserved = Reserved::ask(&format!("Audio{number}"), left.as_ref());
+            // Nobody else had it since: it is as the engine before left it.
+            let rate = left.filter(|_| reserved.is_some()).and_then(|left| {
+                let since = Instant::now().checked_sub(left.age)?;
+                Some((left.rate, since))
+            });
             let kept = Arc::new(Kept {
-                _reserved: Reserved::ask(&format!("Audio{number}")),
-                rate: Mutex::new(None),
+                number: number.to_string(),
+                reserved,
+                rate: Mutex::new(rate),
             });
             all.push((number.to_string(), Arc::downgrade(&kept)));
             kept
@@ -772,46 +790,121 @@ pub(crate) mod alsa_card {
                 _ => Instant::now(),
             };
             *was = Some((rate, since));
+            if let Some(reserved) = &self.reserved {
+                Left::keep(&self.number, reserved.by, rate, since.elapsed());
+            }
             SETTLES_WITHIN.saturating_sub(since.elapsed())
         }
     }
 
     impl Reserved {
-        fn ask(name: &str) -> Option<Reserved> {
-            // However this program ends, its end of `cat` is closed, and the
-            // card is given back.
-            let asks =
-                r#"pw-reserve -r -n "$0" -a OpenJammer -p 20 & exec >/dev/null; cat; kill $!"#;
-            let child = Command::new("sh")
+        /// Ask for a card, which `left` may hold still: it is told to go once
+        /// this waits in line, so that nobody comes in between.
+        fn ask(name: &str, left: Option<&Left>) -> Option<Reserved> {
+            let asks = r#"pw-reserve -r -n "$0" -a OpenJammer -p 20 & echo "by $!"
+                exec >/dev/null; read -r _ || sleep 5; kill $!"#;
+            let mut asks = Command::new("sh")
                 .args(["-c", asks, name])
                 // The libraries an AppImage brings are not the system's.
                 .env_remove("LD_LIBRARY_PATH")
                 .stdin(Stdio::piped())
                 .stdout(Stdio::piped())
                 .stderr(Stdio::null())
-                .spawn();
-            let mut reserved = Reserved(child.ok()?);
-            let says = reserved.0.stdout.take()?;
+                .spawn()
+                .ok()?;
+            let says = asks.stdout.take()?;
+            let mut reserved = Reserved { asks, by: 0 };
             let (tell, told) = mpsc::channel();
             let reads = move || {
                 for line in BufReader::new(says).lines().map_while(Result::ok) {
-                    if line.contains("reserve acquired") {
-                        let _ = tell.send(());
-                    }
+                    // Read on when nobody listens: it writes until it ends.
+                    let _ = tell.send(line);
                 }
             };
             std::thread::Builder::new()
                 .name("oj card reserved".into())
                 .spawn(reads)
                 .ok()?;
-            told.recv_timeout(LETS_GO_WITHIN).ok().map(|()| reserved)
+            let until = Instant::now() + LETS_GO_WITHIN;
+            loop {
+                let line = told.recv_timeout(until.saturating_duration_since(Instant::now()));
+                let line = line.ok()?;
+                if let Some(by) = line.strip_prefix("by ") {
+                    reserved.by = by.parse().ok()?;
+                } else if line.contains("is busy") {
+                    if let Some(left) = left {
+                        let by = left.by.to_string();
+                        let _ = Command::new("kill").arg(by).status();
+                    }
+                } else if line.contains("reserve acquired") {
+                    return Some(reserved);
+                }
+            }
         }
     }
 
     impl Drop for Reserved {
         fn drop(&mut self) {
-            drop(self.0.stdin.take());
-            let _ = self.0.wait();
+            if let Some(mut asks) = self.asks.stdin.take() {
+                let _ = asks.write_all(b"done\n");
+            }
+            let _ = self.asks.wait();
+        }
+    }
+
+    /// How an engine that ended without a word left a card, beside the
+    /// process that still holds it for the next one.
+    #[derive(Debug, PartialEq)]
+    struct Left {
+        by: u32,
+        rate: u32,
+        /// How long the card had been at that rate.
+        age: Duration,
+    }
+
+    impl Left {
+        fn file(number: &str) -> Option<PathBuf> {
+            let dir = PathBuf::from(std::env::var_os("XDG_RUNTIME_DIR")?);
+            Some(dir.join(format!("openjammer-card-{number}")))
+        }
+
+        /// Where the card is plugged in: another place, or a higher number at
+        /// the same, once it was unplugged.
+        fn place(number: &str) -> String {
+            let place = std::fs::read_to_string(format!("/proc/asound/card{number}/usbbus"));
+            place.map_or("-".into(), |place| place.trim().to_string())
+        }
+
+        /// Seconds since the computer started.
+        fn now() -> Option<f64> {
+            let says = std::fs::read_to_string("/proc/uptime").ok()?;
+            says.split_whitespace().next()?.parse().ok()
+        }
+
+        fn keep(number: &str, by: u32, rate: u32, age: Duration) {
+            if let (Some(file), Some(now)) = (Left::file(number), Left::now()) {
+                let since = now - age.as_secs_f64();
+                let place = Left::place(number);
+                let _ = std::fs::write(file, format!("{by} {rate} {since} {place}\n"));
+            }
+        }
+
+        fn find(number: &str) -> Option<Left> {
+            let left = std::fs::read_to_string(Left::file(number)?).ok()?;
+            let left = Left::read(&left, &Left::place(number), Left::now()?)?;
+            // Its number may be another program's by now.
+            let runs = std::fs::read(format!("/proc/{}/cmdline", left.by)).ok()?;
+            runs.starts_with(b"pw-reserve\0").then_some(left)
+        }
+
+        fn read(says: &str, place: &str, now: f64) -> Option<Left> {
+            let words: Vec<&str> = says.split_whitespace().collect();
+            let [by, rate, since, was] = words[..] else {
+                return None;
+            };
+            let age = Duration::try_from_secs_f64(now - since.parse::<f64>().ok()?).ok()?;
+            let (by, rate) = (by.parse().ok()?, rate.parse().ok()?);
+            (was == place).then_some(Left { by, rate, age })
         }
     }
 
@@ -958,6 +1051,60 @@ pub(crate) mod alsa_card {
                 }
                 rang = Instant::now();
             })
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn a_card_that_was_left_is_known_while_it_stays_plugged_in() {
+            let says = "4711 48000 100.5 001/005\n";
+            let left = Left {
+                by: 4711,
+                rate: 48_000,
+                age: Duration::from_secs(20),
+            };
+            assert_eq!(Left::read(says, "001/005", 120.5), Some(left));
+            assert_eq!(Left::read(says, "001/006", 120.5), None, "unplugged since");
+            assert_eq!(Left::read(says, "001/005", 3.0), None, "another start");
+            assert_eq!(Left::read("4711 48000", "001/005", 120.5), None);
+        }
+
+        /// `XDG_RUNTIME_DIR` is a folder of the test's own, and
+        /// `DBUS_SESSION_BUS_ADDRESS` a bus with no sound server on it.
+        #[test]
+        #[ignore = "needs pw-reserve and a session bus"]
+        fn a_card_goes_from_an_engine_that_crashed_to_the_next() {
+            let owner = || {
+                let asked = Command::new("dbus-send")
+                    .args(["--session", "--print-reply=literal"])
+                    .args(["--dest=org.freedesktop.DBus", "/"])
+                    .arg("org.freedesktop.DBus.GetNameOwner")
+                    .arg("string:org.freedesktop.ReserveDevice1.Audio77")
+                    .output()
+                    .unwrap();
+                String::from_utf8(asked.stdout).unwrap()
+            };
+            let first = Kept::card("77");
+            assert!(first.settles(48_000) > Duration::from_millis(2400));
+            let had = owner();
+            // A crash: its end of the pipe is closed, and nothing is said.
+            let mut first = Arc::into_inner(first).unwrap();
+            drop(first.reserved.as_mut().unwrap().asks.stdin.take());
+            std::thread::sleep(Duration::from_millis(300));
+            assert_eq!(owner(), had, "it is kept for the next engine");
+            let began = Instant::now();
+            let next = Kept::card("77");
+            assert!(began.elapsed() < Duration::from_millis(300));
+            assert!(owner() != had && !owner().is_empty());
+            let left = next.settles(48_000);
+            assert!(left < SETTLES_WITHIN - Duration::from_millis(300));
+            // One that ends as it should gives the card back at once.
+            drop(next);
+            assert_eq!(owner(), "");
+            assert!(Left::find("77").is_none());
         }
     }
 }
