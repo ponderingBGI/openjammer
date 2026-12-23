@@ -1421,6 +1421,8 @@ pub fn keep(
         );
     }
     used.sort();
+    // The workflows of the person's ComfyUI it uses are kept the same way.
+    failed.extend(crate::comfy::keep(patch_path, library, &used));
     for id in used {
         let Some(found) = library.kinds.get(id) else {
             continue;

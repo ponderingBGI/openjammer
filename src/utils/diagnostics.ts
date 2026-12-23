@@ -3,7 +3,7 @@
  *
  * Two halves:
  *   • {@link gatherDiagnostics} captures a fail-CLOSED ALLOWLIST of known-safe
- *     environment facts — version, channel, executor, isolation, platform, UA —
+ *     environment facts — version, channel, isolation, platform, UA —
  *     for Audio health and the AI agent.
  *   • {@link buildIssueReport} (PURE) puts the title, the person's words and
  *     the parts they kept (`reportParts.ts`) into one markdown body and a
@@ -29,13 +29,11 @@ export const MAX_ISSUE_URL = 8000;
 export const PASTE_BODY = '_Paste the report here._';
 
 /** The fail-closed allowlist of environment facts attached to a report. */
-export interface DiagnosticSnapshot {
+interface DiagnosticSnapshot {
     /** App version (release SSOT, inlined as `__APP_VERSION__`). */
     version: string;
     /** Release channel derived from the build flags. */
     channel: 'dev' | 'canary' | 'stable';
-    /** What `VITE_OJ_EXECUTOR` says, or `(auto)`. It chooses nothing. */
-    executor: string;
     /** Whether the page is cross-origin isolated (SharedArrayBuffer fast path). */
     crossOriginIsolated: boolean;
     /** `navigator.platform` (coarse OS family, e.g. `Win32`, `MacIntel`). */
@@ -59,14 +57,13 @@ export function gatherDiagnostics(): DiagnosticSnapshot {
     return {
         version,
         channel,
-        executor: import.meta.env.VITE_OJ_EXECUTOR ?? '(auto)',
         crossOriginIsolated: coi,
         platform: nav?.platform ?? 'unknown',
         userAgent: nav?.userAgent ?? 'unknown',
     };
 }
 
-export interface IssueReportInput {
+interface IssueReportInput {
     /** Issue title (cleaned too). */
     title: string;
     /** The person's own words (cleaned too). */
@@ -80,7 +77,7 @@ export interface IssueReportInput {
 /** The longest title sent; GitHub keeps 256 characters of a title. */
 export const MAX_TITLE = 256;
 
-export interface IssueReport {
+interface IssueReport {
     /** Cleaned title. */
     title: string;
     /** The whole body: what the preview shows, Copy copies and Send sends. */

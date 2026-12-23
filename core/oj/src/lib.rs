@@ -9,6 +9,7 @@
 pub mod addons;
 pub mod blobs;
 pub mod canvas;
+pub mod comfy;
 pub mod comfyui;
 pub mod confine;
 pub mod flac;

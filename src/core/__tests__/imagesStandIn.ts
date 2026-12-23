@@ -51,7 +51,7 @@ function chunk(type: string, data: Uint8Array): Buffer {
 }
 
 /** An RGBA PNG of the pixels. */
-export function encodePng(width: number, height: number, rgba: Uint8Array): Buffer {
+function encodePng(width: number, height: number, rgba: Uint8Array): Buffer {
     const header = Buffer.alloc(13);
     header.writeUInt32BE(width, 0);
     header.writeUInt32BE(height, 4);
@@ -84,7 +84,7 @@ function hsl(h: number, s: number, l: number): [number, number, number] {
 }
 
 /** A landscape for the words: a sky, a sun and two hills, in colours the words choose. */
-export function landscape(words: string, width: number, height: number): Uint8Array {
+function landscape(words: string, width: number, height: number): Uint8Array {
     const seed = hashOf(words);
     const hue = seed % 360;
     const sunX = 0.25 + ((seed >>> 9) % 50) / 100;

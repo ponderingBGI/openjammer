@@ -7,18 +7,19 @@
  */
 
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Button, dismissHint, getHintState, Hint, IconButton, IconCheck, Menu, MenuItem, StatusPill } from '@openjammer/oj-ui';
-import type { GraphNode } from '../../engine/types';
+import { Button, dismissHint, getHintState, Hint, IconButton, IconCheck, Menu, MenuItem, StatusPill, Toggle } from '@openjammer/oj-ui';
+import type { GraphNode, NodeData } from '../../engine/types';
+import { useGraphStore } from '../../store/graphStore';
 import type { PluginManifest } from '../../engine/manifest';
 import { useCoreRuntime } from '../../core/coreRuntime';
-import { allowHint, allowWorkerFromApp, FAILURE_WORDS, familyOf, grantCommand, moreInputs, outsideOf, SHAPES, type Generator, type Shape } from '../../core/corePictures';
+import { allowHint, generatorName, allowWorkerFromApp, FAILURE_WORDS, familyOf, grantCommand, moreInputs, outsideOf, SHAPES, type Generator, type Shape } from '../../core/corePictures';
 import { COPY_GLYPH, FAMILY_GLYPHS, LIVE_GLYPH, MORE_GLYPH, SHAPE_GLYPHS, STOP_GLYPH } from './corePictureGlyphs';
 import { isTextInput } from '../../core/projection';
-import type { Kind } from '../../core/protocol';
+import { portWords, type Kind, type WorkflowHolds } from '../../core/protocol';
 import { HINTS, PICTURE_INPUT_HINTS } from '../../hints';
 import { AutoParamPanel } from '../params/AutoParamPanel';
 import { CopyButton } from '../Collab/CopyButton';
-import { TextRow } from './CoreFace';
+import { ChoiceRow, TextRow } from './CoreFace';
 import type { Failure, PictureMaker } from './usePictureMaker';
 
 const SHAPE_HINTS = { square: HINTS.pictureSquare, wide: HINTS.pictureWide, tall: HINTS.pictureTall } as const;
@@ -28,7 +29,7 @@ const textOf = (value: unknown) => (typeof value === 'string' ? value : '');
 // ---- the pill ---------------------------------------------------------------------------
 
 /** The pill a failure shows; "Not allowed yet" opens the command to allow it. */
-export function FailurePill({ failure, nodeId }: { failure: Failure; nodeId: string }) {
+function FailurePill({ failure, nodeId }: { failure: Failure; nodeId: string }) {
     const engine = useCoreRuntime((state) => state.engine);
     const [open, setOpen] = useState(false);
     const box = useRef<HTMLDivElement>(null);
@@ -81,8 +82,11 @@ export function FailurePill({ failure, nodeId }: { failure: Failure; nodeId: str
     </div>;
 }
 
+const NOTHING: readonly string[] = [];
+const NO_SOCKETS: Readonly<Record<string, WorkflowHolds>> = {};
+
 /** The one pill over the picture: making with the seconds, queued, or a failure. Nothing when there is nothing to say. */
-export function PictureStatus({ maker, label }: { maker: Pick<PictureMaker, 'busy' | 'queued' | 'job' | 'elapsed' | 'shownFailure'>; label: string }) {
+export function PictureStatus({ maker, label, missing = NOTHING }: { maker: Pick<PictureMaker, 'busy' | 'queued' | 'job' | 'elapsed' | 'shownFailure'>; label: string; missing?: readonly string[] }) {
     const { busy, queued, job, elapsed, shownFailure } = maker;
     // A pill pointed at and then replaced (Failed, then Not signed in) says no leave: its bubble
     // would stay with the old reason. When the pill changes, its bubble (or one whose element is gone) goes.
@@ -104,7 +108,9 @@ export function PictureStatus({ maker, label }: { maker: Pick<PictureMaker, 'bus
                     <span aria-hidden="true">{elapsed}</span>
                     {!job?.word && <span className="sr-only">Making</span>}
                 </StatusPill>
-                : shownFailure && <FailurePill failure={shownFailure} nodeId={label} />}
+                : shownFailure
+                    ? <FailurePill failure={shownFailure} nodeId={label} />
+                    : missing.length > 0 && <StatusPill status="warn" hint={{ hint: missing.join(', '), explain: HINTS.workflowMissing.explain }} className="core-picture-card__pill" data-picture-missing tabIndex={0}>{HINTS.workflowMissing.hint}</StatusPill>}
     </div>;
 }
 
@@ -116,6 +122,7 @@ export function GeneratorMark({ kind, kinds, onChoose, className }: { kind: Kind
     const trigger = useRef<HTMLButtonElement>(null);
     const box = useRef<HTMLDivElement>(null);
     const family = familyOf(kind.id);
+    const name = generatorName(kind);
     // Where the words go and what a run uses: said here, on hover, and nowhere on the card.
     const outside = outsideOf(kind);
     useEffect(() => {
@@ -136,8 +143,8 @@ export function GeneratorMark({ kind, kinds, onChoose, className }: { kind: Kind
         <IconButton
             ref={trigger}
             className="core-picture-card__mark"
-            label={`Generator: ${family.name}`}
-            hint={{ hint: outside ? `${family.name}. ${outside}` : `${family.name} · ${kind.id}`, explain: outside ? `${outside} ${HINTS.pictureGenerator.explain}` : HINTS.pictureGenerator.explain }}
+            label={`Generator: ${name}`}
+            hint={{ hint: outside ? `${name}. ${outside}` : `${name} · ${kind.id}`, explain: outside ? `${outside} ${HINTS.pictureGenerator.explain}` : HINTS.pictureGenerator.explain }}
             data-outside={outside ?? undefined}
             aria-expanded={open}
             aria-haspopup="menu"
@@ -156,7 +163,7 @@ export function GeneratorMark({ kind, kinds, onChoose, className }: { kind: Kind
                     data-generator-choice={other.id}
                     leadingIcon={FAMILY_GLYPHS[named.glyph]}
                     label={<span className="core-picture-card__choice">
-                        <span>{named.name}</span>
+                        <span>{generatorName(other)}</span>
                         {current && <IconCheck size={14} aria-label="Chosen" />}
                         {refused && !current && <StatusPill status="idle" className="core-picture-card__choice-pill">Not allowed</StatusPill>}
                     </span>}
@@ -333,16 +340,22 @@ export function MoreSettings({ node, manifest, kind, generator, driven }: { node
     // The names as one string, so that a list made anew with the same content keeps the manifest.
     // (A template string, because the React rules take what `join` returns for something that can change.)
     const names = `${ports.map((port) => port.name).join(',')}`;
+    const holds = kind.comfyui?.sockets?.in ?? NO_SOCKETS;
     const inside = useMemo<PluginManifest>(() => {
         const shown = new Set(names.split(','));
-        return { ...manifest, params: manifest.params.map((param) => (shown.has(param.name) ? param : { ...param, hidden: true })) };
-    }, [manifest, names]);
+        return { ...manifest, params: manifest.params.map((param) => (shown.has(param.name) && holds[param.name] !== 'switch' ? param : { ...param, hidden: true })) };
+    }, [manifest, names, holds]);
     const data = node.data as Record<string, unknown>;
+    const updateNodeData = useGraphStore((state) => state.updateNodeData);
+    const switches = ports.filter((port) => holds[port.name] === 'switch');
     const texts = ports.filter(isTextInput);
     return <div className="core-picture-card__more-panel" data-picture-more>
         {inside.params.some((param) => !param.hidden) && <AutoParamPanel node={node} manifest={inside} hints={hintOf} rows />}
-        {texts.length > 0 && <div className="core-face__rows">
-            {texts.map((port) => <TextRow key={port.name} node={node} port={port} value={textOf(data[port.name])} hint={hintOf(port.name)} />)}
+        {(texts.length > 0 || switches.length > 0) && <div className="core-face__rows">
+            {switches.map((port) => <Toggle key={port.name} label={portWords(port.name)} checked={Number(data[port.name] ?? port.default ?? 0) !== 0} onChange={(on) => updateNodeData<NodeData>(node.id, { [port.name]: on ? 1 : 0 })} />)}
+            {texts.map((port) => (holds[port.name] === 'choice'
+                ? <ChoiceRow key={port.name} node={node} port={port} value={textOf(data[port.name])} words={kind.comfyui?.choices?.[port.name] ?? []} />
+                : <TextRow key={port.name} node={node} port={port} value={textOf(data[port.name])} hint={hintOf(port.name)} name={kind.comfyui ? portWords(port.name) : port.name} />))}
         </div>}
     </div>;
 }

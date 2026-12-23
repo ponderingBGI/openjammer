@@ -1,11 +1,8 @@
 /**
- * Studio's choices, as pure logic: which generator nodes it shows, which one,
- * and the edit that adds the first (or another) generator. No React, no
- * session. Studio itself is `components/Studio/StudioSurface.tsx`.
+ * Studio's choices, as pure logic: which generator node it shows, and the
+ * edit that adds the first (or another) generator. No React, no session.
+ * Studio itself is `components/Studio/StudioSurface.tsx`.
  *
- * - **Which nodes.** The generators at the top of the patch, in the patch's
- *   order. Studio is one generator and its pictures: one inside a group is
- *   the canvas's to show.
  * - **Which kind a new one is.** The first generator kind this engine allows:
  *   ChatGPT (`picture.codex`) before Gemini (`picture.banana`), then the
  *   others in the order the generator mark lists them. A kind with no worker
@@ -15,10 +12,10 @@
  */
 
 import type { Position } from '../engine/types';
-import { generatorKinds, generatorOf } from './corePictures';
+import { generatorKinds } from './corePictures';
 import { emptyOverlay, nodeSize, positionOf, type CoreModel } from './projection';
 import { freeId } from './projection';
-import type { CoreDoc, Kind } from './protocol';
+import type { Kind } from './protocol';
 import { takeWords, type Take } from './pictureRefs';
 
 /** The generators Studio offers first, in this order; the rest follow as the generator mark lists them. */
@@ -50,11 +47,6 @@ export function newGeneratorKind(kinds: Iterable<Kind>): { kind: Kind; allowed: 
     const allowed = offered.find(kindAllowed);
     if (allowed) return { kind: allowed, allowed: true };
     return offered[0] ? { kind: offered[0], allowed: false } : null;
-}
-
-/** The generator nodes at the top of a patch, in its order. */
-export function studioNodes(patch: CoreDoc, kinds: ReadonlyMap<string, Kind>): string[] {
-    return [...patch.nodes].filter(([, node]) => generatorOf(kinds.get(node.kind)) !== null).map(([id]) => id);
 }
 
 /** The node Studio shows: the one chosen while it is there, else the first. */

@@ -6,7 +6,7 @@ import { create } from 'zustand';
 import type { Position } from '../engine/types';
 import type { NodeBounds } from './graphStore';
 
-export interface ConnectionSource {
+interface ConnectionSource {
     nodeId: string;
     portId: string;
 }

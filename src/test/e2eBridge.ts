@@ -28,7 +28,7 @@ interface E2EBridge {
     door(): Promise<typeof import('../ai/door')>;
 }
 
-export interface ScriptedAsk {
+interface ScriptedAsk {
     words: string;
     calls: Array<{ name: string; args: Record<string, unknown> }>;
     says: string;

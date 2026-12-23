@@ -21,7 +21,7 @@ import { join } from 'node:path';
 export const REPO_LICENSE_FILES = ['LICENSE', 'LICENSE-EXCEPTION.md', 'THIRD-PARTY-LICENSES.md'] as const;
 
 /** One licence text from the JUCE tree: where it is in the tree, and its name in `licenses/JUCE/`. */
-export interface JuceLicenseFile {
+interface JuceLicenseFile {
   /** Path inside the JUCE tree, `/`-separated. A `*` matches exactly one folder whose name begins with what precedes it. */
   from: string;
   /** File name in `licenses/JUCE/`. */
@@ -107,7 +107,7 @@ export function hostingOutDir(cargoJsonLines: string): string | undefined {
 }
 
 /** Resolve a `from` path of [`JUCE_LICENSE_FILES`] in a JUCE tree; undefined when it is not there. */
-export function findInJuceTree(tree: string, from: string): string | undefined {
+function findInJuceTree(tree: string, from: string): string | undefined {
   let at = tree;
   for (const part of from.split('/')) {
     if (part.endsWith('*')) {

@@ -13,4 +13,4 @@ OJ_NATIVE_E2E_RUN=1 xvfb-run -a bun test e2e-native/core-mode.test.ts
 ```
 
 Linux only. It needs `WebKitWebDriver` (usually the package `webkit2gtk-driver`) and a
-display such as `xvfb-run`. CI runs it in the job "App on the core".
+display such as `xvfb-run`. CI runs it in the job "Desktop app".

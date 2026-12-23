@@ -39,9 +39,9 @@ export type RenderNews =
     | { type: 'failed'; why: string; notes: string[] };
 
 /** Pieces of the file leave in about this many bytes, so they are few. */
-export const PIECE = 1 << 20;
+const PIECE = 1 << 20;
 /** Progress is said at most this often, in ms. */
-export const PROGRESS_MS = 100;
+const PROGRESS_MS = 100;
 
 /** What the patch said as it rendered that a person should read: its problems and what failed. */
 function notesOf(told: string, notes: string[]): void {

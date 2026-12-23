@@ -9,7 +9,7 @@ import { create } from 'zustand';
 import type { CableKind } from '@openjammer/oj-ui';
 import type { BundleInHand } from '../../core/coreCables';
 
-export interface BundleDragState {
+interface BundleDragState {
     bundle: BundleInHand | null;
     /** The colour it is drawn in. */
     kind: CableKind;

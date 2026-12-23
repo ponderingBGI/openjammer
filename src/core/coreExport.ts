@@ -19,13 +19,13 @@ import { isGroupKind, patchKindsIn, portLine } from './coreGroups';
 import { docFromLines, parseKind, splitRef, type CoreDoc, type Kind } from './protocol';
 
 /** One file of an exported project, at its path inside the project folder. */
-export interface ProjectFile {
+interface ProjectFile {
     path: string;
     bytes: Uint8Array;
 }
 
 /** A project ready to write: its files, and the stored bytes the engine did not have. */
-export interface CollectedProject {
+interface CollectedProject {
     files: ProjectFile[];
     /** Hashes the patch names whose bytes the engine does not hold. */
     missing: string[];
@@ -70,7 +70,7 @@ export async function collectProject(session: CoreSession, name = 'patch'): Prom
 }
 
 /** A group's manifest, written again from what `kinds` says of it: its id and its ports, each with where it leads inside. */
-export function groupManifest(kind: Kind): string {
+function groupManifest(kind: Kind): string {
     const lines = [`kind ${kind.id}`];
     for (const port of kind.in) lines.push(portLine('in', port.name, port, port.inside ?? []));
     for (const port of kind.out) lines.push(portLine('out', port.name, port, port.inside ?? []));
@@ -158,7 +158,7 @@ async function readGroup(session: CoreSession, id: string): Promise<{ kind: Kind
 }
 
 /** A folder the person picked, as the File System Access API hands it over (the parts an export uses). */
-export interface WritableDir {
+interface WritableDir {
     getDirectoryHandle(name: string, options?: { create?: boolean }): Promise<WritableDir>;
     getFileHandle(name: string, options?: { create?: boolean }): Promise<{ createWritable(): Promise<{ write(data: Uint8Array): Promise<void>; close(): Promise<void> }> }>;
 }

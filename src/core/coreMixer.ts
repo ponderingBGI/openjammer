@@ -44,7 +44,7 @@ import { settledOps } from './settledOps';
 
 /** The kinds of a track's strip. */
 export const STRIP_PAN_KIND = 'audio.pan';
-export const STRIP_OUT_KIND = 'audio.out';
+const STRIP_OUT_KIND = 'audio.out';
 /** The gain stage of a strip on a track's own sound, before a bus other sounds share. */
 export const STRIP_GAIN_KIND = 'audio.gain';
 /** How long the gain stage takes from silence to full, in seconds: the pace of `audio.out`'s fader, so a change does not click. */
@@ -52,7 +52,7 @@ export const STRIP_GLIDE = 0.01;
 const TRACK_KIND = 'timeline.track';
 
 /** The most a track's gain may be in the song: four times (+12 dB). */
-export const TRACK_GAIN_MAX = 4;
+const TRACK_GAIN_MAX = 4;
 
 /** The address of the whole patch's level among the timeline's levels. */
 export const MASTER_LEVEL = '__master__';
@@ -71,14 +71,6 @@ export function dbFromGain(gain: number): number {
     if (!Number.isFinite(gain) || gain <= 0) return TRACK_GAIN_MIN_DB;
     const db = Math.round(2000 * Math.log10(gain)) / 100;
     return Math.max(TRACK_GAIN_MIN_DB, Math.min(TRACK_GAIN_MAX_DB, db));
-}
-
-/** A track's strip as the patch has it: the output, the gain stage and the pan its node's mix outputs lead to. */
-export interface TrackStrip {
-    out: string | null;
-    pan: string | null;
-    /** The `audio.gain` its `level` drives: a strip on its own sound, before a shared bus. */
-    stage: string | null;
 }
 
 /**
@@ -120,21 +112,6 @@ function ledTo(patch: CoreDoc, wires: Wires, from: string, input: string, kind: 
 
 function stripOutputsIn(patch: CoreDoc, wires: Wires, node: string): string[] {
     return (wires.from.get(`${node}.gain`) ?? []).filter(([target, port]) => port === 'volume' && patch.nodes.get(target)?.kind === STRIP_OUT_KIND).map(([target]) => target);
-}
-
-/** Every output the track node `node`'s gain leads to: a track whose own recorded sound has a strip beside its instrument's has two. */
-export function stripOutputs(patch: CoreDoc, node: string): string[] {
-    return stripOutputsIn(patch, readWires(patch), node);
-}
-
-/** The strip of the track node `node`: what its `gain` and `pan` lead to. */
-export function trackStrip(patch: CoreDoc, node: string): TrackStrip {
-    const wires = readWires(patch);
-    return {
-        out: ledTo(patch, wires, `${node}.gain`, 'volume', STRIP_OUT_KIND),
-        pan: ledTo(patch, wires, `${node}.pan`, 'pan', STRIP_PAN_KIND),
-        stage: ledTo(patch, wires, `${node}.level`, 'gain', STRIP_GAIN_KIND),
-    };
 }
 
 /** The sound outputs a track's sound starts from: the instrument its notes play, and its own recorded sound when that is wired. */
@@ -208,19 +185,7 @@ function startShared(patch: CoreDoc, node: string, start: string): boolean {
     return false;
 }
 
-
-
-/**
- * The `audio.out` a track's sound reaches first, following the wires that
- * carry sound from where it starts (its instrument, or its own sound). Null
- * when it reaches none.
- */
-export function soundOut(patch: CoreDoc, node: string, kinds?: ReadonlyMap<string, Kind>): string | null {
-    const wires = readWires(patch);
-    return soundOutFrom(patch, soundStarts(patch, node, wires), kinds, wires);
-}
-
-/** The `audio.out` the sound from `starts` reaches first (see {@link soundOut}). */
+/** The `audio.out` the sound from `starts` reaches first, following the wires that carry sound. Null when it reaches none. */
 function soundOutFrom(patch: CoreDoc, starts: readonly string[], kinds?: ReadonlyMap<string, Kind>, wires: Wires = readWires(patch)): string | null {
     const seen = new Set<string>();
     const queue = [...starts];
@@ -274,7 +239,7 @@ function freeId(patch: CoreDoc, base: string, taken: Set<string>): string {
 }
 
 /** What {@link stripLines} makes: the ops, and the volume an output held as a constant that the track's gain now takes over. */
-export interface StripEdit {
+interface StripEdit {
     lines: string[];
     /** The `volume` the output was set to before the track's gain was wired in, when it was not 1. */
     carried?: number;
@@ -375,7 +340,7 @@ export function busLines(patch: CoreDoc, node: string, start: string, taken: Set
 }
 
 /** The mix of a track as the arrangement holds it, as text: two that read the same are the same mix. */
-export function mixKey(track: { gainDb?: number; pan?: number; mute?: boolean; solo?: boolean }): string {
+function mixKey(track: { gainDb?: number; pan?: number; mute?: boolean; solo?: boolean }): string {
     return `${track.gainDb ?? 0}|${track.pan ?? 0}|${track.mute ? 1 : 0}|${track.solo ? 1 : 0}`;
 }
 
@@ -469,7 +434,7 @@ export function meterOutputs(patch: CoreDoc, arr: Arrangement | null, names?: So
 }
 
 /** Every `audio.out` at the top of the patch: what the master level is the loudest of. */
-export function patchOutputs(patch: CoreDoc): string[] {
+function patchOutputs(patch: CoreDoc): string[] {
     return [...patch.nodes].filter(([, n]) => n.kind === STRIP_OUT_KIND).map(([id]) => id);
 }
 

@@ -61,6 +61,8 @@ export interface ParamDecl {
     valueText?: string;
     /** The unit shown after its value ("s", "Hz"), from a kind's `unit=`. */
     suffix?: string;
+    /** What the name is on a card, where it differs from `name`. */
+    shownAs?: string;
 }
 
 /** Declares a node's port topology (audio + control, in + out) + per-audio-port
@@ -77,7 +79,7 @@ export interface PortDecl {
 }
 
 /** A contract/ABI version, `major.minor` (see {@link Abi}, docs/STABILITY.md §4). */
-export interface ContractVersion {
+interface ContractVersion {
     major: number;
     minor: number;
 }
@@ -88,13 +90,13 @@ export interface ContractVersion {
  * `required` = the plugin cannot run without it (an unknown REQUIRED capability
  * degrades the node to a labeled passthrough stub); otherwise optional.
  */
-export interface Capability {
+interface Capability {
     id: string;
     required?: boolean;
 }
 
 /** A coarse permission a plugin declares; DECLARED here, ENFORCED out-of-process. */
-export type Permission = 'fs' | 'net' | 'native';
+type Permission = 'fs' | 'net' | 'native';
 
 /**
  * The additive ABI / capability-negotiation block (docs/STABILITY.md §4). OPTIONAL
@@ -224,7 +226,7 @@ const PARAMS_BY_TYPE: Partial<Record<NodeType, ParamDecl[]>> = {
  * A decl with no matching UI control (e.g. Waveshaper LEVEL) holds its `default`,
  * which is the kernel-correct unity value.
  */
-export interface EffectLowering {
+interface EffectLowering {
     kind: PrimitiveKind;
     params: ParamDecl[];
 }
@@ -356,7 +358,7 @@ function rangeFor(value: number): { min: number; max: number } {
 }
 
 /** OPEN registry id for a node type (namespaced under `builtin.`). */
-export function manifestIdFor(type: NodeType): string {
+function manifestIdFor(type: NodeType): string {
     return `builtin.${type}`;
 }
 

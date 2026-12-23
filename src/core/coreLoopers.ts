@@ -22,7 +22,7 @@ import { LOOPER_HELD } from './liveFaces';
 import { useGraphStore } from '../store/graphStore';
 
 /** The kind that loops. */
-export const LOOPER_KIND = 'audio.looper';
+const LOOPER_KIND = 'audio.looper';
 
 type Walked = Pick<CoreSession, 'patch' | 'kinds' | 'insides'>;
 type Loopers = Walked & Pick<CoreSession, 'values' | 'fire' | 'readInside'>;

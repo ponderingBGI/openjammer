@@ -1,4 +1,4 @@
-import { expect, type CDPSession, type Page } from '@playwright/test';
+import type { CDPSession, Page } from '@playwright/test';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
 
@@ -84,7 +84,7 @@ function frameStream(events: readonly TraceEvent[]): { marker: string; timestamp
     return { marker: 'none', timestamps: [] };
 }
 
-export function computeFrameStats(events: readonly TraceEvent[]): FrameStats {
+function computeFrameStats(events: readonly TraceEvent[]): FrameStats {
     const { marker, timestamps } = frameStream(events);
     const intervals = timestamps.slice(1).map((timestamp, index) => (timestamp - timestamps[index]!) / 1_000).filter((value) => value > 0);
     const sorted = [...intervals].sort((a, b) => a - b);
@@ -136,12 +136,4 @@ export async function traceFrames<T>(page: Page, tracePath: string, action: () =
     const parsed = JSON.parse(raw) as { traceEvents?: TraceEvent[] } | TraceEvent[];
     const events = Array.isArray(parsed) ? parsed : parsed.traceEvents ?? [];
     return { result, stats: computeFrameStats(events) };
-}
-
-export function expectAtMost(actual: number, budget: keyof typeof PERF_BUDGETS, details: string): void {
-    const target = PERF_BUDGETS[budget];
-    expect(
-        actual,
-        `${budget} exceeded: ${actual}${target.unit} > ${target.limit}${target.unit}. ${details}\nBudget rationale: ${target.rationale}`,
-    ).toBeLessThanOrEqual(target.limit);
 }

@@ -26,7 +26,7 @@ export const REMOTE_SETTINGS_KEY = 'openjammer:core-remote';
  */
 export type RemoteStatus = 'off' | 'inviting' | 'answering' | 'connecting' | 'linked' | 'lost' | 'refused';
 
-export interface RemoteSettings {
+interface RemoteSettings {
     /**
      * Hold back an edit from the other computer that adds a node of a kind, or
      * gives a node a kind, which is neither shipped with Openjammer nor pinned

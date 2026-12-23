@@ -6,7 +6,7 @@ import type { Arrangement, ArrangementNote, MidiSource, Source } from './types';
 import { mapAutomationStates } from './automation';
 import { migrateSpecPortNames, type GraphSpec } from './spec';
 
-export const ARRANGEMENT_SCHEMA_VERSION = 2;
+const ARRANGEMENT_SCHEMA_VERSION = 2;
 
 interface V1Clip {
     id?: string;
@@ -36,7 +36,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 /** Losslessly move every v1 clip's inline notes into a minted MIDI source. */
-export function migrateV1toV2(input: V1Arrangement): Arrangement {
+function migrateV1toV2(input: V1Arrangement): Arrangement {
     const tb = timebase(input);
     const sources: Record<string, Source> = {};
     let counter = Math.max(0, Math.floor(input.idCounter ?? 0));

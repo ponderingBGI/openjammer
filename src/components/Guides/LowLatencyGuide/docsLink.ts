@@ -7,7 +7,7 @@
 import type { Platform } from '../../../utils/audioLatencyTests';
 
 /** The docs page that explains it all; it is live for the desktop app and the browser alike. */
-export const LOW_LATENCY_DOCS = 'https://ponderingbgi.github.io/openjammer/play/audio-and-latency/';
+const LOW_LATENCY_DOCS = 'https://ponderingbgi.github.io/openjammer/play/audio-and-latency/';
 
 /** The section of {@link LOW_LATENCY_DOCS} for this computer's system. */
 export function lowLatencyDocsUrl(platform: Platform): string {

@@ -225,7 +225,7 @@ export function splitRange(arrangement: Arrangement, fromTick: number, toTick: n
     return { verbs, selectedClipIds };
 }
 
-export interface PasteOptions {
+interface PasteOptions {
     atTick: number;
     targetTrackIds: readonly string[];
     focusedClipId?: string | null;

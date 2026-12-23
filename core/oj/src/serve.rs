@@ -610,6 +610,8 @@ enum Said {
     LiveKept(u64, String, bool, Result<(), String>),
     /// A scan for plugins that a client asked for is done.
     Scanned(Result<crate::plugins::Scanned, String>),
+    /// The person's ComfyUI was found at this address, or is not there.
+    ComfyUi(Option<String>),
     /// A problem found off the engine's thread, to say to every client as
     /// it is: the routes could not be written down.
     Problem(String),
@@ -926,6 +928,8 @@ enum Fetched {
     Read(oj_core::Blob),
     /// In a file, to be read and checked against the hash.
     File(PathBuf),
+    /// In the history of results in this folder.
+    Result(PathBuf),
 }
 
 struct Client {
@@ -1016,6 +1020,8 @@ struct Service {
     said: Sender<Said>,
     /// Whether a scan for plugins is running.
     scanning: bool,
+    /// Where the person's ComfyUI is, while it is there.
+    comfyui: Option<String>,
     /// When the kinds were last read here rather than by the thread that
     /// looks at the files: a library that thread began to read before then
     /// is older, and is not taken.
@@ -1513,6 +1519,7 @@ pub fn serve(
         fingerprint(&kinds::roots(Some(path), &options.kinds)),
         tx.clone(),
     );
+    look_at_comfyui(known_addons.clone(), tx.clone());
     let allowed_at = Instant::now();
     let allowed = loaded.library.allowed_workers();
     // Built here once, so that the first `kinds` answer says already which
@@ -1589,6 +1596,7 @@ pub fn serve(
         live_writes: None,
         live_asked: 0,
         known_addons,
+        comfyui: None,
         addon_asks: None,
         addon_asked: 0,
         sides: crate::side::Sides::new(sample_rate),
@@ -2032,6 +2040,11 @@ fn fingerprint(roots: &[PathBuf]) -> Vec<(PathBuf, u64, Option<SystemTime>)> {
     for root in roots {
         let kinds = std::fs::read_dir(root).into_iter().flatten().flatten();
         for kind in kinds {
+            // `.cache` holds what was built of the kinds. Were it looked at,
+            // the first build of one kind would have every kind built again.
+            if kind.file_name().to_string_lossy().starts_with('.') {
+                continue;
+            }
             let files = std::fs::read_dir(kind.path())
                 .into_iter()
                 .flatten()
@@ -2053,6 +2066,39 @@ fn fingerprint(roots: &[PathBuf]) -> Vec<(PathBuf, u64, Option<SystemTime>)> {
     }
     seen.sort();
     seen
+}
+
+/// How often the person's ComfyUI is looked at while it is there, and while
+/// it is not.
+const LOOK_AT_COMFYUI: [Duration; 2] = [Duration::from_secs(2), Duration::from_secs(5)];
+
+/// While ComfyUI is among the person's add-ons, keep the kinds of its
+/// workflows as they are there, from a thread of its own. The kinds are
+/// written to their index, which [`look_at_files`] watches like any other.
+fn look_at_comfyui(known_addons: KnownAddons, tx: Sender<Said>) {
+    let Some(index) = crate::comfy::index_dir() else {
+        return;
+    };
+    std::thread::spawn(move || {
+        let mut scanner = crate::comfy::scan::Scanner::new(index);
+        let mut was: Option<String> = None;
+        loop {
+            let on = {
+                let known = known_addons.lock().unwrap_or_else(|e| e.into_inner());
+                known.as_ref().is_ok_and(crate::addons::State::comfyui)
+            };
+            let there = on && scanner.look().is_ok();
+            let now = scanner.server().filter(|_| there).map(ToString::to_string);
+            let wait = LOOK_AT_COMFYUI[usize::from(now.is_none())];
+            if now != was {
+                was.clone_from(&now);
+                if tx.send(Said::ComfyUi(now)).is_err() {
+                    return;
+                }
+            }
+            std::thread::sleep(wait);
+        }
+    });
 }
 
 /// Watch the patch file and the kind folders from a thread of their own. A
@@ -3119,6 +3165,11 @@ impl Service {
         self.read_kinds()?;
         self.tell_all(&format!("hidden {node}.{port}"));
         Ok(Vec::new())
+    }
+
+    /// Where the person's ComfyUI is, as clients read it.
+    fn comfyui_line(&self) -> String {
+        format!("comfyui {}", self.comfyui.as_deref().unwrap_or("away"))
     }
 
     /// Look for plugins on this computer on a thread of its own, as `oj
@@ -4852,6 +4903,10 @@ impl Service {
             Said::LiveKept(id, node, on, kept) => self.live_kept(id, &node, on, kept),
             Said::Problem(line) => self.tell_all(&line),
             Said::Addons(now) => self.take_addons(now),
+            Said::ComfyUi(at) => {
+                self.comfyui = at;
+                self.tell_all(&self.comfyui_line());
+            }
             Said::AddonDone(client, id, done) => {
                 let lines = match done {
                     Ok(now) => {
@@ -4909,6 +4964,10 @@ impl Service {
             }
             Said::Kinds(library, mut problems, began, allowed, written) => {
                 self.specs = library.specs();
+                if crate::comfy::differ(&self.library, &library) {
+                    self.kinds_answer.forget();
+                    self.unsaid.push("kinds changed comfyui".to_string());
+                }
                 self.library = *library;
                 // A kind the person allowed meanwhile (`oj grant`, or the
                 // desktop app for them) runs from now on, without a restart.
@@ -5282,8 +5341,8 @@ impl Service {
         Ok(lines)
     }
 
-    /// The bytes of a blob the patch names, or of a render this engine
-    /// made, as `blob` lines. A file beside the patch that it does not name
+    /// The bytes of a blob the patch names, of a render this engine made or
+    /// of a result of the patch, as `blob` lines. A file beside the patch that it does not name
     /// is listed by `blobs` but not given: a page sees the bytes of what the
     /// patch uses, and no more.
     ///
@@ -5301,6 +5360,17 @@ impl Service {
         let named = crate::blobs::named(&self.patch).contains_key(&hash)
             || self.player.engine().stored().contains_key(&hash);
         let render = self.rendered.contains(&hash);
+        if !named && !render && self.history.names(&hash) {
+            let dir = crate::history::dir(&self.path);
+            let cost = std::fs::metadata(dir.join(hex)).map_or(0, |m| m.len() as usize);
+            if cost > FETCH_BYTES {
+                return Err(vec![format!(
+                    "the result {hex} is {cost} bytes, more than is fetched ({FETCH_BYTES} bytes)"
+                )]);
+            }
+            let bytes = Fetched::Result(dir);
+            return self.wait_for_bytes(client, hex, hash, bytes, cost, Asked::Bytes);
+        }
         if !named && !render {
             return Err(vec![format!("the patch names no blob {hex}")]);
         }
@@ -6136,6 +6206,7 @@ impl Service {
                 }
             }
             ["missing"] => Ok(self.missing()),
+            ["comfyui"] => Ok(vec![self.comfyui_line()]),
             ["plugins"] => {
                 let mut lines = self.player.sandbox.plugins.report();
                 lines.push(format!("latency {}", self.player.latency()));
@@ -8074,7 +8145,7 @@ fn hashed(fetch: &Fetch) -> Result<[u8; 32], Vec<String>> {
     }
     match &fetch.bytes {
         Fetched::Read(blob) => Ok(crate::hash::of(blob)),
-        Fetched::File(_) => Err(vec!["only bytes an output holds are hashed".to_string()]),
+        _ => Err(vec!["only bytes an output holds are hashed".to_string()]),
     }
 }
 
@@ -8108,6 +8179,12 @@ fn fetched(fetch: &Fetch) -> Result<Vec<String>, Vec<String>> {
             if crate::hash::of(&read) != fetch.hash {
                 return Err(lacking());
             }
+            &read
+        }
+        Fetched::Result(dir) => {
+            read = crate::history::file_in(dir, &fetch.hash)
+                .map_err(|e| vec![e])?
+                .to_vec();
             &read
         }
     };
@@ -8146,6 +8223,7 @@ fn sound_of(fetch: &Fetch) -> Result<Vec<String>, Vec<String>> {
             }
             &read
         }
+        Fetched::Result(_) => return Err(vec!["a result is no sound of the song".to_string()]),
     };
     let kept = crate::timeline::kept(fetch.hash, "", bytes)
         .map_err(|why| vec![format!("blob {hex} is no sound the song plays: {why}")])?;
@@ -8469,6 +8547,9 @@ mod tests {
         ] {
             std::fs::write(root.join("w.k").join(file), "x").unwrap();
         }
+        // What was built of the kinds is kept beside them.
+        std::fs::create_dir_all(root.join(".cache")).unwrap();
+        std::fs::write(root.join(".cache").join("w.k.wasm"), "x").unwrap();
         let seen: Vec<String> = fingerprint(std::slice::from_ref(&root))
             .iter()
             .map(|(path, _, _)| path.file_name().unwrap().to_string_lossy().into_owned())

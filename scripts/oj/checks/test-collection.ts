@@ -24,7 +24,7 @@ const COVERED_PREFIXES = [
   'packages/oj-door/src/', // `bun run test`
   'scripts/oj/__tests__/', // `bun run test`
   'e2e/', // playwright — `bun run test:e2e`
-  'e2e-native/', // bun test — ci.yml, "App on the core" (tauri-driver)
+  'e2e-native/', // bun test — ci.yml, "Desktop app" (tauri-driver)
 ];
 
 /** Build-output / vendored / dependency dirs whose test files are not ours. */

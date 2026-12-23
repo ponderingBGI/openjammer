@@ -50,6 +50,23 @@ describe('a device that is plugged in', () => {
         expect(pedals(arrive(model(beside, PLACES))!.lines)).toEqual(input ? [input] : []);
     });
 
+    it('takes the place of a device that is gone, and its controls turn what that one\'s turned', () => {
+        const old: Control[] = [['knob', '1', '20'], ['knob', '2', '21'], ['fader', '1', '22']];
+        const patch = ['node m midi.in name="Old" map="k1=20:0.001..5x~0.01 k2=21:0.001..10x~0.3 f1=22~0.6"', 'node synth audio.poly', 'node out audio.out',
+            'wire m.notes -> synth.notes', 'wire m.k1 -> synth.attack', 'wire m.k2 -> synth.release', 'wire m.f1 -> synth.level', 'wire synth.audio -> out.audio'];
+        const swap = (face: typeof FACE, absent = new Map([['m', { ...FACE, controls: old }]])) => arriveLines(model(patch), emptyOverlay(), 'Box MIDI', face, new Set(), new Set(), absent)!;
+        const { node, lines } = swap(FACE);
+        expect(node).toBe('m');
+        expect(lines.slice(0, 2)).toEqual(['set m.name "Box MIDI"', 'set m.map "k1=74:0.001..5x~0.01 k2=71:0.001..10x~0.3 f1=82~0.6"']);
+        expect(lines.some((line) => line.startsWith('unwire') || line.startsWith('node '))).toBe(false);
+        // A knob does for the fader it does not have; with nothing left, a dial stays where it is.
+        expect(swap({ ...FACE, controls: [controls[0]!, controls[1]!, ['knob', '3', '75']] }).lines).toContain('set m.map "k1=74:0.001..5x~0.01 k2=71:0.001..10x~0.3 f1=75~0.6"');
+        expect(swap({ ...FACE, controls: [controls[0]!] }).lines.slice(1, 6)).toEqual(['unwire synth.release', 'set synth.release 0.3', 'unwire synth.level', 'set synth.level 0.6', 'set m.map "k1=74:0.001..5x~0.01"']);
+        // One that is only another device beside a free instrument leaves the place alone.
+        expect(arriveLines(model([...patch, 'node lead audio.poly']), emptyOverlay(), 'Box MIDI', FACE, new Set(), new Set(), new Map([['m', null]]))!.node).not.toBe('m');
+        expect(swap(FACE, new Map()).node).not.toBe('m');
+    });
+
     it('is moved left when it is wider than the keys it takes over from', () => {
         const wide = { ...FACE, controls: [...controls.slice(0, 3), ['keys', '', 'keys21-108'] as Control] };
         expect(arrive(model(START, PLACES), [], wide)!.lines[0]).toMatch(/^layout set keys\.x -\d+$/);
