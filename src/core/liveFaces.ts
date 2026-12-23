@@ -31,10 +31,11 @@ export const LIVE_FACES: Readonly<Record<string, LiveFace>> = {
     ...forRecorded({ extraHeight: 116, width: 258 }),
     'audio.drums': { extraHeight: 188, width: 298 },
     [DRUM_KIT.kind]: { extraHeight: 188, width: 298 },
+    'note.steps': { extraHeight: 190, width: 302 },
     'audio.sample': { extraHeight: 104, width: 240 },
     'audio.in': { extraHeight: 84, width: 258 },
     'audio.recorder': { extraHeight: 190, width: 220 },
-    'audio.looper': { extraHeight: 150, width: 332 },
+    'audio.looper': { extraHeight: 220, width: 304 },
     'picture.out': { extraHeight: 130, width: 224 },
     'video.in': { extraHeight: 190, width: 256 },
     'video.out': { extraHeight: 150, width: 256 },
@@ -57,8 +58,22 @@ export function liveFaceOf(kind: Kind | undefined, id: string | undefined): Live
     return id ? LIVE_FACES[id] : undefined;
 }
 
+/**
+ * Inputs that are sockets and no control: what follows the song with no wire,
+ * and what of a transport is for a cable or for who writes the patch. The
+ * transport at the edge of the canvas plays it, moves it and sets its loop.
+ */
+const SOCKETS_ONLY: Readonly<Record<string, ReadonlySet<string>>> = {
+    'ctl.cycle': new Set(['position', 'bpm']),
+    'note.arp': new Set(['position', 'bpm']),
+    'ctl.transport': new Set(['play', 'pause', 'stop', 'seek', 'ramp', 'unit', 'loop_from', 'loop_to', 'autoplay', 'map']),
+};
+
+/** Whether an input has a socket on its card and no control. */
+export const isSocketOnly = (kind: string, port: string): boolean => SOCKETS_ONLY[kind]?.has(port) ?? false;
+
 /** The families of `audio.voice`, by the number its `family` input takes (`kinds/audio.voice/README.md`). */
-export const VOICE_FAMILIES = ['Keys', 'Piano', 'Electric piano', 'Organ', 'Mallet', 'Bell', 'Pluck', 'Bass', 'Strings', 'Brass', 'Reed', 'Flute', 'Lead', 'Pad', 'Percussion', 'World'] as const;
+export const VOICE_FAMILIES = ['Synth keys', 'Piano', 'Electric piano', 'Organ', 'Mallet', 'Bell', 'Pluck', 'Bass', 'Strings', 'Brass', 'Reed', 'Flute', 'Lead', 'Pad', 'Percussion', 'World'] as const;
 
 /** The family an `audio.voice` plays for a `family` value, as the kind reads it: rounded, wrapped round the sixteen. */
 export function voiceFamilyOf(value: number): number {
@@ -77,13 +92,19 @@ export const LOOPER_LAYERS = 8;
 /** The input that mutes layer `n` (from 1) of an `audio.looper`. */
 export const looperMute = (n: number) => `mute${n}`;
 
+/** The input that holds the key of step `n` (from 1) of a `note.steps`. */
+export const stepInput = (n: number) => `s${n}`;
+const STEP_INPUTS = Array.from({ length: 8 }, (_, i) => stepInput(i + 1));
+/** What a `note.steps` keeps time by: it follows the song with no wire, so there is no dial. */
+export const STEPS_CLOCK = ['playing', 'position', 'bpm'] as const;
+
 /** The inputs of a sampler's eight zones: each a sample and its root. */
 const SAMPLER_PORTS = Array.from({ length: 8 }, (_, i) => [`zone${i + 1}`, `root${i + 1}`]).flat();
 
 /** The inputs a live panel draws a control for, each with its socket. */
 export const PANEL_DIALS: Readonly<Record<string, readonly string[]>> = {
     'audio.sampler': ['level', 'attack', 'decay', 'sustain', 'release'],
-    'audio.filter': ['mode'],
+    'note.steps': STEP_INPUTS,
     'text.lyrics': ['lyrics'],
     'video.in': ['from', 'live'],
     'video.out': ['picture', 'name'],
@@ -94,10 +115,10 @@ export const PANEL_DIALS: Readonly<Record<string, readonly string[]>> = {
  * face below gives them no dial, well or button of their own: a voice's
  * family by name, a sampler's zones, roots, gain and
  * envelope as the old Sampler card drew them, a recorder's start and stop
- * and its gate by its Record button, a looper's mutes by its layers, a
+ * and its gate by its Record button, a looper's pedals and mutes by its ring, a
  * sample's crop by the handles on its waveform, a device's map by the cables
- * from its controls, a filter's mode by its curves. What a hand on a keyboard
- * does to a recorded instrument, and its transposing, are for a cable.
+ * from its controls, a sequencer's steps by their columns. What a hand on a
+ * keyboard does to a recorded instrument, and its transposing, are for a cable.
  */
 const PANEL_INPUTS: Readonly<Record<string, ReadonlySet<string>>> = {
     'midi.in': new Set(['device', 'cc', 'map']),
@@ -105,9 +126,9 @@ const PANEL_INPUTS: Readonly<Record<string, ReadonlySet<string>>> = {
     ...forRecorded(new Set(['pedal', 'bend', 'transpose'])),
     'audio.sampler': new Set([...SAMPLER_PORTS, ...PANEL_DIALS['audio.sampler']!]),
     'audio.recorder': new Set(['gate', 'start', 'stop']),
-    'audio.looper': new Set(Array.from({ length: LOOPER_LAYERS }, (_, i) => looperMute(i + 1))),
+    'audio.looper': new Set(['press', 'record', 'play', 'stop', 'pause', 'clear', 'undo', ...Array.from({ length: LOOPER_LAYERS }, (_, i) => looperMute(i + 1))]),
     'audio.sample': new Set(['sample', 'start', 'end']),
-    'audio.filter': new Set(['mode']),
+    'note.steps': new Set([...STEP_INPUTS, ...STEPS_CLOCK]),
     'text.lyrics': new Set(['lyrics']),
     'video.in': new Set(['from', 'live']),
     'video.out': new Set(['picture', 'name']),
@@ -128,12 +149,20 @@ export function panelDraws(kind: string, port: string): boolean {
  */
 const PANEL_OUTPUTS: Readonly<Record<string, ReadonlySet<string>>> = {
     'audio.recorder': new Set(['take', 'recording', 'length']),
+    'audio.looper': new Set(['state', 'layers', 'position', 'loop']),
     'audio.in': new Set(['peak']),
     'keys.in': new Set(['bend', 'wheel', 'sustain', 'control']),
     'midi.in': new Set(['bend', 'wheel', 'sustain', 'control']),
+    'note.steps': new Set(['at']),
     'text.lyrics': new Set(['line', 'along']),
     'video.in': new Set(['picture', 'said']),
     'video.out': new Set(['seen', 'said']),
+    // The transport of the app shows where the song is.
+    'ctl.transport': new Set(['playing', 'counting', 'position', 'bpm', 'bar_number', 'beat_number']),
+    // Two pictures are there or they are not: that is seen on the canvas.
+    'picture.same': new Set(['valid']),
+    // Its lane shows them.
+    'timeline.track': new Set(['recording', 'gain', 'pan', 'muted']),
 };
 
 /** Whether a kind's live panel shows an output itself. */
@@ -152,8 +181,11 @@ const FOLDED_INPUTS: Readonly<Record<string, ReadonlySet<string>>> = {
     'midi.in': new Set(['channel', 'name']),
     'audio.in': new Set(['channel']),
     'audio.click': new Set(['pitch', 'length']),
+    'audio.filter': new Set(['mode']),
+    'audio.looper': new Set(['length', 'wet', 'dry']),
     // Position and tempo follow the song with no wire.
     'ctl.cycle': new Set(['position', 'bpm']),
+    'note.steps': new Set(['step', 'velocity', 'beats']),
     'text.lyrics': new Set(['position', 'per_bar', 'bpm']),
     'note.arp': new Set(['gate', 'hold', 'position', 'bpm']),
     'audio.poly': new Set(['bend', 'range', 'sustain']),
@@ -180,6 +212,7 @@ const PICTURED_INPUTS: Readonly<Record<string, ReadonlySet<string>>> = {
     'audio.filter': new Set(['cutoff', 'resonance']),
     'audio.distortion': new Set(['drive', 'level']),
     'audio.delay': new Set(['time', 'feedback', 'mix']),
+    'note.steps': new Set(['length']),
     'video.in': new Set(['side']),
     'audio.reverb': new Set(['size', 'damping', 'mix']),
     'picture.shape': new Set(['x', 'y', 'turn', 'soft', 'width', 'height', 'back']),

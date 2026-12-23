@@ -63,7 +63,12 @@ describe('kind actions', () => {
         registerAll(kindActions(kinds, add));
         const ctx = buildMenuCtx({ point: { x: 120, y: 80 } });
         const offered = firstCommands(ctx).map(({ action }) => action);
-        expect(offered).toHaveLength(kinds.length - JOINT_KINDS.size - 3);
+        // All but what stands on a cable, what another replaced, and the five found by name only.
+        expect(offered).toHaveLength(kinds.length - JOINT_KINDS.size - 3 - 5);
+        for (const title of ['Add Print', 'Add Probe', 'Add Mono', 'Add Widen', 'Add Track']) {
+            expect(offered.some((action) => action.title === title), title).toBe(false);
+            expect(searchCommands(title.slice(4)).some((action) => action.title === title), title).toBe(true);
+        }
         offered.find((action) => action.title === 'Add Filter')!.run(ctx);
         expect(add).toHaveBeenCalledWith('audio.filter', expect.objectContaining({ point: { x: 120, y: 80 } }));
     });

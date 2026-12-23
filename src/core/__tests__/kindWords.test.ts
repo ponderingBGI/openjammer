@@ -28,7 +28,7 @@ describe('the words people have for things', () => {
         ['violin', 'Violin'], ['cello', 'Strings'], ['viola', 'Strings'], ['choir', 'Strings'], ['trumpet', 'Trumpet'], ['trombone', 'Brass'], ['tuba', 'Brass'], ['horn', 'French horn'],
         ['sax', 'Saxophone'], ['bassoon', 'Saxophone'], ['flute', 'Flute'], ['xylophone', 'Marimba'], ['celesta', 'Glockenspiel'], ['music box', 'Glockenspiel'], ['vibes', 'Vibraphone'],
         ['drums', 'Drums'], ['kick', 'Drums'], ['808', 'Drums'], ['percussion', 'Drums'], ['lead', 'Lead'], ['pad', 'Pad'], ['strings', 'Strings'],
-        ['mic', 'Sound in'], ['microphone', 'Sound in'], ['speaker', 'Speaker'], ['echo', 'Delay'], ['eq', 'Filter'], ['volume', 'Gain'],
+        ['mic', 'Microphone'], ['microphone', 'Microphone'], ['sound in', 'Microphone'], ['speaker', 'Speaker'], ['echo', 'Delay'], ['eq', 'Filter'], ['volume', 'Gain'],
         ['tempo', 'Transport'], ['sequencer', 'Steps'], ['arpeggiator', 'Arp'], ['hum', 'Sing'], ['keys', 'Keys'], ['synth', 'Synth'], ['reverb', 'Reverb'],
     ])('%s is %s', (words, title) => expect(enter(words)).toBe(title));
 

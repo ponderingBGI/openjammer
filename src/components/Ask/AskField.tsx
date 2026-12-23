@@ -15,6 +15,7 @@ import { Strand } from './Strand';
 import { useMorph, type Box } from './useMorph';
 import { useVoice } from './useVoice';
 import { Who } from './Who';
+import { canvasBox } from './onScreen';
 
 export interface FieldPlace {
     /** The box it grows out of. */
@@ -112,6 +113,8 @@ function Words({ text, level, offer, onText, context, onAsk, onClose }: { text: 
     // -1 is the ask itself: what the person typed, not a command. Moved by hand, it stays until the words change.
     const [moved, setMoved] = useState<{ text: string; to: number } | null>(null);
     const chosen = moved?.text === text ? moved.to : fitting[0]?.named ? 0 : -1;
+    // What music begins with at one glance, eleven and a half rows, as far as the canvas has room: the half one says there is more.
+    const [room] = useState(() => Math.max(194, Math.min(404, canvasBox().height - 90)));
     const [plucked, setPlucked] = useState(0);
 
     useEffect(() => {
@@ -167,7 +170,7 @@ function Words({ text, level, offer, onText, context, onAsk, onClose }: { text: 
                 />
             </div>
             {fitting.length > 0 && (
-                <ul id={list} className="ask-field__fitting" role="listbox" aria-label="Commands">
+                <ul id={list} className="ask-field__fitting" role="listbox" aria-label="Commands" style={{ maxHeight: room }}>
                     {fitting.map((fit, i) => (
                         <li
                             key={fit.action.id}

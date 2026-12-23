@@ -108,7 +108,7 @@ test('an instrument is turned to the next one in its picture, and is called by w
     const title = card(page, 'fx').locator('.oj-node__title');
     await expect(title).toHaveText('Saxophone');
     // Its name says what it plays, so nothing says it twice.
-    await expect(card(page, 'fx').getByRole('button', { name: /^fx plays/ })).toBeHidden();
+    await expect(card(page, 'fx').getByRole('button', { name: /^Saxophone plays/ })).toBeHidden();
     const line = () => card(page, 'fx').locator('[data-part="line"]').getAttribute('d');
     const before = await line();
     await card(page, 'fx').hover();

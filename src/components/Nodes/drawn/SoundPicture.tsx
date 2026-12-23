@@ -7,7 +7,6 @@
  */
 
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type PointerEvent } from 'react';
-import { NodeFold, SegmentedControl, useNodeRest } from '@openjammer/oj-ui';
 import type { GraphNode, NodeData } from '../../../engine/types';
 import { readCable } from '../../../core/cableFeed';
 import { useCoreRuntime } from '../../../core/coreRuntime';
@@ -16,7 +15,6 @@ import { holdDial } from '../../../midi/deviceStore';
 import { Pose } from '../../../motion/spring';
 import { useGraphStore } from '../../../store/graphStore';
 import { useGestureBracket } from '../nodeControls';
-import { useSocket } from '../sockets';
 import { useDialled } from '../useDialled';
 import { HEIGHT, MOST_PORTS, WIDTH, type Drawing, type Paths, type Point, type Sound, type Values } from './drawing';
 import { DRAWINGS } from './drawings';
@@ -212,38 +210,4 @@ function draw(svg: SVGSVGElement | null, paths: Paths, beads: Drawing['beads'], 
     if (!svg) return;
     for (const part of PARTS) svg.querySelector(`[data-part="${part}"]`)?.setAttribute('d', paths[part]);
     beads.forEach((bead, i) => svg.querySelector(`[data-bead="${i}"]`)?.setAttribute('transform', `translate(${bead.at(at).map((n) => n.toFixed(2)).join(' ')})`));
-}
-
-/** The filter's four ways, each as its curve. */
-const MODES = [
-    { hint: 'Low-pass', path: 'M2 6H11C15 6 16 9 18 14' },
-    { hint: 'High-pass', path: 'M4 14C6 9 7 6 11 6H20' },
-    { hint: 'Band-pass', path: 'M3 14C7 13 8 5 11 5S15 13 19 14' },
-    { hint: 'Notch', path: 'M2 6H7C10 6 10 14 11 14S12 6 15 6H20' },
-];
-
-/** Which of its four ways a filter goes, in the fold; a cable that chooses brings it out. */
-export function FilterModes({ node }: { node: GraphNode }) {
-    const data = node.data as Record<string, unknown>;
-    const from = ((data[CORE_DRIVEN_KEY] ?? {}) as Record<string, string>).mode;
-    const { value, driven, turn } = useDialled(node.id, from, Number(data.mode ?? 0));
-    const socket = useSocket('mode');
-    const { tucked } = useNodeRest();
-    const updateNodeData = useGraphStore((state) => state.updateNodeData);
-    return <NodeFold shown={Boolean(from) && !tucked?.('mode')}>
-        <div className="sound-picture__modes" onMouseDown={(event) => event.stopPropagation()}>
-            {socket}
-            <SegmentedControl
-                aria-label={`${node.id} mode`}
-                value={String(Math.min(3, Math.max(0, Math.round(value))))}
-                disabled={driven}
-                onChange={(next) => (turn ? turn(Number(next)) : updateNodeData<NodeData>(node.id, { mode: Number(next) }))}
-                options={MODES.map(({ hint, path }, i) => ({
-                    value: String(i),
-                    hint: { hint },
-                    label: <svg viewBox="0 0 22 20" width="22" height="20" role="img" aria-label={hint}><path d={path} /></svg>,
-                }))}
-            />
-        </div>
-    </NodeFold>;
 }

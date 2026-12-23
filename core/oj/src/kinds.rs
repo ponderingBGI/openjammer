@@ -9,7 +9,7 @@
 
 use crate::confine::{CAN_CONFINE, COMPILE_MEBIBYTES, HELPER_WORD, REQUIRE, UNCONFINED};
 use oj_core::json::quote;
-use oj_core::{parse_kind, KindSpec, Kinds};
+use oj_core::{as_it_runs, parse_kind, KindSpec, Kinds};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
@@ -38,7 +38,7 @@ const CODEGEN: [&str; 4] = [
 pub fn patch_identity(manifest: &str, inner: &str) -> [u8; 32] {
     let mut hash = crate::hash::Sha256::default();
     hash.piece(PRELUDE.as_bytes());
-    hash.piece(manifest.as_bytes());
+    hash.piece(as_it_runs(manifest).as_bytes());
     hash.piece(inner.as_bytes());
     hash.finish()
 }
@@ -272,7 +272,8 @@ fn remember_built(version: &[u8; 32], module: &[u8]) {
 
 /// Add every file of a worker's folder to a hash, each with its name. A
 /// worker can read and run any file in its folder, so every one of them is
-/// part of its version: hidden files and the README too.
+/// part of its version: hidden files and the README too. Only what `kind.oj`
+/// says for people is not ([`as_it_runs`]).
 pub(crate) fn hash_folder(dir: &Path, hash: &mut crate::hash::Sha256) -> Result<(), String> {
     let mut files = Vec::new();
     let mut folders = vec![dir.to_path_buf()];
@@ -295,7 +296,12 @@ pub(crate) fn hash_folder(dir: &Path, hash: &mut crate::hash::Sha256) -> Result<
         let name = path.strip_prefix(dir).unwrap_or(&path);
         hash.piece(name.to_string_lossy().as_bytes());
         let bytes = std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
-        hash.piece(&bytes);
+        match std::str::from_utf8(&bytes) {
+            Ok(manifest) if name == Path::new("kind.oj") => {
+                hash.piece(as_it_runs(manifest).as_bytes())
+            }
+            _ => hash.piece(&bytes),
+        };
     }
     Ok(())
 }
@@ -338,7 +344,7 @@ pub(crate) fn build_key(manifest: &str, source: &str, wrapper: &str) -> [u8; 32]
         .piece(oj_core::abi::VERSION.to_string().as_bytes())
         .piece(CODEGEN.join(" ").as_bytes())
         .piece(PRELUDE.as_bytes())
-        .piece(manifest.as_bytes())
+        .piece(as_it_runs(manifest).as_bytes())
         .piece(source.as_bytes())
         .piece(wrapper.as_bytes());
     hash.finish()
@@ -1134,7 +1140,7 @@ impl Library {
             true => hash.piece(b"frozen"),
             false => hash.piece(PRELUDE.as_bytes()),
         };
-        hash.piece(found.manifest.as_bytes());
+        hash.piece(as_it_runs(&found.manifest).as_bytes());
         match &found.dir {
             None => {}
             // The patch inside was read when the kinds were found: that
@@ -1367,7 +1373,13 @@ impl Library {
             Ahead::Not(why) => why,
         };
         let codegen = CODEGEN.join(" ");
-        let hash = fnv1a(&[&codegen, PRELUDE, &found.manifest, &source, &wrapper]);
+        let hash = fnv1a(&[
+            &codegen,
+            PRELUDE,
+            &as_it_runs(&found.manifest),
+            &source,
+            &wrapper,
+        ]);
         let cache = dir.parent().unwrap_or(dir).join(".cache");
         let module = cache.join(format!("{id}.{hash:016x}.wasm"));
         if let Ok(bytes) = std::fs::read(&module) {
@@ -1823,16 +1835,17 @@ fn with_module(mut found: Found, dir: &Path, frozen: bool) -> Result<Found, Stri
 /// frozen is its source built with this host's prelude. A frozen kind is its
 /// module, which no longer depends on the host that runs it.
 fn version(found: &Found, source: &[u8]) -> [u8; 32] {
+    let manifest = as_it_runs(&found.manifest);
     let mut hash = crate::hash::Sha256::default();
     match &found.module {
         Some(module) => hash
             .piece(b"frozen")
-            .piece(found.manifest.as_bytes())
+            .piece(manifest.as_bytes())
             .piece(source)
             .piece(module),
         None => hash
             .piece(PRELUDE.as_bytes())
-            .piece(found.manifest.as_bytes())
+            .piece(manifest.as_bytes())
             .piece(source),
     };
     hash.finish()

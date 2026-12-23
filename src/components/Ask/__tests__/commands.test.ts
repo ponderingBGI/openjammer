@@ -111,17 +111,18 @@ describe('the commands that fit', () => {
         expect(fitting('re')[0]).toEqual(['Add Recorder', true]);
     });
 
-    it('are all there is to add while nothing is typed: habits, then what most begin with, then the rest', () => {
+    it('are all there is to add while nothing is typed: habits, then what music begins with, then the rest', () => {
         const offer = (id: string, title: string) => register({ id, title, group: 'Nodes', targets: ['canvasPoint'], surfaces: ['palette', 'menu'], run });
         const ctx = buildMenuCtx({ point: { x: 0, y: 0 } });
         const first = () => firstCommands(ctx).map(({ action }) => action.title);
         expect(first()).toEqual([]);
-        for (const name of ['Click', 'Delay', 'Gain', 'Limiter', 'Pan']) offer(`node.add.core.audio.${name.toLowerCase()}`, `Add ${name}`);
+        for (const name of ['Click', 'Delay', 'Gain', 'Pan']) offer(`node.add.core.audio.${name.toLowerCase()}`, `Add ${name}`);
         offer('node.add.core.audio.reverb', 'Add Reverb');
         offer('node.add.core.keys.in', 'Add Keys');
-        expect(first()).toEqual(['Add Keys', 'Add Reverb', 'Add Click', 'Add Delay', 'Add Gain', 'Add Limiter', 'Add Pan']);
-        pickCommand(firstCommands(ctx)[3].action, ctx, '');
-        expect(first()).toEqual(['Add Delay', 'Add Keys', 'Add Reverb', 'Add Click', 'Add Gain', 'Add Limiter', 'Add Pan']);
+        offer('node.add.core.instrument.piano', 'Add Piano');
+        expect(first()).toEqual(['Add Piano', 'Add Reverb', 'Add Delay', 'Add Keys', 'Add Click', 'Add Gain', 'Add Pan']);
+        pickCommand(firstCommands(ctx)[5].action, ctx, '');
+        expect(first()).toEqual(['Add Gain', 'Add Piano', 'Add Reverb', 'Add Delay', 'Add Keys', 'Add Click', 'Add Pan']);
         // What was copied is what a hand comes back for.
         offer(PASTE, 'Paste');
         expect(first()[0]).toBe('Paste');

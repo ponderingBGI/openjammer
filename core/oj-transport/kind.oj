@@ -5,19 +5,19 @@ in  stop        event trigger
 in  seek        event trigger
 in  bpm         value default=120 min=10 max=999 unit=BPM
 in  ramp        value default=0 min=0 max=1024 unit=beats
-in  per_bar     value default=4 min=1 max=64
-in  unit        value default=4 min=1 max=64
-in  count_in    value default=0 min=0 max=16 unit=bars
-in  loop        value default=0 min=0 max=1
+in  per_bar     value default=4 min=1 max=64 step=1
+in  unit        value default=4 min=1 max=64 step=1
+in  count_in    value default=0 min=0 max=16 unit=bars step=1
+in  loop        value default=0 min=0 max=1 choices=off,on
 in  loop_from   value default=0 min=0 max=1000000 unit=beats
 in  loop_to     value default=4 min=0 max=1000000 unit=beats
-in  autoplay    value default=1 min=0 max=1
+in  autoplay    value default=1 min=0 max=1 choices=off,on
 in  map         value text
 out beat        event trigger
 out bar         event trigger
 out click       event trigger
-out playing     value
-out counting    value
+out playing     value choices=off,on
+out counting    value choices=off,on
 out position    value
 out bpm         value
 out bar_number  value

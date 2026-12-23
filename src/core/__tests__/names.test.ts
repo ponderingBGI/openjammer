@@ -27,7 +27,7 @@ afterEach(closePatch);
 describe('an instrument', () => {
     it('that nobody named is called by what it plays, whatever its id says', async () => {
         await openPatch(['node voice audio.voice', 'node voice2 audio.voice family=9', 'node lead audio.voice family=9', 'node bass instrument.violin', 'node low instrument.bass']);
-        expect(['voice', 'voice2', 'lead', 'bass', 'low'].map((id) => nodeName(card(id)))).toEqual(['Keys', 'Brass', 'Lead', 'Violin', 'Low']);
+        expect(['voice', 'voice2', 'lead', 'bass', 'low'].map((id) => nodeName(card(id)))).toEqual(['Synth keys', 'Brass', 'Lead', 'Violin', 'Low']);
         await play('voice', 'electric-piano');
         expect(nodeName(card('voice'))).toBe('Electric piano');
         expect(card('voice').named).toBeUndefined();
