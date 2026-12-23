@@ -56,7 +56,7 @@ import { PictureOutPanel } from './CorePicture';
 import { DrumKit } from './drawn/DrumKit';
 import { LoopRing } from './drawn/LoopRing';
 import { StepGrid } from './drawn/StepGrid';
-import { SoundPicture, FilterModes } from './drawn/SoundPicture';
+import { SoundPicture } from './drawn/SoundPicture';
 import { VideoInPanel, VideoOutPanel } from './CoreVideo';
 import './RecorderNode.css';
 import './MicrophoneNode.css';
@@ -595,7 +595,6 @@ export function CoreLivePanel({ kind, node, plugin = false, socket, sockets }: {
         case 'video.out':
             return <VideoOutPanel node={node} sockets={sockets} />;
         case 'audio.filter':
-            return <><SoundPicture node={node} kind={kind} /><FilterModes node={node} /></>;
         case 'audio.distortion':
         case 'audio.delay':
         case 'audio.reverb':

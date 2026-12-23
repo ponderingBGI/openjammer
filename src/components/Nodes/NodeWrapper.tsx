@@ -47,6 +47,7 @@ import { CORE_DRIVEN_KEY, CORE_KIND_KEY, CORE_PLUGIN_PREFIX, corePortName } from
 import { outputShownAtRest } from '../../core/shownOutputs';
 import { isMappedOutput, outputsOf } from '../../midi/controls';
 import { useFace } from '../../midi/deviceStore';
+import { refWords } from '../../core/portWords';
 import { panelShows } from '../../core/liveFaces';
 import { restSockets } from '../../core/restSockets';
 import { useCoreRuntime } from '../../core/coreRuntime';
@@ -396,7 +397,7 @@ export const NodeWrapper = memo(function NodeWrapper({ node }: NodeWrapperProps)
          */
         const follows = side === 'input' && !hasConnection(port.id) ? port.follows : undefined;
         const followsText = follows
-            ? `${port.name} follows ${follows} with no wire. Drag a cable here to drive it from somewhere else.`
+            ? `${port.name} follows ${refWords(follows)} with no wire. Drag a cable here to drive it from somewhere else.`
             : undefined;
         return {
             kind: portKind,
@@ -498,7 +499,7 @@ export const NodeWrapper = memo(function NodeWrapper({ node }: NodeWrapperProps)
         useGraphStore.getState().nodes.get(from.nodeId)?.ports.find((port) => port.id === from.portId)?.direction === 'input');
     // What a device's own controls send starts at the control, on its drawing (`DeviceFace.tsx`).
     const onDevice = (portId: string) => isMappedOutput(coreKind?.id, portId) || (drawnOutputs.has(portId) && coreKind?.id === 'midi.in');
-    const outputOnFace = (portId: string) => wireFromInput || hasConnection(portId) || outputShownAtRest(coreKind?.id, portId);
+    const outputOnFace = (portId: string) => wireFromInput || hasConnection(portId) || outputShownAtRest(coreKind?.id, corePortName(portId), coreKind?.clock === 'job');
     const outputPorts = node.ports.filter(p => p.direction === 'output' && !onPictureRow(p.id) && !onDevice(p.id) && outputOnFace(p.id));
     // The outputs the old app bundled (a keyboard's rows), picked up as one from a handle under the sockets.
     const cableParts = coreKind ? coreParts()?.cables : undefined;

@@ -2,6 +2,7 @@
 
 import { isMappedOutput } from '../midi/controls';
 import { ROW_OUTPUTS } from './keysModes';
+import { JOB_OUTPUTS } from './corePictures';
 
 /**
  * Outputs a kind's card shows as sockets only while a wire reads them, or
@@ -15,13 +16,14 @@ export const OUTPUTS_WHEN_WIRED: Readonly<Record<string, readonly string[]>> = {
     'audio.looper': ['state', 'layers', 'position', 'loop'],
 };
 
-/** Whether an output of a kind shows on the card with no wire on it and none being dragged. */
-export function outputShownAtRest(kind: string | undefined, output: string): boolean {
+/** Whether an output of a kind shows on the card with no wire on it and none being dragged. How far a job is (`job`) does not. */
+export function outputShownAtRest(kind: string | undefined, output: string, job = false): boolean {
+    if (job && JOB_OUTPUTS.has(output)) return false;
     return !(kind && Object.hasOwn(OUTPUTS_WHEN_WIRED, kind) && OUTPUTS_WHEN_WIRED[kind].includes(output));
 }
 
 /** How many outputs of a kind a fresh node hides: the ones a map gives of a `midi.in`, which are its controls, or a `keys.in`'s rows. */
-export function hiddenOutputCount(kind: { id: string; out: readonly { name: string }[] }): number {
+export function hiddenOutputCount(kind: { id: string; clock?: string; out: readonly { name: string }[] }): number {
     if (kind.id === 'midi.in') return kind.out.filter((port) => isMappedOutput(kind.id, port.name)).length;
-    return kind.out.filter((port) => !outputShownAtRest(kind.id, port.name)).length;
+    return kind.out.filter((port) => !outputShownAtRest(kind.id, port.name, kind.clock === 'job')).length;
 }

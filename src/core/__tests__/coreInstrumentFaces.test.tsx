@@ -264,10 +264,10 @@ describe('the Sampler card on an audio.sampler', () => {
         const kind = kindOf('audio.sampler');
         render(<CoreFace node={node('smp')} manifest={manifestForDynamic(`${CORE_PLUGIN_PREFIX}${kind.id}`, genericDefinition(kind))} kind={kind} />);
         const { face, fold } = dials();
-        for (const drawn of ['root1', 'level', 'attack', 'release', 'transpose', 'loop']) expect(face.some((name) => name.includes(drawn))).toBe(false);
+        for (const drawn of ['root', 'level', 'attack', 'release', 'transpose', 'loop']) expect(face.some((name) => name.toLowerCase().includes(drawn))).toBe(false);
         expect(document.querySelectorAll('[data-core-blob]')).toHaveLength(0);
-        for (const folded of ['loop', 'loop_start', 'loop_end', 'pedal', 'bend', 'range', 'transpose']) expect(fold.some((name) => name.includes(folded))).toBe(true);
-        expect(fold.some((name) => name.includes('attack'))).toBe(false);
+        expect(fold).toEqual(['Loop start', 'Loop end', 'Bend', 'Range', 'Transpose']);
+        for (const [name, on] of [['Loop', true], ['Pedal', false]] as const) expect(screen.getByRole<HTMLInputElement>('checkbox', { name }).checked).toBe(on);
     });
 
     it('has a socket for each input once: at its dial, or in the list, where a panel\'s wait until wired', () => {
@@ -304,7 +304,7 @@ describe('the voice picker', () => {
     it('sets a voice\'s family from a catalogue instrument found by its name', async () => {
         const { engine } = await served(['node v audio.voice']);
         render(<CoreLivePanel kind="audio.voice" node={node('v')} />);
-        fireEvent.click(screen.getByRole('button', { name: /^v plays Keys/ }));
+        fireEvent.click(screen.getByRole('button', { name: /^v plays Synth keys/ }));
         fireEvent.change(screen.getByRole('textbox', { name: 'Search instruments' }), { target: { value: 'church' } });
         const row = screen.getByRole('menuitem', { name: /Church Organ/ });
         expect(row.textContent).toContain('Organ');
@@ -363,9 +363,9 @@ describe('the voice picker', () => {
         const kind = kindOf('audio.soundfont');
         render(<CoreFace node={node('sf')} manifest={manifestForDynamic(`${CORE_PLUGIN_PREFIX}${kind.id}`, genericDefinition(kind))} kind={kind} />);
         const { face, fold } = dials();
-        expect(face.some((name) => /bank|preset/.test(name))).toBe(false);
-        expect(fold.some((name) => name.includes('bank'))).toBe(true);
-        expect(fold.some((name) => name.includes('preset'))).toBe(true);
+        expect(face.some((name) => /bank|preset/i.test(name))).toBe(false);
+        expect(fold.some((name) => name.includes('Bank'))).toBe(true);
+        expect(fold.some((name) => name.includes('Preset'))).toBe(true);
     });
 
     it('names what the engine plays for a fractional or out-of-range number, as the kind reads it', async () => {
@@ -437,8 +437,8 @@ describe('the Recorder card on an audio.recorder', () => {
         const kind = kindOf('audio.recorder');
         render(<CoreFace node={node('rec')} manifest={manifestForDynamic(`${CORE_PLUGIN_PREFIX}${kind.id}`, genericDefinition(kind))} kind={kind} />);
         expect(screen.queryByRole('button', { name: /fire (start|stop)/ })).toBeNull();
-        expect(screen.queryByRole('slider', { name: /gate/ })).toBeNull();
-        expect(screen.getByRole('slider', { name: /seconds/ })).toBeTruthy();
+        expect(screen.queryByRole('slider', { name: /gate/i })).toBeNull();
+        expect(screen.getByRole('slider', { name: /seconds/i })).toBeTruthy();
     });
 });
 

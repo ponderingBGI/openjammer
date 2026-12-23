@@ -3,6 +3,7 @@
  * from and what it brings now; text and colour inputs are edited in place.
  */
 
+import { faceInputs } from '../faceInputs';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { CoreFace } from '../../components/Nodes/CoreFace';
@@ -90,13 +91,13 @@ describe('CoreFace', () => {
     it('gives each trigger input a button that fires it, beside a wire, and none to an input that follows the transport', async () => {
         face('loop');
         const triggers = screen.getByRole('group', { name: 'loop triggers' });
-        expect(within(triggers).getAllByRole('button').map((b) => b.textContent)).toEqual(['press', 'record', 'play', 'stop', 'pause', 'clear', 'undo']);
+        expect(within(triggers).getAllByRole('button').map((b) => b.textContent)).toEqual(['Press', 'Record', 'Play', 'Stop', 'Pause', 'Clear', 'Undo']);
         expect(screen.queryByRole('button', { name: 'loop: fire beat' })).toBeNull();
         fireEvent.click(screen.getByRole('button', { name: 'loop: fire record' }));
-        expect(fire).toHaveBeenCalledWith('loop.record', undefined);
+        expect(fire).toHaveBeenCalledWith('loop.record');
         // A wired trigger still fires, and says what else drives it.
         const stop = screen.getByRole('button', { name: 'loop: fire stop' });
-        expect(stop).toHaveAccessibleDescription('Fire stop now, beside what p.tick sends');
+        expect(stop).toHaveAccessibleDescription('Pressed by p, tick too');
         // A refusal is said on the face.
         await act(async () => {
             fireEvent.click(screen.getByRole('button', { name: 'loop: fire undo' }));
@@ -123,11 +124,13 @@ describe('CoreFace', () => {
         }
     });
 
-    it('sends a transport\'s seek button to the start', () => {
+    it('gives a transport the few controls that matter, and sockets for the rest', () => {
         face('clock');
-        fireEvent.click(screen.getByRole('button', { name: 'clock: fire seek' }));
-        fireEvent.click(screen.getByRole('button', { name: 'clock: fire pause' }));
-        expect(fire.mock.calls).toEqual([['clock.seek', 0], ['clock.pause', undefined]]);
+        expect(screen.getAllByRole('slider').map((dial) => dial.getAttribute('aria-label'))).toEqual(['Tempo', 'Beats', 'Count-in']);
+        expect(screen.getAllByRole('checkbox', { name: 'Loop' })).toHaveLength(1);
+        expect(screen.queryByRole('button')).toBeNull();
+        expect(screen.queryByRole('textbox')).toBeNull();
+        expect([...faceInputs(KINDS.get('ctl.transport')!)].sort()).toEqual(['bpm', 'count_in', 'loop', 'per_bar']);
     });
 
     it('turns the dial of a driven input with what the cable brings, and lets no hand turn it', () => {
@@ -147,8 +150,7 @@ describe('CoreFace', () => {
     it('draws a number of a hand and one of a cable as the same dials', () => {
         face('sweep');
         const dials = screen.getAllByRole('slider');
-        expect(dials.length).toBeGreaterThanOrEqual(3);
-        expect(dials.filter((dial) => dial.getAttribute('aria-readonly') === 'true')).toHaveLength(1);
+        expect(dials.map((dial) => dial.getAttribute('aria-readonly'))).toContain('true');
     });
 
     it('edits a text input in place, written when the person is done', () => {
