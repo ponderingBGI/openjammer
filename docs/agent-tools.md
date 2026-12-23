@@ -24,10 +24,10 @@ There are two ways in, and one toolbox behind both.
 
 | Tool | What it is for |
 | --- | --- |
-| `edit` | change the patch: op lines, taken whole or refused whole |
+| `edit` | change the patch and write music on the timeline: lines, taken whole or refused whole |
 | `look` | read the patch, the kinds, one node (with how loud it is) or the sound card |
 | `transport` | play, stop, go to a place, set the tempo |
-| `read_song`, `edit_song` | the timeline ([timeline.md](timeline.md)) |
+| `read_song`, `edit_song` | the clips of the timeline, by id and tick ([timeline.md](timeline.md)) |
 | `export_song` | render the song to a file beside the patch |
 | `settings` | read and change the sound card's settings and the theme; not part of undo |
 | `addons` | list the add-ons, add or remove one; not part of undo. Whether a file adds what it needs without asking stays the person's to say |
@@ -39,6 +39,21 @@ expect (`patchText.ts`): a taken name becomes a free one, a wire into a taken
 input replaces the old one, and new nodes find a free place in sight, near what
 they are wired to. The engine's refusal goes back to the agent in the engine's
 words.
+
+Music is in the same lines (`music.ts`), in bars and beats, and an agent reads
+the timeline in the lines that write it:
+
+```
+track beat -> drums
+notes beat 1 x4 kick:1 snare kick snare
+tempo 96
+loop 1 4
+```
+
+A track plays the `notes` input of the instrument it names. The nodes the
+timeline works with (the track itself, its pan and level, the transport) are
+backstage: they are not in the text, and a wire of the text goes through them.
+The patch and the song are two steps of the person's undo.
 
 `write_node` writes `kinds/made.<name>/` through the desktop app's one write
 command. It names no path and allows nothing: the node plays once the person

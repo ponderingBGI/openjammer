@@ -6,7 +6,9 @@
 
 import type { CoreGraphBinding } from '../../core/coreGraph';
 import { CORE_SONG_LACKS } from '../../core/coreSongNotes';
+import { whyNoTrack } from '../../core/coreSong';
 import { firstTransport } from '../../core/coreTransport';
+import type { CoreDoc, Kind } from '../../core/protocol';
 import type { Arrangement } from '../../song/types';
 import { useArrangementStore } from '../../store/arrangementStore';
 import { useHistoryStore } from '../../store/historyStore';
@@ -46,6 +48,7 @@ import { useEditingContextStore, type GridUnit } from '../../store/editingContex
 import { copySelection, cutSelection, duplicateSelectedRange, paste } from '../../song/editingActions';
 import { useClipboardStore } from '../../store/clipboardStore';
 import { timebase } from '../../song/time';
+import { planMusic, type MusicOp, type Players } from './music';
 import type { Found } from './runTool';
 
 /** Fill any missing stable id on a verb's ADDED entity (and nested notes), so the
@@ -138,20 +141,51 @@ export function editSong(binding: CoreGraphBinding, args: { verbs?: Verb[]; ops?
     if (!verbs.length && !ops.length) return { ok: false, summary: 'edit_song: there are no verbs and no ops in it.' };
     const refused = notHeld(verbs);
     if (refused) return { ok: false, summary: `edit_song: nothing was applied: ${refused}` };
+    return inSong(binding, 'Edit the song', () => (ops.length ? applyOps(ops) : applyVerbList(verbs)));
+}
+
+/** Why the music of an edit cannot be written on the patch `after` it, or null. */
+export function whyNoMusic(ops: readonly MusicOp[], after: CoreDoc, kinds: ReadonlyMap<string, Kind>): string | null {
+    let n = 0;
+    const plan = planMusic(useArrangementStore.getState().arrangement ?? EMPTY_SONG, ops, playersOf(after, kinds), (prefix) => `${prefix}-planned-${++n}`);
+    return 'refused' in plan ? plan.refused : null;
+}
+
+const playersOf = (patch: CoreDoc, kinds: ReadonlyMap<string, Kind>): Players => ({ whyNot: (node) => whyNoTrack(patch, node, kinds), taken: (id) => patch.nodes.has(id) });
+
+/** Change the song by the lines of `music.ts`: all of them, or none. */
+export function writeMusic(binding: CoreGraphBinding, ops: readonly MusicOp[], label: string): Found {
+    const { patch, kinds } = binding.model();
+    return inSong(binding, label, () => {
+        const store = useArrangementStore.getState();
+        const plan = planMusic(store.arrangement!, ops, playersOf(patch, kinds), store.mintId);
+        if ('refused' in plan) return { ok: false, summary: plan.refused };
+        const queued = plan.verbs.length > 0 && store.apply(plan.verbs).status === 'queued';
+        if (plan.loop !== undefined) store.setLoopEnabled(plan.loop);
+        if (plan.then?.play) {
+            if (plan.then.from !== undefined) store.seek(plan.then.from);
+            store.play();
+        } else if (plan.then) store.stop();
+        return { ok: true, summary: [queued ? 'The music comes once they let go of what they are dragging.' : '', ...plan.said].filter(Boolean).join(' ') };
+    });
+}
+
+/** Do something to the song as one step of the person's undo, on a new song when there is none. */
+function inSong(binding: CoreGraphBinding, label: string, edit: () => Found): Found {
     const starting = !useArrangementStore.getState().arrangement;
     // Inside a step someone else holds open, the song joins that step instead.
-    const ownStep = starting && !useHistoryStore.getState().open;
+    const ownStep = !useHistoryStore.getState().open;
+    if (ownStep) useHistoryStore.getState().begin(label, 'arrangement');
     if (starting) {
         // At the transport's tempo: a song at another would move the transport.
         const transport = firstTransport(binding.session.patch);
         const bpm = Number(transport ? binding.session.patch.nodes.get(transport)?.sets.get('bpm') : undefined);
         // The person's history stays: the new song and the edit are one step of it, which Ctrl+Z takes back whole.
-        if (ownStep) useHistoryStore.getState().begin('Edit the song', 'arrangement');
         useArrangementStore.getState().setArrangement({ ...EMPTY_SONG, tempoBpm: Number.isFinite(bpm) && bpm > 0 ? bpm : EMPTY_SONG.tempoBpm }, { history: 'record' });
     }
     let result: Found | null = null;
     try {
-        result = ops.length ? applyOps(ops) : applyVerbList(verbs);
+        result = edit();
         return result;
     } finally {
         // An edit that did not apply takes the new song away again.

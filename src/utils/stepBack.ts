@@ -1,7 +1,8 @@
 /**
  * What was made out of sight comes into it: the canvas steps back until it
  * shows that too, beside all that was in view already, so nothing the person
- * works on goes away. It never comes closer, and never moves under a hand.
+ * works on goes away. What is too wide for that is shown as far as it can be
+ * read. It never comes closer, and never moves under a hand.
  */
 
 import { Spring } from '../motion/spring';
@@ -27,9 +28,13 @@ export function stepBackFor(made: CardBox): void {
         right: Math.max(view.right, made.x + made.width + edge),
         bottom: Math.max(view.bottom, made.y + made.height + edge),
     };
-    const wide = view.right - view.left;
-    const larger = Math.max((wanted.right - wanted.left) / wide, (wanted.bottom - wanted.top) / (view.bottom - view.top));
-    if (larger <= 1 || canvas.zoom / larger < LEAST_ZOOM) return;
+    const [wide, high] = [view.right - view.left, view.bottom - view.top];
+    const larger = Math.min(canvas.zoom / LEAST_ZOOM, Math.max((wanted.right - wanted.left) / wide, (wanted.bottom - wanted.top) / high));
+    if (larger <= 1) return;
+    const to = { x: Math.max(wanted.left, view.right - wide * larger), y: Math.max(wanted.top, view.bottom - high * larger) };
+    // Too far away to be seen from there either: then nothing moves.
+    const seen = (at: number, size: number, from: number, room: number) => Math.min(at + size, from + room) - Math.max(at, from) > size / 2;
+    if (!seen(made.x, made.width, to.x, wide * larger) || !seen(made.y, made.height, to.y, high * larger)) return;
 
     // The corner in sight, on the screen: it stays where it is, and the canvas moves under it.
     const corner = canvas.canvasToScreen({ x: view.left, y: view.top });
@@ -39,7 +44,7 @@ export function stepBackFor(made: CardBox): void {
         // The person took the canvas themselves.
         if (now.pan !== set.pan || now.zoom !== set.zoom) return false;
         const zoom = canvas.zoom / (1 + (larger - 1) * t);
-        const at = { x: view.left + (wanted.left - view.left) * t, y: view.top + (wanted.top - view.top) * t };
+        const at = { x: view.left + (to.x - view.left) * t, y: view.top + (to.y - view.top) * t };
         now.setZoom(zoom);
         now.setPan({ x: corner.x - now.canvasRect.left - at.x * zoom, y: corner.y - now.canvasRect.top - at.y * zoom });
         set = useCanvasStore.getState();

@@ -9,7 +9,9 @@
 import type { Position } from '../../engine/types';
 import type { CoreGraphBinding } from '../../core/coreGraph';
 import { barBeat, seekPlace, rollCoreTransport, setCoreTempo, useCoreTransport } from '../../core/coreTransport';
+import { useArrangementStore } from '../../store/arrangementStore';
 import { useGraphStore } from '../../store/graphStore';
+import { songEditsSent } from '../../core/coreSongQueue';
 import { useCoreRuntime } from '../../core/coreRuntime';
 import { changeAddons } from './addons';
 import { exportSong } from './exportSong';
@@ -18,7 +20,8 @@ import { canvasInSight, cardsOnScreen, pebbleCorner } from '../../utils/canvasIn
 import { stepBackFor } from '../../utils/stepBack';
 import { KINDS_LEGEND, planEdit, printKinds, printPatch, type EditPlace, type PlannedEdit } from './patchText';
 import { changeSettings, readSettings, type AskSettingsPatch } from './settings';
-import { editSong, readSong } from './song';
+import { printMusic, splitMusic, type MusicOp } from './music';
+import { editSong, readSong, whyNoMusic, writeMusic } from './song';
 import { isAskToolName } from './toolbox';
 import { writeNode } from './writeNode';
 
@@ -111,10 +114,33 @@ let changedAt = -Infinity;
 const HEARD_AFTER_MS = 400;
 
 async function edit(binding: CoreGraphBinding, lines: string, place: ToolPlace): Promise<ToolAnswer> {
+    const music = splitMusic(lines, useArrangementStore.getState().arrangement);
+    if ('refused' in music) return no(`Nothing was changed: ${music.refused}`);
+    const patch = music.rest.trim() || !music.ops.length ? await editPatch(binding, music.rest, music.ops, place) : { ok: true, text: '' };
+    if (!patch.ok || !music.ops.length) return patch;
+    const ops = renameNodes(music.ops, patch.renamed);
+    const written = writeMusic(binding, ops, place.label ?? 'Ask');
+    if (!written.ok) return { ...patch, ok: false, text: `${patch.changed ? 'The patch is changed, the music is not' : 'Nothing was changed'}: ${written.summary}` };
+    // The next edit, and the next look, find the track in the patch.
+    const refused = await songEditsSent();
+    if (refused.length) return { ...patch, ok: false, changed: true, text: `The engine did not take all of the music: ${refused.join('; ')}` };
+    const played = ops.flatMap((op) => (op.op === 'track' ? [op.to] : []));
+    return { ok: true, text: `${patch.text || 'Done.'}${written.summary && ` ${written.summary}`}`, touched: [...new Set([...(patch.touched ?? []), ...played])], changed: true };
+}
+
+/** The music on the nodes by the names they got. */
+const renameNodes = (music: readonly MusicOp[], renamed?: ReadonlyMap<string, string>) => music.map((op) => (op.op === 'track' ? { ...op, to: renamed?.get(op.to) ?? op.to } : op));
+
+/** The lines of an edit that are about the patch. Nothing is changed when `music` could not be written after them. */
+async function editPatch(binding: CoreGraphBinding, lines: string, music: readonly MusicOp[], place: ToolPlace): Promise<ToolAnswer & { renamed?: Map<string, string> }> {
     let planned: PlannedEdit | { refused: string } | undefined;
     const answer = await binding.applyEdit((model, claimed) => {
         planned = planEdit(model, claimed, lines, onCanvas(place.at));
-        return 'refused' in planned || !planned.lines.length ? null : planned.lines;
+        if ('refused' in planned) return null;
+        const { renamed, after, lines: ops } = planned;
+        const why = music.length ? whyNoMusic(renameNodes(music, renamed), after, model.kinds) : null;
+        if (why) planned = { refused: why };
+        return why || !ops.length ? null : ops;
     }, place.label ?? 'Ask');
     if (!planned) return no(answer.reasons.join('; ') || 'the engine is not connected');
     if ('refused' in planned) return no(`Nothing was changed: ${planned.refused}`);
@@ -125,8 +151,17 @@ async function edit(binding: CoreGraphBinding, lines: string, place: ToolPlace):
     }
     changedAt = performance.now();
     if (planned.room) stepBackFor(planned.room);
-    const renamed = planned.renamed.length ? ` Names that were taken: ${planned.renamed.join(', ')}.` : '';
-    return { ok: true, text: `Done.${renamed}${unheard(binding, planned.added)}`, touched: planned.touched, changed: true };
+    const { renamed } = planned;
+    const names = renamed.size ? ` Names that were taken: ${[...renamed].map(([asked, given]) => `${asked} -> ${given}`).join(', ')}.` : '';
+    return { ok: true, text: `Done.${names}${unheard(binding, planned.added)}`, touched: planned.touched, changed: true, renamed };
+}
+
+/** What an agent is told of how things are: the patch, and the music on the timeline in the lines that write it. */
+export function printAll(binding: CoreGraphBinding): string {
+    const model = binding.model();
+    const { arrangement, loopEnabled } = useArrangementStore.getState();
+    const music = arrangement?.tracks.length ? printMusic(arrangement, loopEnabled, (id) => model.patch.nodes.get(id)?.kind) : '';
+    return [printPatch(model), music].filter(Boolean).join('\n');
 }
 
 /** Says when nothing of what an edit added is heard, the mistake no engine refuses. */
@@ -153,7 +188,7 @@ async function look(binding: CoreGraphBinding, what: string, of: string): Promis
     const model = binding.model();
     switch (what) {
         case 'patch':
-            return { ok: true, text: printPatch(model) || 'The canvas is empty.' };
+            return { ok: true, text: printAll(binding) || 'The canvas is empty.' };
         case 'kinds': {
             const all = printKinds(model.kinds).split('\n');
             const words = of.toLowerCase().split(/\s+/).filter(Boolean);
