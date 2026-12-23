@@ -1,0 +1,10 @@
+[package]
+name = "oj-group"
+description = "Groups: nodes of a patch made into a kind made of a patch, taken apart again, and changed inside. Run by the oj service and by the core in a page."
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+oj-core = { path = "../oj-core" }

@@ -11,8 +11,7 @@
  * and recorded takes where this browser still has them. As there, a path an
  * old file names is never opened, and no input is opened or listened to.
  *
- * Not brought yet: old containers become plain nodes (the page does not make
- * groups), and an old take's picture is not drawn until it is brought into
+ * Not brought yet: an old take's picture is not drawn until it is brought into
  * the song again: the page reads a sound's picture with the engine, which
  * runs only once the project is open.
  */
@@ -278,7 +277,7 @@ export async function importOldSong(storage: ProjectStorage, kinds: ReadonlyMap<
     // Its start says it is the old song's (`broughtProject`): the project is never listed without that.
     const meta = await storage.create(old.name, async (id) => {
         for (const blob of made.blobs) await storage.writeBlob(id, blob.hash, blob.bytes);
-        await storage.writeNote(id, 'start.json', startText({ patch: text(made.patch), layout: text(made.layout), summary: 'Imported', ...(made.song.length ? { song: text(made.song) } : {}), oldSong: true }));
+        await storage.writeNote(id, 'start.json', startText({ patch: text(made.patch), layout: text(made.layout), summary: 'Imported', ...(made.song.length ? { song: text(made.song) } : {}), ...(made.groups.length ? { groups: made.groups } : {}), oldSong: true }));
     });
     // What did not come is said once the project opens (`importReportFor`), as the File menu's import says it.
     if (reportHasGaps(made.report)) {
@@ -288,8 +287,6 @@ export async function importOldSong(storage: ProjectStorage, kinds: ReadonlyMap<
             console.warn('[core] what the import could not bring was not kept for the project:', made.report.lost.length + made.report.dropped.length + made.report.refused.length, 'parts');
         }
     }
-    const left = made.groups.length;
-    if (left) console.info(`[core] ${left} old container${left === 1 ? '' : 's'} came in as plain nodes: the page does not make groups yet`);
     return meta;
 }
 

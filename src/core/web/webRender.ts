@@ -14,6 +14,7 @@
 import { renderLine, type RenderAsk, type RenderFollow } from '../coreRender';
 import type { Rendered } from '../coreRenderNews';
 import { namedBlobs } from './webBlobs';
+import { insidesText } from './webLog';
 import { makeWorker, type WorkerMaker } from './webDecode';
 import type { WebKind } from './webEngine';
 import type { RenderJob, RenderNews } from './webRenderJob';
@@ -23,8 +24,8 @@ export interface RenderSource {
     /** The engine's module: kept here, each worker gets a copy. */
     engine: ArrayBuffer;
     kinds: WebKind[];
-    /** The patch and the song the page plays now; rejects, with why, when the engine stopped. */
-    snapshot(): Promise<{ patch: string; song: string }>;
+    /** The patch, the song and the project's own kinds the page plays now; rejects, with why, when the engine stopped. */
+    snapshot(): Promise<{ patch: string; song: string; own?: string }>;
     /** A blob's bytes from the project, checked against its hash; null when it does not hold them. */
     bytes(hash: string): Promise<Uint8Array | null>;
 }
@@ -130,7 +131,7 @@ export function renderInPage(ask: RenderAsk, name: string, follow: RenderFollow 
     void (async () => {
         const from = source;
         if (!from) return fail('The engine in this page is not up yet.');
-        let taken: { patch: string; song: string };
+        let taken: { patch: string; song: string; own?: string };
         try {
             taken = await from.snapshot();
         } catch (error) {
@@ -138,10 +139,12 @@ export function renderInPage(ask: RenderAsk, name: string, follow: RenderFollow 
             return fail(error instanceof Error ? error.message : String(error));
         }
         if (ended) return;
-        const { patch, song } = taken;
+        const { patch, song, own = '' } = taken;
         // The bytes the patch, the patches inside its kinds and the song name, each a copy of its own to hand over.
         const blobs: Record<string, Uint8Array> = {};
-        const named = [patch, ...insidesOf(patch, from.kinds), song].join('\n');
+        // A group's nodes count as the patch's: their kinds may hold a patch too.
+        const nodes = patch + insidesText(own);
+        const named = [nodes, ...insidesOf(nodes, from.kinds), song].join('\n');
         // A cancel stops reading them: what is read once it is cancelled is not copied.
         for (const hash of namedBlobs(named).keys()) {
             if (ended) return;
@@ -150,7 +153,7 @@ export function renderInPage(ask: RenderAsk, name: string, follow: RenderFollow 
             if (bytes) blobs[hash] = bytes.slice();
         }
         const kinds = from.kinds.map((kind) => (kind.module ? { ...kind, module: kind.module.slice(0) } : kind));
-        const job: RenderJob = { kinds, patch, song, blobs, request: pageRenderLine(ask) };
+        const job: RenderJob = { kinds, own, patch, song, blobs, request: pageRenderLine(ask) };
         const engine = from.engine.slice(0);
         const transfer: Transferable[] = [engine, ...Object.values(blobs).map((b) => b.buffer), ...kinds.flatMap((k) => (k.module ? [k.module] : []))];
 

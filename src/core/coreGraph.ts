@@ -42,7 +42,7 @@ import { addonActions } from './addonActions';
 import { attachCorePlugins } from './corePlugins';
 import { attachCoreWritten } from './coreWritten';
 import { attachCoreTransport } from './coreTransport';
-import { attachCoreSong } from './coreSong';
+import { attachCoreSong, TRACK_KIND } from './coreSong';
 import { installCoreKeys, playedNode, setKeysModes } from './coreKeys';
 import { KEYS_KIND, keysModes, newKeysMode, playsRowsAt } from './keysModes';
 import { CoreValueHub } from './coreValues';
@@ -1563,8 +1563,14 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
             });
         },
         async groupSelected() {
-            const chosen = [...store.getState().selectedNodeIds].filter((id) => !isPanel(splitStoreId(id).local));
-            if (!chosen.length) return null;
+            const picked = [...store.getState().selectedNodeIds].filter((id) => !isPanel(splitStoreId(id).local));
+            if (!picked.length) return null;
+            // A track is played by the node of its name at the top of the patch: it stays there, wired to the group.
+            const chosen = picked.filter((id) => session.patch.nodes.get(id)?.kind !== TRACK_KIND);
+            if (!chosen.length) {
+                refuse('a track stays outside a group: choose what it plays');
+                return null;
+            }
             if (chosen.some((id) => splitStoreId(id).holder !== null)) {
                 refuse('nodes inside a group are not grouped from here yet: group them at the top of the patch');
                 return null;
