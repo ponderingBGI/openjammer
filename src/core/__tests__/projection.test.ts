@@ -500,6 +500,13 @@ describe('intents become ops', () => {
         expect(restingSize({ ...m, kinds }, 'clap.hall').width).toBe(500);
     });
 
+    it('keeps room for the dials under a picture, in height and not in width', () => {
+        const size = (kind: string) => restingSize(model([]), kind);
+        // As drawn: 262 by 288 with dials under the picture, 262 by 205 without.
+        for (const kind of ['audio.chorus', 'audio.flanger', 'audio.phaser', 'audio.tremolo']) expect(size(kind), kind).toEqual({ width: 258, height: 288 });
+        for (const kind of ['audio.compressor', 'audio.duck', 'audio.reverb']) expect(size(kind), kind).toEqual({ width: 258, height: 205 });
+    });
+
     it('says which inputs a wire drives, and gives text and colour inputs to the generic face', () => {
         const m = model([...WOBBLE, 'node join text.join a="hi there"', 'node plasma picture.plasma low=1,0,0']);
         const slice = projectGraph(m, emptyOverlay());

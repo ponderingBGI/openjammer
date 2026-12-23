@@ -426,6 +426,13 @@ describe.skipIf(!OJ)('the agent\'s tools on a served patch', () => {
         await binding.idle();
     }, 30_000);
 
+    it('says nothing is unheard that a tuner listens to, and what the tuner reads', async () => {
+        const tuned = await edit('node guitar audio.sine freq=110', 'node tuner audio.tuner', 'wire guitar.audio -> tuner.audio');
+        expect(tuned).toMatchObject({ ok: true, text: 'Done.' });
+        expect((await edit('node loose audio.sine')).text).toContain('Not heard, since it reaches no audio.out: loose');
+        expect((await tool('look', { what: 'node', of: 'tuner' })).text).toMatch(/^tuner makes no sound, it reads key \S+, cents \S+\./);
+    });
+
     it('loops from the first edit, on the transport that edit brings, and again on a new one', async () => {
         const clocks = () => [...patchNow().nodes].filter(([, node]) => node.kind === 'ctl.transport').map(([id]) => id);
         const loopOf = (id: string) => ['loop', 'loop_from', 'loop_to'].map((port) => patchNow().nodes.get(id)?.sets.get(port)).join(' ');
