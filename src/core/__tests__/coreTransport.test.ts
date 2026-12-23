@@ -15,6 +15,7 @@ import {
     seekCoreTransport,
     seekPlace,
     setCoreTempo,
+    rollCoreTransport,
     soundsByItself,
     toggleCoreTransport,
     transportRolling,
@@ -216,6 +217,32 @@ describe('the transport store', () => {
         toggleCoreTransport(session);
         expect(asked).toEqual(['audio mute']);
         expect(useCoreLive.getState().audio?.muted).toBe(true);
+        detach();
+    });
+
+    it('is put in the state that is asked for: the same asked twice changes nothing, and a refusal is told', async () => {
+        const { session, asked, answers, say, edit } = fakeSession(['node out audio.out']);
+        useCoreLive.setState({ audio: { muted: false } as never, audioKnown: true });
+        const detach = attachCoreTransport(session);
+        await settle();
+        asked.length = 0;
+        // No transport: what is heard already stays heard, and a pause holds it.
+        expect((await rollCoreTransport(session, true)).ok).toBe(true);
+        expect(asked).toEqual([]);
+        await rollCoreTransport(session, false);
+        await rollCoreTransport(session, false);
+        expect(asked).toEqual(['audio mute']);
+
+        useCoreLive.setState({ audio: { muted: false } as never });
+        edit('node clock ctl.transport');
+        await settle();
+        say('transport', 'clock', 'clock playing position=0 bar=1 beat=1 bpm=120 meter=4/4 map=none frame=2');
+        asked.length = 0;
+        await rollCoreTransport(session, true);
+        expect(asked).toEqual([]);
+        answers.set('transport clock pause', { ok: false, lines: [], reasons: ['the transport holds 64 requests'] });
+        expect(await rollCoreTransport(session, false)).toMatchObject({ ok: false, reasons: ['the transport holds 64 requests'] });
+        expect(transportRolling(useCoreTransport.getState())).toBe(true);
         detach();
     });
 

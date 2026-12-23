@@ -1,0 +1,50 @@
+import { canvasCovered, useCanvasStore } from '../store/canvasStore';
+import { getNodeDimensions, useGraphStore } from '../store/graphStore';
+import type { Position } from '../engine/types';
+import { freePlace, measureRenderedCards, type CardBox, type CardSize, type SpawnBounds } from './spawnPlacement';
+
+/** The size every card on the canvas is really drawn at, in canvas units, by node id. */
+export function cardsOnScreen(): Map<string, CardSize> {
+    return measureRenderedCards(useCanvasStore.getState().zoom);
+}
+
+/**
+ * The part of the canvas the person sees, in canvas units: what of it is in
+ * the window, between the controls at the top and the dock. Nothing before the
+ * canvas has been measured.
+ */
+export function canvasInSight(): SpawnBounds | undefined {
+    const { canvasRect: rect, screenToCanvas } = useCanvasStore.getState();
+    if (!rect.width || !rect.height) return undefined;
+    const covered = canvasCovered();
+    const from = { x: Math.max(rect.left, 0), y: Math.max(rect.top, 0) + covered.top };
+    const to = { x: Math.min(rect.left + rect.width, window.innerWidth), y: Math.min(rect.top + rect.height, window.innerHeight) - covered.bottom };
+    if (to.x <= from.x || to.y <= from.y) return undefined;
+    const start = screenToCanvas(from);
+    const end = screenToCanvas(to);
+    return { left: start.x, top: start.y, right: end.x, bottom: end.y };
+}
+
+/** What the pebble and a slip above it take of the corner, on the screen. */
+const CORNER = { width: 240, height: 110 };
+
+/** The corner where the pebble rests: a card under it could not be used. */
+export function pebbleCorner(view: SpawnBounds | undefined): CardBox[] {
+    const zoom = useCanvasStore.getState().zoom || 1;
+    return view ? [{ x: view.left, y: view.bottom - CORNER.height / zoom, width: CORNER.width / zoom, height: CORNER.height / zoom }] : [];
+}
+
+/**
+ * Where a new card of this size goes on a level of the canvas: where the
+ * person points, else in the middle of what they see, or the nearest place
+ * from there that is free.
+ */
+export function placeInSight(size: CardSize, level: string | null, at?: Position): Position {
+    const view = canvasInSight();
+    const sizes = cardsOnScreen();
+    const taken = [...useGraphStore.getState().nodes.values()]
+        .filter((node) => (node.parentId ?? null) === level)
+        .map((node) => ({ ...node.position, ...(sizes.get(node.id) ?? getNodeDimensions(node)) }));
+    const middle = view ? { x: (view.left + view.right - size.width) / 2, y: (view.top + view.bottom - size.height) / 2 } : { x: 200, y: 200 };
+    return freePlace(at ?? middle, size, [...taken, ...pebbleCorner(view)], view);
+}
