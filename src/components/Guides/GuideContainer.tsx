@@ -46,5 +46,3 @@ export function GuideContainer({
     </Modal>
   );
 }
-
-export default GuideContainer;

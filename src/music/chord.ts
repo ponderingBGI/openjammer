@@ -38,8 +38,3 @@ export type ChordQuality = keyof typeof QUALITIES;
 export function triad(rootMidi: number, quality: ChordQuality = 'major'): Chord {
     return QUALITIES[quality].map((i) => clampMidi(rootMidi + i));
 }
-
-/** Drop a chord by an octave (e.g. for a bass voicing). */
-export function octaveDown(chord: Chord): Chord {
-    return chord.map((m) => clampMidi(m - 12));
-}

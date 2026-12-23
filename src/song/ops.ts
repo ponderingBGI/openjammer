@@ -14,7 +14,7 @@ export const EDIT_OPS = [
     'setTrackGain', 'setTrackPan', 'addAutomationPoint', 'addAutomationPoints', 'setLaneState',
     'armTrack', 'setClick', 'setCountIn', 'record',
 ] as const;
-export type EditOpName = typeof EDIT_OPS[number];
+
 export type TimelineOp =
     | { op: 'createClip'; trackId: string; startTick: number; lengthTick: number; name?: string }
     | { op: 'addMarker'; atTick: number; name?: string }
@@ -390,8 +390,6 @@ export function nudge(arrangement: Arrangement, clipIds: readonly string[], amou
     return moveClips(arrangement, clipIds, amount * direction);
 }
 
-export const setGrid = (grid: string) => ({ grid });
-
 export function deleteTime(_arrangement: Arrangement, fromTick: number, toTick: number, trackIds: readonly string[]): OpResult {
     if (!(toTick > fromTick)) return { verbs: [] };
     return { verbs: [{ kind: 'removeTime', atTick: fromTick, durationTick: toTick - fromTick, trackIds: [...trackIds], moveLocations: true }] };
@@ -575,9 +573,6 @@ export function resizeNotes(
  * shipped path is `resizeEdge` in `components/PianoRoll/geometry.ts`, and it is
  * now the only one. `pianoRollContracts.test.ts` gates that one.
  */
-
-/** BC-32 generic-body fallback when no explicit edge handle was identified. */
-export const noteBodyResizeEdge = (xFraction: number): 'start' | 'end' => xFraction <= 0.25 ? 'start' : 'end';
 
 export function eraseNotes(arrangement: Arrangement, request: { noteIds?: readonly string[]; range?: NoteRange }): OpResult {
     const ids = request.noteIds ? [...request.noteIds] : Object.entries(arrangement.sources ?? {}).flatMap(([sourceId, source]) => {

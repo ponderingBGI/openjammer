@@ -77,5 +77,3 @@ export function MiniLab3VisualNode({
         </NodeFrame>
     );
 }
-
-export default MiniLab3VisualNode;

@@ -136,5 +136,3 @@ export function MiniLab3Node({
         </NodeFrame>
     );
 }
-
-export default MiniLab3Node;

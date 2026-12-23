@@ -341,5 +341,3 @@ const RowWithPads = memo(function RowWithPads({
         </div>
     );
 });
-
-export default SamplerVisualNode;

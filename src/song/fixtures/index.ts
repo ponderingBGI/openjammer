@@ -1,4 +1,4 @@
-export { buildFirstLight } from './firstLight';
-export { buildHundredTracks, HUNDRED_TRACKS_SEED } from './hundredTracks';
-export { buildDenseEdit, DENSE_EDIT_SEED } from './denseEdit';
-export { buildPathological, PATHOLOGICAL_SEED } from './pathological';
+export { buildFirstLight } from '../songs/firstLight';
+export { buildHundredTracks } from './hundredTracks';
+export { buildDenseEdit } from './denseEdit';
+export { buildPathological } from './pathological';

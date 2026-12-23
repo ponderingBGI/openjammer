@@ -210,11 +210,10 @@ describe('hosted and AI-authored nodes speak it too', () => {
 });
 
 describe('no source still authors a retired port name', () => {
-    /** Every `.ts`/`.tsx` under the four modules that MINT port names. */
+    /** Every `.ts`/`.tsx` under the modules that MINT port names. */
     const SOURCES = [
         'src/engine/registry.ts',
         'src/engine/dynamicRegistry.ts',
-        'src/engine/nodeStandards.ts',
         'src/utils/nodeInternals.ts',
         'src/utils/portSync.ts',
     ];

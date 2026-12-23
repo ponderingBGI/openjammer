@@ -295,15 +295,6 @@ export async function songProgress(page: Page, options: { ask?: boolean } = {}):
 
 const isBound = (progress: SongProgress) => progress.shown > 0 && progress.bound === progress.shown && progress.held === progress.shown;
 
-/**
- * Whether the core has bound every track of the page's arrangement: the
- * engine's song holds as many tracks, and each track plays a node of the
- * patch.
- */
-export async function songBound(page: Page): Promise<boolean> {
-    return isBound(await songProgress(page));
-}
-
 /** What {@link beforeDeadline} gives for work not done in its time. */
 const LATE = Symbol('late');
 

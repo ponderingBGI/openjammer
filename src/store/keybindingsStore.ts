@@ -375,12 +375,6 @@ interface KeybindingsStore {
     // Reset all to defaults
     resetAllBindings: () => void;
 
-    // Check if a key event matches an action
-    matchesAction: (e: KeyboardEvent, actionId: string) => boolean;
-
-    // Get all actions that match a key event
-    getMatchingActions: (e: KeyboardEvent) => string[];
-
     // Get actions that would conflict with a proposed binding
     getConflictingActions: (actionId: string, combo: KeyCombo) => KeybindingAction[];
 
@@ -494,25 +488,6 @@ export const useKeybindingsStore = create<KeybindingsStore>()(
 
             resetAllBindings: () => {
                 set({ customBindings: {} });
-            },
-
-            matchesAction: (e: KeyboardEvent, actionId: string) => {
-                const binding = get().getBinding(actionId);
-                if (!binding) return false;
-                return matchesKeyCombo(e, binding);
-            },
-
-            getMatchingActions: (e: KeyboardEvent) => {
-                const matching: string[] = [];
-
-                for (const action of keybindingActions) {
-                    const binding = get().getBinding(action.id);
-                    if (binding && matchesKeyCombo(e, binding)) {
-                        matching.push(action.id);
-                    }
-                }
-
-                return matching;
             },
 
             getConflictingActions: (actionId: string, combo: KeyCombo) => {

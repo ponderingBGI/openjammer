@@ -79,11 +79,6 @@ export function log(level: Severity, scope: string, message: string, fields?: Lo
     }
 }
 
-/** Append a `Debug` entry. */
-export function logDebug(scope: string, message: string, fields?: LogFields): void {
-    log('Debug', scope, message, fields);
-}
-
 /** Append an `Info` entry. */
 export function logInfo(scope: string, message: string, fields?: LogFields): void {
     log('Info', scope, message, fields);

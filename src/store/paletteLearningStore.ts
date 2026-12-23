@@ -112,8 +112,6 @@ interface PaletteLearningState {
     recordPick(key: string, ctx: ActionCtx, query?: string): void;
     /** O(1) read: decayed frecency + ctx boost + seed boost. */
     scoreFor(key: string, ctx: ActionCtx): number;
-    /** Clear a single key everywhere (per-command reset; used by the M4 menu). */
-    resetCommand(key: string): void;
     /** Clear ALL learned ranking — the palette's "Reset Ranking" action. */
     resetAll(): void;
     /** Additively merge seed boosts (Pi memory ceiling), never replacing scores. */
@@ -213,33 +211,6 @@ export const usePaletteLearningStore = create<PaletteLearningState>()(
                 const seed = state.seedBoosts[key] ?? 0;
 
                 return base + ctxBoost + seed;
-            },
-
-            resetCommand: (key) => {
-                set((state) => {
-                    const frecency = { ...state.frecency };
-                    delete frecency[key];
-
-                    const lastUsed = { ...state.lastUsed };
-                    delete lastUsed[key];
-
-                    const seedBoosts = { ...state.seedBoosts };
-                    delete seedBoosts[key];
-
-                    // Drop every per-context entry for this key (suffix match).
-                    const ctxFrecency: Record<string, FrecencyEntry> = {};
-                    for (const [k, v] of Object.entries(state.ctxFrecency)) {
-                        if (!k.endsWith(` ${key}`)) ctxFrecency[k] = v;
-                    }
-
-                    // Drop any prefix win that points at this key.
-                    const prefixWins: Record<string, string> = {};
-                    for (const [k, v] of Object.entries(state.prefixWins)) {
-                        if (v !== key) prefixWins[k] = v;
-                    }
-
-                    return { frecency, ctxFrecency, lastUsed, seedBoosts, prefixWins };
-                });
             },
 
             resetAll: () => {

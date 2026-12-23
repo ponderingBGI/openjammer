@@ -195,5 +195,3 @@ export const AudioClipVisual = memo(function AudioClipVisual({
         </div>
     );
 });
-
-export default AudioClipVisual;
