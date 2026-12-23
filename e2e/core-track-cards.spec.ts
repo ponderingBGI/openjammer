@@ -148,6 +148,8 @@ test('an instrument taken off the canvas leaves the song with its track, and the
     await expect.poll(played).toEqual(['keys.notes -> track-1.input']);
     await page.locator('.arrangement-lane').nth(1).locator('.arrangement-clip').click();
     await expect.poll(played).toEqual(bassPlayed);
+    // The pedal goes over last.
+    await expect.poll(() => cabled(page)).toContain('keys.sustain -> voice.pedal');
     const made = await cabled(page);
     const cards = page.locator('[data-canvas-node-root]');
     await expect(cards).toHaveCount(4);
