@@ -50,6 +50,7 @@ jobs:
       - name: Auto-commit the rebuild (same-repo) or fail with guidance (fork)
         env:
           IS_FORK: ${{ github.event.pull_request.head.repo.fork }}
+          HEAD_REF: ${{ github.event.pull_request.head.ref }}
         run: |
           if git diff --quiet; then
             echo "Token artifacts already match the DTCG — nothing to rebuild."
@@ -67,5 +68,5 @@ jobs:
                   packages/oj-tokens/src/generated/themes.ts \
                   packages/oj-ui/oj-tokens.css
           git commit --signoff -m "chore(tokens): auto-rebuild from DTCG [skip ci]"
-          git push origin "HEAD:${{ github.event.pull_request.head.ref }}"
+          git push origin "HEAD:$HEAD_REF"
           echo "Pushed the rebuilt token artifacts to this PR."
