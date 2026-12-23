@@ -1096,6 +1096,64 @@ fn a_take_in_a_render_lines_up_with_the_patch_when_a_path_is_late() {
 }
 
 #[test]
+fn a_take_that_the_engine_ended_in_the_middle_of_is_kept_when_the_patch_is_opened_again() {
+    let _quiet = quiet::beside();
+    let scratch = Scratch::new("record-killed");
+    let patch = scratch.write(
+        "p.oj",
+        "node osc audio.sine freq=220\nnode rec audio.recorder\nnode out audio.out\nwire osc.audio -> rec.audio\nwire osc.audio -> out.audio\n",
+    );
+    let files = || {
+        std::fs::read_dir(Path::new(&patch).parent().unwrap())
+            .unwrap()
+            .filter_map(|f| f.unwrap().file_name().into_string().ok())
+            .filter(|name| name.starts_with("p.oj.recording."))
+            .count()
+    };
+    let kept = |said: &str| -> f32 {
+        let line = said
+            .lines()
+            .find(|l| l.starts_with("recorded rec blob:"))
+            .expect(said);
+        let words: Vec<&str> = line.split_whitespace().collect();
+        let hash = &words[2]["blob:".len().."blob:".len() + 64];
+        let sound = oj::wav::read(&Path::new(&format!("{patch}.blobs")).join(hash)).unwrap();
+        assert!(sound.samples.iter().any(|s| s.abs() > 0.1));
+        words[3].parse().unwrap()
+    };
+    // Killed while it records, then stopped while it records.
+    for killed in [true, false] {
+        let serving = Serving::start(&patch, &["--device", "null"]);
+        let (ok, said) = oj(&["tell", &patch, "set rec.gate 1", "--listen", "1.5"]);
+        assert!(ok, "{said}");
+        assert_eq!(files(), 1);
+        match killed {
+            true => drop(serving),
+            false => serving.stop(&patch),
+        }
+        assert_eq!(files(), 1);
+        let text = std::fs::read_to_string(&patch).unwrap();
+        std::fs::write(&patch, text.replace("rec.gate 1", "rec.gate 0")).unwrap();
+        // A killed engine leaves its socket, so this one may not listen yet.
+        let serving = Serving::start(&patch, &["--device", "null"]);
+        let started = Instant::now();
+        while files() > 0 {
+            assert!(started.elapsed().as_secs() < 10, "it was not kept");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let (_, said) = oj(&["tell", &patch, "audio", "--listen", "0.2"]);
+        assert!(kept(&said) > 0.8, "{said}");
+        // One that ends leaves no file.
+        let (ok, said) = oj(&["tell", &patch, "set rec.gate 1", "--listen", "0.3"]);
+        assert!(ok, "{said}");
+        let (ok, said) = oj(&["tell", &patch, "set rec.gate 0", "--listen", "1"]);
+        assert!(ok, "{said}");
+        assert_eq!(files(), 0);
+        serving.stop(&patch);
+    }
+}
+
+#[test]
 fn a_served_recorder_keeps_each_take_beside_the_patch_and_says_its_name() {
     let _quiet = quiet::beside();
     let scratch = Scratch::new("record-serve");
