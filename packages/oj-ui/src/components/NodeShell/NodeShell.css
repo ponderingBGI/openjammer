@@ -86,6 +86,10 @@
     cursor: grabbing;
 }
 
+/* A card with a lane in the timeline wears its colour, as the lane's clips do; more of it while the lane is chosen. */
+.oj-node[data-lane] .oj-node__header { background: color-mix(in oklab, var(--track-tint) 20%, var(--bg-node)); transition: background-color var(--motion-fast); }
+.oj-node[data-lane="chosen"] .oj-node__header { background: color-mix(in oklab, var(--track-tint) 46%, var(--bg-node)); }
+
 .oj-node__title {
     font-family: var(--font-sans);
     font-weight: 600;

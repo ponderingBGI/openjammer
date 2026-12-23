@@ -731,7 +731,8 @@ components** (48 named + 12 icons).
   `--shadow-overlay`, `min-width: var(--node-min-width)` (190px).
 - **Header** (`.oj-node__header`): `--bg-node-header`, `10px 14px`, closed by one
   `--border-subtle` hairline, `cursor: grab` → `grabbing`. It holds the title
-  (`.oj-node__title`, Outfit 600 / 15px) and nothing else at rest.
+  (`.oj-node__title`, Outfit 600 / 15px) and nothing else at rest. A card with a lane in
+  the timeline has 20% of the lane's colour in it, 46% while either is chosen.
 - **Body:** `12px 14px`, `gap: 12px`. The **first row is always the ports**
   (`.oj-node__ports`): inputs left, outputs right (`margin-left: auto`).
 - **At rest and open** (`nodeRest.ts`, `NodeFold`): at rest a card shows its name, its

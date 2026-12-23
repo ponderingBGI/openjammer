@@ -92,7 +92,9 @@ export function paste(options: { atTick?: number; times?: number; notes?: boolea
     if (!result.verbs.length) return false;
     arrangementStore.apply(result.verbs);
     const context = useEditingContextStore.getState();
-    context.setSelection('arrangement', { clipIds: result.selectedClipIds ?? [], noteIds: result.selectedNoteIds ?? [] });
+    // The tracks stay chosen: the next paste goes to them too.
+    const { trackIds } = context.viewports.arrangement.selection;
+    context.setSelection('arrangement', { clipIds: result.selectedClipIds ?? [], noteIds: result.selectedNoteIds ?? [], trackIds });
     context.beginSelectionOpHistory('arrangement');
     return true;
 }

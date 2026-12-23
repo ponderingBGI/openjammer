@@ -1,6 +1,6 @@
 import type { ArrangementClip, Source } from '../../song/types';
 import type { PitchRange } from '../../store/trackLaneViewStore';
-import { CLIP_NAME_HEIGHT, pitchRows } from './geometry';
+import { pitchRows } from './geometry';
 
 /**
  * Paints a clip's MIDI content into its body.
@@ -21,7 +21,7 @@ export function paintClipCanvas(
     width: number,
     height: number,
     range: PitchRange,
-    below?: number,
+    { above = 4, below }: { above?: number; below?: number } = {},
 ) {
     const ratio = window.devicePixelRatio || 1;
     canvas.width = Math.max(1, Math.ceil(width * ratio));
@@ -35,7 +35,7 @@ export function paintClipCanvas(
         const sourceStart = clip.sourceStart ?? 0;
         const sourceEnd = sourceStart + clip.lengthTick;
         const notes = source.notes.filter((note) => note.tick + note.durTick > sourceStart && note.tick < sourceEnd);
-        const { top, row } = pitchRows(range, height, { above: width >= 36 && height >= 30 ? CLIP_NAME_HEIGHT : 4, below });
+        const { top, row } = pitchRows(range, height, { above, below });
         const thick = Math.max(2, Math.min(4, row));
         for (const note of notes) {
             const x = Math.max(0, (note.tick - sourceStart) / clip.lengthTick * width);

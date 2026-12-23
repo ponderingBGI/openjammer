@@ -37,6 +37,7 @@ import { InputPanelNode } from './InputPanelNode';
 import { ContainerNode } from './ContainerNode';
 import { MathNode } from './MathNode';
 import { CardTitle } from './CardTitle';
+import { useCardLane } from '../Arrangement/cardLanes';
 import { AutoParamPanel } from '../params/AutoParamPanel';
 import { manifestFor, manifestForDynamic } from '../../engine/manifest';
 import { resolveNodeDefinition } from '../../engine/registry';
@@ -133,6 +134,7 @@ export const NodeWrapper = memo(function NodeWrapper({ node }: NodeWrapperProps)
     const isOpen = (openedByHand && isSelected) || (cableOver && isConnecting) || ALWAYS_OPEN.has(node.type);
     // Highlighted while the AI agent's live run has just added this node.
     const isAgentPending = useIsAgentPending(node.id);
+    const lane = useCardLane(node.id);
     // On the core (`?core=1`) a node is a kind: its live outputs show under the face.
     const coreBinding = useCoreRuntime((s) => s.binding);
     const coreKindId = (node.data as Record<string, unknown>)[CORE_KIND_KEY];
@@ -741,6 +743,8 @@ export const NodeWrapper = memo(function NodeWrapper({ node }: NodeWrapperProps)
         >
             <NodeShell
                 title={headerTitleNode}
+                data-lane={lane.tint ? (lane.chosen ? 'chosen' : 'open') : undefined}
+                style={lane.tint ? { '--track-tint': lane.tint } as React.CSSProperties : undefined}
                 headerAction={<>
                     {/* A node whose changes a worker's job below has not made yet: one small Make, in the header,
                         so the node keeps its height and its wires stay where they are when it comes and goes. A

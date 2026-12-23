@@ -26,6 +26,8 @@ import { toggleTransport } from '../../core/toggleTransport';
 import type { Arrangement, ArrangementTrack } from '../../song/types';
 import { emptySong } from '../../song/emptySong';
 import { keysOfTrack, openLanes } from '../../song/beginSong';
+import { prefersReducedMotion } from '../../motion/spring';
+import { cardsOfTrack } from './cardLanes';
 import { keepLatest, shownPhrase, useInk } from '../../song/ink';
 import { useShallow } from 'zustand/react/shallow';
 import { HINTS } from '../../hints';
@@ -251,6 +253,19 @@ export function ArrangementSurface({ active, visible = active, songNodeId }: { a
     );
     const pinnedTrackIndices = dragActive ? arrangement.tracks.map((track, index) => track.clips.some((clip) => clip.id && activeClipDragIds.includes(clip.id)) ? index : -1).filter((index) => index >= 0) : [];
     const { offsets, visibleStartTick, visibleEndTick } = virtual;
+    // A card chosen on the canvas has its lane in sight.
+    const chosenCard = useGraphStore((state) => (state.selectedNodeIds.size === 1 ? [...state.selectedNodeIds][0] : undefined));
+    const showLane = useRef((_card: string) => {});
+    useEffect(() => {
+        showLane.current = (card) => {
+            const scroll = scrollRef.current;
+            const at = arrangement.tracks.findIndex((track) => cardsOfTrack(track).includes(card));
+            if (!scroll || at < 0) return;
+            const top = Math.min(offsets[at]!, Math.max(scroll.scrollTop, offsets[at + 1]! - fieldHeight));
+            if (top !== scroll.scrollTop) scroll.scrollTo({ top, behavior: prefersReducedMotion() ? 'auto' : 'smooth' });
+        };
+    });
+    useEffect(() => { if (chosenCard) showLane.current(chosenCard); }, [chosenCard]);
     const { timeRange } = viewport.selection;
     /** The lanes the chosen time is in, first and last of each stretch of them. */
     const rangeLanes = trackIds.reduce<[number, number][]>((runs, id, at) => {

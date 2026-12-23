@@ -14,7 +14,7 @@ import type { PitchRange } from '../../store/trackLaneViewStore';
 import { pitchRows } from './geometry';
 import { registerTimelineFrameWriter } from './sharedAnimationFrame';
 
-export function InkView({ phrase, on, track, pxPerTick, ticksPerBar, laneHeight, pitches, below, inside }: {
+export function InkView({ phrase, on, track, pxPerTick, ticksPerBar, laneHeight, pitches, above, below, inside }: {
     phrase: Phrase;
     /** The track it goes to, or the instrument that gets one with it. */
     on: string | OpenLane;
@@ -23,6 +23,7 @@ export function InkView({ phrase, on, track, pxPerTick, ticksPerBar, laneHeight,
     ticksPerBar: number;
     laneHeight: number;
     pitches: PitchRange;
+    above: number;
     below: number;
     /** The clip in its lane is open: there the notes that are kept can be taken, so only the wet ones themselves are pressed to keep them. */
     inside: boolean;
@@ -46,7 +47,7 @@ export function InkView({ phrase, on, track, pxPerTick, ticksPerBar, laneHeight,
     }, [held, phrase, track, ticksPerBar, pxPerTick, to]);
 
     const height = laneHeight - 8;
-    const { top, row } = pitchRows(pitches, height, { below });
+    const { top, row } = pitchRows(pitches, height, { above, below });
     const thick = inside ? Math.max(2, row - 1) : Math.max(3, Math.min(5, row));
     const wet = useInk((state) => state.phrases);
     const { before, after } = useMemo(() => {

@@ -40,6 +40,9 @@ grey. No hand can turn it: pulled at, it gives a little and springs back (`PortD
 `driven`). Several wires from one node go into a card as one cable, at one socket, and light the
 sockets of the dials they turn. Pulled from a dial's socket, only that wire comes.
 
+**Its header has the colour of its lane** in the timeline, more of it while either is chosen
+([timeline.md](timeline.md#a-card-and-its-lane-are-one-thing)).
+
 **Its name is changed where it stands** (`CardTitle.tsx`): a double click on it, or `F2` for the card
 that is chosen. The words do not move and the field has no frame, only a line under them. Enter or a
 press elsewhere gives the name, Escape leaves it, and an empty one gives the card back the name of
