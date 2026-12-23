@@ -111,7 +111,7 @@ the inputs of a group or inside one.
 ### An old project's song (on the core)
 
 File, Import Workflow brings an old project's song into the song beside the patch
-(`core/importOldSong.ts`), in the same step of undo as its nodes. Each track becomes a
+(`src/core/importOldSong.ts`), in the same step of undo as its nodes. Each track becomes a
 `timeline.track` node with its name, colour, order, mute, solo, gain and pan; its instrument
 takes the track's notes, and its sound goes through a strip of its own (`audio.pan` into
 `audio.out`), where the old app put the track's gain and pan stage. MIDI clips and their

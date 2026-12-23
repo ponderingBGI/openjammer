@@ -217,10 +217,3 @@ scales from one custom property, `--oj-meter-signal`. Above `0.99` it turns
 address the Speaker node's own meter reads. The value is published on a **dB scale**
 (−60…0 dBFS → 0…1): a comfortably loud held note is about 0.02 RMS, which on a linear bar
 is indistinguishable from silence.
-
----
-
-## Safe Mode
-
-`src/components/SafeMode/` is the one full-screen card: a brand row, a 30px question, big
-option cards. Its scrim is opaque, because the patch behind it may be what crashed.

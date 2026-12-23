@@ -580,7 +580,7 @@ Sizes are the primitive scale (`--text-*` in `packages/oj-tokens/tokens/primitiv
 
 | Role | Token | Face / weight | Where |
 |---|---|---|---|
-| **Display** | `--text-2xl` 30px | Outfit 700 | Safe Mode. The only 30px on screen. |
+| **Display** | `--text-2xl` 30px | JetBrains Mono 700 | The latency number in Settings. The only 30px on screen. |
 | **Title** | `--text-xl` 22px | Outfit 600 | `PanelHeader` titles, panel and dialog headings. |
 | **Node title** | `--text-lg` 15px | Outfit 600 | `NodeShell` titles, the transport position readout (mono). |
 | **Body** | `--text-md` 14px | Outfit 500 | The default: buttons, menu items, inputs, list rows, toggle labels. |
@@ -915,8 +915,7 @@ do not restate them here.
 - **The meter and the position readout never re-render.** They are written straight onto
   the DOM from one shared animation frame via `--oj-meter-signal`. A rolling transport
   costs zero React renders.
-- **No first run.** The app opens on a patch that plays. Safe Mode is the only full-screen
-  moment.
+- **No first run.** The app opens on a patch that plays, and nothing covers it.
 - **No shortcut on the chrome.** Keys are shown by the hover hint and the Explain mode only.
 
 The shell is documented in full in **[docs/shell.md](docs/shell.md)**.
