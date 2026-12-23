@@ -17,6 +17,7 @@ import { useScrollCapture, type ScrollData } from '../../hooks/useScrollCapture'
 import { ToolRing, type OpenRing } from '../Ring/ToolRing';
 import { cardTools } from './cardTools';
 import { useGlide } from './glide';
+import { nameCard } from '../Nodes/naming';
 import { goInside } from './goInside';
 import { openAsk } from '../Ask/openAsk';
 import { canvasBox, nodeOnScreen } from '../Ask/onScreen';
@@ -742,6 +743,14 @@ export function NodeCanvas() {
                 return;
             }
 
+            if (actionId === 'canvas.renameNode') {
+                const [chosen, another] = useGraphStore.getState().selectedNodeIds;
+                if (!chosen || another) return;
+                e.preventDefault();
+                nameCard(chosen);
+                return;
+            }
+
             if (actionId === 'canvas.enterNode') {
                 const selectedIds = Array.from(useGraphStore.getState().selectedNodeIds);
                 // Use fresh state to avoid stale closure issues.
@@ -917,7 +926,7 @@ export function NodeCanvas() {
         }
 
         const actions = [
-            'canvas.enterNode', 'canvas.exitLevel', 'canvas.confirmNode',
+            'canvas.enterNode', 'canvas.exitLevel', 'canvas.confirmNode', 'canvas.renameNode',
             'canvas.escape', 'canvas.tools', 'edit.delete', 'canvas.deleteBackspace',
             'canvas.transport', 'view.ghostMode', 'edit.undo', 'edit.redo',
             'canvas.copy', 'canvas.paste', 'canvas.multiConnect',

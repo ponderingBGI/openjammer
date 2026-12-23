@@ -36,6 +36,7 @@ import { OutputPanelNode } from './OutputPanelNode';
 import { InputPanelNode } from './InputPanelNode';
 import { ContainerNode } from './ContainerNode';
 import { MathNode } from './MathNode';
+import { CardTitle } from './CardTitle';
 import { AutoParamPanel } from '../params/AutoParamPanel';
 import { manifestFor, manifestForDynamic } from '../../engine/manifest';
 import { resolveNodeDefinition } from '../../engine/registry';
@@ -527,12 +528,13 @@ export const NodeWrapper = memo(function NodeWrapper({ node }: NodeWrapperProps)
     // node.pluginId) so an AI-authored node shows its own name; falls back to the
     // closed `type` for ordinary built-ins. Title-cased type is the last resort.
     const displayDefinition = resolveNodeDefinition(node);
-    const headerTitle =
-        deviceName ??
-        node.name ??
+    const headerTitle = <CardTitle nodeId={node.id} name={
+        (!node.named && deviceName) ||
+        (node.name ??
         (node.pluginId !== undefined
             ? displayDefinition.name
-            : node.type.charAt(0).toUpperCase() + node.type.slice(1));
+            : node.type.charAt(0).toUpperCase() + node.type.slice(1)))
+    } />;
 
     // Invariant #4a: a non-modal "(missing plugin)" badge when this node degraded
     // to a passthrough stub — a hosted plugin missing/incompatible on load, or one

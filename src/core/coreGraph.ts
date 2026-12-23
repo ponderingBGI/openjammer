@@ -71,7 +71,6 @@ import {
     freeName,
     genericDefinition,
     hasPlace,
-    positionOf,
     keepUnchanged,
     kindForNewNode,
     moveLines,
@@ -301,6 +300,11 @@ export interface CoreGraphBinding {
         label: string,
         options?: { record?: boolean; together?: boolean; holder?: string | null; prior?: Prior; landed?: () => void },
     ): Promise<CoreEditResult & { lines: string[]; noted?: Map<string, string> }>;
+    /**
+     * Call the node `nodeId` (a store id) by `name`, or by none what it is
+     * called by itself. With `record: false` the step of undo is the caller's.
+     */
+    rename(nodeId: string, name: string, record: boolean): Promise<CoreEditResult & { lines: string[] }>;
     /**
      * Take back one step of this page's history (`entry`), as any undo is
      * (held back when another page changed what it would take back), only
@@ -1102,6 +1106,23 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
         return [...kept, ...lines];
     };
 
+    /** Call a node by a name, which is the text of its place; by none, it is called what it is by itself. */
+    const rename = (nodeId: string, name: string, record: boolean) => new Promise<CoreEditResult & { lines: string[] }>((resolve) => {
+        const { holder, local } = splitStoreId(nodeId);
+        enqueue({
+            build: () => {
+                const level = scope(holder);
+                if (!level?.model.patch.nodes.has(local)) return [];
+                const places = hasPlace(level.model, local) ? [] : moveLines(level.model, overlayOf(levelOf(level)), new Map());
+                return scopedLines(level.kind, [...places, `layout set ${local}.text ${quoteText(name)}`]);
+            },
+            record,
+            batch: null,
+            label: 'Rename',
+            answered: (result, lines) => resolve({ ...result, lines }),
+        });
+    });
+
     /** Make a copy again, moved, as one edit and one undo step; the copies are chosen. */
     const again = (from: CoreClip & { from?: string | null }, holder: string | null, dx: number, dy: number, label: string) => {
         let names = new Map<string, string>();
@@ -1249,22 +1270,9 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
             const key = levelOf(level);
             const fields = { ...(data as Record<string, unknown>) };
             const node = level.model.patch.nodes.get(local);
-            // A name is the text of the node's place.
             if (typeof fields.displayName === 'string' && node) {
-                const text = fields.displayName.trim();
+                void rename(nodeId, fields.displayName.trim(), options?.record !== false);
                 delete fields.displayName;
-                enqueue({
-                    build: () => {
-                        const now = scope(level.holder);
-                        if (!now) return [];
-                        const quoted = quoteText(text);
-                        if (hasPlace(now.model, local)) return scopedLines(now.kind, [`layout set ${local}.text ${quoted}`]);
-                        const at = positionOf(now.model, overlayOf(key), local);
-                        return scopedLines(now.kind, keepPlaces(now, [`layout node ${local} place x=${Math.round(at.x)} y=${Math.round(at.y)} text=${quoted}`]));
-                    },
-                    record: options?.record !== false,
-                    label: 'Rename',
-                });
                 if (!Object.keys(fields).length) return;
             }
             const shown = overlayOf(key);
@@ -1732,6 +1740,7 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
                 });
             });
         },
+        rename,
         takeBackStep(entry) {
             return new Promise<boolean>((done) => {
                 if (detached) return done(false);

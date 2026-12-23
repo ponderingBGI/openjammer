@@ -8,6 +8,7 @@
 
 import { gestureOver, songClock, songOpened, useArrangementStore } from '../store/arrangementStore';
 import { useHistoryStore } from '../store/historyStore';
+import { newTints } from '../components/Arrangement/trackTint';
 import { laneTrack, type OpenLane } from './beginSong';
 import { emptySong } from './emptySong';
 import { readMidiFile, type MidiFile, type MidiPart } from './midiFile';
@@ -84,9 +85,10 @@ export async function dropNotes(files: readonly File[], tick: number, place: Not
         const under = typeof place.on === 'string' ? place.on : place.under;
         const below = tracks.findIndex((track) => (track.id ?? track.ref) === under) + 1 || tracks.length;
         trackIds = parts.map(() => mintId('track'));
+        const tints = newTints(tracks, parts.length);
         verbs.push(...parts.map((part, at): Verb => {
             const id = trackIds[at]!;
-            return { kind: 'addTrack', index: below + at, track: { id, name: part.name, ref: id, voice: instrumentOf(part).voice, clips: [] } };
+            return { kind: 'addTrack', index: below + at, track: { id, name: part.name, ref: id, color: tints[at], voice: instrumentOf(part).voice, clips: [] } };
         }));
     }
     const song = useArrangementStore.getState().arrangement!;

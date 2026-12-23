@@ -33,6 +33,7 @@ import {
     type MeterHandle,
 } from '@openjammer/oj-ui';
 import { useGestureBracket } from './nodeControls';
+import { CardTitle } from './CardTitle';
 import { PortDial } from './PortDial';
 import { drivenFacePaths } from '../../core/faces';
 import { inWebCore } from '../../core/coreSwitch';
@@ -129,7 +130,7 @@ export const SpeakerNode = memo(function SpeakerNode({
         <NodeShell
             className={`schematic-node speaker-node${isHoveredWithConnections ? ' hover-connecting' : ''}`}
             style={style}
-            title="Speaker"
+            title={<CardTitle nodeId={node.id} name={(node.named && node.name) || 'Speaker'} />}
             selected={!!isSelected}
             dragging={!!isDragging}
             agentPending={isAgentPending}

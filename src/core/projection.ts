@@ -613,8 +613,10 @@ function projectNode(
         specialNodes: [],
     };
     if (pluginId) projected.pluginId = pluginId;
-    const name = (node.kind === TRACK_KIND && trackName(model.song, id)) || givenName(model.layout, id) || chosenName(model.kinds, kind, id);
+    const given = (node.kind === TRACK_KIND && trackName(model.song, id)) || givenName(model.layout, id);
+    const name = given || chosenName(model.kinds, kind, id);
     if (name) projected.name = name;
+    if (given) projected.named = true;
     return projected;
 }
 

@@ -558,7 +558,7 @@ test.describe('W6-E2E §4 — keyboard (core)', () => {
         const before = await clipCount(page);
 
         await page.locator('.arrangement-track__name').first().dblclick();
-        const input = page.locator('.arrangement-track__rename');
+        const input = page.locator('.arrangement-track__name input');
         await expect(input).toBeVisible();
         await input.press('s');
         await input.press('s');
