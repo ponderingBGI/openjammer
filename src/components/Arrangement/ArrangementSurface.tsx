@@ -86,7 +86,8 @@ function leaveWithNothingChosen(): boolean {
 }
 
 export function ArrangementSurface({ active, visible = active, songNodeId }: { active: boolean; visible?: boolean; songNodeId: string | null }) {
-    const song = useArrangementStore((state) => state.arrangement);
+    /** A song that has no track, as one all of them were taken out of, is the empty timeline again. */
+    const song = useArrangementStore((state) => (state.arrangement?.tracks.length ? state.arrangement : null));
     /*
      * Before there is a song the timeline is already the one it will be: the
      * same ruler, the same grid, and the first track under the name of the

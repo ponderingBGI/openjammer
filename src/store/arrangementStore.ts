@@ -199,8 +199,11 @@ export function songTakesSounds(): boolean {
     return Boolean(songTransport?.bringSound);
 }
 
+/** Which song is open: another number once another one is. What was read for the one before is not put in this one. */
+export const songOpened = (): number => documentGeneration;
+
 /** Resolves once no gesture holds the timeline, so an edit applies at once instead of queueing behind it. */
-async function gestureOver(): Promise<void> {
+export async function gestureOver(): Promise<void> {
     while (useArrangementStore.getState().isGestureOpen()) await new Promise((resolve) => setTimeout(resolve, 50));
 }
 

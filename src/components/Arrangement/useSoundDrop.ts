@@ -7,12 +7,17 @@
  * Over a track of sound they go on it, one after the other. Anywhere else
  * each gets a track of its own, all from the same place: under the
  * instrument they are held over, or under everything.
+ *
+ * A MIDI file is the other way round: over an instrument it is for that
+ * instrument, and elsewhere its parts get tracks (`song/dropNotes.ts`). How
+ * many they are shows once it is let go.
  */
 
 import { useRef, useState, type DragEvent } from 'react';
 import { coreParts } from '../../core/coreParts';
 import { BLOB_DRAG_TYPE } from '../../core/nodeKeys';
-import { holdsSound, soundTracks } from '../../song/beginSong';
+import { holdsSound, openLanes, soundTracks } from '../../song/beginSong';
+import { dropNotes, isMidiFile } from '../../song/dropNotes';
 import { timebase } from '../../song/time';
 import type { Arrangement } from '../../song/types';
 import { dropSounds, songTakesSounds, soundName, useArrangementStore, type SoundDrop } from '../../store/arrangementStore';
@@ -28,6 +33,8 @@ interface Held {
     under?: string;
     /** How many tracks they make. */
     lanes: number;
+    /** They are notes, not sounds. */
+    notes?: boolean;
 }
 interface Arrival extends Held {
     id: number;
@@ -42,6 +49,7 @@ export interface SoundGhost {
     height: number;
     /** Known once it is let go. */
     name?: string;
+    notes?: boolean;
 }
 
 /** Whether what is dragged may be a sound. A file says what it is only by its type, and some have none. */
@@ -51,6 +59,12 @@ function carriesSound({ dataTransfer }: DragEvent): boolean {
     if (!dataTransfer.types.includes('Files')) return false;
     const files = [...dataTransfer.items ?? []].filter((item) => item.kind === 'file');
     return !files.length || files.some(({ type }) => !type || /^(audio|video)\/|^application\/(ogg|octet-stream)/.test(type));
+}
+
+/** Whether all that is held says it is MIDI. A browser may know no type for one, and shows it as a sound until it is let go. */
+function carriesNotes({ dataTransfer }: DragEvent): boolean {
+    const files = [...dataTransfer.items ?? []].filter((item) => item.kind === 'file');
+    return files.length > 0 && files.every(({ type }) => /^audio\/(x-)?midi?$/.test(type));
 }
 
 /** What a file is shows once it is let go: its name comes with it. */
@@ -98,17 +112,17 @@ export function useSoundDrop({ arrangement, offsets, pxPerTick, headerWidth, rul
             const row = ids.indexOf(place.on);
             if (row < 0) continue;
             const more = (place.names?.length ?? 1) - 1;
-            ghosts.push({ key, tick: place.tick, top: topOf(row), height: offsets[row + 1]! - offsets[row]!, name: place.names && `${place.names[0]}${more ? ` +${more}` : ''}` });
+            ghosts.push({ key, tick: place.tick, notes: place.notes, top: topOf(row), height: offsets[row + 1]! - offsets[row]!, name: place.names && `${place.names[0]}${more ? ` +${more}` : ''}` });
             continue;
         }
         const row = rowOf(place);
         for (let lane = 0; lane < place.lanes; lane++) {
-            ghosts.push({ key: `${key}-${lane}`, tick: place.tick, top: above(row) + taken[row]!, height: LANE_HEIGHT, name: place.names?.[lane] });
+            ghosts.push({ key: `${key}-${lane}`, tick: place.tick, notes: place.notes, top: above(row) + taken[row]!, height: LANE_HEIGHT, name: place.names?.[lane] });
             taken[row]! += LANE_HEIGHT;
         }
     }
 
-    const placeAt = (event: DragEvent<HTMLElement>, lanes: number): Held => {
+    const placeAt = (event: DragEvent<HTMLElement>, lanes: number, notes = carriesNotes(event)): Held => {
         const box = event.currentTarget.getBoundingClientRect();
         const x = event.clientX - box.left + event.currentTarget.scrollLeft - headerWidth;
         const y = event.clientY - box.top + event.currentTarget.scrollTop - ruler;
@@ -121,15 +135,21 @@ export function useSoundDrop({ arrangement, offsets, pxPerTick, headerWidth, rul
         // The room made under a track is still that track's: the lanes hold still while the hand is in it.
         const row = ids.findIndex((id, at) => y < (held?.under === id ? topOf : above)(at + 1));
         const track = arrangement.tracks[row];
-        if (!track) return { tick, lanes };
+        if (!track) return { tick, lanes, notes };
         // The empty lane of a song not begun takes one sound; more of them begin it with a track each.
-        const takes = holdsSound(arrangement, track) && (lanes === 1 || inSong(ids[row]));
-        return takes ? { tick, on: ids[row], lanes: 0 } : { tick, under: ids[row], lanes };
+        const takes = holdsSound(arrangement, track) !== notes && (lanes === 1 || (!notes && inSong(ids[row])));
+        return takes ? { tick, on: ids[row], lanes: 0, notes } : { tick, under: ids[row], lanes, notes };
     };
 
     const letGo = () => {
         setHeld(null);
         useEditingContextStore.getState().setSnapIndicatorTick(null);
+    };
+
+    /** What came in is chosen, and what could not says why. */
+    const told = ({ clipIds, problems }: { clipIds: string[]; problems: string[] }) => {
+        if (problems.length) useArrangementStore.setState({ transportError: problems.join('; ') });
+        if (clipIds.length) useEditingContextStore.getState().setSelection('arrangement', { clipIds });
     };
 
     const hands = {
@@ -152,11 +172,19 @@ export function useSoundDrop({ arrangement, offsets, pxPerTick, headerWidth, rul
             event.preventDefault();
             const blob = event.dataTransfer.getData(BLOB_DRAG_TYPE);
             const files = [...event.dataTransfer.files];
-            const sounds: SoundDrop[] = blob ? [{ blob }] : files.filter(isSound).map((file) => ({ file }));
+            const notes = blob ? [] : files.filter(isMidiFile);
+            const sounds: SoundDrop[] = blob ? [{ blob }] : files.filter((file) => isSound(file) && !isMidiFile(file)).map((file) => ({ file }));
             letGo();
-            if (!blob && sounds.length < files.length) toCanvas(files.filter((file) => !isSound(file)));
+            if (!blob && sounds.length + notes.length < files.length) toCanvas(files.filter((file) => !isSound(file) && !isMidiFile(file)));
+            if (notes.length) {
+                const { tick, on, under } = placeAt(event, notes.length, true);
+                // The lane of an instrument that is in no track yet.
+                const lane = on !== undefined && !inSong(on) ? openLanes()[0] : on;
+                setParting(false);
+                void dropNotes(notes, tick, { ...(lane ? { on: lane } : {}), ...(under ? { under } : {}) }).then(told);
+            }
             if (!sounds.length) return;
-            const place = placeAt(event, sounds.length);
+            const place = placeAt(event, sounds.length, false);
             const id = nextId.current++;
             // What a row of the library is called comes with it.
             const names = sounds.map((sound) => ('blob' in sound ? soundName({ blob, name: blob.split(':').slice(2).join(':') }) : soundName(sound)).replace(/\.[^.]+$/, ''));
@@ -164,8 +192,7 @@ export function useSoundDrop({ arrangement, offsets, pxPerTick, headerWidth, rul
             setArrivals((all) => [...all, { ...place, id, names }]);
             void dropSounds(inSong(place.on) ? place.on! : ((called) => soundTracks(called, useArrangementStore.getState().mintId, place.under)), place.tick, sounds).then(({ clipIds, problems }) => {
                 setArrivals((all) => all.filter((arrival) => arrival.id !== id));
-                if (problems.length) useArrangementStore.setState({ transportError: problems.join('; ') });
-                if (clipIds.length) useEditingContextStore.getState().setSelection('arrangement', { clipIds });
+                told({ clipIds, problems });
             });
         },
     };

@@ -55,7 +55,7 @@ import type { CoreAnswer, CoreSession } from './CoreSession';
 import { cloneDoc, EDIT_LINES_AHEAD, emptyDoc, formatNumber, parseConst, quoteText, songOpGroups, splitRef, type CoreConst, type CoreDoc, type CoreNode, type Kind } from './protocol';
 import { backstage, isSoundTrack, TRACK_KIND } from './backstage';
 import { cardsAt } from '../utils/canvasInSight';
-import { BESIDE, freePlace, type CardBox } from '../utils/spawnPlacement';
+import { BELOW, BESIDE, freePlace, type CardBox } from '../utils/spawnPlacement';
 import { showWhole } from '../components/Canvas/showWhole';
 import { useCanvasNavigationStore } from '../store/canvasNavigationStore';
 import { SOUND_TRACK_CARD } from './projection';
@@ -650,7 +650,7 @@ export function trackPatchLines(arr: Arrangement, patch: CoreDoc, asked: Readonl
             const [perBar, unit] = arr.timeSignature ?? [4, 4];
             lines.push(`node ${transport} ${TRANSPORT_KIND} autoplay=0 bpm=${formatNumber(arr.tempoBpm)} per_bar=${int(perBar)} unit=${int(unit)}`);
         }
-        const played = tracks.length === 0 || patch.nodes.has(track.ref) ? playedInstrument(patch, track.ref, kinds) : null;
+        const played = !track.voice && (tracks.length === 0 || patch.nodes.has(track.ref)) ? playedInstrument(patch, track.ref, kinds) : null;
         if (played && !joined.has(played.to)) {
             joined.add(played.to);
             lines.push(
@@ -671,8 +671,8 @@ export function trackPatchLines(arr: Arrangement, patch: CoreDoc, asked: Readonl
             continue;
         }
         lines.push(`node ${id} ${TRACK_KIND}`, `wire ${transport}.beat -> ${id}.clock`);
-        // Sounds need no voice: it comes with the first notes.
-        if (!onlySounds(arr, track)) lines.push(...voiceLines(patch, id, track, taken));
+        // Sounds need no voice: it comes with the first notes. An instrument of its own comes with its card.
+        if (!track.voice && !onlySounds(arr, track)) lines.push(...voiceLines(patch, id, track, taken));
         tracks.push(id);
     }
     return { lines, tracks };
@@ -831,10 +831,15 @@ export function armAudioLines(patch: CoreDoc, node: string, on: boolean, kinds: 
  */
 export function soundLines(patch: CoreDoc, node: string, kinds: ReadonlyMap<string, Kind>, taken: Set<string> = new Set()): string[] {
     if (patch.nodes.get(node)?.kind !== TRACK_KIND || [...patch.wires.values()].includes(`${node}.audio`)) return [];
+    return heardLines(patch, node, `${node}.audio`, kinds, taken);
+}
+
+/** The patch ops that lead the sound `from` through the mix of the track node `node` into the speaker on the canvas, or into a new one. */
+function heardLines(patch: CoreDoc, node: string, from: string, kinds: ReadonlyMap<string, Kind>, taken: Set<string>): string[] {
     const hidden = backstage(patch);
     const speaker = [...patch.nodes].find(([id, { kind }]) => kind === TRACK_OUT_KIND && !hidden.has(id))?.[0];
     const out = speaker ?? freeId(patch, 'out', taken);
-    const mix = mixLines(patch, node, `${node}.audio`, taken);
+    const mix = mixLines(patch, node, from, taken);
     const lines = [...(speaker ? [] : [`node ${out} ${TRACK_OUT_KIND}`]), ...mix.lines];
     return [...lines, ...wireLines(patchAfter(patch, lines), kinds, mix.after, `${out}.audio`, (base) => freeId(patch, base, taken))];
 }
@@ -850,26 +855,68 @@ function fits(patch: CoreDoc, lines: readonly string[]): boolean {
     });
 }
 
-/** How many tracks of sound stand under one another before the next stands beside them, and how far apart. */
-const IN_A_COLUMN = 4;
-const STACKED = 14;
+/** The id of an instrument made for a track: the track's name, as an id is written. */
+const instrumentId = (name: string): string => name.toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, '-').replace(/^[-0-9]+|-+$/g, '') || 'part';
 
-/** A place on the canvas for each card of the tracks `nodes` that has none: in line with the instrument in front of the speaker, under what is there. */
-function cardPlaces(patch: CoreDoc, layout: CoreDoc, nodes: readonly string[]): string[] {
+/**
+ * The patch ops that give each new track its instrument ({@link ArrangementTrack.voice}),
+ * cabled to the speaker through the track's mix, with its card on the canvas.
+ */
+export function instrumentLines(patch: CoreDoc, layout: CoreDoc, tracks: ReadonlyArray<{ node: string; name: string; voice: string }>, kinds: ReadonlyMap<string, Kind>): string[] {
+    const taken = new Set<string>();
+    const lines: string[] = [];
+    const made: string[] = [];
+    let after = patch;
+    for (const { node, name, voice } of tracks) {
+        if (after.nodes.get(node)?.kind !== TRACK_KIND || [...after.wires.values()].includes(`${node}.notes`)) continue;
+        const id = freeId(after, instrumentId(name), taken);
+        const one = [`node ${id} ${voice}`, `wire ${node}.notes -> ${id}.notes`];
+        one.push(...heardLines(patchAfter(after, one), node, `${id}.audio`, kinds, taken));
+        after = patchAfter(after, one);
+        lines.push(...one);
+        made.push(id);
+    }
+    return lines.length ? [...lines, ...cardPlaces(after, layout, made, INSTRUMENT_CARD)] : [];
+}
+
+/** The patch ops that take the track nodes `gone` out, those of `withTheirs` with the instrument made for them, unless a keyboard plays it too. */
+export function takenOutLines(patch: CoreDoc, layout: CoreDoc, gone: readonly string[], withTheirs: readonly string[] = []): string[] {
+    const lines = idleTransportLines(patch, layout, new Set(gone));
+    let after = patch;
+    for (const node of gone) {
+        const played = withTheirs.includes(node) && !after.wires.has(`${node}.input`) ? [...after.wires].filter(([, from]) => from === `${node}.notes`).map(([to]) => `del ${splitRef(to)[0]}`) : [];
+        const one = [...played, ...untrackLines(patchAfter(after, played), node)];
+        after = patchAfter(after, one);
+        lines.push(...one);
+    }
+    return lines;
+}
+
+/** The room the card of an instrument made for a track takes: the widest is the kit's, the tallest the voice's. */
+const INSTRUMENT_CARD = { width: 338, height: 204 };
+
+/** How far cards that come in together stand under one another, up to how tall a column of them, before the next stands beside it. */
+const STACKED = 14;
+const COLUMN = 440;
+
+/** A place on the canvas for each of the cards `nodes` that has none: in line with the instrument in front of the speaker, under what is there. */
+function cardPlaces(patch: CoreDoc, layout: CoreDoc, nodes: readonly string[], { width, height }: { width: number; height: number } = SOUND_TRACK_CARD): string[] {
     const cards = cardsAt(null);
     const stand: CardBox[] = [...cards.values()];
-    const { width, height } = SOUND_TRACK_CARD;
     const apart = width + BESIDE * 2;
     const speaker = [...cards].find(([id]) => patch.nodes.get(id)?.kind === TRACK_OUT_KIND)?.[1] ?? { x: apart, y: 0, width: 0, height: 0 };
     const instrument = stand.filter((card) => card.x + card.width <= speaker.x && card.y < speaker.y + speaker.height && speaker.y < card.y + card.height).sort((a, b) => b.x - a.x)[0];
     const x = instrument && instrument.x + width <= speaker.x ? instrument.x : speaker.x - apart;
-    const placeless = nodes.filter((node) => isSoundTrack(patch, node) && !layout.nodes.has(node));
-    const rows = Math.min(IN_A_COLUMN, placeless.length);
-    const block = { width: width + apart * (Math.ceil(placeless.length / IN_A_COLUMN) - 1), height: rows * (height + STACKED) - STACKED };
-    const at = freePlace({ x: x + width - block.width, y: speaker.y }, block, stand);
+    const placeless = nodes.filter((node) => (patch.nodes.get(node)?.kind !== TRACK_KIND || isSoundTrack(patch, node)) && !layout.nodes.has(node));
+    const inColumn = Math.floor(COLUMN / (height + STACKED));
+    const rows = Math.min(inColumn, placeless.length);
+    const block = { width: width + apart * (Math.ceil(placeless.length / inColumn) - 1), height: rows * (height + STACKED) - STACKED };
+    // Right under the row the speaker stands in, or the nearest free place from there.
+    const row = [speaker, ...stand].filter((card) => card.y < speaker.y + speaker.height && speaker.y <= card.y + card.height);
+    const at = freePlace({ x: x + width - block.width, y: Math.max(...row.map((card) => card.y + card.height)) + BELOW }, block, stand);
     return placeless.map((node, index) => {
-        const column = Math.floor(index / IN_A_COLUMN);
-        return `layout node ${node} place x=${Math.round(at.x + block.width - width - apart * column)} y=${Math.round(at.y + (index % IN_A_COLUMN) * (height + STACKED))}`;
+        const column = Math.floor(index / inColumn);
+        return `layout node ${node} place x=${Math.round(at.x + block.width - width - apart * column)} y=${Math.round(at.y + (index % inColumn) * (height + STACKED))}`;
     });
 }
 
@@ -1276,10 +1323,12 @@ export function attachCoreSong(session: CoreSession): () => void {
         sayAll(lines);
         // A track taken out of the song leaves the patch as it was without it.
         const stay = new Set(arr.tracks.map((track) => track.id ?? track.ref));
-        const gone = (before?.tracks ?? []).map((track) => track.id ?? track.ref).filter((id) => !stay.has(id)).map((id) => songId(id, names));
+        const left = (before?.tracks ?? []).filter((track) => !stay.has(trackOf(track)));
+        const gone = left.map((track) => songId(trackOf(track), names));
+        const withTheirs = left.filter((track) => track.voice).map((track) => songId(trackOf(track), names));
         if (gone.length) {
             for (const id of gone) asked.delete(id);
-            patchEdit(() => [...gone.flatMap((id) => untrackLines(session.patch, id)), ...idleTransportLines(session.patch, session.layout, new Set(gone))], (back) => {
+            patchEdit(() => takenOutLines(session.patch, session.layout, gone, withTheirs), (back) => {
                 for (const id of gone) wasThere.set(id, { with: gone, lines: back });
             });
         }
@@ -1290,6 +1339,12 @@ export function attachCoreSong(session: CoreSession): () => void {
             const kept = wasThere.get(returning[0]!);
             for (const id of returning) wasThere.delete(id);
             return kept && kept.with.length === returning.length && kept.with.every((id) => returning.includes(id)) && fits(session.patch, kept.lines) ? kept.lines : [];
+        }, (back) => {
+            // The transport that came back with them went at another tempo, when the same step had changed that.
+            const node = transportNode();
+            if (!node || !back.includes(`del ${node}`)) return;
+            void session.transport(`tempo ${formatNumber(arr.tempoBpm)}`, node);
+            void session.transport(`meter ${(arr.timeSignature ?? [4, 4]).join('/')}`, node);
         });
         const askedBefore = new Set(asked);
         const made = trackPatchLines(arr, session.patch, askedBefore, names, session.kinds);
@@ -1302,9 +1357,20 @@ export function attachCoreSong(session: CoreSession): () => void {
             const there = new Map(now?.tracks.map((track) => [trackOf(track), track]));
             return { ...arr, sources: now?.sources ?? arr.sources, tracks: arr.tracks.map((track) => there.get(trackOf(track)) ?? track) };
         };
+        // A new card stands under the instrument, which can be out of sight.
+        const showCards = (back: string[]) => {
+            if (back.length) requestAnimationFrame(() => useCanvasNavigationStore.getState().currentViewNodeId === null && showWhole());
+        };
         // A transport made here starts at the song's tempo and meter.
         // Made when its turn comes: of two tracks asked for at once the first brings the transport of both.
-        if (made.tracks.length) patchEdit(() => trackPatchLines(asItIsNow(), session.patch, askedBefore, names, session.kinds).lines, () => {
+        // The instruments made with their tracks come in the same edit: no track is seen without the one it plays.
+        const nodeOf = (track: ArrangementTrack) => songId(trackOf(track), names);
+        const voiced = arr.tracks.flatMap((track) => (track.voice && made.tracks.includes(nodeOf(track)) ? [{ node: nodeOf(track), name: track.name ?? '', voice: track.voice }] : []));
+        if (made.tracks.length) patchEdit(() => {
+            const { lines } = trackPatchLines(asItIsNow(), session.patch, askedBefore, names, session.kinds);
+            return voiced.length ? [...lines, ...instrumentLines(patchAfter(session.patch, lines), session.layout, voiced, session.kinds)] : lines;
+        }, (back) => {
+            if (voiced.length) showCards(back);
             const node = transportNode();
             if (!node) return;
             tempoSent = arr.tempoBpm;
@@ -1312,12 +1378,8 @@ export function attachCoreSong(session: CoreSession): () => void {
             // The loop as it is now: it may have been moved while the edit was on its way.
             if (store.getState().loopEnabled) loopTo(store.getState().arrangement ?? arr, node);
         });
-        const nodeOf = (track: ArrangementTrack) => songId(track.id ?? track.ref, names);
         const sounding = tracksWithNewSound(arr, before);
-        if (sounding.length) patchEdit(() => soundCardLines(session.patch, session.layout, sounding.map(nodeOf), session.kinds), (back) => {
-            // Its card stands under the instrument, which can be out of sight.
-            if (back.length) requestAnimationFrame(() => useCanvasNavigationStore.getState().currentViewNodeId === null && showWhole());
-        });
+        if (sounding.length) patchEdit(() => soundCardLines(session.patch, session.layout, sounding.map(nodeOf), session.kinds), showCards);
         const noted = tracksWithFirstNotes(arr, before);
         if (noted.length) patchEdit(() => noted.filter((track) => !trackLeads(session.patch)(nodeOf(track), 'notes')).flatMap((track) => voiceLines(session.patch, nodeOf(track), track, new Set())));
         if (mixed.length) giveStrips(mixed);

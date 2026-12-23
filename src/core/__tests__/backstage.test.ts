@@ -7,7 +7,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Arrangement } from '../../song/types';
 import { afterStrip, backstage, throughCables, throughTrack } from '../backstage';
-import { clickLines, idleTransportLines, soundLines, trackPatchLines, untrackLines } from '../coreSong';
+import { clickLines, idleTransportLines, instrumentLines, soundLines, takenOutLines, trackPatchLines, untrackLines } from '../coreSong';
 import { deleteLines, emptyOverlay, projectGraph } from '../projection';
 import { applyOp, docFromLines, parseOp, type CoreDoc, type Kind } from '../protocol';
 import shipped from './fixtures/kinds.json';
@@ -22,7 +22,7 @@ const PLAYED = [
     'wire synth.audio -> out.audio',
 ];
 
-const song = (...tracks: Array<{ id: string; ref: string }>): Arrangement => ({
+const song = (...tracks: Array<{ id: string; ref: string; name?: string; voice?: string }>): Arrangement => ({
     name: 'Song', tempoBpm: 120, ppq: 960, timeSignature: [4, 4], graph: { nodes: [], connections: [] },
     tracks: tracks.map((track) => ({ ...track, clips: [] })),
 });
@@ -167,5 +167,39 @@ describe('a second instrument the keys play', () => {
         expect(patch.wires.get('t2.input')).toBe('pads.notes');
         expect(patch.wires.get('drums.notes')).toBe('t2.notes');
         expect(patch.wires.get('synth.notes')).toBe('t1.notes');
+    });
+
+    it('gives a track the instrument it is made with, into the one speaker, and takes it out with the track', () => {
+        const nowhere = docFromLines([]);
+        const patch = docFromLines(PLAYED);
+        const before = cards(patch);
+        const parts = [{ id: 'low', ref: 'low', name: 'Low end', voice: 'audio.voice family=7' }, { id: 'kit', ref: 'kit', name: 'Drums', voice: 'audio.drums' }];
+        const made = trackPatchLines(song(...parts), patch, new Set(), undefined, KINDS);
+        change(patch, made.lines);
+        // The first track of a patch takes what the keys play, but not when it comes with an instrument.
+        expect(patch.wires.get('synth.notes')).toBe('keys.notes');
+        const lines = instrumentLines(patch, nowhere, parts.map(({ id, name, voice }) => ({ node: id, name, voice })), KINDS);
+        change(patch, lines.filter((line) => !line.startsWith('layout ')));
+        expect(lines.filter((line) => line.startsWith('layout ')).map((line) => line.split(' ')[2])).toEqual(['low-end', 'drums']);
+
+        const shown = cards(patch);
+        expect([...shown.nodes.keys()].filter((id) => !before.nodes.has(id)).sort()).toEqual(['drums', 'low-end']);
+        expect([...shown.connections.values()].filter((wire) => wire.targetNodeId === 'out').map((wire) => wire.sourceNodeId).sort()).toEqual(['drums', 'low-end', 'synth']);
+
+        change(patch, takenOutLines(patch, nowhere, ['low', 'kit'], ['low', 'kit']));
+        const after = docFromLines(PLAYED);
+        expect([...patch.nodes.keys()].sort()).toEqual([...after.nodes.keys()].sort());
+        expect([...patch.wires].sort()).toEqual([...after.wires].sort());
+    });
+
+    it('leaves the instrument of a track that a keyboard plays by now', () => {
+        const nowhere = docFromLines([]);
+        const patch = docFromLines(PLAYED);
+        const part = { id: 'low', ref: 'low', name: 'Low end', voice: 'audio.voice family=7' };
+        change(patch, trackPatchLines(song(part), patch, new Set(), undefined, KINDS).lines);
+        change(patch, instrumentLines(patch, nowhere, [{ node: 'low', name: part.name, voice: part.voice }], KINDS).filter((line) => !line.startsWith('layout ')));
+        change(patch, ['node pads midi.in', 'wire pads.notes -> low.input']);
+        change(patch, takenOutLines(patch, nowhere, ['low'], ['low']));
+        expect(patch.wires.get('low-end.notes')).toBe('pads.notes');
     });
 });
