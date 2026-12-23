@@ -18,15 +18,16 @@
  * gesture did nothing at all — `addConnection(input, input)` is refused by
  * `canConnect` — so the most natural DAW gesture in the app failed silently.
  *
- * These tests drive the real `NodeWrapper` port handlers rather than the store,
- * because the store was never the bug: `graphStore` will happily hold N cables
- * from one output, and did all along.
+ * These tests drive the real `NodeWrapper` port handlers on a served patch
+ * (`corePatch.ts`): the engine answers after the hand has let go, so what is
+ * said in the hand must not wait for it.
  */
 
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import type { MouseEvent } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { NodeWrapper } from '../NodeWrapper';
+import { closePatch, openPatch, settled, shown } from '../../../core/__tests__/corePatch';
 import { useCanvasStore } from '../../../store/canvasStore';
 import { useGraphStore } from '../../../store/graphStore';
 import { useHistoryStore } from '../../../store/historyStore';
@@ -62,20 +63,16 @@ function portHarness(testId: string) {
 vi.mock('../SpeakerNode', () => ({ SpeakerNode: portHarness('speaker') }));
 vi.mock('../MathNode', () => ({ MathNode: portHarness('mix') }));
 
-function resetStores() {
-    useGraphStore.setState({
-        nodes: new Map(),
-        connections: new Map(),
-        connectionsByNode: new Map(),
-        rootNodeIds: [],
-        selectedNodeIds: new Set(),
-        selectedConnectionIds: new Set(),
-        clipboard: null,
-        version: 0,
-    });
-    useHistoryStore.getState().clear();
-    useCanvasStore.setState({ isConnecting: false, connectingFrom: null, pendingDisconnect: null, hoverTarget: null });
-}
+/** A filter, a speaker and a mixer, with these wires; the filter's sound output is `audio:out` on the canvas. */
+const rig = (...wires: string[]) => openPatch(['node fx audio.filter', 'node out audio.out', 'node mix audio.mix', ...wires]);
+const cables = () => [...useGraphStore.getState().connections.values()].map((wire) => `${wire.sourceNodeId}.${wire.sourcePortId} > ${wire.targetNodeId}.${wire.targetPortId}`).sort();
+/** Press the filter's output, in its own card. */
+const grabOutput = () => {
+    render(<NodeWrapper node={shown('fx')} />);
+    act(() => void fireEvent.mouseDown(document.querySelector<HTMLElement>('[data-port-id="audio:out"]')!, { button: 0 }));
+};
+const press = (socket: string) => act(() => void fireEvent.mouseDown(screen.getByTestId(socket), { button: 0 }));
+const letGo = (socket: string) => act(() => void fireEvent.mouseUp(screen.getByTestId(socket)));
 
 describe('U5 — outputs fan out', () => {
     /** Everything the live region was asked to say during a test. */
@@ -83,147 +80,80 @@ describe('U5 — outputs fan out', () => {
     let unsubscribe: (() => void) | null = null;
 
     beforeEach(() => {
-        resetStores();
+        useCanvasStore.setState({ isConnecting: false, connectingFrom: null, pendingDisconnect: null, hoverTarget: null });
         spoken = [];
-        unsubscribe?.();
         unsubscribe = subscribeAnnounce((message) => spoken.push(message));
     });
-    afterEach(() => { unsubscribe?.(); unsubscribe = null; });
+    afterEach(() => {
+        unsubscribe?.();
+        closePatch();
+    });
 
-    it('grabbing a CONNECTED output starts a new cable and keeps the old one', () => {
-        const graph = useGraphStore.getState();
-        const effectId = graph.addNode('effect', { x: 0, y: 0 });
-        const speakerId = graph.addNode('speaker', { x: 300, y: 0 });
-        const mixId = graph.addNode('add', { x: 300, y: 300 });
-
-        const source = useGraphStore.getState().nodes.get(effectId)!.ports.find((p) => p.direction === 'output')!;
-        const speakerIn = useGraphStore.getState().nodes.get(speakerId)!.ports.find((p) => p.direction === 'input')!;
-        const mixIn = useGraphStore.getState().nodes.get(mixId)!.ports.find((p) => p.direction === 'input')!;
-
-        const first = graph.addConnection(effectId, source.id, speakerId, speakerIn.id)!;
-        expect(first).toBeTruthy();
-
-        // Grab the output that is already wired. Rendered through NodeWrapper so
-        // the real `handlePortMouseDown` runs.
-        render(<NodeWrapper node={useGraphStore.getState().nodes.get(effectId)!} />);
-        const outputSocket = document.querySelector<HTMLElement>(`[data-port-id="${source.id}"]`)!;
-        act(() => fireEvent.mouseDown(outputSocket, { button: 0 }));
-
-        // THE fix: no pending disconnect is armed on an output.
+    it('grabbing a CONNECTED output starts a new cable and keeps the old one', async () => {
+        await rig('wire fx.audio -> out.audio');
+        grabOutput();
+        // No pending disconnect is armed on an output.
         expect(useCanvasStore.getState().isConnecting).toBe(true);
         expect(useCanvasStore.getState().pendingDisconnect).toBeNull();
 
-        // Land it on a second target.
-        render(<NodeWrapper node={useGraphStore.getState().nodes.get(mixId)!} />);
-        act(() => fireEvent.mouseUp(screen.getByTestId(`mix:${mixIn.id}`)));
-
-        const after = useGraphStore.getState();
-        const fanned = Array.from(after.connections.values()).filter(
-            (conn) => conn.sourceNodeId === effectId && conn.sourcePortId === source.id,
-        );
-        expect(fanned).toHaveLength(2);
-        expect(after.connections.has(first)).toBe(true);
+        render(<NodeWrapper node={shown('mix')} />);
+        letGo('mix:a');
+        await settled();
+        expect(cables()).toEqual(['fx.audio:out > mix.a', 'fx.audio:out > out.audio']);
     });
 
-    /*
-     * 1C-02 / 1C-09. The previous version of this test was named "…and moves it"
-     * and asserted only that `pendingDisconnect` was armed — so its name was the
-     * strongest evidence for a behaviour the build did not have. It lands the
-     * cable now.
-     */
-    it('grabbing a CONNECTED input and dropping on another input MOVES the cable', () => {
-        const graph = useGraphStore.getState();
-        const effectId = graph.addNode('effect', { x: 0, y: 0 });
-        const speakerId = graph.addNode('speaker', { x: 300, y: 0 });
-        const mixId = graph.addNode('add', { x: 300, y: 300 });
+    it('grabbing a CONNECTED input and dropping on another input MOVES the cable, says so, and is one undo', async () => {
+        await rig('wire fx.audio -> out.audio');
+        render(<><NodeWrapper node={shown('out')} /><NodeWrapper node={shown('mix')} /></>);
+        press('speaker:audio');
+        expect(useCanvasStore.getState().pendingDisconnect).toBe('out.audio');
+        letGo('mix:a');
+        // Said at once, before the engine has answered.
+        expect(spoken.join(' ')).toMatch(/^Moved cable from .+ to .+/);
+        expect(useCanvasStore.getState().isConnecting).toBe(false);
 
-        const source = useGraphStore.getState().nodes.get(effectId)!.ports.find((p) => p.direction === 'output')!;
-        const speakerIn = useGraphStore.getState().nodes.get(speakerId)!.ports.find((p) => p.direction === 'input')!;
-        const mixIn = useGraphStore.getState().nodes.get(mixId)!.ports.find((p) => p.direction === 'input')!;
-        const cable = graph.addConnection(effectId, source.id, speakerId, speakerIn.id)!;
-        const cursorBefore = useHistoryStore.getState().cursor;
-
-        render(<NodeWrapper node={useGraphStore.getState().nodes.get(speakerId)!} />);
-        act(() => fireEvent.mouseDown(screen.getByTestId(`speaker:${speakerIn.id}`), { button: 0 }));
-        expect(useCanvasStore.getState().pendingDisconnect).toBe(cable);
-
-        render(<NodeWrapper node={useGraphStore.getState().nodes.get(mixId)!} />);
-        act(() => fireEvent.mouseUp(screen.getByTestId(`mix:${mixIn.id}`)));
-
-        const after = useGraphStore.getState();
-        const cables = Array.from(after.connections.values());
-        // ONE cable, same source, new destination — a move, not an add.
-        expect(cables).toHaveLength(1);
-        expect(cables[0]).toMatchObject({
-            sourceNodeId: effectId,
-            sourcePortId: source.id,
-            targetNodeId: mixId,
-            targetPortId: mixIn.id,
-        });
-        // And one gesture, so one Ctrl+Z puts it back where it was.
-        expect(useHistoryStore.getState().cursor).toBe(cursorBefore + 1);
+        await settled();
+        expect(cables()).toEqual(['fx.audio:out > mix.a']);
+        expect(useHistoryStore.getState().cursor).toBe(1);
         act(() => useHistoryStore.getState().undo());
-        const restored = Array.from(useGraphStore.getState().connections.values());
-        expect(restored).toHaveLength(1);
-        expect(restored[0]).toMatchObject({ targetNodeId: speakerId, targetPortId: speakerIn.id });
+        await settled();
+        expect(cables()).toEqual(['fx.audio:out > out.audio']);
     });
 
     /*
-     * RG-01 — a "move" that did not happen must not be announced as one.
-     *
-     * `addConnection` short-circuits on a duplicate edge and hands back the
-     * EXISTING connection's id without touching the graph. So when one output
-     * already feeds both the grabbed input and the target, `reconnectConnection`
-     * returns truthy having moved nothing — and the branch announced "Moved cable
-     * from X to Y" while the history frame committed no verbs, which left the
-     * player's next `Ctrl+Z` undoing the PREVIOUS gesture. A false confirmation
-     * followed by an undo that lands somewhere else.
+     * RG-01 — a "move" that did not happen must not be announced as one: one
+     * output already feeds both the grabbed input and the target.
      */
-    it('refuses honestly when the cable is already where it is being dropped', () => {
-        const graph = useGraphStore.getState();
-        const effectId = graph.addNode('effect', { x: 0, y: 0 });
-        const speakerId = graph.addNode('speaker', { x: 300, y: 0 });
-        const mixId = graph.addNode('add', { x: 300, y: 300 });
+    it('refuses honestly when the cable is already where it is being dropped', async () => {
+        const { engine } = await rig('wire fx.audio -> out.audio', 'wire fx.audio -> mix.a');
+        render(<><NodeWrapper node={shown('out')} /><NodeWrapper node={shown('mix')} /></>);
+        const heard = engine.heard.length;
+        press('speaker:audio');
+        letGo('mix:a');
+        await settled();
 
-        const source = useGraphStore.getState().nodes.get(effectId)!.ports.find((p) => p.direction === 'output')!;
-        const speakerIn = useGraphStore.getState().nodes.get(speakerId)!.ports.find((p) => p.direction === 'input')!;
-        const mixIn = useGraphStore.getState().nodes.get(mixId)!.ports.find((p) => p.direction === 'input')!;
-
-        // The gate's exact topology: ONE output feeding BOTH inputs.
-        graph.addConnection(effectId, source.id, speakerId, speakerIn.id);
-        graph.addConnection(effectId, source.id, mixId, mixIn.id);
-        const edgesBefore = [...useGraphStore.getState().connections.keys()].sort();
-        const cursorBefore = useHistoryStore.getState().cursor;
-
-        render(<NodeWrapper node={useGraphStore.getState().nodes.get(speakerId)!} />);
-        act(() => fireEvent.mouseDown(screen.getByTestId(`speaker:${speakerIn.id}`), { button: 0 }));
-        render(<NodeWrapper node={useGraphStore.getState().nodes.get(mixId)!} />);
-        act(() => fireEvent.mouseUp(screen.getByTestId(`mix:${mixIn.id}`)));
-
-        // Nothing moved...
-        expect([...useGraphStore.getState().connections.keys()].sort()).toEqual(edgesBefore);
-        // ...nothing was recorded, so Ctrl+Z still points at the previous edit...
-        expect(useHistoryStore.getState().cursor).toBe(cursorBefore);
-        expect(useHistoryStore.getState().open).toBeNull();
-        // ...and the player was told the truth rather than "Moved cable".
+        expect(cables()).toEqual(['fx.audio:out > mix.a', 'fx.audio:out > out.audio']);
+        // Nothing asked for, nothing recorded: Ctrl+Z still points at the previous edit.
+        expect(engine.heard.slice(heard).filter(({ line }) => /wire/.test(line))).toEqual([]);
+        expect(useHistoryStore.getState().cursor).toBe(0);
         expect(spoken).toContain('That cable is already there.');
         expect(spoken.join(' ')).not.toMatch(/Moved cable/);
     });
 
-    /*
-     * 1C-05. The keyboard route used to carry a private self-wire prohibition
-     * while the identical pointer drag created the loop. The rule lives in
-     * `graphStore.addConnection` now, so BOTH routes get the same answer — and
-     * the store is the one place a future route has to pass through.
-     */
-    it('refuses a card wiring to itself, through the store, on the pointer route', () => {
-        const graph = useGraphStore.getState();
-        const effectId = graph.addNode('effect', { x: 0, y: 0 });
-        const effect = useGraphStore.getState().nodes.get(effectId)!;
-        const out = effect.ports.find((p) => p.direction === 'output')!;
-        const input = effect.ports.find((p) => p.direction === 'input')!;
+    /* 1C-05 — the pointer and the keyboard get the same answer (`keyboardConnect.test.tsx`). */
+    it('refuses a card wired to itself and two outputs, and asks the engine for neither', async () => {
+        const { engine } = await rig();
+        const heard = engine.heard.length;
+        grabOutput();
+        act(() => void fireEvent.mouseUp(document.querySelector<HTMLElement>('[data-port-id="audio"]')!));
+        expect(spoken).toContain('A card cannot be wired to itself.');
 
-        expect(graph.addConnection(effectId, out.id, effectId, input.id)).toBeNull();
-        expect(useGraphStore.getState().connections.size).toBe(0);
+        grabOutput();
+        render(<NodeWrapper node={shown('mix')} />);
+        letGo('mix:audio');
+        expect(spoken).toContain('Two outputs cannot connect. Reach for an input.');
+        await settled();
+        expect(cables()).toEqual([]);
+        expect(engine.heard.slice(heard).filter(({ line }) => /wire/.test(line))).toEqual([]);
     });
 });

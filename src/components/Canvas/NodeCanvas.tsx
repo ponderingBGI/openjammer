@@ -1542,8 +1542,8 @@ export function NodeCanvas() {
      * the one-`Ctrl+Z` bracket) but shared the wrong seam, and it left the
      * keyboard carrying a private pre-flight refusal set — a second opinion about
      * what is legal, which measurably disagreed with the pointer about a card
-     * wiring to itself. The verb is the seam; `graphStore.addConnection` owns the
-     * rules; this only speaks the answer.
+     * wiring to itself. The verb is the seam and owns the rules; this only speaks
+     * the answer.
      */
     const handlePortKeyDown = useCallback((e: React.KeyboardEvent) => {
         const el = (e.target as HTMLElement).closest<HTMLElement>('.oj-port[data-node-id][data-port-id]');

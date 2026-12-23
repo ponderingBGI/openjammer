@@ -26,7 +26,7 @@
  */
 
 import type { GraphNode } from '../../engine/types';
-import { resolveNodeDefinition } from '../../engine/registry';
+import { canConnect, resolveNodeDefinition } from '../../engine/registry';
 import { useCanvasStore } from '../../store/canvasStore';
 import { useGraphStore } from '../../store/graphStore';
 
@@ -129,45 +129,25 @@ export function completeConnectionAt(node: GraphNode, portId: string): Connectio
                 canvas.stopConnecting();
                 return { ok: true, announcement: 'That cable is already there.' };
             }
+            /*
+             * Asked of the wires BEFORE the move, not read back after it: the
+             * engine answers later, so right after asking the store still shows
+             * the cable where it was. An output that already feeds this input
+             * has nothing to move, and must not be announced as a move (RG-01).
+             */
+            const there = [...graph.connections.values()].some((conn) =>
+                conn.sourceNodeId === cable.sourceNodeId && conn.sourcePortId === cable.sourcePortId
+                && conn.targetNodeId === node.id && conn.targetPortId === portId);
+            // No `stopConnecting()` on a refusal: the cable stays in hand and the
+            // CALLER decides whether its gesture is over, as everywhere else here.
+            if (there) return { ok: false, reason: 'That cable is already there.' };
+            const source = { nodeId: cable.sourceNodeId, portId: cable.sourcePortId };
+            const against = ruleAgainst(source, node, targetPortNow);
+            if (against) return { ok: false, reason: against };
             const from = cardName(cable.targetNodeId);
             const to = cardName(node.id);
-            const moved = graph.reconnectConnection(
-                pendingId,
-                cable.sourceNodeId,
-                cable.sourcePortId,
-                node.id,
-                portId,
-            );
-            /*
-             * READ THE GRAPH BACK BEFORE SAYING ANYTHING (RG-01).
-             *
-             * A truthy return is not proof that anything happened.
-             * `addConnection` short-circuits on a duplicate edge and hands back
-             * the EXISTING connection's id without touching the graph, so when
-             * one output already feeds both the grabbed input and the target,
-             * `reconnectConnection` returns truthy having moved nothing. This
-             * branch then announced "Moved cable from X to Y" for a move that did
-             * not happen — and because the history frame committed no verbs, the
-             * player's next `Ctrl+Z` undid the PREVIOUS gesture instead. A false
-             * confirmation followed by an undo that lands somewhere else is the
-             * exact failure class this lane exists to close.
-             *
-             * A real move MINTS A NEW ID (`addConnection` generates one and
-             * deletes `replacingConnectionId` in the same `set()`), so the cable
-             * we grabbed still being present is the discriminator, and it needs
-             * no assumptions about what the new id is.
-             */
-            const nothingHappened = useGraphStore.getState().connections.has(pendingId);
-            if (!moved || nothingHappened) {
-                // No `stopConnecting()`: a refusal leaves the cable in hand and the
-                // CALLER decides whether its gesture is over, exactly as everywhere
-                // else in this module. The player can try the next socket.
-                return {
-                    ok: false,
-                    reason: nothingHappened
-                        ? 'That cable is already there.'
-                        : `${cardName(cable.sourceNodeId)} cannot connect to ${targetPortNow.name}.`,
-                };
+            if (!graph.reconnectConnection(pendingId, source.nodeId, source.portId, node.id, portId)) {
+                return { ok: false, reason: `${cardName(source.nodeId)} cannot connect to ${targetPortNow.name}.` };
             }
             canvas.stopConnecting();
             return { ok: true, announcement: `Moved cable from ${from} to ${to}` };
@@ -204,6 +184,11 @@ export function completeConnectionAt(node: GraphNode, portId: string): Connectio
         let made = 0;
         let refusal: string | null = null;
         sources.forEach((source, index) => {
+            const against = ruleAgainst(source, node, targetPort);
+            if (against) {
+                refusal ??= against;
+                return;
+            }
             const store = useGraphStore.getState();
             const wired = targetPort.direction === 'input'
                 ? (pendingDisconnect && index === 0
@@ -214,7 +199,7 @@ export function completeConnectionAt(node: GraphNode, portId: string): Connectio
                     : store.addConnection(node.id, portId, source.nodeId, source.portId));
 
             if (wired) made += 1;
-            else if (!refusal) refusal = refuseReason(source, node, targetPort);
+            else refusal ??= `${cardName(source.nodeId)} cannot connect to ${targetPort.name}.`;
         });
 
         /*
@@ -223,8 +208,7 @@ export function completeConnectionAt(node: GraphNode, portId: string): Connectio
          * there and this is the one place that difference is legitimate: a mouse
          * drop happened with the button coming up, so its gesture has ended
          * whatever the answer; a keyboard `Enter` released nothing, so the player
-         * should be able to try the next socket without re-arming. Not a rules
-         * fork — the RULES are all in the store — a gesture-lifetime one.
+         * should be able to try the next socket without re-arming.
          */
         if (made > 0 || !refusal) useCanvasStore.getState().stopConnecting();
         if (made === 0 && refusal) return { ok: false, reason: refusal };
@@ -233,20 +217,18 @@ export function completeConnectionAt(node: GraphNode, portId: string): Connectio
 }
 
 /**
- * Why the store said no, in the player's words.
+ * Why this cable cannot be made, in the player's words; null when nothing here
+ * speaks against it. Both routes ask, the pointer and the keyboard.
  *
- * Read AFTER the refusal, not before it. The keyboard route used to compute its
- * own answer up front and so became a second opinion about what is legal — it
- * refused a card wiring to itself while the identical pointer drag created the
- * loop. The rules live in `canConnect` and `addConnection`; this only translates.
+ * Asked before the store: the engine has the last word, but its answer comes
+ * after the hand has let go, too late to keep the cable in it and say why.
  */
-function refuseReason(
+function ruleAgainst(
     source: { nodeId: string; portId: string },
     node: GraphNode,
     targetPort: GraphNode['ports'][number],
-): string {
-    const sourceNode = useGraphStore.getState().nodes.get(source.nodeId);
-    const sourcePort = sourceNode?.ports.find((p) => p.id === source.portId);
+): string | null {
+    const sourcePort = useGraphStore.getState().nodes.get(source.nodeId)?.ports.find((p) => p.id === source.portId);
     if (!sourcePort) return 'That socket is gone.';
     if (source.nodeId === node.id) return 'A card cannot be wired to itself.';
     if (sourcePort.direction === targetPort.direction) {
@@ -254,5 +236,5 @@ function refuseReason(
             ? 'Two inputs cannot connect. Reach for an output.'
             : 'Two outputs cannot connect. Reach for an input.';
     }
-    return `${sourcePort.name} cannot connect to ${targetPort.name}.`;
+    return canConnect(sourcePort, targetPort) ? null : `${sourcePort.name} cannot connect to ${targetPort.name}.`;
 }
