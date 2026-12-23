@@ -106,6 +106,42 @@ it('a distortion that sounds is the sound itself, as high as it is loud', () => 
     expect(distortion.paths(pose, { peak: 0, wave: [] })).toEqual(distortion.paths(pose));
 });
 
+describe('what moves by itself', () => {
+    const ways = (id: string, sets: Values) => DRAWINGS[id]!.paths(DRAWINGS[id]!.pose(values(id, sets)));
+    /** How high a line is at its places, the first line of several. */
+    const ups = (line: string) => line.slice(1).split('M')[0]!.split('L').map((point) => Number(point.split(' ')[1]));
+
+    it('has more waves the faster it is, and is flat when it goes nowhere', () => {
+        const turns = (rate: number) => ups(ways('audio.chorus', { rate }).line).filter((y, i, all) => i > 0 && i < all.length - 1 && y < all[i - 1]! && y <= all[i + 1]!).length;
+        expect(turns(8)).toBeGreaterThan(turns(0.5));
+        for (const id of ['audio.chorus', 'audio.flanger', 'audio.phaser', 'audio.tremolo']) expect(new Set(ups(ways(id, { depth: 0 }).line)).size, id).toBe(1);
+    });
+
+    it('draws a flanger as the chorus it is made of', () => {
+        const inside = { delay: 0.002, rate: 0.2, depth: 0.8, feedback: 0.6 };
+        // Far closer to the sound than a chorus, so it is drawn larger.
+        expect(ups(ways('audio.chorus', inside).line)[0]).toBeGreaterThan(ups(ways('audio.flanger', {}).line)[0]!);
+    });
+});
+
+describe('the compressor', () => {
+    const { pose, paths, beads } = DRAWINGS['audio.compressor']!;
+    const read = (sets: Values) => paths(pose(values('audio.compressor', sets))).line.slice(1).split('L').map((point) => point.split(' ').map(Number) as [number, number]);
+
+    it('leaves a sound as it came with a ratio of 1', () => {
+        const levels = new Set(read({ ratio: 1 }).map(([, y]) => y));
+        expect(levels.size).toBe(2);
+    });
+
+    it('brings the loud and the soft closer the harder it presses, and catches later with a slow attack', () => {
+        const between = (sets: Values) => { const line = read(sets); return line[0]![1] - line.findLast(([x]) => x === 136)![1]; };
+        expect(between({ ratio: 20 })).toBeLessThan(between({ ratio: 2 }));
+        const [, , start] = [0, 1, 2].map((bead) => beads[bead]!.at(pose(values('audio.compressor'))));
+        expect(start![0]).toBeGreaterThan(136);
+        expect(beads[1]!.at(pose(values('audio.compressor', { attack: 0.1 })))[0]).toBeGreaterThan(beads[1]!.at(pose(values('audio.compressor', { attack: 0.001 })))[0]);
+    });
+});
+
 describe('a note', () => {
     const { pose, beads } = DRAWINGS['audio.poly']!;
     const peak = (sets: Values) => beads[0]!.at(pose(values('audio.poly', sets)));

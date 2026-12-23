@@ -15,6 +15,7 @@ describe('an effect', () => {
     it('goes before the speaker, where it is heard in all that plays', () => {
         expect(add('audio.reverb')).toEqual(['node reverb audio.reverb', 'wire voice.audio -> reverb.audio', 'wire reverb.audio -> out.audio']);
         expect(add('audio.reverb', START, 'out')).toEqual(add('audio.reverb'));
+        expect(add('audio.duck')).toEqual(['node duck audio.duck', 'wire voice.audio -> duck.audio', 'wire duck.audio -> out.audio']);
     });
 
     it('goes behind the card that is chosen, before everything that hears it', () => {

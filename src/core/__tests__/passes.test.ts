@@ -20,6 +20,9 @@ const CHAIN = [
 describe('what passes a signal on', () => {
     it('is an effect for sound or for notes, and no instrument and no track', () => {
         for (const id of ['audio.reverb', 'audio.filter', 'audio.gain']) expect(effectOf(KINDS.get(id)), id).toBeDefined();
+        // A duck listens to another sound beside the one that goes through it; what adds two up has none that does.
+        expect(effectOf(KINDS.get('audio.duck'))?.in.name).toBe('audio');
+        expect(effectOf(KINDS.get('audio.mix'))).toBeUndefined();
         for (const id of ['note.chord', 'note.arp', 'note.range']) expect(noteEffectOf(KINDS.get(id)), id).toBeDefined();
         for (const id of ['audio.voice', 'audio.out', 'timeline.track', 'keys.in']) {
             expect(effectOf(KINDS.get(id)), id).toBeUndefined();

@@ -1,5 +1,74 @@
 [
   {
+    "id": "audio.chorus",
+    "dir": "core/kinds/audio.chorus",
+    "in": [
+      {
+        "name": "audio",
+        "flow": "stream",
+        "type": "audio",
+        "formats": [
+          "1",
+          "2"
+        ]
+      },
+      {
+        "name": "rate",
+        "flow": "value",
+        "type": "number",
+        "default": 0.6,
+        "min": 0.02,
+        "max": 10,
+        "unit": "Hz"
+      },
+      {
+        "name": "depth",
+        "flow": "value",
+        "type": "number",
+        "default": 0.25,
+        "min": 0,
+        "max": 1
+      },
+      {
+        "name": "delay",
+        "flow": "value",
+        "type": "number",
+        "default": 0.012,
+        "min": 0.0005,
+        "max": 0.04,
+        "unit": "s"
+      },
+      {
+        "name": "feedback",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": 0,
+        "max": 0.9
+      },
+      {
+        "name": "mix",
+        "flow": "value",
+        "type": "number",
+        "default": 0.5,
+        "min": 0,
+        "max": 1
+      }
+    ],
+    "out": [
+      {
+        "name": "audio",
+        "flow": "stream",
+        "type": "audio",
+        "formats": [
+          "2"
+        ],
+        "fail": "bypass"
+      }
+    ],
+    "shipped": true
+  },
+  {
     "id": "audio.click",
     "dir": "core/kinds/audio.click",
     "in": [
@@ -54,6 +123,71 @@
           "1"
         ],
         "fail": "zero"
+      }
+    ],
+    "shipped": true
+  },
+  {
+    "id": "audio.compressor",
+    "dir": "core/kinds/audio.compressor",
+    "in": [
+      {
+        "name": "audio",
+        "flow": "stream",
+        "type": "audio",
+        "formats": [
+          "1",
+          "2"
+        ]
+      },
+      {
+        "name": "threshold",
+        "flow": "value",
+        "type": "number",
+        "default": -18,
+        "min": -60,
+        "max": 0,
+        "unit": "dB"
+      },
+      {
+        "name": "ratio",
+        "flow": "value",
+        "type": "number",
+        "default": 4,
+        "min": 1,
+        "max": 20,
+        "unit": "x"
+      },
+      {
+        "name": "attack",
+        "flow": "value",
+        "type": "number",
+        "default": 0.01,
+        "min": 0.0001,
+        "max": 0.2,
+        "unit": "s"
+      },
+      {
+        "name": "release",
+        "flow": "value",
+        "type": "number",
+        "default": 0.15,
+        "min": 0.01,
+        "max": 2,
+        "unit": "s"
+      }
+    ],
+    "out": [
+      {
+        "name": "audio",
+        "flow": "stream",
+        "type": "audio",
+        "formats": [
+          "1",
+          "2"
+        ],
+        "as": "audio",
+        "fail": "bypass"
       }
     ],
     "shipped": true
@@ -325,6 +459,69 @@
     "addon": "instruments"
   },
   {
+    "id": "audio.duck",
+    "dir": "core/kinds/audio.duck",
+    "in": [
+      {
+        "name": "audio",
+        "flow": "stream",
+        "type": "audio",
+        "formats": [
+          "1",
+          "2"
+        ]
+      },
+      {
+        "name": "by",
+        "flow": "stream",
+        "type": "audio",
+        "formats": [
+          "1",
+          "2"
+        ]
+      },
+      {
+        "name": "depth",
+        "flow": "value",
+        "type": "number",
+        "default": 0.8,
+        "min": 0,
+        "max": 1
+      },
+      {
+        "name": "release",
+        "flow": "value",
+        "type": "number",
+        "default": 0.25,
+        "min": 0.02,
+        "max": 2,
+        "unit": "s"
+      },
+      {
+        "name": "level",
+        "flow": "value",
+        "type": "number",
+        "default": 0.1,
+        "min": 0.001,
+        "max": 1
+      }
+    ],
+    "out": [
+      {
+        "name": "audio",
+        "flow": "stream",
+        "type": "audio",
+        "formats": [
+          "1",
+          "2"
+        ],
+        "as": "audio",
+        "fail": "bypass"
+      }
+    ],
+    "shipped": true
+  },
+  {
     "id": "audio.envelope",
     "dir": "core/kinds/audio.envelope",
     "in": [
@@ -419,6 +616,84 @@
         "fail": "bypass"
       }
     ],
+    "shipped": true
+  },
+  {
+    "id": "audio.flanger",
+    "dir": "core/kinds/audio.flanger",
+    "in": [
+      {
+        "name": "audio",
+        "flow": "stream",
+        "type": "audio",
+        "formats": [
+          "1"
+        ],
+        "inside": [
+          "copy.audio"
+        ]
+      },
+      {
+        "name": "rate",
+        "flow": "value",
+        "type": "number",
+        "default": 0.2,
+        "min": 0.02,
+        "max": 10,
+        "unit": "Hz",
+        "inside": [
+          "copy.rate"
+        ]
+      },
+      {
+        "name": "depth",
+        "flow": "value",
+        "type": "number",
+        "default": 0.8,
+        "min": 0,
+        "max": 1,
+        "inside": [
+          "copy.depth"
+        ]
+      },
+      {
+        "name": "feedback",
+        "flow": "value",
+        "type": "number",
+        "default": 0.6,
+        "min": 0,
+        "max": 0.9,
+        "inside": [
+          "copy.feedback"
+        ]
+      },
+      {
+        "name": "mix",
+        "flow": "value",
+        "type": "number",
+        "default": 0.5,
+        "min": 0,
+        "max": 1,
+        "inside": [
+          "copy.mix"
+        ]
+      }
+    ],
+    "out": [
+      {
+        "name": "audio",
+        "flow": "stream",
+        "type": "audio",
+        "formats": [
+          "1"
+        ],
+        "inside": [
+          "copy.audio"
+        ],
+        "fail": "zero"
+      }
+    ],
+    "patch": true,
     "shipped": true
   },
   {
@@ -994,6 +1269,66 @@
         "type": "number",
         "default": 0,
         "min": -1,
+        "max": 1
+      }
+    ],
+    "out": [
+      {
+        "name": "audio",
+        "flow": "stream",
+        "type": "audio",
+        "formats": [
+          "2"
+        ],
+        "fail": "bypass"
+      }
+    ],
+    "shipped": true
+  },
+  {
+    "id": "audio.phaser",
+    "dir": "core/kinds/audio.phaser",
+    "in": [
+      {
+        "name": "audio",
+        "flow": "stream",
+        "type": "audio",
+        "formats": [
+          "1",
+          "2"
+        ]
+      },
+      {
+        "name": "rate",
+        "flow": "value",
+        "type": "number",
+        "default": 0.4,
+        "min": 0.02,
+        "max": 10,
+        "unit": "Hz"
+      },
+      {
+        "name": "depth",
+        "flow": "value",
+        "type": "number",
+        "default": 0.6,
+        "min": 0,
+        "max": 1
+      },
+      {
+        "name": "feedback",
+        "flow": "value",
+        "type": "number",
+        "default": 0.4,
+        "min": 0,
+        "max": 0.9
+      },
+      {
+        "name": "mix",
+        "flow": "value",
+        "type": "number",
+        "default": 0.5,
+        "min": 0,
         "max": 1
       }
     ],
@@ -1864,6 +2199,66 @@
       }
     ],
     "patch": true,
+    "shipped": true
+  },
+  {
+    "id": "audio.tremolo",
+    "dir": "core/kinds/audio.tremolo",
+    "in": [
+      {
+        "name": "audio",
+        "flow": "stream",
+        "type": "audio",
+        "formats": [
+          "1",
+          "2"
+        ]
+      },
+      {
+        "name": "rate",
+        "flow": "value",
+        "type": "number",
+        "default": 5,
+        "min": 0.02,
+        "max": 20,
+        "unit": "Hz"
+      },
+      {
+        "name": "depth",
+        "flow": "value",
+        "type": "number",
+        "default": 0.5,
+        "min": 0,
+        "max": 1
+      },
+      {
+        "name": "shape",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": 0,
+        "max": 1
+      },
+      {
+        "name": "spread",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": 0,
+        "max": 1
+      }
+    ],
+    "out": [
+      {
+        "name": "audio",
+        "flow": "stream",
+        "type": "audio",
+        "formats": [
+          "2"
+        ],
+        "fail": "bypass"
+      }
+    ],
     "shipped": true
   },
   {

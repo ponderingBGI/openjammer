@@ -27,7 +27,10 @@ interface Through {
 }
 
 function through(kind: Kind | undefined, carries: (port: KindPort) => boolean): Through | undefined {
-    const [into, out] = [only(kind?.in.filter(carries) ?? []), only(kind?.out.filter(carries) ?? [])];
+    const out = only(kind?.out.filter(carries) ?? []);
+    const ins = kind?.in.filter(carries) ?? [];
+    // Of several, the one with the output's name is what goes through; the others are only listened to, as what a duck steps back for.
+    const into = only(ins) ?? ins.find(({ name }) => name === out?.name);
     return into && out ? { in: into, out } : undefined;
 }
 

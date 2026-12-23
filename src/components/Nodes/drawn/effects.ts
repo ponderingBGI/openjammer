@@ -1,9 +1,12 @@
 /**
  * What an effect does to a sound, drawn: a filter as its curve, a distortion
  * as a wave bent out of shape, a delay as its echoes, a reverb as its tail.
+ * What moves by itself is in `moving.ts`, what listens for how loud it is in `loudness.ts`.
  */
 
 import { EDGE, HEIGHT, MIDDLE, RIGHT, WHOLE, WIDTH, clamp, percent, round, seconds, steps, through, type Drawing, type Point } from './drawing';
+import { LOUDNESS } from './loudness';
+import { MOVING } from './moving';
 
 // ── Filter ──────────────────────────────────────────────────────────────────
 
@@ -103,7 +106,7 @@ const heightOf = (loud: number) => Math.sqrt(Math.max(0, loud)) * (MIDDLE - EDGE
 const loudAt = (y: number) => (Math.max(0, MIDDLE - y) / (MIDDLE - EDGE)) ** 2;
 
 /** One short sound: it is there at once and dies away. */
-function burst(x: number, height: number, width: number): string {
+export function burst(x: number, height: number, width: number): string {
     const half: Point[] = [[0, 1], [0.22, 0.5], [0.55, 0.16], [1, 0]];
     const edge = half.map(([along, up]): Point => [x + along * width, up * height]);
     return `${through([...edge.map(([at, up]): Point => [at, MIDDLE - up]), ...edge.reverse().map(([at, up]): Point => [at, MIDDLE + up])])}Z`;
@@ -184,4 +187,6 @@ export const EFFECTS: Readonly<Record<string, Drawing>> = {
     'audio.distortion': distortion,
     'audio.delay': delay,
     'audio.reverb': reverb,
+    ...MOVING,
+    ...LOUDNESS,
 };

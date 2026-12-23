@@ -394,6 +394,155 @@ fn a_reverb_that_has_rested_sounds_as_it_did_at_first() {
     );
 }
 
+/// One side of a stereo sound: 0 is the left.
+fn side(both: &[f32], side: usize) -> Vec<f32> {
+    both.iter().skip(side).step_by(2).copied().collect()
+}
+
+/// Decibels from one level to another.
+fn decibels(from: f32, to: f32) -> f32 {
+    20.0 * (to / from).log10()
+}
+
+#[test]
+fn a_chorus_plays_a_copy_that_comes_and_goes_as_loud_as_the_sound() {
+    let scratch = Scratch::new("chorus");
+    // Standing still and alone, the copy is the click, 10 ms later.
+    let still = "audio.chorus delay=0.01 depth=0 mix=1";
+    let out = side(&scratch.render(&through("test.click", still), "0.1"), 0);
+    let at = (0..out.len()).max_by(|a, b| out[*a].total_cmp(&out[*b]));
+    assert_eq!(at, Some(480));
+    assert!((out[480] - 1.0).abs() < 1e-3, "{}", out[480]);
+    // Moving, it is a vibrato: a tone of 440 Hz goes above and below it.
+    let bent = "audio.chorus delay=0.01 depth=0.5 rate=2 mix=1";
+    let out = side(
+        &scratch.render(&through("audio.sine freq=440 level=0.5", bent), "1"),
+        0,
+    );
+    let mut turns = Vec::new();
+    for at in 4_801..out.len() {
+        if out[at - 1] < 0.0 && out[at] >= 0.0 {
+            turns.push(at as f32 - out[at] / (out[at] - out[at - 1]));
+        }
+    }
+    let tones: Vec<f32> = turns.windows(2).map(|w| 48_000.0 / (w[1] - w[0])).collect();
+    let (low, high) = tones
+        .iter()
+        .fold((f32::MAX, 0.0f32), |(l, h), t| (l.min(*t), h.max(*t)));
+    // 5 ms of swing at 2 Hz bends by 2 pi * 2 * 0.005, 6.3%.
+    assert!((low / 440.0 - 0.937).abs() < 0.005, "{low}");
+    assert!((high / 440.0 - 1.063).abs() < 0.005, "{high}");
+}
+
+/// A chord of three saws, as loud as an instrument is.
+const CHORD: &str = "node s1 audio.saw freq=130.8 level=0.12\nnode s2 audio.saw freq=164.8 level=0.12\nnode s3 audio.saw freq=196 level=0.12\n\
+     node m1 audio.mix\nnode src audio.mix\nnode out audio.out\nwire s1.audio -> m1.a\nwire s2.audio -> m1.b\nwire m1.audio -> src.a\nwire s3.audio -> src.b\n";
+
+#[test]
+fn an_effect_is_as_loud_as_the_sound_and_wide_where_it_moves() {
+    let scratch = Scratch::new("loud");
+    let dry = rms(&scratch.render(&format!("{CHORD}wire src.audio -> out.audio\n"), "5"));
+    for (fx, wide) in [
+        ("audio.chorus", true),
+        ("audio.flanger", true),
+        ("audio.phaser", true),
+        ("audio.tremolo", false),
+        ("audio.tremolo depth=1 shape=1 spread=1", true),
+        ("audio.compressor", false),
+    ] {
+        let patch = format!(
+            "{CHORD}node fx {fx}\nwire src.audio -> fx.audio\nwire fx.audio -> out.audio\n"
+        );
+        let out = scratch.render(&patch, "5");
+        let change = decibels(dry, rms(&out));
+        assert!(change.abs() < 2.0, "{fx} changes it by {change} dB");
+        if fx != "audio.compressor" {
+            assert_eq!(side(&out, 0) != side(&out, 1), wide, "{fx}");
+        }
+    }
+}
+
+#[test]
+fn a_phaser_takes_tones_out_and_leaves_the_others() {
+    let scratch = Scratch::new("phaser");
+    // Standing still, six quarter turns at 800 Hz put the copy against the sound.
+    let still = |tone: u32| {
+        let out = scratch.render(
+            &through(
+                &format!("audio.sine freq={tone} level=0.5"),
+                "audio.phaser depth=0 feedback=0",
+            ),
+            "0.5",
+        );
+        peak(&side(&out, 0)[12_000..])
+    };
+    assert!(still(800) < 0.03, "{}", still(800));
+    assert!(still(20) > 0.6 && still(18_000) > 0.6);
+}
+
+#[test]
+fn a_tremolo_goes_as_deep_as_it_is_told_and_from_side_to_side() {
+    let scratch = Scratch::new("tremolo");
+    let patch = "node src test.dc v=0.5\nnode fx audio.tremolo rate=4 depth=1 spread=1\nnode out audio.out\n\
+                 wire src.audio -> fx.audio\nwire fx.audio -> out.audio\n";
+    let out = scratch.render(patch, "1");
+    let (left, right) = (side(&out, 0), side(&out, 1));
+    // A quarter of a turn in, one is at its loudest and the other silent.
+    assert!((left[3_000] - 0.816).abs() < 0.01 && right[3_000].abs() < 0.01);
+    assert!((right[9_000] - 0.816).abs() < 0.01 && left[9_000].abs() < 0.01);
+    // At depth 0 it is the sound.
+    let out = scratch.render(&patch.replace("depth=1", "depth=0"), "0.1");
+    assert!(out.iter().all(|s| (s - 0.5).abs() < 1e-6));
+}
+
+#[test]
+fn a_compressor_brings_loud_and_soft_together() {
+    let scratch = Scratch::new("compressor");
+    // What a steady tone comes out at, in decibels, for what goes in.
+    let steady = |level: f32, fx: &str| {
+        let out = scratch.render(&through(&format!("test.dc v={level}"), fx), "1");
+        decibels(1.0, out[40_000])
+    };
+    let fx = "audio.compressor threshold=-20 ratio=4";
+    // From -8 to 0 dB is 8 dB in and 2 dB out; -40 is under the threshold and
+    // gets the 6 dB back that a sound at -12 loses.
+    let (loud, less, soft) = (steady(1.0, fx), steady(0.398, fx), steady(0.01, fx));
+    assert!((loud + 9.0).abs() < 0.05, "{loud}");
+    assert!((loud - less - 2.0).abs() < 0.05, "{less}");
+    assert!((soft + 34.0).abs() < 0.05, "{soft}");
+    let off = steady(0.5, "audio.compressor ratio=1");
+    assert!((off + 6.02).abs() < 0.05, "{off}");
+    // The front of a loud sound is let through, then it is caught.
+    let patch = "node src test.step low=0.01 high=1 at=0.5\nnode dc test.dc\nnode fx audio.compressor attack=0.02\nnode out audio.out\n\
+                 wire src.value -> dc.v\nwire dc.audio -> fx.audio\nwire fx.audio -> out.audio\n";
+    let out = scratch.render(patch, "1");
+    let front = 24_000 + 200;
+    assert!(
+        out[front] > 0.95 && out[front + 9_600] < 0.4,
+        "{} {}",
+        out[front],
+        out[front + 9_600]
+    );
+}
+
+#[test]
+fn a_duck_steps_back_for_another_sound_and_comes_back() {
+    let scratch = Scratch::new("duck");
+    let patch = "node gate test.step low=1 high=0 at=0.5\nnode hit test.dc\nnode pad test.pair l=0.5 r=-0.25\nnode fx audio.duck depth=0.8 release=0.1\nnode out audio.out\n\
+                 wire gate.value -> hit.v\nwire hit.audio -> fx.by\nwire pad.audio -> fx.audio\nwire fx.audio -> out.audio\n";
+    let out = side(&scratch.render(patch, "1.5"), 0);
+    assert!((out[20_000] - 0.1).abs() < 1e-3, "{}", out[20_000]);
+    // A release after it ends, two thirds of the way back are done.
+    let back = out[24_000 + 4_800];
+    assert!((back - (0.5 - 0.4 * 0.368)).abs() < 5e-3, "{back}");
+    assert!((out[70_000] - 0.5).abs() < 1e-3);
+    // With nothing to make room for it is the sound itself.
+    let alone = scratch.render(&patch.replace("wire hit.audio -> fx.by\n", ""), "0.1");
+    assert!(
+        side(&alone, 0).iter().all(|s| *s == 0.5) && side(&alone, 1).iter().all(|s| *s == -0.25)
+    );
+}
+
 #[test]
 fn every_effect_gives_finite_sound_whatever_it_is_given() {
     let scratch = Scratch::new("wild");
@@ -408,6 +557,11 @@ fn every_effect_gives_finite_sound_whatever_it_is_given() {
         "audio.distortion drive=0 level=2",
         "audio.reverb size=1 damping=0 mix=0.5",
         "audio.reverb size=0 damping=1 mix=1",
+        "audio.chorus rate=10 depth=1 delay=0.04 feedback=0.9 mix=1",
+        "audio.flanger rate=10 depth=1 feedback=0.9",
+        "audio.phaser rate=10 depth=1 feedback=0.9 mix=1",
+        "audio.tremolo rate=20 depth=1 shape=1 spread=1",
+        "audio.compressor threshold=-60 ratio=20 attack=0.0001 release=0.01",
     ] {
         let out = scratch.render(&through("test.wild", fx), "0.5");
         assert!(

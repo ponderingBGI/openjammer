@@ -656,6 +656,12 @@ export function CoreLivePanel({ kind, node, plugin = false, socket, sockets }: {
         case 'audio.distortion':
         case 'audio.delay':
         case 'audio.reverb':
+        case 'audio.chorus':
+        case 'audio.flanger':
+        case 'audio.phaser':
+        case 'audio.tremolo':
+        case 'audio.compressor':
+        case 'audio.duck':
             return <SoundPicture node={node} kind={kind} />;
         default:
             return null;

@@ -70,6 +70,18 @@ test('the second echo of a delay is how much comes back', async ({ page }) => {
     expect(await holds(page, 'fx', 'mix')).toBeNaN();
 });
 
+test('a compressor is turned by what it makes of a loud sound: how hard and how soon', async ({ page }) => {
+    await withCard(page, 'audio.compressor');
+    const [x, y] = await middle(page, 'fx', 1);
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(x + 20, y + 4, { steps: 6 });
+    await page.mouse.up();
+    await expect.poll(() => holds(page, 'fx', 'ratio')).toBeGreaterThan(4);
+    expect(await holds(page, 'fx', 'attack')).toBeGreaterThan(0.01);
+    expect(await holds(page, 'fx', 'threshold')).toBeNaN();
+});
+
 test('a press beside the beads is the card\'s: it opens, with the filter\'s ways as curves', async ({ page }) => {
     await withCard(page, 'audio.filter');
     await openCard(page, 'fx');

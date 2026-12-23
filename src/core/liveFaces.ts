@@ -38,6 +38,12 @@ export const LIVE_FACES: Readonly<Record<string, LiveFace>> = {
     'audio.distortion': { extraHeight: 116, width: 258 },
     'audio.delay': { extraHeight: 116, width: 258 },
     'audio.reverb': { extraHeight: 116, width: 258 },
+    'audio.chorus': { extraHeight: 116, width: 258 },
+    'audio.flanger': { extraHeight: 116, width: 258 },
+    'audio.phaser': { extraHeight: 116, width: 258 },
+    'audio.tremolo': { extraHeight: 116, width: 258 },
+    'audio.compressor': { extraHeight: 116, width: 258 },
+    'audio.duck': { extraHeight: 116, width: 258 },
 };
 
 /** The kinds that are played on their own card, with no keyboard: a drum kit is hit. */
@@ -158,6 +164,8 @@ const FOLDED_INPUTS: Readonly<Record<string, ReadonlySet<string>>> = {
     'audio.in': new Set(['channel']),
     'audio.click': new Set(['pitch', 'length']),
     'audio.tuner': new Set(['a4']),
+    // With a short delay and feedback it is a flanger, which has a card of its own.
+    'audio.chorus': new Set(['delay', 'feedback']),
     // Position and tempo follow the song with no wire.
     'ctl.cycle': new Set(['position', 'bpm']),
     'text.lyrics': new Set(['position', 'per_bar', 'bpm']),
@@ -185,6 +193,12 @@ const PICTURED_INPUTS: Readonly<Record<string, ReadonlySet<string>>> = {
     'audio.delay': new Set(['time', 'feedback', 'mix']),
     'video.in': new Set(['side']),
     'audio.reverb': new Set(['size', 'damping', 'mix']),
+    'audio.chorus': new Set(['rate', 'depth']),
+    'audio.flanger': new Set(['rate', 'depth']),
+    'audio.phaser': new Set(['rate', 'depth']),
+    'audio.tremolo': new Set(['rate', 'depth']),
+    'audio.compressor': new Set(['threshold', 'ratio', 'attack', 'release']),
+    'audio.duck': new Set(['depth', 'release', 'level']),
     'picture.shape': new Set(['x', 'y', 'turn', 'soft', 'width', 'height', 'back']),
     'picture.text': new Set(['opacity', 'x', 'y', 'width', 'height', 'back']),
 };
