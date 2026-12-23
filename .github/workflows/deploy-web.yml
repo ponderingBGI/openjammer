@@ -15,9 +15,11 @@ name: Deploy web
 #   secret   VERCEL_TOKEN        a Vercel token with access to the project
 #   VERCEL_ORG_ID, VERCEL_PROJECT_ID   as variables or secrets (from
 #            `vercel link`, .vercel/project.json: orgId and projectId)
-# Once this deploys, turn off Vercel's own deploys for these branches
-# (vercel.json `git.deploymentEnabled`, or the project's Git settings), or
-# each commit deploys twice.
+# Vercel's own deploys are off for every branch but main (vercel.json,
+# `git.deploymentEnabled`): one that its Ignored Build Step cancels still
+# counts, and 100 pushes a day used up the day's deployments, so this
+# workflow could not deploy. Turn main's off too once this has deployed it,
+# or each commit there deploys twice.
 #
 # Runs after CI passed on a push to main (production) or canari (preview),
 # or by hand (preview, unless `production` is ticked on main).
