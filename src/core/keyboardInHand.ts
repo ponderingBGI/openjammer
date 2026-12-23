@@ -71,7 +71,9 @@ function joins(model: CoreModel, player: string, instrument: string): string[] {
  */
 export function handLines(model: CoreModel, player: string, instrument: string, beside = false): string[] {
     const outputs = new Set(kindOf(model, player)?.out.filter(isNotes).map((port) => `${player}.${port.name}`));
-    const heads = [...model.patch.wires].filter(([, from]) => outputs.has(from)).map(([to]) => splitRef(to)[0]);
+    // What only shows the notes, such as a colour for each chord, plays nothing.
+    const plays = (node: string) => kindOf(model, node)?.out.some((port) => isNotes(port) || isSound(port));
+    const heads = [...model.patch.wires].filter(([, from]) => outputs.has(from)).map(([to]) => splitRef(to)[0]).filter(plays);
     const mine = joins(model, player, instrument);
     const head = only(heads);
     if (!head) return beside ? mine : [];

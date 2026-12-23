@@ -33,6 +33,8 @@ describe('the keyboard in hand', () => {
     it('leaves what somebody wired: a layer, a cable pulled out, a wheel on something else', () => {
         expect(handLines(model(SONG, ['wire keys.notes -> lane.input']), 'keys', 'synth')).toEqual([]);
         expect(handLines(model(SONG, ['unwire bass.notes']), 'keys', 'synth')).toEqual([]);
+        const seen = ['node tint note.colour', 'wire keys.notes -> tint.notes'];
+        expect(handLines(model(SONG, seen), 'keys', 'synth')).toEqual(handLines(model(SONG), 'keys', 'synth'));
         const wheel = ['node filter audio.filter', 'wire keys.mod -> filter.cutoff'];
         expect(handLines(model(SONG, wheel), 'keys', 'synth').join()).not.toContain('filter');
         expect(playerOf(model(SONG, ['node pads midi.in', 'wire pads.notes -> synth.notes']))).toBeUndefined();
