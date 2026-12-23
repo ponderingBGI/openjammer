@@ -15,7 +15,7 @@ function facts(more: Partial<ReportFacts> = {}): ReportFacts {
     return {
         app: { version: '1.2.3', build: 'abc1234', channel: 'canary', desktop: true, core: true, executor: '(auto)', installKind: 'nsis', updateChannel: 'canary' },
         system: { os: 'windows', arch: 'x86_64', userAgent: 'Mozilla/5.0 Test', crossOriginIsolated: true, cores: 8, memoryGb: 16, language: 'de-CH' },
-        engine: { status: 'live', protocol: 1, desktop: { state: 'running', patch: '/home/alice/Secret Song.oj', door: { url: 'ws://x', word: 'w' }, pid: 1, restarts: 2, safe: true }, health: { state: 'LIVE', reason: '' } },
+        engine: { status: 'live', protocol: 1, desktop: { state: 'running', patch: '/home/alice/Secret Song.oj', door: { url: 'ws://x', word: 'w' }, pid: 1, restarts: 2, safe: true } },
         heard: {
             audio: parseAudioLine(CORE_AUDIO),
             audioKnown: true,
@@ -35,7 +35,7 @@ function facts(more: Partial<ReportFacts> = {}): ReportFacts {
         installed: [{ name: 'Secret Synth', vendor: 'Maker', format: 'clap', installed: true }, { name: 'Verb', vendor: 'Y', format: 'vst3', installed: false }],
         patch: { nodes: 5, wires: 4, used: [['osc.sine', 2], ['clap.x.synth', 1]], ownNodes: 2, ownKinds: 1 },
         settings: { lowLatency: true, lowLatencyChosen: true, latencyHint: null, chosenLatencyMs: 10, chosenRate: null, chosenOutput: 'Scarlett 2i2 USB', chosenInput: null, keyboardMode: 3 },
-        errors: { pluginFaults: [{ pluginName: 'Verb', kind: 'Crashed', count: 2 }], toasts: [{ type: 'error', text: 'Could not open /Users/alice/x.wav' }], toastsLeftOut: 0 },
+        errors: { toasts: [{ type: 'error', text: 'Could not open /Users/alice/x.wav' }], toastsLeftOut: 0 },
         logs: [log(1, 'Info', 'started'), log(2, 'Error', 'token=ghp_DEADBEEF0123456789abcdef failed'), log(3, 'Warn', 'slow at C:\\Users\\alice\\AppData')],
         ...more,
     };
@@ -77,7 +77,7 @@ describe('report parts', () => {
         expect(t).toContain('- Desktop engine: running, restarted 2 times since it last ran well, Safe Mode');
         expect(t).not.toContain('Secret Song');
         expect(text(facts({ heard: 'reading' }), 'engine')).toContain('- Engine: reading…');
-        expect(text(facts({ engine: { status: 'not connected', protocol: 1, health: { state: 'IDLE', reason: '' } } }), 'engine')).toBe('- Engine: the core, not connected');
+        expect(text(facts({ engine: { status: 'not connected', protocol: 1 } }), 'engine')).toBe('- Engine: the core, not connected');
     });
 
     it('Audio: device names, rate, buffer, latency, round trip, dropouts, devices found', () => {
@@ -136,11 +136,10 @@ describe('report parts', () => {
         expect(t).toContain('- Keyboard mode: 3 (playing a keyboard)');
     });
 
-    it('Recent errors: engine faults, plugin faults, shown errors and logged ones, cleaned', () => {
-        const f = facts({ engine: { status: 'live', protocol: 1, desktop: { state: 'gave-up', patch: '/home/alice/x.oj', attempts: 5, reason: 'cannot read /home/alice/x.oj', safe: true }, health: { state: 'LIVE', reason: '' } } });
+    it('Recent errors: engine faults, shown errors and logged ones, cleaned', () => {
+        const f = facts({ engine: { status: 'live', protocol: 1, desktop: { state: 'gave-up', patch: '/home/alice/x.oj', attempts: 5, reason: 'cannot read /home/alice/x.oj', safe: true } } });
         const t = text(f, 'errors');
         expect(t).toContain('- Engine gave up: cannot read <the patch>');
-        expect(t).toContain('- Plugin “Verb”: Crashed ×2');
         expect(t).toContain('- Shown (error): Could not open ~/<the patch>.wav');
         expect(t).toContain('Error audio: token=«redacted» failed');
         expect(t).toContain('slow at ~\\AppData');
@@ -186,7 +185,7 @@ describe('what a review found', () => {
     });
 
     it('says an engine that gave up in Safe Mode, and its reason without the patch', () => {
-        const f = facts({ engine: { status: 'closed', protocol: 1, desktop: { state: 'gave-up', patch: '/home/alice/Documents/Secret Song/Secret Song.oj', attempts: 5, reason: 'cannot read /home/alice/Documents/Secret Song/Secret Song.oj', safe: true }, health: { state: 'LIVE', reason: '' } } });
+        const f = facts({ engine: { status: 'closed', protocol: 1, desktop: { state: 'gave-up', patch: '/home/alice/Documents/Secret Song/Secret Song.oj', attempts: 5, reason: 'cannot read /home/alice/Documents/Secret Song/Secret Song.oj', safe: true } } });
         expect(text(f, 'engine')).toContain('- Desktop engine: gave-up, gave up after 5 restarts, Safe Mode');
         expect(text(f, 'errors')).toContain('- Engine gave up: cannot read <the patch>');
         const all = reportParts(f).flatMap((p) => p.lines).join('\n');
@@ -204,7 +203,7 @@ describe('what a review found', () => {
     });
 
     it('counts the errors shown whose words are not safe, and quotes none of them', () => {
-        const f = facts({ errors: { pluginFaults: [], toasts: [{ type: 'error', text: 'Sound stopped' }], toastsLeftOut: 3 } });
+        const f = facts({ errors: { toasts: [{ type: 'error', text: 'Sound stopped' }], toastsLeftOut: 3 } });
         expect(text(f, 'errors')).toContain('- Shown (error): Sound stopped');
         expect(text(f, 'errors')).toContain('- 3 more errors shown, left out: their words can name your files');
     });

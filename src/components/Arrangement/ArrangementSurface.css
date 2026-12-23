@@ -690,8 +690,7 @@ input.arrangement-section-chip { min-width: 60px; background: var(--bg-node); co
 /* Locked: dashed, and the trim edges refuse the hand rather than lying about it. */
 .arrangement-clip.is-locked { border-style: dashed; border-left-style: solid; }
 .arrangement-clip.is-locked:hover { cursor: not-allowed; }
-/* A benched plugin under this track: warn border + a ⚠ in the name bar. The
-   sound keeps playing — a held note beats a glitch. */
+/* The plugin that plays this track stopped: warn border + a ⚠ in the name bar. */
 .arrangement-clip.is-faulted { border-color: var(--accent-warning); border-width: 1.5px; }
 .arrangement-clip.is-dragging { opacity: .35; box-shadow: none; }
 
@@ -712,7 +711,7 @@ input.arrangement-section-chip { min-width: 60px; background: var(--bg-node); co
     white-space: nowrap;
 }
 .arrangement-clip__name > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-/* The benched-plugin mark on a clip: a badge glyph, so the micro mono voice —
+/* The stopped-plugin mark on a clip: a badge glyph, so the micro mono voice —
  * the same run the node faceplates' plugin-error badge speaks. */
 .arrangement-clip__fault { flex: none; margin-right: 5px; color: var(--warning-ink); font-family: var(--font-mono); font-size: var(--text-xs); }
 .arrangement-clip__canvas { position: absolute; inset: 0; width: 100%; height: 100%; }

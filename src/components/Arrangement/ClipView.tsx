@@ -31,7 +31,7 @@ export function ClipView({
     pxPerTick: number;
     laneHeight: number;
     selected: boolean;
-    /** A plugin feeding this track is benched. The sound holds; the clip says so. */
+    /** The plugin that plays this track stopped: the clip says so. */
     faulted?: boolean;
     takeCount?: number;
     onSelect: (event: React.PointerEvent, phase: 'press' | 'release') => void;
