@@ -129,6 +129,14 @@ describe('a cable between two sorts of signal', () => {
         expect([...jointsOf(tinted).keys()].map((id) => tinted.nodes.get(id)!.kind)).toEqual(['note.colour']);
     });
 
+    it('a key or a pedal presses a button', () => {
+        const patch = patchAfter(PATCH, ['node loop audio.looper']);
+        const pressed = connect(connect(patch, 'keys.notes', 'loop.record'), 'keys.sustain', 'loop.stop');
+        expect(seen(pressed)).toEqual(['keys -> bass.notes', 'keys -> loop.record', 'keys -> loop.stop']);
+        expect(cards(pressed)).toEqual(cards(patch));
+        expect([...jointsOf(pressed).keys()].map((id) => pressed.nodes.get(id)!.kind)).toEqual(['note.trigger', 'ctl.trigger']);
+    });
+
     it('notes set a number by how high the key is, and choose with the white keys where it chooses', () => {
         const set = (to: string) => {
             const made = connect(PATCH, 'keys.notes', to);
