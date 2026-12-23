@@ -40,6 +40,7 @@ import { CoreSession, type CoreAnswer, type CoreEditResult, type CoreStatus, typ
 import { useCoreRuntime } from './coreRuntime';
 import { attachCoreInk } from './coreInk';
 import { attachPageInput, inputFor } from './coreInput';
+import { attachSoundInk } from './coreSoundInk';
 import { attachCoreLive } from './coreLiveStore';
 import { addAddon, attachAddons, isAddonOn, useAddons } from './addons';
 import { addonActions } from './addonActions';
@@ -623,6 +624,7 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
         attachCoreTransport(session),
         attachCoreSong(session),
         attachCoreInk(session),
+        attachSoundInk(session),
         ...(inWebCore() ? [attachPageInput(session)] : []),
         installCoreKeys(
             session,

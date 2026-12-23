@@ -159,7 +159,7 @@ export function TrackLaneView({ track, arrangement, pxPerTick, visibleStartTick,
                     }} /> : null;
                 })}
                 {blank && <EmptyTimeline lane={lane} pxPerTick={pxPerTick} ticksPerBar={timebase(arrangement).ticksPerBar} />}
-                {phrase && <InkView key={phrase.id} phrase={phrase} on={blank ? lane! : trackId} track={track} pxPerTick={pxPerTick} ticksPerBar={timebase(arrangement).ticksPerBar} laneHeight={laneHeight} pitches={pitches} above={above} below={below} inside={at > 0} />}
+                {phrase && <InkView key={phrase.id} phrase={phrase} on={blank ? lane! : trackId} track={track} pxPerTick={pxPerTick} ticksPerBar={timebase(arrangement).ticksPerBar} laneHeight={laneHeight} pitches={pitches} above={above} below={below} inside={at > 0} sight={sight} />}
                 {isRecording && armed && binding && recordStartTick !== null && <RecordGhost node={binding.node} startTick={ghostStart} endTick={ghostEnd} pxPerTick={pxPerTick} laneHeight={laneHeight} notes={ghostNotes} pitchRange={pitches} above={above} below={below} />}
             </div>
             {visibleAutomation && <AutomationLaneView arrangement={arrangement} track={track} lane={visibleAutomation} pxPerTick={pxPerTick} />}

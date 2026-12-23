@@ -207,11 +207,11 @@ export async function gestureOver(): Promise<void> {
     while (useArrangementStore.getState().isGestureOpen()) await new Promise((resolve) => setTimeout(resolve, 50));
 }
 
-/** A sound of the library, or a file. */
-export type SoundDrop = { blob: string; name?: string } | { file: File };
+/** A sound of the library, or a file, which may begin with a `lead` of that many frames that is not heard until its edge is pulled out. */
+export type SoundDrop = { blob: string; name?: string } | { file: File; name?: string; lead?: number; layer?: number };
 
 /** What a sound let go on the timeline is called before it is in the song. */
-export const soundName = (sound: SoundDrop): string => ('file' in sound ? sound.file.name : sound.name ?? 'the sound');
+export const soundName = (sound: SoundDrop): string => (sound.name ?? ('file' in sound ? sound.file.name : 'the sound'));
 
 /** Where sounds go: one after the other on a track of the song, or, by their names, each on a track of its own that `verbs` make. */
 export type SoundPlace = string | ((names: string[]) => { trackIds: string[]; verbs: Verb[] });
@@ -229,6 +229,8 @@ export async function dropSounds(on: SoundPlace, tick: number, sounds: readonly 
     const generation = documentGeneration;
     if (!driver?.bringSound) return { clipIds: [], problems: ['Sounds are dropped into the song on the core.'] };
     const sources: AudioSource[] = [];
+    /** How much of each stays unheard at its start, and on which layer it goes. */
+    const cuts: Array<{ lead: number; layer: number }> = [];
     const problems: string[] = [];
     for (const sound of sounds) {
         let source: AudioSource | string;
@@ -238,7 +240,10 @@ export async function dropSounds(on: SoundPlace, tick: number, sounds: readonly 
             source = error instanceof Error ? error.message : String(error);
         }
         if (typeof source === 'string') problems.push(`${soundName(sound)} could not go into the song: ${source}`);
-        else sources.push(source);
+        else {
+            sources.push(source);
+            cuts.push({ lead: 0, layer: 0, ...sound });
+        }
     }
     if (!sources.length) return { clipIds: [], problems };
     // A drag held meanwhile: the clips go in once it is let go, against the song as it is then.
@@ -253,13 +258,14 @@ export async function dropSounds(on: SoundPlace, tick: number, sounds: readonly 
     const known = new Set(Object.keys(arr.sources ?? {}));
     let startTick = Math.max(0, Math.round(tick));
     const clipIds = sources.map((source, at) => {
-        const seconds = source.frames / Math.max(1, source.sampleRate);
+        const { lead, layer } = cuts[at]!;
+        const seconds = (source.frames - lead) / Math.max(1, source.sampleRate);
         const endTick = sampleToTick(map, tickToSample(map, startTick) + seconds * map.sample_rate);
         const lengthTick = Math.max(1, Math.round(endTick - startTick));
         const id = store.mintId('clip');
         if (!known.has(source.id)) verbs.push({ kind: 'addSource', source });
         known.add(source.id);
-        verbs.push({ kind: 'addClip', trackId: trackIds[at]!, clip: { id, sourceId: source.id, startTick, lengthTick } });
+        verbs.push({ kind: 'addClip', trackId: trackIds[at]!, clip: { id, sourceId: source.id, startTick, lengthTick, ...(lead ? { sourceStart: lead } : {}), ...(layer ? { layerIndex: layer } : {}) } });
         if (typeof on === 'string') startTick += lengthTick;
         return id;
     });

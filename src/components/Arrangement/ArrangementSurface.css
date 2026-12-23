@@ -911,6 +911,10 @@ input.arrangement-section-chip { min-width: 60px; background: var(--bg-node); co
 }
 .arrangement-ink__notes > i[data-held] { background: var(--accent-primary); animation: none; }
 @keyframes arrangement-ink-dry { from { background: var(--accent-primary); } }
+.arrangement-ink__wave { position: absolute; top: 0; pointer-events: none; }
+/* Pressed, it is on its way into the song. */
+.arrangement-ink.is-keeping { pointer-events: none; }
+.arrangement-ink.is-keeping .arrangement-ink__keep { border-color: color-mix(in oklab, var(--track-tint) 50%, transparent); background: color-mix(in oklab, var(--track-tint) 24%, transparent); }
 /* In an open clip only the wet notes themselves are pressed: between them the clip's own can be taken. */
 .arrangement-ink.is-inside { z-index: 4; pointer-events: none; }
 .arrangement-ink.is-inside .arrangement-ink__keep { background: none; }

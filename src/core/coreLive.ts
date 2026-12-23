@@ -358,6 +358,24 @@ export function parseTimeLine(rest: string): CoreTime | null {
     return { heard: heard!, made: made!, rate: rate! };
 }
 
+/** Samples of a sound output, its sides beside each other, from a frame of the audio clock on. */
+export interface CorePiece {
+    frame: number;
+    rate: number;
+    channels: number;
+    samples: Float32Array;
+}
+
+/** Read what `tap` answers: `<node.port> <frame> <rate> <channels> <samples as base64, or - for none>`. */
+export function parsePiece(rest: string): CorePiece | null {
+    const [, ...words] = rest.split(' ');
+    const [frame, rate, channels] = words.map(Number);
+    const text = words[3];
+    if (text === undefined || ![frame, rate, channels].every((n) => Number.isFinite(n))) return null;
+    const bytes = Uint8Array.from(text === '-' ? '' : atob(text), (c) => c.charCodeAt(0));
+    return { frame: frame!, rate: rate!, channels: channels!, samples: new Float32Array(bytes.buffer, 0, Math.floor(bytes.length / 4)) };
+}
+
 /** A stored blob as a constant names it. */
 interface BlobRef {
     hash: string;

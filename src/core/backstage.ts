@@ -9,7 +9,9 @@
  * to instrument, instrument to speaker.
  *
  * A track of sound is an instrument of its own: it has a card, to be cabled
- * into effects. So has a track that plays nothing, to be wired to an instrument.
+ * into effects. So has a track that plays nothing, to be wired to an
+ * instrument. What a microphone's track holds is that microphone's, whose
+ * card is there already.
  */
 
 import { jointsOf, wiresInto } from './joins';
@@ -34,7 +36,7 @@ export function backstage(patch: CoreDoc): Set<string> {
     }
     const hidden = new Set<string>(jointsOf(patch).keys());
     for (const [id, node] of patch.nodes) {
-        if (node.kind === TRACK_KIND ? plays.has(id) : isStrip(patch, id)) hidden.add(id);
+        if (node.kind === TRACK_KIND ? plays.has(id) || patch.wires.has(`${id}.sound`) : isStrip(patch, id)) hidden.add(id);
         if (node.kind === 'audio.click' && isMetronome(patch, id)) for (const one of [id, ...(readers.get(id) ?? [])]) hidden.add(one);
     }
     if (!hidden.size && !sounds.size) return hidden;
@@ -62,9 +64,9 @@ function isStrip(patch: CoreDoc, id: string): boolean {
     return turned !== undefined && patch.nodes.get(splitRef(turned)[0])?.kind === TRACK_KIND;
 }
 
-/** Whether `id` is a track whose sounds are heard and that plays no instrument. */
+/** Whether `id` is a track whose sounds are heard and that plays no instrument, nor a microphone's. */
 export function isSoundTrack(patch: CoreDoc, id: string): boolean {
-    if (patch.nodes.get(id)?.kind !== TRACK_KIND) return false;
+    if (patch.nodes.get(id)?.kind !== TRACK_KIND || patch.wires.has(`${id}.sound`)) return false;
     const from = new Set(patch.wires.values());
     return from.has(`${id}.audio`) && !from.has(`${id}.notes`);
 }
@@ -91,7 +93,8 @@ interface ThroughCable {
  * The cables seen in place of what is hidden, each known by the wire that
  * goes when it is pulled out: what plays into a track, to what the track
  * plays (to a second instrument, only that one lets go); a sound, to where it
- * comes out of the track's mix; and each of those that add up in one input.
+ * comes out of the track's mix, and a microphone's, out of its track; and
+ * each of those that add up in one input.
  */
 export function throughCables(patch: CoreDoc, hidden: ReadonlySet<string>): ThroughCable[] {
     const cables: ThroughCable[] = [];
@@ -104,6 +107,7 @@ export function throughCables(patch: CoreDoc, hidden: ReadonlySet<string>): Thro
             const known = wire.to === at ? id : wire.to;
             if (!hidden.has(node)) cables.push({ id: known, from: wire.from, to, ...(track ? { track } : {}) });
             else if (isStrip(patch, node)) follow(`${node}.audio`, to, known, track);
+            else if (port === 'audio') follow(`${node}.sound`, to, known, node);
             else if (port === 'notes' && !drawn.has(node)) {
                 drawn.add(node);
                 follow(`${node}.input`, to, `${node}.input`, node);
@@ -133,11 +137,11 @@ export function throughTrack(patch: CoreDoc, to: string): string {
     return port === 'notes' && patch.nodes.get(track)?.kind === TRACK_KIND ? `${track}.input` : to;
 }
 
-/** Where a cable drawn from the output `from` starts: a sound that goes through a track's mix is taken after it. */
+/** Where a cable drawn from the output `from` starts: a sound that goes through a track, or a track's mix, is taken after it. */
 export function afterStrip(patch: CoreDoc, from: string): string {
     for (const [to, by] of patch.wires) {
         const [node, port] = splitRef(to);
-        if (by === from && port === 'audio' && isStrip(patch, node)) return afterStrip(patch, `${node}.audio`);
+        if (by === from && (port === 'audio' ? isStrip(patch, node) : port === 'sound' && patch.nodes.get(node)?.kind === TRACK_KIND)) return afterStrip(patch, `${node}.audio`);
     }
     return from;
 }

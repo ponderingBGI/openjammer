@@ -7,7 +7,7 @@
  * what one does is told to all, as a served engine tells it.
  *
  * What `oj-web` answers by itself is passed through (`patch`, `layout`,
- * `check`, `kinds`, ops, `watch`, `song`, `transport`, `record`, `time`);
+ * `check`, `kinds`, ops, `watch`, `tap`, `song`, `transport`, `record`, `time`);
  * and so is what is inside a group (`inside <kind>`, `inside <kind> layout`);
  * `pixels` is answered with the picture in the line, as a served engine
  * answers it, from the bytes `oj-web` holds aside.
@@ -456,6 +456,8 @@ export class WebHub {
                     return 'ok';
                 }
                 break;
+            case 'tap':
+                return this.engine.say(line);
             case 'videos':
                 if (words.length === 1) return [...this.videos.map((name) => `video ${name}`), 'ok'].join('\n');
                 break;

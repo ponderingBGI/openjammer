@@ -904,6 +904,13 @@ export function deleteLines(model: CoreModel, nodeIds: Iterable<string>, inputs:
         if (gone.has(splitRef(to)[0]) || gone.has(splitRef(from)[0])) continue;
         lines.push(`unwire ${to}`);
     }
+    // What was sung into a microphone stays: its track stands where the microphone was.
+    for (const [to, from] of model.patch.wires) {
+        const [track, port] = splitRef(to);
+        const at = port === 'sound' ? model.layout.nodes.get(splitRef(from)[0]) : undefined;
+        if (!at || !gone.has(splitRef(from)[0]) || gone.has(track) || hasPlace(model, track)) continue;
+        lines.push(`layout node ${track} place x=${at.sets.get('x') ?? 0} y=${at.sets.get('y') ?? 0}`);
+    }
     for (const id of gone) {
         lines.push(`del ${id}`);
         if (hasPlace(model, id)) lines.push(`layout del ${id}`);
