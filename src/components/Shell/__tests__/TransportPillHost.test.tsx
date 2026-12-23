@@ -249,11 +249,9 @@ describe('TransportPillHost', () => {
             expect(keys()).toBeUndefined();
         });
 
-        it('is said above the timeline and the piano roll too, where Space plays as well', () => {
+        it('is said above the timeline too, where Space plays as well', () => {
             useUiViewStore.setState({ surface: 'arrangement' });
             render(<TransportPillHost />);
-            expect(keys()).toBe('space');
-            act(() => useUiViewStore.setState({ surface: 'pianoroll' }));
             expect(keys()).toBe('space');
         });
     });

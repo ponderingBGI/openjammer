@@ -24,14 +24,11 @@ const SettingsPanel = lazy(() =>
 // Studio (one generator and its pictures, on the core) is its own chunk, loaded
 // the first time it is opened: a page that never opens it never downloads it.
 const StudioSurface = lazy(() => import('./components/Studio/StudioSurface'));
-// The rooms of the dock (timeline, piano roll) are chunks of their own too, but
-// rendered from the first frame: React asks for them right after first paint.
-// Until then the dock shows its bare ground (`RoomPending`), in the same box.
+// The timeline is a chunk of its own too, but rendered from the first frame:
+// React asks for it right after first paint. Until then the dock shows its bare
+// ground (`TimelinePending`), in the same box.
 const ArrangementSurface = lazy(() =>
     import('./components/Arrangement/ArrangementSurface').then((m) => ({ default: m.ArrangementSurface })),
-);
-const PianoRollSurfaceHost = lazy(() =>
-    import('./components/PianoRoll/PianoRollSurfaceHost').then((m) => ({ default: m.PianoRollSurfaceHost })),
 );
 import { AskHost } from './components/Ask/AskHost';
 import { DevLogPanel } from './components/DevLog/DevLogPanel';
@@ -48,7 +45,7 @@ const PluginsPanel = lazy(() =>
 import { useCoreUsbLowLatencyDefault } from './hooks/useCoreUsbLowLatencyDefault';
 import { useAudioStore } from './store/audioStore';
 import { getSavedThemeId } from '@openjammer/oj-tokens';
-import { useUiViewStore, type DockRoom, type EditingSurfaceId } from './store/uiViewStore';
+import { useUiViewStore, type EditingSurfaceId } from './store/uiViewStore';
 import { DockEdge } from './components/Dock/DockEdge';
 import { useFollowsDock, useTimelineAddon } from './components/Dock/dockMotion';
 import { chromeHidden, showsTransport, useSurfaceMemory } from './components/Shell/surfaceMemory';
@@ -112,7 +109,7 @@ function useHands(): void {
     const follow = (event: Event) => {
       const root = event.target instanceof Element ? event.target.closest<HTMLElement>('[data-surface-root]') : null;
       const at = root?.dataset.surfaceRoot;
-      if (!root || (at !== 'canvas' && at !== 'arrangement' && at !== 'pianoroll')) return;
+      if (!root || (at !== 'canvas' && at !== 'arrangement')) return;
       useUiViewStore.getState().handsOn(at satisfies EditingSurfaceId);
       // Focus left behind in the other place would keep its keys answering.
       const focused = document.activeElement;
@@ -146,10 +143,10 @@ function useStrayFiles(): void {
   }, []);
 }
 
-/** A room of the dock whose code is still loading: its ground, nothing on it. */
-function RoomPending({ room, visible }: { room: DockRoom; visible: boolean }) {
+/** The timeline while its code is still loading: its ground, nothing on it. */
+function TimelinePending({ visible }: { visible: boolean }) {
   const follow = useFollowsDock<HTMLDivElement>();
-  return <div ref={follow} className="surface-pending" data-surface-root={room} tabIndex={-1} hidden={!visible} aria-hidden="true" />;
+  return <div ref={follow} className="surface-pending" data-surface-root="arrangement" tabIndex={-1} hidden={!visible} aria-hidden="true" />;
 }
 
 function App() {
@@ -167,7 +164,6 @@ function App() {
   const surface = useUiViewStore((s) => s.surface);
   const songNodeId = useUiViewStore((s) => s.songNodeId);
   const dockOpen = useUiViewStore((s) => s.dockOpen);
-  const dockRoom = useUiViewStore((s) => s.dockRoom);
   const { timeline, dockShown } = useTimelineAddon();
   // Whether the timeline is open, as the address asks or as it was left for the patch.
   useSurfaceMemory();
@@ -254,18 +250,8 @@ function App() {
       {/* The timeline, docked below the canvas. */}
       {(timeline || dockShown) && (
         <>
-          <Suspense fallback={<RoomPending room="arrangement" visible={dockShown && dockRoom === 'arrangement'} />}>
-            <ArrangementSurface
-              active={dockOpen && dockRoom === 'arrangement'}
-              visible={dockShown && dockRoom === 'arrangement'}
-              songNodeId={songNodeId}
-            />
-          </Suspense>
-          <Suspense fallback={<RoomPending room="pianoroll" visible={dockShown && dockRoom === 'pianoroll'} />}>
-            <PianoRollSurfaceHost
-              active={dockOpen && dockRoom === 'pianoroll'}
-              visible={dockShown && dockRoom === 'pianoroll'}
-            />
+          <Suspense fallback={<TimelinePending visible={dockShown} />}>
+            <ArrangementSurface active={dockOpen} visible={dockShown} songNodeId={songNodeId} />
           </Suspense>
           <DockEdge />
         </>
@@ -282,7 +268,7 @@ function App() {
       )}
 
       <div className="sr-only" aria-live="polite">
-        {surface === 'studio' ? 'Studio' : !timeline ? '' : dockOpen ? (dockRoom === 'pianoroll' ? 'Piano roll open' : 'Timeline open') : 'Timeline closed'}
+        {surface === 'studio' ? 'Studio' : !timeline ? '' : dockOpen ? 'Timeline open' : 'Timeline closed'}
       </div>
 
       {/* The app's few controls, in the top corners, and the one transport, riding on the dock. Neither with `?chrome=0`. */}

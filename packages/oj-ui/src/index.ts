@@ -124,6 +124,7 @@ export {
     IconMixer,
     IconEraser,
     IconMagnetOff,
+    IconOnGrid,
     IconPencil,
     IconRipple,
     IconScissors,
@@ -162,6 +163,7 @@ export type {
 
 export { PortRow } from './components/PortRow/PortRow';
 export type { PortRowProps } from './components/PortRow/PortRow';
+export { Jack } from './components/PortRow/Jack';
 
 export { NodeFrame } from './components/NodeFrame/NodeFrame';
 export type { NodeFrameProps, NodeFramePosition } from './components/NodeFrame/NodeFrame';

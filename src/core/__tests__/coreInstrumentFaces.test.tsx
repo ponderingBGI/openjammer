@@ -32,6 +32,7 @@ import { panelShows, VOICE_FAMILIES } from '../liveFaces';
 import { soundfontNumberOf, voiceFamilyOf } from '../coreInstruments';
 import { CORE_PLUGIN_PREFIX, genericDefinition, settle as placeLoose } from '../projection';
 import { docFromLines, printConst, type Kind } from '../protocol';
+import { faceInputs } from '../faceInputs';
 import { hiddenInputCount, inputShown } from '../shownInputs';
 import { writeWav } from '../coreSamples';
 import { FakeEngine } from './fakeEngine';
@@ -255,7 +256,7 @@ describe('the Sampler card on an audio.sampler', () => {
         render(<CoreLivePanel kind="audio.sampler" node={node('smp')} />);
         const gain = screen.getByRole('slider', { name: /GAIN/ });
         expect(gain.getAttribute('aria-valuenow')).toBe('1');
-        expect(screen.getByRole('slider', { name: /RELEASE/ }).getAttribute('aria-disabled')).toBe('true');
+        expect(screen.getByRole('slider', { name: /RELEASE/ }).getAttribute('aria-readonly')).toBe('true');
     });
 
     it('leaves no second dial or well below for what the card draws, and folds the rarely turned dials away', async () => {
@@ -269,28 +270,26 @@ describe('the Sampler card on an audio.sampler', () => {
         expect(fold.some((name) => name.includes('attack'))).toBe(false);
     });
 
-    it('shows only the notes socket, the rest once wired or while a wire is dragged', () => {
+    it('has a socket for each input once: at its dial, or in the list, where a panel\'s wait until wired', () => {
         const read = () => undefined;
-        expect(inputShown('audio.sampler', 'smp', 'notes', read)).toBe(true);
-        for (const input of ['zone1', 'root1', 'zone2', 'level', 'attack', 'loop', 'transpose']) expect(inputShown('audio.sampler', 'smp', input, read)).toBe(false);
-        expect(inputShown('audio.voice', 'v', 'notes', read)).toBe(true);
-        for (const input of ['family', 'transpose', 'attack', 'decay', 'sustain', 'release', 'pedal', 'bend', 'range', 'level']) expect(inputShown('audio.voice', 'v', input, read)).toBe(false);
-        expect(inputShown('audio.soundfont', 'sf', 'preset', read)).toBe(false);
-        expect(inputShown('audio.recorder', 'rec', 'audio', read)).toBe(true);
-        for (const input of ['start', 'stop', 'gate', 'seconds']) expect(inputShown('audio.recorder', 'rec', input, read)).toBe(false);
-        expect(inputShown('audio.in', 'mic', 'channel', read)).toBe(false);
-        expect(hiddenInputCount('audio.sampler')).toBe(28);
+        // What a card lists above its face at first: the inputs no control of it draws.
+        const listed = (id: string) => kindOf(id).in.map((port) => port.name).filter((name) => !faceInputs(kindOf(id)).has(name) && inputShown(id, 'n', name, read));
+        for (const id of ['audio.sampler', 'audio.voice', 'audio.soundfont', 'audio.poly', 'audio.string']) expect(listed(id)).toEqual(['notes']);
+        expect(listed('audio.recorder')).toEqual(['audio']);
+        expect(listed('audio.in')).toEqual([]);
+        for (const input of ['level', 'attack', 'bend', 'loop']) expect(faceInputs(kindOf('audio.sampler')).has(input)).toBe(true);
+        expect(hiddenInputCount('audio.sampler')).toBe(16);
     });
 
     it('makes room for every socket a wire shows when it places a sampler', () => {
         const sampler = kindOf('audio.sampler');
-        expect(hiddenInputCount('audio.sampler', ['zone1', 'root1', 'notes'])).toBe(26);
+        expect(hiddenInputCount('audio.sampler', ['zone1', 'root1', 'notes'])).toBe(14);
         const wires = sampler.in.map((port) => `wire lfo.value -> a.${port.name}`);
         const model = { kinds: new Map(KINDS.map((kind) => [kind.id, kind])), patch: docFromLines(['node lfo ctl.lfo', 'node a audio.sampler', 'node b audio.sampler', 'wire lfo.value -> b.notes', ...wires]), layout: docFromLines([]) };
         const auto = new Map<string, { x: number; y: number }>();
         placeLoose(model, auto);
-        // a and b share a column, a first: b starts below a's whole socket stack.
-        expect(auto.get('b')!.y - auto.get('a')!.y).toBeGreaterThan(32 * sampler.in.length);
+        // a and b share a column, a first: b starts below a's sockets and its panel.
+        expect(auto.get('b')!.y - auto.get('a')!.y).toBeGreaterThan(32 * (sampler.in.length - faceInputs(sampler).size) + 560);
     });
 
     it('reads out no output the card already shows: the recorder\'s take, recording and length, the microphone\'s peak', () => {

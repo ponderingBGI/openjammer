@@ -169,13 +169,16 @@
  * faces are mixed toward literal white/black — with a whisper of the theme's
  * own surface so they still belong to the canvas. The ink of one face is the
  * face of the other, which is exactly how a real keyboard is printed.
+ * `oj-piano` gives both faces to a keyboard that is not built from these tiles.
  */
+.oj-piano,
 .oj-key-tile--white,
 .oj-key-tile--black {
     --oj-piano-white: color-mix(in oklab, var(--bg-node) 22%, white);
     --oj-piano-black: color-mix(in oklab, var(--text-primary) 18%, black);
-    border-radius: 0 0 var(--radius-sm) var(--radius-sm);
 }
+.oj-key-tile--white,
+.oj-key-tile--black { border-radius: 0 0 var(--radius-sm) var(--radius-sm); }
 
 .oj-key-tile--white {
     width: 34px;

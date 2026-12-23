@@ -387,8 +387,9 @@ the same care everywhere, leave room for what each node needs.
   soft layered shadows. No 2px ink, no hard offset shadow anywhere.
 - **Outfit** is the UI voice at every size; **JetBrains Mono** means "exact." No display
   face in functional UI.
-- Ports are **18px recessed socket wells inside the node body**, in labelled rows —
-  inputs left, outputs right, first row of the body. Ports never glow.
+- Ports are **18px recessed socket wells inside the node body**: under the dial or before
+  the row they belong to, and those with no control in labelled rows, inputs left, outputs
+  right, first row of the body. Ports never glow.
 - Port colour is meaning: **audio = teal, control = grey, universal = violet.**
 - Radii 6 / 10 / 14 / 20 / pill 99; the node card is 14px.
 - Exactly **two themes**, Light and Dark (the computer's own until one is chosen), as pure value swaps of the same 53
@@ -405,7 +406,7 @@ token — a component that names a literal colour is a bug, and that is now enfo
 source as well as the stylesheets (`Arrangement/__tests__/tokenLiteralGate.test.ts`).
 
 The count is 53 again after passing through 54: `accentTwoInk` was added (the readable ink
-of the second accent, minted so the piano-roll note could clear 3:1 at its velocity floor),
+of the second accent, for marks that must be read on a tinted ground),
 and `universalPort` was removed — it was declared in both themes and read by **nothing**,
 while `AGENTS.md`'s port law pointed readers at it instead of at `--universal-connection`,
 the token that actually paints the socket and the cable. A dormant token is a lie about
@@ -735,8 +736,8 @@ components** (48 named + 12 icons).
   (`.oj-node__ports`): inputs left, outputs right (`margin-left: auto`).
 - **At rest and open** (`nodeRest.ts`, `NodeFold`): at rest a card shows its name, its
   face and the sockets in use, without their labels. One click unfolds the rest in place
-  (`.is-open`, `--motion-unfold`): every socket with its label, the rarely turned dials, the
-  numbers. A cable coming near opens the sockets, and keyboard focus inside opens it too. One
+  (`.is-open`, `--motion-unfold`): every socket, the rarely turned dials, the numbers. It
+  says each input once: where there is a control, the socket is at it (`Jack`). A cable coming near opens the sockets, and keyboard focus inside opens it too. One
   card is open at a time, and the canvas slides to keep it clear of the dock. What a person
   needs while playing belongs on the face; everything else goes in a `NodeFold`.
 - **States:**
@@ -774,6 +775,9 @@ components** (48 named + 12 icons).
   `[socket][label]` left-aligned; outputs are `[label][socket]` right-aligned. Labels are
   micro mono: 9.5px / 600 / uppercase / `--tracking-micro` / `--text-muted`, brightening to
   `--text-secondary` when connected.
+- **At a control** (`Jack`, `.oj-jack`): under a dial the well sits at six o'clock, half on the
+  dial, in the gap between its least and most where the tick never goes. In a row it stands
+  before the name.
 - `data-node-id` / `data-port-id` / `data-port-type` stay on `.oj-port` — the canvas
   connection math resolves against the DOM, so never strip them.
 
@@ -822,6 +826,8 @@ the rope but not the wave, so a cable stays easy to grab while it plays.
   `role="slider"`: ↑/→ ±1 step, ↓/← ∓1, PageUp/Down ±10, Home/End to the ends; vertical
   drag over 150px is a full sweep, `Shift` for 0.1×, double-click resets. Label and value
   sit below in 11px mono.
+  **Driven** (`.is-driven`): a cable turns it, so its tick is `--control-connection`; a pull
+  moves the whole dial by 5px at most and `--motion-spring` brings it back.
 - **Slider** (`.oj-slider`) — 6px pill track, `--accent-primary` fill; 18px `--bg-node`
   thumb with a **1.5px `--border-control`** ring and `--shadow-raised`. Hover scales the
   thumb 1.15× and adds the ring.
@@ -860,9 +866,9 @@ the rope but not the wave, so a cable stays easy to grab while it plays.
   instead of dropping below the 13px sans floor, which §3 forbids; separators are a
   1px `--border-subtle` line inset 8px. There is **one** menu vocabulary — the
   File/Edit/View menus and every dropdown are this component. The canvas has no menu.
-- **Ring** (`.card-ring`, `src/components/Canvas/CardRing.tsx`) — what can be done to a card,
-  around the hand. A 46px band of `--text-primary` with its glyphs in `--bg-node`: the one thing
-  on the canvas that is ink and not paper, so it stands off any card it lies on. An accent bead
+- **Ring** (`.tool-ring`, `src/components/Ring/ToolRing.tsx`) — what can be done to a card, a
+  clip or a note, around the hand. A 46px band of `--text-primary` with its glyphs in `--bg-node`: the one thing
+  on the canvas that is ink and not paper, so it stands off anything it lies on. An accent bead
   rolls to the tool that is meant.
 - **Modal** (`.oj-modal`) — `--overlay-scrim` with a guarded 14px backdrop blur, an
   `--radius-xl` (20px) overlay card, and a 14px spring rise. Reduced motion *or* reduced
@@ -894,8 +900,8 @@ the rope but not the wave, so a cable stays easy to grab while it plays.
 
 ### The Timeline
 
-The arrangement and piano roll are one document surface with a sticky ruler and sticky
-track headers inside a single scroller. The visual grammar:
+One surface with a sticky ruler and sticky track headers inside a single scroller. Going inside a
+clip stays on it: the clip grows into its notes where it is, and goes back. The visual grammar:
 
 - **Chrome** (`--timeline-chrome-bg`) for the ruler and the header column; alternating
   lanes (`--timeline-lane-bg` / `--timeline-lane-alt-bg`) so the eye can track a row across
@@ -905,8 +911,8 @@ track headers inside a single scroller. The visual grammar:
 - **Clips** are cards: `--timeline-clip-bg`, a `--timeline-clip-border` edge, with the
   **track's colour identity** as a left edge. This is the *only* sanctioned side stripe in
   the system, and it exists because a track colour is data.
-- **Notes** in `--timeline-note-fill` (teal — the same "this is sound" as a cable),
-  waveforms in `--timeline-waveform-fill`, automation in violet
+- **Notes** in `--timeline-note-fill` in a clip's picture and in their track's colour inside it,
+  the fuller the harder they were played; waveforms in `--timeline-waveform-fill`, automation in violet
   (`--timeline-automation-line`), the playhead and selection in accent.
 - **`Meter`, `TimeRuler` and `LaneButton`** are oj-ui components, so a track header's
   M / S / ● reads exactly like the rest of the instrument.

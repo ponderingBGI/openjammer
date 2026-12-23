@@ -155,18 +155,12 @@ export function EffectNode({ node }: EffectNodeProps) {
                 {currentEffect?.params.map((param) => {
                     const config = PARAM_CONFIG[param];
                     const value = params[param] ?? config?.default ?? 0.5;
-                    // On the core, a wired input holds what the wire brings: its
-                    // knob is shown, marked and still, and the driven list says from where.
                     const from = driven.get(`params.${param}`);
                     const port = faceForKind(String((node.data as Record<string, unknown>)[CORE_KIND_KEY]))?.bind.find((binding) => binding.path[1] === param)?.port ?? param;
                     return (
-                        <PortDial key={param} node={node.id} port={port} from={from} value={value}>{(now, turn) => <Knob
-                            label={from && !turn ? `${param.toUpperCase()} ←` : param.toUpperCase()}
-                            disabled={Boolean(from) && !turn}
-                            className={from && !turn ? 'is-driven' : undefined}
-                            title={from && !turn ? `${param} is driven by ${from}` : undefined}
-                            data-driven-by={from}
-                            value={now}
+                        <PortDial key={param} node={node.id} port={port} from={from} value={value}>{(dialled, turn) => <Knob
+                            {...dialled}
+                            label={param.toUpperCase()}
                             min={config?.min ?? 0}
                             max={config?.max ?? 1}
                             log={config?.log ?? false}

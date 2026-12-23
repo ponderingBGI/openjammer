@@ -4,8 +4,9 @@
  * mapped outputs and `pluginFaceParams` for a plugin's parameters, for the
  * inputs of a built-in kind whose number of useful inputs follows what the
  * engine says (a looper's mute of a layer it does not have), or whose card
- * sets them itself (a sampler's zones, a voice's envelope): there a socket
- * is only a way to wire one.
+ * sets them on a panel of its own (a sampler's zones, a recorder's Record):
+ * there a socket is only a way to wire one. An input with a dial or a row has
+ * its socket there (`faceInputs.ts`) and needs no rule.
  *
  * The rule only says what a kind would hide. The card always shows an input
  * a wire feeds, and every input while a wire is being dragged, so a
@@ -38,12 +39,11 @@ interface InputRule {
 }
 
 /**
- * A rule for a card whose panel and dials set the inputs: their sockets show
- * only when wired, or while a wire is dragged (`NodeWrapper.tsx`), and those
- * in `keep` always. An input the kind gains later shows.
+ * A rule for a card whose panel sets the inputs: their sockets show only when
+ * wired, or while a wire is dragged (`NodeWrapper.tsx`). An input the kind
+ * gains later shows.
  */
-function setOnTheCard(inputs: readonly string[], keep: readonly string[]): InputRule {
-    const hidden = inputs.filter((input) => !keep.includes(input));
+function setOnTheCard(hidden: readonly string[]): InputRule {
     return {
         watch: () => [],
         shows: (input) => !hidden.includes(input),
@@ -51,8 +51,6 @@ function setOnTheCard(inputs: readonly string[], keep: readonly string[]): Input
     };
 }
 
-const ENVELOPE = ['attack', 'decay', 'sustain', 'release'];
-const PLAYING = ['pedal', 'bend', 'range', 'transpose', 'level'];
 const ZONES = Array.from({ length: 8 }, (_, i) => [`zone${i + 1}`, `root${i + 1}`]).flat();
 
 const LOOPER_MUTES = new Map(Array.from({ length: LOOPER_LAYERS }, (_, i) => [looperMute(i + 1), i + 1]));
@@ -68,18 +66,16 @@ const INPUT_RULES: Readonly<Record<string, InputRule>> = {
         },
         hiddenAtFirst: [...LOOPER_MUTES.keys()],
     },
-    // The Sampler card sets its zones, roots, gain and envelope, and the rest is in More: notes alone.
-    'audio.sampler': setOnTheCard(['notes', ...ZONES, 'loop', 'loop_start', 'loop_end', ...ENVELOPE, ...PLAYING], ['notes']),
-    // The picker sets the family, the dials the rest.
-    'audio.voice': setOnTheCard(['notes', 'family', ...ENVELOPE, ...PLAYING], ['notes']),
-    // The picker sets the bank and preset, the font's row its bytes, the dials the rest.
-    'audio.soundfont': setOnTheCard(['notes', 'font', 'bank', 'preset', ...PLAYING], ['notes']),
-    // Record and Stop fire start and stop, a dial sets the seconds; the gate is there to be wired.
-    'audio.recorder': setOnTheCard(['audio', 'start', 'stop', 'gate', 'seconds'], ['audio']),
-    // Its channel is a dial on the card.
-    'audio.in': setOnTheCard(['channel'], []),
+    // The Sampler card sets its zones and roots.
+    'audio.sampler': setOnTheCard(ZONES),
+    // The picker sets the family.
+    'audio.voice': setOnTheCard(['family']),
+    // Record and Stop fire start and stop; the gate is there to be wired.
+    'audio.recorder': setOnTheCard(['start', 'stop', 'gate']),
+    // In a page the browser chooses what is heard.
+    'audio.in': setOnTheCard(['channel']),
     // A Photo's file is dropped, pasted or chosen on its picture.
-    'picture.file': setOnTheCard(['file'], []),
+    'picture.file': setOnTheCard(['file']),
 };
 
 /**

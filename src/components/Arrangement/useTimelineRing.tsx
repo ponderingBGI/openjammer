@@ -1,0 +1,150 @@
+/**
+ * The right button on the timeline, as on the canvas (`docs/shell.md`): on a
+ * clip or a note it brings the ring of tools, and on open ground, or past the
+ * ring, it takes hold of the view.
+ */
+
+import { useCallback, useMemo, useRef, useState, type MouseEvent, type ReactNode, type RefObject } from 'react';
+import type { Position } from '../../engine/types';
+import { useBindingSet } from '../../keymap/useKeymap';
+import { editPoint } from '../../song/editingActions';
+import { timebase } from '../../song/time';
+import { useArrangementStore } from '../../store/arrangementStore';
+import { gridTicks, snapTimeline, useEditingContextStore } from '../../store/editingContextStore';
+import { noteTools } from '../PianoRoll/noteTools';
+import { ToolRing, type OpenRing } from '../Ring/ToolRing';
+import { clipTools } from './clipTools';
+
+type By = OpenRing['by'];
+
+/** The clip or the note a press is on. Over a clip of sound lie its fades, which are its own too. */
+function thingUnder(target: EventTarget | null): HTMLElement | null {
+    if (!(target instanceof Element)) return null;
+    const note = target.closest<HTMLElement>('[data-note-id]');
+    if (note) return note;
+    const clip = target.closest('.arrangement-clip, .arrangement-clip-shape');
+    return (clip?.matches('.arrangement-clip-shape') ? clip.previousElementSibling : clip)?.closest<HTMLElement>('[data-clip-id]') ?? null;
+}
+
+/** The ticks of the song at a place in a lane: the grid's nearest, and the very one. */
+function ticksAt(thing: HTMLElement, clientX: number): number[] {
+    const { arrangement } = useArrangementStore.getState();
+    const { gridUnit, snapMode, viewports: { arrangement: { pxPerTick } } } = useEditingContextStore.getState();
+    const lane = thing.closest('.arrangement-lane');
+    if (!arrangement || !lane) return [];
+    const { ticksPerBeat, ticksPerBar } = timebase(arrangement);
+    const rawTick = (clientX - lane.getBoundingClientRect().left) / pxPerTick;
+    const { tick } = snapTimeline({ rawTick, gridUnitTicks: gridTicks(gridUnit, ticksPerBeat, ticksPerBar, pxPerTick), anchorTicks: [], pxPerTick, mode: snapMode });
+    return [Math.round(tick), Math.round(rawTick)];
+}
+
+const chosenIds = () => {
+    const { noteIds, clipIds } = useEditingContextStore.getState().viewports.arrangement.selection;
+    return { noteIds, clipIds };
+};
+
+/** The view goes with the hand until the button comes up. */
+function holdView(view: HTMLElement, from: Position): void {
+    let last = from;
+    const move = (event: globalThis.MouseEvent) => {
+        view.scrollLeft -= event.clientX - last.x;
+        view.scrollTop -= event.clientY - last.y;
+        last = { x: event.clientX, y: event.clientY };
+    };
+    const stop = () => {
+        delete view.dataset.held;
+        window.removeEventListener('mousemove', move);
+        window.removeEventListener('mouseup', stop);
+        window.removeEventListener('blur', stop);
+    };
+    view.dataset.held = '';
+    useEditingContextStore.setState({ followPlayhead: false });
+    window.addEventListener('mousemove', move);
+    window.addEventListener('mouseup', stop);
+    window.addEventListener('blur', stop);
+}
+
+export function useTimelineRing(scrollRef: RefObject<HTMLElement | null>): { ring: ReactNode; onMouseDown: (event: MouseEvent) => void; onContextMenu: (event: MouseEvent) => void } {
+    const [ring, setRing] = useState<OpenRing | null>(null);
+    const rings = useRef(0);
+    const gone = useCallback((id: number) => setRing((now) => (now?.id === id ? null : now)), []);
+
+    const pan = useCallback((from: Position) => { if (scrollRef.current) holdView(scrollRef.current, from); }, [scrollRef]);
+
+    /** What the hand points at is chosen, unless it is among what is. */
+    const open = useCallback((thing: HTMLElement, at: Position, by: By) => {
+        const { clipId, noteId } = thing.dataset;
+        const id = noteId ?? clipId!;
+        const context = useEditingContextStore.getState();
+        const chosen = () => chosenIds()[noteId ? 'noteIds' : 'clipIds'];
+        if (!chosen().includes(id)) context.setSelection('arrangement', noteId ? { noteIds: [id] } : { clipIds: [id] });
+        useEditingContextStore.setState({ followPlayhead: false });
+        const ticks = by === 'key' ? [editPoint()] : ticksAt(thing, at.x);
+        const tools = noteId ? noteTools(ticks) : clipTools(ticks);
+        if (!tools.length) return;
+        setRing({
+            id: ++rings.current,
+            title: thing.getAttribute('aria-label') ?? '',
+            at,
+            by,
+            tools,
+            ground: {
+                room: () => ({ x: 0, y: 0, width: window.innerWidth, height: window.innerHeight }),
+                follow: (from, moved) => {
+                    const view = scrollRef.current;
+                    const { scrollLeft = 0, scrollTop = 0 } = view ?? {};
+                    const { pxPerTick } = useEditingContextStore.getState().viewports.arrangement;
+                    const onScroll = () => moved(view && { x: from.x - (view.scrollLeft - scrollLeft), y: from.y - (view.scrollTop - scrollTop) });
+                    view?.addEventListener('scroll', onScroll);
+                    const stops = [
+                        // Zoomed, or what it is about not chosen any more: it was for another view.
+                        useEditingContextStore.subscribe((now) => (now.viewports.arrangement.pxPerTick !== pxPerTick || !chosen().includes(id)) && moved(null)),
+                        useArrangementStore.subscribe((now, was) => now.arrangement !== was.arrangement && moved(null)),
+                    ];
+                    return () => {
+                        view?.removeEventListener('scroll', onScroll);
+                        stops.forEach((stop) => stop());
+                    };
+                },
+            },
+        });
+    }, [scrollRef]);
+
+    // The menu key, about the last one chosen.
+    useBindingSet(useMemo(() => ({
+        id: 'timeline-ring',
+        scope: 'surface' as const,
+        surface: 'arrangement' as const,
+        entries: [{
+            actionId: 'arrangement.tools',
+            inherit: true,
+            run: () => {
+                const { noteIds, clipIds } = chosenIds();
+                const thing = document.querySelector<HTMLElement>(noteIds.length ? `[data-note-id="${CSS.escape(noteIds.at(-1)!)}"]` : `[data-clip-id="${CSS.escape(clipIds.at(-1) ?? '')}"]`);
+                if (!thing) return true;
+                const { left, top, width, height } = thing.getBoundingClientRect();
+                open(thing, { x: left + width / 2, y: top + height / 2 }, 'key');
+                return true;
+            },
+        }],
+    }), [open]));
+
+    return {
+        ring: ring && <ToolRing key={ring.id} ring={ring} onPast={pan} onGone={gone} />,
+        onMouseDown: (event) => {
+            if (event.button !== 2 || (event.target as Element).closest('input, select')) return;
+            event.preventDefault();
+            const at = { x: event.clientX, y: event.clientY };
+            const thing = thingUnder(event.target);
+            if (thing) open(thing, at, 'hold');
+            else if (scrollRef.current?.contains(event.target as Node)) pan(at);
+        },
+        // The mouse has opened the ring already; a finger held down opens it here.
+        onContextMenu: (event) => {
+            if ((event.target as Element).closest('input, select')) return;
+            event.preventDefault();
+            const thing = (event.nativeEvent as PointerEvent).pointerType === 'touch' && thingUnder(event.target);
+            if (thing) open(thing, { x: event.clientX, y: event.clientY }, 'press');
+        },
+    };
+}

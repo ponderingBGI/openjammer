@@ -7,6 +7,7 @@
 import { songClock, useArrangementStore } from '../store/arrangementStore';
 import { useGraphStore } from '../store/graphStore';
 import { useHistoryStore, type HistoryEntry } from '../store/historyStore';
+import { useTrackLaneViewStore } from '../store/trackLaneViewStore';
 import { useInk, type InkPlace } from '../song/ink';
 import { DEFAULT_PPQ as PPQ, timebase } from '../song/time';
 import { COUNTING_IN } from '../song/transportFrame';
@@ -34,7 +35,10 @@ export function inkPlace(now: number, countedFrom: number): InkPlace {
         if (tick >= -EARLY) return { rolling: true, tick, ticksPerMs };
     }
     // A place just pressed on the ruler counts before the engine has said it is there.
-    return { rolling: false, tick: transportPending === 'seek' ? playOriginTick : playheadTick, ticksPerMs };
+    const tick = transportPending === 'seek' ? playOriginTick : playheadTick;
+    const { inside } = useTrackLaneViewStore.getState();
+    const clip = inside && arrangement?.tracks.flatMap((track) => track.clips).find((item) => item.id === inside.clipId);
+    return { rolling: false, tick, ticksPerMs, ...(clip && tick >= clip.startTick && tick < clip.startTick + clip.lengthTick && { inside: true }) };
 }
 
 /** Whether the engine records what `keyboard` plays at `tick`: into a track that is armed, and inside the punch. */

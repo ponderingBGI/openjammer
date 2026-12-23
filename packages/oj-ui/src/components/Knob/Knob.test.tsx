@@ -392,3 +392,33 @@ describe('Knob disabled', () => {
         expect(hovered(wrap)?.hint).toBe('Knob 3 (CC74) → cutoff');
     });
 });
+
+describe('a dial a cable turns', () => {
+    it('shows what comes and takes no hand, key or wheel', () => {
+        const onChange = vi.fn();
+        const { rerender } = render(<Knob driven label="CUTOFF" min={0} max={100} value={20} defaultValue={50} onChange={onChange} />);
+        rerender(<Knob driven label="CUTOFF" min={0} max={100} value={80} defaultValue={50} onChange={onChange} />);
+        expect(now()).toBe(80);
+        drag(-60);
+        fireEvent.keyDown(dial(), { key: 'End' });
+        fireEvent.doubleClick(dial());
+        dial().focus();
+        fireEvent.wheel(dial(), { deltaY: -1 });
+        expect(onChange).not.toHaveBeenCalled();
+        expect(dial().getAttribute('aria-readonly')).toBe('true');
+    });
+
+    it('gives a little when pulled, however hard, and springs back', () => {
+        render(<Host driven />);
+        const pulled = () => Math.abs(Number.parseFloat(dial().style.translate.split(' ')[1] ?? '0'));
+        fireEvent.pointerDown(dial(), { button: 0, pointerId: 1, clientY: 300 });
+        fireEvent.pointerMove(dial(), { pointerId: 1, clientY: 280 });
+        const little = pulled();
+        fireEvent.pointerMove(dial(), { pointerId: 1, clientY: 0 });
+        expect(little).toBeGreaterThan(0);
+        expect(pulled()).toBeGreaterThan(little);
+        expect(pulled()).toBeLessThanOrEqual(5);
+        fireEvent.pointerUp(dial(), { pointerId: 1 });
+        expect(dial().style.translate).toBe('');
+    });
+});

@@ -25,11 +25,20 @@ the computer play its `keys.in` whichever card is chosen, and of several the one
 
 `packages/oj-ui/src/components/NodeShell/`, `NodeWrapper.tsx`, `src/components/Canvas/cardRoom.ts`.
 
-A card shows its name, its face and the sockets in use. One click opens it in place: every socket
-with its label, the rarely turned dials, the numbers. A cable coming near opens the sockets it
-could land in, and so does keyboard focus. One card is open at a time; the canvas slides along so
-that it stays clear of the dock, and slides back as it closes. Wires between two cards are one
-cable until one of them is open.
+A card shows its name, its face and the sockets in use. One click opens it in place: every socket,
+the rarely turned dials, the numbers. A cable coming near opens the sockets it could land in, and so
+does keyboard focus. One card is open at a time; the canvas slides along so that it stays clear of
+the transport and the dock, and slides back as it closes.
+
+**An open card says each input once.** An input the card draws a control for has its socket at that
+control (`Jack`): under a dial, before the name of a row. The list at the top holds the others, such
+as notes and sound. `src/core/faceInputs.ts` says which is which, and the control draws the socket it
+is given (`src/components/Nodes/sockets.ts`).
+
+**A dial that a cable turns, turns.** It moves with what the cable brings, its tick in the cable's
+grey. No hand can turn it: pulled at, it gives a little and springs back (`PortDial.tsx`, `Knob`'s
+`driven`). Several wires from one node go into a card as one cable, at one socket, and light the
+sockets of the dials they turn. Pulled from a dial's socket, only that wire comes.
 
 ## Going inside
 
@@ -65,13 +74,14 @@ cable until one of them is open.
 - **The empty timeline** is already the timeline, a low strip with the instrument's lane that grows
   once there is a song ([timeline.md](timeline.md)).
 - **A shut dock is `hidden` and `inert`**, so it never holds the tab order.
-- Opening a clip's piano roll raises the dock and closing it gives the height back.
+- Going inside a clip raises a low dock, and going out gives the height back.
 - Reduced motion: it arrives at once.
 
 ## The hand on the canvas
 
-`src/components/Canvas/CardRing.tsx`, `cardTools.tsx`, `ringAim.ts`, `canvasVerbs.ts`. There is
-no right-click menu.
+`src/components/Ring/` (the ring and its aim), `cardTools.tsx`, `canvasVerbs.ts`. There is no
+right-click menu. Clips and notes have the same ring, with tools of their own
+([timeline.md](timeline.md#the-right-button)).
 
 - **On a card, the right button opens a ring around the hand.** Hold and flick: the tool that
   lies that way is done as the button comes up. Press and let go: the ring stays, and any press
@@ -126,7 +136,7 @@ The topbar and the pill release focus after a pointer activation and keep it aft
   socket: what a port *may* carry is stamped on the connector, and it is exactly what the
   player needs while deciding where to drag.
 - **One roving tab stop per card, not one per port.** `Tab` walks cards; `Arrow` keys walk
-  that card's sockets. The piano roll already learned this — its notes used to be 128 stops
+  that card's sockets. The notes of a clip already learned this — its notes used to be 128 stops
   and are now one — and that is the failure mode a naive "make it all tabbable" fix would
   have reproduced on the canvas. The stop is written straight to the DOM by `NodeCanvas`
   (one `MutationObserver`), because twenty-three faceplates render their own ports and the

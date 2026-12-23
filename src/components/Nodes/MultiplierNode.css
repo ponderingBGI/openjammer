@@ -14,6 +14,7 @@
 
 .multiplier-value {
     display: flex;
+    align-items: center;
     justify-content: center;
 }
 
@@ -26,8 +27,4 @@
 .multiplier-value .oj-value-scrubber__input {
     padding: 5px 12px;
     font-size: var(--text-xl);
-}
-
-.multiplier-driven {
-    justify-content: center;
 }

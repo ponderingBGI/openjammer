@@ -6,7 +6,7 @@ export interface PitchRange {
 }
 
 const EMPTY_RANGE: PitchRange = { lo: 48, hi: 72 };
-const COLLAPSED_LANE_HEIGHT = 72;
+export const LANE_HEIGHT = 72;
 
 export function initialPitchRange(min: number, max: number): PitchRange {
     if (!Number.isFinite(min) || !Number.isFinite(max)) return EMPTY_RANGE;
@@ -21,11 +21,30 @@ export function growPitchRange(range: PitchRange, min: number, max: number): Pit
     return lo === range.lo && hi === range.hi ? range : { lo, hi };
 }
 
+/** The clip one is inside of. */
+export interface InsideClip {
+    trackId: string;
+    clipId: string;
+    /** Where in the song it was entered. */
+    atTick?: number;
+}
+
+/** A lane that shows a clip from the inside: `at` 0 it is as low as ever, `at` 1 it has all the room. */
+export interface OpenLaneClip {
+    clipId: string;
+    at: number;
+    /** The pitches one looks at; on the way in, those that show its notes. */
+    pitches?: PitchRange;
+    /** Rows for a kit, when the hand said so; else the notes and the instrument tell. */
+    drums?: boolean;
+}
+
 interface TrackLaneViewStore {
     pitchRanges: Record<string, PitchRange>;
     laneHeights: Record<string, number>;
-    previousLaneHeights: Record<string, number>;
-    expandedPianoRolls: Record<string, string>;
+    inside: InsideClip | null;
+    /** By track: the lane of the clip one is inside of, and those still on their way back. */
+    openLanes: Record<string, OpenLaneClip>;
     automationLaneByTrack: Record<string, string>;
     mixerOpen: boolean;
     headerWidth: number;
@@ -33,8 +52,10 @@ interface TrackLaneViewStore {
     setLaneHeight: (trackId: string, height: number) => void;
     setAllLaneHeights: (trackIds: readonly string[], height: number) => void;
     setHeaderWidth: (width: number) => void;
-    togglePianoRoll: (trackId: string, clipId: string) => void;
-    closePianoRoll: (trackId: string) => void;
+    enterClip: (trackId: string, clipId: string, atTick?: number) => void;
+    leaveClip: () => void;
+    /** Other pitches or rows in the clip one is inside of. */
+    lookInside: (look: Pick<OpenLaneClip, 'pitches' | 'drums'>) => void;
     showAutomationLane: (trackId: string, laneId: string | null) => void;
     toggleMixer: () => void;
 }
@@ -42,8 +63,8 @@ interface TrackLaneViewStore {
 export const useTrackLaneViewStore = create<TrackLaneViewStore>((set) => ({
     pitchRanges: {},
     laneHeights: {},
-    previousLaneHeights: {},
-    expandedPianoRolls: {},
+    inside: null,
+    openLanes: {},
     automationLaneByTrack: {},
     mixerOpen: false,
     headerWidth: 148,
@@ -64,41 +85,11 @@ export const useTrackLaneViewStore = create<TrackLaneViewStore>((set) => ({
         return { laneHeights };
     }),
     setHeaderWidth: (headerWidth) => set({ headerWidth: Math.max(120, Math.min(320, headerWidth)) }),
-    togglePianoRoll: (trackId, clipId) => set((state) => {
-        const open = state.expandedPianoRolls[trackId] === clipId;
-        const expandedPianoRolls = { ...state.expandedPianoRolls };
-        const previousLaneHeights = { ...state.previousLaneHeights };
-        if (open) {
-            delete expandedPianoRolls[trackId];
-            const restoredHeight = previousLaneHeights[trackId] ?? COLLAPSED_LANE_HEIGHT;
-            delete previousLaneHeights[trackId];
-            return {
-                expandedPianoRolls,
-                previousLaneHeights,
-                laneHeights: { ...state.laneHeights, [trackId]: restoredHeight },
-            };
-        }
-        expandedPianoRolls[trackId] = clipId;
-        if (state.expandedPianoRolls[trackId] === undefined) {
-            previousLaneHeights[trackId] = state.laneHeights[trackId] ?? COLLAPSED_LANE_HEIGHT;
-        }
-        return {
-            expandedPianoRolls,
-            previousLaneHeights,
-            laneHeights: { ...state.laneHeights, [trackId]: Math.max(220, state.laneHeights[trackId] ?? COLLAPSED_LANE_HEIGHT) },
-        };
-    }),
-    closePianoRoll: (trackId) => set((state) => {
-        const expandedPianoRolls = { ...state.expandedPianoRolls };
-        const previousLaneHeights = { ...state.previousLaneHeights };
-        delete expandedPianoRolls[trackId];
-        const restoredHeight = previousLaneHeights[trackId] ?? state.laneHeights[trackId] ?? COLLAPSED_LANE_HEIGHT;
-        delete previousLaneHeights[trackId];
-        return {
-            expandedPianoRolls,
-            previousLaneHeights,
-            laneHeights: { ...state.laneHeights, [trackId]: restoredHeight },
-        };
+    enterClip: (trackId, clipId, atTick) => set((state) => (state.inside?.clipId === clipId ? state : { inside: { trackId, clipId, atTick } })),
+    leaveClip: () => set({ inside: null }),
+    lookInside: (look) => set((state) => {
+        const lane = state.inside && state.openLanes[state.inside.trackId];
+        return lane ? { openLanes: { ...state.openLanes, [state.inside!.trackId]: { ...lane, ...look } } } : state;
     }),
     showAutomationLane: (trackId, laneId) => set((state) => {
         const automationLaneByTrack = { ...state.automationLaneByTrack };

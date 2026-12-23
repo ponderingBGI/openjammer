@@ -1,7 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import { assertAudiblePeak, decodeWav } from '../helpers/audio';
 import type { Arrangement } from '../../src/song/types';
-import { raiseTimeline } from './support';
+import { emptySquare, goInsideClip, raiseTimeline } from './support';
 import { assertCoreSongLength, CORE_PAGE, skipWithoutPageFiles, exportSong, needsPageCore, openEmptyCoreProject, pageCoreReady, showArrangement, snapshot, touchPage } from './coreSupport';
 
 /**
@@ -62,32 +62,12 @@ test('@journey J5 Offline on the core — installed PWA composes, edits, exports
     await page.evaluate(() => (window as unknown as { __openjammerE2E: { setFixture(name: string): void } }).__openjammerE2E.setFixture('paperSketch'));
     await expect(page.locator('.arrangement-clip')).toHaveCount(3);
 
-    // Compose through the repaired inline-roll pointer stream.
-    await page.locator('.arrangement-clip').first().dblclick({ position: { x: 28, y: 34 } });
-    const roll = page.locator('.piano-roll--inline');
-    await expect(roll).toBeVisible();
-    const notes = roll.locator('.piano-roll-note:not(.piano-roll-note--draw):not(.piano-roll-note--elsewhere)');
+    // Compose by hand, inside the clip.
+    const inside = await goInsideClip(page, page.locator('.arrangement-clip').first());
+    const notes = inside.locator('.piano-roll-note[data-note-id]');
     const beforeNotes = await notes.count();
-    const field = roll.locator('.piano-roll__field');
-    const fieldBox = await field.boundingBox();
-    if (!fieldBox) throw new Error('Offline piano roll has no layout box');
-    const renderedNoteBoxes = await roll
-        .locator('.piano-roll-note:not(.piano-roll-note--draw)')
-        .evaluateAll((elements) => elements.map((element) => {
-            const rect = element.getBoundingClientRect();
-            return { top: rect.top, bottom: rect.bottom };
-        }));
-    const emptyRow = (await roll.locator('.piano-roll__row').evaluateAll((elements) => (
-        elements.map((element) => {
-            const rect = element.getBoundingClientRect();
-            return { top: rect.top, bottom: rect.bottom };
-        })
-    ))).find((row) => !renderedNoteBoxes.some((note) => note.top < row.bottom && note.bottom > row.top));
-    if (!emptyRow) throw new Error('Offline piano roll has no empty pitch row for a deterministic draw gesture');
-    const drawY = (emptyRow.top + emptyRow.bottom) / 2;
-    const drawStartX = fieldBox.x + Math.min(42, fieldBox.width / 4);
-    expect(drawY).toBeGreaterThan(fieldBox.y);
-    expect(drawY).toBeLessThan(fieldBox.y + fieldBox.height);
+    const field = inside.locator('.piano-roll__field');
+    const at = await emptySquare(inside);
     await field.evaluate((element) => {
         const target = window as unknown as {
             __openjammerPointerTrace: Array<{ type: string; ctrlKey: boolean; target: string }>;
@@ -105,9 +85,9 @@ test('@journey J5 Offline on the core — installed PWA composes, edits, exports
         window.addEventListener('pointerup', record, { capture: true, once: true });
     });
     await page.keyboard.down('Control');
-    await page.mouse.move(drawStartX, drawY);
+    await page.mouse.move(at.x, at.y);
     await page.mouse.down();
-    await page.mouse.move(drawStartX + 30, drawY, { steps: 8 });
+    await page.mouse.move(at.x + 30, at.y, { steps: 8 });
     await page.mouse.up();
     await page.keyboard.up('Control');
     const pointerTrace = await page.evaluate(() => (

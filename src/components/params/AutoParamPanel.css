@@ -65,7 +65,8 @@
 }
 
 .auto-param-panel__scroll {
-    padding: 2px var(--space-sm);
+    /* The card's own padding, so its sockets stand in one line with the others. */
+    padding: 2px 14px;
 }
 
 /* Only a long table (LONG_TABLE) scrolls; a shorter one shows every row. */

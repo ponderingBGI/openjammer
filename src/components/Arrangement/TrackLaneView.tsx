@@ -1,33 +1,33 @@
-import { useCallback, useEffect, useMemo, useState, type CSSProperties, type DragEvent } from 'react';
-import { HINTS } from '../../hints';
+import { useEffect, useMemo, useState, type CSSProperties, type DragEvent } from 'react';
 import type { Arrangement, ArrangementTrack } from '../../song/types';
 import { useArrangementStore } from '../../store/arrangementStore';
-import { growPitchRange, initialPitchRange, useTrackLaneViewStore } from '../../store/trackLaneViewStore';
+import { growPitchRange, initialPitchRange, LANE_HEIGHT, useTrackLaneViewStore } from '../../store/trackLaneViewStore';
 import { shownPhrase, useInk } from '../../song/ink';
 import { laneTrack, type OpenLane } from '../../song/beginSong';
 import { ClipView } from './ClipView';
 import { EmptyTimeline } from './EmptyTimeline';
 import { InkView } from './InkView';
 import { TrackHeader } from './TrackHeader';
-import { Hint } from '@openjammer/oj-ui';
 import { useEditingContextStore } from '../../store/editingContextStore';
-import { useUiViewStore } from '../../store/uiViewStore';
-import { PianoRollLane, applyPianoRollQuantize, auditionPianoRollNote, shouldAutoDetectDrums } from '../PianoRoll';
+import { betweenPitches, fitPitches, KeyBed, openingPitches, PianoRoll, playsDrums, VELOCITY_HEIGHT } from '../PianoRoll';
 import { AutomationLaneView, AUTOMATION_LANE_HEIGHT } from './AutomationLaneView';
 import { RecordGhost } from './RecordGhost';
 import { timebase } from '../../song/time';
 import { ownPointerGesture } from './pointerGestureLifetime';
 import { useCoreLive } from '../../core/coreLiveStore';
-import { InstrumentLoader } from '../../audio/instrumentCatalog';
-import { carriesSound, dropSounds } from './soundDrop';
 import { trackTint } from './trackTint';
+import { CLIP_NAME_HEIGHT, pitchRows } from './geometry';
+import { carriesSound, dropSounds } from './soundDrop';
 
-export function TrackLaneView({ track, arrangement, pxPerTick, visibleStartTick, visibleEndTick, index = 0, blank = false, lane, keys }: {
+export function TrackLaneView({ track, arrangement, pxPerTick, visibleStartTick, visibleEndTick, laneHeight, openHeight, index = 0, blank = false, lane, keys }: {
     track: ArrangementTrack;
     arrangement: Arrangement;
     pxPerTick: number;
     visibleStartTick: number;
     visibleEndTick: number;
+    /** What it has now, and what it has with a clip open. */
+    laneHeight: number;
+    openHeight: number;
     /**
      * The track's ABSOLUTE index in the arrangement — the alternating lane tint
      * has to follow the song, not the mounted slice, or the stripes would swap
@@ -42,20 +42,16 @@ export function TrackLaneView({ track, arrangement, pxPerTick, visibleStartTick,
     keys?: string;
 }) {
     const trackId = track.id ?? track.ref;
-    const laneHeight = useTrackLaneViewStore((state) => state.laneHeights[trackId] ?? 72);
     const rememberedRange = useTrackLaneViewStore((state) => state.pitchRanges[trackId]);
     const rememberPitchRange = useTrackLaneViewStore((state) => state.rememberPitchRange);
     const selectedClipIds = useEditingContextStore((state) => state.viewports.arrangement.selection.clipIds);
     const selectedTrackIds = useEditingContextStore((state) => state.viewports.arrangement.selection.trackIds);
-    const selectedNoteIds = useEditingContextStore((state) => state.viewports.arrangement.selection.noteIds);
     const dragActive = useEditingContextStore((state) => state.dragActive);
     const activeClipDragIds = useEditingContextStore((state) => state.activeClipDragIds);
     const dropTargetId = useEditingContextStore((state) => state.clipDragPreview?.hoveredTrackId ?? null);
     const dropLocked = useEditingContextStore((state) => state.clipDragPreview?.locked === true);
-    const expandedClipId = useTrackLaneViewStore((state) => state.expandedPianoRolls[trackId]);
-    // Stable identity: `PianoRoll` memoizes its binding set on `onClose`, so a fresh
-    // closure here would unregister and re-register the whole set on every render.
-    const closeInlineRoll = useCallback(() => useTrackLaneViewStore.getState().closePianoRoll(trackId), [trackId]);
+    const open = useTrackLaneViewStore((state) => state.openLanes[trackId]);
+    const isInside = useTrackLaneViewStore((state) => state.inside?.trackId === trackId);
     const visibleAutomationId = useTrackLaneViewStore((state) => state.automationLaneByTrack[trackId]);
     const visibleAutomation = (track.automation ?? []).find((lane) => lane.id === visibleAutomationId);
     const armed = useArrangementStore((state) => state.armedTrackIds.includes(trackId));
@@ -73,10 +69,7 @@ export function TrackLaneView({ track, arrangement, pxPerTick, visibleStartTick,
     const max = drawn.reduce((value, note) => Math.max(value, note.pitch), -Infinity);
     const range = rememberedRange ? growPitchRange(rememberedRange, min, max) : initialPitchRange(min, max);
     useEffect(() => rememberPitchRange(trackId, range), [rememberPitchRange, trackId, range]);
-    const voiceNode = arrangement.graph.nodes.find((node) => node.ref === track.ref);
-    const instrument = voiceNode?.data?.instrumentId;
     const clips = track.clips.filter((clip) => (dragActive && clip.id !== undefined && activeClipDragIds.includes(clip.id)) || (clip.startTick + clip.lengthTick >= visibleStartTick && clip.startTick <= visibleEndTick));
-    const [drumMode, setDrumMode] = useState<boolean | undefined>(undefined);
     const tint = trackTint(track);
     /*
      * Soloed elsewhere: every lane that is NOT the one you are hearing drops to
@@ -90,24 +83,25 @@ export function TrackLaneView({ track, arrangement, pxPerTick, visibleStartTick,
      * `ref` is.
      */
     const faulted = useCoreLive((state) => state.plugins[track.ref]?.state === 'stopped');
-    const expandedNotes = expandedClipId ? (() => {
-        const clip = track.clips.find((item) => item.id === expandedClipId);
-        const clipSource = clip && arrangement.sources?.[clip.sourceId];
-        return clipSource?.kind === 'midi' ? clipSource.notes : [];
-    })() : [];
     /*
-     * The inline roll gets the SAME kit signals the full roll gets. It used to
-     * call `shouldAutoDetectDrums(expandedNotes)` bare while `PianoRoll` OR'd in
-     * the instrument's percussion category first — so the roll a player meets
-     * first was deciding on the weakest evidence in the system.
+     * The clip one is inside of. The lane shows the same notes all the way: from
+     * the pitches and the row height of the closed clip to those of the open one,
+     * and what else is in the lane goes along with them.
      */
-    const effectiveDrumMode = drumMode ?? shouldAutoDetectDrums(expandedNotes, {
-        instrumentIsPercussion: typeof instrument === 'string'
-            && InstrumentLoader.getDefinition(instrument)?.category === 'percussion',
-        trackName: track.name,
-        instrumentId: typeof instrument === 'string' ? instrument : undefined,
-        ppq: arrangement.ppq,
-    });
+    const openClip = open && track.clips.find((clip) => clip.id === open.clipId);
+    const openSource = openClip && arrangement.sources?.[openClip.sourceId];
+    const at = openSource?.kind === 'midi' ? open!.at : 0;
+    const drums = openSource?.kind === 'midi' && (open!.drums ?? playsDrums(arrangement, track, openSource.notes));
+    const room = openHeight - 8 - CLIP_NAME_HEIGHT - VELOCITY_HEIGHT;
+    const look = openSource?.kind === 'midi' ? fitPitches(open!.pitches ?? openingPitches(openSource.notes, room, drums), room, drums) : range;
+    const pitches = betweenPitches(range, look, at);
+    const below = 4 + (VELOCITY_HEIGHT - 4) * at;
+    const height = laneHeight - 8;
+    const { top, row } = pitchRows(pitches, height, { below });
+    // Once there, the view is the hand's: a note put in higher up does not move the others.
+    const settled = isInside && at === 1 && !open?.pitches;
+    useEffect(() => { if (settled) useTrackLaneViewStore.getState().lookInside({ pitches: look }); }, [settled, look]);
+    const held = phrase?.notes.filter((note) => note.down).map((note) => note.pitch) ?? [];
     const [soundOver, setSoundOver] = useState(false);
     const dropSound = (event: DragEvent<HTMLDivElement>) => {
         if (!carriesSound(event)) return;
@@ -119,35 +113,22 @@ export function TrackLaneView({ track, arrangement, pxPerTick, visibleStartTick,
     const ghostStart = Math.max(recordStartTick ?? 0, punch?.startTick ?? 0);
     const ghostEnd = punch?.endTick ?? Number.POSITIVE_INFINITY;
     return (
-        <div className={`arrangement-track${visibleAutomation ? ' has-automation' : ''}${selectedTrackIds.includes(trackId) ? ' is-selected' : ''}${expandedClipId ? ' has-lane-menu' : ''}${dropTargetId === trackId ? (dropLocked ? ' is-drop-invalid' : ' is-drop-target') : soundOver ? ' is-drop-target' : ''}${index % 2 === 1 ? ' is-odd' : ''}${dimmed ? ' is-dimmed' : ''}`} data-track-id={trackId} role="listitem" aria-label={track.name ?? track.ref} style={{ height: laneHeight + (visibleAutomation ? AUTOMATION_LANE_HEIGHT : 0), gridTemplateRows: visibleAutomation ? `${laneHeight}px ${AUTOMATION_LANE_HEIGHT}px` : `${laneHeight}px`, '--track-tint': tint } as CSSProperties}>
+        <div className={`arrangement-track${visibleAutomation ? ' has-automation' : ''}${selectedTrackIds.includes(trackId) ? ' is-selected' : ''}${at ? ' is-open' : ''}${dropTargetId === trackId ? (dropLocked ? ' is-drop-invalid' : ' is-drop-target') : soundOver ? ' is-drop-target' : ''}${index % 2 === 1 ? ' is-odd' : ''}${dimmed ? ' is-dimmed' : ''}`} data-track-id={trackId} role="listitem" aria-label={track.name ?? track.ref} style={{ height: laneHeight + (visibleAutomation ? AUTOMATION_LANE_HEIGHT : 0), gridTemplateRows: visibleAutomation ? `${laneHeight}px ${AUTOMATION_LANE_HEIGHT}px` : `${laneHeight}px`, '--track-tint': tint, '--open': at } as CSSProperties}>
             <TrackHeader track={track} arrangement={arrangement} laneHeight={laneHeight} automationLaneId={visibleAutomation?.id} blank={blank}>
-                {expandedClipId && <div className="arrangement-track__lane-menu">
-                    {/*
-                     * The roll resolves `undefined` to auto-detection, so the menu has
-                     * to resolve it the SAME way. Reading the raw override here made
-                     * the label say "Pitched notes" over a lane full of drum diamonds
-                     * — chrome that contradicts the thing it labels.
-                     */}
-                    <span>{effectiveDrumMode ? 'Drum rows' : 'Pitched notes'}</span>
-                    <button type="button" aria-pressed={effectiveDrumMode} onClick={() => setDrumMode(!effectiveDrumMode)}>Drums</button>
-                    <Hint {...HINTS.laneQuantize}><button className="arrangement-lane-menu__quantize" type="button" disabled={!selectedNoteIds.length} onClick={() => applyPianoRollQuantize(selectedNoteIds, 'arrangement')}>Quantize</button></Hint>
-                    <button type="button" aria-pressed={useEditingContextStore.getState().stepEntry.trackId === trackId} onClick={() => {
-                        const editing = useEditingContextStore.getState();
-                        editing.setStepEntry({ trackId: editing.stepEntry.trackId === trackId ? null : trackId, positionTick: arrangement.tracks.find((item) => (item.id ?? item.ref) === trackId)?.clips.find((clip) => clip.id === expandedClipId)?.startTick ?? 0 });
-                    }}>Step</button>
-                    <button className="arrangement-lane-menu__close" type="button" aria-label="Close piano roll" onClick={() => useTrackLaneViewStore.getState().closePianoRoll(trackId)}>⌃</button>
-                </div>}
+                {at > 0 && <KeyBed trackRef={track.ref} pitches={pitches} top={4 + top} row={row} height={height - top - below} drums={drums} at={at} held={held} />}
             </TrackHeader>
-            <div className={`arrangement-lane${track.mute ? ' is-muted' : ''}${expandedClipId ? ' has-piano-roll' : ''}`} style={{ height: laneHeight }} role="list" onPointerEnter={() => useEditingContextStore.setState({ enteredTrackId: trackId })} onDragOver={(event) => { if (!carriesSound(event)) return; event.preventDefault(); event.dataTransfer.dropEffect = 'copy'; if (!soundOver) setSoundOver(true); }} onDragLeave={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setSoundOver(false); }} onDrop={dropSound}>
-                {expandedClipId ? <PianoRollLane trackId={trackId} clipId={expandedClipId} pxPerTick={pxPerTick} leftTick={visibleStartTick} height={220} drumMode={drumMode} onDrumModeChange={setDrumMode} onClose={closeInlineRoll} onOpenSurface={() => {
-                    const arrangementViewport = useEditingContextStore.getState().viewports.arrangement;
-                    useEditingContextStore.getState().setViewport('pianoroll', { pxPerTick: arrangementViewport.pxPerTick, leftTick: arrangementViewport.leftTick });
-                    useEditingContextStore.getState().setSelection('pianoroll', { clipIds: [expandedClipId] });
-                    useUiViewStore.getState().openPianoRoll(expandedClipId);
-                }} onQuantize={applyPianoRollQuantize} onAudition={(pitch, velocity, phase, token) => auditionPianoRollNote(track.ref, pitch, velocity, phase, token)} /> : clips.map((clip) => {
+            <div className={`arrangement-lane${track.mute ? ' is-muted' : ''}`} style={{ height: laneHeight }} role="list" onPointerEnter={() => useEditingContextStore.setState({ enteredTrackId: trackId })} onDragOver={(event) => { if (!carriesSound(event)) return; event.preventDefault(); event.dataTransfer.dropEffect = 'copy'; if (!soundOver) setSoundOver(true); }} onDragLeave={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setSoundOver(false); }} onDrop={dropSound}>
+                {openSource?.kind === 'midi' && <div role="listitem" className="arrangement-lane__open">
+                    <PianoRoll
+                        key={openClip!.id} arrangement={arrangement} track={track} clip={openClip as typeof openClip & { id: string }} source={openSource} pxPerTick={pxPerTick}
+                        height={height} top={top} row={row} pitches={pitches} drums={drums} at={at} active={isInside} visibleStartTick={visibleStartTick} visibleEndTick={visibleEndTick}
+                    />
+                </div>}
+                {clips.map((clip) => {
+                    if (openSource && clip === openClip) return null;
                     const source = arrangement.sources?.[clip.sourceId];
                     const takeCount = track.clips.filter((item) => item.startTick < clip.startTick + clip.lengthTick && clip.startTick < item.startTick + item.lengthTick && (item.layerIndex !== undefined || clip.layerIndex !== undefined)).length;
-                    return source && clip.id ? <ClipView key={clip.id} clip={clip} source={source} trackName={track.name ?? track.ref} trackId={trackId} range={range} pxPerTick={pxPerTick} laneHeight={laneHeight} timebase={timebase(arrangement)} selected={selectedClipIds.includes(clip.id)} faulted={faulted} takeCount={takeCount} onDoubleClick={source.kind === 'midi' ? () => useTrackLaneViewStore.getState().togglePianoRoll(trackId, clip.id!) : undefined} onSelect={(event, phase) => {
+                    return source && clip.id ? <ClipView key={clip.id} clip={clip} source={source} trackName={track.name ?? track.ref} trackId={trackId} range={pitches} below={below} beside={at > 0} pxPerTick={pxPerTick} laneHeight={laneHeight} timebase={timebase(arrangement)} selected={selectedClipIds.includes(clip.id)} faulted={faulted} takeCount={takeCount} onEnter={source.kind === 'midi' ? (atTick) => useTrackLaneViewStore.getState().enterClip(trackId, clip.id!, atTick) : at > 0 ? () => useTrackLaneViewStore.getState().leaveClip() : undefined} onSelect={(event, phase) => {
                         event.stopPropagation();
                         const context = useEditingContextStore.getState();
                         if (phase === 'press') context.beginSelectionOp('arrangement');
@@ -169,11 +150,11 @@ export function TrackLaneView({ track, arrangement, pxPerTick, visibleStartTick,
                     }} /> : null;
                 })}
                 {blank && <EmptyTimeline lane={lane} pxPerTick={pxPerTick} ticksPerBar={timebase(arrangement).ticksPerBar} />}
-                {phrase && !expandedClipId && <InkView key={phrase.id} phrase={phrase} on={blank ? lane! : trackId} track={track} pxPerTick={pxPerTick} ticksPerBar={timebase(arrangement).ticksPerBar} laneHeight={laneHeight} range={range} />}
-                {!expandedClipId && isRecording && armed && binding && recordStartTick !== null && <RecordGhost node={binding.node} startTick={ghostStart} endTick={ghostEnd} pxPerTick={pxPerTick} laneHeight={laneHeight} notes={ghostNotes} pitchRange={range} />}
+                {phrase && <InkView key={phrase.id} phrase={phrase} on={blank ? lane! : trackId} track={track} pxPerTick={pxPerTick} ticksPerBar={timebase(arrangement).ticksPerBar} laneHeight={laneHeight} pitches={pitches} below={below} inside={at > 0} />}
+                {isRecording && armed && binding && recordStartTick !== null && <RecordGhost node={binding.node} startTick={ghostStart} endTick={ghostEnd} pxPerTick={pxPerTick} laneHeight={laneHeight} notes={ghostNotes} pitchRange={pitches} below={below} />}
             </div>
             {visibleAutomation && <AutomationLaneView arrangement={arrangement} track={track} lane={visibleAutomation} pxPerTick={pxPerTick} />}
-            <div className="arrangement-lane__resize" role="separator" aria-orientation="horizontal" aria-label={`Resize ${track.name ?? track.ref} lane`} tabIndex={0} style={{ top: laneHeight - 5 }} onDoubleClick={() => { const view = useTrackLaneViewStore.getState(); view.setLaneHeight(trackId, view.expandedPianoRolls[trackId] ? 220 : 72); }} onPointerDown={(event) => { if (event.button !== 0) return; event.stopPropagation(); const startY = event.clientY; const before = laneHeight; const all = event.altKey; const ids = arrangement.tracks.map((item) => item.id ?? item.ref); const cleanup = ownPointerGesture(event.pointerId, { move(move) { const next = before + move.clientY - startY; const view = useTrackLaneViewStore.getState(); if (all) view.setAllLaneHeights(ids, next); else view.setLaneHeight(trackId, next); }, commit() { cleanup(); }, abort() { const view = useTrackLaneViewStore.getState(); if (all) view.setAllLaneHeights(ids, before); else view.setLaneHeight(trackId, before); cleanup(); } }); try { event.currentTarget.setPointerCapture(event.pointerId); } catch { /* Window listeners own completion. */ } }} />
+            {!at && <div className="arrangement-lane__resize" role="separator" aria-orientation="horizontal" aria-label={`Resize ${track.name ?? track.ref} lane`} tabIndex={0} style={{ top: laneHeight - 5 }} onDoubleClick={() => useTrackLaneViewStore.getState().setLaneHeight(trackId, LANE_HEIGHT)} onPointerDown={(event) => { if (event.button !== 0) return; event.stopPropagation(); const startY = event.clientY; const before = laneHeight; const all = event.altKey; const ids = arrangement.tracks.map((item) => item.id ?? item.ref); const cleanup = ownPointerGesture(event.pointerId, { move(move) { const next = before + move.clientY - startY; const view = useTrackLaneViewStore.getState(); if (all) view.setAllLaneHeights(ids, next); else view.setLaneHeight(trackId, next); }, commit() { cleanup(); }, abort() { const view = useTrackLaneViewStore.getState(); if (all) view.setAllLaneHeights(ids, before); else view.setLaneHeight(trackId, before); cleanup(); } }); try { event.currentTarget.setPointerCapture(event.pointerId); } catch { /* Window listeners own completion. */ } }} />}
         </div>
     );
 }

@@ -53,7 +53,7 @@ const SURFACE_FILTERS: { value: SurfaceFilter; label: string }[] = [
     { value: 'global', label: 'Global' },
     { value: 'canvas', label: 'Canvas' },
     { value: 'arrangement', label: 'Arrangement' },
-    { value: 'pianoroll', label: 'Piano roll' },
+    { value: 'pianoroll', label: 'Inside a clip' },
 ];
 
 /** Where an action lives, as the one word shown on its group chip. */
@@ -67,7 +67,7 @@ const SURFACE_LABEL: Record<SurfaceFilter, string> = {
     global: 'Everywhere',
     canvas: 'Canvas',
     arrangement: 'Arrangement',
-    pianoroll: 'Piano roll',
+    pianoroll: 'Inside a clip',
 };
 
 /** A revert glyph — a counter-clockwise arrow, drawn rather than typed. */

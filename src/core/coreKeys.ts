@@ -36,6 +36,7 @@ import { useAudioStore } from '../store/audioStore';
 import { matchesKeyCombo, useKeybindingsStore, type KeyCombo } from '../store/keybindingsStore';
 import { useArrangementStore } from '../store/arrangementStore';
 import { useEditingContextStore } from '../store/editingContextStore';
+import { useTrackLaneViewStore } from '../store/trackLaneViewStore';
 import { useUiViewStore } from '../store/uiViewStore';
 import { FIRST_KEYS_MODE, holdOf, keyOfHold, keysOfHolds, LAST_KEYS_MODE, nextHolds, nodeOfMode } from './keysModes';
 
@@ -247,12 +248,12 @@ export function togglePlaying(node: string): void {
     useCoreKeys.setState({ playing });
 }
 
-/** Whether the letters are the timeline's tools: something in it is chosen, or a clip is open in its editor. */
+/** Whether the letters are the timeline's tools: something in it is chosen, or one is inside a clip. */
 function toolsInHand(): boolean {
     const { surface } = useUiViewStore.getState();
     if (surface !== 'arrangement') return surface !== 'canvas';
     const { clipIds, noteIds, sectionIds, timeRange } = useEditingContextStore.getState().viewports.arrangement.selection;
-    return clipIds.length > 0 || noteIds.length > 0 || sectionIds.length > 0 || timeRange !== null;
+    return useTrackLaneViewStore.getState().inside !== null || clipIds.length > 0 || noteIds.length > 0 || sectionIds.length > 0 || timeRange !== null;
 }
 
 /**
@@ -312,7 +313,7 @@ export function doorsNow(selected: ReadonlySet<string>, kindOf: (id: string) => 
 function typing(event: KeyboardEvent): boolean {
     const element = event.target as HTMLElement | null;
     if (!element || typeof element.closest !== 'function') return false;
-    return Boolean(element.closest('input, textarea, select, [contenteditable=""], [contenteditable="true"], [role="dialog"], [role="combobox"], [role="listbox"], [role="menu"]:not(.card-ring)'));
+    return Boolean(element.closest('input, textarea, select, [contenteditable=""], [contenteditable="true"], [role="dialog"], [role="combobox"], [role="listbox"], [role="menu"]:not(.tool-ring)'));
 }
 
 /** Enter, Space and Esc answer a dropped file that has the focus (`AddonAsks`); the letters still play. */
