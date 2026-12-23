@@ -55,7 +55,7 @@ import type { CoreAnswer, CoreSession } from './CoreSession';
 import { cloneDoc, EDIT_LINES_AHEAD, emptyDoc, formatNumber, parseConst, quoteText, songOpGroups, splitRef, type CoreConst, type CoreDoc, type CoreNode, type Kind } from './protocol';
 import { backstage, isGroupNode, isSoundTrack, TRACK_KIND } from './backstage';
 import { groupLines } from './trackGroups';
-import { isGroup } from '../song/groups';
+import { isGroup, removeTracks } from '../song/groups';
 import { AUDIO_IN_KIND } from './nodeKeys';
 import { givenToNew, handedOn } from './keyboardInHand';
 import { notesInto, notesReach, playedBy, wiresOut } from './passes';
@@ -1039,7 +1039,8 @@ export function takeOutTracks(patch: CoreDoc, cards: readonly string[]): Set<str
         for (const card of own) taken.add(card);
         return own.length > 0;
     });
-    if (tracks.length) useArrangementStore.getState().apply(tracks.map((track) => ({ kind: 'removeTrack', trackId: trackOf(track) })));
+    const { arrangement, apply } = useArrangementStore.getState();
+    if (arrangement && tracks.length) apply(removeTracks(arrangement, tracks.map(trackOf)));
     return taken;
 }
 

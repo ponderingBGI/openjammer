@@ -150,6 +150,8 @@ export const keybindingActions: KeybindingAction[] = [
     { id: 'arrangement.delete', label: 'Delete Arrangement Selection', category: 'Arrangement', defaultBinding: { key: 'Delete' }, scope: 'surface', surface: 'arrangement' },
     { id: 'arrangement.deleteBackspace', label: 'Delete Arrangement Selection (Backspace)', category: 'Arrangement', defaultBinding: { key: 'Backspace' }, scope: 'surface', surface: 'arrangement' },
     { id: 'arrangement.zoomToSelection', label: 'Zoom to Arrangement Selection', category: 'Arrangement', defaultBinding: { key: 'z', shift: true }, scope: 'surface', surface: 'arrangement' },
+    { id: 'arrangement.group', label: 'Group Tracks', category: 'Arrangement', defaultBinding: { key: 'g', ctrl: true }, scope: 'surface', surface: 'arrangement' },
+    { id: 'arrangement.ungroup', label: 'Ungroup Tracks', category: 'Arrangement', defaultBinding: { key: 'g', ctrl: true, shift: true }, scope: 'surface', surface: 'arrangement' },
     { id: 'arrangement.duplicate', label: 'Duplicate Clips', category: 'Arrangement', defaultBinding: { key: 'd', ctrl: true }, scope: 'surface', surface: 'arrangement' },
     { id: 'arrangement.nudgeLeft', label: 'Nudge Clips Left', category: 'Arrangement', defaultBinding: { key: 'ArrowLeft' }, scope: 'surface', surface: 'arrangement' },
     { id: 'arrangement.nudgeRight', label: 'Nudge Clips Right', category: 'Arrangement', defaultBinding: { key: 'ArrowRight' }, scope: 'surface', surface: 'arrangement' },
@@ -175,7 +177,7 @@ export const keybindingActions: KeybindingAction[] = [
     // trivia. `keybindingsCatalogue.test.ts` fails if a registered id is missing.
 
     // Arrangement - editing and navigation
-    { id: 'arrangement.enter', label: 'Go Inside the Selected Clip, or Out', category: 'Arrangement', defaultBinding: { key: 'e' }, scope: 'surface', surface: 'arrangement' },
+    { id: 'arrangement.enter', label: 'Go Inside the Selected Clip or Group, or Out', category: 'Arrangement', defaultBinding: { key: 'e' }, scope: 'surface', surface: 'arrangement' },
     { id: 'arrangement.exit', label: 'Leave the Clip, or the Timeline', category: 'Arrangement', defaultBinding: { key: 'q' }, scope: 'surface', surface: 'arrangement' },
     { id: 'arrangement.selectAll', label: 'Select All Clips', category: 'Arrangement', defaultBinding: { key: 'a', ctrl: true }, scope: 'surface', surface: 'arrangement' },
     { id: 'arrangement.muteClips', label: 'Mute Selected Clips', category: 'Arrangement', defaultBinding: { key: '0' }, scope: 'surface', surface: 'arrangement' },
