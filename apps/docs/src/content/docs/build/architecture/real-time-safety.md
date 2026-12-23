@@ -28,6 +28,6 @@ A loop of wires is refused when the patch is compiled, so the order of work is a
 
 ## The same samples each time
 
-A patch rendered twice gives the same bytes. CI checks this on Windows, on macOS with Apple silicon and on Linux.
+A patch rendered twice gives the same bytes. CI checks this on Windows and on macOS with Apple silicon, and the engine's tests check it on Linux. The engine's own maths goes through the `libm` crate, not the system's, because systems round differently; `clippy.toml` refuses the others.
 
 The full text: [What the engine guarantees](https://github.com/PonderingBGI/openjammer/blob/main/core/README.md#what-the-engine-guarantees).
