@@ -157,7 +157,7 @@ export function whyNoMusic(ops: readonly MusicOp[], after: CoreDoc, kinds: Reado
 
 const playersOf = (patch: CoreDoc, kinds: ReadonlyMap<string, Kind>, chosen?: ChosenInSong): Players => ({
     chosen, kindOf: (node) => patch.nodes.get(node)?.kind,
-    whyNot: (node) => whyNoTrack(patch, node, kinds), taken: (id) => patch.nodes.has(id),
+    whyNot: (node) => whyNoTrack(patch, node, kinds), instruments: () => [...patch.nodes.keys()].filter((node) => !whyNoTrack(patch, node, kinds)), taken: (id) => patch.nodes.has(id),
     whyNoLane: (node, port, values) => whyNoLane(patch, kinds, node, port, values),
     reaches: (track, node) => track.ref === node || coreTrackParams(patch, kinds, track).some(({ ref }) => ref.startsWith(`${node}.`)),
 });

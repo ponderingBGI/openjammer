@@ -70,3 +70,10 @@ test("a DJ's bass is pulled out on the picture", async ({ page }) => {
     await page.keyboard.press('ControlOrMeta+z');
     await expect.poll(() => loudness(page)).toBeGreaterThan(0.05);
 });
+
+test('the song takes the bass out over a bar, in a set that had no track', async ({ page }) => {
+    expect(await edit(page, 'node deck audio.sine freq=60\nnode eq audio.isolator\nwire deck.audio -> eq.audio\nwire eq.audio -> out.audio')).toBe('');
+    await expect.poll(() => loudness(page)).toBeGreaterThan(0.05);
+    expect(await edit(page, 'automate eq.low 1=1 2=0\nplay 1')).toBe('');
+    await expect.poll(() => loudness(page), { timeout: 10_000 }).toBeLessThan(0.005);
+});
