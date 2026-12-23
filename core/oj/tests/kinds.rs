@@ -616,6 +616,37 @@ fn maths_on_values_gives_exact_numbers_and_stays_finite() {
 }
 
 #[test]
+fn a_morph_takes_every_number_from_one_end_to_the_other() {
+    let scratch = Scratch::new("morph");
+    let with = |sets: &str| {
+        format!(
+            "node m ctl.morph a1=200 b1=3200 a2=200 b2=3200 a3=1 b3=-1 a16=0 b16=8 log=32774 {sets}\nnode look ctl.probe\n\
+             wire m.v1 -> look.a\nwire m.v2 -> look.b\nwire m.v3 -> look.c\nwire m.v16 -> look.d\n"
+        )
+    };
+    assert_eq!(scratch.probe(&with("at=0")), [200.0, 200.0, 1.0, 0.0]);
+    assert_eq!(scratch.probe(&with("at=1")), [3200.0, 3200.0, -1.0, 8.0]);
+    // The second goes by equal ratios: two of its four octaves. The third and
+    // the last are told to as well, and cannot.
+    let [straight, ratio, down, last] = scratch.probe(&with("at=0.5"));
+    assert_eq!([straight, down, last], [1700.0, 0.0, 4.0]);
+    assert!((ratio - 800.0).abs() < 1e-3, "{ratio}");
+}
+
+#[test]
+fn a_morph_glides_as_long_as_it_is_told() {
+    let scratch = Scratch::new("glide");
+    let patch = "node jump test.step at=0.1 low=0 high=1\nnode slow ctl.morph glide=1 b1=10\nnode fast ctl.morph glide=0 b1=10\n\
+                 node look ctl.probe\nwire jump.value -> slow.at\nwire jump.value -> fast.at\n\
+                 wire slow.v1 -> look.a\nwire fast.v1 -> look.b\nwire slow.now -> look.c\n";
+    let [slow, fast, now, _] = scratch.probe_after(patch, "0.6");
+    assert_eq!(fast, 10.0);
+    assert!((slow - 5.0).abs() < 0.3, "{slow}");
+    assert!((now - slow / 10.0).abs() < 1e-5, "{now}");
+    assert_eq!(scratch.probe_after(patch, "1.3")[0], 10.0);
+}
+
+#[test]
 fn a_level_moves_from_low_to_high_with_how_loud_a_sound_is() {
     let scratch = Scratch::new("level");
     let patch = "node none test.dc v=0\nnode soft test.dc v=0.25\nnode loud test.dc v=1\nnode wild test.wild\n\

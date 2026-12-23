@@ -63,6 +63,13 @@ grey. No hand can turn it: pulled at, it gives a little and springs back (`PortD
 `driven`). Several wires from one node go into a card as one cable, at one socket, and light the
 sockets of the dials they turn. Pulled from a dial's socket, only that wire comes.
 
+**One fader turns many dials between two moods** (`ctl.morph`, `MorphFader.tsx`, `src/core/morph.ts`).
+Added, it stands on the right and listens: a dial turned anywhere on the canvas joins it, and is on the
+left what it was and on the right what it was turned to. The card draws a line for each dial from one
+to the other. Sliding the fader ends the listening, so that on stage a turned dial is only a turned
+dial; the plus at an end goes there and listens again. A dial that joined is still the hand's: it goes
+where it is put, and the end the fader is nearer to gives way. Its cable is pulled out like any other.
+
 **A control is what it is.** What is on or off is a switch, what chooses shows its choices, what counts
 goes by ones, and only an amount between two ends is a dial ([node-standards.md](node-standards.md)).
 A switch that was flipped leaves the computer's keys to the instrument.

@@ -63,6 +63,8 @@ import { goesOnAWire, kindActions } from './kindActions';
 import { attachKeyboardInHand, handedOn } from './keyboardInHand';
 import { closedLines } from './passes';
 import { firstSets, playsAtOnce } from './playsAtOnce';
+import { asHeld, MORPH_KIND, morphLines, morphWire } from './morph';
+import { listenWith, useListening } from './morphStore';
 import { instrumentActions } from './kindWords';
 import { corePortName } from './nodeKeys';
 import {
@@ -79,6 +81,7 @@ import {
     keepUnchanged,
     moveLines,
     nodeSize,
+    numberOf,
     restingSize,
     takeCopy,
     swapLines,
@@ -601,7 +604,10 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
         const place = size ? placeInSight(size, holder, ctx?.point) : ctx?.point;
         const id = joined ?? await binding.addKind(kind, place, sets ?? firstSets(kind));
         if (!joined && id && size && place && viewed() === holder) stepBackFor({ ...place, ...size });
-        if (id && !detached) store.setState({ selectedNodeIds: new Set([id]), selectedConnectionIds: new Set() });
+        if (!id || detached) return;
+        store.setState({ selectedNodeIds: new Set([id]), selectedConnectionIds: new Set() });
+        // A new fader stands at its right end (`firstSets`) and takes the next dials that are turned.
+        if (kind === MORPH_KIND) listenWith({ node: id, end: 'b' });
     };
     /** Add it with its cables in one step; null when it has none to be given. */
     const addJoined = async (kind: string, holder: string | null, ctx?: ActionCtx, sets?: ReadonlyMap<string, number>): Promise<string | null> => {
@@ -1272,7 +1278,12 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
                 if (!Object.keys(fields).length) return;
             }
             const shown = overlayOf(key);
-            const asked = dataLines(level.model, shown, local, fields);
+            // A dial that a fader holds or listens to sets the fader (`morph.ts`), from where the fader is now.
+            const { listening } = useListening.getState();
+            const ear = listening && options?.record !== false && splitStoreId(listening.node).holder === level.holder ? { ...listening, node: splitStoreId(listening.node).local } : null;
+            const faderAt = (now: Scope) => (fader: string) => Number(hub.get(`${now.prefix}${fader}.now`) ?? numberOf(now.model, undefined, fader, 'at'));
+            const held = asHeld(level.model, local, faderAt(level));
+            const asked = dataLines(held, shown, local, fields);
             if ('refused' in asked) {
                 refuse(asked.refused, nodeId);
                 return;
@@ -1289,14 +1300,18 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
             const build = () => {
                 const now = scope(level.holder);
                 if (!now) return [];
-                const lines = dataLines(now.model, { ...shown, sets: new Map() }, local, fields);
-                return 'refused' in lines ? [] : scopedLines(now.kind, lines.lines);
+                const wanted = dataLines(asHeld(now.model, local, faderAt(now)), { ...shown, sets: new Map() }, local, fields);
+                const lines = 'refused' in wanted ? [] : morphLines(now.model, wanted.lines, ear, faderAt(now));
+                if (!('refused' in lines)) return scopedLines(now.kind, lines);
+                refuse(lines.refused, nodeId);
+                return [];
             };
             enqueue({
                 build,
                 record: options?.record !== false,
                 ...(swap ? {} : { key: `set:${key}:${local}:${sets.sort().join(',')}` }),
                 sets,
+                together: ear !== null,
                 label: swap ? 'Change node' : 'Set value',
             });
         },
@@ -1354,7 +1369,9 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
                 pulled.push(...tidyLines(patch, pulled));
                 const taken = new Set([...reservedOf(levelOf(level)), ...patch.nodes.keys()]);
                 // A control of a device brings the range of what it now turns along with its cable.
-                const wire = controlWire(level.model, controlsOf(level.model, source.local), useDevices.getState().first[sourceNodeId] ?? -1, from, to);
+                const control = controlWire(level.model, controlsOf(level.model, source.local), useDevices.getState().first[sourceNodeId] ?? -1, from, to);
+                // And one of a fader between two moods what that holds.
+                const wire = control.from === from && !control.lines.length ? morphWire({ ...level.model, patch: patchAfter(patch, pulled) }, from, to) : control;
                 const joined = connectLines({ ...level.model, patch: patchAfter(patch, pulled) }, wire.from, to, taken);
                 // Where the cable's own wire ends: in the socket, or in what adds it to those that are there.
                 const end = joined.map((line) => line.split(' -> ')).find(([start]) => start === `wire ${wire.from}`)?.[1];

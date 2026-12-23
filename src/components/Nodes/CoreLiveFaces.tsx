@@ -56,6 +56,7 @@ import { LyricsPanel } from './CoreLyrics';
 import { TunerPanel } from './CoreTuner';
 import { DrumKit } from './drawn/DrumKit';
 import { LoopRing } from './drawn/LoopRing';
+import { MorphFader } from './drawn/MorphFader';
 import { StepGrid } from './drawn/StepGrid';
 import { SoundPicture } from './drawn/SoundPicture';
 import { VideoInPanel, VideoOutPanel } from './CoreVideo';
@@ -548,6 +549,8 @@ export function CoreLivePanel({ kind, node, plugin = false, socket, sockets }: {
             return <DrumKit node={node} />;
         case 'note.steps':
             return <StepGrid node={node} />;
+        case 'ctl.morph':
+            return <MorphFader node={node} />;
         case 'audio.sampler':
             return <SamplerPanel node={node}><VoicesPanel node={node} kind={kind} /></SamplerPanel>;
         case 'audio.voice':

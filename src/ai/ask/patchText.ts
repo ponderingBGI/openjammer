@@ -18,6 +18,7 @@ import { deleteLines, emptyOverlay, freeName, givenName, moveLines, restingSize,
 import { afterStrip, backstage, throughCables, throughTrack } from '../../core/backstage';
 import { JOINT_KINDS, patchAfter, tidyLines, wireLines, wiresInto } from '../../core/joins';
 import { restSockets } from '../../core/restSockets';
+import { placeOfCable } from '../../core/morph';
 import { BELOW, freePlace, type CardBox, type CardSize } from '../../utils/spawnPlacement';
 import { colourOfHex } from '../../core/colourLight';
 import { formatNumber, parseOp, printOp, quoteText, splitRef, type CoreDoc, type CoreOp, type Kind, type KindPort } from '../../core/protocol';
@@ -482,7 +483,7 @@ function socketsSeen(model: CoreModel, patch: CoreDoc): (id: string) => { in: Re
     const note = (side: 'in' | 'out', ref: string, other: string) => {
         const [id, port] = splitRef(ref);
         const ports = ends[side].get(id) ?? new Map<string, Set<string>>();
-        ends[side].set(id, ports.set(port, (ports.get(port) ?? new Set()).add(splitRef(other)[0])));
+        ends[side].set(id, ports.set(port, (ports.get(port) ?? new Set()).add(placeOfCable(patch.nodes.get(id)?.kind, port, splitRef(other)[0]))));
     };
     for (const { from, to } of cablesSeen(patch)) {
         note('in', to, from);

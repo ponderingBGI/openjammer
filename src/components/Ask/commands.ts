@@ -24,7 +24,7 @@ const MOST = 5;
 const SHELF = [
     ...['keys.in', 'audio.poly'].map(kindActionId), instrumentActionId(1), kindActionId('audio.drums'),
     ...['audio.sampler', 'audio.in', 'audio.looper', 'note.steps'].map(kindActionId),
-    ...['audio.filter', 'audio.distortion', 'audio.delay', 'audio.reverb'].map(kindActionId),
+    ...['audio.filter', 'audio.distortion', 'audio.delay', 'audio.reverb', 'ctl.morph'].map(kindActionId),
 ];
 
 /** How many that would be fetched first are shown with them, from how many letters on. */

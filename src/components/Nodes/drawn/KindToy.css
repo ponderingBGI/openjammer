@@ -40,6 +40,9 @@
 .kind-toy .kind-toy__ring { stroke: var(--border-strong); }
 .kind-toy .kind-toy__cone { fill: color-mix(in oklab, var(--audio-connection) calc(var(--lit) * 35%), var(--bg-tertiary)); stroke: var(--border-strong); }
 
+.kind-toy .kind-toy__turned { stroke: var(--control-connection); stroke-width: 2; }
+.kind-toy .kind-toy__handle { fill: var(--text-secondary); }
+
 /* ---- a card with its sockets ---- */
 .kind-toy .kind-toy__card { fill: var(--bg-node); stroke: var(--border-strong); }
 .kind-toy .kind-toy__audio { fill: var(--audio-connection); }

@@ -59,6 +59,7 @@ const WORDS: Readonly<Record<string, string>> = {
     'note.range': 'split, split keyboard, keyboard split, zone, octave, octave up, octave down, transpose, capo, pitch up, pitch down',
     'ctl.transport': 'tempo, bpm, clock, metronome',
     'ctl.scale': 'scale, map',
+    'ctl.morph': 'fader, two moods, scenes, scene, crossfader, snapshot, macro, transition, octatrack',
     'ctl.lfo': 'modulation, wobble',
     'ctl.pulse': 'beat, trigger',
     'picture.file': 'picture, image, jpg, png',

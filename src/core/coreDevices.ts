@@ -36,6 +36,7 @@ import { useCoreRuntime } from './coreRuntime';
 import { songId } from './coreSongNotes';
 import { inWebCore } from './coreSwitch';
 import { arriveLines, takeDials, textOf } from './deviceEdits';
+import { morphAt } from './morph';
 import { emptyOverlay, type CoreModel } from './projection';
 import { quoteText, type CoreDoc } from './protocol';
 
@@ -443,6 +444,12 @@ export function attachDevices(binding: CoreGraphBinding): () => void {
 /** The controls a `midi.in` of a level has: what the library and touching it said of the device it hears. */
 export function controlsOf(model: CoreModel, id: string): readonly Control[] {
     return faceFor(useDevices.getState(), textOf(model, id, 'name'))?.controls ?? [];
+}
+
+/** The output that turns an input for a fader between two moods, by its store id: there the hand turns the dial, and the fader keeps it (`morph.ts`). */
+export function heldBy(binding: CoreGraphBinding, node: string, from: string): string | null {
+    const level = scopeOf(binding.model(), binding.session.insides, splitStoreId(node).holder);
+    return level && morphAt(level.model, from) ? `${level.prefix}${from}` : null;
 }
 
 /** What turns an input when a control of a device does, read off the wire into it: `null` where none does. */

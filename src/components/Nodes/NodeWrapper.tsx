@@ -55,6 +55,8 @@ import { useCoreRuntime } from '../../core/coreRuntime';
 import { coreParts } from '../../core/coreParts';
 import { useCoreWritten } from '../../core/coreWritten';
 import { inputShown } from '../../core/shownInputs';
+import { portWords } from '../../core/portWords';
+import { isMorphPlace, MORPH_KIND, placeOfCable } from '../../core/morph';
 import { SocketContext } from './sockets';
 import { generatorOf, JOB_OUTPUTS } from '../../core/corePictures';
 
@@ -196,7 +198,7 @@ export const NodeWrapper = memo(function NodeWrapper({ node }: NodeWrapperProps)
         const ends = { in: new Map<string, Set<string>>(), out: new Map<string, Set<string>>() };
         const note = (side: 'in' | 'out', port: string, other: string) => ends[side].set(port, (ends[side].get(port) ?? new Set()).add(other));
         connections.forEach((conn) => {
-            if (conn.sourceNodeId === node.id) note('out', conn.sourcePortId, conn.targetNodeId);
+            if (conn.sourceNodeId === node.id) note('out', conn.sourcePortId, placeOfCable(coreKind?.id, conn.sourcePortId, conn.targetNodeId));
             if (conn.targetNodeId === node.id) note('in', conn.targetPortId, conn.sourceNodeId);
         });
         const [ins, outs] = (['in', 'out'] as const).map((side) => {
@@ -475,6 +477,7 @@ export const NodeWrapper = memo(function NodeWrapper({ node }: NodeWrapperProps)
     const onFace = (portId: string) => {
         // A wired input always shows, and every input while a wire is dragged, so one can be wired before it is of use.
         if (hasConnection(portId)) return true;
+        if (isMorphPlace(coreKind?.id, portId)) return false;
         const takesIt = !pictureWire || coreKind?.in.find((port) => port.name === portId)?.type === 'picture';
         if ((!isConnecting || !takesIt) && !inputOfUse(portId)) return false;
         if (!faceParams || !coreKind) return true;
@@ -502,8 +505,13 @@ export const NodeWrapper = memo(function NodeWrapper({ node }: NodeWrapperProps)
         useGraphStore.getState().nodes.get(from.nodeId)?.ports.find((port) => port.id === from.portId)?.direction === 'input');
     // What a device's own controls send starts at the control, on its drawing (`DeviceFace.tsx`).
     const onDevice = (portId: string) => isMappedOutput(coreKind?.id, portId) || (drawnOutputs.has(portId) && coreKind?.id === 'midi.in');
-    const outputOnFace = (portId: string) => wireFromInput || hasConnection(portId) || outputShownAtRest(coreKind?.id, corePortName(portId), coreKind?.clock === 'job');
+    // A fader between two moods has one free output to end on, not sixteen.
+    const freeOutput = coreKind?.id === MORPH_KIND ? node.ports.find((port) => isMorphPlace(MORPH_KIND, port.id) && port.direction === 'output' && !hasConnection(port.id))?.id : undefined;
+    const outputOnFace = (portId: string) => (isMorphPlace(coreKind?.id, portId) ? wireFromInput && portId === freeOutput : wireFromInput) || hasConnection(portId) || outputShownAtRest(coreKind?.id, corePortName(portId), coreKind?.clock === 'job');
     const outputPorts = node.ports.filter(p => p.direction === 'output' && !onPictureRow(p.id) && !onDevice(p.id) && outputOnFace(p.id));
+    // An output of such a fader is called what the dial it turns is.
+    const turnedBy = coreKind?.id === MORPH_KIND ? new Map([...connections.values()].flatMap((conn) => (conn.sourceNodeId === node.id ? [[conn.sourcePortId, portWords(conn.targetPortId)] as const] : []))) : undefined;
+    const outputSocket = (port: GraphNode['ports'][number]) => renderPort({ ...port, name: turnedBy?.get(port.id) ?? port.name }, 'output');
     // The outputs the old app bundled (a keyboard's rows), picked up as one from a handle under the sockets.
     const cableParts = coreKind ? coreParts()?.cables : undefined;
     const bundled = cableParts && coreKind ? cableParts.bundleOutputs(coreKind) : [];
@@ -751,7 +759,7 @@ export const NodeWrapper = memo(function NodeWrapper({ node }: NodeWrapperProps)
                 agentPending={isAgentPending}
                 headerProps={{ onMouseDown: handleHeaderMouseDown }}
                 inputs={inputPorts.map((port) => renderPort(port, 'input'))}
-                outputs={bundleHandle ? [...outputPorts.map((port) => renderPort(port, 'output')), bundleHandle] : outputPorts.map((port) => renderPort(port, 'output'))}
+                outputs={bundleHandle ? [...outputPorts.map(outputSocket), bundleHandle] : outputPorts.map(outputSocket)}
             >
                 <SocketContext value={socketAt}>{renderNodeContent()}</SocketContext>
             </NodeShell>

@@ -163,6 +163,17 @@ const sequencer: Toy = {
     },
 };
 
+/** The dials a fader turns, each from where it is on the left to where it is on the right. */
+const MOODS = [[0.2, 0.86], [0.72, 0.3], [0.45, 0.62]] as const;
+const morph: Toy = {
+    width: WIDTH,
+    height: HEIGHT,
+    shapes: (time, alive) => {
+        const x = WIDTH * (0.5 + 0.42 * alive * Math.sin(TURN * 0.35 * time));
+        return [...MOODS.map(([a, b]): Shape => ({ make: 'turned', d: `M0 ${HEIGHT * (1 - a)}L${WIDTH} ${HEIGHT * (1 - b)}` })), { make: 'handle', d: box(x - 8, 0, 16, HEIGHT, 8) }];
+    },
+};
+
 const speaker: Toy = {
     width: HEIGHT,
     height: HEIGHT,
@@ -186,7 +197,7 @@ function card(kind: Kind | undefined): Toy {
     return { width: WIDTH, height: HEIGHT, shapes: () => shapes };
 }
 
-const TOYS: Readonly<Record<string, Toy>> = { 'keys.in': keys, 'audio.drums': drums, 'audio.sampler': pads, 'audio.in': string, 'audio.looper': looper, 'note.steps': sequencer, 'audio.out': speaker };
+const TOYS: Readonly<Record<string, Toy>> = { 'keys.in': keys, 'audio.drums': drums, 'audio.sampler': pads, 'audio.in': string, 'audio.looper': looper, 'note.steps': sequencer, 'ctl.morph': morph, 'audio.out': speaker };
 
 /** The picture of a kind; of something that is none, an empty card. */
 export const toyOf = (kind: Kind | undefined): Toy => (kind && (TOYS[kind.id] ?? drawn(kind))) || card(kind);
