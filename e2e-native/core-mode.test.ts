@@ -94,7 +94,7 @@ afterAll(async () => {
     }
 });
 
-// Under OJ_REQUIRED=1 (CI's "App on the core" job), an enabled run without a
+// Under OJ_REQUIRED=1 (CI's "Desktop app" job), an enabled run without a
 // built `oj` fails instead of skipping.
 describe.skipIf(!enabled || process.platform !== 'linux' || skipWithoutOj())('the desktop app on the new core', () => {
     test('serves the patch, survives an engine crash, and takes the engine with it when killed', async () => {

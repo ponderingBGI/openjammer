@@ -1,0 +1,18 @@
+name: setup-core
+description: >
+  The toolchain of rust-toolchain.toml (stable, rustfmt, clippy and the wasm32
+  target kinds are built for) and the cache of core/'s workspace. core/ needs no
+  system packages, so a job that builds only the engine takes this and not
+  `setup-rust`.
+
+runs:
+  using: composite
+  steps:
+    - name: Rust toolchain (rust-toolchain.toml)
+      shell: bash
+      run: |
+        rustup toolchain install || rustup show
+        rustup target list --installed
+    - uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32 # v2
+      with:
+        workspaces: core -> target
