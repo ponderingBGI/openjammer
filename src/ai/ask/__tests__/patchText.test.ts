@@ -277,6 +277,14 @@ describe('where new nodes go', () => {
         for (const { x, y } of spots) expect(x > kept.x + kept.width || y > kept.y + kept.height || y + 60 < kept.y).toBe(true);
     });
 
+    it('side by side in the order they were written: deck A over deck B', () => {
+        const deck = (name: string) => [`node deck_${name} audio.sample`, `node eq_${name} audio.isolator`];
+        const wires = (name: string) => [`wire deck_${name}.audio -> eq_${name}.audio`, `wire eq_${name}.audio -> fader.${name}`];
+        const made = planEdit(model(), new Set(), [...deck('a'), ...deck('b'), 'node fader audio.crossfade', ...wires('b'), ...wires('a')].join('\n'), { placeOf: (id) => PLACES[id] });
+        if ('refused' in made) throw new Error(made.refused);
+        for (const part of ['deck', 'eq']) expect(placeOf(made, `${part}_a`).y).toBeLessThan(placeOf(made, `${part}_b`).y);
+    });
+
     it('all of them anew when the canvas is tidied: each from left to right, apart, what hears nothing below', () => {
         const patch = ['node out audio.out', 'node low audio.lowpass', 'node osc audio.sine', 'node lone audio.sine', 'node b audio.sine', 'node b2 audio.lowpass', 'wire osc.audio -> low.audio', 'wire low.audio -> out.audio', 'wire b.audio -> b2.audio'];
         const messy: Record<string, { x: number; y: number }> = { out: { x: 10, y: 20 }, low: { x: 400, y: 30 }, osc: { x: 380, y: 60 }, lone: { x: 30, y: 25 }, b: { x: 500, y: 300 }, b2: { x: 480, y: 310 } };

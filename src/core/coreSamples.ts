@@ -127,7 +127,7 @@ export const SOUND_FILE = /\.(wav|mp3|flac|og[ga]|opus|m4a|aac|aiff?|caf)$/i;
 export const SOUND_ACCEPT = 'audio/*,.wav,.mp3,.flac,.ogg,.oga,.opus,.m4a,.aac,.aif,.aiff,.caf';
 
 /** Kinds whose bytes inputs are WAV files: a file that is not one is converted first. */
-export const WAV_KINDS: ReadonlySet<string> = new Set(['audio.sample', 'audio.sampler', 'audio.convolution']);
+export const WAV_KINDS: ReadonlySet<string> = new Set(['audio.sample', 'audio.sampler', 'audio.slicer', 'audio.convolution']);
 
 /** The bytes of a blob the engine holds (`fetch`), or null when it does not have them. */
 export async function fetchBlob(session: CoreSession, hash: string): Promise<Uint8Array | null> {

@@ -56,6 +56,8 @@ import { LyricsPanel } from './CoreLyrics';
 import { TunerPanel } from './CoreTuner';
 import { DrumKit } from './drawn/DrumKit';
 import { LoopRing } from './drawn/LoopRing';
+import { SampleSlices } from './drawn/SampleSlices';
+import { pieces } from './drawn/slices';
 import { StepGrid } from './drawn/StepGrid';
 import { SoundPicture } from './drawn/SoundPicture';
 import { VideoInPanel, VideoOutPanel } from './CoreVideo';
@@ -414,18 +416,21 @@ function numberOf(node: GraphNode, port: string, fallback: number): number {
     return Number.isFinite(value) ? value : fallback;
 }
 
-/** `audio.sample`: the sample it plays and its crop, a well to drop or choose another, and a missing one supplied. */
-function SamplePanel({ node }: { node: GraphNode }) {
+/** `audio.sample` and `audio.slicer`: the sample it plays, its crop and its pieces, a well to drop or choose another, and a missing one supplied. */
+function SamplePanel({ node, kind }: { node: GraphNode; kind: string }) {
     const binding = useCoreRuntime((state) => state.binding);
     const updateNodeData = useGraphStore((state) => state.updateNodeData);
     const crop: Crop = { start: numberOf(node, 'start', 0), end: numberOf(node, 'end', 1) };
+    const count = pieces(numberOf(node, 'slices', 8));
     const driven = ((node.data as Record<string, unknown>).coreDriven ?? {}) as Record<string, string>;
     // The edges that moved, in one edit, so one undo puts the crop back.
     const setCrop = (next: Crop) => updateNodeData<NodeData>(node.id, {
         ...(next.start !== crop.start ? { start: next.start } : {}),
         ...(next.end !== crop.end ? { end: next.end } : {}),
     });
-    const constant = String((node.data as Record<string, unknown>).sample ?? '');
+    // What a cable brings is what it plays: the newest take of a recorder.
+    const takes = useCoreLive((state) => (driven.sample?.endsWith('.take') ? state.takes[driven.sample.slice(0, -'.take'.length)] : undefined));
+    const constant = String(driven.sample ? takes?.at(-1)?.constant ?? '' : (node.data as Record<string, unknown>).sample ?? '');
     const ref = parseBlobRef(constant);
     const missing = useCoreLive((state) => (ref ? state.missing.get(ref.hash) : undefined));
     const sending = useCoreLive((state) => (ref ? state.sending[ref.hash] : undefined));
@@ -466,7 +471,7 @@ function SamplePanel({ node }: { node: GraphNode }) {
     };
     const shown = ref && peaks?.hash === ref.hash ? peaks : null;
     const problem = load?.stage === 'refused' ? load.reason : null;
-    return <div className="core-sample sampler-body" data-core-live-panel="audio.sample" onMouseDown={(event) => event.stopPropagation()}>
+    return <div className="core-sample sampler-body" data-core-live-panel={kind} onMouseDown={(event) => event.stopPropagation()}>
         <div
             className={`sampler-slot${over ? ' is-drop-target' : ''}${shown && !missing ? ' has-sample' : ''}`}
             onDragOver={(event) => {
@@ -483,17 +488,31 @@ function SamplePanel({ node }: { node: GraphNode }) {
                 <>
                     <Hint {...HINTS.samplerDrop} describe={false}><WaveformView
                         className={`sampler-clip${isCropped(crop) ? ' core-sample__clip--cropped' : ''}`}
+                        // Its pieces are what is played: tall enough for a hand.
+                        height={kind === 'audio.slicer' ? 76 : undefined}
                         peaks={shown.peaks}
                         durationLabel={`${(shown.seconds * Math.max(0, crop.end - crop.start)).toFixed(2)} s`}
                         name={ref?.name || 'sample'}
                         dropTarget={over}
-                        overlay={<SampleCrop crop={crop} onCrop={setCrop} label={node.id} driven={{ start: driven.start, end: driven.end }} />}
+                        overlay={<>
+                            {kind === 'audio.slicer' && <SampleSlices
+                                node={node.id}
+                                crop={crop}
+                                count={count}
+                                first={numberOf(node, 'first', 36)}
+                                seconds={(shown.seconds * Math.max(0, crop.end - crop.start)) / count / numberOf(node, 'speed', 1)}
+                                from={driven.notes}
+                            />}
+                            <SampleCrop crop={crop} onCrop={setCrop} label={node.id} driven={{ start: driven.start, end: driven.end }} />
+                        </>}
                     /></Hint>
                     {/* Dropping is not the only way: a key reaches the picker too. */}
-                    <Button variant="ghost" className="core-sample__replace" onClick={() => fileRef.current?.click()}>
+                    {!driven.sample && <Button variant="ghost" className="core-sample__replace" onClick={() => fileRef.current?.click()}>
                         {`Replace ${ref?.name || 'the sample'}…`}
-                    </Button>
+                    </Button>}
                 </>
+            ) : driven.sample ? (
+                <div className="sampler-empty"><p className="sampler-empty__hint">{`← ${driven.sample}`}</p></div>
             ) : (
                 <div className="sampler-empty">
                     <Button variant="secondary" className="sampler-load" onClick={() => fileRef.current?.click()}>
@@ -554,7 +573,8 @@ export function CoreLivePanel({ kind, node, plugin = false, socket, sockets }: {
         case 'audio.soundfont':
             return <VoicePanel node={node} kind={kind} />;
         case 'audio.sample':
-            return <SamplePanel node={node} />;
+        case 'audio.slicer':
+            return <SamplePanel node={node} kind={kind} />;
         case 'audio.in':
             return <InputPanel node={node} />;
         case 'audio.tuner':
@@ -572,6 +592,7 @@ export function CoreLivePanel({ kind, node, plugin = false, socket, sockets }: {
         case 'video.out':
             return <VideoOutPanel node={node} sockets={sockets} />;
         case 'audio.gain':
+        case 'audio.isolator':
         case 'audio.filter':
         case 'audio.distortion':
         case 'audio.delay':

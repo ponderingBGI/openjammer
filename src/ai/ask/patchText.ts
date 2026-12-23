@@ -552,7 +552,8 @@ function groupsOf(added: readonly string[], joins: readonly Join[]): string[][] 
         a.push(...b);
         for (const id of b) group.set(id, a);
     }
-    return [...new Set(group.values())];
+    // In the order they were written, whichever cable came first: deck A stands over deck B.
+    return [...new Set(group.values())].map((ids) => added.filter((id) => ids.includes(id)));
 }
 
 /** How high a cable is that goes past a column: from the top of the card it leaves to under its socket. */
