@@ -22,12 +22,21 @@ describe('BC-05 grid units', () => {
         expect(gridTicks('1/16', 960, 3840, 1, true)).toBe(240);
         expect(gridTicks('1/5', 960, 3840, 1, true)).toBe(768);
     });
+
+    it.each([[4, 960], [3, 960], [7, 480]])('halves the beat of a bar of %i while its lines stand apart, and is never a fifth or a seventh', (beats, beat) => {
+        const bar = beats * beat;
+        const cells = [2000, 700, 400, 300, 150, 80, 38, 20, 4].map((pxPerBar) => gridTicks('adaptive', beat, bar, pxPerBar / bar)!);
+        for (const cell of cells) expect([beat / 8, beat / 4, beat / 2, beat, bar]).toContain(cell);
+        expect(cells).toEqual([...cells].sort((a, b) => a - b));
+        expect(cells.at(0)).toBe(beat / 8);
+        expect(cells.at(-1)).toBe(bar);
+    });
 });
 
 describe('BC-06 magnetic snap', () => {
-    it('uses the Wave 3 12px grid radius and live Ctrl/Cmd inversion', () => {
+    it('lands on the grid from anywhere between its lines, and freely with Ctrl/Cmd', () => {
         expect(snapTimeline({ rawTick: 94, gridUnitTicks: 50, pxPerTick: 2, mode: 'magnetic' }).tick).toBe(100);
-        expect(snapTimeline({ rawTick: 93, gridUnitTicks: 50, pxPerTick: 2, mode: 'magnetic' }).tick).toBe(93);
+        expect(snapTimeline({ rawTick: 76, gridUnitTicks: 50, pxPerTick: 2, mode: 'magnetic' }).tick).toBe(100);
         expect(snapTimeline({ rawTick: 94, gridUnitTicks: 50, pxPerTick: 2, mode: 'magnetic', invert: true }).tick).toBe(94);
     });
 });
