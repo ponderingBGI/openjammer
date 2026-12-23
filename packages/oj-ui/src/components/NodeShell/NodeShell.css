@@ -217,7 +217,8 @@
         scale: 0.4;
         visibility: hidden;
     }
-    .oj-knob-wrap > .oj-jack.is-tucked { margin-top: -9px; }
+    /* Its name moves up into the room, unless a dial on the card shows its socket: the names stay in line. */
+    &:not(:has(.oj-knob-wrap > .oj-jack:not(.is-tucked))) .oj-knob-wrap > .oj-jack { margin-top: -9px; }
     .oj-bundle-handle-row {
         min-height: 0;
         height: 0;

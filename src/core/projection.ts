@@ -278,6 +278,8 @@ const KIND_NAMES: Readonly<Record<string, string>> = {
     'audio.out': 'Sound out',
     'keys.in': 'Keys',
     'audio.poly': 'Synth',
+    'colour.hsv': 'HSV',
+    'ctl.lfo': 'LFO',
     'midi.in': 'MIDI in',
     'picture.out': 'Picture out',
     'picture.file': 'Photo',
