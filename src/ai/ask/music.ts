@@ -14,7 +14,8 @@ import { applyVerbs, type Verb } from '../../song/verbs';
 import { drawNotes, writtenOut } from '../../song/ops';
 import { tickInSource } from '../../song/rounds';
 import { barStart, barToTick, timebase, type Timebase } from '../../song/time';
-import type { Arrangement, ArrangementClip, ArrangementNote, ArrangementTrack } from '../../song/types';
+import { outputStageRefs, TRACK_GAIN_MAX_DB, TRACK_GAIN_MIN_DB } from '../../song/automation';
+import type { Arrangement, ArrangementClip, ArrangementNote, ArrangementTrack, AutomationLane } from '../../song/types';
 import { noteLabel } from '../../components/controls/noteNames';
 import { songId } from '../../core/coreSongNotes';
 import type { ChosenInSong } from '../../song/chosen';
@@ -34,6 +35,8 @@ const PLAIN = 96;
 /** The most notes one edit writes, and the most of one track an agent is shown. */
 const MOST_NOTES = 4000;
 const MOST_SHOWN = 240;
+/** Of what the song moves an input by: a movement drawn or recorded has hundreds of points. */
+const MOST_POINTS = 48;
 /** Of the notes they have chosen, for they are in what an agent is shown already. */
 const MOST_CHOSEN = 48;
 /** How many bars a part that comes again may be long. */
@@ -51,6 +54,8 @@ export const MUSIC_LINES = [
     'play [<bar>]',
     'stop',
     'record <track> [<bars of count-in>]',
+    'automate <node>.<input> <bar.beat>=<value> <bar.beat>=<value> ...',
+    'automate <node>.<input> off',
     'click on',
     'click off',
     'del <track>',
@@ -75,11 +80,12 @@ export type MusicOp =
     | { op: 'stop' }
     | { op: 'record'; track: string; countIn: 0 | 1 | 2 }
     | { op: 'click'; on: boolean }
+    | { op: 'automate'; node: string; port: string; steps: boolean; points: { bar: number; beat: number; value: number }[] }
     | { op: 'del'; track: string }
     | { op: 'name'; track: string; name: string }
     | ChosenOp;
 
-const WORDS = new Set(['track', 'notes', 'clear', 'tempo', 'meter', 'loop', 'play', 'stop', 'record', 'click', 'chosen']);
+const WORDS = new Set(['track', 'notes', 'clear', 'tempo', 'meter', 'loop', 'play', 'stop', 'record', 'click', 'automate', 'chosen']);
 
 /** An edit's lines, those about the music read and the rest left for the patch, or why one is none. */
 export function splitMusic(text: string, song: Arrangement | null, titleOf: (node: string) => string | undefined = () => undefined): { ops: MusicOp[]; rest: string } | { refused: string } {
@@ -114,7 +120,9 @@ export function splitMusic(text: string, song: Arrangement | null, titleOf: (nod
             ops.push(op);
         } else rest.push(line);
     }
-    return { ops: [...ops, ...names], rest: rest.join('\n') };
+    // What moves over time needs its track, which may be made further down.
+    const last = (op: MusicOp) => op.op === 'automate';
+    return { ops: [...ops.filter((op) => !last(op)), ...ops.filter(last), ...names], rest: rest.join('\n') };
 }
 
 const SEMITONES: Record<string, number> = { c: 0, d: 2, e: 4, f: 5, g: 7, a: 9, b: 11 };
@@ -209,6 +217,20 @@ export function parseMusic(line: string): MusicOp | string {
         }
         case 'click':
             return words.length === 1 && /^(on|off)$/.test(words[0]!) ? { op, on: words[0] === 'on' } : shape;
+        case 'automate': {
+            const [, node, port] = /^([^\s.]+)\.([^\s.]+)$/.exec(words[0] ?? '') ?? [];
+            const steps = words.at(-1) === 'steps';
+            const rest = words.slice(1, steps ? -1 : undefined);
+            if (!node || !port || !rest.length) return shape;
+            if (rest.join() === 'off') return { op, node, port, steps, points: [] };
+            const points = rest.map((word) => {
+                const [at, value, more] = word.split('=');
+                const place = PLACE.exec(at!);
+                return { bar: Number(place?.[1]), beat: Number(place?.[2] ?? 1), value: value && more === undefined ? Number(value) : NaN };
+            });
+            const wrong = points.findIndex(({ bar, beat, value }) => !(bar > 0 && beat >= 1 && Number.isFinite(value)));
+            return wrong < 0 ? { op, node, port, steps, points } : `${rest[wrong]} is no place and value: 5=0.8 is 0.8 at the start of bar 5, 5.3=1 is 1 on its third beat`;
+        }
         case 'chosen':
             return chosenOf(words) ?? shape;
         default:
@@ -247,6 +269,10 @@ export interface Players {
     whyNot: (node: string) => string | null;
     /** Whether a name is taken by a node. */
     taken: (id: string) => boolean;
+    /** Why the song cannot move an input to `values` over time, else null. */
+    whyNoLane: (node: string, port: string, values: readonly number[]) => string | null;
+    /** Whether what a track plays reaches a node. */
+    reaches: (track: ArrangementTrack, node: string) => boolean;
     /** What they have chosen on the timeline. */
     chosen?: ChosenInSong;
 }
@@ -259,6 +285,8 @@ export interface PlannedMusic {
     then?: { play: true; from?: number } | { play: false } | { record: string; countIn: 0 | 1 | 2 };
     /** The metronome switched on or off. */
     click?: boolean;
+    /** What the song moves now, by track: the lane to open under it. */
+    lanes: Map<string, string>;
     /** What was done, for the agent. */
     said: string[];
 }
@@ -273,7 +301,7 @@ const isCalled = (track: ArrangementTrack, word: string) => songId(nameOf(track)
 /** The verbs for the music of an edit, or why it cannot be done. Nothing is changed here. */
 export function planMusic(song: Arrangement, ops: readonly MusicOp[], players: Players, mint: (prefix: string) => string): PlannedMusic | { refused: string } {
     let now = song;
-    const plan: PlannedMusic = { verbs: [], said: [] };
+    const plan: PlannedMusic = { verbs: [], lanes: new Map(), said: [] };
     const put = (...verbs: Verb[]) => {
         now = applyVerbs(now, verbs).next;
         plan.verbs.push(...verbs);
@@ -360,6 +388,11 @@ export function planMusic(song: Arrangement, ops: readonly MusicOp[], players: P
                 if (op.on && !now.tracks.length) return { refused: 'the click needs a song to keep the time of: add a track with it, track <id> -> <instrument they play>' };
                 plan.click = op.on;
                 break;
+            case 'automate': {
+                const refused = automate(op, tb);
+                if (refused) return { refused };
+                break;
+            }
             case 'chosen': {
                 const { chosen } = players;
                 if (chosen && 'range' in chosen) {
@@ -393,6 +426,28 @@ export function planMusic(song: Arrangement, ops: readonly MusicOp[], players: P
     const tb = timebase(now);
     for (const [id, end] of written) plan.said.push(`${id} is written up to the end of bar ${Math.ceil(end / tb.ticksPerBar)}.`);
     return plan;
+
+    /** Let the song move an input, or a track's own loudness or side, in place of what moved it before. */
+    function automate({ node, port, points, steps }: Extract<MusicOp, { op: 'automate' }>, tb: Timebase): string | null {
+        const own = port === 'gain' || port === 'pan' ? find(node) : undefined;
+        const ref = own ? outputStageRefs(own)[port as 'gain' | 'pan'] : `${node}.${port}`;
+        const values = points.map(({ value }) => value);
+        const [least, most] = port === 'gain' ? [TRACK_GAIN_MIN_DB, TRACK_GAIN_MAX_DB] : [-1, 1];
+        if (own && values.some((value) => value < least || value > most)) return `${node}.${port} goes from ${least} to ${most}${port === 'gain' ? ' dB, 0 as it is played' : ', left to right'}`;
+        const why = own || !points.length ? null : players.whyNoLane(node, port, values);
+        if (why) return why;
+        const old = now.tracks.flatMap((track) => (track.automation ?? []).flatMap((lane, index) => (lane.ref === ref ? [{ track, lane, index }] : [])));
+        const holder = own ?? old[0]?.track ?? now.tracks.find((track) => players.reaches(track, node)) ?? now.tracks[0];
+        if (!holder) return `the song has no track yet, and one has to hold what moves ${ref}: add the track of what plays with it`;
+        if (!points.length && !old.length) return `nothing on the timeline moves ${ref}`;
+        put(...old.map(({ lane }): Verb => ({ kind: 'removeAutomationLane', laneId: lane.id! })));
+        if (!points.length) return null;
+        const placed = points.map(({ bar, beat, value }) => ({ tick: Math.round(barToTick(tb, bar) + (beat - 1) * tb.ticksPerBeat), value })).sort((a, b) => a.tick - b.tick);
+        const lane: AutomationLane = { id: mint('lane'), ref, param: 0, points: placed, ...(steps ? {} : { interp: 'Linear' as const }) };
+        put({ kind: 'addAutomationLane', trackId: nameOf(holder), index: now.tracks.find((track) => nameOf(track) === nameOf(holder))!.automation?.length ?? 0, lane });
+        plan.lanes.set(nameOf(holder), lane.id!);
+        return null;
+    }
 
     /** Put notes on a track: in the clip that is there, else in a new one over the free bars of `span`. */
     function write(track: ArrangementTrack, notes: readonly ArrangementNote[], span: { from: number; to: number }): string | null {
@@ -490,7 +545,17 @@ export function printMusic(song: Arrangement, looping: boolean, kindOf: (node: s
             lines.push(`# ${id} has the recording ${clip.name ?? clip.id} from ${placeOf(tb, clip.startTick)} to ${placeOf(tb, clip.startTick + clip.lengthTick)}`);
         }
     }
+    // After all the tracks, for one of them may play what another moves.
+    for (const track of song.tracks) lines.push(...(track.automation ?? []).filter(({ points }) => points.length).map((lane) => laneLine(tb, songId(nameOf(track)), track, lane)));
     return lines.join('\n');
+}
+
+/** What the song moves, in the line that writes it. */
+function laneLine(tb: Timebase, id: string, track: ArrangementTrack, { ref, points, interp, state }: AutomationLane): string {
+    const own = outputStageRefs(track);
+    const what = ref === own.gain ? `${id}.gain` : ref === own.pan ? `${id}.pan` : ref;
+    if (points.length > MOST_POINTS) return `# ${what} is moved by ${points.length} points on the timeline: read_song`;
+    return `${state === 'Off' ? '# switched off: ' : ''}automate ${what} ${points.map(({ tick, value }) => `${placeOf(tb, tick)}=${short(value)}`).join(' ')}${interp === 'Linear' ? '' : ' steps'}`;
 }
 
 /** Notes in the lines that write them, as many as an agent is shown. */

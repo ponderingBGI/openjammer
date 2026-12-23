@@ -408,6 +408,24 @@ describe.skipIf(!OJ)('the agent\'s tools on a served patch', () => {
         await binding.idle();
     }, 30_000);
 
+    it('makes an instrument of several nodes one card and the music it plays in one edit, and lets the song move what is beside it', async () => {
+        const made = await edit(
+            'node saw audio.poly', 'node squelch audio.lowpass cutoff=300', 'node glue audio.limiter', 'node box audio.out', 'node light colour.hsv', 'node glow picture.fill',
+            'wire saw.audio -> squelch.audio', 'wire squelch.audio -> glue.audio', 'wire glue.audio -> box.audio',
+            'group acid saw squelch', 'wire acid/:inputs.notes -> acid/saw.notes',
+            'track line -> acid', 'notes line 1 A1:0.5 C2 E2 A2', 'wire line.notes -> light.hue', 'wire light.colour -> glow.colour', 'automate glue.ceiling 1=0.2 2=0.9  # comes up',
+        );
+        expect(made).toMatchObject({ ok: true, changed: true });
+        await until('the track in the patch', () => patchNow().wires.get('acid.notes') === 'line.notes');
+        // The track is a node only once the music is in, and its wires come after it.
+        expect([...patchNow().wires].some(([to, from]) => from === 'line.notes' && to !== 'acid.notes')).toBe(true);
+        await until('the lane in the song file', () => [...(songFile()?.nodes.values() ?? [])].some((n) => n.kind === 'automation' && n.sets.get('target') === '"glue.ceiling"'));
+        expect((await tool('look', { what: 'patch' })).text).toContain('automate glue.ceiling 1=0.2 2=0.9');
+        expect((await edit('del line', 'del acid', 'del glue', 'del box', 'del light', 'del glow')).ok).toBe(true);
+        await until('the track gone', () => !patchNow().nodes.has('line'));
+        await binding.idle();
+    }, 30_000);
+
     it('loops from the first edit, on the transport that edit brings, and again on a new one', async () => {
         const clocks = () => [...patchNow().nodes].filter(([, node]) => node.kind === 'ctl.transport').map(([id]) => id);
         const loopOf = (id: string) => ['loop', 'loop_from', 'loop_to'].map((port) => patchNow().nodes.get(id)?.sets.get(port)).join(' ');

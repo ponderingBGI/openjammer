@@ -1,0 +1,132 @@
+name: Linux build
+
+# What was merged last, for a Linux computer, minutes after the merge.
+#
+# The numbered canari release (canary.yml) holds the installers of every
+# system. It waits for its Macs, and for the release before it: half an hour to
+# an hour. This one packs the app for Linux alone and puts it at two addresses
+# that never change, so a fix can be tried on real gear while the release is
+# being made: a .deb, and the same files as an archive for any other Linux.
+#
+#   https://github.com/ponderingBGI/openjammer/releases/download/canari-linux/OpenJammer-linux-x86_64.deb
+#   https://github.com/ponderingBGI/openjammer/releases/download/canari-linux/OpenJammer-linux-x86_64.tar.gz
+#
+# The app's updater looks for numbered releases only (src-tauri/src/updater.rs),
+# so it never offers this one.
+
+on:
+  push:
+    branches: [canari]
+  # Whether this file works, before it is merged. Publishes nothing.
+  pull_request:
+    paths: ['.github/workflows/linux.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  # A run is not stopped by the merge after it, or on a busy day none ever ends.
+  # The newest merge goes next; those between are left out.
+  group: linux-build-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  linux:
+    name: Linux build
+    # The oldest Ubuntu we support, as in canary.yml.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    permissions:
+      contents: write # the release it is put in
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Setup web (Bun + install)
+        uses: ./.github/actions/setup-web
+      - name: Linux webview build deps
+        uses: ./.github/actions/setup-rust
+        with:
+          cache: 'false' # the next cache step is the installers'
+      - name: Rust wasm32 target (the core's kinds built ahead of time)
+        run: rustup target add wasm32-unknown-unknown
+      # Both caches are canary.yml's, which builds the same with the same
+      # settings. Only it saves them: the repository has 10 GB for all.
+      - name: Rust cache
+        uses: Swatinem/rust-cache@df37377b3192c40600c03a34012e0a8131f55926 # v2.9.3
+        with:
+          prefix-key: v2-rust
+          shared-key: installer-x86_64-unknown-linux-gnu-glibc2.39
+          save-if: false
+          workspaces: |
+            . -> target
+            core -> target
+      - name: JUCE build cache key
+        id: juce-key
+        run: |
+          echo "dir=${RUNNER_TEMP}/ojhost-juce/x86_64-unknown-linux-gnu" >> "$GITHUB_OUTPUT"
+          echo "prefix=ojhost-juce-${ImageOS:-$RUNNER_OS}-${ImageVersion:-0}-x86_64-unknown-linux-gnu-" >> "$GITHUB_OUTPUT"
+      - name: JUCE build cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.juce-key.outputs.dir }}
+          key: ${{ steps.juce-key.outputs.prefix }}${{ hashFiles('core/oj-hosting/cpp/**', 'core/oj-hosting/build.rs') }}
+          restore-keys: ${{ steps.juce-key.outputs.prefix }}
+
+      # The number the next canari release takes, so that the app offers the
+      # releases after this one and not those before it.
+      - name: Version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bun scripts/oj/release.ts stamp "$(bun scripts/oj/release.ts next-canari --repo "$GITHUB_REPOSITORY")"
+
+      # The app is built without knowing of the core beside it: only the
+      # packaging below reads that, so the two need not wait for each other.
+      - parallel:
+          - name: Stage the core (oj, plugin host, kinds built ahead of time)
+            env:
+              OPENJAMMER_CORE_JUCE: '1'
+              OJHOST_JUCE_BUILD_DIR: ${{ steps.juce-key.outputs.dir }}
+            run: bun run build:core-bundle --target x86_64-unknown-linux-gnu
+          - name: Build the app
+            env:
+              OJHOST_JUCE_BUILD_DIR: ${{ steps.juce-key.outputs.dir }}
+              VITE_OJ_CANARY: 'true'
+            run: bun tauri build --no-bundle
+      - name: Package both
+        run: |
+          bun tauri bundle --bundles deb --config src-tauri/tauri.core.conf.json
+          mkdir -p linux-now
+          mv target/release/bundle/deb/*.deb linux-now/OpenJammer-linux-x86_64.deb
+          # The app looks for its core beside itself (../lib/OpenJammer), so the
+          # folder runs from anywhere.
+          dpkg-deb --extract linux-now/OpenJammer-linux-x86_64.deb unpacked
+          mv unpacked/usr unpacked/OpenJammer
+          tar --create --gzip --owner=0 --group=0 --directory unpacked --file linux-now/OpenJammer-linux-x86_64.tar.gz OpenJammer
+      - name: Whether it starts on the oldest system we support
+        run: scripts/ci/glibc.sh 2.39 linux-now/OpenJammer-linux-x86_64.deb
+
+      - name: Put it at its addresses
+        if: github.ref == 'refs/heads/canari' && github.event_name != 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag=canari-linux
+          at="https://github.com/$GITHUB_REPOSITORY/releases/download/$tag"
+          version="$(dpkg-deb --field linux-now/OpenJammer-linux-x86_64.deb Version)"
+          notes="The newest merge into \`canari\` for Linux, replaced after every merge. For every other system, and to be kept up to date by the app, take the newest numbered release.
+
+          Built from $GITHUB_SHA: $(git log -1 --format=%s)
+          Version $version, $(date -u '+%Y-%m-%d %H:%M UTC')
+
+          Ubuntu 24.04, Debian 13 and newer: \`sudo apt install ./OpenJammer-linux-x86_64.deb\`
+
+          Any other Linux with glibc 2.39, WebKitGTK 4.1 and PipeWire, with nothing installed:
+          \`curl -L $at/OpenJammer-linux-x86_64.tar.gz | tar xz && OpenJammer/bin/openjammer\`"
+          gh release view "$tag" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1 \
+            || gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease \
+              --title 'Newest Linux build' --notes "$notes"
+          gh release upload "$tag" linux-now/* --repo "$GITHUB_REPOSITORY" --clobber
+          gh release edit "$tag" --repo "$GITHUB_REPOSITORY" --prerelease --notes "$notes"
