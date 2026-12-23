@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import fixture from './fixtures/arrangement-v1.json';
 import { arrangementForExport, readArrangement } from '../project';
-import { specToGraph } from '../spec';
+import kindsJson from '../../core/__tests__/fixtures/kinds.json';
+import { importOldProject } from '../../core/importOld';
+import { docFromLines, type Kind } from '../../core/protocol';
 
 describe('arrangement project schema v2 migration', () => {
     it('migrates a real v1 fixture losslessly and reaches a fixed point', () => {
@@ -46,17 +48,17 @@ describe('arrangement project schema v2 migration', () => {
             tracks: [],
         });
 
-        it.each([1, 2] as const)('reads a v%i song wired with the old names and lowers it', (version) => {
+        it.each([1, 2] as const)('reads a v%i song wired with the old names, and the importer keeps its wires', async (version) => {
             const arrangement = readArrangement(saved(version))!;
             expect(arrangement.graph.connections).toEqual([
                 { from: 'keys:Out', to: 'fx:In' },
                 { from: 'fx:Out', to: 'spk:In' },
             ]);
-            const { connections } = specToGraph(arrangement.graph);
-            expect([...connections.values()].map((c) => [c.sourceNodeId, c.sourcePortId, c.targetNodeId, c.targetPortId])).toEqual([
-                ['keys', 'audio-out', 'fx', 'audio-in'],
-                ['fx', 'audio-out', 'spk', 'audio-in'],
-            ]);
+            const kinds = new Map((kindsJson as unknown as Kind[]).map((kind) => [kind.id, kind]));
+            const made = await importOldProject({ version: '1.1.0', name: 'Old', nodes: [], connections: [], arrangement: saved(version) }, kinds);
+            expect(made.report.lost).toEqual([]);
+            const id = (type: string) => made.report.carried.find((c) => c.type === type)!.id;
+            expect(docFromLines(made.patch).wires.get(`${id('effect')}.audio`)).toBe(`${id('keys')}.audio`);
         });
 
         it('leaves current names, bare refs, real port names and unknown nodes alone', () => {

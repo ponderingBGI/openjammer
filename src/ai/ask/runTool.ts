@@ -8,18 +8,22 @@
 
 import type { Position } from '../../engine/types';
 import type { CoreGraphBinding } from '../../core/coreGraph';
+import { PANEL_IN, PANEL_OUT, scopeOf, splitStoreId, type Scope } from '../../core/coreGroups';
 import { barBeat, seekPlace, rollCoreTransport, setCoreTempo, useCoreTransport } from '../../core/coreTransport';
 import { useArrangementStore } from '../../store/arrangementStore';
-import { useGraphStore } from '../../store/graphStore';
+import { useCanvasNavigationStore } from '../../store/canvasNavigationStore';
+import { getNodeDimensions, useGraphStore } from '../../store/graphStore';
 import { nodeName } from '../../engine/registry';
 import { useCoreRuntime } from '../../core/coreRuntime';
+import type { CoreDoc, Kind } from '../../core/protocol';
 import { changeAddons } from './addons';
 import { runDevices } from './devices';
 import { exportSong } from './exportSong';
-import { lookAtNode, lookAtSound } from './listen';
+import { lookAtNode, lookAtSound, unseen } from './listen';
 import { canvasInSight, cardsOnScreen, pebbleCorner } from '../../utils/canvasInSight';
 import { stepBackFor } from '../../utils/stepBack';
-import { KINDS_LEGEND, planEdit, printKinds, printPatch, type EditPlace, type PlannedEdit } from './patchText';
+import { planAll, printLevels } from './levels';
+import { KINDS_LEGEND, printKinds, type EditPlace, type PlannedEdit } from './patchText';
 import { changeSettings, readSettings, type AskSettingsPatch } from './settings';
 import { chosenInSong, type ChosenInSong } from '../../song/chosen';
 import { heldOf } from './chosen';
@@ -51,6 +55,8 @@ export interface Found {
 export interface ToolPlace {
     /** Where the person pointed when they asked, in canvas units. */
     at?: Position;
+    /** The group they were inside of then, where `at` is. */
+    inside?: string | null;
     /** The name in the undo history. */
     label?: string;
     /** What they had chosen on the timeline then; with none, what is chosen there now. */
@@ -100,7 +106,7 @@ async function run(binding: CoreGraphBinding, name: Parameters<typeof isAskToolN
         case 'addons':
             return said(await changeAddons(binding, args));
         case 'write_node': {
-            const answer = await writeNode(binding, args, place.at);
+            const answer = await writeNode(binding, args, place.inside ? undefined : place.at);
             return { ok: answer.ok, text: answer.summary, ...(answer.nodeId ? { touched: [answer.nodeId], changed: true } : {}) };
         }
         default:
@@ -108,13 +114,23 @@ async function run(binding: CoreGraphBinding, name: Parameters<typeof isAskToolN
     }
 }
 
-/** The canvas as it is now, for what an edit adds to find its place on. */
-export function onCanvas(at?: Position): EditPlace {
+/** The canvas as it is now, at the top or inside a group, for what an edit adds to find its place on. */
+export function onCanvas(at?: Position, holder: string | null = null): EditPlace {
     const { nodes } = useGraphStore.getState();
     const sizes = cardsOnScreen();
-    const view = canvasInSight();
-    return { at, placeOf: (id) => nodes.get(id)?.position, sizeOf: (id) => sizes.get(id), view, kept: pebbleCorner(view) };
+    const prefix = holder === null ? '' : `${holder}/`;
+    const placeOf = (id: string) => nodes.get(prefix + id)?.position;
+    const sizeOf = (id: string) => sizes.get(prefix + id);
+    const panels = holder === null ? [] : [PANEL_IN, PANEL_OUT].flatMap((id) => {
+        const panel = nodes.get(prefix + id);
+        return panel ? [{ ...panel.position, ...(sizeOf(id) ?? getNodeDimensions(panel)) }] : [];
+    });
+    // What they see is of the level they are at.
+    const view = holder === levelInSight() ? canvasInSight() : undefined;
+    return { at, placeOf, sizeOf, view, kept: [...pebbleCorner(view), ...panels] };
 }
+
+const levelInSight = () => useCanvasNavigationStore.getState().currentViewNodeId;
 
 /** When the patch was last changed from here, and how long what it plays needs to follow, the meters included. */
 let changedAt = -Infinity;
@@ -148,7 +164,7 @@ const renameNodes = (music: readonly MusicOp[], renamed?: ReadonlyMap<string, st
 async function editPatch(binding: CoreGraphBinding, lines: string, music: readonly MusicOp[], place: ToolPlace): Promise<ToolAnswer & { renamed?: Map<string, string> }> {
     let planned: PlannedEdit | { refused: string } | undefined;
     const answer = await binding.applyEdit((model, claimed) => {
-        planned = planEdit(model, claimed, lines, onCanvas(place.at));
+        planned = planAll(model, binding.session.insides, claimed, lines, (holder) => onCanvas(holder === (place.inside ?? null) ? place.at : undefined, holder));
         if ('refused' in planned) return null;
         const { renamed, after, lines: ops } = planned;
         const why = music.length ? whyNoMusic(renameNodes(music, renamed), after, model.kinds, place.inSong ?? chosenInSong()) : null;
@@ -163,10 +179,11 @@ async function editPatch(binding: CoreGraphBinding, lines: string, music: readon
         return no(answer.unknown ? `The connection to the engine went away, so some of it may be in: look at the patch. ${why}` : `Nothing was changed: ${why}`);
     }
     changedAt = performance.now();
-    if (planned.room) stepBackFor(planned.room);
+    const inSight = levelInSight();
+    if (planned.room && planned.touched.every((id) => splitStoreId(id).holder === inSight)) stepBackFor(planned.room);
     const { renamed } = planned;
     const names = renamed.size ? ` Names that were taken: ${[...renamed].map(([asked, given]) => `${asked} -> ${given}`).join(', ')}.` : '';
-    return { ok: true, text: `Done.${names}${unheard(binding, planned.added)}`, touched: planned.touched, changed: true, renamed };
+    return { ok: true, text: `Done.${names}${unheard(binding, planned)}${await unseen(binding, planned.touched)}`, touched: planned.touched, changed: true, renamed };
 }
 
 /** What an agent is told of how things are: the patch, and the music on the timeline in the lines that write it. */
@@ -174,7 +191,7 @@ export function printAll(binding: CoreGraphBinding): string {
     const model = binding.model();
     const { arrangement, loopEnabled } = useArrangementStore.getState();
     const music = arrangement?.tracks.length ? printMusic(arrangement, loopEnabled, (id) => model.patch.nodes.get(id)?.kind) : '';
-    return [printPatch(model), music].filter(Boolean).join('\n');
+    return [printLevels(model, binding.session.insides), music].filter(Boolean).join('\n');
 }
 
 /** What they have chosen on the timeline, in words: what `chosen` lines work on. */
@@ -188,16 +205,29 @@ export function printInSong(binding: CoreGraphBinding, chosen: ChosenInSong | un
 function chosenNow(binding: CoreGraphBinding): string {
     const nodes = [...useGraphStore.getState().selectedNodeIds].join(', ');
     const notes = printInSong(binding, chosenInSong());
-    return [nodes && `# they have chosen: ${nodes}`, notes && `# they have chosen on the timeline, and \`chosen\` lines work on it:\n${notes.replace(/^/gm, '# ')}`].filter(Boolean).join('\n');
+    const inside = levelInSight();
+    return [inside && `# they are inside ${inside}`, nodes && `# they have chosen: ${nodes}`, notes && `# they have chosen on the timeline, and \`chosen\` lines work on it:\n${notes.replace(/^/gm, '# ')}`].filter(Boolean).join('\n');
 }
 
 /** Says when nothing of what an edit added is heard, the mistake no engine refuses. */
-function unheard(binding: CoreGraphBinding, added: readonly string[]): string {
-    const model = binding.model();
-    const sounds = added.filter((id) => model.kinds.get(model.patch.nodes.get(id)?.kind ?? '')?.out.some((port) => port.flow === 'stream' && port.type === 'audio'));
+function unheard(binding: CoreGraphBinding, { added, groups }: PlannedEdit): string {
+    const root = binding.model();
+    const holders = new Set(added.map((id) => splitStoreId(id).holder));
+    return [...holders].map((holder) => {
+        const level = scopeOf(root, binding.session.insides, holder);
+        const here = added.filter((id) => splitStoreId(id).holder === holder).map((id) => splitStoreId(id).local);
+        // The page may not have read yet what the edit left inside.
+        const now = groups?.get(level?.kind ?? '');
+        return level ? unheardAt(level, here, now?.patch ?? level.model.patch, now?.kind ?? root.kinds.get(level.kind ?? '')) : '';
+    }).join('');
+}
+
+function unheardAt({ model, prefix }: Scope, added: readonly string[], patch: CoreDoc, group: Kind | undefined): string {
+    const sounds = added.filter((id) => model.kinds.get(patch.nodes.get(id)?.kind ?? '')?.out.some((port) => port.flow === 'stream' && port.type === 'audio'));
     if (!sounds.length) return '';
-    const heard = new Set([...model.patch.nodes].filter(([, node]) => node.kind === 'audio.out').map(([id]) => id));
-    const wires = [...model.patch.wires].map(([to, from]) => [to.slice(0, to.indexOf('.')), from.slice(0, from.indexOf('.'))] as const);
+    const outs = (group?.out ?? []).flatMap((port) => port.inside ?? []).map((lead) => lead.slice(0, lead.indexOf('.')));
+    const heard = new Set([...outs, ...[...patch.nodes].filter(([, node]) => node.kind === 'audio.out').map(([id]) => id)]);
+    const wires = [...patch.wires].map(([to, from]) => [to.slice(0, to.indexOf('.')), from.slice(0, from.indexOf('.'))] as const);
     for (let grew = true; grew; ) {
         grew = false;
         for (const [to, from] of wires) {
@@ -207,8 +237,8 @@ function unheard(binding: CoreGraphBinding, added: readonly string[]): string {
             }
         }
     }
-    const silent = sounds.filter((id) => !heard.has(id));
-    return silent.length ? ` Not heard, since it reaches no audio.out: ${silent.join(', ')}.` : '';
+    const silent = sounds.filter((id) => !heard.has(id)).map((id) => prefix + id);
+    return silent.length ? ` Not heard, since it reaches no ${group ? 'output of its group' : 'audio.out'}: ${silent.join(', ')}.` : '';
 }
 
 async function look(binding: CoreGraphBinding, what: string, of: string): Promise<ToolAnswer> {
