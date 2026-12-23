@@ -20,7 +20,8 @@ way. The rules, in the order they win:
 by the desktop app (`src-tauri/src/core_engine/mod.rs`) alike, as "Untitled". The letters of
 the computer are shortcuts. They are notes only while a Keyboard card (`keys.in`) is switched on, by
 its number (`2` to `9`) or a press on that number on the card, and only in the rows chosen on it;
-`Esc` or `1` switches it off (`src/core/coreKeys.ts`). A browser starts sound on a person's first
+`Esc` or `1` switches it off (`src/core/coreKeys.ts`). With none on, a letter that is a note and no
+shortcut nudges that number on the cards. A browser starts sound on a person's first
 touch, and that number is one.
 
 ## A card at rest
