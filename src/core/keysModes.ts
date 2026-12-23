@@ -19,7 +19,8 @@
  *     first time its place is.
  *
  * Only the nodes of the top level have numbers: one inside a group is played
- * by choosing it. Pure: no store, no session.
+ * by choosing it or its group, or by being the only one there is
+ * (`coreKeys.playedNode`). Pure: no store, no session.
  */
 
 /** The kind a number key plays. */

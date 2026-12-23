@@ -1,18 +1,12 @@
 {
+  "extends": "./tsconfig.json",
   "compilerOptions": {
-    "tsBuildInfoFile": "./node_modules/.tmp/tsconfig.app.tsbuildinfo",
     "target": "ES2022",
     "useDefineForClassFields": true,
     "lib": ["ES2022", "DOM", "DOM.Iterable"],
     "module": "ESNext",
     "types": ["vite/client", "node"],
     "skipLibCheck": true,
-
-    /* Path mapping for the workspace packages (design tokens, components). */
-    "paths": {
-      "@openjammer/oj-tokens": ["./packages/oj-tokens/src/index.ts"],
-      "@openjammer/oj-ui": ["./packages/oj-ui/src/index.ts"]
-    },
 
     /* Bundler mode */
     "moduleResolution": "bundler",

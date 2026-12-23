@@ -281,7 +281,7 @@ export default defineConfig({
       '@': '/src',
       // The design-token SSOT (themes + engine). Aliased so the bare workspace
       // specifier resolves to the source file without a build step (mirrors the
-      // tsconfig `paths` + vitest alias); generated CSS is imported by relative
+      // tsconfig `paths`); generated CSS is imported by relative
       // path in main.tsx.
       '@openjammer/oj-tokens': '/packages/oj-tokens/src/index.ts',
       // The presentational component library (theme-agnostic primitives).

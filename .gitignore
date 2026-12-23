@@ -81,3 +81,6 @@ perf-results/
 /public/core-web
 # The downloads for outside agents, by `bun run build:door`.
 /public/agent
+
+# What `bun check` keeps between runs
+*.bun-check.tsbuildinfo

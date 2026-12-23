@@ -43,7 +43,7 @@ import { attachCorePlugins } from './corePlugins';
 import { attachCoreWritten } from './coreWritten';
 import { attachCoreTransport } from './coreTransport';
 import { attachCoreSong, TRACK_KIND } from './coreSong';
-import { installCoreKeys, playedNode, setKeysModes } from './coreKeys';
+import { doorsNow, installCoreKeys, playedNode, setKeysInside, setKeysModes } from './coreKeys';
 import { KEYS_KIND, keysModes, newKeysMode, playsRowsAt } from './keysModes';
 import { CoreValueHub } from './coreValues';
 import { inDesktopCore, inWebCore, type CoreTarget } from './coreSwitch';
@@ -346,6 +346,11 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
         const { holder, local } = splitStoreId(id);
         return scope(holder)?.model.patch.nodes.has(local) ?? false;
     };
+    /** The kind of the node of a store id. */
+    const kindAt = (id: string): string | undefined => {
+        const { holder, local } = splitStoreId(id);
+        return scope(holder)?.model.patch.nodes.get(local)?.kind;
+    };
     const levelOf = (level: Scope) => level.kind ?? '';
     /** The holder the canvas shows now. */
     const viewed = (): string | null => useCanvasNavigationStore.getState().currentViewNodeId;
@@ -400,6 +405,7 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
         const slice = keepUnchanged(state, projectAll(model(), view));
         // The number keys follow the keyboards of the top level (`keysModes.ts`).
         setKeysModes(keysModes(model()));
+        setKeysInside([...slice.nodes.values()].filter((node) => node.parentId && node.pluginId === `${CORE_PLUGIN_PREFIX}${KEYS_KIND}`).map((node) => node.id));
         const changed = slice.nodes !== state.nodes || slice.connections !== state.connections || slice.rootNodeIds !== state.rootNodeIds;
         if (changed) {
             const keep = <T,>(set: Set<T>, has: (item: T) => boolean) => ([...set].every(has) ? set : new Set([...set].filter(has)));
@@ -570,13 +576,31 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
         installCoreKeys(
             session,
             // Inside a group too: a keys.in there is `<holder>/<name>`, as the engine runs it.
-            () => playedNode(store.getState().selectedNodeIds, (id) => {
-                const { holder, local } = splitStoreId(id);
-                return scope(holder)?.model.patch.nodes.get(local)?.kind;
-            }),
-            (listener) => store.subscribe((state, before) => {
-                if (state.selectedNodeIds !== before.selectedNodeIds) listener();
-            }),
+            () => playedNode(store.getState().selectedNodeIds, kindAt, viewed()),
+            (listener) => {
+                // Going into a group lets go of the choice, then changes the view: heard once, after both, so a held note goes on.
+                let heard = true;
+                let gone = false;
+                const hear = () => {
+                    if (!heard) return;
+                    heard = false;
+                    queueMicrotask(() => {
+                        heard = true;
+                        if (!gone) listener();
+                    });
+                };
+                const offChosen = store.subscribe((state, before) => {
+                    if (state.selectedNodeIds !== before.selectedNodeIds) hear();
+                });
+                const offViewed = useCanvasNavigationStore.subscribe((state, before) => {
+                    if (state.currentViewNodeId !== before.currentViewNodeId) hear();
+                });
+                return () => {
+                    gone = true;
+                    offChosen();
+                    offViewed();
+                };
+            },
             () => useAudioStore.getState().defaultVelocity,
             // Played as the old keyboard's three rows once a row output is wired, or leads out of its group.
             (id) => {
@@ -584,6 +608,7 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
                 const level = scope(holder);
                 return level ? playsRowsAt(level, local) : false;
             },
+            () => doorsNow(store.getState().selectedNodeIds, kindAt, viewed()),
         ),
         session.on('loaded', (snapshot) => {
             settleNoted();

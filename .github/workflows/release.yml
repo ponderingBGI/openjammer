@@ -176,10 +176,12 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - platform: macos-latest
+          # Intel machines, for both: GitHub's arm64 Macs are so short that a
+          # job waits for one until it is cancelled. Xcode builds for either.
+          - platform: macos-26-intel
             args: "--target aarch64-apple-darwin --config src-tauri/tauri.core.conf.json"
             triple: "aarch64-apple-darwin"
-          - platform: macos-latest
+          - platform: macos-26-intel
             args: "--target x86_64-apple-darwin --config src-tauri/tauri.core.conf.json"
             triple: "x86_64-apple-darwin"
           - platform: ubuntu-latest
@@ -228,7 +230,7 @@ jobs:
         with:
           toolchain: stable
           # The core's kinds are built ahead of time to WebAssembly.
-          targets: ${{ matrix.platform == 'macos-latest' && 'aarch64-apple-darwin,x86_64-apple-darwin,wasm32-unknown-unknown' || 'wasm32-unknown-unknown' }}
+          targets: ${{ startsWith(matrix.platform, 'macos') && 'aarch64-apple-darwin,x86_64-apple-darwin,wasm32-unknown-unknown' || 'wasm32-unknown-unknown' }}
 
       - name: Rust cache
         uses: Swatinem/rust-cache@f0d9c3887740aee45f6153b24b3a6b815192ec16 # v2

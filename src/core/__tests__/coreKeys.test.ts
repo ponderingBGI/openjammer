@@ -1,9 +1,10 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import type { CoreSession } from '../CoreSession';
 import { registerBindingSet } from '../../keymap/registry';
-import { installCoreKeys, keyForCode, labelForKey, modeNode, playedNode, pressPedal, releasePedal, rowKeyForCode, setKeysMode, setKeysModes, togglePlaying, useCoreKeys } from '../coreKeys';
+import { doorsNow, installCoreKeys, keyForCode, labelForKey, modeNode, playedNode, pressPedal, releasePedal, rowKeyForCode, setKeysInside, setKeysMode, setKeysModes, togglePlaying, useCoreKeys } from '../coreKeys';
 import { useArrangementStore } from '../../store/arrangementStore';
 import { useAudioStore } from '../../store/audioStore';
+import { useKeybindingsStore, type KeyCombo } from '../../store/keybindingsStore';
 import { useUiViewStore } from '../../store/uiViewStore';
 
 function fakeSession(sent: string[]): CoreSession {
@@ -136,15 +137,96 @@ describe('the keys of the computer', () => {
             useUiViewStore.setState({ surface: 'canvas' });
             useArrangementStore.setState({ isRecording: false });
         }
-        // A hand on another card does not silence it; a chosen group keeps its keys.
-        const more = (id: string) => ({ a: 'keys.in', s: 'audio.poly', g: 'group.voice' } as Record<string, string>)[id];
+        // A hand on another card does not silence it, a group's neither.
+        const more = (id: string) => ({ a: 'keys.in', s: 'audio.poly', g: 'group.1' } as Record<string, string>)[id];
         expect(playedNode(new Set(['s']), more)).toBe('a');
         expect(playedNode(new Set(['s', 'a']), more)).toBe('a');
-        expect(playedNode(new Set(['g']), more)).toBeNull();
+        expect(playedNode(new Set(['g']), more)).toBe('a');
         // Of two, neither is the one meant.
         setKeysModes(new Map([['a', 2], ['b', 3]]));
         expect(playedNode(none, kindOf)).toBeNull();
         setKeysModes(new Map());
+    });
+
+    it('a keyboard in a group plays on, from outside and inside; of several, the one in the group chosen or on view', () => {
+        const kindOf = (id: string) => (id.endsWith('keys') ? 'keys.in' : id === 'g' || id === 'h' ? 'group.1' : 'audio.poly');
+        const none = new Set<string>();
+        setKeysInside(['g/keys']);
+        for (const [selected, viewed] of [[none, null], [new Set(['g']), null], [new Set(['s']), null], [none, 'g'], [new Set(['g/synth']), 'g']] as const) {
+            expect(playedNode(selected, kindOf, viewed)).toBe('g/keys');
+        }
+        setKeysInside(['g/keys', 'h/keys']);
+        expect(playedNode(none, kindOf)).toBeNull();
+        expect(playedNode(new Set(['h']), kindOf)).toBe('h/keys');
+        expect(playedNode(none, kindOf, 'g')).toBe('g/keys');
+        // The one at the top is meant where no group with one is chosen or on view.
+        setKeysModes(new Map([['keys', 2]]));
+        expect(playedNode(none, kindOf)).toBe('keys');
+        expect(playedNode(none, kindOf, 'g')).toBe('g/keys');
+        expect(playedNode(new Set(['h']), kindOf)).toBe('h/keys');
+        setKeysModes(new Map());
+        setKeysInside([]);
+    });
+
+    it('E still opens the group chosen and Q still leaves the one on view; the letters of the piano say where their notes are', () => {
+        const kindOf = (id: string) => (id === 'g/keys' ? 'keys.in' : id === 'g' ? 'group.1' : undefined);
+        const sent: string[] = [];
+        let selected = new Set(['g']);
+        let viewed: string | null = null;
+        const listeners = new Set<() => void>();
+        off = installCoreKeys(fakeSession(sent), () => 'g/keys', (listener) => (listeners.add(listener), () => listeners.delete(listener)), undefined, undefined, () => doorsNow(selected, kindOf, viewed));
+        const letters = () => [60, 64].map((key) => labelForKey(key, 0, useCoreKeys.getState().doors));
+        expect(press('KeyE', 'keydown', { key: 'e' }).defaultPrevented).toBe(false);
+        expect(letters()).toEqual(['Q', '/']);
+        press('KeyQ', 'keydown', { key: 'q' });
+        expect(sent).toEqual(['note g/keys on 60 0.8']);
+        // Inside: a note held on the way in goes on.
+        selected = new Set();
+        viewed = 'g';
+        for (const listener of listeners) listener();
+        expect(letters()).toEqual([',', 'E']);
+        press('KeyE', 'keydown', { key: 'e' });
+        // Q is the way out now, but this one began as a note: held on, it does not leave the group.
+        expect(press('KeyQ', 'keydown', { key: 'q', repeat: true }).defaultPrevented).toBe(true);
+        press('KeyQ', 'keyup', { key: 'q' });
+        expect(press('KeyQ', 'keydown', { key: 'q' }).defaultPrevented).toBe(false);
+        expect(sent.slice(1)).toEqual(['note g/keys on 64 0.8', 'note g/keys off 60']);
+        // The keyboard itself chosen: every letter is a note.
+        selected = new Set(['g/keys']);
+        for (const listener of listeners) listener();
+        expect(letters()).toEqual(['Q', 'E']);
+        expect(press('KeyQ', 'keydown', { key: 'q' }).defaultPrevented).toBe(true);
+    });
+
+    it('a key held while another keyboard takes over is let go, and its repeats are still not the canvas\'s', () => {
+        const sent: string[] = [];
+        let chosen = 'keys';
+        let doors: KeyCombo[] = [];
+        const listeners = new Set<() => void>();
+        off = installCoreKeys(fakeSession(sent), () => chosen, (listener) => (listeners.add(listener), () => listeners.delete(listener)), undefined, undefined, () => doors);
+        press('KeyQ', 'keydown', { key: 'q' });
+        chosen = 'g/keys';
+        doors = [{ key: 'q' }];
+        for (const listener of listeners) listener();
+        expect(press('KeyQ', 'keydown', { key: 'q', repeat: true }).defaultPrevented).toBe(true);
+        press('KeyQ', 'keyup', { key: 'q' });
+        expect(sent).toEqual(['note keys on 60 0.8', 'note keys off 60']);
+        expect(press('KeyQ', 'keydown', { key: 'q' }).defaultPrevented).toBe(false);
+    });
+
+    it('the piano\'s letters follow a way in or out that is bound anew; one with Shift leaves the letter a note', () => {
+        const kindOf = (id: string) => (id === 'g' ? 'group.1' : undefined);
+        off = installCoreKeys(fakeSession([]), () => 'g/keys', () => () => undefined, undefined, undefined, () => doorsNow(new Set(['g']), kindOf, null));
+        const letters = () => [48, 64].map((key) => labelForKey(key, 0, useCoreKeys.getState().doors));
+        try {
+            expect(letters()).toEqual(['Z', '/']);
+            useKeybindingsStore.getState().setBinding('canvas.enterNode', { key: 'z' });
+            expect(letters()).toEqual([undefined, 'E']);
+            useKeybindingsStore.getState().setBinding('canvas.enterNode', { key: 'z', shift: true });
+            expect(letters()).toEqual(['Z', 'E']);
+        } finally {
+            useKeybindingsStore.getState().resetBinding('canvas.enterNode');
+        }
     });
 
     it('Play on a face wins over the choice, and Esc stops it', () => {

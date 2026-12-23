@@ -124,7 +124,7 @@ jobs:
             echo "No trustworthy diff -> App on the core runs."
             exit 0
           fi
-          if grep -qE '^(src/|e2e/|e2e-native/|core/|src-tauri/|packages/|public/|scripts/ci/|scripts/(build|check)-core-web\.ts$|vercel\.json$|\.github/(workflows|actions)/|index\.html$|package\.json$|bun\.lock$|tsconfig[^/]*\.json$|vite\.config\.ts$|vitest\.config\.ts$|playwright\.config\.ts$|rust-toolchain\.toml$|Cargo\.(toml|lock)$)' <<<"$changed"; then
+          if grep -qE '^(src/|e2e/|e2e-native/|core/|src-tauri/|packages/|public/|scripts/ci/|scripts/(build|check)-core-web\.ts$|vercel\.json$|\.github/(workflows|actions)/|index\.html$|package\.json$|bun\.lock$|tsconfig[^/]*\.json$|vite\.config\.ts$|vitest\.bench\.config\.ts$|bunfig\.toml$|playwright\.config\.ts$|rust-toolchain\.toml$|Cargo\.(toml|lock)$)' <<<"$changed"; then
             echo "app=true" >> "$GITHUB_OUTPUT"
           else
             echo "app=false" >> "$GITHUB_OUTPUT"
@@ -156,7 +156,8 @@ jobs:
             fi
             if [ "$NATIVE" = "true" ]; then
               echo "Windows native build + audio gate"
-              echo "macOS engine + audio gate (arm64)"
+              echo "Engine on arm64 + audio gate (Linux)"
+              echo "macOS engine + audio gate"
             fi
             if [ "$SHELL_LEG" = "true" ] || [ "$WEB" = "true" ]; then
               echo "Doctor wiring gates"
@@ -279,20 +280,16 @@ jobs:
         run: |
           set -o pipefail
           files=(src/core/__tests__/*.integration.test.ts src/core/web/__tests__/*.integration.test.ts)
-          report="${RUNNER_TEMP}/core-integration.json"
-          bunx vitest run "${files[@]}" --reporter=verbose --reporter=json --outputFile.json="$report"
-          jq -e --argjson files "${#files[@]}" '
-            (.testResults | length) == $files
-            and .numTotalTests > 0
-            and .numPendingTests == 0
-            and .numTodoTests == 0
-            and .numFailedTests == 0
-          ' "$report" > /dev/null || {
-            echo "::error::Expected ${#files[@]} integration files with every test run and passed:"
-            jq '{files: (.testResults | length), numTotalTests, numPassedTests, numFailedTests, numPendingTests, numTodoTests}' "$report"
+          log="${RUNNER_TEMP}/core-integration.log"
+          # --parallel also gives each file a process state of its own. A file
+          # that starts two engines needs more than 5 s while others run.
+          bun test --parallel --timeout 20000 "${files[@]}" 2>&1 | tee "$log"
+          if grep -qE '^[[:space:]]*[1-9][0-9]* (skip|todo)' "$log" \
+            || ! grep -qE '^[[:space:]]*[1-9][0-9]* pass' "$log" \
+            || ! grep -qF "across ${#files[@]} files" "$log"; then
+            echo "::error::Expected ${#files[@]} integration files with every test run and passed."
             exit 1
-          }
-          jq -r '"\(.testResults | length) files, \(.numTotalTests) tests, \(.numPassedTests) passed, \(.numPendingTests) skipped"' "$report"
+          fi
       - name: Install Playwright browser
         run: bunx playwright install --with-deps chromium
       # The three specs named one by one are the fast browser check of the song,
@@ -368,17 +365,13 @@ jobs:
       - name: Setup web (Bun + install)
         uses: ./.github/actions/setup-web
       - name: Typecheck
-        run: bunx tsc --noEmit -p tsconfig.app.json
+        run: bun run typecheck
       - name: Lint
         run: bun run lint
+      # The interface, the packages and the `oj` CLI in one run. The
+      # `test-collection` doctor gate keeps every test file inside its folders.
       - name: Test
-        run: bun run test:run
-      # The `oj` CLI's own tests use `bun:test` + `Bun.file` (they test a Bun program),
-      # so they run under `bun test`, not vitest — and were SILENTLY UNCOLLECTED until
-      # now (hiding a real prereqs drift). The `test-collection` doctor gate keeps every
-      # test file mapped to a runner so none is ever born dead again.
-      - name: CLI tests (bun)
-        run: bun run test:cli
+        run: bun run test
       # Build-warning gate: the production build must emit ZERO warnings. A clean
       # build is part of the covenant — a chunk-size, browserslist, or deprecation
       # notice is cosmetic noise that erodes trust and, left unchecked, creeps back.
@@ -430,14 +423,36 @@ jobs:
         shell: bash
         run: bash scripts/ci/render-twice.sh
 
-  macos-native:
-    name: macOS engine + audio gate (arm64)
+  arm64-native:
+    name: Engine on arm64 + audio gate (Linux)
     needs: changes
     # The engine on arm64: it builds and runs a kind there, and its sound does
-    # not depend on the run. It stays on the free standard M1 runner —
-    # `-large`/`-xlarge` macOS runners BILL even on public repos.
+    # not depend on the run. The machine is free for a public repository, and
+    # there are many of them.
     if: needs.changes.outputs.native == 'true'
-    runs-on: macos-latest
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Setup Rust (stable)
+        uses: ./.github/actions/setup-rust
+        with:
+          cache-workspaces: core -> target
+      - name: Rust toolchain (rust-toolchain.toml)
+        shell: bash
+        run: |
+          rustup toolchain install || rustup show
+          rustup target list --installed
+      - name: Build the engine and render the same sound twice (device-free)
+        run: bash scripts/ci/render-twice.sh
+
+  macos-native:
+    name: macOS engine + audio gate
+    needs: changes
+    # The same on macOS, on an Intel machine: GitHub's arm64 Macs are so short
+    # that a job waits up to an hour for one and is then cancelled. It is a free
+    # standard runner — `-large`/`-xlarge` macOS runners BILL even on public repos.
+    if: needs.changes.outputs.native == 'true'
+    runs-on: macos-26-intel
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Setup Rust (stable)
