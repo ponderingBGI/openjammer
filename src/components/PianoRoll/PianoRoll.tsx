@@ -41,7 +41,7 @@ interface Drawn {
 
 
 
-export interface PianoRollProps {
+interface PianoRollProps {
     arrangement: Arrangement;
     track: ArrangementTrack;
     clip: ArrangementClip & { id: string };

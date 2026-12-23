@@ -1,10 +1,8 @@
 /**
  * Dynamic Plugin Registry (M5).
  *
- * Proves the OPEN identity space: register/get/has/unregister/list/subscribe and
- * the STABLE content hash that derives a dynamic id from a node's kernel. The
- * registry is the leaf the engine `registry.resolveNodeDefinition` reads from, so
- * its determinism is what makes identity survive sessions + reloads.
+ * The open id space: register, get and unregister. `registry.resolveNodeDefinition`
+ * reads from it.
  */
 
 import { describe, it, expect, beforeEach } from 'vitest';
@@ -13,9 +11,6 @@ import {
     registerDynamicPlugin,
     unregisterDynamicPlugin,
     getDynamicPlugin,
-    shortHash,
-    dspPluginIdFor,
-    makeDspNodeDefinition,
     _resetDynamicRegistryForTests,
 } from '../dynamicRegistry';
 
@@ -65,37 +60,5 @@ describe('dynamicRegistry', () => {
         registerDynamicPlugin('ai.dsp.abc', fakeDef('Old'));
         registerDynamicPlugin('ai.dsp.abc', fakeDef('New'));
         expect(getDynamicPlugin('ai.dsp.abc')?.name).toBe('New');
-    });
-
-    describe('shortHash determinism', () => {
-        it('is stable for the same input across calls', () => {
-            const src = 'process = _ : *(0.5);';
-            expect(shortHash(src)).toBe(shortHash(src));
-        });
-
-        it('produces different hashes for different inputs', () => {
-            expect(shortHash('process = _;')).not.toBe(shortHash('process = _ : *(2);'));
-        });
-
-        it('returns short lowercase hex', () => {
-            const h = shortHash('anything');
-            expect(h).toMatch(/^[0-9a-f]{1,8}$/);
-        });
-
-        it('dspPluginIdFor yields the SAME id for the SAME source', () => {
-            const src = 'process = _ : fi.lowpass(1, 800);';
-            expect(dspPluginIdFor(src)).toBe(dspPluginIdFor(src));
-            expect(dspPluginIdFor(src)).toMatch(/^ai\.dsp\.[0-9a-f]{1,8}$/);
-        });
-    });
-
-    it('makeDspNodeDefinition is effect-shaped and an opaque leaf', () => {
-        const def = makeDspNodeDefinition({ name: 'Crusher', faustSource: 'process = _;' });
-        expect(def.type).toBe('effect');
-        expect(def.category).toBe('effects');
-        expect(def.name).toBe('Crusher');
-        expect(def.canEnter).toBe(false);
-        // Carries the effect audio in/out port pair so it renders like an effect.
-        expect(def.defaultPorts.map((p) => p.id)).toEqual(['audio-in', 'audio-out']);
     });
 });

@@ -151,10 +151,10 @@ export function attachDevices(binding: CoreGraphBinding): () => void {
             // Where the cards are on screen: some have no place in the song yet.
             const overlay = { ...emptyOverlay(), positions: new Map([...nodes].filter(([id]) => splitStoreId(id).holder === null).map(([id, { position }]) => [id, position])) };
             const { here } = useDevices.getState();
-            const absent = new Map(midiNodes(binding)
-                .filter((one) => one.name && splitStoreId(one.id).holder === null && !here.some((other) => nameMatches(one.name, other)))
-                .map((one) => [one.id, faceFor(useDevices.getState(), one.name)]));
-            const made = arriveLines(model, overlay, name, face, selectedNodeIds, reserved, absent);
+            const known = new Map(midiNodes(binding)
+                .filter((one) => one.name && splitStoreId(one.id).holder === null)
+                .map((one) => [one.id, { face: faceFor(useDevices.getState(), one.name), gone: !here.some((other) => nameMatches(one.name, other)) }]));
+            const made = arriveLines(model, overlay, name, face, selectedNodeIds, reserved, known);
             node = made?.node ?? null;
             return made?.lines ?? null;
         }, `Plug in ${face?.name ?? name}`, { together: true });

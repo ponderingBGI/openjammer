@@ -12,7 +12,6 @@ import { useUIFeedbackStore } from '../../store/uiFeedbackStore';
 import { nodeName } from '../../engine/registry';
 import { attachStage, land, pinchThrough } from './flight';
 import { getPortPosition as calculatePortPosition } from '../../utils/portPositions';
-import { getConnectionBundleCount } from '../../utils/portSync';
 import { useScrollCapture, type ScrollData } from '../../hooks/useScrollCapture';
 import { ToolRing, type OpenRing } from '../Ring/ToolRing';
 import { cardTools } from './cardTools';
@@ -1174,10 +1173,6 @@ export function NodeCanvas() {
 
         const isSelected = selectedConnectionIds.has(conn.id);
 
-        // Auto-detect bundle status from internal wiring
-        const bundleCount = getConnectionBundleCount(conn, allNodes, allConnections);
-        const isBundled = bundleCount > 1;
-
         return (
             <LiveCable
                 key={conn.id}
@@ -1186,14 +1181,12 @@ export function NodeCanvas() {
                 feeds={feedsOf([conn], startPos, endPos)}
                 kind={conn.type}
                 selected={isSelected}
-                bundled={isBundled}
-                bundleCount={bundleCount}
                 onSelect={() => selectConnection(conn.id)}
                 onTake={(event) => pressRope({ sourceNodeId: conn.sourceNodeId, type: conn.type, wires: [conn] }, event)}
             />
         );
         // eslint-disable-next-line react-hooks/exhaustive-deps -- portLayoutVersion is a deliberate cache-bust: getPortPosition reads the portPositionCache ref (untracked), so this callback must change identity when the cache is invalidated after DOM paint, or cables render with stale anchor positions
-    }, [getPortPosition, feedsOf, sharedSockets, pressRope, unplugged, loose, selectedConnectionIds, selectConnection, allNodes, allConnections, portLayoutVersion]);
+    }, [getPortPosition, feedsOf, sharedSockets, pressRope, unplugged, loose, selectedConnectionIds, selectConnection, portLayoutVersion]);
 
     /*
      * Where the wires of a rope all end in one socket, as on a card at rest,
@@ -1594,8 +1587,8 @@ export function NodeCanvas() {
      * the one-`Ctrl+Z` bracket) but shared the wrong seam, and it left the
      * keyboard carrying a private pre-flight refusal set — a second opinion about
      * what is legal, which measurably disagreed with the pointer about a card
-     * wiring to itself. The verb is the seam; `graphStore.addConnection` owns the
-     * rules; this only speaks the answer.
+     * wiring to itself. The verb is the seam and owns the rules; this only speaks
+     * the answer.
      */
     const handlePortKeyDown = useCallback((e: React.KeyboardEvent) => {
         const el = (e.target as HTMLElement).closest<HTMLElement>('.oj-port[data-node-id][data-port-id]');

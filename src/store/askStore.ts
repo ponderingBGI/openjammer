@@ -126,7 +126,7 @@ export const useAskStore = create<AskState>()((set, get) => {
         }
     }
 
-    const wordsOf = ({ words, spoken, at, pointing, chosen, inSong }: AskWords): AskWords => ({ words, spoken, at, pointing, chosen, inSong });
+    const wordsOf = ({ words, spoken, at, inside, pointing, chosen, inSong }: AskWords): AskWords => ({ words, spoken, at, inside, pointing, chosen, inSong });
 
     async function whoPays(): Promise<Account | null> {
         const { account } = useAccount.getState();

@@ -4,8 +4,8 @@
  * The registry once carried five fixed-voice instrument types — `piano`,
  * `cello`, `electricCello`, `violin`, `saxophone` — that were byte-for-byte
  * aliases of the generic `instrument` node: the same `PrimitiveKind`
- * (`Sampler`), the same internal structure, the same predicates in
- * `portSync` / `noteRouting` / `defaultInstrument`, the same faceplate. They
+ * (`Sampler`), the same internal structure, the same rules for
+ * its ports and notes, the same faceplate. They
  * differed only by a `defaultData.offsets` integer and by which keyword
  * `resolveVoiceFamily` happened to hit on the TYPE STRING — both of which the
  * generic node already expresses better through `data.instrumentId`
@@ -26,8 +26,7 @@
  * This map lives HERE, once, and there is no second copy to drift. Every caller of
  * `migrateLegacyInstrumentNode` is a door old documents come in by: the importer
  * (`core/importOld.ts` for the canvas, `song/project.ts` `readArrangement` for a
- * song's own graph) is the one players use; `graphStore.loadGraph` and
- * `serialization.importWorkflow` belong to the old node model.
+ * song's own graph) is the only one.
  */
 
 /**

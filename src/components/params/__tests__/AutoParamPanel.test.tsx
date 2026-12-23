@@ -15,7 +15,7 @@ import type { Kind } from '../../../core/protocol';
 import shipped from '../../../core/__tests__/fixtures/kinds.json';
 import type { PluginManifest } from '../../../engine/manifest';
 import type { GraphNode } from '../../../engine/types';
-import { useGraphStore } from '../../../store/graphStore';
+import { closePatch, openPatch, settled, shown } from '../../../core/__tests__/corePatch';
 
 function makeNode(data: Record<string, unknown>): GraphNode {
     return {
@@ -92,25 +92,15 @@ describe('AutoParamPanel', () => {
         expect(screen.getByText('No parameters')).toBeDefined();
     });
 
-    it('writes a control change back through the real graph store', () => {
-        // Use the REAL store: add a node, render the panel over it, move a
-        // control, and assert the store recorded the new value (the panel writes
-        // via useGraphStore.updateNodeData keyed by param name).
-        //
-        // A handful of parameters renders as KNOBS — a node with two controls is
-        // an instrument face, not a table — so the gesture here is the knob's
-        // keyboard step rather than a range input's change event.
-        const id = useGraphStore.getState().addNode('effect', { x: 0, y: 0 }, null, { rate: 4 });
-        const node = useGraphStore.getState().nodes.get(id)!;
-
-        render(<AutoParamPanel node={node} manifest={manifest} />);
-        const dials = screen.getAllByRole('slider');
-        fireEvent.keyDown(dials[0]!, { key: 'ArrowUp' });
-
-        const updated = useGraphStore.getState().nodes.get(id)!;
-        expect((updated.data as Record<string, unknown>).rate).toBeGreaterThan(4);
-
-        useGraphStore.getState().removeNode(id);
+    it('writes a control change back through the real graph store', async () => {
+        // A handful of parameters renders as KNOBS, so the gesture here is the
+        // knob's keyboard step rather than a range input's change event.
+        await openPatch(['node lfo ctl.lfo rate=4']);
+        render(<AutoParamPanel node={shown('lfo')} manifest={manifest} />);
+        fireEvent.keyDown(screen.getAllByRole('slider')[0]!, { key: 'ArrowUp' });
+        await settled();
+        expect((shown('lfo').data as Record<string, unknown>).rate).toBeGreaterThan(4);
+        closePatch();
     });
 
     it('shows the hint it is given on the name of a row, not the name again', () => {

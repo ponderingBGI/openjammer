@@ -11,10 +11,10 @@ import { NodeCanvas } from '../NodeCanvas';
 import { useBundleDrag } from '../bundleDrag';
 import { LiveAnnouncer } from '../../../a11y/LiveAnnouncer';
 import { resolveKeydown } from '../../../keymap/arbiter';
+import { closePatch, openPatch, settled, showPatch } from '../../../core/__tests__/corePatch';
 import { useCanvasNavigationStore } from '../../../store/canvasNavigationStore';
 import { useCanvasStore } from '../../../store/canvasStore';
 import { useGraphStore } from '../../../store/graphStore';
-import { useHistoryStore } from '../../../store/historyStore';
 
 class ResizeObserverStub {
     observe() {}
@@ -31,12 +31,6 @@ const pick = (source: string) =>
 describe('a bundle in hand', () => {
     beforeEach(() => {
         vi.stubGlobal('ResizeObserver', ResizeObserverStub);
-        useGraphStore.setState({
-            nodes: new Map(), connections: new Map(), connectionsByNode: new Map(),
-            rootNodeIds: [], selectedNodeIds: new Set(), selectedConnectionIds: new Set(),
-            clipboard: null, version: 0,
-        });
-        useHistoryStore.getState().clear();
         useCanvasStore.getState().resetView();
         useCanvasStore.setState({ isConnecting: false, connectingFrom: null, pendingDisconnect: null });
         useCanvasNavigationStore.setState({ currentViewNodeId: null });
@@ -48,35 +42,33 @@ describe('a bundle in hand', () => {
         window.removeEventListener('keydown', resolveKeydown);
         useBundleDrag.getState().clear();
         useCanvasNavigationStore.setState({ currentViewNodeId: null });
+        closePatch();
         vi.unstubAllGlobals();
     });
 
-    it('drops a cable armed before it, so one release cannot land both', () => {
-        const graph = useGraphStore.getState();
-        const aId = graph.addNode('effect', { x: 0, y: 0 });
-        const bId = graph.addNode('effect', { x: 400, y: 0 });
+    it('drops a cable armed before it, so one release cannot land both', async () => {
+        await openPatch(['node a audio.filter', 'node b audio.filter', 'layout node a place x=0 y=0', 'layout node b place x=400 y=0']);
         render(<><NodeCanvas /><LiveAnnouncer /></>);
-        const aOut = useGraphStore.getState().nodes.get(aId)!.ports.find((p) => p.direction === 'output')!;
-        const bIn = useGraphStore.getState().nodes.get(bId)!.ports.find((p) => p.direction === 'input')!;
 
         // Armed from the keyboard, as Enter on a socket does.
-        act(() => { socket(aId, aOut.id).focus(); });
-        act(() => fireEvent.keyDown(socket(aId, aOut.id), { key: 'Enter' }));
+        act(() => { socket('a', 'audio:out').focus(); });
+        act(() => fireEvent.keyDown(socket('a', 'audio:out'), { key: 'Enter' }));
         expect(useCanvasStore.getState().isConnecting).toBe(true);
 
         // Then a bundle picked up and let go on the other card's input.
-        pick(aId);
+        pick('a');
         expect(useCanvasStore.getState().isConnecting).toBe(false);
         // jsdom lays nothing out: the point of the release is that input.
-        document.elementFromPoint = () => socket(bId, bIn.id);
-        act(() => { fireEvent.mouseUp(socket(bId, bIn.id), { clientX: 400, clientY: 20 }); });
+        document.elementFromPoint = () => socket('b', 'audio');
+        act(() => { fireEvent.mouseUp(socket('b', 'audio'), { clientX: 400, clientY: 20 }); });
         expect(useBundleDrag.getState().bundle).toBeNull();
+        await settled();
         expect(useGraphStore.getState().connections.size).toBe(0);
     });
 
     it('is put down by Escape, and Escape does nothing else: the level stays', () => {
-        const graph = useGraphStore.getState();
-        const groupId = graph.addNode('effect', { x: 0, y: 0 });
+        const groupId = 'group';
+        showPatch(['node group audio.filter']);
         useCanvasNavigationStore.setState({ currentViewNodeId: groupId });
         render(<NodeCanvas />);
         // The app's key arbiter listens on the window, set up after the canvas (a parent's effect runs after its child's).

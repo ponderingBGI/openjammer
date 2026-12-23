@@ -6,12 +6,14 @@
 import type { CoreGraphBinding } from '../../core/coreGraph';
 import { useCoreLive } from '../../core/coreLiveStore';
 import { useCoreRuntime } from '../../core/coreRuntime';
+import { scopeOf, splitStoreId } from '../../core/coreGroups';
 import { splitRef } from '../../core/protocol';
 import { useLogStore } from '../../store/logStore';
 import { gatherDiagnostics } from '../../utils/diagnostics';
 import type { Found } from './runTool';
 
 const SINK_KIND = 'audio.out';
+const SCREEN_KIND = 'picture.out';
 /** Below this a level counts as silence. */
 const SILENCE = 1e-3;
 
@@ -74,19 +76,29 @@ export async function lookAtSound(binding: CoreGraphBinding): Promise<Found> {
     return { ok: true, summary: `OpenJammer ${env.version} on the core (${data.status}); ${sound}${check.ok ? '' : '; the files on disk are not what runs'}.`, data };
 }
 
+/** The level a node is at, for `g/lp` the inside of `g`: an empty one when there is no such group. */
+function levelOf(binding: CoreGraphBinding, nodeId: string) {
+    const { holder, local } = splitStoreId(nodeId);
+    const root = binding.model();
+    const level = scopeOf(root, binding.session.insides, holder);
+    return { holder, local, prefix: level?.prefix ?? '', model: level?.model ?? { ...root, patch: { ...root.patch, nodes: new Map(), wires: new Map() } } };
+}
+
 /** One node: what it is set to and wired to, what the engine said of it, and how loud it is. */
 export async function lookAtNode(binding: CoreGraphBinding, nodeId: string): Promise<Found> {
-    const model = binding.model();
-    const node = model.patch.nodes.get(nodeId);
+    const { model, prefix, local } = levelOf(binding, nodeId);
+    const node = model.patch.nodes.get(local);
     if (!node) return { ok: false, summary: `There is no node ${nodeId || '(say which with `of`)'}.` };
     const kind = model.kinds.get(node.kind);
     const wiredIn: Record<string, string> = {};
     const wiredOut: string[] = [];
     for (const [to, from] of model.patch.wires) {
-        if (splitRef(to)[0] === nodeId) wiredIn[splitRef(to)[1]] = from;
-        if (splitRef(from)[0] === nodeId) wiredOut.push(`${splitRef(from)[1]} -> ${to}`);
+        if (splitRef(to)[0] === local) wiredIn[splitRef(to)[1]] = prefix + from;
+        if (splitRef(from)[0] === local) wiredOut.push(`${splitRef(from)[1]} -> ${prefix}${to}`);
     }
-    const [heard, plugins] = await Promise.all([level(binding, nodeId), kind?.plugin ? binding.session.plugins() : null]);
+    const picture = node.kind === SCREEN_KIND ? (wiredIn.picture ?? '') : kind?.out.find((port) => port.type === 'picture' && port.flow === 'value')?.name;
+    const shows = picture === undefined ? null : seen(binding, nodeId, node.kind === SCREEN_KIND ? picture : `${nodeId}.${picture}`);
+    const [heard, plugins] = await Promise.all([shows ?? level(binding, nodeId), kind?.plugin ? binding.session.plugins() : null]);
     const recentLogs = coreLogs(nodeId);
     const failed = recentLogs.some((l) => /fail|stopped|silenced|crash/i.test(l.message));
     const data = {
@@ -141,14 +153,32 @@ async function readValue(binding: CoreGraphBinding, ref: string): Promise<string
     return line ? line.rest.slice(ref.length + 1) : null;
 }
 
+/** Whether a picture can be seen at a node: the one it makes, or the one a screen is wired to. */
+async function seen(binding: CoreGraphBinding, nodeId: string, ref: string): Promise<{ summary: string; peak: null; hidden?: true }> {
+    const says = (summary: string) => ({ summary, peak: null });
+    if (!ref) return says(`${nodeId} shows nothing: no picture is wired to it.`);
+    const answer = await binding.session.request(`pixels ${ref} 8`);
+    const size = answer.lines.find((line) => line.head === 'pixels')?.rest.split(' ')[1];
+    if (!answer.ok || !size) return { ...says(`${nodeId} shows no picture here, the person sees an empty frame: ${answer.reasons.join('; ') || 'the engine did not say why'}. Tell them so.`), hidden: true };
+    return says(size === '0x0' ? `${nodeId} holds no picture yet: look again.` : `${nodeId} shows a picture.`);
+}
+
+/** Says which screens of those `among` show an empty frame. */
+export async function unseen(binding: CoreGraphBinding, among: readonly string[]): Promise<string> {
+    const { nodes, wires } = binding.model().patch;
+    const screens = among.filter((id) => nodes.get(id)?.kind === SCREEN_KIND && wires.has(`${id}.picture`));
+    const looks = await Promise.all(screens.map((id) => seen(binding, id, wires.get(`${id}.picture`)!)));
+    return looks.filter(({ hidden }) => hidden).map(({ summary }) => ` ${summary}`).join('');
+}
+
 /**
  * How loud a node is: an `audio.out` by its peak meters, another node by a
  * level output of its own, or by the meters of the `audio.out` its sound
  * reaches (`via`).
  */
 async function level(binding: CoreGraphBinding, nodeId: string): Promise<{ summary: string; peak: number | null }> {
-    const model = binding.model();
-    const node = model.patch.nodes.get(nodeId);
+    const { holder, model, local } = levelOf(binding, nodeId);
+    const node = model.patch.nodes.get(local);
     const kind = node ? model.kinds.get(node.kind) : undefined;
     if (!node || !kind) return { summary: `No node ${nodeId} is in the patch.`, peak: null };
     let refs: string[];
@@ -160,6 +190,8 @@ async function level(binding: CoreGraphBinding, nodeId: string): Promise<{ summa
         const own = LEVEL_OUTPUTS.find((name) => kind.out.some((p) => p.name === name && p.flow === 'value' && p.type === 'number'));
         const out = own ? undefined : [...model.patch.nodes].find(([id, n]) => n.kind === SINK_KIND && reaches(model.patch.wires, nodeId, (at) => at === id))?.[0];
         if (own) refs = [`${nodeId}.${own}`];
+        // What a node inside a group gives is heard where the group is.
+        else if (holder !== null) return level(binding, holder);
         else if (out) {
             via = out;
             refs = OUT_METERS.map((m) => `${out}.${m}`);

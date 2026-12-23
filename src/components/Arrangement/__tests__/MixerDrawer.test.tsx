@@ -11,7 +11,7 @@ import { useCoreRuntime } from '../../../core/coreRuntime';
 import type { CoreSession } from '../../../core/CoreSession';
 import type { CoreValueHub } from '../../../core/coreValues';
 import { docFromLines } from '../../../core/protocol';
-import { meterScale } from '../../Shell/masterSignal';
+import { meterScale } from '../../../utils/meterScale';
 
 /** What a control says on hover, through the one hint system: its hint, then its explain words. */
 function hoverHint(element: Element): string {

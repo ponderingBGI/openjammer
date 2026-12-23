@@ -5,7 +5,7 @@ import { scrollAtEdge } from '../Arrangement/edgeScroll';
 import { ownPointerGesture, POINTER_DRAG_THRESHOLD_PX } from '../Arrangement/pointerGestureLifetime';
 
 /** Where the hand is, and the keys it holds down now. */
-export type Hand = Pick<PointerEvent, 'clientX' | 'clientY' | 'shiftKey' | 'altKey' | 'ctrlKey' | 'metaKey'>;
+type Hand = Pick<PointerEvent, 'clientX' | 'clientY' | 'shiftKey' | 'altKey' | 'ctrlKey' | 'metaKey'>;
 
 /** Take the pointer to this element, where there is one to take. */
 export function capture(event: ReactPointerEvent): void {

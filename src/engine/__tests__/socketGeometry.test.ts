@@ -14,7 +14,7 @@
  */
 import { describe, expect, it } from 'vitest';
 import { nodeDefinitions } from '../registry';
-import type { NodeType } from '../types';
+import type { GraphNode, NodeType } from '../types';
 import {
     SOCKET_INSET_PX,
     SOCKET_ROW_STEP_PX,
@@ -23,11 +23,11 @@ import {
     socketColumnX,
     socketRowY,
 } from '../../utils/portPositions';
-import { useGraphStore } from '../../store/graphStore';
 
-function addNode(type: NodeType) {
-    const id = useGraphStore.getState().addNode(type, { x: 0, y: 0 });
-    return useGraphStore.getState().nodes.get(id)!;
+/** A node of a type with the ports the registry declares for it. */
+function addNode(type: NodeType): GraphNode {
+    const { category, defaultPorts, defaultData } = nodeDefinitions[type];
+    return { id: type, type, category, position: { x: 0, y: 0 }, data: { ...defaultData }, ports: defaultPorts.map((port) => ({ ...port })), parentId: null, childIds: [] };
 }
 
 describe('socket geometry constants', () => {

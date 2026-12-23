@@ -184,7 +184,7 @@ export function readOldSong(raw: unknown, song: CoreDoc | undefined, at: Positio
         if (!KNOWN_KEYS.has(key)) lost.push({ where: 'the song', what: `the field "${key}": the importer does not know it, so it is not carried` });
     }
 
-    // The song graph, built as the old app built it (`specToGraph`), one node at a time:
+    // The song graph, built as the old app built it, one node at a time:
     // a node of a type the registry no longer has is said by the patch import, not thrown.
     const refs = new Map(arr.graph.nodes.map((node) => [node.ref, node]));
     // Each node's old id, `song:<ref>`, apart from every id on the canvas, so that no canvas wire finds a song node.
@@ -249,7 +249,7 @@ export function readOldSong(raw: unknown, song: CoreDoc | undefined, at: Positio
     return { arr, keys, nodes, wires, toSpeaker, speakers, standIns, lost };
 }
 
-/** A wire's end in the song graph, "ref" or "ref:Port Name", as `specToGraph` resolves it; a sentence when it names nothing. */
+/** A wire's end in the song graph, "ref" or "ref:Port Name"; a sentence when it names nothing. */
 function endpoint(text: string, refs: ReadonlyMap<string, unknown>, ports: ReadonlyMap<string, SongOldNode['ports']>, direction: 'input' | 'output'): { ref: string; port: SongOldNode['ports'][number] } | string {
     const at = text.indexOf(':');
     const ref = (at < 0 ? text : text.slice(0, at)).trim();

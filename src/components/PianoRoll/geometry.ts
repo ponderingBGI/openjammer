@@ -120,7 +120,7 @@ const KIT_WORDS = /\b(drum|drums|kit|perc|percussion|beat|beats|groove)\b/i;
  * whole shape — so "channel 10" is not a signal we have, and pretending otherwise
  * would be the same guess in a smarter costume.
  */
-export interface DrumDetectionContext {
+interface DrumDetectionContext {
     /** The bound instrument's registry `category` is `percussion`. The one
      *  unambiguous statement in the system: the player picked a kit. */
     instrumentIsPercussion?: boolean;

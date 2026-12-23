@@ -13,10 +13,9 @@ import { NodeCanvas } from '../Canvas/NodeCanvas';
 import { useAudioStore } from '../../store/audioStore';
 import { useCanvasNavigationStore } from '../../store/canvasNavigationStore';
 import { useGraphStore } from '../../store/graphStore';
-import { useHistoryStore } from '../../store/historyStore';
 import { useUiViewStore } from '../../store/uiViewStore';
 import { resolveKeydown } from '../../keymap/arbiter';
-import { CORE_KIND_KEY } from '../../core/nodeKeys';
+import { closePatch, GROUP, showPatch } from '../../core/__tests__/corePatch';
 
 beforeAll(() => {
     class TestResizeObserver {
@@ -40,26 +39,14 @@ function press(key: string): boolean {
 
 /** A node of a track (`timeline.track`): the way from the patch into the song. */
 function addTrackNode(): string {
-    let id = '';
-    act(() => {
-        id = useGraphStore.getState().addNode('speaker', { x: 0, y: 0 });
-        const nodes = new Map(useGraphStore.getState().nodes);
-        const node = nodes.get(id)!;
-        nodes.set(id, { ...node, data: { ...node.data, [CORE_KIND_KEY]: 'timeline.track' } });
-        useGraphStore.setState({ nodes });
-    });
-    return id;
+    act(() => showPatch(['node drums timeline.track']));
+    return 'drums';
 }
 
 describe('W6-T F2 — canvas level grammar in every mode', () => {
     beforeEach(() => {
         localStorage.clear();
-        useGraphStore.setState({
-            nodes: new Map(), connections: new Map(), connectionsByNode: new Map(),
-            rootNodeIds: [], selectedNodeIds: new Set(), selectedConnectionIds: new Set(),
-            clipboard: null, version: 0,
-        });
-        useHistoryStore.getState().clear();
+        closePatch();
         useCanvasNavigationStore.setState({ currentViewNodeId: null, views: new Map() });
         useUiViewStore.getState().setSurface('canvas');
         useAudioStore.setState({ currentMode: 2 });
@@ -87,7 +74,8 @@ describe('W6-T F2 — canvas level grammar in every mode', () => {
         render(<NodeCanvas />);
         expect(press('q'), 'at the root there is nowhere to go').toBe(false);
 
-        act(() => { useCanvasNavigationStore.setState({ currentViewNodeId: 'container-1' }); });
+        act(() => showPatch(['node group group.1'], [GROUP]));
+        act(() => { useCanvasNavigationStore.setState({ currentViewNodeId: 'group' }); });
         expect(press('q')).toBe(true);
         expect(useCanvasNavigationStore.getState().currentViewNodeId, 'inside a node Q comes back out').toBeNull();
     });
@@ -95,9 +83,8 @@ describe('W6-T F2 — canvas level grammar in every mode', () => {
     it('a node with nothing to enter leaves the key alone', () => {
         render(<NodeCanvas />);
         // A speaker has no inner canvas: `E` must not be spent on a flash.
-        let speakerId = '';
-        act(() => { speakerId = useGraphStore.getState().addNode('speaker', { x: 0, y: 0 }); });
-        act(() => { useGraphStore.getState().selectNodes([speakerId]); });
+        act(() => showPatch(['node out audio.out']));
+        act(() => { useGraphStore.getState().selectNodes(['out']); });
 
         expect(press('e')).toBe(false);
         expect(useUiViewStore.getState().surface).toBe('canvas');

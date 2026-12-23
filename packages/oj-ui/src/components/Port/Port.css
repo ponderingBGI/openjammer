@@ -14,8 +14,7 @@
  *   2. NO SCALE on hover. A connection target that grows under the pointer moves
  *      the thing you are aiming at (No-Surprise). Hover recolors the ring instead.
  *
- * The core dot is a fixed 8px target inside every shared 18px well. Schematic
- * faceplates normalize their wells to that shared size in `_sockets.css`.
+ * The core dot is a fixed 8px target inside every shared 18px well.
  */
 .oj-port {
     /* The TARGET, which is bigger than the drawing. See the pad rule below. */
