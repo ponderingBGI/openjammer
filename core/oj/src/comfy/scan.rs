@@ -172,7 +172,11 @@ pub(super) fn draw(title: &str, text: &[u8], classes: &graph::Classes) -> Result
     let graph = graph::read(&workflow, classes)?;
     let face = face::face(&workflow, &graph, classes);
     if face.outs.is_empty() {
-        return Err("this workflow saves nothing".into());
+        let missing: Vec<_> = graph.missing.iter().map(String::as_str).collect();
+        return Err(match missing.is_empty() {
+            true => "this workflow saves nothing".into(),
+            false => format!("your ComfyUI lacks {}", missing.join(", ")),
+        });
     }
     let mut recipe = face::recipe(title, &workflow, &graph, &face, classes);
     // Without these it is drawn as far as it goes ([`draw_again`]).
