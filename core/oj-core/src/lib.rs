@@ -45,6 +45,7 @@ pub mod json;
 mod kind;
 mod layout;
 pub mod level;
+pub mod order;
 mod patch;
 mod shared;
 mod sync;

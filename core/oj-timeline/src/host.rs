@@ -18,6 +18,7 @@
 use crate::conduct::{Conductor, Sound, MOST_FRAMES};
 use crate::song::{check, check_part, Lane, Target};
 use crate::take::{peaks, Kept};
+use oj_core::order::{gathered, sort_by};
 use oj_core::{
     Event, Io, KindSpec, Node, Op, Patch, Program, Slot, Step, EVENTS_PER_BLOCK, NO_EVENTS, SILENCE,
 };
@@ -168,7 +169,7 @@ impl Aims {
                 }),
             }
         }
-        crate::sort_by(&mut aims, |a, b| a.node.cmp(&b.node));
+        sort_by(&mut aims, |a, b| a.node.cmp(&b.node));
         let mut aimed = vec![(0, 0); self.nodes];
         for (at, aim) in aims.iter().enumerate() {
             if let Some(entry) = aimed.get_mut(aim.node as usize) {
@@ -477,7 +478,7 @@ pub fn change_known(song: &mut Patch, ops: &[Op], sound: bool) -> Result<Changed
             touched: None,
         });
     }
-    let touched: BTreeSet<&str> = ops.iter().map(op_node).collect();
+    let touched: BTreeSet<&str> = gathered(ops.iter().map(op_node));
     let mut part = Patch::default();
     let mut heads = Vec::new();
     for node in &song.nodes {
@@ -616,7 +617,7 @@ pub fn followed(program: &Program, song: &Patch) -> Result<(String, f64), Vec<St
         .filter(|(node, _, _)| in_song(node))
         .filter_map(|(_, transport, _)| transport)
         .collect();
-    followed.sort();
+    sort_by(&mut followed, String::cmp);
     followed.dedup();
     // A render follows one transport to the song's end: tracks on another
     // would be left where they stand, or cut off before their last clip.
