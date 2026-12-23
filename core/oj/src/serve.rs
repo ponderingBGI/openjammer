@@ -2395,6 +2395,10 @@ impl Service {
         let now = Instant::now();
         for edit in self.player.sandbox.plugins.take_edits() {
             let (param, value, held) = match edit.what {
+                Edited::Owed => {
+                    self.unkept.owed(&edit.node, now);
+                    continue;
+                }
                 Edited::State => {
                     self.unkept.changed(&edit.node, now);
                     continue;

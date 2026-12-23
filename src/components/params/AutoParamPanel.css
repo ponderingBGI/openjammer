@@ -209,9 +209,3 @@
     background: var(--bg-tertiary);
     color: var(--warning-ink);
 }
-
-/* Unsaved plugin state: the word in a warn StatusPill, shown only while it is
-   true. A footer is 24px, so the pill sits a little tighter than elsewhere. */
-.oj-status-pill.plugin-node-footer__unsaved {
-    padding: 1px 6px;
-}

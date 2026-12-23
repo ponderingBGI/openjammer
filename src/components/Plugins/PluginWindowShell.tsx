@@ -1,9 +1,9 @@
 import { useEffect, useState } from 'react';
-import { Callout, IconButton, IconClose, IconChevronDown, Menu, MenuItem, StatusPill, Toggle } from '@openjammer/oj-ui';
+import { Callout, IconButton, IconClose, IconChevronDown, Menu, MenuItem, Toggle } from '@openjammer/oj-ui';
 import { getInvoke } from '../../ai/tauri';
 import './PluginWindowShell.css';
 
-interface ShellInfo { label: string; plugin_name: string; owner: string; has_gui: boolean; bypassed: boolean; dirty: boolean }
+interface ShellInfo { label: string; plugin_name: string; owner: string; has_gui: boolean; bypassed: boolean }
 
 /** A bypass glyph — the signal routed around the box. */
 function BypassGlyph() {
@@ -18,7 +18,7 @@ function BypassGlyph() {
 
 /**
  * The chrome around a hosted plugin's own window: who it is, whose node it is
- * on, bypass, an unsaved-state pill, a menu and close. Everything but the plugin
+ * on, bypass, a menu and close. Everything but the plugin
  * GUI itself is an oj-ui part reading semantic tokens, so a plugin window looks
  * like it belongs to OpenJammer even though its middle is somebody else's.
  */
@@ -41,11 +41,6 @@ export function PluginWindowShell({ label }: { label: string }) {
                 <span>on {info.owner}</span>
             </div>
             <nav className="plugin-window-controls" aria-label="Plugin window controls">
-                {info.dirty && (
-                    <StatusPill status="warn" className="plugin-window-dirty" title="Unsaved plugin state — Ctrl+S">
-                        Unsaved
-                    </StatusPill>
-                )}
                 <IconButton
                     label={`Bypass ${info.plugin_name}`}
                     aria-pressed={info.bypassed}

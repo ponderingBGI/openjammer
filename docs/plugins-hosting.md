@@ -17,7 +17,7 @@ A page in a browser hosts no plugins.
 - **A late plugin does not hold up the sound.** A block that is not ready in 2 ms is let through or silent, and counted.
 - **A scan cannot break the app.** Each file is opened by a process of its own. One that crashes is left out, with the reason, and is not tried again until it changes or you ask.
 - **A missing plugin loses nothing.** Its node keeps its wires, values and state, and plays again once the plugin is installed.
-- **Its state is kept with the project** when you save (Ctrl+S). A control turned in its editor is an edit like any other, with undo.
+- **What you do in it is kept by itself**: a preset, a sample, every setting. There is nothing to save. A control turned in its editor is an edit like any other, with undo.
 - **Its latency is made up for**, so the mix stays in time.
 - On Linux 6.2 or newer the host process is also confined: it reads only the system and the plugin's own folder and opens no network connection.
 

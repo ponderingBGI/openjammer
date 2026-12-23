@@ -66,6 +66,9 @@ pub struct Step {
     /// not wired. Slots do not say it: a stream buffer is used again once
     /// its last reader has run.
     pub from: Vec<Option<u32>>,
+    /// Whether the patch gives each input its value, with a `set` or a wire,
+    /// in the order of [`Step::ins`]: one it does not has the kind's default.
+    pub given: Vec<bool>,
     /// Outputs in the kind's manifest order.
     pub outs: Vec<Slot>,
     /// What each output does once the node has failed, in the same order.
@@ -616,6 +619,11 @@ fn build(patch: &Patch, kinds: &Kinds, check: bool) -> Result<Built, Vec<Error>>
             from: sources[i]
                 .iter()
                 .map(|s| s.map(|(from, _)| from as u32))
+                .collect(),
+            given: (spec.ins.iter().zip(&sources[i]))
+                .map(|(port, from)| {
+                    from.is_some() || node.sets.iter().any(|(name, _)| *name == port.name)
+                })
                 .collect(),
             outs,
             failed,

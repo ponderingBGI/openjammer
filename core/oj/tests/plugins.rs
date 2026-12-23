@@ -2003,6 +2003,53 @@ fn a_plugin_is_kept_when_the_engine_ends_and_only_what_stayed_is() {
 }
 
 #[test]
+fn a_port_the_patch_says_nothing_of_is_as_the_state_has_it() {
+    let s = Scratch::new("state-ports");
+    s.scan();
+    // A plugin that loaded a preset may say nothing of the ports it moved.
+    let state = s.write("quiet.state", "ojtest1 value=0.25 shape=0 played=0");
+    let patch = s.write(
+        "quiet.oj",
+        &format!(
+            "node osc audio.sine freq=440\nnode g {GAIN}\nnode out audio.out\n\
+             wire osc.audio -> g.audio\nwire g.audio -> out.audio\n"
+        ),
+    );
+    let (ok, said) = s.oj(&["blob", "add", &patch, &state, "g.state"]);
+    assert!(ok, "{said}");
+    let loudest = || {
+        let (ok, said, got, _) = s.render(&patch, "0.1");
+        assert!(ok, "{said}");
+        got.iter().fold(0.0f32, |most, x| most.max(x.abs()))
+    };
+    let quiet = loudest();
+    assert!((0.0..0.26).contains(&quiet) && quiet > 0.0, "{quiet}");
+    // The patch has the last word on one it gives a value, the default too.
+    let mut served = Serving::start(&s, &patch, &[]);
+    served.wait_for("plugins", "running", Duration::from_secs(20));
+    let settle = || std::thread::sleep(Duration::from_millis(300));
+    let value = || saved_state(&s, &served, &patch, "g");
+    settle();
+    assert!(value().starts_with("ojtest1 value=0.25 "));
+    served.tell(&["set", "g.gain", "1"]);
+    settle();
+    assert!(value().starts_with("ojtest1 value=1 "));
+    served.tell(&["set", "g.gain", "0.5"]);
+    settle();
+    assert!(value().starts_with("ojtest1 value=0.5 "));
+    // Taken back, it is the default, and the state that said 0.5 is kept
+    // again by itself, so that it is the default when opened again too.
+    let listener = Listener::join(&patch);
+    served.tell(&["unset", "g.gain"]);
+    listener.until("op set g.state blob:", Duration::from_secs(10));
+    served.stop();
+    let text = std::fs::read_to_string(&patch).unwrap();
+    let state = named_state(&patch, &text);
+    assert!(state.starts_with("ojtest1 value=1 "), "{state}");
+    assert!((loudest() - 4.0 * quiet).abs() < 0.01);
+}
+
+#[test]
 fn a_preset_picked_in_a_plugin_inside_a_group_is_kept_there() {
     let s = Scratch::new("preset-group");
     s.scan();
@@ -2268,7 +2315,7 @@ fn a_served_patch_scans_for_plugins_and_tries_a_left_out_file_again() {
     );
     assert!(heard.iter().any(|l| l.starts_with(&left_out)), "{heard:#?}");
     assert!(
-        heard.contains(&"scanned kinds=8 probed=2 known=0 left-out=1".to_string()),
+        heard.contains(&"scanned kinds=9 probed=2 known=0 left-out=1".to_string()),
         "{heard:#?}"
     );
     // The patch runs on the kinds the scan made, with their features.
@@ -2285,20 +2332,20 @@ fn a_served_patch_scans_for_plugins_and_tries_a_left_out_file_again() {
     served.tell(&["scan"]);
     let heard = listener.until("scanned ", Duration::from_secs(60));
     assert!(
-        heard.contains(&"scanned kinds=8 probed=0 known=2 left-out=1".to_string()),
+        heard.contains(&"scanned kinds=9 probed=0 known=2 left-out=1".to_string()),
         "{heard:#?}"
     );
     let file = named.display().to_string();
     served.tell(&["scan", "retry", &file]);
     let heard = listener.until("scanned ", Duration::from_secs(60));
     assert!(
-        heard.contains(&"scanned kinds=8 probed=1 known=1 left-out=1".to_string()),
+        heard.contains(&"scanned kinds=9 probed=1 known=1 left-out=1".to_string()),
         "{heard:#?}"
     );
     served.tell(&["scan", "retry", "all"]);
     let heard = listener.until("scanned ", Duration::from_secs(60));
     assert!(
-        heard.contains(&"scanned kinds=8 probed=1 known=1 left-out=1".to_string()),
+        heard.contains(&"scanned kinds=9 probed=1 known=1 left-out=1".to_string()),
         "{heard:#?}"
     );
     // A file that is fixed comes back on a retry.
@@ -2328,7 +2375,7 @@ fn a_served_patch_scans_for_plugins_and_tries_a_left_out_file_again() {
     served.tell(&["scan"]);
     let heard = listener.until("scanned ", Duration::from_secs(60));
     assert!(
-        heard.contains(&"scanned kinds=8 probed=0 known=2 left-out=0".to_string()),
+        heard.contains(&"scanned kinds=9 probed=0 known=2 left-out=0".to_string()),
         "{heard:#?}"
     );
 }

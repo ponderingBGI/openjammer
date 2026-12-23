@@ -1732,6 +1732,8 @@ pub enum Edited {
     /// The plugin said its state changed, beyond its parameters: a preset, a
     /// sample.
     State,
+    /// The patch took a value back that the state it names has.
+    Owed,
 }
 
 /// A parameter of a plugin, by the port it has, or by its index among the
@@ -1754,6 +1756,9 @@ const HELD: Duration = Duration::from_secs(1);
 /// so late. Two engines that play one patch would else each keep what the
 /// other's state made of theirs, back and forth.
 const GIVEN: Duration = Duration::from_secs(2);
+
+/// How long a host that no node plays in is given to let its plugins go.
+const LEAVES: Duration = Duration::from_secs(2);
 
 /// Where a plugin kind's ports are among a step's inputs.
 #[derive(Debug, Clone, Copy, Default)]
@@ -1782,6 +1787,9 @@ struct Node {
     waiting: bool,
     /// The value each parameter was last given, so that only a change is sent.
     sent: Vec<f32>,
+    /// The parameters with a port whose value is the plugin's own, from the
+    /// state it was given: the patch says nothing of them.
+    loose: Vec<bool>,
     /// The state it was last given.
     state: Option<Blob>,
     /// The state it gave itself, which the patch is about to name: the
@@ -1789,6 +1797,9 @@ struct Node {
     own: Option<Blob>,
     /// When it was last given a state.
     given: Option<Instant>,
+    /// The patch let go of a value, so that the default went over what the
+    /// state says: the state is to be kept again.
+    owes: bool,
     events: Vec<WireEvent>,
     scratch: Vec<f32>,
     /// Blocks run, and blocks that were late.
@@ -1827,6 +1838,9 @@ pub struct Hosts {
     /// is taken to hang and its host is ended.
     pub stall: Duration,
     processes: HashMap<PathBuf, Process>,
+    /// The hosts no node plays in any more, whose last plugins are going, and
+    /// since when.
+    leaving: Vec<(Process, Instant)>,
     nodes: HashMap<String, Node>,
     next: u32,
     max_block: usize,
@@ -1852,6 +1866,7 @@ impl Hosts {
             deadline,
             stall,
             processes: HashMap::new(),
+            leaving: Vec::new(),
             nodes: HashMap::new(),
             next: 1,
             max_block,
@@ -1913,6 +1928,14 @@ impl Hosts {
                         .iter()
                         .map(|(_, i)| was.get(i).copied().unwrap_or(f32::NAN))
                         .collect();
+                    // So does one the patch says nothing of, new or not: it
+                    // is as the plugin's state has it.
+                    let has_state = old.state.as_ref().is_some_and(|s| !s.is_empty());
+                    let loose = |i: &u32| match old.plugin.params.iter().position(|p| p.1 == *i) {
+                        Some(k) => old.loose[k],
+                        None => has_state && !was.contains_key(i),
+                    };
+                    old.loose = plugin.params.iter().map(|(_, i)| loose(i)).collect();
                     // A port is sent as a port from now on.
                     was.retain(|i, _| !plugin.params.iter().any(|(_, p)| p == i));
                     old.more_sent = was;
@@ -1961,6 +1984,8 @@ impl Hosts {
                     state: None,
                     own: None,
                     given: None,
+                    owes: false,
+                    loose: vec![false; plugin.params.len()],
                     events: Vec::with_capacity(oj_wire::MAX_EVENTS),
                     scratch: vec![0.0; self.max_block],
                     blocks: 0,
@@ -1990,8 +2015,21 @@ impl Hosts {
         }
         // A host no node plays in any more ends.
         let nodes = &self.nodes;
-        self.processes
-            .retain(|file, _| nodes.values().any(|n| n.plugin.file.as_ref() == Some(file)));
+        let idle: Vec<PathBuf> = (self.processes.keys())
+            .filter(|file| {
+                !nodes
+                    .values()
+                    .any(|n| n.plugin.file.as_ref() == Some(*file))
+            })
+            .cloned()
+            .collect();
+        for file in idle {
+            // It ends once its last plugins have gone.
+            let process = self.processes.remove(&file).expect("listed");
+            if !process.asked.is_empty() {
+                self.leaving.push((process, Instant::now()));
+            }
+        }
     }
 
     /// Close a node's instance in its host, if it has one.
@@ -2086,6 +2124,8 @@ impl Hosts {
         n.state = None;
         n.own = None;
         n.given = None;
+        n.owes = false;
+        n.loose.fill(false);
         n.status = Status::Running;
         n.beat = (0, Instant::now());
         n.held.fill(None);
@@ -2246,6 +2286,14 @@ impl Hosts {
                 });
             }
         }
+        for (node, n) in &mut self.nodes {
+            if std::mem::take(&mut n.owes) {
+                edits.push(Edit {
+                    node: node.clone(),
+                    what: Edited::Owed,
+                });
+            }
+        }
         edits
     }
 
@@ -2264,9 +2312,12 @@ impl Hosts {
         said.push(b'\n');
         match process.ask(&said, OPEN_PATIENCE)? {
             Answer::Line(f) if f.first().map(String::as_str) == Some("ok") => {
-                // The state set the parameters too: the patch's values go
-                // again over it, as when the node opened.
+                // The state set the parameters too: the values the patch
+                // gives go again over it, as when the node opened. A port
+                // it gives none keeps the state's: its default would undo
+                // a part of the preset.
                 n.sent.fill(f32::NAN);
+                n.loose.fill(!bytes.is_empty());
                 n.more_sent.clear();
                 n.given = Some(Instant::now());
                 Ok(())
@@ -2299,13 +2350,17 @@ impl Hosts {
     }
 
     /// The states that have come since they were asked for, by the instance
-    /// asked.
+    /// asked. Hosts that have let their last plugins go end here.
     pub fn take_states(&mut self) -> Vec<(u32, Result<Vec<u8>, String>)> {
         let mut states = Vec::new();
         for process in self.processes.values_mut() {
             process.hear();
             states.append(&mut process.states);
         }
+        self.leaving.retain_mut(|(process, since)| {
+            process.hear();
+            !process.asked.is_empty() && since.elapsed() < LEAVES
+        });
         states
     }
 
@@ -2594,6 +2649,11 @@ impl Hosts {
                 break;
             };
             let value = io.value(input);
+            let gives = step.given.get(n.ports.params + k) == Some(&true);
+            n.loose[k] &= !gives;
+            if n.loose[k] {
+                continue;
+            }
             if let Some((given, when)) = n.held[k] {
                 // The editor gave this value: the patch's is not sent over
                 // it until it is the same, or for a moment at most.
@@ -2606,6 +2666,7 @@ impl Hosts {
             if value.to_bits() != n.sent[k].to_bits() {
                 n.changes.push((*index, n.sent[k], value));
                 n.sent[k] = value;
+                n.owes |= !gives && n.state.as_ref().is_some_and(|s| !s.is_empty());
             }
         }
         if let Some(input) = n.ports.more.and_then(|at| step.ins.get(at)) {

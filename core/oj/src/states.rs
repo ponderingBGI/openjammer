@@ -73,6 +73,20 @@ impl Unkept {
         true
     }
 
+    /// The patch took a value back that the state it names has: the state is
+    /// kept again, whether or not the editor was opened.
+    pub fn owed(&mut self, node: &str, at: Instant) {
+        if !self.changed(node, at) {
+            let owed = Changing {
+                open: false,
+                changed: Some((at, at)),
+                now: false,
+                asked: None,
+            };
+            self.nodes.insert(node.to_string(), owed);
+        }
+    }
+
     /// A node's editor closed.
     pub fn closed(&mut self, node: &str) {
         if let Some(n) = self.nodes.get_mut(node) {
