@@ -238,7 +238,7 @@ function TriggerRow({ node, kind, driven }: { node: GraphNode; kind: Kind; drive
     const keepActivation = (event: KeyboardEvent<HTMLDivElement>) => {
         if (event.target instanceof HTMLButtonElement && (event.key === ' ' || event.key === 'Enter')) event.stopPropagation();
     };
-    return <div className="core-face__triggers" role="group" aria-label={`${node.id} triggers`} onMouseDown={(event) => event.stopPropagation()} onKeyDown={keepActivation}>
+    const row = <div className="core-face__triggers" role="group" aria-label={`${node.id} triggers`} onMouseDown={(event) => event.stopPropagation()} onKeyDown={keepActivation}>
         {ports.map((port) => <span key={port.name} className="core-face__press">{socketOf(port.name)}<Button
             variant="secondary"
             className="core-face__trigger"
@@ -251,6 +251,8 @@ function TriggerRow({ node, kind, driven }: { node: GraphNode; kind: Kind; drive
         </Button></span>)}
         {said && <span className="core-face__problem" role="alert">{said}</span>}
     </div>;
+    // One with a cable is out, so the cable is seen to end at it.
+    return ports.every((port) => folded(kind.id, port.name) && !(port.name in driven)) ? <NodeFold>{row}</NodeFold> : row;
 }
 
 /** The generic face for a node of a core kind. */
@@ -269,12 +271,14 @@ export function CoreFace({ node, manifest, kind }: { node: GraphNode; manifest: 
     // What the generic face turns on a sampler does nothing one hears for its pads.
     const pads = kind.id === 'audio.sampler' && padsOf(zonesOf(data), data.pedal).length > 0;
     const fed = Object.keys(driven).join(',');
+    // What is stepped by a cable keeps no time of its own.
+    const stepped = kind.id === 'note.steps' && 'step' in driven && !('beats' in driven);
     const { shown, rest } = useMemo(() => {
         const face = kind.plugin ? new Set(faceKey.split(',')) : null;
-        const numbers = new Map(kind.in.filter((port) => isNumberInput(port) && onGenericFace(kind, port, face) && (!pads || fed.split(',').includes(port.name))).map((port) => [port.name, waits(port.name)]));
+        const numbers = new Map(kind.in.filter((port) => isNumberInput(port) && onGenericFace(kind, port, face) && (!pads || fed.split(',').includes(port.name)) && !(stepped && port.name === 'beats')).map((port) => [port.name, waits(port.name)]));
         const only = (inFold: boolean): PluginManifest => ({ ...manifest, params: manifest.params.map((param) => (numbers.get(param.name) === inFold ? param : { ...param, hidden: true })) });
         return { shown: only(false), rest: only(true) };
-    }, [manifest, kind, faceKey, waits, pads, fed]);
+    }, [manifest, kind, faceKey, waits, pads, stepped, fed]);
     const rows = kind.in.filter((port) => (isTextInput(port) || isColourInput(port)) && onGenericFace(kind, port));
     const blobs = kind.in.filter((port) => isBytesInput(port) && onGenericFace(kind, port));
     const rowsOf = (inFold: boolean) => {

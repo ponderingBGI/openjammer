@@ -21,7 +21,7 @@
 
 import { useCallback, useSyncExternalStore } from 'react';
 import { useCoreRuntime } from './coreRuntime';
-import { LOOPER_LAYERS, looperMute } from './liveFaces';
+import { LOOPER_LAYERS, looperMute, STEPS_CLOCK } from './liveFaces';
 import { generatorOf, generatorShowsInput } from './corePictures';
 import type { Kind } from './protocol';
 
@@ -72,6 +72,8 @@ const INPUT_RULES: Readonly<Record<string, InputRule>> = {
     'audio.voice': setOnTheCard(['family']),
     // Record and Stop fire start and stop; the gate is there to be wired.
     'audio.recorder': setOnTheCard(['start', 'stop', 'gate']),
+    // It follows the song with no wire.
+    'note.steps': setOnTheCard(STEPS_CLOCK),
     // In a page the browser chooses what is heard.
     'audio.in': setOnTheCard(['channel']),
     // A Photo's file is dropped, pasted or chosen on its picture.
