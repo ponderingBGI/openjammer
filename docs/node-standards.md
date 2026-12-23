@@ -29,7 +29,7 @@ So good ports make a good card. Give each input a range, a unit and a default th
 | a picture of what an effect does to the sound, with beads to turn it by | a `Drawing` in `src/components/Nodes/effects/drawings.ts` |
 | one of the older hand-made faces (multiplier, speaker) | a row in `FACE_TABLE`, `src/core/faces.ts` |
 
-`src/engine/registry.ts` holds the node types of the old app. The importer and the older faces read it. A new kind does not go there. `bun run oj doctor --check node-registry` checks that it agrees with the faces.
+`src/engine/registry.ts` holds the ten cards the canvas draws. Every kind without a face of its own is one of them, `effect`, and takes its name and dials from the kind. A new kind does not go there. `bun run oj doctor --check node-registry` checks that the ten agree with `NodeWrapper.tsx`. The other node types of the old app are in `src/engine/oldNodeTypes.ts`, which only the importer and old songs read. Nothing there may change: an old song's wires and lanes go by its port names and parameter numbers.
 
 ## Rules
 

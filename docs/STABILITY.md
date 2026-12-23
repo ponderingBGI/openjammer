@@ -21,7 +21,7 @@ A saved project opens in later versions, and nothing in it is dropped without a 
 - A patch that names a kind this computer does not have is refused with the kind's name (`unknown kind 'my.gone'`). Its file stays as it is. Only a plugin that is missing has a stand-in: its node keeps its wires, values and state, and plays again once the plugin is installed.
 - The patch file carries no version number.
 - **Projects of the old app** are imported: workflow files of version 1.x and `project.openjammer` folders (`src/core/importOld.ts`). What cannot come along is listed in a report. The old file is only read.
-- The old `PluginManifest` and `manifest_id` are not part of a patch. An interface type named `PluginManifest` is left in `src/engine/manifest.ts`; it draws controls and reads old projects.
+- The old `PluginManifest` and `manifest_id` are not part of a patch. An interface type named `PluginManifest` is left in `src/engine/manifest.ts`; it draws controls. What an old project's node types mean is in `src/engine/oldNodeTypes.ts`.
 
 ### FROZEN-2: the old engine's messages
 
@@ -33,7 +33,7 @@ A saved project opens in later versions, and nothing in it is dropped without a 
 
 ## 3. What may change
 
-Everything inside `core/` and `src/` that is not saved in a project. That includes the exports of a kind's module ([code-node-abi.md](code-node-abi.md)). The old closed list of primitives, `PrimitiveKind`, is no longer in the engine. The interface keeps the names to read old projects (`src/core/wire.ts`).
+Everything inside `core/` and `src/` that is not saved in a project. That includes the exports of a kind's module ([code-node-abi.md](code-node-abi.md)). The old closed list of primitives, `PrimitiveKind`, is no longer in the engine or the interface.
 
 ## 4. How a new ability arrives
 

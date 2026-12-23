@@ -52,18 +52,6 @@
     font-size: var(--text-sm);
 }
 
-.auto-param-panel__window {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: var(--space-sm);
-    min-height: 26px;
-    padding: 0 var(--space-xs) 0 var(--space-sm);
-    color: var(--text-muted);
-    font-family: var(--font-sans);
-    font-size: var(--text-sm);
-}
-
 .auto-param-panel__scroll {
     /* The card's own padding, so its sockets stand in one line with the others. */
     padding: 2px 14px;
