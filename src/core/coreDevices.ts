@@ -11,7 +11,8 @@
  *   a song changes nothing by itself. The note that brought it is played.
  *   Those there when a person allows a page its devices arrive then.
  * - Arriving is one edit (`deviceEdits.ts`), so one undo sends it away again,
- *   and it stays away until it is plugged in anew.
+ *   and it stays away until it is plugged in anew or the canvas is
+ *   (File > New Canvas).
  * - A control no one knows is learned as it is touched (`midi/learn.ts`).
  * - Where a hand left a knob is written into the map once it rests, so a song
  *   sounds the same when it is opened again. That is playing, not editing:
@@ -110,14 +111,19 @@ function turnControl(node: string, entry: Entry, value: number): void {
     if (line) void useCoreRuntime.getState().binding?.session.note(line);
 }
 
+/** Ports a device has arrived by since it was plugged in: taken back, it stays away. */
+const arrived = new Set<string>();
+
+/** The canvas begins anew: a device that is still plugged in arrives again at its next touch. */
+export const welcomeDevices = (): void => arrived.clear();
+
 /** Bring this computer's MIDI devices to a patch. Returns the function that lets them go. */
 export function attachDevices(binding: CoreGraphBinding): () => void {
     const session = binding.session;
     const web = inWebCore();
+    welcomeDevices();
     let alive = true;
     const offs: Array<() => void> = [];
-    /** Ports a device has arrived by since it was plugged in: taken back, it stays away. */
-    const arrived = new Set<string>();
     /** Ports on their way into the patch, with the notes held on them since. */
     const coming = new Map<string, Map<number, number[]>>();
     const sent = new Map<string, Sent>();
