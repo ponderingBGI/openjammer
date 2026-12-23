@@ -43,6 +43,9 @@ pub struct AudioChoice {
     /// How far ahead the engine runs, in milliseconds; `None` is 40.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub latency_ms: Option<f32>,
+    /// The latency the page found the card holds, when none was chosen.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub found_ms: Option<f32>,
 }
 
 impl AudioChoice {
@@ -65,7 +68,7 @@ impl AudioChoice {
                 return Err(format!("a sample rate is 8000 to 384000 Hz, not {rate}"));
             }
         }
-        if let Some(ms) = self.latency_ms {
+        for ms in [self.latency_ms, self.found_ms].into_iter().flatten() {
             if !(3.0..=2000.0).contains(&ms) {
                 return Err(format!("a latency is 3 to 2000 ms, not {ms}"));
             }
@@ -86,7 +89,7 @@ impl AudioChoice {
         if let Some(rate) = self.rate {
             args.extend(["--rate".into(), rate.to_string().into()]);
         }
-        if let Some(ms) = self.latency_ms {
+        if let Some(ms) = self.latency_ms.or(self.found_ms) {
             args.extend(["--latency".into(), ms.to_string().into()]);
         }
         args
@@ -320,11 +323,15 @@ mod tests {
     #[test]
     fn a_choice_becomes_the_arguments_of_serve_and_nothing_is_nothing() {
         assert!(AudioChoice::default().args().is_empty());
+        let found: AudioChoice = serde_json::from_str(r#"{"foundMs":10}"#).unwrap();
+        assert_eq!(found.args(), ["--latency", "10"].map(OsString::from));
         let choice = AudioChoice {
             device: Some("USB Audio".into()),
             input: Some("default".into()),
             rate: Some(96_000),
             latency_ms: Some(8.0),
+            // What was chosen wins over what was found.
+            found_ms: Some(10.0),
         };
         assert_eq!(
             choice.args(),
