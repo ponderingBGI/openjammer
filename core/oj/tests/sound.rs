@@ -2097,14 +2097,8 @@ fn a_node_routed_to_a_device_of_its_own_leaves_the_main_output_as_it_was() {
         "1",
         &[("OJ_ROUTES", &routes)],
     );
-    // A device is named as the engine listed it, after it listed it.
-    let (ok, said) = oj(&["tell", &patch, "audio route click null-44100"]);
-    assert!(
-        !ok && said.contains("is not an output the engine listed"),
-        "{said}"
-    );
-    let (ok, said) = oj(&["tell", &patch, "devices"]);
-    assert!(ok && said.contains("output \"null-44100\" "), "{said}");
+    // A device is named as the engine lists it, and nothing else is played
+    // on. Nobody has asked for the devices yet: the engine lists them itself.
     for wrong in ["/dev/snd/pcmC0D0p", "null-441", "hw:0,0", "../routes"] {
         let (ok, said) = oj(&["tell", &patch, &format!("audio route click {wrong}")]);
         assert!(
