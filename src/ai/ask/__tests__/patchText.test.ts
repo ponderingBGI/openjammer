@@ -226,6 +226,23 @@ describe('where new nodes go', () => {
         for (const { x, y } of spots) expect(x > kept.x + kept.width || y > kept.y + kept.height || y + 60 < kept.y).toBe(true);
     });
 
+    it('all of them anew when the canvas is tidied: each from left to right, apart, what hears nothing below', () => {
+        const patch = ['node out audio.out', 'node low audio.lowpass', 'node osc audio.sine', 'node lone audio.sine', 'node b audio.sine', 'node b2 audio.lowpass', 'wire osc.audio -> low.audio', 'wire low.audio -> out.audio', 'wire b.audio -> b2.audio'];
+        const messy: Record<string, { x: number; y: number }> = { out: { x: 10, y: 20 }, low: { x: 400, y: 30 }, osc: { x: 380, y: 60 }, lone: { x: 30, y: 25 }, b: { x: 500, y: 300 }, b2: { x: 480, y: 310 } };
+        const size = { width: 200, height: 150 };
+        const made = planEdit(model(patch), new Set(), 'tidy', { placeOf: (id) => messy[id], sizeOf: () => size });
+        if ('refused' in made) throw new Error(made.refused);
+        expect(ops(made)).toEqual([]);
+        expect(made.lines).toHaveLength(6);
+        const at = Object.fromEntries(Object.keys(messy).map((id) => [id, placeOf(made, id)]));
+        expect([at.osc, at.low!.y, at.out!.y]).toEqual([{ x: 10, y: 20 }, 20, 20]);
+        expect(at.low!.x).toBeGreaterThan(at.osc!.x + size.width);
+        expect(at.out!.x).toBeGreaterThan(at.low!.x + size.width);
+        expect(at.b!.y).toBeGreaterThan(at.osc!.y + size.height);
+        expect(at.b2!.x).toBeGreaterThan(at.b!.x + size.width);
+        expect(at.lone!.y).toBeGreaterThan(at.b!.y + size.height);
+    });
+
     it('where the person pointed, when it is wired to nothing there', () => {
         expect(placeOf(planned('node s audio.saw', { at: { x: 2000, y: 1500 } }), 's')).toEqual({ x: 2000, y: 1500 });
     });

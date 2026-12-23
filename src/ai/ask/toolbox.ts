@@ -39,6 +39,7 @@ export const ASK_TOOLS: readonly AskTool[] = [
             'unset <node.input>',
             'kind <id> <kind>   (another kind in the same place)',
             'del <id>',
+            'tidy   (lays the cards out anew, sound from left to right; only when they ask for it)',
             'Music, on the timeline, in bars and beats from 1:',
             'track <id> -> <node>   (a new track that plays the notes input of this instrument; it needs no wire)',
             'notes <track> <bar.beat> [x<times>] <note> <note> ...   (one after another. A note is C4, F#3 or a drum; A2+C4+E4 is a chord; - is a rest; :2 is its length in beats, else that of the note before; !110 how hard, 1 to 127, else 96)',
