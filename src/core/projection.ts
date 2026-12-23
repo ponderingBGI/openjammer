@@ -18,7 +18,7 @@
  */
 
 import { KEYS_KIND, keysModes, newKeysMode, unkeptMode } from './keysModes';
-import { liveFaceOf, panelDraws, panelShows } from './liveFaces';
+import { folded, liveFaceOf, panelDraws, panelShows } from './liveFaces';
 import { hiddenOutputCount } from './shownOutputs';
 import { hiddenInputCount } from './shownInputs';
 import { familyOf, generatorOf, JOB_OUTPUTS, shapeRatio } from './corePictures';
@@ -436,7 +436,9 @@ export function restingSize(model: CoreModel, kindId: string, id?: string): { wi
     const { width, height } = nodeSize(model, kindId, id);
     const kind = model.kinds.get(kindId);
     if (kind?.patch || kindId.startsWith('picture.') || generatorOf(kind)) return { width, height };
-    return { width, height: Math.min(height, TALL_AT_REST[kindId] ?? 240) };
+    // The dials of a card at rest stand in one row, those it keeps folded left out.
+    const dials = faceForKind(kindId) ? 0 : (kind?.in ?? []).filter((port) => isNumberInput(port) && !folded(kindId, port.name)).length;
+    return { width: dials > 3 && dials <= KNOB_LIMIT ? Math.max(width, 32 + 78 * dials) : width, height: Math.min(height, TALL_AT_REST[kindId] ?? 240) };
 }
 
 /** How wide the generic face is with four dials in one row. */

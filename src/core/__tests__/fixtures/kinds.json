@@ -3078,6 +3078,86 @@
     "addon": "midi"
   },
   {
+    "id": "note.arp",
+    "dir": "core/kinds/note.arp",
+    "in": [
+      {
+        "name": "notes",
+        "flow": "event",
+        "type": "note"
+      },
+      {
+        "name": "beats",
+        "flow": "value",
+        "type": "number",
+        "default": 0.25,
+        "min": 0.0625,
+        "max": 4,
+        "unit": "beats"
+      },
+      {
+        "name": "order",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": 0,
+        "max": 3
+      },
+      {
+        "name": "octaves",
+        "flow": "value",
+        "type": "number",
+        "default": 1,
+        "min": 1,
+        "max": 4
+      },
+      {
+        "name": "gate",
+        "flow": "value",
+        "type": "number",
+        "default": 0.5,
+        "min": 0.05,
+        "max": 1
+      },
+      {
+        "name": "hold",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": 0,
+        "max": 1
+      },
+      {
+        "name": "position",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "unit": "beats",
+        "from": "ctl.transport.position"
+      },
+      {
+        "name": "bpm",
+        "flow": "value",
+        "type": "number",
+        "default": 120,
+        "min": 10,
+        "max": 999,
+        "unit": "BPM",
+        "from": "ctl.transport.bpm"
+      }
+    ],
+    "out": [
+      {
+        "name": "notes",
+        "flow": "event",
+        "type": "note",
+        "fail": "zero"
+      }
+    ],
+    "shipped": true,
+    "addon": "patterns"
+  },
+  {
     "id": "note.mix",
     "dir": "core/kinds/note.mix",
     "in": [
@@ -3126,6 +3206,47 @@
         "default": 127,
         "min": 0,
         "max": 127
+      },
+      {
+        "name": "transpose",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": -48,
+        "max": 48,
+        "unit": "semitones"
+      }
+    ],
+    "out": [
+      {
+        "name": "notes",
+        "flow": "event",
+        "type": "note",
+        "fail": "zero"
+      }
+    ],
+    "shipped": true,
+    "addon": "patterns"
+  },
+  {
+    "id": "note.sing",
+    "dir": "core/kinds/note.sing",
+    "in": [
+      {
+        "name": "audio",
+        "flow": "stream",
+        "type": "audio",
+        "formats": [
+          "1"
+        ]
+      },
+      {
+        "name": "level",
+        "flow": "value",
+        "type": "number",
+        "default": 0.01,
+        "min": 0.0005,
+        "max": 0.5
       },
       {
         "name": "transpose",
