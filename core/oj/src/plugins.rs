@@ -2265,6 +2265,12 @@ impl Hosts {
         self.running(node).ok().map(|(_, instance)| instance)
     }
 
+    /// Whether a node's plugin has been given what the patch has for it. One
+    /// that opened and has not run yet holds nothing but its default.
+    pub fn settled(&self, node: &str) -> bool {
+        (self.nodes.get(node)).is_some_and(|n| n.status == Status::Running && n.state.is_some())
+    }
+
     /// What the plugins' editors did since this was last asked. A value
     /// the editor gives a parameter with a port holds against the patch's
     /// for a moment, so that the patch does not send its old value back
@@ -2464,6 +2470,9 @@ impl Hosts {
     /// The state a running node's plugin has now, as its own bytes.
     pub fn save(&mut self, node: &str) -> Result<Vec<u8>, String> {
         let (file, instance) = self.running(node)?;
+        if !self.settled(node) {
+            return Err(format!("node '{node}' is still opening: ask again"));
+        }
         let process = self.processes.get_mut(&file).ok_or("no host")?;
         match process.ask(format!("state-get\t{instance}\n").as_bytes())? {
             Answer::Bytes(bytes) => Ok(bytes),

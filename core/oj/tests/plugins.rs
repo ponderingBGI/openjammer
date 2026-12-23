@@ -1511,6 +1511,11 @@ impl<'a> Serving<'a> {
 
     fn stop(&mut self) {
         self.tell(&["stop"]);
+        self.ended();
+    }
+
+    /// Wait until the engine, told to stop, has.
+    fn ended(&mut self) {
         let began = Instant::now();
         while self.child.try_wait().unwrap().is_none() {
             assert!(began.elapsed().as_secs() < 30, "the engine did not stop");
@@ -1747,7 +1752,7 @@ fn a_served_patch_lines_up_a_plugin_latency_too() {
 /// A client of a served patch that hears everything the engine tells.
 struct Listener {
     heard: std::sync::mpsc::Receiver<String>,
-    _write: Box<dyn std::io::Write + Send>,
+    write: Box<dyn std::io::Write + Send>,
 }
 
 impl Listener {
@@ -1763,10 +1768,7 @@ impl Listener {
                 }
             }
         });
-        Listener {
-            heard,
-            _write: write,
-        }
+        Listener { heard, write }
     }
 
     /// Every line heard until one holds `word`, that one included.
@@ -2274,6 +2276,41 @@ fn a_preset_picked_in_a_plugin_inside_a_group_is_kept_there() {
     // The bytes are the patch's to keep, though only the kind names them.
     let (ok, said) = s.oj(&["blob", "gc", &patch]);
     assert!(ok && said.contains("0 file(s) removed"), "{said}");
+}
+
+#[test]
+fn a_kept_preset_outlives_an_engine_that_ends_while_its_plugin_opens() {
+    let s = Scratch::new("ends-opening");
+    s.scan();
+    let patch = s.write(
+        "p.oj",
+        &format!(
+            "node osc audio.sine\nnode p {PRESET}\nnode out audio.out\n\
+             wire osc.audio -> p.audio\nwire p.audio -> out.audio\n"
+        ),
+    );
+    let mut served = Serving::start_with(
+        &s,
+        &patch,
+        &["--latency", "300"],
+        &[("OJ_PLUGIN_DEADLINE_MS", "200")],
+    );
+    served.wait_for("plugins", "running", Duration::from_secs(20));
+    let listener = Listener::join(&patch);
+    served.tell(&["editor-open", "p"]);
+    listener.until("op set p.state blob:", Duration::from_secs(20));
+    let kept = |patch: &str| named_state(patch, &std::fs::read_to_string(patch).unwrap());
+    let before = kept(&patch);
+    assert!(before.contains(" shape=1 "), "{before}");
+    // It starts anew, an edit has it open while the patch plays on, and the
+    // engine ends before its next block: what it holds then is its default.
+    let mut listener = listener;
+    let said = b"restart p\nnode more audio.sine\nstop\n";
+    listener.write.write_all(said).unwrap();
+    listener.write.flush().unwrap();
+    served.ended();
+    let after = kept(&patch);
+    assert!(after.contains(" shape=1 "), "{after}");
 }
 
 /// A display no X server is on: no socket for it in the file system, none
