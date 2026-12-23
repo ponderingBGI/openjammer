@@ -13,7 +13,7 @@ pub mod comfyui;
 pub mod confine;
 pub mod flac;
 pub mod freeze;
-pub mod group;
+pub use oj_group as group;
 pub mod hash;
 pub mod history;
 pub mod input;

@@ -59,12 +59,13 @@ describe('compact', () => {
 
 describe('readVersions', () => {
     it('reads what was kept, and leaves out what it cannot read', () => {
-        const kept = [version(1, { name: ' Chorus\u0007 idea ' }), version(2, { to: 1, why: 'back' })];
+        const kept = [version(1, { name: ' Chorus\u0007 idea ', own: 'group.1\n' }), version(2, { to: 1, why: 'back' })];
         const text = versionsText(kept).replace('"versions":[', '"versions":[{"id":3},null,"x",');
         const read = readVersions(text);
         expect(read.map((v) => v.id)).toEqual(['v1', 'v2']);
         expect(read[0]!.name).toBe('Chorus idea');
         expect(read[1]!.to).toBe(1);
+        expect(read.map((v) => v.own)).toEqual(['group.1\n', undefined]);
         expect(readVersions('')).toEqual([]);
         expect(readVersions('{"versions":5}')).toEqual([]);
     });
@@ -133,6 +134,16 @@ describe('VersionKeeper', () => {
         world.edit('b');
         await again.opened();
         expect(again.list().map((v) => v.summary)).toEqual(['New', 'Opened']);
+    });
+
+    it('takes a version when only the inside of a group changed, and keeps the group in it', async () => {
+        const start = { patch: 'node g group.1\n', layout: '', own: 'group.1\ngroup.1 node a audio.saw\n' };
+        const keeper = new VersionKeeper([], host(start).h);
+        await keeper.opened();
+        const changed = { ...start, own: 'group.1\ngroup.1 node a audio.saw freq=110\n' };
+        const again = new VersionKeeper(keeper.list(), host(changed).h);
+        await again.opened();
+        expect(again.list().map((v) => v.own)).toEqual([start.own, changed.own]);
     });
 
     it('takes a version after a pause in editing, named by what was done', async () => {

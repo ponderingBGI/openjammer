@@ -2,7 +2,8 @@
  * Bring a project up in the engine of a page: the kinds are known already;
  * this gives the engine a peer name, so every edit it takes is stamped, and
  * then either the project's log (merged, never loaded, so the stamps stay
- * the project's) or, for a new project, its starting patch; and the song
+ * the project's) or, for a new project, its starting patch; the project's own
+ * kinds (its groups) before the nodes of them; and the song
  * beside the patch, from the ops the log keeps of it or the one it starts
  * with.
  *
@@ -24,6 +25,8 @@ export interface ProjectStart {
      * whole, leaving out (and saying) what the engine refuses.
      */
     lenient?: boolean;
+    /** A new project: the requests that make its groups, asked for once its patch and layout are in. */
+    groups?: string[];
     /** A kept project: its log, as `readLog` read it. */
     log?: Stamped;
     /** A new project: the song it starts with, as a song file holds it. */
@@ -116,6 +119,10 @@ export function bootProject(engine: Engine, start: ProjectStart, peer: string, r
     if (start.log) {
         const named = engine.say(`peer ${peer}`);
         if (!ok(named)) throw new Error(whys(named).join('; ') || 'the engine took no peer name');
+        if (start.log.own?.length) {
+            const kinds = engine.say(`own load\n${start.log.own.join('\n')}`);
+            problems.push(...said(kinds, 'problem'), ...whys(kinds));
+        }
         mergeSide(engine, false, start.log.patch, problems);
         mergeSide(engine, true, start.log.layout, problems);
         // The log holds the song already: nothing of it is kept again.
@@ -126,7 +133,14 @@ export function bootProject(engine: Engine, start: ProjectStart, peer: string, r
         // What is loaded becomes this peer's work: the new project's first lines.
         const named = engine.say(`peer ${peer}`);
         if (!ok(named)) throw new Error(whys(named).join('; ') || 'the engine took no peer name');
-        stamped = stampsOf(named.split('\n'));
+        const lines = named.split('\n');
+        for (const request of start.groups ?? []) {
+            const made = engine.say(request);
+            if (ok(made)) lines.push(...made.split('\n'));
+            // What it would have grouped stays as it is.
+            else problems.push(`a group could not come as it was ('${request}'): ${whys(made).join('; ')}`);
+        }
+        stamped = stampsOf(lines);
         // The song it starts with is its first ops of the song.
         const song = loadSong(engine, (start.song ?? '').split('\n'), problems);
         if (song.length) stamped.song = song;
