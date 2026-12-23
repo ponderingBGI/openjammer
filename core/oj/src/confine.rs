@@ -157,6 +157,10 @@ pub const WORKER_REFUSED: &str = "oj-worker-refused";
 /// [--read <folder>]... [--write <folder>]... -- <program> [argument ...]`.
 /// Confines this process to the kind's folder, the scratch folder and what
 /// was allowed, then runs the program in it and returns its exit code.
+///
+/// For a plugin host, `--home <folder>` is the plugin's home, and each
+/// `--link <place in it> <folder>` one of the person's folders the plugin
+/// may use when it is there (see [`crate::plughome`]).
 pub fn worker_helper(mut args: impl Iterator<Item = OsString>) -> i32 {
     let (Some(scratch), Some(dir), Some(net), Some(must)) =
         (args.next(), args.next(), args.next(), args.next())
@@ -167,10 +171,15 @@ pub fn worker_helper(mut args: impl Iterator<Item = OsString>) -> i32 {
     let mut read = vec![PathBuf::from(dir)];
     let mut write = vec![PathBuf::from(scratch)];
     let mut parent = None;
+    let (mut home, mut links) = (None, Vec::new());
     let program = loop {
         match (args.next(), args.next()) {
             (Some(flag), Some(path)) if flag == "--read" => read.push(path.into()),
             (Some(flag), Some(path)) if flag == "--write" => write.push(path.into()),
+            (Some(flag), Some(path)) if flag == "--home" => home = Some(PathBuf::from(path)),
+            (Some(flag), Some(place)) if flag == "--link" => {
+                links.extend(args.next().map(|real| (place.into(), PathBuf::from(real))))
+            }
             (Some(flag), Some(pid)) if flag == "--parent" => {
                 parent = pid.to_str().and_then(|pid| pid.parse::<u32>().ok())
             }
@@ -185,6 +194,12 @@ pub fn worker_helper(mut args: impl Iterator<Item = OsString>) -> i32 {
         eprintln!("oj __worker: the engine that started it has ended");
         return 1;
     }
+    if let Some(home) = &home {
+        // A limit is on a folder that is there.
+        let _ = std::fs::create_dir_all(home);
+        write.push(home.clone());
+        write.extend(links.iter().map(|(_, real)| real.clone()));
+    }
     let confined = confine_worker(&read, &write, net == "net");
     if !confined {
         if must == "must" {
@@ -193,6 +208,9 @@ pub fn worker_helper(mut args: impl Iterator<Item = OsString>) -> i32 {
             return 1;
         }
         eprintln!("{WORKER_UNCONFINED}");
+    }
+    if let Some(home) = &home {
+        crate::plughome::make(home, &links);
     }
     // The helper becomes the program where the system allows it, so that
     // stopping the worker stops the program and not only this helper. The
