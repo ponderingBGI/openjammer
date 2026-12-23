@@ -37,6 +37,37 @@ describe('a device that is plugged in', () => {
         expect(lines.some((line) => line.includes('-> synth.'))).toBe(false);
     });
 
+    it('plays an instrument only a track plays through that track, the one of the chosen track first', () => {
+        const track = (id: string) => [`node ${id} timeline.track`, `node ${id}-voice audio.poly`, `node ${id}-out audio.out`, `wire ${id}.notes -> ${id}-voice.notes`, `wire ${id}-voice.audio -> ${id}-out.audio`];
+        const at = model([...track('one'), ...track('two')]);
+        const first = arrive(at)!;
+        expect(first.lines).toEqual(expect.arrayContaining([`wire ${first.node}.notes -> one.input`, `wire ${first.node}.f1 -> one-voice.level`, `wire ${first.node}.bend -> one-voice.bend`]));
+        const { node, lines } = arrive(at, ['two'])!;
+        expect(lines).toEqual(expect.arrayContaining([`wire ${node}.notes -> two.input`, `wire ${node}.f1 -> two-voice.level`]));
+        expect(lines.some((line) => line.startsWith('wire') && line.includes('one'))).toBe(false);
+        // Its dials are found behind the track too, by controls that come to be known later.
+        expect(takeDials(model([...track('one'), 'node m midi.in name="Box"', 'wire m.notes -> one.input']), 'm', FACE)).toContain('wire m.f1 -> one-voice.level');
+    });
+
+    it('brings a synth and a speaker to an empty canvas, and nothing where there is something', () => {
+        const { node, lines } = arrive(model([]))!;
+        const patch = patchAfter(model([]).patch, lines);
+        const [synth, out] = ['audio.poly', 'audio.out'].map((kind) => [...patch.nodes].find(([, one]) => one.kind === kind)?.[0]);
+        expect([...patch.wires]).toEqual(expect.arrayContaining([[`${synth}.notes`, `${node}.notes`], [`${out}.audio`, `${synth}.audio`], [`${synth}.level`, `${node}.f1`], [`${synth}.bend`, `${node}.bend`]]));
+        // Left to right, none on another.
+        const x = [node, synth, out].map((id) => Number(new RegExp(`^layout node ${id} place x=(-?\\d+)`).exec(lines.find((line) => line.startsWith(`layout node ${id} `))!)![1]));
+        expect(x[1]! - x[0]!).toBeGreaterThan(272);
+        expect(x[2]! - x[1]!).toBeGreaterThan(200);
+        // The speaker that is there is the one it plays on.
+        const beside = arrive(model(['node out audio.out'], ['node out place x=800 y=0']))!;
+        expect(beside.lines.filter((line) => line.startsWith('node '))).toHaveLength(2);
+        expect(beside.lines.some((line) => line.endsWith('-> out.audio'))).toBe(true);
+        // A box of knobs plays nothing, and pictures want no synth.
+        const made = (at: CoreModel, face = FACE) => arrive(at, [], face)!.lines.filter((line) => line.startsWith('node '));
+        expect(made(model([]), { ...FACE, controls: controls.slice(0, 3) })).toHaveLength(1);
+        expect(made(model(['node f audio.filter']))).toHaveLength(1);
+    });
+
     it('comes with its pitch wheel and pedal alone when nobody knows it yet', () => {
         const bends = ['wire keys.bend -> synth.bend', 'wire keys.sustain -> synth.sustain'];
         expect(arrive(model(START, PLACES), [], null)!.lines).toEqual(['kind keys midi.in', 'set keys.name "Box MIDI"', ...bends]);
