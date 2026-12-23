@@ -5,16 +5,14 @@
  * it. A word that fits several kinds names each of them.
  */
 
-import { INSTRUMENT_DEFINITIONS } from '../audio/instrumentCatalog';
 import type { Action, ActionCtx } from '../store/commandRegistry';
-import { familyOf } from './coreInstruments';
-import { VOICE_FAMILIES } from './liveFaces';
+import { recordedOf, SYNTHS, wordsOf, type Choice } from './recorded';
 
 /** By kind, separated by commas: a word can be two. */
 const WORDS: Readonly<Record<string, string>> = {
     'audio.in': 'microphone, mic, input, line in, vocals, singing',
     'audio.out': 'sound out, output, headphones, master',
-    'audio.poly': 'synthesizer, synthesiser, instrument',
+    'audio.poly': 'synthesizer, synthesiser',
     'keys.in': 'keyboard',
     'midi.in': 'midi keyboard, controller, launchpad',
     'audio.gain': 'volume, loudness, fader, boost, amplifier',
@@ -37,11 +35,10 @@ const WORDS: Readonly<Record<string, string>> = {
     'audio.recorder': 'recording, tape',
     'audio.sample': 'sound file, audio file, one shot, wav, mp3',
     'audio.sampler': 'mpc, pads, chop',
-    'audio.soundfont': 'sf2, drum kit, orchestra, general midi',
+    'audio.soundfont': 'sf2, general midi',
     'audio.sine': 'oscillator, tone, sub',
     'audio.saw': 'oscillator',
-    'audio.drums': 'drum kit, kick, snare, hi hat, beat',
-    'audio.string': 'guitar, harp',
+    'audio.string': 'plucked string',
     'audio.click': 'metronome, click track, count in',
     'note.steps': 'sequencer, step sequencer, pattern, melody, beat',
     'note.arp': 'arpeggiator, arpeggio',
@@ -63,40 +60,21 @@ const WORDS: Readonly<Record<string, string>> = {
 
 const listed = (words: string) => words.split(',').map((word) => word.trim());
 
-/** What people call a kind, beside its name. */
-export const wordsForKind = (kind: string): string[] => (WORDS[kind] ? listed(WORDS[kind]) : []);
+/** What people call a kind, beside its name: a recorded instrument by the one table of them (`recorded.ts`). */
+export function wordsForKind(kind: string): readonly string[] {
+    const recorded = recordedOf(kind);
+    if (recorded) return wordsOf(recorded);
+    return WORDS[kind] ? listed(WORDS[kind]) : [];
+}
 
-/** The kind that plays an instrument by its family, with no file to load. */
-const VOICE = 'audio.voice';
-/** What people call a family, beside its name and the catalogue's instruments. */
-const FAMILY_WORDS: Readonly<Record<string, string>> = {
-    'Electric piano': 'e-piano, rhodes, wurlitzer',
-    Organ: 'hammond',
-    Mallet: 'mallets, vibes',
-    Bell: 'bells',
-    Pluck: 'guitar, plucked',
-    Bass: 'bass guitar, electric bass, synth bass',
-    Strings: 'orchestra, string section',
-    Brass: 'horn, horns',
-    Reed: 'sax, saxophone, woodwinds',
-    Pad: 'pads, choir, ambient',
-};
-
-/**
- * One action per instrument the engine plays by itself, named after it: "Add
- * Piano". Found by the name of every instrument the catalogue has that it
- * stands for ("trumpet" is Brass). In the field only: a menu has the kind. Its
- * first family, plain keys, is what the kind itself adds.
- */
-export function instrumentActions(add: (kind: string, sets: ReadonlyMap<string, number>, ctx?: ActionCtx) => void): Action[] {
-    const played = VOICE_FAMILIES.map((): string[] => []);
-    for (const definition of INSTRUMENT_DEFINITIONS) played[familyOf(definition)]!.push(definition.name.toLowerCase());
-    return VOICE_FAMILIES.map((name, family): Action => ({
-        id: `node.add.instrument.${family}`,
-        title: `Add ${name}`,
+/** The instruments that are synths and no recordings: "Add Lead", "Add Pad". In the field only: a menu has the kinds. */
+export function instrumentActions(add: (choice: Choice, ctx?: ActionCtx) => void): Action[] {
+    return SYNTHS.map((choice): Action => ({
+        id: `node.add.instrument.${choice.name.toLowerCase()}`,
+        title: `Add ${choice.name}`,
         group: 'Instruments',
-        aka: [...listed(FAMILY_WORDS[name] ?? name), ...played[family]!],
+        aka: wordsOf(choice),
         targets: ['global', 'canvasPoint', 'selection'],
-        run: (ctx) => add(VOICE, new Map([['family', family]]), ctx),
-    })).slice(1);
+        run: (ctx) => add(choice, ctx),
+    }));
 }

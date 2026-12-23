@@ -20,11 +20,11 @@ afterEach(_resetForTests);
 describe('kind actions', () => {
     it('groups by the id prefix, in a fixed order, sorted by name within a group', () => {
         const actions = kindActions(kinds, () => {});
-        // What stands on a cable is no card to pick, and one that another replaced only runs where a patch has it.
-        expect(kinds.map((kind) => kindActionId(kind.id)).filter((id) => !actions.some((action) => action.id === id))).toEqual(['audio.level', 'audio.mix', 'ctl.trigger', 'note.colour', 'note.mix', 'note.number', 'note.trigger', 'picture.comfyui'].map(kindActionId));
+        // What stands on a cable is no card to pick, and one that another replaced, or a recording, only runs where a patch has it.
+        expect(kinds.map((kind) => kindActionId(kind.id)).filter((id) => !actions.some((action) => action.id === id))).toEqual(['audio.drums', 'audio.level', 'audio.mix', 'audio.voice', 'ctl.trigger', 'note.colour', 'note.mix', 'note.number', 'note.trigger', 'picture.comfyui'].map(kindActionId));
         const groups = [...new Set(actions.map((a) => a.group))];
         // A family the table does not know (the song's `timeline.track`) comes last, its prefix title-cased.
-        expect(groups).toEqual(['Sound', 'Play', 'Notes', 'Control', 'Text', 'Colour', 'Picture', 'Video', 'Timeline']);
+        expect(groups).toEqual(['Sound', 'Instruments', 'Play', 'Notes', 'Control', 'Text', 'Colour', 'Picture', 'Video', 'Timeline']);
         expect(actions.filter((a) => a.group === 'Play').map((a) => a.title)).toEqual(['Add Keys', 'Add MIDI in']);
         const sound = actions.filter((a) => a.group === 'Sound').map((a) => a.title);
         expect(sound).toEqual([...sound].sort());
@@ -63,7 +63,7 @@ describe('kind actions', () => {
         registerAll(kindActions(kinds, add));
         const ctx = buildMenuCtx({ point: { x: 120, y: 80 } });
         const offered = firstCommands(ctx).map(({ action }) => action);
-        expect(offered).toHaveLength(kinds.length - JOINT_KINDS.size - 1);
+        expect(offered).toHaveLength(kinds.length - JOINT_KINDS.size - 3);
         offered.find((action) => action.title === 'Add Filter')!.run(ctx);
         expect(add).toHaveBeenCalledWith('audio.filter', expect.objectContaining({ point: { x: 120, y: 80 } }));
     });

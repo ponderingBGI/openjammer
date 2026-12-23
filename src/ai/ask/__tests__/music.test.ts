@@ -12,7 +12,7 @@ const players: Players = {
     whyNoLane: (node, port, values) => (port === 'cutoff' && values.every((value) => value <= 2000) ? null : `${node}.${port} cannot be moved`),
     reaches: (track, node) => track.ref === 'bass' && node === 'lp',
 };
-const kindOf = (node: string) => (node === 'drums' ? 'audio.drums' : 'audio.voice');
+const kindOf = (node: string) => (node === 'drums' ? 'instrument.drums' : 'instrument.piano');
 
 let ids = 0;
 const plan = (text: string, song = EMPTY) => {
@@ -139,7 +139,7 @@ describe('music lines', () => {
 
     it('leave the patch its lines, but take away a track of the song', () => {
         const { song } = write('track beat -> drums');
-        expect(splitMusic('# a comment\nnode drums audio.drums\ndel beat\ndel osc\nset osc.freq 3', song)).toEqual({ ops: [{ op: 'del', track: 'beat' }], rest: 'node drums audio.drums\ndel osc\nset osc.freq 3' });
+        expect(splitMusic('# a comment\nnode drums instrument.drums\ndel beat\ndel osc\nset osc.freq 3', song)).toEqual({ ops: [{ op: 'del', track: 'beat' }], rest: 'node drums instrument.drums\ndel osc\nset osc.freq 3' });
     });
 
     it.each([
@@ -174,7 +174,7 @@ describe('music lines', () => {
         const made = split('name beat Loud drums\ntrack beat -> drums\nnotes beat 1 kick');
         expect(made.ops.map(({ op }) => op)).toEqual(['track', 'notes', 'name']);
         expect(made.rest).toBe('');
-        expect(split('node beat audio.drums\nname beat Loud drums\ntrack beat -> beat').rest).toBe('node beat audio.drums\nname beat Loud drums');
+        expect(split('node beat instrument.drums\nname beat Loud drums\ntrack beat -> beat').rest).toBe('node beat instrument.drums\nname beat Loud drums');
         expect(write('track beat -> drums\nname beat Loud drums').song.tracks[0]!.name).toBe('Loud drums');
     });
 

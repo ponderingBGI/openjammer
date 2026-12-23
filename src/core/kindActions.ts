@@ -15,10 +15,12 @@ import { JOINT_KINDS } from './joins';
 import { wordsForKind } from './kindWords';
 import { kindTitle } from './projection';
 import type { Kind } from './protocol';
+import { DRAWN_KINDS, recordedOf } from './recorded';
 
 /** The group of each kind prefix, in the order they are offered. A plugin in two formats is two kinds: the group tells them apart. */
 const KIND_GROUPS: Readonly<Record<string, string>> = {
     audio: 'Sound',
+    instrument: 'Instruments',
     keys: 'Play',
     midi: 'Play',
     note: 'Notes',
@@ -63,20 +65,22 @@ const shipped = (kind: Kind) => Boolean(kind.comfyui && !kind.comfyui.file);
 /**
  * One "Add <kind>" action per kind, grouped by prefix and sorted within a group
  * by name. `add` runs with the surface's context (the clicked canvas point).
- * One that another replaced is not offered.
+ * One that another replaced is not offered, a drawn instrument that is recorded now neither.
  * A kind of an add-on that is not on (`on`) is found by searching and is in no
  * menu: choosing it adds it.
  */
 export function kindActions(kinds: Iterable<Kind>, add: (kind: string, ctx?: ActionCtx) => void, on: (kind: Kind) => boolean = () => true): Action[] {
     // Two cables in one socket add up by themselves: what does it is no card to pick.
-    const sorted = [...kinds].filter(({ id }) => !JOINT_KINDS.has(id) && !REPLACED_KINDS.has(id)).sort((a, b) => rank(a.id) - rank(b.id) || kindGroup(a.id).localeCompare(kindGroup(b.id)) || kindTitle(a).localeCompare(kindTitle(b)));
+    const sorted = [...kinds].filter(({ id }) => !JOINT_KINDS.has(id) && !REPLACED_KINDS.has(id) && !DRAWN_KINDS.has(id)).sort((a, b) => rank(a.id) - rank(b.id) || kindGroup(a.id).localeCompare(kindGroup(b.id)) || kindTitle(a).localeCompare(kindTitle(b)));
     return sorted.map((kind): Action => {
         const group = kindGroup(kind.id);
+        // Every instrument has the same inputs: their names find what is made for them.
+        const ports = recordedOf(kind.id) ? [] : [...kind.in, ...kind.out].map((port) => port.name);
         return {
             id: kindActionId(kind.id),
             title: `Add ${kindTitle(kind)}`,
             group,
-            keywords: [...(shipped(kind) ? [] : [kind.id, kindPrefix(kind.id)]), ...(kind.plugin ? [kind.plugin.name, kind.plugin.vendor, 'plugin', ...(kind.plugin.features ?? [])] : []), ...(kind.comfyui && !shipped(kind) ? ['comfyui', 'workflow'] : []), ...kind.in.map((port) => port.name), ...kind.out.map((port) => port.name), 'add', 'node', 'create'],
+            keywords: [...(shipped(kind) ? [] : [kind.id, kindPrefix(kind.id)]), ...(kind.plugin ? [kind.plugin.name, kind.plugin.vendor, 'plugin', ...(kind.plugin.features ?? [])] : []), ...(kind.comfyui && !shipped(kind) ? ['comfyui', 'workflow'] : []), ...ports, 'add', 'node', 'create'],
             aka: wordsForKind(kind.id),
             targets: ['global', 'canvasPoint', 'selection'],
             surfaces: on(kind) ? ['palette', 'menu'] : ['palette'],

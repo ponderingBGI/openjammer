@@ -24,6 +24,7 @@ import { useCoreRuntime } from './coreRuntime';
 import { LOOPER_LAYERS, looperMute } from './liveFaces';
 import { generatorOf, generatorShowsInput } from './corePictures';
 import type { Kind } from './protocol';
+import { RECORDED } from './recorded';
 
 /** Reads an output of the served patch (`node.port`), as the engine last said it. */
 type ReadValue = (ref: string) => string | undefined;
@@ -70,6 +71,8 @@ const INPUT_RULES: Readonly<Record<string, InputRule>> = {
     'audio.sampler': setOnTheCard(ZONES),
     // The picker sets the family.
     'audio.voice': setOnTheCard(['family']),
+    // A keyboard brings its bend and its pedal along.
+    ...Object.fromEntries(RECORDED.map(({ kind }) => [kind, setOnTheCard(['pedal', 'bend', 'transpose'])])),
     // Record and Stop fire start and stop; the gate is there to be wired.
     'audio.recorder': setOnTheCard(['start', 'stop', 'gate']),
     // A Photo's file is dropped, pasted or chosen on its picture.

@@ -206,12 +206,4 @@ describe('CoreFace', () => {
         fireEvent.click(live);
         expect(setInput).toHaveBeenCalledWith('sung', 'monitor', '1', 'Hear yourself');
     });
-
-    it('picks a voice family by name', () => {
-        render(<CoreLivePanel kind="audio.voice" node={nodes.get('v')!} />);
-        const name = screen.getByRole('button', { name: /^v plays Strings/ });
-        fireEvent.click(name);
-        fireEvent.click(screen.getByRole('menuitem', { name: 'Reed' }));
-        expect(updateNodeData).toHaveBeenCalledWith('v', { family: 10 });
-    });
 });

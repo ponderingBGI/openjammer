@@ -1,5 +1,5 @@
 /**
- * The card of `audio.drums`: a kit seen from above that is played by hitting it
+ * The card of `instrument.drums` and `audio.drums`: a kit seen from above that is played by hitting it
  * (`kit.ts`). It is louder in the middle, a snare has its rim, a hi-hat is open
  * at its edge and a ride has its bell, and a hand that slides over the kit
  * strikes what it comes to. What the keys, the song or a cable plays is seen on
@@ -10,19 +10,23 @@ import { useCallback, useEffect, useRef, useState, type MouseEvent, type Pointer
 import type { GraphNode } from '../../../engine/types';
 import { pressKey, releaseKey } from '../../../core/coreKeys';
 import { CORE_DRIVEN_KEY } from '../../../core/nodeKeys';
+import { DRUM_KIT } from '../../../core/recorded';
 import { useStruck } from '../../../core/useStruck';
 import { everyFrame, prefersReducedMotion } from '../../../motion/spring';
 import { useDialled } from '../useDialled';
-import { KIT, KIT_HEIGHT, KIT_WIDTH, KitMotion, leaning, pieceOf, under, type Piece } from './kit';
+import { KIT, KIT_HEIGHT, KIT_WIDTH, KitMotion, leaning, pieceOf, recordedKey, recordedPieceOf, under as placeUnder, type Piece } from './kit';
 import './DrumKit.css';
 
-type Under = NonNullable<ReturnType<typeof under>>;
+type Under = NonNullable<ReturnType<typeof placeUnder>>;
 
-export function DrumKit({ node }: { node: GraphNode }) {
+export function DrumKit({ node, kind }: { node: GraphNode; kind: string }) {
+    const recorded = kind === DRUM_KIT.kind;
+    /** How long it rings, by the name each kind has for it. */
+    const rings = recorded ? 'release' : 'decay';
     const data = node.data as Record<string, unknown>;
     const from = (data[CORE_DRIVEN_KEY] ?? {}) as Record<string, string>;
     const tune = useDialled(node.id, from.tune, Number(data.tune ?? 0)).value;
-    const decay = useDialled(node.id, from.decay, Number(data.decay ?? 1)).value;
+    const decay = useDialled(node.id, from[rings], Number(data[rings] ?? 1)).value;
 
     const svgRef = useRef<SVGSVGElement>(null);
     const motion = useRef(new KitMotion());
@@ -48,9 +52,13 @@ export function DrumKit({ node }: { node: GraphNode }) {
         });
     }, []);
     useStruck(node.id, from.notes, useCallback((key: number, velocity: number) => {
-        const { piece, edge } = pieceOf(key);
-        strike(piece, edge, velocity);
-    }, [strike]));
+        const shown = recorded ? recordedPieceOf(key) : pieceOf(key);
+        if (shown) strike(shown.piece, shown.edge, velocity);
+    }, [recorded, strike]));
+    const under = (...at: readonly [number, number]): Under | null => {
+        const on = placeUnder(...at);
+        return on && recorded ? { ...on, key: recordedKey(on.key) } : on;
+    };
 
     /** What each finger is on. */
     const hands = useRef(new Map<number, Under | null>());

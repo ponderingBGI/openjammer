@@ -9,7 +9,7 @@ import { getHintState } from '@openjammer/oj-ui';
  * - the Sampler's slot, root, zones, library choice and dials write
  *   `zone<n>`, `root<n>`, `level` and the envelope of an `audio.sampler`;
  * - its key map (the old Sampler Visual) says which zone each key plays;
- * - the voice picker writes a voice's `family` or a font's `bank` and `preset`;
+ * - the picker makes a card another instrument, or writes a font's `bank` and `preset`;
  * - the Recorder fires `start` and `stop` (not edits) and lists its takes;
  * - the Microphone's meter reads `peak` and its device moves the engine's input.
  */
@@ -274,7 +274,7 @@ describe('the Sampler card on an audio.sampler', () => {
         const read = () => undefined;
         // What a card lists above its face at first: the inputs no control of it draws.
         const listed = (id: string) => kindOf(id).in.map((port) => port.name).filter((name) => !faceInputs(kindOf(id)).has(name) && inputShown(id, 'n', name, read));
-        for (const id of ['audio.sampler', 'audio.voice', 'audio.soundfont', 'audio.poly', 'audio.string']) expect(listed(id)).toEqual(['notes']);
+        for (const id of ['audio.sampler', 'audio.voice', 'audio.soundfont', 'audio.poly', 'audio.string', 'instrument.piano', 'instrument.drums']) expect(listed(id)).toEqual(['notes']);
         expect(listed('audio.recorder')).toEqual(['audio']);
         expect(listed('audio.in')).toEqual([]);
         for (const input of ['level', 'attack', 'bend', 'loop']) expect(faceInputs(kindOf('audio.sampler')).has(input)).toBe(true);
@@ -301,18 +301,29 @@ describe('the Sampler card on an audio.sampler', () => {
     });
 });
 
-describe('the voice picker', () => {
-    it('sets a voice\'s family from a catalogue instrument found by its name', async () => {
-        const { engine } = await served(['node v audio.voice']);
-        render(<CoreLivePanel kind="audio.voice" node={node('v')} />);
-        fireEvent.click(screen.getByRole('button', { name: /^v plays Keys/ }));
+describe('the picker', () => {
+    it.each(['audio.voice', 'audio.drums', 'instrument.flute'])('makes a %s another instrument, found by any name for it', async (kind) => {
+        const { engine } = await served([`node v ${kind}`]);
+        render(<CoreLivePanel kind={kind} node={node('v')} />);
+        fireEvent.click(screen.getByRole('button', { name: /^v plays (Keys|Drums|Flute)/ }));
+        // The row it is now, where it is one.
+        expect([...document.querySelectorAll('[aria-current]')].map((row) => row.textContent)).toEqual(kind === 'instrument.flute' ? ['Flute'] : []);
         fireEvent.change(screen.getByRole('textbox', { name: 'Search instruments' }), { target: { value: 'church' } });
-        const row = screen.getByRole('menuitem', { name: /Church Organ/ });
-        expect(row.textContent).toContain('Organ');
-        fireEvent.click(row);
+        fireEvent.click(screen.getByRole('menuitem', { name: 'Pipe organ' }));
         await settle();
-        expect(set(engine, 'v.family')).toBe('3');
+        expect(engine.patch.nodes.get('v')!.kind).toBe('instrument.pipe-organ');
         expect(useHistoryStore.getState().cursor).toBe(1);
+    });
+
+    it('turns from a recording to the next, and to a synth by its family', async () => {
+        const { engine } = await served(['node v instrument.piano']);
+        render(<CoreLivePanel kind="instrument.piano" node={node('v')} />);
+        fireEvent.click(screen.getByRole('button', { name: 'Piano: play Electric piano instead' }));
+        await settle();
+        expect(engine.patch.nodes.get('v')!.kind).toBe('instrument.electric-piano');
+        fireEvent.click(screen.getByRole('button', { name: /: play Pad instead$/ }));
+        await settle();
+        expect([engine.patch.nodes.get('v')!.kind, set(engine, 'v.family')]).toEqual(['audio.voice', '13']);
     });
 
     it('sets a SoundFont\'s bank and preset in one edit, and names what it plays', async () => {

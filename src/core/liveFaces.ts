@@ -8,6 +8,7 @@
  */
 
 import type { Kind } from './protocol';
+import { DRUM_KIT, RECORDED } from './recorded';
 
 interface LiveFace {
     /** Height the panel adds to the generic card. */
@@ -15,6 +16,9 @@ interface LiveFace {
     /** Card width, when the panel needs more than the generic 200. */
     width?: number;
 }
+
+/** The same for every recorded instrument. */
+const forRecorded = <T>(value: T): Record<string, T> => Object.fromEntries(RECORDED.map(({ kind }) => [kind, value]));
 
 export const LIVE_FACES: Readonly<Record<string, LiveFace>> = {
     'keys.in': { extraHeight: 150, width: 300 },
@@ -24,7 +28,9 @@ export const LIVE_FACES: Readonly<Record<string, LiveFace>> = {
     'audio.sampler': { extraHeight: 560, width: 280 },
     'audio.soundfont': { extraHeight: 80 },
     'audio.string': { extraHeight: 116, width: 258 },
+    ...forRecorded({ extraHeight: 116, width: 258 }),
     'audio.drums': { extraHeight: 188, width: 298 },
+    [DRUM_KIT.kind]: { extraHeight: 188, width: 298 },
     'audio.sample': { extraHeight: 104, width: 240 },
     'audio.in': { extraHeight: 84, width: 258 },
     'audio.recorder': { extraHeight: 190, width: 220 },
@@ -40,7 +46,7 @@ export const LIVE_FACES: Readonly<Record<string, LiveFace>> = {
 };
 
 /** The kinds that are played on their own card, with no keyboard: a drum kit is hit. */
-export const PLAYED_BY_HAND: ReadonlySet<string> = new Set(['audio.drums']);
+export const PLAYED_BY_HAND: ReadonlySet<string> = new Set(['audio.drums', DRUM_KIT.kind]);
 
 /** What every plugin kind (`clap.<id>`, `vst3.…`, `au.…`) adds to the generic card: its bar and footer (`CorePluginFace`). */
 const PLUGIN_FACE: LiveFace = { extraHeight: 64, width: 240 };
@@ -90,11 +96,13 @@ export const PANEL_DIALS: Readonly<Record<string, readonly string[]>> = {
  * envelope as the old Sampler card drew them, a recorder's start and stop
  * and its gate by its Record button, a looper's mutes by its layers, a
  * sample's crop by the handles on its waveform, a device's map by the cables
- * from its controls, a filter's mode by its curves.
+ * from its controls, a filter's mode by its curves. What a hand on a keyboard
+ * does to a recorded instrument, and its transposing, are for a cable.
  */
 const PANEL_INPUTS: Readonly<Record<string, ReadonlySet<string>>> = {
     'midi.in': new Set(['device', 'cc', 'map']),
     'audio.voice': new Set(['family']),
+    ...forRecorded(new Set(['pedal', 'bend', 'transpose'])),
     'audio.sampler': new Set([...SAMPLER_PORTS, ...PANEL_DIALS['audio.sampler']!]),
     'audio.recorder': new Set(['gate', 'start', 'stop']),
     'audio.looper': new Set(Array.from({ length: LOOPER_LAYERS }, (_, i) => looperMute(i + 1))),
@@ -151,6 +159,7 @@ const FOLDED_INPUTS: Readonly<Record<string, ReadonlySet<string>>> = {
     'audio.poly': new Set(['bend', 'range', 'sustain']),
     'audio.voice': new Set(['transpose', 'pedal', 'bend', 'range']),
     'audio.string': new Set(['transpose', 'release', 'pedal']),
+    ...forRecorded(new Set(['touch', 'tone', 'attack', 'release', 'room', 'level'])),
     // The kit is what is played: how it sounds is set when its card is open.
     'audio.drums': new Set(['tune', 'decay', 'drive', 'level']),
     'audio.sampler': new Set(['loop', 'loop_start', 'loop_end', 'pedal', 'bend', 'range', 'transpose']),
@@ -166,6 +175,8 @@ const PICTURED_INPUTS: Readonly<Record<string, ReadonlySet<string>>> = {
     'audio.poly': new Set(['attack', 'release', 'level']),
     'audio.voice': new Set(['attack', 'decay', 'sustain', 'release', 'level']),
     'audio.string': new Set(['damping', 'attack', 'level']),
+    ...forRecorded(new Set(['attack', 'release', 'level'])),
+    [DRUM_KIT.kind]: new Set(),
     'audio.filter': new Set(['cutoff', 'resonance']),
     'audio.distortion': new Set(['drive', 'level']),
     'audio.delay': new Set(['time', 'feedback', 'mix']),

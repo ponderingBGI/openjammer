@@ -92,7 +92,7 @@ describe('the face table', () => {
         const live = (type: OldNodeType) => OLD_TYPES_AS_LIVE_KIND[type];
         expect(live('keyboard')).toMatchObject({ kind: 'keys.in' });
         expect(live('sampler')).toMatchObject({ kind: 'audio.sampler' });
-        expect(live('strings')).toMatchObject({ kind: 'audio.voice', sets: { family: 8, transpose: -12 } });
+        expect(live('strings')).toMatchObject({ kind: 'instrument.strings', sets: { transpose: -12 } });
         expect(live('microphone')).toMatchObject({ kind: 'audio.in' });
         expect(live('recorder')).toMatchObject({ kind: 'audio.recorder' });
         expect(live('looper')).toMatchObject({ kind: 'audio.looper' });
@@ -487,6 +487,12 @@ describe('intents become ops', () => {
         const { lines } = againLines(inside, clip, 0, 0, new Set(), false);
         expect(lines.filter((line) => line.startsWith('wire '))).toEqual([]);
         expect(againLines(m, clip, 0, 0).lines).toContain('wire sweep.value -> lp2.cutoff');
+    });
+
+    it('a recorded instrument is as big at rest as the other instruments, though it is made of a patch', () => {
+        const m = model([]);
+        expect(restingSize(m, 'instrument.piano')).toEqual(restingSize(m, 'audio.voice'));
+        expect(restingSize(m, 'instrument.drums')).toEqual({ width: 298, height: restingSize(m, 'audio.drums').height });
     });
 
     it('keeps room for every dial a card shows, and none for those it folds', () => {

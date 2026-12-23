@@ -646,7 +646,7 @@ export function whyNoTrack(patch: CoreDoc, ref: string, kinds: ReadonlyMap<strin
     const node = patch.nodes.get(ref);
     if (!node) return `there is no node ${ref} for a track to play`;
     if (playedInstrument(patch, ref, kinds)) return null;
-    return patch.wires.has(`${ref}.notes`) ? `${ref} is played by a track already` : `${ref} takes no notes: a track plays an instrument, such as audio.voice or audio.drums`;
+    return patch.wires.has(`${ref}.notes`) ? `${ref} is played by a track already` : `${ref} takes no notes: a track plays an instrument, such as instrument.piano or instrument.drums`;
 }
 
 /** The op that adds a transport, held until played, at the song's tempo and meter. */

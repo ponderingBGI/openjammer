@@ -84,11 +84,11 @@ export const OLD_TYPES_AS_LIVE_KIND: Readonly<Partial<Record<OldNodeType, LiveKi
     'minilab3-visual': { kind: 'midi.in', texts: { name: 'Minilab3' }, lacks: 'its keys are one note output' },
     sampler: { kind: 'audio.sampler', lacks: 'a key plays the zone whose root is nearest, a semitone a key: a spread across a row and per-key ranges are not built' },
     'sampler-visual': { kind: 'audio.sampler', lacks: 'its key map shows which zone each key plays; a key is not a socket to wire one at a time, and a row\'s spread is not built' },
-    instrument: { kind: 'audio.voice', lacks: 'sixteen drawn voices: a catalogue instrument plays the family nearest to it; the sampled General MIDI catalogue is a SoundFont, which audio.soundfont plays from the same picker' },
-    'instrument-visual': { kind: 'audio.voice', lacks: 'sixteen drawn voices, chosen by name; rows and per-key maps are not built' },
-    keys: { kind: 'audio.voice', sets: { family: 0, transpose: 0 }, lacks: 'the keys voice drawn, not the sampled piano catalogue' },
-    strings: { kind: 'audio.voice', sets: { family: 8, transpose: -12 }, lacks: 'the strings voice drawn, not the sampled strings catalogue' },
-    winds: { kind: 'audio.voice', sets: { family: 10, transpose: 0 }, lacks: 'the reed voice drawn, not the sampled winds catalogue' },
+    instrument: { kind: 'instrument.piano', lacks: 'twenty-eight recorded instruments and a synth lead and pad: one of the catalogue is the nearest of them (`recorded.ts`); the sampled General MIDI catalogue is a SoundFont, which audio.soundfont plays' },
+    'instrument-visual': { kind: 'instrument.piano', lacks: 'rows and per-key maps are not built' },
+    keys: { kind: 'instrument.piano', lacks: 'the one piano, not the catalogue of them' },
+    strings: { kind: 'instrument.strings', sets: { transpose: -12 }, lacks: 'the one section, not the catalogue of them' },
+    winds: { kind: 'instrument.clarinet', lacks: 'the one clarinet, not the catalogue of winds' },
     microphone: { kind: 'audio.in', lacks: 'the engine hears one input for the whole patch, chosen on the node or in the Audio settings; channel picks its channel; the node has no mute' },
     looper: { kind: 'audio.looper', lacks: 'its layers are numbered, each with a mute; one layer cannot be named, drawn, exported or deleted, and a clip cannot be dropped on it' },
     recorder: { kind: 'audio.recorder', lacks: 'each take is kept beside the patch and dragged out as a sample; the card has no input meter, and no download or delete (the Library has the takes)' },
@@ -97,7 +97,7 @@ export const OLD_TYPES_AS_LIVE_KIND: Readonly<Partial<Record<OldNodeType, LiveKi
 /** What an old node type becomes on the core. */
 interface LiveKind {
     kind: string;
-    /** Constants the new node starts with (the old `strings` is a voice an octave down). */
+    /** Constants the new node starts with (the old `strings` is an octave down). */
     sets?: Readonly<Record<string, number>>;
     /** Text constants it starts with (a MiniLab 3's name and map). */
     texts?: Readonly<Record<string, string>>;

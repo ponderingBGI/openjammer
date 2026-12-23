@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import type { Page } from '@playwright/test';
 import { expect, test } from './helpers/coreTest';
 import { assertAudiblePeak, decodeWav } from './helpers/audio';
+import { keyboardOn } from './helpers/keyboardOn';
 import { newFromExample } from './helpers/newFromExample';
 import { loudness, openCoreStarter, showCanvas } from './journeys/coreSupport';
 
@@ -59,6 +60,7 @@ async function withInstrument(page: Page): Promise<void> {
 }
 
 async function heard(page: Page): Promise<void> {
+    await keyboardOn(page);
     await page.keyboard.down('KeyZ');
     await expect.poll(() => loudness(page), { timeout: 10_000 }).toBeGreaterThan(0.005);
     await page.keyboard.up('KeyZ');

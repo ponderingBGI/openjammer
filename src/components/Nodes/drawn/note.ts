@@ -6,6 +6,8 @@
  * it goes on.
  */
 
+import { PLAYED_BY_HAND } from '../../../core/liveFaces';
+import { RECORDED } from '../../../core/recorded';
 import { EDGE, MIDDLE, WHOLE, WIDTH, clamp, percent, round, seconds, steps, through, type Bead, type Drawing, type Paths, type Point, type Sound, type Values } from './drawing';
 
 /** The most room of each part, and what it has at least, so no bead lies on another. */
@@ -34,6 +36,10 @@ interface Note {
     decay?: number;
     release: number;
     level: number;
+    /** How the end is read: a part of how a recording ends, or seconds. */
+    ends?: (value: number) => string;
+    /** A note that dies away while its key is held. */
+    dies?: boolean;
     /** What it is made of: how much of the first tone and each one above it. */
     tones: (values: Values) => readonly number[];
 }
@@ -62,7 +68,25 @@ function outlined(from: number, to: number, highAt: (place: number) => number, h
     };
 }
 
-function noteOf({ attack: rise, decay: fall, release: end, level: loudest, tones }: Note): Drawing {
+/** What is left of a struck note where its key is let go. */
+const LEFT = 0.12;
+
+/** The picture of a pose, for a loudness of `loudest` at most: one function for each, so that one wave turns into another. */
+const pathsOf = (loudest: number): Drawing['paths'] => ([x = 0, high = 0, fallen = 0, held = 0, ending = 0, ...parts], sound) => {
+    const holds = x + APART + fallen;
+    const gone = LET + APART + ending;
+    const highAt = (place: number) => {
+        if (place <= EDGE || place >= gone) return 0;
+        if (place < x) return high * ((place - EDGE) / (x - EDGE)) ** 0.7;
+        if (place < holds) return held + (high - held) * (1 - (place - x) / (holds - x)) ** 2;
+        return place <= LET ? held : held * (1 - (place - LET) / (gone - LET)) ** 1.6;
+    };
+    return outlined(EDGE, gone, highAt, high, loudest, parts, sound);
+};
+const LOUDEST = 4;
+const upToLoudest = pathsOf(LOUDEST);
+
+function noteOf({ attack: rise, decay: fall, release: end, level: loudest, ends = seconds, dies, tones }: Note): Drawing {
     const peak: Bead = {
         at: ([x = 0, high = 0]) => [x, MIDDLE - high],
         x: { port: 'attack', value: (x) => timeOf((x - EDGE) / RISE, rise) },
@@ -78,31 +102,22 @@ function noteOf({ attack: rise, decay: fall, release: end, level: loudest, tones
     const tail: Bead = {
         at: ([, , , , ending = 0]) => [LET + APART + ending, MIDDLE],
         x: { port: 'release', value: (x) => timeOf((x - APART - LET) / END, end) },
-        reads: ({ release }) => seconds(release!),
+        reads: ({ release }) => ends(release!),
     };
     return {
         ports: ['attack', ...(fall ? ['decay', 'sustain'] : []), 'release', 'level'],
         pose: (values) => {
             const { attack, decay = 0, sustain = 1, release, level } = values;
             const made = tones(values);
+            const x = EDGE + RISE * roomOf(attack!, rise);
             return [
-                EDGE + RISE * roomOf(attack!, rise), highOf(level!, loudest),
-                fall ? FALL * roomOf(decay, fall) : 0, highOf(level! * sustain, loudest),
+                x, highOf(level!, loudest),
+                fall ? FALL * roomOf(decay, fall) : dies ? LET - APART - x : 0, highOf(level! * (dies ? LEFT : sustain), loudest),
                 END * roomOf(release!, end),
                 ...Array.from({ length: TONES }, (_, i) => (made[i] ?? 0) * WHOLE),
             ];
         },
-        paths: ([x = 0, high = 0, fallen = 0, held = 0, ending = 0, ...parts], sound) => {
-            const holds = x + APART + fallen;
-            const gone = LET + APART + ending;
-            const highAt = (place: number) => {
-                if (place <= EDGE || place >= gone) return 0;
-                if (place < x) return high * ((place - EDGE) / (x - EDGE)) ** 0.7;
-                if (place < holds) return held + (high - held) * (1 - (place - x) / (holds - x)) ** 2;
-                return place <= LET ? held : held * (1 - (place - LET) / (gone - LET)) ** 1.6;
-            };
-            return outlined(EDGE, gone, highAt, high, loudest, parts, sound);
-        },
+        paths: loudest === LOUDEST ? upToLoudest : pathsOf(loudest),
         beads: [peak, ...(fall ? [shoulder] : []), tail],
     };
 }
@@ -158,10 +173,14 @@ const VOICE_TONES: readonly (readonly number[])[] = [
 ];
 const SAW = Array.from({ length: TONES }, (_, i) => 1 / (i + 1));
 
-const voice = noteOf({ attack: 10, decay: 10, release: 10, level: 4, tones: ({ family }) => VOICE_TONES[((Math.round(family!) % 16) + 16) % 16]! });
+const voice = noteOf({ attack: 10, decay: 10, release: 10, level: LOUDEST, tones: ({ family }) => VOICE_TONES[((Math.round(family!) % 16) + 16) % 16]! });
 
 export const INSTRUMENTS: Readonly<Record<string, Drawing>> = {
     'audio.poly': noteOf({ attack: 5, release: 10, level: 1, tones: () => SAW }),
     'audio.voice': { ...voice, ports: [...voice.ports, 'family'] },
     'audio.string': string,
+    // A recording by the wave of its family: what it is made of is in the sound, which is drawn while it plays.
+    ...Object.fromEntries(RECORDED.filter(({ kind }) => !PLAYED_BY_HAND.has(kind)).map(({ kind, family, dies }) => [
+        kind, noteOf({ attack: 10, release: 20, level: LOUDEST, ends: percent, dies, tones: () => VOICE_TONES[family]! }),
+    ])),
 };

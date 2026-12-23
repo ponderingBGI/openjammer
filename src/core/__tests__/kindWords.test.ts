@@ -24,17 +24,30 @@ const enter = (words: string) => {
 
 describe('the words people have for things', () => {
     it.each([
-        ['piano', 'Piano'], ['drums', 'Drums'], ['kick', 'Drums'], ['bass', 'Bass'], ['trumpet', 'Brass'], ['violin', 'Strings'],
+        ['piano', 'Piano'], ['rhodes', 'Electric piano'], ['organ', 'Pipe organ'], ['guitar', 'Electric guitar'], ['ukulele', 'Nylon guitar'], ['bass', 'Bass'], ['upright bass', 'Double bass'],
+        ['violin', 'Violin'], ['cello', 'Strings'], ['viola', 'Strings'], ['choir', 'Strings'], ['trumpet', 'Trumpet'], ['trombone', 'Brass'], ['tuba', 'Brass'], ['horn', 'French horn'],
+        ['sax', 'Saxophone'], ['bassoon', 'Saxophone'], ['flute', 'Flute'], ['xylophone', 'Marimba'], ['celesta', 'Glockenspiel'], ['music box', 'Glockenspiel'], ['vibes', 'Vibraphone'],
+        ['drums', 'Drums'], ['kick', 'Drums'], ['808', 'Drums'], ['percussion', 'Drums'], ['lead', 'Lead'], ['pad', 'Pad'], ['strings', 'Strings'],
         ['mic', 'Sound in'], ['microphone', 'Sound in'], ['speaker', 'Speaker'], ['echo', 'Delay'], ['eq', 'Filter'], ['volume', 'Gain'],
         ['tempo', 'Transport'], ['sequencer', 'Steps'], ['arpeggiator', 'Arp'], ['hum', 'Sing'], ['keys', 'Keys'], ['synth', 'Synth'], ['reverb', 'Reverb'],
     ])('%s is %s', (words, title) => expect(enter(words)).toBe(title));
 
-    it('offers a guitar in the ways there are to play one', () => {
-        expect(fittingCommands('guitar', buildPaletteCtx()).map(({ action }) => action.title).sort()).toEqual(['Add Pluck', 'Add String']);
+    it('offers a recording for an instrument, each once, and nothing drawn that is recorded', () => {
+        for (const words of ['piano', 'drums', 'violin', 'bass', 'strings', 'instrument', 'voice']) {
+            const offered = fittingCommands(words, buildPaletteCtx()).map(({ action }) => action);
+            expect(new Set(offered.map(({ title }) => title)).size, words).toBe(offered.length);
+            expect(offered.map(({ id }) => id).filter((id) => /audio\.(voice|drums)$/.test(id)), words).toEqual([]);
+        }
+        expect(fittingCommands('piano', buildPaletteCtx()).map(({ action }) => action.title).slice(0, 2)).toEqual(['Add Piano', 'Add Electric piano']);
     });
 
-    it('adds the kind that plays it, set to it', () => {
-        getCommand(fittingCommands('piano', buildPaletteCtx())[0]!.action.id)!.run();
-        expect(add).toHaveBeenCalledWith('audio.voice', new Map([['family', 1]]), undefined);
+    it('finds what an input is made for, not every instrument that has it', () => {
+        expect(enter('room')).toBe('Reverb');
+        expect(fittingCommands('attack', buildPaletteCtx()).map(({ action }) => action.group)).not.toContain('Instruments');
+    });
+
+    it('adds a synth as the drawn voice it is', () => {
+        getCommand(fittingCommands('pad', buildPaletteCtx())[0]!.action.id)!.run();
+        expect(add).toHaveBeenCalledWith(expect.objectContaining({ kind: 'audio.voice', sets: { family: 13 } }), undefined);
     });
 });

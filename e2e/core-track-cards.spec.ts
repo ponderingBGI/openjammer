@@ -152,7 +152,7 @@ test('an instrument taken off the canvas leaves the song with its track, and the
     await add('bass');
     await expect(bass).toBeVisible();
     await keep(1);
-    await expect.poll(async () => (await cabled(page)).some((wire) => /^track-\S+\.notes -> voice\.notes$/.test(wire))).toBe(true);
+    await expect.poll(async () => (await cabled(page)).some((wire) => /^track-\S+\.notes -> bass\.notes$/.test(wire))).toBe(true);
     const played = async () => (await cabled(page)).filter((wire) => wire.startsWith('keys.notes'));
     const bassPlayed = await played();
     // A clip chosen puts its part under the hand, and the other one's gives it back.
@@ -193,7 +193,7 @@ test('a phrase undone with its instrument and brought back is played by it again
     await page.keyboard.press('Enter');
     const clips = page.locator('.arrangement-clip');
     await expect(clips).toHaveCount(1);
-    await expect.poll(async () => (await cabled(page)).some((wire) => /^track-\S+\.notes -> voice\.notes$/.test(wire))).toBe(true);
+    await expect.poll(async () => (await cabled(page)).some((wire) => /^track-\S+\.notes -> bass\.notes$/.test(wire))).toBe(true);
     const made = await cabledAtRest(page);
 
     await page.keyboard.press('ControlOrMeta+z');

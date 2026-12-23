@@ -69,8 +69,9 @@ begins the song, and a file that is no sound goes to the canvas as its card.
 
 **A MIDI file into the song** (`src/song/midiFile.ts`, `src/song/dropNotes.ts`). It is held and let
 go like a sound. Each part becomes a track of its own, called as the file calls it, with an
-instrument made for it on the canvas: the voice nearest to the sound the file asks for, and the
-drum kit for its drums. A file of one part let go on a track that plays an instrument is played by
+instrument made for it on the canvas: the recorded instrument nearest to the one the file asks
+for (`src/core/recorded.ts`), by the octaves that bring its notes where that has a sound, a synth
+for a lead or a pad, and the drum kit for its drums. A file of one part let go on a track that plays an instrument is played by
 that instrument. The file's tempo and meter are taken by a song that has no clips yet; any other
 song keeps its own. All of it is one step of undo, and the instruments made for it go and come
 back with their tracks, unless a keyboard plays them by then (`instrumentLines`, `takenOutLines`
