@@ -102,6 +102,11 @@ export function needsOf({ patch, groups }: DroppedPatch, addons: readonly Addon[
     const missing = new Set<string>();
     for (const { kind: id } of [patch, ...[...groups.values()].map((group) => group.patch)].flatMap((doc) => [...doc.nodes.values()])) {
         if (groups.has(id)) continue;
+        // One that did not come with it: a group of that name here may be another.
+        if (id.startsWith(GROUP_PREFIX)) {
+            missing.add(id);
+            continue;
+        }
         const format = kinds.get(id)?.plugin?.format ?? /^(clap|vst3|au)\./.exec(id)?.[1];
         const addon = addons.find((one) => one.kinds.includes(id) || (format !== undefined && one.plugins.includes(format)));
         if (addon && !addon.on) needs.add(addon);

@@ -226,8 +226,16 @@ describe('a patch', () => {
 
     it('with a node nothing here has says which, and makes nothing', async () => {
         const { edits } = engine();
-        await dropFiles([file('odd.oj', 'node a my.thing\nnode g group.4\n')], AT, null);
-        expect(asks()).toMatchObject([{ state: 'failed', why: 'it needs my.thing, group.4' }]);
+        await dropFiles([file('odd.oj', 'node a my.thing\nnode b your.thing\n')], AT, null);
+        expect(asks()).toMatchObject([{ state: 'failed', why: 'it needs my.thing, your.thing' }]);
+        expect(edits).toEqual([]);
+    });
+
+    it('without the groups it is made of asks for its folder, also when a group of that name is here', async () => {
+        const { edits } = engine();
+        (useCoreRuntime.getState().binding!.session.kinds as Map<string, Kind>).set('group.1', { id: 'group.1', in: [], out: [] } as unknown as Kind);
+        await dropFiles([file('beat.oj', 'node drums group.1\nnode out audio.out\nwire drums.audio -> out.audio\n')], AT, null);
+        expect(asks()).toMatchObject([{ state: 'failed', why: expect.stringContaining('folder') }]);
         expect(edits).toEqual([]);
     });
 

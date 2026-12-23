@@ -30,6 +30,7 @@ import { useCoreRuntime } from './coreRuntime';
 import { asWav, WAV_KINDS } from './coreSamples';
 import { inWebCore } from './coreSwitch';
 import { importWorkflow, OPENS_WORKFLOW } from './coreWorkflows';
+import { GROUP_PREFIX } from './coreGroups';
 import { findPlugins } from './corePlugins';
 import { tauriBridge } from './desktopBridge';
 import { needsOf, patchesIn, placePatch, type DroppedPatch } from './dropPatch';
@@ -173,7 +174,8 @@ function patchTogether(dropped: DroppedPatch, addons: readonly Addon[], binding:
         files: [file],
         rows: tall.length ? Math.ceil((Math.max(...tall) - Math.min(...tall)) / STEP) + 1 : 2,
         needs,
-        not: missing.length ? { state: 'failed', why: `it needs ${missing.join(', ')}` } : inWebCore() && needs.some((addon) => addon.desktop) ? { state: 'desktop' } : undefined,
+        not: missing.some((id) => id.startsWith(GROUP_PREFIX)) ? { state: 'failed', why: 'its groups are missing: drop the whole folder it was in' }
+            : missing.length ? { state: 'failed', why: `it needs ${missing.join(', ')}` } : inWebCore() && needs.some((addon) => addon.desktop) ? { state: 'desktop' } : undefined,
         place: async (bound, at, holder) => {
             // Their format may have come in only now, or they were installed since the last look.
             if (plugins.length) await findPlugins();
