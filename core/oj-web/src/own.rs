@@ -10,6 +10,7 @@
 //! one tab at a time.
 
 use crate::{texts, Answer, Session};
+use oj_core::order::gathered;
 use oj_core::{check_layout, parse_kind, KindSpec, Kinds, Op, Patch};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -340,9 +341,8 @@ impl Session {
     /// `own only`: as `own load`, and the kinds its lines do not name go: the
     /// project's kinds are again what they were when `own` said the lines.
     fn own_only(&mut self, body: &str) -> Vec<String> {
-        let named: BTreeSet<&str> = (body.lines())
-            .filter_map(|l| l.split_whitespace().next())
-            .collect();
+        let named: BTreeSet<&str> =
+            gathered((body.lines()).filter_map(|l| l.split_whitespace().next()));
         let gone: Vec<String> = (self.own.keys())
             .filter(|kind| !named.contains(kind.as_str()))
             .cloned()

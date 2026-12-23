@@ -108,7 +108,7 @@ pub struct HostedParam {
     pub min: f64,
     /// Maximum plain value.
     pub max: f64,
-    /// Default plain value.
+    /// The plain value a new instance starts with.
     pub default: f64,
 }
 

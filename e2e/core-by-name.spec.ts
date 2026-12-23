@@ -1,0 +1,60 @@
+import type { Page } from '@playwright/test';
+import { expect, test } from './helpers/coreTest';
+import { bootCore, needsPageCore } from './journeys/coreSupport';
+
+/** What a hand does to the song all the time, done by its name in the field (`src/components/Ask/songCommands.ts`). */
+
+needsPageCore();
+
+const pill = (page: Page, name: string) => page.getByRole('group', { name: 'Transport' }).getByRole('button', { name, exact: true });
+
+async function byName(page: Page, words: string, title = words): Promise<void> {
+    await page.keyboard.press('ControlOrMeta+k');
+    await page.keyboard.type(words);
+    await expect(page.getByRole('option').first()).toContainText(title, { ignoreCase: true });
+    await page.keyboard.press('Enter');
+    await expect(page.getByRole('option')).toHaveCount(0);
+}
+
+test('the first tempo of a project stays, and the song plays, stops, clicks and is taken back by name', async ({ page }) => {
+    await bootCore(page, { project: 'example' });
+    await byName(page, '90 bpm', 'Tempo 90');
+    await expect(pill(page, 'Tempo 90 BPM')).toBeVisible();
+    // The clock the song brings with it, made at the same time, keeps it.
+    type Core = { __ojCore: { session: { patch: { nodes: Map<string, { kind: string; sets: Map<string, string> }> } } } };
+    await expect.poll(() => page.evaluate(() => [...(window as unknown as Core).__ojCore.session.patch.nodes.values()].find(({ kind }) => kind === 'ctl.transport')?.sets.get('bpm'))).toBe('90');
+    await expect(pill(page, 'Tempo 90 BPM')).toBeVisible();
+
+    await byName(page, 'tempo');
+    await page.getByRole('spinbutton', { name: 'Tempo in BPM' }).fill('75');
+    await page.keyboard.press('Enter');
+    await expect(pill(page, 'Tempo 75 BPM')).toBeVisible();
+    await byName(page, 'undo');
+    await expect(pill(page, 'Tempo 90 BPM')).toBeVisible();
+
+    await byName(page, 'metronome');
+    await expect(pill(page, 'Metronome')).toHaveAttribute('aria-pressed', 'true');
+    await byName(page, 'play');
+    await expect(pill(page, 'Stop')).toBeVisible();
+    await byName(page, 'stop');
+    await expect(pill(page, 'Play')).toBeVisible();
+});
+
+test('a file is opened by name, as the card that plays it', async ({ page }) => {
+    await bootCore(page, { project: 'example' });
+    const wav = Buffer.alloc(44 + 9_600);
+    wav.write('RIFF', 0); wav.writeUInt32LE(36 + 9_600, 4); wav.write('WAVEfmt ', 8);
+    wav.writeUInt32LE(16, 16); wav.writeUInt16LE(1, 20); wav.writeUInt16LE(1, 22);
+    wav.writeUInt32LE(48_000, 24); wav.writeUInt32LE(96_000, 28); wav.writeUInt16LE(2, 32); wav.writeUInt16LE(16, 34);
+    wav.write('data', 36); wav.writeUInt32LE(9_600, 40);
+    const cards = page.locator('[data-canvas-node-root]');
+    const before = await cards.count();
+    const chosen = page.waitForEvent('filechooser');
+    await byName(page, 'import', 'Open file');
+    await (await chosen).setFiles({ name: 'Kick.wav', mimeType: 'audio/wav', buffer: wav });
+    // What plays a sample comes in with the first one, once the person says so.
+    await page.locator('.addon-ask').filter({ hasText: 'Kick.wav' }).getByRole('button', { name: 'Add', exact: true }).click();
+    await expect(cards).toHaveCount(before + 1);
+    await page.keyboard.press('ControlOrMeta+z');
+    await expect(cards).toHaveCount(before);
+});

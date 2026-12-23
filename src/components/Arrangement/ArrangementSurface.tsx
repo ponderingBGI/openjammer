@@ -23,9 +23,9 @@ import { useHistoryStore } from '../../store/historyStore';
 import { useUiViewStore } from '../../store/uiViewStore';
 import { useGraphStore } from '../../store/graphStore';
 import { toggleTransport } from '../../core/toggleTransport';
-import type { Arrangement, ArrangementTrack } from '../../song/types';
+import type { Arrangement } from '../../song/types';
 import { emptySong } from '../../song/emptySong';
-import { keysOfTrack, openLanes } from '../../song/beginSong';
+import { laneWithoutTrack, openLanes } from '../../song/beginSong';
 import { prefersReducedMotion } from '../../motion/spring';
 import { cardsOfTrack } from './cardLanes';
 import { keepLatest, shownPhrase, useInk } from '../../song/ink';
@@ -96,15 +96,16 @@ export function ArrangementSurface({ active, visible = active, songNodeId }: { a
      * instrument the keys play. Nothing jumps when the first clip lands.
      */
     const connections = useGraphStore((state) => state.connections);
-    const players = useInk(useShallow((state) => [...new Set(state.phrases.map((phrase) => phrase.node))]));
-    const open = useMemo(() => openLanes({ nodes: useGraphStore.getState().nodes, connections }, players), [connections, players]);
-    const blank = useMemo(() => emptySong(open[0]?.name, open[0]?.instrument), [open]);
+    /** The instruments that were played, by the keys or by a hand on them, and have something to be kept. */
+    const played = useInk(useShallow((state) => [...new Set(state.phrases.map((phrase) => phrase.on))].filter((on) => shownPhrase(state, on))));
+    const first = useMemo(() => {
+        const graph = { nodes: useGraphStore.getState().nodes, connections };
+        return openLanes(graph)[0] ?? (played[0] === undefined ? undefined : laneWithoutTrack(played[0], graph));
+    }, [connections, played]);
+    const blank = useMemo(() => emptySong(first?.name, first?.instrument), [first]);
     const arrangement = song ?? blank;
-    /** What is played into each track, its keyboard and its instrument that is hit by hand, and the lanes of those that play what has no track, once they were played. */
-    const playersOf = (track: ArrangementTrack) => [song ? keysOfTrack(track, connections) : open[0]?.keys, track.ref].filter((player) => player !== undefined);
-    const kept = arrangement.tracks.map(playersOf);
-    const played = useInk(useShallow((state) => [...new Set(open.map((lane) => lane.keys))].filter((keys) => shownPhrase(state, [keys]))));
-    const more = open.filter((lane, at) => played.includes(lane.keys) && !kept.some((players) => players.includes(lane.keys)) && open.findIndex((other) => other.keys === lane.keys) === at);
+    /** The lanes of those of them that have no track. */
+    const more = played.flatMap((on) => (arrangement.tracks.some((track) => track.ref === on) ? [] : laneWithoutTrack(on) ?? []));
     const follow = useFollowsDock<HTMLDivElement>();
     const viewport = useEditingContextStore((state) => state.viewports.arrangement);
     const gridUnit = useEditingContextStore((state) => state.gridUnit);
@@ -406,8 +407,8 @@ export function ArrangementSurface({ active, visible = active, songNodeId }: { a
                         <GridLayer width={field} height={fieldHeight} scrollLeft={view.left} pxPerTick={viewport.pxPerTick} ticksPerBar={tb.ticksPerBar} beatsPerBar={tb.beatsPerBar} gridUnit={gridUnit} sections={sections} />
                     </div>
                     <div className={`arrangement-lanes${sounds.parting ? ' is-parting' : ''}`} role="list" aria-label="Tracks" style={{ paddingTop: sounds.topOf(firstLane), height: lanesEnd }}>
-                        {arrangement.tracks.slice(firstLane, lastLane).map((track, offset) => <TrackLaneView key={track.id ?? track.ref} track={track} arrangement={arrangement} index={firstLane + offset} pxPerTick={viewport.pxPerTick} visibleStartTick={visibleStartTick} visibleEndTick={visibleEndTick} laneHeight={laneHeight(track.id ?? track.ref)} openHeight={openHeight} blank={isBlank} lane={isBlank ? open[0] : undefined} players={kept[firstLane + offset]} soundOver={sounds.on === (track.id ?? track.ref)} gap={sounds.gaps[firstLane + offset + 1]} />)}
-                        {more.map((lane, at) => <TrackLaneView key={lane.instrument} track={{ id: laneId(lane.instrument), name: lane.name, ref: lane.instrument, clips: [] }} arrangement={arrangement} index={arrangement.tracks.length + at} pxPerTick={viewport.pxPerTick} visibleStartTick={visibleStartTick} visibleEndTick={visibleEndTick} laneHeight={LANE_HEIGHT} openHeight={openHeight} blank lane={lane} players={[lane.keys]} />)}
+                        {arrangement.tracks.slice(firstLane, lastLane).map((track, offset) => <TrackLaneView key={track.id ?? track.ref} track={track} arrangement={arrangement} index={firstLane + offset} pxPerTick={viewport.pxPerTick} visibleStartTick={visibleStartTick} visibleEndTick={visibleEndTick} laneHeight={laneHeight(track.id ?? track.ref)} openHeight={openHeight} blank={isBlank} lane={isBlank ? first : undefined} soundOver={sounds.on === (track.id ?? track.ref)} gap={sounds.gaps[firstLane + offset + 1]} />)}
+                        {more.map((lane, at) => <TrackLaneView key={lane.instrument} track={{ id: laneId(lane.instrument), name: lane.name, ref: lane.instrument, clips: [] }} arrangement={arrangement} index={arrangement.tracks.length + at} pxPerTick={viewport.pxPerTick} visibleStartTick={visibleStartTick} visibleEndTick={visibleEndTick} laneHeight={LANE_HEIGHT} openHeight={openHeight} blank lane={lane} />)}
                         <SoundGhosts ghosts={sounds.ghosts} pxPerTick={viewport.pxPerTick} barWidth={tb.ticksPerBar * viewport.pxPerTick} />
                     </div>
                 </div>
@@ -427,7 +428,7 @@ export function ArrangementSurface({ active, visible = active, songNodeId }: { a
                         {at === 0 && <><span>{formatBarBeat(tb, timeRange.fromTick)}</span><span>{formatBarBeat(tb, timeRange.toTick)}</span></>}
                     </div>)}
                     {snapIndicatorTick !== null && <div className="arrangement-snap-indicator" aria-hidden="true" style={{ transform: `translate3d(${headerWidth + snapIndicatorTick * viewport.pxPerTick}px,0,0)`, height: lineHeight }} />}
-                    <PlayheadLayer pxPerTick={viewport.pxPerTick} scrollRef={scrollRef} height={lineHeight} within={entered ? { from: entered.startTick, to: entered.startTick + entered.lengthTick } : undefined} />
+                    <PlayheadLayer pxPerTick={viewport.pxPerTick} scrollRef={scrollRef} pageWidth={field} height={lineHeight} within={entered ? { from: entered.startTick, to: entered.startTick + entered.lengthTick } : undefined} />
                     {marquee && <div className="arrangement-marquee" aria-hidden="true" style={{ left: marquee.x, top: marquee.y, width: marquee.width, height: marquee.height }} />}
                     {drawGhost && <div className="arrangement-clip arrangement-clip--draw" data-draw-ghost aria-hidden="true" style={{ left: drawGhost.x, top: drawGhost.y, width: drawGhost.width, height: drawGhost.height }} />}
                 </div>

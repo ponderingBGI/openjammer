@@ -5,6 +5,7 @@
  */
 
 import { expect, test } from '@playwright/test';
+import { keyboardOn } from './helpers/keyboardOn';
 import {
     askEngine,
     focusArrangement,
@@ -92,7 +93,7 @@ test.describe('the engine in a page, with no probe standing in for it', () => {
         test.setTimeout(150_000);
         await bootCore(page, { project: 'example' });
 
-        // Nothing is chosen first: the first key pressed is a note.
+        await keyboardOn(page);
         await page.keyboard.down('KeyZ');
         await expect.poll(() => loudness(page), { timeout: 5_000 }).toBeGreaterThan(0.001);
         await page.waitForTimeout(200);

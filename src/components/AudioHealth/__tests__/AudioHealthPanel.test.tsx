@@ -52,12 +52,12 @@ describe('AudioHealthPanel', () => {
         expect(seen[0]).toMatch(/sound/);
     });
 
-    it('"Open Settings" dispatches the settings toggle', () => {
+    it('"Open Settings" opens Settings on Audio', () => {
         render(<AudioHealthPanel />);
         open();
-        let toggled = false;
-        const onToggle = () => {
-            toggled = true;
+        let tab: unknown;
+        const onToggle = (event: Event) => {
+            tab = (event as CustomEvent).detail;
         };
         window.addEventListener('openjammer:toggle-settings', onToggle);
         try {
@@ -65,7 +65,7 @@ describe('AudioHealthPanel', () => {
         } finally {
             window.removeEventListener('openjammer:toggle-settings', onToggle);
         }
-        expect(toggled).toBe(true);
+        expect(tab).toBe('audio');
     });
 
     it('offers no AI in a page, whose engine authors no nodes', () => {

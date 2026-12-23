@@ -1,5 +1,6 @@
 import {
     forwardRef,
+    useEffect,
     useImperativeHandle,
     useRef,
     type CSSProperties,
@@ -81,6 +82,20 @@ export const Meter = forwardRef<MeterHandle, MeterProps>(function Meter(
 ) {
     const rootRef = useRef<HTMLSpanElement>(null);
     const clipUntil = useRef(0);
+    /** The level it was last given, and whether it is in the window: one that is not is not drawn until it is. */
+    const signal = useRef('0.000');
+    const inSight = useRef(true);
+
+    useEffect(() => {
+        const node = rootRef.current;
+        if (!node || typeof IntersectionObserver === 'undefined') return;
+        const observer = new IntersectionObserver((entries) => {
+            inSight.current = entries.at(-1)?.isIntersecting ?? true;
+            if (inSight.current) node.style.setProperty('--oj-meter-signal', signal.current);
+        });
+        observer.observe(node);
+        return () => observer.disconnect();
+    }, []);
 
     useImperativeHandle(
         ref,
@@ -89,7 +104,8 @@ export const Meter = forwardRef<MeterHandle, MeterProps>(function Meter(
                 const node = rootRef.current;
                 if (!node) return;
                 const safe = Number.isFinite(value) ? Math.max(0, Math.min(1, value)) : 0;
-                node.style.setProperty('--oj-meter-signal', safe.toFixed(3));
+                signal.current = safe.toFixed(3);
+                if (inSight.current) node.style.setProperty('--oj-meter-signal', signal.current);
                 const now = Date.now();
                 if (safe >= clipThreshold) clipUntil.current = now + clipLatchMs;
                 const clipping = now < clipUntil.current;
@@ -123,15 +139,14 @@ export const Meter = forwardRef<MeterHandle, MeterProps>(function Meter(
             aria-hidden={label ? undefined : true}
             {...rest}
         >
-            {ks.map((k, index) => (
-                // The `<i>` is the TRACK — a meter at rest must still read as a
-                // meter, not as a dashed rule — and the span inside it is the
-                // fill that moves. Only the fill transitions, which is why the
-                // reduced-motion exemption is written for `.oj-meter *`.
-                <i key={index} className="oj-meter__bar" style={{ '--oj-meter-k': k } as CSSProperties}>
-                    <span className="oj-meter__fill" />
-                </i>
-            ))}
+            {/* The `<i>` is the TRACK — a meter at rest must still read as a
+                meter, not as a dashed rule — and over it lie the fills, which
+                move as one. Only what is inside transitions, which is why the
+                reduced-motion exemption is written for `.oj-meter *`. */}
+            {ks.map((_, index) => <i key={index} className="oj-meter__bar" />)}
+            <span className="oj-meter__level">
+                {ks.map((k, index) => <span key={index} className="oj-meter__fill" style={{ '--oj-meter-k': k } as CSSProperties} />)}
+            </span>
         </span>
     );
 });

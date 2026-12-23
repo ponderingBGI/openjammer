@@ -1946,6 +1946,34 @@ fn render_off_the_engine(
     }))
 }
 
+/// Make the file a client looks for, under another name beside it, and give
+/// it its own name once it is whole: a client that finds it finds an engine
+/// that listens, never a socket opened halfway or an address not written yet.
+fn put_in_place<T>(at: &Path, make: impl Fn(&Path) -> std::io::Result<T>) -> std::io::Result<T> {
+    static MADE: AtomicUsize = AtomicUsize::new(0);
+    let made = MADE.fetch_add(1, Ordering::Relaxed);
+    // A short name: the path of a socket may not be long.
+    let new = at.with_file_name(format!(".oj{}-{made}", std::process::id()));
+    let _ = std::fs::remove_file(&new);
+    let done = make(&new).and_then(|made| std::fs::rename(&new, at).map(|()| made));
+    if done.is_err() {
+        let _ = std::fs::remove_file(&new);
+    }
+    done
+}
+
+/// Write one line into a file for its owner alone, in the place of the one
+/// that was there.
+fn write_down(at: &Path, line: &str) -> std::io::Result<()> {
+    put_in_place(at, |new| {
+        let mut options = std::fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+        writeln!(options.open(new)?, "{line}")
+    })
+}
+
 /// Start listening. A socket file is for its owner alone. A TCP door is
 /// written down, with the secret word, in a file for its owner alone.
 fn listen(at: &Path, tcp: Option<&str>, secret: &str) -> std::io::Result<Door> {
@@ -1962,9 +1990,11 @@ fn listen(at: &Path, tcp: Option<&str>, secret: &str) -> std::io::Result<Door> {
         }
         // Nobody answers there: what is left is from a service that ended
         // without tidying up.
-        let _ = std::fs::remove_file(at);
-        let listener = UnixListener::bind(at)?;
-        std::fs::set_permissions(at, std::fs::Permissions::from_mode(0o600))?;
+        let listener = put_in_place(at, |new| {
+            let listener = UnixListener::bind(new)?;
+            std::fs::set_permissions(new, std::fs::Permissions::from_mode(0o600))?;
+            Ok(listener)
+        })?;
         return Ok(Door::File(listener));
     }
     let address = tcp.unwrap_or("127.0.0.1:0");
@@ -1976,13 +2006,7 @@ fn listen(at: &Path, tcp: Option<&str>, secret: &str) -> std::io::Result<Door> {
              kinds, so it is not for a network",
         ));
     }
-    let _ = std::fs::remove_file(at);
-    let mut options = std::fs::OpenOptions::new();
-    options.write(true).create_new(true);
-    #[cfg(unix)]
-    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-    let mut file = options.open(at)?;
-    writeln!(file, "{} {secret}", listener.local_addr()?)?;
+    write_down(at, &format!("{} {secret}", listener.local_addr()?))?;
     Ok(Door::Tcp(listener))
 }
 
@@ -1998,13 +2022,7 @@ fn listen_web(at: &Path, address: &str, word: &str) -> std::io::Result<Door> {
              kinds, so it is not for a network",
         ));
     }
-    let _ = std::fs::remove_file(at);
-    let mut options = std::fs::OpenOptions::new();
-    options.write(true).create_new(true);
-    #[cfg(unix)]
-    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-    let mut file = options.open(at)?;
-    writeln!(file, "ws://{} {word}", listener.local_addr()?)?;
+    write_down(at, &format!("ws://{} {word}", listener.local_addr()?))?;
     Ok(Door::Listening(listener))
 }
 
@@ -5427,8 +5445,8 @@ impl Service {
                 "{size} bytes is more than a blob may hold ({MAX_BLOB} bytes)"
             )]);
         }
-        let piece =
-            crate::ws::unbase64(text).ok_or_else(|| vec!["the piece is not base64".to_string()])?;
+        let piece = oj_core::base64::decode(text)
+            .ok_or_else(|| vec!["the piece is not base64".to_string()])?;
         let had = self.arriving.get(&(client, hash)).map_or(0, Vec::len);
         if offset != had || had + piece.len() > size || (piece.is_empty() && size > 0) {
             self.arriving.remove(&(client, hash));
@@ -6010,6 +6028,8 @@ impl Service {
                 found.watches.retain(|(name, _)| name != port);
                 Ok(Vec::new())
             }
+            ["tap", port] => self.tap(port, "").map(|line| vec![line]),
+            ["tap", port, since] => self.tap(port, since).map(|line| vec![line]),
             ["pixels", port] => self.pixels(port, None).map(|line| vec![line]),
             ["pixels", port, most] => self.pixels(port, Some(most)).map(|line| vec![line]),
             // Made on the fetching thread when it is not known, answered in
@@ -7903,7 +7923,10 @@ impl Service {
                 small.extend_from_slice(&rgba[at..at + 4]);
             }
         }
-        let said = format!("pixels {port} {wide}x{high} {}", crate::ws::base64(&small));
+        let said = format!(
+            "pixels {port} {wide}x{high} {}",
+            oj_core::base64::encode(&small)
+        );
         if let Some(hash) = result.filter(|_| most <= THUMB_SIDE) {
             let mut thumbs = self.thumbs.borrow_mut();
             if thumbs.len() >= THUMBS {
@@ -7985,6 +8008,22 @@ impl Service {
             }
             (Slot::Stream(_) | Slot::Event(_), _) => String::new(),
         })
+    }
+
+    /// What was in a stream output from a frame on: every sample of it, for
+    /// one who keeps it.
+    fn tap(&mut self, port: &str, since: &str) -> Result<String, Vec<String>> {
+        let Output { node, at, .. } = self.output(port)?;
+        let since = match since {
+            "" => u64::MAX,
+            said => said
+                .parse()
+                .map_err(|_| vec![format!("'{said}' is not a frame, a whole number")])?,
+        };
+        let heard = self.stage.player.overhear(node, at, since);
+        heard
+            .map(|piece| format!("tap {port} {}", piece.say(self.stage.rate)))
+            .ok_or_else(|| vec![format!("{port} is no stream on the audio clock")])
     }
 
     /// Say what changed on the watched ports.
@@ -8157,7 +8196,7 @@ fn fetched(fetch: &Fetch) -> Result<Vec<String>, Vec<String>> {
     let pieces = blob.chunks(crate::blobs::PIECE).enumerate();
     let lines = pieces.map(|(i, piece)| {
         let offset = i * crate::blobs::PIECE;
-        let text = crate::ws::base64(piece);
+        let text = oj_core::base64::encode(piece);
         format!("blob {hex} {} {offset} {text}", blob.len())
     });
     Ok(lines.collect())
@@ -8203,6 +8242,29 @@ fn sound_of(fetch: &Fetch) -> Result<Vec<String>, Vec<String>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_client_finds_the_file_only_once_it_is_whole() {
+        let dir = std::env::temp_dir().join(format!("oj-in-place-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let at = dir.join("p.oj.sock");
+        let made = put_in_place(&at, |new| {
+            std::fs::write(new, "half")?;
+            assert!(!at.exists(), "it is not there while it is made");
+            std::fs::write(new, "whole")
+        });
+        assert!(made.is_ok());
+        assert_eq!(std::fs::read_to_string(&at).unwrap(), "whole");
+        // One that fails leaves the one before, and nothing beside it.
+        let failed = put_in_place(&at, |new| {
+            std::fs::write(new, "half")?;
+            Err::<(), _>(std::io::Error::other("no"))
+        });
+        assert!(failed.is_err());
+        assert_eq!(std::fs::read_to_string(&at).unwrap(), "whole");
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[test]
     fn the_routes_of_a_patch_whose_path_holds_a_tab_are_replaced_whole() {

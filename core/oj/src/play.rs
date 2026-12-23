@@ -79,6 +79,11 @@ impl Player {
         Some(self.engine.listen(node, out, notes)?.say())
     }
 
+    /// What was in a stream output from a frame on (see [`Engine::overhear`]).
+    pub fn overhear(&mut self, node: u32, out: usize, since: u64) -> Option<oj_core::Piece> {
+        self.engine.overhear(node, out, since)
+    }
+
     /// Give an event to an input of the node with this id, on the first
     /// frame of the next block. See [`Engine::give_event`].
     pub fn give_event(&mut self, node: &str, input: usize, event: Event) -> bool {
@@ -217,18 +222,13 @@ impl Player {
     ) -> Result<(), String> {
         if let Err(reason) = self.sandbox.prepare_looked(&program, library, looked) {
             // Getting ready may have stopped half way: put the old plan back.
-            let _ = self.sandbox.restore(self.engine.program(), library);
+            let _ = self.sandbox.prepare(self.engine.program(), library);
             return Err(reason);
         }
         let fresh = self.beat.swap(self.engine.program(), &program);
         let mut engine = Engine::new(program, self.sample_rate as f32, BLOCK);
         engine.carry(&self.engine);
         self.engine = engine;
-        // Notes a track taken away left on are let go of on the instrument,
-        // on the first frame of the next block. Those of a swap before this
-        // one that the new engine dropped, its input being wired anew, are
-        // given again: each as often as it was let go of.
-        self.sandbox.left.give(&mut self.engine);
         stock(self);
         self.start_plugins(!self.sandbox.plugins.live);
         // A clock that is new has not run yet: like at the start, it runs
@@ -271,7 +271,6 @@ impl Player {
         self.sandbox.transports.begin(self.beat.done(), frames);
         self.sandbox.timeline.begin_block();
         self.engine.block(&mut self.sandbox, frames);
-        self.sandbox.left.ran();
         self.sandbox.notes.end();
         if !self.sandbox.plugins.latencies.is_empty() {
             self.line_up();

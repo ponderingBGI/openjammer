@@ -1430,3 +1430,61 @@ fn a_tap_of_notes_counts_them_and_says_which_are_held() {
     let began = said.split(" +").skip(1).collect::<Vec<_>>();
     assert_eq!((began.len(), began[0], began[7]), (8, "71:71", "78:78"));
 }
+
+#[test]
+fn a_whole_sound_is_heard_piece_by_piece_with_nothing_left_out() {
+    // Counts the frames, so that every sample says which one it is.
+    struct Count(f32);
+    impl Runner for Count {
+        fn run(&mut self, step: &Step, io: &mut Io<'_>) {
+            if let Some(&slot) = step.outs.first() {
+                for s in io.stream_out(slot) {
+                    *s = self.0;
+                    self.0 += 1.0;
+                }
+            }
+        }
+    }
+    let program = || compile(&Patch::parse("node c const").unwrap(), &kinds()).unwrap();
+    let mut runner = Count(0.0);
+    let mut engine = Engine::new(program(), 1000.0, 100);
+    engine.block(&mut runner, 100);
+    // Nothing is there of what was before the first ask.
+    let first = engine.overhear(0, 0, 0).unwrap();
+    assert_eq!(
+        (first.frame, first.channels, first.samples.len()),
+        (100, 1, 0)
+    );
+    // A display that looks at the same output takes nothing from it.
+    engine.listen(0, 0, false).unwrap();
+    let mut since = 100;
+    let mut heard = Vec::new();
+    for turn in 0..60 {
+        for frames in [64, 1, 100] {
+            engine.block(&mut runner, frames);
+        }
+        if turn == 30 {
+            // An edit elsewhere: the sound goes on.
+            let mut next = Engine::new(program(), 1000.0, 100);
+            next.carry(&engine);
+            engine = next;
+        }
+        let piece = engine.overhear(0, 0, since).unwrap();
+        assert_eq!(piece.frame, since);
+        since += piece.samples.len() as u64;
+        heard.extend(piece.samples);
+    }
+    let want: Vec<f32> = (100..100 + 60 * 165).map(|n| n as f32).collect();
+    assert_eq!(heard, want);
+    // One who comes late gets the last two seconds, and is told from where.
+    for _ in 0..19 {
+        engine.block(&mut runner, 100);
+    }
+    let late = engine.overhear(0, 0, 0).unwrap();
+    assert_eq!(late.samples.len(), 2000);
+    assert_eq!(late.frame, late.samples[0] as u64);
+    // From now on, nothing yet.
+    let now = engine.overhear(0, 0, u64::MAX).unwrap();
+    assert_eq!((now.frame, now.samples.len()), (since + 1900, 0));
+    assert_eq!(now.say(1000), format!("{} 1000 1 -", since + 1900));
+}
