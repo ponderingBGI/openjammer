@@ -1,7 +1,7 @@
 import { forwardRef, memo, useImperativeHandle, useRef } from 'react';
 import type { MouseEvent as ReactMouseEvent } from 'react';
-import { bundleGeometry, cableHang, cablePath, cablePoint } from './cablePath';
-import type { CablePoint } from './cablePath';
+import { bundleGeometry, cableHang, cablePath, cablePoint, strandPath } from './cablePath';
+import type { CableHang, CablePoint } from './cablePath';
 import type { CableKind } from './Cable';
 import { drawCable } from './cableLook';
 import type { CableHandle } from './cableLook';
@@ -65,19 +65,27 @@ const CableBundleBase = forwardRef<CableHandle, CableBundleProps>(function Cable
     const glow = useRef<SVGPathElement>(null);
     const body = useRef<SVGPathElement>(null);
     const pill = useRef<SVGGElement>(null);
-    useImperativeHandle(ref, () => ({
-        draw(look) {
-            drawCable(look, live.current, hit.current, glow.current, body.current);
-            if (!temp) pill.current?.setAttribute('transform', `translate(${look.middle.x} ${look.middle.y})`);
-        },
-    }), [temp]);
 
     const chosen = new Set(selectedIds);
     const all = wires.length > 0 && wires.every((w) => chosen.has(w.id));
     const some = wires.some((w) => chosen.has(w.id));
     const { ropeStart, ropeEnd, one } = bundleGeometry(wires);
-    const rope = cablePath(ropeStart, ropeEnd);
-    const at = temp ? ropeEnd : cablePoint(ropeStart, ropeEnd, cableHang(ropeStart, ropeEnd), 0.5);
+    const rest = cableHang(ropeStart, ropeEnd);
+    const rope = cablePath(ropeStart, ropeEnd, rest);
+    const at = temp ? ropeEnd : cablePoint(ropeStart, ropeEnd, rest, 0.5);
+    /** The strands into the rope at its start, then those out of it at its end. */
+    const strandsOf = (hang: CableHang) => (one ? [] : [
+        ...wires.map((w) => strandPath(w.start, ropeStart, hang.a)),
+        ...wires.map((w) => strandPath(w.end, ropeEnd, hang.b)),
+    ]);
+    const strands = useRef<SVGGElement>(null);
+    useImperativeHandle(ref, () => ({
+        draw(look) {
+            drawCable(look, live.current, hit.current, glow.current, body.current);
+            strandsOf(look.hang).forEach((d, i) => strands.current?.children[i]?.setAttribute('d', d));
+            if (!temp) pill.current?.setAttribute('transform', `translate(${look.middle.x} ${look.middle.y})`);
+        },
+    }));
     const count = String(wires.length);
     const pillWidth = 10 + count.length * 7;
     const states = [open || some ? 'is-open' : '', all ? 'is-selected' : '', temp ? 'is-temp' : '', lifted ? 'is-lifted' : ''].filter(Boolean);
@@ -97,12 +105,11 @@ const CableBundleBase = forwardRef<CableHandle, CableBundleProps>(function Cable
                 onClick={onSelectAll ? (e) => { e.stopPropagation(); onSelectAll(); } : undefined}
             />
             <g ref={live} className="oj-bundle__rope" aria-hidden="true">
-                {!one && wires.map((w) => (
-                    <path key={`s${w.id}`} d={cablePath(w.start, ropeStart)} className={`oj-cable oj-cable--${kind} oj-bundle__strand`} />
-                ))}
-                {!one && wires.map((w) => (
-                    <path key={`e${w.id}`} d={cablePath(ropeEnd, w.end)} className={`oj-cable oj-cable--${kind} oj-bundle__strand`} />
-                ))}
+                <g ref={strands}>
+                    {strandsOf(rest).map((d, i) => (
+                        <path key={i} d={d} className={`oj-cable oj-cable--${kind} oj-bundle__strand`} />
+                    ))}
+                </g>
                 <path ref={glow} d={rope} className={`oj-cable__glow oj-cable--${kind}`} />
                 <path ref={body} d={rope} className={`oj-cable oj-cable--${kind} ${one ? '' : 'is-bundled '}oj-bundle__body${all ? ' is-selected' : ''}${temp ? ' is-temp' : ''}`} />
             </g>

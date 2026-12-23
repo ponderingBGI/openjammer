@@ -1,7 +1,7 @@
 import type { Story } from '@ladle/react';
 import { Cable } from './Cable';
 import type { CableKind } from './Cable';
-import { cablePath } from './cablePath';
+import { cableHang, cablePath } from './cablePath';
 
 export default { title: 'Composites/Cable' };
 
@@ -67,7 +67,7 @@ export const SignalLevels: Story = () => (
         {[0, 0.5, 1].map((signal, i) => {
             const [start, end] = [{ x: 30, y: 30 + i * 60 }, { x: 330, y: 30 + i * 60 }];
             const line = cablePath(start, end);
-            return <Cable key={signal} kind="audio" start={start} end={end} ref={(cable) => cable?.draw({ line, wire: line, signal, middle: start })} />;
+            return <Cable key={signal} kind="audio" start={start} end={end} ref={(cable) => cable?.draw({ line, wire: line, signal, hang: cableHang(start, end), middle: start })} />;
         })}
     </Stage>
 );

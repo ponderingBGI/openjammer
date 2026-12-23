@@ -204,7 +204,7 @@ export class CableMotion {
         const wire = out.length ? wavePath(start, end, hang, out, now) : line;
         const { drawn } = this;
         if (drawn && drawn.line === line && drawn.wire === wire && drawn.signal === signal) return;
-        this.drawn = { line, wire, signal, middle: cablePoint(start, end, hang, 0.5) };
+        this.drawn = { line, wire, signal, hang, middle: cablePoint(start, end, hang, 0.5) };
         this.draw(this.drawn);
     }
 }

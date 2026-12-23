@@ -1,4 +1,4 @@
-import type { CablePoint } from './cablePath';
+import type { CableHang, CablePoint } from './cablePath';
 
 /** How a cable looks this moment. */
 export interface CableLook {
@@ -8,6 +8,8 @@ export interface CableLook {
     wire: string;
     /** How much it carries, 0..1: it thickens, brightens and glows with it. */
     signal: number;
+    /** Where the rope swings now: a bundle's strands run into it from there. */
+    hang: CableHang;
     /** The middle of the rope. */
     middle: CablePoint;
 }

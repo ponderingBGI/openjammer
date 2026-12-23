@@ -1,7 +1,8 @@
 import { render } from '@testing-library/react';
 import { describe, it, expect, vi } from 'vitest';
 import { createRef } from 'react';
-import { Cable, type CableHandle } from './Cable';
+import { Cable } from './Cable';
+import type { CableHandle } from './cableLook';
 import { cableHang, cablePath, cablePoint } from './cablePath';
 
 /** Cables render <path> inside <svg> — wrap so the path has an SVG namespace. */
@@ -24,7 +25,7 @@ describe('Cable', () => {
         const cable = createRef<CableHandle>();
         const ends = { start: { x: 0, y: 0 }, end: { x: 10, y: 0 } };
         const { container, rerender } = renderInSvg(<Cable ref={cable} kind="audio" {...ends} />);
-        cable.current!.draw({ line: 'M 0 0 L 1 1', wire: 'M 0 0 L 2 2', signal: 2, middle: { x: 0, y: 0 } });
+        cable.current!.draw({ line: 'M 0 0 L 1 1', wire: 'M 0 0 L 2 2', signal: 2, hang: { a: { x: 0, y: 0 }, b: { x: 0, y: 0 } }, middle: { x: 0, y: 0 } });
         const d = (part: string) => container.querySelector(part)!.getAttribute('d');
         const drawn = () => [d('.oj-cable__hit'), d('.oj-cable__glow'), d('.oj-cable')];
         expect(drawn()).toEqual(['M 0 0 L 1 1', 'M 0 0 L 2 2', 'M 0 0 L 2 2']);

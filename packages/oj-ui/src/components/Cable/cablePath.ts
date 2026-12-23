@@ -49,6 +49,18 @@ export function cablePoint(start: CablePoint, end: CablePoint, { a, b }: CableHa
     return { x: at(start.x, a.x, b.x, end.x), y: at(start.y, a.y, b.y, end.y), nx: -dy / long, ny: dx / long };
 }
 
+/**
+ * A strand of a bundle, from its socket to where it joins the rope: it leaves
+ * the socket sideways and runs into the rope the way the rope goes there,
+ * `toward` its nearest control point, so the two are one line however it swings.
+ */
+export function strandPath(socket: CablePoint, join: CablePoint, toward: CablePoint): string {
+    const half = (join.x - socket.x) / 2;
+    const long = Math.hypot(toward.x - join.x, toward.y - join.y) || 1;
+    const back = Math.abs(half) / long;
+    return `M ${socket.x} ${socket.y} C ${socket.x + half} ${socket.y}, ${join.x - (toward.x - join.x) * back} ${join.y - (toward.y - join.y) * back}, ${join.x} ${join.y}`;
+}
+
 /** How far past the outermost socket the strands meet the rope. */
 const JOIN = 56;
 

@@ -2,8 +2,8 @@ import { fireEvent, render } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { CableBundle, type CableBundleWire } from './CableBundle';
 import { createRef } from 'react';
-import type { CableHandle } from './Cable';
-import { bundleGeometry } from './cablePath';
+import type { CableHandle } from './cableLook';
+import { bundleGeometry, cableHang, type CableHang } from './cablePath';
 
 /** Three rows from a keyboard's sockets (x 100) to a group's (x 400). */
 const ROWS: CableBundleWire[] = [
@@ -39,19 +39,28 @@ describe('CableBundle', () => {
         const { container } = renderInSvg(<CableBundle wires={ROWS} kind="control" />);
         const strands = [...container.querySelectorAll('.oj-bundle__strand')].map((p) => p.getAttribute('d')!);
         expect(strands[0]).toMatch(/^M 100 100 /);
-        expect(strands[5]).toMatch(/400 248$/);
+        expect(strands[5]).toMatch(/^M 400 248 /);
     });
 
-    it('draws a look on the rope alone, and its count goes with the rope', () => {
+    it('draws a look on the rope, its strands run into it where it swings, and its count goes with it', () => {
         const rope = createRef<CableHandle>();
         const { container } = renderInSvg(<CableBundle ref={rope} wires={ROWS} kind="control" />);
-        const strand = () => container.querySelector('.oj-bundle__strand')!.getAttribute('d');
-        const was = strand();
-        rope.current!.draw({ line: 'M 0 0 L 1 1', wire: 'M 0 0 L 2 2', signal: 0.5, middle: { x: 7, y: 9 } });
+        const { ropeStart, ropeEnd } = bundleGeometry(ROWS);
+        const strands = () => [...container.querySelectorAll('.oj-bundle__strand')].map((p) => p.getAttribute('d')!.match(/-?[\d.]+/g)!.map(Number));
+        /** A strand's last control point, where it joins, and the rope's control point there lie on one line, in that order. */
+        const straight = (hang: CableHang) => strands().forEach((d, i) => {
+            const [bx, by, jx, jy] = d.slice(4) as [number, number, number, number];
+            const [join, toward] = i < ROWS.length ? [ropeStart, hang.a] : [ropeEnd, hang.b];
+            expect([jx, jy]).toEqual([join.x, join.y]);
+            expect(Math.atan2(jy - by, jx - bx)).toBeCloseTo(Math.atan2(toward.y - jy, toward.x - jx));
+        });
+        straight(cableHang(ropeStart, ropeEnd));
+        const hang = { a: { x: 200, y: 60 }, b: { x: 310, y: 300 } };
+        rope.current!.draw({ line: 'M 0 0 L 1 1', wire: 'M 0 0 L 2 2', signal: 0.5, hang, middle: { x: 7, y: 9 } });
+        straight(hang);
         expect(container.querySelector('.oj-bundle__hit')!.getAttribute('d')).toBe('M 0 0 L 1 1');
         expect(container.querySelector('.oj-bundle__body')!.getAttribute('d')).toBe('M 0 0 L 2 2');
         expect(container.querySelector('.oj-bundle__count')!.getAttribute('transform')).toBe('translate(7 9)');
-        expect(strand()).toBe(was);
         // What it carries is the rope's: a single wire of the fan never says it carries it.
         expect(container.querySelector('.oj-bundle__fan')!.closest('[style]')).toBeNull();
     });
