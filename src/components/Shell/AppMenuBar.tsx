@@ -14,10 +14,9 @@ import { useGraphStore } from '../../store/graphStore';
 import { useCanvasStore } from '../../store/canvasStore';
 import { DropdownMenu, type MenuItemOrSeparator } from '../Toolbar/DropdownMenu';
 import { keyComboToString, useKeybindingsStore } from '../../store/keybindingsStore';
-import { Button, Callout } from '@openjammer/oj-ui';
-import { useConfirmFocus } from './confirmFocus';
 import { inDesktopCore, inWebCore } from '../../core/coreSwitch';
 import { useWebProject } from '../../core/web/webProjectStore';
+import { newCanvas } from '../../core/newCanvas';
 import { oneAtATime } from '../../core/oneAtATime';
 import { useCoreRuntime } from '../../core/coreRuntime';
 import { useDesktopOldSong } from '../../core/desktopOldSongStore';
@@ -42,48 +41,9 @@ const coreRelinkDialog = retryableLazy(() =>
     import('../Dialogs/CoreRelinkDialog').then((m) => ({ default: m.CoreRelinkDialog })),
 );
 
-/**
- * A question the menu bar has to ask before it does something irreversible.
- *
- * Never a native `confirm()`. That dialog blocks the main thread, cannot be
- * styled or Escaped like the rest of the app, and — the reason it matters here —
- * rips the keyboard away from an instrument that may be sounding. This is the
- * same in-UI grammar Settings uses: a Callout carrying `role="alertdialog"`,
- * two real Buttons, the safe one first and the focused one.
- */
-interface MenuConfirm {
-    /** Identity, so swapping one question for another remounts the dialog. */
-    id: string;
-    tone: 'danger' | 'info';
-    title: string;
-    body: string;
-    /** The word on the consequential button — always a verb, never "OK". */
-    confirmLabel: string;
-    confirmVariant: 'danger' | 'primary';
-    onConfirm: () => void;
-    /** Cancel and Escape both land here — a question asked must always answer. */
-    onCancel?: () => void;
-}
-
 export function AppMenuBar() {
     const fileInputRef = useRef<HTMLInputElement>(null);
 
-    /*
-     * The one in-UI confirm this bar can raise. `DropdownMenu` closes on
-     * activation without restoring focus, so the dialog takes focus on open and
-     * hands it back to the File trigger on close — never to `<body>`.
-     */
-    const [confirming, setConfirming] = useState<MenuConfirm | null>(null);
-    const menusRef = useRef<HTMLDivElement>(null);
-    const confirmCancelRef = useRef<HTMLButtonElement>(null);
-    useConfirmFocus(
-        confirming !== null,
-        confirmCancelRef,
-        () => menusRef.current?.querySelector<HTMLElement>('.dropdown-trigger') ?? null,
-    );
-
-    const nodes = useGraphStore((s) => s.nodes);
-    const clearGraph = useGraphStore((s) => s.clearGraph);
     const deleteSelected = useGraphStore((s) => s.deleteSelected);
 
     const zoom = useCanvasStore((s) => s.zoom);
@@ -252,30 +212,6 @@ export function AppMenuBar() {
         }
     }, []);
 
-    // New Canvas — the project-less workflow: just clears the canvas.
-    const handleNew = useCallback(() => {
-        if (nodes.size === 0) {
-            clearGraph();
-            resetView();
-            return;
-        }
-        setConfirming({
-            id: 'new-canvas',
-            tone: 'danger',
-            title: 'Clear this canvas?',
-            // Named for the canvas, and scoped to it — so it has to say that the
-            // song is not part of the deal, or "New Canvas" quietly means two
-            // different things depending on which surface you were looking at.
-            body: `${nodes.size} node${nodes.size === 1 ? '' : 's'} and every cable between them go. Ctrl+Z will not bring them back. Your song keeps its tracks and clips — File ▸ New Project… starts both over.`,
-            confirmLabel: 'Clear canvas',
-            confirmVariant: 'danger',
-            onConfirm: () => {
-                clearGraph();
-                resetView();
-            },
-        });
-    }, [nodes.size, clearGraph, resetView]);
-
     // In the desktop app this asks the app (`requestNewProject`).
     const handleNewProject = useCallback(() => requestNewProject(), []);
 
@@ -370,7 +306,7 @@ export function AppMenuBar() {
         {
             id: 'new',
             label: 'New Canvas',
-            onClick: handleNew,
+            onClick: newCanvas,
         },
         {
             id: 'import',
@@ -468,49 +404,10 @@ export function AppMenuBar() {
     ];
 
     return (
-        <div className="oj-topbar__menus" ref={menusRef}>
+        <div className="oj-topbar__menus">
             <DropdownMenu label="File" items={fileMenuItems} />
             <DropdownMenu label="Edit" items={editMenuItems} />
             <DropdownMenu label="View" items={viewMenuItems} />
-
-            {confirming && (
-                <Callout
-                    key={confirming.id}
-                    variant={confirming.tone}
-                    title={confirming.title}
-                    className="oj-menu-confirm"
-                    role="alertdialog"
-                    aria-label={confirming.title}
-                    onKeyDown={(event) => {
-                        if (event.key !== 'Escape') return;
-                        event.stopPropagation();
-                        confirming.onCancel?.();
-                        setConfirming(null);
-                    }}
-                >
-                    <p className="oj-menu-confirm__body">{confirming.body}</p>
-                    <div className="oj-menu-confirm__actions">
-                        <Button
-                            ref={confirmCancelRef}
-                            variant="secondary"
-                            data-autofocus="true"
-                            onClick={() => { confirming.onCancel?.(); setConfirming(null); }}
-                        >
-                            Cancel
-                        </Button>
-                        <Button
-                            variant={confirming.confirmVariant}
-                            onClick={() => {
-                                const pending = confirming;
-                                setConfirming(null);
-                                pending.onConfirm();
-                            }}
-                        >
-                            {confirming.confirmLabel}
-                        </Button>
-                    </div>
-                </Callout>
-            )}
 
             {/* What an import of an old project brought, and what it could not. */}
             {importReportName !== null && (
