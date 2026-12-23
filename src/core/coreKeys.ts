@@ -124,10 +124,14 @@ const sameMap = <V,>(a: ReadonlyMap<string, V>, b: ReadonlyMap<string, V>): bool
     return had.length === b.size && [...b].every(([id, value], i) => had[i]?.[0] === id && had[i]?.[1] === value);
 };
 
-/** Take the numbers of the `keys.in` nodes as the patch now gives them. With the one that is on gone, the keys are shortcuts again. */
-export function setKeysModes(modes: ReadonlyMap<string, number>): void {
+/**
+ * Take the numbers of the `keys.in` nodes as the patch now gives them. With the
+ * one that is on gone, the keys are shortcuts again; until `all` of them are
+ * known it may only have gone into a group.
+ */
+export function setKeysModes(modes: ReadonlyMap<string, number>, all = true): void {
     if (!sameMap(useCoreKeys.getState().modes, modes)) useCoreKeys.setState({ modes });
-    if (currentKeysMode() !== 1 && modeNode() === null) setKeysMode(1);
+    if (all && currentKeysMode() !== 1 && modeNode() === null) setKeysMode(1);
 }
 
 /** Take the rows that sound on each `keys.in`, as the patch now gives them. */
