@@ -16,6 +16,7 @@
 import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Control, ControlType, Device } from '../src/midi/devices';
+import { MINILAB_3 } from '../src/midi/minilab3';
 
 interface OldControl {
     id: string; type: string; label?: string; msg: string;
@@ -85,10 +86,13 @@ function convert(old: OldProfile): Device | null {
     };
 }
 
+/** Devices drawn here by hand (`src/midi`): theirs is the better one. */
+const OWN = new Set([MINILAB_3.id]);
+
 const from = process.argv[2];
 if (!from) throw new Error('say where open-audiovisual is: bun scripts/build-device-library.ts <folder>');
 const folder = join(from, 'packages/midi/profiles');
 const files = [folder, join(folder, 'imported')].flatMap((dir) => readdirSync(dir).filter((f) => f.endsWith('.json')).sort().map((f) => join(dir, f)));
-const devices = files.map((f) => convert(JSON.parse(readFileSync(f, 'utf8')) as OldProfile)).filter((d): d is Device => d !== null);
+const devices = files.map((f) => convert(JSON.parse(readFileSync(f, 'utf8')) as OldProfile)).filter((d): d is Device => d !== null && !OWN.has(d.id));
 writeFileSync('src/midi/library.json', `[\n${devices.map((d) => JSON.stringify(d)).join(',\n')}\n]\n`);
 console.log(`${devices.length} devices, ${devices.reduce((n, d) => n + d.controls.length, 0)} controls`);
