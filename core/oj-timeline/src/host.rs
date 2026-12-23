@@ -4,8 +4,8 @@
 //!
 //! - [`tracks`]: which `timeline.track` nodes a program runs, and the
 //!   transport each follows.
-//! - [`Aims`]: the value inputs the song's lanes move, set before each node
-//!   runs.
+//! - [`Aims`]: the value inputs the song's lanes move, those inside a kind
+//!   made of a patch too, set before each node runs.
 //! - [`run_track`] and [`give_mix`]: one block of a `timeline.track` node.
 //! - [`decode`] and [`kept`]: a sound's bytes, as the conductor plays them
 //!   and as the song says them.
@@ -68,13 +68,18 @@ pub fn tracks(
         .collect()
 }
 
+/// A number value input a lane can move: the node, where it is read and the
+/// constant it holds.
+type Movable = (u32, Slot, f32);
+
 /// Every number value input of `program` that nothing is wired to, by
-/// `node.port`: the node, where it is read and the constant it holds.
-/// `spec` gives the manifest of a kind by its id.
-pub fn movable<'k>(
+/// `node.port`, and by the same name every input of a kind made of a patch
+/// that leads to some of them, with all it leads to. `spec` gives the
+/// manifest of a kind by its id.
+fn movable<'k>(
     program: &Program,
     spec: impl Fn(&str) -> Option<&'k KindSpec>,
-) -> HashMap<String, (u32, Slot, f32)> {
+) -> HashMap<String, Vec<Movable>> {
     let wired: std::collections::HashSet<u32> = (program.all_steps())
         .flat_map(|step| step.outs.iter())
         .filter_map(|slot| match slot {
@@ -96,8 +101,20 @@ pub fn movable<'k>(
             let constant = program.values.get(v as usize).copied().unwrap_or(0.0);
             found.insert(
                 format!("{node}.{}", port.name),
-                (step.node, input.slot, constant),
+                vec![(step.node, input.slot, constant)],
             );
+        }
+    }
+    // An input of a kind made of a patch is the inputs inside that it leads
+    // to. A wire into it is a wire into each of them, so they are not found.
+    for (input, inside) in &program.reaches {
+        let to: Vec<Movable> = (inside.iter())
+            .filter_map(|port| found.get(&port.to_string()))
+            .flatten()
+            .copied()
+            .collect();
+        if !to.is_empty() {
+            found.insert(input.clone(), to);
         }
     }
     found
@@ -120,7 +137,7 @@ struct Aim {
 /// runs.
 #[derive(Default)]
 pub struct Aims {
-    movable: HashMap<String, (u32, Slot, f32)>,
+    movable: HashMap<String, Vec<Movable>>,
     aims: Vec<Aim>,
     /// For each node of the program, where its inputs start in `aims` and
     /// how many there are.
@@ -154,19 +171,18 @@ impl Aims {
             let Target::Input(target) = &lane.target else {
                 continue;
             };
-            let Some(&(node, slot, constant)) = self.movable.get(target) else {
-                continue;
-            };
-            match aims.iter_mut().find(|a| a.slot == slot) {
-                // The first lane of an input moves it.
-                Some(aim) if aim.lane.is_some() => {}
-                Some(aim) => aim.lane = Some(i),
-                None => aims.push(Aim {
-                    node,
-                    slot,
-                    constant,
-                    lane: Some(i),
-                }),
+            for &(node, slot, constant) in self.movable.get(target).into_iter().flatten() {
+                match aims.iter_mut().find(|a| a.slot == slot) {
+                    // The first lane of an input moves it.
+                    Some(aim) if aim.lane.is_some() => {}
+                    Some(aim) => aim.lane = Some(i),
+                    None => aims.push(Aim {
+                        node,
+                        slot,
+                        constant,
+                        lane: Some(i),
+                    }),
+                }
             }
         }
         sort_by(&mut aims, |a, b| a.node.cmp(&b.node));
@@ -672,6 +688,46 @@ mod tests {
         assert_eq!(
             take_name(&song("node a midi name=\"Take 4294967296\"")),
             "Take 4294967297"
+        );
+    }
+
+    #[test]
+    fn a_lane_of_a_group_aims_at_every_input_inside_that_nothing_is_wired_to() {
+        let mut kinds = oj_core::Kinds::new();
+        for (manifest, patch) in [
+            (
+                "kind ctl.one\nin value value default=0 min=0 max=10\nout value value",
+                None,
+            ),
+            (
+                "kind group.1\nin both value default=3 -> a.value b.value",
+                Some("node a ctl.one\nnode b ctl.one\nnode c ctl.one value=7"),
+            ),
+            (
+                "kind group.2\nin all value default=5 -> in.both own.value",
+                Some("node in group.1\nnode own ctl.one"),
+            ),
+        ] {
+            let mut spec = oj_core::parse_kind(manifest).unwrap();
+            spec.patch = patch.map(|text| Patch::parse(text).unwrap());
+            kinds.insert(spec.id.clone(), spec);
+        }
+        let found = |patch: &str| {
+            let program = oj_core::compile(&Patch::parse(patch).unwrap(), &kinds).unwrap();
+            let found = movable(&program, |kind| kinds.get(kind));
+            let mut all: Vec<_> = (found.get("g.all").into_iter().flatten())
+                .map(|&(node, _, constant)| (program.nodes[node as usize].clone(), constant))
+                .collect();
+            all.sort_by(|a, b| a.0.cmp(&b.0));
+            all
+        };
+        let names = ["g/in/a", "g/in/b", "g/own"].map(String::from);
+        let with = |constant: f32| names.clone().map(|name| (name, constant)).to_vec();
+        assert_eq!(found("node g group.2"), with(5.0));
+        assert_eq!(found("node g group.2 all=2"), with(2.0));
+        assert_eq!(
+            found("node g group.2\nnode k ctl.one\nwire k.value -> g.all"),
+            []
         );
     }
 }

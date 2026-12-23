@@ -408,12 +408,12 @@ describe.skipIf(!OJ)('the agent\'s tools on a served patch', () => {
         await binding.idle();
     }, 30_000);
 
-    it('makes an instrument of several nodes one card and the music it plays in one edit, and lets the song move what is beside it', async () => {
+    it('makes an instrument of several nodes one card and the music it plays in one edit, and lets the song move it and what is beside it', async () => {
         const made = await edit(
             'node saw audio.poly', 'node squelch audio.lowpass cutoff=300', 'node glue audio.limiter', 'node box audio.out', 'node light colour.hsv', 'node glow picture.fill',
             'wire saw.audio -> squelch.audio', 'wire squelch.audio -> glue.audio', 'wire glue.audio -> box.audio',
-            'group acid saw squelch', 'wire acid/:inputs.notes -> acid/saw.notes',
-            'track line -> acid', 'notes line 1 A1:0.5 C2 E2 A2', 'wire line.notes -> light.hue', 'wire light.colour -> glow.colour', 'automate glue.ceiling 1=0.2 2=0.9  # comes up',
+            'group acid saw squelch', 'wire acid/:inputs.notes -> acid/saw.notes', 'wire acid/:inputs.dark -> acid/squelch.cutoff',
+            'track line -> acid', 'notes line 1 A1:0.5 C2 E2 A2', 'wire line.notes -> light.hue', 'wire light.colour -> glow.colour', 'automate glue.ceiling 1=0.2 2=0.9  # comes up', 'automate acid.dark 1=200 2=2000',
         );
         expect(made).toMatchObject({ ok: true, changed: true });
         await until('the track in the patch', () => patchNow().wires.get('acid.notes') === 'line.notes');
@@ -421,6 +421,9 @@ describe.skipIf(!OJ)('the agent\'s tools on a served patch', () => {
         expect([...patchNow().wires].some(([to, from]) => from === 'line.notes' && to !== 'acid.notes')).toBe(true);
         await until('the lane in the song file', () => [...(songFile()?.nodes.values() ?? [])].some((n) => n.kind === 'automation' && n.sets.get('target') === '"glue.ceiling"'));
         expect((await tool('look', { what: 'patch' })).text).toContain('automate glue.ceiling 1=0.2 2=0.9');
+        // An input of the card it made moves too; what is inside it only by such an input.
+        expect((await tool('look', { what: 'patch' })).text).toContain('automate acid.dark 1=200 2=2000');
+        expect(await edit('automate acid/squelch.cutoff 1=200 2=2000')).toMatchObject({ ok: false, text: expect.stringContaining('give the group an input that leads there') });
         expect((await edit('del line', 'del acid', 'del glue', 'del box', 'del light', 'del glow')).ok).toBe(true);
         await until('the track gone', () => !patchNow().nodes.has('line'));
         await binding.idle();

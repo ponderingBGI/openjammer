@@ -145,6 +145,10 @@ pub struct Program {
     /// Where the outputs of the nodes that a patch was put in the place of
     /// come from: `<node>.<port>`, and the output inside that runs.
     pub leads: BTreeMap<String, PortRef>,
+    /// Where the inputs of the patch's own nodes that a patch was put in the
+    /// place of lead to: `<node>.<port>`, and every input inside that runs,
+    /// however deep.
+    pub reaches: BTreeMap<String, Vec<PortRef>>,
     /// Every wire whose type has formats, with the one it carries: the
     /// output, the input, and the format in words.
     pub formats: Vec<(String, String, String)>,
@@ -188,9 +192,12 @@ pub fn compile(patch: &Patch, kinds: &Kinds) -> Result<Program, Vec<Error>> {
         // which holds the nodes inside kinds too, at every depth. A node of
         // a kind made of a patch was replaced, so it is counted from what
         // was replaced, and the wire goes to the output inside.
-        let (flat, made) = crate::inline::flatten(patch, kinds)?;
-        let mut program = scheduled(&flat, kinds, &made)?;
-        for node in made {
+        let flat = crate::inline::flatten(patch, kinds)?;
+        let mut program = scheduled(&flat.patch, kinds, &flat.made)?;
+        for ((node, port), to) in flat.ins {
+            program.reaches.insert(format!("{node}.{port}"), to);
+        }
+        for node in flat.made {
             let leads = node.outs.into_iter();
             program
                 .leads
@@ -665,6 +672,7 @@ fn build(patch: &Patch, kinds: &Kinds, check: bool) -> Result<Built, Vec<Error>>
         nodes: patch.nodes.iter().map(|n| n.id.clone()).collect(),
         kinds: kind_ids,
         leads: BTreeMap::new(),
+        reaches: BTreeMap::new(),
         formats: carried,
         latencies: specs.iter().map(|spec| spec.latency).collect(),
     })))
