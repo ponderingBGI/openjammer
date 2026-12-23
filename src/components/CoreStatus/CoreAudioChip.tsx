@@ -1,51 +1,36 @@
 /**
- * CoreAudioChip — where the old engine showed its health, a served patch
- * shows its sound card: the device, the rate, how far ahead the engine runs
- * and how often the card was given silence. All of it is what `audio`
- * answered, read again every two seconds and on every `underrun`.
+ * CoreAudioChip — the sound, only when something is wrong with it: an engine
+ * without a sound card, or one that gave the card silence, with how often.
+ * Pressing it opens Audio health, which says what to do about it. The card,
+ * its rate and its latency are said there and in the hint, not up here, where
+ * a long name would be cut off.
  *
- * Nothing shows while all is well: only an engine without a sound card, or
- * one that underran, with the count. The device is in Settings.
+ * All of it is what `audio` answered, read again every two seconds and on
+ * every `underrun`.
  */
 
-import { StatusPill, type StatusPillStatus, Hint } from '@openjammer/oj-ui';
+import { Hint, StatusPill } from '@openjammer/oj-ui';
 import { useCoreLive } from '../../core/coreLiveStore';
-import { describeAudio, formatRate } from '../../core/coreLive';
+import { describeAudio } from '../../core/coreLive';
 import './CoreAudioChip.css';
+
+const openHealth = () => window.dispatchEvent(new CustomEvent('openjammer:toggle-audio-health'));
 
 export function CoreAudioChip() {
     const audio = useCoreLive((state) => state.audio);
     const known = useCoreLive((state) => state.audioKnown);
-    if (!known) return null;
+    if (!known || audio?.underruns === 0) return null;
 
-    if (!audio) {
-        const why = 'The engine plays nothing: it was started without a sound card (oj serve --play).';
-        return (
-            <Hint hint={why}><span className="oj-core-audio" aria-label={why} data-state="off">
-                <StatusPill status="idle" className="oj-core-audio__label">
-                    No sound card
-                </StatusPill>
-            </span></Hint>
-        );
-    }
-
-    if (audio.underruns === 0) return null;
-    const status: StatusPillStatus = 'warn';
-    const sentence = describeAudio(audio);
-    const device = audio.device === 'null' ? 'Null device' : audio.device;
+    const sentence = audio
+        ? describeAudio(audio)
+        : 'The engine plays nothing: it was started without a sound card (oj serve --play).';
     return (
-        <Hint hint={sentence}><span className="oj-core-audio" aria-label={sentence} data-state={status} data-testid="core-audio">
-            <StatusPill status={status} className="oj-core-audio__label">
-                {device}
-            </StatusPill>
-            <span className="oj-core-audio__figures">
-                {formatRate(audio.rate)} · {audio.latencyMs.toFixed(0)} ms
-            </span>
-            {audio.underruns > 0 && (
-                <span className="oj-core-audio__underruns">
-                    {audio.underruns} underrun{audio.underruns === 1 ? '' : 's'}
-                </span>
-            )}
-        </span></Hint>
+        <Hint hint={sentence}>
+            <button type="button" className="oj-core-audio" aria-label={sentence} data-testid="core-audio" onClick={openHealth}>
+                <StatusPill status={audio ? 'warn' : 'idle'}>
+                    {audio ? `${audio.underruns} dropout${audio.underruns === 1 ? '' : 's'}` : 'No sound card'}
+                </StatusPill>
+            </button>
+        </Hint>
     );
 }

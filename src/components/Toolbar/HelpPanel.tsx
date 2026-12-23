@@ -52,7 +52,6 @@ export function HelpPanel() {
     const [choice, setChoice] = useState<boolean | null>(readChoice);
     const follow = useFollowsDock<HTMLElement>();
     const currentMode = useAudioStore((s) => s.currentMode);
-    const isModeUnassigned = useAudioStore((s) => s.isModeUnassigned);
 
     const isVisible = choice ?? false;
     const { target } = useHintState();
@@ -86,24 +85,8 @@ export function HelpPanel() {
         return () => window.removeEventListener('openjammer:toggle-help', handler);
     }, [handleToggle]);
 
-    // Out of sight until it is asked for (the "?" at the top, or its key), but for a number key with nothing on it.
-    if (!isVisible) {
-        if (!isModeUnassigned) return null;
-        return (
-            <Hint {...HINTS.explain}>
-                <button
-                    ref={follow}
-                    type="button"
-                    className="oj-help__minimised is-warning"
-                    onClick={handleToggle}
-                    aria-label="Explain"
-                    aria-pressed={false}
-                >
-                    !
-                </button>
-            </Hint>
-        );
-    }
+    // Out of sight until it is asked for: the "?" at the top, or its key.
+    if (!isVisible) return null;
 
     // The thing under the pointer, unless it is this panel's own close button.
     // A control that left the page (the "?" that opened this) explains nothing.
@@ -114,7 +97,7 @@ export function HelpPanel() {
     return (
         <aside
             ref={follow}
-            className={`oj-help${isModeUnassigned ? ' is-warning' : ''}${overModal ? ' is-over-modal' : ''}`}
+            className={`oj-help${overModal ? ' is-over-modal' : ''}`}
             aria-label="Explain"
         >
             <header className="oj-help__head">
@@ -129,12 +112,6 @@ export function HelpPanel() {
                 )}
                 <IconButton label="Close explain" hint={{ hint: 'Close', keys: '?' }} icon="✕" onClick={() => write(false)} />
             </header>
-
-            {isModeUnassigned && (
-                <p className="oj-help__warning">
-                    Nothing on {currentMode}: add a Keyboard node, or press 1.
-                </p>
-            )}
 
             {/* A hint with nothing more to say is said once, as the title. */}
             {(!pointed || (pointed.explain && pointed.explain !== pointed.hint)) && (

@@ -270,8 +270,8 @@ export function describeAudio(audio: CoreAudio): string {
         `${formatRate(audio.rate)}, ${audio.channels === 1 ? 'mono' : `${audio.channels} channels`}`,
         `${audio.latencyMs.toFixed(0)} ms ahead`,
         audio.underruns === 0
-            ? 'no underruns'
-            : `${audio.underruns} underrun${audio.underruns === 1 ? '' : 's'} (${((audio.silent / audio.rate) * 1000).toFixed(0)} ms of silence)`,
+            ? 'no dropouts'
+            : `${audio.underruns} dropout${audio.underruns === 1 ? '' : 's'} (${((audio.silent / audio.rate) * 1000).toFixed(0)} ms of silence)`,
     ];
     return `${parts.join(', ')}.${audio.muted ? ' Held: the patch runs, the card is given silence.' : ''}`;
 }

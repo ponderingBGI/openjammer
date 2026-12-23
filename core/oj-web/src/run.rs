@@ -277,9 +277,6 @@ pub struct Stage {
     track_arms: Vec<(String, String, Option<oj_core::Input>)>,
     /// Sounds of the song that could not be played, said once each.
     said_unplayable: BTreeSet<[u8; 32]>,
-    /// What each track leads to, and the notes a track or its wire taken
-    /// away left on, let go of on the instrument itself.
-    left: oj_timeline::host::Left,
     /// Which clocks this engine runs; the page has another for the rest.
     half: Half,
     /// The ticks the other engine was not asked for yet: the clock and its
@@ -670,8 +667,6 @@ impl Stage {
                 Some((node.clone(), transport.clone()?, step.ins.get(2).copied()))
             })
             .collect();
-        let nodes = tracks.iter().map(|(node, _, _)| node.as_str());
-        self.left.settle(&program, &self.timeline, nodes);
         let followed: Vec<_> = tracks.into_iter().map(|(n, t, _)| (n, t)).collect();
         self.timeline.prepare(&followed);
         let lanes = self.timeline.lanes();
@@ -695,7 +690,6 @@ impl Stage {
             Some(mut going) => {
                 let fresh = going.beat.swap(going.engine.program(), engine.program());
                 engine.carry(&going.engine);
-                self.left.give(&mut engine);
                 // A clock that is new has not run yet: like at the start, it
                 // runs once for no frames so that its rate is known.
                 self.unprimed.extend(fresh);
@@ -910,7 +904,6 @@ impl Stage {
         if index >= going.engine.schedule(clock).len() {
             if clock == AUDIO {
                 self.notes.end();
-                self.left.ran();
                 going.beat.pass(frames);
                 self.audio_done = true;
             }

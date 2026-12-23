@@ -50,7 +50,7 @@ function useShares(track: ArrangementTrack, sources: Arrangement['sources'], phr
     }, [sounds, ppq, phrase, track, ticksPerBar, at]);
 }
 
-export function TrackLaneView({ track, arrangement, pxPerTick, visibleStartTick, visibleEndTick, laneHeight, openHeight, index = 0, blank = false, lane, players, soundOver = false, gap = 0 }: {
+export function TrackLaneView({ track, arrangement, pxPerTick, visibleStartTick, visibleEndTick, laneHeight, openHeight, index = 0, blank = false, lane, soundOver = false, gap = 0 }: {
     track: ArrangementTrack;
     arrangement: Arrangement;
     pxPerTick: number;
@@ -69,8 +69,6 @@ export function TrackLaneView({ track, arrangement, pxPerTick, visibleStartTick,
     blank?: boolean;
     /** That instrument. */
     lane?: OpenLane;
-    /** The keyboard, and the instrument hit by hand, whose playing is kept in this lane. */
-    players?: readonly string[];
     /** Sounds are held over it, to go on this track. */
     soundOver?: boolean;
     /** The room under it for the tracks sounds are about to make. */
@@ -101,7 +99,7 @@ export function TrackLaneView({ track, arrangement, pxPerTick, visibleStartTick,
         const source = arrangement.sources?.[clip.sourceId];
         return source?.kind === 'midi' ? source.notes : [];
     }), [arrangement.sources, track.clips]);
-    const phrase = useInk((state) => (players ? shownPhrase(state, players) : null));
+    const phrase = useInk((state) => shownPhrase(state, track.ref));
     const shares = useShares(track, arrangement.sources, phrase, timebase(arrangement));
     const drawn = phrase ? [...sourceNotes, ...phrase.notes] : sourceNotes;
     const min = drawn.reduce((value, note) => Math.min(value, note.pitch), Infinity);

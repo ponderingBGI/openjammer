@@ -2,8 +2,8 @@
 //! `oj` engine on a computer and the engine in a page (`oj-web`) both call
 //! these, so a track, a lane and a recorded sound sound the same on both.
 //!
-//! - [`tracks`] and [`feeds`]: which `timeline.track` nodes a program runs,
-//!   the transport each follows, and what each plays into.
+//! - [`tracks`]: which `timeline.track` nodes a program runs, and the
+//!   transport each follows.
 //! - [`Aims`]: the value inputs the song's lanes move, set before each node
 //!   runs.
 //! - [`run_track`] and [`give_mix`]: one block of a `timeline.track` node.
@@ -14,15 +14,12 @@
 //!   ops of one `song ops` request.
 //! - [`end`] and [`followed`]: where a song ends, and the transport a render
 //!   of it follows there.
-//! - [`Left`]: notes a track held on an instrument it no longer leads to,
-//!   let go of there when the track or its wire goes.
 
 use crate::conduct::{Conductor, Sound, MOST_FRAMES};
 use crate::song::{check, check_part, Lane, Target};
 use crate::take::{peaks, Kept};
 use oj_core::{
-    Engine, Event, Io, KindSpec, Node, Op, Patch, Program, Slot, Step, EVENTS_PER_BLOCK, NO_EVENTS,
-    SILENCE,
+    Event, Io, KindSpec, Node, Op, Patch, Program, Slot, Step, EVENTS_PER_BLOCK, NO_EVENTS, SILENCE,
 };
 use std::collections::{BTreeSet, HashMap, HashSet};
 
@@ -68,53 +65,6 @@ pub fn tracks(
             )
         })
         .collect()
-}
-
-/// The inputs that the `notes` output of the track node `track` leads to,
-/// each as the node, its kind and the input's place among its kind's
-/// inputs. Empty when the node is not there or leads nowhere.
-pub fn feeds(program: &Program, track: &str) -> Vec<(String, String, usize)> {
-    all_feeds(program, [track])
-        .remove(track)
-        .unwrap_or_default()
-}
-
-/// [`feeds`] of each of `tracks`, found in one pass over the program.
-fn all_feeds<'a>(
-    program: &Program,
-    tracks: impl IntoIterator<Item = &'a str>,
-) -> HashMap<String, Vec<(String, String, usize)>> {
-    let tracks: HashSet<&str> = tracks.into_iter().collect();
-    let mut found: HashMap<String, Vec<(String, String, usize)>> = (tracks.iter())
-        .map(|t| (t.to_string(), Vec::new()))
-        .collect();
-    // The `notes` output of each track: of the first node of its id.
-    let mut outs: HashMap<Slot, Vec<&str>> = HashMap::new();
-    let mut seen: HashSet<&str> = HashSet::new();
-    for step in program.all_steps() {
-        let node = program.nodes[step.node as usize].as_str();
-        if !tracks.contains(node) || !seen.insert(node) {
-            continue;
-        }
-        match step.outs.first().copied() {
-            Some(out) if out != Slot::Event(NO_EVENTS) => outs.entry(out).or_default().push(node),
-            _ => {}
-        }
-    }
-    for step in program.all_steps() {
-        for (at, input) in step.ins.iter().enumerate() {
-            for track in outs.get(&input.slot).into_iter().flatten() {
-                if let Some(feeds) = found.get_mut(*track) {
-                    feeds.push((
-                        program.nodes[step.node as usize].clone(),
-                        program.kinds[step.kind as usize].clone(),
-                        at,
-                    ));
-                }
-            }
-        }
-    }
-    found
 }
 
 /// Every number value input of `program` that nothing is wired to, by
@@ -618,90 +568,6 @@ pub fn take_name(song: &Patch) -> String {
         .unwrap_or(0);
     // Counted in u64, so a take after `Take 4294967296` gets the next number too.
     format!("Take {}", most.saturating_add(1))
-}
-
-/// What each `timeline.track` node led to, kept from one program to the
-/// next, and the notes let go of when that changed: a note a track holds on
-/// an instrument that stays is let go of there when the track or its wire to
-/// the instrument goes, or it would sound on.
-#[derive(Default)]
-pub struct Left {
-    feeds: HashMap<String, Vec<(String, String, usize)>>,
-    /// The notes let go of by swaps since the last block, each on the input
-    /// of the instrument it is for: a swap that follows before the block,
-    /// rewiring that input, gives them again when the engine it makes does
-    /// not carry them.
-    releases: Vec<(String, usize, Event)>,
-    /// Whether a block ran since: the releases were given, and are forgotten
-    /// at the next swap (not in the block, which frees nothing).
-    released: bool,
-}
-
-impl Left {
-    /// Take in the program to come, before the conductor forgets a track
-    /// that is gone: what each track holds on an instrument it no longer
-    /// leads to, where the instrument stays as the same kind, is let go of
-    /// at the next [`Left::give`]. `tracks` are its `timeline.track` nodes.
-    pub fn settle<'a>(
-        &mut self,
-        program: &Program,
-        conductor: &Conductor,
-        tracks: impl IntoIterator<Item = &'a str>,
-    ) {
-        let feeds = all_feeds(program, tracks);
-        if std::mem::take(&mut self.released) {
-            self.releases.clear();
-        }
-        for (track, was) in &self.feeds {
-            let offs = conductor.held(track);
-            if offs.is_empty() {
-                continue;
-            }
-            let now = feeds.get(track);
-            for (node, kind, input) in was {
-                let fed = (node.clone(), kind.clone(), *input);
-                if now.is_some_and(|now| now.contains(&fed)) {
-                    continue;
-                }
-                let stays = program.all_steps().any(|step| {
-                    program.nodes[step.node as usize] == *node
-                        && program.kinds[step.kind as usize] == *kind
-                });
-                if !stays {
-                    continue;
-                }
-                for &off in &offs {
-                    self.releases.push((node.clone(), *input, off));
-                }
-            }
-        }
-        self.feeds = feeds;
-    }
-
-    /// Give the new `engine` the notes let go of, on the first frame of its
-    /// next block, after it carried what the engine before it held. Those of
-    /// a swap before this one that it dropped, its input being wired anew,
-    /// are given again: each as often as it was let go of.
-    pub fn give(&self, engine: &mut Engine) {
-        for (i, (node, input, off)) in self.releases.iter().enumerate() {
-            let Some(at) = engine.program().nodes.iter().position(|n| n == node) else {
-                continue;
-            };
-            let wanted = self.releases[..=i]
-                .iter()
-                .filter(|(n, k, e)| n == node && k == input && e == off)
-                .count();
-            let there = engine.due(at as u32, *input).filter(|e| e == off).count();
-            if there < wanted {
-                let _ = engine.give_event(at as u32, *input, *off);
-            }
-        }
-    }
-
-    /// Say a block ran: the notes let go of were given.
-    pub fn ran(&mut self) {
-        self.released = true;
-    }
 }
 
 /// Where a song ends, in beats: the end of its last clip, muted ones too,

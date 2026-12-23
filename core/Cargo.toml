@@ -41,7 +41,6 @@ codegen-units = 1
 panic = "abort"
 strip = true
 
-# It works when a patch is changed, never while a block is made, and a page has
-# to load it: small counts more than fast.
+# Runs when a hand makes or changes a group, never for sound: small, for the page that fetches it.
 [profile.release.package.oj-group]
 opt-level = "s"

@@ -360,6 +360,16 @@ export function noteTaken(model: GuardModel, noted: Map<string, string>, line: s
     }
 }
 
+/**
+ * One line the app asked for by itself, between a person's steps: where a step
+ * expects something this line writes, it expects what is there now.
+ */
+export function notePassed(model: GuardModel, noted: Map<string, string>, line: string, undo: readonly string[]): void {
+    const expected = new Set(noted.keys());
+    noteTaken(model, noted, line, undo);
+    for (const thing of noted.keys()) if (!expected.has(thing)) noted.delete(thing);
+}
+
 /** Whether anything noted waits for the kinds or an inside to be read. */
 export function unsettled(noted: ReadonlyMap<string, string>): boolean {
     for (const was of noted.values()) if (was.startsWith(TOLD)) return true;

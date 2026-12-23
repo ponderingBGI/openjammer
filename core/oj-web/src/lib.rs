@@ -2527,6 +2527,27 @@ mod tests {
     }
 
     #[test]
+    fn a_key_held_down_is_let_go_of_when_its_cable_moves_to_another_instrument() {
+        let mut s = song_session();
+        assert_eq!(s.say("kind\nkind synth\nin notes event note", 0), "ok");
+        let wired = "node keys keys.in\nnode synth synth\nnode other synth\n\
+                     wire keys.notes -> synth.notes";
+        assert_eq!(s.say(&format!("load\n{wired}"), 0), "ok");
+        assert_eq!(s.say("note keys on 60 0.8", 0), "ok");
+        for _ in 0..4 {
+            block(&mut s);
+        }
+        let moved = wired.replace("-> synth.notes", "-> other.notes");
+        assert_eq!(s.say(&format!("load\n{moved}"), 0), "ok");
+        s.run(BLOCK);
+        let due = s.stage().due("synth", 0);
+        assert_eq!(due.len(), 1, "{due:?}");
+        assert_eq!((due[0].data[0] >> 20) & 0xf, 0x8, "a note off: {due:?}");
+        assert_eq!((due[0].data[0] >> 8) & 0x7f, 60, "{due:?}");
+        assert!(s.stage().due("other", 0).is_empty());
+    }
+
+    #[test]
     fn a_note_a_track_holds_is_let_go_of_when_the_track_is_deleted() {
         let mut s = song_session();
         assert_eq!(s.say("kind\nkind synth\nin notes event note", 0), "ok");

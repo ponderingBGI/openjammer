@@ -1,6 +1,7 @@
 import type { Locator, Page } from '@playwright/test';
 import { expect, test } from './helpers/coreTest';
 import { activateCore, bootCore, loudness, needsPageCore } from './journeys/coreSupport';
+import { keyboardOn } from './helpers/keyboardOn';
 
 /**
  * Sounds let go over the timeline: each has its track there and its card on the
@@ -16,6 +17,17 @@ const wave = (page: Page, name: string) => card(page, name).getByRole('slider');
 const lanes = (page: Page) => page.locator('.arrangement-lane');
 /** What the engine has cabled, but for the time, in an order of its own. */
 const cabled = (page: Page) => page.evaluate(() => [...(window as unknown as Core).__ojCore.session.patch.wires].map(([to, from]) => `${from} -> ${to}`).sort());
+
+/** The same once no more come: a lane is there at once, the cables of its track one after the other a moment later. */
+async function cabledAtRest(page: Page): Promise<string[]> {
+    let last: string[] = [];
+    await expect.poll(async () => {
+        const before = last;
+        last = await cabled(page);
+        return last.length > 0 && last.join() === before.join();
+    }, { intervals: [300] }).toBe(true);
+    return last;
+}
 
 /** Let a MIDI file go there: eight notes on a bass, and eight on the drums, at 90 beats a minute. */
 async function dropMidi(page: Page): Promise<void> {
@@ -107,7 +119,7 @@ test('taken off the canvas a sound leaves the song too, and undo brings it back 
     await card(page, 'Drums').locator('[data-port-id="audio"]').first().dragTo(hall.locator('[data-port-id="audio"]').first());
     await expect.poll(async () => (await cabled(page)).some((wire) => wire.endsWith('-> hall.audio'))).toBe(true);
 
-    const before = await cabled(page);
+    const before = await cabledAtRest(page);
     await card(page, 'Drums').locator('.oj-node__header').click();
     await page.keyboard.press('Delete');
     await expect(card(page, 'Drums')).toHaveCount(0);
@@ -120,9 +132,85 @@ test('taken off the canvas a sound leaves the song too, and undo brings it back 
     await expect.poll(() => cabled(page)).toEqual(before);
 });
 
+test('an instrument taken off the canvas leaves the song with its track, and the keys play the one that stays', async ({ page }) => {
+    await bootCore(page, { project: 'example' });
+    const add = async (words: string) => {
+        await page.keyboard.press('ControlOrMeta+k');
+        await page.keyboard.type(words);
+        await expect(page.getByRole('option').first()).toContainText(/bass/i);
+        await page.keyboard.press('Enter');
+    };
+    const keep = async (lane: number) => {
+        await page.keyboard.press('KeyZ', { delay: 150 });
+        await page.keyboard.press('KeyC', { delay: 150 });
+        await page.keyboard.press('Enter');
+        await expect(page.locator('.arrangement-lane').nth(lane).locator('.arrangement-clip')).toHaveCount(1);
+    };
+    await keyboardOn(page);
+    await keep(0);
+    const bass = page.locator('[data-canvas-node-root]').filter({ hasText: 'Bass' });
+    await add('bass');
+    await expect(bass).toBeVisible();
+    await keep(1);
+    await expect.poll(async () => (await cabled(page)).some((wire) => /^track-\S+\.notes -> voice\.notes$/.test(wire))).toBe(true);
+    const played = async () => (await cabled(page)).filter((wire) => wire.startsWith('keys.notes'));
+    const bassPlayed = await played();
+    // A clip chosen puts its part under the hand, and the other one's gives it back.
+    await page.locator('.arrangement-lane').nth(0).locator('.arrangement-clip').click();
+    await expect.poll(played).toEqual(['keys.notes -> track-1.input']);
+    await page.locator('.arrangement-lane').nth(1).locator('.arrangement-clip').click();
+    await expect.poll(played).toEqual(bassPlayed);
+    const made = await cabledAtRest(page);
+    const cards = page.locator('[data-canvas-node-root]');
+    await expect(cards).toHaveCount(4);
+
+    const gone = async () => {
+        await expect(lanes(page)).toHaveCount(1);
+        await expect(cards).toHaveCount(3);
+        await expect.poll(played).toEqual(['keys.notes -> track-1.input']);
+    };
+    await bass.locator('.oj-node__header').click();
+    await page.keyboard.press('Delete');
+    await gone();
+    await page.keyboard.press('ControlOrMeta+z');
+    await expect(bass).toBeVisible();
+    await expect(lanes(page)).toHaveCount(2);
+    await expect.poll(() => cabled(page)).toEqual(made);
+    await page.keyboard.press('ControlOrMeta+Shift+z');
+    await gone();
+});
+
+test('a phrase undone with its instrument and brought back is played by it again', async ({ page }) => {
+    await bootCore(page, { project: 'example' });
+    await page.keyboard.press('ControlOrMeta+k');
+    await page.keyboard.type('bass');
+    await expect(page.getByRole('option').first()).toContainText(/bass/i);
+    await page.keyboard.press('Enter');
+    const bass = page.locator('[data-canvas-node-root]').filter({ hasText: 'Bass' });
+    await expect(bass).toBeVisible();
+    await keyboardOn(page);
+    await page.keyboard.press('KeyZ', { delay: 150 });
+    await page.keyboard.press('Enter');
+    const clips = page.locator('.arrangement-clip');
+    await expect(clips).toHaveCount(1);
+    await expect.poll(async () => (await cabled(page)).some((wire) => /^track-\S+\.notes -> voice\.notes$/.test(wire))).toBe(true);
+    const made = await cabledAtRest(page);
+
+    await page.keyboard.press('ControlOrMeta+z');
+    await expect(clips).toHaveCount(0);
+    await page.keyboard.press('ControlOrMeta+z');
+    await expect(bass).toHaveCount(0);
+    await expect(page.locator('[data-canvas-node-root]')).toHaveCount(3);
+    await page.keyboard.press('ControlOrMeta+Shift+z');
+    await expect(bass).toBeVisible();
+    await page.keyboard.press('ControlOrMeta+Shift+z');
+    await expect(clips).toHaveCount(1);
+    await expect.poll(() => cabled(page)).toEqual(made);
+});
+
 test('the parts of a MIDI file come with their instruments, are heard, and go and come back as one step', async ({ page }) => {
     await bootCore(page, { project: 'example' });
-    const before = await cabled(page);
+    const before = await cabledAtRest(page);
     await dropMidi(page);
     const instrument = (id: string) => page.locator(`[data-canvas-node-root="${id}"]`);
     await expect(instrument('bass')).toBeVisible();
@@ -130,7 +218,7 @@ test('the parts of a MIDI file come with their instruments, are heard, and go an
     await expect(page.locator('.arrangement-track__name')).toHaveText(['Bass', 'Drums']);
     const tempo = () => page.evaluate(() => (window as unknown as { __ojCore: { session: { patch: { nodes: Map<string, { sets: Map<string, string> }> } } } }).__ojCore.session.patch.nodes.get('transport')?.sets.get('bpm'));
     expect(Number(await tempo())).toBeCloseTo(90, 1);
-    const made = await cabled(page);
+    const made = await cabledAtRest(page);
 
     // Each lane is as loud as its own part, though they share the speaker.
     await page.keyboard.press('Space');
