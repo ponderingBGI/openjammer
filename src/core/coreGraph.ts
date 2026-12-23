@@ -1142,7 +1142,7 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
     };
 
     const replacement: Replaced = {
-        addNode: (type: NodeType, position: Position, parentId: string | null = null, initialData: Record<string, unknown> = {}) => {
+        addNode: (type: NodeType, position: Position, parentId: string | null = null) => {
             const level = scope(parentId);
             if (!level) {
                 refuse('the inside of this group is not read yet: try again in a moment');
@@ -1166,7 +1166,7 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
                 useCoreLibraryPanel.getState().show();
                 return '';
             }
-            const picked = kindForNewNode(type, initialData);
+            const picked = kindForNewNode(type);
             if ('refused' in picked) {
                 refuse(OLD_TYPES_WITHOUT_KIND[type] ? `${getNodeDefinition(type).name}: ${OLD_TYPES_WITHOUT_KIND[type]}` : picked.refused);
                 return '';

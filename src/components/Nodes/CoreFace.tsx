@@ -22,8 +22,8 @@
  *   output (`from`, a looper's beat) is a clock, not a press, and has none.
  */
 
-import { memo, useContext, useMemo, useRef, useState, type DragEvent, type KeyboardEvent } from 'react';
-import { Button, IconButton, Input, Hint, NodeFold, type HintEntry } from '@openjammer/oj-ui';
+import { memo, useCallback, useContext, useMemo, useRef, useState, type DragEvent, type KeyboardEvent } from 'react';
+import { Button, IconButton, Input, Hint, NodeFold, useNodeRest, type HintEntry } from '@openjammer/oj-ui';
 import type { GraphNode, NodeData } from '../../engine/types';
 import type { PluginManifest } from '../../engine/manifest';
 import { CORE_DRIVEN_KEY, isBytesInput, isColourInput, isNumberInput, isTextInput } from '../../core/projection';
@@ -246,16 +246,19 @@ export function CoreFace({ node, manifest, kind }: { node: GraphNode; manifest: 
     const dropped = useCorePlugins((state) => state.dropped[node.id]);
     const sets = session?.patch.nodes.get(node.id)?.sets;
     const faceKey = kind.plugin ? [...pluginFaceParams(kind, sets?.keys() ?? [], driven, pinned, dropped)].join(',') : '';
+    // What a cable of its own goes to does not wait in the fold.
+    const { tucked } = useNodeRest();
+    const waits = useCallback((port: string) => folded(kind.id, port) && !(tucked && !tucked(port)), [kind.id, tucked]);
     const { shown, rest } = useMemo(() => {
         const face = kind.plugin ? new Set(faceKey.split(',')) : null;
-        const numbers = new Map(kind.in.filter((port) => isNumberInput(port) && onGenericFace(kind, port, face)).map((port) => [port.name, folded(kind.id, port.name)]));
+        const numbers = new Map(kind.in.filter((port) => isNumberInput(port) && onGenericFace(kind, port, face)).map((port) => [port.name, waits(port.name)]));
         const only = (inFold: boolean): PluginManifest => ({ ...manifest, params: manifest.params.map((param) => (numbers.get(param.name) === inFold ? param : { ...param, hidden: true })) });
         return { shown: only(false), rest: only(true) };
-    }, [manifest, kind, faceKey]);
+    }, [manifest, kind, faceKey, waits]);
     const rows = kind.in.filter((port) => (isTextInput(port) || isColourInput(port)) && onGenericFace(kind, port));
     const blobs = kind.in.filter((port) => isBytesInput(port) && onGenericFace(kind, port));
     const rowsOf = (inFold: boolean) => {
-        const own = rows.filter((port) => folded(kind.id, port.name) === inFold);
+        const own = rows.filter((port) => waits(port.name) === inFold);
         return own.length > 0 && <div className="core-face__rows">
             {own.map((port) => (port.name in driven
                 ? <FedRow key={port.name} nodeId={node.id} port={port} from={driven[port.name]!} />

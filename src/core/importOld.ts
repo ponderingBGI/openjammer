@@ -23,7 +23,8 @@ import { resolveVoiceFamily, type VoiceFamily } from '../audio/voiceFamily';
 import { getNodeDefinition } from '../engine/registry';
 import type { NodeType, Position } from '../engine/types';
 import { blobName, printBlobRef, quoteDevice, sha256Hex } from './coreLive';
-import { faceValues, facesForType, kindForFaceData, OLD_TYPES_AS_LIVE_KIND, OLD_TYPES_AS_PANEL, OLD_TYPES_WITHOUT_KIND } from './faces';
+import { OLD_EFFECTS } from './oldEffects';
+import { faceValues, facesForType, OLD_TYPES_AS_LIVE_KIND, OLD_TYPES_AS_PANEL, OLD_TYPES_WITHOUT_KIND } from './faces';
 import { freeGroupKind, freePortName, portLine } from './coreGroups';
 import { CORE_DRIVEN_KEY, CORE_KIND_KEY, CORE_PLUGIN_PREFIX } from './nodeKeys';
 import { formatNumber, quoteText, splitRef, type CoreDoc, type Kind, type KindPort } from './protocol';
@@ -1032,11 +1033,14 @@ async function planNode(node: OldNode, { kinds, blobs, options, arithmetic }: Pl
             return planned;
         }
         case 'effect': {
-            const merged = { ...data, effectType: typeof data.effectType === 'string' ? data.effectType : 'distortion' };
-            const entry = kindForFaceData(facesForType('effect')[0]!, merged);
-            if (!entry) return { why: `an effect of the type ${String(merged.effectType)}, which no core kind is` };
-            for (const [port, value] of faceValues(entry, merged)) set(entry.kind, port, value);
+            const effect = typeof data.effectType === 'string' ? data.effectType : 'distortion';
+            const entry = Object.hasOwn(OLD_EFFECTS, effect) ? OLD_EFFECTS[effect] : undefined;
+            if (!entry) return { why: `an effect of the type ${effect}, which no core kind is` };
             const params = isRecord(data.params) ? data.params : {};
+            for (const [setting, port] of Object.entries(entry.ports)) {
+                const value = num(params[setting]);
+                if (value !== undefined) set(entry.kind, port, value);
+            }
             if (entry.kind === 'audio.filter') {
                 const mode = num(params.type);
                 if (mode !== undefined && mode >= FILTER_MODES) lost.push(`the ${OLD_FILTER_NAMES[Math.round(mode)] ?? 'other'} filter type; it is a low-pass`);

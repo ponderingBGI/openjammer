@@ -54,6 +54,9 @@ const INTERNAL_ONLY: Record<string, string> = {
     // (Strings / Keys / Winds) instead so there is one obvious "add an
     // instrument" row rather than two. Not the agent: its add-a-node vocabulary
     // is this same `menuCategories` list, so it cannot place `instrument` either.
+    // Every effect is a kind of its own, found by its name; the old app's one
+    // Effect node is only the type a node with an open identity has.
+    effect: 'each effect is a kind of its own (Filter, Distortion, Delay, Reverb)',
     instrument: 'generic voice-by-instrumentId; placed by the rigs, fronted in the menu by strings|keys|winds',
     // W6-P11 DELETED the six types this list used to excuse: `keyboard-key`
     // (nothing ever minted one — a keyboard container's interior is ONE

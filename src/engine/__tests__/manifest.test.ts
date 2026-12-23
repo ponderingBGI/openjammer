@@ -79,7 +79,6 @@ describe('PluginManifest derivation', () => {
     it('spot-checks bespoke (ui:react) vs free (ui:auto) per NodeWrapper reality', () => {
         // Rich bespoke surfaces (a NodeWrapper branch).
         expect(manifestFor('speaker').ui).toBe('react');
-        expect(manifestFor('effect').ui).toBe('react');
         expect(manifestFor('multiplier').ui).toBe('react');
         expect(manifestFor('add').ui).toBe('react');
         expect(manifestFor('container').ui).toBe('react');

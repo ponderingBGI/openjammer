@@ -134,6 +134,64 @@ export class Spring {
     };
 }
 
+/**
+ * Several numbers that move on the one spring together: the pose of a drawing.
+ * Under a hand it is where the hand is (`jump`); otherwise it goes there (`to`).
+ */
+export class Pose {
+    private at: number[] = [];
+    private speed: number[] = [];
+    private target: readonly number[] = [];
+    private stopFrames: (() => void) | null = null;
+    private readonly draw: (at: readonly number[]) => void;
+
+    constructor(draw: (at: readonly number[]) => void) {
+        this.draw = draw;
+    }
+
+    to(target: readonly number[], { response = 0.4, damping = 1, rest = 0.05 }: Pick<SpringOptions, 'response' | 'damping' | 'rest'> = {}): void {
+        // The first pose is where it begins, not where it goes.
+        if (this.at.length !== target.length || prefersReducedMotion() || typeof requestAnimationFrame !== 'function') return this.jump(target);
+        this.target = target;
+        this.stop();
+        this.stopFrames = everyFrame((seconds) => {
+            let moving = false;
+            for (let i = 0; i < target.length; i++) {
+                const [offset, speed] = stepSpring(this.at[i]! - this.target[i]!, this.speed[i]!, Math.min(0.064, Math.max(0, seconds)), response, damping);
+                this.at[i] = this.target[i]! + offset;
+                this.speed[i] = speed;
+                if (Math.abs(offset) > rest || Math.abs(speed) > rest * 20) moving = true;
+            }
+            if (moving) this.draw(this.at);
+            else this.jump(this.target);
+            return !moving;
+        });
+    }
+
+    jump(target: readonly number[]): void {
+        this.stop();
+        this.target = target;
+        this.at = [...target];
+        this.speed = target.map(() => 0);
+        this.draw(this.at);
+    }
+
+    /** Draw it as it is, for something else in the drawing that changed. A moving one is drawn anyway. */
+    again(): void {
+        if (!this.stopFrames && this.at.length) this.draw(this.at);
+    }
+
+    /** How far the furthest of its numbers has to go to be at `target`. */
+    from(target: readonly number[]): number {
+        return target.reduce((far, value, i) => Math.max(far, Math.abs(value - (this.at[i] ?? value))), 0);
+    }
+
+    stop(): void {
+        this.stopFrames?.();
+        this.stopFrames = null;
+    }
+}
+
 /** Call `frame` with the seconds since the last one until it says it is done: for what swings or flows and heads nowhere. Returns how to stop it. */
 export function everyFrame(frame: (seconds: number) => boolean): () => void {
     let last = performance.now();
