@@ -19,12 +19,12 @@ path = "src/main.rs"
 
 [build-dependencies]
 # Versions pinned deliberately (governing principle #9).
-tauri-build = { version = "2.6.2", features = [] }
+tauri-build = { version = "2.8.1", features = [] }
 
 [dependencies]
 # --- the Tauri v2 shell ------------------------------------------------------
-tauri = { version = "2.11.2", features = [] }
-tauri-plugin-opener = "2.5.4"
+tauri = { version = "2.13.1", features = [] }
+tauri-plugin-opener = "2.7.3"
 
 # JSON for the commands the page calls and the files the shell keeps.
 serde = { version = "1.0.228", features = ["derive"] }
@@ -42,7 +42,7 @@ tracing-log = "0.2.0"
 # Open and New ask the person for a project folder with the system's folder
 # chooser. Called from Rust only (no JS permission is granted), so the page can
 # ask to open a project but never names a path itself.
-tauri-plugin-dialog = "2.7.3"
+tauri-plugin-dialog = "2.9.0"
 # Whether a save destination is the rendered file itself under another name (a
 # hard link), on Windows too. Already in the tree through walkdir; Unlicense OR MIT.
 same-file = "1.0.6"
@@ -90,7 +90,7 @@ expect_used = "deny"
 [target.'cfg(target_os = "linux")'.dependencies]
 # `PR_SET_PDEATHSIG` for the core engine (`oj serve`): the kernel kills it when
 # the app dies, so a killed app leaves no engine playing behind it.
-libc = "0.2.186"
+libc = "0.2.192"
 
 # --- Windows process hygiene (Phase 4) ---------------------------------------
 # Job Object APIs so the core engine's process is reaped WHOLE-TREE on kill/drop (a bare
@@ -119,5 +119,5 @@ windows-sys = { version = "0.61.2", features = [
 [target.'cfg(any(windows, target_os = "linux", target_os = "macos"))'.dependencies]
 reqwest = { version = "0.13.4", default-features = false, features = ["form", "json", "rustls"] }
 semver = "1.0.28"
-tauri-plugin-updater = "2.10.1"
+tauri-plugin-updater = "2.14.1"
 url = "2.5.8"

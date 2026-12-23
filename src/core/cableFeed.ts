@@ -10,7 +10,7 @@ import { PANEL_IN, splitStoreId } from './coreGroups';
 import { useCoreRuntime } from './coreRuntime';
 import type { CoreValueHub } from './coreValues';
 import { CORE_KIND_KEY, corePortName } from './projection';
-import type { KindPort } from './protocol';
+import { splitRef, type KindPort } from './protocol';
 
 /** Read a value the engine said of an output. */
 export function readCable(port: Pick<KindPort, 'flow' | 'type'>, said: string): CableReading {
@@ -45,7 +45,8 @@ function feedOf(hub: CoreValueHub, ref: string, port: KindPort): CableFeed {
 /**
  * The feed of a cable (or of a socket a cable is pulled from), or none when no
  * engine runs or the output is not known. A cable from a group's Inputs panel
- * carries what is wired into that input of the group from outside.
+ * carries what is wired into that input of the group from outside: of several
+ * that add up there, the sum.
  */
 export function cableFeed(nodes: ReadonlyMap<string, GraphNode>, connections: ReadonlyMap<string, Connection>, from: { sourceNodeId: string; sourcePortId: string }): CableFeed | null {
     const { hub, binding } = useCoreRuntime.getState();
@@ -54,8 +55,14 @@ export function cableFeed(nodes: ReadonlyMap<string, GraphNode>, connections: Re
     for (;;) {
         const { holder, local } = splitStoreId(node);
         if (local !== PANEL_IN || holder === null) break;
-        const outside = [...connections.values()].find((wire) => wire.targetNodeId === holder && wire.targetPortId === port);
+        const [outside, another] = [...connections.values()].filter((wire) => wire.targetNodeId === holder && wire.targetPortId === port);
         if (!outside) return null;
+        const sum = another && binding.session.patch.wires.get(`${holder}.${corePortName(port)}`);
+        if (sum) {
+            const [joint, out] = splitRef(sum);
+            const adds = binding.session.kinds.get(binding.session.patch.nodes.get(joint)?.kind ?? '')?.out.find((one) => one.name === out);
+            return adds ? feedOf(hub, sum, adds) : null;
+        }
         ({ sourceNodeId: node, sourcePortId: port } = outside);
     }
     const kind = binding.session.kinds.get(String((nodes.get(node)?.data as Record<string, unknown> | undefined)?.[CORE_KIND_KEY]));

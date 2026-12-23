@@ -5,6 +5,14 @@ description: >
   system packages, so a job that builds only the engine takes this and not
   `setup-rust`.
 
+inputs:
+  cache:
+    description: >
+      Keep the built libraries for later runs. 'false' where they save little:
+      all caches of the repository share 10 GB, and the oldest go first.
+    required: false
+    default: 'true'
+
 runs:
   using: composite
   steps:
@@ -14,11 +22,12 @@ runs:
         rustup toolchain install || rustup show
         rustup target list --installed
     - uses: Swatinem/rust-cache@df37377b3192c40600c03a34012e0a8131f55926 # v2.9.3
+      if: inputs.cache == 'true'
       with:
         # v1: the caches of v0 were saved without most of what was built
         # (rust-cache before 2.9.2 does not know the build folder of Rust 1.100).
         prefix-key: v1-rust
-        # A pull request takes what canari saved and saves nothing itself: no
-        # other one could read it, and all caches share 10 GB.
-        save-if: ${{ github.event_name != 'pull_request' }}
+        # Only a push to canari saves. A pull request takes what canari saved: no
+        # other one could read its own, and all caches share 10 GB.
+        save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/canari' }}
         workspaces: core -> target

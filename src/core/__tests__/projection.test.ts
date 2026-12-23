@@ -27,6 +27,7 @@ import {
     takeCopy,
     typeSwapLines,
     type CoreModel,
+    restingSize,
 } from '../projection';
 import { corePortName } from '../nodeKeys';
 import { docFromLines, emptyDoc, type Kind } from '../protocol';
@@ -163,6 +164,17 @@ describe('the face table', () => {
         expect(follows([...base, 'node other ctl.transport'], 'click', 'click')).toBeUndefined();
         // A wire of the player's own wins.
         expect(follows([...base, 'node p ctl.pulse', 'wire p.tick -> loop.beat'], 'loop', 'beat')).toBeUndefined();
+    });
+
+    it('calls a node what somebody named it, and by its kind when the name says no more', () => {
+        const nodes = ['bass audio.voice', 'bell-2 audio.voice', 'voice2 audio.voice', 'poly audio.voice', 'lp audio.lowpass', 'gen_ref picture.file', 'track-1-voice audio.voice', 'slow-wobble ctl.lfo', 'out audio.out'];
+        const { nodes: cards } = projectGraph(model(nodes.map((node) => `node ${node}`)), emptyOverlay());
+        expect(Object.fromEntries([...cards].map(([id, card]) => [id, card.name]))).toEqual({
+            bass: 'Bass', 'bell-2': 'Bell 2', voice2: undefined, poly: undefined, lp: undefined, gen_ref: undefined, 'track-1-voice': undefined, 'slow-wobble': 'Slow wobble', out: undefined,
+        });
+        const zed: Kind = { id: 'clap.zed', dir: null, in: [], out: [], plugin: { format: 'clap', id: 'zed', name: 'Zed', vendor: 'Acme', instrument: true, installed: true } };
+        const hosted = projectGraph({ ...model(['node bass clap.zed']), kinds: new Map([[zed.id, zed]]) }, emptyOverlay());
+        expect(hosted.nodes.get('bass')!.name).toBeUndefined();
     });
 
     it('offers a button for each trigger input that follows nothing, and sends a transport\'s seek to the start', () => {
@@ -477,6 +489,13 @@ describe('intents become ops', () => {
         const { lines } = againLines(inside, clip, 0, 0, new Set(), false);
         expect(lines.filter((line) => line.startsWith('wire '))).toEqual([]);
         expect(againLines(m, clip, 0, 0).lines).toContain('wire sweep.value -> lp2.cutoff');
+    });
+
+    it('keeps room for every dial a card shows, and none for those it folds', () => {
+        const wide = (kind: string) => restingSize(model([]), kind).width;
+        // Four dials of its own, beside the two that follow the song.
+        expect(wide('ctl.cycle')).toBeGreaterThanOrEqual(340);
+        expect(wide('note.arp')).toBeLessThan(300);
     });
 
     it('says which inputs a wire drives, and gives text and colour inputs to the generic face', () => {

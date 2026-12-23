@@ -9,13 +9,14 @@ import { useCanvasStore } from '../../store/canvasStore';
 import { useAudioStore } from '../../store/audioStore';
 import { useCanvasNavigationStore } from '../../store/canvasNavigationStore';
 import { useUIFeedbackStore } from '../../store/uiFeedbackStore';
-import { resolveNodeDefinition } from '../../engine/registry';
+import { nodeName } from '../../engine/registry';
 import { attachStage, land, pinchThrough } from './flight';
 import { getPortPosition as calculatePortPosition } from '../../utils/portPositions';
 import { getConnectionBundleCount } from '../../utils/portSync';
 import { useScrollCapture, type ScrollData } from '../../hooks/useScrollCapture';
 import { ToolRing, type OpenRing } from '../Ring/ToolRing';
 import { cardTools } from './cardTools';
+import { useGlide } from './glide';
 import { goInside } from './goInside';
 import { openAsk } from '../Ask/openAsk';
 import { canvasBox, nodeOnScreen } from '../Ask/onScreen';
@@ -109,11 +110,12 @@ export function NodeCanvas() {
     const allConnections = useGraphStore((s) => s.connections);
 
     // Determine which nodes/connections to render based on current view
-    const nodes = useMemo(() => {
+    const placed = useMemo(() => {
         const nodeArray = getNodesAtLevel(currentViewNodeId);
         return new Map(nodeArray.map(n => [n.id, n]));
         // eslint-disable-next-line react-hooks/exhaustive-deps -- allNodes is the reactivity trigger: getNodesAtLevel reads the store via get(), so this memo must recompute when the nodes Map identity changes
     }, [currentViewNodeId, getNodesAtLevel, allNodes]);
+    const nodes = useGlide(placed, useCanvasStore((s) => s.isDragging));
 
     const connections = useMemo(() => {
         const connArray = getConnectionsAtLevel(currentViewNodeId);
@@ -238,7 +240,7 @@ export function NodeCanvas() {
         const tools = cardTools(node, { ...canvasVerbs, ask: () => openAsk({ at: useCanvasStore.getState().screenToCanvas(at) }) });
         setRing({
             id: ++rings.current,
-            title: resolveNodeDefinition(node).name,
+            title: nodeName(node),
             at,
             by,
             tools,

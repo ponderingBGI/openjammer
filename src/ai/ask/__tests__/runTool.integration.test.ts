@@ -13,6 +13,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { useArrangementStore } from '../../../store/arrangementStore';
+import { useGraphStore } from '../../../store/graphStore';
 import { useHistoryStore } from '../../../store/historyStore';
 import { attachCoreGraph, type CoreGraphBinding } from '../../../core/coreGraph';
 import { CoreSession } from '../../../core/CoreSession';
@@ -209,6 +210,32 @@ describe.skipIf(!OJ)('the agent\'s tools on a served patch', () => {
         expect((await tool('settings', { patch: { latencyMs: 40 } })).ok).toBe(true);
     });
 
+    it('adds a second sound to an output, and the person pulls one cable out and puts it back in one step each', async () => {
+        await given(['node osc audio.sine freq=220 level=0.5', 'node out audio.out', 'wire osc.audio -> out.audio']);
+        const into = () => [...useGraphStore.getState().connections.values()].filter((wire) => wire.targetNodeId === 'out' && wire.targetPortId === 'audio');
+        const heard = () => into().map((wire) => wire.sourceNodeId).sort().join(' ');
+        const before = [...patchNow().nodes.keys()].sort();
+        expect((await edit('node fifth audio.sine freq=330 level=0.3', 'wire fifth.audio -> out.audio'))).toMatchObject({ ok: true, touched: ['fifth', 'out'] });
+        await until('two cables', () => heard() === 'fifth osc');
+        expect(useGraphStore.getState().nodes.has('mix')).toBe(false);
+        expect((await tool('look', { what: 'patch' })).text).toMatch(/wire osc\.audio -> out\.audio\n(.*\n)*wire fifth\.audio -> out\.audio/);
+
+        useGraphStore.getState().removeConnection(into().find((wire) => wire.sourceNodeId === 'osc')!.id);
+        await until('one cable', () => heard() === 'fifth');
+        expect(patchNow().wires.get('out.audio')).toBe('fifth.audio');
+        expect([...patchNow().nodes.keys()].sort()).toEqual([...before, 'fifth'].sort());
+        history().undo();
+        await until('both again', () => heard() === 'fifth osc');
+
+        // What is in the socket already is not added a second time, and is no step.
+        useGraphStore.getState().addConnection('osc', 'audio', 'out', 'audio');
+        await binding.idle();
+        expect(heard()).toBe('fifth osc');
+        history().undo();
+        await until('the edit taken back', () => heard() === 'osc');
+        expect([...patchNow().nodes.keys()].sort()).toEqual(before);
+    }, 30_000);
+
     it('plays and pauses as asked, however often it is asked', async () => {
         const state = () => useCoreTransport.getState().status?.state;
         for (const [what, says, is] of [['play', 'Playing.', 'playing'], ['play', 'Playing.', 'playing'], ['pause', 'Paused.', 'paused'], ['pause', 'Paused.', 'paused']] as const) {
@@ -272,6 +299,64 @@ describe.skipIf(!OJ)('the agent\'s tools on a served patch', () => {
         history().undo();
         await until('the track taken back', () => ![...(songFile()?.nodes.values() ?? [])].some((n) => n.kind === 'track' && n.sets.get('name') === '"Bass"'));
         expect(history().cursor).toBe(steps - 1);
+    }, 30_000);
+
+    it('puts an instrument and the music it plays in with one edit, and tells it in the lines that wrote it', async () => {
+        const beat = ['track beat -> drums', 'notes beat 1 x2 kick+hat:0.5 hat snare+hat hat kick+hat hat snare+hat openhat', 'loop 1 2'];
+        const nowhere = await edit('node drums audio.drums', 'track beat -> drum', 'notes beat 1 kick');
+        expect(nowhere).toMatchObject({ ok: false, text: 'Nothing was changed: there is no node drum for a track to play' });
+        await binding.idle();
+        expect(patchNow().nodes.has('drums')).toBe(false);
+
+        const made = await edit('node drums audio.drums', 'node box audio.out', 'wire drums.audio -> box.audio', ...beat);
+        expect(made).toMatchObject({ ok: true, changed: true, touched: ['drums', 'box'] });
+        // The track plays the drums themselves, with no voice of its own beside them.
+        await until('the track in the patch', () => patchNow().wires.get('drums.notes') === 'beat.notes');
+        expect([...patchNow().nodes.values()].filter((n) => n.kind === 'audio.voice')).toHaveLength(0);
+        expect(patchNow().wires.has('beat.input')).toBe(false);
+        await until('the notes in the song file', () => [...(songFile()?.nodes.values() ?? [])].some((n) => n.kind === 'track'));
+
+        const told = (await tool('look', { what: 'patch' })).text.split('\n');
+        expect(told).toEqual(expect.arrayContaining(['node drums audio.drums', 'wire drums.audio -> box.audio', 'track beat -> drums', 'loop 1 2']));
+        expect(told.filter((line) => /^node (beat|.*(pan|gain))/.test(line))).toEqual([]);
+        expect(told).toContain('notes beat 1 x2 kick:0.5 -:1.5 kick:0.5 -:1.5');
+
+        // An effect goes between the drums and the speaker the agent sees, whatever is backstage there.
+        expect((await edit('node dirt audio.distortion', 'wire drums.audio -> dirt.audio', 'wire dirt.audio -> box.audio')).ok).toBe(true);
+        expect((await tool('look', { what: 'patch' })).text).toContain('wire drums.audio -> dirt.audio');
+        // The one track and what it plays go with two lines.
+        expect((await edit('del beat', 'del drums', 'del dirt', 'del box')).ok).toBe(true);
+        await until('the track gone', () => !patchNow().nodes.has('beat'));
+        expect((await tool('look', { what: 'patch' })).text).not.toMatch(/beat|drums/);
+        await binding.idle();
+    }, 30_000);
+
+    it('loops from the first edit, on the transport that edit brings, and again on a new one', async () => {
+        const clocks = () => [...patchNow().nodes].filter(([, node]) => node.kind === 'ctl.transport').map(([id]) => id);
+        const loopOf = (id: string) => ['loop', 'loop_from', 'loop_to'].map((port) => patchNow().nodes.get(id)?.sets.get(port)).join(' ');
+        for (const round of [1, 2]) {
+            await binding.applyEdit(() => clocks().map((id) => `del ${id}`), 'No clock', { record: false });
+            await until('no transport', () => !clocks().length);
+            expect((await edit(`node kit${round} audio.drums`, `node amp${round} audio.out`, `wire kit${round}.audio -> amp${round}.audio`, `track groove${round} -> kit${round}`, `notes groove${round} 1 kick`, 'loop 1 2')).ok).toBe(true);
+            const [clock] = await until('a transport', () => clocks().length === 1 && clocks());
+            await until(`the loop of round ${round}`, () => loopOf(clock!) === '1 0 8', 3000);
+            expect((await edit(`del groove${round}`, `del kit${round}`, `del amp${round}`)).ok).toBe(true);
+        }
+        await binding.applyEdit(() => [...clocks().map((id) => `del ${id}`), 'node clock ctl.transport bpm=100 autoplay=0'], 'The clock', { record: false });
+        history().clear();
+    }, 30_000);
+
+    it('records what is played on an instrument, and leaves nothing on the canvas once the track goes', async () => {
+        expect((await edit('click on')).text).toContain('the click needs a song');
+        const made = await edit('node rec_keys keys.in', 'node pluck audio.pluck', 'node box audio.out', 'wire rec_keys.notes -> pluck.notes', 'wire pluck.audio -> box.audio', 'track take -> pluck', 'click on', 'record take');
+        expect(made).toMatchObject({ ok: true, changed: true });
+        expect(useArrangementStore.getState()).toMatchObject({ isRecording: true, clickEnabled: true, armedTrackIds: ['take'] });
+        await until('the armed track in the patch', () => patchNow().nodes.get('take')?.sets.get('arm') === '1');
+        expect((await edit('stop', 'click off')).ok).toBe(true);
+        await until('the recording stopped', () => !useArrangementStore.getState().isRecording);
+        expect((await edit('del take', 'del rec_keys', 'del pluck', 'del box')).ok).toBe(true);
+        await until('the track gone', () => !patchNow().nodes.has('take'));
+        await binding.idle();
     }, 30_000);
 
     it('draws a device, joins its controls as one step of undo, and reads back what each turns', async () => {

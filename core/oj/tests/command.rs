@@ -561,29 +561,32 @@ fn a_trigger_that_carries_no_real_number_arrives_as_zero() {
     assert_eq!(wav_samples(&wav)[0], 0.25);
 }
 
+/// What the patch's one probe reads: a row of the time and its two values for each reading.
+fn probed(scratch: &Scratch, patch: &str, seconds: &str, rate: &str) -> Vec<Vec<f32>> {
+    let csv = scratch.0.join("v.csv");
+    let ran = oj(&[
+        "render",
+        patch,
+        "--seconds",
+        seconds,
+        "--rate",
+        rate,
+        "--values",
+        &csv.display().to_string(),
+    ]);
+    assert!(ran.ok, "{}", ran.err);
+    let text = std::fs::read_to_string(&csv).unwrap();
+    let cells = |line: &str| -> Vec<f32> {
+        let numbers = line.split(',').filter_map(|cell| cell.parse().ok());
+        numbers.collect()
+    };
+    text.lines().skip(1).map(cells).collect()
+}
+
 #[test]
 fn clocks_tick_in_time_order_without_drift_at_a_rate_something_drives() {
     let scratch = Scratch::new("ticks");
-    let rows = |patch: &str, seconds: &str| -> Vec<Vec<f32>> {
-        let csv = scratch.0.join("v.csv");
-        let ran = oj(&[
-            "render",
-            patch,
-            "--seconds",
-            seconds,
-            "--rate",
-            "8000",
-            "--values",
-            &csv.display().to_string(),
-        ]);
-        assert!(ran.ok, "{}", ran.err);
-        let text = std::fs::read_to_string(&csv).unwrap();
-        let cells = |line: &str| -> Vec<f32> {
-            let numbers = line.split(',').filter_map(|cell| cell.parse().ok());
-            numbers.collect()
-        };
-        text.lines().skip(1).map(cells).collect()
-    };
+    let rows = |patch: &str, seconds: &str| probed(&scratch, patch, seconds, "8000");
 
     // The rate comes from a node on the probe's own clock, and is known
     // before the first tick is timed.
@@ -627,6 +630,207 @@ fn clocks_tick_in_time_order_without_drift_at_a_rate_something_drives() {
             "reading {k}: {now} then {later}"
         );
     }
+}
+
+#[test]
+fn a_cycle_is_where_the_song_is_and_goes_on_while_the_song_stands_still() {
+    let scratch = Scratch::new("cycle");
+    let read = |name: &str, clock: &str, cycle: &str| {
+        let wires = if clock.is_empty() {
+            ""
+        } else {
+            "wire clock.position -> look.b\n"
+        };
+        let patch = scratch.write(
+            name,
+            &format!("{clock}node wave ctl.cycle {cycle}\nnode look ctl.probe rate=100\nwire wave.value -> look.a\n{wires}"),
+        );
+        probed(&scratch, &patch, "4", "8000")
+    };
+    let part = |x: f32| x - x.floor();
+
+    // A loop of three beats and a wave of two: after the jump it is where the song is.
+    let looped = read(
+        "loop.oj",
+        "node clock ctl.transport bpm=120 loop=1 loop_from=0 loop_to=3\n",
+        "beats=2 shape=1 low=100 high=300",
+    );
+    let jumps = looped.windows(2).filter(|w| w[1][2] < w[0][2]).count();
+    assert_eq!(jumps, 2, "the song looped");
+    for row in &looped[1..] {
+        let want = 100.0 + 200.0 * part(row[2] / 2.0);
+        // One block of the wave is about a quarter of a unit.
+        let off = (row[1] - want).abs();
+        assert!(off < 1.0 || off > 199.0, "{row:?}: {want}");
+    }
+
+    // The round wave is lowest on the beat and highest between two.
+    let round = read("round.oj", "node clock ctl.transport bpm=60\n", "beats=1");
+    assert!(round[100][1] < 0.01 && round[150][1] > 0.99);
+
+    // With the song standing still, and with no song, it goes on at the tempo.
+    for (name, clock, more) in [
+        (
+            "still.oj",
+            "node clock ctl.transport bpm=60 autoplay=0\n",
+            "",
+        ),
+        ("none.oj", "", " bpm=60"),
+    ] {
+        let still = read(name, clock, &format!("beats=2 shape=3{more}"));
+        let on: Vec<bool> = [50, 150, 250, 350].map(|at| still[at][1] > 0.5).to_vec();
+        assert_eq!(on, [true, false, true, false], "{name}");
+    }
+}
+
+/// The notes that begin in `patch`, whose node `n.notes` gives them: when, and which key.
+fn notes_of(scratch: &Scratch, patch: &str, seconds: &str, rate: &str) -> Vec<(f32, u8)> {
+    scratch.kind(
+        "test.heard",
+        "kind test.heard\nin notes event note\nout count value\nout key value\n",
+        "pub struct State { count: f32, key: f32 }\n\
+         pub fn process(state: &mut State, p: &Ports) {\n\
+             for event in p.events(IN_NOTES) {\n\
+                 if let Some(note) = event.note() {\n\
+                     if note.on { state.count += 1.0; state.key = note.key as f32; }\n\
+                 }\n\
+             }\n\
+             p.set(OUT_COUNT, state.count);\n\
+             p.set(OUT_KEY, state.key);\n\
+         }\n",
+    );
+    // A chord of C, pressed G, C, E after a tenth of a second and let go after `off`.
+    scratch.kind(
+        "test.chord",
+        "kind test.chord\nin on value default=0.1\nin off value default=100\nout notes event note\n",
+        "pub struct State { frame: f32 }\n\
+         pub fn process(state: &mut State, p: &Ports) {\n\
+             for frame in 0..p.frames {\n\
+                 for (i, key) in [67u8, 60, 64].into_iter().enumerate() {\n\
+                     let at = |s: f32| (s * p.sample_rate) as usize + i == state.frame as usize;\n\
+                     if at(p.value(IN_ON)) { p.emit(OUT_NOTES, Event::note_on(frame, key, 0.8)); }\n\
+                     if at(p.value(IN_OFF)) { p.emit(OUT_NOTES, Event::note_off(frame, key)); }\n\
+                 }\n\
+                 state.frame += 1.0;\n\
+             }\n\
+         }\n",
+    );
+    let text = format!(
+        "{patch}node heard test.heard\nnode look ctl.probe rate=200\nwire n.notes -> heard.notes\n\
+         wire heard.count -> look.a\nwire heard.key -> look.b\n"
+    );
+    let rows = probed(scratch, &scratch.write("notes.oj", &text), seconds, rate);
+    let mut count = 0.0;
+    let mut notes = Vec::new();
+    for row in rows {
+        if row[1] > count {
+            assert_eq!(row[1], count + 1.0, "two notes at once");
+            notes.push((row[0], row[2] as u8));
+            count = row[1];
+        }
+    }
+    notes
+}
+
+#[test]
+fn an_arpeggio_plays_a_chord_in_time() {
+    let scratch = Scratch::new("arp");
+    let play = |clock: &str, chord: &str, arp: &str| {
+        let patch = format!(
+            "{clock}node c test.chord {chord}\nnode n note.arp {arp}\nwire c.notes -> n.notes\n"
+        );
+        notes_of(&scratch, &patch, "2.05", "8000")
+    };
+    let keys = |notes: &[(f32, u8)]| -> Vec<u8> { notes.iter().map(|note| note.1).collect() };
+    let on = "node clock ctl.transport bpm=120\n";
+
+    // The song plays: the notes are on its eighths, whenever the chord came.
+    let song = play(on, "", "beats=0.5");
+    assert_eq!(keys(&song), [60, 64, 67, 60, 64, 67, 60, 64]);
+    for (i, note) in song.iter().enumerate() {
+        assert!((note.0 - 0.25 * (i + 1) as f32).abs() < 0.011, "{song:?}");
+    }
+    // A chord that came a little late still has its step.
+    assert!(play(on, "on=0.27", "beats=0.5")[0].0 < 0.3);
+    assert!(play(on, "on=0.4", "beats=0.5")[0].0 > 0.49);
+
+    // It stands still, or there is none: the first key begins at once.
+    for clock in ["node clock ctl.transport bpm=120 autoplay=0\n", ""] {
+        let still = play(clock, "", "beats=0.5");
+        for (i, note) in still.iter().enumerate() {
+            assert!((note.0 - 0.1 - 0.25 * i as f32).abs() < 0.011, "{still:?}");
+        }
+        assert_eq!(still.len(), 8);
+    }
+
+    assert_eq!(
+        keys(&play(on, "", "beats=0.5 order=1"))[..4],
+        [67, 64, 60, 67]
+    );
+    assert_eq!(
+        keys(&play(on, "", "beats=0.5 order=2"))[..6],
+        [60, 64, 67, 64, 60, 64]
+    );
+    assert_eq!(
+        keys(&play(on, "", "beats=0.5 order=3"))[..4],
+        [67, 60, 64, 67]
+    );
+    assert_eq!(
+        keys(&play(on, "", "beats=0.5 octaves=2"))[..7],
+        [60, 64, 67, 72, 76, 79, 60]
+    );
+    // Let go it ends, held it goes on.
+    assert_eq!(play(on, "off=0.8", "beats=0.5").len(), 3);
+    assert_eq!(play(on, "off=0.8", "beats=0.5 hold=1").len(), 8);
+}
+
+#[test]
+fn a_hummed_melody_becomes_notes() {
+    let scratch = Scratch::new("sing");
+    // A low voice on A and D in turn, half a second each; a whistle; a slide; and noise.
+    let sing = |patch: &str, rate: &str| notes_of(&scratch, patch, "2", rate);
+    let turns = "node turn ctl.cycle beats=2 low=110 high=146.83 shape=3 bpm=120\nnode v audio.saw freq=110\nnode soft audio.gain gain=0.2\n\
+                 node n note.sing\nwire turn.value -> v.freq\nwire v.audio -> soft.audio\nwire soft.audio -> n.audio\n";
+    for rate in ["8000", "44100", "48000", "96000"] {
+        let notes = sing(turns, rate);
+        let keys: Vec<u8> = notes.iter().map(|note| note.1).collect();
+        assert_eq!(keys, [50, 45, 50, 45], "at {rate}: {notes:?}");
+        for (i, note) in notes.iter().enumerate() {
+            let late = note.0 - 0.5 * i as f32;
+            assert!((0.0..0.09).contains(&late), "at {rate}: {notes:?}");
+        }
+    }
+    for (hz, key) in [
+        (82.4, 40),
+        (220.0, 57),
+        (440.0, 69),
+        (987.8, 83),
+        (1975.5, 95),
+    ] {
+        let one = format!("node v audio.sine freq={hz} level=0.1\nnode n note.sing transpose=-12\nwire v.audio -> n.audio\n");
+        let notes = sing(&one, "48000");
+        assert!(
+            notes.len() == 1 && notes[0].1 == key - 12,
+            "{hz}: {notes:?}"
+        );
+    }
+    // Too soft to count.
+    let soft =
+        "node v audio.sine freq=220 level=0.004\nnode n note.sing\nwire v.audio -> n.audio\n";
+    assert!(sing(soft, "48000").is_empty());
+    // One note that swells and fades, sung again and again: "da da da".
+    let again = "node turn ctl.cycle beats=1 low=0.03 high=0.3 bpm=120\nnode v audio.sine freq=220\nnode g audio.gain\nnode n note.sing\n\
+                 wire turn.value -> g.gain\nwire v.audio -> g.audio\nwire g.audio -> n.audio\n";
+    let notes = sing(again, "48000");
+    assert!(
+        notes.len() == 4 && notes.iter().all(|note| note.1 == 57),
+        "{notes:?}"
+    );
+    // A voice that wavers by a third of a semitone is one note.
+    let wavers = "node turn ctl.lfo rate=6\nnode hz ctl.scale low=215.8 high=224.3\nnode v audio.sine level=0.1\nnode n note.sing\n\
+                  wire turn.value -> hz.value\nwire hz.value -> v.freq\nwire v.audio -> n.audio\n";
+    let notes = sing(wavers, "48000");
+    assert!(notes.len() == 1 && notes[0].1 == 57, "{notes:?}");
 }
 
 #[test]

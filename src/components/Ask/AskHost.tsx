@@ -8,6 +8,7 @@ import { loadAskWork } from '../../ai/ask/loadWork';
 import { drawUnknownDevices } from '../../ai/unknownDevices';
 import type { Position } from '../../engine/types';
 import { useBindingSet } from '../../keymap/useKeymap';
+import { chosenInSong } from '../../song/chosen';
 import { buildMenuCtx, buildPaletteCtx } from '../../store/actionContext';
 import { useAskStore } from '../../store/askStore';
 import { useCanvasStore } from '../../store/canvasStore';
@@ -20,7 +21,7 @@ import { AskPebble } from './AskPebble';
 import { AskTrace } from './AskTrace';
 import { commandNamed, pickCommand } from './commands';
 import { useCommandSources } from './useCommandSources';
-import { canvasBox, cardsOnScreen, middleOf, nodeOnScreen, onCanvas, pebbleBox, wholeCanvas } from './onScreen';
+import { canvasBox, cardsOnScreen, middleOf, nodeOnScreen, onCanvas, onDock, pebbleBox, wholeCanvas } from './onScreen';
 import type { OpenAsk } from './openAsk';
 import { useFollowsDock } from '../Dock/dockMotion';
 import { useAgentWork } from './useAgentWork';
@@ -138,6 +139,21 @@ export function AskHost() {
         });
     }, []);
 
+    /** Open it about what is chosen on the dock: just above the dock, over the place pointed at, and it grows up from there. */
+    const openOver = useCallback(
+        (point: { x: number; y: number }, words?: string) => {
+            openAt(null, { words });
+            const from = { x: point.x - 6, y: point.y - 6, width: 12, height: 12 };
+            const place: FieldPlace['place'] = ({ width, height }) => {
+                const canvas = canvasBox();
+                const { x } = within(point.x - 28, 0, width);
+                return { x, y: Math.max(EDGE, canvas.y + canvas.height - BESIDE - height) };
+            };
+            setOpen((now) => now && { ...now, from, place });
+        },
+        [openAt],
+    );
+
     const openFromPebble = useCallback(
         (from: Box) => {
             openAt(null, { from });
@@ -160,14 +176,15 @@ export function AskHost() {
                     {
                         actionId: 'commandBar.toggle',
                         run: (event) => {
-                            openAt(pointer.current);
+                            if (pointer.current && onDock(pointer.current)) openOver(pointer.current);
+                            else openAt(pointer.current);
                             if (event.code) press(event.code);
                             return true;
                         },
                     },
                 ],
             }),
-            [openAt, press],
+            [openAt, openOver, press],
         ),
     );
 
@@ -188,12 +205,13 @@ export function AskHost() {
     // Other places in the app that open it (`openAsk`).
     useEffect(() => {
         const ask = (event: Event) => {
-            const { at, words, who } = (event as CustomEvent<OpenAsk>).detail;
+            const { at, over, words, who } = (event as CustomEvent<OpenAsk>).detail;
+            if (over) return openOver(over, words);
             openAt(at ? useCanvasStore.getState().canvasToScreen(at) : null, { words, start: who ? 'who' : 'words', offer: at !== undefined });
         };
         window.addEventListener('openjammer:ask', ask);
         return () => window.removeEventListener('openjammer:ask', ask);
-    }, [openAt]);
+    }, [openAt, openOver]);
 
     // An ask whose account did not pay comes back for another one, where it was asked.
     useEffect(() => {
@@ -203,7 +221,7 @@ export function AskHost() {
     }, [held, isOpen, openAt]);
 
     /** What an ask is about, besides its words. */
-    const about = () => ({ at: open?.at, pointing: open?.pointing, chosen: [...useGraphStore.getState().selectedNodeIds] });
+    const about = () => ({ at: open?.at, pointing: open?.pointing, chosen: [...useGraphStore.getState().selectedNodeIds], inSong: open?.pointing ? undefined : chosenInSong() });
     /** Its slip stays where it was asked; one asked at the pebble hangs above it. */
     const placeOf = (from: Box) => ({ spot: useCanvasStore.getState().screenToCanvas({ x: from.x, y: from.y - (open?.byPebble ? ABOVE_PEBBLE : 0) }), from });
 
