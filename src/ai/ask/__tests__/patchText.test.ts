@@ -61,7 +61,7 @@ describe('an edit an agent writes', () => {
     it('gives a new node another name when its own is taken or on its way, and follows it through', () => {
         const made = planned('node osc audio.saw\nwire osc.audio -> out.audio\nset osc.freq 110', { claimed: ['osc2'] });
         expect(ops(made)).toEqual(['node osc3 audio.saw', 'unwire out.audio', 'wire osc3.audio -> out.audio', 'set osc3.freq 110']);
-        expect(made.renamed).toEqual(['osc -> osc3']);
+        expect(made.renamed).toEqual(new Map([['osc', 'osc3']]));
     });
 
     it('names a stored file whole again', () => {
@@ -98,7 +98,37 @@ describe('an edit an agent writes', () => {
     });
 });
 
+describe('what the timeline keeps backstage', () => {
+    const PLAYED = [
+        'node keys keys.in', 'node synth audio.voice', 'node out audio.out', 'node clock ctl.transport', 'node t1 timeline.track', 'node p audio.pan', 'node g audio.gain',
+        'wire keys.notes -> t1.input', 'wire clock.beat -> t1.clock', 'wire t1.notes -> synth.notes',
+        'wire synth.audio -> p.audio', 'wire t1.pan -> p.pan', 'wire p.audio -> g.audio', 'wire t1.gain -> g.gain', 'wire g.audio -> out.audio',
+    ];
+
+    it('is not told, only the wires the person sees', () => {
+        expect(printPatch(model(PLAYED)).split('\n')).toEqual([
+            'node keys keys.in', 'node synth audio.voice', 'node out audio.out', 'wire keys.notes -> synth.notes', 'wire synth.audio -> out.audio',
+        ]);
+    });
+
+    it('stays between what is wired: an effect goes after the track\'s mix, another keyboard before the track', () => {
+        expect(ops(planned('node echo audio.delay\nwire synth.audio -> echo.audio\nwire echo.audio -> out.audio', { patch: PLAYED }))).toEqual([
+            'node echo audio.delay', 'wire g.audio -> echo.audio', 'unwire out.audio', 'wire echo.audio -> out.audio',
+        ]);
+        expect(ops(planned('node pads midi.in\nwire pads.notes -> synth.notes', { patch: PLAYED }))).toEqual(['node pads midi.in', 'unwire t1.input', 'wire pads.notes -> t1.input']);
+        expect(ops(planned('unwire synth.notes', { patch: PLAYED }))).toEqual(['unwire t1.input']);
+    });
+});
+
 describe('where new nodes go', () => {
+    it('a node that grew with its kind pushes away what it would lie on', () => {
+        const places = { osc: { x: 0, y: 0 }, out: { x: 600, y: 0 }, under: { x: 0, y: 170 } } as Record<string, { x: number; y: number }>;
+        const made = planEdit(model([...PATCH, 'node under audio.out']), new Set(), 'kind osc audio.drums', { placeOf: (id) => places[id], sizeOf: () => ({ width: 200, height: 150 }) });
+        if ('refused' in made) throw new Error(made.refused);
+        expect(placeOf(made, 'under').y).toBeGreaterThan(170);
+        expect(placeOf(made, 'out')).toEqual({ x: 600, y: 0 });
+    });
+
     it('right of what feeds them, covering nothing', () => {
         const made = planned('node lp audio.lowpass\nwire osc.audio -> lp.audio');
         expect(placeOf(made, 'lp').x).toBeGreaterThan(100);

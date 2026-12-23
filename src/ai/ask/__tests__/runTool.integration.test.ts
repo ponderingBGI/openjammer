@@ -273,6 +273,36 @@ describe.skipIf(!OJ)('the agent\'s tools on a served patch', () => {
         expect(history().cursor).toBe(steps - 1);
     }, 30_000);
 
+    it('puts an instrument and the music it plays in with one edit, and tells it in the lines that wrote it', async () => {
+        const beat = ['track beat -> drums', 'notes beat 1 x2 kick+hat:0.5 hat snare+hat hat kick+hat hat snare+hat openhat', 'loop 1 2'];
+        const nowhere = await edit('node drums audio.drums', 'track beat -> drum', 'notes beat 1 kick');
+        expect(nowhere).toMatchObject({ ok: false, text: 'Nothing was changed: there is no node drum for a track to play' });
+        await binding.idle();
+        expect(patchNow().nodes.has('drums')).toBe(false);
+
+        const made = await edit('node drums audio.drums', 'node box audio.out', 'wire drums.audio -> box.audio', ...beat);
+        expect(made).toMatchObject({ ok: true, changed: true, touched: ['drums', 'box'] });
+        // The track plays the drums themselves, with no voice of its own beside them.
+        await until('the track in the patch', () => patchNow().wires.get('drums.notes') === 'beat.notes');
+        expect([...patchNow().nodes.values()].filter((n) => n.kind === 'audio.voice')).toHaveLength(0);
+        expect(patchNow().wires.has('beat.input')).toBe(false);
+        await until('the notes in the song file', () => [...(songFile()?.nodes.values() ?? [])].some((n) => n.kind === 'track'));
+
+        const told = (await tool('look', { what: 'patch' })).text.split('\n');
+        expect(told).toEqual(expect.arrayContaining(['node drums audio.drums', 'wire drums.audio -> box.audio', 'track beat -> drums', 'loop 1 2']));
+        expect(told.filter((line) => /^node (beat|.*(pan|gain))/.test(line))).toEqual([]);
+        expect(told.find((line) => line.startsWith('notes beat 1 '))).toContain('kick+hat:0.5');
+
+        // An effect goes between the drums and the speaker the agent sees, whatever is backstage there.
+        expect((await edit('node dirt audio.distortion', 'wire drums.audio -> dirt.audio', 'wire dirt.audio -> box.audio')).ok).toBe(true);
+        expect((await tool('look', { what: 'patch' })).text).toContain('wire drums.audio -> dirt.audio');
+        // The one track and what it plays go with two lines.
+        expect((await edit('del beat', 'del drums', 'del dirt', 'del box')).ok).toBe(true);
+        await until('the track gone', () => !patchNow().nodes.has('beat'));
+        expect((await tool('look', { what: 'patch' })).text).not.toMatch(/beat|drums/);
+        await binding.idle();
+    }, 30_000);
+
     describe('write_node', () => {
         /** What the fake app was asked, command by command. */
         let asked: Array<{ command: string; args?: Record<string, unknown> }> = [];

@@ -66,7 +66,7 @@ describe('the first song, and what no song holds', () => {
         const points = editSong(binding, { ops: [{ op: 'setAutomationPoints', laneId: 'l1', points: [{ tick: 480, value: -6 }] }] } as never);
         expect(points.ok).toBe(true);
         expect(song().map((n) => n.sets.get('points'))).toEqual(['"0:-12 480:-6 960:0"']);
-        expect(useHistoryStore.getState().entries.map((e) => e.label)).toEqual(['Set value', 'Edit the song', 'setAutomationPoint']);
+        expect(useHistoryStore.getState().entries.map((e) => e.label)).toEqual(['Set value', 'Edit the song', 'Edit the song']);
     });
 });
 

@@ -88,7 +88,7 @@ export const useAskStore = create<AskState>()((set, get) => {
                 account,
                 tools: work.ASK_TOOLS.filter((tool) => !tool.desktop || isTauri()),
                 kinds: work.printKinds(kinds),
-                patch: work.printPatch(binding.model()),
+                patch: work.printAll(binding),
                 ask,
                 before: earlier.slice(-TOLD_BEFORE),
                 run: work.runAskTool,

@@ -1,0 +1,105 @@
+/** Music as text: what the lines write on the timeline, and that what is read back is what writes it. */
+
+import { describe, expect, it } from 'vitest';
+import { applyVerbs } from '../../../song/verbs';
+import type { Arrangement } from '../../../song/types';
+import { parseMusic, planMusic, printMusic, splitMusic, type Players } from '../music';
+
+const EMPTY: Arrangement = { name: 'Song', tempoBpm: 120, ppq: 960, timeSignature: [4, 4], graph: { nodes: [], connections: [] }, tracks: [] };
+const players: Players = { whyNot: (node) => (['drums', 'piano', 'bass'].includes(node) ? null : `there is no node ${node}`), taken: (id) => id === 'piano' };
+const kindOf = (node: string) => (node === 'drums' ? 'audio.drums' : 'audio.voice');
+
+let ids = 0;
+const plan = (text: string, song = EMPTY) => {
+    const split = splitMusic(text, song);
+    if ('refused' in split) return split;
+    return planMusic(song, split.ops, players, (prefix) => `${prefix}-${++ids}`);
+};
+const write = (text: string, song = EMPTY) => {
+    const made = plan(text, song);
+    if ('refused' in made) throw new Error(made.refused);
+    return { song: applyVerbs(song, made.verbs).next, ...made };
+};
+const print = (song: Arrangement, looping = false) => printMusic(song, looping, kindOf).split('\n');
+const notesOf = (song: Arrangement) => Object.values(song.sources ?? {}).flatMap((source) => (source.kind === 'midi' ? source.notes.map(({ tick, durTick, pitch, vel }) => [tick, durTick, pitch, vel]) : []));
+
+describe('music lines', () => {
+    it('write a track with its notes one after another, chords, rests, lengths and loudness', () => {
+        const { song } = write('track keys -> piano\nnotes keys 2.3 A2+C4:2 -:1 F#3:1/2!120 Bb3');
+        expect(song.tracks).toMatchObject([{ id: 'keys', name: 'Keys', ref: 'piano' }]);
+        const [clip] = song.tracks[0]!.clips;
+        // One clip over whole bars, and the notes counted from its start.
+        expect(clip).toMatchObject({ startTick: 3840, lengthTick: 7680 });
+        expect(notesOf(song)).toEqual([[1920, 1920, 45, 96], [1920, 1920, 60, 96], [4800, 480, 54, 120], [5280, 480, 58, 96]]);
+    });
+
+    it('repeat a bar, name drums, and set tempo, meter and loop', () => {
+        const { song, loop, then } = write('tempo 92\nmeter 3/4\ntrack beat -> drums\nnotes beat 1 x2 kick+hat hat:0.5 hat snare:1\nloop 1 2\nplay');
+        expect(song).toMatchObject({ tempoBpm: 92, timeSignature: [3, 4], locations: [{ kind: 'loop', startTick: 0, endTick: 5760 }] });
+        expect(notesOf(song).filter(([, , pitch]) => pitch === 36).map(([tick]) => tick)).toEqual([0, 2880]);
+        expect([loop, then]).toEqual([true, { play: true }]);
+    });
+
+    it('are read back as the lines that write the same notes', () => {
+        const { song } = write('track beat -> drums\nnotes beat 1 x2 kick snare kick snare\nnotes beat 1 x4 hat:0.5!70 hat!50\ntrack lead -> bass\nnotes lead 3.2 E2:1.5 -:0.5 G2+B2:4\nloop 1 4');
+        const lines = print(song, true);
+        expect(lines).toContain('loop 1 4');
+        expect(lines).toContain('track beat -> drums');
+        expect(lines).toContain('notes lead 3.2 E2:1.5 -:0.5 G2+B2:4');
+        const again = write(lines.join('\n'));
+        const sorted = (one: Arrangement) => notesOf(one).map(String).sort();
+        expect(sorted(again.song)).toEqual(sorted(song));
+        expect(print(again.song, true)).toEqual(lines);
+    });
+
+    it('go into the clip that is there, and make one only for the bars that have none', () => {
+        const first = write('track beat -> drums\nnotes beat 1 kick kick kick kick');
+        const { song } = write('notes beat 1 -:3 snare\nnotes beat 2 crash:4', first.song);
+        expect(song.tracks[0]!.clips.map(({ startTick, lengthTick }) => [startTick, lengthTick])).toEqual([[0, 3840], [3840, 3840]]);
+    });
+
+    it('clear bars of a track, or all of it, and take a track away', () => {
+        const { song } = write('track beat -> drums\nnotes beat 1 x4 kick:2 snare');
+        expect(notesOf(write('clear beat 2 3', song).song).map(([tick]) => tick)).toEqual([0, 1920, 11520, 13440]);
+        expect(write('clear beat', song).song.tracks[0]!.clips).toEqual([]);
+        expect(write('del beat', song).song.tracks).toEqual([]);
+    });
+
+    it('give a track another name when its own is taken, and go on under the one said', () => {
+        const { song, said } = write('track piano -> piano\nnotes piano 1 C4');
+        expect(song.tracks.map(({ id }) => id)).toEqual(['piano-2']);
+        expect(notesOf(song)).toHaveLength(1);
+        expect(said.join(' ')).toContain('piano-2');
+    });
+
+    it('keep thirds of a beat in time over many bars', () => {
+        const { song } = write('track beat -> drums\nnotes beat 1 x16 hat:1/3 hat hat');
+        const ticks = notesOf(song).map(([tick]) => tick!);
+        expect(ticks.filter((tick) => tick % 960 === 0)).toHaveLength(16);
+    });
+
+    it('leave the patch its lines, but take away a track of the song', () => {
+        const { song } = write('track beat -> drums');
+        expect(splitMusic('# a comment\nnode drums audio.drums\ndel beat\ndel osc\nset osc.freq 3', song)).toEqual({ ops: [{ op: 'del', track: 'beat' }], rest: 'node drums audio.drums\ndel osc\nset osc.freq 3' });
+    });
+
+    it.each([
+        ['notes beat 1 kick', 'there is no track beat'],
+        ['track lead -> osc', 'there is no node osc'],
+        ['track a -> drums\ntrack b -> drums', 'plays drums already'],
+        ['track a -> drums\nnotes a 1 kik', 'kik is not a key'],
+        ['track a -> drums\nnotes a 0 kick', 'a line is one of'],
+        ['track a -> drums\nnotes a 1 C4:0', 'its length in beats is over 0'],
+        ['track a -> drums\nnotes a 1 C4!200', '1 to 127'],
+        ['tempo fast', 'beats a minute'],
+        ['loop 4 2', 'a line is one of'],
+        ['track a -> drums\nnotes a 1 x9999 kick kick kick kick', 'more than 4000 notes'],
+    ])('are refused with the reason: %s', (text, why) => {
+        const made = plan(text);
+        expect('refused' in made && made.refused).toContain(why);
+    });
+
+    it('take a drum by any of its names, and a key by its number', () => {
+        expect(parseMusic('notes a 1 Kick 36 C2')).toMatchObject({ struck: [{ keys: [36] }, { keys: [36] }, { keys: [36] }] });
+    });
+});

@@ -31,7 +31,7 @@ export const ASK_TOOLS: readonly AskTool[] = [
     {
         name: 'edit',
         description: [
-            'Change the patch. `lines` is one op a line, taken whole or refused whole, and one step of undo:',
+            'Change the patch and its music. `lines` is one op a line, taken whole or refused whole:',
             'node <id> <kind> port=value ...',
             'wire <node.output> -> <node.input>',
             'unwire <node.input>',
@@ -39,6 +39,22 @@ export const ASK_TOOLS: readonly AskTool[] = [
             'unset <node.input>',
             'kind <id> <kind>   (another kind in the same place)',
             'del <id>',
+            'Music, on the timeline, in bars and beats from 1:',
+            'track <id> -> <node>   (a new track that plays the notes input of this instrument; it needs no wire)',
+            'notes <track> <bar.beat> [x<times>] <note> <note> ...   (one after another. A note is C4, F#3 or a drum; A2+C4+E4 is a chord; - is a rest; :2 is its length in beats, else that of the note before; !110 how hard, 1 to 127, else 96)',
+            'clear <track> [<first bar> <last bar>]',
+            'del <track>',
+            'tempo <bpm>',
+            'meter 3/4',
+            'loop <first bar> <last bar>   (or: loop off)',
+            'play [<bar>]   (or: stop)',
+            'Drums: kick, snare, rim, clap, hat, openhat, lowtom, midtom, hightom, crash, ride, shaker, bell. A beat with the drums that play it:',
+            'node drums audio.drums',
+            'wire drums.audio -> out.audio',
+            'track beat -> drums',
+            'notes beat 1 x4 kick+hat:0.5 hat snare+hat hat kick+hat hat snare+hat openhat',
+            'loop 1 4',
+            'Notes that sound over others, like a melody over held chords, go in a `notes` line of their own.',
             'Sound is heard only when it reaches an audio.out. An input holds one wire; a new one takes the place of the old. New nodes find their own place. Do a whole request in one call.',
         ].join('\n'),
         parameters: { type: 'object', properties: { lines: text('The ops, one a line.') }, required: ['lines'], additionalProperties: false },
@@ -47,7 +63,7 @@ export const ASK_TOOLS: readonly AskTool[] = [
         name: 'look',
         reads: true,
         description:
-            'Look at something: `patch` (every node, value and wire as op lines), `kinds` (what nodes there are, with their ports; `of` narrows by a word), `node` (one node: ports, wires, trouble, how loud it is; `of` is its id), `sound` (the sound card, plugins, and what the engine said lately; first thing to read when something is wrong).',
+            'Look at something: `patch` (every node, value and wire, and the music, as the lines of `edit`), `kinds` (what nodes there are, with their ports; `of` narrows by a word), `node` (one node: ports, wires, trouble, how loud it is; `of` is its id), `sound` (the sound card, plugins, and what the engine said lately; first thing to read when something is wrong).',
         parameters: {
             type: 'object',
             properties: { what: { type: 'string', enum: ['patch', 'kinds', 'node', 'sound'] }, of: text('A word for `kinds`, a node id for `node`.') },
@@ -68,15 +84,15 @@ export const ASK_TOOLS: readonly AskTool[] = [
     {
         name: 'read_song',
         reads: true,
-        description: 'Read the timeline: tracks, clips, notes, markers and tempo, with the ids and the ticks a bar that edit_song needs.',
+        description: 'Read the clips, notes, markers and automation of the timeline with the ids and ticks that edit_song needs. The music itself is in the patch text already.',
         parameters: { type: 'object', properties: {}, additionalProperties: false },
     },
     {
         name: 'edit_song',
         description: [
-            'Change the timeline, one step of undo. Read it with read_song first; times are ticks. New things get their ids by themselves.',
-            '`verbs` are {kind, ...}: setTempo {tempoBpm}; addTrack {index, track:{name, ...}}; removeTrack {trackId}; setTrackMute {trackId, mute}; setTrackSolo; setTrackName {trackId, name}; addClip {trackId, index, clip:{startTick, notes:[{tick,durTick,pitch,vel}]}}; moveClip {clipId, startTick}; removeClip {clipId}; addNote {clipId, index, note:{tick,durTick,pitch,vel}}; editNote {noteId, patch}; removeNote {noteId}; setLoopRange.',
-            '`ops` are {op, ...}: createClip {trackId, startTick, lengthTick, name}; addMarker {atTick, name}; moveClips {clipIds, deltaTick}; duplicateClips {clipIds, deltaTick}; deleteClips {clipIds}; splitAt {clipIds, atTick}; trimClip {clipIds, edge, atTick}; drawNote {clipId, note}; transposeNotes {noteIds, semitones}; quantizeNotes {targets, grid}; insertTime {atTick, durationTick}; deleteTime {fromTick, toTick}; armTrack {trackId, armed}; setClick {on}; setCountIn {bars}; record {action:"start"|"stop"}.',
+            'Work on the clips of the timeline, one step of undo: recordings, moves, cuts, mute, automation. To write notes, tracks, tempo or a loop use `edit`. Read the ids first with read_song; times are ticks.',
+            '`verbs` are {kind, ...}: setTrackMute {trackId, mute}; setTrackSolo {trackId, solo}; setTrackName {trackId, name}; moveClip {clipId, startTick}; removeClip {clipId}; editNote {noteId, patch}; removeNote {noteId}.',
+            '`ops` are {op, ...}: setTrackGain {trackId, gainDb}; setTrackPan {trackId, pan}; addMarker {atTick, name}; moveClips {clipIds, deltaTick}; duplicateClips {clipIds, deltaTick}; deleteClips {clipIds}; splitAt {clipIds, atTick}; trimClip {clipIds, edge, atTick}; transposeNotes {noteIds, semitones}; quantizeNotes {targets, grid}; insertTime {atTick, durationTick}; deleteTime {fromTick, toTick}; armTrack {trackId, armed}; setClick {on}; setCountIn {bars}; record {action:"start"|"stop"}.',
         ].join('\n'),
         parameters: {
             type: 'object',

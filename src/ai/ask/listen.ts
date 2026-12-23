@@ -153,6 +153,7 @@ async function level(binding: CoreGraphBinding, nodeId: string): Promise<{ summa
     if (!node || !kind) return { summary: `No node ${nodeId} is in the patch.`, peak: null };
     let refs: string[];
     let via: string | undefined;
+    const sounds = node.kind === SINK_KIND || kind.out.some((p) => p.flow === 'stream' && p.type === 'audio');
     if (node.kind === SINK_KIND) {
         refs = OUT_METERS.map((m) => `${nodeId}.${m}`);
     } else {
@@ -177,7 +178,7 @@ async function level(binding: CoreGraphBinding, nodeId: string): Promise<{ summa
         : useCoreLive.getState().audio?.muted
           ? `The sound is stopped, so nobody hears it: \`transport\` with do "play" gives it back. ${nodeId} reads ${peak.toFixed(3)}${at}.`
           : hasSignal
-            ? `${nodeId} reads ${peak.toFixed(3)}${at}: it is making sound.`
+            ? `${nodeId} reads ${peak.toFixed(3)}${at}: ${sounds ? 'it is making sound' : via ? 'there is sound there, whether it comes from this node or not' : 'it is running'}.`
             : `${nodeId} reads ~0${at} right now: silent, or between notes; look again.`;
     return { summary, peak };
 }

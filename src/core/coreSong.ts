@@ -580,21 +580,34 @@ function freeId(patch: CoreDoc, base: string, taken: Set<string>): string {
 }
 
 /**
- * The instrument the keys play already, for a new track: the track goes into
- * that wire, so it records what is played and plays it back on the same
- * instrument. It is the one `ref` names, or for a patch's first track the
- * first there is. Null when there is no such wire.
+ * Where a new track goes in: before the `notes` input `to` it plays, taking
+ * what plays into it already (`from`, the keys mostly), so it records what is
+ * played and plays it back on the same instrument. That is the instrument
+ * `ref` names, whether something plays it yet or not, or for a patch's first
+ * track the first the keys play. Null when there is none, or a track plays it.
  */
-export function playedInstrument(patch: CoreDoc, ref?: string): { from: string; to: string } | null {
-    const named = ref !== undefined && patch.nodes.has(ref);
-    if (!named && [...patch.nodes.values()].some((n) => n.kind === TRACK_KIND)) return null;
+export function playedInstrument(patch: CoreDoc, ref?: string, kinds?: ReadonlyMap<string, Kind>): { from?: string; to: string } | null {
+    const named = ref === undefined ? undefined : patch.nodes.get(ref);
+    if (named) {
+        const to = `${ref}.notes`;
+        const from = patch.wires.get(to);
+        if (from) return patch.nodes.get(splitRef(from)[0])?.kind === TRACK_KIND ? null : { from, to };
+        return kinds?.get(named.kind)?.in.some((port) => port.name === 'notes' && port.flow === 'event') ? { to } : null;
+    }
+    if ([...patch.nodes.values()].some((n) => n.kind === TRACK_KIND)) return null;
     for (const [to, from] of patch.wires) {
         const [source, port] = splitRef(from);
-        if (named && splitRef(to)[0] !== ref) continue;
-        if (port !== 'notes' || !INPUT_KINDS.some((kind) => patch.nodes.get(source)?.kind === kind)) continue;
-        return { from, to };
+        if (port === 'notes' && INPUT_KINDS.some((kind) => patch.nodes.get(source)?.kind === kind)) return { from, to };
     }
     return null;
+}
+
+/** Why no new track can play the node `ref`, or null when one can. */
+export function whyNoTrack(patch: CoreDoc, ref: string, kinds: ReadonlyMap<string, Kind>): string | null {
+    const node = patch.nodes.get(ref);
+    if (!node) return `there is no node ${ref} for a track to play`;
+    if (playedInstrument(patch, ref, kinds)) return null;
+    return patch.wires.has(`${ref}.notes`) ? `${ref} is played by a track already` : `${ref} takes no notes: a track plays an instrument, such as audio.voice or audio.drums`;
 }
 
 /**
@@ -606,9 +619,10 @@ export function playedInstrument(patch: CoreDoc, ref?: string): { from: string; 
  * the patch has none. A track's clock is wired to the transport's beat, so a
  * patch with several transports still compiles. `asked` are tracks already
  * asked for: they are not asked again. A helper never takes a track's id. The
- * first track of a patch takes the instrument the keys play already instead of
- * a voice of its own ({@link playedInstrument}); its mix is on that
- * instrument's own sound, so the speaker's level stays the hand's.
+ * track takes the instrument its `ref` names, and the first of a patch the one
+ * the keys play already, instead of a voice of its own
+ * ({@link playedInstrument}); its mix is on that instrument's own sound, so
+ * the speaker's level stays the hand's.
  */
 export function trackPatchLines(arr: Arrangement, patch: CoreDoc, asked: ReadonlySet<string>, names?: SongNames, kinds?: ReadonlyMap<string, Kind>): { lines: string[]; tracks: string[] } {
     const lines: string[] = [];
@@ -627,14 +641,13 @@ export function trackPatchLines(arr: Arrangement, patch: CoreDoc, asked: Readonl
             const [perBar, unit] = arr.timeSignature ?? [4, 4];
             lines.push(`node ${transport} ${TRANSPORT_KIND} autoplay=0 bpm=${formatNumber(arr.tempoBpm)} per_bar=${int(perBar)} unit=${int(unit)}`);
         }
-        const played = tracks.length === 0 || patch.nodes.has(track.ref) ? playedInstrument(patch, track.ref) : null;
+        const played = tracks.length === 0 || patch.nodes.has(track.ref) ? playedInstrument(patch, track.ref, kinds) : null;
         if (played && !joined.has(played.to)) {
             joined.add(played.to);
             lines.push(
                 `node ${id} ${TRACK_KIND}`,
                 `wire ${transport}.beat -> ${id}.clock`,
-                `wire ${played.from} -> ${id}.input`,
-                `unwire ${played.to}`,
+                ...(played.from ? [`wire ${played.from} -> ${id}.input`, `unwire ${played.to}`] : []),
                 `wire ${id}.notes -> ${played.to}`,
                 ...busLines(patch, id, splitRef(played.to)[0], taken, kinds),
             );
