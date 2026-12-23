@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { nodesOfSounds, noteIn, type KeptSound } from '../dropSounds';
-import { padsOf, zonesOf } from '../coreSampler';
+import { freePad, padsOf, zonesOf } from '../coreSampler';
 
 const sound = (name: string, seconds = 0.4, root: number | null = null): KeptSound => ({ name, constant: `blob:${name.replaceAll(' ', '-')}`, seconds, root });
 /** What each node is set to, by input. */
@@ -21,7 +21,7 @@ describe('sounds let go together', () => {
         expect(more).toEqual([]);
         expect(pads).toMatchObject({ kind: 'audio.sampler', byHand: true, in: { attack: '0', sustain: '1', pedal: '1' } });
         expect(zones(pads!.in)).toEqual(['blob:BD-808.wav', 'blob:SnareDrum.wav', 'blob:HiHatOpen.wav', 'blob:2-perc.wav', 'blob:10-perc.wav']);
-        expect(padsOf(zonesOf({ ...pads!.in, ...Object.fromEntries(roots(pads!.in).map((root, i) => [`root${i + 1}`, root])) })).map(({ n }) => n)).toEqual([1, 2, 3, 4, 5]);
+        expect(padsOf(zonesOf({ ...pads!.in, ...Object.fromEntries(roots(pads!.in).map((root, i) => [`root${i + 1}`, root])) }), 1).map(({ n }) => n)).toEqual([1, 2, 3, 4, 5]);
     });
 
     it('fill eight pads and then the next ones; a long one, and one alone, is a card of its own', () => {
@@ -35,7 +35,7 @@ describe('sounds let go together', () => {
         expect(more).toEqual([]);
         expect(piano).toMatchObject({ kind: 'audio.sampler', byHand: false });
         expect(roots(piano!.in)).toEqual([45, 54, 72]);
-        expect(padsOf(zonesOf({ zone1: 'blob:a', root1: 45, zone2: 'blob:b', root2: 54 }))).toEqual([]);
+        expect(padsOf(zonesOf({ zone1: 'blob:a', root1: 45, zone2: 'blob:b', root2: 54 }), 1)).toEqual([]);
         // What the files say counts as well.
         expect(roots(read([sound('a.wav', 1, 40), sound('b.wav', 1, 52)])[0]!.in)).toEqual([40, 52]);
     });
@@ -48,4 +48,12 @@ describe('sounds let go together', () => {
     });
 
     it('are takes and no notes when they are drums: kick_a1 is no A', () => expect(read([sound('kick_a1.wav'), sound('kick_a2.wav')])[0]!.byHand).toBe(true));
+});
+
+it('a pad that is taken out leaves its key to the next one', () => {
+    const pads = padsOf(zonesOf({ zone1: 'blob:a', root1: 60, zone3: 'blob:c', root3: 64 }), 1);
+    expect(pads.map(({ n }) => n)).toEqual([1, 3]);
+    expect(freePad(pads)).toBe(62);
+    // Without the pedal they are keys to hold, and so an instrument.
+    expect(padsOf(zonesOf({ zone1: 'blob:a', root1: 60, zone3: 'blob:c', root3: 64 }), 0)).toEqual([]);
 });

@@ -222,11 +222,15 @@ test('short sounds dropped together are pads to hit, and the keyboard goes on pl
     await page.mouse.up();
     expect(await lit()).toBeGreaterThan(0.2);
     await expect.poll(() => loudness(page)).toBeGreaterThan(0.005);
-    if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT });
     await expect.poll(lit, { timeout: 8000 }).toBe(0);
 
     // A sound let go on a pad takes its place.
     await drop(page, 'gong.wav', { x: box.x + box.width / 2, y: box.y + box.height / 2 }, hit(1, 220, 0), '.pads');
     await expect(pads.nth(4)).toHaveAttribute('aria-label', 'gong');
     await expect(pads).toHaveCount(5);
+
+    // One more is a pad of its own.
+    await card.locator('.core-sampler__add + input, .core-sampler__zones input[data-core-blob-input$="zone6"]').first().setInputFiles({ name: 'cowbell.wav', mimeType: 'audio/wav', buffer: Buffer.from(hit(0.2, 560, 0.1), 'base64') });
+    await expect(pads).toHaveCount(6);
+    await expect(pads.nth(5)).toHaveAttribute('aria-label', 'cowbell');
 });

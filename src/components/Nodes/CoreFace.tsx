@@ -36,6 +36,7 @@ import { useCoreRuntime } from '../../core/coreRuntime';
 import { readout } from '../../core/readout';
 import { triggerInputs, triggerValue } from '../../core/projection';
 import { useCoreValue } from '../../core/useCoreValue';
+import { padsOf, zonesOf } from '../../core/coreSampler';
 import { folded, panelDraws } from '../../core/liveFaces';
 import { faceInputs, onGenericFace } from '../../core/faceInputs';
 import { useGraphStore } from '../../store/graphStore';
@@ -265,12 +266,15 @@ export function CoreFace({ node, manifest, kind }: { node: GraphNode; manifest: 
     // What a cable of its own goes to does not wait in the fold.
     const { tucked } = useNodeRest();
     const waits = useCallback((port: string) => folded(kind.id, port) && !(tucked && !tucked(port)), [kind.id, tucked]);
+    // What the generic face turns on a sampler does nothing one hears for its pads.
+    const pads = kind.id === 'audio.sampler' && padsOf(zonesOf(data), data.pedal).length > 0;
+    const fed = Object.keys(driven).join(',');
     const { shown, rest } = useMemo(() => {
         const face = kind.plugin ? new Set(faceKey.split(',')) : null;
-        const numbers = new Map(kind.in.filter((port) => isNumberInput(port) && onGenericFace(kind, port, face)).map((port) => [port.name, waits(port.name)]));
+        const numbers = new Map(kind.in.filter((port) => isNumberInput(port) && onGenericFace(kind, port, face) && (!pads || fed.split(',').includes(port.name))).map((port) => [port.name, waits(port.name)]));
         const only = (inFold: boolean): PluginManifest => ({ ...manifest, params: manifest.params.map((param) => (numbers.get(param.name) === inFold ? param : { ...param, hidden: true })) });
         return { shown: only(false), rest: only(true) };
-    }, [manifest, kind, faceKey, waits]);
+    }, [manifest, kind, faceKey, waits, pads, fed]);
     const rows = kind.in.filter((port) => (isTextInput(port) || isColourInput(port)) && onGenericFace(kind, port));
     const blobs = kind.in.filter((port) => isBytesInput(port) && onGenericFace(kind, port));
     const rowsOf = (inFold: boolean) => {
