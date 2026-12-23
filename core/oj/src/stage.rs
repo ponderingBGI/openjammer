@@ -1,0 +1,308 @@
+//! What plays: the patch as it runs, the sound card it plays on, what it
+//! hears and the MIDI devices it is played with. All that a block needs, and
+//! nothing else, so that the thread that makes the blocks shares only this
+//! with the service (`hold.rs`).
+
+use crate::hold::Hold;
+use crate::midi::{Midi, Seen};
+use crate::notes::{Play, To};
+use crate::play::Player;
+use crate::side::Sides;
+use crate::sound::Sound;
+use crate::BLOCK;
+use oj_core::Const;
+use oj_wire::first;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+/// The longest the sound's thread sleeps when its card does not wake it.
+const LOOK: Duration = Duration::from_millis(2);
+
+/// How long the card waits for the sound's thread to run ahead of others.
+const ASKED: Duration = Duration::from_millis(300);
+
+pub struct Stage {
+    pub player: Player,
+    /// The device the patch plays on, if any.
+    pub sound: Option<Sound>,
+    /// The sound input its `audio.in` nodes hear, if any.
+    pub input: Option<crate::input::Input>,
+    /// The nodes routed to a device of their own.
+    pub sides: Sides,
+    /// MIDI devices, once the patch has a `midi.in` node.
+    pub midi: Option<Midi>,
+    /// The sample rate the patch runs at.
+    pub rate: u32,
+    /// Without a device: when time started, and the frames of time that
+    /// were let go because the engine was held up.
+    pub started: Instant,
+    pub dropped: usize,
+    /// Messages taken off the MIDI rings, made once and used again.
+    pub taken: Vec<(Instant, crate::midi::Message)>,
+    /// Whether a client wants to hear every MIDI message.
+    pub hears: bool,
+    /// What is to be told: to every client, and to those that hear MIDI.
+    pub said: Vec<String>,
+    pub heard_midi: Vec<String>,
+    /// What the `ctl.print` nodes read, by node id: the program, and its
+    /// numbers, may be another by the time it is told.
+    pub printed: Vec<(String, oj_core::Blob)>,
+    /// Whether the thread that makes the sound runs ahead of other programs.
+    pub first: bool,
+}
+
+/// The thread that makes the sound, for a patch that plays on a card.
+pub struct Playing {
+    stop: Arc<AtomicBool>,
+    thread: std::thread::JoinHandle<()>,
+}
+
+impl Playing {
+    /// Keep the card's ring full from now on. The service asks for what it
+    /// needs of the stage in between, and must not hold it now. It returns
+    /// once the thread runs ahead of other programs, or a moment later
+    /// where it may not: the card starts after it.
+    pub fn start(stage: Hold<Stage>) -> Result<Playing, String> {
+        let stop = Arc::new(AtomicBool::new(false));
+        let stopped = stop.clone();
+        let (ready, readied) = std::sync::mpsc::channel();
+        let thread = std::thread::Builder::new()
+            .name("oj sound".into())
+            .spawn(move || {
+                first::come_first(first::Carries::Blocks);
+                let asked = Instant::now();
+                while !first::have_come() && asked.elapsed() < ASKED {
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+                let _ = ready.send(());
+                keep_playing(stage, &stopped);
+            })
+            .map_err(|e| format!("the sound did not start: {e}"))?;
+        let _ = readied.recv();
+        Ok(Playing { stop, thread })
+    }
+
+    /// Stop making sound. Whoever calls it must not hold the stage.
+    pub fn stop(self) {
+        self.stop.store(true, Ordering::Relaxed);
+        self.thread.thread().unpark();
+        let _ = self.thread.join();
+    }
+}
+
+fn keep_playing(mut stage: Hold<Stage>, stop: &AtomicBool) {
+    while !stop.load(Ordering::Relaxed) {
+        stage.first = first::have_come();
+        if let Some(sound) = &stage.sound {
+            sound.wakes_me();
+        }
+        // The service has its turn between two blocks.
+        while !stop.load(Ordering::Relaxed) && stage.play_block() {
+            stage.leave();
+        }
+        stage.leave();
+        std::thread::park_timeout(LOOK);
+    }
+}
+
+impl Stage {
+    /// Run one audio block and every tick that falls in it.
+    pub fn block(&mut self) {
+        match &mut self.input {
+            Some(input) => input.take(BLOCK, &mut self.player.sandbox.input),
+            // With no input the `audio.in` nodes hear nothing, not the last
+            // block an input that was let go took.
+            None => {
+                let heard = &mut self.player.sandbox.input;
+                heard.samples.clear();
+                heard.channels = 0;
+            }
+        }
+        let mut printed = Vec::new();
+        self.player.advance(BLOCK, &mut |sandbox, _seconds| {
+            sandbox.probed.clear();
+            sandbox.pictured.clear();
+            printed.append(&mut sandbox.printed);
+        });
+        let nodes = &self.player.engine().program().nodes;
+        let named = (printed.into_iter()).map(|(node, blob)| (nodes[node as usize].clone(), blob));
+        self.printed.extend(named);
+    }
+
+    /// Make one block and put it on the ring to the device, when there is
+    /// room for it. The messages of MIDI devices are taken in just before,
+    /// so that a note is in time for the block that holds its frame.
+    pub fn play_block(&mut self) -> bool {
+        if !self.sound.as_ref().is_some_and(Sound::room) {
+            return false;
+        }
+        self.take_midi();
+        self.block();
+        let sandbox = &mut self.player.sandbox;
+        if let Some(sound) = &mut self.sound {
+            sound.push(&sandbox.output, sandbox.channels, BLOCK);
+            // The nodes routed to a device of their own, after the main
+            // output, so that it has its block first.
+            let muted = sound.muted();
+            (self.sides).push(&sandbox.buses, sandbox.channels, BLOCK, muted);
+        }
+        self.let_go();
+        true
+    }
+
+    /// Fill the ring, for a card that is about to start. At most one ring
+    /// of blocks is made: an engine slower than the card would otherwise
+    /// always find room.
+    pub fn fill(&mut self) {
+        let most = self.sound.as_ref().map_or(0, |s| s.format().ahead / BLOCK);
+        for _ in 0..most {
+            if !self.play_block() {
+                break;
+            }
+        }
+    }
+
+    /// Without a device, make the blocks that are due by the computer's
+    /// clock.
+    pub fn catch_up(&mut self) {
+        let now = (self.started.elapsed().as_secs_f64() * self.rate as f64) as usize;
+        let mut due = now.saturating_sub(self.dropped);
+        // After a long hold-up (a job, a build) time moves on without the
+        // engine rather than being caught up in a rush.
+        if due > self.player.done() + self.rate as usize / 2 {
+            let skipped = due - self.player.done() - BLOCK;
+            self.dropped += skipped;
+            due = self.player.done() + BLOCK;
+            // Notes that came while it was held up were given frames of the
+            // clock before it skipped.
+            self.player.sandbox.notes.rebase(skipped as u64);
+        }
+        while self.player.done() + BLOCK <= due {
+            self.take_midi();
+            self.block();
+            // Nobody listens: the sound is let go.
+            self.let_go();
+        }
+    }
+
+    fn let_go(&mut self) {
+        self.player.sandbox.output.clear();
+        self.player.sandbox.buses.iter_mut().for_each(Vec::clear);
+    }
+
+    /// The frame of the patch that is heard at the moment `at`, with a
+    /// fraction. On a device it is the frame the card plays then; without
+    /// one, the frame the computer's clock says.
+    pub fn heard(&self, at: Instant) -> f64 {
+        match &self.sound {
+            Some(sound) => sound.heard(at),
+            None => {
+                let since = at.checked_duration_since(self.started).unwrap_or_default();
+                (since.as_secs_f64() * self.rate as f64 - self.dropped as f64).max(0.0)
+            }
+        }
+    }
+
+    /// The frame a note that arrived at `at` is heard at: one latency later,
+    /// which is the frame the block made now will be heard at. Every note
+    /// is late by the same time, so playing is steady.
+    pub fn due(&self, at: Instant) -> u64 {
+        let ahead = self.sound.as_ref().map_or(0, |s| s.format().ahead);
+        (self.heard(at) + ahead as f64).round() as u64
+    }
+
+    /// Take in what the MIDI devices played and what changed among them.
+    pub fn take_midi(&mut self) {
+        let Some(midi) = &mut self.midi else { return };
+        let seen = midi.changes();
+        let notes = &mut self.player.sandbox.notes;
+        if !seen.is_empty() || notes.listed != midi.listed {
+            // The names a `midi.in` node's `name` is looked for in, in the
+            // order the inputs are listed.
+            let open = midi
+                .listed
+                .iter()
+                .filter_map(|d| Some((*d, midi.names.get(d)?.clone())));
+            notes.names = open.collect();
+        }
+        notes.listed.clone_from(&midi.listed);
+        let mut taken = std::mem::take(&mut self.taken);
+        let lost = midi.take(&mut taken);
+        // Mostly nothing came: then nothing is made.
+        if seen.is_empty() && taken.is_empty() && lost.is_empty() {
+            self.taken = taken;
+            return;
+        }
+        let listed = midi.listed.clone();
+        let hears = self.hears;
+        let names = if hears {
+            midi.names.clone()
+        } else {
+            Default::default()
+        };
+        let lost: Vec<(u16, String)> = lost
+            .into_iter()
+            .map(|d| (d, midi.names.get(&d).cloned().unwrap_or_default()))
+            .collect();
+        for change in seen {
+            match change {
+                Seen::Opened(device, name, here) => {
+                    let n = listed
+                        .iter()
+                        .position(|d| *d == device)
+                        .map_or(0, |n| n + 1);
+                    let how = if here { "here" } else { "opened" };
+                    self.said
+                        .push(format!("midi {how} {n} {}", Const::Text(name)));
+                }
+                Seen::Closed(device, name) => {
+                    // A device pulled out with keys down lets them go.
+                    let now = self.due(Instant::now());
+                    let notes = &mut self.player.sandbox.notes;
+                    notes.let_go(now, To::Device(device), Play::Release, true);
+                    self.said.push(format!("midi closed {}", Const::Text(name)));
+                }
+                Seen::Problem(problem) => self.said.push(format!("problem {problem}")),
+            }
+        }
+        for (at, message) in taken.drain(..) {
+            let bytes = &message.bytes[..message.len as usize];
+            let Some(play) = Play::from_midi(bytes) else {
+                continue;
+            };
+            if hears {
+                let name = Const::Text(names.get(&message.device).cloned().unwrap_or_default());
+                let hex: Vec<String> = bytes.iter().map(|b| format!("{b:02x}")).collect();
+                self.heard_midi
+                    .push(format!("heard {name} {}", hex.join(" ")));
+            }
+            let frame = self.due(at);
+            if self
+                .player
+                .sandbox
+                .notes
+                .put_arrived(frame, To::Device(message.device), play)
+                .is_err()
+            {
+                continue;
+            }
+            if matches!(play, Play::On(..) | Play::Off(..) | Play::Control(_, 64, _)) {
+                let n = listed.iter().position(|d| *d == message.device);
+                let n = n.map_or(0, |n| n + 1);
+                self.said.push(format!("played midi:{n} {}", play.words()));
+            }
+        }
+        self.taken = taken;
+        for (device, name) in lost {
+            // Its ring was full and messages were lost, a note-off maybe:
+            // the keys it holds are let go after what did come.
+            self.said.push(format!(
+                "problem the MIDI input {name} sent more than was taken in time: its keys are let go"
+            ));
+            let frame = self.due(Instant::now());
+            let notes = &mut self.player.sandbox.notes;
+            notes.let_go(frame, To::Device(device), Play::Release, true);
+        }
+    }
+}

@@ -97,7 +97,7 @@ pub fn start_as_tests_ask() {
 /// The latency when none is asked for, in milliseconds.
 pub const LATENCY_MS: f32 = 40.0;
 /// The shortest and longest latency that may be asked for, in milliseconds.
-pub const LATENCY_RANGE: (f32, f32) = (3.0, 2000.0);
+pub const LATENCY_RANGE: (f32, f32) = (1.0, 2000.0);
 /// The lowest sample rate a device is opened at, and `--rate` takes.
 pub const MIN_RATE: u32 = oj_render::MIN_RATE;
 /// The highest: no sound system plays faster, and the ring for a latency
@@ -197,10 +197,11 @@ impl Format {
             return asked;
         };
         let period = (asked.period as u32).clamp(least, most.max(least)) as usize;
-        // The ring holds a whole period of the card and as much to spare
-        // past it as was asked for, so that a callback never empties it.
-        let spare = asked.ahead - asked.period;
-        let ahead = asked.ahead.max(period + spare).div_ceil(crate::BLOCK) * crate::BLOCK;
+        // The ring holds a whole period of the card and a block past it, so
+        // that a callback never empties it: the thread that fills it is
+        // woken by the callback, and has until the next one.
+        let least = (period + crate::BLOCK).div_ceil(crate::BLOCK) * crate::BLOCK;
+        let ahead = asked.ahead.max(least);
         Format {
             period,
             ahead,
@@ -235,6 +236,8 @@ pub struct Stats {
     pub silent: AtomicU64,
     /// The longest run of silence, in frames.
     pub longest: AtomicU64,
+    /// The thread that fills the ring, woken when there is room on it.
+    pub maker: std::sync::OnceLock<std::thread::Thread>,
     /// Set by the engine when it lets the card go: the callback fades what
     /// it plays to silence over [`FADE_SECONDS`], then plays silence.
     pub fade: AtomicBool,
@@ -263,6 +266,7 @@ impl Default for Stats {
             underruns: AtomicU64::new(0),
             silent: AtomicU64::new(0),
             longest: AtomicU64::new(0),
+            maker: Default::default(),
             fade: AtomicBool::new(false),
             faded: AtomicBool::new(false),
             played_out: AtomicBool::new(false),
@@ -330,6 +334,10 @@ impl Feed {
         // Reading the clock makes no memory and takes no lock.
         let now = stats.epoch.elapsed().as_nanos() as u64;
         stats.called_at.store(now, Ordering::Release);
+        // Waking a thread takes no lock and makes no memory either.
+        if let Some(maker) = stats.maker.get() {
+            maker.unpark();
+        }
     }
 
     /// The card is being let go: play what is ready, falling to silence
@@ -372,7 +380,7 @@ impl Feed {
 }
 
 /// Where the sound goes.
-pub trait Sink {
+pub trait Sink: Send {
     /// The device's name, as `oj devices` lists it.
     fn name(&self) -> &str;
     /// What it plays.
@@ -1021,6 +1029,12 @@ impl Sound {
         let held = (self.format.ahead * self.format.channels).saturating_sub(self.ring.slots());
         let frames = held / self.format.channels;
         Duration::from_secs_f64(frames as f64 / self.format.rate as f64)
+    }
+
+    /// Wake the calling thread from now on when the device took some of what
+    /// the ring holds: there is room for more.
+    pub fn wakes_me(&self) {
+        self.stats.maker.get_or_init(std::thread::current);
     }
 
     /// Whether the ring has room for one more block.
@@ -2419,19 +2433,15 @@ mod tests {
 
     #[test]
     fn a_card_that_takes_longer_periods_gets_a_ring_that_holds_them() {
-        // 3 ms at 48 kHz asks for 32-frame periods and a ring of 192, with
-        // 160 frames to spare past a period.
+        // 3 ms at 48 kHz asks for 32-frame periods and a ring of 192.
         let asked = Format::new(48_000, 2, 3.0);
         assert_eq!((asked.period, asked.ahead), (32, 192));
         let card = Format::for_card(48_000, 2, 3.0, Some((512, 8192)));
         assert_eq!(card.period, 512);
-        assert!(
-            card.ahead >= card.period + (asked.ahead - asked.period),
-            "a ring of {} for periods of {}",
-            card.ahead,
-            card.period
-        );
-        assert_eq!(card.ahead % crate::BLOCK, 0);
+        assert_eq!(card.ahead, 512 + crate::BLOCK);
+        // The shortest a card behind PipeWire gives: a period and a block.
+        let least = Format::for_card(48_000, 2, 1.0, Some((64, 8192)));
+        assert_eq!((least.period, least.ahead), (64, 128));
         // A card that takes what was asked keeps the ring asked for, and
         // one that takes only shorter periods never shrinks it.
         assert_eq!(Format::for_card(48_000, 2, 3.0, Some((16, 4096))), asked);

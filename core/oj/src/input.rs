@@ -132,7 +132,7 @@ impl Catch {
 }
 
 /// Where the sound comes from.
-pub trait Source {
+pub trait Source: Send {
     /// The device's name, as `oj devices` lists it.
     fn name(&self) -> String;
     /// What it takes: its rate, channels and period.

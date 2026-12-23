@@ -65,8 +65,8 @@ impl AudioChoice {
             }
         }
         if let Some(ms) = self.latency_ms {
-            if !(3.0..=2000.0).contains(&ms) {
-                return Err(format!("a latency is 3 to 2000 ms, not {ms}"));
+            if !(1.0..=2000.0).contains(&ms) {
+                return Err(format!("a latency is 1 to 2000 ms, not {ms}"));
             }
         }
         Ok(())

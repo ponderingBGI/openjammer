@@ -91,9 +91,10 @@ mod linux {
         static HELD: Held = const { Held(Cell::new(None)) };
     }
 
-    /// Run the calling thread ahead of every ordinary one, soon: another
-    /// thread sees to it. Asking again costs next to nothing, so a sound
-    /// card's callback may ask in every call.
+    /// Run the calling thread ahead of every ordinary one: at once where it
+    /// may ask for that itself, else soon, when another thread has asked
+    /// RealtimeKit. Asking again costs next to nothing, so a sound card's
+    /// callback may ask in every call.
     pub fn come_first(carries: Carries) {
         HELD.with(|held| {
             if held.0.get().is_some() {
@@ -111,9 +112,18 @@ mod linux {
             place.raised.store(false, SeqCst);
             place.asked.store(0, SeqCst);
             place.priority.store(carries as u32, SeqCst);
-            place.thread.store(me, SeqCst);
             held.0.set(Some(place));
-            keeper.unpark();
+            let raised = !RESTING.load(SeqCst)
+                && limit(None).is_ok()
+                && schedule(me, libc::SCHED_RR, carries as u32).is_ok();
+            place.raised.store(raised, SeqCst);
+            place.thread.store(me, SeqCst);
+            // Let rest just now, before it was in its place.
+            if !raised || RESTING.load(SeqCst) {
+                place.raised.store(false, SeqCst);
+                let _ = schedule(me, libc::SCHED_OTHER, 0);
+                keeper.unpark();
+            }
         });
     }
 

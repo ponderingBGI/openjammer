@@ -545,7 +545,7 @@ fn devices_are_listed_and_a_wrong_request_is_refused_clearly() {
     ]);
     assert!(!ok && said.contains("--device null"), "{said}");
     let (ok, said) = oj(&["serve", &patch, "--device", "null", "--latency", "0.5"]);
-    assert!(!ok && said.contains("--latency is 3 to 2000"), "{said}");
+    assert!(!ok && said.contains("--latency is 1 to 2000"), "{said}");
     #[cfg(not(feature = "cpal"))]
     {
         let (ok, said) = oj(&["serve", &patch, "--play"]);
@@ -1265,7 +1265,7 @@ fn a_running_engine_lists_its_devices_and_moves_to_another_latency_and_rate_keep
     let (ok, said) = oj(&["tell", &patch, "audio rate 100000000"]);
     assert!(!ok && said.contains("8000 to 384000"), "{said}");
     let (ok, said) = oj(&["tell", &patch, "audio latency 0.5"]);
-    assert!(!ok && said.contains("3 to 2000"), "{said}");
+    assert!(!ok && said.contains("1 to 2000"), "{said}");
     assert_eq!(audio(&patch)["rate"], "44100");
     serving.stop(&patch);
 }

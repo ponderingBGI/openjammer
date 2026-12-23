@@ -65,12 +65,13 @@
 //! one, it keeps time with the computer's clock and its sound is let go.
 
 use crate::group::{layout_after, same_nodes, same_ports, InputAt};
+use crate::hold::Hold;
 use crate::kinds::{self, Library};
-use crate::midi::{self, Midi, Seen};
+use crate::midi::{self, Midi};
 use crate::notes::{Play, To, When};
 use crate::play::Player;
 use crate::sound::{self, Sound};
-use crate::BLOCK;
+use crate::stage::{Playing, Stage};
 use oj_core::{compile, diff, Clock, Const, Doc, Kinds, Op, Patch, Slot, Stamped};
 use oj_wire::first;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -317,6 +318,8 @@ fn routes_writer(back: Sender<Said>) -> std::io::Result<RoutesWriter> {
 /// The jobs one press reached, each with what it came to so far.
 type Reached = Vec<(String, Option<crate::sandbox::Pressed>)>;
 
+/// The longest the service hears requests before it does its other work.
+const LISTENS: Duration = Duration::from_millis(5);
 /// How long a press may hold the requests that come after it, while its
 /// node has not run yet (see `Service::press_holds`).
 const PRESS_HOLDS: Duration = Duration::from_millis(250);
@@ -1010,11 +1013,11 @@ struct Service {
     /// The kinds of the program that runs. They differ from `specs` while
     /// the kinds on disk do not compile with the patch.
     running: Kinds,
-    player: Player,
-    /// The device the patch plays on, if any.
-    sound: Option<Sound>,
-    /// The sound input its `audio.in` nodes hear, if any.
-    input: Option<crate::input::Input>,
+    /// What plays, which the thread that makes the sound has too: held from
+    /// the first touch until [`Hold::leave`].
+    stage: Hold<Stage>,
+    /// Reads and compiles kinds for the sandbox on the stage.
+    looker: crate::looked::Looker,
     clients: HashMap<u64, Client>,
     /// What `ctl.print` nodes last showed, so that only a change is said.
     shown: HashMap<String, oj_core::Blob>,
@@ -1064,18 +1067,8 @@ struct Service {
     /// ahead of the one that runs, until an op or a merge mends it.
     broken: bool,
     stop: bool,
-    /// The sample rate the patch runs at.
-    rate: u32,
-    /// Without a device: when time started, and the frames of time that
-    /// were let go because the engine was held up.
-    started: Instant,
-    dropped: usize,
-    /// MIDI devices, once the patch has a `midi.in` node.
-    midi: Option<Midi>,
     /// What makes the MIDI backend.
     midi_maker: Option<midi::Maker>,
-    /// Messages taken off the MIDI rings, made once and used again.
-    taken: Vec<(Instant, midi::Message)>,
     /// The stored bytes of the patch.
     store: crate::blobs::Store,
     /// Blobs whose bytes are not here, with what was said about them.
@@ -1134,9 +1127,6 @@ struct Service {
     addon_asked: u64,
     /// How many workflows were given to be made kinds.
     workflows_asked: u64,
-    /// The `audio.out` nodes heard on a sound device of their own, and
-    /// those devices (see [`crate::side`]).
-    sides: crate::side::Sides,
     /// The outputs the last `devices` listing named: a route names one.
     listed_outputs: Vec<String>,
     /// Where changes of the routes go to be written down (see
@@ -1577,9 +1567,23 @@ pub fn serve(
         library: loaded.library,
         running: specs.clone(),
         specs,
-        player,
-        sound,
-        input,
+        looker: player.sandbox.looker.clone(),
+        stage: Hold::new(Stage {
+            player,
+            sound,
+            input,
+            sides: crate::side::Sides::new(sample_rate),
+            midi: None,
+            rate: sample_rate,
+            started: Instant::now(),
+            dropped: 0,
+            taken: Vec::new(),
+            hears: false,
+            said: Vec::new(),
+            heard_midi: Vec::new(),
+            printed: Vec::new(),
+            first: false,
+        }),
         clients: HashMap::new(),
         shown: HashMap::new(),
         editing: HashMap::new(),
@@ -1599,12 +1603,7 @@ pub fn serve(
         layout_waiting: Vec::new(),
         broken: false,
         stop: false,
-        rate: sample_rate,
-        started: Instant::now(),
-        dropped: 0,
-        midi: None,
         midi_maker: options.midi.clone(),
-        taken: Vec::new(),
         store,
         lacking,
         stocker: None,
@@ -1630,7 +1629,6 @@ pub fn serve(
         addon_asks: None,
         addon_asked: 0,
         workflows_asked: 0,
-        sides: crate::side::Sides::new(sample_rate),
         listed_outputs: Vec::new(),
         routes_writes: None,
         fetch_queue: FetchQueue::default(),
@@ -1658,22 +1656,30 @@ pub fn serve(
     // A device that is not there now is looked for, and its nodes are
     // silent until it is back. With no route, nothing is done.
     for (node, device) in read_routes(path) {
-        service.sides.set(&node, Some(device));
+        service.stage.sides.set(&node, Some(device));
     }
-    if service.sides.in_use() {
+    if service.stage.sides.in_use() {
         service.follow_main();
     }
     sound::start_as_tests_ask();
     // The ring is filled before the device starts, so that it starts with
     // sound and not with an underrun.
-    service.play(None);
+    service.stage.fill();
+    first::start();
+    let playing = match service.stage.sound.is_some() {
+        true => {
+            service.stage.leave();
+            Some(Playing::start(service.stage.other()).map_err(|e| vec![e])?)
+        }
+        false => None,
+    };
     // The input starts once that fill is made, just before the device
     // starts. The fill is made at once, far faster than any input takes,
     // so one started earlier would be read dry by it, a block short at
     // start-up; started here the fill hears silence, and the input is
     // heard from its first frame at the pace the device plays. Nothing
     // was heard from it yet if it cannot start.
-    if let Some(Err(e)) = service.input.as_mut().map(crate::input::Input::start) {
+    if let Some(Err(e)) = service.stage.input.as_mut().map(crate::input::Input::start) {
         if !lenient {
             let _ = std::fs::remove_file(&at);
             if options.ws.is_some() {
@@ -1684,9 +1690,9 @@ pub fn serve(
         let line = format!("problem the sound input: {e}: the patch hears no input");
         eprintln!("note: {}", &line["problem ".len()..]);
         service.gave_way.push(line);
-        service.input = None;
+        service.stage.input = None;
     }
-    if let Some(sound) = &mut service.sound {
+    if let Some(sound) = &mut service.stage.sound {
         if !sound.waiting() {
             // Started before the ring was filled.
             sound.restore_counts([0; 4]);
@@ -1699,14 +1705,21 @@ pub fn serve(
             return Err(vec![e]);
         }
     }
+    // The card plays from here on.
+    service.stage.leave();
     for (door, word, page) in doors {
         greet_at(door, service.said.clone(), word, page);
     }
-    let playing = service.sound.is_some().then(|| service.audio_line());
-    ready(&at.display().to_string(), playing.as_deref());
-    service.started = Instant::now();
-    first::start();
+    let plays = service.stage.sound.is_some().then(|| service.audio_line());
+    service.stage.started = Instant::now();
+    service.stage.leave();
+    ready(&at.display().to_string(), plays.as_deref());
     service.run(&rx);
+    // From here on the service makes what blocks are left itself.
+    service.stage.leave();
+    if let Some(playing) = playing {
+        playing.stop();
+    }
     // What a person was doing in a plugin's window ends here, and what the
     // plugins hold is asked for while the rest ends.
     let states_by = Instant::now() + STATES_PATIENCE;
@@ -1718,7 +1731,7 @@ pub fn serve(
     service.unkept.all();
     service.keep_states();
     // The side devices fade out and stop, each on its own thread.
-    service.sides.end();
+    service.stage.sides.end();
     // The routes asked for are written down before the engine ends.
     if let Some((writes, thread)) = service.routes_writes.take() {
         drop(writes);
@@ -1740,12 +1753,12 @@ pub fn serve(
     }
     // A take being recorded when the service stops ends there, and goes
     // into the song.
-    service.player.sandbox.timeline.record(false, None);
+    service.stage.player.sandbox.timeline.record(false, None);
     service.collect_takes();
     // A recorder recording a pass's sound hears the pass end in one more
     // block, and its take is made with the others below.
-    if service.player.sandbox.recorders.recording() > 0 {
-        let _ = service.block();
+    if service.stage.player.sandbox.recorders.recording() > 0 {
+        service.stage.block();
     }
     if let Err(problem) = service.journal.sync() {
         service.tell_all(&format!("problem {problem}"));
@@ -1764,11 +1777,11 @@ pub fn serve(
     // ring, which goes with the service.
     // What the device could not finish, a capture it could not write, is
     // said once the rest has ended, as the run's failure.
-    let stopped = match &mut service.sound {
+    let stopped = match &mut service.stage.sound {
         Some(sound) => sound.stop(),
         None => Ok(()),
     };
-    if let Some(input) = &mut service.input {
+    if let Some(input) = &mut service.stage.input {
         let _ = input.stop();
     }
     let late = service.wait_for_states(states_by, false);
@@ -1776,7 +1789,7 @@ pub fn serve(
     service.drop_states();
     // Takes that ended and are still being made are waited for a while,
     // and said like any other.
-    let recorders = &mut service.player.sandbox.recorders;
+    let recorders = &mut service.stage.player.sandbox.recorders;
     let left = recorders.settle(Instant::now() + TAKES_PATIENCE);
     for (recorder, pass) in std::mem::take(&mut recorders.unmade) {
         service.sound_takes.unmade(&recorder, pass);
@@ -2482,10 +2495,10 @@ impl Service {
     fn take_edits(&mut self) {
         use crate::plugins::{Edited, Param};
         let now = Instant::now();
-        for edit in self.player.sandbox.plugins.take_edits() {
+        for edit in self.stage.player.sandbox.plugins.take_edits() {
             let (param, value, held) = match edit.what {
                 Edited::Owed => {
-                    if let Some(instance) = self.player.sandbox.plugins.instance(&edit.node) {
+                    if let Some(instance) = self.stage.player.sandbox.plugins.instance(&edit.node) {
                         self.unkept.owed(&edit.node, instance, now);
                     }
                     continue;
@@ -2495,7 +2508,7 @@ impl Service {
                     continue;
                 }
                 Edited::Opened => {
-                    if let Some(instance) = self.player.sandbox.plugins.instance(&edit.node) {
+                    if let Some(instance) = self.stage.player.sandbox.plugins.instance(&edit.node) {
                         self.unkept.opened(&edit.node, instance);
                     }
                     self.editor_said(&edit.node, true, Ok(()));
@@ -2736,7 +2749,7 @@ impl Service {
     /// Ask for a plugin's editor to open or close: `client` is answered by
     /// [`Service::editor_said`].
     fn ask_editor(&mut self, client: u64, node: &str, open: bool) -> Result<(), String> {
-        let instance = self.player.sandbox.plugins.ask_editor(node, open)?;
+        let instance = self.stage.player.sandbox.plugins.ask_editor(node, open)?;
         if let Some(found) = self.clients.get_mut(&client) {
             found.waiting.push_back(Waiting {
                 what: Wait::Editor(instance, open),
@@ -2752,7 +2765,7 @@ impl Service {
     /// A plugin's editor opened or closed, or did not open: every client
     /// hears of a change, and the one that asked for it is answered.
     fn editor_said(&mut self, node: &str, open: bool, came: Result<(), String>) {
-        let instance = self.player.sandbox.plugins.instance(node);
+        let instance = self.stage.player.sandbox.plugins.instance(node);
         let asked = instance.map(|instance| Wait::Editor(instance, open));
         // Two may have asked: the plugin answers the first one first.
         let client = (self.clients.iter())
@@ -2777,7 +2790,7 @@ impl Service {
     /// that has not done it in [`EDITOR_PATIENCE`]: the plugin itself is left
     /// alone, since it may well play on.
     fn give_up_editors(&mut self) {
-        let plugins = &self.player.sandbox.plugins;
+        let plugins = &self.stage.player.sandbox.plugins;
         let mut late = Vec::new();
         for (client, c) in &self.clients {
             for wait in c.waiting.iter().filter(|w| w.answer.is_none()) {
@@ -2803,7 +2816,7 @@ impl Service {
     /// Keep what the plugins hold of their own once it is due
     /// ([`crate::states`]), and name it in the patch. Nothing is waited for.
     fn keep_states(&mut self) {
-        let plugins = &self.player.sandbox.plugins;
+        let plugins = &self.stage.player.sandbox.plugins;
         self.unkept
             .follow(|node| Some((plugins.instance(node)?, plugins.given_at(node))));
         for node in self.unkept.due(Instant::now()) {
@@ -2812,16 +2825,16 @@ impl Service {
             // of what the patch names.
             let named = given.named.and_then(|hash| self.store.held(&hash));
             let coming = (given.named).is_some_and(|hash| self.stocking.contains(&hash));
-            if coming || !(self.player.sandbox.plugins).settled(&node, named.as_ref()) {
+            if coming || !(self.stage.player.sandbox.plugins).settled(&node, named.as_ref()) {
                 self.unkept.holds_nothing(&node);
                 continue;
             }
             // One that cannot be asked has ended, which is said on its own.
-            if let Ok(instance) = self.player.sandbox.plugins.ask_state(&node) {
+            if let Ok(instance) = self.stage.player.sandbox.plugins.ask_state(&node) {
                 self.unkept.asked(&node, instance, given);
             }
         }
-        let plugins = &mut self.player.sandbox.plugins;
+        let plugins = &mut self.stage.player.sandbox.plugins;
         let mut done = Vec::new();
         for (instance, state) in plugins.take_states() {
             match state {
@@ -2887,7 +2900,7 @@ impl Service {
                 Some(Const::Blob { hash, .. }) => Some(hash),
                 _ => None,
             },
-            gives: self.player.sandbox.plugins.gives(node),
+            gives: self.stage.player.sandbox.plugins.gives(node),
         }
     }
 
@@ -2933,7 +2946,7 @@ impl Service {
             None => self.ops_in_turn(&op)?,
             Some(kind) => self.change_inside(&kind, &op)?,
         };
-        let plugins = &mut self.player.sandbox.plugins;
+        let plugins = &mut self.stage.player.sandbox.plugins;
         plugins.holds(&node, kept.instance, kept.bytes);
         Ok(None)
     }
@@ -3050,8 +3063,8 @@ impl Service {
             if late.is_empty() || Instant::now() >= until {
                 return late;
             }
-            if playing && self.sound.is_some() {
-                self.play(None);
+            if playing && self.stage.sound.is_some() {
+                self.stage.fill();
             }
             std::thread::sleep(Duration::from_millis(1));
         }
@@ -3338,7 +3351,7 @@ impl Service {
                 "expected: render <seconds>|song [tail=<seconds>|auto] [rate=<hz>] [bits=16|24|32f] [format=wav|flac] [name=<file name>]".to_string(),
             ]);
         };
-        let mut settings = Settings::new(self.rate);
+        let mut settings = Settings::new(self.stage.rate);
         settings.length = length(first).map_err(|e| vec![e])?;
         let mut name = None;
         for word in rest {
@@ -3384,7 +3397,7 @@ impl Service {
         // so that a kind.rs saved while the render starts is not what it
         // builds.
         let mut library = self.library.clone();
-        let running = &self.player.engine().program().kinds;
+        let running = &self.stage.player.engine().program().kinds;
         library.hold_sources(running.iter().map(String::as_str));
         let loaded = crate::Loaded {
             patch: self.patch.clone(),
@@ -3539,39 +3552,30 @@ impl Service {
     }
 
     fn run(&mut self, rx: &Receiver<Said>) {
-        let sample_rate = self.rate;
         let mut reported = Instant::now();
         while !self.stop {
-            self.listen(rx, true);
-            self.take_midi();
-            let printed = if self.sound.is_some() {
-                first::come_first(first::Carries::Blocks);
-                // The device keeps the time: the engine makes blocks while
-                // the ring has room, and is ahead by what the ring holds.
-                self.play(Some(rx))
-            } else {
-                let now = (self.started.elapsed().as_secs_f64() * sample_rate as f64) as usize;
-                let mut due = now.saturating_sub(self.dropped);
-                // After a long hold-up (a job, a build) time moves on without
-                // the engine rather than being caught up in a rush.
-                if due > self.player.done() + sample_rate as usize / 2 {
-                    let skipped = due - self.player.done() - BLOCK;
-                    self.dropped += skipped;
-                    due = self.player.done() + BLOCK;
-                    // Notes that came while it was held up were given
-                    // frames of the clock before it skipped.
-                    self.player.sandbox.notes.rebase(skipped as u64);
+            self.listen(rx);
+            // On a device the sound's own thread makes the blocks.
+            if self.stage.sound.is_none() {
+                self.stage.catch_up();
+            }
+            self.stage.hears = self.clients.values().any(|c| c.hears);
+            let printed = std::mem::take(&mut self.stage.printed);
+            let said = std::mem::take(&mut self.stage.said);
+            let heard = std::mem::take(&mut self.stage.heard_midi);
+            let faults = std::mem::take(&mut self.stage.player.sandbox.faults);
+            self.stage.leave();
+            for line in said {
+                self.tell_all(&line);
+            }
+            if !heard.is_empty() {
+                let hearing = self.clients.iter().filter(|(_, c)| c.hears);
+                for client in hearing.map(|(id, _)| *id).collect::<Vec<_>>() {
+                    for line in &heard {
+                        self.tell(client, line);
+                    }
                 }
-                let mut printed = Vec::new();
-                while self.player.done() + BLOCK <= due {
-                    self.take_midi();
-                    printed.extend(self.block());
-                    // Nobody listens: the sound is let go.
-                    self.player.sandbox.output.clear();
-                    self.player.sandbox.buses.iter_mut().for_each(Vec::clear);
-                }
-                printed
-            };
+            }
             let mut prints = Vec::new();
             for (node, blob) in printed {
                 if self.shown.get(&node) != Some(&blob) {
@@ -3583,7 +3587,7 @@ impl Service {
             for line in prints {
                 self.tell_all(&line);
             }
-            for fault in std::mem::take(&mut self.player.sandbox.faults) {
+            for fault in faults {
                 self.tell_all(&format!("failed {fault}"));
             }
             self.take_stocked();
@@ -3592,16 +3596,17 @@ impl Service {
             if crate::stop_asked() {
                 self.stop = true;
             }
-            let recorders = &mut self.player.sandbox.recorders;
+            let recorders = &mut self.stage.player.sandbox.recorders;
             recorders.collect();
             let problems = std::mem::take(&mut recorders.problems);
             for problem in problems {
                 self.tell_all(&format!("problem {problem}"));
             }
-            for (recorder, pass) in std::mem::take(&mut self.player.sandbox.recorders.unmade) {
+            for (recorder, pass) in std::mem::take(&mut self.stage.player.sandbox.recorders.unmade)
+            {
                 self.sound_takes.unmade(&recorder, pass);
             }
-            for take in std::mem::take(&mut self.player.sandbox.recorders.made) {
+            for take in std::mem::take(&mut self.stage.player.sandbox.recorders.made) {
                 let lines = self.recorded(&take);
                 for line in lines {
                     self.tell_all(&line);
@@ -3610,7 +3615,7 @@ impl Service {
             }
             self.collect_takes();
             self.feed_sounds();
-            let plugins = &mut self.player.sandbox.plugins;
+            let plugins = &mut self.stage.player.sandbox.plugins;
             let stopped: Vec<String> = (plugins.stopped.drain(..))
                 .map(|(node, why)| format!("stopped {node} {}", Const::Text(why)))
                 .chain(plugins.notes.drain(..).map(|note| format!("note {note}")))
@@ -3624,31 +3629,37 @@ impl Service {
             // What the transports did: a change of motion or place at once,
             // one of tempo alone as often as a watched value.
             let due = reported.elapsed().as_secs_f64() >= 1.0 / WATCH_RATE;
-            let transports = &mut self.player.sandbox.transports;
+            let transports = &mut self.stage.player.sandbox.transports;
             let mut lines = transports.news(due);
             let problems = std::mem::take(&mut transports.problems);
             lines.extend(problems.iter().map(|p| format!("problem {p}")));
             for line in lines {
                 self.tell_all(&line);
             }
-            let mut news = self.sound.as_mut().map(Sound::news).unwrap_or_default();
-            if let Some(input) = &mut self.input {
+            let mut news = self
+                .stage
+                .sound
+                .as_mut()
+                .map(Sound::news)
+                .unwrap_or_default();
+            if let Some(input) = &mut self.stage.input {
                 news.extend(input.news());
             }
             // A device that was lost, came back or was stood in for changes
             // what `audio` says, as a change a client asked for does.
-            let output = self.sound.as_mut().is_some_and(Sound::take_changed);
+            let output = self.stage.sound.as_mut().is_some_and(Sound::take_changed);
             let input = self
+                .stage
                 .input
                 .as_mut()
                 .is_some_and(crate::input::Input::take_changed);
             // A patch with no route makes no side device and pays nothing
             // for them here: a route asked for follows the main output
             // first ([`Service::route`]).
-            if self.sides.in_use() {
+            if self.stage.sides.in_use() {
                 self.follow_main();
             }
-            let (said, sides) = self.sides.news();
+            let (said, sides) = self.stage.sides.news();
             news.extend(said);
             if output || input || sides {
                 news.push("audio changed".to_string());
@@ -3664,37 +3675,29 @@ impl Service {
                 self.clients
                     .retain(|_, c| c.greeted || c.since.elapsed() < GREETING);
             }
+            // How long the sound had to wait for a request at most.
+            let longest = self.stage.longest();
+            if let Some(sound) = &mut self.stage.sound {
+                sound.held = longest;
+            }
+            self.stage.leave();
             std::thread::sleep(Duration::from_millis(1));
         }
     }
 
-    /// Hear the requests that have come, and keep the longest time one
-    /// held the engine. With a card, they are heard while the ring holds
-    /// more than three quarters of what it can, and the rest wait for the
-    /// next pass:
-    /// the ring is filled in between, so a flood of requests never leaves
-    /// the card without sound. `first` hears one whatever the ring holds,
-    /// so that an engine slower than its card still answers.
-    fn listen(&mut self, rx: &Receiver<Said>, first: bool) {
+    /// Hear the requests that have come, for a while at most: what the
+    /// patch did meanwhile is told in between. The stage is let go after
+    /// each, so that the sound has its turn.
+    fn listen(&mut self, rx: &Receiver<Said>) {
         let pass = Instant::now();
-        let mut heard = 0;
-        let budget = self.sound.as_ref().map(|s| {
-            // A request may take a while: one begun with three quarters of
-            // the ring still to play is let finish.
-            let most = Duration::from_secs_f64(s.format().ahead_ms() * 0.75 / 1000.0);
-            s.buffered().saturating_sub(most)
-        });
-        loop {
-            let over = budget.is_some_and(|budget| pass.elapsed() >= budget);
-            if over && !(first && heard == 0) {
-                break;
+        while pass.elapsed() < LISTENS {
+            if self.press_holds.is_some() && !self.stage.player.sandbox.presses_unbound() {
+                self.press_holds = None;
             }
             // A press takes the inputs its node has once it runs: what is
             // asked after it waits for that run, but for a note, which
             // changes no input and is late if it waits.
             let holds = (self.press_holds).is_some_and(|since| since.elapsed() < PRESS_HOLDS);
-            heard += 1;
-            let began = Instant::now();
             if holds {
                 if let Some((client, line, at)) = self.next_note() {
                     self.line(client, &line, at);
@@ -3719,11 +3722,7 @@ impl Service {
             for line in std::mem::take(&mut self.unsaid) {
                 self.tell_all(&line);
             }
-            // How long one request held the engine: longer than the
-            // latency, and the card hears a gap.
-            if let Some(sound) = &mut self.sound {
-                sound.held = sound.held.max(began.elapsed());
-            }
+            self.stage.leave();
         }
     }
 
@@ -3747,99 +3746,9 @@ impl Service {
         }
     }
 
-    /// Run one audio block and every tick that falls in it. What the
-    /// `ctl.print` nodes read comes back, by node id: a request heard
-    /// before the next block may change the program, and its numbers.
-    fn block(&mut self) -> Vec<(String, oj_core::Blob)> {
-        match &mut self.input {
-            Some(input) => input.take(BLOCK, &mut self.player.sandbox.input),
-            // With no input the `audio.in` nodes hear nothing, not the last
-            // block an input that was let go took.
-            None => {
-                let heard = &mut self.player.sandbox.input;
-                heard.samples.clear();
-                heard.channels = 0;
-            }
-        }
-        let mut printed = Vec::new();
-        self.player.advance(BLOCK, &mut |sandbox, _seconds| {
-            sandbox.probed.clear();
-            sandbox.pictured.clear();
-            printed.append(&mut sandbox.printed);
-        });
-        if !self.player.sandbox.presses_unbound() {
-            self.press_holds = None;
-        }
-        let nodes = &self.player.engine().program().nodes;
-        let named = printed.into_iter();
-        named
-            .map(|(node, blob)| (nodes[node as usize].clone(), blob))
-            .collect()
-    }
-
-    /// Make blocks while the ring to the device has room, and put each on
-    /// it. What the `ctl.print` nodes read comes back. At most one ring of
-    /// blocks is made in a call: an engine slower than the card would
-    /// otherwise always find room, and never hear its clients.
-    ///
-    /// Before each block the requests that came and the messages of MIDI
-    /// devices are taken in, so that a note is in time for the block that
-    /// holds its frame and not one call later.
-    fn play(&mut self, rx: Option<&Receiver<Said>>) -> Vec<(String, oj_core::Blob)> {
-        let mut printed = Vec::new();
-        let most = self.sound.as_ref().map_or(0, |s| s.format().ahead / BLOCK);
-        for _ in 0..most {
-            if !self.sound.as_ref().is_some_and(Sound::room) {
-                break;
-            }
-            if let Some(rx) = rx {
-                self.listen(rx, false);
-                // A request may have moved the patch to another card, whose
-                // ring is full already: the patch waits for room there.
-                if self.stop || !self.sound.as_ref().is_some_and(Sound::room) {
-                    break;
-                }
-            }
-            self.take_midi();
-            printed.extend(self.block());
-            let sandbox = &mut self.player.sandbox;
-            if let Some(sound) = &mut self.sound {
-                sound.push(&sandbox.output, sandbox.channels, BLOCK);
-                // The nodes routed to a device of their own, after the
-                // main output, so that it has its block first.
-                let muted = sound.muted();
-                (self.sides).push(&sandbox.buses, sandbox.channels, BLOCK, muted);
-            }
-            sandbox.output.clear();
-            sandbox.buses.iter_mut().for_each(Vec::clear);
-        }
-        printed
-    }
-
-    /// The frame of the patch that is heard at the moment `at`, with a
-    /// fraction. On a device it is the frame the card plays then; without
-    /// one, the frame the computer's clock says.
-    fn heard(&self, at: Instant) -> f64 {
-        match &self.sound {
-            Some(sound) => sound.heard(at),
-            None => {
-                let since = at.checked_duration_since(self.started).unwrap_or_default();
-                (since.as_secs_f64() * self.rate as f64 - self.dropped as f64).max(0.0)
-            }
-        }
-    }
-
-    /// The frame a note that arrived at `at` is heard at: one latency later,
-    /// which is the frame the block made now will be heard at. Every note
-    /// is late by the same time, so playing is steady.
-    fn due(&self, at: Instant) -> u64 {
-        let ahead = self.sound.as_ref().map_or(0, |s| s.format().ahead);
-        (self.heard(at) + ahead as f64).round() as u64
-    }
-
     /// Open the MIDI devices once the patch has a `midi.in` node.
     fn want_midi(&mut self) {
-        let program = self.player.engine().program();
+        let program = self.stage.player.engine().program();
         if program.kinds.iter().any(|k| k == "midi.in") {
             self.open_midi();
         }
@@ -3848,118 +3757,9 @@ impl Service {
     /// Open the MIDI devices, those here now and those plugged in later:
     /// the system's, or a test's.
     fn open_midi(&mut self) {
-        if self.midi.is_none() {
+        if self.stage.midi.is_none() {
             let make = self.midi_maker.clone();
-            self.midi = Some(Midi::start(make.unwrap_or_else(|| Arc::new(midi::system))));
-        }
-    }
-
-    /// Take in what the MIDI devices played and what changed among them.
-    fn take_midi(&mut self) {
-        let Some(midi) = &mut self.midi else { return };
-        let seen = midi.changes();
-        let notes = &mut self.player.sandbox.notes;
-        if !seen.is_empty() || notes.listed != midi.listed {
-            // The names a `midi.in` node's `name` is looked for in, in the
-            // order the inputs are listed.
-            let open = midi
-                .listed
-                .iter()
-                .filter_map(|d| Some((*d, midi.names.get(d)?.clone())));
-            notes.names = open.collect();
-        }
-        notes.listed.clone_from(&midi.listed);
-        let mut taken = std::mem::take(&mut self.taken);
-        let lost = midi.take(&mut taken);
-        // Mostly nothing came: then nothing is made.
-        if seen.is_empty() && taken.is_empty() && lost.is_empty() {
-            self.taken = taken;
-            return;
-        }
-        let listed = midi.listed.clone();
-        let hears = self.clients.values().any(|c| c.hears);
-        let names = if hears {
-            midi.names.clone()
-        } else {
-            Default::default()
-        };
-        let mut lines = Vec::new();
-        let lost: Vec<(u16, String)> = lost
-            .into_iter()
-            .map(|d| (d, midi.names.get(&d).cloned().unwrap_or_default()))
-            .collect();
-        for change in seen {
-            match change {
-                Seen::Opened(device, name, here) => {
-                    let n = listed
-                        .iter()
-                        .position(|d| *d == device)
-                        .map_or(0, |n| n + 1);
-                    let how = if here { "here" } else { "opened" };
-                    lines.push(format!("midi {how} {n} {}", Const::Text(name)));
-                }
-                Seen::Closed(device, name) => {
-                    // A device pulled out with keys down lets them go.
-                    let now = self.due(Instant::now());
-                    let notes = &mut self.player.sandbox.notes;
-                    notes.let_go(now, To::Device(device), Play::Release, true);
-                    lines.push(format!("midi closed {}", Const::Text(name)));
-                }
-                Seen::Problem(problem) => lines.push(format!("problem {problem}")),
-            }
-        }
-        let mut heard = Vec::new();
-        for (at, message) in taken.drain(..) {
-            let bytes = &message.bytes[..message.len as usize];
-            let Some(play) = Play::from_midi(bytes) else {
-                continue;
-            };
-            if hears {
-                let name = Const::Text(names.get(&message.device).cloned().unwrap_or_default());
-                let hex: Vec<String> = bytes.iter().map(|b| format!("{b:02x}")).collect();
-                heard.push(format!("heard {name} {}", hex.join(" ")));
-            }
-            let frame = self.due(at);
-            if self
-                .player
-                .sandbox
-                .notes
-                .put_arrived(frame, To::Device(message.device), play)
-                .is_err()
-            {
-                continue;
-            }
-            if matches!(play, Play::On(..) | Play::Off(..) | Play::Control(_, 64, _)) {
-                let n = listed.iter().position(|d| *d == message.device);
-                let n = n.map_or(0, |n| n + 1);
-                lines.push(format!("played midi:{n} {}", play.words()));
-            }
-        }
-        self.taken = taken;
-        if !heard.is_empty() {
-            let hearing: Vec<u64> = (self.clients.iter())
-                .filter(|(_, c)| c.hears)
-                .map(|(id, _)| *id)
-                .collect();
-            for (client, line) in hearing
-                .iter()
-                .flat_map(|c| heard.iter().map(move |l| (c, l)))
-            {
-                self.tell(*client, line);
-            }
-        }
-        for (device, name) in lost {
-            // Its ring was full and messages were lost, a note-off maybe:
-            // the keys it holds are let go after what did come.
-            lines.push(format!(
-                "problem the MIDI input {name} sent more than was taken in time: its keys are let go"
-            ));
-            let frame = self.due(Instant::now());
-            let notes = &mut self.player.sandbox.notes;
-            notes.let_go(frame, To::Device(device), Play::Release, true);
-        }
-        for line in lines {
-            self.tell_all(&line);
+            self.stage.midi = Some(Midi::start(make.unwrap_or_else(|| Arc::new(midi::system))));
         }
     }
 
@@ -3983,7 +3783,7 @@ impl Service {
     /// The kind a node runs as: after a merge that does not compile, the
     /// patch may say another.
     fn running_kind(&self, node: &str) -> Option<String> {
-        let program = self.player.engine().program();
+        let program = self.stage.player.engine().program();
         let at = program.nodes.iter().position(|n| n == node)?;
         let step = program.all_steps().find(|s| s.node as usize == at)?;
         Some(program.kinds[step.kind as usize].clone())
@@ -4003,7 +3803,7 @@ impl Service {
             }
         }
         for at in reached {
-            if !self.player.give_event(&at.node, at.input, event) {
+            if !self.stage.player.give_event(&at.node, at.input, event) {
                 return Err(format!(
                     "{} cannot take this now: it is not on the audio clock, or it holds as many as it can until the next block",
                     at.node
@@ -4026,10 +3826,10 @@ impl Service {
         let takes = self.takes(&node).map_err(|e| vec![e])?;
         if takes == Takes::Keyboard {
             let frame = match when {
-                When::Now => self.due(at),
+                When::Now => self.stage.due(at),
                 When::At(frame) => frame,
             };
-            let inbox = &mut self.player.sandbox.notes;
+            let inbox = &mut self.stage.player.sandbox.notes;
             let to = To::Node(node.clone());
             let arrived = when == When::Now;
             inbox
@@ -4044,7 +3844,7 @@ impl Service {
                 // A track sounds the note on its instrument: a person hears
                 // what they draw. Not recorded, not said to others.
                 _ => {
-                    let timeline = &mut self.player.sandbox.timeline;
+                    let timeline = &mut self.stage.player.sandbox.timeline;
                     timeline.audition(&node, event).map_err(|e| vec![e])?;
                     return Ok(Vec::new());
                 }
@@ -4159,7 +3959,7 @@ impl Service {
         const VERBS: [&str; 9] = [
             "play", "continue", "pause", "stop", "seek", "tempo", "meter", "loop", "count",
         ];
-        let transports = &self.player.sandbox.transports;
+        let transports = &self.stage.player.sandbox.transports;
         let nodes: Vec<String> = transports.nodes().map(|(node, _)| node.clone()).collect();
         let (node, rest) = match words {
             [] if nodes.is_empty() => {
@@ -4223,7 +4023,7 @@ impl Service {
                 let command = crate::transport::Command::parse(rest)
                     .ok_or_else(|| vec![format!("expected {USAGE}, not '{}'", rest.join(" "))])?
                     .map_err(|e| vec![e])?;
-                let transports = &mut self.player.sandbox.transports;
+                let transports = &mut self.stage.player.sandbox.transports;
                 transports.ask(&node, command).map_err(|e| vec![e])?;
                 return Ok(Vec::new());
             }
@@ -4238,7 +4038,7 @@ impl Service {
     /// stops the recording. Not an edit: nothing is written but the takes.
     fn record(&mut self, words: &[&str]) -> Result<Vec<String>, Vec<String>> {
         const USAGE: &str = "record [on [punch=<from>-<to>]|off]";
-        let timeline = &mut self.player.sandbox.timeline;
+        let timeline = &mut self.stage.player.sandbox.timeline;
         match words {
             [] => return Ok(vec![record_line(timeline.recording())]),
             ["off"] => timeline.record(false, None),
@@ -4261,7 +4061,7 @@ impl Service {
             }
             _ => return Err(vec![format!("expected {USAGE}, not '{}'", words.join(" "))]),
         }
-        let line = record_line(self.player.sandbox.timeline.recording());
+        let line = record_line(self.stage.player.sandbox.timeline.recording());
         self.tell_all(&line);
         // A pass that `off` ended goes into the song now.
         self.collect_takes();
@@ -4273,7 +4073,7 @@ impl Service {
     /// everyone its ops and `took <track> <clip> <source>`.
     fn collect_takes(&mut self) {
         let mut marks = Vec::new();
-        let timeline = &mut self.player.sandbox.timeline;
+        let timeline = &mut self.stage.player.sandbox.timeline;
         let lost = timeline.drain(&mut marks);
         let stopped = timeline.stopped_recording();
         if stopped {
@@ -4306,7 +4106,7 @@ impl Service {
         let due = self.takes.busy() && self.reached.elapsed() >= TAKE_PROGRESS;
         if due {
             self.reached = Instant::now();
-            for (track, beat) in self.player.sandbox.timeline.progress() {
+            for (track, beat) in self.stage.player.sandbox.timeline.progress() {
                 lines.extend(self.takes.reached(&track, beat));
             }
         }
@@ -4315,8 +4115,8 @@ impl Service {
         let (said, spills) = self.sound_takes.keep(
             &self.patch,
             &mut self.takes,
-            &self.player.sandbox.recorders,
-            self.rate,
+            &self.stage.player.sandbox.recorders,
+            self.stage.rate,
             due,
         );
         lines.extend(said);
@@ -4361,7 +4161,7 @@ impl Service {
         if !std::mem::take(&mut self.sounds_due) && !decoder.busy() {
             return;
         }
-        let problems = decoder.feed(&mut self.player.sandbox.timeline);
+        let problems = decoder.feed(&mut self.stage.player.sandbox.timeline);
         for problem in problems {
             self.tell_all(&format!("problem {problem}"));
         }
@@ -4527,7 +4327,7 @@ impl Service {
                 *known = text;
                 drop(known);
                 let playing = crate::timeline::Song::from_patch(&song);
-                self.player.sandbox.set_song(playing);
+                self.stage.player.sandbox.set_song(playing);
                 self.sounds_due = true;
                 if unseen {
                     self.tell_all("song reloaded");
@@ -4555,7 +4355,7 @@ impl Service {
 
     /// A client left: the keys it holds down are let go now.
     fn let_go(&mut self, down: Vec<(String, u8, u8, u8)>) {
-        let now = self.due(Instant::now());
+        let now = self.stage.due(Instant::now());
         // A key-up with no row lets go of every row's key: once a key.
         let mut keys: Vec<(String, u8, u8)> = Vec::new();
         for (node, channel, key, _) in down {
@@ -4570,7 +4370,7 @@ impl Service {
                 }
                 continue;
             }
-            let notes = &mut self.player.sandbox.notes;
+            let notes = &mut self.stage.player.sandbox.notes;
             // A key that is to go down later, at a frame of its own, comes
             // up after that: a page that left leaves nothing sounding.
             let frame = notes
@@ -4795,8 +4595,8 @@ impl Service {
         client: u64,
         listed: Result<(Vec<sound::Device>, Vec<sound::Device>), String>,
     ) {
-        let playing = self.sound.as_ref().map(Sound::name);
-        let hearing = self.input.as_ref().map(crate::input::Input::name);
+        let playing = self.stage.sound.as_ref().map(Sound::name);
+        let hearing = self.stage.input.as_ref().map(crate::input::Input::name);
         let lines = Self::listed_lines(playing, hearing, listed);
         self.answer_wait(client, |w| matches!(w, Wait::Devices(_)), lines);
     }
@@ -4979,7 +4779,7 @@ impl Service {
                     None => {}
                     Some(Ok(song)) => {
                         let song = crate::timeline::Song::from_patch(&song);
-                        self.player.sandbox.set_song(song);
+                        self.stage.player.sandbox.set_song(song);
                         self.sounds_due = true;
                         self.tell_all("song reloaded");
                     }
@@ -5066,7 +4866,7 @@ impl Service {
                 self.take_allowed(allowed, began);
                 self.take_written(written, began);
                 // The grants may have changed all the same.
-                self.player.sandbox.withhold_revoked();
+                self.stage.player.sandbox.withhold_revoked();
             }
             Said::Kinds(library, mut problems, began, allowed, written) => {
                 self.take_kinds(*library);
@@ -5165,11 +4965,13 @@ impl Service {
     /// build again.
     fn rebuild(&mut self) -> Result<(), Vec<String>> {
         let rebuilt = self.rebuild_plan();
-        self.player.sandbox.withhold_revoked();
+        self.stage.player.sandbox.withhold_revoked();
         rebuilt
     }
 
     fn rebuild_plan(&mut self) -> Result<(), Vec<String>> {
+        // The sound goes on while the patch is compiled.
+        self.stage.leave();
         self.kinds_answer.forget();
         let untrusted = crate::trust::hold(&self.path, &self.patch, &mut self.library);
         if !untrusted.is_empty() {
@@ -5177,11 +4979,22 @@ impl Service {
         }
         let program = compile(&self.patch, &self.specs)
             .map_err(|errors| errors.iter().map(ToString::to_string).collect::<Vec<_>>())?;
+        // Its kinds are read, and compiled where they are new, while the
+        // sound goes on.
+        let looked = self.looker.look(&program, &self.library);
         // The bytes it names in small files are given at once; larger ones
         // are read beside the engine (`restock`).
-        self.player
-            .swap_stocked_within(program, &self.library, &mut self.store, READ_IN_PLACE)
+        self.stage
+            .player
+            .swap_stocked_within(
+                program,
+                &self.library,
+                &looked,
+                &mut self.store,
+                READ_IN_PLACE,
+            )
             .map_err(|e| vec![e])?;
+        self.stage.leave();
         self.running.clone_from(&self.specs);
         self.broken = false;
         crate::plugins::keep(&self.path, &self.patch, &self.library);
@@ -5200,7 +5013,7 @@ impl Service {
         // and checked beside the engine (a photo or a sound can be hundreds
         // of megabytes) and given when they are: meanwhile the inputs that
         // name them are empty, and no job made from them is asked.
-        for hash in self.player.stock_held(&mut self.store) {
+        for hash in self.stage.player.stock_held(&mut self.store) {
             if self.stocking.contains(&hash) {
                 continue;
             }
@@ -5211,7 +5024,7 @@ impl Service {
                     // A small file is read at once (a millisecond or so), so
                     // that a node put in has its bytes from its first run.
                     Some((file, _)) if small_file(&file) => self.store.get(&hash).map(|blob| {
-                        self.player.give(&hash, &blob);
+                        self.stage.player.give(&hash, &blob);
                     }),
                     Some((file, _)) => {
                         if self.stocker.is_none() {
@@ -5223,7 +5036,7 @@ impl Service {
                             continue;
                         }
                         self.store.get(&hash).map(|blob| {
-                            self.player.give(&hash, &blob);
+                            self.stage.player.give(&hash, &blob);
                         })
                     }
                 },
@@ -5253,6 +5066,7 @@ impl Service {
     /// merged like any other.
     fn save_plugin(&mut self, node: &str) -> Result<Vec<String>, Vec<String>> {
         let bytes = self
+            .stage
             .player
             .sandbox
             .plugins
@@ -5269,7 +5083,7 @@ impl Service {
         };
         let held = self.store.held(&hash);
         let undo = self.ops_in_turn(&[format!("set {node}.state {constant}")])?;
-        let plugins = &mut self.player.sandbox.plugins;
+        let plugins = &mut self.stage.player.sandbox.plugins;
         if let (Some(instance), Some(state)) = (plugins.instance(node), held) {
             plugins.holds(node, instance, state);
         }
@@ -5291,7 +5105,7 @@ impl Service {
             match blob {
                 Ok(blob) => {
                     self.store.remember(hash, blob.clone());
-                    self.player.give(&hash, &blob);
+                    self.stage.player.give(&hash, &blob);
                 }
                 Err(lack) => {
                     self.unreadable.insert(hash, lack);
@@ -5443,7 +5257,7 @@ impl Service {
             self.tell_all(&format!("problem {problem}"));
         }
         if let Some(picture) = made {
-            self.player.sandbox.bring(&id, picture.into());
+            self.stage.player.sandbox.bring(&id, picture.into());
         }
         vec![format!("workflow {id}"), "ok".to_string()]
     }
@@ -5465,7 +5279,7 @@ impl Service {
         // What the running program names counts too: a node inside a kind
         // made of a patch may name it.
         let named = crate::blobs::named(&self.patch).contains_key(&hash)
-            || self.player.engine().stored().contains_key(&hash);
+            || self.stage.player.engine().stored().contains_key(&hash);
         let render = self.rendered.contains(&hash);
         if !named && !render && self.history.names(&hash) {
             let dir = crate::history::dir(&self.path);
@@ -5655,8 +5469,8 @@ impl Service {
     /// the patch is in use; then the input's line, when it hears one.
     fn audio_lines(&self) -> Vec<String> {
         let mut lines = vec![self.audio_line()];
-        lines.extend(self.input.as_ref().map(crate::input::Input::describe));
-        lines.extend(self.sides.describe());
+        lines.extend(self.stage.input.as_ref().map(crate::input::Input::describe));
+        lines.extend(self.stage.sides.describe());
         lines
     }
 
@@ -5669,7 +5483,7 @@ impl Service {
     /// that makes the sound is run ahead of other programs
     /// ([`oj_wire::first`]).
     fn audio_line(&self) -> String {
-        let sandbox = &self.player.sandbox;
+        let sandbox = &self.stage.player.sandbox;
         let rolling = sandbox
             .transports
             .nodes()
@@ -5680,15 +5494,18 @@ impl Service {
                 )
             })
             .count();
-        let (said, sounding) = match &self.sound {
-            Some(sound) => (sound.describe(), sound.sounding() || self.sides.sounding()),
+        let (said, sounding) = match &self.stage.sound {
+            Some(sound) => (
+                sound.describe(),
+                sound.sounding() || self.stage.sides.sounding(),
+            ),
             None => ("audio off".to_string(), false),
         };
         format!(
             "{said} sounding={} recording={} rolling={rolling} first={}",
             if sounding { "yes" } else { "no" },
             sandbox.recorders.recording(),
-            if first::have_come() { "yes" } else { "no" },
+            if self.stage.first { "yes" } else { "no" },
         )
     }
 
@@ -5744,18 +5561,22 @@ impl Service {
     /// buses of the side devices that are open. Cheap when nothing changed.
     fn follow_main(&mut self) {
         // Borrowed, not made: this runs each turn while a node is routed.
-        let main = self.sound.as_ref().map(|sound| {
+        let stage = &mut *self.stage;
+        let main = stage.sound.as_ref().map(|sound| {
             let name = sound.device();
             // A stand-in keeps the place of the device it names.
             name.strip_suffix(" (away)").unwrap_or(name)
         });
-        let (latency_ms, period) = self.sound.as_ref().map_or((sound::LATENCY_MS, 0), |sound| {
-            (sound.settings().latency_ms, sound.format().period)
-        });
-        self.sides.follow_main(main, self.rate, latency_ms, period);
-        if self.sides.take_placed() {
-            let (routes, buses) = self.sides.buses();
-            self.player.sandbox.route(routes, buses);
+        let (latency_ms, period) = stage
+            .sound
+            .as_ref()
+            .map_or((sound::LATENCY_MS, 0), |sound| {
+                (sound.settings().latency_ms, sound.format().period)
+            });
+        (stage.sides).follow_main(main, stage.rate, latency_ms, period);
+        if stage.sides.take_placed() {
+            let (routes, buses) = stage.sides.buses();
+            stage.player.sandbox.route(routes, buses);
         }
     }
 
@@ -5764,7 +5585,7 @@ impl Service {
     /// the main output. Only on this computer: it is written down beside
     /// the live nodes, never in the patch, and a linked page cannot ask it.
     fn route(&mut self, node: &str, device: &str) -> Result<Vec<String>, Vec<String>> {
-        if self.sound.is_none() {
+        if self.stage.sound.is_none() {
             return Err(vec![
                 "nothing is played: serve the patch with --play or --device to choose where"
                     .to_string(),
@@ -5789,13 +5610,13 @@ impl Service {
         // Where the main output plays now, as nothing follows it in turn
         // while no node is routed.
         self.follow_main();
-        let changed = self.sides.set(node, device);
+        let changed = self.stage.sides.set(node, device);
         if changed {
             self.follow_main();
         }
         // Written down each time it is asked, also when it is as it was: a
         // write that failed is made again when the route is asked again.
-        let routes: Vec<(String, String)> = (self.sides.routes().iter())
+        let routes: Vec<(String, String)> = (self.stage.sides.routes().iter())
             .map(|(node, device)| (node.clone(), device.clone()))
             .collect();
         if self.routes_writes.is_none() {
@@ -5825,7 +5646,7 @@ impl Service {
     fn change_audio(&mut self, what: &str, value: &str) -> Result<Vec<String>, Vec<String>> {
         if what == "input" {
             let name = crate::sound::unquote(value);
-            let latency_ms = match (&self.sound, &self.input) {
+            let latency_ms = match (&self.stage.sound, &self.stage.input) {
                 (Some(sound), _) => sound.settings().latency_ms,
                 (None, Some(input)) => input.settings().latency_ms,
                 (None, None) => crate::sound::LATENCY_MS,
@@ -5837,7 +5658,7 @@ impl Service {
             });
             return self.change_input(wanted);
         }
-        let Some(sound) = &self.sound else {
+        let Some(sound) = &self.stage.sound else {
             return Err(vec![
                 "nothing is played: serve the patch with --play or --device to choose where"
                     .to_string(),
@@ -5880,7 +5701,7 @@ impl Service {
                 settings.latency_ms = ms;
             }
         }
-        let rate = self.rate;
+        let rate = self.stage.rate;
         // The rate stays what it is unless it is asked for; a device that
         // cannot play at it is opened at its own rate instead, unless the
         // rate is what was asked for.
@@ -5920,7 +5741,7 @@ impl Service {
         // At a new rate the input is opened again, and started, before
         // anything is let go; at the same rate it is kept, with what it
         // has read, a file's place in it too.
-        let new_input = match (&self.input, rate_changes) {
+        let new_input = match (&self.stage.input, rate_changes) {
             (Some(input), true) => {
                 let mut wanted = input.settings().clone();
                 wanted.latency_ms = latency_ms;
@@ -5935,6 +5756,7 @@ impl Service {
             _ => None,
         };
         let sound = self
+            .stage
             .sound
             .as_mut()
             .expect("there is a card, as checked above");
@@ -5954,18 +5776,18 @@ impl Service {
             return Err(vec![why, back]);
         }
         if rate_changes {
-            self.rate = format.rate;
-            self.player.set_sample_rate(format.rate);
-            self.player.sandbox.recorders.set_rate(format.rate);
+            self.stage.rate = format.rate;
+            self.stage.player.set_sample_rate(format.rate);
+            self.stage.player.sandbox.recorders.set_rate(format.rate);
         }
         match new_input {
             Some(opened) => {
-                if let Some(mut was) = self.input.replace(opened) {
+                if let Some(mut was) = self.stage.input.replace(opened) {
                     let _ = was.stop();
                 }
             }
             None => {
-                if let Some(input) = &mut self.input {
+                if let Some(input) = &mut self.stage.input {
                     input.follow_output(format.period, steady, latency_ms);
                 }
             }
@@ -5973,7 +5795,7 @@ impl Service {
         // The routes follow the new card before its ring is filled: a node
         // routed to the old one, heard in its mix, goes to a side device of
         // its own now, and is not heard on the new card for one ring.
-        if self.sides.in_use() {
+        if self.stage.sides.in_use() {
             self.follow_main();
         }
         self.fill_started(before);
@@ -5987,8 +5809,8 @@ impl Service {
     /// Fill the ring of a card that was started before it was, and forget
     /// the silence it played meanwhile: `before` is what it had counted.
     fn fill_started(&mut self, before: [u64; 4]) {
-        self.play(None);
-        if let Some(sound) = &mut self.sound {
+        self.stage.fill();
+        if let Some(sound) = &mut self.stage.sound {
             sound.restore_counts(before);
         }
     }
@@ -6007,22 +5829,23 @@ impl Service {
         &mut self,
         wanted: Option<crate::input::Settings>,
     ) -> Result<Vec<String>, Vec<String>> {
-        let period = self.sound.as_ref().map_or(0, |s| s.format().period);
+        let period = self.stage.sound.as_ref().map_or(0, |s| s.format().period);
         let steady = self
+            .stage
             .sound
             .as_ref()
             .is_none_or(|s| s.settings().device.as_deref() == Some(crate::sound::NULL));
         let mut opened = match &wanted {
             Some(wanted) => {
-                let mut input =
-                    crate::input::Input::open(wanted, self.rate, period).map_err(|e| vec![e])?;
+                let mut input = crate::input::Input::open(wanted, self.stage.rate, period)
+                    .map_err(|e| vec![e])?;
                 input.one_clock(steady).map_err(|e| vec![e])?;
                 input.start().map_err(|e| vec![e])?;
                 Some(input)
             }
             None => None,
         };
-        std::mem::swap(&mut self.input, &mut opened);
+        std::mem::swap(&mut self.stage.input, &mut opened);
         if let Some(mut was) = opened {
             let _ = was.stop();
         }
@@ -6034,12 +5857,12 @@ impl Service {
     /// take is being recorded, which is at one rate, nor while a transport
     /// rolls, which would start again from its beginning.
     fn may_change_rate(&self, to: u32) -> Result<(), Vec<String>> {
-        let sandbox = &self.player.sandbox;
+        let sandbox = &self.stage.player.sandbox;
         let recording = sandbox.recorders.recording();
         if recording > 0 {
             return Err(vec![format!(
                 "{recording} takes are being recorded at {} Hz: the rate changes to {to} Hz once they end",
-                self.rate
+                self.stage.rate
             )]);
         }
         let rolling = sandbox.transports.nodes().find(|(_, t)| {
@@ -6063,7 +5886,7 @@ impl Service {
     /// either, a stand-in takes its place at that rate, and it is looked
     /// for every second. Says what plays now.
     fn play_on(&mut self, old: crate::sound::Replaced, halted: Result<(), String>) -> String {
-        let Some(sound) = self.sound.as_mut() else {
+        let Some(sound) = self.stage.sound.as_mut() else {
             return "nothing plays".to_string();
         };
         let name = old.sink.name().to_string();
@@ -6119,7 +5942,7 @@ impl Service {
                     | "inside"
             )
         );
-        let latched = edit.then(|| self.player.sandbox.latched.clone());
+        let latched = edit.then(|| self.stage.player.sandbox.latched.clone());
         let answer: Result<Vec<String>, Vec<String>> = match words.as_slice() {
             [] => return,
             ["bye"] => return self.drop_client(client),
@@ -6130,19 +5953,19 @@ impl Service {
             ["fire", port, value] => self.fire(port, value),
             ["time"] => Ok(vec![format!(
                 "time {} {} {}",
-                self.heard(at).floor() as u64,
-                self.player.done(),
-                self.rate
+                self.stage.heard(at).floor() as u64,
+                self.stage.player.done(),
+                self.stage.rate
             )]),
             ["notes"] => {
                 self.open_midi();
-                let counts = self.player.sandbox.notes.counts();
-                let ms = counts.most_late as f64 * 1000.0 / self.rate as f64;
+                let counts = self.stage.player.sandbox.notes.counts();
+                let ms = counts.most_late as f64 * 1000.0 / self.stage.rate as f64;
                 let mut lines = vec![format!(
                     "notes taken={} late={} most_late_ms={ms:.1} waiting={}",
                     counts.taken, counts.late, counts.waiting
                 )];
-                if let Some(midi) = &self.midi {
+                if let Some(midi) = &self.stage.midi {
                     for (n, device) in midi.listed.iter().enumerate() {
                         let name = midi.names.get(device).cloned();
                         let name = name.unwrap_or_else(|| "(not open)".into());
@@ -6238,7 +6061,7 @@ impl Service {
                 )]),
             },
             ["jobs"] => {
-                let sandbox = &self.player.sandbox;
+                let sandbox = &self.stage.player.sandbox;
                 let mut lines = Vec::new();
                 for (node, running) in sandbox.jobs_running() {
                     let Some((amount, word)) = running else {
@@ -6301,7 +6124,7 @@ impl Service {
             }
             ["audio", word @ ("mute" | "unmute")] => {
                 let muted = *word == "mute";
-                match self.sound.as_mut().map(|sound| sound.mute(muted)) {
+                match self.stage.sound.as_mut().map(|sound| sound.mute(muted)) {
                     None => Err(vec![
                         "nothing is played: serve the patch with --play or --device".to_string(),
                     ]),
@@ -6320,8 +6143,8 @@ impl Service {
             ["videos"] => Ok(self.video_lines()),
             ["comfyui", "page"] => self.comfyui_page(),
             ["plugins"] => {
-                let mut lines = self.player.sandbox.plugins.report();
-                lines.push(format!("latency {}", self.player.latency()));
+                let mut lines = self.stage.player.sandbox.plugins.report();
+                lines.push(format!("latency {}", self.stage.player.latency()));
                 Ok(lines)
             }
             ["restart", node] => {
@@ -6329,7 +6152,7 @@ impl Service {
                 // that still runs.
                 let late = self.finish_states(Instant::now() + RATE_STATES_PATIENCE);
                 self.say_unkept(late);
-                let plugins = &mut self.player.sandbox.plugins;
+                let plugins = &mut self.stage.player.sandbox.plugins;
                 plugins
                     .restart(node)
                     .map(|()| Vec::new())
@@ -6348,7 +6171,7 @@ impl Service {
                 self.here(client, rest.trim(), at)
             }
             ["who"] => Ok(self.who(client)),
-            ["learn", node] => match self.player.sandbox.plugins.plugin_of(node) {
+            ["learn", node] => match self.stage.player.sandbox.plugins.plugin_of(node) {
                 Some(_) => {
                     self.learning.insert(node.to_string());
                     Ok(vec![format!("learning {node}")])
@@ -6362,7 +6185,7 @@ impl Service {
                     // Every client stops showing it waiting, as `learned` does.
                     self.tell_all(&format!("unlearned {node}"));
                     Ok(vec![format!("learning {node} off")])
-                } else if self.player.sandbox.plugins.plugin_of(node).is_some() {
+                } else if self.stage.player.sandbox.plugins.plugin_of(node).is_some() {
                     Ok(vec![format!("learning {node} already off")])
                 } else {
                     Err(vec![format!("node '{node}' is not a plugin")])
@@ -6649,13 +6472,13 @@ impl Service {
         // only the tracks the ops touched are worked out again.
         let playing = match (&changed.touched, unseen) {
             (Some((before, after)), false) => {
-                let mut playing = self.player.sandbox.song().clone();
+                let mut playing = self.stage.player.sandbox.song().clone();
                 playing.update(&song, before, after);
                 playing
             }
             _ => crate::timeline::Song::from_patch(&song),
         };
-        self.player.sandbox.set_song(playing);
+        self.stage.player.sandbox.set_song(playing);
         self.sounds_due = true;
         if unseen {
             self.tell_all("song reloaded");
@@ -7030,6 +6853,8 @@ impl Service {
             }
             still = reasons;
         }
+        // And while the file is written.
+        self.stage.leave();
         let mut known = self.text.lock().unwrap_or_else(|e| e.into_inner());
         let mut text = known.clone();
         for op in &parsed {
@@ -7637,7 +7462,11 @@ impl Service {
     /// (`cancel <node>`): its worker is ended, the node keeps its outputs,
     /// and everyone hears `job <node> stopped`.
     fn cancel_job(&mut self, node: &str) -> Result<Vec<String>, Vec<String>> {
-        self.player.sandbox.cancel_job(node).map_err(|e| vec![e])?;
+        self.stage
+            .player
+            .sandbox
+            .cancel_job(node)
+            .map_err(|e| vec![e])?;
         self.take_job_news();
         Ok(Vec::new())
     }
@@ -7713,7 +7542,7 @@ impl Service {
             ));
         }
         let now = Instant::now();
-        for news in std::mem::take(&mut self.player.sandbox.job_news) {
+        for news in std::mem::take(&mut self.stage.player.sandbox.job_news) {
             match news {
                 JobNews::Waiting { node, waits } => {
                     let why = match waits {
@@ -7748,7 +7577,7 @@ impl Service {
                 JobNews::Preview { node, picture } => {
                     // An edit can remove the node between blocks, before
                     // its queued news reaches the clients.
-                    let latest = self.player.sandbox.previews.get(&node);
+                    let latest = self.stage.player.sandbox.previews.get(&node);
                     if latest.is_some_and(|p| oj_core::Blob::ptr_eq(&p.bytes, &picture.bytes)) {
                         self.tell_all(&format!("job {node} preview {}", preview_name(&picture)));
                     }
@@ -7810,7 +7639,7 @@ impl Service {
     /// job below the node: nothing to make, answered at once); refused at
     /// once for a node that is not there or not allowed yet.
     fn press(&mut self, client: u64, node: &str) -> Result<bool, Vec<String>> {
-        let jobs = self.player.sandbox.press(node).map_err(|e| vec![e])?;
+        let jobs = self.stage.player.sandbox.press(node).map_err(|e| vec![e])?;
         if jobs.is_empty() {
             return Ok(false);
         }
@@ -7840,8 +7669,8 @@ impl Service {
     /// refused.
     fn answer_presses(&mut self) {
         use crate::sandbox::Pressed;
-        self.player.sandbox.presses_late(PRESS_PATIENCE);
-        let came = std::mem::take(&mut self.player.sandbox.pressed);
+        self.stage.player.sandbox.presses_late(PRESS_PATIENCE);
+        let came = std::mem::take(&mut self.stage.player.sandbox.pressed);
         for (node, what) in came {
             for (_, _, jobs, _) in &mut self.pressing {
                 for (job, said) in jobs.iter_mut() {
@@ -7906,7 +7735,11 @@ impl Service {
     /// be written down (it holds while the patch is served, and is asked
     /// again to keep it past a restart).
     fn latch(&mut self, client: u64, node: &str, on: bool) -> Result<(), Vec<String>> {
-        self.player.sandbox.latch(node, on).map_err(|e| vec![e])?;
+        self.stage
+            .player
+            .sandbox
+            .latch(node, on)
+            .map_err(|e| vec![e])?;
         // Everyone else hears it as news at once.
         let word = if on { "on" } else { "off" };
         let line = format!("live {node} {word}");
@@ -7956,13 +7789,13 @@ impl Service {
     fn latched_after_edit(&mut self, before: std::collections::HashSet<String>, kept: bool) {
         if !kept {
             let here: std::collections::HashSet<&String> =
-                self.player.engine().program().nodes.iter().collect();
+                self.stage.player.engine().program().nodes.iter().collect();
             let back: Vec<String> = before.into_iter().filter(|n| here.contains(n)).collect();
-            self.player.sandbox.latched.extend(back);
+            self.stage.player.sandbox.latched.extend(back);
             return;
         }
         let mut gone: Vec<String> = before
-            .difference(&self.player.sandbox.latched)
+            .difference(&self.stage.player.sandbox.latched)
             .cloned()
             .collect();
         gone.sort();
@@ -8002,7 +7835,7 @@ impl Service {
         output_slot(
             &self.patch,
             &self.running,
-            self.player.engine().program(),
+            self.stage.player.engine().program(),
             port,
         )
     }
@@ -8023,7 +7856,7 @@ impl Service {
         };
         // A picture a job showed or a result of this patch holds, by hash.
         let hash = crate::hash::parse_hex(port);
-        let previews = &self.player.sandbox.previews;
+        let previews = &self.stage.player.sandbox.previews;
         let preview = hash.and_then(|hash| previews.values().find(|p| p.hash() == &hash));
         let result = hash.filter(|_| preview.is_none());
         let picture = if let Some(hash) = result {
@@ -8041,7 +7874,7 @@ impl Service {
             if ty != "picture" {
                 return Err(vec![format!("{port} has the type '{ty}', not picture")]);
             }
-            self.player.engine().blob(slot).cloned()
+            self.stage.player.engine().blob(slot).cloned()
         };
         let blob = picture.as_deref().unwrap_or_default();
         let (width, height) = crate::sandbox::picture_size(blob)
@@ -8083,7 +7916,7 @@ impl Service {
     /// cannot wait for.
     fn hash_of(&mut self, client: u64, port: &str) -> Result<Option<String>, Vec<String>> {
         let Output { slot, ty, .. } = self.output(port)?;
-        let engine = self.player.engine();
+        let engine = self.stage.player.engine();
         let Some(blob) = engine.blob(slot) else {
             return Err(vec![format!("{port} has the type '{ty}', not bytes")]);
         };
@@ -8119,10 +7952,10 @@ impl Service {
         let Output { slot, ty, node, at } = self.output(port)?;
         let refuse = |why: String| vec![why];
         if matches!(slot, Slot::Stream(_) | Slot::Event(_)) {
-            let heard = self.player.listen(node, at, ty == "note");
+            let heard = self.stage.player.listen(node, at, ty == "note");
             return heard.ok_or_else(|| refuse(format!("{port} is not on the audio clock")));
         }
-        let engine = self.player.engine();
+        let engine = self.stage.player.engine();
         Ok(match (slot, ty.as_str()) {
             (slot @ Slot::Value(_), _) => engine.value(slot).unwrap_or(0.0).to_string(),
             (slot @ Slot::Colour(_), _) => {
