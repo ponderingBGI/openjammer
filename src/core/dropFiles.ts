@@ -7,16 +7,19 @@
  * One way in for every file: its bytes are kept beside the patch (a sound as a
  * WAV the kinds read) and the node's input names them; a ComfyUI workflow is a
  * node of its own. Files dropped together are one step of undo per add-on.
- * A patch (`dropPatch.ts`) asks once for all it needs.
+ * A patch (`dropPatch.ts`) asks once for all it needs. A plugin (`dropPlugin.ts`)
+ * is installed by the desktop app, which asks in the system's own dialog.
  */
 
 import { toast } from 'sonner';
 import { create } from 'zustand';
+import { openAsk } from '../components/Ask/openAsk';
 import { showWhole } from '../components/Canvas/showWhole';
 import type { Position } from '../engine/types';
 import { useCanvasNavigationStore } from '../store/canvasNavigationStore';
 import { useGraphStore } from '../store/graphStore';
 import { droppedFiles } from '../utils/droppedFiles';
+import { stepBackForCard } from '../utils/stepBack';
 import { addAddon, openerOf, setAlways, type Opener } from './addons';
 import type { CoreGraphBinding } from './coreGraph';
 import { BLOB_MAX, blobName, sha256Hex } from './coreLive';
@@ -25,8 +28,10 @@ import { useCoreRuntime } from './coreRuntime';
 import { asWav, WAV_KINDS } from './coreSamples';
 import { inWebCore } from './coreSwitch';
 import { importWorkflow, OPENS_WORKFLOW } from './coreWorkflows';
-import { findPlugins, scanPlugins } from './corePlugins';
+import { findPlugins } from './corePlugins';
+import { tauriBridge } from './desktopBridge';
 import { needsOf, patchesIn, placePatch, type DroppedPatch } from './dropPatch';
+import { installPlugin, pluginsIn, type DroppedPlugin } from './dropPlugin';
 import { addNodeLines } from './projection';
 import { splitRef, type Addon } from './protocol';
 import { PHOTO_KIND } from './pictureRefs';
@@ -94,21 +99,38 @@ async function becomes(binding: CoreGraphBinding, file: File, into: string): Pro
     if (typeof made === 'string') return { why: made };
     const hash = await sha256Hex(made.bytes);
     const kept = await binding.session.keepBlob(hash, made.bytes);
-    return kept.ok ? { kind, set: ` ${port}=blob:${hash}:${made.name}` } : { why: kept.reasons[0] ?? 'the engine did not keep it' };
+    return kept.ok ? { kind, set: `${port}=blob:${hash}:${made.name}` } : { why: kept.reasons[0] ?? 'the engine did not keep it' };
 }
 
 /** Choose what was just made, unless the canvas shows another level by now. */
 function choose(ids: readonly string[], holder: string | null) {
-    if (useCanvasNavigationStore.getState().currentViewNodeId === holder) useGraphStore.setState({ selectedNodeIds: new Set(ids), selectedConnectionIds: new Set() });
+    if (useCanvasNavigationStore.getState().currentViewNodeId !== holder) return;
+    useGraphStore.setState({ selectedNodeIds: new Set(ids), selectedConnectionIds: new Set() });
+}
+
+/** Put nodes under one another on the canvas, as one step of undo, and choose them. */
+async function nodes(binding: CoreGraphBinding, wanted: ReadonlyArray<{ kind: string; set?: string }>, label: string, at: Position, holder: string | null): Promise<{ ids: string[] } | { why: string }> {
+    let ids: string[] = [];
+    const result = await binding.applyEdit((model, claimed) => {
+        const reserved = new Set(claimed);
+        ids = [];
+        return wanted.flatMap(({ kind, set }, n) => {
+            const { id, lines } = addNodeLines(model, kind, { x: at.x, y: at.y + n * STEP }, new Map(), reserved);
+            if (set) lines[0] += ` ${set}`;
+            reserved.add(id);
+            ids.push(holder ? `${holder}/${id}` : id);
+            return lines;
+        });
+    }, label, { holder });
+    if (!result.ok) return { why: result.reasons[0] ?? 'the engine refused it' };
+    choose(ids, holder);
+    // They stand under one another: with the last, all are in sight.
+    if (useCanvasNavigationStore.getState().currentViewNodeId === holder) stepBackForCard(ids.at(-1)!);
+    return { ids };
 }
 
 /** Make a node for each file, as one step of undo, and choose them. Returns the files not taken, with why. */
 async function place(binding: CoreGraphBinding, files: readonly File[], opener: Opener, at: Position, holder: string | null): Promise<NotTaken[]> {
-    // A plugin file is not a node's bytes: with its format on, the engine looks for what is installed.
-    if (opener.opens.into === 'plugin') {
-        await scanPlugins();
-        return [];
-    }
     const failed: NotTaken[] = [];
     const taken: Array<Becomes & { file: File }> = [];
     for (const file of files) {
@@ -117,21 +139,9 @@ async function place(binding: CoreGraphBinding, files: readonly File[], opener: 
         else failed.push({ file, why: one.why });
     }
     if (!taken.length) return failed;
-    let ids: string[] = [];
-    const result = await binding.applyEdit((model, claimed) => {
-        const reserved = new Set(claimed);
-        ids = [];
-        return taken.flatMap(({ kind, set }, n) => {
-            const { id, lines } = addNodeLines(model, kind, { x: at.x, y: at.y + n * STEP }, new Map(), reserved);
-            lines[0] += set;
-            reserved.add(id);
-            ids.push(holder ? `${holder}/${id}` : id);
-            return lines;
-        });
-    }, taken.length === 1 ? `Add ${taken[0]!.file.name}` : `Add ${taken.length} files`, { holder });
-    if (!result.ok) return [...failed, ...taken.map(({ file }) => ({ file, why: result.reasons[0] ?? 'the engine refused it' }))];
-    choose(ids, holder);
-    if (opener.opens.into === OPENS_WORKFLOW) askPromptFocus(ids[0]!);
+    const made = await nodes(binding, taken, taken.length === 1 ? `Add ${taken[0]!.file.name}` : `Add ${taken.length} files`, at, holder);
+    if ('why' in made) return [...failed, ...taken.map(({ file }) => ({ file, why: made.why }))];
+    if (opener.opens.into === OPENS_WORKFLOW) askPromptFocus(made.ids[0]!);
     return failed;
 }
 
@@ -177,6 +187,30 @@ function patchTogether(dropped: DroppedPatch, addons: readonly Addon[], binding:
     };
 }
 
+function pluginTogether(plugin: DroppedPlugin): Together {
+    const { file } = plugin;
+    return {
+        files: [file],
+        rows: 1,
+        needs: [],
+        not: inWebCore() || !tauriBridge() ? { state: 'desktop' } : undefined,
+        place: async (binding, at, holder) => {
+            // The system asks; meanwhile it stands where it was let go.
+            const waits = put({ files: [file], needs: [], place: nothing, at, holder, state: 'adding' });
+            const kinds = await installPlugin(binding, plugin);
+            dismissAsk(waits.id);
+            if ('why' in kinds) return [{ file, why: kinds.why }];
+            if (kinds.length === 1) {
+                const made = await nodes(binding, [{ kind: kinds[0]!.id }], `Add ${file.name}`, at, holder);
+                return 'why' in made ? [{ file, why: made.why }] : [];
+            }
+            // One file with many in it: the person picks among them where it was let go.
+            if (kinds.length && useCanvasNavigationStore.getState().currentViewNodeId === holder) openAsk({ at, words: kinds[0]!.plugin?.vendor });
+            return [];
+        },
+    };
+}
+
 /** Files, or what a drag let go, on the canvas at a place, at the level it showed then. */
 export async function dropFiles(source: DataTransfer | readonly File[], at: Position, holder: string | null): Promise<void> {
     const binding = useCoreRuntime.getState().binding;
@@ -185,8 +219,9 @@ export async function dropFiles(source: DataTransfer | readonly File[], at: Posi
     // The state as the engine has it now, not as a page last heard it.
     const said = await binding.session.addons().catch((error: Error) => error);
     if (said instanceof Error) return sayFailed(dropped.map(({ file }) => ({ file, why: said.message })), at, holder);
-    const { patches, rest } = await patchesIn(dropped);
-    const groups: Together[] = patches.map((patch) => patchTogether(patch, said.addons, binding));
+    const { patches, rest: others } = await patchesIn(dropped);
+    const { plugins, rest } = pluginsIn(others, said.addons);
+    const groups: Together[] = [...patches.map((patch) => patchTogether(patch, said.addons, binding)), ...plugins.map(pluginTogether)];
     const byInput = new Map<string, Together>();
     for (const file of rest) {
         const opener = await openerOf(file, said.addons);

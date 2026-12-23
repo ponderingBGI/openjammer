@@ -70,7 +70,7 @@ async function groupsOf(patch: CoreDoc, beside: (path: string) => File | undefin
 }
 
 /** The patches among dropped files, and the files that belong to none. */
-export async function patchesIn(dropped: readonly Dropped[]): Promise<{ patches: DroppedPatch[]; rest: File[] }> {
+export async function patchesIn(dropped: readonly Dropped[]): Promise<{ patches: DroppedPatch[]; rest: Dropped[] }> {
     const at = new Map(dropped.map(({ path, file }) => [path, file]));
     const patches: DroppedPatch[] = [];
     /** The folders a patch came in, and the files that go with one: all of these are the patch's. */
@@ -92,7 +92,7 @@ export async function patchesIn(dropped: readonly Dropped[]): Promise<{ patches:
         if (home) homes.push(home);
         for (const more of ['', '.layout', '.song']) taken.add(path + more);
     }
-    return { patches, rest: dropped.filter(({ path }) => !taken.has(path) && !homes.some((home) => path.startsWith(home))).map(({ file }) => file) };
+    return { patches, rest: dropped.filter(({ path }) => !taken.has(path) && !homes.some((home) => path.startsWith(home))) };
 }
 
 /** What a patch needs that is not here: add-ons that are not on, plugins not found yet, and kinds nothing here has. */

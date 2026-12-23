@@ -788,33 +788,63 @@ pub fn standard_dirs() -> Vec<PathBuf> {
             dirs.extend(std::env::split_paths(&list));
         }
     }
-    let home = std::env::var_os("HOME").map(PathBuf::from);
-    if cfg!(target_os = "macos") {
-        for folder in ["CLAP", "VST3", "Components"] {
-            if let Some(home) = &home {
-                dirs.push(home.join("Library/Audio/Plug-Ins").join(folder));
-            }
-            dirs.push(Path::new("/Library/Audio/Plug-Ins").join(folder));
-        }
-    } else if cfg!(windows) {
-        for folder in ["CLAP", "VST3"] {
+    for format in FORMATS {
+        let own = own_dir(format);
+        if cfg!(target_os = "macos") {
+            dirs.extend(own);
+            dirs.push(Path::new("/Library/Audio/Plug-Ins").join(mac_folder(format)));
+        } else if format == "au" {
+            continue;
+        } else if cfg!(windows) {
             if let Some(common) = std::env::var_os("COMMONPROGRAMFILES") {
-                dirs.push(Path::new(&common).join(folder));
+                dirs.push(Path::new(&common).join(format.to_uppercase()));
             }
-            if let Some(local) = std::env::var_os("LOCALAPPDATA") {
-                dirs.push(Path::new(&local).join("Programs/Common").join(folder));
-            }
-        }
-    } else {
-        for folder in ["clap", "vst3"] {
-            if let Some(home) = &home {
-                dirs.push(home.join(format!(".{folder}")));
-            }
-            dirs.push(Path::new("/usr/lib").join(folder));
-            dirs.push(Path::new("/usr/local/lib").join(folder));
+            dirs.extend(own);
+        } else {
+            dirs.extend(own);
+            dirs.push(Path::new("/usr/lib").join(format));
+            dirs.push(Path::new("/usr/local/lib").join(format));
         }
     }
     dirs
+}
+
+/// What macOS calls the folder of a format's plugins.
+fn mac_folder(format: &str) -> String {
+    match format {
+        "au" => "Components".to_string(),
+        _ => format.to_uppercase(),
+    }
+}
+
+/// The folder of the person's own plugins of a format, which needs no
+/// administrator: `None` when this system has none.
+fn own_dir(format: &str) -> Option<PathBuf> {
+    let home = || std::env::var_os("HOME").map(PathBuf::from);
+    if cfg!(target_os = "macos") {
+        Some(
+            home()?
+                .join("Library/Audio/Plug-Ins")
+                .join(mac_folder(format)),
+        )
+    } else if format == "au" {
+        None
+    } else if cfg!(windows) {
+        let local = PathBuf::from(std::env::var_os("LOCALAPPDATA")?);
+        Some(local.join("Programs/Common").join(format.to_uppercase()))
+    } else {
+        Some(home()?.join(format!(".{format}")))
+    }
+}
+
+/// Where a plugin of a format is installed: the first folder of
+/// `OJ_CLAP_DIRS` when it is set, since a scan then looks nowhere else, or
+/// the person's own ([`own_dir`]).
+pub(crate) fn install_dir(format: &str) -> Option<PathBuf> {
+    match std::env::var_os("OJ_CLAP_DIRS") {
+        Some(only) => std::env::split_paths(&only).next(),
+        None => own_dir(format),
+    }
 }
 
 /// The file name ending of a plugin of `format`: `.clap`, `.vst3`, or on
@@ -830,9 +860,15 @@ fn ending(format: &str) -> Option<&'static str> {
 }
 
 /// Whether a file's name ends as a plugin of `format` does.
-fn is_of(file: &Path, format: &str) -> bool {
+pub(crate) fn is_of(file: &Path, format: &str) -> bool {
     let has = file.extension().zip(ending(format));
     has.is_some_and(|(has, ending)| has.eq_ignore_ascii_case(ending))
+}
+
+/// Whether this is a plugin of `format` as this system has them: a CLAP is
+/// a bundle on macOS alone, so elsewhere a folder of that name holds one.
+fn is_plugin(file: &Path, format: &str) -> bool {
+    is_of(file, format) && (format != "clap" || cfg!(target_os = "macos") || !file.is_dir())
 }
 
 /// The formats the host program hosts, as it says (`oj-plughost formats`).
@@ -882,7 +918,12 @@ fn candidates(
     }
     paths.sort();
     for path in paths {
-        if formats.iter().any(|f| is_of(&path, f)) {
+        // One being installed is found once it is whole.
+        let staged = path.file_name().map(|n| n.to_string_lossy().into_owned());
+        if staged.is_some_and(|name| name.starts_with(crate::install::STAGE)) {
+            continue;
+        }
+        if formats.iter().any(|f| is_plugin(&path, f)) {
             out.push(path.canonicalize().unwrap_or(path));
         } else if path.is_dir() && depth < 4 {
             candidates(&path, formats, depth + 1, out, unread);
@@ -1234,25 +1275,8 @@ fn ended(status: &std::process::ExitStatus) -> String {
     }
 }
 
-/// Scan `dirs` for plugins and write what is found into the index `index`.
-/// A file that did not change since it was last probed is not probed again,
-/// and one that failed is not tried again until it changes.
-pub fn scan(dirs: &[PathBuf], index: &Path, host: &Path) -> Result<Scanned, String> {
-    scan_retrying(dirs, index, host, &FORMATS, &|_| false)
-}
-
-/// [`scan`], probing again the files that were left out for which `retry`
-/// is true, though they did not change: a person who fixed what made a
-/// plugin fail (a library it needed, a licence) says to try it again. Only
-/// plugins of the formats in `only` are looked for; what is known of the
-/// others stays as it is.
-pub fn scan_retrying(
-    dirs: &[PathBuf],
-    index: &Path,
-    host: &Path,
-    only: &[&str],
-    retry: &dyn Fn(&Path) -> bool,
-) -> Result<Scanned, String> {
+/// Whether plugins may be loaded here at all, and there is a host to do it.
+pub(crate) fn may_probe(host: &Path) -> Result<(), String> {
     // A probe loads the plugin's code, which Safe Mode holds back.
     if crate::native_code_held_back() {
         return Err(format!(
@@ -1275,6 +1299,57 @@ pub fn scan_retrying(
             host.display()
         ));
     }
+    Ok(())
+}
+
+/// The kinds the plugins in a file, or in a folder named as one, make: each
+/// file is loaded once, in a process of its own.
+pub(crate) fn kinds_in(host: &Path, file: &Path, format: &str) -> Result<Vec<String>, String> {
+    let mut files = Vec::new();
+    match is_plugin(file, format) {
+        true => files.push(file.to_path_buf()),
+        false => candidates(file, &[format.to_string()], 0, &mut files, &mut Vec::new()),
+    }
+    let mut kinds = Vec::new();
+    for file in files {
+        match probe(host, &file) {
+            Ok(found) => kinds.extend(
+                found
+                    .iter()
+                    .map(|p| kind_id(&p.plugin.format, &p.plugin.id)),
+            ),
+            Err(Unprobed::Plugin(why)) => {
+                return Err(format!("it does not load on this computer\n{why}"))
+            }
+            Err(Unprobed::Host(why)) => return Err(why),
+        }
+    }
+    match kinds.is_empty() {
+        true => Err("there is no plugin in it".to_string()),
+        false => Ok(kinds),
+    }
+}
+
+/// Scan `dirs` for plugins and write what is found into the index `index`.
+/// A file that did not change since it was last probed is not probed again,
+/// and one that failed is not tried again until it changes.
+pub fn scan(dirs: &[PathBuf], index: &Path, host: &Path) -> Result<Scanned, String> {
+    scan_retrying(dirs, index, host, &FORMATS, &|_| false)
+}
+
+/// [`scan`], probing again the files that were left out for which `retry`
+/// is true, though they did not change: a person who fixed what made a
+/// plugin fail (a library it needed, a licence) says to try it again. Only
+/// plugins of the formats in `only` are looked for; what is known of the
+/// others stays as it is.
+pub fn scan_retrying(
+    dirs: &[PathBuf],
+    index: &Path,
+    host: &Path,
+    only: &[&str],
+    retry: &dyn Fn(&Path) -> bool,
+) -> Result<Scanned, String> {
+    may_probe(host)?;
     let cannot = |e: std::io::Error| format!("{}: {e}", index.display());
     std::fs::create_dir_all(index).map_err(cannot)?;
     let seen = read_seen(index);

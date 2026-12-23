@@ -252,6 +252,89 @@ fn indexed(s: &Scratch, id: &str) -> bool {
 }
 
 #[test]
+fn installing_a_plugin_tries_it_first_and_replaces_only_when_told() {
+    let s = Scratch::new("install");
+    let own = s.0.join("own");
+    let dirs = own.display().to_string();
+    let env = [("OJ_CLAP_DIRS", dirs.as_str())];
+    let from = s.path("clap/oj-test.clap");
+    let to = own.join("oj-test.clap");
+    let listed = || -> Vec<_> {
+        let entries = std::fs::read_dir(&own).into_iter().flatten().flatten();
+        entries.map(|e| e.file_name()).collect()
+    };
+
+    let (ok, said) = s.oj_with(&["plugins", "install", &from, "--show", "--json"], &env);
+    assert!(ok && said.contains("\"there\":\"none\""), "{said}");
+    assert!(!own.exists(), "--show writes nothing");
+
+    let (ok, said) = s.oj_with(&["plugins", "install", &from, "--json"], &env);
+    assert!(ok && said.contains("\"clap.org.openjammer."), "{said}");
+    assert_eq!(std::fs::read(&to).unwrap(), std::fs::read(&from).unwrap());
+    assert_eq!(listed(), ["oj-test.clap"], "nothing else is left there");
+    let (ok, said) = s.oj_with(&["plugins", "scan"], &env);
+    assert!(ok && said.contains("clap.org.openjammer."), "{said}");
+
+    // The same one again is no change.
+    let (ok, said) = s.oj_with(&["plugins", "install", &from, "--json"], &env);
+    assert!(ok && said.contains("\"there\":\"same\""), "{said}");
+
+    // One that does not load never takes the place of one that does.
+    std::fs::create_dir_all(s.0.join("bad")).unwrap();
+    let bad = s.write("bad/oj-test.clap", "no plugin");
+    let (ok, said) = s.oj_with(&["plugins", "install", &bad], &env);
+    assert!(!ok && said.contains("--replace"), "{said}");
+    let (ok, _) = s.oj_with(&["plugins", "install", &bad, "--replace"], &env);
+    assert!(!ok);
+    assert_eq!(std::fs::read(&to).unwrap(), std::fs::read(&from).unwrap());
+    assert_eq!(listed(), ["oj-test.clap"]);
+
+    // Another version is replaced when told so.
+    std::fs::write(&to, "an older one").unwrap();
+    let (ok, said) = s.oj_with(&["plugins", "install", &from, "--replace"], &env);
+    assert!(ok, "{said}");
+    assert_eq!(std::fs::read(&to).unwrap(), std::fs::read(&from).unwrap());
+    assert_eq!(listed(), ["oj-test.clap"]);
+
+    // One for another system is refused before anyone is asked about it.
+    let (other, first): (_, &[u8]) = match cfg!(windows) {
+        true => ("Linux", b"\x7fELF"),
+        false => ("Windows", b"MZ\0\0"),
+    };
+    std::fs::write(&bad, first).unwrap();
+    let (ok, said) = s.oj_with(&["plugins", "install", &bad, "--show"], &env);
+    assert!(!ok && said.contains(&format!("made for {other}")), "{said}");
+
+    let text = s.write("notes.txt", "no plugin");
+    let (ok, said) = s.oj_with(&["plugins", "install", &text], &env);
+    assert!(!ok && said.contains("no plugin"), "{said}");
+}
+
+#[cfg(not(target_os = "macos"))]
+#[test]
+fn a_folder_named_as_a_clap_is_one_that_holds_it() {
+    let s = Scratch::new("install-folder");
+    std::fs::create_dir_all(s.0.join("new/Test.clap")).unwrap();
+    std::fs::copy(&built().1, s.0.join("new/Test.clap/Test.clap")).unwrap();
+    let own = s.path("own");
+    let env = [("OJ_CLAP_DIRS", own.as_str())];
+    let (ok, said) = s.oj_with(&["plugins", "install", &s.path("new/Test.clap")], &env);
+    assert!(ok && said.contains("clap.org.openjammer."), "{said}");
+    let (ok, said) = s.oj_with(&["plugins", "scan"], &env);
+    assert!(ok && said.contains("clap.org.openjammer."), "{said}");
+}
+
+#[test]
+fn installing_in_the_locked_mode_loads_and_writes_nothing() {
+    let s = Scratch::new("install-locked");
+    let own = s.path("own");
+    let env = [("OJ_CLAP_DIRS", own.as_str()), ("OJ_TRUST", "locked")];
+    let (ok, said) = s.oj_with(&["plugins", "install", &s.path("clap/oj-test.clap")], &env);
+    assert!(!ok && said.contains("locked"), "{said}");
+    assert!(!Path::new(&own).exists());
+}
+
+#[test]
 fn a_scan_that_cannot_read_a_folder_keeps_the_kinds_it_did_not_see() {
     let s = Scratch::new("unread");
     s.scan();

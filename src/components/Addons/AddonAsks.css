@@ -29,6 +29,16 @@
     box-shadow: var(--shadow-overlay);
 }
 
+/* Nothing to press: the system asks, and it breathes until it is answered. */
+.addon-ask[data-state='adding']:not(:has(button)) {
+    padding-right: 14px;
+    animation: addon-ask-land var(--land) both, addon-ask-breathe 1.6s 460ms ease-in-out infinite alternate;
+}
+
+.addon-ask[data-state='adding']:not(:has(button)) .addon-ask__name {
+    margin-right: 0;
+}
+
 .addon-ask__name {
     max-width: 260px;
     margin-right: var(--space-sm);
@@ -59,6 +69,12 @@
     from {
         opacity: 0;
         transform: translateY(-14px) scale(0.86);
+    }
+}
+
+@keyframes addon-ask-breathe {
+    to {
+        border-color: color-mix(in oklab, var(--accent-primary) 30%, transparent);
     }
 }
 

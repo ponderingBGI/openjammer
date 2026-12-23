@@ -11,6 +11,8 @@
 //! generator, which the person answers in the system's own dialog ([`allow`]).
 //! It can write a written kind's two files beside the served patch ([`write`])
 //! and ask to allow that kind in the same sort of dialog; it names no path.
+//! It can hand over a plugin dropped on it ([`plugin`]), which is installed
+//! after a yes in such a dialog; it names no place.
 //! It can ask to install the Rust compiler for nodes the assistant writes in
 //! Rust ([`rust`]), which the person answers in the system's dialog too; the
 //! engine is then started with `OJ_RUSTC` naming it.
@@ -20,6 +22,7 @@ pub mod audio;
 #[cfg(windows)]
 mod job;
 pub mod locate;
+pub mod plugin;
 pub mod process;
 pub mod rust;
 pub mod supervisor;
@@ -1045,6 +1048,42 @@ pub async fn core_allow_written(
             env: &env,
         };
         allow::allow_written(&oj, served.as_deref(), &kind, &ask, allow::QUICKEST_YES)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// Install a plugin dropped on the page, after the person said yes in the
+/// system's dialog ([`plugin::install`]). The body is the plugin's files, as
+/// [`plugin`] reads them.
+#[tauri::command]
+pub async fn core_install_plugin(
+    app: tauri::AppHandle,
+    request: tauri::ipc::Request<'_>,
+) -> Result<plugin::Installed, String> {
+    let tauri::ipc::InvokeBody::Raw(sent) = request.body() else {
+        return Err("a plugin is sent as its bytes".to_string());
+    };
+    let sent = sent.clone();
+    let state = app
+        .try_state::<CoreState>()
+        .ok_or("the app is still starting")?;
+    let files = state
+        .files
+        .clone()
+        .ok_or_else(|| state.unavailable.clone().unwrap_or_default())?;
+    // The environment the engine is started with: the same plugin host.
+    let env = spec(&files, PathBuf::new(), None, None, state.rustc()).env;
+    let ask = NativeAsk {
+        yes: "Install",
+        ..NativeAsk::allow(&app)
+    };
+    tauri::async_runtime::spawn_blocking(move || {
+        let oj = allow::Oj {
+            program: &files.oj,
+            env: &env,
+        };
+        plugin::install(&oj, &sent, &ask, allow::QUICKEST_YES)
     })
     .await
     .map_err(|e| e.to_string())?

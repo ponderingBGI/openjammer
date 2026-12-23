@@ -2,10 +2,11 @@
  * Files dropped on the canvas (`dropFiles.ts`), on a fake engine: a file whose
  * add-on is on becomes its node at once; one whose add-on is not waits where it
  * was let go until the person says yes, or always; one nothing opens, one a
- * page cannot open and one refused say so on the spot and make nothing.
+ * page cannot open and one refused say so on the spot and make nothing. A plugin
+ * is installed by the desktop app, here one that answers as told.
  */
 
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const web = vi.hoisted(() => ({ on: false }));
 vi.mock('../coreSwitch', async (original) => ({ ...(await original<typeof import('../coreSwitch')>()), inWebCore: () => web.on }));
@@ -20,6 +21,7 @@ import type { CoreAnswer } from '../CoreSession';
 import type { CoreModel } from '../projection';
 import { applyOp, docFromLines, parseOp, type Addon, type Kind } from '../protocol';
 import { acceptAsk, dismissAsk, dropFiles, useAddonAsks } from '../dropFiles';
+import { packed, pluginsIn } from '../dropPlugin';
 import { writeWav } from '../coreSamples';
 import shipped from './fixtures/kinds.json';
 
@@ -36,7 +38,7 @@ function engine(answer: (line: string) => CoreAnswer = () => ok) {
         addon('samples', true, '.wav', 'audio.sample.sample'),
         addon('pictures', false, '.png', 'picture.file.file'),
         addon('soundfonts', false, '.sf2', 'audio.soundfont.font'),
-        addon('clap', false, '.clap', 'plugin.', { kinds: [], plugins: ['clap'] }),
+        addon('clap', false, '.clap', 'plugin', { kinds: [], plugins: ['clap'] }),
         addon('synths', false, '.none', 'audio.saw.none'),
         addon('effects', false, '.none', 'audio.lowpass.none'),
         addon('comfyui', false, '.json', 'workflow', { desktop: true, opens: [{ ending: '.json', into: 'workflow', like: 'comfyui-workflow' }] }),
@@ -256,5 +258,80 @@ describe('a patch', () => {
         const { edits } = engine();
         await dropFiles([file('song.oj', 'node bass timeline.track\nnode out audio.out\nwire bass.audio -> out.audio\n')], AT, null);
         expect(edits[0]!.lines.map((line) => line.split(' ').slice(0, 3).join(' '))).toEqual(['node out audio.out', 'layout node out']);
+    });
+});
+
+describe('a plugin', () => {
+    const at = (path: string, body: BlobPart = 'bytes') => ({ path, file: file(path.split('/').pop()!, body) });
+    /** The desktop app, which answers for the person. */
+    const app = (answer: (sent: Uint8Array) => unknown) => {
+        const invoke = vi.fn(async (_command: string, sent: Uint8Array) => answer(sent));
+        vi.stubGlobal('__TAURI__', { core: { invoke }, event: { listen: async () => () => {} } });
+        return invoke;
+    };
+    afterEach(() => vi.unstubAllGlobals());
+
+    it('is installed by the app with its format, then stands where it was let go; the page asks nothing', async () => {
+        const { edits, asked } = engine();
+        const invoke = app(() => {
+            expect(asks()).toMatchObject([{ state: 'adding', at: AT, needs: [], files: [{ name: 'Surge.clap' }] }]);
+            return { said: 'yes', kinds: ['clap.org.surge'] };
+        });
+        await dropFiles([file('Surge.clap')], AT, null);
+        expect(invoke).toHaveBeenCalledExactlyOnceWith('core_install_plugin', expect.any(Uint8Array));
+        expect(asked).toEqual(['addon add clap', 'scan']);
+        expect(edits).toEqual([{ holder: null, lines: [expect.stringMatching(/^node \S+ clap\.org\.surge$/), expect.stringMatching(/place x=100 y=50$/)] }]);
+        expect(asks()).toEqual([]);
+    });
+
+    it('is not there after a no, and nothing is said', async () => {
+        const { edits, asked } = engine();
+        app(() => ({ said: 'no', kinds: [] }));
+        await dropFiles([file('Surge.clap')], AT, null);
+        expect([asks(), edits, asked]).toEqual([[], [], []]);
+    });
+
+    it('that does not load says why where it was let go', async () => {
+        const { edits, asked } = engine();
+        app(() => Promise.reject('it does not load on this computer\nplugin load failed: /tmp/x'));
+        await dropFiles([file('Surge.clap')], AT, null);
+        expect(asks()).toMatchObject([{ state: 'failed', at: AT, why: 'it does not load on this computer' }]);
+        expect([edits, asked]).toEqual([[], []]);
+    });
+
+    it('with many in one file lets the person pick among them there', async () => {
+        const { edits } = engine();
+        const kinds = useCoreRuntime.getState().binding!.session.kinds as Map<string, Kind>;
+        for (const id of ['clap.a', 'clap.b']) kinds.set(id, { id, in: [], out: [], plugin: { format: 'clap', vendor: 'LSP' } } as unknown as Kind);
+        app(() => ({ said: 'yes', kinds: ['clap.a', 'clap.b'] }));
+        const heard = vi.fn();
+        window.addEventListener('openjammer:ask', heard, { once: true });
+        await dropFiles([file('lsp.clap')], AT, null);
+        expect(heard.mock.calls[0]![0].detail).toEqual({ at: AT, words: 'LSP' });
+        expect(edits).toEqual([]);
+    });
+
+    it('needs the desktop app', async () => {
+        const { asked } = engine();
+        await dropFiles([file('Surge.clap')], AT, null);
+        expect(asks()).toMatchObject([{ state: 'desktop' }]);
+        expect(asked).toEqual([]);
+    });
+
+    it('that is a folder is one plugin, however deep it came in, and goes with every file in it', async () => {
+        const clap = addon('clap', true, '.clap', 'plugin');
+        const vst3 = addon('vst3', false, '.vst3', 'plugin');
+        const { plugins, rest } = pluginsIn([at('0/new/Dexed.vst3/Contents/x86_64-linux/Dexed.so', 'code'), at('0/new/Dexed.vst3/moduleinfo.json', '{}'), at('0/new/read me.txt'), at('1/Dexed.vst3/a'), at('Kick.CLAP')], [clap, vst3]);
+        expect(plugins.map((plugin) => [plugin.file.name, plugin.addon.id, plugin.parts.map(({ path }) => path)])).toEqual([
+            ['Dexed.vst3', 'vst3', ['Dexed.vst3/Contents/x86_64-linux/Dexed.so', 'Dexed.vst3/moduleinfo.json']],
+            ['Dexed.vst3', 'vst3', ['Dexed.vst3/a']],
+            ['Kick.CLAP', 'clap', ['Kick.CLAP']],
+        ]);
+        expect(rest.map(({ name }) => name)).toEqual(['read me.txt']);
+        const sent = await packed(plugins[0]!.parts);
+        const length = new DataView(sent.buffer).getUint32(0, true);
+        const text = new TextDecoder().decode(sent.subarray(4));
+        expect(JSON.parse(text.slice(0, length))).toEqual([['Dexed.vst3/Contents/x86_64-linux/Dexed.so', 4], ['Dexed.vst3/moduleinfo.json', 2]]);
+        expect(text.slice(length)).toBe('code{}');
     });
 });
