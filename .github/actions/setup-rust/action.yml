@@ -90,7 +90,7 @@ runs:
       with:
         # v1: the caches of v0 were saved without most of what was built
         # (rust-cache before 2.9.2 does not know the build folder of Rust 1.100).
-        prefix-key: v1-rust
+        prefix-key: v2-rust
         # Only a push to canari saves. A pull request takes what canari saved: no
         # other one could read its own, and all caches share 10 GB.
         save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/canari' }}

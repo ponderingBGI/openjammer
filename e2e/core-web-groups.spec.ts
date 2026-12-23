@@ -186,3 +186,27 @@ test('the keys and the synth of a new project play on as a group, from outside a
     await page.keyboard.down('KeyZ');
     await expect.poll(() => loudness(page), { timeout: 10_000 }).toBeGreaterThan(0.01);
 });
+
+test('a number brought to the outside of a group is a dial on its card, turned by hand and by a cable', async ({ page }) => {
+    await page.goto('/?core=web');
+    await expect(node(page, 'synth')).toBeVisible({ timeout: 30_000 });
+    const edit = (...lines: string[]) =>
+        page.evaluate((text) => (window as unknown as { __openjammerE2E: { agentTool(name: string, args: unknown): Promise<{ ok: boolean; text: string }> } }).__openjammerE2E.agentTool('edit', { lines: text }), lines.join('\n'));
+    expect(await edit('node lp audio.lowpass cutoff=900', 'wire synth.audio -> lp.audio', 'wire lp.audio -> out.audio', 'group warm synth lp')).toMatchObject({ ok: true });
+    const dials = node(page, 'warm').getByRole('slider');
+    await expect(node(page, 'warm')).toContainText('Synth');
+    // The bend and the pedal of the keys go in there too, and are no dials.
+    await expect(dials).toHaveCount(0);
+    expect(await edit('wire warm/:inputs.dark -> warm/lp.cutoff')).toMatchObject({ ok: true });
+    await expect(dials).toHaveCount(1);
+    await expect(dials).toHaveAttribute('aria-valuenow', '900');
+    await dials.focus();
+    await page.keyboard.press('ArrowUp');
+    await expect(dials).not.toHaveAttribute('aria-valuenow', '900');
+    await saved(page);
+    expect(await edit('node sweep ctl.cycle beats=1 low=300 high=2000', 'wire sweep.value -> warm.dark')).toMatchObject({ ok: true });
+    await expect(node(page, 'warm').locator('[data-port-id="dark"]')).toHaveCount(1);
+    const now = () => dials.getAttribute('aria-valuenow');
+    const was = await now();
+    await expect.poll(now).not.toBe(was);
+});

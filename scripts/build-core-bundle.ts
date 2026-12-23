@@ -187,12 +187,11 @@ cpSync(join(core, 'addons'), join(share, 'addons'), { recursive: true });
 
 // The kinds built ahead of time, by an `oj` that runs here: the one just built
 // (a static musl `oj` runs on any Linux of its processor), or one built for
-// this computer when the programs were cross-built.
+// this computer when the programs were cross-built. That one is a debug build:
+// it makes the same files, and optimising it took a Mac installer 14 minutes.
 let hostOj = builtProgram(messages, 'oj');
 if (!runsHere(triple, host)) {
-  const hostArgs = ['build', '-p', 'oj'];
-  if (!debug) hostArgs.push('--release');
-  hostOj = builtProgram(cargoBuild(hostArgs, 'the oj that builds the kinds did not build'), 'oj');
+  hostOj = builtProgram(cargoBuild(['build', '-p', 'oj'], 'the oj that builds the kinds did not build'), 'oj');
 }
 // The kinds are built from the copy that ships, so the keys in the index are
 // of exactly the source the app carries.

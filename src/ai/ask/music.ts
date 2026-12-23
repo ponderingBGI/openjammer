@@ -84,7 +84,11 @@ const WORDS = new Set(['track', 'notes', 'clear', 'tempo', 'meter', 'loop', 'pla
 export function splitMusic(text: string, song: Arrangement | null, titleOf: (node: string) => string | undefined = () => undefined): { ops: MusicOp[]; rest: string } | { refused: string } {
     const ops: MusicOp[] = [];
     const rest: string[] = [];
-    for (const [i, line] of text.split('\n').entries()) {
+    const lines = text.split('\n');
+    const says = (what: RegExp) => new Set(lines.flatMap((line) => what.exec(line.trim())?.[1] ?? []));
+    const [newTracks, newNodes] = [says(/^track (\S+) -> /), says(/^(?:node|group) (\S+) /)];
+    const names: MusicOp[] = [];
+    for (const [i, line] of lines.entries()) {
         if (/^\s*(#|$)/.test(line)) continue;
         const [word, id] = line.trim().split(/\s+/);
         // A track is a node of the patch too, but it is the song that holds it.
@@ -92,6 +96,12 @@ export function splitMusic(text: string, song: Arrangement | null, titleOf: (nod
             ops.push({ op: 'del', track: id! });
         } else if (word === 'name') {
             const name = NAME_LINE.exec(line.trim())?.[2] ?? '';
+            // A track the edit itself makes: called so once it is there, and a node of that id beside it too.
+            if (name && newTracks.has(id!)) {
+                names.push({ op: 'name', track: id!, name });
+                if (newNodes.has(id!) || titleOf(id!) !== undefined) rest.push(line);
+                continue;
+            }
             // A track called after its instrument goes on being called after it.
             const own = (name && song?.tracks.filter((track) => track.id !== undefined && songId(track.id) === id)) || [];
             const tracks = own.length ? own : (song?.tracks.filter((track) => track.ref === id && track.name !== undefined && track.name === titleOf(id!)) ?? []);
@@ -103,7 +113,7 @@ export function splitMusic(text: string, song: Arrangement | null, titleOf: (nod
             ops.push(op);
         } else rest.push(line);
     }
-    return { ops, rest: rest.join('\n') };
+    return { ops: [...ops, ...names], rest: rest.join('\n') };
 }
 
 const SEMITONES: Record<string, number> = { c: 0, d: 2, e: 4, f: 5, g: 7, a: 9, b: 11 };

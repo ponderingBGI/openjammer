@@ -18,6 +18,7 @@ import { deleteLines, emptyOverlay, freeName, givenName, moveLines, restingSize,
 import { afterStrip, backstage, throughCables, throughTrack } from '../../core/backstage';
 import { JOINT_KINDS, patchAfter, tidyLines, wireLines, wiresInto } from '../../core/joins';
 import { VOICE_FAMILIES } from '../../core/liveFaces';
+import { restSockets } from '../../core/restSockets';
 import { BELOW, freePlace, type CardBox, type CardSize } from '../../utils/spawnPlacement';
 import { formatNumber, parseOp, printOp, quoteText, splitRef, type CoreDoc, type CoreOp, type Kind, type KindPort } from '../../core/protocol';
 
@@ -53,11 +54,12 @@ const REMARKS: Record<string, string> = {
     'note.arp': 'plays the chord that is held one key at a time, in time with the song by itself: put it between the keys and the instrument',
     'note.sing': 'turns a hummed, sung or whistled melody into notes: wire audio.in into it and its notes into an instrument',
     'ctl.cycle': 'keeps time with the song by itself: for a wobble, a swell or a duck on every beat wire its value to the number and set low and high to what that number should reach',
+    'picture.pick': 'switches between pictures: wire each into a to f, and the notes of the keys into pick so that C, D, E choose one',
 };
 
 /** How to read a line of {@link printKinds}. */
 export const KINDS_LEGEND =
-    '`kind (inputs) -> outputs`. `name~` is a stream of sound (or of what follows the `~`), `name!note` are events, `name=1000[20..20000 Hz]` a number with its start value and range, `name=0[0 Keys, 1 Piano]` a number that chooses, `name:text` another value. A wire joins an output and an input that carry the same; a number output can go to any number input. A sound wired into a number moves it by how loud the sound is, from what it is set to up to its most, and notes wired into a colour give it another for each chord.';
+    '`kind (inputs) -> outputs`. `name~` is a stream of sound (or of what follows the `~`), `name!note` are events, `name=1000[20..20000 Hz]` a number with its start value and range, `name=0[0 Keys, 1 Piano]` a number that chooses, `name:text` another value. A wire joins an output and an input that carry the same; a number output can go to any number input. A sound wired into a number moves it by how loud the sound is, from what it is set to up to its most, notes wired into a colour give it another for each chord, and notes wired into a number set it by how high the key is, or, where it chooses among a few, by the white key: C the first, D the second.';
 
 /** The first of a long list: a choice of models can have hundreds. */
 const few = (words: readonly string[]) => words.slice(0, 8).join(', ') + (words.length > 8 ? `, and ${words.length - 8} more` : '');
@@ -111,6 +113,8 @@ export interface PlannedEdit {
     touched: string[];
     /** The room on the canvas that what it adds takes. */
     room?: CardBox;
+    /** The group that room is in; none, the top. */
+    roomIn?: string;
     /** Names it had to change: asked, then given. */
     renamed: Map<string, string>;
     /** The patch as it will be. */
@@ -302,8 +306,6 @@ function nearest(asked: string, kinds: ReadonlyMap<string, Kind>): string {
 
 /** Room left between a node and the ones that feed it, for the wires. */
 const BESIDE = 70;
-/** What one more socket adds to the height of a card. */
-const SOCKET_ROW = 32;
 
 /**
  * Places for new nodes. Those wired to each other are laid out together, sound
@@ -415,25 +417,59 @@ function placeAll(model: CoreModel, after: CoreDoc, place: EditPlace): { placed:
     return { placed, pushed };
 }
 
+/** Where every card stands once `after` is there, `added` or the whole canvas given places anew, and the room that takes. */
+export function placesAfter(model: CoreModel, after: CoreDoc, added: readonly string[], place: EditPlace, tidy: boolean): { spots: Map<string, Position>; room?: CardBox } {
+    const { placed, pushed } = tidy ? placeAll(model, after, place) : placeNew(model, after, added, place);
+    const spots = new Map([...after.nodes.keys()].flatMap((id) => {
+        const at = placed.get(id) ?? pushed.get(id) ?? (model.patch.nodes.has(id) ? place.placeOf(id) : undefined);
+        return at ? [[id, { x: Math.round(at.x), y: Math.round(at.y) }] as const] : [];
+    }));
+    return { spots, room: around([...placed.values(), ...pushed.values()]) };
+}
+
 /** How big each node will be drawn after an edit. */
 function sizesAfter(model: CoreModel, after: CoreDoc, place: EditPlace): (id: string) => CardSize {
-    // A new cable can give a card a row for its socket: room for one is kept under it.
-    const wired = new Set([...after.wires].flatMap(([to, from]) => (model.patch.wires.get(to) === from ? [] : [splitRef(to)[0], splitRef(from)[0]])));
+    const [before, then] = [socketsSeen(model, model.patch), socketsSeen(model, after)];
+    const rewired = new Set([...after.wires].flatMap(([to, from]) => (model.patch.wires.get(to) === from ? [] : [splitRef(to)[0], splitRef(from)[0]])));
     return (id) => {
         const { kind } = after.nodes.get(id)!;
-        const was = model.patch.nodes.get(id);
-        if (!was) return restingSize(model, kind);
-        const { width, height } = (was.kind === kind && place.sizeOf?.(id)) || restingSize(model, kind, id);
-        return { width, height: height + (was.kind === kind && wired.has(id) ? SOCKET_ROW : 0) };
+        const reckoned = () => restingSize({ ...model, patch: after }, kind, id, then(id));
+        const was = model.patch.nodes.get(id)?.kind === kind ? place.sizeOf?.(id) : undefined;
+        if (!was || !rewired.has(id)) return was ?? reckoned();
+        // Drawn already: it grows by what its new cables add.
+        const [old, next] = [restingSize(model, kind, id, before(id)), reckoned()];
+        return { width: was.width + Math.max(0, next.width - old.width), height: was.height + Math.max(0, next.height - old.height) };
     };
 }
 
-/** Which node feeds which, as the person sees it: a cable through what is kept backstage is one join. */
-function joinsSeen(after: CoreDoc): Join[] {
+/** The sockets each card of a patch shows until it is opened. */
+function socketsSeen(model: CoreModel, patch: CoreDoc): (id: string) => { in: ReadonlySet<string>; out: ReadonlySet<string> } {
+    const ends = { in: new Map<string, Map<string, Set<string>>>(), out: new Map<string, Map<string, Set<string>>>() };
+    const note = (side: 'in' | 'out', ref: string, other: string) => {
+        const [id, port] = splitRef(ref);
+        const ports = ends[side].get(id) ?? new Map<string, Set<string>>();
+        ends[side].set(id, ports.set(port, (ports.get(port) ?? new Set()).add(splitRef(other)[0])));
+    };
+    for (const { from, to } of cablesSeen(patch)) {
+        note('in', to, from);
+        note('out', from, to);
+    }
+    return (id) => {
+        const kind = model.kinds.get(patch.nodes.get(id)?.kind ?? '');
+        const shown = (side: 'in' | 'out') => restSockets(side, (kind?.[side] ?? []).map(({ name, flow, type }) => ({ id: name, value: flow === 'value', picture: type === 'picture' })), ends[side].get(id) ?? new Map()).shown;
+        return { in: shown('in'), out: shown('out') };
+    };
+}
+
+/** The cables as the person sees them: one through what is kept backstage goes from end to end. */
+function cablesSeen(after: CoreDoc): Array<{ from: string; to: string }> {
     const hidden = backstage(after);
     const seen = [...[...after.wires].map(([to, from]) => ({ from, to })), ...throughCables(after, hidden)];
-    return seen.map(({ from, to }) => ({ from: splitRef(from)[0], to: splitRef(to)[0] })).filter(({ from, to }) => !hidden.has(from) && !hidden.has(to));
+    return seen.filter(({ from, to }) => !hidden.has(splitRef(from)[0]) && !hidden.has(splitRef(to)[0]));
 }
+
+/** Which node feeds which, as the person sees it. */
+const joinsSeen = (after: CoreDoc): Join[] => cablesSeen(after).map(({ from, to }) => ({ from: splitRef(from)[0], to: splitRef(to)[0] }));
 
 /** Nodes moved right or down by `far`, and with them whatever they would then lie on. */
 function push(boxes: ReadonlyMap<string, CardBox>, first: readonly string[], way: 'x' | 'y', far: number): Map<string, CardBox> {

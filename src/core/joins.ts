@@ -5,8 +5,10 @@
  * sounds (or the notes of two keyboards) go into one input, a node adds them
  * up on the way: an `audio.mix` or a `note.mix`. A cable between two sorts of
  * signal: a sound put into a number moves it by how loud it is, from where it
- * was set up to its most (`audio.level`), and notes put into a colour give it
- * one for each chord (`note.colour`).
+ * was set up to its most (`audio.level`), notes put into a colour give it one
+ * for each chord (`note.colour`), and notes put into a number set it by the
+ * key: how high it is, or which white key where the number chooses
+ * (`note.number`).
  *
  * That node is no card: the canvas and the assistant's text show the cables
  * themselves, and pulling one out leaves the rest as it was, with no node
@@ -21,6 +23,11 @@ const JOINTS: Readonly<Record<string, { kind: string; out: string }>> = {
     'stream audio': { kind: 'audio.mix', out: 'audio' },
     'event note': { kind: 'note.mix', out: 'notes' },
 };
+/** Whether a number chooses among a few (a picture, a shape, a sound), and is not one of how much. */
+function chooses({ unit, min, max, default: set }: KindPort): boolean {
+    if (unit !== undefined || min === undefined || max === undefined || ![min, max, set].every(Number.isInteger)) return false;
+    return max - min >= 3 && max - min <= 16;
+}
 /** What turns one sort of signal into another: by the flow and type it comes from and goes into. */
 const TURNS: Readonly<Record<string, { kind: string; into: string; out: string; sets(port: KindPort, held: string | undefined): string }>> = {
     'stream audio > value number': {
@@ -40,6 +47,15 @@ const TURNS: Readonly<Record<string, { kind: string; into: string; out: string; 
         sets: (port, held) => {
             const first = held ?? (Array.isArray(port.default) ? port.default.join(',') : undefined);
             return first ? ` first=${first}` : '';
+        },
+    },
+    'event note > value number': {
+        kind: 'note.number',
+        into: 'notes',
+        out: 'value',
+        sets: (port, held) => {
+            const [low, high] = [port.min ?? 0, port.max ?? 1];
+            return ` low=${low} high=${high} first=${held ?? port.default ?? low}${chooses(port) ? ' whole=1' : ''}`;
         },
     },
 };
@@ -186,7 +202,7 @@ function ownMixLines(patch: CoreDoc, to: string, name: (base: string) => string)
     ];
 }
 
-/** The patch as `lines` leave it, as far as its nodes and wires go. Lines that are no op of a patch change neither. */
+/** The patch as `lines` leave it. Lines that are no op of a patch change nothing. */
 export function patchAfter(patch: CoreDoc, lines: Iterable<string>): CoreDoc {
     const after: CoreDoc = { ...patch, nodes: new Map(patch.nodes), wires: new Map(patch.wires) };
     for (const line of lines) {
@@ -200,7 +216,15 @@ export function patchAfter(patch: CoreDoc, lines: Iterable<string>): CoreDoc {
         else if (op?.op === 'kind' && after.nodes.has(op.id)) after.nodes.set(op.id, { ...after.nodes.get(op.id)!, kind: op.kind });
         else if (op?.op === 'wire') after.wires.set(op.to, op.from);
         else if (op?.op === 'unwire') after.wires.delete(op.to);
-        else if (op?.op === 'del') {
+        else if (op?.op === 'set' || op?.op === 'unset') {
+            const [id, port] = splitRef(op.ref);
+            const node = after.nodes.get(id);
+            if (!node) continue;
+            const sets = new Map(node.sets);
+            if (op.op === 'set') sets.set(port, op.value);
+            else sets.delete(port);
+            after.nodes.set(id, { ...node, sets });
+        } else if (op?.op === 'del') {
             after.nodes.delete(op.id);
             for (const [to, from] of after.wires) if (splitRef(to)[0] === op.id || splitRef(from)[0] === op.id) after.wires.delete(to);
         }

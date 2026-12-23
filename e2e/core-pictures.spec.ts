@@ -157,3 +157,23 @@ test('a sound put into the size of a circle makes it pulse, and notes put into i
     await expect.poll(async () => (await middle(page, 'screen')).reduce((far, byte, at) => far + Math.abs(byte - one[at]!), 0)).toBeGreaterThan(80);
     expect(await cards.count()).toBe(before);
 });
+
+test('notes wired into a switch of pictures choose one with the white keys', async ({ page }) => {
+    await open(page);
+    const made = await edit(page, [
+        'node red picture.fill colour=1,0,0 width=64 height=64', 'node green picture.fill colour=0,1,0 width=64 height=64', 'node blue picture.fill colour=0,0,1 width=64 height=64',
+        'node change picture.pick', 'node screen picture.out',
+        'wire red.picture -> change.a', 'wire green.picture -> change.b', 'wire blue.picture -> change.c', 'wire change.picture -> screen.picture',
+        'wire keys.notes -> change.pick',
+    ]);
+    expect(made).toMatchObject({ ok: true, text: 'Done.' });
+    // The keys' cable goes straight into the switch: the five nodes put are the only new cards.
+    await expect(page.locator('[data-canvas-node-root="number"], [data-canvas-node-root="keys-value"]')).toHaveCount(0);
+    await expect.poll(() => middle(page, 'screen')).toEqual([255, 0, 0, 255]);
+    await page.keyboard.press('KeyC');
+    await expect.poll(() => middle(page, 'screen')).toEqual([0, 0, 255, 255]);
+    await page.keyboard.press('KeyX');
+    await expect.poll(() => middle(page, 'screen')).toEqual([0, 255, 0, 255]);
+    await page.keyboard.press('KeyZ');
+    await expect.poll(() => middle(page, 'screen')).toEqual([255, 0, 0, 255]);
+});
