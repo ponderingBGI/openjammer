@@ -471,18 +471,17 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
     const registerKinds = () => {
         for (const unregister of registered.splice(0)) unregister();
         for (const kind of session.kinds.values()) registered.push(registerDynamicPlugin(`${CORE_PLUGIN_PREFIX}${kind.id}`, genericDefinition(kind)));
-        // The add-node menu and the palette: one action per kind.
+        // One action per kind, offered on the canvas and found by name.
         registered.push(registerAll(kindActions(session.kinds.values(), (kind, ctx) => void addAndChoose(kind, ctx?.point), isOn)));
         registered.push(registerAll(groupActions()));
         registered.push(registerAll(addonActions(useAddons.getState(), inWebCore())));
     };
-    /** The old menu's Empty Node, and grouping what is chosen and taking it apart. */
+    /** An empty node, and grouping what is chosen and taking it apart. */
     const groupActions = () => [
         {
             id: 'node.add.core.group',
             title: 'Add Empty Node',
             group: 'Groups',
-            path: ['Groups'],
             keywords: ['group', 'container', 'empty', 'node', 'add', 'create'],
             targets: ['global', 'canvasPoint', 'selection'] as const,
             surfaces: ['palette', 'menu'] as const,
@@ -497,10 +496,8 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
             id: 'node.group.core',
             title: 'Group selection',
             group: 'Groups',
-            path: ['Groups'],
             keywords: ['group', 'container', 'make', 'kind', 'wrap'],
             targets: ['selection'] as const,
-            surfaces: ['palette', 'menu'] as const,
             enabled: (ctx: { selectedIds: readonly string[] }) => ctx.selectedIds.length > 0,
             run: () => void binding.groupSelected(),
         },
@@ -508,10 +505,8 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
             id: 'node.ungroup.core',
             title: 'Ungroup',
             group: 'Groups',
-            path: ['Groups'],
             keywords: ['ungroup', 'group', 'container', 'apart', 'explode'],
             targets: ['node'] as const,
-            surfaces: ['palette', 'menu'] as const,
             enabled: (ctx: { node?: { id: string } }) => Boolean(ctx.node && session.kinds.get(session.patch.nodes.get(ctx.node.id)?.kind ?? '')?.patch),
             run: () => void binding.ungroupSelected(),
         },

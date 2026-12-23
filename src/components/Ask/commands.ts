@@ -5,11 +5,12 @@
  */
 
 import { kindActionId } from '../../core/kindActions';
+import { PASTE } from '../Canvas/canvasVerbs';
 import { queryActions, type Action, type ActionCtx } from '../../store/commandRegistry';
 import { usePaletteLearningStore } from '../../store/paletteLearningStore';
 import { score } from '../../store/paletteScore';
 
-/** How many are shown. */
+/** How many are shown at once. */
 const MOST = 5;
 
 export interface Fitting {
@@ -51,16 +52,20 @@ export function fittingCommands(query: string, ctx: ActionCtx): Fitting[] {
 /** What a first patch is made of, offered until the person has habits of their own. */
 const FIRST = ['keys.in', 'audio.poly', 'audio.sampler', 'audio.looper', 'audio.reverb'].map(kindActionId);
 
-/** A handful to add before a word is typed: what the person adds most, then what most begin with. */
+/**
+ * What can be added before a word is typed: what was copied, then a handful
+ * (what the person adds most, then what most begin with), and further down
+ * everything else, like by like.
+ */
 export function firstCommands(ctx: ActionCtx): Fitting[] {
     const { scoreFor } = usePaletteLearningStore.getState();
     const early = (action: Action) => (FIRST.indexOf(action.id) + FIRST.length + 1) % (FIRST.length + 1);
-    return queryActions(ctx, { surface: 'menu' })
-        .filter((action) => !action.disabledReason)
-        .map((action) => ({ action, named: false, habit: scoreFor(action.frecencyKey ?? action.id, ctx) }))
-        .sort((a, b) => b.habit - a.habit || early(a.action) - early(b.action))
-        .slice(0, MOST)
-        .map(({ action, named }) => ({ action, named }));
+    const all = queryActions(ctx, { surface: 'menu' })
+        .filter((action) => !action.disabledReason && action.id !== PASTE)
+        .map((action) => ({ action, habit: scoreFor(action.frecencyKey ?? action.id, ctx) }));
+    const handful = [...all].sort((a, b) => b.habit - a.habit || early(a.action) - early(b.action)).slice(0, MOST);
+    const paste = queryActions(ctx, { surface: 'menu' }).filter((action) => action.id === PASTE);
+    return [...paste, ...handful.map(({ action }) => action), ...all.filter((one) => !handful.includes(one)).map(({ action }) => action)].map((action) => ({ action, named: false }));
 }
 
 /** The command somebody said the name of, however the recogniser spelt it: "Undo." */

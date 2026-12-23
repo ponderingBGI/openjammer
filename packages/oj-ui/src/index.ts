@@ -110,7 +110,17 @@ export type { CodeBlockProps } from './components/CodeBlock/CodeBlock';
 
 // ── Icons ────────────────────────────────────────────────────────────────────
 export {
+    IconAsk,
+    IconBin,
     IconClose,
+    IconDuplicate,
+    IconGroup,
+    IconInside,
+    IconKnob,
+    IconRestart,
+    IconUngroup,
+    IconUnplug,
+    IconWindow,
     IconMixer,
     IconEraser,
     IconMagnetOff,

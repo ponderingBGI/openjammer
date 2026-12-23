@@ -3,7 +3,7 @@
  */
 
 import { useCallback, useRef, useState, useEffect, useLayoutEffect, useMemo } from 'react';
-import type { Position, Connection } from '../../engine/types';
+import type { Position, Connection, GraphNode } from '../../engine/types';
 import { useGraphStore, getNodeDimensions, type NodeBounds } from '../../store/graphStore';
 import { useCanvasStore } from '../../store/canvasStore';
 import { useAudioStore } from '../../store/audioStore';
@@ -14,7 +14,13 @@ import { attachStage, land, pinchThrough } from './flight';
 import { getPortPosition as calculatePortPosition } from '../../utils/portPositions';
 import { getConnectionBundleCount } from '../../utils/portSync';
 import { useScrollCapture, type ScrollData } from '../../hooks/useScrollCapture';
-import { ContextMenu, type CanvasVerbs, type ContextMenuTarget } from './ContextMenu';
+import { CardRing, type OpenRing } from './CardRing';
+import { cardTools } from './cardTools';
+import { goInside } from './goInside';
+import { openAsk } from '../Ask/openAsk';
+import { nodeOnScreen } from '../Ask/onScreen';
+import { registerAll } from '../../store/commandRegistry';
+import { canvasActions, canvasVerbs } from './canvasVerbs';
 import { announce } from '../../a11y/announce';
 import { NodeWrapper } from '../Nodes/NodeWrapper';
 import { beginConnectionFrom, completeConnectionAt } from '../Nodes/connectionVerbs';
@@ -24,7 +30,6 @@ import { useMIDIStore } from '../../store/midiStore';
 import { PresenceOverlay } from '../Collab/PresenceOverlay';
 import { registerBindingSet } from '../../keymap/registry';
 import { runHistory } from '../../keymap/history';
-import { useUiViewStore } from '../../store/uiViewStore';
 import { useCorePresence } from '../../core/corePresenceStore';
 import './NodeCanvas.css';
 import { HINTS } from '../../hints';
@@ -36,7 +41,7 @@ import { leaveInside, nodeKeys } from '../Nodes/selectedNodeKeys';
 /** A take dragged out of a Picture card (`core/corePhotos.ts`, where it is made). */
 const TAKE_DRAG_TYPE = 'application/x-oj-take';
 import { useCoreRuntime } from '../../core/coreRuntime';
-import { BLOB_DRAG_TYPE, CORE_KIND_KEY, KIND_DRAG_TYPE } from '../../core/nodeKeys';
+import { BLOB_DRAG_TYPE, KIND_DRAG_TYPE } from '../../core/nodeKeys';
 
 /**
  * Editing commands that must reach the canvas in EVERY mode, not just config
@@ -62,6 +67,12 @@ interface SelectionBox {
     currentY: number;
 }
 
+/** The card a press lands on. Every face marks its root, whatever it is drawn with. */
+function cardUnder(target: EventTarget): GraphNode | undefined {
+    const id = (target as Element).closest<HTMLElement>('[data-canvas-node-root]')?.dataset.canvasNodeRoot;
+    return id ? useGraphStore.getState().nodes.get(id) : undefined;
+}
+
 export function NodeCanvas() {
     const AddonAsks = coreParts()?.AddonAsks;
     const canvasRef = useRef<HTMLDivElement>(null);
@@ -70,19 +81,13 @@ export function NodeCanvas() {
     const paperRef = useRef<HTMLDivElement>(null);
     const worldRef = useRef<HTMLDivElement>(null);
     const contentRef = useRef<HTMLDivElement>(null);
-    const [contextMenu, setContextMenu] = useState<Position | null>(null);
-    /** The card the open menu belongs to, or null for the empty-canvas menu. */
-    const [contextTarget, setContextTarget] = useState<ContextMenuTarget | null>(null);
+    const [ring, setRing] = useState<OpenRing | null>(null);
+    const rings = useRef(0);
     const [selectionBox, setSelectionBox] = useState<SelectionBox | null>(null);
 
-    // MIDI browser - open via store, CoreMIDIHost handles rendering
-    const openMIDIBrowser = useMIDIStore((s) => s.openBrowser);
-
-    // Right-click drag state (for pan vs context menu)
+    // The right button on the paper: a drag moves the canvas, a click asks there.
     const [rightClickStart, setRightClickStart] = useState<Position | null>(null);
     const rightClickMoved = useRef(false);
-    // What the pending right-click landed on: a card, or null for bare canvas.
-    const rightClickTarget = useRef<ContextMenuTarget | null>(null);
 
     // Track if Ctrl was held when starting selection box (for port selection mode)
     const selectionBoxCtrlHeld = useRef(false);
@@ -90,7 +95,6 @@ export function NodeCanvas() {
 
     // Canvas navigation store (simplified - just track which node we're viewing)
     const currentViewNodeId = useCanvasNavigationStore((s) => s.currentViewNodeId);
-    const enterNode = useCanvasNavigationStore((s) => s.enterNode);
     const exitToParent = useCanvasNavigationStore((s) => s.exitToParent);
 
     // Graph store - use flat structure helpers to get nodes/connections at current view level
@@ -117,11 +121,7 @@ export function NodeCanvas() {
     const selectedNodeIds = useGraphStore((s) => s.selectedNodeIds);
     const selectConnection = useGraphStore((s) => s.selectConnection);
     const clearSelection = useGraphStore((s) => s.clearSelection);
-    const deleteSelected = useGraphStore((s) => s.deleteSelected);
     const selectNodesInRect = useGraphStore((s) => s.selectNodesInRect);
-    const copySelected = useGraphStore((s) => s.copySelected);
-    const pasteClipboard = useGraphStore((s) => s.pasteClipboard);
-    const duplicateSelected = useGraphStore((s) => s.duplicateSelected);
 
     // Canvas store
     const pan = useCanvasStore((s) => s.pan);
@@ -222,107 +222,43 @@ export function NodeCanvas() {
         return calculatePortPosition(graphNode, portId);
     }, [pan, zoom]);
 
-    // Handle right-click context menu - just prevent default
-    // Menu is shown on mouseup if no drag occurred
-    const handleContextMenu = useCallback((e: React.MouseEvent) => {
-        e.preventDefault();
+    // The verbs by name, for whoever types or says them.
+    useEffect(() => registerAll(canvasActions()), []);
+
+    /** The tools of a card, around the hand. What it points at is chosen, unless it is among what is. */
+    const openRing = useCallback((node: GraphNode, at: Position, by: OpenRing['by']) => {
+        const graph = useGraphStore.getState();
+        if (!graph.selectedNodeIds.has(node.id)) graph.selectNode(node.id);
+        const tools = cardTools(node, { ...canvasVerbs, ask: () => openAsk({ at: useCanvasStore.getState().screenToCanvas(at) }) });
+        setRing({ id: ++rings.current, node: node.id, title: resolveNodeDefinition(node).name, at, by, tools });
+    }, []);
+    const ringGone = useCallback((id: number) => setRing((now) => (now?.id === id ? null : now)), []);
+    /** The hand went on past the ring: the canvas is what it wanted to move. */
+    const panFromRing = useCallback((at: Position) => {
+        rightClickMoved.current = true;
+        setRightClickStart(at);
     }, []);
 
-    /*
-     * THE CANVAS EDIT VERBS — one implementation, two routes (HA-26).
-     *
-     * These are the bodies the keymap's `canvas.copy` / `canvas.paste` /
-     * `canvas.duplicate` / `canvas.selectAll` / `edit.delete` entries run, lifted
-     * out of the keydown handler so the right-click menu can run the SAME
-     * function rather than a second copy of it. Until now none of them had a
-     * pointer route at all: delete, copy, paste, duplicate and select-all were
-     * keyboard-only, undiscoverable, and invisible to anyone who had not read the
-     * shortcuts panel.
-     *
-     * `Cut` is deliberately NOT here. The canvas has no cut action and no
-     * `Ctrl+X` binding (`keybindingActions` has `arrangement.cut` and
-     * `pianoroll.cut`, and nothing for the graph), and a menu row that advertises
-     * a verb the keyboard does not perform is the mirror image of the bug this
-     * lane is fixing. It wants a real `canvas.cut` action first.
-     */
-    const verbsRef = useRef<CanvasVerbs | null>(null);
-    const canvasVerbs = useMemo<CanvasVerbs>(() => ({
-        /*
-         * RG-04 — these two record NO history, so `LiveAnnouncer` (which listens
-         * to the history store) can never name them. They are two of HA-26's five
-         * new pointer verbs and they answered with nothing on either route; the
-         * measured symptom was the live region still holding the PREVIOUS
-         * sentence after a Copy. `announce()` exists for exactly this: gesture
-         * moments that change no document state.
-         */
-        copy: () => {
-            const count = useGraphStore.getState().selectedNodeIds.size;
-            copySelected();
-            if (count > 0) announce(`Copied ${count} ${count === 1 ? 'node' : 'nodes'}`);
-        },
-        // On the core a paste lands where the pointer is, as the core's own
-        // canvas does; off the canvas (a menu) it steps from the copy.
-        paste: () => pasteClipboard(pointerRef.current ? useCanvasStore.getState().screenToCanvas(pointerRef.current) : undefined),
-        duplicate: () => duplicateSelected(),
-        selectAll: () => {
-            const ids = useGraphStore.getState().getNodesAtLevel(currentViewNodeId).map((node) => node.id);
-            useGraphStore.getState().selectNodes(ids);
-            announce(`Selected all ${ids.length} ${ids.length === 1 ? 'node' : 'nodes'}`);
-        },
-        remove: () => {
-            deleteSelected();
-        },
-        disconnectNode: (nodeId: string) => {
-            const graph = useGraphStore.getState();
-            const cables = graph.getConnectionsForNode(nodeId);
-            if (cables.length === 0) return;
-            // One gesture, one Ctrl+Z: pulling six cables out of a card is one
-            // thing the player did, not six things.
-            graph.beginGesture();
-            try {
-                for (const cable of cables) graph.removeConnection(cable.id);
-            } finally {
-                graph.endGesture();
-            }
-        },
-        hasSelection: selectedNodeIds.size > 0 || selectedConnectionIds.size > 0,
-    }), [copySelected, pasteClipboard, duplicateSelected, deleteSelected, currentViewNodeId, selectedNodeIds, selectedConnectionIds]);
-    // The keydown effect is deliberately not re-subscribed per render (see its
-    // own note), so it reads the verbs through a ref rather than a closure. The
-    // write is in an EFFECT, not the render body: a concurrent render that React
-    // discards can still run the body, and a ref left pointing at verbs from a
-    // commit that never happened is a trap even when today's value is harmless.
-    useEffect(() => {
-        verbsRef.current = canvasVerbs;
-    }, [canvasVerbs]);
-
-    // Handle opening MIDI browser (when 'Midi' is selected from context menu)
-    // CoreMIDIHost handles the browser rendering and device selection
-    const handleOpenMIDIBrowser = useCallback(() => {
-        openMIDIBrowser();
-    }, [openMIDIBrowser]);
+    // The mouse has opened the ring already; a finger held down on a card opens it here.
+    const handleContextMenu = useCallback((e: React.MouseEvent) => {
+        e.preventDefault();
+        const node = cardUnder(e.target);
+        if (node && (e.nativeEvent as PointerEvent).pointerType === 'touch') openRing(node, { x: e.clientX, y: e.clientY }, 'press');
+    }, [openRing]);
 
     // Handle mouse down (start panning or box selection)
     const handleMouseDown = useCallback((e: React.MouseEvent) => {
-        // Right mouse button - start potential pan or context menu
+        // The right button: on a card its tools, on the paper a pan or, let go in place, an ask.
         if (e.button === 2) {
             e.preventDefault();
-            setRightClickStart({ x: e.clientX, y: e.clientY });
+            const at = { x: e.clientX, y: e.clientY };
+            const node = cardUnder(e.target);
+            if (node) {
+                openRing(node, at, 'hold');
+                return;
+            }
+            setRightClickStart(at);
             rightClickMoved.current = false;
-            /*
-             * HA-26 — a right-click on a CARD used to be thrown away, so delete,
-             * duplicate and disconnect had no pointer route anywhere in the app.
-             * Now it opens the node's own menu. `data-canvas-node-root` is the
-             * attribute every faceplate already carries for exactly this kind of
-             * lookup (schematic cards wrap themselves in a `display: contents`
-             * div that holds it, so `closest` still finds it).
-             */
-            const nodeRoot = (e.target as HTMLElement).closest<HTMLElement>('[data-canvas-node-root]');
-            const nodeId = nodeRoot?.dataset.canvasNodeRoot ?? null;
-            const node = nodeId ? useGraphStore.getState().nodes.get(nodeId) : undefined;
-            rightClickTarget.current = node
-                ? { id: node.id, title: resolveNodeDefinition(node).name }
-                : null;
             return;
         }
 
@@ -339,13 +275,9 @@ export function NodeCanvas() {
         // The union must always be EVERY node-root + port class currently mounted on
         // the canvas (Invariant B). oj-ui classes are added additively as nodes migrate;
         // legacy classes are dropped only after their last emitter is gone.
-        // Belt and braces beside `ContextMenu`'s own `stopPropagation` (1C-01):
-        // the menu host is portalled to the body but is a React child of this
-        // div, so a row's mousedown arrives here. Never clear the selection or
-        // start a marquee underneath an open menu.
         const isNodeOrPort = (e.target as HTMLElement).closest(
             '.node, .schematic-node, .oj-node-frame, .oj-node, ' +
-                '.oj-port, .oj-port-row, .context-menu-host'
+                '.oj-port, .oj-port-row'
         );
         if (e.button === 0 && !isNodeOrPort) {
             clearSelection();
@@ -367,7 +299,7 @@ export function NodeCanvas() {
             });
             setDragging(true);
         }
-    }, [setPanning, setDragging, clearSelection, stopConnecting, screenToCanvas]);
+    }, [setPanning, setDragging, clearSelection, stopConnecting, screenToCanvas, openRing]);
 
     // Throttle presence cursor broadcasts to one per animation frame.
     const cursorPublishScheduled = useRef(false);
@@ -449,23 +381,11 @@ export function NodeCanvas() {
         setPanning(false);
         setDragging(false);
 
-        // Right-click release - show context menu if no drag
+        // Let go where it was pressed: ask there.
         if (rightClickStart) {
-            if (!rightClickMoved.current) {
-                // Didn't drag — show the menu for whatever was under the pointer.
-                const target = rightClickTarget.current;
-                // Right-clicking a card that is not in the selection makes it the
-                // selection first, so "Delete" in the menu deletes the card the
-                // player pointed at rather than something they forgot was selected.
-                if (target && !useGraphStore.getState().selectedNodeIds.has(target.id)) {
-                    useGraphStore.getState().selectNode(target.id);
-                }
-                setContextTarget(target);
-                setContextMenu({ x: rightClickStart.x, y: rightClickStart.y });
-            }
+            if (!rightClickMoved.current) openAsk({ at: screenToCanvas(rightClickStart) });
             setRightClickStart(null);
             rightClickMoved.current = false;
-            rightClickTarget.current = null;
         }
 
         // Complete box selection - check for ports first (if Ctrl held), then nodes
@@ -534,7 +454,7 @@ export function NodeCanvas() {
                 }
             });
         }
-    }, [setPanning, setDragging, selectionBox, selectNodesInRect, rightClickStart, isConnecting, stopConnecting, nodes, startConnecting, getPortCanvasPositionForSelection, zoom]);
+    }, [setPanning, setDragging, selectionBox, selectNodesInRect, rightClickStart, screenToCanvas, isConnecting, stopConnecting, nodes, startConnecting, getPortCanvasPositionForSelection, zoom]);
 
     // Handle what is dragged over the canvas
     const handleDragOver = useCallback((e: React.DragEvent) => {
@@ -634,21 +554,14 @@ export function NodeCanvas() {
                     return;
                 }
 
-                // Priority 2: Close context menu
-                if (contextMenu) {
-                    setContextMenu(null);
-                    setContextTarget(null);
-                    return;
-                }
-
-                // Priority 3: Cancel box selection
+                // Priority 2: Cancel box selection
                 if (selectionBox) {
                     setSelectionBox(null);
                     return;
                 }
 
                 /*
-                 * Priority 4: Cancel connection in progress.
+                 * Priority 3: Cancel connection in progress.
                  *
                  * This path is reached whenever focus is NOT on the socket that
                  * armed the cable — press `Enter`, `Tab` away, `Escape` — and it
@@ -663,14 +576,14 @@ export function NodeCanvas() {
                     return;
                 }
 
-                // Priority 5: Clear node/connection selection
+                // Priority 4: Clear node/connection selection
                 const graphState = useGraphStore.getState();
                 if (graphState.selectedNodeIds.size > 0 || graphState.selectedConnectionIds.size > 0) {
                     clearSelection();
                     return;
                 }
 
-                // Priority 6: Exit current node level (like Q key)
+                // Priority 5: Exit current node level (like Q key)
                 if (currentViewNodeId !== null) {
                     exitToParent();
                     return;
@@ -691,10 +604,24 @@ export function NodeCanvas() {
                 return;
             }
 
+            // The tools of what is chosen, or with nothing chosen an ask, where the hand is not needed.
+            if (actionId === 'canvas.tools') {
+                e.preventDefault();
+                const last = [...useGraphStore.getState().selectedNodeIds].pop();
+                const node = last ? useGraphStore.getState().nodes.get(last) : undefined;
+                const card = node && nodeOnScreen(node.id);
+                if (card) openRing(node, { x: card.left + card.width / 2, y: card.top + card.height / 2 }, 'key');
+                else {
+                    const { left, top, width, height } = useCanvasStore.getState().canvasRect;
+                    openAsk({ at: useCanvasStore.getState().screenToCanvas({ x: left + width / 2, y: top + height / 3 }) });
+                }
+                return;
+            }
+
             // Delete/Backspace always works - delete what is selected
             if (actionId === 'edit.delete' || actionId === 'canvas.deleteBackspace') {
                 e.preventDefault();
-                verbsRef.current?.remove();
+                canvasVerbs.remove();
                 return;
             }
 
@@ -721,29 +648,27 @@ export function NodeCanvas() {
                 // History is the same handler Studio binds (`keymap/history.ts`).
                 if (runHistory(actionId ?? '', e, true)) return;
 
-                // The four clipboard/selection verbs run the SAME functions the
-                // right-click menu runs — one body each, two routes (HA-26).
                 if (actionId === 'canvas.copy') {
                     e.preventDefault();
-                    verbsRef.current?.copy();
+                    canvasVerbs.copy();
                     return;
                 }
 
                 if (actionId === 'canvas.paste') {
                     e.preventDefault();
-                    verbsRef.current?.paste();
+                    canvasVerbs.paste(pointerRef.current ? useCanvasStore.getState().screenToCanvas(pointerRef.current) : undefined);
                     return;
                 }
 
                 if (actionId === 'canvas.selectAll') {
                     e.preventDefault();
-                    verbsRef.current?.selectAll();
+                    canvasVerbs.selectAll();
                     return;
                 }
 
                 if (actionId === 'canvas.duplicate') {
                     e.preventDefault();
-                    verbsRef.current?.duplicate();
+                    canvasVerbs.duplicate();
                     return;
                 }
             }
@@ -785,39 +710,12 @@ export function NodeCanvas() {
                 const selectedIds = Array.from(useGraphStore.getState().selectedNodeIds);
                 // Use fresh state to avoid stale closure issues.
                 const selectedNode = selectedIds.length === 1 ? useGraphStore.getState().nodes.get(selectedIds[0]) : undefined;
-                if (selectedNode && nodeKeys(selectedNode.id)?.inside?.()) {
-                    // A written node: its source, in place of its face.
+                if (selectedNode && goInside(selectedNode)) {
                     e.preventDefault();
                     return;
                 }
-                if (selectedNode) {
-                    // M5: resolve via the node's OPEN identity when set, so a
-                    // dynamic AI node honours its dynamic def's canEnter:false.
-                    const definition = resolveNodeDefinition(selectedNode);
-                    const canEnter = definition.canEnter !== false;
-                    const hasChildren = Boolean(selectedNode.childIds && selectedNode.childIds.length > 0);
-                    // On the core the song is beside the patch: a track's node
-                    // (`timeline.track`) is the way into it.
-                    if ((selectedNode.data as Record<string, unknown>)[CORE_KIND_KEY] === 'timeline.track') {
-                        e.preventDefault();
-                        useUiViewStore.getState().setSurface('arrangement');
-                        return;
-                    }
-                    if (canEnter && hasChildren) {
-                        e.preventDefault();
-                        enterNode(selectedNode.id);
-                        return;
-                    }
-                    // Nothing to enter. In config mode the flash is the honest
-                    // "no" for ANY failure reason (canEnter=false OR no children);
-                    // in a keyboard mode the key is a note, and a flash there
-                    // would be noise on top of a note the player did want.
-                    if (currentMode === 1) {
-                        e.preventDefault();
-                        useUIFeedbackStore.getState().flashNode(selectedNode.id);
-                    }
-                    return;
-                }
+                // Nothing in there. While the letters are notes it may be one the player did want; else say so.
+                if (currentMode === 1 && selectedNode) useUIFeedbackStore.getState().flashNode(selectedNode.id);
                 if (currentMode === 1) e.preventDefault();
                 return;
             }
@@ -984,7 +882,7 @@ export function NodeCanvas() {
 
         const actions = [
             'canvas.enterNode', 'canvas.exitLevel', 'canvas.confirmNode',
-            'canvas.escape', 'edit.delete', 'canvas.deleteBackspace',
+            'canvas.escape', 'canvas.tools', 'edit.delete', 'canvas.deleteBackspace',
             'canvas.transport', 'view.ghostMode', 'edit.undo', 'edit.redo',
             'canvas.copy', 'canvas.paste', 'canvas.multiConnect',
             'canvas.selectAll', 'canvas.duplicate', 'view.zoomIn', 'view.zoomOut', 'view.resetView',
@@ -1004,8 +902,8 @@ export function NodeCanvas() {
             ],
         });
         return unregister;
-        // eslint-disable-next-line react-hooks/exhaustive-deps -- stable window listeners by design: contextMenu/selectionBox (frequently-changing local state read via closure) intentionally omitted so the handlers are not torn down/re-added mid-keystroke; clearSelection/stopConnecting are stable Zustand actions
-    }, [deleteSelected, toggleGhostMode, startConnecting, setCurrentMode, enterNode, exitToParent, allNodes, currentViewNodeId, copySelected, pasteClipboard, duplicateSelected]);
+        // eslint-disable-next-line react-hooks/exhaustive-deps -- stable window listeners by design: selectionBox (frequently-changing local state read via closure) intentionally omitted so the handlers are not torn down/re-added mid-keystroke; clearSelection/stopConnecting are stable Zustand actions
+    }, [toggleGhostMode, startConnecting, setCurrentMode, exitToParent, allNodes, currentViewNodeId, openRing]);
 
     // Collaboration presence (U23): publish current view level + node selection
     // whenever they change. No-op when no session is active.
@@ -1695,7 +1593,7 @@ export function NodeCanvas() {
                         aria-label="Add a node"
                         onClick={(event) => {
                             const at = event.currentTarget.getBoundingClientRect();
-                            setContextMenu({ x: at.left + at.width / 2, y: at.top + at.height / 2 });
+                            openAsk({ at: screenToCanvas({ x: at.left + at.width / 2, y: at.top + at.height / 2 }) });
                         }}
                     >
                         <svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false">
@@ -1705,16 +1603,7 @@ export function NodeCanvas() {
                 </Hint>
             )}
 
-            {/* Context Menu */}
-            {contextMenu && (
-                <ContextMenu
-                    position={contextMenu}
-                    target={contextTarget}
-                    verbs={canvasVerbs}
-                    onClose={() => { setContextMenu(null); setContextTarget(null); }}
-                    onOpenMIDIBrowser={handleOpenMIDIBrowser}
-                />
-            )}
+            {ring && <CardRing key={ring.id} ring={ring} onPast={panFromRing} onGone={ringGone} />}
 
             {/* Back to Action button - appears when nodes are not visible on any level */}
             {nodes.size > 0 && !nodesVisibility.visible && nodesVisibility.direction !== null && (

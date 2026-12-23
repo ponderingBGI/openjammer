@@ -54,6 +54,14 @@ export const HINTS = {
     // ── Canvas ──────────────────────────────────────────────────────────────
     goInside: { hint: 'Go inside', keys: 'E', explain: 'Press the window or pinch into it. Pinch out, or press Q, to come back.' },
     addNode: { hint: 'Add a node', keys: 'Right click', explain: 'Right click anywhere on the canvas adds one there.' },
+    cardAsk: { hint: 'Ask about it', explain: 'Type or say what it should do.' },
+    cardDuplicate: { hint: 'Duplicate' },
+    cardRemove: { hint: 'Remove', explain: 'Undo brings it back.' },
+    cardUnplug: { hint: 'Unplug', explain: 'Pulls all of its cables out.' },
+    cardGroup: { hint: 'Group', explain: 'Puts them into one node that you can go inside.' },
+    cardUngroup: { hint: 'Ungroup' },
+    cardLearn: { hint: 'Learn a control', explain: 'Then move a control in the plugin’s window: it comes onto the node.' },
+    cardRestart: { hint: 'Start it again' },
 
     // ── Nodes and library ───────────────────────────────────────────────────
     bundleHandle: { hint: 'Wire them all', explain: 'Drag onto a node: each goes to the input of its name, or to the next free one that takes it.' },
