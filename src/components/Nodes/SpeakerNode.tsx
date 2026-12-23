@@ -40,6 +40,7 @@ import { inWebCore } from '../../core/coreSwitch';
 import { CoreRoutePicker, CoreRouteAway, CoreRouteDelay } from './CoreSpeakerRoute';
 import { splitStoreId } from '../../core/coreGroups';
 import { formatDb } from '../../utils/meterScale';
+import { writeText } from '../../utils/writeText';
 import './SpeakerNode.css';
 
 interface SpeakerNodeProps {
@@ -100,7 +101,7 @@ export const SpeakerNode = memo(function SpeakerNode({
             const text = formatDb(raw);
             if (text !== lastText && readoutRef.current) {
                 lastText = text;
-                readoutRef.current.textContent = text;
+                writeText(readoutRef.current, text);
             }
         });
     }, [node.id, isMuted]);
