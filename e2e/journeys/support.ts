@@ -83,9 +83,8 @@ export async function snapshot(page: Page): Promise<unknown> {
  * Everything below is ADDITIVE. It exists because the T-list drives the
  * arrangement through real pointer streams and then reads the DOCUMENT, and
  * both halves of that need one vocabulary the specs can share. The selectors
- * and the gesture shapes are lifted from the W4-TBb harness
- * (`plans/redesign-new-dna/.scratch/w4-tbb/tbb.ts`), which already proved every
- * one of them headlessly — re-deriving them would be a second source of truth.
+ * and the gesture shapes are ones an earlier
+ * headless harness already proved; keep them here, in one place.
  * ──────────────────────────────────────────────────────────────────────────── */
 
 /** The three shapes the arrangement's automation boundary hands back. */

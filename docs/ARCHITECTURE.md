@@ -4,7 +4,7 @@ OpenJammer is being rewritten ground-up around **one minimal, real-time-safe Rus
 DSP core (`ojcore`) that compiles to two targets** — native (for the <5ms,
 plugin-hosting, live-performance experience) and `wasm32` (for the zero-install
 browser/PWA tier) — driven by the existing React control plane. This document is
-the contributor map; see `/home/wsl/.claude/plans/` history for the decision record.
+the contributor map.
 
 ## North star
 

@@ -1,6 +1,5 @@
 # .config/nextest.toml — the declarative serial RT lane + CI profile. Created in
 # Phase 1 alongside the justfile. `cargo nextest run` reads this automatically.
-# (Plan: docs/plans/07-reference-configs.md §6, docs/plans/01-testing-and-reliability.md §T1.)
 
 [test-groups]
 # RT-sensitive tests run one-at-a-time so timing/allocator assertions never contend.
