@@ -158,8 +158,3 @@ export const useOnboardingStore = create<OnboardingState>((set, get) => ({
         set({ hintDismissed: true });
     },
 }));
-
-/** The effective persona: the answered one, or the honest middle default. */
-export function currentPersona(): Persona {
-    return useOnboardingStore.getState().answers?.exp ?? DEFAULT_ANSWERS.exp;
-}

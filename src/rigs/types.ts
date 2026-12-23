@@ -11,7 +11,7 @@
  */
 
 import type { NodeType, Position } from '../engine/types';
-import type { Persona, RigGoal } from '../store/onboardingStore';
+import type { RigGoal } from '../store/onboardingStore';
 
 /** One node in a rig: a symbolic ref, a real registry type, a real position. */
 export interface RigNode {
@@ -55,6 +55,3 @@ export interface RigSpec {
      */
     song?: 'beat-loop';
 }
-
-/** Build the rig for a goal at a persona's density. */
-export type RigFactory = (persona: Persona) => RigSpec;

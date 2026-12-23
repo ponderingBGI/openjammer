@@ -197,12 +197,10 @@ interface GraphStore {
     ) => string | null;
     removeConnection: (connectionId: string) => void;
     getConnectionsForNode: (nodeId: string) => Connection[];
-    getConnectionsForPort: (nodeId: string, portId: string) => Connection[];
 
     // Selection Actions
     selectNode: (nodeId: string, addToSelection?: boolean) => void;
     selectNodes: (nodeIds: string[]) => void;
-    deselectNode: (nodeId: string) => void;
     clearSelection: () => void;
     selectConnection: (connectionId: string) => void;
     selectNodesInRect: (rect: { x: number; y: number; width: number; height: number }) => void;
@@ -239,8 +237,6 @@ interface GraphStore {
 
     // Hierarchy traversal helpers (flat normalized structure)
     getNodeChildren: (nodeId: string) => GraphNode[];
-    getNodeParent: (nodeId: string) => GraphNode | null;
-    getNodeDepth: (nodeId: string) => number;
     getRootNodes: () => GraphNode[];
 
     // Internal helper
@@ -1473,15 +1469,6 @@ export const useGraphStore = create<GraphStore>()(
                     .filter((conn): conn is Connection => conn !== undefined);
             },
 
-            getConnectionsForPort: (nodeId, portId) => {
-                const state = get();
-                return Array.from(state.connections.values()).filter(
-                    conn =>
-                        (conn.sourceNodeId === nodeId && conn.sourcePortId === portId) ||
-                        (conn.targetNodeId === nodeId && conn.targetPortId === portId)
-                );
-            },
-
             // Selection Actions
             selectNode: (nodeId, addToSelection = false) => {
                 set((state) => {
@@ -1504,14 +1491,6 @@ export const useGraphStore = create<GraphStore>()(
                 set({
                     selectedNodeIds: new Set(nodeIds),
                     selectedConnectionIds: new Set()
-                });
-            },
-
-            deselectNode: (nodeId) => {
-                set((state) => {
-                    const newSelectedNodes = new Set(state.selectedNodeIds);
-                    newSelectedNodes.delete(nodeId);
-                    return { selectedNodeIds: newSelectedNodes };
                 });
             },
 
@@ -1930,28 +1909,6 @@ export const useGraphStore = create<GraphStore>()(
                 return node.childIds
                     .map(id => state.nodes.get(id))
                     .filter((n): n is GraphNode => n !== undefined);
-            },
-
-            getNodeParent: (nodeId) => {
-                const state = get();
-                const node = state.nodes.get(nodeId);
-                if (!node?.parentId) return null;
-                return state.nodes.get(node.parentId) || null;
-            },
-
-            getNodeDepth: (nodeId) => {
-                const state = get();
-                let depth = 0;
-                let currentId: string | null = nodeId;
-
-                while (currentId) {
-                    const node = state.nodes.get(currentId);
-                    if (!node?.parentId) break;
-                    currentId = node.parentId;
-                    depth++;
-                }
-
-                return depth;
             },
 
             getRootNodes: () => {

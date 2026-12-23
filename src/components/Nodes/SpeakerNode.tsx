@@ -35,6 +35,7 @@ import { useGestureBracket } from './nodeControls';
 import { inWebCore } from '../../core/coreSwitch';
 import { CoreRoutePicker, CoreRouteState } from './CoreSpeakerRoute';
 import { splitStoreId } from '../../core/coreGroups';
+import { formatDb } from '../../utils/meterScale';
 import './SpeakerNode.css';
 
 interface SpeakerNodeProps {
@@ -51,16 +52,6 @@ interface SpeakerNodeProps {
     isDragging?: boolean;
     isHoveredWithConnections?: boolean;
     style?: React.CSSProperties;
-}
-
-/** Below this the readout reads as silence, exactly like the handoff prototype. */
-const FLOOR_DB = -60;
-
-/** Linear 0..1 to the dB string a performer reads. */
-function formatDb(level: number): string {
-    if (!Number.isFinite(level) || level <= 0) return '-∞ dB';
-    const db = 20 * Math.log10(level);
-    return db <= FLOOR_DB + 0.5 ? '-∞ dB' : `${db.toFixed(1)} dB`;
 }
 
 export const SpeakerNode = memo(function SpeakerNode({

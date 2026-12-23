@@ -18,8 +18,7 @@
  *
  * Consume each field via an exhaustive `switch` closed with {@link assertNever};
  * adding a variant to a field then fails to type-check until every switch handles
- * it. {@link agentTransportLabel} is the canonical example (and lives in app
- * source so the CI `tsc` gate enforces the exhaustiveness, not just the tests).
+ * it.
  */
 
 /**
@@ -122,24 +121,6 @@ export function platformCapabilities(): EngineCapabilities {
  */
 export function assertNever(value: never): never {
     throw new Error(`Unhandled capability variant: ${String(value)}`);
-}
-
-/**
- * Human label for the agent transport — the canonical exhaustive consumer of an
- * {@link EngineCapabilities} axis. Lives in app source (not a test) so the CI
- * `tsc` gate fails if a new `agent` variant is added without handling it here.
- */
-export function agentTransportLabel(agent: EngineCapabilities['agent']): string {
-    switch (agent) {
-        case 'pi-subprocess':
-            return 'Pi (local)';
-        case 'remote-proxy':
-            return 'Pi (remote)';
-        case 'none':
-            return 'unavailable';
-        default:
-            return assertNever(agent);
-    }
 }
 
 /**

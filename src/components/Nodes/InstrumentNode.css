@@ -11,10 +11,6 @@
  *    headers and focus ring are all defined once in oj-ui.
  *  · `.instrument-node.hover-connecting`'s accent HALO. Nothing on this canvas
  *    glows except a cable carrying signal; a drop target says so with its edge.
- *
- * `.editable-value` / `.editable-value:hover` stay: `LooperNode` (lane P7) is
- * still their consumer. When P7 moves the looper onto `ValueScrubber`, delete
- * the last block in this file with it.
  */
 
 .oj-node-frame.inst-frame.is-selected {
@@ -216,19 +212,4 @@
 .inst-item.is-current:not(:hover):not(:focus) .oj-menu-item__label {
     color: var(--accent-ink);
     font-weight: 600;
-}
-
-/* ============================================
- * Inline editable values — LooperNode's, until lane P7 moves it
- * ============================================ */
-.editable-value {
-    cursor: ns-resize;
-    padding: 2px 4px;
-    border-radius: var(--radius-sm);
-    transition: background var(--motion-fast);
-    user-select: none;
-}
-
-.editable-value:hover {
-    background: var(--bg-tertiary);
 }

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { buildDenseEdit } from '../denseEdit';
-import { buildFirstLight } from '../firstLight';
+import { buildFirstLight } from '../../songs/firstLight';
 import { buildHundredTracks } from '../hundredTracks';
 import { buildPathological } from '../pathological';
 

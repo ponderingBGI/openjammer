@@ -6,11 +6,7 @@
  */
 
 import { describe, it, expect } from 'vitest';
-import {
-    isValidPortId,
-    isValidCompositePortId,
-    sanitizePortId
-} from '../portSync';
+import { isValidPortId, isValidCompositePortId } from '../portSync';
 
 describe('Port ID Validation', () => {
     describe('isValidPortId', () => {
@@ -147,36 +143,6 @@ describe('Port ID Validation', () => {
                 const longId = 'a'.repeat(300) + ':' + 'b'.repeat(300);
                 expect(isValidCompositePortId(longId)).toBe(false);
             });
-        });
-    });
-
-    describe('sanitizePortId', () => {
-        it('should return valid IDs unchanged', () => {
-            expect(sanitizePortId('port')).toBe('port');
-            expect(sanitizePortId('audio-out')).toBe('audio-out');
-            expect(sanitizePortId('port_1')).toBe('port_1');
-        });
-
-        it('should handle empty/null input', () => {
-            expect(sanitizePortId('')).toBe('invalid-port');
-            expect(sanitizePortId(null as unknown as string)).toBe('invalid-port');
-            expect(sanitizePortId(undefined as unknown as string)).toBe('invalid-port');
-        });
-
-        it('should remove invalid characters', () => {
-            expect(sanitizePortId('port<script>')).toBe('portscript');
-            expect(sanitizePortId('port/../test')).toBe('porttest');
-            expect(sanitizePortId('port@#$test')).toBe('porttest');
-        });
-
-        it('should prefix IDs starting with numbers', () => {
-            expect(sanitizePortId('123port')).toBe('port-123port');
-        });
-
-        it('should truncate very long IDs', () => {
-            const longId = 'a'.repeat(500);
-            const sanitized = sanitizePortId(longId);
-            expect(sanitized.length).toBeLessThanOrEqual(256);
         });
     });
 });

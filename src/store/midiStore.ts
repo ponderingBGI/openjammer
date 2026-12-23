@@ -68,23 +68,18 @@ interface MIDIStoreActions {
     initialize: () => Promise<void>;
     cleanup: () => void;
 
-    // Device management
-    subscribeToDevice: (deviceId: string, callback: (event: MIDIEvent) => void) => () => void;
     unsubscribeFromDevice: (deviceId: string) => void;
 
     // Device naming (auto-generated or user-customized)
     generateDeviceName: (deviceId: string, presetId: string, presetName: string) => string;
     renameDevice: (deviceId: string, newName: string) => boolean;
-    getDeviceSignature: (deviceId: string) => MIDIDeviceSignature | null;
     getDeviceBySignature: (signature: MIDIDeviceSignature) => MIDIDeviceInfo | null;
-    isDeviceNameUsed: (presetId: string, deviceName: string) => boolean;
     releaseDeviceSignature: (deviceId: string) => void;
 
     // Browser
     openBrowser: (targetNodeId?: string) => void;
     closeBrowser: () => void;
     setSearchQuery: (query: string) => void;
-    getBrowserTargetNodeId: () => string | null;
 
     // Auto-detect
     dismissPendingDevice: (deviceId: string) => void;
@@ -253,31 +248,6 @@ export const useMIDIStore = create<MIDIStore>()(
         // Device Management
         // ================================================================
 
-        subscribeToDevice: (deviceId, callback) => {
-            // Clean up existing subscription for this device before adding new one
-            const existingUnsubscribe = get().subscriptions.get(deviceId);
-            if (existingUnsubscribe) {
-                existingUnsubscribe();
-            }
-
-            const manager = getMIDIManager();
-            const subscription = manager.subscribe(deviceId, (event) => {
-                try {
-                    get().handleMIDIMessage(event);
-                    callback(event);
-                } catch (err) {
-                    console.error('[midiStore] Error in subscription callback:', err);
-                }
-            });
-
-            // Store subscription
-            const subscriptions = new Map(get().subscriptions);
-            subscriptions.set(deviceId, subscription.unsubscribe);
-            set({ subscriptions });
-
-            return subscription.unsubscribe;
-        },
-
         unsubscribeFromDevice: (deviceId) => {
             const subscriptions = get().subscriptions;
             const unsubscribe = subscriptions.get(deviceId);
@@ -355,10 +325,6 @@ export const useMIDIStore = create<MIDIStore>()(
             return true;
         },
 
-        getDeviceSignature: (deviceId) => {
-            return get().deviceSignatures[deviceId] || null;
-        },
-
         getDeviceBySignature: (signature) => {
             const state = get();
 
@@ -388,10 +354,6 @@ export const useMIDIStore = create<MIDIStore>()(
             }
 
             return null;
-        },
-
-        isDeviceNameUsed: (presetId, deviceName) => {
-            return !!get().usedDeviceNames[`${presetId}:${deviceName}`];
         },
 
         releaseDeviceSignature: (deviceId: string) => {
@@ -432,10 +394,6 @@ export const useMIDIStore = create<MIDIStore>()(
 
         setSearchQuery: (query) => {
             set({ browserSearchQuery: query });
-        },
-
-        getBrowserTargetNodeId: () => {
-            return get().browserTargetNodeId;
         },
 
         // ================================================================
@@ -568,21 +526,4 @@ export function subscribeMIDIMessages(
             if (message) callback(message);
         }
     );
-}
-
-/**
- * Get device list (triggers re-render when devices change)
- */
-export function useMIDIInputs(): MIDIDeviceInfo[] {
-    return Array.from(useMIDIStore((s) => s.inputs).values());
-}
-
-/**
- * Check if a specific device is connected
- */
-export function useIsDeviceConnected(deviceId: string | null): boolean {
-    const inputs = useMIDIStore((s) => s.inputs);
-    if (!deviceId) return false;
-    const device = inputs.get(deviceId);
-    return device?.state === 'connected';
 }

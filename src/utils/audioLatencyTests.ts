@@ -66,22 +66,6 @@ export function detectPlatform(): Platform {
   return 'unknown';
 }
 
-/**
- * Get human-readable platform name
- */
-export function getPlatformName(platform: Platform): string {
-  switch (platform) {
-    case 'windows':
-      return 'Windows';
-    case 'mac':
-      return 'macOS';
-    case 'linux':
-      return 'Linux';
-    default:
-      return 'Unknown OS';
-  }
-}
-
 // ============================================
 // Audio Device Detection
 // ============================================
@@ -241,14 +225,6 @@ function extractManufacturer(label: string): string | undefined {
 }
 
 /**
- * Check if any external audio device is connected
- */
-export async function hasExternalAudioDevice(): Promise<boolean> {
-  const devices = await getAudioDevices();
-  return devices.some((d) => d.isExternal);
-}
-
-/**
  * Get external audio devices only
  */
 export async function getExternalAudioDevices(): Promise<AudioDeviceInfo[]> {
@@ -385,151 +361,4 @@ export async function testAudioPlayback(): Promise<AudioTestResult> {
       message: error instanceof Error ? error.message : 'Audio playback failed',
     };
   }
-}
-
-/**
- * Test microphone input availability
- */
-export async function testMicrophoneInput(): Promise<AudioTestResult> {
-  try {
-    const stream = await navigator.mediaDevices.getUserMedia({
-      audio: {
-        echoCancellation: false,
-        noiseSuppression: false,
-        autoGainControl: false,
-      },
-    });
-
-    // Get audio level from stream
-    const ctx = new AudioContext();
-    const source = ctx.createMediaStreamSource(stream);
-    const analyser = ctx.createAnalyser();
-    source.connect(analyser);
-
-    const dataArray = new Uint8Array(analyser.frequencyBinCount);
-    analyser.getByteFrequencyData(dataArray);
-
-    // Check if any audio is being received
-    const hasAudio = dataArray.some((value) => value > 0);
-
-    // Cleanup
-    stream.getTracks().forEach((track) => track.stop());
-    await ctx.close();
-
-    return {
-      success: true,
-      message: hasAudio ? 'Microphone receiving audio' : 'Microphone connected (no audio detected)',
-      data: { hasAudio },
-    };
-  } catch (error) {
-    const errorMessage = error instanceof Error ? error.message : 'Microphone access failed';
-    return {
-      success: false,
-      message: errorMessage.includes('Permission')
-        ? 'Microphone permission denied'
-        : errorMessage,
-    };
-  }
-}
-
-/**
- * Comprehensive audio system test
- */
-export async function runFullAudioTest(): Promise<{
-  platform: Platform;
-  devices: AudioDeviceInfo[];
-  latency: LatencyInfo;
-  tests: {
-    context: AudioTestResult;
-    playback: AudioTestResult;
-    microphone: AudioTestResult;
-  };
-}> {
-  const platform = detectPlatform();
-  const devices = await getAudioDevices();
-  const latency = getLatencyInfo();
-
-  const context = await testAudioContextCreation();
-  const playback = await testAudioPlayback();
-  const microphone = await testMicrophoneInput();
-
-  return {
-    platform,
-    devices,
-    latency,
-    tests: {
-      context,
-      playback,
-      microphone,
-    },
-  };
-}
-
-// ============================================
-// Power Settings Detection (Best Effort)
-// ============================================
-
-/**
- * Check if device is likely on battery (affects performance)
- */
-export async function checkBatteryStatus(): Promise<{
-  onBattery: boolean;
-  level: number | null;
-}> {
-  try {
-    if ('getBattery' in navigator) {
-      // @ts-expect-error - getBattery is not in TypeScript types
-      const battery = await navigator.getBattery();
-      return {
-        onBattery: !battery.charging,
-        level: battery.level * 100,
-      };
-    }
-  } catch {
-    // Battery API not available
-  }
-
-  return {
-    onBattery: false,
-    level: null,
-  };
-}
-
-// ============================================
-// Sample Rate Recommendations
-// ============================================
-
-/**
- * Get recommended sample rate based on platform
- */
-export function getRecommendedSampleRate(_platform: Platform): number {
-  // 48kHz is generally recommended for slightly lower latency
-  // and is the default for most professional audio work
-  return 48000;
-}
-
-/**
- * Get recommended buffer size based on platform
- */
-export function getRecommendedBufferSize(platform: Platform): number {
-  switch (platform) {
-    case 'mac':
-      // Mac can typically handle lower buffer sizes
-      return 128;
-    case 'windows':
-      // Windows often needs larger buffers for stability
-      return 256;
-    default:
-      return 256;
-  }
-}
-
-/**
- * Calculate latency from buffer size and sample rate
- */
-export function calculateBufferLatency(
-  bufferSize: number,
-  sampleRate: number
-): number {
-  return (bufferSize / sampleRate) * 1000; // ms
 }
