@@ -42,6 +42,8 @@ import { attachCoreInk } from './coreInk';
 import { attachCoreLive } from './coreLiveStore';
 import { addAddon, attachAddons, isAddonOn, useAddons } from './addons';
 import { addonActions } from './addonActions';
+import { tauriBridge } from './desktopBridge';
+import { fetchPlugin, morePluginActions, offeredPlugins, type Offered } from './morePlugins';
 import { attachCorePlugins, useCorePlugins } from './corePlugins';
 import { attachCoreWritten } from './coreWritten';
 import { attachCoreTransport } from './coreTransport';
@@ -364,6 +366,9 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
     const viewed = (): string | null => useCanvasNavigationStore.getState().currentViewNodeId;
     const original = Object.fromEntries(REPLACED.map((key) => [key, store.getState()[key]])) as unknown as Replaced;
     const registered: Array<() => void> = [];
+    /** Plugins the desktop app can fetch, once it has said which. */
+    let offered: readonly Offered[] = [];
+    const app = inWebCore() ? null : tauriBridge();
     const noticeListeners = new Set<(notice: CoreNotice) => void>();
     const queue: Item[] = [];
     /** Names claimed by edits on their way, per level. */
@@ -482,6 +487,7 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
         if (session.kinds.has('audio.voice')) registered.push(registerAll(instrumentActions((kind, sets, ctx) => void addAndChoose(kind, ctx, sets))));
         registered.push(registerAll(groupActions()));
         registered.push(registerAll(addonActions(useAddons.getState(), inWebCore(), useCorePlugins.getState().scan.result?.leftOut)));
+        if (app) registered.push(registerAll(morePluginActions(offered, session.kinds.values(), (plugin, ctx) => void fetchPlugin(binding, plugin, app, ctx))));
     };
     /** An empty node, and grouping what is chosen and taking it apart. */
     const groupActions = () => [
@@ -1472,6 +1478,11 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
         registerKinds();
         schedule();
     }
+    if (app) void offeredPlugins(app).then((said) => {
+        if (detached) return;
+        offered = said;
+        registerKinds();
+    });
 
     const hub = new CoreValueHub(session);
     const binding: CoreGraphBinding = {

@@ -42,6 +42,17 @@ describe('the commands that fit', () => {
         expect(fitting('e')).toEqual([]);
     });
 
+    it('come before what would be fetched first, of which only a whole name is meant', () => {
+        for (const name of ['Reverence', 'Room Reverb', 'Reverb One', 'Reverb Two']) register({ id: name, title: `Add ${name}`, group: 'Somebody', targets: ['global'], run, away: true });
+        expect(fitting('re').map(([title]) => title)).toEqual(['Add Reverb', 'Add Recorder']);
+        const some = fitting('reverb');
+        expect(some[0]).toEqual(['Add Reverb', true]);
+        expect(some).toHaveLength(4);
+        expect(some.slice(1).every(([, named]) => !named)).toBe(true);
+        expect(fitting('reveren')).toEqual([['Add Reverence', false]]);
+        expect(fitting('reverence')).toEqual([['Add Reverence', true]]);
+    });
+
     it('are the other projects and the examples too, by name', () => {
         const open = vi.fn();
         registerAll(projectCommands([{ id: '1', name: 'Late Train', open }], [{ id: 'wobble', name: 'Wobble', open: run }]));

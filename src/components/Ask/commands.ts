@@ -13,6 +13,10 @@ import { score } from '../../store/paletteScore';
 /** How many are shown at once. */
 const MOST = 5;
 
+/** How many that would be fetched first are shown with them, from how many letters on. */
+const MOST_AWAY = 3;
+const AWAY_FROM = 3;
+
 export interface Fitting {
     action: Action;
     /** The words name it: Enter runs it rather than asking. */
@@ -40,8 +44,8 @@ export function fittingCommands(query: string, ctx: ActionCtx): Fitting[] {
     if (!said) return [];
     const learned = usePaletteLearningStore.getState();
     const winner = learned.prefixWins[said.slice(0, 3).toLowerCase()];
-    return queryActions(ctx, { surface: 'palette' })
-        .filter((action) => !action.disabledReason && (names(said, action.title) || isCalled(said, action) || (action.keywords ?? []).some((word) => word.toLowerCase().startsWith(said.toLowerCase()))))
+    const all = queryActions(ctx, { surface: 'palette' })
+        .filter((action) => !action.disabledReason && (!action.away || said.length >= AWAY_FROM) && (names(said, action.title) || isCalled(said, action) || (action.keywords ?? []).some((word) => word.toLowerCase().startsWith(said.toLowerCase()))))
         .map((action) => {
             const key = action.frecencyKey ?? action.id;
             const fits = score(said, `${action.title} ${action.group} ${(action.keywords ?? []).join(' ')}`);
@@ -49,10 +53,14 @@ export function fittingCommands(query: string, ctx: ActionCtx): Fitting[] {
             const called = isCalled(said, action);
             const adds = action.surfaces?.includes('menu');
             // A name beats another name for it, that a habit, a habit what can be added, and that what the app does.
+            // What is not here comes after what is, and only its whole name means it.
+            if (action.away) return { action, named: named === 2, worth: (named === 2 ? 6e5 : named * 1e3 - 1e6) + fits };
             return { action, named: named > 0 || called, worth: named * 1e6 + (called ? 5e5 : 0) + (key === winner ? 1e5 : 0) + (adds ? 5e4 : 0) + fits + learned.scoreFor(key, ctx) };
         })
-        .sort((a, b) => b.worth - a.worth)
-        .slice(0, MOST)
+        .sort((a, b) => b.worth - a.worth);
+    const shown = new Set([...all.filter(({ action }) => !action.away).slice(0, MOST), ...all.filter(({ action }) => action.away).slice(0, MOST_AWAY)]);
+    return all
+        .filter((one) => shown.has(one))
         .map(({ action, named }) => ({ action, named }));
 }
 

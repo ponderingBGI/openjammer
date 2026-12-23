@@ -22,7 +22,8 @@ import type { CoreGraphBinding } from '../coreGraph';
 import type { CoreAnswer } from '../CoreSession';
 import type { CoreModel } from '../projection';
 import { applyOp, docFromLines, parseOp, type Addon, type Kind } from '../protocol';
-import { acceptAsk, dismissAsk, dropFiles, useAddonAsks } from '../dropFiles';
+import { dismissAsk, useAddonAsks } from '../addonAsks';
+import { acceptAsk, dropFiles } from '../dropFiles';
 import { packed, pluginsIn } from '../dropPlugin';
 import { writeWav } from '../coreSamples';
 import shipped from './fixtures/kinds.json';
@@ -248,7 +249,7 @@ describe('a file that cannot be opened here', () => {
     it('says so: nothing opens it, or JSON that is no workflow', async () => {
         const { edits } = engine();
         await dropFiles([file('a.xyz'), file('notes.json', '{"a": 1}')], AT, null);
-        expect(asks()).toMatchObject([{ state: 'unknown', files: [{ name: 'a.xyz' }, { name: 'notes.json' }] }]);
+        expect(asks()).toMatchObject([{ state: 'unknown', names: ['a.xyz', 'notes.json'] }]);
         expect(edits).toEqual([]);
     });
 
@@ -267,7 +268,7 @@ describe('a file that cannot be opened here', () => {
         gone.text = () => Promise.reject(new Error('gone'));
         await dropFiles([gone, wav()], AT, null);
         expect(edits).toHaveLength(1);
-        expect(asks()).toMatchObject([{ state: 'unknown', files: [{ name: 'flux.json' }] }]);
+        expect(asks()).toMatchObject([{ state: 'unknown', names: ['flux.json'] }]);
     });
 
     it('says why where they were let go while the engine is away', async () => {
@@ -283,7 +284,7 @@ describe('a file that cannot be opened here', () => {
         Object.defineProperty(big, 'size', { value: 257 * 1024 * 1024 });
         await dropFiles([wav(), big], AT, null);
         expect(edits).toHaveLength(1);
-        expect(asks()).toMatchObject([{ state: 'failed', files: [{ name: 'big.wav' }], why: 'larger than 256 MiB' }]);
+        expect(asks()).toMatchObject([{ state: 'failed', names: ['big.wav'], why: 'larger than 256 MiB' }]);
     });
 });
 
@@ -293,7 +294,7 @@ describe('a patch', () => {
     it('asks once for all it needs, then stands wired beside what is there', async () => {
         const { edits, asked } = engine();
         await dropFiles([file('wah.oj', SAW), file('wah.oj.layout', 'node osc place x=10 y=0\nnode lp place x=300 y=40\nnode out place x=600 y=0\n')], AT, null);
-        expect(asks()).toMatchObject([{ state: 'asking', files: [{ name: 'wah.oj' }], needs: [{ id: 'synths' }, { id: 'effects' }] }]);
+        expect(asks()).toMatchObject([{ state: 'asking', names: ['wah.oj'], needs: [{ id: 'synths' }, { id: 'effects' }] }]);
         await acceptAsk(asks()[0]!.id);
         expect(asked).toEqual(['addon add synths', 'addon add effects']);
         expect(edits.map(({ lines }) => lines)).toEqual([[
@@ -344,7 +345,7 @@ describe('a patch', () => {
     it('that is none, only named so, is a file nothing opens', async () => {
         engine();
         await dropFiles([file('kind.oj', 'kind audio.thing\nin audio stream audio\n'), file('empty.oj', '')], AT, null);
-        expect(asks()).toMatchObject([{ state: 'unknown', files: [{ name: 'kind.oj' }, { name: 'empty.oj' }] }]);
+        expect(asks()).toMatchObject([{ state: 'unknown', names: ['kind.oj', 'empty.oj'] }]);
     });
 
     it('leaves the tracks of its song behind', async () => {
@@ -367,7 +368,7 @@ describe('a plugin', () => {
     it('is installed by the app with its format, then stands where it was let go; the page asks nothing', async () => {
         const { edits, asked } = engine();
         const invoke = app(() => {
-            expect(asks()).toMatchObject([{ state: 'adding', at: AT, needs: [], files: [{ name: 'Surge.clap' }] }]);
+            expect(asks()).toMatchObject([{ state: 'adding', at: AT, needs: [], names: ['Surge.clap'] }]);
             return { kinds: ['clap.org.surge'], refused: [] };
         });
         await dropFiles([file('Surge.clap')], AT, null);
@@ -486,7 +487,7 @@ describe('a plugin', () => {
         const invoke = app(() => ({ kinds: ['clap.Hall', 'clap.Room'], refused: [['Win.clap', 'it is made for Windows']] }));
         await dropFiles([zip()], AT, null);
         expect(invoke).toHaveBeenCalledOnce();
-        expect(asks()).toMatchObject([{ state: 'failed', why: 'it is made for Windows', files: [{ name: 'Win.clap' }] }]);
+        expect(asks()).toMatchObject([{ state: 'failed', why: 'it is made for Windows', names: ['Win.clap'] }]);
         app(() => ({ kinds: ['clap.Hall', 'clap.Plate'], refused: [] }));
         await dropFiles([zip()], AT, null);
         window.removeEventListener('openjammer:ask', heard);
@@ -509,7 +510,7 @@ describe('a zip', () => {
         const { edits } = engine();
         await dropFiles([file('torn.zip')], AT, null);
         await dropFiles([file('notes.zip', zipSync({ 'notes.txt': strToU8('words') }).slice())], AT, null);
-        expect(asks()).toMatchObject([{ state: 'unknown', files: [{ name: 'torn.zip' }] }, { state: 'unknown', files: [{ name: 'notes.txt' }] }]);
+        expect(asks()).toMatchObject([{ state: 'unknown', names: ['torn.zip'] }, { state: 'unknown', names: ['notes.txt'] }]);
         expect(edits).toEqual([]);
     });
 });
