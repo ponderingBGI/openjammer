@@ -15,7 +15,7 @@
  */
 
 import { memo, useEffect, useMemo, useRef, useState } from 'react';
-import { Button, StatusPill, Hint } from '@openjammer/oj-ui';
+import { Button, NodeFold, StatusPill, Hint } from '@openjammer/oj-ui';
 import type { GraphNode } from '../../engine/types';
 import { useMIDIStore } from '../../store/midiStore';
 import { useCoreRuntime } from '../../core/coreRuntime';
@@ -155,6 +155,14 @@ export function ControllerPanel({ node }: { node: GraphNode }) {
         />)}
     </div>;
 
+    // The knobs, faders and pads are on the face once one of them does something.
+    const controls = <div className="core-controls" role="group" aria-label={miniLab ? 'MiniLab 3 controls' : `${node.id} controls`}>
+        <span className="core-controls__label">{miniLab ? 'MiniLab 3' : 'Controls'}{waiting ? ' · touch a control' : ''}</span>
+        {row(KNOBS, 'core-controls__row--knobs')}
+        {row(FADERS, 'core-controls__row--faders')}
+        {row(PADS, 'core-controls__row--pads')}
+    </div>;
+
     return <div className="core-controller" data-core-controller={miniLab ? 'minilab-3' : 'generic'}>
         {learns && <div className="core-controller__device">
             <Hint hint={name ? `Hears the device named ${name}` : undefined}><span className="core-controller__name">{what}</span></Hint>
@@ -170,11 +178,6 @@ export function ControllerPanel({ node }: { node: GraphNode }) {
                 Choose…
             </Button>
         </div>}
-        <div className="core-controls" role="group" aria-label={miniLab ? 'MiniLab 3 controls' : `${node.id} controls`}>
-            <span className="core-controls__label">{miniLab ? 'MiniLab 3' : 'Controls'}{waiting ? ' · touch a control' : ''}</span>
-            {row(KNOBS, 'core-controls__row--knobs')}
-            {row(FADERS, 'core-controls__row--faders')}
-            {row(PADS, 'core-controls__row--pads')}
-        </div>
+        <NodeFold shown={given.size > 0 || waiting !== null}>{controls}</NodeFold>
     </div>;
 }

@@ -7,75 +7,24 @@ import { getBindingSets } from './registry';
 import type { BindingSet } from './types';
 
 /**
- * S4: bare `Tab` is the canvas <-> arrangement toggle only when focus is on the
- * STAGE FLOOR — `document.body`, or a `[data-surface-root]` element ITSELF.
- * Focus parked in chrome (the floating transport pill, the topbar, a panel, a
- * focus-trapped dialog) keeps native DOM traversal, and so does focus parked on
- * anything *inside* a surface: a node, a faceplate, a port, a clip.
+ * `Tab` opens and closes the timeline, every time, from wherever the hands are:
+ * the canvas, a card on it, a clip, or a button that was just clicked.
  *
- * The `closest()` this replaces matched every descendant, which is what W5-P6's
- * F7 measured: with focus on a node port, one `Tab` swapped the visible surface
- * and hid the node the performer was working on, so no port, knob or pad on the
- * canvas was reachable by keyboard at all. A surface that cannot be walked is
- * not a surface. `matches()` keeps the law the topbar keycap advertises — press
- * `Tab` on the empty stage and the other surface comes up — while inside a card
- * `Tab` means what it means everywhere else: the next control.
- *
- * `Shift+Tab` obeys the same target rule (the guard below does not look at the
- * modifier), but it never toggles: `view.toggleArrangement` is bound to a bare
- * `Tab`, so a backwards Tab from the stage floor walks into the chrome. That
- * asymmetry is deliberate — it is the keyboard-only route OUT of a surface, and
- * the hidden peer is `inert`, so it can never be the thing Shift+Tab lands on.
- *
- * This is deliberately a POSITIVE test on the event target. `:focus-visible` cannot
- * carry the negative case: Chromium already raises it on the very keydown that is
- * about to move focus, so every Tab would look like chrome.
+ * Walking the controls by keyboard starts with `Shift+Tab`. From then on `Tab`
+ * walks forward too, until a press of the pointer or `Escape` ends the walk.
+ * Inside a dialog or a menu, `Tab` is always the browser's.
  */
-function isSurfaceTabTarget(target: EventTarget | null): boolean {
-    if (!(target instanceof Element)) return true;
-    if (target === document.body) return true;
-    if (isFocusableInOpenDialog(target)) return false;
-    return target.matches('[data-surface-root]');
+let walking = false;
+
+/** The pointer took over: the next `Tab` is the timeline's again. */
+export function endWalk(): void {
+    walking = false;
 }
 
-/**
- * Was the PREVIOUS key a bare `Tab`? — the whole of U9.
- *
- * The stage-floor `Tab` toggle was unconditional, and the measured consequence
- * (HEURISTIC-AUDIT HA-01, S1) is that there was **no forward-Tab route into any
- * surface at all**. Walking the topbar ends at the transport pill; the next
- * `Tab` leaves the last tabbable element, which parks `document.activeElement`
- * on `document.body` — the stage floor — and from there every further `Tab`
- * toggled canvas <-> song forever. Zero canvas controls were ever reached, while
- * `docs/shell.md:80-82` promised the opposite in writing.
- *
- * The discriminator is whether focus is PARKED on the stage floor or in TRANSIT
- * across it. A player who clicked the empty stage, or pressed Escape, and then
- * presses `Tab` means "show me the other surface" — that gesture is unchanged,
- * and it is what the topbar keycap advertises. A player mid-traversal arrives on
- * the floor with a `Tab` already behind them, and means "keep going" — so the
- * key falls through to native traversal and lands on the first control inside
- * the active surface, which is exactly what the doc claims.
- *
- * One flag covers both halves of the decision, including the one the brief names
- * directly: a SECOND consecutive bare `Tab` on a surface root always falls
- * through, so a player who toggles and presses `Tab` again walks INTO the
- * surface they just brought up rather than toggling back.
- *
- * `Shift+Tab` is not a bare Tab and never toggles, so it neither sets nor reads
- * this; any other key clears it, which is what makes "consecutive" mean
- * consecutive.
- */
-let previousKeyWasBareTab = false;
-
-/**
- * Focus was moved by something other than the keyboard (a click, a tap), so the
- * traversal that was running is over: the next bare `Tab` on the stage floor is
- * a fresh, PARKED gesture and must toggle. Wired to `pointerdown` by
- * `useKeymapArbiter`; also called by the arbiter's own tests.
- */
-export function resetTabTraversal(): void {
-    previousKeyWasBareTab = false;
+function tabIsTheBrowsers(target: EventTarget | null): boolean {
+    if (walking) return true;
+    if (!(target instanceof Element)) return false;
+    return isFocusableInOpenDialog(target) || target.closest('[role="menu"], [role="menubar"], [role="listbox"]') !== null;
 }
 
 function runSets(event: KeyboardEvent, sets: readonly BindingSet[], inheritedOnly = false): boolean {
@@ -95,12 +44,9 @@ function runSets(event: KeyboardEvent, sets: readonly BindingSet[], inheritedOnl
 }
 
 export function resolveKeydown(event: KeyboardEvent): boolean {
-    // FIRST, before any early return: the "was the last key a bare Tab" flag has
-    // to see EVERY key, or a Tab pressed inside a text field leaves it stale and
-    // the next stage-floor Tab reads a traversal that is not running (U9).
-    const isBareTab = event.key === 'Tab' && !event.shiftKey && !event.ctrlKey && !event.metaKey && !event.altKey;
-    const wasFollowingTab = previousKeyWasBareTab;
-    previousKeyWasBareTab = isBareTab;
+    // Before any early return, so a walk that starts or ends in a text field counts.
+    if (event.key === 'Tab' && event.shiftKey) walking = true;
+    if (event.key === 'Escape') walking = false;
 
     const isNativeCopy = (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'c' && hasNativeTextSelection();
     if (isEditableTarget(event.target) || isNativeCopy) return false;
@@ -108,11 +54,7 @@ export function resolveKeydown(event: KeyboardEvent): boolean {
     const allSets = getBindingSets();
     const modalSets = allSets.filter((set) => set.scope === 'modal');
 
-    // Tab is browser focus traversal everywhere except the song surfaces themselves —
-    // inside a focus-trapped dialog, on the transport pill, in the topbar, in a panel.
-    // And on the stage floor it is traversal too whenever the previous key was
-    // also a bare Tab: focus is crossing the floor, not parked on it (U9).
-    if (event.key === 'Tab' && (!isSurfaceTabTarget(event.target) || (isBareTab && wasFollowingTab))) return false;
+    if (event.key === 'Tab' && tabIsTheBrowsers(event.target)) return false;
 
     /*
      * While dragging, Escape may reach the normal ladder; every other key is

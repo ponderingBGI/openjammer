@@ -8,7 +8,7 @@
  */
 
 import { memo, useEffect, useRef } from 'react';
-import { Meter, type MeterHandle } from '@openjammer/oj-ui';
+import { Meter, NodeFold, type MeterHandle } from '@openjammer/oj-ui';
 import type { KindPort } from '../../core/protocol';
 import { isLevel, readout } from '../../core/readout';
 import { useCoreMeter, useCoreValue } from '../../core/useCoreValue';
@@ -52,7 +52,7 @@ const PictureRow = memo(function PictureRow({ nodeId, port }: { nodeId: string; 
 /** The live value outputs of a core node. Renders nothing for a kind with none. */
 export const CoreOutputs = memo(function CoreOutputs({ nodeId, outputs }: { nodeId: string; outputs: readonly KindPort[] }) {
     const shown = outputs.filter((port) => port.flow === 'value');
-    const list = useRef<HTMLUListElement>(null);
+    const list = useRef<HTMLDivElement>(null);
     // The canvas measures itself again on any `transitionend` that reaches its
     // surface: a forced layout of the whole canvas. A meter's transitions (the
     // clip colour; the bars have none here, see the CSS) end here instead.
@@ -64,11 +64,19 @@ export const CoreOutputs = memo(function CoreOutputs({ nodeId, outputs }: { node
         return () => element.removeEventListener('transitionend', stop);
     }, [shown.length]);
     if (!shown.length) return null;
-    return <ul ref={list} className="core-outputs" aria-label="Outputs">
-        {shown.map((port) => (port.type === 'picture'
-            ? <PictureRow key={port.name} nodeId={nodeId} port={port} />
-            : isLevel(port)
-                ? <LevelRow key={port.name} nodeId={nodeId} port={port} />
-                : <ValueRow key={port.name} nodeId={nodeId} port={port} />))}
-    </ul>;
+    // A meter, a colour and a picture are seen at a glance and stay on the card; a number waits until it is opened.
+    const seen = shown.filter((port) => port.type === 'picture' || port.type === 'colour' || isLevel(port));
+    const read = shown.filter((port) => !seen.includes(port));
+    return <div ref={list} className="core-outputs__all">
+        {seen.length > 0 && <ul className="core-outputs" aria-label="Outputs">
+            {seen.map((port) => (port.type === 'picture'
+                ? <PictureRow key={port.name} nodeId={nodeId} port={port} />
+                : isLevel(port)
+                    ? <LevelRow key={port.name} nodeId={nodeId} port={port} />
+                    : <ValueRow key={port.name} nodeId={nodeId} port={port} />))}
+        </ul>}
+        {read.length > 0 && <NodeFold><ul className="core-outputs" aria-label="Values">
+            {read.map((port) => <ValueRow key={port.name} nodeId={nodeId} port={port} />)}
+        </ul></NodeFold>}
+    </div>;
 });

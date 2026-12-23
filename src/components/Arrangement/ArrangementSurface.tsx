@@ -1,13 +1,12 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
-import { Button, Kbd } from '@openjammer/oj-ui';
 import { stopReturnsToOrigin, useArrangementStore } from '../../store/arrangementStore';
 import { snapTimeline, useEditingContextStore, type GridUnit } from '../../store/editingContextStore';
 import { useTrackLaneViewStore } from '../../store/trackLaneViewStore';
 import { useBindingSet } from '../../keymap/useKeymap';
 import { arrangementLengthTicks, formatBarBeat, timebase } from '../../song/time';
 import { buildTempoMap, sampleToTick } from '../../song/tempoMap';
-import { buildPaperSketchForCore } from '../../song/songs/paperSketch';
-import { buildFirstLight } from '../../song/songs/firstLight';
+import { EmptyTimeline } from './EmptyTimeline';
+import { useFollowsDock } from '../Dock/dockMotion';
 import { SkyBand } from './SkyBand';
 import { RulerStack } from './RulerStack';
 import { GridLayer } from './GridLayer';
@@ -18,7 +17,6 @@ import { addMarker, createClip, deleteTime, duplicateClips, insertTime, loopRang
 import { gridTicks } from '../../store/editingContextStore';
 import { useHistoryStore } from '../../store/historyStore';
 import { useUiViewStore } from '../../store/uiViewStore';
-import { inWebCore } from '../../core/coreSwitch';
 import './ArrangementSurface.css';
 import './DragGhost.css';
 import './gestureHandles.css';
@@ -45,29 +43,10 @@ const RULER_HEIGHT = 64;
  * offset every transient overlay from the field it is supposed to be inside.
  */
 const SKY_HEIGHT = 56;
-const EMPTY_GHOST_BARS = 32;
-/*
- * The paper behind the empty-state card is RULED, and nothing more.
- *
- * It used to be three lanes carrying Paper Sketch's tracks under the names
- * "Track 1 / 2 / 3" — chords, bass, lead — and a first-time player read them as
- * her song, then watched her first real action delete all three (FH-1 F9). They
- * were never tracks; they were a picture of tracks. So they keep the geometry
- * that makes an empty page look like a page and give up the names, the
- * instruments and the refs they never had: blank ruled lanes, which is exactly
- * what is there.
- */
-const EMPTY_GHOST_TRACKS = [0, 1, 2].map((index) => ({ id: `empty-ghost-${index}`, name: '', ref: '', clips: [] }));
-/*
- * A track drawn by hand starts UNBOUND: its `ref` names nothing in this
- * (deliberately empty) graph, so `conduct` cannot voice it and the lane header
- * says so in words, before Play. Choosing an instrument writes the node and
- * repoints the ref through `setTrackRef` — one reversible edit.
- */
-const EMPTY_TRACK_ARRANGEMENT = { name: 'Untitled song', tempoBpm: 120, ppq: 960, timeSignature: [4, 4] as [number, number], graph: { nodes: [], connections: [] }, tracks: [{ id: 'track-1', name: 'Track 1', ref: 'track-1', clips: [] }] };
 
-export function ArrangementSurface({ active, visible = active, transition, songNodeId }: { active: boolean; visible?: boolean; transition?: 'in' | 'out'; songNodeId: string | null; onOpenSettings?: () => void }) {
+export function ArrangementSurface({ active, visible = active, songNodeId }: { active: boolean; visible?: boolean; songNodeId: string | null }) {
     const arrangement = useArrangementStore((state) => state.arrangement);
+    const follow = useFollowsDock<HTMLDivElement>();
     const viewport = useEditingContextStore((state) => state.viewports.arrangement);
     const gridUnit = useEditingContextStore((state) => state.gridUnit);
     const snapMode = useEditingContextStore((state) => state.snapMode);
@@ -188,7 +167,7 @@ export function ArrangementSurface({ active, visible = active, transition, songN
                 return true;
             } },
             { actionId: 'arrangement.enter', defaultBinding: { key: 'e' }, run: () => { document.querySelector<HTMLElement>('[data-surface-root="arrangement"]')?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); return true; } },
-            { actionId: 'arrangement.exit', inherit: true, defaultBinding: { key: 'q' }, run: () => { useUiViewStore.getState().setSurface('canvas'); return true; } },
+            { actionId: 'arrangement.exit', inherit: true, defaultBinding: { key: 'q' }, run: () => { useUiViewStore.getState().setDockOpen(false); return true; } },
             { actionId: 'arrangement.playFromSelection', inherit: true, defaultBinding: { key: ' ', shift: true }, guard: (event) => !event.repeat, run: () => { const store = useArrangementStore.getState(); const range = useEditingContextStore.getState().viewports.arrangement.selection.timeRange; const loop = store.arrangement?.locations?.find((location) => location.kind === 'loop'); store.seek(range?.fromTick ?? loop?.startTick ?? store.playheadTick); useEditingContextStore.setState({ followPlayhead: true }); store.play(); return true; } },
             { actionId: 'arrangement.fitSong', defaultBinding: { key: '0', ctrl: true }, run: () => { const arr = useArrangementStore.getState().arrangement; if (arr) useEditingContextStore.getState().setViewport('arrangement', { leftTick: 0, pxPerTick: Math.max(4 / timebase(arr).ticksPerBar, (Math.max(1, view.width - headerWidth) * 0.95) / Math.max(1, arrangementLengthTicks(arr))) }); return true; } },
             ...([['arrangement.zoomIn', '=', 1.25], ['arrangement.zoomOut', '-', 0.8]] as const).map(([actionId, key, factor]) => ({ actionId, defaultBinding: { key }, run: () => { const arr = useArrangementStore.getState().arrangement; if (arr) { const context = useEditingContextStore.getState(); const tick = useArrangementStore.getState().currentTick(); const pointer = (tick - context.viewports.arrangement.leftTick) * context.viewports.arrangement.pxPerTick; context.zoomAt('arrangement', pointer, factor, timebase(arr).ticksPerBar); context.setViewport('arrangement', { zoomFocus: 'playhead' }); useEditingContextStore.setState({ followPlayhead: false }); } return true; } })),
@@ -274,49 +253,10 @@ export function ArrangementSurface({ active, visible = active, transition, songN
 
     if (!arrangement) {
         return (
-            <div className={`arrangement-surface song-interior ${transition ? `surface-transition-${transition}` : ''}`} data-surface-root="arrangement" data-keymap-surface="arrangement" data-song-node={songNodeId ?? 'song'} tabIndex={-1} role="region" aria-label="Arrangement" hidden={!visible} inert={!active ? true : undefined} aria-hidden={!active} style={{ '--arrangement-header-width': `${headerWidth}px` } as CSSProperties}>
+            <div ref={follow} className="arrangement-surface song-interior" data-surface-root="arrangement" data-keymap-surface="arrangement" data-song-node={songNodeId ?? 'song'} tabIndex={-1} role="region" aria-label="Arrangement" hidden={!visible} inert={!active ? true : undefined} aria-hidden={!active} style={{ '--arrangement-header-width': `${headerWidth}px` } as CSSProperties}>
                 <SkyBand fieldWidth={view.width - headerWidth} />
-                <div className="arrangement-empty-stage">
-                    <div className="arrangement-empty-ghost" aria-hidden="true" inert>
-                        <RulerStack fieldWidth={Math.max(1, view.width - headerWidth)} contentWidth={Math.max(1, view.width - headerWidth)} scrollLeft={0} pxPerTick={(Math.max(1, view.width - headerWidth)) / (EMPTY_GHOST_BARS * 960 * 4)} ticksPerBar={960 * 4} beatsPerBar={4} gridUnit="adaptive" snapOn sections={[]} songEnd={EMPTY_GHOST_BARS * 960 * 4} onToggleSnap={() => undefined} shell />
-                        <div className="arrangement-lanes" role="list" aria-label="Tracks">
-                            {EMPTY_GHOST_TRACKS.map((track, offset) => <TrackLaneView key={track.id} track={track} arrangement={{ ...EMPTY_TRACK_ARRANGEMENT, tracks: EMPTY_GHOST_TRACKS }} index={offset} pxPerTick={1} visibleStartTick={0} visibleEndTick={0} shell />)}
-                        </div>
-                    </div>
-                    <div className="arrangement-empty-card">
-                        <h1>An empty page.</h1>
-                        {/* The agent runs in the desktop app: a page offers no agent. */}
-                        <p>{inWebCore() ? 'Start a sketch.' : 'Start a sketch or ask the agent.'} Ctrl+Z undoes anything.</p>
-                        {/*
-                         * Every way IN is named here (spec 8.3 / D13). Two starters
-                         * for "show me something that already sounds", and two paths
-                         * for "I want to make it myself" — because an empty state
-                         * that only offers demos teaches the player that the demos
-                         * are the product.
-                         */}
-                        <div className="arrangement-empty-starters">
-                            <Button variant="primary" onClick={() => useArrangementStore.getState().setArrangement(buildPaperSketchForCore())}>Start from 'Paper Sketch'</Button>
-                            <Button onClick={() => useArrangementStore.getState().setArrangement(buildFirstLight())}>Start from 'First Light'</Button>
-                            {<Button onClick={() => {
-                                const store = useArrangementStore.getState();
-                                store.setArrangement(EMPTY_TRACK_ARRANGEMENT);
-                                store.armTrack(EMPTY_TRACK_ARRANGEMENT.tracks[0]!.id, true);
-                            }}>Record something</Button>}
-                            {!inWebCore() && <Button onClick={() => {
-                                // A track records sound through a recorder of its own, fed by the sound card's input.
-                                // A page hears no input: it records notes only.
-                                const store = useArrangementStore.getState();
-                                store.setArrangement(EMPTY_TRACK_ARRANGEMENT);
-                                store.armTrack(EMPTY_TRACK_ARRANGEMENT.tracks[0]!.id, true, 'audio');
-                            }}>Record audio</Button>}
-                            <Button onClick={() => {
-                                useArrangementStore.getState().setArrangement(EMPTY_TRACK_ARRANGEMENT);
-                                useEditingContextStore.getState().setViewport('arrangement', { tool: 'draw' });
-                            }}>Draw a clip</Button>
-                        </div>
-                        <button className="arrangement-empty-secondary" type="button" onClick={() => useArrangementStore.getState().setArrangement(EMPTY_TRACK_ARRANGEMENT)}>Add an empty track</button>
-                        <div className="arrangement-empty-footer"><Kbd>Tab</Kbd><span>back to the canvas</span></div>
-                    </div>
+                <div className="arrangement-scroll" ref={scrollRef}>
+                    <EmptyTimeline width={view.width} headerWidth={headerWidth} />
                 </div>
             </div>
         );
@@ -350,7 +290,7 @@ export function ArrangementSurface({ active, visible = active, transition, songN
     const lastLane = pinnedTrackIndices.length ? Math.max(virtual.lastLane, ...pinnedTrackIndices.map((index) => index + 1)) : virtual.lastLane;
 
     return (
-        <div className={`arrangement-surface song-interior ${transition ? `surface-transition-${transition}` : ''}`} data-surface-root="arrangement" data-keymap-surface="arrangement" data-song-node={songNodeId ?? 'song'} tabIndex={-1} role="region" aria-label="Arrangement" hidden={!visible} inert={!active ? true : undefined} aria-hidden={!active} style={{ '--arrangement-header-width': `${headerWidth}px` } as CSSProperties}>
+        <div ref={follow} className="arrangement-surface song-interior" data-surface-root="arrangement" data-keymap-surface="arrangement" data-song-node={songNodeId ?? 'song'} tabIndex={-1} role="region" aria-label="Arrangement" hidden={!visible} inert={!active ? true : undefined} aria-hidden={!active} style={{ '--arrangement-header-width': `${headerWidth}px` } as CSSProperties}>
             <SkyBand fieldWidth={fieldViewportWidth} />
             <div className="arrangement-header-resize" role="separator" aria-orientation="vertical" aria-label="Resize track headers" tabIndex={0} style={{ left: headerWidth }} onPointerDown={(event) => { if (event.button !== 0) return; const startX = event.clientX; const before = headerWidth; const cleanup = ownPointerGesture(event.pointerId, { move(move) { useTrackLaneViewStore.getState().setHeaderWidth(before + move.clientX - startX); }, commit() { cleanup(); }, abort() { useTrackLaneViewStore.getState().setHeaderWidth(before); cleanup(); } }); try { event.currentTarget.setPointerCapture(event.pointerId); } catch { /* Window listeners own completion. */ } }} />
             <div

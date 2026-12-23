@@ -20,13 +20,15 @@ export const HINTS = {
     undo: { hint: 'Undo', keys: 'Ctrl+Z', explain: 'Takes back the last change, on the canvas and in the song alike.' },
     redo: { hint: 'Redo', keys: 'Ctrl+Shift+Z', explain: 'Puts back what Undo took back.' },
     settings: { hint: 'Settings', explain: 'Audio devices, MIDI, keys, plugins and updates.' },
-    theme: { hint: 'Theme', explain: 'Light for daylight, dark for a dark stage.' },
     project: { hint: 'Project', explain: 'The project this patch is saved in.' },
     offline: { hint: 'Offline', explain: 'Everything still works without the internet.' },
 
+    // ── The dock below the canvas ───────────────────────────────────────────
+    dock: { hint: 'Timeline', keys: 'Tab', explain: 'Pull it up or push it down. A quick throw opens or shuts it.' },
+
     // ── Transport pill ──────────────────────────────────────────────────────
     transportPlay: { hint: 'Play', explain: 'Starts and stops the transport.' },
-    transportRecord: { hint: 'Record', explain: 'Records onto the armed tracks, from the playhead.' },
+    transportRecord: { hint: 'Record', explain: 'Records what you play, from the playhead.' },
     transportReturn: { hint: 'Return to start', keys: 'Home' },
     transportLoop: { hint: 'Loop', explain: 'Plays the loop range over and over.' },
     transportClick: { hint: 'Click', explain: 'The metronome. Hold or right-click it for a count-in.' },
@@ -47,6 +49,9 @@ export const HINTS = {
     rollGrid: { hint: 'Quantize grid' },
     rollQuantize: { hint: 'Quantize', keys: 'Ctrl+Q', explain: 'Snaps the selected notes to the grid.' },
     clipCropped: { hint: 'Cropped' },
+
+    // ── Canvas ──────────────────────────────────────────────────────────────
+    addNode: { hint: 'Add a node', keys: 'Right click', explain: 'Right click anywhere on the canvas adds one there.' },
 
     // ── Nodes and library ───────────────────────────────────────────────────
     bundleHandle: { hint: 'Wire them all', explain: 'Drag onto a node: each goes to the input of its name, or to the next free one that takes it.' },
@@ -75,8 +80,6 @@ export const HINTS = {
     speakerLatency: { hint: 'Output delay', explain: 'How much later this output is heard than the patch is made.' },
     aboutKinds: { hint: 'Kinds', explain: 'The building blocks you can add to the canvas.' },
     recorderTake: { hint: 'Drag to play it', explain: 'Drag it onto the canvas, a sampler or a track to play it.' },
-    libraryLinkFolder: { hint: 'Link a folder', explain: 'Its sounds become searchable and draggable. Nothing is copied or moved.' },
-    libraryVirtual: { hint: 'Virtual crop', explain: 'A cut of its parent file. No new audio is stored.' },
     libraryShared: { hint: 'Shared', explain: 'Its audio is in the shared folder of every project.' },
 
     // ── Agent and status ────────────────────────────────────────────────────
@@ -84,15 +87,10 @@ export const HINTS = {
     aiReasoning: { hint: 'Reasoning', keys: '⇧⇥', explain: 'Tap to cycle how hard the agent thinks.' },
     aiYolo: { hint: 'Toggle YOLO' },
     aiPrivacy: { hint: 'Runs in the desktop app', explain: 'The agent runs in the OpenJammer desktop app, which drives Pi with your own provider key. Nothing about your session leaves your machine; the browser has no place to run it.' },
-    latencyHigh: { hint: 'Latency is high', explain: 'Press for the details.' },
 
     // ── Settings rows (their warnings stay on the row) ──────────────────────
-    setDensity: { hint: 'How much to show', explain: 'What a fresh canvas shows. Nothing is removed.' },
-    setRedo: { hint: 'Ask the three questions again', explain: 'Asks the three questions again. Your patch stays; Ctrl+Z removes the new rig.' },
     setOutput: { hint: 'Output', explain: 'Where the engine sends sound.' },
     setInput: { hint: 'Input', explain: 'What Audio In nodes hear.' },
-    setMic: { hint: 'Microphone', explain: 'Captures your mic into the engine.' },
-    setBufferHint: { hint: 'Buffer hint', explain: 'Interactive asks the device for the smallest buffer it will give.' },
     setClick: { hint: 'Click level', explain: 'How loud the metronome and count-in are.' },
     setVelocity: { hint: 'Key velocity', explain: 'How hard the keys of the computer play.' },
     setInstaller: { hint: 'Download installer', explain: 'For a clean reinstall, another platform, or a stale shortcut.' },
@@ -106,14 +104,7 @@ export const HINTS = {
     tabAbout: { hint: 'Version and diagnostics', explain: 'Version, diagnostics and the source.' },
 
     // ── Empty node cards: a glyph and two words, the sentence here ──────────
-    emptyLooper: { hint: 'Drop audio', explain: 'Record a pass, or drop an audio clip here to start a layer.' },
     emptySampler: { hint: 'Drop a sample', explain: 'Drop a file, a clip or a library sample here.' },
-    emptyPads: { hint: 'Wire keys', explain: 'Wire in a keyboard row: its keys become pads.' },
-    emptyInstrument: { hint: 'Wire keys', explain: 'Connect a keyboard row to play this instrument.' },
-    emptyInstrumentWired: {
-        hint: 'Play keys',
-        explain: 'Connected: play the keys. Per-row tuning appears when a Keyboard’s rows arrive as a group.',
-    },
 
     // ── The Picture card (generator kinds) ──────────────────────────────────
     pictureEmpty: { hint: 'No picture yet', explain: 'Describe a picture below and press Make.' },
@@ -255,13 +246,6 @@ export const HINTS = {
 
     // ── Dialogs ─────────────────────────────────────────────────────────────
     dialogRetry: { hint: 'Load again', explain: 'This dialog did not load. Everything else still runs.' },
-
-    // ── Jam session (the browser-only session) ───────────────────────────────
-    jamTransport: { hint: 'How to connect', explain: 'Same browser: tabs on this computer. LAN: another device, by pasting codes.' },
-    jamHost: { hint: 'Host', explain: 'Starts a session and gives you a code to send.' },
-    jamJoin: { hint: 'Join', explain: 'Enter the code someone sent you.' },
-    jamCode: { hint: 'Session code' },
-    jamLeave: { hint: 'Leave', explain: 'Leaves the session. Your patch stays as it is.' },
 
     // ── Low latency: what each check means ──────────────────────────────────
     llgInterface: { hint: 'An interface, by its name', explain: 'The first device whose name suggests an audio interface. One is the biggest step to low latency.' },

@@ -73,8 +73,9 @@ export const GM_DRUM_NAMES: Readonly<Record<number, string>> = {
     56: 'Cowbell', 57: 'Crash', 59: 'Ride', 60: 'High bongo', 61: 'Low bongo',
 };
 
-/** Quarter-note ticks, matching `ojproto::PPQ`. Only a default — a caller with a
- *  real arrangement passes its own. */
+/** Quarter-note ticks, as the engine's song counts them (`PPQ` in
+ *  `core/oj-timeline/src/song.rs`). Only a default — a caller with a real
+ *  arrangement passes its own. */
 const DEFAULT_PPQ = 960;
 
 /**

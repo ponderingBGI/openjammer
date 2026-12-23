@@ -186,10 +186,14 @@
     stroke: color-mix(in oklab, var(--accent-primary) 22%, transparent);
 }
 
+/* How many there are is asked, not told: pointed at, or taken in hand. */
 .oj-bundle__count {
     pointer-events: all;
     cursor: grab;
+    opacity: 0;
+    transition: opacity var(--motion-fast);
 }
+.oj-bundle:is(:hover, .is-open, .is-selected, .is-temp) .oj-bundle__count { opacity: 1; }
 
 .oj-bundle.is-temp .oj-bundle__count {
     pointer-events: none;

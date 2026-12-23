@@ -103,6 +103,14 @@ afterEach(() => {
     _resetCoreAudioSettings();
 });
 
+/** The names of the dials on the face, and of those the fold holds until the card is opened. */
+function dials(): { face: string[]; fold: string[] } {
+    const all = screen.queryAllByRole('slider');
+    const names = (sliders: HTMLElement[]) => sliders.map((slider) => slider.getAttribute('aria-label') ?? slider.textContent ?? '');
+    const isFolded = (slider: HTMLElement) => slider.closest('.oj-node__fold') !== null;
+    return { face: names(all.filter((slider) => !isFolded(slider))), fold: names(all.filter(isFolded)) };
+}
+
 describe('the Sampler card on an audio.sampler', () => {
     it('sets a root by typing it, one undo step, and -1 leaves it to the file', async () => {
         const { engine } = await served([`node smp audio.sampler zone1=blob:${A}:piano.wav`]);
@@ -250,19 +258,15 @@ describe('the Sampler card on an audio.sampler', () => {
         expect(screen.getByRole('slider', { name: /RELEASE/ }).getAttribute('aria-disabled')).toBe('true');
     });
 
-    it('leaves no second dial or well below for what the card draws, and folds the rarely turned dials under More', async () => {
+    it('leaves no second dial or well below for what the card draws, and folds the rarely turned dials away', async () => {
         await served(['node smp audio.sampler loop=1 bend=0.5']);
         const kind = kindOf('audio.sampler');
         render(<CoreFace node={node('smp')} manifest={manifestForDynamic(`${CORE_PLUGIN_PREFIX}${kind.id}`, genericDefinition(kind))} kind={kind} />);
-        const names = () => screen.queryAllByRole('slider').map((slider) => slider.getAttribute('aria-label') ?? slider.textContent ?? '');
-        for (const drawn of ['root1', 'level', 'attack', 'release', 'transpose', 'loop']) expect(names().some((name) => name.includes(drawn))).toBe(false);
+        const { face, fold } = dials();
+        for (const drawn of ['root1', 'level', 'attack', 'release', 'transpose', 'loop']) expect(face.some((name) => name.includes(drawn))).toBe(false);
         expect(document.querySelectorAll('[data-core-blob]')).toHaveLength(0);
-        // Closed at first, and it says how many are not at their default.
-        const more = screen.getByRole('button', { name: /More · 2 changed/ });
-        expect(more.getAttribute('aria-expanded')).toBe('false');
-        fireEvent.click(more);
-        for (const folded of ['loop', 'loop_start', 'loop_end', 'pedal', 'bend', 'range', 'transpose']) expect(names().some((name) => name.includes(folded))).toBe(true);
-        expect(names().some((name) => name.includes('attack'))).toBe(false);
+        for (const folded of ['loop', 'loop_start', 'loop_end', 'pedal', 'bend', 'range', 'transpose']) expect(fold.some((name) => name.includes(folded))).toBe(true);
+        expect(fold.some((name) => name.includes('attack'))).toBe(false);
     });
 
     it('shows only the notes socket, the rest once wired or while a wire is dragged', () => {
@@ -352,7 +356,7 @@ describe('the voice picker', () => {
         expect(modal()).toBe(0);
     });
 
-    it('keeps any bank and preset of a font of its own reachable by number under More, and names them on the button', async () => {
+    it('keeps any bank and preset of a font of its own reachable by number in the fold, and names them on the button', async () => {
         await served(['node sf audio.soundfont bank=3 preset=7']);
         render(<CoreLivePanel kind="audio.soundfont" node={node('sf')} />);
         // Not a row of the picker: the button says the numbers.
@@ -360,13 +364,10 @@ describe('the voice picker', () => {
         cleanup();
         const kind = kindOf('audio.soundfont');
         render(<CoreFace node={node('sf')} manifest={manifestForDynamic(`${CORE_PLUGIN_PREFIX}${kind.id}`, genericDefinition(kind))} kind={kind} />);
-        const names = () => screen.queryAllByRole('slider').map((slider) => slider.getAttribute('aria-label') ?? slider.textContent ?? '');
-        expect(names().some((name) => /bank|preset/.test(name))).toBe(false);
-        const more = screen.getByRole('button', { name: /More · 2 changed/ });
-        expect(hoverHint(more)).toMatch(/General MIDI/);
-        fireEvent.click(more);
-        expect(names().some((name) => name.includes('bank'))).toBe(true);
-        expect(names().some((name) => name.includes('preset'))).toBe(true);
+        const { face, fold } = dials();
+        expect(face.some((name) => /bank|preset/.test(name))).toBe(false);
+        expect(fold.some((name) => name.includes('bank'))).toBe(true);
+        expect(fold.some((name) => name.includes('preset'))).toBe(true);
     });
 
     it('names what the engine plays for a fractional or out-of-range number, as the kind reads it', async () => {

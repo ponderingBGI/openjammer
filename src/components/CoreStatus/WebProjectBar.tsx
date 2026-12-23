@@ -54,10 +54,10 @@ function ProjectName() {
             </form>
         );
     }
-    if (!actions || readOnly) return <Chip className="oj-topbar__project" hint={HINTS.project}>{name}</Chip>;
+    if (!actions || readOnly) return <Chip className="oj-topbar__project oj-topbar__near" hint={HINTS.project}>{name}</Chip>;
     return (
         <Hint {...HINTS.pageRename}>
-            <button type="button" className="oj-web-project__name" data-testid="web-project-name" onClick={() => setEditing(name)}>
+            <button type="button" className="oj-web-project__name oj-topbar__near" data-testid="web-project-name" onClick={() => setEditing(name)}>
                 <Chip className="oj-topbar__project">{name}</Chip>
             </button>
         </Hint>
@@ -115,7 +115,7 @@ function Versions() {
     };
 
     return (
-        <div className="oj-web-versions" ref={wrapRef}>
+        <div className="oj-web-versions oj-topbar__near" ref={wrapRef}>
             <IconButton label="Versions" hint={HINTS.pageVersions} icon={<VersionsGlyph />} aria-expanded={open} aria-haspopup="dialog" onClick={() => setOpen((v) => !v)} />
             {open && (
                 <Surface elevation="overlay" radius="lg" className="oj-web-versions__panel" role="dialog" aria-label="Versions">

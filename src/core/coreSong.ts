@@ -578,6 +578,26 @@ function freeId(patch: CoreDoc, base: string, taken: Set<string>): string {
 }
 
 /**
+ * The instrument the keys play already, for a song's first track: the track
+ * goes into that wire, so it records what is played and plays it back on the
+ * same instrument. `out` is the output it alone goes to, when nothing drives
+ * that output yet. Null when the patch has a track, or no such wire.
+ */
+export function playedInstrument(patch: CoreDoc): { from: string; to: string; out: string | null } | null {
+    if ([...patch.nodes.values()].some((n) => n.kind === TRACK_KIND)) return null;
+    for (const [to, from] of patch.wires) {
+        const [source, port] = splitRef(from);
+        const [target] = splitRef(to);
+        if (port !== 'notes' || !INPUT_KINDS.some((kind) => patch.nodes.get(source)?.kind === kind)) continue;
+        const outs = [...patch.wires].filter(([, at]) => splitRef(at)[0] === target).map(([at]) => splitRef(at)[0]);
+        const only = outs.length === 1 && patch.nodes.get(outs[0]!)?.kind === TRACK_OUT_KIND ? outs[0]! : null;
+        const free = only && !patch.wires.has(`${only}.volume`) && !patch.wires.has(`${only}.mute`);
+        return { from, to, out: free ? only : null };
+    }
+    return null;
+}
+
+/**
  * The patch ops that let the arrangement's tracks be heard: for each track
  * with no `timeline.track` node of its id, that node, a voice it plays and its
  * strip, a pan and an output of the voice's own (the patch hears the sum of
@@ -585,7 +605,9 @@ function freeId(patch: CoreDoc, base: string, taken: Set<string>): string {
  * transport, held until played, at the arrangement's tempo and meter, when
  * the patch has none. A track's clock is wired to the transport's beat, so a
  * patch with several transports still compiles. `asked` are tracks already
- * asked for: they are not asked again. A helper never takes a track's id.
+ * asked for: they are not asked again. A helper never takes a track's id. The
+ * first track of a patch takes the instrument the keys play already instead of
+ * a voice of its own ({@link playedInstrument}).
  */
 export function trackPatchLines(arr: Arrangement, patch: CoreDoc, asked: ReadonlySet<string>, names?: SongNames): { lines: string[]; tracks: string[] } {
     const lines: string[] = [];
@@ -602,6 +624,19 @@ export function trackPatchLines(arr: Arrangement, patch: CoreDoc, asked: Readonl
             transport = freeId(patch, 'transport', taken);
             const [perBar, unit] = arr.timeSignature ?? [4, 4];
             lines.push(`node ${transport} ${TRANSPORT_KIND} autoplay=0 bpm=${formatNumber(arr.tempoBpm)} per_bar=${int(perBar)} unit=${int(unit)}`);
+        }
+        const played = tracks.length === 0 ? playedInstrument(patch) : null;
+        if (played) {
+            lines.push(
+                `node ${id} ${TRACK_KIND}`,
+                `wire ${transport}.beat -> ${id}.clock`,
+                `wire ${played.from} -> ${id}.input`,
+                `unwire ${played.to}`,
+                `wire ${id}.notes -> ${played.to}`,
+                ...(played.out ? [`wire ${id}.gain -> ${played.out}.volume`, `wire ${id}.muted -> ${played.out}.mute`] : []),
+            );
+            tracks.push(id);
+            continue;
         }
         const voice = freeId(patch, `${id}-voice`, taken);
         const pan = freeId(patch, `${id}-pan`, taken);
@@ -1318,8 +1353,9 @@ export function attachCoreSong(session: CoreSession): () => void {
             return null;
         },
         record: (arr, tick, punch) => {
-            const node = transportNode();
-            if (!node) throw new Error('the patch has no ctl.transport: add one on the canvas, or add a track here and one is made');
+            // A first track still on its way to the patch brings its transport.
+            const lacks = 'the patch has no ctl.transport: add one on the canvas, or add a track here and one is made';
+            if (!transportNode() && !armWhenMade.size) throw new Error(lacks);
             const ppq = arr.ppq ?? PPQ;
             const range = punch && punch.endTick > punch.startTick ? ` punch=${formatNumber(punch.startTick / ppq)}-${formatNumber(punch.endTick / ppq)}` : '';
             // A pause (a Stop, another document opened) or a detach before it
@@ -1339,6 +1375,11 @@ export function attachCoreSong(session: CoreSession): () => void {
                     if (!armed.ok && !disposed) useArrangementStore.setState({ transportError: `The patch refused: ${armed.reasons.join('; ')}` });
                 }
                 if (cancelled()) return;
+                const node = transportNode();
+                if (!node) {
+                    useArrangementStore.setState({ isRecording: false, isPlaying: false, transportPending: null, recordError: `Recording could not start: ${lacks}` });
+                    return;
+                }
                 const answer = await session.request(`record on${range}`);
                 if (!answer.ok) {
                     if (!cancelled()) useArrangementStore.setState({ isRecording: false, isPlaying: false, transportPending: null, recordError: `Recording could not start: ${answer.reasons.join('; ')}` });

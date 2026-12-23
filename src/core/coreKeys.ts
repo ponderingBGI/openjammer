@@ -32,6 +32,8 @@ import type { CoreSession } from './CoreSession';
 import { midiLine, noteLine } from './coreLive';
 import { getBindingSets } from '../keymap/registry';
 import { useAudioStore } from '../store/audioStore';
+import { useArrangementStore } from '../store/arrangementStore';
+import { useUiViewStore } from '../store/uiViewStore';
 import { FIRST_KEYS_MODE, holdOf, keyOfHold, keysOfHolds, LAST_KEYS_MODE, nextHolds, nodeOfMode } from './keysModes';
 
 /** Kinds a person plays into. */
@@ -94,6 +96,8 @@ export function labelForKey(key: number, octave: number): string | undefined {
 export interface CoreKeysState {
     /** The node `Play` was pressed on, or `null`. */
     playing: string | null;
+    /** The node the keys of the computer play now ({@link playedNode}). */
+    played: string | null;
     /** Octave shift, -3 to 3. */
     octave: number;
     /** Keys this page holds down, by node, each once. */
@@ -112,7 +116,7 @@ export interface CoreKeysState {
 
 const NO_MODES: ReadonlyMap<string, number> = new Map();
 
-export const useCoreKeys = create<CoreKeysState>(() => ({ playing: null, octave: 0, down: {}, holds: {}, midi: {}, midiProblem: {}, modes: NO_MODES, pedal: null }));
+export const useCoreKeys = create<CoreKeysState>(() => ({ playing: null, played: null, octave: 0, down: {}, holds: {}, midi: {}, midiProblem: {}, modes: NO_MODES, pedal: null }));
 
 /** The mode the number keys chose: 1, or 2 to 9 (`audioStore.currentMode`, shared with the help panel). */
 export function currentKeysMode(): number {
@@ -239,7 +243,13 @@ export function togglePlaying(node: string): void {
     useCoreKeys.setState({ playing });
 }
 
-/** The node the keys of the computer play now: `Play`'s, the mode's, or the `keys.in` chosen alone in mode 1. */
+/**
+ * The node the keys of the computer play now: `Play`'s, the mode's, or in mode
+ * 1 the `keys.in` chosen alone. Else the patch's one `keys.in` plays: the first
+ * key pressed in a new patch is a note, and a hand on another card does not
+ * silence it. A group chosen keeps its keys, for the way inside. In mode 1 the
+ * letters are the timeline's tools while the hands are there, unless it records.
+ */
 export function playedNode(selected: ReadonlySet<string>, kindOf: (id: string) => string | undefined): string | null {
     const playing = useCoreKeys.getState().playing;
     if (playing && kindOf(playing) && PLAYABLE_KINDS.has(kindOf(playing)!)) return playing;
@@ -247,8 +257,12 @@ export function playedNode(selected: ReadonlySet<string>, kindOf: (id: string) =
     if (moded && kindOf(moded) === 'keys.in') return moded;
     // A number no keyboard holds plays nothing, as in the old app: press 1.
     if (currentKeysMode() !== 1) return null;
-    if (selected.size !== 1) return null;
-    const [only] = selected;
+    if (useUiViewStore.getState().surface !== 'canvas' && !useArrangementStore.getState().isRecording) return null;
+    const { modes } = useCoreKeys.getState();
+    const chosen = [...selected];
+    if (chosen.length === 1 && kindOf(chosen[0]!) === 'keys.in') return chosen[0]!;
+    if (modes.size !== 1 || chosen.some((id) => kindOf(id)?.startsWith('group.'))) return null;
+    const [only] = modes.keys();
     return only && kindOf(only) === 'keys.in' ? only : null;
 }
 
@@ -423,13 +437,16 @@ export function installCoreKeys(
     document.addEventListener('visibilitychange', hidden);
     // When the chosen node changes, keys held on the old one are let go.
     let last = chosen();
+    useCoreKeys.setState({ played: last });
     const follow = () => {
         const now = chosen();
-        if (now !== last) {
-            last = now;
-            letGo();
-        }
+        if (now === last) return;
+        last = now;
+        letGo();
+        useCoreKeys.setState({ played: now });
     };
+    const offHands = useUiViewStore.subscribe((state, before) => { if (state.surface !== before.surface) follow(); });
+    const offTake = useArrangementStore.subscribe((state, before) => { if (state.isRecording !== before.isRecording) follow(); });
     const offChoice = onChoiceChange(follow);
     const offPlaying = useCoreKeys.subscribe(follow);
     // A number pressed when no node is played reaches the app's `mode.<n>` binding.
@@ -441,6 +458,8 @@ export function installCoreKeys(
     return () => {
         letGo();
         offChoice();
+        offHands();
+        offTake();
         offPlaying();
         offMode();
         for (const node of [...passing.keys()]) void toggleWebMidi(node);
@@ -450,6 +469,6 @@ export function installCoreKeys(
         window.removeEventListener('pagehide', letGo);
         document.removeEventListener('visibilitychange', hidden);
         if (target === session) target = null;
-        useCoreKeys.setState({ playing: null, octave: 0, down: {}, holds: {}, midi: {}, midiProblem: {}, modes: NO_MODES, pedal: null });
+        useCoreKeys.setState({ playing: null, played: null, octave: 0, down: {}, holds: {}, midi: {}, midiProblem: {}, modes: NO_MODES, pedal: null });
     };
 }

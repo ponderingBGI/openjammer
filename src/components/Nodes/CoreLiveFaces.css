@@ -19,17 +19,6 @@
     border-color: var(--accent-primary);
 }
 
-.core-play__state {
-    margin-left: auto;
-    font-family: var(--font-mono);
-    font-size: var(--text-xs);
-    color: var(--text-secondary);
-    white-space: nowrap;
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-}
-
 .core-play__note {
     margin: 0;
     font-family: var(--font-mono);
@@ -78,11 +67,6 @@
     font-family: var(--font-mono);
     font-size: var(--text-xs);
     color: var(--text-secondary);
-}
-
-.core-voices__count {
-    font-variant-numeric: tabular-nums;
-    color: var(--text-primary);
 }
 
 .core-sample {

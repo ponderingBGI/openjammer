@@ -39,6 +39,7 @@
   --transition-slow: 0.4s ease;
   --motion-fast: 120ms cubic-bezier(.2,.8,.3,1);
   --motion-spring: 260ms cubic-bezier(.34,1.56,.64,1);
+  --motion-unfold: 240ms cubic-bezier(.2,.9,.25,1);
   --tracking-micro: 0.08em;
   --press-scale-btn: 0.96;
   --press-scale-pad: 0.94;

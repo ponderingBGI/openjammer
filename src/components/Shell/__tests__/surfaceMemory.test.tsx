@@ -1,16 +1,15 @@
-/**
- * Getting into Studio and out: the switch's order and the Tab cycle, the address (`?view=studio`, `?chrome=0`), and the
- * surface kept per patch.
- */
+/** How a patch opens: the address (`?view=`, `?chrome=0`), else as it was left. */
 
-import { act, cleanup, fireEvent, render, renderHook, screen } from '@testing-library/react';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { act, cleanup, renderHook } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useCoreRuntime } from '../../../core/coreRuntime';
-import { nextSurface, switchSurfaces, useUiViewStore } from '../../../store/uiViewStore';
+import { useUiViewStore } from '../../../store/uiViewStore';
 import { applyChrome, chromeHidden, patchKey, showsTransport, recallSurface, rememberSurface, useSurfaceMemory, viewFromAddress } from '../surfaceMemory';
-import { SurfaceSwitcher } from '../SurfaceSwitcher';
 
-const reset = () => useUiViewStore.setState({ surface: 'canvas', songNodeId: null, pianoRollClipId: null, studioNodeId: null, studioPick: 0, studioKind: null });
+// The view is fitted once the patch is read; no engine reads one here.
+vi.mock('../../../core/liveBinding', () => ({ liveBinding: () => new Promise(() => undefined) }));
+
+const reset = () => useUiViewStore.setState({ surface: 'canvas', dockOpen: true, dockRoom: 'arrangement', songNodeId: null, pianoRollClipId: null, studioNodeId: null, studioPick: 0, studioKind: null });
 
 beforeEach(() => {
     localStorage.clear();
@@ -22,42 +21,6 @@ afterEach(() => {
     useCoreRuntime.setState({ binding: null, hub: null, status: 'idle', engine: undefined });
     window.history.replaceState(null, '', '/');
     document.documentElement.classList.remove('oj-chromeless');
-});
-
-describe('the switch and Tab', () => {
-    it('Canvas, Arrangement, Studio, and round again; the piano roll counts as the arrangement', () => {
-        expect(switchSurfaces()).toEqual(['canvas', 'arrangement', 'studio']);
-        expect(nextSurface('canvas')).toBe('arrangement');
-        expect(nextSurface('arrangement')).toBe('studio');
-        expect(nextSurface('studio')).toBe('canvas');
-        expect(nextSurface('pianoroll')).toBe('studio');
-        const view = useUiViewStore.getState();
-        view.toggle();
-        view.toggle();
-        expect(useUiViewStore.getState().surface).toBe('studio');
-        useUiViewStore.getState().toggle();
-        expect(useUiViewStore.getState().surface).toBe('canvas');
-    });
-
-    it('the switch shows Studio, and choosing it opens it', () => {
-        render(<SurfaceSwitcher />);
-        const studio = screen.getByText('Studio');
-        fireEvent.click(studio);
-        expect(useUiViewStore.getState().surface).toBe('studio');
-    });
-
-    it("a card's open-in-Studio shows that generator, as a fresh screen; a thumbnail's choice too", () => {
-        useUiViewStore.getState().openStudio('gen2');
-        expect(useUiViewStore.getState()).toMatchObject({ surface: 'studio', studioNodeId: 'gen2', studioPick: 1 });
-        // Opened again with no node: the one shown stays, on the same screen.
-        useUiViewStore.getState().openStudio();
-        expect(useUiViewStore.getState()).toMatchObject({ studioNodeId: 'gen2', studioPick: 1 });
-        useUiViewStore.getState().chooseStudioNode('');
-        expect(useUiViewStore.getState()).toMatchObject({ studioNodeId: '', studioPick: 2 });
-        // The node a first Make added is shown on the same screen.
-        useUiViewStore.getState().settleStudioNode('codex');
-        expect(useUiViewStore.getState()).toMatchObject({ studioNodeId: 'codex', studioPick: 2 });
-    });
 });
 
 describe('the address', () => {
@@ -94,7 +57,7 @@ describe('the surface kept per patch', () => {
         expect(patchKey(undefined, true, 'p1')).toBe('page:p1');
         expect(patchKey(undefined, false, null)).toBe('door');
         rememberSurface('file:/a.oj', 'studio');
-        rememberSurface('file:/b.oj', 'pianoroll');
+        rememberSurface('file:/b.oj', 'arrangement');
         expect(recallSurface('file:/a.oj')).toBe('studio');
         expect(recallSurface('file:/b.oj')).toBe('arrangement');
         expect(recallSurface('file:/c.oj')).toBeNull();
@@ -109,10 +72,10 @@ describe('the surface kept per patch', () => {
         expect(useUiViewStore.getState().surface).toBe('studio');
         act(() => useUiViewStore.getState().setSurface('arrangement'));
         expect(recallSurface('file:/a.oj')).toBe('arrangement');
-        // Another patch: its own choice, none yet, so where it is stays.
+        // Another patch: its own choice, none yet, so the timeline stays as it is.
         act(() => useCoreRuntime.setState({ engine: { patch: '/b.oj' } as never }));
-        expect(useUiViewStore.getState().surface).toBe('arrangement');
-        act(() => useUiViewStore.getState().setSurface('canvas'));
+        expect(useUiViewStore.getState().dockOpen).toBe(true);
+        act(() => useUiViewStore.getState().toggleDock());
         expect(recallSurface('file:/b.oj')).toBe('canvas');
         expect(recallSurface('file:/a.oj')).toBe('arrangement');
     });

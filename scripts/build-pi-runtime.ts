@@ -67,6 +67,10 @@ if (!existsSync(piEntry)) {
 rmSync(outDir, { recursive: true, force: true });
 mkdirSync(outDir, { recursive: true });
 
+// The Bun that runs this is the one `packageManager` in package.json names.
+// What Bun 1.5.0 compiles breaks the AppImage: linuxdeploy rewrites the binary
+// once and then aborts on it ("Failed to run ldd"), so no Linux build comes out.
+// Build the AppImage before raising the pin.
 const runtimeTarget = target();
 const suffix = runtimeTarget.suffix;
 const outBin = join(outDir, `openjammer-pi-${suffix}`);

@@ -468,7 +468,7 @@ function StudioContent({ active }: { active: boolean }) {
 const STUDIO_KEYS: BindingSet = { id: 'studio', scope: 'surface', surface: 'studio', entries: [...HISTORY_ENTRIES] };
 
 /** The surface. `visible` while it shows or leaves; `active` while it is the one in use. */
-export default function StudioSurface({ active, visible, transition }: { active: boolean; visible: boolean; transition?: 'in' | 'out' }) {
+export default function StudioSurface({ active, visible, transition }: { active: boolean; visible: boolean; transition?: 'in' }) {
     useBindingSet(STUDIO_KEYS);
     return <section
         className={`studio${transition ? ` surface-transition-${transition}` : ''}`}

@@ -95,12 +95,9 @@ const DECLARES_MONO = /font-family:\s*var\(--font-mono\)|font:[^;]*var\(--font-m
 const NOT_TEXT: ReadonlyMap<string, string> = new Map([
     ['src/components/Canvas/NodeCanvas.css', 'a 48px back-arrow GLYPH, not a text run'],
     ['src/components/MIDI/MIDIDeviceCard.css', 'a 26px device EMOJI, and a status chip in the micro voice'],
-    ['src/components/Shell/HintBubble.css', '13.5px is ABOVE the floor — it is off the scale, not under it'],
-    ['src/components/Shell/SurfaceSwitcher.css', '10.5px keycap hint; a keycap, like the transport pill s'],
     ['src/components/CommandBar/CommandBar.css', 'the two off-scale values are RELATIVE (0.9em / 0.92em) inside markdown output'],
-    ['packages/oj-ui/src/components/TransportPill/TransportPill.css', 'the 9px `space` KEYCAP — a key legend, DESIGN s documented keycap voice'],
+    ['packages/oj-ui/src/components/TransportPill/TransportPill.css', 'the 9px BPM unit and the count-in superscript, legends on a drawn instrument'],
     ['packages/oj-ui/src/components/Field/Field.css', 'Field s 12px label is DESIGN.md s ONE documented sub-13px sans exception'],
-    ['src/components/Onboarding/Onboarding.css', 'a 9px glyph value and a 16px display size on the first-run card'],
     ['packages/oj-ui/src/components/CodeBlock/CodeBlock.css', '12px inside a MONO code block — the face is already mono at the block level'],
     ['packages/oj-ui/src/components/ParamRow/ParamRow.css', '12px on a mono numeric readout'],
     ['packages/oj-ui/src/components/OffscreenPointer/OffscreenPointer.css', '12px on an off-canvas pointer chip; listed as floor DEBT below, and its size is off the scale for the same reason'],
@@ -143,7 +140,6 @@ const KNOWN_FLOOR_DEBT: ReadonlyMap<string, readonly string[]> = new Map([
     ['packages/oj-ui/src/components/Field/Field.css', ['.oj-field__label', '.oj-field__description', '.oj-field__error']],
     ['packages/oj-ui/src/components/OffscreenPointer/OffscreenPointer.css', ['.oj-offscreen-pointer__label']],
     ['packages/oj-ui/src/components/ValueScrubber/ValueScrubber.css', ['.oj-value-scrubber__input']],
-    ['packages/oj-ui/src/components/TransportPill/TransportPill.css', ['.oj-transport__hint']],
 ]);
 
 describe.each(SHEETS)('%s', (path) => {

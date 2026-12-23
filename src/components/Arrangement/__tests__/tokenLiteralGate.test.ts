@@ -34,7 +34,7 @@ function customProperties(source: string, pattern: RegExp): Set<string> {
     return new Set([...source.matchAll(pattern)].map((match) => match[1]!));
 }
 
-const SURFACE_ROOTS = ['src/components/Arrangement', 'src/components/Export', 'src/components/Plugins', 'src/components/Bench'];
+const SURFACE_ROOTS = ['src/components/Arrangement', 'src/components/Dock', 'src/components/Export', 'src/components/Plugins', 'src/components/Bench'];
 
 /**
  * The ONE colour literal the arrangement is allowed to author, and it is not a
@@ -92,7 +92,8 @@ describe('Arrangement semantic color gate', () => {
         const files = roots.flatMap(cssFiles);
         const sources = files.map((path) => readFileSync(path, 'utf8'));
         const generated = readFileSync(join(process.cwd(), 'packages/oj-ui/oj-tokens.css'), 'utf8');
-        const defined = customProperties([generated, ...sources].join('\n'), /(--[\w-]+)\s*:/g);
+        const dock = readFileSync(join(process.cwd(), 'src/components/Dock/Dock.css'), 'utf8');
+        const defined = customProperties([generated, dock, ...sources].join('\n'), /(--[\w-]+)\s*:/g);
         const used = sources.flatMap((source) => [...customProperties(source, /var\(\s*(--[\w-]+)/g)]);
         expect([...new Set(used)].filter((name) => !defined.has(name))).toEqual([]);
     });

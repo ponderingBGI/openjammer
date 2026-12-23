@@ -31,6 +31,10 @@
     min-width: 0;
 }
 
+.core-face__driven .core-face__value {
+    margin-left: auto;
+}
+
 .core-face__row .oj-input {
     flex: 1 1 auto;
     min-width: 0;
@@ -42,15 +46,6 @@
     flex: none;
     min-width: 5ch;
     color: var(--text-muted);
-}
-
-.core-face__from {
-    flex: 1 1 auto;
-    color: var(--text-secondary);
-    font-family: var(--font-mono);
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
 }
 
 /* Fixed width for the same reason as the outputs: a changing value never resizes the card. */
@@ -129,18 +124,6 @@
     font-size: var(--text-xs);
 }
 
-/* ---- More: the dials a kind keeps folded (FOLDED_INPUTS) ---------------- */
-.core-face__more {
-    display: flex;
-    flex-direction: column;
-    gap: var(--space-xs);
-    min-width: 0;
-}
-
-.core-face__more .core-face__more-toggle.oj-btn {
-    align-self: flex-start;
-}
-
 /* One small Make, at the face's end, while a worker's job this node feeds waits for a press. */
 /* In the node's header, at its right: it takes no height of its own (the header keeps its height when it comes). */
 .core-face__make {
@@ -160,4 +143,9 @@
 
 .core-face__make .core-face__make-button.oj-btn:hover {
     background: var(--accent-secondary);
+}
+
+/* A table is not the whole card here: it meets the edges at its sides, never what is above or below it. */
+.core-face .auto-param-panel--table {
+    margin-block: 0;
 }

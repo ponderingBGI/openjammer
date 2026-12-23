@@ -65,6 +65,18 @@
     transform: rotate(var(--oj-knob-rot, 0deg));
 }
 
+/* The name gives its place to the value while the dial is touched. */
+.oj-knob__caption {
+    display: grid;
+    justify-items: center;
+}
+.oj-knob__caption > * {
+    grid-area: 1 / 1;
+    transition: opacity var(--motion-fast);
+}
+.oj-knob-wrap:not(:hover, :focus-within, :has(.is-dragging)) .oj-knob__value,
+.oj-knob-wrap:is(:hover, :focus-within, :has(.is-dragging)) .oj-knob__label { opacity: 0; }
+
 /* Label + readout — micro mono, the exact-value voice. */
 .oj-knob__label,
 .oj-knob__value {

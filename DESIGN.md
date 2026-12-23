@@ -180,12 +180,6 @@ components:
     textColor: "{colors.text-primary}"
     typography: "{typography.node-title}"
     padding: "10px 14px"
-  node-type-chip:
-    backgroundColor: "{colors.bg-tertiary}"
-    textColor: "{colors.text-muted}"
-    typography: "{typography.mono}"
-    rounded: "{rounded.sm}"
-    padding: "4px 7px"
   button-node:
     backgroundColor: "{colors.bg-tertiary}"
     textColor: "{colors.text-primary}"
@@ -426,7 +420,7 @@ what the system is (code-value #8).
 - **`--bg-node-header` / `--bg-secondary`** (`#FAF9F6` / `#242219`): the topbar, node
   headers, timeline chrome — one step off the card.
 - **`--bg-tertiary`** (`#ECEAE4` / `#2A2822`): the **inset**. Everything that is recessed
-  or "not yet raised": button rest fill, socket wells, type chips, keycaps, meter tracks,
+  or "not yet raised": button rest fill, socket wells, keycaps, meter tracks,
   segmented-control tracks, value chips.
 
 ### Text
@@ -435,7 +429,7 @@ what the system is (code-value #8).
 - **`--text-secondary`** (`#5A5850` / `#ABA89C`): supporting copy, unselected segment
   labels, field labels.
 - **`--text-muted`** (`#6C695F` / `#928E83`): the quietest legible text — socket labels,
-  ruler marks, type chips, idle socket cores. It is deliberately **darker than the
+  ruler marks, idle socket cores. It is deliberately **darker than the
   handoff's `#8F8C82`** so 9.5px mono still clears 4.5:1 on the inset.
 - **`--text-on-accent`** (`#1D1C18` in **both** themes): see the Ink-For-Text Rule.
 
@@ -446,7 +440,7 @@ Three, and they are not interchangeable:
 - **`--border-subtle`** (`#E3E1DA` / `#33312A`) — the hairline. Card edges, dividers,
   separators, the topbar rule. This is the default.
 - **`--border-strong`** (`#C8C5BB` / `#4B473D`) — an interactive outline: inputs,
-  selects, textareas, key tiles, toggle tracks, the grip dots.
+  selects, textareas, key tiles, toggle tracks.
 - **`--border-control`** (`#89867C` / `#807C6F`) — where a control boundary has no fill
   delta behind it to carry it. As a **resting** ring that is exactly five components:
   the port socket well, the knob dial, the slider thumb, the toggle knob and the key
@@ -586,12 +580,12 @@ Sizes are the primitive scale (`--text-*` in `packages/oj-tokens/tokens/primitiv
 
 | Role | Token | Face / weight | Where |
 |---|---|---|---|
-| **Display** | `--text-2xl` 30px | Outfit 700 | The onboarding question, Safe Mode. The only 30px on screen. |
+| **Display** | `--text-2xl` 30px | JetBrains Mono 700 | The latency number in Settings. The only 30px on screen. |
 | **Title** | `--text-xl` 22px | Outfit 600 | `PanelHeader` titles, panel and dialog headings. |
 | **Node title** | `--text-lg` 15px | Outfit 600 | `NodeShell` titles, the transport position readout (mono). |
 | **Body** | `--text-md` 14px | Outfit 500 | The default: buttons, menu items, inputs, list rows, toggle labels. |
 | **Small** | `--text-sm` 13px | Outfit 500–600 | Segmented labels, callout body, scrubber labels. **The floor.** |
-| **Mono** | `--text-xs` 11px | JetBrains Mono 500 | Keycaps, node type chips, knob label + value, latency chips. |
+| **Mono** | `--text-xs` 11px | JetBrains Mono 500 | Keycaps, knob label + value, latency chips. |
 | **Micro** | `--text-micro` 9.5px | JetBrains Mono 600, `--tracking-micro` .08em, uppercase | Socket labels, ruler marks, unit labels. |
 
 `Field` labels are the one 12px sans exception (600, uppercase, `.02em`) — they name a
@@ -735,15 +729,16 @@ components** (48 named + 12 icons).
 - **Card:** `--bg-node`, **1px** `--border-subtle`, `--radius-lg` (14px),
   `--shadow-overlay`, `min-width: var(--node-min-width)` (190px).
 - **Header** (`.oj-node__header`): `--bg-node-header`, `10px 14px`, closed by one
-  `--border-subtle` hairline, `cursor: grab` → `grabbing`. It holds three things, always in
-  this order:
-  - **The grip** (`.oj-node__grip`): four 3×3px dots in a 2×2 grid at 2.5px gap, in
-    `--border-strong`. It says "this whole card moves" without a word.
-  - **The title** (`.oj-node__title`): Outfit 600 / 15px.
-  - **The type chip** (`.oj-node__type`), right-aligned: mono 500 / 11px, uppercase,
-    `--tracking-micro`, `--text-muted` on `--bg-tertiary`, `--radius-sm`, `4px 7px`.
+  `--border-subtle` hairline, `cursor: grab` → `grabbing`. It holds the title
+  (`.oj-node__title`, Outfit 600 / 15px) and nothing else at rest.
 - **Body:** `12px 14px`, `gap: 12px`. The **first row is always the ports**
   (`.oj-node__ports`): inputs left, outputs right (`margin-left: auto`).
+- **At rest and open** (`nodeRest.ts`, `NodeFold`): at rest a card shows its name, its
+  face and the sockets in use, without their labels. One click unfolds the rest in place
+  (`.is-open`, `--motion-unfold`): every socket with its label, the rarely turned dials, the
+  numbers. A cable coming near opens the sockets, and keyboard focus inside opens it too. One
+  card is open at a time, and the canvas slides to keep it clear of the dock. What a person
+  needs while playing belongs on the face; everything else goes in a `NodeFold`.
 - **States:**
   - `.is-selected` — `border-color: var(--accent-primary)` plus
     `inset 0 0 0 0.5px var(--accent-primary)`, an optical 1.5px edge that changes no
@@ -906,25 +901,24 @@ do not restate them here.
 
 ### The Shell
 
-- **Topbar** — a 46px `--bg-node-header` band closed by one hairline: left = where you
-  are (brand, File/Edit/View, breadcrumbs), centre = which surface (a segmented control),
-  right = how things are (undo/redo, engine health pill, latency chip, project/offline chips,
-  collab, theme, settings). Chrome, and it behaves like chrome: it releases focus after a
-  pointer activation and keeps it after a keyboard one.
+- **One canvas** — it is the whole window and nothing replaces it. Chrome lies on it.
+- **The dock** — the timeline is an add-on docked below the canvas. One interruptible spring
+  (`src/motion/spring.ts`) moves the dock, the canvas behind it and everything that rides its
+  edge. Damping is 1 by default; it overshoots only when it was thrown.
+- **The top corners** — no band. Left = the project, right = what can be taken back and what is
+  wrong. It releases focus after a pointer activation and keeps it after a keyboard one.
 - **One transport pill** (`.oj-transport`) — 44px, `--radius-pill`, `--bg-node`,
-  `--shadow-overlay`, floating top-centre and **identical on every surface**. Zones are
+  `--shadow-overlay`, riding on the dock's edge. Zones are
   separated by hairlines, not gaps, and a zone appears only when it is *true* for the
   current document. The play button is a 32px accent circle; the meter is six
   `--accent-success` bars that turn `--accent-danger` and latch on clip.
 - **The meter and the position readout never re-render.** They are written straight onto
   the DOM from one shared animation frame via `--oj-meter-signal`. A rolling transport
   costs zero React renders.
-- **First run** is three questions over the **real studio**, blurred 5px and
-  non-interactive — a sneak peek, not a picture. Full-screen moments (onboarding, Safe
-  Mode) share one card language: brand row, 30px question, big option cards with mini
-  component glyphs.
+- **No first run.** The app opens on a patch that plays, and nothing covers it.
+- **No shortcut on the chrome.** Keys are shown by the hover hint and the Explain mode only.
 
-Both are documented in full in **[docs/shell.md](docs/shell.md)**.
+The shell is documented in full in **[docs/shell.md](docs/shell.md)**.
 
 ---
 

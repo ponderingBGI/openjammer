@@ -2,8 +2,7 @@
  * W4-TBb M1 + M2 — the field overlay pane.
  *
  * Three overlays were painting on the two pieces of chrome the shell contract
- * says are always there. Measured in Chromium on the pre-fix tree
- * (`plans/redesign-new-dna/.scratch/w4-tbb/before.json`):
+ * says are always there. Measured in Chromium before the fix:
  *
  *   • the drag ghost covered **12 800 px²** of the sticky header column and its
  *     readout another **2 266 px²**, drawn on top of the track names;

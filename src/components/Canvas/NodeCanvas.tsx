@@ -17,7 +17,7 @@ import { ContextMenu, type CanvasVerbs, type ContextMenuTarget } from './Context
 import { announce } from '../../a11y/announce';
 import { NodeWrapper } from '../Nodes/NodeWrapper';
 import { beginConnectionFrom, completeConnectionAt } from '../Nodes/connectionVerbs';
-import { Cable, CableBundle, type CableBundleWire } from '@openjammer/oj-ui';
+import { Cable, CableBundle, Hint, type CableBundleWire } from '@openjammer/oj-ui';
 import { dropTargetAt, useBundleDrag } from './bundleDrag';
 import { useMIDIStore } from '../../store/midiStore';
 import { useAudioClipStore } from '../../store/audioClipStore';
@@ -42,7 +42,8 @@ import { runHistory } from '../../keymap/history';
 import { useUiViewStore } from '../../store/uiViewStore';
 import { useCorePresence } from '../../core/corePresenceStore';
 import './NodeCanvas.css';
-import { runAction } from '../Shell/runAction';
+import { HINTS } from '../../hints';
+import { useFollowsDock } from '../Dock/dockMotion';
 import { toggleCoreSound } from '../../core/coreLiveStore';
 import { coreParts } from '../../core/coreParts';
 import { leaveInside, nodeKeys } from '../Nodes/selectedNodeKeys';
@@ -147,6 +148,7 @@ export function NodeCanvas() {
     const ghostMode = useCanvasStore((s) => s.ghostMode);
     const toggleGhostMode = useCanvasStore((s) => s.toggleGhostMode);
     const fitToNodes = useCanvasStore((s) => s.fitToNodes);
+    const followDock = useFollowsDock<HTMLButtonElement>();
     const setCanvasRect = useCanvasStore((s) => s.setCanvasRect);
     const canvasRect = useCanvasStore((s) => s.canvasRect);
 
@@ -1838,45 +1840,24 @@ export function NodeCanvas() {
                     {renderSelectionBox()}
                 </div>
 
-            {/* ---------------------------------------------------------------
-                UX-1B / HA-05 — THE EMPTY CANVAS. One block, nothing else in
-                this file touches it.
-
-                Deleting everything (or opening with a pre-answered profile) used
-                to leave a page that said nothing at all: no copy, no
-                affordance, no hint that right-click is how a node gets made. The
-                only route out was a gesture with no on-screen twin, which is the
-                definition of a secret. It speaks in the same voice the
-                arrangement's empty page already uses (`ArrangementSurface.tsx`),
-                and both buttons are the VISIBLE twins of hidden gestures: one
-                opens the add-node menu at the middle of the paper, the other
-                presses Ctrl+K itself, through the live keymap, so a rebound key
-                is never advertised wrong.
-                --------------------------------------------------------------- */}
+            {/* Nothing here yet: the one thing to do, in the middle of what the dock leaves free. */}
             {nodes.size === 0 && !isConnecting && (
-                <div className="node-canvas-empty">
-                    <p className="node-canvas-empty__line">An empty canvas. Add a node — right-click, or Ctrl+K.</p>
-                    <div className="node-canvas-empty__actions">
-                        <button
-                            type="button"
-                            className="node-canvas-empty__button is-primary"
-                            onClick={() => {
-                                const rect = canvasRef.current?.getBoundingClientRect();
-                                if (!rect) return;
-                                setContextMenu({ x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 });
-                            }}
-                        >
-                            Add a node
-                        </button>
-                        <button
-                            type="button"
-                            className="node-canvas-empty__button"
-                            onClick={() => runAction('commandBar.toggle')}
-                        >
-                            Open the command bar
-                        </button>
-                    </div>
-                </div>
+                <Hint {...HINTS.addNode}>
+                    <button
+                        ref={followDock}
+                        type="button"
+                        className="node-canvas-empty"
+                        aria-label="Add a node"
+                        onClick={(event) => {
+                            const at = event.currentTarget.getBoundingClientRect();
+                            setContextMenu({ x: at.left + at.width / 2, y: at.top + at.height / 2 });
+                        }}
+                    >
+                        <svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false">
+                            <path d="M12 4v16M4 12h16" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
+                        </svg>
+                    </button>
+                </Hint>
             )}
 
             {/* Context Menu */}

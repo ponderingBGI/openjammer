@@ -4,7 +4,7 @@ import type { GraphNode } from '../../../engine/types';
 import { PlayPanel, VoicesPanel } from '../CoreLiveFaces';
 import { attachCoreLive, useCoreLive } from '../../../core/coreLiveStore';
 import type { CoreSession } from '../../../core/CoreSession';
-import { installCoreKeys, pressKey, pressPedal, releaseKey, releasePedal, setKeysMode, setKeysModes, useCoreKeys } from '../../../core/coreKeys';
+import { installCoreKeys, playedNode, pressKey, pressPedal, releaseKey, releasePedal, setKeysMode, setKeysModes, useCoreKeys } from '../../../core/coreKeys';
 import { CORE_KIND_KEY } from '../../../core/nodeKeys';
 import { useAudioStore } from '../../../store/audioStore';
 import { useGraphStore } from '../../../store/graphStore';
@@ -18,25 +18,30 @@ describe('the Play panel', () => {
         useAudioStore.getState().setCurrentMode(1);
     });
 
-    it('says the keys play the node Play was pressed on, not the one of the mode', () => {
+    it('shows the letters on the keyboard they play, and on no other', () => {
         const a = node('a', 'midi.in');
         const b = node('b', 'keys.in');
-        useGraphStore.setState({ nodes: new Map([['a', a], ['b', b]]) });
+        const kinds: Record<string, string> = { a: 'midi.in', b: 'keys.in' };
         setKeysModes(new Map([['b', 2]]));
         setKeysMode(2);
-        const state = (n: GraphNode, kind: string) => {
+        const off = installCoreKeys({} as CoreSession, () => playedNode(new Set(), (id) => kinds[id]), () => () => {});
+        const letters = (n: GraphNode, kind: string) => {
             const { container, unmount } = render(<PlayPanel node={n} kind={kind} />);
-            const text = container.querySelector('.core-play__state')!.textContent;
+            const there = container.querySelector('.core-piano')!.textContent!.includes('Z');
             unmount();
-            return text;
+            return there;
         };
-        expect(state(b, 'keys.in')).toMatch(/^Keys play/);
-        useCoreKeys.setState({ playing: 'a' });
-        expect(state(b, 'keys.in')).not.toMatch(/^Keys play/);
-        expect(state(a, 'midi.in')).toMatch(/^Keys play/);
-        // Play on a node that is gone takes nothing: the mode's plays again.
-        useCoreKeys.setState({ playing: 'gone' });
-        expect(state(b, 'keys.in')).toMatch(/^Keys play/);
+        try {
+            expect(letters(b, 'keys.in')).toBe(true);
+            useCoreKeys.setState({ playing: 'a' });
+            expect(letters(b, 'keys.in')).toBe(false);
+            expect(letters(a, 'midi.in')).toBe(true);
+            // Play on a node that is gone takes nothing: the mode's plays again.
+            useCoreKeys.setState({ playing: 'gone' });
+            expect(letters(b, 'keys.in')).toBe(true);
+        } finally {
+            off();
+        }
     });
 
     it('lets the pedal its pointer holds go when the rows give way to the piano, and not the one the keys hold', () => {

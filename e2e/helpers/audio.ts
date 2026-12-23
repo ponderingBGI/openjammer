@@ -8,12 +8,6 @@ export interface DecodedWav {
     channelData: Float32Array[];
 }
 
-export interface BarWindow {
-    fromBar: number;
-    toBar: number;
-    label?: string;
-}
-
 const ascii = (view: DataView, offset: number, length: number) =>
     Array.from({ length }, (_, index) => String.fromCharCode(view.getUint8(offset + index))).join('');
 
@@ -90,22 +84,6 @@ export function rmsDbfs(samples: Float32Array, from = 0, to = samples.length): n
     for (let index = start; index < end; index++) sum += samples[index]! * samples[index]!;
     const rms = Math.sqrt(sum / (end - start));
     return rms === 0 ? -Infinity : 20 * Math.log10(rms);
-}
-
-export function barWindowRms(
-    wav: DecodedWav,
-    windows: readonly BarWindow[],
-    bpm: number,
-    ppq: number,
-    beatsPerBar = 4,
-): Array<BarWindow & { rmsDbfs: number }> {
-    if (!(bpm > 0) || !(ppq > 0)) throw new Error('Musical window analysis needs positive bpm and ppq');
-    const framesPerTick = wav.sampleRate * 60 / (bpm * ppq);
-    const ticksPerBar = ppq * beatsPerBar;
-    return windows.map((window) => ({
-        ...window,
-        rmsDbfs: rmsDbfs(wav.interleaved, window.fromBar * ticksPerBar * framesPerTick * wav.channels, window.toBar * ticksPerBar * framesPerTick * wav.channels),
-    }));
 }
 
 /** Eight-band zero-crossing/energy sketch. Coarse by design, stable across engines. */

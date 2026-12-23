@@ -6,6 +6,7 @@ import { useCoreLive } from '../../core/coreLiveStore';
 import { useCoreRuntime } from '../../core/coreRuntime';
 import { restartPlugin } from '../../core/corePlugins';
 import { coreBenchCards, coreBenchCopy } from './coreBench';
+import { useFollowsDock } from '../Dock/dockMotion';
 import './Bench.css';
 
 /** Select a node and bring it to the middle of the canvas. */
@@ -22,6 +23,7 @@ function showNode(node: string): void {
 
 /** What the engine says of the plugins that stopped, one card each. */
 export function Bench() {
+    const follow = useFollowsDock<HTMLElement>();
     const plugins = useCoreLive((state) => state.plugins);
     const session = useCoreRuntime((state) => state.binding?.session);
     const ghost = useCanvasStore((state) => state.ghostMode);
@@ -32,9 +34,9 @@ export function Bench() {
         return plugin ? { name: plugin.name, instrument: plugin.instrument } : undefined;
     });
     if (cards.length === 0) return null;
-    if (ghost) return <button className="plugin-bench__ghost" type="button" aria-label={`${cards.length} plugin reports`}>{cards.length}</button>;
+    if (ghost) return <button ref={follow} className="plugin-bench__ghost" type="button" aria-label={`${cards.length} plugin reports`}>{cards.length}</button>;
     const visible = all ? cards : cards.slice(0, 3);
-    return <aside className="plugin-bench" aria-label="Plugin reports">
+    return <aside ref={follow} className="plugin-bench" aria-label="Plugin reports">
         {visible.map((card) => {
             const words = coreBenchCopy(card);
             return <Banner

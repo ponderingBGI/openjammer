@@ -1,7 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { RowLabel } from './RowLabel';
 import { HINTS } from '../../hints';
-import { Button, Chip, Modal, PanelHeader, SegmentedControl, Swatch, Tabs } from '@openjammer/oj-ui';
+import { Chip, Modal, PanelHeader, Swatch, Tabs } from '@openjammer/oj-ui';
 import type { HintEntry } from '@openjammer/oj-ui';
 import { themes, applyTheme, getThemeById, getSavedThemeId, saveThemeId } from '@openjammer/oj-tokens';
 import { KeybindingsPanelSafe } from './KeybindingsPanel';
@@ -10,18 +9,6 @@ import { UpdatesPanel } from './UpdatesPanel';
 import { AboutPanel } from './AboutPanel';
 import './SettingsPanel.css';
 import { useModalKeymap } from '../../keymap/useKeymap';
-import { DEFAULT_ANSWERS, useOnboardingStore, type Persona } from '../../store/onboardingStore';
-
-/**
- * How much the instrument shows by default. It is a preference, not a verdict —
- * every control stays reachable at every density; the persona only decides what
- * is in the way on the first look.
- */
-const PERSONAS: { value: Persona; label: string }[] = [
-    { value: 'first', label: 'First time' },
-    { value: 'some', label: 'Dabbled' },
-    { value: 'pro', label: 'Years of it' },
-];
 
 type TabId = 'appearance' | 'audio' | 'keybindings' | 'updates' | 'about';
 
@@ -48,7 +35,6 @@ const TABS: { value: TabId; label: string; hint: HintEntry }[] = [
  */
 export function SettingsPanel({ onClose }: { onClose: () => void }) {
     const [activeTab, setActiveTab] = useState<TabId>('appearance');
-    const persona = useOnboardingStore((state) => state.answers?.exp ?? DEFAULT_ANSWERS.exp);
     const [selectedTheme, setSelectedTheme] = useState(getSavedThemeId());
     const themeGroupRef = useRef<HTMLDivElement>(null);
     useModalKeymap('settings', true);
@@ -135,38 +121,6 @@ export function SettingsPanel({ onClose }: { onClose: () => void }) {
                                                 }}
                                             />
                                         ))}
-                                    </div>
-                                </section>
-
-                                <section className="oj-set-section">
-                                    <h3 className="oj-set-section__title">Density</h3>
-                                    <div className="oj-set-row">
-                                        <div className="oj-set-row__text">
-                                            <RowLabel words={HINTS.setDensity}>How much to show</RowLabel>
-                                        </div>
-                                        <div className="oj-set-row__control">
-                                            <SegmentedControl
-                                                aria-label="Interface density"
-                                                value={persona}
-                                                options={PERSONAS}
-                                                onChange={(value) => useOnboardingStore.getState().setPersona(value)}
-                                            />
-                                        </div>
-                                    </div>
-                                </section>
-
-                                <section className="oj-set-section">
-                                    <h3 className="oj-set-section__title">First run</h3>
-                                    <div className="oj-set-actions">
-                                        <Button
-                                            hint={HINTS.setRedo}
-                                            onClick={() => {
-                                                useOnboardingStore.getState().reset();
-                                                onClose();
-                                            }}
-                                        >
-                                            Redo setup
-                                        </Button>
                                     </div>
                                 </section>
                             </div>

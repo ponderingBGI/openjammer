@@ -1,6 +1,7 @@
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test } from '@playwright/test';
+import { touchPage } from './journeys/coreSupport';
 
 /**
  * A song of many tracks, built in a page on its own engine (`?core=web`), as
@@ -28,9 +29,7 @@ test('forty tracks are built in a page in seconds, and the canvas shows them aft
     await page.goto('/?core=web');
     await expect(page.locator('[data-canvas-node-root="out"]')).toBeVisible({ timeout: 30_000 });
     // The sound runs while the song is built.
-    await page.locator('body').click({ position: { x: 700, y: 700 } });
-    const surfaces = page.getByRole('tablist', { name: 'Editing surface' });
-    await surfaces.getByRole('tab', { name: /Arrangement/ }).click();
+    await touchPage(page);
     await expect(page.locator('[data-surface-root="arrangement"]')).toBeVisible();
 
     const took = await page.evaluate(async (tracks) => {
@@ -66,9 +65,8 @@ test('forty tracks are built in a page in seconds, and the canvas shows them aft
     });
     expect(patch.filter((line) => line.includes(' timeline.track')).length).toBe(TRACKS);
 
-    // The canvas was out of sight while the song was built: shown again, it has every node.
-    await surfaces.getByRole('tab', { name: /Canvas/ }).click();
+    // The canvas behind the timeline has every node.
     await expect(page.locator(`[data-canvas-node-root="t${TRACKS - 1}-out"]`)).toBeAttached({ timeout: 20_000 });
-    await expect(page.locator('[data-canvas-node-root]')).toHaveCount(5 + 1 + TRACKS * 4);
+    await expect(page.locator('[data-canvas-node-root]')).toHaveCount(3 + 1 + TRACKS * 4);
     expect(errors).toEqual([]);
 });
