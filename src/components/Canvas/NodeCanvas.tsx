@@ -26,7 +26,7 @@ import { announce } from '../../a11y/announce';
 import { NodeWrapper } from '../Nodes/NodeWrapper';
 import { beginConnectionFrom, completeConnectionAt } from '../Nodes/connectionVerbs';
 import { landings } from '../Nodes/landing';
-import { Hint, type CableBundleWire } from '@openjammer/oj-ui';
+import { getHintState, Hint, type CableBundleWire } from '@openjammer/oj-ui';
 import { dropTargetAt, isPaper, useBundleDrag } from './bundleDrag';
 import { nearestCable } from './nearestCable';
 import { drawnSize } from './levelBounds';
@@ -638,8 +638,10 @@ export function NodeCanvas() {
                     return;
                 }
 
-                // Priority 5: the library, if it is open
-                if (!taken) useCoreLibraryPanel.getState().close();
+                // Priority 5: the library, if it is open, then the help panel
+                if (taken) return;
+                if (useCoreLibraryPanel.getState().open) useCoreLibraryPanel.getState().close();
+                else if (getHintState().explain) window.dispatchEvent(new CustomEvent('openjammer:toggle-help'));
                 return;
             }
 

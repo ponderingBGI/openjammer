@@ -124,3 +124,15 @@ test('a name and its tags are typed in one field, and Delete is undone', async (
     await page.keyboard.press('Control+z');
     await expect(row(page, 'Deep bass')).toHaveCount(1);
 });
+
+test('Escape on the canvas closes the shelf, then the help panel, one a press', async ({ page }) => {
+    await page.mouse.click(400, 440);
+    await page.keyboard.press('Shift+?');
+    const help = page.getByRole('complementary', { name: 'Explain' });
+    await expect(help).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(page.locator('[data-core-library]')).toHaveCount(0);
+    await expect(help).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(help).toHaveCount(0);
+});
