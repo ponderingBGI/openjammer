@@ -6,6 +6,7 @@
  * closer, and never moves under a hand.
  */
 
+import { makingRoom } from '../components/Canvas/cardRoom';
 import { Spring } from '../motion/spring';
 import { useCanvasStore } from '../store/canvasStore';
 import { useCanvasNavigationStore } from '../store/canvasNavigationStore';
@@ -34,6 +35,11 @@ function cardsInView(view: SpawnBounds, edge: number): SpawnBounds {
 }
 
 export function stepBackFor(made: CardBox): void {
+    // A card that is just opening or closing moves the canvas a little by itself, and is no hand: this comes after it.
+    if (makingRoom()) {
+        requestAnimationFrame(() => stepBackFor(made));
+        return;
+    }
     last?.stop();
     const canvas = useCanvasStore.getState();
     const view = canvasInSight();
