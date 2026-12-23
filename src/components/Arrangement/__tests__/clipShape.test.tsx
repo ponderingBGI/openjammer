@@ -90,7 +90,7 @@ describe('the curves and the gain line', () => {
 });
 
 function shape(clip: ArrangementClip = clipNow(), selected = true) {
-    return render(<ClipShapeView clip={clip} left={0} width={192} height={64} top={18} pxPerTick={0.1} ppq={960} bpm={120} selected={selected} name="Loop" />);
+    return render(<ClipShapeView clip={clip} left={0} y={4} width={192} height={64} top={18} pxPerTick={0.1} ppq={960} bpm={120} selected={selected} name="Loop" />);
 }
 
 describe('the handles over a clip of sound', () => {
@@ -197,7 +197,7 @@ describe('the handles over a clip of sound', () => {
     it('take Enter on a fade for its curve, and let nothing else have it', () => {
         useArrangementStore.getState().apply({ kind: 'setClipFade', clipId: 'clip-1', edge: 'in', fade: { lengthTick: 480 } });
         const outside = vi.fn();
-        render(<div onKeyDown={outside}><ClipShapeView clip={clipNow()} left={0} width={192} height={64} top={18} pxPerTick={0.1} ppq={960} bpm={120} selected name="Loop" /></div>);
+        render(<div onKeyDown={outside}><ClipShapeView clip={clipNow()} left={0} y={4} width={192} height={64} top={18} pxPerTick={0.1} ppq={960} bpm={120} selected name="Loop" /></div>);
         const taken = !fireEvent.keyDown(screen.getByRole('slider', { name: 'Fade in of Loop' }), { key: 'Enter' });
         expect(taken).toBe(true);
         expect(outside).not.toHaveBeenCalled();

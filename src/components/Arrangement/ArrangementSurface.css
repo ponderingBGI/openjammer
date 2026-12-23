@@ -449,7 +449,6 @@ input.arrangement-section-chip { min-width: 60px; background: var(--bg-node); co
 
 .arrangement-clip {
     position: absolute;
-    top: 4px;
     box-sizing: border-box;
     min-width: 1px;
     padding: 0;
@@ -463,6 +462,8 @@ input.arrangement-section-chip { min-width: 60px; background: var(--bg-node); co
     text-align: left;
     transition: background var(--motion-fast), border-color var(--motion-fast), opacity var(--motion-fast), scale var(--motion-fast);
 }
+/* It makes room for a sound that is heard with it. */
+.arrangement-clip[data-shares] { transition: top var(--motion-spring), height var(--motion-spring), background var(--motion-fast), border-color var(--motion-fast), opacity var(--motion-fast), scale var(--motion-fast); }
 .arrangement-clip:hover { background: color-mix(in oklab, var(--track-tint) 17%, var(--timeline-clip-bg)); }
 .arrangement-clip.is-selected {
     border: 1.5px solid var(--timeline-selection);
@@ -559,7 +560,6 @@ input.arrangement-section-chip { min-width: 60px; background: var(--bg-node); co
 .arrangement-clip-roll {
     position: absolute;
     z-index: 5;
-    top: 4px;
     display: grid;
     width: 26px;
     padding: 0;
@@ -613,7 +613,7 @@ input.arrangement-section-chip { min-width: 60px; background: var(--bg-node); co
  * same squares as the trim grips.
  */
 /* No z-index of its own: it stacks right over its clip, and a later clip that overlaps it covers it, as the clips cover each other. */
-.arrangement-clip-shape { position: absolute; top: 4px; pointer-events: none; }
+.arrangement-clip-shape { position: absolute; pointer-events: none; }
 .arrangement-clip-shape__fades { position: absolute; inset: 0; overflow: visible; }
 .arrangement-clip-shape__cut { fill: color-mix(in oklab, var(--timeline-clip-bg) 62%, transparent); }
 .arrangement-clip-shape__curve { fill: none; stroke: var(--text-secondary); stroke-width: 1; vector-effect: non-scaling-stroke; }
@@ -885,7 +885,7 @@ input.arrangement-section-chip { min-width: 60px; background: var(--bg-node); co
  * track's colour as you watch, on a breath of it. When a hand comes near it
  * is the clip a press would make.
  */
-.arrangement-ink { position: absolute; top: 4px; z-index: 2; min-width: 24px; }
+.arrangement-ink { position: absolute; z-index: 2; min-width: 24px; }
 .arrangement-ink__keep {
     position: absolute;
     inset: 0;

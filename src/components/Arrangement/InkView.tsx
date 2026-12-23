@@ -11,11 +11,11 @@ import { keepPhrase, phraseWindow, useInk, wetPhrases, type Phrase } from '../..
 import type { OpenLane } from '../../song/beginSong';
 import type { ArrangementTrack } from '../../song/types';
 import type { PitchRange } from '../../store/trackLaneViewStore';
-import { LEAST_NOTE, pitchRows, type Part } from './geometry';
+import { LEAST_NOTE, pitchRows, shareBox, type Part, type Share } from './geometry';
 import { InkWave } from './InkWave';
 import { registerTimelineFrameWriter } from './sharedAnimationFrame';
 
-export function InkView({ phrase, on, track, pxPerTick, ticksPerBar, laneHeight, pitches, above, below, inside, sight }: {
+export function InkView({ phrase, on, track, pxPerTick, ticksPerBar, laneHeight, pitches, above, below, inside, sight, share }: {
     phrase: Phrase;
     /** The track it goes to, or the instrument that gets one with it. */
     on: string | OpenLane;
@@ -30,6 +30,8 @@ export function InkView({ phrase, on, track, pxPerTick, ticksPerBar, laneHeight,
     inside: boolean;
     /** What of the lane is in sight, in pixels from its start. */
     sight: Part;
+    /** The part of the lane's height a sound takes beside those it is heard with. */
+    share?: Share;
 }) {
     const boxRef = useRef<HTMLDivElement>(null);
     const heldRef = useRef<HTMLDivElement>(null);
@@ -52,7 +54,7 @@ export function InkView({ phrase, on, track, pxPerTick, ticksPerBar, laneHeight,
         });
     }, [held, phrase, track, ticksPerBar, pxPerTick, from, to]);
 
-    const height = laneHeight - 8;
+    const { top: y, height } = shareBox(laneHeight, share);
     const { top, row } = pitchRows(pitches, height, { above, below });
     const thick = inside ? Math.max(2, row - 1) : Math.max(3, Math.min(5, row));
     const wet = useInk((state) => state.phrases);
@@ -65,7 +67,7 @@ export function InkView({ phrase, on, track, pxPerTick, ticksPerBar, laneHeight,
     const what = phrase.take ? 'what was heard' : phrase.notes.length === 1 ? 'the note you played' : `the ${phrase.notes.length} notes you played`;
 
     return (
-        <div ref={boxRef} className={`arrangement-ink${inside && !phrase.take ? ' is-inside' : ''}${phrase.keeping ? ' is-keeping' : ''}`} style={{ left: from * pxPerTick, width: (to - from) * pxPerTick, height }} data-testid="ink" onPointerDown={(event) => event.stopPropagation()} onClick={(event) => { if (inside && (event.target as Element).closest('.arrangement-ink__notes')) keepPhrase(phrase, on); }} onDoubleClick={(event) => event.stopPropagation()}>
+        <div ref={boxRef} className={`arrangement-ink${inside && !phrase.take ? ' is-inside' : ''}${phrase.keeping ? ' is-keeping' : ''}`} style={{ left: from * pxPerTick, top: y, width: (to - from) * pxPerTick, height }} data-testid="ink" onPointerDown={(event) => event.stopPropagation()} onClick={(event) => { if (inside && (event.target as Element).closest('.arrangement-ink__notes')) keepPhrase(phrase, on); }} onDoubleClick={(event) => event.stopPropagation()}>
             <Hint {...HINTS.keepInk}>
                 <button type="button" className="arrangement-ink__keep" aria-label={`Keep ${what}`} onClick={() => keepPhrase(phrase, on)} />
             </Hint>

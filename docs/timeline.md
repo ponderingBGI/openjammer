@@ -191,6 +191,9 @@ the lane of the microphone, an `audio.in`.
   own, and nothing is lost between two of them.
 - Kept, it is a clip with the very samples that came in, as a sound of the project. The clip begins
   at the first sound; what came just before it is there to be trimmed open.
+- Sounds of a lane that are heard at once share its height (`sharesOf` in `geometry.ts`): a second
+  voice stands under the first while it is sung. Sounds that only meet at their ends, and a take
+  over the one it replaces, lie over each other.
 - The microphone then sounds through its track (`sound` of the `timeline.track`), so the voice now
   and the voice in the song go through one mix and the same effects. A microphone that was wired to
   nothing heard is not heard live either, since in a room with its speakers it would howl.

@@ -211,7 +211,7 @@ const apart = (a: ArrangementClip, b: ArrangementClip): boolean => {
 };
 
 /** The highest layer there is there: clips on one layer are all heard, and those under it are not. */
-function heardLayer(track: ArrangementTrack, from: number, to: number): number {
+export function heardLayer(track: ArrangementTrack, from: number, to: number): number {
     return Math.max(0, ...track.clips.filter((clip) => clip.startTick < to && from < clipEnd(clip)).map((clip) => clip.layerIndex ?? 0));
 }
 

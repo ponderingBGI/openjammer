@@ -12,6 +12,7 @@ import type { CoreSession } from '../../../core/CoreSession';
 import { docFromLines } from '../../../core/protocol';
 import type { Connection, GraphNode } from '../../../engine/types';
 import { keepLatest, useInk } from '../../../song/ink';
+import { Take } from '../../../song/soundInk';
 import { useArrangementStore } from '../../../store/arrangementStore';
 import { useEditingContextStore } from '../../../store/editingContextStore';
 import { useGraphStore } from '../../../store/graphStore';
@@ -169,4 +170,39 @@ it('leaves the selection where the hand put it', () => {
     useEditingContextStore.getState().clearSelection('arrangement');
     play('keys', 60);
     expect(useEditingContextStore.getState().viewports.arrangement.selection.clipIds).toEqual([]);
+});
+
+describe('what is sung', () => {
+    const sung = (tick: number, seconds: number) => {
+        const take = new Take(48_000, 1, 0, 0);
+        take.add(new Float32Array(seconds * 48_000).fill(0.2));
+        act(() => useInk.getState().sound('mic', take, performance.now(), { tick, rolling: true, ticksPerMs: 1.92 }));
+        return take;
+    };
+    const top = (element: Element) => (element as HTMLElement).style.top;
+
+    it('stands under the voice that is there already, which makes room for it', () => {
+        useGraphStore.setState({ nodes: new Map([node('mic', 'audio.in', 'Mic')]), connections: new Map() });
+        useArrangementStore.getState().setArrangement({
+            name: 'Song', tempoBpm: 120, ppq: 960, timeSignature: [4, 4], graph: { nodes: [], connections: [] },
+            sources: { first: { id: 'first', kind: 'audio', name: 'Mic', assetId: 'a', sampleRate: 48_000, channels: 1, frames: 192_000 } },
+            tracks: [{ id: 'voice', ref: 'mic', name: 'Mic', clips: [{ id: 'first-clip', sourceId: 'first', startTick: 3840, lengthTick: 7680 }] }],
+        } as never);
+        const { container } = render(<ArrangementSurface active songNodeId="song-1" />);
+        const clip = () => container.querySelector<HTMLElement>('[data-clip-id="first-clip"]')!;
+        const alone = clip().style.height;
+        expect(top(clip())).toBe('4px');
+        sung(3840, 3);
+        expect(top(clip())).toBe('4px');
+        expect(parseInt(clip().style.height)).toBeLessThan(parseInt(alone) / 2);
+        const ink = screen.getByTestId('ink');
+        expect(parseInt(top(ink))).toBeGreaterThan(parseInt(clip().style.height));
+        expect(ink.style.height).toBe(clip().style.height);
+        // Wiped away, the first has its lane back.
+        fireEvent.click(screen.getByRole('button', { name: 'Wipe it away' }));
+        expect(clip().style.height).toBe(alone);
+        // One that is sung where nothing is has the lane to itself.
+        sung(15_360, 2);
+        expect([top(screen.getByTestId('ink')), screen.getByTestId('ink').style.height, clip().style.height]).toEqual(['4px', alone, alone]);
+    });
 });
