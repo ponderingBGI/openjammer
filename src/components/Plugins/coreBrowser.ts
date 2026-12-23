@@ -13,6 +13,7 @@
  * offered: adding one would add a stub that makes no sound.
  */
 
+import { isAddonOn } from '../../core/addons';
 import { familiesFromClapFeatures, familyForBuiltIn, type PluginFamily } from '../../engine/pluginFamily';
 import { isPluginParam } from '../../core/corePlugins';
 import { categoryOf, kindTitle } from '../../core/projection';
@@ -52,6 +53,7 @@ export function coreBrowserItems(kinds: Iterable<Kind>, context: BrowserContext)
         if (kind.plugin && !kind.plugin.installed) continue;
         if (context === 'insert' && !goesOnAWire(kind)) continue;
         const declarationOrder = order++;
+        const off = kind.addon !== undefined && !isAddonOn(kind.addon);
         if (kind.plugin) {
             items.push({
                 id: coreItemId(kind.id),
@@ -61,6 +63,7 @@ export function coreBrowserItems(kinds: Iterable<Kind>, context: BrowserContext)
                 families: pluginFamilies(kind),
                 format: kind.plugin.format.toUpperCase(),
                 source: 'installed',
+                off,
                 declarationOrder,
                 coreKind: kind.id,
                 detail: describeKind(kind),
@@ -73,6 +76,7 @@ export function coreBrowserItems(kinds: Iterable<Kind>, context: BrowserContext)
                 vendor: 'OpenJammer',
                 family: familyForBuiltIn(categoryOf(kind), `${name} ${kind.id}`),
                 source: 'built-in',
+                off,
                 declarationOrder,
                 coreKind: kind.id,
                 detail: describeKind(kind),

@@ -170,7 +170,7 @@ A **plugin** (CLAP) is a kind too, named `clap.<plugin id>`. `oj plugins scan` f
 
 ## Add-ons
 
-An add-on groups the kinds and file types a person adds to their app or takes out of it. A patch plays the same either way, so never add one to make a patch work. Add one when the person wants it at hand in the app (`oj addon add soundfonts`), and say that you did.
+The app offers only the kinds of the add-ons that are on, and finds the others by name. A patch plays the same either way, so never add one to make a patch work. Add one when the person wants it at hand in the app (`oj addon add soundfonts`), and say that you did.
 
 ```bash
 oj addons                               # which there are, and which are on

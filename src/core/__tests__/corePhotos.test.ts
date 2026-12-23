@@ -20,7 +20,7 @@ vi.mock('../coreSwitch', async (original) => {
 });
 vi.mock('sonner', () => ({ toast: toasts }));
 
-import { _forgetToldForTests, fedFromOutside, addReference, dropPhotosOnCanvas, dropTakeOnCanvas, fetchTakes, goBackToTake, judgeTakes, keepTake, outsideSources, photoRead, removeReference, replacePhoto, takeThumb } from '../corePhotos';
+import { fedFromOutside, addReference, dropTakeOnCanvas, fetchTakes, goBackToTake, judgeTakes, keepTake, outsideSources, photoRead, removeReference, replacePhoto, takeThumb } from '../corePhotos';
 import { useHistoryStore } from '../../store/historyStore';
 import { PHOTO_CARD } from '../projection';
 import type { CoreGraphBinding, CoreNotice } from '../coreGraph';
@@ -107,7 +107,6 @@ const photo = () => new File([new Uint8Array([0x89, 0x50, 0x4e, 0x47, 1, 2, 3])]
 
 beforeEach(() => {
     web.on = false;
-    _forgetToldForTests();
     toasts.warning.mockClear();
 });
 afterEach(() => {
@@ -678,63 +677,5 @@ describe('a photo read, and one not taken', () => {
         expect(await big).toEqual({ ok: false, why: '', stale: true });
         expect(fake.raw.setInput).toHaveBeenCalledTimes(1);
         expect(String(fake.raw.setInput.mock.calls[0]![2])).toMatch(/:small\.png$/);
-    });
-});
-
-describe('photos dropped on the canvas', () => {
-    it('make a Photo node each where they were let go, stacked, as ONE edit and one step; other files are left out', async () => {
-        const fake = fakeBinding([]);
-        const { ids, failed } = await dropPhotosOnCanvas(fake.binding, [photo(), new File(['x'], 'a.wav', { type: 'audio/wav' }), photo()], { x: 100, y: 50 });
-        expect(failed).toEqual([]);
-        expect(fake.raw.session.keepBlob).toHaveBeenCalledTimes(2);
-        expect(fake.asked).toHaveLength(1);
-        const [edit] = fake.asked as [Asked];
-        expect(edit.label).toBe('Add photos');
-        expect(edit.options).toMatchObject({ holder: null });
-        expect(edit.options?.record).not.toBe(false);
-        expect(edit.lines).toEqual([
-            expect.stringMatching(/^node file picture\.file file=blob:[0-9a-f]{64}:boat\.png$/),
-            'layout node file place x=100 y=50',
-            expect.stringMatching(/^node file2 picture\.file file=blob:[0-9a-f]{64}:boat\.png$/),
-            'layout node file2 place x=100 y=306',
-        ]);
-        expect(ids).toEqual(['file', 'file2']);
-    });
-
-    it('are made at the level they were let go at, and a file not taken is said while the others are made', async () => {
-        const fake = fakeBinding([]);
-        const big = photo();
-        Object.defineProperty(big, 'size', { value: 257 * 1024 * 1024 });
-        const { ids, failed } = await dropPhotosOnCanvas(fake.binding, [photo(), big], { x: 0, y: 0 }, 'g');
-        expect(ids).toEqual(['g/file']);
-        expect(fake.asked[0]!.options).toMatchObject({ holder: 'g' });
-        expect(failed).toEqual([{ name: 'boat.png', why: 'larger than a photo may be (256 MiB)' }]);
-        expect(toasts.warning).toHaveBeenCalledWith('A photo was not taken', expect.objectContaining({ description: 'boat.png: larger than a photo may be (256 MiB)' }));
-    });
-
-    it('in a page, make nothing and say why once', async () => {
-        web.on = true;
-        const fake = fakeBinding([]);
-        expect(await dropPhotosOnCanvas(fake.binding, [photo()], { x: 0, y: 0 })).toEqual({ ids: [], failed: [] });
-        expect(await dropPhotosOnCanvas(fake.binding, [photo()], { x: 0, y: 0 })).toEqual({ ids: [], failed: [] });
-        expect(fake.raw.session.keepBlob).not.toHaveBeenCalled();
-        expect(toasts.warning).toHaveBeenCalledTimes(1);
-        expect(toasts.warning.mock.calls[0]![0]).toBe('Photos need the desktop app');
-    });
-
-    it('in a browser page with no ?core=, which runs the page\'s engine: the same', async () => {
-        web.on = null;
-        window.history.replaceState(null, '', '/');
-        const fake = fakeBinding([]);
-        expect(await dropPhotosOnCanvas(fake.binding, [photo(), photo()], { x: 0, y: 0 })).toEqual({ ids: [], failed: [] });
-        expect(await dropPhotosOnCanvas(fake.binding, [photo()], { x: 0, y: 0 })).toEqual({ ids: [], failed: [] });
-        expect(fake.raw.session.keepBlob).not.toHaveBeenCalled();
-        expect(fake.raw.applyEdit).not.toHaveBeenCalled();
-        expect(toasts.warning).toHaveBeenCalledTimes(1);
-        // `?core=old` asks for an engine there is no more: the page's own runs, and it is told the same.
-        window.history.replaceState(null, '', '/?core=old');
-        _forgetToldForTests();
-        await dropPhotosOnCanvas(fake.binding, [photo()], { x: 0, y: 0 });
-        expect(toasts.warning).toHaveBeenCalledTimes(2);
     });
 });

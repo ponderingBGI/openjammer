@@ -21,6 +21,7 @@
  *   asked for as `inside <kind> <op>`.
  */
 
+import { toast } from 'sonner';
 import { getNodeDefinition } from '../engine/registry';
 import { registerDynamicPlugin } from '../engine/dynamicRegistry';
 import { registerAll } from '../store/commandRegistry';
@@ -37,6 +38,8 @@ import { CoreSession, type CoreAnswer, type CoreEditResult, type CoreStatus, typ
 import { useCoreRuntime } from './coreRuntime';
 import { attachCoreInk } from './coreInk';
 import { attachCoreLive } from './coreLiveStore';
+import { addAddon, attachAddons, isAddonOn, useAddons } from './addons';
+import { addonActions } from './addonActions';
 import { attachCorePlugins } from './corePlugins';
 import { attachCoreWritten } from './coreWritten';
 import { attachCoreTransport } from './coreTransport';
@@ -44,7 +47,7 @@ import { attachCoreSong, TRACK_KIND } from './coreSong';
 import { installCoreKeys, playedNode, setKeysModes } from './coreKeys';
 import { KEYS_KIND, keysModes, newKeysMode, playsRowsAt } from './keysModes';
 import { CoreValueHub } from './coreValues';
-import { inDesktopCore, type CoreTarget } from './coreSwitch';
+import { inDesktopCore, inWebCore, type CoreTarget } from './coreSwitch';
 import { attachCorePresence, pageLink } from './corePresence';
 import { attachCoreRemote } from './coreRemote';
 import { OLD_TYPES_AS_PANEL, OLD_TYPES_WITHOUT_KIND } from './faces';
@@ -449,12 +452,23 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
         schedule();
     };
 
+    /** Whether a kind is on by itself or by its add-on. */
+    const isOn = (kind: { addon?: string }) => !kind.addon || isAddonOn(kind.addon);
+    /** A kind the person picked brings its add-on: nothing to install first. */
+    const bring = (kind: string) => {
+        const spec = session.kinds.get(kind);
+        if (spec?.addon && !isOn(spec)) void addAddon(spec.addon).then((said) => {
+            // The node is made all the same: a patch plays with what it uses.
+            if (!said.ok) toast.error(said.reasons[0] ?? `${spec.addon} was not added`);
+        });
+    };
     const registerKinds = () => {
         for (const unregister of registered.splice(0)) unregister();
         for (const kind of session.kinds.values()) registered.push(registerDynamicPlugin(`${CORE_PLUGIN_PREFIX}${kind.id}`, genericDefinition(kind)));
         // The add-node menu and the palette: one action per kind.
-        registered.push(registerAll(kindActions(session.kinds.values(), (kind, ctx) => void addAndChoose(kind, ctx?.point))));
+        registered.push(registerAll(kindActions(session.kinds.values(), (kind, ctx) => void addAndChoose(kind, ctx?.point), isOn)));
         registered.push(registerAll(groupActions()));
+        registered.push(registerAll(addonActions(useAddons.getState(), inWebCore())));
     };
     /** The old menu's Empty Node, and grouping what is chosen and taking it apart. */
     const groupActions = () => [
@@ -548,6 +562,9 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
 
     const offs = [
         attachCoreLive(session),
+        attachAddons(session),
+        // An add-on added or removed: its kinds come into the menus, or leave them.
+        useAddons.subscribe(() => registerKinds()),
         attachCorePlugins(session),
         attachCoreWritten(session),
         attachCoreTransport(session),
@@ -1417,6 +1434,7 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
             const { id, lines } = addNodeLines(level.model, kind, position, sets, claimed);
             for (const [port, constant] of constants) lines[0] += ` ${port}=${constant}`;
             claimed.add(id);
+            bring(kind);
             enqueue({ build: () => scopedLines(level.kind, keepPlaces(level, lines)), record: true, label: `Add ${kind}` });
             await this.idle();
             // A detach lets go of everyone waiting: what they waited for is no longer this binding's to hand out.
@@ -1453,6 +1471,7 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
             const claimed = reservedOf(levelOf(level));
             const { id, lines } = addNodeLines(level.model, kind, place, new Map(), claimed);
             claimed.add(id);
+            bring(kind);
             enqueue({
                 // The wire's source as it is when this edit is made: an insert
                 // queued before it may have put a node on the wire already, and

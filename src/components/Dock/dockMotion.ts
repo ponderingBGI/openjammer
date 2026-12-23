@@ -8,7 +8,8 @@
  * slides back when it closes.
  */
 
-import { useCallback, useRef, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useRef, useSyncExternalStore } from 'react';
+import { isAddonOn, useAddonOn, useAddons } from '../../core/addons';
 import { rubberBand, Spring } from '../../motion/spring';
 import { setCanvasCovered, useCanvasStore } from '../../store/canvasStore';
 import { levelBounds } from '../Canvas/levelBounds';
@@ -28,6 +29,7 @@ const tallest = (): number => Math.max(LEAST, viewportHeight() - (document.docum
 
 function restingRise(): number {
     const { dockOpen, dockSize } = useUiViewStore.getState();
+    if (!isAddonOn('timeline')) return 0;
     return dockOpen ? Math.min(tallest(), Math.max(LEAST, Math.round(dockSize * viewportHeight()))) : 0;
 }
 
@@ -106,6 +108,9 @@ function connect(): void {
         if (held || (state.dockOpen === before.dockOpen && state.dockSize === before.dockSize)) return;
         head();
     });
+    useAddons.subscribe((state, before) => {
+        if (!held && isAddonOn('timeline', state.addons) !== isAddonOn('timeline', before.addons)) head();
+    });
     // A level is entered with its own view: the room made on the old one is not taken back from it.
     useCanvasNavigationStore.subscribe((state, before) => {
         if (state.currentViewNodeId === before.currentViewNodeId) return;
@@ -176,7 +181,7 @@ export function useFollowsDock<T extends HTMLElement>(): (element: T | null) => 
 }
 
 /** Whether any of the dock can be seen, open or on its way. */
-export function useDockShown(): boolean {
+function useDockShown(): boolean {
     return useSyncExternalStore(
         (changed) => {
             connect();
@@ -185,4 +190,23 @@ export function useDockShown(): boolean {
         },
         () => shown || useUiViewStore.getState().dockOpen,
     );
+}
+
+/**
+ * The timeline is an add-on: taken out, it leaves with its edge and its key;
+ * put in, it comes up. The engine's first word on it is neither: the dock is
+ * then as it was left, and until that word nothing of one that was out shows.
+ */
+export function useTimelineAddon(): { timeline: boolean; dockShown: boolean } {
+    const timeline = useAddonOn('timeline');
+    const listed = useAddons((state) => state.addons.length > 0);
+    const dockOpen = useUiViewStore((state) => state.dockOpen);
+    const shows = useDockShown();
+    const was = useRef<boolean | null>(null);
+    useEffect(() => {
+        if (listed && !timeline && dockOpen) useUiViewStore.getState().setDockOpen(false);
+        if (listed && timeline && was.current === false) useUiViewStore.getState().setDockOpen(true);
+        was.current = listed ? timeline : null;
+    }, [listed, timeline, dockOpen]);
+    return { timeline, dockShown: shows && (timeline || listed) };
 }
