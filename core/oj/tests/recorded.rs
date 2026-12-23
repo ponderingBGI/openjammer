@@ -109,8 +109,10 @@ fn instruments() -> Vec<(String, PathBuf)> {
         let name = kind.file_name().into_string().unwrap();
         if name.starts_with("instrument.") {
             let patch = std::fs::read_to_string(kind.path().join("patch.oj")).unwrap();
-            let hash = patch.split("sound=blob:").nth(1).unwrap();
-            all.push((name, core().join("sounds").join(&hash[..64])));
+            // The organ and the drum machines are worked out, not recorded.
+            if let Some(hash) = patch.split("sound=blob:").nth(1) {
+                all.push((name, core().join("sounds").join(&hash[..64])));
+            }
         }
     }
     all.sort();
@@ -299,7 +301,12 @@ fn a_sound_that_is_missing_cut_or_wrong_does_no_harm() {
 #[test]
 fn no_key_is_silent_and_one_outside_the_instrument_is_in_tune() {
     let scratch = Scratch::new("keys");
-    let hit = scratch.play("instrument.drums room=0", &[(0.0, 0.5, 120, 100)], 0.5, None);
+    let hit = scratch.play(
+        "instrument.drums room=0",
+        &[(0.0, 0.5, 120, 100)],
+        0.5,
+        None,
+    );
     assert_eq!(peak(&hit), 0.0, "a kit has no drum there");
     // A violin's lowest recording is an E3 (52).
     for key in [0u8, 21, 40, 47, 52, 96, 108, 127] {
