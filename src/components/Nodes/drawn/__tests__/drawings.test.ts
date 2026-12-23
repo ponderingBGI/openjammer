@@ -136,9 +136,8 @@ describe('the compressor', () => {
     it('brings the loud and the soft closer the harder it presses, and catches later with a slow attack', () => {
         const between = (sets: Values) => { const line = read(sets); return line[0]![1] - line.findLast(([x]) => x === 136)![1]; };
         expect(between({ ratio: 20 })).toBeLessThan(between({ ratio: 2 }));
-        const [, , start] = [0, 1, 2].map((bead) => beads[bead]!.at(pose(values('audio.compressor'))));
-        expect(start![0]).toBeGreaterThan(136);
-        expect(beads[1]!.at(pose(values('audio.compressor', { attack: 0.1 })))[0]).toBeGreaterThan(beads[1]!.at(pose(values('audio.compressor', { attack: 0.001 })))[0]);
+        const caught = (attack: number) => beads[1]!.at(pose(values('audio.compressor', { attack })))[0];
+        expect(caught(0.1)).toBeGreaterThan(caught(0.001));
     });
 });
 

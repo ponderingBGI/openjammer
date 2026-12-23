@@ -512,6 +512,25 @@ test('a controller plugged in where another was takes its place, and one undo gi
     await expect(minilab).toBeVisible();
 });
 
+test('a keyboard plugged into an empty project is heard at the first key', async ({ page }) => {
+    const { plug, send } = await fakeMidi(page);
+    await page.goto('/?core=web');
+    await opened(page);
+    await page.mouse.click(5, 450);
+    await page.evaluate(() => (window as unknown as { __ojCore: { session: Session } }).__ojCore.session.edit(['del keys', 'del synth', 'del out']));
+    await expect(page.locator('[data-canvas-node-root]')).toHaveCount(0);
+    await plug('Minilab3 MIDI');
+    await expect(page.locator('[data-device]')).toBeVisible();
+    await expect(page.locator('[data-canvas-node-root]')).toHaveCount(3);
+    expect(await loudness(page)).toBeLessThan(0.001);
+    await send([0x90, 60, 100]);
+    await expect.poll(() => loudness(page)).toBeGreaterThan(0.005);
+    await send([0x80, 60, 0]);
+    // One undo takes all of it away again.
+    await page.keyboard.press('Control+z');
+    await expect(page.locator('[data-canvas-node-root]')).toHaveCount(0);
+});
+
 test('a MiniLab 3 looks like itself, and its faders and knobs turn the sound in both of its modes', async ({ page }) => {
     const { plug, send } = await fakeMidi(page);
     await page.goto('/?core=web');

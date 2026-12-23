@@ -7,6 +7,7 @@
 import { entryFor, isMappedOutput, joined, outputsOf, readMap, writeMap, type Entry } from '../midi/controls';
 import { controlName, nameMatches, readSource, sameSource, type Control, type ControlType } from '../midi/devices';
 import { drawnSize, type Face } from '../midi/learn';
+import { backstage, throughTrack, TRACK_KIND, TRANSPORT_KIND } from './backstage';
 import { inputNameFor } from './cables';
 import { faceForKind } from './faces';
 import { jointsOf } from './joins';
@@ -117,18 +118,25 @@ export function joinLines(model: CoreModel, id: string, controls: readonly Contr
     return lines;
 }
 
-/** What a node plays: the nodes its notes go to, alone or added up with those of another. */
+/** What a node plays: the nodes its notes go to, alone or added up with those of another, by themselves or through a track. */
 function playedFrom(model: CoreModel, id: string): string[] {
     const joints = jointsOf(model.patch);
-    const inputs = [...model.patch.wires].filter(([, from]) => from === `${id}.notes`).map(([to]) => {
-        const seen = new Set<string>();
-        for (let [node] = splitRef(to); joints.has(node) && !seen.has(node); [node] = splitRef(to)) {
-            seen.add(node);
-            to = joints.get(node)!;
+    const played = new Set<string>();
+    const seen = new Set<string>();
+    const follow = (from: string) => {
+        for (const [to, by] of model.patch.wires) {
+            if (by !== from) continue;
+            let [node, port] = splitRef(to);
+            for (; joints.has(node) && !seen.has(node); [node, port] = splitRef(joints.get(node)!)) seen.add(node);
+            if (port === 'notes') played.add(node);
+            else if (port === 'input' && model.patch.nodes.get(node)?.kind === TRACK_KIND && !seen.has(node)) {
+                seen.add(node);
+                follow(`${node}.notes`);
+            }
         }
-        return splitRef(to);
-    });
-    return [...new Set(inputs.filter(([, port]) => port === 'notes').map(([node]) => node))];
+    };
+    follow(`${id}.notes`);
+    return [...played];
 }
 
 /** Wires from a device's pitch wheel and pedal to what it plays, where nothing else is wired. */
@@ -238,6 +246,28 @@ function swapLines(model: CoreModel, id: string, was: readonly Control[], has: r
     return [...lines, `set ${id}.map ${quoteText(writeMap(next))}`];
 }
 
+/** What a new project starts with (`core/examples/start.oj`). */
+const SYNTH = 'audio.poly';
+const SPEAKER = 'audio.out';
+
+/** The lines that give the keyboard `id` a synth to play and a speaker, where the canvas holds nothing but a speaker at most. */
+function firstSynth(model: CoreModel, overlay: CoreOverlay, id: string, own: { width: number; height: number }, face: Pick<Face, 'controls' | 'guessed'>, reserved: ReadonlySet<string>): string[] {
+    const hidden = backstage(model.patch);
+    const cards = [...model.patch.nodes].filter(([node, { kind }]) => !hidden.has(node) && kind !== TRACK_KIND && kind !== TRANSPORT_KIND);
+    const [speaker, ...more] = cards.filter(([, { kind }]) => kind === SPEAKER).map(([node]) => node);
+    if (more.length || cards.length > (speaker ? 1 : 0) || !model.kinds.has(SYNTH) || !model.kinds.has(SPEAKER)) return [];
+    // The device stands left of the speaker, if there is one: the synth goes between them, and the speaker makes room.
+    const taken = new Set([...reserved, id]);
+    const at = speaker ? positionOf(model, overlay, speaker) : { x: own.width + 90, y: Math.max(0, own.height - cardOf(null).height) / 2 };
+    const synth = addNodeLines(model, SYNTH, at, new Map([['release', 0.4]]), taken);
+    const beyond = { x: at.x + nodeSize(model, SYNTH, synth.id).width + 90, y: at.y };
+    const out = speaker ? { id: speaker, lines: moveLines(model, overlay, new Map([[speaker, beyond]])) } : addNodeLines(model, SPEAKER, beyond, new Map(), taken);
+    const patch = cloneDoc(model.patch);
+    for (const line of [`node ${id} ${MIDI}`, ...synth.lines, ...out.lines]) if (!line.startsWith('layout ')) applyOp(patch, parseOp(line)!);
+    const now = { ...model, patch };
+    return [...synth.lines, ...out.lines, `wire ${id}.notes -> ${synth.id}.notes`, ...connectLines(now, `${synth.id}.audio`, `${out.id}.audio`, taken), ...bendLines(now, id, [synth.id]), ...dialLines(now, id, new Map(), face, synth.id)];
+}
+
 /** What is known of the device each `midi.in` hears, and whether it is `gone`: not plugged in. */
 export type Known = ReadonlyMap<string, { face: Face | null; gone: boolean }>;
 
@@ -251,9 +281,13 @@ export type Known = ReadonlyMap<string, { face: Face | null; gone: boolean }>;
  * 3. With no instrument free, it takes the place of a device that is gone
  *    (`known`), and its controls turn what that one's turned.
  * 4. Else it gets a card of its own, beside the chosen instrument or the first
- *    one nothing plays yet, with its notes wired in.
+ *    one nobody plays yet, with its notes wired in: one that only a track
+ *    plays is free, and is played through that track. `chosen` may name the
+ *    instrument or its track.
  * 5. With every instrument played already, that card plays the chosen one or
  *    the first together with what plays it, and takes the dials still free.
+ * 6. On an empty canvas a keyboard brings the synth a new project starts with,
+ *    and the speaker where there is none, or it would play for nobody.
  *
  * Its knobs and faders take the dials of what it plays, each at the value it
  * has, so nothing sounds different until one is turned.
@@ -279,10 +313,12 @@ export function arriveLines(model: CoreModel, overlay: CoreOverlay, name: string
     if (!devices.length && keyboards.length === 1 && seat && !ROW_OUTPUTS.some((row) => reads(model, `${seat}.${row}`))) {
         return { node: seat, lines: [...grown(seat, { width: nodeSize(model, KEYS, seat).width, height: cardOf(null).height }), `kind ${seat} ${MIDI}`, `set ${seat}.name ${named}`, ...keep(seat)] };
     }
-    const instruments = nodes.filter(([id, node]) => played(model.kinds.get(node.kind)) && !model.patch.wires.has(`${id}.notes`)).map(([id]) => id);
-    const free = instruments.find((id) => chosen.has(id)) ?? instruments[0] ?? null;
+    const into = (id: string) => throughTrack(model.patch, `${id}.notes`);
+    const picked = (id: string) => chosen.has(id) || chosen.has(splitRef(into(id))[0]);
+    const instruments = nodes.filter(([id, node]) => played(model.kinds.get(node.kind)) && !model.patch.wires.has(into(id))).map(([id]) => id);
+    const free = instruments.find(picked) ?? instruments[0] ?? null;
     const plays = [...known].filter(([id, { gone }]) => gone && playedFrom(model, id).length).map(([id]) => id);
-    const place = plays.find((id) => chosen.has(id) || playedFrom(model, id).some((other) => chosen.has(other))) ?? plays[0];
+    const place = plays.find((id) => chosen.has(id) || playedFrom(model, id).some(picked)) ?? plays[0];
     if (!free && place) {
         const was = known.get(place)!.face;
         const lines = [...grown(place, cardOf(was)), `set ${place}.name ${named}`, ...swapLines(model, place, was?.controls ?? [], has.controls)];
@@ -293,10 +329,10 @@ export function arriveLines(model: CoreModel, overlay: CoreOverlay, name: string
         return { node: place, lines: [...lines, ...bendLines(now, place), ...takeDials(now, place, has)] };
     }
     const shared = [...devices, ...keyboards].flatMap((one) => playedFrom(model, one));
-    const target = free ?? shared.find((one) => chosen.has(one)) ?? shared[0] ?? null;
+    const target = free ?? shared.find(picked) ?? shared[0] ?? null;
     const { id, lines } = addNodeLines(model, MIDI, placeBeside(model, overlay, own, target, known), new Map(), reserved, new Map([['name', name]]));
     // The others keep the places they are seen at.
     const places = moveLines(model, overlay, new Map());
-    if (!target) return { node: id, lines: [...places, ...lines] };
-    return { node: id, lines: [...places, ...lines, ...connectLines(model, `${id}.notes`, `${target}.notes`, new Set([...reserved, id])), ...bendLines(model, id, [target]), ...dialLines(model, id, new Map(), has, target)] };
+    if (!target) return { node: id, lines: [...places, ...lines, ...(has.controls.some(([type]) => type === 'keys') ? firstSynth(model, overlay, id, own, has, reserved) : [])] };
+    return { node: id, lines: [...places, ...lines, ...connectLines(model, `${id}.notes`, into(target), new Set([...reserved, id])), ...bendLines(model, id, [target]), ...dialLines(model, id, new Map(), has, target)] };
 }

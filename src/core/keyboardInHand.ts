@@ -97,6 +97,15 @@ export function handedOn(model: CoreModel, lines: readonly string[]): string[] {
     return next ? [...lines, ...handLines(after, player, next, true)] : [...lines];
 }
 
+/** `lines` with the keyboard joined to the instrument they bring, where it plays nothing yet. */
+export function givenToNew(model: CoreModel, lines: readonly string[]): string[] {
+    const player = lines.length ? playerOf(model) : undefined;
+    if (!player || plays(model, player)) return [...lines];
+    const after = { ...model, patch: patchAfter(model.patch, lines) };
+    const next = [...after.patch.nodes.keys()].filter((node) => !model.patch.nodes.has(node) && isInstrument(kindOf(after, node))).at(-1);
+    return next && after.patch.nodes.has(player) ? [...lines, ...handLines(after, player, next, true)] : [...lines];
+}
+
 /** The instrument that was just chosen: by its track alone, or by its card alone, but for one that is played on the card itself. */
 function chosenInstrument(model: CoreModel, chosen: { node?: string; track?: string }): string | undefined {
     const id = chosen.track === undefined ? chosen.node : only(playedBy(wiresOut(model.patch), songId(chosen.track)));
