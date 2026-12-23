@@ -25,6 +25,7 @@ type RelinkResult =
     | { hash: string; how: 'supplied' | 'replaced'; file: string }
     | { hash: string; how: 'refused'; file: string; why: string };
 
+const sound = (name: string) => SOUND_FILE.test(name);
 const photo = (name: string) => isPhotoFile({ name, type: '' });
 
 const stem = (name: string) => name.replace(/\.[^.]*$/, '').toLowerCase();
@@ -38,7 +39,7 @@ export function namesMatch(missing: MissingBlob, fileName: string): boolean {
     if (!missing.name) return false;
     const name = blobName(fileName);
     if (name === missing.name) return true;
-    const converted = SOUND_FILE.test(name) || (photo(name) && photo(missing.name));
+    const converted = [sound, photo].some((is) => is(name) && is(missing.name));
     return converted && stem(name) === stem(missing.name) && stem(name) !== '';
 }
 

@@ -32,6 +32,8 @@ describe('finding a missing sample by name', () => {
     it('takes the photo a PNG was made of, and nothing else of its name', () => {
         expect(namesMatch(blob('poster.png'), 'Poster.webp')).toBe(true);
         expect(namesMatch(blob('poster.sf2'), 'poster.webp')).toBe(false);
+        expect(namesMatch(blob('poster.png'), 'poster.opus')).toBe(false);
+        expect(namesMatch(blob('piano.sf2'), 'piano.mp3')).toBe(false);
     });
 });
 
