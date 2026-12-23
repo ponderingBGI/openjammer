@@ -18,8 +18,9 @@
 use crate::conduct::{Conductor, Sound, MOST_FRAMES};
 use crate::song::{check, check_part, Lane, Target};
 use crate::take::{peaks, Kept};
+use oj_core::order::{gathered, sort_by};
 use oj_core::{
-    Event, Io, KindSpec, Node, Op, Patch, Program, Slot, Step, EVENTS_PER_BLOCK, NO_EVENTS,
+    Event, Io, KindSpec, Node, Op, Patch, Program, Slot, Step, EVENTS_PER_BLOCK, NO_EVENTS, SILENCE,
 };
 use std::collections::{BTreeSet, HashMap, HashSet};
 
@@ -168,7 +169,7 @@ impl Aims {
                 }),
             }
         }
-        crate::sort_by(&mut aims, |a, b| a.node.cmp(&b.node));
+        sort_by(&mut aims, |a, b| a.node.cmp(&b.node));
         let mut aimed = vec![(0, 0); self.nodes];
         for (at, aim) in aims.iter().enumerate() {
             if let Some(entry) = aimed.get_mut(aim.node as usize) {
@@ -228,7 +229,7 @@ pub fn run_track(
     if io.frames == 0 {
         return give_mix(conductor, node, step, io);
     }
-    // Inputs: clock, input, arm. Outputs: notes, recording, start, stop,
+    // Inputs: clock, input, arm, sound, monitor. Outputs: notes, recording, start, stop,
     // audio, gain, pan, muted, level.
     let input = step.ins.get(1).map_or(&[][..], |i| io.events(i));
     // Copied, so that the output can be written while it is read: at most
@@ -272,7 +273,9 @@ pub fn run_track(
 const SHORT: usize = 256;
 
 /// A track's recorded sound for `frames` frames, made in room for `N`, on
-/// both sides of its `audio` output.
+/// both sides of its `audio` output, and with it the sound that comes into
+/// its `sound` input while `monitor` is on, as its instrument's live notes
+/// go with those of the song.
 fn give_sound<const N: usize>(
     conductor: &mut Conductor,
     node: &str,
@@ -288,6 +291,16 @@ fn give_sound<const N: usize>(
         &mut left[..frames],
         &mut right[..frames],
     );
+    let live = step.ins.get(3).filter(|i| i.slot != Slot::Stream(SILENCE));
+    if let Some(live) = live.filter(|_| step.ins.get(4).is_some_and(|i| io.value(i) >= 0.5)) {
+        for (channel, side) in sides.iter_mut().enumerate() {
+            // A mono sound is in the middle.
+            let from = io.channel(live, channel.min(live.channels as usize - 1));
+            for (out, sample) in side.iter_mut().zip(from) {
+                *out += sample;
+            }
+        }
+    }
     for (channel, side) in sides.iter().enumerate() {
         let out = io.channel_out(step, 4, channel);
         let n = out.len().min(frames);
@@ -465,7 +478,7 @@ pub fn change_known(song: &mut Patch, ops: &[Op], sound: bool) -> Result<Changed
             touched: None,
         });
     }
-    let touched: BTreeSet<&str> = ops.iter().map(op_node).collect();
+    let touched: BTreeSet<&str> = gathered(ops.iter().map(op_node));
     let mut part = Patch::default();
     let mut heads = Vec::new();
     for node in &song.nodes {
@@ -604,7 +617,7 @@ pub fn followed(program: &Program, song: &Patch) -> Result<(String, f64), Vec<St
         .filter(|(node, _, _)| in_song(node))
         .filter_map(|(_, transport, _)| transport)
         .collect();
-    followed.sort();
+    sort_by(&mut followed, String::cmp);
     followed.dedup();
     // A render follows one transport to the song's end: tracks on another
     // would be left where they stand, or cut off before their last clip.

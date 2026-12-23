@@ -54,6 +54,7 @@ import type { Arrangement, ArrangementClip, ArrangementTrack, AudioSource, Autom
 import type { CoreAnswer, CoreSession } from './CoreSession';
 import { cloneDoc, EDIT_LINES_AHEAD, emptyDoc, formatNumber, parseConst, quoteText, songOpGroups, splitRef, type CoreConst, type CoreDoc, type CoreNode, type Kind } from './protocol';
 import { backstage, isSoundTrack, TRACK_KIND } from './backstage';
+import { AUDIO_IN_KIND } from './nodeKeys';
 import { givenToNew, handedOn } from './keyboardInHand';
 import { cardsAt } from '../utils/canvasInSight';
 import { BELOW, BESIDE, freePlace, type CardBox } from '../utils/spawnPlacement';
@@ -70,7 +71,7 @@ import { useHistoryStore } from '../store/historyStore';
 import { trackRecordKind } from '../song/recording';
 import { addToLibrary } from './coreLibrary';
 import { blobName, noteLine, parseBlobRef } from './coreLive';
-import { attachCoreMixerLevels, busLines, mixChanged, mixLines, onlyLevelsMoved, stripLines, STRIP_PAN_KIND } from './coreMixer';
+import { attachCoreMixerLevels, busLines, mixChanged, mixLines, onlyLevelsMoved, soundOutFrom, stripLines, STRIP_PAN_KIND } from './coreMixer';
 import { coreTrackParams, laneRef, laneRefsToFollow, laneSets, mixLanesChanged, readPoints } from './coreAutomation';
 import { dbFromGain, gainFromDb, setTrackParamSource, trackParamsChanged } from '../song/automation';
 import { settledOps } from './settledOps';
@@ -85,8 +86,6 @@ const TRACK_OUT_KIND = 'audio.out';
 const STRIP_FILTER_KIND = 'audio.filter';
 /** What records a track's sound. */
 const RECORDER_KIND = 'audio.recorder';
-/** What a recorder hears: the sound card's input. */
-const AUDIO_IN_KIND = 'audio.in';
 
 export { songId, arrangementId, songNames };
 
@@ -407,22 +406,24 @@ export function arrangementFromSong(song: CoreDoc, context: SongContext, keep?: 
 
 /**
  * What each track of a song leads to in `patch`, by its song node id: the
- * recorder its `start` leads to (a track that records sound shows its
- * recorder: it is an audio track, see {@link trackRecorder}), else the
- * instrument its `notes` output is wired to, else where its sounds go. The
- * wires are read once for all the tracks.
+ * microphone whose sound goes through it, else the recorder its `start` leads
+ * to (a track that records sound shows its recorder: it is an audio track, see
+ * {@link trackRecorder}), else the instrument its `notes` output is wired to,
+ * else where its sounds go. The wires are read once for all the tracks.
  */
 function trackLeads(patch: CoreDoc): (node: string, only?: 'notes') => string | null {
     const targets = new Map<string, string>();
     const starts = new Map<string, string>();
+    const heard = new Map<string, string>();
     for (const [to, from] of patch.wires) {
         const [target, port] = splitRef(to);
+        if (port === 'sound') heard.set(target, splitRef(from)[0]);
         if (!targets.has(from)) targets.set(from, target);
         if (port === 'start' && !starts.has(from) && patch.nodes.get(target)?.kind === RECORDER_KIND) starts.set(from, target);
     }
     return (node, only) => (only
         ? targets.get(`${node}.${only}`)
-        : starts.get(`${node}.start`) ?? targets.get(`${node}.notes`) ?? targets.get(`${node}.audio`)) ?? null;
+        : heard.get(node) ?? starts.get(`${node}.start`) ?? targets.get(`${node}.notes`) ?? targets.get(`${node}.audio`)) ?? null;
 }
 
 /** The arrangement's graph: the instruments its tracks lead to. */
@@ -618,6 +619,28 @@ function playedInstrument(patch: CoreDoc, ref?: string, kinds?: ReadonlyMap<stri
     return null;
 }
 
+/** The sound of a microphone: both sides where those are used. */
+export const heardOf = (patch: CoreDoc, input: string): string => `${input}.${[...patch.wires.values()].includes(`${input}.stereo`) ? 'stereo' : 'audio'}`;
+
+/**
+ * The patch ops that lead what the microphone `input` hears through the new
+ * track node `id`, and on from there through the track's mix to where the
+ * microphone was heard: what is sung now and what was sung before go the same
+ * way. One that was not heard stays so, for in a room with its speakers it
+ * would howl: only what is kept of it goes into the speaker.
+ */
+function inputLines(patch: CoreDoc, id: string, input: string, taken: Set<string>, kinds: ReadonlyMap<string, Kind>): string[] {
+    const from = heardOf(patch, input);
+    const heard = [...patch.wires].filter(([to, by]) => {
+        const [target, port] = splitRef(to);
+        return by === from && (patch.nodes.get(target)?.kind === TRACK_OUT_KIND ? port === 'audio' : soundOutFrom(patch, [target], kinds) !== null);
+    }).map(([to]) => to);
+    const lines = [`wire ${from} -> ${id}.sound`];
+    if (!heard.length) return [...lines, `set ${id}.monitor 0`, ...heardLines(patchAfter(patch, lines), id, `${id}.audio`, kinds, taken)];
+    const mix = mixLines(patch, id, `${id}.audio`, taken);
+    return [...lines, ...heard.map((to) => `unwire ${to}`), ...mix.lines, ...heard.map((to) => `wire ${mix.after} -> ${to}`)];
+}
+
 /** Why no new track can play the node `ref`, or null when one can. */
 export function whyNoTrack(patch: CoreDoc, ref: string, kinds: ReadonlyMap<string, Kind>): string | null {
     const node = patch.nodes.get(ref);
@@ -644,7 +667,8 @@ function transportLine(id: string, arr: Arrangement): string {
  * track takes the instrument its `ref` names, and the first of a patch the one
  * the keys play already, instead of a voice of its own
  * ({@link playedInstrument}); its mix is on that instrument's own sound, so
- * the speaker's level stays the hand's.
+ * the speaker's level stays the hand's. A track whose `ref` is a microphone
+ * takes its sound ({@link inputLines}).
  */
 export function trackPatchLines(arr: Arrangement, patch: CoreDoc, asked: ReadonlySet<string>, names?: SongNames, kinds?: ReadonlyMap<string, Kind>): { lines: string[]; tracks: string[] } {
     const lines: string[] = [];
@@ -661,6 +685,13 @@ export function trackPatchLines(arr: Arrangement, patch: CoreDoc, asked: Readonl
         if (!transport) {
             transport = freeId(patch, 'transport', taken);
             lines.push(transportLine(transport, arr));
+        }
+        if (patch.nodes.get(track.ref)?.kind === AUDIO_IN_KIND && ![...patch.wires].some(([to, from]) => to.endsWith('.sound') && splitRef(from)[0] === track.ref) && !joined.has(track.ref)) {
+            joined.add(track.ref);
+            const made = [`node ${id} ${TRACK_KIND}`, `wire ${transport}.beat -> ${id}.clock`];
+            lines.push(...made, ...inputLines(patchAfter(patch, made), id, track.ref, taken, kinds ?? new Map()));
+            tracks.push(id);
+            continue;
         }
         const played = !track.voice && (tracks.length === 0 || patch.nodes.has(track.ref)) ? playedInstrument(patch, track.ref, kinds) : null;
         if (played && !joined.has(played.to)) {
@@ -730,10 +761,12 @@ function voiceLines(patch: CoreDoc, id: string, track: ArrangementTrack, taken: 
 export function untrackLines(patch: CoreDoc, id: string): string[] {
     if (patch.nodes.get(id)?.kind !== TRACK_KIND) return [];
     const strips = new Set([...patch.wires].filter(([, from]) => from === `${id}.pan` || from === `${id}.level`).map(([to]) => splitRef(to)[0]));
+    /** A microphone that was heard through it is heard without it. */
+    const monitored = Number(patch.nodes.get(id)?.sets.get('monitor') ?? 1) >= 0.5;
     /** What an output of what goes stands for: where its signal comes from. */
     const source = (from: string): string | undefined => {
         const [node, port] = splitRef(from);
-        if (node === id) return port === 'notes' ? patch.wires.get(`${id}.input`) : undefined;
+        if (node === id) return port === 'notes' ? patch.wires.get(`${id}.input`) : monitored ? patch.wires.get(`${id}.sound`) : undefined;
         if (!strips.has(node)) return from;
         const into = patch.wires.get(`${node}.audio`);
         return into && source(into);
@@ -809,8 +842,9 @@ export function trackRecorder(patch: CoreDoc, node: string): string | null {
 /**
  * The patch ops that make the track node `node` record sound, or disarm
  * it. Armed, each pass it records is recorded by an `audio.recorder` that
- * its `start` and `stop` lead to, fed by the patch's first `audio.in` (one
- * is made when there is none), and the track's own sound is heard
+ * its `start` and `stop` lead to, fed by the microphone the track is of or
+ * the patch's first `audio.in` (one is made when there is none), and the
+ * track's own sound is heard
  * ({@link soundLines}); what is there already is kept. A recorder
  * holds ten minutes, the longest pass it records.
  */
@@ -819,15 +853,13 @@ export function armAudioLines(patch: CoreDoc, node: string, on: boolean, kinds: 
     const lines: string[] = [];
     const taken = new Set<string>();
     if (!trackRecorder(patch, node)) {
-        let input = [...patch.nodes].find(([, n]) => n.kind === AUDIO_IN_KIND)?.[0];
-        if (!input) {
-            input = freeId(patch, 'mic', taken);
-            lines.push(`node ${input} ${AUDIO_IN_KIND}`);
-        }
+        const first = [...patch.nodes].find(([, n]) => n.kind === AUDIO_IN_KIND)?.[0];
+        const mic = first ?? freeId(patch, 'mic', taken);
+        if (!first) lines.push(`node ${mic} ${AUDIO_IN_KIND}`);
         const rec = freeId(patch, `${node}-rec`, taken);
         lines.push(
             `node ${rec} ${RECORDER_KIND} seconds=600`,
-            `wire ${input}.audio -> ${rec}.audio`,
+            `wire ${patch.wires.get(`${node}.sound`) ?? `${mic}.audio`} -> ${rec}.audio`,
             `wire ${node}.start -> ${rec}.start`,
             `wire ${node}.stop -> ${rec}.stop`,
         );
@@ -1145,7 +1177,7 @@ export async function bringSound(session: CoreSession, what: SoundDrop): Promise
         if ('why' in added) return added.why;
         hash = added.hash;
         file = `${blobName(what.file.name).replace(/\.[A-Za-z0-9]+$/, '')}.wav`;
-        name = what.file.name.replace(/\.[^.]+$/, '') || file;
+        name = what.name ?? (what.file.name.replace(/\.[^.]+$/, '') || file);
     } else {
         const ref = parseBlobRef(what.blob);
         if (!ref) return 'not a sound of the library';

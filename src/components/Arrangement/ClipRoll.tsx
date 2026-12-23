@@ -22,10 +22,12 @@ const countLabel = (times: number) => `×${Math.round(times * 100) / 100}`;
  * roll again and again; push it back and it rolls up. A press alone lets one
  * more round off. The clip's own edge beside it still cuts, as it always did.
  */
-export function ClipRoll({ clip, left, height, until, pxPerTick, selected, name, onPull }: {
+export function ClipRoll({ clip, left, y, height, until, pxPerTick, selected, name, onPull }: {
     clip: ArrangementClip;
     /** Where the clip ends, in pixels of the lane. */
     left: number;
+    /** Where the clip stands in its lane. */
+    y: number;
     height: number;
     /** Where the next clip begins, in ticks. */
     until: number;
@@ -101,7 +103,7 @@ export function ClipRoll({ clip, left, height, until, pxPerTick, selected, name,
             <button
                 type="button"
                 className={`arrangement-clip-roll${selected ? ' is-selected' : ''}${pulling ? ' is-pulling' : ''}`}
-                style={{ left, height }}
+                style={{ left, top: y, height }}
                 aria-label={`Repeat ${name}`}
                 data-clip-roll={clipId}
                 onPointerDown={pull}

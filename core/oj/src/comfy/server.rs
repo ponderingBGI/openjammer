@@ -213,7 +213,7 @@ impl Server {
     /// Listen to what the server says to the client named `client`.
     pub fn listen(&self, client: &str, until: Instant) -> Result<Ears, String> {
         let mut stream = self.open(until)?;
-        let key = crate::ws::base64(&crate::hash::of(client.as_bytes())[..16]);
+        let key = oj_core::base64::encode(&crate::hash::of(client.as_bytes())[..16]);
         let deaf = || format!("ComfyUI at {self} does not say how its work goes");
         let ask = format!(
             "GET {}/ws?clientId={client} HTTP/1.1\r\nHost: {}:{}\r\nUpgrade: websocket\r\n\

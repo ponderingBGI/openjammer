@@ -22,6 +22,7 @@
 //! each fine can close a loop. Whoever runs the patch keeps the last one that
 //! compiled until an op mends it.
 
+use crate::order::{gathered, sort_by_key};
 use crate::patch::{finite, Node, Op, Patch, PortRef, Wire};
 use crate::text::{is_name, Const, Error};
 use alloc::collections::{BTreeMap, BTreeSet};
@@ -347,21 +348,17 @@ impl Doc {
 
     /// The additions no `del` has removed: stamp, node id and kind.
     fn alive(&self) -> BTreeMap<&Stamp, (&str, &str)> {
-        let removed: BTreeSet<&Stamp> = self
-            .ops
-            .values()
-            .filter(|s| matches!(s.op, Op::Del { .. }))
-            .flat_map(|s| &s.about)
-            .collect();
-        self.ops
-            .values()
-            .filter_map(|s| match &s.op {
-                Op::Node { id, kind, .. } if !removed.contains(&s.stamp) => {
-                    Some((&s.stamp, (id.as_str(), kind.as_str())))
-                }
-                _ => None,
-            })
-            .collect()
+        let removed: BTreeSet<&Stamp> = gathered(
+            (self.ops.values())
+                .filter(|s| matches!(s.op, Op::Del { .. }))
+                .flat_map(|s| &s.about),
+        );
+        gathered(self.ops.values().filter_map(|s| match &s.op {
+            Op::Node { id, kind, .. } if !removed.contains(&s.stamp) => {
+                Some((&s.stamp, (id.as_str(), kind.as_str())))
+            }
+            _ => None,
+        }))
     }
 
     /// The nodes, without their values, in stamp order: a node stands
@@ -468,7 +465,7 @@ impl Doc {
             latest.insert(key, w);
         }
         let mut latest: Vec<Write> = latest.into_values().collect();
-        latest.sort_by_key(|w| (w.stamp, w.place));
+        sort_by_key(&mut latest, |w| (w.stamp, w.place));
 
         let mut nodes = self.nodes(&alive).0;
         let mut wires = Vec::new();

@@ -586,7 +586,8 @@ test('the page asks for MIDI only on a click, and then the device takes the midi
     await expect(node(page, 'm').getByRole('slider', { name: /^channel/i })).toHaveCount(1);
     await expect(node(page, 'm').getByRole('textbox', { name: /name/i })).toHaveCount(0);
     await expect(node(page, 'm').getByRole('textbox', { name: /map/i })).toHaveCount(0);
-    await expect(node(page, 'inp').getByText('No input')).toBeVisible();
+    // A microphone hangs still, and opens when a hand plucks its string.
+    await expect(node(page, 'inp').getByRole('button', { name: /^Listen with/ })).toBeVisible();
     await expect(node(page, 'out')).toBeVisible();
     await expect(node(page, 'out').getByLabel('output device')).toHaveCount(0);
 
@@ -689,7 +690,7 @@ test('a recorder in a page says it takes no sound', async ({ page }) => {
     expect(await page.evaluate(() => (window as unknown as { __ojCore: { session: Session } }).__ojCore.session.edit(['node rec audio.recorder', 'layout node rec place x=40 y=420']).then((a) => a.ok))).toBe(true);
     const pill = node(page, 'rec').getByText('No takes', { exact: true });
     await expect(pill).toBeVisible();
-    await expect(pill).toHaveAccessibleDescription(/records notes only/);
+    await expect(pill).toHaveAccessibleDescription(/The desktop app records sound/);
     await expect(node(page, 'rec').getByRole('button', { name: 'Record', exact: true })).toHaveCount(0);
 });
 

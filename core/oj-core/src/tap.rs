@@ -1,5 +1,6 @@
-//! What an output carries, for a display: the wave of a stream, the notes
-//! of an event output. A cable on the canvas is drawn from this.
+//! What an output carries: for a display the wave of a stream and the notes
+//! of an event output, which a cable on the canvas is drawn from, or a
+//! stream's whole sound, every sample of it, for one who keeps it.
 //!
 //! Stream buffers are shared by nodes that never run at the same time, so a
 //! stream cannot be read after its block. A tap takes a copy while the
@@ -7,6 +8,7 @@
 
 use crate::compile::Slot;
 use crate::exec::Event;
+use alloc::format;
 use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
@@ -37,6 +39,40 @@ enum Heard {
         held: u128,
         began: [(u8, u8); BEGAN],
     },
+    /// Every sample of the last frames, of one channel or of two in turn, as
+    /// a ring in which the frame `n` lies at `n` modulo its length. It holds
+    /// those from `from` on, up to but not with `to`.
+    Whole {
+        ring: Vec<f32>,
+        channels: usize,
+        from: u64,
+        to: u64,
+    },
+}
+
+/// A piece of a sound: its samples, channel by channel for each frame.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Piece {
+    /// The frame of the audio clock the first sample is of.
+    pub frame: u64,
+    /// One or two.
+    pub channels: usize,
+    /// The samples.
+    pub samples: Vec<f32>,
+}
+
+impl Piece {
+    /// The piece as the end of a `tap` line: `<frame> <rate> <channels>` and
+    /// the samples as base64 of 32-bit floats, the lowest byte first, or `-`
+    /// for none.
+    pub fn say(&self, rate: u32) -> String {
+        let bytes: Vec<u8> = self.samples.iter().flat_map(|s| s.to_le_bytes()).collect();
+        let sound = match bytes.is_empty() {
+            true => String::from("-"),
+            false => crate::base64::encode(&bytes),
+        };
+        format!("{} {rate} {} {sound}", self.frame, self.channels)
+    }
 }
 
 /// A copy of what one output of a step carries.
@@ -72,35 +108,115 @@ impl Tap {
         })
     }
 
+    /// One that keeps every sample of the last `frames` frames of a stream,
+    /// from the frame `next` on.
+    pub(crate) fn whole(
+        step: usize,
+        out: usize,
+        slot: Slot,
+        wide: bool,
+        frames: usize,
+        next: u64,
+    ) -> Option<Tap> {
+        let channels = 1 + usize::from(wide);
+        matches!(slot, Slot::Stream(_)).then(|| Tap {
+            step,
+            out,
+            asked: 0,
+            heard: Heard::Whole {
+                ring: vec![0.0; frames.max(1) * channels],
+                channels,
+                from: next,
+                to: next,
+            },
+        })
+    }
+
+    pub(crate) fn is_whole(&self) -> bool {
+        matches!(self.heard, Heard::Whole { .. })
+    }
+
     /// Whether it can go on hearing this output.
     pub(crate) fn fits(&self, slot: Option<&Slot>) -> bool {
         matches!(
             (&self.heard, slot),
-            (Heard::Wave { .. }, Some(Slot::Stream(_)))
-                | (
-                    Heard::Notes { .. } | Heard::Triggers { .. },
-                    Some(Slot::Event(_))
-                )
+            (
+                Heard::Wave { .. } | Heard::Whole { .. },
+                Some(Slot::Stream(_))
+            ) | (
+                Heard::Notes { .. } | Heard::Triggers { .. },
+                Some(Slot::Event(_))
+            )
         )
     }
 
-    /// Take a block of a stream: the mean of its first two channels.
-    pub(crate) fn wave(&mut self, left: &[f32], right: &[f32]) {
-        let Heard::Wave { ring, at } = &mut self.heard else {
-            return;
-        };
-        for (l, r) in left.iter().zip(right) {
-            let sample = (l + r) * 0.5;
-            // A sample that is not a number is silence where it is heard.
-            ring[*at] = if sample.is_finite() { sample } else { 0.0 };
-            *at = (*at + 1) % HELD;
+    /// Take the block of a stream that begins at frame `now`. A display
+    /// sees the mean of its first two channels.
+    pub(crate) fn stream(&mut self, now: u64, left: &[f32], right: &[f32]) {
+        // A sample that is not a number is silence where it is heard.
+        let clean = |sample: f32| if sample.is_finite() { sample } else { 0.0 };
+        match &mut self.heard {
+            Heard::Wave { ring, at } => {
+                for (l, r) in left.iter().zip(right) {
+                    ring[*at] = clean((l + r) * 0.5);
+                    *at = (*at + 1) % HELD;
+                }
+            }
+            Heard::Whole {
+                ring,
+                channels,
+                from,
+                to,
+            } => {
+                let held = ring.len() / *channels;
+                // The first block it hears, or one after blocks it did not.
+                if *to != now {
+                    *from = now;
+                }
+                for (k, (l, r)) in left.iter().zip(right).enumerate() {
+                    let at = ((now + k as u64) % held as u64) as usize * *channels;
+                    ring[at] = clean(*l);
+                    if *channels > 1 {
+                        ring[at + 1] = clean(*r);
+                    }
+                }
+                *to = now + left.len() as u64;
+                *from = (*from).max(to.saturating_sub(held as u64));
+            }
+            _ => {}
         }
+    }
+
+    /// What it holds of the sound from frame `since` on, or from the first
+    /// frame after that which it still has.
+    pub(crate) fn piece(&self, since: u64) -> Option<Piece> {
+        let Heard::Whole {
+            ring,
+            channels,
+            from,
+            to,
+        } = &self.heard
+        else {
+            return None;
+        };
+        let held = (ring.len() / channels) as u64;
+        let frame = since.clamp(*from, *to);
+        let mut samples = Vec::with_capacity((to - frame) as usize * channels);
+        for n in frame..*to {
+            let at = (n % held) as usize * channels;
+            samples.extend_from_slice(&ring[at..at + channels]);
+        }
+        Some(Piece {
+            frame,
+            channels: *channels,
+            samples,
+        })
     }
 
     /// Take a block of events.
     pub(crate) fn events(&mut self, events: &[Event]) {
         let (count, held, began) = match &mut self.heard {
-            Heard::Wave { .. } => return,
+            Heard::Wave { .. } | Heard::Whole { .. } => return,
             Heard::Triggers { count } => {
                 *count = count.wrapping_add(events.len() as u32);
                 return;
@@ -134,6 +250,8 @@ impl Tap {
     pub fn say(&self) -> String {
         let mut said = String::new();
         match &self.heard {
+            // Not for a display.
+            Heard::Whole { .. } => {}
             Heard::Triggers { count } => {
                 let _ = write!(said, "{count}");
             }

@@ -166,7 +166,7 @@ function startShared(patch: CoreDoc, node: string, start: string): boolean {
 }
 
 /** The `audio.out` the sound from `starts` reaches first, following the wires that carry sound. Null when it reaches none. */
-function soundOutFrom(patch: CoreDoc, starts: readonly string[], kinds?: ReadonlyMap<string, Kind>, wires: Wires = readWires(patch)): string | null {
+export function soundOutFrom(patch: CoreDoc, starts: readonly string[], kinds?: ReadonlyMap<string, Kind>, wires: Wires = readWires(patch)): string | null {
     const seen = new Set<string>();
     const queue = [...starts];
     while (queue.length) {

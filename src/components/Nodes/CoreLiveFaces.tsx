@@ -18,7 +18,7 @@
 import { memo, useEffect, useMemo, useRef, useState, type DragEvent, type KeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
 import { EmptyCue } from './EmptyCue';
 import { HINTS } from '../../hints';
-import { Button, Callout, Chip, DeviceSelect, IconButton, IconCheck, IconChevronRight, IconMute, IconSpeaker, KeyTile, List, ListRow, Meter, NodeFold, StatusPill, WaveformView, Hint, type DeviceSelectItem, type MeterHandle } from '@openjammer/oj-ui';
+import { Button, Callout, Chip, DeviceSelect, IconButton, IconCheck, IconChevronRight, IconMute, IconSpeaker, KeyTile, List, ListRow, NodeFold, StatusPill, WaveformView, Toggle, Hint, type DeviceSelectItem } from '@openjammer/oj-ui';
 import { nodeName } from '../../engine/registry';
 import type { NodeData } from '../../engine/types';
 import { useCoreValue } from '../../core/useCoreValue';
@@ -31,14 +31,15 @@ import { useCoreLive } from '../../core/coreLiveStore';
 import { useCoreRuntime } from '../../core/coreRuntime';
 import { inWebCore } from '../../core/coreSwitch';
 import { parseBlobRef } from '../../core/coreLive';
-import { BLOB_DRAG_TYPE, isBlobConstant } from '../../core/nodeKeys';
+import { BLOB_DRAG_TYPE, CORE_MIC_TRACK_KEY, isBlobConstant, type MicTrack } from '../../core/nodeKeys';
 import { loadSample, peaksOf, sampleProblem, SOUND_ACCEPT, type SampleLoad } from '../../core/coreSamples';
 import { useCoreRelink } from '../Dialogs/coreRelinkStore';
 import { noteName } from '../controls/noteNames';
 import { useGraphStore } from '../../store/graphStore';
 import { useHeld, useHeldOnRow, notesSourceOf } from '../../core/useHeldKeys';
-import { changeAudio, listDevices, useCoreAudioSettings } from '../../core/coreAudioSettings';
-import { formatDb, meterScale } from '../../utils/meterScale';
+import { listDevices, useCoreAudioSettings } from '../../core/coreAudioSettings';
+import { chooseInput, openInput } from '../../core/coreInput';
+import { InputString } from './drawn/InputString';
 import { Piano } from './Piano';
 import { pointerVelocity } from './pointerVelocity';
 import { DeviceFace, type Socket } from './DeviceFace';
@@ -56,7 +57,6 @@ import { DrumKit } from './drawn/DrumKit';
 import { SoundPicture, FilterModes } from './drawn/SoundPicture';
 import { VideoInPanel, VideoOutPanel } from './CoreVideo';
 import './RecorderNode.css';
-import './MicrophoneNode.css';
 import './SamplerNode.css';
 import './CoreLiveFaces.css';
 
@@ -270,84 +270,59 @@ function VoicePanel({ node, kind = 'audio.voice' }: { node: GraphNode; kind?: 'a
 }
 
 /**
- * `audio.in`: what comes in, on the old Microphone card's meter, and where
- * from. The engine hears one input for the whole patch, as the old app's one
- * microphone stream was; choosing it here moves the running engine to it
- * (`audio input`), as the Audio settings do.
+ * `audio.in`: what comes in, as a string it moves, and where from. The engine
+ * hears one input for the whole patch; choosing it here moves the running
+ * engine to it (`audio input`), as the Audio settings do.
  */
 function InputPanel({ node }: { node: GraphNode }) {
     const session = useCoreRuntime((state) => state.binding?.session ?? null);
     const input = useCoreLive((state) => state.input);
-    const known = useCoreLive((state) => state.audioKnown);
     const inputs = useCoreAudioSettings((state) => state.inputs);
     const listed = useCoreAudioSettings((state) => state.listed);
     const changing = useCoreAudioSettings((state) => state.changing === 'input');
     const refused = useCoreAudioSettings((state) => state.refused);
     const [open, setOpen] = useState(false);
     const [asked, setAsked] = useState(false);
-    const meter = useRef<MeterHandle>(null);
-    const readout = useRef<HTMLSpanElement>(null);
-    const hub = useCoreRuntime((state) => state.hub);
-    const page = inWebCore();
-    // The level and its dB on the app's one scale, with no React work per value.
     useEffect(() => {
-        if (!hub) return undefined;
-        let said = '';
-        const show = (value: string | undefined) => {
-            const level = Number(value ?? 0);
-            meter.current?.setSignal(meterScale(level));
-            const text = formatDb(level);
-            if (text === said || !readout.current) return;
-            said = text;
-            readout.current.textContent = text;
-        };
-        show(hub.get(`${node.id}.peak`));
-        return hub.subscribe(`${node.id}.peak`, show);
-    }, [hub, node.id]);
-    useEffect(() => {
-        // A page has no devices to list: it hears no input.
-        if (session && !listed && !page) void listDevices(session);
-    }, [session, listed, page]);
+        if (session && !listed) void listDevices(session);
+    }, [session, listed]);
     // What the engine hears now, as it said it: the device list is for the choices, and may be older.
-    const current = input?.device ?? 'off';
-    // What the engine hears may be no listed device (a file played as the input).
     const heard = input?.device;
+    const track = node.data[CORE_MIC_TRACK_KEY] as MicTrack | undefined;
     const items = useMemo<DeviceSelectItem[]>(() => [
         { id: 'off', label: 'No input' },
         ...inputs.map((device) => ({ id: device.name, label: device.name })),
+        // It may be no listed device (a file played as the input).
         ...(heard && !inputs.some((device) => device.name === heard) ? [{ id: heard, label: heard }] : []),
     ], [inputs, heard]);
-    const choose = (name: string) => {
-        setOpen(false);
-        setAsked(true);
-        void changeAudio(session, 'input', name);
-    };
-    if (page) {
-        return <div className="core-input" data-core-live-panel="audio.in">
-            <StatusPill status="idle" hint={HINTS.pageNoInput}>No input</StatusPill>
-        </div>;
-    }
-    return <div className="core-input" data-core-live-panel="audio.in" onMouseDown={(event) => event.stopPropagation()}>
-        <div className={`mic-stage core-input__stage${input ? '' : ' is-muted'}`}>
-            <div className="mic-level">
-                <Meter ref={meter} bars={12} height={36} barWidth={5} label={`${node.id} input level`} />
-                <span ref={readout} className="oj-node__readout mic-db">-∞ dB</span>
-            </div>
-        </div>
-        <Hint {...HINTS.inputRoute} hint={!input && known ? (listed && inputs.length === 0 ? 'No sound input here' : 'No input: choose one') : HINTS.inputRoute.hint} describe={false}><div className="mic-route">
+    return <div className="core-input" data-core-live-panel="audio.in">
+        <InputString from={`${node.id}.audio`} name={nodeName(node)} open={Boolean(input)} busy={!session || changing} onOpen={() => { setAsked(true); void openInput(session); }} />
+        {(asked || !input) && refused && !changing && <p className="core-play__note core-play__note--problem" role="alert">{refused}</p>}
+        <NodeFold><Hint {...HINTS.inputRoute} describe={false}><div className="core-input__route" onMouseDown={(event) => event.stopPropagation()}>
             <DeviceSelect
                 items={items}
-                value={current}
+                value={heard ?? 'off'}
                 open={open}
-                onToggle={() => setOpen((was) => !was)}
-                onSelect={choose}
+                onToggle={() => {
+                    // One may have been plugged in since.
+                    if (!open && session) void listDevices(session);
+                    setOpen((was) => !was);
+                }}
+                onSelect={(name) => {
+                    setOpen(false);
+                    setAsked(true);
+                    void chooseInput(session, name);
+                }}
                 ariaLabel={`${node.id} input device`}
-                placeholder={known ? 'No input' : '…'}
+                placeholder="No input"
                 disabled={!session || changing || (listed && inputs.length === 0)}
             />
             {input && input.latencyMs > 0 && <div className="oj-node__meta"><Chip tone={input.latencyMs <= 12 ? 'success' : 'neutral'} hint={HINTS.inputLatency}>{`${Math.round(input.latencyMs)} ms in`}</Chip></div>}
-            {asked && refused && !changing && <p className="core-play__note core-play__note--problem" role="alert">{refused}</p>}
         </div></Hint>
+        {track && <div onMouseDown={(event) => event.stopPropagation()}>
+            <Toggle label="Hear yourself" hint={HINTS.inputLive} checked={track.live} disabled={!session} onChange={(live) => void useCoreRuntime.getState().binding?.setInput(track.id, 'monitor', live ? '1' : '0', live ? 'Hear yourself' : 'Stop hearing yourself')} />
+        </div>}
+        </NodeFold>
     </div>;
 }
 

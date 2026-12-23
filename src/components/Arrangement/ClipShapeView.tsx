@@ -19,9 +19,11 @@ import { dbToGain, draggedGain, fadeLabel, fadeLine, fadePath, gainHeight, gainL
  * It lies beside the clip's button rather than inside it, so the handles are
  * controls of their own (sliders, with arrow keys) and not inside another.
  */
-export function ClipShapeView({ clip, left, width, height, top, pxPerTick, ppq, bpm, selected, name }: {
+export function ClipShapeView({ clip, left, y, width, height, top, pxPerTick, ppq, bpm, selected, name }: {
     clip: ArrangementClip;
     left: number;
+    /** Where the clip stands in its lane. */
+    y: number;
     width: number;
     height: number;
     /** Where the sound starts below the clip's top: under the name bar. */
@@ -150,7 +152,7 @@ export function ClipShapeView({ clip, left, width, height, top, pxPerTick, ppq, 
     const inPath = fadePath('in', clip.fadeIn?.shape, fadeInPx, width, sound, top);
     const outPath = fadePath('out', clip.fadeOut?.shape, fadeOutPx, width, sound, top);
     return (
-        <div className={`arrangement-clip-shape${selected ? ' is-selected' : ''}${locked ? ' is-locked' : ''}`} style={{ left, width, height }} data-clip-shape={clipId}>
+        <div className={`arrangement-clip-shape${selected ? ' is-selected' : ''}${locked ? ' is-locked' : ''}`} style={{ left, top: y, width, height }} data-clip-shape={clipId}>
             {(inPath || outPath) && <svg className="arrangement-clip-shape__fades" width={width} height={height} aria-hidden="true">
                 {inPath && <path className="arrangement-clip-shape__cut" d={inPath} />}
                 {outPath && <path className="arrangement-clip-shape__cut" d={outPath} />}
