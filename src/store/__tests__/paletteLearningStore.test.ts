@@ -41,7 +41,6 @@ function resetStore(): void {
         ctxFrecency: {},
         prefixWins: {},
         lastUsed: {},
-        seedBoosts: {},
     });
 }
 
@@ -186,25 +185,6 @@ describe('paletteLearningStore (M2)', () => {
             expect(store().prefixWins['loo']).toBeUndefined();
         });
     });
-
-    describe('applySeedBoosts', () => {
-        it('merges seed boosts additively without replacing live scores', () => {
-            const t = 0;
-            setLearningClock(() => t);
-            const ctx = emptyCtx();
-            const store = () => usePaletteLearningStore.getState();
-
-            store().recordPick('k', ctx);
-            const live = store().scoreFor('k', ctx);
-
-            store().applySeedBoosts({ k: 10 });
-            expect(store().scoreFor('k', ctx)).toBeCloseTo(live + 10, 5);
-
-            // A second merge is additive, not a replace.
-            store().applySeedBoosts({ k: 5 });
-            expect(store().scoreFor('k', ctx)).toBeCloseTo(live + 15, 5);
-        });
-    });
 });
 
 describe('paletteLearningStore persistence (D2-A4)', () => {
@@ -220,7 +200,6 @@ describe('paletteLearningStore persistence (D2-A4)', () => {
             ctxFrecency: {},
             prefixWins: {},
             lastUsed: {},
-            seedBoosts: {},
         });
 
         // Plant a corrupt (non-JSON) blob under the persist key.

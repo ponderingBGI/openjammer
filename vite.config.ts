@@ -247,7 +247,7 @@ export default defineConfig({
         // download page ("looks like a refresh"). Excluding it lets the request
         // hit the network/host, which serves public/download/index.html.
         // Nor are the downloads for outside agents (`scripts/build-door.ts`).
-        navigateFallbackDenylist: [/^\/download/, /^\/agent\//],
+        navigateFallbackDenylist: [/^\/download/, /^\/agent\//, /^\/signed-in\.html/],
         runtimeCaching: [
           // Audio files - CacheFirst with long expiration
           {
@@ -304,7 +304,7 @@ export default defineConfig({
     }
   },
   build: {
-    // Default 500 kB is too tight for an app that bundles a CRDT + markdown +
+    // Default 500 kB is too tight for an app that bundles a CRDT +
     // tree-view stack; 900 kB is the honest ceiling AFTER the split below. We do
     // NOT raise it to paper over a fat entry — the manualChunks split keeps the
     // entry under it (see below).
@@ -316,10 +316,8 @@ export default defineConfig({
         // (white screen before React mounted). So this split is deliberately
         // NARROW: it only peels off a few LEAF third-party libraries that have
         // no import edge back into app code or React internals — the CRDT
-        // (loro-crdt, ~MB of wasm-bindgen glue), the markdown renderer stack
-        // (react-markdown/remark/micromark/unified — large but isolated, only
-        // pulled in by the command bar), and the tree-view + beat-detector
-        // leaves. React, react-dom, zustand, cmdk and ALL src/ stay in the
+        // (loro-crdt, ~MB of wasm-bindgen glue) and the tree-view + beat-detector
+        // leaves. React, react-dom, zustand and ALL src/ stay in the
         // entry chunk untouched, so the load-order that React's mount depends on
         // is byte-for-byte what Rollup already proved safe. Anything that is not
         // one of these explicit leaves falls through to Rollup's default
@@ -345,12 +343,6 @@ export default defineConfig({
           )
             return 'react-vendor'
           if (path.includes('/node_modules/loro-crdt/')) return 'loro-crdt'
-          if (
-            /\/node_modules\/(react-markdown|remark-[^/]+|remark|rehype-[^/]+|micromark[^/]*|mdast-[^/]+|hast-[^/]+|unist-[^/]+|unified|vfile[^/]*|property-information|space-separated-tokens|comma-separated-tokens|decode-named-character-reference|character-entities[^/]*|trim-lines|trough|bail|is-plain-obj|ccount|markdown-table|zwitch|longest-streak|html-url-attributes|estree-util-[^/]+|devlop|html-void-elements|web-namespaces)\//.test(
-              path,
-            )
-          )
-            return 'markdown'
           // The file-tree view (react-arborist + its react-dnd/redux runtime)
           // and the toast layer (sonner) are large, self-contained leaves used
           // only by a few panels — split so they don't weigh the entry.

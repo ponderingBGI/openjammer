@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="en">
+    <head>
+        <meta charset="utf-8" />
+        <meta name="referrer" content="no-referrer" />
+        <title>Openjammer</title>
+    </head>
+    <body>
+        <script>
+            // The way back from a sign-in window: hand the code to the page that asked (src/ai/ask/account.ts), and go.
+            const at = new URLSearchParams(location.search);
+            history.replaceState(null, '', location.pathname);
+            new BroadcastChannel('openjammer-signed-in').postMessage({ state: at.get('state'), code: at.get('code') });
+            setTimeout(() => window.close(), 50);
+        </script>
+    </body>
+</html>

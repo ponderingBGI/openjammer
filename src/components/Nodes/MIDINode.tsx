@@ -23,7 +23,7 @@ import { useEffect, useCallback, useRef, useState, memo } from 'react';
 import type { GraphNode, MIDIInputNodeData, PortDefinition } from '../../engine/types';
 import { useMIDIStore } from '../../store/midiStore';
 import { useGraphStore } from '../../store/graphStore';
-import { useIsAgentPending } from '../../store/agentSessionStore';
+import { useIsAgentPending } from '../../store/askStore';
 import { getPresetRegistry } from '../../midi';
 import { Button, EditableLabel, NodeFrame, NodeShell, PortRow, ValueScrubber, Hint } from '@openjammer/oj-ui';
 import './MIDINode.css';

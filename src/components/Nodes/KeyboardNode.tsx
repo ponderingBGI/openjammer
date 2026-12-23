@@ -17,7 +17,7 @@
 import { useEffect, useMemo, memo } from 'react';
 import { useAudioStore } from '../../store/audioStore';
 import { useGraphStore } from '../../store/graphStore';
-import { useIsAgentPending } from '../../store/agentSessionStore';
+import { useIsAgentPending } from '../../store/askStore';
 import { detectBundleInfo } from '../../utils/portSync';
 import type { GraphNode, KeyboardNodeData } from '../../engine/types';
 import { NodeFrame, NodeShell, PortRow } from '@openjammer/oj-ui';

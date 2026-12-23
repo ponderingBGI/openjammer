@@ -12,7 +12,7 @@
  */
 
 import type { GraphNode, MIDIInputNodeData } from '../../engine/types';
-import { useIsAgentPending } from '../../store/agentSessionStore';
+import { useIsAgentPending } from '../../store/askStore';
 import { NodeFrame, NodeShell } from '@openjammer/oj-ui';
 import { MiniLab3Visual } from './MiniLab3Visual';
 import './MiniLab3Visual.css';

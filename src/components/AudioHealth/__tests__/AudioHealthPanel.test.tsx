@@ -71,7 +71,7 @@ describe('AudioHealthPanel', () => {
             window.removeEventListener('openjammer:ask-ai', onAsk);
         }
         expect(seen).toHaveLength(1);
-        expect(seen[0]).toContain('get_diagnostics');
+        expect(seen[0]).toMatch(/sound/);
     });
 
     it('"Open Settings" dispatches the settings toggle', () => {

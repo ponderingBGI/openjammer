@@ -23,7 +23,7 @@ import { useState, useEffect, useRef, useCallback, useMemo, memo } from 'react';
 import type { GraphNode, SpeakerNodeData } from '../../engine/types';
 import { useGraphStore } from '../../store/graphStore';
 import { useAudioStore } from '../../store/audioStore';
-import { useIsAgentPending } from '../../store/agentSessionStore';
+import { useIsAgentPending } from '../../store/askStore';
 import { getExecutor } from '../../audio/executor';
 import { registerTimelineLevelWriter } from '../Arrangement/timelineSignalLevels';
 // The meter's dB scale lives ONCE, next to the master meter that defines it.

@@ -54,9 +54,7 @@ describe('DevLogPanel', () => {
             window.removeEventListener('openjammer:ask-ai', onAsk);
         }
         expect(seen).toHaveLength(1);
-        // The seed nudges the agent to actually use its diagnostics tools.
-        expect(seen[0]).toContain('get_diagnostics');
-        expect(seen[0]).toContain('get_logs');
+        expect(seen[0]).toMatch(/fix it/);
         // Clicking it also closes the panel (so the AI chat is unobstructed).
         expect(screen.queryByRole('dialog', { name: /developer log/i })).toBeNull();
     });

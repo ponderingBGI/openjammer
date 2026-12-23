@@ -43,7 +43,6 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import {
     bootApp,
-    bridge,
     clipCount,
     clipGrabPoint,
     documentJson,
@@ -1600,27 +1599,6 @@ test.describe('W6-E2E extras — redesign behaviours', () => {
         await dragBy(page, { x: noteBox.x + noteBox.width / 2, y: noteBox.y + noteBox.height / 2 }, 60, 0, { steps: 10 });
         expect((await selectionOf(page)).noteIds, 'dragging a note leaves it selected').toEqual([drawn.id]);
         expect((await selectionOf(page)).timeRange, 'and does not hand the selection to the lane').toBeNull();
-    });
-
-    test('X6 — an agent edit that arrives mid-gesture queues, then lands as its own undo', async ({ page }) => {
-        await openPaperSketch(page);
-        await zoomIn(page, 4);
-        const cursor = await historyLength(page);
-        await bridge<void>(page, 'setAgentScript', [
-            { kind: 'tool-call', id: 'mid-gesture', call: { name: 'edit_timeline', args: { verbs: [{ kind: 'setTempo', tempoBpm: 111 }] } } },
-            { kind: 'result', summary: 'Set the tempo.' },
-        ]);
-
-        await dragClip(page, clips(page).first(), 60, 0, { hold: true, dwell: 100 });
-        await bridge<void>(page, 'sendAgent', 'Set the tempo to 111 while I am dragging.');
-        await page.waitForTimeout(300);
-        expect(((await snapshot(page)) as { tempoBpm: number }).tempoBpm, 'the agent edit waits for the hand').not.toBe(111);
-        expect(await historyLength(page)).toBe(cursor);
-
-        await releaseDrag(page);
-
-        await expect.poll(async () => ((await snapshot(page)) as { tempoBpm: number }).tempoBpm).toBe(111);
-        expect(await historyLength(page), 'the gesture and the queued edit are two undo steps').toBe(cursor + 2);
     });
 
     test('X7 — the loop brace moves and resizes, and Ctrl+M drops a marker at the playhead', async ({ page }) => {

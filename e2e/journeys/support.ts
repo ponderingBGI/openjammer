@@ -169,7 +169,7 @@ export interface SelectionSummary {
 }
 export interface LoggedVerb { domain: string; verb: { kind: string; [key: string]: unknown } }
 
-type BridgeMethod = 'snapshot' | 'history' | 'selection' | 'verbLog' | 'setFixture' | 'setAgentScript' | 'sendAgent';
+type BridgeMethod = 'snapshot' | 'history' | 'selection' | 'verbLog' | 'setFixture' | 'ask';
 
 /** One call into `window.__openjammerE2E`, waiting for the boundary to exist. */
 export async function bridge<T>(page: Page, method: BridgeMethod, arg?: unknown): Promise<T> {

@@ -34,7 +34,7 @@ import type { GraphNode, SamplerNodeData, SamplerRow } from '../../engine/types'
 import { useGraphStore } from '../../store/graphStore';
 import { isSamplerNodeData } from '../../engine/typeGuards';
 import { useScrollCapture, type ScrollData } from '../../hooks/useScrollCapture';
-import { useIsAgentPending } from '../../store/agentSessionStore';
+import { useIsAgentPending } from '../../store/askStore';
 import { Chip, KeyTile, NodeShell, PortRow, ValueScrubber } from '@openjammer/oj-ui';
 import { noteLabel } from '../controls/noteNames';
 import { useGestureBracket } from './nodeControls';

@@ -1,8 +1,8 @@
 /**
  * While the assistant's `write_node` waits for the app's Rust install: how
- * far it is, for the one pill on the assistant's message (`ChatMessage`). A
- * leaf with no imports of the core, so the always-loaded chat does not pull
- * in the core's chunk. `coreRust.ts` sets it.
+ * far it is, for the one pill on the ask's slip (`AskTrace`). A leaf with no
+ * imports of the core, so the always-loaded ask does not pull in the core's
+ * chunk. `coreRust.ts` sets it.
  */
 
 import { create } from 'zustand';

@@ -8,8 +8,7 @@
  * M2 evolves the original U19 `Command` into a richer {@link Action} while
  * keeping FULL back-compat:
  * - `Command` survives as a LEGACY alias (a zero-arg `run()` entry). Today's
- *   callers — `useCommandSources`, `agentSessionStore` (`ai.dsp.*`) and the
- *   `CommandBar` — all still pass that shape, so {@link register}/{@link registerAll}
+ *   callers — `useCommandSources` among them — still pass that shape, so {@link register}/{@link registerAll}
  *   NORMALISE a legacy `Command` into an `Action` (D1-A1): `run: (ctx) => legacy.run()`,
  *   `targets: ['global']`, `surfaces: ['palette']`, `frecencyKey: legacy.id`.
  * - The store internally holds normalised `Action`s only. Everything that read
@@ -25,7 +24,7 @@
  *   entry (idempotent for hot-reload / re-mount).
  * - {@link searchCommands} is the minimal case-insensitive substring search kept
  *   for back-compat / non-UI callers and the registry's own unit tests. The
- *   palette's FUZZY scoring + ordering is owned by the CommandBar (see
+ *   palette's FUZZY scoring + ordering is owned by the ask field (see
  *   `paletteScore`); {@link queryActions} only FILTERS (by target ∩ context, by
  *   `enabled`, by surface, by optional substring) and returns registration order.
  *
@@ -301,7 +300,7 @@ export function getCommand(id: string): Action | undefined {
 
 /**
  * Filter the registry for a given context + surface (M2). This ONLY filters —
- * the palette's fuzzy scoring/ordering is owned by the CommandBar; the order
+ * the palette's fuzzy scoring/ordering is owned by the ask field; the order
  * here is registration order.
  *
  * An action survives when:

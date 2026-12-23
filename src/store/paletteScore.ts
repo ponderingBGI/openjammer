@@ -5,7 +5,7 @@
  * (the registry's {@link searchCommands} stays for back-compat / non-UI callers).
  * Given a query and a candidate text, returns a number: `0` means "no match"
  * (the query is not a subsequence of the text); a higher number means a better
- * match. The CommandBar combines this with learned frecency to order results.
+ * match. The ask field (`components/Ask/commands.ts`) combines this with learned frecency to order results.
  *
  * Scoring model (case-insensitive):
  * - The query must appear as an in-order SUBSEQUENCE of the text, else `0`.

@@ -73,16 +73,8 @@ const LEVEL_TONE: Readonly<Record<Severity, ChipTone>> = {
     Error: 'danger',
 };
 
-/**
- * The prompt the "Ask AI to fix this" button seeds the assistant with. It nudges
- * the agent to actually USE its diagnostics tools (it has get_diagnostics /
- * get_logs / update_settings) rather than guess.
- */
-const ASK_AI_SEED =
-    "Something isn't working in OpenJammer. Diagnose it: call get_diagnostics and " +
-    'get_logs (filter to Warn/Error), tell me in a sentence or two what is wrong, ' +
-    'and fix it if you safely can — e.g. select the right audio device, adjust the ' +
-    'latency settings, or wire the missing path to a speaker. Keep every change reversible.';
+/** What "Ask AI to fix this" puts in the ask field, for the person to send or to change. */
+const ASK_AI_SEED = 'Something is not working. Find out what, and fix it.';
 
 /** Fixed row height (px) used by the windowing math. Must match the CSS row height. */
 const ROW_HEIGHT = 28;
@@ -112,7 +104,7 @@ function formatTime(ts: number): string {
 }
 
 export function DevLogPanel() {
-    // Thin wrapper kept for parity with the CommandBar/portal pattern; the panel
+    // Thin wrapper kept for parity with the portal pattern; the panel
     // ships in every build (see the DEVLOG note above) and is hidden until toggled.
     return <DevLogPanelInner />;
 }

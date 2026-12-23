@@ -17,7 +17,7 @@ import { useEffect, useCallback, useRef } from 'react';
 import type { GraphNode, MIDIInputNodeData, PortDefinition } from '../../engine/types';
 import { useMIDIStore } from '../../store/midiStore';
 import { useGraphStore } from '../../store/graphStore';
-import { useIsAgentPending } from '../../store/agentSessionStore';
+import { useIsAgentPending } from '../../store/askStore';
 import { Button, NodeFrame, NodeShell, PortRow, Hint } from '@openjammer/oj-ui';
 import './MIDINode.css';
 import './MiniLab3Visual.css';
