@@ -46,7 +46,7 @@ describe('the live lines', () => {
         );
         expect(audio).toMatchObject({ device: 'USB Audio "2"', rate: 44100, latencyMs: 40, underruns: 2, muted: true });
         expect(describeAudio(audio!)).toContain('44.1 kHz');
-        expect(describeAudio(audio!)).toContain('2 underruns (10 ms of silence)');
+        expect(describeAudio(audio!)).toContain('2 dropouts (10 ms of silence)');
         expect(parseAudioLine('off')).toBeNull();
         // An engine from before muting always plays.
         expect(parseAudioLine('device="null" rate=48000 channels=2')?.muted).toBe(false);

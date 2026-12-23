@@ -1,0 +1,153 @@
+/**
+ * One keyboard for the whole song: its cable goes to the instrument in hand.
+ * An instrument that is added takes it, and so does one that is chosen, by its
+ * card, its track or a clip that is gone into, so each part is played alone and kept in a lane of its own.
+ * What was played before stays in the song and plays on.
+ *
+ * The cable moves by itself only while it is the one the app would have drawn:
+ * from the only keyboard there is, to one instrument. One pulled out, a layer,
+ * a split or a second keyboard is somebody's own patch, and stays.
+ */
+
+import { useArrangementStore } from '../store/arrangementStore';
+import { useEditingContextStore } from '../store/editingContextStore';
+import { useGraphStore } from '../store/graphStore';
+import { useTrackLaneViewStore } from '../store/trackLaneViewStore';
+import { TRACK_KIND } from './backstage';
+import { joinOf } from './cables';
+import { patchAfter } from './joins';
+import type { CoreGraphBinding } from './coreGraph';
+import type { CoreSession } from './CoreSession';
+import { songId } from './coreSongNotes';
+import { PLAYED_BY_HAND } from './liveFaces';
+import type { CoreModel } from './projection';
+import { splitRef, type Kind, type KindPort } from './protocol';
+
+export const isSound = (port: KindPort) => port.flow === 'stream' && port.type === 'audio';
+export const isNotes = (port: KindPort) => port.flow === 'event' && port.type === 'note';
+
+/** Whether notes go in and a sound of its own comes out. A plugin says itself that it is one: some take a sound in too. A track plays an instrument, or sounds, and is none itself. */
+export const isInstrument = (kind: Kind | undefined): boolean => Boolean(kind && kind.id !== TRACK_KIND && kind.in.some(isNotes) && kind.out.some(isSound) && (kind.plugin?.instrument || !kind.in.some(isSound)));
+
+export const kindOf = (model: CoreModel, node: string): Kind | undefined => model.kinds.get(model.patch.nodes.get(node)?.kind ?? '');
+
+/** The one item there is, or nothing. */
+export const only = <T>(items: readonly T[]): T | undefined => (items.length === 1 ? items[0] : undefined);
+
+/** What a person plays: notes come out, and none go in. */
+const players = (model: CoreModel): string[] => [...model.patch.nodes.keys()].filter((node) => {
+    const kind = kindOf(model, node);
+    return kind?.out.some(isNotes) && kind.in.every((port) => port.flow === 'value');
+});
+
+/** Whether a keyboard plays something. */
+export const plays = (model: CoreModel, player: string): boolean => [...model.patch.wires.values()].some((from) => splitRef(from)[0] === player);
+
+/** The only keyboard of this level, or the only one that plays something. */
+export function playerOf(model: CoreModel): string | undefined {
+    const all = players(model);
+    return only(all) ?? only(all.filter((node) => plays(model, node)));
+}
+
+/** The nodes the track `track` plays. */
+const playedBy = (model: CoreModel, track: string): string[] => [...model.patch.wires].flatMap(([to, from]) => (from === `${track}.notes` ? [splitRef(to)[0]] : []));
+
+/** The cables `player` has into `instrument`, or into the track that plays it: as {@link joinOf} gives them, whatever is wired there now. */
+function joins(model: CoreModel, player: string, instrument: string): string[] {
+    const { wires, nodes } = model.patch;
+    const trackOf = (input: string) => {
+        const from = wires.get(`${instrument}.${input}`);
+        const track = from && splitRef(from)[0];
+        return track && nodes.get(track)?.kind === TRACK_KIND ? track : undefined;
+    };
+    const kind = kindOf(model, instrument);
+    const free = (input: string) => !wires.has(`${instrument}.${input}`) || trackOf(input) !== undefined;
+    // What is set on it, no cable takes away: the pedal of pads is down.
+    const set = nodes.get(instrument)?.sets;
+    return joinOf(kindOf(model, player), kind, free).filter(([, input]) => !set?.has(input)).map(([output, input]) => {
+        const track = trackOf(input);
+        return `wire ${player}.${output} -> ${track ? `${track}.input` : `${instrument}.${input}`}`;
+    });
+}
+
+/**
+ * The lines that give `instrument` the cable of the keyboard `player`, taken
+ * from what it plays now. None where it has it, or where the keyboard's cables
+ * are not the app's to move; `beside` then joins it to what is played already.
+ */
+export function handLines(model: CoreModel, player: string, instrument: string, beside = false): string[] {
+    const outputs = new Set(kindOf(model, player)?.out.filter(isNotes).map((port) => `${player}.${port.name}`));
+    // What only shows the notes, such as a colour for each chord, plays nothing.
+    const sounds = (node: string) => kindOf(model, node)?.out.some((port) => isNotes(port) || isSound(port));
+    const heads = [...model.patch.wires].filter(([, from]) => outputs.has(from)).map(([to]) => splitRef(to)[0]).filter(sounds);
+    const mine = joins(model, player, instrument);
+    const head = only(heads);
+    if (!head) return beside ? mine : [];
+    if (!mine.length || head === instrument || playedBy(model, head).includes(instrument)) return [];
+    const left = new Set([head, ...(model.patch.nodes.get(head)?.kind === TRACK_KIND ? playedBy(model, head) : [])]);
+    const gone = [...model.patch.wires].flatMap(([to, from]) => (splitRef(from)[0] === player && left.has(splitRef(to)[0]) ? [`unwire ${to}`] : []));
+    return [...gone, ...mine];
+}
+
+/**
+ * `lines` with the keyboard handed on, where they take away the last thing it
+ * plays: to the instrument that came in last of those that stay.
+ */
+export function handedOn(model: CoreModel, lines: readonly string[]): string[] {
+    const player = lines.length ? playerOf(model) : undefined;
+    if (!player) return [...lines];
+    const after = { ...model, patch: patchAfter(model.patch, lines) };
+    // A cable pulled out leaves its instrument: that is what was asked for.
+    const lost = [...model.patch.nodes.keys()].some((node) => !after.patch.nodes.has(node) && isInstrument(kindOf(model, node)));
+    if (!lost || !after.patch.nodes.has(player) || !plays(model, player) || plays(after, player)) return [...lines];
+    const next = [...after.patch.nodes.keys()].filter((node) => isInstrument(kindOf(after, node))).at(-1);
+    return next ? [...lines, ...handLines(after, player, next, true)] : [...lines];
+}
+
+/** The instrument that was just chosen: by its track alone, or by its card alone, but for one that is played on the card itself. */
+function chosenInstrument(model: CoreModel, chosen: { node?: string; track?: string }): string | undefined {
+    const id = chosen.track === undefined ? chosen.node : only(playedBy(model, songId(chosen.track)));
+    const kind = id === undefined ? undefined : kindOf(model, id);
+    return isInstrument(kind) && (chosen.track !== undefined || !PLAYED_BY_HAND.has(kind!.id)) ? id : undefined;
+}
+
+/** The one track all of the clips `ids` lie on. */
+function trackOfClips(ids: readonly string[]): string | undefined {
+    const tracks = useArrangementStore.getState().arrangement?.tracks ?? [];
+    const track = only(tracks.filter(({ clips }) => clips.some(({ id }) => id !== undefined && ids.includes(id))));
+    return track && (track.id ?? track.ref);
+}
+
+/** Give the keyboard to what the person chooses. No edit of theirs: undo passes over it. */
+export function attachKeyboardInHand(session: CoreSession, binding: Pick<CoreGraphBinding, 'applyEdit'>): () => void {
+    const give = (chosen: { node?: string; track?: string }) => {
+        // The part being recorded stays with the instrument it was begun on.
+        if (useArrangementStore.getState().isRecording) return;
+        const linesIn = (model: CoreModel) => {
+            const player = playerOf(model);
+            const instrument = chosenInstrument(model, chosen);
+            const lines = player && instrument ? handLines(model, player, instrument) : [];
+            return lines.length ? lines : null;
+        };
+        if (linesIn(session)) void binding.applyEdit(linesIn, 'Play', { aside: true });
+    };
+    const offs = [
+        useGraphStore.subscribe(({ selectedNodeIds }, before) => {
+            if (selectedNodeIds !== before.selectedNodeIds && selectedNodeIds.size === 1) give({ node: [...selectedNodeIds][0]! });
+        }),
+        useEditingContextStore.subscribe(({ viewports }, before) => {
+            const { trackIds, clipIds } = viewports.arrangement.selection;
+            const had = before.viewports.arrangement.selection;
+            if (trackIds !== had.trackIds && trackIds.length === 1) give({ track: trackIds[0]! });
+            else if (clipIds !== had.clipIds && clipIds.length) {
+                const track = trackOfClips(clipIds);
+                if (track) give({ track });
+            }
+        }),
+        // Inside a clip, what is played goes into it.
+        useTrackLaneViewStore.subscribe(({ inside }, before) => {
+            if (inside && inside !== before.inside) give({ track: inside.trackId });
+        }),
+    ];
+    return () => offs.forEach((off) => off());
+}

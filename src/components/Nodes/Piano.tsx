@@ -18,7 +18,6 @@ const BLACK = new Set([1, 3, 6, 8, 10]);
  */
 export const Piano = memo(function Piano({ node, live, range, pads }: { node: string; live: boolean; range?: readonly [low: number, high: number]; pads?: ReadonlySet<number> }) {
     const octave = useCoreKeys((state) => state.octave);
-    const doors = useCoreKeys((state) => state.doors);
     useKeyCaps();
     const held = useHeld(node);
     const pointerKeys = useRef(new Map<number, number>());
@@ -61,7 +60,7 @@ export const Piano = memo(function Piano({ node, live, range, pads }: { node: st
                 active={lit.has(key)}
                 aria-pressed={lit.has(key)}
                 aria-label={noteName(key)}
-                hint={live ? labelForKey(key, octave, doors) : undefined}
+                hint={live ? labelForKey(key, octave) : undefined}
                 tabIndex={-1}
                 onPointerDown={down(key)}
                 onPointerUp={up}

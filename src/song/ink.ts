@@ -32,6 +32,8 @@ export interface Phrase {
     id: number;
     /** The keyboard it came from: a node of the patch. */
     node: string;
+    /** The instrument it was played on, whose lane it stays in when the keyboard moves on. */
+    on: string;
     startTick: number;
     /** Played along with the rolling song, so its place in time is meant. */
     along: boolean;
@@ -64,14 +66,14 @@ const PHRASES_KEPT = 200;
 
 interface InkState {
     phrases: Phrase[];
-    /** For a keyboard whose earlier phrase is looked at: which. */
+    /** For an instrument whose earlier phrase is looked at: which. */
     looked: Record<string, number>;
     pedals: Record<string, boolean>;
-    press: (node: string, pitch: number, vel: number, at: number, place: InkPlace) => void;
+    press: (node: string, pitch: number, vel: number, at: number, place: InkPlace, on?: string) => void;
     release: (node: string, pitch: number | null, at: number) => void;
     pedal: (node: string, on: boolean, at: number) => void;
     /** Look at the phrase before (-1) or after (1) the one shown. */
-    look: (node: string, by: -1 | 1) => void;
+    look: (on: string, by: -1 | 1) => void;
     wipe: (id: number) => void;
     setKept: (id: number, kept: boolean, made?: readonly string[]) => void;
     clear: () => void;
@@ -112,17 +114,17 @@ export const useInk = create<InkState>((set) => ({
     phrases: [],
     looked: {},
     pedals: {},
-    press: (node, pitch, vel, at, place) => set((state) => {
+    press: (node, pitch, vel, at, place, on = node) => set((state) => {
         // Struck again while it still sounds, the old one ends there.
         const phrases = lift(state.phrases, node, at, (note) => (note.pitch === pitch ? ended(note) : null));
-        const last = phrases.filter((phrase) => phrase.node === node).at(-1);
+        const last = phrases.filter((phrase) => phrase.node === node && phrase.on === on).at(-1);
         const phrase = last && goesOn(last, at, place) ? last : null;
-        const { [node]: _looked, ...looked } = state.looked;
+        const { [on]: _looked, ...looked } = state.looked;
         if (phrase) {
             const note: InkNote = { tick: ticksAt(phrase, at), durTick: 1, pitch, vel, down: 'key' };
             return { looked, phrases: phrases.map((item) => (item === phrase ? { ...item, notes: [...item.notes, note] } : item)) };
         }
-        const fresh: Phrase = { id: ++lastId, node, startTick: Math.round(place.tick), along: place.rolling, inside: place.inside, startedAt: at, ticksPerMs: place.ticksPerMs, notes: [{ tick: 0, durTick: 1, pitch, vel, down: 'key' }] };
+        const fresh: Phrase = { id: ++lastId, node, on, startTick: Math.round(place.tick), along: place.rolling, inside: place.inside, startedAt: at, ticksPerMs: place.ticksPerMs, notes: [{ tick: 0, durTick: 1, pitch, vel, down: 'key' }] };
         return { looked, phrases: [...phrases, fresh].slice(-PHRASES_KEPT) };
     }),
     release: (node, pitch, at) => set((state) => {
@@ -136,26 +138,26 @@ export const useInk = create<InkState>((set) => ({
         pedals: { ...state.pedals, [node]: on },
         phrases: on ? state.phrases : lift(state.phrases, node, at, (note) => (note.down === 'pedal' ? ended(note) : null)),
     })),
-    look: (node, by) => set((state) => {
-        const all = wetPhrases(state.phrases, node);
-        const at = all.indexOf(shownPhrase(state, [node])!);
+    look: (on, by) => set((state) => {
+        const all = wetPhrases(state.phrases, on);
+        const at = all.indexOf(shownPhrase(state, on)!);
         const next = all[at + by];
-        return next ? { looked: { ...state.looked, [node]: next.id } } : {};
+        return next ? { looked: { ...state.looked, [on]: next.id } } : {};
     }),
     wipe: (id) => set((state) => ({ phrases: state.phrases.map((phrase) => (phrase.id === id ? { ...phrase, wiped: true } : phrase)) })),
     setKept: (id, kept, made) => set((state) => ({ phrases: state.phrases.map((phrase) => (phrase.id === id ? { ...phrase, kept, made: made ?? phrase.made } : phrase)) })),
     clear: () => set({ phrases: [], looked: {}, pedals: {} }),
 }));
 
-/** The phrases of a keyboard that are not in the song yet, the latest last. */
-export function wetPhrases(phrases: readonly Phrase[], node: string): Phrase[] {
-    return phrases.filter((phrase) => phrase.node === node && !phrase.kept && !phrase.wiped);
+/** The phrases played on an instrument that are not in the song yet, the latest last. */
+export function wetPhrases(phrases: readonly Phrase[], on: string): Phrase[] {
+    return phrases.filter((phrase) => phrase.on === on && !phrase.kept && !phrase.wiped);
 }
 
-/** The phrase to show for a lane played by `nodes`: the one looked at, or the latest as long as nothing later was kept or wiped. */
-export function shownPhrase(state: Pick<InkState, 'phrases' | 'looked'>, nodes: readonly string[]): Phrase | null {
-    const mine = state.phrases.filter((phrase) => nodes.includes(phrase.node));
-    const looked = mine.find((phrase) => state.looked[phrase.node] === phrase.id && !phrase.kept && !phrase.wiped);
+/** The phrase to show in the lane of the instrument `on`: the one looked at, or the latest as long as nothing later was kept or wiped. */
+export function shownPhrase(state: Pick<InkState, 'phrases' | 'looked'>, on: string): Phrase | null {
+    const mine = state.phrases.filter((phrase) => phrase.on === on);
+    const looked = mine.find((phrase) => state.looked[on] === phrase.id && !phrase.kept && !phrase.wiped);
     const last = mine.at(-1);
     return looked ?? (last && !last.kept && !last.wiped ? last : null);
 }
@@ -293,8 +295,8 @@ export function keepPhrase(phrase: Phrase, on: string | OpenLane | undefined): v
 export function keepLatest(): boolean {
     const state = useInk.getState();
     const last = state.phrases.at(-1);
-    const phrase = last && shownPhrase(state, [last.node]);
-    const on = phrase && laneOf(phrase.node);
+    const phrase = last && shownPhrase(state, last.on);
+    const on = phrase && laneOf(phrase.on);
     if (!phrase || !on) return false;
     keepPhrase(phrase, on);
     return true;

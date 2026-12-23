@@ -25,6 +25,7 @@ import { useExamples, useOtherProjects, type OtherProject } from "../Shell/other
 import { inDesktopCore } from "../../core/coreSwitch";
 import { loadAskWork } from "../../ai/ask/loadWork";
 import { openAsk } from "./openAsk";
+import { songCommands } from "./songCommands";
 
 /** What needs something chosen is offered only once it is. */
 const hasChosenTime = () => useEditingContextStore.getState().viewports.arrangement.selection.timeRange !== null;
@@ -128,15 +129,15 @@ function buildAppCommands(): Array<Command | Action> {
     },
     {
       id: "app.settings.toggle",
-      title: "Open Settings",
+      title: "Settings",
       group: "App",
-      keywords: ["settings", "preferences", "theme", "audio", "keybindings"],
+      keywords: ["preferences", "theme", "dark", "light", "audio", "keybindings"],
       run: () =>
         window.dispatchEvent(new CustomEvent("openjammer:toggle-settings")),
     },
     {
       id: "app.help.toggle",
-      title: "Toggle Help",
+      title: "Help",
       group: "App",
       keywords: ["help", "shortcuts", "keys", "guide"],
       run: () =>
@@ -147,7 +148,7 @@ function buildAppCommands(): Array<Command | Action> {
       // a performer can pull up xruns / node faults / MIDI on stage. The AI
       // agent reads the same store via its `get_logs` tool.
       id: "app.devlog.toggle",
-      title: "Toggle DevLog",
+      title: "DevLog",
       group: "App",
       keywords: [
         "devlog",
@@ -240,6 +241,7 @@ export function useCommandSources(): void {
   useEffect(() => {
     return registerAll([
       ...buildAppCommands(),
+      ...songCommands(),
     ]);
   }, []);
   const others = useOtherProjects();

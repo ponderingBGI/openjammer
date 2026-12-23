@@ -4,7 +4,7 @@ import type { GraphNode } from '../../../engine/types';
 import { PlayPanel, VoicesPanel } from '../CoreLiveFaces';
 import { attachCoreLive, useCoreLive } from '../../../core/coreLiveStore';
 import type { CoreSession } from '../../../core/CoreSession';
-import { installCoreKeys, playedNode, pressKey, pressPedal, releaseKey, releasePedal, setKeysMode, setKeysModes, useCoreKeys } from '../../../core/coreKeys';
+import { installCoreKeys, pressKey, pressPedal, releaseKey, releasePedal, setKeysMode, setKeysModes, setKeysRows, useCoreKeys } from '../../../core/coreKeys';
 import { CORE_KIND_KEY } from '../../../core/nodeKeys';
 import { useAudioStore } from '../../../store/audioStore';
 import { useGraphStore } from '../../../store/graphStore';
@@ -14,17 +14,16 @@ const node = (id: string, kind: string) => ({ id, type: 'core', position: { x: 0
 describe('the Play panel', () => {
     afterEach(() => {
         cleanup();
-        useCoreKeys.setState({ playing: null, modes: new Map() });
+        useCoreKeys.setState({ modes: new Map(), rows: new Map() });
         useAudioStore.getState().setCurrentMode(1);
     });
 
     it('shows the letters on the keyboard they play, and on no other', () => {
-        const a = node('a', 'midi.in');
+        const a = node('a', 'keys.in');
         const b = node('b', 'keys.in');
-        const kinds: Record<string, string> = { a: 'midi.in', b: 'keys.in' };
-        setKeysModes(new Map([['b', 2]]));
+        const off = installCoreKeys({} as CoreSession);
+        setKeysModes(new Map([['b', 2], ['a', 3]]));
         setKeysMode(2);
-        const off = installCoreKeys({} as CoreSession, () => playedNode(new Set(), (id) => kinds[id]), () => () => {});
         const letters = (n: GraphNode, kind: string) => {
             const { container, unmount } = render(<PlayPanel node={n} kind={kind} />);
             const there = container.querySelector('.core-piano')!.textContent!.includes('Z');
@@ -33,12 +32,13 @@ describe('the Play panel', () => {
         };
         try {
             expect(letters(b, 'keys.in')).toBe(true);
-            useCoreKeys.setState({ playing: 'a' });
+            expect(letters(a, 'keys.in')).toBe(false);
+            setKeysMode(3);
             expect(letters(b, 'keys.in')).toBe(false);
-            expect(letters(a, 'midi.in')).toBe(true);
-            // Play on a node that is gone takes nothing: the mode's plays again.
-            useCoreKeys.setState({ playing: 'gone' });
-            expect(letters(b, 'keys.in')).toBe(true);
+            expect(letters(a, 'keys.in')).toBe(true);
+            // Off: no letter is a note, and none is shown as one.
+            setKeysMode(1);
+            expect(letters(a, 'keys.in')).toBe(false);
         } finally {
             off();
         }
@@ -47,24 +47,23 @@ describe('the Play panel', () => {
     it('lets the pedal its pointer holds go when the rows give way to the piano, and not the one the keys hold', () => {
         const sent: string[] = [];
         const session = { note: async (line: string) => (sent.push(line), { ok: true, lines: [], reasons: [] }) } as unknown as CoreSession;
-        const off = installCoreKeys(session, () => null, () => () => {});
+        const off = installCoreKeys(session);
         try {
             const split = node('split', 'keys.in');
-            const wired = new Map([['w', { id: 'w', sourceNodeId: 'split', sourcePortId: 'row1', targetNodeId: 'lead', targetPortId: 'notes' }]]);
-            useGraphStore.setState({ nodes: new Map([['split', split]]), connections: wired } as never);
+            setKeysRows(new Map([['split', '1']]));
             const { container } = render(<PlayPanel node={split} kind="keys.in" />);
             fireEvent.pointerDown(container.querySelector('[data-core-pedal]')!);
             expect(useCoreKeys.getState().pedal).toBe('split');
             // The last row wire goes while the pointer holds Space: the piano
             // takes the rows' place, and no pointer-up will reach the pedal.
-            act(() => useGraphStore.setState({ connections: new Map() } as never));
+            act(() => setKeysRows(new Map()));
             expect(container.querySelector('[data-core-pedal]')).toBeNull();
             expect(useCoreKeys.getState().pedal).toBeNull();
             expect(sent.at(-1)).toBe('note split cc 64 0');
             // Space on the computer holds a pedal the face never took: it stays.
-            act(() => useGraphStore.setState({ connections: wired } as never));
+            act(() => setKeysRows(new Map([['split', '1']])));
             pressPedal('split');
-            act(() => useGraphStore.setState({ connections: new Map() } as never));
+            act(() => setKeysRows(new Map()));
             expect(useCoreKeys.getState().pedal).toBe('split');
         } finally {
             off();
@@ -76,11 +75,10 @@ describe('the Play panel', () => {
     it('keeps the pedal down while Space or the pointer still holds it, and lifts it with the last', () => {
         const sent: string[] = [];
         const session = { note: async (line: string) => (sent.push(line), { ok: true, lines: [], reasons: [] }) } as unknown as CoreSession;
-        const off = installCoreKeys(session, () => null, () => () => {});
+        const off = installCoreKeys(session);
         try {
             const split = node('split', 'keys.in');
-            const wired = new Map([['w', { id: 'w', sourceNodeId: 'split', sourcePortId: 'row1', targetNodeId: 'lead', targetPortId: 'notes' }]]);
-            useGraphStore.setState({ nodes: new Map([['split', split]]), connections: wired } as never);
+            setKeysRows(new Map([['split', '1']]));
             const { container } = render(<PlayPanel node={split} kind="keys.in" />);
             const space = container.querySelector('[data-core-pedal]')!;
             // Space holds it; the pointer presses and lets go of the key on the card: Space holds it still.
@@ -115,7 +113,7 @@ describe('the Play panel', () => {
             note: async (line: string) => (sent.push(line), { ok: true, lines: [], reasons: [] }),
             on: (event: string, listener: (...args: unknown[]) => void) => (listeners.set(event, listener), () => listeners.delete(event)),
         } as unknown as CoreSession;
-        const off = installCoreKeys(session, () => null, () => () => {});
+        const off = installCoreKeys(session);
         const detach = attachCoreLive(session);
         try {
             const lead = { ...node('lead', 'audio.poly'), data: { [CORE_KIND_KEY]: 'audio.poly', coreDriven: { notes: 'split.row1' } } } as unknown as GraphNode;

@@ -156,8 +156,8 @@ the instrument the keys play. Press in the lane for a clip a bar long, drag for 
 just play. Nothing jumps when the first clip lands (`src/song/emptySong.ts`, `beginSong.ts`).
 
 On the canvas `E` goes into the one chosen node that can be entered (a Song opens the timeline)
-and `Q` comes out. When there is nothing to enter or leave the key falls through and plays its
-note, so a keyboard mode never loses a key.
+and `Q` comes out. A card with nothing inside, such as a MIDI device, comes close instead and fills
+the canvas, until `Q` (`cardRoom.ts`).
 
 ## What you play is kept
 
@@ -586,7 +586,8 @@ still pending**; the stored layers and clip verbs are the seam that future UI wi
 44.1 to 96 kHz, with a fixed or automatic release tail, on the desktop and in a page. The engine
 renders the patch and its song while the patch plays on (`render` in
 [core/README.md](../core/README.md)), and the dialog reports duration, peak and clipping instead
-of hiding a bad bounce.
+of hiding a bad bounce. The loop, the count-in and the metronome are for practising: a file never
+has them, and Export works while they are on.
 
 `oj render`, from `core/`, writes a patch and the song beside it without a sound card:
 

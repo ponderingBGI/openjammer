@@ -2274,7 +2274,8 @@ fn a_plugin_is_kept_when_the_engine_ends_and_only_what_stayed_is() {
         served.tell(&["editor-open", "g"]);
         listener.until("edited g ", Duration::from_secs(10));
         served.tell(&["set", "g.gain", level]);
-        std::thread::sleep(Duration::from_millis(200));
+        // The value the editor gave can hold against the patch's for a second.
+        std::thread::sleep(Duration::from_millis(1200));
         served.tell(&["editor-close", "g"]);
         listener.until("op set g.state blob:", Duration::from_secs(10));
     }
