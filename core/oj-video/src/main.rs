@@ -18,20 +18,51 @@
 //! ends when its standard input does, or when the system's video service is
 //! gone: the engine starts it again.
 //!
-//! How it reaches the others: PipeWire on Linux (the feature `pipewire`).
-#![forbid(unsafe_code)]
+//! How it reaches the others: PipeWire on Linux (the feature `pipewire`),
+//! Syphon on macOS, Spout on Windows.
+#![deny(unsafe_code)]
 #![warn(missing_docs)]
 
-// Without a system to speak to, nothing uses the frames.
+// Only PipeWire hands frames over in every layout.
 #[cfg_attr(not(all(target_os = "linux", feature = "pipewire")), allow(dead_code))]
 mod frame;
 #[cfg(all(target_os = "linux", feature = "pipewire"))]
 mod linux;
+#[cfg(target_os = "macos")]
+mod mac;
+#[cfg(any(target_os = "macos", spout, test))]
+#[cfg_attr(not(any(target_os = "macos", spout)), allow(dead_code))]
+mod share;
+#[cfg(spout)]
+mod windows;
 
-#[cfg(not(all(target_os = "linux", feature = "pipewire")))]
-mod linux {
+#[cfg(all(target_os = "linux", feature = "pipewire"))]
+use linux as system;
+
+#[cfg(any(target_os = "macos", spout))]
+mod system {
+    //! The programs that share pictures here.
+    #[cfg(target_os = "macos")]
+    use crate::mac::Syphon as System;
+    use crate::share;
+    #[cfg(spout)]
+    use crate::windows::Spout as System;
+
+    pub fn look() -> Result<(), String> {
+        share::look::<System>()
+    }
+    pub fn receive(side: u32, name: &str) -> Result<(), String> {
+        share::receive::<System>(side, name)
+    }
+    pub fn send(name: &str) -> Result<(), String> {
+        share::send::<System>(name)
+    }
+}
+
+#[cfg(not(speaks))]
+mod system {
     //! A build with nothing to speak to.
-    const NOT_HERE: &str = "this build of Openjammer has no live video on this system yet";
+    const NOT_HERE: &str = "this build of Openjammer has no live video on this system";
     pub fn look() -> Result<(), String> {
         Err(NOT_HERE.into())
     }
@@ -47,10 +78,10 @@ fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let words: Vec<&str> = args.iter().map(String::as_str).collect();
     let done = match words.as_slice() {
-        ["look"] => linux::look(),
-        ["in", side] | ["in", side, ""] => side_of(side).and_then(|side| linux::receive(side, "")),
-        ["in", side, name] => side_of(side).and_then(|side| linux::receive(side, name)),
-        ["out", name] if !name.is_empty() => linux::send(name),
+        ["look"] => system::look(),
+        ["in", side] | ["in", side, ""] => side_of(side).and_then(|side| system::receive(side, "")),
+        ["in", side, name] => side_of(side).and_then(|side| system::receive(side, name)),
+        ["out", name] if !name.is_empty() => system::send(name),
         _ => {
             eprintln!("oj-video look | in <side> [<name>] | out <name>");
             std::process::exit(2);

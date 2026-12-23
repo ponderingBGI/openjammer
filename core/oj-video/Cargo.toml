@@ -21,3 +21,11 @@ zune-jpeg = { version = "0.5.15", default-features = false, features = ["std"] }
 [target.'cfg(target_os = "linux")'.dependencies]
 # PipeWire's own Rust bindings. MIT.
 pipewire = { version = "0.10.1", features = ["v0_3_34"], optional = true }
+
+[target.'cfg(all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"))'.dependencies]
+# Spout's own sources and their Rust bindings, the DirectX 11 part. BSD-2-Clause.
+spout2-rs = { version = "0.1.1", default-features = false, features = ["dx"] }
+
+[build-dependencies]
+# Builds Syphon's sources on macOS (`vendor/README.md`). MIT OR Apache-2.0.
+cc = "1"
