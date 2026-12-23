@@ -97,7 +97,7 @@ pub fn start_as_tests_ask() {
 /// The latency when none is asked for, in milliseconds.
 pub const LATENCY_MS: f32 = 40.0;
 /// The shortest and longest latency that may be asked for, in milliseconds.
-pub const LATENCY_RANGE: (f32, f32) = (3.0, 2000.0);
+pub const LATENCY_RANGE: (f32, f32) = (1.0, 2000.0);
 /// The lowest sample rate a device is opened at, and `--rate` takes.
 pub const MIN_RATE: u32 = oj_render::MIN_RATE;
 /// The highest: no sound system plays faster, and the ring for a latency
@@ -197,10 +197,11 @@ impl Format {
             return asked;
         };
         let period = (asked.period as u32).clamp(least, most.max(least)) as usize;
-        // The ring holds a whole period of the card and as much to spare
-        // past it as was asked for, so that a callback never empties it.
-        let spare = asked.ahead - asked.period;
-        let ahead = asked.ahead.max(period + spare).div_ceil(crate::BLOCK) * crate::BLOCK;
+        // The ring holds a whole period of the card and a block past it, so
+        // that a callback never empties it: the thread that fills it is
+        // woken by the callback, and has until the next one.
+        let least = (period + crate::BLOCK).div_ceil(crate::BLOCK) * crate::BLOCK;
+        let ahead = asked.ahead.max(least);
         Format {
             period,
             ahead,
@@ -235,6 +236,8 @@ pub struct Stats {
     pub silent: AtomicU64,
     /// The longest run of silence, in frames.
     pub longest: AtomicU64,
+    /// The thread that fills the ring, woken when there is room on it.
+    pub maker: std::sync::OnceLock<std::thread::Thread>,
     /// Set by the engine when it lets the card go: the callback fades what
     /// it plays to silence over [`FADE_SECONDS`], then plays silence.
     pub fade: AtomicBool,
@@ -263,6 +266,7 @@ impl Default for Stats {
             underruns: AtomicU64::new(0),
             silent: AtomicU64::new(0),
             longest: AtomicU64::new(0),
+            maker: Default::default(),
             fade: AtomicBool::new(false),
             faded: AtomicBool::new(false),
             played_out: AtomicBool::new(false),
@@ -330,6 +334,10 @@ impl Feed {
         // Reading the clock makes no memory and takes no lock.
         let now = stats.epoch.elapsed().as_nanos() as u64;
         stats.called_at.store(now, Ordering::Release);
+        // Waking a thread takes no lock and makes no memory either.
+        if let Some(maker) = stats.maker.get() {
+            maker.unpark();
+        }
     }
 
     /// The card is being let go: play what is ready, falling to silence
@@ -462,7 +470,9 @@ pub const ANSWERS_WITHIN: Duration = Duration::from_secs(3);
 
 /// Ask the sound system on a thread of its own, so that one that never
 /// answers holds up nobody.
-fn ask<T: Send + 'static>(what: impl FnOnce() -> Result<T, String> + Send + 'static) -> Asked<T> {
+pub(crate) fn ask<T: Send + 'static>(
+    what: impl FnOnce() -> Result<T, String> + Send + 'static,
+) -> Asked<T> {
     let (tell, told) = mpsc::channel();
     let started = std::thread::Builder::new()
         .name("oj sound system".into())
@@ -477,7 +487,13 @@ fn ask<T: Send + 'static>(what: impl FnOnce() -> Result<T, String> + Send + 'sta
     told
 }
 
-type Asked<T> = mpsc::Receiver<Result<T, String>>;
+pub(crate) type Asked<T> = mpsc::Receiver<Result<T, String>>;
+
+/// How long a look for a device may take before the next is made, after
+/// this many that the sound system did not answer.
+pub(crate) fn patience(unanswered: u32) -> Duration {
+    (ANSWERS_WITHIN * 2).saturating_mul(1 << unanswered.min(4))
+}
 
 /// What was asked of the sound system, once it answers.
 fn answer<T>(asked: &Asked<T>) -> Result<T, String> {
@@ -1168,6 +1184,12 @@ impl Sound {
         Duration::from_secs_f64(frames as f64 / self.format.rate as f64)
     }
 
+    /// Wake the calling thread from now on when the device took some of what
+    /// the ring holds: there is room for more.
+    pub fn wakes_me(&self) {
+        self.stats.maker.get_or_init(std::thread::current);
+    }
+
     /// Whether the ring has room for one more block.
     pub fn room(&self) -> bool {
         self.ring.slots() >= self.block.len()
@@ -1288,7 +1310,7 @@ impl Sound {
                     None => self.look_for(None),
                     // One that never ends is left behind, and asked again
                     // ever more rarely.
-                    Some((_, since)) if since.elapsed() > self.patience() => {
+                    Some((_, since)) if since.elapsed() > patience(self.unanswered) => {
                         self.unanswered += 1;
                         lines.extend(self.away("the sound system does not answer"));
                         self.look_for(None);
@@ -1348,11 +1370,6 @@ impl Sound {
             self.said_at = Some(Instant::now());
         }
         lines
-    }
-
-    /// How long a look for the device may take before the next is made.
-    fn patience(&self) -> Duration {
-        (ANSWERS_WITHIN * 2).saturating_mul(1 << self.unanswered.min(4))
     }
 
     /// Say why the device is still away: once, not every second, and not at
@@ -1652,6 +1669,7 @@ pub(crate) mod card {
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::mpsc::{self, Receiver, Sender};
     use std::sync::Arc;
+    use std::time::Duration;
 
     struct Card {
         name: String,
@@ -1665,7 +1683,7 @@ pub(crate) mod card {
         gone: Arc<AtomicBool>,
         /// When the patch plays on the default output: which device that
         /// was, to notice that the default changed.
-        default: Option<Identity>,
+        default: Option<Followed>,
     }
 
     /// Which device is the default output, cheaply compared: its id, rate
@@ -1673,14 +1691,58 @@ pub(crate) mod card {
     #[derive(PartialEq, Eq)]
     struct Identity(String, u32, u16);
 
-    fn default_identity(host: &cpal::Host) -> Option<Identity> {
-        identity(&host.default_output_device()?)
-    }
-
-    fn identity(device: &cpal::Device) -> Option<Identity> {
-        let config = device.default_output_config().ok()?;
+    fn identity(device: &cpal::Device, input: bool) -> Option<Identity> {
+        let config = match input {
+            true => device.default_input_config().ok()?,
+            false => device.default_output_config().ok()?,
+        };
         let id = device.id().ok()?.to_string();
         Some(Identity(id, config.sample_rate(), config.channels()))
+    }
+
+    /// Whether the default device is still the one it was. The sound system
+    /// is asked once a second on a thread of its own: it can take ten
+    /// milliseconds to answer, which the sound does not wait for.
+    pub(crate) struct Followed(Arc<AtomicBool>);
+
+    impl Followed {
+        /// Watch that the default stays `device`, which is it now.
+        pub(crate) fn watch(device: &cpal::Device, input: bool) -> Followed {
+            let changed = Arc::new(AtomicBool::new(false));
+            // ALSA's default has one name whatever it leads to, and PipeWire
+            // or PulseAudio behind it moves what plays by itself. To ask
+            // opens it anew each time.
+            if cfg!(target_os = "linux") {
+                return Followed(changed);
+            }
+            let Some(was) = identity(device, input) else {
+                return Followed(changed);
+            };
+            let told = Arc::downgrade(&changed);
+            let watch = move || loop {
+                std::thread::sleep(Duration::from_secs(1));
+                let Some(told) = told.upgrade() else { return };
+                let host = cpal::default_host();
+                let now = match input {
+                    true => host.default_input_device(),
+                    false => host.default_output_device(),
+                };
+                let now = now.and_then(|device| identity(&device, input));
+                if now.is_some_and(|now| now != was) {
+                    told.store(true, Ordering::Relaxed);
+                    return;
+                }
+            };
+            // Without the thread the patch plays on where it does.
+            let _ = std::thread::Builder::new()
+                .name("oj default device".into())
+                .spawn(watch);
+            Followed(changed)
+        }
+
+        pub(crate) fn has_changed(&self) -> bool {
+            self.0.load(Ordering::Relaxed)
+        }
     }
 
     /// Whether an error means there is no usable device any more.
@@ -2002,7 +2064,7 @@ pub(crate) mod card {
         };
         // The device it plays on, not whatever is the default by now: a
         // default that changed while it opened is noticed.
-        let default = follows_default.then(|| identity(&device)).flatten();
+        let default = follows_default.then(|| Followed::watch(&device, false));
         Ok(Box::new(Card {
             name,
             device,
@@ -2091,10 +2153,7 @@ pub(crate) mod card {
             if self.gone.load(Ordering::Relaxed) {
                 return true;
             }
-            let Some(was) = &self.default else {
-                return false;
-            };
-            default_identity(&cpal::default_host()).is_some_and(|now| now != *was)
+            self.default.as_ref().is_some_and(Followed::has_changed)
         }
     }
 }
@@ -2646,19 +2705,15 @@ mod tests {
 
     #[test]
     fn a_card_that_takes_longer_periods_gets_a_ring_that_holds_them() {
-        // 3 ms at 48 kHz asks for 32-frame periods and a ring of 192, with
-        // 160 frames to spare past a period.
+        // 3 ms at 48 kHz asks for 32-frame periods and a ring of 192.
         let asked = Format::new(48_000, 2, 3.0);
         assert_eq!((asked.period, asked.ahead), (32, 192));
         let card = Format::for_card(48_000, 2, 3.0, Some((512, 8192)));
         assert_eq!(card.period, 512);
-        assert!(
-            card.ahead >= card.period + (asked.ahead - asked.period),
-            "a ring of {} for periods of {}",
-            card.ahead,
-            card.period
-        );
-        assert_eq!(card.ahead % crate::BLOCK, 0);
+        assert_eq!(card.ahead, 512 + crate::BLOCK);
+        // The shortest a card behind PipeWire gives: a period and a block.
+        let least = Format::for_card(48_000, 2, 1.0, Some((64, 8192)));
+        assert_eq!((least.period, least.ahead), (64, 128));
         // A card that takes what was asked keeps the ring asked for, and
         // one that takes only shorter periods never shrinks it.
         assert_eq!(Format::for_card(48_000, 2, 3.0, Some((16, 4096))), asked);

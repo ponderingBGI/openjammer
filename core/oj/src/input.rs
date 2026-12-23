@@ -42,7 +42,7 @@
 //! is back, a stand-in gives silence on the same clock, so the patch and its
 //! time go on, as on the output side.
 
-use crate::sound::{Format, MIN_RATE, NULL};
+use crate::sound::{ask, patience, Asked, Format, MIN_RATE, NULL};
 use crate::BLOCK;
 use oj_wire::first;
 use std::path::PathBuf;
@@ -132,7 +132,7 @@ impl Catch {
 }
 
 /// Where the sound comes from.
-pub trait Source {
+pub trait Source: Send {
     /// The device's name, as `oj devices` lists it.
     fn name(&self) -> String;
     /// What it takes: its rate, channels and period.
@@ -273,6 +273,10 @@ pub struct Block {
     pub channels: usize,
 }
 
+/// A device that was looked for: it is started, and what it takes is on the
+/// ring.
+type Found = (Box<dyn Source>, rtrb::Consumer<f32>);
+
 /// The engine's end of live sound in: the reading end of the ring, the
 /// device, and how the engine follows the device's clock.
 pub struct Input {
@@ -329,9 +333,15 @@ pub struct Input {
     said_at: Option<Instant>,
     looked_at: Instant,
     last_loss: Option<String>,
-    /// The device asked for could not be opened again after it was lost:
-    /// a stand-in gives silence in its place.
+    /// The device asked for was lost: a stand-in gives silence in its place
+    /// while it is looked for.
     pending: bool,
+    /// The name of the device that is away.
+    gone: String,
+    /// The look for it under way, and since when.
+    look: Option<(Asked<Found>, Instant)>,
+    /// How many looks in a row the sound system did not answer.
+    unanswered: u32,
     /// The device changed without a client asking: it was lost, opened
     /// again or stood in for. Taken by [`Input::take_changed`].
     changed: bool,
@@ -385,6 +395,9 @@ impl Input {
             looked_at: Instant::now(),
             last_loss: None,
             pending: false,
+            gone: String::new(),
+            look: None,
+            unanswered: 0,
             changed: false,
         }
     }
@@ -697,30 +710,36 @@ impl Input {
             .collect();
         if self.looked_at.elapsed() >= Duration::from_secs(1) {
             self.looked_at = Instant::now();
-            if self.pending || self.source.lost() {
-                let name = self.source.name();
-                let line = match self.reopen() {
-                    Ok(()) => {
-                        self.pending = false;
-                        self.changed = true;
-                        format!(
-                            "problem the sound input {name} was lost: it is heard from {} now",
-                            self.source.name()
-                        )
+            if !self.pending && self.source.lost() {
+                (self.gone, self.unanswered) = (self.source.name(), 0);
+                self.last_loss = None;
+                let old = self.stand_in();
+                self.look_for(Some(old));
+            } else if self.pending {
+                match &self.look {
+                    None => self.look_for(None),
+                    // One that never ends is left behind.
+                    Some((_, since)) if since.elapsed() > patience(self.unanswered) => {
+                        self.unanswered += 1;
+                        lines.extend(self.away("the sound system does not answer".into()));
+                        self.look_for(None);
                     }
-                    Err(e) => {
-                        if !self.pending {
-                            self.stand_in();
-                            self.pending = true;
-                            self.changed = true;
-                        }
-                        format!("problem the sound input {name} was lost: {e}")
-                    }
-                };
-                if self.last_loss.as_deref() != Some(line.as_str()) {
-                    lines.push(line.clone());
+                    Some(_) => {}
                 }
-                self.last_loss = Some(line);
+            }
+        }
+        let found = (self.look.as_ref()).and_then(|(asked, _)| asked.try_recv().ok());
+        if let Some(found) = found {
+            (self.look, self.unanswered) = (None, 0);
+            match found {
+                Ok((source, ring)) => {
+                    let _ = self.source.stop();
+                    self.put(source, ring);
+                    (self.pending, self.changed) = (false, true);
+                    let now = self.source.name();
+                    lines.extend(self.away(format!("it is heard from {now} now")));
+                }
+                Err(e) => lines.extend(self.away(e)),
             }
         }
         let dropped = self.stats.dropped.load(Ordering::Relaxed);
@@ -738,46 +757,66 @@ impl Input {
         lines
     }
 
-    /// A new ring for a new source, which the engine primes and measures
-    /// again from the start.
-    fn renew(&mut self, source: Box<dyn Source>) -> Result<(), String> {
-        let _ = self.source.stop();
-        self.source = source;
+    /// Say what became of a device that was lost: once, not every second.
+    fn away(&mut self, what: String) -> Option<String> {
+        let line = format!("problem the sound input {} was lost: {what}", self.gone);
+        let new = self.last_loss.as_deref() != Some(line.as_str());
+        self.last_loss = Some(line.clone());
+        new.then_some(line)
+    }
+
+    /// Hear a source that was started on `ring`, which the engine primes and
+    /// measures from the start. The source before it comes back.
+    fn put(&mut self, source: Box<dyn Source>, ring: rtrb::Consumer<f32>) -> Box<dyn Source> {
+        let was = std::mem::replace(&mut self.source, source);
         self.format = self.source.format();
-        let (ring, catch) = ring(self.format, self.prime, &self.stats);
         self.ring = ring;
         self.here = vec![0.0; self.format.channels];
         self.next = vec![0.0; self.format.channels];
         (self.primed, self.between, self.ratio) = (false, 0.0, 1.0);
         self.landing = false;
         self.look_anew();
-        let started = self.source.start(catch);
-        self.running = started.is_ok();
-        started
+        self.running = true;
+        was
     }
 
-    /// Open the device again after it was lost. One that comes back at
-    /// another rate is refused, since the patch runs at the rate it
-    /// started with.
-    fn reopen(&mut self) -> Result<(), String> {
-        let source = open(&self.settings, self.rate)?;
-        if source.format().rate != self.rate {
-            return Err(format!(
-                "{} came back at {} Hz and the patch runs at {} Hz: serve it again to hear it",
-                source.name(),
-                source.format().rate,
-                self.rate
-            ));
-        }
-        self.renew(source)
+    /// Look for the device that was lost, on a thread of its own: the patch
+    /// plays on whatever the sound system does. `old` is the device as it
+    /// was, let go there first. One that comes back at another rate is
+    /// refused, since the patch runs at the rate it started with.
+    fn look_for(&mut self, old: Option<Box<dyn Source>>) {
+        let (settings, rate, prime) = (self.settings.clone(), self.rate, self.prime);
+        let stats = self.stats.clone();
+        let asked = ask(move || {
+            if let Some(mut old) = old {
+                let _ = old.stop();
+            }
+            let mut source = open(&settings, rate)?;
+            let format = source.format();
+            if format.rate != rate {
+                return Err(format!(
+                    "{} came back at {} Hz and the patch runs at {rate} Hz: serve it again to hear it",
+                    source.name(),
+                    format.rate
+                ));
+            }
+            let (ring, catch) = ring(format, prime, &stats);
+            source.start(catch)?;
+            Ok((source, ring))
+        });
+        self.look = Some((asked, Instant::now()));
     }
 
-    /// Hear silence on a stand-in for a device that could not be opened
-    /// again, on the device's clock, until it is back.
-    fn stand_in(&mut self) {
+    /// Hear silence on a stand-in for a device that is away, on the device's
+    /// clock, until it is back. The device as it was comes back, not
+    /// stopped: that may take the sound system a while.
+    fn stand_in(&mut self) -> Box<dyn Source> {
         let name = format!("{} (away)", self.source.name());
-        let stand_in = Clocked::new(name, self.format, None);
-        let _ = self.renew(Box::new(stand_in));
+        let mut stand_in = Clocked::new(name, self.format, None);
+        let (ring, catch) = ring(self.format, self.prime, &self.stats);
+        let _ = stand_in.start(catch);
+        (self.pending, self.changed) = (true, true);
+        self.put(Box::new(stand_in), ring)
     }
 
     /// What the input was opened with.
@@ -913,7 +952,7 @@ impl Drop for Clocked {
 #[cfg(feature = "cpal")]
 mod card {
     use super::{Catch, Format, Settings, Source};
-    use crate::sound::card::{find, is_device_absent, name_of, named, periods, usable};
+    use crate::sound::card::{find, is_device_absent, name_of, named, periods, usable, Followed};
     use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
     use cpal::{BufferSize, SampleFormat, StreamConfig};
     use oj_wire::first;
@@ -933,16 +972,7 @@ mod card {
         gone: Arc<AtomicBool>,
         /// When the patch hears the default input: which device that was,
         /// to notice that the default changed.
-        default: Option<Identity>,
-    }
-
-    #[derive(PartialEq, Eq)]
-    struct Identity(String, u32, u16);
-
-    fn identity(device: &cpal::Device) -> Option<Identity> {
-        let config = device.default_input_config().ok()?;
-        let id = device.id().ok()?.to_string();
-        Some(Identity(id, config.sample_rate(), config.channels()))
+        default: Option<Followed>,
     }
 
     pub fn devices() -> Vec<String> {
@@ -1016,7 +1046,7 @@ mod card {
             Some(_) => BufferSize::Fixed(format.period as u32),
             None => BufferSize::Default,
         };
-        let default = follows_default.then(|| identity(&device)).flatten();
+        let default = follows_default.then(|| Followed::watch(&device, true));
         Ok(Box::new(Card {
             name,
             device,
@@ -1098,12 +1128,7 @@ mod card {
             if self.gone.load(Ordering::Relaxed) {
                 return true;
             }
-            let Some(was) = &self.default else {
-                return false;
-            };
-            let now = cpal::default_host().default_input_device();
-            now.and_then(|d| identity(&d))
-                .is_some_and(|now| now != *was)
+            self.default.as_ref().is_some_and(Followed::has_changed)
         }
     }
 }
@@ -1236,6 +1261,61 @@ mod tests {
             t += 64.0 * step;
         }
         (input, heard)
+    }
+
+    /// A device that was pulled out, and takes long to be let go.
+    struct Pulled(Format);
+
+    impl Source for Pulled {
+        fn name(&self) -> String {
+            "pulled".into()
+        }
+
+        fn format(&self) -> Format {
+            self.0
+        }
+
+        fn start(&mut self, _: Catch) -> Result<(), String> {
+            Ok(())
+        }
+
+        fn stop(&mut self) -> Result<(), String> {
+            std::thread::sleep(Duration::from_millis(400));
+            Ok(())
+        }
+
+        fn lost(&mut self) -> bool {
+            true
+        }
+    }
+
+    #[test]
+    fn an_input_that_was_lost_is_looked_for_beside_the_sound() {
+        let mut input = Input::new(Box::new(Pulled(Format::new(48_000, 2, 5.0))), 48_000, 64);
+        input.settings = Settings {
+            device: Some(NULL.into()),
+            file: None,
+            latency_ms: 5.0,
+        };
+        input.start().unwrap();
+        let began = Instant::now();
+        let mut longest = Duration::ZERO;
+        let mut said = Vec::new();
+        while said.is_empty() && began.elapsed() < Duration::from_secs(5) {
+            let asked = Instant::now();
+            said = input.news();
+            longest = longest.max(asked.elapsed());
+            if input.pending {
+                assert_eq!(input.name(), "pulled (away)");
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(
+            said,
+            ["problem the sound input pulled was lost: it is heard from null now"]
+        );
+        assert!(longest < Duration::from_millis(200), "{longest:?}");
+        assert!(!input.pending && input.take_changed());
     }
 
     #[test]
@@ -1437,13 +1517,25 @@ mod tests {
         assert!(block.samples.iter().all(|s| *s == 0.0));
     }
 
+    /// The next thing that is said of an input's device.
+    fn heard_of(input: &mut Input) -> Vec<String> {
+        let began = Instant::now();
+        loop {
+            let said = input.news();
+            if !said.is_empty() || began.elapsed() > Duration::from_secs(5) {
+                return said;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
     #[test]
     fn a_device_lost_and_not_found_again_is_stood_in_for_until_it_is() {
         let (mut input, _catch) = hand(1, 1);
         input.looked_at = Instant::now() - Duration::from_secs(2);
         // The test's settings name nothing that opens: a latency of 0.
-        let said = input.news();
-        assert!(said.iter().any(|l| l.contains("was lost")), "{said:?}");
+        let said = heard_of(&mut input);
+        assert!(said[0].contains("was lost"), "{said:?}");
         assert_eq!(input.source.name(), "hand (away)");
         // The stand-in takes silence on the device's clock meanwhile.
         std::thread::sleep(Duration::from_millis(100));
@@ -1454,12 +1546,9 @@ mod tests {
             ..Settings::default()
         };
         input.looked_at = Instant::now() - Duration::from_secs(2);
-        let said = input.news();
+        let said = heard_of(&mut input);
         assert_eq!(input.source.name(), NULL, "{said:?}");
-        assert!(
-            said.iter().any(|l| l.contains("heard from null")),
-            "{said:?}"
-        );
+        assert!(said[0].contains("heard from null"), "{said:?}");
     }
 
     #[test]

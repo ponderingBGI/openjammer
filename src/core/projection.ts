@@ -23,7 +23,7 @@ import { VOICE_FAMILIES, folded, liveFaceOf, panelDraws, panelShows, voiceFamily
 import { hiddenOutputCount } from './shownOutputs';
 import { hiddenInputCount } from './shownInputs';
 import { familyOf, generatorOf, JOB_OUTPUTS, shapeRatio } from './corePictures';
-import { pluginFaceParams } from './corePlugins';
+import { isPluginParam, pluginFaceParams } from './corePlugins';
 import type { Connection, ConnectionType, GraphNode, NodeCategory, NodeDefinition, NodeType, PortDefinition, Position } from '../engine/types';
 import { KNOB_LIMIT, KNOBS_IN_A_ROW, LONG_TABLE } from '../components/params/paramModel';
 import type { ParamDecl } from '../engine/manifest';
@@ -394,7 +394,8 @@ function genericHeight(kind: Kind, wired: Iterable<string> = []): number {
     const params = kind.plugin ? pluginFaceParams(kind, [], {}) : null;
     const drawn = faceInputs(kind, params);
     // Of the others a fresh node hides those its kind shows only once they are of use (`shownInputs.ts`); a wired one shows.
-    const sockets = kind.in.length - drawn.size - hiddenInputCount(kind.id, wired, kind);
+    const more = params ? kind.in.filter((port) => isPluginParam(port) && !params.has(port.name)).length : 0;
+    const sockets = kind.in.length - more - drawn.size - hiddenInputCount(kind.id, wired, kind);
     const face = kind.in.filter((port) => onGenericFace(kind, port, params));
     const dials = (inFold: boolean) => paramsHeight(face.filter((port) => isNumberInput(port) && folded(kind.id, port.name) === inFold).length);
     const triggers = face.filter((port) => port.flow === 'event').length;
@@ -530,9 +531,11 @@ export function nodeSize(model: CoreModel, kindId: string, id?: string, driven?:
     if (kindId === 'picture.file') return { ...PHOTO_CARD };
     const live = liveFaceOf(kind, kindId);
     // The dial panel lays its dials in rows of three, about 78 px each; four stand in one row.
-    const dials = kind ? kind.in.filter(isNumberInput).length : 0;
+    const dials = kind?.plugin ? pluginFaceParams(kind, [], {}).size : kind ? kind.in.filter(isNumberInput).length : 0;
+    // A plugin's few stand in one row.
+    const row = kind?.plugin && dials <= KNOBS_IN_A_ROW ? dials : Math.min(3, dials);
     return {
-        width: Math.max(live?.width ?? 200, dials === 4 ? FOUR_DIALS : 32 + 78 * Math.min(3, dials)),
+        width: Math.max(live?.width ?? 200, dials === 4 ? FOUR_DIALS : 32 + 78 * row),
         height: (kind ? genericHeight(kind, wired) : 120) + (live?.extraHeight ?? 0),
     };
 }
