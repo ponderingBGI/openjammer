@@ -1265,10 +1265,15 @@ export class CoreSession {
     /**
      * {@link toldOf} as the kinds or the inside held now show `what`: the
      * inside of a kind is kept current once read; the kinds are as they were
-     * when last heard. Undefined when not read.
+     * when last heard. Undefined when not read, and for an inside told of
+     * just now by a request that has no answer yet: whose that was, nobody
+     * can say before (see {@link ownTold}).
      */
     readUpTo(what: string): Told | undefined {
-        if (what.startsWith('inside ')) return this.insides.has(what.slice('inside '.length)) ? this.toldOf(what) : undefined;
+        if (what.startsWith('inside ')) {
+            const open = this.waiting[0]?.told?.some((t) => t.what === what);
+            return this.insides.has(what.slice('inside '.length)) && !open ? this.toldOf(what) : undefined;
+        }
         const heard = this.kindsHeard;
         if (!heard) return undefined;
         return this.countOf(heard.at.get(what), heard.all, heard.kindsAll, what);

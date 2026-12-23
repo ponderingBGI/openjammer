@@ -46,6 +46,14 @@ control (`Jack`): under a dial, before the name of a row. The list at the top ho
 as notes and sound. `src/core/faceInputs.ts` says which is which, and the control draws the socket it
 is given (`src/components/Nodes/sockets.ts`).
 
+**What passes a signal on closes behind itself.** Take an effect, chords or an arpeggio off and what
+went into it goes to what heard it (`src/core/passes.ts`). Added, they go on the cable by
+themselves (`playsAtOnce.ts`): an effect behind the sound, what changes notes before the instrument.
+A tuner takes nothing out of the way: it listens beside.
+
+**A dial that chooses says the word.** `C major triad` stands under three dials, not their names
+(`CHOICES` in `liveFaces.ts`); the name is in the hint.
+
 **A dial that a cable turns, turns.** It moves with what the cable brings, its tick in the cable's
 grey. No hand can turn it: pulled at, it gives a little and springs back (`PortDial.tsx`, `Knob`'s
 `driven`). Several wires from one node go into a card as one cable, at one socket, and light the
@@ -72,7 +80,8 @@ the same (`src/core/names.ts`).
 - **The inside is in there.** A card you can go inside has a window with its inside in it, small,
   each card where it stands inside. Going in is one straight zoom into that window; coming out is
   the same way back, and ends at the card you went into.
-- **Three hands on one door:** press the window, press `E`, or pinch into the card. Out again with
+- **Three hands on one door:** press the window, press `E` (on the chosen card, or
+  with none chosen on the one under the pointer), or pinch into the card. Out again with
   `Escape`, the path in the top bar, or a pinch the other way.
 - **Nothing in there?** `E` brings the card itself up to fill the canvas, and `Q` goes back. So a
   MIDI device can be read and turned at full size (`cardRoom.ts`).
@@ -125,9 +134,12 @@ right-click menu. Clips and notes have the same ring, with tools of their own
 - **On the paper, the right button asks there**: the field opens under the hand with all that can
   be added: what was copied, what is added most, then what music begins with (`BEGIN_WITH`,
   `src/core/kindActions.ts`), from the add-ons too. Tools for who builds nodes are found by name only.
-- The same verbs are found by name in that field, and by voice.
+- The same verbs are found by name in that field, and by voice. Words that only point at something may stay in: "mute the
+  drums", "delete this", "quantize selected notes".
 - So is what a hand does to the song all the time (`src/components/Ask/songCommands.ts`): "undo",
-  "play", "metronome", "90 bpm", "import". It is done at once, and no AI is asked.
+  "play", "metronome", "90 bpm", "3/4", "mute drums", "solo bass", "import", "full screen". What is
+  chosen on the timeline answers to "duplicate", "remove", "split", "quantize" and "mute", a chosen
+  card to "rename". It is done at once, and no AI is asked.
 - The projects opened lately and the examples are found there by their names too. In the page there is
   nothing to save, so "save" finds the export.
 - Reduced motion: the ring is there at once.

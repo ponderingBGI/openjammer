@@ -75,6 +75,12 @@ export function CollabControl() {
     const setName = useCorePresence((s) => s.setName);
     const { open, setOpen, rootRef, triggerRef } = usePopover();
     const [draft, setDraft] = useState<string | null>(null);
+    // By its name in the field (`songCommands.ts`).
+    useEffect(() => {
+        const show = () => setOpen(true);
+        window.addEventListener('openjammer:share', show);
+        return () => window.removeEventListener('openjammer:share', show);
+    }, [setOpen]);
 
     const together = active && peers.length > 0;
     const commit = () => {

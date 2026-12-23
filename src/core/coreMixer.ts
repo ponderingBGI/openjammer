@@ -33,6 +33,7 @@
  */
 
 import { songId, type SongNames } from './coreSongNotes';
+import { playedBy } from './passes';
 import { splitRef, type CoreDoc, type Kind } from './protocol';
 import type { Arrangement } from '../song/types';
 import type { CoreSession } from './CoreSession';
@@ -96,7 +97,7 @@ function stripOutputsIn(patch: CoreDoc, wires: Wires, node: string): string[] {
 
 /** The sound outputs a track's sound starts from: the instrument its notes play, and its own recorded sound when that is wired. */
 function soundStarts(patch: CoreDoc, node: string, wires: Wires = readWires(patch)): string[] {
-    const starts = (wires.from.get(`${node}.notes`) ?? []).map(([target]) => target);
+    const starts = playedBy((from) => wires.out.get(from) ?? [], node);
     if (wires.from.has(`${node}.audio`)) starts.push(node);
     return starts;
 }

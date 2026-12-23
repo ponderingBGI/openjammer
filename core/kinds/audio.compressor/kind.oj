@@ -1,0 +1,7 @@
+kind audio.compressor
+in  audio     stream formats=1,2
+in  threshold value default=-18 min=-60 max=0 unit=dB
+in  ratio     value default=4 min=1 max=20 unit=x
+in  attack    value default=0.01 min=0.0001 max=0.2 unit=s
+in  release   value default=0.15 min=0.01 max=2 unit=s
+out audio     stream formats=as:audio fail=bypass

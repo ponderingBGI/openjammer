@@ -1107,6 +1107,8 @@ struct Service {
     held_since: Instant,
     /// The patch changed meanwhile, and what it is now does not play yet.
     owed: bool,
+    /// The song changed meanwhile, and is this now.
+    owed_song: Option<crate::timeline::Song>,
     /// Where a thread that worked for a client off the engine's thread
     /// hands its answer back.
     back: Sender<Said>,
@@ -1664,6 +1666,7 @@ pub fn serve(
         holding: Default::default(),
         held_since: Instant::now(),
         owed: false,
+        owed_song: None,
         unsaid: Vec::new(),
         back,
         gave_way,
@@ -4429,8 +4432,7 @@ impl Service {
                 *known = text;
                 drop(known);
                 let playing = crate::timeline::Song::from_patch(&song);
-                self.stage.player.sandbox.set_song(playing);
-                self.sounds_due = true;
+                self.play_song(playing);
                 if unseen {
                     self.tell_all("song reloaded");
                 }
@@ -4889,8 +4891,7 @@ impl Service {
                     None => {}
                     Some(Ok(song)) => {
                         let song = crate::timeline::Song::from_patch(&song);
-                        self.stage.player.sandbox.set_song(song);
-                        self.sounds_due = true;
+                        self.play_song(song);
                         self.tell_all("song reloaded");
                     }
                     Some(Err(problems)) => {
@@ -5151,7 +5152,21 @@ impl Service {
         }
     }
 
+    /// Play this song from now on, or from when the edit it is part of is whole.
+    fn play_song(&mut self, song: crate::timeline::Song) {
+        if !self.holding.is_empty() {
+            self.owed_song = Some(song);
+            return;
+        }
+        self.owed_song = None;
+        self.stage.player.sandbox.set_song(song);
+        self.sounds_due = true;
+    }
+
     fn play_owed(&mut self) -> Result<(), Vec<String>> {
+        if let Some(song) = self.owed_song.take() {
+            self.play_song(song);
+        }
         if !std::mem::take(&mut self.owed) {
             return Ok(());
         }
@@ -6770,14 +6785,14 @@ impl Service {
         // only the tracks the ops touched are worked out again.
         let playing = match (&changed.touched, unseen) {
             (Some((before, after)), false) => {
-                let mut playing = self.stage.player.sandbox.song().clone();
+                let owed = self.owed_song.take();
+                let mut playing = owed.unwrap_or_else(|| self.stage.player.sandbox.song().clone());
                 playing.update(&song, before, after);
                 playing
             }
             _ => crate::timeline::Song::from_patch(&song),
         };
-        self.stage.player.sandbox.set_song(playing);
-        self.sounds_due = true;
+        self.play_song(playing);
         if unseen {
             self.tell_all("song reloaded");
         }

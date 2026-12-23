@@ -339,6 +339,49 @@ fn an_edit_of_many_lines_plays_at_its_go_and_not_before() {
 }
 
 #[test]
+fn the_song_plays_on_as_it_was_until_an_edit_of_it_is_whole() {
+    let scratch = Scratch::new("hold-song");
+    let patch = scratch.write(
+        "live.oj",
+        "node clock ctl.transport\nnode bass timeline.track\nnode out audio.poly\n\
+         wire clock.beat -> bass.clock\nwire bass.notes -> out.notes\n",
+    );
+    scratch.write(
+        "live.oj.song",
+        "node song song ppq=960\nnode bass track\nnode m0 midi len=960000\n\
+         node m0.n0 note of=\"m0\" at=960 len=950000 key=60\n\
+         node c0 clip track=\"bass\" source=\"m0\" at=0 start=0 len=960000\n",
+    );
+    let _serving = Serving::start(&patch);
+    let mut ann = Client::new(&patch);
+    // Whether the key is held some time on.
+    let held = |ann: &mut Client| {
+        std::thread::sleep(Duration::from_millis(300));
+        let (ok, lines) = ann.ask("watch bass.notes");
+        assert!(ok, "{lines:?}");
+        let said = lines.iter().rfind(|l| l.starts_with("value bass.notes"));
+        said.is_some_and(|line| line.split(' ').any(|word| word == "60"))
+    };
+    let began = std::time::Instant::now();
+    while !held(&mut ann) {
+        assert!(began.elapsed().as_secs() < 10, "it never sounded");
+    }
+    assert!(ann.ask("hold").0);
+    let (ok, undo) = ann.ask("song del c0");
+    assert!(ok, "{undo:?}");
+    assert!(held(&mut ann), "before the edit is whole");
+    for line in undo.iter().filter_map(|line| line.strip_prefix("undo ")) {
+        assert!(ann.ask(&format!("song {line}")).0, "{line}");
+    }
+    assert!(ann.ask("go").0);
+    assert!(held(&mut ann), "after one that changed nothing");
+    assert!(ann.ask("hold").0);
+    assert!(ann.ask("song del c0").0);
+    assert!(ann.ask("go").0);
+    assert!(!held(&mut ann), "after the clip went");
+}
+
+#[test]
 fn an_edit_that_cannot_play_is_refused_at_its_go_and_can_be_taken_back() {
     let scratch = Scratch::new("hold-refused");
     let patch = scratch.write("live.oj", PATCH);

@@ -28,6 +28,7 @@ export const LIVE_FACES: Readonly<Record<string, LiveFace>> = {
     'note.steps': { extraHeight: 190, width: 302 },
     'audio.sample': { extraHeight: 104, width: 240 },
     'audio.in': { extraHeight: 84, width: 258 },
+    'audio.tuner': { extraHeight: 116, width: 258 },
     'audio.recorder': { extraHeight: 190, width: 220 },
     'audio.looper': { extraHeight: 220, width: 304 },
     'picture.out': { extraHeight: 130, width: 224 },
@@ -38,6 +39,12 @@ export const LIVE_FACES: Readonly<Record<string, LiveFace>> = {
     'audio.distortion': { extraHeight: 116, width: 258 },
     'audio.delay': { extraHeight: 116, width: 258 },
     'audio.reverb': { extraHeight: 116, width: 258 },
+    'audio.chorus': { extraHeight: 116, width: 258 },
+    'audio.flanger': { extraHeight: 116, width: 258 },
+    'audio.phaser': { extraHeight: 116, width: 258 },
+    'audio.tremolo': { extraHeight: 116, width: 258 },
+    'audio.compressor': { extraHeight: 116, width: 258 },
+    'audio.duck': { extraHeight: 116, width: 258 },
 };
 
 /** The kinds that are played on their own card, with no keyboard: a drum kit is hit. */
@@ -143,6 +150,7 @@ const PANEL_OUTPUTS: Readonly<Record<string, ReadonlySet<string>>> = {
     'audio.recorder': new Set(['take', 'recording', 'length']),
     'audio.looper': new Set(['state', 'layers', 'position', 'loop']),
     'audio.in': new Set(['peak']),
+    'audio.tuner': new Set(['key', 'cents']),
     'keys.in': new Set(['bend', 'wheel', 'sustain', 'control']),
     'midi.in': new Set(['bend', 'wheel', 'sustain', 'control']),
     'note.steps': new Set(['at']),
@@ -173,6 +181,9 @@ const FOLDED_INPUTS: Readonly<Record<string, ReadonlySet<string>>> = {
     'midi.in': new Set(['channel', 'name']),
     'audio.in': new Set(['channel']),
     'audio.click': new Set(['pitch', 'length']),
+    'audio.tuner': new Set(['a4']),
+    // With a short delay and feedback it is a flanger, which has a card of its own.
+    'audio.chorus': new Set(['delay', 'feedback']),
     'audio.filter': new Set(['mode']),
     'audio.looper': new Set(['length', 'wet', 'dry']),
     // Position and tempo follow the song with no wire.
@@ -204,6 +215,12 @@ const PICTURED_INPUTS: Readonly<Record<string, ReadonlySet<string>>> = {
     'note.steps': new Set(['length']),
     'video.in': new Set(['side']),
     'audio.reverb': new Set(['size', 'damping', 'mix']),
+    'audio.chorus': new Set(['rate', 'depth']),
+    'audio.flanger': new Set(['rate', 'depth']),
+    'audio.phaser': new Set(['rate', 'depth']),
+    'audio.tremolo': new Set(['rate', 'depth']),
+    'audio.compressor': new Set(['threshold', 'ratio', 'attack', 'release']),
+    'audio.duck': new Set(['depth', 'release', 'level']),
     'picture.shape': new Set(['x', 'y', 'turn', 'soft', 'width', 'height', 'back']),
     'picture.text': new Set(['opacity', 'x', 'y', 'width', 'height', 'back']),
 };

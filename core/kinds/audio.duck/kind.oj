@@ -1,0 +1,7 @@
+kind audio.duck
+in  audio   stream formats=1,2
+in  by      stream formats=1,2
+in  depth   value default=0.8 min=0 max=1
+in  release value default=0.25 min=0.02 max=2 unit=s
+in  level   value default=0.1 min=0.001 max=1
+out audio   stream formats=as:audio fail=bypass

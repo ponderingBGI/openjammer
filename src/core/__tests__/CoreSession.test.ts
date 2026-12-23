@@ -109,6 +109,26 @@ describe('CoreSession', () => {
         expect(loaded.mock.calls[0]![0].patch.nodes.get('lfo').sets.get('rate')).toBe('2');
     });
 
+    it('says nothing of who changed a group until its own edit there is answered', async () => {
+        const engine = new FakeEngine();
+        const answer = engine.answer.bind(engine);
+        const set = 'inside group.1 set lp.cutoff 300';
+        // `ok` is held back, as when the answer comes in two pieces.
+        engine.answer = (line) => (line === 'inside group.1' ? ['is node lp audio.lowpass', 'ok'] : line === set ? [set] : answer(line));
+        const session = new CoreSession({ url: 'ws://127.0.0.1:1', word: 'secret', socket: engine.open });
+        await session.connect();
+        await session.readInside('group.1');
+        const { total, others } = session.readUpTo('inside group.1')!;
+        const asked = session.request(set);
+        await settle();
+        expect(session.readUpTo('inside group.1')).toBeUndefined();
+        engine.doors[0]!.say('ok');
+        await asked;
+        expect(session.readUpTo('inside group.1')).toEqual({ total: total + 1, others });
+        engine.doors[0]!.say(set);
+        expect(session.readUpTo('inside group.1')).toEqual({ total: total + 2, others: others + 1 });
+    });
+
     it('has the inside of a group once its places are heard too, with what changed in between', async () => {
         const engine = new FakeEngine();
         const answer = engine.answer.bind(engine);
