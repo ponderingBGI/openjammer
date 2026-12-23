@@ -47,6 +47,8 @@ describe('the log', () => {
         // Written again after a write that was cut short: read once.
         expect(readLog(`${before}b\nk group.1\n${edit}`)).toEqual(readLog(before + edit));
         expect(wholeLog('b\nk group.1\n')).toBe('');
+        // Cut short twice: neither is left.
+        expect(wholeLog(`${before}b\nk group.1\nb\nk group.1\n`)).toBe(before);
     });
 
     it('finds the sounds a group names inside', () => {

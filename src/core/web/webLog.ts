@@ -62,8 +62,9 @@ export function logText(stamped: Stamped): string {
 /** A log without what a write cut short left at its end: half a line, or an edit that was begun and not ended. */
 export function wholeLog(text: string): string {
     const lines = text.slice(0, text.lastIndexOf('\n') + 1);
-    const begun = `\n${lines}`.lastIndexOf('\nb\n');
-    return begun < 0 || lines.indexOf('\ne\n', begun) >= 0 ? lines : lines.slice(0, begun);
+    const from = `\n${lines}`;
+    const begun = from.indexOf('\nb\n', Math.max(0, from.lastIndexOf('\ne\n')));
+    return begun < 0 ? lines : lines.slice(0, begun);
 }
 
 /** Read a log: every whole line of each side, of the song and of the project's kinds, in order. */
