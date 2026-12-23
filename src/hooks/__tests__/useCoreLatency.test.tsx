@@ -56,10 +56,18 @@ describe('a card that drops out', () => {
         const drops = new Drops();
         // What it dropped before it was watched is not counted.
         expect(drops.next(low(4), 0)).toBeNull();
-        expect(drops.next(low(5), 1000)).toBeNull();
-        expect(drops.next(low(5), 2000)).toBeNull();
-        expect(drops.next(low(9), 3000)).toBeNull();
-        expect(drops.next(low(10), 4000)).toBe(20);
+        expect(drops.next(low(5), 11_000)).toBeNull();
+        expect(drops.next(low(5), 12_000)).toBeNull();
+        expect(drops.next(low(9), 13_000)).toBeNull();
+        expect(drops.next(low(10), 14_000)).toBe(20);
+    });
+
+    it('does not count what drops while a set is loaded', () => {
+        const drops = new Drops();
+        for (const n of [0, 1, 2, 3, 4]) expect(drops.next(low(n), n * 1000)).toBeNull();
+        expect(drops.next(low(5), 6000)).toBeNull();
+        expect(drops.next(low(6), 7000)).toBeNull();
+        expect(drops.next(low(7), 8000)).toBe(20);
     });
 
     it('forgets drops far apart, and what another latency dropped', () => {
@@ -72,7 +80,7 @@ describe('a card that drops out', () => {
 
     it('goes no longer than the engine starts with', () => {
         const drops = new Drops();
-        const said = [0, 1, 2, 3].map((n) => drops.next(at(`${QUIET} underruns=${n}`), n * 1000));
+        const said = [0, 1, 2, 3].map((n) => drops.next(at(`${QUIET} underruns=${n}`), n * 6000));
         expect(said).toEqual([null, null, null, null]);
     });
 });
@@ -83,10 +91,10 @@ describe('the latency that finds itself', () => {
         const session = await connectAsPage(engine);
         useCoreLive.setState({ audio: at(`device="PipeWire" ${QUIET}`), audioKnown: true });
         renderHook(() => useCoreLatency());
-        await waitFor(() => expect(latencies(engine)).toEqual(['audio latency 10']));
+        await waitFor(() => expect(latencies(engine)).toEqual(['audio latency 5']));
         act(() => useCoreLive.setState({ audio: at(`device="PipeWire" ${QUIET} played=1`) }));
         await settled();
-        expect(latencies(engine)).toEqual(['audio latency 10']);
+        expect(latencies(engine)).toEqual(['audio latency 5']);
         session.close();
     });
 
@@ -113,15 +121,17 @@ describe('the latency that finds itself', () => {
     it('goes longer when the sound drops out, and begins there the next time', async () => {
         const engine = diagnosticEngine();
         const session = await connectAsPage(engine);
-        const playing = (underruns: number) => at(`latency_ms=10.7 asked_ms=10.0 sounding=yes underruns=${underruns}`);
+        const playing = (underruns: number) => at(`latency_ms=5.3 asked_ms=5.0 sounding=yes underruns=${underruns}`);
         const device = playing(0).device;
         useCoreLive.setState({ audio: playing(0), audioKnown: true });
         renderHook(() => useCoreLatency());
+        const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 10_000);
         for (const n of [1, 2, 3]) act(() => useCoreLive.setState({ audio: playing(n) }));
-        await waitFor(() => expect(latencies(engine)).toEqual(['audio latency 20']));
-        expect(beginsAt(device)).toBe(20);
+        clock.mockRestore();
+        await waitFor(() => expect(latencies(engine)).toEqual(['audio latency 10']));
+        expect(beginsAt(device)).toBe(10);
         // A week later the shortest is tried again.
-        expect(beginsAt(device, Date.now() + 8 * 24 * 60 * 60 * 1000)).toBe(10);
+        expect(beginsAt(device, Date.now() + 8 * 24 * 60 * 60 * 1000)).toBe(5);
         session.close();
     });
 
@@ -150,7 +160,7 @@ describe('the latency that finds itself', () => {
         await settled();
         expect(latencies(engine)).toEqual([]);
         act(() => useCoreAudioSettings.setState({ changing: null }));
-        await waitFor(() => expect(latencies(engine)).toEqual(['audio latency 10']));
+        await waitFor(() => expect(latencies(engine)).toEqual(['audio latency 5']));
         session.close();
     });
 });

@@ -8,15 +8,19 @@ import type { CoreAudio } from '../core/coreLive';
 import type { CoreSession } from '../core/CoreSession';
 
 /** The latencies a sound card is tried at, from the shortest: the next one when it drops out. */
-const STEPS = [LOW_LATENCY_MS, BUFFER_MS.interactive, ENGINE_LATENCY_MS];
+const STEPS = [LOW_LATENCY_MS, 10, BUFFER_MS.interactive, ENGINE_LATENCY_MS];
 
 /** This many moments of silence within this long are a card that cannot keep up; one alone is a hiccup. */
 const DROPS = 3;
 const DROPS_WITHIN_MS = 20_000;
 
+/** What drops out this soon after a card opened, or an engine started, is a set being loaded. */
+const SETTLES_MS = 5_000;
+
 /** How long a longer latency found for a card is kept before the shortest is tried again. */
 const KEPT_MS = 7 * 24 * 60 * 60 * 1000;
-const KEPT = 'oj-latency-found';
+// What was found with the engine of before canari.90 says nothing of this one.
+const KEPT = 'oj-latency-found-2';
 
 type Found = Record<string, { ms: number; at: number }>;
 
@@ -57,6 +61,7 @@ export function mayShorten(audio: CoreAudio, ms: number): boolean {
 export class Drops {
     private of = '';
     private counted = 0;
+    private since = 0;
     private at: number[] = [];
 
     /** The next latency when `audio` shows that this one does not hold, else `null`. */
@@ -64,11 +69,12 @@ export class Drops {
         const of = `${audio.device} ${askedOf(audio)}`;
         if (of !== this.of || audio.underruns < this.counted) {
             // Another card or latency: what it dropped as it opened says nothing.
-            [this.of, this.counted, this.at] = [of, audio.underruns, []];
+            [this.of, this.counted, this.since, this.at] = [of, audio.underruns, now, []];
             return null;
         }
         if (audio.underruns === this.counted) return null;
         this.counted = audio.underruns;
+        if (now - this.since < SETTLES_MS) return null;
         this.at = [...this.at.filter((at) => now - at < DROPS_WITHIN_MS), now];
         if (this.at.length < DROPS) return null;
         this.at = [];

@@ -54,7 +54,7 @@ export const useCoreAudioSettings = create<CoreAudioSettingsState>(() => EMPTY);
 export const ENGINE_LATENCY_MS = 40;
 
 /** What the Low latency toggle asks of the engine, in ms. */
-export const LOW_LATENCY_MS = 10;
+export const LOW_LATENCY_MS = 5;
 
 /** The buffer the engine keeps ahead of the card for each choice, in ms, when Low latency is off. */
 export const BUFFER_MS = { interactive: 20, balanced: ENGINE_LATENCY_MS, playback: 80 } as const;
