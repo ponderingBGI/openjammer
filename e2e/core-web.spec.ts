@@ -526,8 +526,11 @@ test('a keyboard plugged into an empty project is heard at the first key', async
     await send([0x90, 60, 100]);
     await expect.poll(() => loudness(page)).toBeGreaterThan(0.005);
     await send([0x80, 60, 0]);
-    // One undo takes all of it away again.
+    // One undo takes all of it away again, and it stays away.
     await page.keyboard.press('Control+z');
+    await expect(page.locator('[data-canvas-node-root]')).toHaveCount(0);
+    await send([0x90, 60, 100], [0x80, 60, 0]);
+    await page.waitForTimeout(500);
     await expect(page.locator('[data-canvas-node-root]')).toHaveCount(0);
 });
 
@@ -554,6 +557,16 @@ test('a MiniLab 3 looks like itself, and its faders and knobs turn the sound in 
         await expect.poll(() => at('Knob 7')).toBeCloseTo(value / 127, 2);
         await expect.poll(level).toBeCloseTo(value / 127, 1);
     }
+    // Its own arpeggiator repeats two held keys: the screen says so, and stops saying it when it stops.
+    const screen = face.locator('.minilab3__screen');
+    await expect(screen).toHaveText('Arturia');
+    for (let i = 0; i < 4; i++) await send([0x90, 69, 71], [0x80, 69, 0], [0x90, 62, 83], [0x80, 62, 0]);
+    await expect(screen).toHaveText('Arp on');
+    await node(page, 'keys').screenshot({ path: test.info().outputPath('arpeggio.png') });
+    await expect(screen).toHaveText('Arturia');
+    // An octave up, off the keys that are drawn, too.
+    for (let i = 0; i < 5; i++) await send([0x90, 81, 80], [0x80, 81, 0]);
+    await expect(screen).toHaveText('Arp on');
     // Pad 3 of bank B, a pad's second job and the click of the main knob: none is a new control.
     await send([0x99, 46, 100], [0xb0, 107, 127], [0xb0, 118, 127]);
     await expect.poll(() => at('Pad 3')).toBeCloseTo(100 / 127, 2);

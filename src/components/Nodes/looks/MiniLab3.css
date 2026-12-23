@@ -148,6 +148,13 @@
     font-variant-numeric: tabular-nums;
 }
 
+/* What switches the arpeggiator off, on one line. */
+.minilab3__screen.is-arpeggio::after {
+    font-size: 7px;
+    text-transform: none;
+    white-space: nowrap;
+}
+
 /* ---- Its controls. `--at` is where each stands, 0 to 1. ---- */
 
 .device--minilab3 .device__control {
