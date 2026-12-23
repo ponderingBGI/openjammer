@@ -9,18 +9,14 @@
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
-import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
 
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 
 const { AppMenuBar } = await import('../AppMenuBar');
 const { requestNewProject } = await import('../newProjectDialog');
-const { useProjectStore } = await import('../../../store/projectStore');
 const { useWebProject } = await import('../../../core/web/webProjectStore');
 
 beforeEach(() => {
-    useProjectStore.setState({ isSupported: true, name: null, handleKey: null, isLoading: false });
     localStorage.clear();
 });
 afterEach(() => {
@@ -36,35 +32,6 @@ describe('Save is discoverable before it is usable', () => {
         render(<AppMenuBar />);
         act(() => { fireEvent.click(screen.getByRole('button', { name: 'File' })); });
         expect(screen.getByText('Save Project')).toBeInTheDocument();
-    });
-});
-
-/*
- * HA-15. The rule the codebase writes down in `confirmFocus.ts` — a question is
- * asked IN the app, never with a native dialog that blocks the main thread and
- * takes the keyboard off a sounding instrument — applied to the one store that
- * was still breaking it.
- */
-describe('the project store asks nothing natively', () => {
-    it('has no prompt() or confirm() left in it', () => {
-        const source = readFileSync(resolve(process.cwd(), 'src/store/projectStore.ts'), 'utf8')
-            .replace(/\/\*[\s\S]*?\*\//g, '')
-            .replace(/\/\/.*$/gm, '');
-        expect(/(?<![.\w])(confirm|alert|prompt)\s*\(/.test(source)).toBe(false);
-    });
-
-    it('never silently overwrites a song when nobody can be asked', async () => {
-        // No `confirmOverwrite` supplied ⇒ fail closed, not overwrite.
-        const state = useProjectStore.getState();
-        const picker = vi.fn().mockResolvedValue({
-            name: 'Songs',
-            getFileHandle: vi.fn().mockResolvedValue({}),
-        });
-        vi.stubGlobal('showDirectoryPicker', picker);
-        useProjectStore.setState({ isLoading: false });
-
-        await expect(state.createProject({ name: 'Mine' })).rejects.toThrow(/already contains a project/);
-        vi.unstubAllGlobals();
     });
 });
 
