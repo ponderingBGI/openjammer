@@ -3,7 +3,7 @@ import { emptySong } from '../../song/emptySong';
 import { COUNTING_IN } from '../../song/transportFrame';
 import { useArrangementStore } from '../../store/arrangementStore';
 import { inkPlace, noteOf } from '../coreInk';
-import { deviceInfo, nodesHearingInput } from '../coreMidiDevices';
+import { nodesHearingInput } from '../deviceEdits';
 import { docFromLines } from '../protocol';
 
 describe('a note request, read for the ink', () => {
@@ -24,7 +24,7 @@ describe('a note request, read for the ink', () => {
 });
 
 describe('the keyboards that hear an input of the computer', () => {
-    const inputs = [deviceInfo('MiniLab 3 MIDI', 1), deviceInfo('Launchkey', 2)];
+    const inputs = [{ n: 1, name: 'MiniLab 3 MIDI' }, { n: 2, name: 'Launchkey' }];
     const patch = docFromLines(['node low midi.in name="minilab"', 'node high midi.in device=2', 'node all midi.in', 'node ten midi.in channel=10', 'node keys keys.in']);
 
     it('are those with its name or its number, and those that hear every one', () => {

@@ -19,7 +19,7 @@
 
 import { KEYS_KIND, keysModes, newKeysMode, unkeptMode } from './keysModes';
 import { liveFaceOf, panelDraws, panelShows } from './liveFaces';
-import { hiddenOutputCount, shownOutputs } from './coreControllers';
+import { hiddenOutputCount } from './shownOutputs';
 import { hiddenInputCount } from './shownInputs';
 import { familyOf, generatorOf, JOB_OUTPUTS, shapeRatio } from './corePictures';
 import { isPluginParam, PLUGIN_OWN, pluginFaceParams } from './corePlugins';
@@ -189,8 +189,7 @@ export function portsOf(model: CoreModel, id: string): PortDefinition[] {
     const kind = node ? model.kinds.get(node.kind) : undefined;
     if (kind) {
         const inputs = new Set(kind.in.map((port) => port.name));
-        // A `midi.in` shows the knob, fader and pad outputs its map gives or a wire reads.
-        const outputs = shownOutputs(kind.id, kind.out, writtenText(model, id, 'map'), (output) => readsOutput(model, `${id}.${output}`))
+        const outputs = kind.out
             // The Picture card shows a job's busy and progress as its wash and pill: their sockets only once read.
             .filter((port) => !JOB_OUTPUTS.has(port.name) || !generatorOf(kind) || readsOutput(model, `${id}.${port.name}`));
         return [
@@ -211,18 +210,6 @@ export function portsOf(model: CoreModel, id: string): PortDefinition[] {
         ...[...ins].map((name): PortDefinition => ({ id: name, name: title(name), type: 'universal', direction: 'input' })),
         ...[...outs].map((name): PortDefinition => ({ id: outputSocketId(name, ins), name: title(name), type: 'universal', direction: 'output' })),
     ];
-}
-
-/** The text a text input of the patch holds, unquoted, or `''`. */
-function writtenText(model: CoreModel, id: string, port: string): string {
-    const written = model.patch.nodes.get(id)?.sets.get(port);
-    if (!written) return '';
-    try {
-        const value = parseConst(written);
-        return value.type === 'text' ? value.value : '';
-    } catch {
-        return '';
-    }
 }
 
 /** Whether a wire reads an output (`node.output`). */

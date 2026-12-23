@@ -31,6 +31,7 @@ import { useCoreLive } from '../../core/coreLiveStore';
 import { loadBlob, WAV_KINDS, type SampleLoad } from '../../core/coreSamples';
 import { splitRef, type Kind, type KindPort } from '../../core/protocol';
 import { useCoreRuntime } from '../../core/coreRuntime';
+import { turnedBy } from '../../core/coreDevices';
 import { inWebCore } from '../../core/coreSwitch';
 import { readout } from '../../core/readout';
 import { triggerInputs, triggerValue } from '../../core/projection';
@@ -242,15 +243,20 @@ export function CoreFace({ node, manifest, kind }: { node: GraphNode; manifest: 
     const dropped = useCorePlugins((state) => state.dropped[node.id]);
     const sets = session?.patch.nodes.get(node.id)?.sets;
     const faceKey = kind.plugin ? [...pluginFaceParams(kind, sets?.keys() ?? [], driven, pinned, dropped)].join(',') : '';
-    // Driven inputs have no dial: the panel is given them hidden.
+    // What a control of a device turns keeps its dial, which moves with the hand on the device.
+    const owner = useCoreRuntime((state) => state.binding);
+    const turned = new Set(kind.in.filter((port) => driven[port.name] && owner && isNumberInput(port) && turnedBy(owner, node.id, driven[port.name]!)).map((port) => port.name));
+    const turnedKey = [...turned].join(',');
+    // Other driven inputs have no dial: the panel is given them hidden.
     const shown = useMemo<PluginManifest>(
         () => {
             const face = new Set(faceKey.split(','));
-            const hide = (name: string) => name in driven || panelDraws(kind.id, name) || folded(kind.id, name) || deviceInput(kind.id, name) || (kind.plugin && (PLUGIN_OWN.has(name) || !face.has(name)));
+            const byDevice = new Set(turnedKey.split(','));
+            const hide = (name: string) => (name in driven && !byDevice.has(name)) || panelDraws(kind.id, name) || folded(kind.id, name) || deviceInput(kind.id, name) || (kind.plugin && (PLUGIN_OWN.has(name) || !face.has(name)));
             return { ...manifest, params: manifest.params.map((param) => (hide(param.name) ? { ...param, hidden: true } : param)) };
         },
         // eslint-disable-next-line react-hooks/exhaustive-deps -- drivenKey is the content of `driven`
-        [manifest, drivenKey, kind.id, faceKey],
+        [manifest, drivenKey, turnedKey, kind.id, faceKey],
     );
     const more = kind.in.filter((port) => isNumberInput(port) && folded(kind.id, port.name) && !(port.name in driven) && !deviceInput(kind.id, port.name));
     const moreKey = more.map((port) => port.name).join(',');
@@ -258,7 +264,7 @@ export function CoreFace({ node, manifest, kind }: { node: GraphNode; manifest: 
         const names = new Set(moreKey.split(','));
         return { ...manifest, params: manifest.params.map((param) => (names.has(param.name) ? param : { ...param, hidden: true })) };
     }, [manifest, moreKey]);
-    const rows = kind.in.filter((port) => (isTextInput(port) || isColourInput(port)) && !(port.name in driven) && !deviceInput(kind.id, port.name) && !(kind.plugin && PLUGIN_OWN.has(port.name)));
+    const rows = kind.in.filter((port) => (isTextInput(port) || isColourInput(port)) && !(port.name in driven) && !panelDraws(kind.id, port.name) && !deviceInput(kind.id, port.name) && !(kind.plugin && PLUGIN_OWN.has(port.name)));
     // A plugin's state is saved from its panel, not loaded from a file.
     const blobs = kind.in.filter((port) => isBytesInput(port) && !(port.name in driven) && !panelDraws(kind.id, port.name) && !(kind.plugin && port.name === 'state'));
     const rowsOf = (inFold: boolean) => {
@@ -288,7 +294,7 @@ export function CoreFace({ node, manifest, kind }: { node: GraphNode; manifest: 
         {blobs.length > 0 && <div className="core-face__rows" aria-label="Stored bytes">
             {blobs.map((port) => <BlobRow key={port.name} node={node} kind={kind.id} port={port} value={typeof data[port.name] === 'string' ? data[port.name] as string : ''} />)}
         </div>}
-        <CoreDrivenList node={node} kind={kind} />
+        <CoreDrivenList node={node} kind={kind} skip={turned} />
         {kind.plugin && <CorePluginFace node={node} kind={kind} driven={driven} />}
     </div>;
 }

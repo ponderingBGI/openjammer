@@ -8,3 +8,4 @@ publish.workspace = true
 
 [dependencies]
 oj-core = { path = "../oj-core" }
+libm = "0.2.16"
