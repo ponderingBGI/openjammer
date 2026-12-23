@@ -38,6 +38,14 @@ control (`Jack`): under a dial, before the name of a row. The list at the top ho
 as notes and sound. `src/core/faceInputs.ts` says which is which, and the control draws the socket it
 is given (`src/components/Nodes/sockets.ts`).
 
+**What passes a signal on closes behind itself.** Take an effect, chords or an arpeggio off and what
+went into it goes to what heard it (`src/core/passes.ts`). Added, they go on the cable by
+themselves (`playsAtOnce.ts`): an effect behind the sound, what changes notes before the instrument.
+A tuner takes nothing out of the way: it listens beside.
+
+**A dial that chooses says the word.** `C major triad` stands under three dials, not their names
+(`CHOICES` in `liveFaces.ts`); the name is in the hint.
+
 **A dial that a cable turns, turns.** It moves with what the cable brings, its tick in the cable's
 grey. No hand can turn it: pulled at, it gives a little and springs back (`PortDial.tsx`, `Knob`'s
 `driven`). Several wires from one node go into a card as one cable, at one socket, and light the

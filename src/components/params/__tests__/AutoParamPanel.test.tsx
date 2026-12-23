@@ -72,6 +72,15 @@ describe('AutoParamPanel', () => {
         expect(formatParam({ id: 0, name: 'x', min: 0, max: 10, default: 5, stepped: true }, 5)).toBe('5');
     });
 
+    it('says the word a dial chooses, and holds at whole numbers', () => {
+        const scale = { id: 0, name: 'scale', min: 0, max: 1, default: 0, choices: ['major', 'minor'] };
+        expect([formatParam(scale, 0), formatParam(scale, 1)]).toEqual(['major', 'minor']);
+        render(<AutoParamPanel node={makeNode({ scale: 1 })} manifest={{ ...manifest, params: [scale] }} />);
+        const dial = screen.getByRole('slider', { name: 'scale' });
+        expect(dial.getAttribute('aria-valuetext')).toBe('minor');
+        expect(dial.closest('.is-said')).not.toBeNull();
+    });
+
     it('renders one slider per manifest param with its label + default', () => {
         render(<AutoParamPanel node={makeNode({})} manifest={manifest} />);
         const sliders = screen.getAllByRole('slider');

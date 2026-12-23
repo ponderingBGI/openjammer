@@ -32,6 +32,9 @@ function groupParams(params: readonly ParamDecl[]): Array<{ name: string; params
     return [...groups].map(([name, members]) => ({ name: members.length === 1 ? '' : name, params: members }));
 }
 
+/** As long as a word fits under a dial, beside the next one's. */
+const SHORT_WORD = 8;
+
 /**
  * `hints`: a few words for a parameter, by its name, shown on hover of its dial or row.
  * `rows`: always rows, each on one line (name, slider, value), at the width of what
@@ -71,7 +74,7 @@ export function AutoParamPanel({ node, manifest, hints, rows = false }: { node: 
                 defaultValue={param.default}
                 disabled={param.readOnly}
                 format={(next) => formatParam(param, next)}
-                {...(param.choices ? { step: 1 } : {})}
+                {...(param.choices ? { step: 1, says: param.choices.every((word) => word.length <= SHORT_WORD) } : {})}
                 onChange={(raw) => {
                     const next = param.choices ? Math.round(raw) : raw;
                     if (turn) turn(next); else if (Number.isFinite(next)) updateNodeData<NodeData>(node.id, { [param.name]: next, touchedParams: [...touched.filter((id) => id !== param.id), param.id].slice(-4) }); }}
