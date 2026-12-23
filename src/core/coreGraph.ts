@@ -56,11 +56,11 @@ import { attachCoreRemote } from './coreRemote';
 import { OLD_TYPES_AS_PANEL, OLD_TYPES_WITHOUT_KIND } from './faces';
 import { useCoreLibraryPanel } from './coreLibraryPanel';
 import { kindActions } from './kindActions';
+import { corePortName } from './nodeKeys';
 import {
     addNodeLines,
     againLines,
     connectLines,
-    corePortName,
     CORE_PLUGIN_PREFIX,
     dataLines,
     deleteLines,

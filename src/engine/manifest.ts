@@ -61,6 +61,8 @@ export interface ParamDecl {
     valueText?: string;
     /** The unit shown after its value ("s", "Hz"), from a kind's `unit=`. */
     suffix?: string;
+    /** What the name is on a card, where it differs from `name`. */
+    shownAs?: string;
 }
 
 /** Declares a node's port topology (audio + control, in + out) + per-audio-port

@@ -24,6 +24,7 @@ export const KIND_GROUPS: Readonly<Record<string, string>> = {
     text: 'Text',
     colour: 'Colour',
     picture: 'Picture',
+    comfy: 'ComfyUI',
     clap: 'Plugins',
     vst3: 'Plugins',
     au: 'Plugins',
@@ -52,6 +53,9 @@ const rank = (kind: string) => {
     return at < 0 ? order.length : at;
 };
 
+/** A blueprint that comes with ComfyUI: found by its name, so that the word "comfy" finds what the person made. */
+const shipped = (kind: Kind) => Boolean(kind.comfyui && !kind.comfyui.file);
+
 /**
  * One "Add <kind>" action per kind, grouped by prefix and sorted within a group
  * by name. `add` runs with the surface's context (the clicked canvas point).
@@ -67,7 +71,7 @@ export function kindActions(kinds: Iterable<Kind>, add: (kind: string, ctx?: Act
             id: kindActionId(kind.id),
             title: `Add ${kindTitle(kind)}`,
             group,
-            keywords: [kind.id, kindPrefix(kind.id), ...(kind.plugin ? [kind.plugin.name, kind.plugin.vendor, 'plugin'] : []), ...kind.in.map((port) => port.name), ...kind.out.map((port) => port.name), 'add', 'node', 'create'],
+            keywords: [...(shipped(kind) ? [] : [kind.id, kindPrefix(kind.id)]), ...(kind.plugin ? [kind.plugin.name, kind.plugin.vendor, 'plugin'] : []), ...(kind.comfyui && !shipped(kind) ? ['comfyui', 'workflow'] : []), ...kind.in.map((port) => port.name), ...kind.out.map((port) => port.name), 'add', 'node', 'create'],
             targets: ['global', 'canvasPoint', 'selection'],
             surfaces: on(kind) ? ['palette', 'menu'] : ['palette'],
             run: (ctx) => add(kind.id, ctx),

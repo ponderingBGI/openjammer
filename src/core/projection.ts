@@ -29,12 +29,12 @@ import type { ParamDecl } from '../engine/manifest';
 import { AI_MANIFEST_PARAMS_KEY } from '../engine/dynamicRegistry';
 import { getNodeDefinition } from '../engine/registry';
 import { faceData, faceForKind, faceValues, facesForType, kindForFaceData, OLD_TYPES_AS_LIVE_KIND, ownedKeys, type FaceEntry } from './faces';
-import { formatNumber, parseConst, printConst, quoteText, splitRef, type CoreDoc, type Kind, type KindPort } from './protocol';
+import { formatNumber, parseConst, portWords, printConst, quoteText, splitRef, type CoreDoc, type Kind, type KindPort } from './protocol';
 import { backstage, stripsAfter, throughCables } from './backstage';
 import { jointsOf, tidyLines, wireLines } from './joins';
-import { CORE_DRIVEN_KEY, CORE_KIND_KEY, CORE_PLUGIN_PREFIX } from './nodeKeys';
+import { CORE_DRIVEN_KEY, CORE_KIND_KEY, CORE_PLUGIN_PREFIX, corePortName, OUTPUT_SOCKET_SUFFIX } from './nodeKeys';
 
-export { CORE_DRIVEN_KEY, CORE_KIND_KEY, CORE_PLUGIN_PREFIX };
+export { CORE_DRIVEN_KEY, CORE_KIND_KEY, CORE_PLUGIN_PREFIX, corePortName };
 
 /** Which inputs a wire feeds, and from where, for every node at once: one pass over the wires. */
 export function drivenByNode(model: CoreModel): Map<string, Record<string, string>> {
@@ -163,20 +163,7 @@ export function followedOutput(model: CoreModel, id: string, port: KindPort): st
     return found === undefined ? undefined : `${found}.${port.from.slice(at + 1)}`;
 }
 
-/**
- * What the canvas adds to an output's socket id when the kind has an input of
- * the same name (`audio.gain` hears `audio` and makes `audio`). The canvas
- * finds a socket by node and id alone, so two sockets with one id would be one
- * socket to it: a drag from the output would pick up the input's cable. A core
- * name never holds `:`, so the core's own name comes back by {@link corePortName}.
- */
-const OUTPUT_SOCKET_SUFFIX = ':out';
-
-/** The core port name a canvas socket id stands for. */
-export function corePortName(socketId: string): string {
-    return socketId.endsWith(OUTPUT_SOCKET_SUFFIX) ? socketId.slice(0, -OUTPUT_SOCKET_SUFFIX.length) : socketId;
-}
-
+/** The socket an output is on the canvas. */
 function outputSocketId(name: string, inputs: ReadonlySet<string>): string {
     return inputs.has(name) ? `${name}${OUTPUT_SOCKET_SUFFIX}` : name;
 }
@@ -250,7 +237,7 @@ export function kindParams(kind: Kind): ParamDecl[] {
         const min = port.min ?? (port.max !== undefined ? Math.min(port.max - OPEN_RANGE, fallback) : -OPEN_RANGE);
         const max = port.max ?? Math.max(OPEN_RANGE, fallback, min + 1);
         // `valueText` is a plugin's own fixed text, not a format; the unit is shown after the number.
-        return { id: index, name: port.name, min, max, default: Math.min(max, Math.max(min, fallback)), ...(port.unit ? { suffix: port.unit } : {}) };
+        return { id: index, name: port.name, min, max, default: Math.min(max, Math.max(min, fallback)), ...(port.unit ? { suffix: port.unit } : {}), ...(kind.comfyui ? { shownAs: portWords(port.name) } : {}) };
     });
 }
 
@@ -295,6 +282,7 @@ export function kindLabel(kind: string): string {
 
 /** The name a person reads for a kind: a plugin's own name, else {@link kindLabel}. */
 export function kindTitle(kind: Kind): string {
+    if (kind.comfyui?.title) return kind.comfyui.title;
     // A generator is a Picture, named by what a person knows it as (plan decision 3).
     if (!kind.plugin && generatorOf(kind)) return `Picture · ${familyOf(kind.id).name}`;
     return kind.plugin?.name || kindLabel(kind.id);
@@ -323,8 +311,8 @@ export function genericDefinition(kind: Kind): NodeDefinition {
     return {
         type: 'effect',
         category: categoryOf(kind),
-        // On the canvas the card is a Picture; its mark says which generator.
-        name: generatorOf(kind) ? 'Picture' : kindTitle(kind),
+        // On the canvas the card is a Picture; its mark says which generator. A workflow has a name of its own.
+        name: generatorOf(kind) && !kind.comfyui ? 'Picture' : kindTitle(kind),
         description: kind.plugin ? `${kind.plugin.name} by ${kind.plugin.vendor} (${kind.id}, a plugin)` : `${kind.id} (a core kind)`,
         ui: 'auto',
         defaultPorts: [],
