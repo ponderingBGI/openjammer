@@ -166,6 +166,7 @@ export const HINTS = {
     videoHeld: { hint: 'Go on live' },
     videoFrom: { hint: 'Comes from', explain: 'A webcam, or a program that sends its picture, such as OBS.' },
     videoNone: { hint: 'Nothing sends video', explain: 'Plug in a camera, or start the video output of another program.' },
+    videoCamera: { hint: 'No camera', explain: 'Plug one in, and let this page see it.' },
     videoPage: { hint: 'In the desktop app', explain: 'A page reaches no other program.' },
     videoOut: { hint: 'Nothing to send', explain: 'Wire a picture into it. Other programs find it by the name below.' },
     videoName: { hint: 'Its name in other programs' },

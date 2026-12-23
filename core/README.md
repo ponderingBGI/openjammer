@@ -869,12 +869,13 @@ oj tell song.oj audio input default          # or off
 | Linux | PipeWire: every camera, and a camera of our own that OBS and browsers take | works |
 | macOS | Syphon: Resolume, TouchDesigner, OBS, MadMapper and most programs for visuals | works; cameras not yet |
 | Windows | Spout: Resolume, TouchDesigner, OBS with its Spout plugin and most programs for visuals | works on x86-64; cameras not yet |
-| a page | the browser's camera | not yet |
+| a page | the browser's cameras, once the person allows it | works; nothing goes out from a page to other programs |
 
 - **A process a node.** `oj-video` (the crate of that name) speaks to the system; `oj` starts one for each node and hands frames over its standard input and output. A driver that hangs or crashes stops one picture, never the sound, and is started again. The engine takes the newest frame 60 times a second at most and waits for none. It is found through `OJ_VIDEO`, else beside `oj`. Safe Mode starts none.
 - **A build option on Linux.** PipeWire is behind `oj-video`'s `pipewire` feature, off by default because it needs headers: `sudo apt install libpipewire-0.3-dev libclang-dev`, then `cargo build --release -p oj-video --features pipewire`. The installers have it, and `bun native` builds it. Without it the nodes say that there is no live video.
 - **Built in on macOS and Windows.** Their sources are compiled into `oj-video`, so there is nothing to install: Syphon's lie in [`oj-video/vendor`](oj-video/vendor/README.md), Spout's come with the crate `spout2-rs`. Frames go through the processor's memory, not from one graphics card texture to the next, since they come from a pipe and go into one.
 - **Tests.** `cargo test -p oj-video` on macOS and Windows sends a picture from one process to another through Syphon or Spout, and CI runs it there.
+- **In a page** the main thread holds the cameras (`src/core/web/webCameras.ts`), since a browser gives them to nobody else: one stream a camera, shut with its last node. Frames go to the worker that makes the pictures, the next one once the last was taken (`oj-web/src/camera.rs`).
 - **`oj devices`** lists the sources too, each after `video`.
 - **What it costs.** Passing frames on costs next to nothing. Kinds that work on every pixel run beside the sound (see [Pictures beside the sound](#pictures-beside-the-sound)): when they take longer than a frame lasts, fewer frames come, and no sound is lost. Measured on a shared 4-core cloud machine, one `picture.blend` takes 3 ms at 640x360 and 13 ms at 1280x720.
 

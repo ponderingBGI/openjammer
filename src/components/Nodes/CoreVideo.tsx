@@ -51,7 +51,7 @@ export function VideoInPanel({ node, sockets }: { node: GraphNode; sockets?: Rea
     const liveNow = useCoreValue(driven.live ?? null);
     const held = driven.live ? Number(liveNow ?? 0) < 0.5 : Number(data.live ?? 1) < 0.5;
     const from = typeof data.from === 'string' ? data.from : '';
-    const page = inWebCore();
+    const none = inWebCore() ? HINTS.videoCamera : HINTS.videoNone;
     const picture = state.holds === 'picture' ? state.picture : null;
     return <div ref={box} className="core-video" data-core-live-panel="video.in" onMouseDown={(event) => event.stopPropagation()}>
         <div className="core-video__row">
@@ -73,10 +73,10 @@ export function VideoInPanel({ node, sockets }: { node: GraphNode; sockets?: Rea
                         {held && <span className="core-video__held"><StatusPill status="warn">Held</StatusPill></span>}
                     </button>
                 </Hint>
-                : <div className="core-video__frame"><EmptyCue glyph={CAMERA} words={page ? HINTS.videoPage : { ...HINTS.videoNone, hint: away || said || HINTS.videoNone.hint }}>No video</EmptyCue></div>}
+                : <div className="core-video__frame"><EmptyCue glyph={CAMERA} words={{ ...none, hint: away || said || none.hint }}>No video</EmptyCue></div>}
             {sockets && <div className="core-picture-card__sockets">{sockets}</div>}
         </div>
-        {!page && <div className="core-video__row">
+        <div className="core-video__row">
             {source}
             <Hint {...HINTS.videoFrom} describe={false}><div className="core-video__from"><DeviceSelect
                 items={videoItems(names, from)}
@@ -90,7 +90,7 @@ export function VideoInPanel({ node, sockets }: { node: GraphNode; sockets?: Rea
                 ariaLabel={`${node.id} comes from`}
                 disabled={'from' in driven}
             /></div></Hint>
-        </div>}
+        </div>
     </div>;
 }
 

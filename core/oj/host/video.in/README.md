@@ -8,7 +8,7 @@ Live video: a webcam, or the picture another program sends (OBS, Resolume, Touch
 - **`said`** is what comes in (`Integrated Camera 1280x720`), or why nothing does.
 - **When the source goes away** the last frame stays, and the node takes the source again when it is back. It never takes another camera in its place.
 - **Beside the engine.** Each node has a process of its own (`oj-video`) that speaks to the camera, so a driver that hangs or crashes stops one picture and no sound. The engine takes the newest frame 60 times a second at most and never waits for one.
-- **What each system has.** Linux: every camera and video source of PipeWire. macOS: every program that sends with Syphon. Windows: every program that sends with Spout. Cameras are not taken there yet. A page: not yet; the node says so.
+- **What each system has.** Linux: every camera and video source of PipeWire. macOS: every program that sends with Syphon. Windows: every program that sends with Spout. Cameras are not taken there yet. A page: the cameras the browser lets it see, which it asks the person about first.
 - **`oj render`** has no camera: the node gives no picture there.
 
 ```

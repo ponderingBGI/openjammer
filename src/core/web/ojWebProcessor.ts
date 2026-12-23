@@ -79,6 +79,7 @@ type Message =
     | { type: 'restore'; ask: number; patch: string; layout: string; song?: string; own?: string }
     | { type: 'give'; hash: string; bytes: Uint8Array }
     | { type: 'pictures'; port?: MessagePort; why?: string }
+    | { type: 'videos'; names: string[] }
     | { type: 'answered'; ask: number; answer: BlobAnswer }
     | { type: 'decoded'; hash: string; sound?: DecodedSound; why?: string };
 
@@ -158,7 +159,8 @@ class OjWebProcessor extends scope.AudioWorkletProcessor {
         } else if (data.type === 'pictures') {
             if (data.port) this.pictures?.connect(data.port);
             else this.pictures?.ended(data.why ?? 'the browser did not say why');
-        } else if (data.type === 'answered') {
+        } else if (data.type === 'videos') this.hub?.videosAre(data.names);
+        else if (data.type === 'answered') {
             this.asked.get(data.ask)?.(data.answer);
             this.asked.delete(data.ask);
         } else if (data.type === 'restore') {
