@@ -1,12 +1,17 @@
 import type { Page } from '@playwright/test';
 import { expect, test } from './helpers/coreTest';
 import { bootCore, needsPageCore } from './journeys/coreSupport';
+import { keyboardOn } from './helpers/keyboardOn';
 
 /** What a hand does to the song all the time, done by its name in the field (`src/components/Ask/songCommands.ts`). */
 
 needsPageCore();
 
 const pill = (page: Page, name: string) => page.getByRole('group', { name: 'Transport' }).getByRole('button', { name, exact: true });
+
+type Core = { __ojCore: { session: { patch: { nodes: Map<string, { kind: string; sets: Map<string, string> }> } } } };
+/** What the clock of the song is set to. */
+const clock = (page: Page, input: string) => page.evaluate((input) => [...(window as unknown as Core).__ojCore.session.patch.nodes.values()].find(({ kind }) => kind === 'ctl.transport')?.sets.get(input), input);
 
 async function byName(page: Page, words: string, title = words): Promise<void> {
     await page.keyboard.press('ControlOrMeta+k');
@@ -21,8 +26,7 @@ test('the first tempo of a project stays, and the song plays, stops, clicks and 
     await byName(page, '90 bpm', 'Tempo 90');
     await expect(pill(page, 'Tempo 90 BPM')).toBeVisible();
     // The clock the song brings with it, made at the same time, keeps it.
-    type Core = { __ojCore: { session: { patch: { nodes: Map<string, { kind: string; sets: Map<string, string> }> } } } };
-    await expect.poll(() => page.evaluate(() => [...(window as unknown as Core).__ojCore.session.patch.nodes.values()].find(({ kind }) => kind === 'ctl.transport')?.sets.get('bpm'))).toBe('90');
+    await expect.poll(() => clock(page, 'bpm')).toBe('90');
     await expect(pill(page, 'Tempo 90 BPM')).toBeVisible();
 
     await byName(page, 'tempo');
@@ -57,4 +61,77 @@ test('a file is opened by name, as the card that plays it', async ({ page }) => 
     await expect(cards).toHaveCount(before + 1);
     await page.keyboard.press('ControlOrMeta+z');
     await expect(cards).toHaveCount(before);
+});
+
+test('chords go before the instrument by their name, and when they go the cable closes', async ({ page }) => {
+    await bootCore(page, { project: 'example' });
+    type Core = { __ojCore: { session: { patch: { nodes: Map<string, { kind: string }>; wires: Map<string, string> } } } };
+    const patch = () => page.evaluate(() => {
+        const { nodes, wires } = (window as unknown as Core).__ojCore.session.patch;
+        return { kinds: [...nodes].map(([id, { kind }]) => `${id} ${kind}`), wires: [...wires].map(([to, from]) => `${from} > ${to}`) };
+    });
+    await expect(page.locator('[data-core-key]').first()).toBeVisible({ timeout: 30_000 });
+    const before = await patch();
+    const played = before.wires.find((wire) => wire.startsWith('keys.notes > '))!.split(' > ')[1]!;
+
+    await byName(page, 'chords', 'chord');
+    await expect.poll(async () => (await patch()).wires).toEqual(expect.arrayContaining(['keys.notes > chord.notes', `chord.notes > ${played}`]));
+    const chord = page.locator('[data-canvas-node-root="chord"]');
+    await expect(chord).toBeVisible();
+    await page.waitForTimeout(600);
+    await page.screenshot({ path: test.info().outputPath('chords.png') });
+    await expect(chord.getByRole('tab', { name: 'Major' })).toHaveAttribute('aria-selected', 'true');
+
+    await page.keyboard.press('Delete');
+    await expect(chord).toHaveCount(0);
+    await expect.poll(async () => (await patch()).wires.sort()).toEqual([...before.wires].sort());
+    await page.keyboard.press('ControlOrMeta+z');
+    await expect.poll(async () => (await patch()).wires).toEqual(expect.arrayContaining(['keys.notes > chord.notes', `chord.notes > ${played}`]));
+});
+
+test('playing together opens by its name', async ({ page }) => {
+    await bootCore(page, { project: 'example' });
+    await byName(page, 'share');
+    await expect(page.getByRole('dialog', { name: 'Share' })).toBeVisible();
+});
+
+test('a track is muted and the meter set by name, and a card is named and brought up', async ({ page }) => {
+    await bootCore(page, { project: 'example' });
+    // The song begins with its first Play, and its track with it.
+    await byName(page, 'play');
+    await byName(page, 'stop');
+    await byName(page, 'mute synth');
+    await expect(page.getByRole('button', { name: 'Mute Synth' })).toHaveAttribute('aria-pressed', 'true');
+    await byName(page, 'unmute synth');
+    await expect(page.getByRole('button', { name: 'Mute Synth' })).toHaveAttribute('aria-pressed', 'false');
+    await byName(page, '3/4');
+    await expect.poll(() => clock(page, 'per_bar')).toBe('3');
+
+    // With none chosen, E is for the card the pointer is on.
+    const synth = page.locator('[data-canvas-node-root="synth"]');
+    await page.keyboard.press('Escape');
+    const small = (await synth.boundingBox())!;
+    await page.mouse.move(small.x + small.width / 2, small.y + 12);
+    await page.keyboard.press('e');
+    await expect.poll(async () => (await synth.boundingBox())!.width).toBeGreaterThan(small.width * 1.3);
+    await byName(page, 'rename');
+    await page.keyboard.type('Left wall');
+    await page.keyboard.press('Enter');
+    await expect(synth).toContainText('Left wall');
+});
+
+test('what was just kept is what the next words are about, not the card that is chosen', async ({ page }) => {
+    await bootCore(page, { project: 'example' });
+    const cards = page.locator('[data-canvas-node-root]');
+    await page.locator('[data-canvas-node-root="synth"]').click({ position: { x: 60, y: 12 } });
+    const before = await cards.count();
+    await keyboardOn(page);
+    for (const key of ['z', 'c', 'b']) await page.keyboard.press(key, { delay: 80 });
+    await page.keyboard.press('Escape');
+    await page.keyboard.press('Enter');
+    const clips = page.locator('[data-clip-id]');
+    await expect(clips).toHaveCount(1);
+    await byName(page, 'duplicate', 'Duplicate clip');
+    await expect(clips).toHaveCount(2);
+    expect(await cards.count()).toBe(before);
 });

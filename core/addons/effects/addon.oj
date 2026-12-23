@@ -6,6 +6,12 @@ kind  audio.lowpass
 kind  audio.distortion
 kind  audio.delay
 kind  audio.reverb
+kind  audio.chorus
+kind  audio.flanger
+kind  audio.phaser
+kind  audio.tremolo
+kind  audio.compressor
+kind  audio.duck
 kind  audio.convolution
 kind  audio.crossfade
 kind  audio.vocoder

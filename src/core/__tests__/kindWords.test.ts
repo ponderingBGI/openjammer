@@ -5,14 +5,12 @@ import { fittingCommands } from '../../components/Ask/commands';
 import { buildPaletteCtx } from '../../store/actionContext';
 import { _resetForTests, getCommand, registerAll } from '../../store/commandRegistry';
 import { kindActions } from '../kindActions';
-import { instrumentActions } from '../kindWords';
 import type { Kind } from '../protocol';
 import shipped from './fixtures/kinds.json';
 
 const add = vi.fn();
 beforeEach(() => {
-    registerAll(kindActions(shipped as Kind[], () => {}));
-    registerAll(instrumentActions(add));
+    registerAll(kindActions(shipped as Kind[], add));
 });
 afterEach(() => _resetForTests());
 
@@ -24,21 +22,27 @@ const enter = (words: string) => {
 
 describe('the words people have for things', () => {
     it.each([
-        ['piano', 'Piano'], ['rhodes', 'Electric piano'], ['organ', 'Pipe organ'], ['guitar', 'Electric guitar'], ['ukulele', 'Nylon guitar'], ['bass', 'Bass'], ['upright bass', 'Double bass'],
+        ['piano', 'Piano'], ['rhodes', 'Electric piano'], ['organ', 'Organ'], ['hammond', 'Organ'], ['church organ', 'Pipe organ'], ['guitar', 'Electric guitar'], ['ukulele', 'Nylon guitar'], ['bass', 'Bass'], ['upright bass', 'Double bass'],
         ['violin', 'Violin'], ['cello', 'Strings'], ['viola', 'Strings'], ['choir', 'Strings'], ['trumpet', 'Trumpet'], ['trombone', 'Brass'], ['tuba', 'Brass'], ['horn', 'French horn'],
         ['sax', 'Saxophone'], ['bassoon', 'Saxophone'], ['flute', 'Flute'], ['xylophone', 'Marimba'], ['celesta', 'Glockenspiel'], ['music box', 'Glockenspiel'], ['vibes', 'Vibraphone'],
-        ['drums', 'Drums'], ['kick', 'Drums'], ['808', 'Drums'], ['percussion', 'Drums'], ['lead', 'Lead'], ['pad', 'Pad'], ['strings', 'Strings'],
+        ['drums', 'Drums'], ['kick', 'Drums'], ['808', 'Drum machine'], ['synth bass', 'Synth bass'], ['percussion', 'Drums'], ['lead', 'Lead'], ['pad', 'Pad'], ['strings', 'Strings'],
         ['mic', 'Microphone'], ['microphone', 'Microphone'], ['sound in', 'Microphone'], ['speaker', 'Speaker'], ['echo', 'Delay'], ['eq', 'Filter'], ['volume', 'Gain'],
         ['tempo', 'Transport'], ['sequencer', 'Steps'], ['arpeggiator', 'Arp'], ['hum', 'Sing'], ['keys', 'Keys'], ['synth', 'Synth'], ['reverb', 'Reverb'],
     ])('%s is %s', (words, title) => expect(enter(words)).toBe(title));
 
-    it('offers a recording for an instrument, each once, and nothing drawn that is recorded', () => {
-        for (const words of ['piano', 'drums', 'violin', 'bass', 'strings', 'instrument', 'voice']) {
+    it('offers each instrument once, and nothing of an older song', () => {
+        for (const words of ['piano', 'drums', 'violin', 'bass', 'strings', 'instrument', 'voice', 'synth', 'organ']) {
             const offered = fittingCommands(words, buildPaletteCtx()).map(({ action }) => action);
             expect(new Set(offered.map(({ title }) => title)).size, words).toBe(offered.length);
-            expect(offered.map(({ id }) => id).filter((id) => /audio\.(voice|drums)$/.test(id)), words).toEqual([]);
+            expect(offered.map(({ id }) => id).filter((id) => /audio\.(voice|drums|poly)$/.test(id)), words).toEqual([]);
         }
         expect(fittingCommands('piano', buildPaletteCtx()).map(({ action }) => action.title).slice(0, 2)).toEqual(['Add Piano', 'Add Electric piano']);
+    });
+
+    it('offers a guitar to play first, then to tune one', () => {
+        const ways = fittingCommands('guitar', buildPaletteCtx()).map(({ action }) => action.title);
+        expect(ways[0]).toMatch(/guitar$/);
+        expect(ways).toContain('Add Tuner');
     });
 
     it('finds what an input is made for, not every instrument that has it', () => {
@@ -46,8 +50,8 @@ describe('the words people have for things', () => {
         expect(fittingCommands('attack', buildPaletteCtx()).map(({ action }) => action.group)).not.toContain('Instruments');
     });
 
-    it('adds a synth as the drawn voice it is', () => {
+    it('adds a synth', () => {
         getCommand(fittingCommands('pad', buildPaletteCtx())[0]!.action.id)!.run();
-        expect(add).toHaveBeenCalledWith(expect.objectContaining({ kind: 'audio.voice', sets: { family: 13 } }), undefined);
+        expect(add).toHaveBeenCalledWith('instrument.synth-pad', undefined);
     });
 });

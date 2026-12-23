@@ -1,5 +1,5 @@
 /**
- * The card of `instrument.drums` and `audio.drums`: a kit seen from above that is played by hitting it
+ * The card of a drum kit (`instrument.drums`, `instrument.drum-machine`, `audio.drums`): a kit seen from above that is played by hitting it
  * (`kit.ts`). It is louder in the middle, a snare has its rim, a hi-hat is open
  * at its edge and a ride has its bell, and a hand that slides over the kit
  * strikes what it comes to. What the keys, the song or a cable plays is seen on

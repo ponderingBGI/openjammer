@@ -17,7 +17,7 @@ import { CoreValueHub } from '../coreValues';
 import { downstreamJobs, isWorkerJob } from '../coreConfirm';
 import { _forgetJobsForTests, jobsOf, parseJobNews, readMaking } from '../coreJobs';
 import { CORE_PLUGIN_PREFIX, emptyOverlay, genericDefinition, projectGraph, type CoreModel } from '../projection';
-import { docFromLines, type Kind } from '../protocol';
+import { applyOp, docFromLines, type Kind } from '../protocol';
 import shipped from './fixtures/kinds.json';
 
 const GROUP: Kind = { id: 'group.box', dir: '/song/kinds/group.box', patch: true, in: [{ name: 'prompt', flow: 'value', type: 'text' }], out: [] };
@@ -138,6 +138,15 @@ describe('what a press reaches', () => {
         expect(downstreamJobs(session, 'deep/mid/words')).toEqual(['farther']);
         // Nothing the words give reaches the job beside them inside.
         expect(downstreamJobs(session, 'outer/side')).toEqual(['outer/side']);
+    });
+
+    it('follows a cable taken out and put back', () => {
+        const [to, from] = [...session.patch.wires].find(([to]) => to.startsWith('one.'))!;
+        const before = downstreamJobs(session, 'words');
+        applyOp(session.patch, { op: 'unwire', to });
+        expect(downstreamJobs(session, 'words')).not.toContain('one');
+        applyOp(session.patch, { op: 'wire', from, to });
+        expect(new Set(downstreamJobs(session, 'words'))).toEqual(new Set(before));
     });
 
     it('reads the answer line by line: its own node first, else the first it reached, else nothing to make', () => {

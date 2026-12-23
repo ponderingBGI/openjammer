@@ -85,10 +85,10 @@ describe('a MIDI file let go on the timeline', () => {
 
     it('is played by recordings, and by a synth where it asks for one', () => {
         const played = (program: number, pitch = 72, drums = false) => instrumentOf({ drums, program, notes: [{ tick: 0, durTick: 1, pitch, vel: 1 }] });
-        expect([0, 4, 25, 33, 40, 52, 56, 73, 81, 89, 127].map((program) => played(program).name)).toEqual([
-            'Piano', 'Electric piano', 'Acoustic guitar', 'Bass', 'Violin', 'Strings', 'Trumpet', 'Flute', 'Lead', 'Pad', 'Drums',
+        expect([0, 4, 25, 33, 40, 52, 56, 73, 81, 89, 118, 127].map((program) => played(program).name)).toEqual([
+            'Piano', 'Electric piano', 'Acoustic guitar', 'Bass', 'Violin', 'Strings', 'Trumpet', 'Flute', 'Lead', 'Pad', 'Drum machine', 'Drums',
         ]);
-        expect([played(0).voice, played(81).voice, played(0, 36, true).voice]).toEqual(['instrument.piano', 'audio.voice family=12', 'instrument.drums']);
+        expect([played(0).voice, played(81).voice, played(0, 36, true).voice]).toEqual(['instrument.piano', 'instrument.synth-lead', 'instrument.drums']);
     });
 
     it('has a sound for every note a part plays, by the octave if need be', () => {

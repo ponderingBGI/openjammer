@@ -1,6 +1,6 @@
 /**
  * The core in a page: `oj-web`'s exports, and the kinds' modules, driven as
- * `core/README.md` ("In the browser") says. It knows nothing of the line
+ * `core/docs/browser.md` ("In the browser") says. It knows nothing of the line
  * protocol a client speaks (`webDoor.ts` does) nor of where it runs: the
  * AudioWorklet (`ojWebProcessor.ts`) and the tests both use it.
  *

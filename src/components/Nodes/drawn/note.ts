@@ -46,6 +46,18 @@ interface Note {
 
 const TONES = 8;
 
+/** An organ speaks at once and stops at once: how loud it is is all there is to turn. */
+function pipeOf(tones: readonly number[]): Drawing {
+    const { pose, paths, beads: [peak] } = noteOf({ attack: 1, release: 1, level: LOUDEST, tones: () => tones });
+    const { x: _, ...loud } = peak!;
+    return {
+        ports: ['level'],
+        pose: ({ level }) => pose({ level: level!, attack: 0.004, release: 0.004 }),
+        paths,
+        beads: [{ ...loud, reads: ({ level }) => percent(level!) }],
+    };
+}
+
 /** A wave that is as high at each place as `highAt` says, and the room it takes. */
 function outlined(from: number, to: number, highAt: (place: number) => number, high: number, loudest: number, parts: readonly number[], sound: Sound | undefined): Paths {
     const along = (t: number) => from + t * (to - from);
@@ -179,8 +191,8 @@ export const INSTRUMENTS: Readonly<Record<string, Drawing>> = {
     'audio.poly': noteOf({ attack: 5, release: 10, level: 1, tones: () => SAW }),
     'audio.voice': { ...voice, ports: [...voice.ports, 'family'] },
     'audio.string': string,
-    // A recording by the wave of its family: what it is made of is in the sound, which is drawn while it plays.
+    // An instrument by the wave of its family: what it is made of is in the sound, which is drawn while it plays.
     ...Object.fromEntries(RECORDED.filter(({ kind }) => !PLAYED_BY_HAND.has(kind)).map(({ kind, family, dies }) => [
-        kind, noteOf({ attack: 10, release: 20, level: LOUDEST, ends: percent, dies, tones: () => VOICE_TONES[family]! }),
+        kind, kind === 'instrument.organ' ? pipeOf(VOICE_TONES[family]!) : noteOf({ attack: 10, release: 20, level: LOUDEST, ends: percent, dies, tones: () => VOICE_TONES[family]! }),
     ])),
 };

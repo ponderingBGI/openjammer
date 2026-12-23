@@ -20,7 +20,7 @@
 import { KEYS_KIND, keysModes, newKeysMode, unkeptMode } from './keysModes';
 import { faceInputs, onGenericFace } from './faceInputs';
 import { VOICE_FAMILIES, folded, isSocketOnly, liveFaceOf, panelShows, voiceFamilyOf } from './liveFaces';
-import { DRUM_KIT, RECORDED, recordedOf, type Choice } from './recorded';
+import { DRUM_KITS, RECORDED, recordedOf, type Choice } from './recorded';
 import { hiddenOutputCount } from './shownOutputs';
 import { hiddenInputCount } from './shownInputs';
 import { familyOf, generatorOf, JOB_OUTPUTS, shapeRatio } from './corePictures';
@@ -139,7 +139,7 @@ export function triggerInputs(kind: Kind): KindPort[] {
 /**
  * The output an input follows without a wire, as `node.port`: an input whose
  * kind says `from=<kind>.<output>`, with nothing wired or set into it, in a
- * patch with exactly one node of that kind (`core/README.md`, "Ports"). With
+ * patch with exactly one node of that kind (`core/docs/kinds.md`, "Ports"). With
  * none it is as an unwired input; with two or more it must be wired.
  */
 function followedOutput(model: CoreModel, id: string, port: KindPort): string | undefined {
@@ -281,6 +281,9 @@ const KIND_NAMES: Readonly<Record<string, string>> = {
     'audio.voice': 'Synth keys',
     'audio.poly': 'Synth',
     'audio.string': 'Plucked string',
+    'audio.synth': 'Synthesizer',
+    'audio.organ': 'Drawbar organ',
+    'audio.drummachine': 'Drum synth',
     'audio.soundfont': 'SoundFont',
     'audio.multiply': 'Ring mod',
     'audio.subtract': 'Subtract sound',
@@ -485,7 +488,7 @@ const DRAWN_FACES: Partial<Record<NodeType, { width: number; height: number }>> 
 };
 
 /** The cards that are taller than the others until they are opened. */
-const TALL_AT_REST: Record<string, number> = { 'audio.looper': 266, 'audio.sample': 300, 'audio.sampler': 350, 'ctl.transport': 552, 'colour.mix': 278, 'audio.drums': 277, [DRUM_KIT.kind]: 277, 'text.lyrics': 379 };
+const TALL_AT_REST: Record<string, number> = { 'audio.looper': 266, 'audio.sample': 300, 'audio.sampler': 350, 'ctl.transport': 552, 'colour.mix': 278, 'audio.drums': 277, ...Object.fromEntries([...DRUM_KITS].map((kit) => [kit, 277])), 'text.lyrics': 379 };
 /** The cards that are wider than their dials, for the words on them. */
 const WIDE_AT_REST: Record<string, number> = { 'text.join': 304, 'ctl.print': 291, 'note.range': 277 };
 

@@ -314,15 +314,15 @@ describe('the picker', () => {
         expect(useHistoryStore.getState().cursor).toBe(1);
     });
 
-    it('turns from a recording to the next, and to a synth by its family', async () => {
+    it('turns from one instrument to the next', async () => {
         const { engine } = await served(['node v instrument.piano']);
         render(<CoreLivePanel kind="instrument.piano" node={node('v')} />);
         fireEvent.click(screen.getByRole('button', { name: 'Piano: play Electric piano instead' }));
         await settle();
         expect(engine.patch.nodes.get('v')!.kind).toBe('instrument.electric-piano');
-        fireEvent.click(screen.getByRole('button', { name: /: play Pad instead$/ }));
+        fireEvent.click(screen.getByRole('button', { name: /: play Synth strings instead$/ }));
         await settle();
-        expect([engine.patch.nodes.get('v')!.kind, set(engine, 'v.family')]).toEqual(['audio.voice', '13']);
+        expect(engine.patch.nodes.get('v')!.kind).toBe('instrument.synth-strings');
     });
 
     it('sets a SoundFont\'s bank and preset in one edit, and names what it plays', async () => {

@@ -2,7 +2,7 @@
  * Saving and making are two things. Every change is sent at once (autosave),
  * and sending never runs a worker's job. Only a confirm does: `make <node>`
  * at a node, which the engine flows downstream to every worker's job the node
- * feeds, itself included (`core/README.md`, Jobs). Enter in a field of a node
+ * feeds, itself included (`core/docs/jobs.md`, Jobs). Enter in a field of a node
  * is that confirm (`confirmAt`), and a node with a job downstream that waits
  * for a press shows one small Make control (`useBehindDownstream`).
  *
@@ -12,7 +12,7 @@
  */
 
 import { useCallback, useMemo, useSyncExternalStore } from 'react';
-import type { CoreDoc, Kind } from './protocol';
+import { readersOf, type CoreDoc, type Kind } from './protocol';
 import type { CoreInside } from './CoreSession';
 import type { CoreGraphBinding } from './coreGraph';
 import { jobsOf, type CoreJobs } from './coreJobs';
@@ -59,17 +59,6 @@ function jobsInside(session: ConfirmSession, kind: string, prefix: string, found
 /** The node of a port (`node.port`). */
 const nodeOf = (port: string) => port.slice(0, port.lastIndexOf('.'));
 
-/** Who reads each node's outputs at one level, by output (`node.port`): a wire is keyed by the input it leads to. */
-function readersOf(doc: CoreDoc): Map<string, string[]> {
-    const readers = new Map<string, string[]>();
-    for (const [input, from] of doc.wires) {
-        let list = readers.get(from);
-        if (!list) readers.set(from, (list = []));
-        list.push(nodeOf(input));
-    }
-    return readers;
-}
-
 /**
  * The worker's jobs a press at `nodeId` reaches: the node itself when it is
  * one, and every one its outputs lead to through any nodes between: at its
@@ -80,18 +69,11 @@ function readersOf(doc: CoreDoc): Map<string, string[]> {
 export function downstreamJobs(session: ConfirmSession, nodeId: string): string[] {
     const { holder: startHolder, local: startLocal } = splitStoreId(nodeId);
     if (!levelDoc(session, startHolder)?.nodes.has(startLocal)) return [];
-    const levels = new Map<string | null, { doc: CoreDoc; readers: Map<string, string[]> } | null>();
-    const level = (holder: string | null) => {
-        if (!levels.has(holder)) {
-            const doc = levelDoc(session, holder);
-            levels.set(holder, doc ? { doc, readers: readersOf(doc) } : null);
-        }
-        return levels.get(holder) ?? null;
-    };
+    const level = (holder: string | null) => levelDoc(session, holder);
     /** The outputs of the group a level is inside, by what each leads to inside it (`node.port`). */
     const exposed = (holder: string) => {
         const { holder: outer, local: group } = splitStoreId(holder);
-        const kindId = level(outer)?.doc.nodes.get(group)?.kind;
+        const kindId = level(outer)?.nodes.get(group)?.kind;
         const outs = (kindId ? session.kinds.get(kindId)?.out : undefined) ?? [];
         return { outer, group, outs };
     };
@@ -107,7 +89,8 @@ export function downstreamJobs(session: ConfirmSession, nodeId: string): string[
     // through each output of the group around it that it is, out to the level above.
     const follow = (holder: string | null, output: string) => {
         const prefix = holder === null ? '' : `${holder}/`;
-        for (const reader of level(holder)?.readers.get(output) ?? []) reach(`${prefix}${reader}`);
+        const doc = level(holder);
+        for (const reader of (doc && readersOf(doc).get(nodeOf(output))?.get(output)) ?? []) reach(`${prefix}${reader}`);
         if (holder === null) return;
         const { outer, group, outs } = exposed(holder);
         for (const port of outs) {
@@ -120,11 +103,11 @@ export function downstreamJobs(session: ConfirmSession, nodeId: string): string[
         const here = level(holder);
         if (!here) continue;
         const prefix = holder === null ? '' : `${holder}/`;
-        const kindId = here.doc.nodes.get(local)?.kind;
+        const kindId = here.nodes.get(local)?.kind;
         const kind = kindId ? session.kinds.get(kindId) : undefined;
         if (isWorkerJob(kind)) found.push(id);
         else if (kind?.patch && kindId) jobsInside(session, kindId, `${prefix}${local}/`, found);
-        const outputs = new Set([...here.readers.keys()].filter((from) => nodeOf(from) === local));
+        const outputs = new Set(readersOf(here).get(local)?.keys());
         if (holder !== null) {
             for (const port of exposed(holder).outs) {
                 for (const to of port.inside ?? []) if (nodeOf(to) === local) outputs.add(to);
@@ -161,16 +144,22 @@ const nothing = () => () => {};
  */
 export function useBehindDownstream(nodeId: string): boolean {
     const binding = useCoreRuntime((state) => state.binding);
-    // The wires as the projection shows them: a change of them changes what is downstream.
-    const wires = useGraphStore((state) => state.connections);
-    // So does an inside read since (its nodes come, and maybe no wire): a group's jobs are then known.
-    const nodeCount = useGraphStore((state) => state.nodes?.size ?? 0);
-    const insidesRead = binding?.session.insides?.size ?? 0;
-    const below = useMemo(
-        () => (binding ? downstreamJobs(binding.session, nodeId) : []),
-        // eslint-disable-next-line react-hooks/exhaustive-deps -- the wires, the nodes and the insides read say when to read again
-        [binding, nodeId, wires, nodeCount, insidesRead],
-    );
+    // Read again when the wires the projection shows change, and when an inside was read since (its nodes come,
+    // and maybe no wire): a group's jobs are then known. The card is drawn again only when the answer is another.
+    const below = useGraphStore(useMemo(() => {
+        let read: unknown[] = [];
+        let jobs: string[] = [];
+        return (state) => {
+            if (!binding) return jobs;
+            const from = [state.connections, state.nodes?.size, binding.session.insides?.size];
+            if (from.some((part, i) => part !== read[i])) {
+                read = from;
+                const now = downstreamJobs(binding.session, nodeId);
+                if (now.join() !== jobs.join()) jobs = now;
+            }
+            return jobs;
+        };
+    }, [binding, nodeId]));
     // A node that feeds no worker's job never needs the board: most faces ask nothing.
     const feeds = below.length > 0;
     const jobs: CoreJobs | null = useMemo(() => (binding && feeds ? jobsOf(binding.session) : null), [binding, feeds]);

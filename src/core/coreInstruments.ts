@@ -2,8 +2,8 @@
  * The Instrument card's picker on the core: what it lists, and what a row
  * makes of the node.
  *
- * - A recorded instrument, and a card that plays a drawn one (`audio.voice`,
- *   `audio.drums`), choose among the recorded instruments and the synths
+ * - An instrument, and a card of an older song that plays a drawn one
+ *   (`audio.voice`, `audio.drums`), choose among the instruments that ship
  *   (`recorded.ts`): a row is a kind and what is set on it.
  * - `audio.soundfont` plays a preset of a SoundFont. The catalogue's General
  *   MIDI instruments are the 128 programs of bank 0 in order, so an
@@ -14,7 +14,7 @@
 
 import type { InstrumentCategory } from '../audio/instrumentCatalog';
 import { VOICE_FAMILIES, voiceFamilyOf } from './liveFaces';
-import { GM_PROGRAMS, RECORDED, RECORDED_FAMILIES, recordedOf, SYNTHS, VOICE, wordsOf, type Choice } from './recorded';
+import { DRUM_KITS, GM_PROGRAMS, RECORDED, RECORDED_FAMILIES, recordedOf, VOICE, wordsOf, type Choice } from './recorded';
 
 /** One row of the picker: what it says and what choosing it sets. */
 export interface PickerRow {
@@ -40,9 +40,9 @@ const matches = (query: string, ...texts: string[]) => {
     return words.every((word) => hay.includes(word));
 };
 
-/** The picker of an instrument: the recorded ones by family, then the synths, found by any name people have for them. */
+/** The picker of an instrument: by family, found by any name people have for them. */
 export function instrumentRows(query: string): PickerGroup[] {
-    return [...RECORDED_FAMILIES, { label: 'Synths', choices: SYNTHS }].flatMap(({ label, choices }) => {
+    return RECORDED_FAMILIES.flatMap(({ label, choices }) => {
         const rows = choices
             .filter((choice) => !query.trim() || matches(query, ...wordsOf(choice)))
             .map((choice): PickerRow => ({ key: choice.name, label: choice.name, sets: choice.sets, choice }));
@@ -50,26 +50,21 @@ export function instrumentRows(query: string): PickerGroup[] {
     });
 }
 
-/** Which row of the picker a node is, by its kind and its `family`; a drawn voice that is recorded now is none. */
-export function choiceOf(kind: string, family = 0): Choice | undefined {
-    return recordedOf(kind) ?? (kind === VOICE ? SYNTHS.find(({ sets }) => sets.family === voiceFamilyOf(family)) : undefined);
-}
-
 /** What an instrument is called by what it plays. */
 export const instrumentName = (kind: string, family = 0): string => recordedOf(kind)?.name ?? (kind === VOICE ? VOICE_FAMILIES[voiceFamilyOf(family)]! : 'Drums');
 
-/** What is turned through on a card's picture: all but the drums, whose card has none. */
-const ROUND: readonly Choice[] = [...RECORDED.filter(({ name }) => name !== 'Drums'), ...SYNTHS];
+/** What is turned through on a card's picture: all but the kits, whose cards have none. */
+const ROUND: readonly Choice[] = RECORDED.filter(({ kind }) => !DRUM_KITS.has(kind));
 
-/** The recorded instrument nearest to each family of `audio.voice`, but for the synths. */
+/** The instrument nearest to each family of `audio.voice`. */
 const NEAREST: readonly string[] = [
-    'Piano', 'Piano', 'Electric piano', 'Pipe organ', 'Marimba', 'Tubular bells', 'Acoustic guitar', 'Bass',
+    'Synth', 'Piano', 'Electric piano', 'Organ', 'Marimba', 'Tubular bells', 'Acoustic guitar', 'Bass',
     'Strings', 'Brass', 'Saxophone', 'Flute', 'Lead', 'Pad', 'Marimba', 'Kalimba',
 ];
 
-/** The instrument after this one, or before it. A drawn voice goes on to the recording nearest to it. */
+/** The instrument after this one, or before it. A drawn voice goes on to the one nearest to it. */
 export function turned(kind: string, family: number, by: 1 | -1): Choice {
-    const now = choiceOf(kind, family);
+    const now = recordedOf(kind);
     const at = ROUND.findIndex(({ name }) => name === (now?.name ?? NEAREST[voiceFamilyOf(family)]));
     // One that is drawn stands just before what is nearest to it.
     return ROUND[(at + (now || by < 0 ? by : 0) + ROUND.length) % ROUND.length]!;

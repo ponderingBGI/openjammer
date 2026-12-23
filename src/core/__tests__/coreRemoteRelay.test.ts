@@ -36,7 +36,7 @@ const SET = `1764753600001.0@anna ${STAMP} set osc.freq 220`;
 const WIRE = `1764753600002.0@anna ${STAMP} 1764753600000.1@anna wire lfo.value -> osc.freq`;
 
 /**
- * Every request of the engine's table in `core/README.md` ("The engine as a
+ * Every request of the engine's table in `core/docs/service.md` ("The engine as a
  * service"), and the timeline's, as a client would say it.
  */
 const ENGINE_REQUESTS = [

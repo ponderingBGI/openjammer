@@ -41,10 +41,22 @@ screen: the patch has every card where it was, and there is nothing to undo. A c
 from where it was pushed to stays where the hand puts it. While a button is down nothing slides by
 itself (`pressed.ts`), so what was pressed is what gets the click.
 
+**No card lies on the edge of another** (`waysOff` in the same file). One that is laid there slides
+off, and one that is wider than whoever placed the next one knew pushes that along, far enough for a
+cable between them to be seen. This too is only on screen. A card laid well over another stays there.
+
 **An open card says each input once.** An input the card draws a control for has its socket at that
 control (`Jack`): under a dial, before the name of a row. The list at the top holds the others, such
 as notes and sound. `src/core/faceInputs.ts` says which is which, and the control draws the socket it
 is given (`src/components/Nodes/sockets.ts`).
+
+**What passes a signal on closes behind itself.** Take an effect, chords or an arpeggio off and what
+went into it goes to what heard it (`src/core/passes.ts`). Added, they go on the cable by
+themselves (`playsAtOnce.ts`): an effect behind the sound, what changes notes before the instrument.
+A tuner takes nothing out of the way: it listens beside.
+
+**A dial that chooses says the word.** `C major triad` stands under three dials, not their names
+(`CHOICES` in `liveFaces.ts`); the name is in the hint.
 
 **A dial that a cable turns, turns.** It moves with what the cable brings, its tick in the cable's
 grey. No hand can turn it: pulled at, it gives a little and springs back (`PortDial.tsx`, `Knob`'s
@@ -64,6 +76,24 @@ press elsewhere gives the name, Escape leaves it, and an empty one gives the car
 what it is. An instrument and the one track that plays it are renamed together while they are called
 the same (`src/core/names.ts`).
 
+## The shelf
+
+`src/components/Ask/Shelf.tsx`, `src/components/Nodes/drawn/toys.ts` (the pictures), `commands.ts`
+in `Ask` (what is on it).
+
+What can be added is a shelf of small things, not a list of words. It is there where the field opens
+over the paper, until a word is typed.
+
+- **Each is its card, small**: drawn by the same lines as the card's own face, and what it does is
+  seen when the hand is on it. The delay repeats, the kit is hit, the loop goes round.
+- **Each has its place**, for the hand to learn: what makes sound, what brings it in and out, what
+  changes it. Behind them comes what else the person adds, the most used first, and what their
+  add-ons and plugins bring. The small parts of the core, a gain or a mixer, are found by name.
+- **It is pulled out by hand.** The card hangs from the hand, as large as it will be, and lies where
+  it is let go. Over a cable for sound an effect shows its two plugs, and let go there it goes into
+  that cable. A press adds it where the field was opened. Both are one undo.
+- Down goes to the shelf, the arrows go along it, Enter adds.
+
 ## Going inside
 
 `src/components/Canvas/flight.ts` (the way), `camera.ts` (its arithmetic), `miniature.ts` and
@@ -72,7 +102,8 @@ the same (`src/core/names.ts`).
 - **The inside is in there.** A card you can go inside has a window with its inside in it, small,
   each card where it stands inside. Going in is one straight zoom into that window; coming out is
   the same way back, and ends at the card you went into.
-- **Three hands on one door:** press the window, press `E`, or pinch into the card. Out again with
+- **Three hands on one door:** press the window, press `E` (on the chosen card, or
+  with none chosen on the one under the pointer), or pinch into the card. Out again with
   `Escape`, the path in the top bar, or a pinch the other way.
 - **Nothing in there?** `E` brings the card itself up to fill the canvas, and `Q` goes back. So a
   MIDI device can be read and turned at full size (`cardRoom.ts`).
@@ -122,12 +153,14 @@ right-click menu. Clips and notes have the same ring, with tools of their own
   will be.
 - **A hand that goes on past the ring moves the canvas**, as it does from the paper.
 - **The menu key** opens it on the chosen card; the arrows go to the tool that lies that way.
-- **On the paper, the right button asks there**: the field opens under the hand with all that can
-  be added: what was copied, what is added most, then what music begins with (`BEGIN_WITH`,
-  `src/core/kindActions.ts`), from the add-ons too. Tools for who builds nodes are found by name only.
-- The same verbs are found by name in that field, and by voice.
+- **On the paper, the right button asks there**: the field opens under the hand with
+  [the shelf](#the-shelf) in it.
+- The same verbs are found by name in that field, and by voice. Words that only point at something may stay in: "mute the
+  drums", "delete this", "quantize selected notes".
 - So is what a hand does to the song all the time (`src/components/Ask/songCommands.ts`): "undo",
-  "play", "metronome", "90 bpm", "import". It is done at once, and no AI is asked.
+  "play", "metronome", "90 bpm", "3/4", "mute drums", "solo bass", "import", "full screen". What is
+  chosen on the timeline answers to "duplicate", "remove", "split", "quantize" and "mute", a chosen
+  card to "rename". It is done at once, and no AI is asked.
 - The projects opened lately and the examples are found there by their names too. In the page there is
   nothing to save, so "save" finds the export.
 - Reduced motion: the ring is there at once.
@@ -307,7 +340,7 @@ Stop, so the ordinary gesture still works.
 ### The meter
 
 `packages/oj-ui/src/components/Meter`: bars whose fill scales from one custom property,
-`--oj-meter-signal`, written from the engine's own levels. It stands on a speaker's card and in
-the mixer. The value is on a **dB scale** (−60 to 0 dBFS as 0 to 1), because a comfortably loud
+`--oj-meter-signal`, written from the engine's own levels. It stands on a speaker's card.
+The value is on a **dB scale** (−60 to 0 dBFS as 0 to 1), because a comfortably loud
 held note is about 0.02 RMS, which on a linear bar cannot be told from silence. Above `0.99` it
 turns `--accent-danger` and stays so for 1.2 s.

@@ -18,7 +18,7 @@ import { outputStageRefs, TRACK_GAIN_MAX_DB, TRACK_GAIN_MIN_DB } from '../../son
 import type { Arrangement, ArrangementClip, ArrangementNote, ArrangementTrack, AutomationLane } from '../../song/types';
 import { noteLabel } from '../../components/controls/noteNames';
 import { songId } from '../../core/coreSongNotes';
-import { DRUM_KIT } from '../../core/recorded';
+import { DRUM_KITS } from '../../core/recorded';
 import type { ChosenInSong } from '../../song/chosen';
 import { NAME_LINE } from './patchText';
 import { CHOSEN_LINE, heldOf, planChosen, type ChosenOp, type Held } from './chosen';
@@ -29,7 +29,7 @@ const DRUMS: Record<string, number> = {
 };
 const DRUM_NAMES = new Map(Object.entries(DRUMS).map(([name, key]) => [key, name]));
 /** The kinds whose keys are drums, not pitches. */
-const DRUM_KINDS = new Set(['audio.drums', DRUM_KIT.kind]);
+const DRUM_KINDS = new Set(['audio.drums', ...DRUM_KITS]);
 
 /** How hard a note is played when nothing says so. */
 const PLAIN = 96;

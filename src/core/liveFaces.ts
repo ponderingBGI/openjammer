@@ -8,7 +8,7 @@
  */
 
 import type { Kind } from './protocol';
-import { DRUM_KIT, RECORDED } from './recorded';
+import { DRUM_KITS, RECORDED } from './recorded';
 
 interface LiveFace {
     /** Height the panel adds to the generic card. */
@@ -17,8 +17,8 @@ interface LiveFace {
     width?: number;
 }
 
-/** The same for every recorded instrument. */
-const forRecorded = <T>(value: T): Record<string, T> => Object.fromEntries(RECORDED.map(({ kind }) => [kind, value]));
+/** One thing for every instrument that ships, and another for those whose card is hit. */
+const forRecorded = <T>(value: T, kits = value): Record<string, T> => Object.fromEntries(RECORDED.map(({ kind }) => [kind, DRUM_KITS.has(kind) ? kits : value]));
 
 export const LIVE_FACES: Readonly<Record<string, LiveFace>> = {
     'keys.in': { extraHeight: 150, width: 300 },
@@ -28,12 +28,12 @@ export const LIVE_FACES: Readonly<Record<string, LiveFace>> = {
     'audio.sampler': { extraHeight: 560, width: 280 },
     'audio.soundfont': { extraHeight: 80 },
     'audio.string': { extraHeight: 116, width: 258 },
-    ...forRecorded({ extraHeight: 116, width: 258 }),
+    ...forRecorded({ extraHeight: 116, width: 258 }, { extraHeight: 188, width: 298 }),
     'audio.drums': { extraHeight: 188, width: 298 },
-    [DRUM_KIT.kind]: { extraHeight: 188, width: 298 },
     'note.steps': { extraHeight: 190, width: 302 },
     'audio.sample': { extraHeight: 104, width: 240 },
     'audio.in': { extraHeight: 84, width: 258 },
+    'audio.tuner': { extraHeight: 116, width: 258 },
     'audio.recorder': { extraHeight: 190, width: 220 },
     'audio.looper': { extraHeight: 220, width: 304 },
     'picture.out': { extraHeight: 130, width: 224 },
@@ -44,10 +44,16 @@ export const LIVE_FACES: Readonly<Record<string, LiveFace>> = {
     'audio.distortion': { extraHeight: 116, width: 258 },
     'audio.delay': { extraHeight: 116, width: 258 },
     'audio.reverb': { extraHeight: 116, width: 258 },
+    'audio.chorus': { extraHeight: 116, width: 258 },
+    'audio.flanger': { extraHeight: 116, width: 258 },
+    'audio.phaser': { extraHeight: 116, width: 258 },
+    'audio.tremolo': { extraHeight: 116, width: 258 },
+    'audio.compressor': { extraHeight: 116, width: 258 },
+    'audio.duck': { extraHeight: 116, width: 258 },
 };
 
 /** The kinds that are played on their own card, with no keyboard: a drum kit is hit. */
-export const PLAYED_BY_HAND: ReadonlySet<string> = new Set(['audio.drums', DRUM_KIT.kind]);
+export const PLAYED_BY_HAND: ReadonlySet<string> = new Set(['audio.drums', ...DRUM_KITS]);
 
 /** What every plugin kind (`clap.<id>`, `vst3.…`, `au.…`) adds to the generic card: its bar and footer (`CorePluginFace`). */
 const PLUGIN_FACE: LiveFace = { extraHeight: 64, width: 240 };
@@ -151,6 +157,7 @@ const PANEL_OUTPUTS: Readonly<Record<string, ReadonlySet<string>>> = {
     'audio.recorder': new Set(['take', 'recording', 'length']),
     'audio.looper': new Set(['state', 'layers', 'position', 'loop']),
     'audio.in': new Set(['peak']),
+    'audio.tuner': new Set(['key', 'cents']),
     'keys.in': new Set(['bend', 'wheel', 'sustain', 'control']),
     'midi.in': new Set(['bend', 'wheel', 'sustain', 'control']),
     'note.steps': new Set(['at']),
@@ -181,6 +188,9 @@ const FOLDED_INPUTS: Readonly<Record<string, ReadonlySet<string>>> = {
     'midi.in': new Set(['channel', 'name']),
     'audio.in': new Set(['channel']),
     'audio.click': new Set(['pitch', 'length']),
+    'audio.tuner': new Set(['a4']),
+    // With a short delay and feedback it is a flanger, which has a card of its own.
+    'audio.chorus': new Set(['delay', 'feedback']),
     'audio.filter': new Set(['mode']),
     'audio.looper': new Set(['length', 'wet', 'dry']),
     // Position and tempo follow the song with no wire.
@@ -191,7 +201,8 @@ const FOLDED_INPUTS: Readonly<Record<string, ReadonlySet<string>>> = {
     'audio.poly': new Set(['bend', 'range', 'sustain']),
     'audio.voice': new Set(['transpose', 'pedal', 'bend', 'range']),
     'audio.string': new Set(['transpose', 'release', 'pedal']),
-    ...forRecorded(new Set(['touch', 'tone', 'attack', 'release', 'room', 'level'])),
+    // The organ keeps the speed of its speaker out: it is played with.
+    ...forRecorded(new Set(['touch', 'tone', 'attack', 'release', 'percussion', 'vibrato', 'drive', 'room', 'level']), new Set(['touch', 'tone', 'attack', 'release', 'kit', 'tune', 'decay', 'snap', 'drive', 'room', 'level'])),
     // The kit is what is played: how it sounds is set when its card is open.
     'audio.drums': new Set(['tune', 'decay', 'drive', 'level']),
     'audio.sampler': new Set(['loop', 'loop_start', 'loop_end', 'pedal', 'bend', 'range', 'transpose']),
@@ -207,14 +218,19 @@ const PICTURED_INPUTS: Readonly<Record<string, ReadonlySet<string>>> = {
     'audio.poly': new Set(['attack', 'release', 'level']),
     'audio.voice': new Set(['attack', 'decay', 'sustain', 'release', 'level']),
     'audio.string': new Set(['damping', 'attack', 'level']),
-    ...forRecorded(new Set(['attack', 'release', 'level'])),
-    [DRUM_KIT.kind]: new Set(),
+    ...forRecorded(new Set(['attack', 'release', 'level']), new Set()),
     'audio.filter': new Set(['cutoff', 'resonance']),
     'audio.distortion': new Set(['drive', 'level']),
     'audio.delay': new Set(['time', 'feedback', 'mix']),
     'note.steps': new Set(['length']),
     'video.in': new Set(['side']),
     'audio.reverb': new Set(['size', 'damping', 'mix']),
+    'audio.chorus': new Set(['rate', 'depth']),
+    'audio.flanger': new Set(['rate', 'depth']),
+    'audio.phaser': new Set(['rate', 'depth']),
+    'audio.tremolo': new Set(['rate', 'depth']),
+    'audio.compressor': new Set(['threshold', 'ratio', 'attack', 'release']),
+    'audio.duck': new Set(['depth', 'release', 'level']),
     'picture.shape': new Set(['x', 'y', 'turn', 'soft', 'width', 'height', 'back']),
     'picture.text': new Set(['opacity', 'x', 'y', 'width', 'height', 'back']),
 };

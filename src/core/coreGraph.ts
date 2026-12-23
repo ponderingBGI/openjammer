@@ -61,8 +61,8 @@ import { attachCorePresence, pageLink } from './corePresence';
 import { attachCoreRemote } from './coreRemote';
 import { goesOnAWire, kindActions } from './kindActions';
 import { attachKeyboardInHand, handedOn } from './keyboardInHand';
+import { closedLines } from './passes';
 import { firstSets, playsAtOnce } from './playsAtOnce';
-import { instrumentActions } from './kindWords';
 import { corePortName } from './nodeKeys';
 import {
     addNodeLines,
@@ -88,7 +88,7 @@ import {
     type CoreOverlay,
     type Refusal,
 } from './projection';
-import { recordedOf, VOICE, type Choice } from './recorded';
+import { recordedOf, type Choice } from './recorded';
 import { trackParamsChanged } from '../song/automation';
 import { afterStrip, throughTrack } from './backstage';
 import { cardsOn, leftToDo, patchAfter, tidyLines, withJoints } from './joins';
@@ -496,7 +496,6 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
         for (const kind of session.kinds.values()) registered.push(registerDynamicPlugin(`${CORE_PLUGIN_PREFIX}${kind.id}`, genericDefinition(kind)));
         // One action per kind, offered on the canvas and found by name.
         registered.push(registerAll(kindActions(session.kinds.values(), (kind, ctx) => void addAndChoose(kind, ctx), isOn)));
-        if (session.kinds.has(VOICE)) registered.push(registerAll(instrumentActions(({ kind, sets }, ctx) => void addAndChoose(kind, ctx, sets))));
         registered.push(registerAll(groupActions()));
         registered.push(registerAll(addonActions(useAddons.getState(), inWebCore(), useCorePlugins.getState().scan.result?.leftOut)));
         if (app) registered.push(registerAll(morePluginActions(useMorePlugins.getState().offered, session.kinds.values(), (plugin, ctx) => void fetchPlugin(binding, plugin, app, ctx))));
@@ -509,7 +508,7 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
             group: 'Groups',
             keywords: ['group', 'container', 'empty', 'node', 'add', 'create'],
             targets: ['global', 'canvasPoint', 'selection'] as const,
-            surfaces: ['palette', 'menu'] as const,
+            surfaces: ['palette'] as const,
             run: (ctx?: { point?: Position }) => {
                 const id = replacement.addNode('container', ctx?.point ?? { x: 200, y: 200 }, viewed());
                 if (id) void binding.idle().then(() => {
@@ -1253,7 +1252,7 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
             lines.push(...dropLeadLines(model(), session.insides, kind, (side, port, lead) =>
                 gone.has(splitRef(lead)[0]) || leads.some((l) => l.side === side && l.port === port && (side === 'out' || l.lead === lead))));
         }
-        return [...lines, ...scopedLines(level.kind, keepPlaces(level, handedOn(level.model, deleteLines(level.model, nodes, wires))))];
+        return [...lines, ...scopedLines(level.kind, keepPlaces(level, handedOn(level.model, [...deleteLines(level.model, nodes, wires), ...closedLines(level.model, new Set(nodes), new Set(wires))])))];
     };
 
     /** Store ids grouped by the holder they are inside. */

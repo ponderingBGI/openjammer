@@ -1,7 +1,7 @@
 /**
  * The right button on the timeline, as on the canvas (`docs/shell.md`): on a
- * clip or a note it brings the ring of tools, and on open ground, or past the
- * ring, it takes hold of the view.
+ * clip, a note or the head of a lane it brings the ring of tools, and on open
+ * ground, or past the ring, it takes hold of the view.
  */
 
 import { useCallback, useMemo, useRef, useState, type MouseEvent, type ReactNode, type RefObject } from 'react';
@@ -18,14 +18,23 @@ import { openAsk } from '../Ask/openAsk';
 import { noteTools } from '../PianoRoll/noteTools';
 import { ToolRing, type OpenRing, type RingTool } from '../Ring/ToolRing';
 import { clipTools } from './clipTools';
+import { laneTools } from './laneTools';
 
 type By = OpenRing['by'];
 
-/** The clip or the note a press is on. Over a clip of sound lie its fades, which are its own too. */
+/** What a thing on the timeline is, and which one: a note, a clip, or a track by its lane. */
+function named(thing: HTMLElement): { kind: 'noteIds' | 'clipIds' | 'trackIds'; id: string } {
+    const { noteId, clipId, trackId } = thing.dataset;
+    return noteId ? { kind: 'noteIds', id: noteId } : clipId ? { kind: 'clipIds', id: clipId } : { kind: 'trackIds', id: trackId! };
+}
+
+/** The clip, the note or, on its head, the lane a press is on. Over a clip of sound lie its fades, which are its own too. */
 function thingUnder(target: EventTarget | null): HTMLElement | null {
     if (!(target instanceof Element)) return null;
     const note = target.closest<HTMLElement>('[data-note-id]');
     if (note) return note;
+    const head = target.closest('.arrangement-track__header:not(.is-blank)');
+    if (head) return head.closest<HTMLElement>('[data-track-id]');
     const clip = target.closest('.arrangement-clip, .arrangement-clip-shape');
     return (clip?.matches('.arrangement-clip-shape') ? clip.previousElementSibling : clip)?.closest<HTMLElement>('[data-clip-id]') ?? null;
 }
@@ -42,10 +51,7 @@ function ticksAt(thing: HTMLElement, clientX: number): number[] {
     return [Math.round(tick), Math.round(rawTick)];
 }
 
-const chosenIds = () => {
-    const { noteIds, clipIds } = useEditingContextStore.getState().viewports.arrangement.selection;
-    return { noteIds, clipIds };
-};
+const chosenIds = () => useEditingContextStore.getState().viewports.arrangement.selection;
 
 /** The view goes with the hand until the button comes up. */
 function holdView(view: HTMLElement, from: Position): void {
@@ -77,14 +83,12 @@ export function useTimelineRing(scrollRef: RefObject<HTMLElement | null>): { rin
 
     /** What the hand points at is chosen, unless it is among what is. */
     const open = useCallback((thing: HTMLElement, at: Position, by: By) => {
-        const { clipId, noteId } = thing.dataset;
-        const id = noteId ?? clipId!;
-        const context = useEditingContextStore.getState();
-        const chosen = () => chosenIds()[noteId ? 'noteIds' : 'clipIds'];
-        if (!chosen().includes(id)) context.setSelection('arrangement', noteId ? { noteIds: [id] } : { clipIds: [id] });
+        const { kind, id } = named(thing);
+        const chosen = () => chosenIds()[kind];
+        if (!chosen().includes(id)) useEditingContextStore.getState().setSelection('arrangement', { [kind]: [id] });
         useEditingContextStore.setState({ followPlayhead: false });
-        const ticks = by === 'key' ? [editPoint()] : ticksAt(thing, at.x);
-        const own = noteId ? noteTools(ticks) : clipTools(ticks);
+        const ticks = () => (by === 'key' ? [editPoint()] : ticksAt(thing, at.x));
+        const own = kind === 'noteIds' ? noteTools(ticks()) : kind === 'clipIds' ? clipTools(ticks()) : laneTools();
         if (!own.length) return;
         // Up asks, as on a card.
         const tools: RingTool[] = [{ id: 'ask', way: 0, icon: <IconAsk />, hint: { ...HINTS.cardAsk, keys: keysOf('commandBar.toggle') }, run: () => openAsk({ over: at }) }, ...own];
@@ -125,10 +129,11 @@ export function useTimelineRing(scrollRef: RefObject<HTMLElement | null>): { rin
             actionId: 'arrangement.tools',
             inherit: true,
             run: () => {
-                const { noteIds, clipIds } = chosenIds();
-                const thing = document.querySelector<HTMLElement>(noteIds.length ? `[data-note-id="${CSS.escape(noteIds.at(-1)!)}"]` : `[data-clip-id="${CSS.escape(clipIds.at(-1) ?? '')}"]`);
+                const { noteIds, clipIds, trackIds } = chosenIds();
+                const [kind, last] = noteIds.length ? ['note', noteIds.at(-1)] : clipIds.length ? ['clip', clipIds.at(-1)] : ['track', trackIds.at(-1)];
+                const thing = document.querySelector<HTMLElement>(`${kind === 'track' ? '.arrangement-track' : ''}[data-${kind}-id="${CSS.escape(last ?? '')}"]`);
                 if (!thing) return true;
-                const { left, top, width, height } = thing.getBoundingClientRect();
+                const { left, top, width, height } = (thing.querySelector('.arrangement-track__header') ?? thing).getBoundingClientRect();
                 open(thing, { x: left + width / 2, y: top + height / 2 }, 'key');
                 return true;
             },

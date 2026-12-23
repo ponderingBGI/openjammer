@@ -23,7 +23,7 @@ import { migrateLegacyInstrumentNode } from '../engine/nodeTypeMigrations';
 import type { Position } from '../engine/types';
 import { blobName, printBlobRef, quoteDevice, sha256Hex } from './coreLive';
 import { OLD_EFFECTS } from './oldEffects';
-import { playsOld, SYNTHS, VOICE } from './recorded';
+import { playsOld } from './recorded';
 import { faceValues, facesForType, OLD_TYPES_AS_LIVE_KIND, OLD_TYPES_AS_PANEL, OLD_TYPES_WITHOUT_KIND } from './faces';
 import { freeGroupKind, freePortName, portLine } from './coreGroups';
 import { CORE_DRIVEN_KEY, CORE_KIND_KEY, CORE_PLUGIN_PREFIX } from './nodeKeys';
@@ -290,9 +290,8 @@ function oldName(node: OldNode): string {
     return oldNodeType(node.type)?.name ?? node.type;
 }
 
-/** The name of an id a person reads: a kind's own word (`delay`), a synth's (`pad`), never a random old id. */
-function idBase(kind: string, sets: ReadonlyMap<string, string>): string {
-    if (kind === VOICE) return SYNTHS.find((synth) => String(synth.sets.family) === sets.get('family'))?.name.toLowerCase() ?? 'voice';
+/** The name of an id a person reads: a kind's own word (`delay`), never a random old id. */
+function idBase(kind: string): string {
     const named: Record<string, string> = { 'keys.in': 'keys', 'midi.in': 'midi', 'audio.in': 'mic', 'audio.out': 'out', 'ctl.add': 'add', 'ctl.subtract': 'subtract', 'ctl.multiply': 'multiply' };
     if (named[kind]) return named[kind]!;
     if (kind.startsWith('clap.') || kind.startsWith('vst3.') || kind.startsWith('au.')) return 'plugin';
@@ -421,7 +420,7 @@ export async function importOldProject(json: unknown, kinds: ReadonlyMap<string,
             drop(node, planned.why);
             continue;
         }
-        const id = claim(idBase(planned.kind, planned.sets));
+        const id = claim(idBase(planned.kind));
         made.set(node.id, { id, kind: planned.kind, old: node, sets: planned.sets, at: { ...node.position }, ...(planned.family ? { family: planned.family } : {}) });
         report.carried.push({ old: node.id, type: node.type, id, kind: planned.kind });
         // The engine routes the patch's own speakers: one that goes into a group plays on the main output.
@@ -912,7 +911,7 @@ async function planNode(node: OldNode, { kinds, blobs, options, arithmetic }: Pl
             if (!kind) return { why: `the plugin ${label} is not among the plugins this computer's engine found (oj plugins scan)` };
             const state = node.data.hostedPluginState;
             if (Array.isArray(state) && state.length && state.every((b) => typeof b === 'number')) {
-                await keep(kind, 'state', `${idBase(kind, sets)}-state.bin`, Uint8Array.from(state as number[]));
+                await keep(kind, 'state', `${idBase(kind)}-state.bin`, Uint8Array.from(state as number[]));
             } else {
                 // No saved state: the parameters the old panel kept as `data[<param name>]`
                 // go to the inputs of the same name; the rest are said.

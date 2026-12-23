@@ -6,7 +6,7 @@ import { useCoreRuntime } from '../coreRuntime';
 import { useGraphStore } from '../../store/graphStore';
 import { useHistoryStore } from '../../store/historyStore';
 import { playInstrument, renameCard } from '../names';
-import { recordedOf, SYNTHS } from '../recorded';
+import { recordedOf } from '../recorded';
 import { closePatch, openPatch, settled } from './corePatch';
 
 const card = (id: string) => useGraphStore.getState().nodes.get(id)!;
@@ -18,7 +18,7 @@ const setsOf = (id: string) => {
     return Object.fromEntries([...line(id).sets].filter(([port]) => has.has(port)));
 };
 const play = async (id: string, name: string) => {
-    await playInstrument(id, SYNTHS.find((synth) => synth.name === name) ?? recordedOf(`instrument.${name}`)!);
+    await playInstrument(id, recordedOf(`instrument.${name}`)!);
     await settled();
 };
 
@@ -45,8 +45,8 @@ describe('an instrument', () => {
 
     it('whose id was no name until it became a synth is called like the synth', async () => {
         await openPatch(['node piano instrument.piano']);
-        await play('piano', 'Pad');
-        expect([nodeName(card('piano')), kindOf('piano'), setsOf('piano')]).toEqual(['Pad', 'audio.voice', { family: '13' }]);
+        await play('piano', 'synth-pad');
+        expect([nodeName(card('piano')), kindOf('piano'), setsOf('piano')]).toEqual(['Pad', 'instrument.synth-pad', {}]);
         await play('piano', 'piano');
         expect([nodeName(card('piano')), setsOf('piano')]).toEqual(['Piano', {}]);
     });

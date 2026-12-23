@@ -786,6 +786,74 @@ fn an_arpeggio_plays_a_chord_in_time() {
 }
 
 #[test]
+fn one_finger_plays_a_chord_of_the_key() {
+    let scratch = Scratch::new("chord");
+    // The notes that sound from C4 on, a bit each: every note once.
+    scratch.kind(
+        "test.sounding",
+        "kind test.sounding\nin notes event note\nout now value\n",
+        "pub struct State { now: f32 }\n\
+         pub fn process(state: &mut State, p: &Ports) {\n\
+             for event in p.events(IN_NOTES) {\n\
+                 if let Some(note) = event.note() {\n\
+                     let bit = (1u32 << (note.key - 60)) as f32;\n\
+                     state.now += if note.on { bit } else { -bit };\n\
+                 }\n\
+             }\n\
+             p.set(OUT_NOW, state.now);\n\
+         }\n",
+    );
+    // Two fingers: the first from 0.1 to 0.3 s, the second from 0.2 to 0.4 s.
+    scratch.kind(
+        "test.fingers",
+        "kind test.fingers\nin a value\nin b value\nout notes event note\n",
+        "pub struct State { frame: f32 }\n\
+         pub fn process(state: &mut State, p: &Ports) {\n\
+             for frame in 0..p.frames {\n\
+                 let at = |s: f32| (s * p.sample_rate) as usize == state.frame as usize;\n\
+                 for (key, on) in [(p.value(IN_A) as u8, 0.1), (p.value(IN_B) as u8, 0.2)] {\n\
+                     if at(on) { p.emit(OUT_NOTES, Event::note_on(frame, key, 0.8)); }\n\
+                     if at(on + 0.2) { p.emit(OUT_NOTES, Event::note_off(frame, key)); }\n\
+                 }\n\
+                 state.frame += 1.0;\n\
+             }\n\
+         }\n",
+    );
+    // What sounds with the first finger down, with both, with the second alone, and after.
+    let play = |a: u8, b: u8, chord: &str| -> Vec<Vec<u8>> {
+        let patch = format!(
+            "node f test.fingers a={a} b={b}\nnode n note.chord {chord}\nnode s test.sounding\nnode look ctl.probe rate=100\n\
+             wire f.notes -> n.notes\nwire n.notes -> s.notes\nwire s.now -> look.a\n"
+        );
+        let rows = probed(&scratch, &scratch.write("chord.oj", &patch), "0.5", "8000");
+        [0.15, 0.25, 0.35, 0.45]
+            .map(|at| {
+                let row = rows.iter().rfind(|row| row[0] <= at).unwrap();
+                (0..24)
+                    .filter(|bit| row[1] as u32 >> bit & 1 == 1)
+                    .map(|bit| 60 + bit)
+                    .collect()
+            })
+            .to_vec()
+    };
+    // C and then E minor: the E and the G they share go on until the second is let go.
+    assert_eq!(
+        play(60, 64, ""),
+        [
+            vec![60, 64, 67],
+            vec![60, 64, 67, 71],
+            vec![64, 67, 71],
+            vec![]
+        ]
+    );
+    // A minor has a C, and a black key plays the chord of the white one below it.
+    assert_eq!(play(69, 61, "key=9 scale=1")[0], [69, 72, 76]);
+    assert_eq!(play(61, 72, "")[0], [60, 64, 67]);
+    assert_eq!(play(62, 72, "key=2 size=1")[0], [62, 66, 69, 73]);
+    assert_eq!(play(60, 72, "size=2")[0], [60, 64, 67, 71, 74]);
+}
+
+#[test]
 fn steps_keep_time_with_the_song_unless_something_else_steps_them() {
     let scratch = Scratch::new("steps");
     let play = |clock: &str, steps: &str, more: &str| {
@@ -5698,4 +5766,76 @@ fn a_node_that_fails_in_a_served_patch_is_started_again() {
         assert!(Instant::now() < until, "it never started from nothing");
     }
     runs(before);
+}
+
+#[test]
+fn a_node_whose_sound_breaks_for_good_is_started_again() {
+    let scratch = Scratch::new("breaks");
+    // An echo of its own that keeps what it is given: one bad number stays.
+    scratch.kind(
+        "test.echo",
+        "kind test.echo\nin audio stream\nin bad value default=0\nout audio stream\nout broken value\n",
+        "pub struct State { last: f32 }\n\
+         pub fn process(s: &mut State, p: &Ports) {\n    \
+             if p.value(IN_BAD) == 1.0 { s.last = f32::NAN; }\n    \
+             for (out, x) in p.output(OUT_AUDIO).iter_mut().zip(p.input(IN_AUDIO)) {\n        \
+                 s.last = x + s.last * 0.5;\n        *out = s.last;\n    }\n    \
+             p.set(OUT_BROKEN, s.last.is_nan() as u32 as f32);\n}\n",
+    );
+    let patch = scratch.write(
+        "echo.oj",
+        "node osc audio.sine\nnode echo test.echo\nnode out audio.out\n\
+         wire osc.audio -> echo.audio\nwire echo.audio -> out.audio\n",
+    );
+    let _serving = Serving::start(&patch, &[]);
+    watched(&patch, "echo.broken");
+    let ran = oj(&["tell", &patch, "set echo.bad 1", "--listen", "0.3"]);
+    let why = "node 'echo' is started again: its sound broke";
+    assert!(ran.out.contains(why), "{}", ran.out);
+    oj(&["tell", &patch, "set echo.bad 0"]);
+    let until = Instant::now() + Duration::from_secs(20);
+    while watched(&patch, "echo.broken") != 0.0 {
+        assert!(Instant::now() < until, "it stays broken");
+    }
+}
+
+/// On a disk of its own that is full, in a namespace of its own: where the
+/// system gives none, there is nothing to test with.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_full_disk_refuses_no_edit_and_what_was_changed_is_saved_later() {
+    let script = r#"
+        set -e
+        mount -t tmpfs -o size=256k tmpfs "$DIR" || exit 77
+        cd "$DIR"
+        echo 'node osc audio.sine freq=220' > p.oj
+        "$OJ" serve p.oj > /dev/null 2>&1 &
+        for _ in $(seq 100); do [ -S p.oj.sock ] && break; sleep 0.1; done
+        dd if=/dev/zero of=junk bs=1k 2> /dev/null || true
+        "$OJ" tell p.oj 'set osc.freq 330'
+        grep -q 330 p.oj && exit 3
+        "$OJ" tell p.oj 'set osc.level 0.5'
+        rm junk
+        for _ in $(seq 100); do grep -q 330 p.oj && break; sleep 0.1; done
+        cat p.oj
+        "$OJ" tell p.oj stop
+    "#;
+    let scratch = Scratch::new("full");
+    let ran = Command::new("unshare")
+        .args(["-rm", "sh", "-c", script])
+        .env("DIR", &scratch.0)
+        .env("OJ", env!("CARGO_BIN_EXE_oj"))
+        .output();
+    let Ok(ran) = ran else { return };
+    let out = String::from_utf8_lossy(&ran.stdout);
+    let err = String::from_utf8_lossy(&ran.stderr);
+    if ran.status.code() == Some(77) || err.contains("unshare") {
+        eprintln!("not tested here: {err}");
+        return;
+    }
+    assert!(ran.status.success(), "{out}{err}");
+    assert_eq!(out.matches("problem The disk is full").count(), 1, "{out}");
+    assert!(out.contains("op set osc.level 0.5"), "{out}");
+    let saved = "node osc audio.sine freq=220\nset osc.freq 330\nset osc.level 0.5\n";
+    assert!(out.contains(saved), "{out}");
 }

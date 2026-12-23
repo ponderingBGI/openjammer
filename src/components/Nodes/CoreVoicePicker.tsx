@@ -11,7 +11,7 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { Hint, Input, Menu, MenuCategory, MenuItem } from '@openjammer/oj-ui';
 import type { GraphNode, NodeData } from '../../engine/types';
-import { choiceOf, instrumentRows, isCurrent, soundfontRows, type PickerGroup, type PickerRow } from '../../core/coreInstruments';
+import { instrumentRows, isCurrent, soundfontRows, type PickerGroup, type PickerRow } from '../../core/coreInstruments';
 import { playInstrument } from '../../core/names';
 import { useModalKeymap } from '../../keymap/useKeymap';
 import { useGraphStore } from '../../store/graphStore';
@@ -117,7 +117,7 @@ export function VoicePicker({ node, kind }: { node: GraphNode; kind: string }) {
                         {groups.flatMap((group) => [
                             <MenuCategory key={`cat-${group.label}`} label={group.label} />,
                             ...group.rows.map((row) => {
-                                const current = row.choice ? row.choice === choiceOf(kind, values.family) : isCurrent(row, values);
+                                const current = row.choice ? row.choice.kind === kind : isCurrent(row, values);
                                 return <MenuItem
                                     key={row.key}
                                     className={`core-voice-picker__item${current ? ' is-current' : ''}`}

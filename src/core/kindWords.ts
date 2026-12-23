@@ -5,37 +5,44 @@
  * it. A word that fits several kinds names each of them.
  */
 
-import type { Action, ActionCtx } from '../store/commandRegistry';
-import { recordedOf, SYNTHS, wordsOf, type Choice } from './recorded';
+import { recordedOf, wordsOf } from './recorded';
 
 /** By kind, separated by commas: a word can be two. */
 const WORDS: Readonly<Record<string, string>> = {
     'audio.in': 'sound in, mic, input, line in, vocals, singing',
     'audio.out': 'sound out, output, headphones, master',
-    'audio.poly': 'synthesizer, synthesiser',
+    'audio.synth': 'oscillators, ladder filter, analog synth',
+    'audio.organ': 'drawbars, tonewheel',
     'keys.in': 'keyboard',
     'midi.in': 'midi keyboard, controller, launchpad',
-    'audio.gain': 'volume, loudness, fader, boost, amplifier',
+    'audio.gain': 'volume, loudness, louder, quieter, softer, fader, boost, amplifier',
     'audio.mix': 'mixer, blend sounds, sum',
     'audio.pan': 'panning, balance, left, right',
     'audio.crossfade': 'crossfader, dj, fader, blend, transition',
     'audio.vocoder': 'robot voice, talkbox, talking synth, daft punk',
     'audio.width': 'stereo, wide',
-    'audio.delay': 'echo, dub',
+    'audio.delay': 'echo, dub, slapback, tape echo',
     'audio.reverb': 'room, hall, space, ambience',
     'audio.convolution': 'impulse response, cabinet, room',
     'audio.distortion': 'overdrive, fuzz, drive, saturation, amp',
-    'audio.filter': 'eq, equalizer, equaliser, wah, high pass, highpass, band pass',
+    'audio.filter': 'eq, equalizer, equaliser, wah, high pass, highpass, band pass, low cut, high cut, bass boost, treble, tone',
     'audio.lowpass': 'low pass, muffle, warm',
-    'audio.limiter': 'compressor, maximizer, loud',
-    'audio.multiply': 'ring modulator, multiply, vca',
+    'audio.chorus': 'thicken, detune, ensemble, vibrato, juno, dimension, doubler',
+    'audio.flanger': 'flange, jet, whoosh',
+    'audio.phaser': 'phase, phasing, swirl, rotary, leslie, univibe',
+    'audio.tremolo': 'auto pan, autopan, trance gate, chopper, stutter, pulsing',
+    'audio.compressor': 'compression, compress, punch, glue, leveler, sustain pedal, dynamics',
+    'audio.duck': 'sidechain, side chain, ducking, pump, pumping, ducker',
+    'audio.limiter': 'maximizer, loud, dynamics',
+    'audio.multiply': 'ring modulator, vca',
     'audio.subtract': 'minus, difference',
     'audio.sweep': 'auto wah',
-    'audio.envelope': 'envelope follower, sidechain',
-    'audio.looper': 'loop pedal, loop station, loops, overdub',
+    'audio.envelope': 'envelope follower',
+    'audio.looper': 'loop pedal, loop station, loops, overdub, live looping',
     'audio.recorder': 'recording, tape',
+    'audio.tuner': 'tune, tuning, guitar tuner, pitch, in tune, chromatic tuner',
     'audio.sample': 'sound file, audio file, one shot, wav, mp3',
-    'audio.sampler': 'mpc, pads, chop',
+    'audio.sampler': 'mpc, pads, chop, slice',
     'audio.soundfont': 'sf2, general midi',
     'audio.sine': 'oscillator, tone, sub',
     'audio.saw': 'oscillator',
@@ -43,11 +50,12 @@ const WORDS: Readonly<Record<string, string>> = {
     'audio.click': 'metronome, click track, count in',
     'note.steps': 'sequencer, step sequencer, pattern, melody, beat',
     'note.arp': 'arpeggiator, arpeggio, arpeggios',
+    'note.chord': 'chords, harmony, harmonizer, one finger chords, triad, chord player',
     'note.sing': 'hum, voice to notes, audio to midi',
+    'note.range': 'split, split keyboard, keyboard split, zone, octave, octave up, octave down, transpose, capo, pitch up, pitch down',
     'ctl.transport': 'tempo, bpm, clock, metronome',
     'ctl.scale': 'scale, map',
-    'note.range': 'split, keyboard split, zone, octave',
-    'ctl.lfo': 'modulation, wobble, vibrato, tremolo',
+    'ctl.lfo': 'modulation, wobble',
     'ctl.pulse': 'beat, trigger',
     'picture.file': 'picture, image, jpg, png',
     'picture.average': 'average, brightness',
@@ -67,21 +75,9 @@ const WORDS: Readonly<Record<string, string>> = {
 
 const listed = (words: string) => words.split(',').map((word) => word.trim());
 
-/** What people call a kind, beside its name: a recorded instrument by the one table of them (`recorded.ts`). */
+/** What people call a kind, beside its name: an instrument by the one table of them (`recorded.ts`). */
 export function wordsForKind(kind: string): readonly string[] {
     const recorded = recordedOf(kind);
     if (recorded) return wordsOf(recorded);
     return WORDS[kind] ? listed(WORDS[kind]) : [];
-}
-
-/** The instruments that are synths and no recordings: "Add Lead", "Add Pad". In the field only: a menu has the kinds. */
-export function instrumentActions(add: (choice: Choice, ctx?: ActionCtx) => void): Action[] {
-    return SYNTHS.map((choice): Action => ({
-        id: `node.add.instrument.${choice.name.toLowerCase()}`,
-        title: `Add ${choice.name}`,
-        group: 'Instruments',
-        aka: wordsOf(choice),
-        targets: ['global', 'canvasPoint', 'selection'],
-        run: (ctx) => add(choice, ctx),
-    }));
 }

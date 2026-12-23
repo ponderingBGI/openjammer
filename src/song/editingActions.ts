@@ -4,7 +4,7 @@ import { gridTicks, useEditingContextStore } from '../store/editingContextStore'
 import { deleteRange, duplicateClips, pasteCutBuffer, splitAt, splitRange } from './ops';
 import { buildTempoMap, sampleToTick } from './tempoMap';
 import { timebase } from './time';
-import type { ArrangementClip } from './types';
+import type { ArrangementClip, ArrangementTrack } from './types';
 import type { Verb } from './verbs';
 
 export function copySelection(): boolean {
@@ -30,7 +30,8 @@ function removalVerbs(): Verb[] {
     for (const track of arrangement.tracks) for (const lane of track.automation ?? []) if (lane.id) for (const point of lane.points) {
         if (selection.automationPointIds.some((id) => id === `${lane.id}:${point.tick}` || id === `${lane.id}@${point.tick}` || id === `${lane.id}/${point.tick}`)) verbs.push({ kind: 'removeAutomationPoint', laneId: lane.id, tick: point.tick });
     }
-    return verbs;
+    // Tracks stay chosen beside what is pasted into them: they go only when nothing else is in the hand.
+    return verbs.length ? verbs : chosenTracks().map((track) => ({ kind: 'removeTrack', trackId: track.id ?? track.ref }));
 }
 
 export function cutSelection(): boolean {
@@ -135,6 +136,12 @@ export function duplicateSelectedRange(): boolean {
     context.setSelection('arrangement', { clipIds: result.selectedClipIds ?? [] });
     context.beginSelectionOpHistory('arrangement');
     return true;
+}
+
+/** The tracks that are chosen, in the order of the song. */
+export function chosenTracks(): ArrangementTrack[] {
+    const { trackIds } = useEditingContextStore.getState().viewports.arrangement.selection;
+    return (useArrangementStore.getState().arrangement?.tracks ?? []).filter((track) => trackIds.includes(track.id ?? track.ref));
 }
 
 /** The clips that are chosen, in the order of the song. */

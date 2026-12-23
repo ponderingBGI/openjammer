@@ -1,0 +1,8 @@
+kind audio.chorus
+in  audio    stream formats=1,2
+in  rate     value default=0.6 min=0.02 max=10 unit=Hz
+in  depth    value default=0.25 min=0 max=1
+in  delay    value default=0.012 min=0.0005 max=0.04 unit=s
+in  feedback value default=0 min=0 max=0.9
+in  mix      value default=0.5 min=0 max=1
+out audio    stream formats=2 fail=bypass

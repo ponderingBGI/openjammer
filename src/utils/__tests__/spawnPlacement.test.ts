@@ -42,12 +42,31 @@ describe('the placement rule', () => {
         const there = [{ x: 0, y: 200, ...CARD, width: 530 }, { x: 600, y: 200, ...CARD }, { x: 870, y: 200, ...CARD }];
         const low = { ...VIEW, top: 150, bottom: 500 };
         expect(freePlace({ x: 600, y: 200 }, CARD, there, low).x).toBeGreaterThanOrEqual(1070);
-        const before = { ...freePlace({ x: 600, y: 200 }, CARD, there, low, 870), ...CARD };
+        const before = { ...freePlace({ x: 600, y: 200 }, CARD, there, low, { before: 870 }), ...CARD };
         expect(before.x, 'in line with the card above it').toBe(600);
         expect(before.y).toBeGreaterThanOrEqual(382);
         // With no room before it, after it.
         const full = [{ x: 0, y: 0, width: 1070, height: 900 }];
-        expect(freePlace({ x: 600, y: 200 }, CARD, full, VIEW, 870).x).toBeGreaterThanOrEqual(1070);
+        expect(freePlace({ x: 600, y: 200 }, CARD, full, VIEW, { before: 870 }).x).toBeGreaterThanOrEqual(1070);
+    });
+
+    it('stands right of what it hears, though that goes out of sight and there is room on the left', () => {
+        const source = { x: 1200, y: 200, ...CARD };
+        const heard = { ...freePlace({ x: 1424, y: 200 }, CARD, [source], VIEW, { after: 1400 }), ...CARD };
+        expect(heard.x).toBeGreaterThanOrEqual(1400);
+        expect(heard.y, 'in line with it').toBe(200);
+        // One far out of sight does not take it along.
+        expect(inside({ ...freePlace({ x: 5000, y: 200 }, CARD, [{ ...source, x: 4800 }], VIEW, { after: 5000 }), ...CARD })).toBe(true);
+    });
+
+    it('keeps off a cable that runs where it would lie, but goes no further for it than its own size', () => {
+        const cable = Array.from({ length: 73 }, (_, i) => ({ x: i * 20, y: 275 }));
+        const beside = { ...freePlace({ x: 600, y: 200 }, CARD, [], VIEW, {}, cable), ...CARD };
+        expect(cable.some(({ x, y }) => x > beside.x && x < beside.x + CARD.width && y > beside.y && y < beside.y + CARD.height)).toBe(false);
+        expect(Math.abs(beside.y - 200)).toBeLessThan(CARD.height);
+        expect(beside.x).toBe(600);
+        const everywhere = Array.from({ length: 45 }, (_, row) => cable.map(({ x }) => ({ x, y: row * 20 }))).flat();
+        expect(freePlace({ x: 600, y: 200 }, CARD, [], VIEW, {}, everywhere)).toEqual({ x: 600, y: 200 });
     });
 
     it('goes under what is there when nothing in sight is free, never onto it', () => {

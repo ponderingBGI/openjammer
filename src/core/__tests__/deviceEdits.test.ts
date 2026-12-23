@@ -52,7 +52,7 @@ describe('a device that is plugged in', () => {
     it('brings a synth and a speaker to an empty canvas, and nothing where there is something', () => {
         const { node, lines } = arrive(model([]))!;
         const patch = patchAfter(model([]).patch, lines);
-        const [synth, out] = ['audio.poly', 'audio.out'].map((kind) => [...patch.nodes].find(([, one]) => one.kind === kind)?.[0]);
+        const [synth, out] = ['instrument.synth', 'audio.out'].map((kind) => [...patch.nodes].find(([, one]) => one.kind === kind)?.[0]);
         expect([...patch.wires]).toEqual(expect.arrayContaining([[`${synth}.notes`, `${node}.notes`], [`${out}.audio`, `${synth}.audio`], [`${synth}.level`, `${node}.f1`], [`${synth}.bend`, `${node}.bend`]]));
         // Left to right, none on another.
         const x = [node, synth, out].map((id) => Number(new RegExp(`^layout node ${id} place x=(-?\\d+)`).exec(lines.find((line) => line.startsWith(`layout node ${id} `))!)![1]));

@@ -37,6 +37,7 @@
 
 import { expect, test, type Page } from '@playwright/test';
 import { keyboardOn } from './helpers/keyboardOn';
+import { laneHead, laneTool } from './helpers/laneHead';
 import {
     askEngine,
     bootCore,
@@ -791,12 +792,11 @@ test.describe('W6-E2E §7 — transport (core)', () => {
 
     test('T29 — Record arms what it records into', async ({ page }) => {
         await openCorePaperSketch(page);
-        const armed = page.locator('.arrangement-track').first().getByRole('button', { name: /^(Arm|Disarm)/ });
-        await expect(armed).toHaveAttribute('aria-pressed', 'false');
+        const armed = laneHead(page).getByRole('button', { name: /^Disarm/ });
+        await expect(armed).toHaveCount(0);
         // What is played is kept anyway, so Record stands there only for a track that was armed for it.
         await expect(page.locator('.oj-transport__record')).toHaveCount(0);
-        await page.locator('.arrangement-track').first().hover();
-        await armed.click();
+        await laneTool(page, laneHead(page), 'Record into it');
         await expect(page.locator('.oj-transport__record')).toBeVisible();
         await expect(armed).toHaveAttribute('aria-pressed', 'true');
         await expect(page.getByRole('dialog')).toHaveCount(0);
@@ -898,6 +898,36 @@ test.describe('W6-E2E §8 — feedback (core)', () => {
         await expect.poll(() => clipCount(page)).toBe(0);
         await expect(ink.locator('i')).toHaveCount(3);
         expect(errors).toEqual([]);
+    });
+
+    test('T32c — what is played goes behind what is there, and is seen there, played and kept', async ({ page }) => {
+        const strike = async (key: string) => { await page.keyboard.down(key); await page.waitForTimeout(80); await page.keyboard.up(key); };
+        await bootCore(page, { project: 'example' });
+        const ink = page.getByTestId('ink');
+        await keyboardOn(page);
+        await strike('z');
+        await ink.getByRole('button', { name: /^Keep/ }).click();
+        // The lane is full for longer than the view shows.
+        const bars = 24;
+        await clips(page).first().click();
+        for (let made = 1; made < bars; made++) {
+            await page.keyboard.press('Control+d');
+            await expect.poll(() => clipCount(page)).toBe(made + 1);
+        }
+        await focusArrangement(page);
+        await page.keyboard.press('Home');
+        await expect(clips(page).first()).toBeInViewport();
+
+        await keyboardOn(page);
+        await strike('c');
+        await expect(ink).toBeInViewport();
+        await page.keyboard.press('Home');
+        await expect(ink).not.toBeInViewport();
+        await page.keyboard.press('Enter');
+        await expect.poll(() => clipCount(page)).toBe(bars + 1);
+        const { id, startTick } = (await flatClips(page)).at(-1)!;
+        expect(startTick).toBe(bars * 3840);
+        await expect(page.locator(`[data-clip-id="${id}"]`)).toBeInViewport();
     });
 });
 
@@ -1128,25 +1158,23 @@ test.describe('W6-E2E §1/§2 — teardown and transactions (core)', () => {
         test.skip(browserName !== 'chromium', 'the touch stream goes through CDP, which only Chromium has');
         await openCorePaperSketch(page);
         await zoomIn(page, 4);
-        await page.getByRole('button', { name: 'Mixer', exact: true }).click();
-        const fader = page.locator('.mixer-strip').first().getByRole('slider', { name: /gain/i });
-        await expect(fader).toBeVisible();
-
+        const head = laneHead(page);
         const before = await documentJson(page);
         const cursor = await historyLength(page);
-        const faderBox = (await fader.boundingBox())!;
+        const headBox = (await head.boundingBox())!;
 
         // Outer gesture: the mouse holds a clip. Inner gesture: a real second
-        // pointer (touch, through CDP) works the fader while the clip is held.
+        // pointer (touch, through CDP) pulls a level while the clip is held.
         await dragClip(page, clips(page).first(), 60, 0, { hold: true, dwell: 150 });
         const cdp = await page.context().newCDPSession(page);
-        const touch = (type: string, y: number) => cdp.send('Input.dispatchTouchEvent', {
+        const touch = (type: string, x: number) => cdp.send('Input.dispatchTouchEvent', {
             type,
-            touchPoints: type === 'touchEnd' ? [] : [{ x: faderBox.x + faderBox.width / 2, y, id: 2, radiusX: 6, radiusY: 6, force: 1 }],
+            touchPoints: type === 'touchEnd' ? [] : [{ x, y: headBox.y + headBox.height * 0.7, id: 2, radiusX: 6, radiusY: 6, force: 1 }],
         } as never);
-        await touch('touchStart', faderBox.y + faderBox.height * 0.75);
-        await touch('touchMove', faderBox.y + faderBox.height * 0.4);
-        await touch('touchEnd', faderBox.y + faderBox.height * 0.4);
+        await touch('touchStart', headBox.x + 100);
+        await touch('touchMove', headBox.x + 80);
+        await touch('touchMove', headBox.x + 60);
+        await touch('touchEnd', headBox.x + 60);
 
         // Abort the whole nest.
         await page.keyboard.press('Escape');

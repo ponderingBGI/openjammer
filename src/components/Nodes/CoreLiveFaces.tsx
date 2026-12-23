@@ -23,7 +23,7 @@ import { nodeName } from '../../engine/registry';
 import type { NodeData } from '../../engine/types';
 import { useCoreValue } from '../../core/useCoreValue';
 import { turned } from '../../core/coreInstruments';
-import { DRUM_KIT, recordedOf } from '../../core/recorded';
+import { DRUM_KITS, recordedOf } from '../../core/recorded';
 import { playInstrument } from '../../core/names';
 import type { GraphNode } from '../../engine/types';
 import { pressKey, releaseKey, toggleKeys, useCoreKeys, ROW_CODES, ROW_BASES, pressPedal, releasePedal } from '../../core/coreKeys';
@@ -54,6 +54,7 @@ import { SampleCrop } from './CoreSampleCrop';
 import { isCropped, type Crop } from '../../core/sampleCrop';
 import { PictureOutPanel } from './CorePicture';
 import { LyricsPanel } from './CoreLyrics';
+import { TunerPanel } from './CoreTuner';
 import { DrumKit } from './drawn/DrumKit';
 import { LoopRing } from './drawn/LoopRing';
 import { StepGrid } from './drawn/StepGrid';
@@ -266,7 +267,7 @@ function VoicePicture({ node, kind }: { node: GraphNode; kind: string }) {
 /** `instrument.*`, `audio.voice`, `audio.drums` and `audio.soundfont`: what it plays, by name, a picker for it, and the notes it sounds. A name that the card has already is said once it is open. */
 function VoicePanel({ node, kind }: { node: GraphNode; kind: string }) {
     return <div className="core-voice" data-core-live-panel={kind}>
-        {kind === DRUM_KIT.kind || kind === 'audio.drums' ? <DrumKit node={node} kind={kind} /> : kind !== 'audio.soundfont' && <VoicePicture node={node} kind={kind} />}
+        {DRUM_KITS.has(kind) || kind === 'audio.drums' ? <DrumKit node={node} kind={kind} /> : kind !== 'audio.soundfont' && <VoicePicture node={node} kind={kind} />}
         <NodeFold shown={playedName(node, kind) !== nodeName(node)}><VoicePicker node={node} kind={kind} /></NodeFold>
         <VoicesPanel node={node} kind={kind} />
     </div>;
@@ -556,6 +557,8 @@ export function CoreLivePanel({ kind, node, plugin = false, socket, sockets }: {
             return <SamplePanel node={node} />;
         case 'audio.in':
             return <InputPanel node={node} />;
+        case 'audio.tuner':
+            return <TunerPanel node={node} />;
         case 'audio.recorder':
             return <RecorderPanel node={node} />;
         case 'audio.looper':
@@ -572,6 +575,12 @@ export function CoreLivePanel({ kind, node, plugin = false, socket, sockets }: {
         case 'audio.distortion':
         case 'audio.delay':
         case 'audio.reverb':
+        case 'audio.chorus':
+        case 'audio.flanger':
+        case 'audio.phaser':
+        case 'audio.tremolo':
+        case 'audio.compressor':
+        case 'audio.duck':
             return <SoundPicture node={node} kind={kind} />;
         default:
             return recordedOf(kind) ? <VoicePanel node={node} kind={kind} /> : null;

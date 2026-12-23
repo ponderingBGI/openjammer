@@ -247,7 +247,7 @@ function swapLines(model: CoreModel, id: string, was: readonly Control[], has: r
 }
 
 /** What a new project starts with (`core/examples/start.oj`). */
-const SYNTH = 'audio.poly';
+const SYNTH = 'instrument.synth';
 const SPEAKER = 'audio.out';
 
 /** The lines that give the keyboard `id` a synth to play and a speaker, where the canvas holds nothing but a speaker at most. */
@@ -259,7 +259,7 @@ function firstSynth(model: CoreModel, overlay: CoreOverlay, id: string, own: { w
     // The device stands left of the speaker, if there is one: the synth goes between them, and the speaker makes room.
     const taken = new Set([...reserved, id]);
     const at = speaker ? positionOf(model, overlay, speaker) : { x: own.width + 90, y: Math.max(0, own.height - cardOf(null).height) / 2 };
-    const synth = addNodeLines(model, SYNTH, at, new Map([['release', 0.4]]), taken);
+    const synth = addNodeLines(model, SYNTH, at, new Map(), taken);
     const beyond = { x: at.x + nodeSize(model, SYNTH, synth.id).width + 90, y: at.y };
     const out = speaker ? { id: speaker, lines: moveLines(model, overlay, new Map([[speaker, beyond]])) } : addNodeLines(model, SPEAKER, beyond, new Map(), taken);
     const patch = cloneDoc(model.patch);
