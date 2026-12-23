@@ -112,6 +112,8 @@ export interface PlannedEdit {
     touched: string[];
     /** The room on the canvas that what it adds takes. */
     room?: CardBox;
+    /** The group that room is in; none, the top. */
+    roomIn?: string;
     /** Names it had to change: asked, then given. */
     renamed: Map<string, string>;
     /** The patch as it will be. */
@@ -412,6 +414,16 @@ function placeAll(model: CoreModel, after: CoreDoc, place: EditPlace): { placed:
         x += size.width + BELOW;
     }
     return { placed, pushed };
+}
+
+/** Where every card stands once `after` is there, `added` or the whole canvas given places anew, and the room that takes. */
+export function placesAfter(model: CoreModel, after: CoreDoc, added: readonly string[], place: EditPlace, tidy: boolean): { spots: Map<string, Position>; room?: CardBox } {
+    const { placed, pushed } = tidy ? placeAll(model, after, place) : placeNew(model, after, added, place);
+    const spots = new Map([...after.nodes.keys()].flatMap((id) => {
+        const at = placed.get(id) ?? pushed.get(id) ?? (model.patch.nodes.has(id) ? place.placeOf(id) : undefined);
+        return at ? [[id, { x: Math.round(at.x), y: Math.round(at.y) }] as const] : [];
+    }));
+    return { spots, room: around([...placed.values(), ...pushed.values()]) };
 }
 
 /** How big each node will be drawn after an edit. */

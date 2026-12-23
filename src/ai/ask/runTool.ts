@@ -179,8 +179,7 @@ async function editPatch(binding: CoreGraphBinding, lines: string, music: readon
         return no(answer.unknown ? `The connection to the engine went away, so some of it may be in: look at the patch. ${why}` : `Nothing was changed: ${why}`);
     }
     changedAt = performance.now();
-    const inSight = levelInSight();
-    if (planned.room && planned.touched.every((id) => splitStoreId(id).holder === inSight)) stepBackFor(planned.room);
+    if (planned.room && (planned.roomIn ?? null) === levelInSight()) stepBackFor(planned.room);
     const { renamed } = planned;
     const names = renamed.size ? ` Names that were taken: ${[...renamed].map(([asked, given]) => `${asked} -> ${given}`).join(', ')}.` : '';
     return { ok: true, text: `Done.${names}${unheard(binding, planned)}${await unseen(binding, planned.touched, planned.groups)}`, touched: planned.touched, changed: true, renamed };

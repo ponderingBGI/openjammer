@@ -9,10 +9,11 @@
 
 import type { CoreInside } from '../../core/CoreSession';
 import { dropLeadLines, freeGroupKind, freePortName, isGroupKind, kindAfter, leadInLines, leadOutLines, PANEL_IN, PANEL_OUT, portLine, scopedLines, scopeOf, splitStoreId, type Scope } from '../../core/coreGroups';
+import type { Position } from '../../engine/types';
 import { patchAfter, withJoints } from '../../core/joins';
 import { freeName, type CoreModel } from '../../core/projection';
 import { quoteText, splitRef, type CoreDoc, type CoreNode, type Kind } from '../../core/protocol';
-import { NAME_LINE, planEdit, printPatch, type EditPlace, type PlannedEdit } from './patchText';
+import { NAME_LINE, placesAfter, planEdit, printPatch, type EditPlace, type PlannedEdit } from './patchText';
 
 type Insides = ReadonlyMap<string, CoreInside>;
 type Refused = { refused: string };
@@ -136,14 +137,14 @@ function planLevels(now: Planned, levels: Levels, placeAt: (holder: string) => E
         plan.added.push(...made.added.map((id) => level.prefix + id));
         plan.touched.push(...made.touched.map((id) => level.prefix + id));
         for (const [asked, given] of made.renamed) plan.renamed.set(level.prefix + asked, level.prefix + given);
-        if (made.room) plan.room = made.room;
+        if (made.room) Object.assign(plan, { room: made.room, roomIn: level.holder });
     }
     return null;
 }
 
 /** The lines for an edit of the patch and of what is inside its groups, or why it is none. */
 export function planAll(root: CoreModel, insides: Insides, claimed: ReadonlySet<string>, text: string, placeAt: (holder: string | null) => EditPlace): PlannedEdit | Refused {
-    const asked: string[] = [];
+    let asked: string[] = [];
     const together: string[][] = [];
     const apart: string[] = [];
     for (const raw of text.split('\n')) {
@@ -160,6 +161,9 @@ export function planAll(root: CoreModel, insides: Insides, claimed: ReadonlySet<
         else apart.push(id);
     }
     if (!asked.length && !together.length && !apart.length) return { refused: 'the edit holds no line' };
+    // The canvas is tidied as the groups leave it.
+    const tidy = together.length > 0 && asked.includes('tidy');
+    if (tidy) asked = asked.filter((line) => line !== 'tidy');
     // What is about a group the edit makes waits until it is made. One that takes the name of a
     // node put into it leaves that name to the node, but for what it is called.
     const groups = new Set(together.map(([id]) => id!));
@@ -175,7 +179,36 @@ export function planAll(root: CoreModel, insides: Insides, claimed: ReadonlySet<
         ?? planTop(now, claimed, first.top, placeAt(null), together.length > 0, plan)
         ?? planGroups(now, claimed, together, apart, plan)
         ?? planFresh(now, asked.filter(waits), fresh, placeAt, plan);
-    return refused ?? { ...plan, after: now.root.patch };
+    if (refused) return refused;
+    if (together.length) placeGroups(now, root, together, placeAt(null), tidy, plan);
+    return { ...plan, after: now.root.patch };
+}
+
+/**
+ * Gives the cards their places anew once nodes were put together: a group is
+ * one card, where the room was made for all that is in it. One of nodes that
+ * were there stands where they stood, one of new nodes finds its place as a
+ * new node does.
+ */
+function placeGroups(now: Planned, before: CoreModel, together: string[][], place: EditPlace, tidy: boolean, plan: PlannedEdit): void {
+    const { patch, layout } = now.root;
+    const given = (id: string) => plan.renamed.get(id) ?? id;
+    const groups = new Set(together.map(([id]) => given(id!)).filter((id) => patch.nodes.has(id)));
+    const stood = new Map<string, Position>();
+    for (const [id, ...members] of together) {
+        const spots = members.map(given).flatMap((one) => (before.patch.nodes.has(one) ? (place.placeOf(one) ?? []) : stood.get(one) ?? []));
+        const first = spots.sort((a, b) => a.x + a.y - b.x - b.y)[0];
+        if (first) stood.set(given(id!), first);
+    }
+    const there = [...stood.keys()].filter((id) => patch.nodes.has(id)).map((id) => [id, patch.nodes.get(id)!] as const);
+    const model = { ...before, kinds: now.root.kinds, patch: { ...before.patch, nodes: new Map([...before.patch.nodes, ...there]) } };
+    const added = plan.added.filter((id) => patch.nodes.has(id) && !stood.has(id));
+    const { spots, room } = placesAfter(model, patch, added, { ...place, placeOf: (id) => stood.get(id) ?? place.placeOf(id) }, tidy);
+    for (const [id, { x, y }] of spots) {
+        const sets = layout.nodes.get(id)?.sets;
+        if (groups.has(id) || (sets && (Number(sets.get('x')) !== x || Number(sets.get('y')) !== y))) now.lines.push(`layout set ${id}.x ${x}`, `layout set ${id}.y ${y}`);
+    }
+    if (room) Object.assign(plan, { room, roomIn: undefined });
 }
 
 /** What an edit asks at the top of the patch, the groups it makes or takes apart left out. */
@@ -189,7 +222,7 @@ function planTop(now: Planned, claimed: ReadonlySet<string>, lines: readonly str
     plan.added.push(...made.added);
     plan.touched.push(...made.touched);
     for (const [asked, given] of made.renamed) plan.renamed.set(asked, given);
-    plan.room = made.room ?? plan.room;
+    if (made.room) Object.assign(plan, { room: made.room, roomIn: undefined });
     return null;
 }
 
