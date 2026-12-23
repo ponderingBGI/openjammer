@@ -22,7 +22,7 @@ export interface Fitting {
 const bare = (title: string) => title.toLowerCase().replace(/^(add|toggle|open)\s+/, '').replace(/…$/, '');
 
 /** 2 when the words are the command's name, 1 when a word of the name begins with them, else 0. */
-export function names(query: string, title: string): 0 | 1 | 2 {
+function names(query: string, title: string): 0 | 1 | 2 {
     const said = query.trim().toLowerCase();
     if (!said) return 0;
     const name = bare(title);

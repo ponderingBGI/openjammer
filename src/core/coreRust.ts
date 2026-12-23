@@ -58,13 +58,13 @@ export const RUST_INSTALL_WAIT_MS = 10 * 60_000;
 const RUST_LOOK_MS = 1_000;
 
 /** What `ensureRust` comes to: ready (and whether the compiler is fenced in), or why not, in one sentence. */
-export type RustReady = { ok: true; confined: boolean } | { ok: false; summary: string };
+type RustReady = { ok: true; confined: boolean } | { ok: false; summary: string };
 
 /** What the assistant hears when there is no Rust to write in. Short, and it points to kind.sig. */
 export const RUST_DECLINED = 'Rust is not installed: the person said no. Write it in kind.sig instead (language "sig"); they can install Rust in Settings.';
 export const RUST_CANCELLED = 'Rust is not installed: the install was cancelled. Write it in kind.sig instead (language "sig").';
-export const rustFailed = (sentence: string) => `Rust is not installed: ${sentence.replace(/[.\s]+$/, '')}. Write it in kind.sig instead (language "sig").`;
-export const rustStillInstalling = (minutes: number) => `Rust is still being installed after ${minutes} min. Call again once it is done, or write it in kind.sig (language "sig").`;
+const rustFailed = (sentence: string) => `Rust is not installed: ${sentence.replace(/[.\s]+$/, '')}. Write it in kind.sig instead (language "sig").`;
+const rustStillInstalling = (minutes: number) => `Rust is still being installed after ${minutes} min. Call again once it is done, or write it in kind.sig (language "sig").`;
 
 const said = (error: unknown) => (error instanceof Error ? error.message : String(error));
 

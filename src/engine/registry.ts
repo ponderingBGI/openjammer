@@ -4,7 +4,7 @@
 
 import type { NodeDefinition, NodeType, PortDefinition } from './types';
 import { isPluginId } from './types';
-import { getDynamicPlugin, hasDynamicPlugin } from './dynamicRegistry';
+import { getDynamicPlugin } from './dynamicRegistry';
 
 // ============================================================================
 // Port Templates
@@ -711,69 +711,6 @@ export const nodeDefinitions: Record<NodeType, NodeDefinition> = {
 };
 
 // ============================================================================
-// Menu Structure (ComfyUI-style hierarchical)
-// ============================================================================
-
-export interface MenuCategory {
-    name: string;
-    icon: string;
-    items: NodeType[];
-}
-
-/**
- * The ONE list of node types a user can add — and the only one.
- *
- * Both add-a-node surfaces read it: the Ctrl+K palette mints one
- * `node.add.<type>` Action per item (`Ask/useCommandSources.ts`
- * `buildNodeActions`) and the canvas right-click menu RENDERS those same
- * Actions, grouped by `def.category` (`Canvas/ContextMenu.tsx`). So a
- * registered type that appears in no bucket is shipped DSP no player can ever
- * place: that is exactly what happened to `pan` and
- * `width`, two real stereo stages the rigs already install.
- *
- * Two rules keep it honest, both pinned by `__tests__/menuCategories.test.ts`:
- * every registered type is either in a bucket or in that test's documented
- * `INTERNAL_ONLY` list with a reason, and a type's bucket must match the
- * `category` it declares (the palette groups by `category`, the menu orders by
- * bucket name — when they disagree one node lands in two different places).
- */
-export const menuCategories: MenuCategory[] = [
-    {
-        name: 'Input',
-        icon: '⌨️',
-        items: ['keyboard-visual', 'keyboard', 'midi', 'microphone', 'library']
-    },
-    {
-        name: 'Instruments',
-        icon: '🎻',
-        items: ['strings', 'keys', 'winds', 'sampler']
-    },
-    {
-        name: 'Routing',
-        icon: '🔄',
-        items: ['looper']
-    },
-    {
-        // `pan` and `width` render through the free AutoParamPanel
-        // (`ui: 'auto'`), so they needed no surface of their own — only a
-        // bucket, which is precisely why they were missed.
-        name: 'Effects',
-        icon: '✨',
-        items: ['effect', 'pan', 'width']
-    },
-    {
-        name: 'Utility',
-        icon: '🔧',
-        items: ['container', 'add', 'subtract', 'multiplier', 'song']
-    },
-    {
-        name: 'Output',
-        icon: '🔊',
-        items: ['speaker', 'recorder']
-    }
-];
-
-// ============================================================================
 // Utility Functions
 // ============================================================================
 
@@ -796,16 +733,6 @@ const MISSING_DEFINITION: NodeDefinition = {
     dimensions: { width: 160, height: 100 },
     canEnter: false
 };
-
-/**
- * Whether `value` resolves to a registered node definition — either a CLOSED
- * built-in plugin id ({@link isPluginId}) OR a registered OPEN dynamic plugin id
- * (M5). This is the validity check serialization uses so a node whose identity
- * resolves dynamically is NOT discarded on import.
- */
-export function isRegisteredPluginId(value: unknown): boolean {
-    return isPluginId(value) || (typeof value === 'string' && hasDynamicPlugin(value));
-}
 
 /**
  * Resolve a node definition by id, with a guaranteed non-undefined result.

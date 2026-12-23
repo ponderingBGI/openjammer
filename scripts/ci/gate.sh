@@ -17,6 +17,7 @@ judge() { # $1 = toJSON(needs); prints what is wrong, one line each
     # Which answers of the selection ask for each job that may be skipped.
     | {
       "app-core": ["app"],
+      "desktop": ["app"],
       "shell": ["shell"],
       "web": ["web"],
       "windows-native": ["native"],
@@ -51,7 +52,7 @@ gate() {
 self_test() {
   local bad=0 all='{
     "changes": {"result": "success", "outputs": {"shell": "true", "web": "true", "app": "true", "native": "true"}},
-    "core": {"result": "success"}, "app-core": {"result": "success"}, "shell": {"result": "success"},
+    "core": {"result": "success"}, "app-core": {"result": "success"}, "desktop": {"result": "success"}, "shell": {"result": "success"},
     "web": {"result": "success"}, "windows-native": {"result": "success"},
     "arm64-native": {"result": "success"}, "macos-native": {"result": "success"}, "doctor": {"result": "success"}}'
   check() { # $1 = pass|red, $2 = what it is, $3 = jq change to the all-green results
@@ -73,7 +74,7 @@ self_test() {
   check red "a job is missing from needs" 'del(.["app-core"])'
   check red "a job without a rule was skipped" '.newcomer.result = "skipped"'
   local job result
-  for job in changes core app-core shell web windows-native arm64-native macos-native doctor; do
+  for job in changes core app-core desktop shell web windows-native arm64-native macos-native doctor; do
     for result in failure cancelled; do check red "$job: $result" ".[\"$job\"].result = \"$result\""; done
   done
   if gate "" >/dev/null 2>&1; then echo "FAIL no results at all passed"; bad=1; fi

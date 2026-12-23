@@ -95,7 +95,7 @@ describe('explain mode', () => {
             <>
                 <HelpPanel />
                 <Modal open onClose={() => undefined} ariaLabel="Settings">
-                    <Hint {...HINTS.setClick}>
+                    <Hint {...HINTS.transportClick}>
                         <button type="button">Density</button>
                     </Hint>
                 </Modal>
@@ -104,7 +104,7 @@ describe('explain mode', () => {
         expect(screen.getByRole('complementary', { name: 'Explain' }).classList.contains('is-over-modal')).toBe(true);
         // Pointing at a control in the dialog explains it in the panel.
         fireEvent.pointerEnter(screen.getByRole('button', { name: 'Density' }), { pointerType: 'mouse' });
-        expect(screen.getByRole('complementary', { name: 'Explain' }).textContent).toContain(HINTS.setClick.explain);
+        expect(screen.getByRole('complementary', { name: 'Explain' }).textContent).toContain(HINTS.transportClick.explain);
 
         view.rerender(<HelpPanel />);
         expect(screen.getByRole('complementary', { name: 'Explain' }).classList.contains('is-over-modal')).toBe(false);

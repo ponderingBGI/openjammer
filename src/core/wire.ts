@@ -8,10 +8,7 @@
 export const PPQ = 960 as const;
 
 /** A node of a song's lowered graph, by index. */
-export type NodeIdx = number;
-
-/** A recorded sound kept by the engine, by number. */
-export type AssetId = number;
+type NodeIdx = number;
 
 /** A synchronized tempo-map point in musical and audio coordinates. */
 export interface TempoPoint {
@@ -23,7 +20,7 @@ export interface TempoPoint {
 }
 
 /** A synchronized meter-map point in musical, audio, and bar coordinates. */
-export interface MeterPoint {
+interface MeterPoint {
     tick: number;
     sample: number;
     bar: number;
@@ -71,14 +68,8 @@ export const PRIMITIVE_KINDS = [
 /** One of {@link PRIMITIVE_KINDS}. */
 export type PrimitiveKind = (typeof PRIMITIVE_KINDS)[number];
 
-/** A sound recorded into a take. */
-export interface CaptureSegment { node: NodeIdx; asset: AssetId; start_sample: number; frames: number; start_tick: number; length_ticks: number; loop_index: number; xruns: number }
-
 /** A key pressed or let go while recording, at its tick. */
 export interface CapturedNote { node: NodeIdx; note: number; velocity: number; on: boolean; tick: number }
-
-/** What a take recorded. */
-export interface CaptureResult { take_id: number; segments: CaptureSegment[]; notes: CapturedNote[]; recovered: boolean }
 
 /** Log severity, lowest to highest. */
 export type Severity = 'Trace' | 'Debug' | 'Info' | 'Warn' | 'Error';

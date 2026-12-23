@@ -13,7 +13,6 @@ import {
     registerDynamicPlugin,
     unregisterDynamicPlugin,
     getDynamicPlugin,
-    hasDynamicPlugin,
     shortHash,
     dspPluginIdFor,
     makeDspNodeDefinition,
@@ -38,28 +37,26 @@ describe('dynamicRegistry', () => {
         _resetDynamicRegistryForTests();
     });
 
-    it('registers, gets, and reports has() for an open id', () => {
-        expect(hasDynamicPlugin('ai.dsp.abc')).toBe(false);
+    it('registers and gets an open id', () => {
         expect(getDynamicPlugin('ai.dsp.abc')).toBeUndefined();
 
         registerDynamicPlugin('ai.dsp.abc', fakeDef('Tape Echo'));
 
-        expect(hasDynamicPlugin('ai.dsp.abc')).toBe(true);
         expect(getDynamicPlugin('ai.dsp.abc')?.name).toBe('Tape Echo');
     });
 
     it('returns an unregister that removes the entry', () => {
         const unregister = registerDynamicPlugin('ai.dsp.abc', fakeDef('Echo'));
-        expect(hasDynamicPlugin('ai.dsp.abc')).toBe(true);
+        expect(getDynamicPlugin('ai.dsp.abc')).toBeDefined();
 
         unregister();
-        expect(hasDynamicPlugin('ai.dsp.abc')).toBe(false);
+        expect(getDynamicPlugin('ai.dsp.abc')).toBeUndefined();
     });
 
     it('unregisterDynamicPlugin removes by id (no-op if absent)', () => {
         registerDynamicPlugin('ai.dsp.x', fakeDef('X'));
         unregisterDynamicPlugin('ai.dsp.x');
-        expect(hasDynamicPlugin('ai.dsp.x')).toBe(false);
+        expect(getDynamicPlugin('ai.dsp.x')).toBeUndefined();
         // No-op for an unknown id — must not throw.
         expect(() => unregisterDynamicPlugin('ai.dsp.unknown')).not.toThrow();
     });

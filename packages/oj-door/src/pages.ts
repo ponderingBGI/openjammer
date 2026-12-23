@@ -24,7 +24,7 @@ const CALL_MS = 60_000;
 const LONG_CALL_MS = 120_000;
 const LONG_CALLS = new Set(['write_node', 'export_song']);
 /** How long the person is waited for: under the 60 s after which many clients give up on a tool. */
-export const PERSON_MS = 50_000;
+const PERSON_MS = 50_000;
 
 const say = {
     none: 'Openjammer is not open, or does not know of you yet. Call `open`, or ask the person to open it and let you in.',

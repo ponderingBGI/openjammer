@@ -4,7 +4,7 @@
 
 import { preflight } from './preflight';
 
-export interface PlanArgs {
+interface PlanArgs {
   json: boolean;
   base?: string;
 }

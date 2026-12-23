@@ -36,7 +36,7 @@ import type { GraphNode } from '../engine/types';
  * ("Added Sampler"). One derivation, two grammatical faces; picking one and
  * bending it at the call site is how you end up with "Undo Added Sampler".
  */
-export interface HistoryPhrase {
+interface HistoryPhrase {
     name: string;
     done: string;
 }

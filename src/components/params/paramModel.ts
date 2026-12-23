@@ -1,4 +1,4 @@
-export const MAX_PINNED_PARAMS = 8;
+const MAX_PINNED_PARAMS = 8;
 /** Up to this many parameters a panel is a face of knobs; above it, a table of rows. */
 export const KNOB_LIMIT = 6;
 /** Above this many parameters a table is long: it has a filter, pins, and scrolls. */

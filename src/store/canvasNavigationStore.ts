@@ -9,7 +9,7 @@ import type { GraphNode, Position } from '../engine/types';
 import { getNodeDimensions, useGraphStore } from './graphStore';
 import { useCanvasStore } from './canvasStore';
 
-export interface LevelView {
+interface LevelView {
     pan: Position;
     zoom: number;
 }

@@ -21,7 +21,7 @@ import type { Kind } from '../../core/protocol';
 import type { BrowserContext, BrowserItem } from './browserModel';
 
 /** The item id of a kind. */
-export const coreItemId = (kind: string) => `core:${kind}`;
+const coreItemId = (kind: string) => `core:${kind}`;
 
 /** Whether a kind can go on a sound wire: it takes a sound in and gives one out. */
 export function goesOnAWire(kind: Kind): boolean {
@@ -29,7 +29,7 @@ export function goesOnAWire(kind: Kind): boolean {
 }
 
 /** Every family of a plugin kind: its CLAP features first, then what it is. */
-export function pluginFamilies(kind: Kind): PluginFamily[] {
+function pluginFamilies(kind: Kind): PluginFamily[] {
     const plugin = kind.plugin;
     if (!plugin) return [];
     const families = familiesFromClapFeatures(plugin.features);

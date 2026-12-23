@@ -309,15 +309,6 @@ export function parseNote(words: readonly string[]): CoreNote | null {
     }
 }
 
-/** A `played` line: who played what. `node` is `midi:<n>` for a MIDI input of the computer. */
-export function parsePlayed(rest: string): { node: string; note: CoreNote } | null {
-    const words = rest.split(/\s+/).filter(Boolean);
-    const [node, ...more] = words;
-    if (!node) return null;
-    const note = parseNote(more);
-    return note ? { node, note } : null;
-}
-
 /** The note request for a key going down or up. Velocity is 0 to 1. */
 export function noteLine(node: string, note: CoreNote): string {
     const channel = note.channel ? ` channel=${note.channel}` : '';
@@ -365,7 +356,7 @@ export function parseTimeLine(rest: string): CoreTime | null {
 }
 
 /** A stored blob as a constant names it. */
-export interface BlobRef {
+interface BlobRef {
     hash: string;
     name: string;
 }
@@ -427,7 +418,7 @@ export async function sha256Hex(bytes: ArrayBuffer | Uint8Array): Promise<string
 }
 
 /** Base64 of some bytes, in chunks so a large piece does not blow the stack. */
-export function toBase64(bytes: Uint8Array): string {
+function toBase64(bytes: Uint8Array): string {
     let binary = '';
     for (let i = 0; i < bytes.length; i += 0x8000) {
         binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));

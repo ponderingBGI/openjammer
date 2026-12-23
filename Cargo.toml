@@ -9,6 +9,14 @@ version = "0.0.0"
 license = "AGPL-3.0-only"
 
 # Keep release builds tight + deny accidental panics-as-control-flow later.
+# Short debug information: a panic still names its file and line, and a build
+# writes, links and caches far less.
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
+
 [profile.release]
 opt-level = 3
 lto = "thin"
