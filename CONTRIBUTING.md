@@ -32,7 +32,7 @@ An edit in `src/` shows at once. An edit in `src-tauri/` builds and opens the ap
 
 `oj setup` looks for Rust and, on Windows, the C++ build tools and WebView2; on macOS, the Xcode command-line tools; on Linux, WebKitGTK 4.1 and the ALSA headers with the rest of Tauri's libraries. `--dry-run` only shows the plan. `--wasm` adds the WebAssembly target.
 
-`bun native` hosts CLAP plugins. `bun native --all` adds VST3 and AU; it needs CMake, and its first build takes minutes. `OJ_DEV_SKIP_PI=1` leaves out the agent.
+`bun native` hosts CLAP plugins. `bun native --all` adds VST3 and AU; it needs CMake, and its first build takes minutes.
 
 ### The engine alone
 

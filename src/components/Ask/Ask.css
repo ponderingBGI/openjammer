@@ -199,6 +199,10 @@
     left: 0;
 }
 
+.ask-slip .oj-btn {
+    white-space: nowrap;
+}
+
 .ask-slip__inside {
     display: flex;
     gap: 10px;

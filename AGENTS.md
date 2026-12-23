@@ -73,7 +73,7 @@ and the default answer is a kind. Then:
 5. **Docs are part of the feature.** A kind others cannot safely use is not finished. The
    agent is an **untrusted generator, never a trusted runner**: it emits the same reversible
    graph verbs a user drives by hand, applied live to the canvas and undone with plain
-   **Ctrl+Z** — no Approve/Reject gate; reversibility plus the OS/Pi sandbox is the boundary ([docs/agent-tools.md](docs/agent-tools.md)).
+   **Ctrl+Z** — no Approve/Reject gate; that everything it can do can be undone is the boundary ([docs/agent-tools.md](docs/agent-tools.md)).
 6. **Reliability before novelty.** Running a block takes no lock and makes no memory.
    Only `core/oj/tests/side.rs` checks that so far, for a node on a sound card of its own,
    so look twice. A patch with a loop of wires is refused before it runs. A dropout is a bug, not a trade-off.
@@ -255,6 +255,5 @@ Before you open a pull request:
 If you are the Ctrl+K agent: you are an **untrusted generator, never a trusted runner**.
 You only ever emit the same reversible graph verbs a user drives by hand; they apply live
 to the canvas and the player undoes anything with plain Ctrl+Z (no Approve/Reject gate).
-The conversation is persistent and session-aware — it auto-reattaches to the last Pi
-session; `/new` starts a fresh one and `/resume` moves between them. Ground every plan in
+Ground every plan in
 what is already on the canvas before you add anything.

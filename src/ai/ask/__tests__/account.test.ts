@@ -1,7 +1,7 @@
 /** Who pays: what is read from a paste, and the way through OpenRouter's window. */
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { accountFrom, SIGNED_IN_CHANNEL, signInAtOpenRouter } from '../account';
+import { accountFrom, remembered, SIGNED_IN_CHANNEL, signIn, signInAtOpenRouter, signInWithChatGpt, signOut, useAccount } from '../account';
 
 const KEY = '0123456789abcdef0123456789';
 
@@ -59,5 +59,53 @@ describe('signing in at OpenRouter', () => {
         const signedIn = signInAtOpenRouter(stop.signal);
         stop.abort();
         await expect(signedIn).rejects.toMatchObject({ name: 'AbortError' });
+    });
+});
+
+describe('a ChatGPT plan in the desktop app', () => {
+    const desktop = (says: Record<string, unknown>) => {
+        const invoke = vi.fn(async (command: string) => says[command]);
+        vi.stubGlobal('__TAURI__', { core: { invoke } });
+        return invoke;
+    };
+    const models = (...slugs: string[]) => vi.stubGlobal('fetch', async () => new Response(JSON.stringify({ models: slugs.map((slug) => ({ slug, visibility: slug.startsWith('hidden') ? 'hide' : 'list' })) })));
+    afterEach(() => {
+        vi.unstubAllGlobals();
+        localStorage.clear();
+        useAccount.setState({ account: null });
+    });
+
+    it('is an account without a key, on a model the plan has, and the next launch knows it', async () => {
+        desktop({ chatgpt_sign_in: true, chatgpt_token: 'a1' });
+        models('hidden-1', 'gpt-small', 'gpt-other');
+        const account = { service: 'chatgpt', key: '', model: 'gpt-small' };
+        expect(await signInWithChatGpt(new AbortController().signal)).toEqual({ account, first: true });
+        expect(await remembered()).toEqual(account);
+        expect(JSON.stringify(localStorage)).not.toContain('a1');
+    });
+
+    it('is not remembered once it is over, and a page has none', async () => {
+        desktop({ chatgpt_token: null });
+        expect(await remembered()).toBeNull();
+        vi.unstubAllGlobals();
+        expect(await remembered()).toBeNull();
+    });
+
+    it('stops the wait for the browser when the person walks away', async () => {
+        const invoke = desktop({ chatgpt_sign_in: false });
+        const away = new AbortController();
+        const signedIn = signInWithChatGpt(away.signal);
+        away.abort();
+        await expect(signedIn).rejects.toMatchObject({ name: 'AbortError' });
+        expect(invoke).toHaveBeenCalledWith('chatgpt_stop');
+    });
+
+    it('is signed out here at once, and in the desktop app', async () => {
+        const invoke = desktop({});
+        signIn({ service: 'chatgpt', key: '', model: 'm' });
+        const out = signOut();
+        expect(useAccount.getState().account).toBeNull();
+        await out;
+        expect(invoke).toHaveBeenCalledWith('chatgpt_sign_out');
     });
 });

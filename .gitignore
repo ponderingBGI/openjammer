@@ -37,8 +37,6 @@ dist-ssr
 # Rust / Cargo (the desktop shell; core/ has its own .gitignore)
 /target
 
-# Generated native sidecars/resources (rebuilt by bun run build:pi-runtime)
-/src-tauri/binaries
 
 # Claude Code agent worktrees (transient)
 .claude/worktrees/

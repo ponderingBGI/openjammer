@@ -6,7 +6,7 @@
   "build": {
     "beforeDevCommand": "bun run dev",
     "devUrl": "http://localhost:5173",
-    "beforeBuildCommand": "bun run build:pi-runtime && bun run build",
+    "beforeBuildCommand": "bun run build",
     "frontendDist": "../dist"
   },
   "app": {
@@ -32,11 +32,6 @@
     "category": "Music",
     "shortDescription": "Node-driven music creation for live performance.",
     "longDescription": "OpenJammer is a node-based music creation tool for live performance. This native desktop build runs the low-latency Rust engine behind the web UI.",
-    "resources": {
-      "binaries/": "pi-runtime/",
-      "../pi-openjammer-graph/": "pi-openjammer-graph/",
-      "../pi-extensions/permission-gate/": "pi-extensions/permission-gate/"
-    },
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",

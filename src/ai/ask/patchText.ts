@@ -14,7 +14,7 @@
  */
 
 import type { Position } from '../../engine/types';
-import { deleteLines, freeName, nodeSize, type CoreModel } from '../../core/projection';
+import { deleteLines, emptyOverlay, freeName, moveLines, nodeSize, type CoreModel } from '../../core/projection';
 import { VOICE_FAMILIES } from '../../core/liveFaces';
 import { BELOW, freePlace, type CardBox, type CardSize } from '../../utils/spawnPlacement';
 import { formatNumber, parseOp, printOp, splitRef, type CoreOp, type Kind, type KindPort } from '../../core/protocol';
@@ -197,9 +197,15 @@ export function planEdit(model: CoreModel, claimed: ReadonlySet<string>, text: s
 
     const added = [...names.values()];
     const kinds = new Map(ops.flatMap((op) => (op.op === 'node' ? [[names.get(op.id)!, op.kind] as const] : [])));
-    const placed = [...placeNew(model, added, kinds, wires, removed, place)];
+    const { placed, pushed } = placeNew(model, added, kinds, wires, removed, place);
     for (const [id, at] of placed) lines.push(`layout node ${id} place x=${Math.round(at.x)} y=${Math.round(at.y)}`);
-    return { lines, added, room: around(placed.map(([, box]) => box)), touched: [...touched], renamed: [...names].flatMap(([asked, given]) => (asked === given ? [] : [`${asked} -> ${given}`])) };
+    if (placed.size) {
+        // The others get the places they are seen at written too, or the next look at the patch would lay them out anew.
+        const nodes = new Map([...model.patch.nodes].filter(([id]) => !removed.has(id)));
+        const positions = new Map([...nodes.keys()].flatMap((id) => (place.placeOf(id) ? [[id, place.placeOf(id)!] as const] : [])));
+        lines.push(...moveLines({ ...model, patch: { ...model.patch, nodes } }, { ...emptyOverlay(), positions }, pushed));
+    }
+    return { lines, added, room: around([...placed.values(), ...pushed.values()]), touched: [...touched], renamed: [...names].flatMap(([asked, given]) => (asked === given ? [] : [`${asked} -> ${given}`])) };
 }
 
 /** A stored file named by the start of its hash, named whole again. */
@@ -229,8 +235,11 @@ const BESIDE = 70;
  * going from left to right, and land as one: right of what feeds them, else
  * left of what they feed, else where the person pointed, else under
  * everything. When that place is taken or out of sight, the nearest free one
- * in sight; and when there is none, down until they cover nothing. What is on
- * the canvas already never moves.
+ * in sight; and when there is none, down until they cover nothing.
+ *
+ * What is on the canvas already stays where it is, but for one case: put in
+ * the middle of a wire, they push what comes after it to the right, as far as
+ * they need, so that the sound still reads from left to right.
  */
 function placeNew(
     model: CoreModel,
@@ -239,7 +248,7 @@ function placeNew(
     wires: ReadonlyMap<string, string>,
     removed: ReadonlySet<string>,
     place: EditPlace,
-): Map<string, CardBox> {
+): { placed: Map<string, CardBox>; pushed: Map<string, CardBox> } {
     const boxes = new Map<string, CardBox>();
     for (const [id, node] of model.patch.nodes) {
         const at = place.placeOf(id);
@@ -249,24 +258,51 @@ function placeNew(
     const under = Math.max(0, ...[...boxes.values()].map((box) => box.y + box.height + BELOW));
     const start = place.at ?? { x: Math.min(40, ...[...boxes.values()].map((box) => box.x)), y: boxes.size ? under : 40 };
     const placed = new Map<string, CardBox>();
+    const pushed = new Map<string, CardBox>();
     for (const group of groupsOf(added, joins)) {
         const { spots, size } = layOut(group, joins, new Map(group.map((id) => [id, nodeSize(model, kinds.get(id)!)])));
         // The place of the whole group that puts one of its nodes beside one that is there.
         const beside = (inside: string, x: number, y: number) => ({ x: x - spots.get(inside)!.x, y: y - spots.get(inside)!.y });
         const heard = joins.flatMap(({ from, to }) => (spots.has(to) && boxes.has(from) ? [{ to, box: boxes.get(from)! }] : []));
-        const fed = joins.flatMap(({ from, to }) => (spots.has(from) && boxes.has(to) ? [{ from, box: boxes.get(to)! }] : []));
+        const fed = joins.flatMap(({ from, to }) => (spots.has(from) && boxes.has(to) ? [{ from, to, box: boxes.get(to)! }] : []));
         const wishes = heard.length
             ? heard.map(({ to, box }) => beside(to, box.x + box.width + BESIDE, box.y))
             : fed.map(({ from, box }) => beside(from, box.x - BESIDE - spots.get(from)!.width, box.y));
         const wish = !wishes.length ? start : { x: (heard.length ? Math.max : Math.min)(...wishes.map(({ x }) => x)), y: Math.min(...wishes.map(({ y }) => y)) };
-        const at = freePlace(wish, size, [...boxes.values(), ...(place.kept ?? [])], place.view);
+        const before = Math.max(...heard.map(({ box }) => box.x + box.width));
+        const after = Math.min(...fed.map(({ box }) => box.x));
+        // In the middle of a wire that goes to the right.
+        const between = heard.length > 0 && fed.length > 0 && before < after;
+        if (between) {
+            for (const [id, box] of push(boxes, fed.map(({ to }) => to), before + BESIDE + size.width + BESIDE - after)) {
+                boxes.set(id, box);
+                (placed.has(id) ? placed : pushed).set(id, box);
+            }
+        }
+        const at = freePlace(wish, size, [...boxes.values(), ...(place.kept ?? [])], between ? undefined : place.view);
         for (const [id, spot] of spots) {
             const box = { ...spot, x: at.x + spot.x, y: at.y + spot.y };
             boxes.set(id, box);
             placed.set(id, box);
         }
     }
-    return placed;
+    return { placed, pushed };
+}
+
+/** Nodes moved to the right by `far`, and with them whatever they would then lie on. */
+function push(boxes: ReadonlyMap<string, CardBox>, first: readonly string[], far: number): Map<string, CardBox> {
+    const moved = new Map<string, CardBox>();
+    if (far <= 0) return moved;
+    const next = [...first];
+    for (let id = next.pop(); id !== undefined; id = next.pop()) {
+        if (moved.has(id)) continue;
+        const box = { ...boxes.get(id)!, x: boxes.get(id)!.x + far };
+        moved.set(id, box);
+        for (const [other, { x, y, width, height }] of boxes) {
+            if (x >= box.x - far && x < box.x + box.width && box.x < x + width && y < box.y + box.height && box.y < y + height) next.push(other);
+        }
+    }
+    return moved;
 }
 
 function around(boxes: readonly CardBox[]): CardBox | undefined {
