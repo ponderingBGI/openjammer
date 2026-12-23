@@ -21,6 +21,7 @@ import { useBindingSet, useModalKeymap } from '../../keymap/useKeymap';
 import { inWebCore } from '../../core/coreSwitch';
 import { useCoreFacts } from '../../core/useCoreFacts';
 import { coreHealthView, type CoreFacts } from '../../core/coreHealth';
+import { openAsk } from '../Ask/openAsk';
 
 type Status = StatusPillStatus;
 
@@ -45,9 +46,7 @@ function Row({ label, value, status, hint }: { label: string; value: string; sta
 /** Before the engine answered: the view says it is asking. */
 const EMPTY_FACTS: CoreFacts = { status: 'connecting', audio: null, audioKnown: false, input: null, plugins: null, pluginLatency: 0, notes: null, kinds: null };
 
-const ASK_AI_SEED =
-    'Check my audio health in OpenJammer: call get_diagnostics and get_logs, tell me ' +
-    'in a sentence what (if anything) is wrong, and fix what you safely can — reversibly.';
+const ASK_AI_SEED = 'Is anything wrong with my sound? Fix it if there is.';
 
 export function AudioHealthPanel() {
     const [open, setOpen] = useState(false);
@@ -80,7 +79,7 @@ export function AudioHealthPanel() {
 
     const askAi = () => {
         setOpen(false);
-        window.dispatchEvent(new CustomEvent('openjammer:ask-ai', { detail: { prompt: ASK_AI_SEED } }));
+        openAsk({ words: ASK_AI_SEED });
     };
     const openSettings = () => {
         setOpen(false);

@@ -1,0 +1,368 @@
+/**
+ * The agent's tools on a real engine: `oj serve` on a patch, on the null
+ * device, with the graph store attached as the page attaches it in core mode.
+ * Every tool is called as an agent calls it; the patch file and the person's
+ * undo history say what happened.
+ *
+ * Needs the `oj` binary: `cd core && cargo build -p oj`. Skips without it.
+ */
+
+import { spawn, type ChildProcess } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { useArrangementStore } from '../../../store/arrangementStore';
+import { useHistoryStore } from '../../../store/historyStore';
+import { attachCoreGraph, type CoreGraphBinding } from '../../../core/coreGraph';
+import { CoreSession } from '../../../core/CoreSession';
+import { attachCoreTransport, useCoreTransport } from '../../../core/coreTransport';
+import { docFromLines } from '../../../core/protocol';
+import { NodeSocket } from '../../../core/__tests__/nodeSocket';
+import { runAskTool } from '../runTool';
+import { _forgetWritesForTests, WRITE_OFF_DESKTOP, WRITE_OVER_LINK, WRITTEN } from '../writeNode';
+import { useCoreRemote } from '../../../core/coreRemoteStore';
+
+const CORE = join(process.cwd(), 'core');
+const OJ = ['target/release/oj', 'target/debug/oj'].map((path) => join(CORE, path)).find((path) => existsSync(path));
+
+const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+async function until<T>(what: string, read: () => T | undefined | false, ms = 20_000): Promise<T> {
+    const end = Date.now() + ms;
+    for (;;) {
+        const value = read();
+        if (value !== undefined && value !== false) return value;
+        if (Date.now() > end) throw new Error(`timed out waiting for ${what}`);
+        await wait(20);
+    }
+}
+
+const START = [
+    'node clock ctl.transport bpm=100 autoplay=0',
+    'node osc audio.sine freq=220 level=0.5',
+    'node out audio.out',
+    'wire osc.audio -> out.audio',
+];
+
+describe.skipIf(!OJ)('the agent\'s tools on a served patch', () => {
+    let dir = '';
+    let patchFile = '';
+    let engine: ChildProcess | null = null;
+    let page: CoreSession;
+    let binding: CoreGraphBinding;
+    let unfollow = () => {};
+
+    const patchNow = () => docFromLines(readFileSync(patchFile, 'utf8').split('\n'));
+    const songFile = () => (existsSync(`${patchFile}.song`) ? docFromLines(readFileSync(`${patchFile}.song`, 'utf8').split('\n')) : null);
+    const tool = (name: string, args: unknown = {}) => runAskTool(name, args, { label: 'Ask' });
+    const edit = (...lines: string[]) => tool('edit', { lines: lines.join('\n') });
+    /** What an answer read, after its first line. */
+    const read = (answer: { text: string }) => JSON.parse(answer.text.slice(answer.text.indexOf('\n') + 1)) as Record<string, unknown>;
+    const history = () => useHistoryStore.getState();
+
+    /**
+     * What a test needs in the patch, whatever ran before it: each `node`
+     * line that is not there, each `set` that differs and each `wire` that is
+     * not so are asked for, out of the history, which is then cleared.
+     */
+    const given = async (lines: string[]) => {
+        await binding.applyEdit((model) => lines.flatMap((line) => {
+            const node = line.match(/^node (\S+) /);
+            if (node) return model.patch.nodes.has(node[1]!) ? [] : [line];
+            const set = line.match(/^set (\S+)\.(\S+) (\S+)$/);
+            if (set) return model.patch.nodes.get(set[1]!)?.sets.get(set[2]!) === set[3] ? [] : [line];
+            const wire = line.match(/^wire (\S+) -> (\S+)$/);
+            if (wire) {
+                const was = model.patch.wires.get(wire[2]!);
+                return was === wire[1] ? [] : was ? [`unwire ${wire[2]}`, line] : [line];
+            }
+            return [line];
+        }), 'test fixture', { record: false });
+        await binding.idle();
+        history().clear();
+    };
+
+    beforeAll(async () => {
+        useArrangementStore.getState().setArrangement(null);
+        dir = mkdtempSync(join(tmpdir(), 'oj-agent-'));
+        patchFile = join(dir, 'set.oj');
+        writeFileSync(patchFile, `${START.join('\n')}\n`);
+        engine = spawn(OJ!, ['serve', patchFile, '--ws', '127.0.0.1:0', '--device', 'null', '--latency', '40', '--muted'], { cwd: dir, stdio: 'ignore' });
+        const [url, word] = await until('the door', () => {
+            const text = existsSync(`${patchFile}.ws`) ? readFileSync(`${patchFile}.ws`, 'utf8').trim() : '';
+            return text.includes(' ') ? (text.split(/\s+/) as [string, string]) : undefined;
+        });
+        page = new CoreSession({ url, word, socket: (at) => new NodeSocket(at), reconnect: false });
+        binding = attachCoreGraph(page);
+        unfollow = attachCoreTransport(page);
+        await page.connect();
+        await binding.idle();
+    }, 90_000);
+
+    beforeEach(() => {
+        _forgetWritesForTests();
+        history().clear();
+    });
+
+    afterAll(async () => {
+        if (page?.status === 'live') await page.request('stop');
+        page?.close();
+        unfollow();
+        binding?.detach();
+        engine?.kill();
+        await wait(200);
+        if (dir) rmSync(dir, { recursive: true, force: true });
+    });
+
+    it('gives the patch and the kinds as lines, the kinds narrowed by a word', async () => {
+        const patch = await tool('look', { what: 'patch' });
+        expect(patch.text).toContain('wire osc.audio -> out.audio');
+        const kinds = await tool('look', { what: 'kinds', of: 'lowpass' });
+        expect(kinds.text).toMatch(/^audio\.lowpass \(audio~, cutoff=/m);
+        expect(kinds.text).not.toContain('audio.saw ');
+    });
+
+    it('makes an edit whole, as one step of the person\'s undo, and shows it on the canvas', async () => {
+        const { useGraphStore } = await import('../../../store/graphStore');
+        const made = await edit('node lp audio.lowpass cutoff=700', 'wire osc.audio -> lp.audio', 'wire lp.audio -> out.audio', 'set osc.freq 330');
+        expect(made).toMatchObject({ ok: true, text: 'Done.', changed: true });
+        expect(patchNow().nodes.get('lp')?.sets.get('cutoff')).toBe('700');
+        expect(patchNow().wires.get('out.audio')).toBe('lp.audio');
+        expect(history().entries.map((e) => e.label)).toEqual(['Ask']);
+        await binding.idle();
+        expect(useGraphStore.getState().nodes.has('lp')).toBe(true);
+        history().undo();
+        await until('the edit taken back', () => !patchNow().nodes.has('lp') && patchNow().wires.get('out.audio') === 'osc.audio' && patchNow().nodes.get('osc')?.sets.get('freq') === '220');
+        history().redo();
+        await until('the edit put again', () => patchNow().nodes.get('lp')?.sets.get('cutoff') === '700');
+        history().undo();
+        await until('the edit taken back again', () => !patchNow().nodes.has('lp'));
+        await binding.idle();
+    }, 30_000);
+
+    it('changes nothing when a line cannot be done or the engine refuses the whole, and says why', async () => {
+        const wrong = await edit('node x1 audio.saw', 'wire x1.audio -> out.nope');
+        expect(wrong.ok).toBe(false);
+        expect(wrong.text).toMatch(/^Nothing was changed: .*nope/);
+        // A loop of sound: only the compiler can tell.
+        const loop = await edit('node a audio.lowpass', 'node b audio.lowpass', 'wire a.audio -> b.audio', 'wire b.audio -> a.audio');
+        expect(loop.ok).toBe(false);
+        expect(loop.text).toMatch(/^Nothing was changed: .+/);
+        await binding.idle();
+        expect([...patchNow().nodes.keys()].sort()).toEqual(['clock', 'osc', 'out']);
+        expect(history().entries).toHaveLength(0);
+    });
+
+    it('shares one history with the person, in the order things were done', async () => {
+        const { useGraphStore } = await import('../../../store/graphStore');
+        useGraphStore.getState().updateNodeData('osc', { freq: 440 });
+        await binding.idle();
+        await edit('set osc.level 0.25');
+        expect(history().entries.map((e) => e.label)).toEqual(['Set value', 'Ask']);
+        history().undo();
+        await until('the agent\'s value taken back', () => patchNow().nodes.get('osc')?.sets.get('level') === '0.5');
+        expect(patchNow().nodes.get('osc')?.sets.get('freq')).toBe('440');
+        history().undo();
+        await until('the person\'s value taken back', () => patchNow().nodes.get('osc')?.sets.get('freq') === '220');
+    }, 30_000);
+
+    it('says how a node is wired and how loud it is', async () => {
+        await given(['node wob ctl.lfo rate=3']);
+        // The meters say what the last thirtieth of a second held: read until the sine is heard.
+        const end = Date.now() + 10_000;
+        let out = await tool('look', { what: 'node', of: 'out' });
+        while (!(Number(read(out).peak) > 0.01) && Date.now() < end) {
+            await wait(100);
+            out = await tool('look', { what: 'node', of: 'out' });
+        }
+        expect(read(out).peak).toBeGreaterThan(0.01);
+        // This engine plays into a sound card that is held.
+        expect(out.text).toContain('The sound is stopped');
+        const osc = await tool('look', { what: 'node', of: 'osc' });
+        expect(osc.text).toContain('(at out, the audio.out it reaches)');
+        expect(read(osc)).toMatchObject({ kind: 'audio.sine', wiredOut: ['audio -> out.audio'], failed: false });
+        expect(await tool('look', { what: 'node', of: 'nobody' })).toMatchObject({ ok: false, text: 'There is no node nobody.' });
+        const sound = await tool('look', { what: 'sound' });
+        expect(read(sound)).toMatchObject({ filesInUse: true, missingBlobs: [], audio: expect.stringContaining('device="null"') });
+    }, 30_000);
+
+    it('reads the device the engine plays on, moves its latency, and leaves the microphone to the person', async () => {
+        expect(read(await tool('settings'))).toMatchObject({ outputDevice: 'null', latencyMs: 40 });
+        const moved = await tool('settings', { patch: { latencyMs: 80, inputDevice: 'default' } });
+        expect(moved.ok).toBe(false);
+        expect(read(moved)).toMatchObject({ applied: ['latencyMs'], settings: { latencyMs: 80 } });
+        expect(moved.text).toContain('opening a sound input is the person\'s own choice');
+        expect(moved.text).toContain('not in the undo history');
+        expect(history().entries).toHaveLength(0);
+        expect((await tool('settings', { patch: { latencyMs: 40 } })).ok).toBe(true);
+    });
+
+    it('plays and pauses as asked, however often it is asked', async () => {
+        const state = () => useCoreTransport.getState().status?.state;
+        for (const [what, says, is] of [['play', 'Playing.', 'playing'], ['play', 'Playing.', 'playing'], ['pause', 'Paused.', 'paused'], ['pause', 'Paused.', 'paused']] as const) {
+            expect(await tool('transport', { do: what })).toEqual({ ok: true, text: says });
+            await until(`the transport ${is}`, () => state() === is);
+        }
+        expect((await tool('transport', { do: 'seek', at: '1.1' })).ok).toBe(true);
+    });
+
+    it('keeps a wire that is asked for after a change of kind', async () => {
+        await given(['node turn audio.lowpass', 'wire osc.audio -> turn.audio']);
+        const changed = await edit('kind turn ctl.lfo', 'kind turn audio.lowpass', 'wire osc.audio -> turn.audio');
+        expect(changed.ok).toBe(true);
+        expect(patchNow().wires.get('turn.audio')).toBe('osc.audio');
+        await given(['del turn']);
+    });
+
+    it('asks the engine to export, and passes on why there is nothing to render', async () => {
+        const exported = await tool('export_song', { format: 'wav', bitDepth: '16' });
+        expect(exported.ok).toBe(false);
+        expect(exported.text).toMatch(/^export_song: .*(song|clip|transport)/);
+    });
+
+    it('edits the song beside the patch through the timeline, one step of undo, and reads it back', async () => {
+        const empty = await tool('read_song');
+        expect(empty.text).toBe('No song is open on the timeline yet.');
+        // The person's own edit before it stays in the history: starting the song does not clear it.
+        await edit('set osc.level 0.4');
+        expect(history().entries.map((e) => e.label)).toEqual(['Ask']);
+        // What the core's song does not hold is refused before anything changes.
+        const envelope = await tool('edit_song', { verbs: [{ kind: 'compound', verbs: [{ kind: 'setClipEnvelope', clipId: 'x', envelope: [] }] }] });
+        expect(envelope.ok).toBe(false);
+        expect(useArrangementStore.getState().arrangement).toBeNull();
+        const edited = await tool('edit_song', { verbs: [{ kind: 'addTrack', track: { name: 'Bass', clips: [] } }] });
+        expect(edited.ok).toBe(true);
+        expect(history().entries.map((e) => e.label)).toEqual(['Ask', 'Edit the song']);
+        const song = await until('the track in the song file', () => {
+            const s = songFile();
+            return s && [...s.nodes.values()].some((n) => n.kind === 'track' && n.sets.get('name') === '"Bass"') ? s : undefined;
+        });
+        expect([...song.nodes.values()].find((n) => n.kind === 'song')).toBeDefined();
+        // The song started at the transport's tempo: the transport was not moved.
+        expect(patchNow().nodes.get('clock')?.sets.get('bpm')).toBe('100');
+        const told = await tool('read_song');
+        expect(told.text).toContain('Bass');
+        expect(told.text).toContain(':output:gain');
+        // Automation is on the core: a lane of the track's gain lands in the song as an automation node, and one undo takes it back.
+        const bass = useArrangementStore.getState().arrangement!.tracks.find((t) => t.name === 'Bass')!;
+        const lane = { id: 'bass_gain', ref: `${bass.ref}:output:gain`, param: 0, state: 'Play', interp: 'Linear', points: [{ tick: 0, value: -12 }, { tick: 960, value: 0 }] };
+        const laned = await tool('edit_song', { verbs: [{ kind: 'addAutomationLane', trackId: bass.id, index: 0, lane }] });
+        expect(laned.ok).toBe(true);
+        const written = await until('the lane in the song file', () => [...(songFile()?.nodes.values() ?? [])].find((n) => n.kind === 'automation'));
+        expect(written.sets.get('target')).toBe('"gain"');
+        expect(written.sets.get('points')).toBe('"0:-12 960:0"');
+        expect(written.sets.get('interp')).toBe('"Linear"');
+        history().undo();
+        await until('the lane taken back', () => ![...(songFile()?.nodes.values() ?? [])].some((n) => n.kind === 'automation'));
+        expect([...(songFile()?.nodes.values() ?? [])].some((n) => n.kind === 'track' && n.sets.get('name') === '"Bass"')).toBe(true);
+        expect(history().cursor).toBe(history().entries.length - 1);
+        const steps = history().cursor;
+        history().undo();
+        await until('the track taken back', () => ![...(songFile()?.nodes.values() ?? [])].some((n) => n.kind === 'track' && n.sets.get('name') === '"Bass"'));
+        expect(history().cursor).toBe(steps - 1);
+    }, 30_000);
+
+    describe('write_node', () => {
+        /** What the fake app was asked, command by command. */
+        let asked: Array<{ command: string; args?: Record<string, unknown> }> = [];
+
+        /**
+         * The desktop app as the page sees it: `core_write_kind` puts the two
+         * files in `kinds/<kind>/` beside the served patch, as the app does
+         * (`kind.sig` first); any other command is refused, and recorded.
+         */
+        const app = () => {
+            (window as unknown as { __TAURI__?: unknown }).__TAURI__ = {
+                core: {
+                    invoke: async (command: string, args?: Record<string, unknown>) => {
+                        asked.push({ command, args });
+                        if (command !== 'core_write_kind') throw 'not offered here';
+                        const folder = join(dir, 'kinds', String(args!.kind));
+                        mkdirSync(folder, { recursive: true });
+                        writeFileSync(join(folder, 'kind.sig'), String(args!.source));
+                        writeFileSync(join(folder, 'kind.oj'), String(args!.ports));
+                        return null;
+                    },
+                },
+                event: { listen: async () => () => {} },
+            };
+        };
+
+        beforeEach(() => {
+            asked = [];
+            app();
+        });
+
+        afterAll(() => {
+            delete (window as unknown as { __TAURI__?: unknown }).__TAURI__;
+            useCoreRemote.setState({ status: 'off' });
+        });
+
+        const tremolo = { name: 'trem', ports: 'kind anything\nin audio stream\nin rate value default=4 min=0.1 max=20\nout audio stream fail=bypass', source: 'audio = audio * (0.5 + 0.5 * sine(rate))' };
+
+        it('writes the kind through the app, places one node of it in one step of undo, and allows nothing', async () => {
+            const done = await tool('write_node', tremolo);
+            expect(done.text).toBe(WRITTEN);
+            expect(done.ok).toBe(true);
+            // Written once, through the app's write alone: no path, no allow.
+            expect(asked.map((a) => a.command)).toEqual(['core_write_kind']);
+            expect(asked[0]!.args).toEqual({ kind: 'made.trem', ports: 'kind made.trem\nin audio stream\nin rate value default=4 min=0.1 max=20\nout audio stream fail=bypass\n', source: `${tremolo.source}\n`, language: 'sig' });
+            expect(readdirSync(join(dir, 'kinds', 'made.trem')).sort()).toEqual(['kind.oj', 'kind.sig']);
+            // One node of it, in the patch file, as one step of undo.
+            const placed = await until('the node in the patch file', () => [...patchNow().nodes].find(([, n]) => n.kind === 'made.trem')?.[0]);
+            expect(done.touched).toEqual([placed]);
+            expect(binding.model().kinds.get('made.trem')).toMatchObject({ written: true, allowed: false });
+            expect(history().entries.map((e) => e.label)).toEqual(['Write made.trem']);
+            // Again: a new version, and no second node.
+            const again = await tool('write_node', { ...tremolo, source: 'audio = audio * (0.25 + 0.75 * sine(rate))' });
+            expect(again).toMatchObject({ ok: true, text: WRITTEN, touched: [placed] });
+            expect([...patchNow().nodes.values()].filter((n) => n.kind === 'made.trem')).toHaveLength(1);
+            expect(history().entries).toHaveLength(1);
+            expect(asked.map((a) => a.command)).toEqual(['core_write_kind', 'core_write_kind']);
+            // Ctrl+Z takes the node away; the folder stays.
+            history().undo();
+            await until('the node taken back', () => ![...patchNow().nodes.values()].some((n) => n.kind === 'made.trem'));
+            expect(existsSync(join(dir, 'kinds', 'made.trem', 'kind.sig'))).toBe(true);
+        }, 30_000);
+
+        it('answers with the compiler\'s error, and places nothing', async () => {
+            const broken = await tool('write_node', { name: 'half', ports: 'in audio stream\nout audio stream', source: 'audio = audio *\n' });
+            expect(broken.ok).toBe(false);
+            expect(broken.text).toMatch(/^write_node: made\.half does not build: kind\.sig line \d+, column \d+: /);
+            expect([...patchNow().nodes.values()].some((n) => n.kind === 'made.half')).toBe(false);
+            expect(history().entries).toHaveLength(0);
+            const unknown = await tool('write_node', { name: 'half', ports: 'in audio stream\nout audio stream', source: 'audio = audio * cutof\n' });
+            expect(unknown.text).toContain("there is no 'cutof'");
+            expect(asked.map((a) => a.command)).toEqual(['core_write_kind', 'core_write_kind']);
+        }, 30_000);
+
+        it('places one node when two calls for one new kind come at once, and answers each for its own version', async () => {
+            const twice = { name: 'twice', ports: 'in audio stream\nout audio stream fail=bypass', source: 'audio = audio * 0.5' };
+            const [first, second] = await Promise.all([
+                tool('write_node', twice),
+                tool('write_node', { ...twice, source: 'audio = audio * 0.25 +' }),
+            ]);
+            expect(first).toMatchObject({ ok: true, text: WRITTEN });
+            // The second is the engine's verdict on its own version, not the first's.
+            expect(second).toMatchObject({ ok: false, text: expect.stringMatching(/^write_node: made\.twice does not build: kind\.sig line 1, /) });
+            const third = await tool('write_node', { ...twice, source: 'audio = audio * 0.75' });
+            expect(third).toMatchObject({ ok: true, text: WRITTEN, touched: first.touched });
+            await until('the node in the patch file', () => [...patchNow().nodes.values()].some((n) => n.kind === 'made.twice'));
+            expect([...patchNow().nodes.values()].filter((n) => n.kind === 'made.twice')).toHaveLength(1);
+            expect(history().entries.map((e) => e.label)).toEqual(['Write made.twice']);
+        }, 30_000);
+
+        it('refuses in a page outside the desktop app, and while the patch is linked with another person\'s', async () => {
+            delete (window as unknown as { __TAURI__?: unknown }).__TAURI__;
+            expect(await tool('write_node', tremolo)).toMatchObject({ ok: false, text: WRITE_OFF_DESKTOP });
+            app();
+            useCoreRemote.setState({ status: 'linked' });
+            expect(await tool('write_node', tremolo)).toMatchObject({ ok: false, text: WRITE_OVER_LINK });
+            useCoreRemote.setState({ status: 'off' });
+            expect(asked).toEqual([]);
+            expect(await tool('write_node', { ...tremolo, name: '../x' })).toMatchObject({ ok: false, text: expect.stringMatching(/^write_node: a name is /) });
+            expect(asked).toEqual([]);
+            expect(history().entries).toHaveLength(0);
+        });
+    });
+});

@@ -1,8 +1,8 @@
 /**
  * The crop of an `audio.sample`: its `start` and `end` (parts of the sample's
- * length, 0 to 1) as two handles on its waveform, dragged by their edges as
- * the old clip editor's were (`Clips/WaveformEditorModal`): the accent bar
- * with its grip, the part that does not play washed back toward the card.
+ * length, 0 to 1) as two handles on its waveform, dragged by their edges: the
+ * accent bar with its grip, the part that does not play washed back toward
+ * the card.
  *
  * A drag is shown as it goes and written once, when it lets go: one edit,
  * one undo, of the edge it moved only. A focused handle moves with the arrow

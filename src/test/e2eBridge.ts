@@ -5,9 +5,10 @@ import { useArrangementStore } from '../store/arrangementStore';
 import { useHistoryStore, type EditVerb } from '../store/historyStore';
 import { useGraphStore } from '../store/graphStore';
 import { useEditingContextStore } from '../store/editingContextStore';
-import type { AgentEvent, AgentTask } from '../ai';
-import { reportPluginFault, type PluginFaultKind } from '../store/pluginFaultStore';
-import type { AgentToolCall } from '../ai/types';
+import { useAccount } from '../ai/ask/account';
+import { runAskTool, type ToolAnswer } from '../ai/ask/runTool';
+import type { Conversation } from '../ai/ask/talk';
+import { _talkWith, useAskStore } from '../store/askStore';
 
 type FixtureName = 'denseEdit' | 'firstLight' | 'hundredTracks' | 'paperSketch' | 'pathological';
 
@@ -19,12 +20,31 @@ interface E2EBridge {
     selection(): unknown;
     graphSnapshot(): { nodes: unknown[]; connections: unknown[] };
     addGraphNode(label: string): string;
-    pluginFault(pluginName: string, kind: PluginFaultKind, repeats?: number): void;
-    setAgentScript(script: AgentEvent[] | ((task: AgentTask) => AgentEvent[])): Promise<void>;
-    sendAgent(prompt: string): Promise<void>;
-    agentSession(): Promise<{ messages: unknown[]; phase: string }>;
-    /** On the core: what the agent hears back for a streamed tool call, as the host bridge asks for it (`bridgeListener.ts`). */
-    agentToolAnswer(name: string, args: unknown, id: string): Promise<{ ok: boolean; summary: string; data?: unknown }>;
+    /** Ask the assistant, with a model that makes these calls and then says this. Resolves once it is done, to what its slip says. */
+    ask(asked: ScriptedAsk): Promise<string>;
+    /** What an agent hears back for one call of a tool. */
+    agentTool(name: string, args: unknown): Promise<ToolAnswer>;
+    /** The page's side of the door for outside agents (`src/ai/door.ts`): start it, answer its question, read its state. */
+    door(): Promise<typeof import('../ai/door')>;
+}
+
+export interface ScriptedAsk {
+    words: string;
+    calls: Array<{ name: string; args: Record<string, unknown> }>;
+    says: string;
+}
+
+/** A model that makes its calls one a turn, whatever they answer, and then says its line. */
+function scripted(calls: ScriptedAsk['calls'], says: string): Conversation {
+    let turn = 0;
+    return {
+        say: () => {},
+        answer: () => {},
+        next: async () => {
+            const call = calls[turn++];
+            return call ? { text: '', calls: [{ id: `call-${turn}`, ...call }] } : { text: says, calls: [] };
+        },
+    };
 }
 
 const clone = <T>(value: T): T => structuredClone(value);
@@ -51,32 +71,23 @@ export function installE2EBridge(): void {
             return clone({ nodes: [...graph.nodes.values()], connections: [...graph.connections.values()] });
         },
         addGraphNode: (label) => useGraphStore.getState().addNode('effect', { x: 120, y: 120 }, null, { name: label }),
-        pluginFault: (pluginName, kind, repeats = 1) => {
-            for (let index = 0; index < repeats; index += 1) {
-                reportPluginFault({ nodeId: `e2e-${pluginName}`, pluginName, kind, corr: 4242 });
-            }
+        ask: async ({ words, calls, says }) => {
+            _talkWith(async () => scripted(calls, says));
+            useAccount.setState({ account: { service: 'own', url: 'http://script.test', key: '', model: 'script' } });
+            const id = await useAskStore.getState().ask({ words });
+            return new Promise((resolve) => {
+                const look = () => {
+                    const ask = useAskStore.getState().asks.find((one) => one.id === id);
+                    if (ask?.phase === 'working') return;
+                    off();
+                    resolve(ask?.text ?? '');
+                };
+                const off = useAskStore.subscribe(look);
+                look();
+            });
         },
-        // The agent's code loads on demand, as it does for a player: not with the first paint.
-        setAgentScript: async (script) => {
-            const { MockAgentBackend, setAgentBackend } = await import('../ai');
-            setAgentBackend(new MockAgentBackend({ script }));
-        },
-        sendAgent: async (prompt) => {
-            const [{ getAgentBackend }, { useAgentSessionStore }] = await Promise.all([import('../ai'), import('../store/agentSessionStore')]);
-            return useAgentSessionStore.getState().send(getAgentBackend(), { prompt });
-        },
-        agentSession: async () => {
-            const { useAgentSessionStore } = await import('../store/agentSessionStore');
-            const session = useAgentSessionStore.getState();
-            return clone({ messages: session.messages, phase: session.phase });
-        },
-        agentToolAnswer: async (name, args, id) => {
-            const { coreBinding, runCoreTool } = await import('../ai/coreTools');
-            const binding = coreBinding();
-            if (!binding) throw new Error('no core in this page');
-            const result = await runCoreTool({ name, args } as AgentToolCall, 'bridge', binding, Date.now(), id);
-            return clone({ ok: result.ok, summary: result.summary, data: result.data });
-        },
+        agentTool: async (name, args) => clone(await runAskTool(name, args)),
+        door: () => import('../ai/door'),
     };
     (window as unknown as { __openjammerE2E: E2EBridge }).__openjammerE2E = bridge;
 }

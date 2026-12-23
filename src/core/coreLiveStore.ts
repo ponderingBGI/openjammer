@@ -9,7 +9,7 @@
  */
 
 import { create } from 'zustand';
-import type { CoreSession } from './CoreSession';
+import type { CoreAnswer, CoreSession } from './CoreSession';
 import { parseAudioLine, parseInputLine, parseMissingLine, parseNote, routesOf, type CoreAudio, type CoreInput, type CorePlugin, type CoreRoute, type MissingBlob } from './coreLive';
 import { keysOfHolds, nextHolds } from './keysModes';
 
@@ -178,11 +178,17 @@ export async function refreshMissing(session: CoreSession): Promise<boolean> {
  */
 export function toggleCoreSound(session: CoreSession | null): void {
     const audio = useCoreLive.getState().audio;
-    if (!session || !audio) return;
-    const muted = !audio.muted;
+    if (session && audio) void holdCoreSound(session, !audio.muted);
+}
+
+/** Hold the engine's sound, or give it back; asked for again it changes nothing. Resolves to the engine's answer. */
+export async function holdCoreSound(session: CoreSession, muted: boolean): Promise<CoreAnswer> {
+    const audio = useCoreLive.getState().audio;
+    if (!audio) return { ok: false, lines: [], reasons: ['the engine plays on no sound card'] };
+    if (audio.muted === muted) return { ok: true, lines: [], reasons: [] };
     useCoreLive.setState({ audio: { ...audio, muted } });
-    void session.mute(muted).then(({ audio: said, answer }) => {
-        if (said) useCoreLive.setState({ audio: said });
-        else if (!answer.ok) useCoreLive.setState({ audio });
-    });
+    const { audio: said, answer } = await session.mute(muted);
+    if (said) useCoreLive.setState({ audio: said });
+    else if (!answer.ok) useCoreLive.setState({ audio });
+    return answer;
 }

@@ -117,9 +117,9 @@ async function open(page: Page, dir: string, start: RustState) {
 
 const asked = (page: Page) => page.evaluate(() => (window as unknown as { __asked: Asked }).__asked.filter((a) => a.command.startsWith('core_')));
 const tellRust = (page: Page, state: RustState) => page.evaluate((s) => (window as unknown as { __tellRust: (s: unknown) => void }).__tellRust(s), state);
-const writeNode = (page: Page, args: Record<string, unknown>, id: string) => page.evaluate(([a, i]) => (window as unknown as {
-    __openjammerE2E: { agentToolAnswer(name: string, args: unknown, id: string): Promise<{ ok: boolean; summary: string }> };
-}).__openjammerE2E.agentToolAnswer('write_node', a, i as string), [args, id] as const);
+const writeNode = (page: Page, args: Record<string, unknown>) => page.evaluate((a) => (window as unknown as {
+    __openjammerE2E: { agentTool(name: string, args: unknown): Promise<{ ok: boolean; text: string }> };
+}).__openjammerE2E.agentTool('write_node', a), args);
 
 test('the assistant\'s Rust node: after a no nothing is written; after a yes it waits for the install, writes kind.rs, and its node shows Allow', async ({ page }, testInfo) => {
     test.skip(!wasm32, 'no rustc for wasm32 here: the engine cannot build a kind.rs');
@@ -131,9 +131,9 @@ test('the assistant\'s Rust node: after a no nothing is written; after a yes it 
     await page.evaluate(() => {
         (window as unknown as { __installAnswer: string }).__installAnswer = 'no';
     });
-    const no = await writeNode(page, args, 'call-1');
+    const no = await writeNode(page, args);
     expect(no.ok).toBe(false);
-    expect(no.summary).toMatch(/^write_node: Rust is not installed: the person said no\. Write it in kind\.sig/);
+    expect(no.text).toMatch(/^write_node: Rust is not installed: the person said no\. Write it in kind\.sig/);
     expect((await asked(page)).map((a) => a.command)).toEqual(['core_rust_state', 'core_rust_install']);
     expect(existsSync(join(dir, 'kinds', 'made.lp'))).toBe(false);
 
@@ -143,15 +143,15 @@ test('the assistant\'s Rust node: after a no nothing is written; after a yes it 
         w.__installAnswer = 'yes';
         w.__asked.length = 0;
     });
-    const answer = writeNode(page, args, 'call-2');
+    const answer = writeNode(page, args);
     await expect.poll(async () => (await asked(page)).map((a) => a.command)).toContain('core_rust_install');
     await tellRust(page, { state: 'installing', fraction: 0.42, confined: true });
     await page.waitForTimeout(300);
     expect((await asked(page)).map((a) => a.command)).not.toContain('core_write_kind');
     await tellRust(page, { state: 'installed', version: '1.95.0', bytes: 712_000_000, confined: true });
     const yes = await answer;
-    expect(yes.ok, yes.summary).toBe(true);
-    expect(yes.summary).toMatch(/^Written\./);
+    expect(yes.ok, yes.text).toBe(true);
+    expect(yes.text).toMatch(/^Written\./);
     const write = (await asked(page)).filter((a) => a.command === 'core_write_kind');
     expect(write).toEqual([{ command: 'core_write_kind', args: { kind: 'made.lp', ports: `kind made.lp\n${LP_PORTS}\n`, source: LP, language: 'rust' } }]);
     expect(readFileSync(join(dir, 'kinds', 'made.lp', 'kind.rs'), 'utf8')).toBe(LP);

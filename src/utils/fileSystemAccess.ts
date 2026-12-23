@@ -1,9 +1,6 @@
 /**
- * File System Access API utilities for local sample library management.
- *
- * Provides cross-browser file access with:
- * - File System Access API for Chrome/Edge (persistent handles)
- * - Fallback to <input webkitdirectory> for Firefox/Safari
+ * File System Access API helpers: whether the browser has it, handles kept in
+ * IndexedDB, and permission to use one.
  */
 
 import { get, set, del } from 'idb-keyval';
@@ -25,36 +22,6 @@ declare global {
     queryPermission?: (descriptor?: { mode?: 'read' | 'readwrite' }) => Promise<PermissionState>;
     requestPermission?: (descriptor?: { mode?: 'read' | 'readwrite' }) => Promise<PermissionState>;
   }
-
-  interface FileSystemDirectoryHandle {
-    values(): AsyncIterableIterator<FileSystemDirectoryHandle | FileSystemFileHandle>;
-  }
-}
-
-// Helper type for entry iteration
-type FileSystemEntry = (FileSystemDirectoryHandle | FileSystemFileHandle) & { kind: 'file' | 'directory'; name: string };
-
-// ============================================================================
-// Types
-// ============================================================================
-
-export interface FileEntry {
-  file: File;
-  relativePath: string;
-  handle: FileSystemFileHandle;
-}
-
-export interface WalkOptions {
-  /** File extensions to include (with dot, e.g., '.wav') */
-  extensions?: string[];
-  /** Skip directories matching these patterns */
-  skipPatterns?: RegExp[];
-  /** Progress callback */
-  onProgress?: (current: number, total: number) => void;
-  /** Maximum directory depth to prevent stack overflow (default: 50) */
-  maxDepth?: number;
-  /** Estimated total for progress (use -1 for indeterminate) */
-  estimatedTotal?: number;
 }
 
 // ============================================================================
@@ -143,84 +110,4 @@ export async function verifyPermission(
   }
 
   return false;
-}
-
-// ============================================================================
-// Directory Walking
-// ============================================================================
-
-const AUDIO_EXTENSIONS = ['.wav', '.mp3', '.flac', '.aiff', '.aif', '.ogg', '.m4a'];
-
-/**
- * Recursively walk a directory and yield audio files
- */
-export async function* walkDirectory(
-  handle: FileSystemDirectoryHandle,
-  options: WalkOptions = {},
-  basePath = '',
-  depth = 0
-): AsyncGenerator<FileEntry> {
-  const {
-    extensions = AUDIO_EXTENSIONS,
-    skipPatterns = [/^\./, /^__/, /node_modules/],
-    maxDepth = 50,
-  } = options;
-
-  // Protection against infinite recursion
-  if (depth > maxDepth) {
-    console.warn(`Max depth ${maxDepth} reached at ${basePath}`);
-    return;
-  }
-
-  for await (const entry of handle.values()) {
-    // Cast to include kind and name (standard FileSystemHandle properties)
-    const fsEntry = entry as FileSystemEntry;
-    const relativePath = basePath ? `${basePath}/${fsEntry.name}` : fsEntry.name;
-
-    // Check skip patterns
-    if (skipPatterns.some(pattern => pattern.test(fsEntry.name))) {
-      continue;
-    }
-
-    if (fsEntry.kind === 'directory') {
-      // Recursively walk subdirectories
-      yield* walkDirectory(fsEntry as FileSystemDirectoryHandle, options, relativePath, depth + 1);
-    } else if (fsEntry.kind === 'file') {
-      // Check extension
-      const fileHandle = fsEntry as FileSystemFileHandle;
-      const ext = fsEntry.name.toLowerCase().slice(fsEntry.name.lastIndexOf('.'));
-      if (extensions.includes(ext)) {
-        const file = await fileHandle.getFile();
-        yield { file, relativePath, handle: fileHandle };
-      }
-    }
-  }
-}
-
-/**
- * Walk directory with progress callback (single-pass for efficiency)
- * Use estimatedTotal option for better progress indication without double-traversal.
- * Pass -1 for estimatedTotal to indicate indeterminate progress.
- */
-export async function walkDirectoryWithProgress(
-  handle: FileSystemDirectoryHandle,
-  onFile: (entry: FileEntry, index: number, total: number) => Promise<void>,
-  options: WalkOptions = {}
-): Promise<number> {
-  const total = options.estimatedTotal ?? -1;
-
-  if (options.onProgress) {
-    options.onProgress(0, total);
-  }
-
-  let index = 0;
-  for await (const entry of walkDirectory(handle, options)) {
-    await onFile(entry, index, total);
-    index++;
-    if (options.onProgress) {
-      options.onProgress(index, total);
-    }
-  }
-
-  return index;
 }

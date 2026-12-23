@@ -26,6 +26,7 @@ export default defineConfig({
         include: [
             'src/**/*.{test,spec}.{js,mjs,cjs,ts,mts,cts,jsx,tsx}',
             'packages/oj-ui/src/**/*.{test,spec}.{ts,tsx}',
+            'packages/oj-door/src/**/*.{test,spec}.ts',
         ],
         // NOTE: the `oj` CLI's tests under scripts/oj/__tests__ use `bun:test` +
         // `Bun.file` (they test a Bun program), so they run under `bun test`, NOT

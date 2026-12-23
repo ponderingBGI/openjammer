@@ -630,17 +630,13 @@ for, so tracks stay in time with each other. What a plugin that stops does to th
 
 ## Agent parity
 
-The agent first calls `describe_arrangement`, which reports stable ids, ppq, bar positions,
-tracks, clips, note detail, sections and automation targets. It changes the song with
-`edit_timeline`, an ordered batch of the same operations used by the UI: track and clip
-edits, grid/nudge, range editing, piano-roll notes, mixer/automation, loop/punch, and
-recording controls. `addMarker { atTick, name? }` is the marker operation shared with
-Ctrl+M and ruler double-click. Validation and application are atomic; one bad operation lands none of
-the batch, and a successful batch is one Ctrl+Z step.
-
-`export_song` asks the engine for the same render as the dialog. Tool
-registration, advertised schemas, and this documentation are guarded by the agent parity
-and documentation drift tests.
+An agent reads the song with `read_song`: stable ids, ppq, bar positions, tracks, clips,
+note detail, sections and automation targets. It changes it with `edit_song`, an ordered
+batch of the same operations the interface uses: track and clip edits, grid and nudge, range
+editing, piano-roll notes, mixer and automation, loop and punch, and recording controls.
+`addMarker { atTick, name? }` is the marker operation shared with Ctrl+M and ruler
+double-click. One bad operation lands none of the batch, and a batch is one Ctrl+Z step.
+`export_song` renders the song as File, Export does.
 
 ## Honest gaps
 

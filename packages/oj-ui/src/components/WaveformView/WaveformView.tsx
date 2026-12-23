@@ -29,7 +29,6 @@ export interface WaveformViewProps extends Omit<HTMLAttributes<HTMLDivElement>, 
  * Outfit (truncating) and the exact `durationLabel` in mono. `selected` and
  * `dropTarget` draw inset accent edges without changing box metrics. Presentational
  * only — drag/select/edit logic stays in the app and arrives via callbacks.
- * Replaces the AudioClipVisual presentation.
  */
 export function WaveformView({
     peaks,

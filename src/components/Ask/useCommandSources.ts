@@ -1,0 +1,203 @@
+/**
+ * Command sources (U19 → M4)
+ *
+ * Derives the initial set of {@link Action}s from existing app data and wires
+ * them into the {@link register registry} for the lifetime of the mounted
+ * command bar:
+ *
+ * 1. App actions — trivial global toggles dispatched as the same window
+ *    CustomEvents the toolbar/menus already listen for (settings, help). These
+ *    stay palette-ONLY (`surfaces: ['palette']`): the curated right-click menu
+ *    is for new users and need not surface app chrome.
+ *
+ * The node-add actions are the engine's kinds (`core/kindActions.ts`),
+ * registered through the same `commandRegistry` singleton.
+ */
+
+import { useEffect } from "react";
+import { registerAll } from "../../store/commandRegistry";
+import type { Action, Command } from "../../store/commandRegistry";
+import { useEditingContextStore } from "../../store/editingContextStore";
+import { applyPianoRollQuantize } from "../PianoRoll/actions";
+import { useUiViewStore } from "../../store/uiViewStore";
+import { requestNewProject } from "../Shell/newProjectDialog";
+import { openAsk } from "./openAsk";
+
+/**
+ * App-action commands sourced from menus/keybindings where trivially available.
+ * These reuse the existing window CustomEvent seam (see App.tsx / HelpPanel.tsx).
+ *
+ * Left as legacy zero-arg {@link Command}s on purpose: normalisation maps them to
+ * `surfaces: ['palette']`, so they appear ONLY in the Ctrl+K palette (the strict
+ * SUPERSET) and never clutter the curated right-click menu.
+ */
+function buildAppCommands(): Array<Command | Action> {
+  return [
+    {
+      id: "pianoroll.quantize",
+      title: "Quantize selected notes",
+      group: "Piano Roll",
+      keywords: ["quantize", "notes", "grid", "swing", "strength"],
+      run: () => {
+        const surface = useUiViewStore.getState().surface === "pianoroll" ? "pianoroll" : "arrangement";
+        applyPianoRollQuantize(useEditingContextStore.getState().viewports[surface].selection.noteIds);
+      },
+    },
+    {
+      id: "arrangement.delete-time",
+      title: "Delete selected time",
+      group: "Arrangement",
+      keywords: ["delete", "time", "ripple", "close gap"],
+      run: () => {
+        window.dispatchEvent(new CustomEvent("openjammer:time-prompt", { detail: { mode: "delete" } }));
+      },
+    },
+    {
+      id: "arrangement.insert-time",
+      title: "Insert time at playhead",
+      group: "Arrangement",
+      keywords: ["insert", "time", "ripple", "open gap"],
+      run: () => {
+        window.dispatchEvent(new CustomEvent("openjammer:time-prompt", { detail: { mode: "insert" } }));
+      },
+    },
+    {
+      id: "arrangement.loop-from-selection",
+      title: "Loop from time selection",
+      group: "Arrangement",
+      keywords: ["loop", "range", "selection"],
+      run: () => window.dispatchEvent(new CustomEvent("openjammer:loop-from-selection")),
+    },
+    {
+      id: "arrangement.export-song",
+      title: "Export song…",
+      group: "Arrangement",
+      keywords: ["bounce", "render", "master", "wav", "flac", "export"],
+      targets: ["global"],
+      surfaces: ["palette"],
+      run: () => window.dispatchEvent(new CustomEvent("openjammer:export-song")),
+    },
+    {
+      id: "app.settings.toggle",
+      title: "Open Settings",
+      group: "App",
+      keywords: ["settings", "preferences", "theme", "audio", "keybindings"],
+      run: () =>
+        window.dispatchEvent(new CustomEvent("openjammer:toggle-settings")),
+    },
+    {
+      id: "app.help.toggle",
+      title: "Toggle Help",
+      group: "App",
+      keywords: ["help", "shortcuts", "keys", "guide"],
+      run: () =>
+        window.dispatchEvent(new CustomEvent("openjammer:toggle-help")),
+    },
+    {
+      // The on-device structured-log surface (L4). Available in every build so
+      // a performer can pull up xruns / node faults / MIDI on stage. The AI
+      // agent reads the same store via its `get_logs` tool.
+      id: "app.devlog.toggle",
+      title: "Toggle DevLog",
+      group: "App",
+      keywords: [
+        "devlog",
+        "log",
+        "logs",
+        "debug",
+        "console",
+        "diagnostics",
+        "events",
+        "xrun",
+      ],
+      run: () =>
+        window.dispatchEvent(new CustomEvent("openjammer:toggle-devlog")),
+    },
+    {
+      // The one-screen audio-health readout (§4) — same diagnostics the AI reads.
+      id: "app.audio-health.toggle",
+      title: "Audio health",
+      group: "App",
+      keywords: [
+        "audio",
+        "health",
+        "latency",
+        "sound",
+        "diagnostics",
+        "device",
+        "status",
+        "no sound",
+      ],
+      run: () =>
+        window.dispatchEvent(new CustomEvent("openjammer:toggle-audio-health")),
+    },
+    {
+      // Report a problem (L5/Phase 2) — opens the local diagnostic bundle
+      // (DevLog tail + reveal log file + copy diagnostics). Nothing is
+      // uploaded; the performer chooses what to share. Wires the previously
+      // orphaned `openjammer:report-issue` seam the IssueReporter listens for.
+      id: "app.report-issue",
+      title: "Report a problem",
+      group: "App",
+      keywords: [
+        "report",
+        "issue",
+        "bug",
+        "problem",
+        "diagnostics",
+        "log",
+        "support",
+        "crash",
+      ],
+      run: () =>
+        window.dispatchEvent(new CustomEvent("openjammer:report-issue")),
+    },
+    {
+      // Bring-your-own plugin discovery (§3) — scan installed CLAP/VST3.
+      id: "app.plugins.toggle",
+      title: "Plugins",
+      group: "App",
+      keywords: [
+        "plugin",
+        "plugins",
+        "clap",
+        "vst",
+        "vst3",
+        "host",
+        "bring your own",
+        "effect",
+        "instrument",
+      ],
+      run: () =>
+        window.dispatchEvent(new CustomEvent("openjammer:toggle-plugins")),
+    },
+    {
+      id: "app.project.new",
+      title: "New Project",
+      group: "App",
+      keywords: ["new", "project", "create", "file"],
+      // A direct call, not an event: `openjammer:new-project` had no listener
+      // anywhere in the app, so this entry did nothing at all (UX-INV Q4).
+      run: () => requestNewProject(),
+    },
+    {
+      id: "app.ai.configure",
+      title: "Who does the asking",
+      group: "AI",
+      keywords: ["ai", "sign in", "sign out", "account", "provider", "key", "login", "openrouter", "claude", "anthropic", "openai", "model"],
+      run: () => openAsk({ who: true }),
+    },
+  ];
+}
+
+/**
+ * Register the derived command sources for as long as the command bar is
+ * mounted. The registry is keyed by id, so this is safe across re-mounts.
+ */
+export function useCommandSources(): void {
+  useEffect(() => {
+    return registerAll([
+      ...buildAppCommands(),
+    ]);
+  }, []);
+}

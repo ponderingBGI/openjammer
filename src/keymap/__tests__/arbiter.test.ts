@@ -2,7 +2,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { endWalk, resolveKeydown } from '../arbiter';
 import { clearBindingSetsForTests, registerBindingSet } from '../registry';
 import { useCanvasStore } from '../../store/canvasStore';
-import { useAudioClipStore } from '../../store/audioClipStore';
 import { useUiViewStore } from '../../store/uiViewStore';
 import { keybindingActions, UNBOUND_KEY, useKeybindingsStore } from '../../store/keybindingsStore';
 
@@ -17,7 +16,6 @@ describe('keymap arbiter', () => {
         clearBindingSetsForTests();
         useUiViewStore.setState({ surface: 'canvas' });
         useCanvasStore.setState({ isDragging: false });
-        useAudioClipStore.setState((state) => ({ dragState: { ...state.dragState, isDragging: false } }));
         useKeybindingsStore.setState({ customBindings: {} });
         endWalk();
     });

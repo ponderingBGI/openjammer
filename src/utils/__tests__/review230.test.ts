@@ -19,13 +19,13 @@ function facts(more: Partial<ReportFacts> = {}): ReportFacts {
     return {
         app: { version: '1', build: null, channel: 'stable', desktop: true, core: true, executor: 'x', installKind: null, updateChannel: null },
         system: { os: 'Linux', arch: null, userAgent: 'ua', crossOriginIsolated: true, cores: 4, memoryGb: 8, language: 'en' },
-        engine: { status: 'live', protocol: 1, health: { state: 'LIVE', reason: '' } },
+        engine: { status: 'live', protocol: 1 },
         heard: null,
         kinds: null,
         installed: [],
         patch: { nodes: 1, wires: 0, used: [], ownNodes: 1, ownKinds: 1 },
         settings: { lowLatency: true, lowLatencyChosen: false, latencyHint: null, chosenLatencyMs: null, chosenRate: null, chosenOutput: null, chosenInput: null, keyboardMode: 1 },
-        errors: { pluginFaults: [], toasts: [], toastsLeftOut: 0 },
+        errors: { toasts: [], toastsLeftOut: 0 },
         logs: [],
         ...more,
     };
@@ -121,10 +121,9 @@ describe('4878033605: the log’s fence', () => {
 
 describe('4878033490: the home folder could not be read in the desktop app', () => {
     it('leaves out the log lines, says so, and keeps the rest', () => {
-        const f = facts({ homeUnknown: true, logs: [entry('quinn opened the mixer')], errors: { pluginFaults: [{ pluginName: 'Verb', kind: 'crash', count: 1 }], toasts: [], toastsLeftOut: 0 } });
+        const f = facts({ homeUnknown: true, logs: [entry('quinn opened the mixer')], errors: { toasts: [], toastsLeftOut: 0 } });
         expect(body(f)).not.toContain('quinn');
         expect(part(f, 'log').join('\n')).toContain('left out: the home folder could not be read');
-        expect(part(f, 'errors').join('\n')).toContain('- Plugin “Verb”: crash ×1');
         expect(part(f, 'errors').join('\n')).toContain('left out: the home folder could not be read');
     });
 });
@@ -133,7 +132,7 @@ describe('4878033490, round 2: every free-text field when the home folder could 
     const unread = (homeUnknown: boolean) =>
         facts({
             homeUnknown,
-            engine: { status: 'closed', protocol: 1, detail: 'closed by quinn', desktop: { state: 'gave-up', patch: '/x/y.oj', attempts: 5, reason: 'cannot read /data/quinn/z', safe: false }, health: { state: 'LIVE', reason: '' } },
+            engine: { status: 'closed', protocol: 1, detail: 'closed by quinn', desktop: { state: 'gave-up', patch: '/x/y.oj', attempts: 5, reason: 'cannot read /data/quinn/z', safe: false } },
             heard: {
                 audio: null,
                 audioKnown: true,

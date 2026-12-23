@@ -12,7 +12,7 @@ import type { GraphNode } from '../../engine/types';
 import { useGraphStore } from '../../store/graphStore';
 import { useCanvasNavigationStore } from '../../store/canvasNavigationStore';
 import { useUIFeedbackStore } from '../../store/uiFeedbackStore';
-import { useIsAgentPending } from '../../store/agentSessionStore';
+import { useIsAgentPending } from '../../store/askStore';
 import { Chip, EditableLabel, NodeShell, PortRow } from '@openjammer/oj-ui';
 import { NodeFeedback } from './NodeFeedback';
 import { Porthole } from './Porthole';

@@ -18,11 +18,9 @@ import { countKinds, readCoreFacts } from '../core/coreHealth';
 import type { DesktopEngineStatus } from '../core/desktopEngine';
 import type { Kind } from '../core/protocol';
 import { useAudioStore } from '../store/audioStore';
-import { useEngineHealthStore } from '../store/engineHealthStore';
 import { useGraphStore } from '../store/graphStore';
 import type { LogEntry } from '../store/logStore';
 import { useMIDIStore } from '../store/midiStore';
-import { pluginFaultCards } from '../store/pluginFaultStore';
 import { useUpdatePreferences } from '../store/updatePreferencesStore';
 import { gatherDiagnostics } from './diagnostics';
 import { hasKnownHome, setKnownHome } from './redact';
@@ -272,7 +270,6 @@ export function gatherReportFacts(input: GatherInput): ReportFacts {
     const nav = typeof navigator !== 'undefined' ? (navigator as Navigator & { deviceMemory?: number }) : undefined;
     const audio = useAudioStore.getState();
     const chosen = useCoreAudioSettings.getState().remembered;
-    const health = useEngineHealthStore.getState();
     const desktop = isTauri();
     const session = input.session;
     const kinds = session?.kinds ?? new Map<string, Kind>();
@@ -305,7 +302,6 @@ export function gatherReportFacts(input: GatherInput): ReportFacts {
             protocol: PROTOCOL_VERSION,
             detail: core ? input.detail : undefined,
             desktop: core ? input.desktop : undefined,
-            health: { state: health.health, reason: health.reason },
         },
         heard: core ? input.heard : null,
         kinds: kinds.size ? countKinds(kinds) : null,
@@ -322,7 +318,6 @@ export function gatherReportFacts(input: GatherInput): ReportFacts {
             keyboardMode: audio.currentMode,
         },
         errors: {
-            pluginFaults: pluginFaultCards().map((c) => ({ pluginName: c.pluginName, kind: c.kind, count: c.count })),
             toasts: shown.toasts,
             toastsLeftOut: shown.leftOut,
         },

@@ -109,10 +109,6 @@
  * exempts it by construction. JetBrains Mono is the wider face, so 9.5px mono
  * measures within a pixel of the 10.5px sans it replaces: the quiet is kept and
  * the run is legal. `--text-muted` is unchanged and still clears 4.5:1.
- *
- * `src/components/CommandBar/CommandBar.css` (cmdk group headings, and the AI
- * slash-menu empty row) still hard-codes the retired 10.5px sans — it belongs to
- * another lane this week and is logged as a follow-up in W6-UI-REPORT.md §3.
  */
 .oj-menu-category {
     display: flex;

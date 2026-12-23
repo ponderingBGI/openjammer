@@ -21,7 +21,6 @@ describe('shared helpers', () => {
 
         const sources = await Promise.all(
             [
-                '../../Clips/AudioClipVisual.tsx',
                 '../../Library/CoreLibraryPanel.tsx',
             ].map(async (rel) => {
                 const fs = await import('node:fs/promises');
