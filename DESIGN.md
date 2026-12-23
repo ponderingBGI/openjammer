@@ -739,7 +739,8 @@ components** (48 named + 12 icons).
   face and the sockets in use, without their labels. One click unfolds the rest in place
   (`.is-open`, `--motion-unfold`): every socket, the rarely turned dials, the numbers. It
   says each input once: where there is a control, the socket is at it (`Jack`). A cable coming near opens the sockets, and keyboard focus inside opens it too. One
-  card is open at a time, and the canvas slides to keep it clear of the dock. What a person
+  card is open at a time, and the canvas slides to keep it clear of the dock. It pushes the
+  cards beside it out of its way as it unfolds, and covers none. What a person
   needs while playing belongs on the face; everything else goes in a `NodeFold`.
 - **States:**
   - `.is-selected` — `border-color: var(--accent-primary)` plus
