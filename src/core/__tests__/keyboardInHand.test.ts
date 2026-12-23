@@ -3,7 +3,7 @@
 import { describe, expect, it } from 'vitest';
 import shipped from './fixtures/kinds.json';
 import { patchAfter } from '../joins';
-import { handLines, playerOf } from '../keyboardInHand';
+import { handLines, isInstrument, playerOf } from '../keyboardInHand';
 import { docFromLines, type Kind } from '../protocol';
 
 const KINDS = new Map((shipped as Kind[]).map((kind) => [kind.id, kind]));
@@ -26,6 +26,8 @@ describe('the keyboard in hand', () => {
     it('stays where it is: at the instrument that has it already, and for a card that is none', () => {
         expect(handLines(model(SONG), 'keys', 'bass')).toEqual([]);
         expect(handLines(model(SONG), 'keys', 'out')).toEqual([]);
+        // A sound on the canvas is a track: it takes notes in to record them, and plays none.
+        expect(isInstrument(KINDS.get('timeline.track'))).toBe(false);
     });
 
     it('leaves what somebody wired: a layer, a cable pulled out, a wheel on something else', () => {

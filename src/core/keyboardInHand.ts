@@ -24,8 +24,8 @@ import { splitRef, type Kind, type KindPort } from './protocol';
 export const isSound = (port: KindPort) => port.flow === 'stream' && port.type === 'audio';
 export const isNotes = (port: KindPort) => port.flow === 'event' && port.type === 'note';
 
-/** Whether notes go in and a sound of its own comes out. */
-export const isInstrument = (kind: Kind | undefined): boolean => Boolean(kind && kind.in.some(isNotes) && kind.out.some(isSound) && !kind.in.some(isSound));
+/** Whether notes go in and a sound of its own comes out. A track plays an instrument, or sounds, and is none itself. */
+export const isInstrument = (kind: Kind | undefined): boolean => Boolean(kind && kind.id !== TRACK_KIND && kind.in.some(isNotes) && kind.out.some(isSound) && !kind.in.some(isSound));
 
 export const kindOf = (model: CoreModel, node: string): Kind | undefined => model.kinds.get(model.patch.nodes.get(node)?.kind ?? '');
 
