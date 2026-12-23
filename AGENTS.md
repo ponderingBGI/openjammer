@@ -171,8 +171,8 @@ Do not introduce `npm`/`yarn`/`pnpm` commands anywhere in the codebase or the do
   `/src/components/Nodes/`); node definitions in `/src/engine/registry.ts`; audio engine in
   `/src/audio/`; state in `/src/store/` (Zustand); theming via the `packages/oj-tokens` CSS
   variables (+ global styles in `/src/styles/`).
-- **Naming:** components `PascalCase` (`KeyboardNode.tsx`); utilities `camelCase`
-  (`spawnPlacement.ts`); constants `SCREAMING_SNAKE_CASE`.
+- **Naming:** components `PascalCase` (`SpeakerNode.tsx`); utilities `camelCase`
+  (`portPositions.ts`); constants `SCREAMING_SNAKE_CASE`.
 - **Commits:** conventional — `feat:`, `fix:`, `docs:`, `refactor:`, `style:`, `test:`,
   `perf:`. Atomic and focused — one reversible idea each.
 

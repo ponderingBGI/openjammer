@@ -54,9 +54,6 @@ interface SandboxStore {
 
     /** Return to the safe default. Always available. */
     exitYolo: () => void;
-
-    /** Set the project-folder label for the footer. */
-    setProjectLabel: (label: string) => void;
 }
 
 export const useSandboxStore = create<SandboxStore>((set, get) => ({
@@ -79,6 +76,4 @@ export const useSandboxStore = create<SandboxStore>((set, get) => ({
     },
 
     exitYolo: () => set({ mode: 'jailed' }),
-
-    setProjectLabel: (label) => set({ projectLabel: label }),
 }));

@@ -5,7 +5,7 @@
 import type { NodeDefinition, NodeType, PortDefinition } from './types';
 import { isPluginId } from './types';
 import { getDynamicPlugin, hasDynamicPlugin } from './dynamicRegistry';
-import { MINILAB3_CONFIG, generatePortsFromConfig } from '../components/controls/MIDIDeviceConfig';
+import { MINILAB3_PORTS } from '../components/controls/MIDIDeviceConfig';
 
 // ============================================================================
 // Port Templates
@@ -48,7 +48,7 @@ export const nodeDefinitions: Record<NodeType, NodeDefinition> = {
         category: 'input',
         name: 'Keyboard',
         description: 'Virtual keyboard controller (auto-assigned key)',
-        ui: 'react', // KeyboardNode (schematic switch)
+        ui: 'auto',
         defaultPorts: [], // Ports generated from internal canvas-input/output nodes
         // `assignedKey` is deliberately ABSENT: a fixed default would pre-claim
         // mode 2 for every keyboard. `graphStore.addNode` allocates the lowest
@@ -72,7 +72,7 @@ export const nodeDefinitions: Record<NodeType, NodeDefinition> = {
         // reading "Add Keys" would be a coin toss in the palette.
         name: 'On-Screen Keys',
         description: 'Playable on-screen keyboard — click a key or type Q-P / A-L / Z-/',
-        ui: 'react', // KeyboardVisualNode (schematic switch)
+        ui: 'auto',
         defaultPorts: [
             // The three ROW bundles + the PEDAL — and nothing else. These are what
             // a rig plugs into an instrument: a rig names a keyboard's source
@@ -113,7 +113,7 @@ export const nodeDefinitions: Record<NodeType, NodeDefinition> = {
         category: 'instruments',
         name: 'Instrument',
         description: 'Visual instrument with row configuration (internal node)',
-        ui: 'react', // InstrumentVisualNode (schematic switch)
+        ui: 'auto',
         defaultPorts: [
             // Input ports on left (connected from input-panel rows)
             { id: 'row-in', name: 'Rows', type: 'control', direction: 'input', position: { x: 0, y: 0.5 } },
@@ -130,7 +130,7 @@ export const nodeDefinitions: Record<NodeType, NodeDefinition> = {
         category: 'input',
         name: 'Microphone',
         description: 'Live audio input from microphone',
-        ui: 'react', // MicrophoneNode (schematic switch)
+        ui: 'auto',
         defaultPorts: [{ ...audioOutput, position: { x: 1, y: 0.5 } }],
         defaultData: {
             isMuted: false,
@@ -145,7 +145,7 @@ export const nodeDefinitions: Record<NodeType, NodeDefinition> = {
         category: 'input',
         name: 'MIDI',
         description: 'Connect MIDI controllers (keyboards, pads, knobs)',
-        ui: 'react', // MIDINode (schematic switch)
+        ui: 'auto',
         defaultPorts: [
             // Bundle outputs (expanded to per-control inside)
             { id: 'keys', name: 'Keys', type: 'control', direction: 'output' },
@@ -178,7 +178,7 @@ export const nodeDefinitions: Record<NodeType, NodeDefinition> = {
         category: 'input',
         name: 'MIDI Device',
         description: 'Visual MIDI device representation (internal node)',
-        ui: 'react', // MIDIVisualNode (schematic switch)
+        ui: 'auto',
         defaultPorts: [
             // Touch strips (left side) - ports at bottom of strips
             { id: 'pitch-bend', name: 'Pitch', type: 'control', direction: 'output', position: { x: 0.055, y: 0.45 } },
@@ -245,9 +245,9 @@ export const nodeDefinitions: Record<NodeType, NodeDefinition> = {
     'minilab-3': {
         type: 'minilab-3',
         category: 'input',
-        name: MINILAB3_CONFIG.name,
-        description: MINILAB3_CONFIG.description || 'Arturia MiniLab 3 MIDI Controller',
-        ui: 'react', // MiniLab3Node (schematic switch)
+        name: 'MiniLab 3',
+        description: 'Arturia MiniLab 3 - 25 keys, 8 pads, 8 knobs, 4 faders',
+        ui: 'auto',
         defaultPorts: [], // Ports synced from internal output-panel
         defaultData: {
             deviceId: null,
@@ -259,7 +259,7 @@ export const nodeDefinitions: Record<NodeType, NodeDefinition> = {
             learnTarget: null,
             learnedMappings: {}
         },
-        dimensions: MINILAB3_CONFIG.collapsedDimensions,
+        dimensions: { width: 160, height: 120 },
         canEnter: true,  // Press E to see full visual with per-control ports
         portLayout: {
             direction: 'vertical',
@@ -272,13 +272,13 @@ export const nodeDefinitions: Record<NodeType, NodeDefinition> = {
         category: 'input',
         name: 'MiniLab 3',
         description: 'Visual MiniLab 3 with per-control outputs (internal node)',
-        ui: 'react', // MiniLab3VisualNode (schematic switch)
+        ui: 'auto',
         // Ports generated from device config - positions determined by DOM lookup
         // The visual component's port markers have data-node-id and data-port-id
         // attributes that NodeCanvas uses for accurate position lookup
-        defaultPorts: generatePortsFromConfig(MINILAB3_CONFIG),
+        defaultPorts: MINILAB3_PORTS,
         defaultData: {},
-        dimensions: MINILAB3_CONFIG.visualDimensions,
+        dimensions: { width: 650, height: 400 },
         canEnter: false  // Cannot enter this internal visual node
     },
 
@@ -291,7 +291,7 @@ export const nodeDefinitions: Record<NodeType, NodeDefinition> = {
         category: 'instruments',
         name: 'Strings',
         description: 'String Ensemble',
-        ui: 'react', // InstrumentNode (schematic switch)
+        ui: 'auto',
         defaultPorts: [
             { id: 'bundle-in', name: 'Bundle', type: 'control', direction: 'input', isBundled: true },
             { id: 'pedal', name: 'Pedal', type: 'control', direction: 'input' },
@@ -313,7 +313,7 @@ export const nodeDefinitions: Record<NodeType, NodeDefinition> = {
         category: 'instruments',
         name: 'Keys',
         description: 'Keyboards',
-        ui: 'react', // InstrumentNode (schematic switch)
+        ui: 'auto',
         defaultPorts: [
             { id: 'bundle-in', name: 'Bundle', type: 'control', direction: 'input', isBundled: true },
             { id: 'pedal', name: 'Pedal', type: 'control', direction: 'input' },
@@ -335,7 +335,7 @@ export const nodeDefinitions: Record<NodeType, NodeDefinition> = {
         category: 'instruments',
         name: 'Winds',
         description: 'Wind Instruments',
-        ui: 'react', // InstrumentNode (schematic switch)
+        ui: 'auto',
         defaultPorts: [
             { id: 'bundle-in', name: 'Bundle', type: 'control', direction: 'input', isBundled: true },
             { id: 'pedal', name: 'Pedal', type: 'control', direction: 'input' },
@@ -359,15 +359,7 @@ export const nodeDefinitions: Record<NodeType, NodeDefinition> = {
         category: 'instruments',
         name: 'Instrument',
         description: 'Generic sampled instrument',
-        // InstrumentNode (schematic switch). `instrument` used to fall through to
-        // the free AutoParamPanel and this said `'auto'`; the previous commit put
-        // it in NodeWrapper's SCHEMATIC_TYPES and gave it the same
-        // `case 'instrument':` branch as the family aliases — the generic voice
-        // every preset rig installs was rendering as an anonymous card with no
-        // voice picker. `ui` is what the plugin manifest advertises, so leaving
-        // it at 'auto' made the manifest describe a faceplate that is not there
-        // (the `node-registry` doctor gate fails on exactly that mismatch).
-        ui: 'react',
+        ui: 'auto',
         defaultPorts: [
             { id: 'bundle-in', name: 'Bundle', type: 'control', direction: 'input', isBundled: true },
             { id: 'pedal', name: 'Pedal', type: 'control', direction: 'input' },
@@ -387,7 +379,7 @@ export const nodeDefinitions: Record<NodeType, NodeDefinition> = {
         category: 'routing',
         name: 'Looper',
         description: 'Record and loop audio with auto-detection',
-        ui: 'react', // LooperNode (schematic switch)
+        ui: 'auto',
         defaultPorts: [
             { ...audioInput, position: { x: 0, y: 0.5 } },
             { ...audioOutput, position: { x: 1, y: 0.5 } }
@@ -500,7 +492,7 @@ export const nodeDefinitions: Record<NodeType, NodeDefinition> = {
         category: 'output',
         name: 'Recorder',
         description: 'Record audio to WAV file',
-        ui: 'react', // RecorderNode (renderNodeContent switch)
+        ui: 'auto',
         defaultPorts: [
             // First body socket row: 60 / 120px card height.
             { ...audioInput, position: { x: 0, y: 0.5 } }
@@ -518,7 +510,7 @@ export const nodeDefinitions: Record<NodeType, NodeDefinition> = {
         category: 'routing',
         name: 'Input',
         description: 'Receives signal from parent canvas',
-        ui: 'react', // CanvasIONode (schematic switch)
+        ui: 'auto',
         defaultPorts: [
             { id: 'out', name: 'Out', type: 'control', direction: 'output', position: { x: 1, y: 0.5 } }
         ],
@@ -533,7 +525,7 @@ export const nodeDefinitions: Record<NodeType, NodeDefinition> = {
         category: 'routing',
         name: 'Output',
         description: 'Sends signal to parent canvas',
-        ui: 'react', // CanvasIONode (schematic switch)
+        ui: 'auto',
         defaultPorts: [
             { id: 'in', name: 'In', type: 'control', direction: 'input', position: { x: 0, y: 0.5 } }
         ],
@@ -638,7 +630,7 @@ export const nodeDefinitions: Record<NodeType, NodeDefinition> = {
         category: 'input',
         name: 'Library',
         description: 'Local audio file library with tag management',
-        ui: 'react', // LibraryNode (schematic switch)
+        ui: 'auto',
         // SEAM-1: only the REAL seam is declared. The library's one engine effect is
         // feeding a selected/connected sample's PCM into connected Sampler nodes (via
         // the executor `sendSampleBuffer`), so `sample-out` is the single live port.
@@ -670,7 +662,7 @@ export const nodeDefinitions: Record<NodeType, NodeDefinition> = {
         category: 'instruments',
         name: 'Sampler',
         description: 'Play audio samples chromatically via keyboard',
-        ui: 'react', // SamplerNode (schematic switch)
+        ui: 'auto',
         defaultPorts: [
             // Bundled control input on left (accepts keyboard bundles)
             { id: 'bundle-in', name: 'Keys', type: 'control', direction: 'input', isBundled: true },
@@ -707,7 +699,7 @@ export const nodeDefinitions: Record<NodeType, NodeDefinition> = {
         category: 'instruments',
         name: 'Sampler Visual',
         description: 'Internal view with row-based key mapping',
-        ui: 'react', // SamplerVisualNode (schematic switch)
+        ui: 'auto',
         defaultPorts: [
             // Placeholder port for new connections (bundles or single)
             { id: 'placeholder-in', name: '', type: 'control', direction: 'input', position: { x: 0, y: 0.5 } }
@@ -732,7 +724,7 @@ export const nodeDefinitions: Record<NodeType, NodeDefinition> = {
         category: 'utility',
         name: 'Song',
         description: 'Arrange clips, notes, and automation on the arrangement surface',
-        ui: 'react', // SongNode (schematic switch)
+        ui: 'auto',
         defaultPorts: [],
         defaultData: {},
         dimensions: { width: 200, height: 120 },

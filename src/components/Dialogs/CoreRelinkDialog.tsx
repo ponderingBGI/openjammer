@@ -3,8 +3,7 @@
  * plays whose bytes are not beside it (`missing blob:<hash>`), and the way
  * back to them.
  *
- * The same sheet as `RelinkSamplesDialog` (Modal, PanelHeader, Callout, List,
- * ListRow, its CSS), with the core's two routes: point at one file per row,
+ * A Modal sheet with two routes: point at one file per row,
  * or at a folder and let it match the rest by name (`core/coreRelink.ts`).
  * The same bytes are handed to the engine and change nothing in the patch;
  * another file takes the missing one's place where it was read, and that is a

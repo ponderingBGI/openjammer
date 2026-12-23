@@ -88,7 +88,7 @@ export function migrateV1toV2(input: V1Arrangement): Arrangement {
 export function arrangementForExport(arr: Arrangement): Arrangement {
     const version = arr.schemaVersion ?? ARRANGEMENT_SCHEMA_VERSION;
     if (version < ARRANGEMENT_SCHEMA_VERSION) return migrateV1toV2(arr as unknown as V1Arrangement);
-    return normalizeArrangement(mapAutomationStates({ ...arr, schemaVersion: ARRANGEMENT_SCHEMA_VERSION }, 'save'));
+    return normalizeArrangement(mapAutomationStates({ ...arr, schemaVersion: ARRANGEMENT_SCHEMA_VERSION }));
 }
 
 export function readArrangement(blob: unknown): Arrangement | undefined {

@@ -19,22 +19,6 @@ export interface BrowserItem {
     detail?: string;
 }
 export function browserActionWord(context: BrowserContext): 'Add' | 'Use' | 'Insert' { return context === 'pick' ? 'Use' : context === 'insert' ? 'Insert' : 'Add'; }
-/**
- * `pick` means "what voices this track", and a track's voice has to be something
- * that survives lowering into the song graph. Keyboards and MIDI inputs are
- * control sources and the `-visual` mirrors are structural: both are flattened
- * away by `emitOjGraph`, so binding a track to one would put the track straight
- * back into `conduct`'s `skipped` list — an unresolvable ref with a friendly
- * name on it, which is worse than the unbound state it replaced.
- *
- * Hosted VST3/CLAP plugins are absent for a different reason: `specToGraph`
- * builds song-graph nodes from CLOSED registry types and never carries a
- * `pluginId`, so a hosted instrument cannot voice a track yet. Offering one here
- * would be a button that says "Use" and does not.
- */
-export function isBindableTrackVoice(definition: { type: string; category: string }): boolean {
-    return definition.category === 'instruments' && !definition.type.endsWith('-visual');
-}
 /** Every family an item is in: `families`, else its one `family`. */
 export function familiesOf(item: BrowserItem): readonly PluginFamily[] { return item.families ?? (item.family ? [item.family] : []); }
 export function defaultBrowserFamilies(context: BrowserContext): PluginFamily[] { return context === 'pick' ? ['Keys', 'Synth', 'Drums', 'Sampler'] : []; }

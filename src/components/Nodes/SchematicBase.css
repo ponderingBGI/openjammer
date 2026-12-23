@@ -66,30 +66,7 @@
 }
 
 /* ============================================
- * 2. The header — mirror of `.oj-node__header`
- * ============================================ */
-.schematic-header {
-    display: flex;
-    align-items: center;
-    gap: var(--space-sm);
-    padding: 10px 14px;
-    background: var(--bg-node-header);
-    border-bottom: 1px solid var(--border-subtle);
-    border-radius: var(--radius-lg) var(--radius-lg) 0 0;
-    cursor: grab;
-    font-family: var(--font-sans);
-    font-weight: 600;
-    font-size: var(--text-lg);
-    line-height: 1.2;
-    color: var(--text-primary);
-}
-
-.schematic-header:active {
-    cursor: grabbing;
-}
-
-/* ============================================
- * 3. Canvas-only states
+ * 2. Canvas-only states
  * ============================================ */
 
 /* A cable is in flight and this card is the drop target. An accent edge, no
@@ -98,13 +75,6 @@
 .oj-node.hover-connecting {
     border-color: var(--accent-primary);
     box-shadow: var(--shadow-overlay), inset 0 0 0 1px var(--accent-primary);
-}
-
-/* An audio clip is being dragged over this card. */
-.schematic-node.clip-drop-target,
-.oj-node.clip-drop-target {
-    border-color: var(--accent-success);
-    box-shadow: var(--shadow-overlay), inset 0 0 0 1px var(--accent-success);
 }
 
 /* ---- Refusal feedback (UI-029) ----------------------------------------
@@ -157,7 +127,7 @@
 }
 
 /* ============================================
- * 4. Shared body idioms
+ * 3. Shared body idioms
  * ============================================
  * The two shapes every faceplate in this lane reaches for. Both live here
  * rather than in six family files so a Speaker and a Song space their meta the

@@ -24,7 +24,6 @@ import { useAudioClipStore } from '../../store/audioClipStore';
 import { useLibraryStore, getSampleFile } from '../../store/libraryStore';
 import { createClipFromSample, generateWaveformPeaksAsync } from '../../utils/clipUtils';
 import { getAudioContext } from '../../audio/audioContext';
-import { isEditableTarget } from '../../utils/editableTarget';
 import { AudioClipVisual } from '../Clips/AudioClipVisual';
 import { ClipDragLayer } from '../Clips/ClipDragLayer';
 // The waveform editor is a heavy, on-demand modal (canvas rendering + clip DSP)
@@ -84,7 +83,7 @@ export function NodeCanvas() {
     const [contextTarget, setContextTarget] = useState<ContextMenuTarget | null>(null);
     const [selectionBox, setSelectionBox] = useState<SelectionBox | null>(null);
 
-    // MIDI browser - open via store, MIDIIntegration handles rendering
+    // MIDI browser - open via store, CoreMIDIHost handles rendering
     const openMIDIBrowser = useMIDIStore((s) => s.openBrowser);
 
     // Right-click drag state (for pan vs context menu)
@@ -332,7 +331,7 @@ export function NodeCanvas() {
     }, [canvasVerbs]);
 
     // Handle opening MIDI browser (when 'Midi' is selected from context menu)
-    // MIDIIntegration handles the browser rendering and device selection
+    // CoreMIDIHost handles the browser rendering and device selection
     const handleOpenMIDIBrowser = useCallback(() => {
         openMIDIBrowser();
     }, [openMIDIBrowser]);
@@ -741,46 +740,8 @@ export function NodeCanvas() {
         capture: true, // Block all scrolling, handle custom zoom/pan
     });
 
-    // Keyboard row key mappings
-    const ROW_KEYS: Record<number, string[]> = {
-        1: ['q', 'w', 'e', 'r', 't', 'y', 'u', 'i', 'o', 'p'],
-        2: ['a', 's', 'd', 'f', 'g', 'h', 'j', 'k', 'l'],
-        3: ['z', 'x', 'c', 'v', 'b', 'n', 'm', ',', '.', '/']
-    };
-
-    // Track active keyboard keys with their source keyboard ID
-    // This prevents stuck notes when mode changes between keydown and keyup
-    const activeKeyboardKeys = useRef<Map<string, { keyboardId: string; row: number; keyIndex: number }>>(new Map());
-    const flushActiveNotesRef = useRef<() => void>(() => {});
-
-    useEffect(() => {
-        const flush = () => flushActiveNotesRef.current();
-        const handleVisibilityChange = () => {
-            if (document.visibilityState === 'hidden') flush();
-        };
-        window.addEventListener('blur', flush);
-        document.addEventListener('visibilitychange', handleVisibilityChange);
-        return () => {
-            flush();
-            window.removeEventListener('blur', flush);
-            document.removeEventListener('visibilitychange', handleVisibilityChange);
-        };
-    }, []);
-
     // Handle keyboard shortcuts using keybindings store
     useEffect(() => {
-        const { emitKeyboardSignal, releaseKeyboardSignal } = useAudioStore.getState();
-
-        const flushActiveNotes = () => {
-            for (const active of activeKeyboardKeys.current.values()) {
-                releaseKeyboardSignal(active.keyboardId, active.row, active.keyIndex);
-            }
-            activeKeyboardKeys.current.clear();
-            const audio = useAudioStore.getState();
-            if (audio.controlDown && audio.activeKeyboardId) audio.emitControlUp(audio.activeKeyboardId);
-        };
-        flushActiveNotesRef.current = flushActiveNotes;
-
         function handleKeyDown(e: KeyboardEvent, actionId?: string) {
             // ESC Key - Unified escape behavior (works in all modes)
             if (actionId === 'canvas.escape') {
@@ -921,24 +882,10 @@ export function NodeCanvas() {
 
             /*
              * §4's LEVEL GRAMMAR — `E` goes in, `Q` comes out — and it reads the
-             * same way on all three surfaces, in EVERY mode.
-             *
-             * These two used to sit inside the `currentMode === 1` gate below,
-             * and their binding entries sat AFTER the computer-keyboard note row
-             * (`ROW_KEYS[1]` is `q w e r t y u i o p`) in the same set. Installing
-             * a rig switches the app into that rig's keyboard mode so typing plays
-             * straight away — and every preset rig that carries a Song also carries
-             * a keyboard — so from the first second of a first run, `E` over a
-             * selected Song node was a note and the arrangement was unreachable by
-             * key (W6-E2E finding F2).
-             *
-             * The note row is now the FALL-THROUGH rather than the gate: these
-             * entries are registered first, but they consume their key only when
-             * there is a level to change. Nothing selected, nothing to enter,
-             * already at the root — the key is a note again, so a jam with nothing
-             * selected (which is how a jam looks) plays exactly as before. In
-             * config mode they still always consume, because there is no note
-             * behind them and a rebound key must keep behaving as it always has.
+             * same way on all three surfaces, in EVERY mode. In a keyboard mode
+             * the letters are notes (`core/coreKeys.ts` takes them first while a
+             * node is played), so there these two consume their key only when
+             * there is a level to change.
              */
             if (actionId === 'canvas.exitLevel') {
                 // Out of a written node's source first, as out of a group.
@@ -981,11 +928,6 @@ export function NodeCanvas() {
                     const definition = resolveNodeDefinition(selectedNode);
                     const canEnter = definition.canEnter !== false;
                     const hasChildren = Boolean(selectedNode.childIds && selectedNode.childIds.length > 0);
-                    if (selectedNode.type === 'song') {
-                        e.preventDefault();
-                        useUiViewStore.getState().setSurface('arrangement', selectedNode.id);
-                        return;
-                    }
                     // On the core the song is beside the patch: a track's node
                     // (`timeline.track`) is the way into it.
                     if ((selectedNode.data as Record<string, unknown>)[CORE_KIND_KEY] === 'timeline.track') {
@@ -1174,129 +1116,21 @@ export function NodeCanvas() {
                 // `canvas.enterNode` (`E`) and `canvas.exitLevel` (`Q`) are handled
                 // ABOVE the gate — §4's level grammar is not a config-mode feature.
             }
-
-            // Keyboard input mode (modes 2-9)
-            if (currentMode > 1) {
-                const activeKeyboardId = useAudioStore.getState().activeKeyboardId;
-                if (activeKeyboardId) {
-                    // Handle spacebar for control signal (prevent repeat)
-                    if (e.code === 'Space' && !e.repeat) {
-                        e.preventDefault();
-                        const emitControlDown = useAudioStore.getState().emitControlDown;
-                        emitControlDown(activeKeyboardId);
-                        return;
-                    }
-
-                    // Check all three rows for the pressed key
-                    const key = actionId?.startsWith('note.')
-                        ? actionId.slice('note.'.length)
-                        : e.key.toLowerCase();
-                    for (let row = 1; row <= 3; row++) {
-                        const rowKeys = ROW_KEYS[row];
-                        const keyIndex = rowKeys?.indexOf(key);
-
-                        if (keyIndex !== -1) {
-                            e.preventDefault();
-                            // Store keyboardId at press time for reliable release
-                            // This prevents stuck notes if mode changes between keydown and keyup
-                            activeKeyboardKeys.current.set(e.key.toLowerCase(), { keyboardId: activeKeyboardId, row, keyIndex });
-                            emitKeyboardSignal(activeKeyboardId, row, keyIndex);
-                            break; // Only one row can match per key
-                        }
-                    }
-                }
-            }
         }
 
-        function handleKeyUp(e: KeyboardEvent) {
-            const key = e.key.toLowerCase();
-
-            // First check if this key was pressed in keyboard mode (stored in activeKeyboardKeys)
-            // This ensures the note is released even if mode changed since keydown
-            const storedKey = activeKeyboardKeys.current.get(key);
-            if (storedKey) {
-                e.preventDefault();
-                releaseKeyboardSignal(storedKey.keyboardId, storedKey.row, storedKey.keyIndex);
-                activeKeyboardKeys.current.delete(key);
-                return;
-            }
-
-            // Releases for active sources must win over editable-target routing.
-            if (isEditableTarget(e.target)) return;
-
-            const currentMode = useAudioStore.getState().currentMode;
-
-            // Keyboard input mode (modes 2-9) - release control signals
-            if (currentMode > 1) {
-                const activeKeyboardId = useAudioStore.getState().activeKeyboardId;
-                if (activeKeyboardId) {
-                    // Handle spacebar for control signal
-                    if (e.code === 'Space') {
-                        e.preventDefault();
-                        const emitControlUp = useAudioStore.getState().emitControlUp;
-                        emitControlUp(activeKeyboardId);
-                        return;
-                    }
-                }
-            }
-        }
-
-        /*
-         * §4's level grammar runs BEFORE the note row, and only these two do.
-         *
-         * Order inside a binding set is priority: `runSets` walks the entries and
-         * stops at the first whose `run` returns true. The note entries returned
-         * `event.defaultPrevented` after unconditionally consuming their key, so
-         * while any keyboard mode was live — which is every first run, because
-         * installing a rig selects that rig's keyboard mode — `E` and `Q` never
-         * reached the canvas at all.
-         *
-         * They are lifted above the row rather than the row being scoped to a
-         * focused keyboard node, because the row is played while looking at the
-         * whole canvas with nothing focused: taking that away would cost real
-         * playing to buy one key. Instead the handlers above fall through when
-         * they have nothing to do, so the row keeps every key that was not about
-         * to move the player somewhere. `canvas.transport` deliberately stays
-         * below: in a keyboard mode `Space` is the sustain pedal.
-         */
-        const levelActions = ['canvas.enterNode', 'canvas.exitLevel'];
-        const regularActions = [
-            'canvas.confirmNode',
+        const actions = [
+            'canvas.enterNode', 'canvas.exitLevel', 'canvas.confirmNode',
             'canvas.escape', 'edit.delete', 'canvas.deleteBackspace',
             'canvas.transport', 'view.ghostMode', 'edit.undo', 'edit.redo',
             'canvas.copy', 'canvas.paste', 'canvas.multiConnect',
             'canvas.selectAll', 'canvas.duplicate', 'view.zoomIn', 'view.zoomOut', 'view.resetView',
         ];
-        const noteActions = Object.values(ROW_KEYS).flat().map((key) => `note.${key}`);
         const unregister = registerBindingSet({
             id: 'node-canvas',
             scope: 'surface',
             surface: 'canvas',
             entries: [
-                ...levelActions.map((actionId) => ({
-                    actionId,
-                    run: (event: KeyboardEvent) => {
-                        handleKeyDown(event, actionId);
-                        return event.defaultPrevented;
-                    },
-                })),
-                ...noteActions.map((actionId) => ({
-                    actionId,
-                    guard: () => useAudioStore.getState().currentMode > 1,
-                    run: (event: KeyboardEvent) => {
-                        handleKeyDown(event, actionId);
-                        return event.defaultPrevented;
-                    },
-                })),
-                {
-                    actionId: 'note.controlSpace',
-                    guard: () => useAudioStore.getState().currentMode > 1,
-                    run: (event: KeyboardEvent) => {
-                        handleKeyDown(event, 'note.controlSpace');
-                        return event.defaultPrevented;
-                    },
-                },
-                ...regularActions.map((actionId) => ({
+                ...actions.map((actionId) => ({
                     actionId,
                     run: (event: KeyboardEvent) => {
                         handleKeyDown(event, actionId);
@@ -1305,12 +1139,8 @@ export function NodeCanvas() {
                 })),
             ],
         });
-        window.addEventListener('keyup', handleKeyUp);
-        return () => {
-            unregister();
-            window.removeEventListener('keyup', handleKeyUp);
-        };
-        // eslint-disable-next-line react-hooks/exhaustive-deps -- stable window listeners by design: ROW_KEYS (recreated each render), contextMenu/selectionBox (frequently-changing local state read via closure) intentionally omitted so the handlers are not torn down/re-added mid-keystroke; clearSelection/stopConnecting are stable Zustand actions
+        return unregister;
+        // eslint-disable-next-line react-hooks/exhaustive-deps -- stable window listeners by design: contextMenu/selectionBox (frequently-changing local state read via closure) intentionally omitted so the handlers are not torn down/re-added mid-keystroke; clearSelection/stopConnecting are stable Zustand actions
     }, [deleteSelected, toggleGhostMode, startConnecting, setCurrentMode, enterNode, exitToParent, allNodes, currentViewNodeId, copySelected, pasteClipboard, duplicateSelected, selectedClipIds, removeClip]);
 
     // Collaboration presence (U23): publish current view level + node selection

@@ -203,7 +203,6 @@ export const HINTS = {
     // ── Share ───────────────────────────────────────────────────────────────
     share: { hint: 'Share', explain: 'Who is on this patch, and the links that bring someone else in.' },
     shareHere: { hint: 'People here', explain: 'Everyone editing this patch right now. Each colour is one person.' },
-    shareName: { hint: 'Your name', explain: 'What the others see beside your pointer.' },
     shareLink: {
         hint: 'Link to this engine',
         explain: 'Opens this patch in another window or browser on this computer.',

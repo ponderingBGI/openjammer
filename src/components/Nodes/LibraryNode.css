@@ -1,4 +1,4 @@
-/* LibraryNode — a file browser that lives on the canvas.
+/* The project's sample library (`Library/CoreLibraryPanel.tsx`).
  *
  * 885 lines of hand-rolled browser chrome became this. Every row, pill, field
  * and list here is an oj-ui part (`List`/`ListRow`/`Input`/`Chip`/`Button`/
@@ -17,9 +17,6 @@
  *
  * Rebuilt in W5-P7; the chip grounds were removed in W5-P7b. */
 
-/* The one resizable node on this canvas. The explicit width/height come from
-   `data.width` / `data.height` via `useResize` (S3's measured geometry reads
-   the same two fields), so the card must lay its body out to FILL them. */
 .oj-node.library-node {
     min-width: 400px;
     min-height: 300px;
@@ -32,12 +29,6 @@
     flex: 1;
     min-height: 0;
     gap: var(--space-sm);
-}
-
-.oj-node.library-node.is-resizing {
-    /* No transition while the pointer is driving the size — a 120ms ease on a
-       drag reads as lag, and lag on a resize reads as a broken app. */
-    transition: none;
 }
 
 .library-body {
@@ -79,21 +70,6 @@
     gap: var(--space-sm);
 }
 
-/* A tag section (Pinned / All tags) is a drop zone as well as a list: dropping
-   a tag INTO it pins or unpins it, so it has to be able to say "yes, here". */
-.library-tags-section {
-    display: flex;
-    flex-direction: column;
-    min-height: 0;
-    border-radius: var(--radius-sm);
-    transition: background var(--motion-fast), box-shadow var(--motion-fast);
-}
-
-.library-tags-section.is-drop-target {
-    background: color-mix(in oklab, var(--accent-primary) 10%, transparent);
-    box-shadow: inset 0 0 0 1px var(--accent-primary);
-}
-
 .library-section-head {
     display: flex;
     align-items: center;
@@ -126,10 +102,6 @@
 .library-tag-list {
     gap: 2px;
     overflow: visible;
-}
-
-.library-separator {
-    flex: 0 0 auto;
 }
 
 /* ---- One tag ----------------------------------------------------------- */
@@ -189,25 +161,6 @@
     box-shadow: inset 0 0 0 1px var(--accent-primary);
 }
 
-.library-tag.is-dragging {
-    opacity: 0.45;
-}
-
-/* Where a dragged tag would land. */
-.library-tag.drop-before::before,
-.library-tag.drop-after::after {
-    content: '';
-    position: absolute;
-    left: 4px;
-    right: 4px;
-    height: 2px;
-    border-radius: 1px;
-    background: var(--accent-primary);
-}
-
-.library-tag.drop-before::before { top: -2px; }
-.library-tag.drop-after::after { bottom: -2px; }
-
 .library-tag__action.oj-btn {
     width: 18px;
     height: 18px;
@@ -250,12 +203,6 @@
     cursor: pointer;
 }
 
-.library-empty-trash.oj-btn {
-    flex: 0 0 auto;
-    padding: 3px 8px;
-    font-size: var(--text-sm);
-}
-
 /* ---- What the cable is carrying ---------------------------------------- */
 
 .library-feed {
@@ -274,29 +221,7 @@
     min-width: 0;
 }
 
-.library-feed__label {
-    flex: 0 0 auto;
-    writing-mode: vertical-rl;
-    transform: rotate(180deg);
-    font-family: var(--font-mono);
-    font-weight: 600;
-    font-size: var(--text-micro);
-    letter-spacing: var(--tracking-micro);
-    text-transform: uppercase;
-    color: var(--audio-ink);
-}
-
 /* ---- The file list ----------------------------------------------------- */
-
-.library-files-container {
-    position: relative;
-    flex: 1;
-    min-height: 0;
-    border-radius: var(--radius-md);
-    background: var(--bg-tertiary);
-    box-shadow: var(--shadow-inset);
-    overflow: hidden;
-}
 
 .library-files {
     height: 100%;
@@ -307,12 +232,6 @@
 .library-file-list {
     gap: 2px;
     overflow: visible;
-}
-
-.library-count {
-    display: block;
-    padding: 0 var(--space-xs) 4px;
-    color: var(--text-muted);
 }
 
 .library-file-row.oj-list-row {
@@ -380,57 +299,6 @@
     font-size: var(--text-sm);
 }
 
-/* A crop is a real, different object — it points at a parent file — so it says
-   so in the micro mono voice rather than with a glyph nobody can name. */
-.library-file-row__virtual {
-    flex: 0 0 auto;
-    padding: 1px 4px;
-    border-radius: var(--radius-sm);
-    background: var(--bg-node);
-    font-family: var(--font-mono);
-    font-weight: 600;
-    font-size: var(--text-micro);
-    letter-spacing: var(--tracking-micro);
-    color: var(--text-muted);
-}
-
-/* Preview. A borderless glyph until touched — a browser row should be quiet. */
-.file-preview-btn {
-    flex: 0 0 auto;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    width: 20px;
-    height: 20px;
-    padding: 0;
-    border: none;
-    border-radius: var(--radius-sm);
-    background: transparent;
-    color: var(--text-muted);
-    cursor: pointer;
-    transition: background var(--motion-fast), color var(--motion-fast);
-}
-
-.file-preview-btn:hover:not(:disabled) {
-    background: var(--bg-node);
-    color: var(--text-primary);
-}
-
-.file-preview-btn:focus-visible {
-    outline: none;
-    box-shadow: var(--focus-ring);
-}
-
-.file-preview-btn.is-playing {
-    background: var(--accent-primary);
-    color: var(--text-on-accent);
-}
-
-.file-preview-btn:disabled {
-    opacity: 0.45;
-    cursor: progress;
-}
-
 /* A file-row tag chip. It used to sit on a 22% wash of `--tag-color`, and that
    is why four of four seeded tags measured 3.46–4.33:1 in dark against
    `--text-secondary`. `--tag-color` is `getTagColor(tag)` — a hue hashed out of
@@ -485,22 +353,6 @@
     overflow: hidden;
 }
 
-/* The one row that is allowed to break the column: the `+N` disclosure is open,
-   so every tag on that file is on screen and removable. It wraps rather than
-   squeezing — a chip crushed to its padding is an empty pill. */
-.library-file-row.is-tags-expanded .library-file-row__tags {
-    flex: 0 1 auto;
-    /* Two pairs to a line, then WRAP and let the row grow taller. Without the
-       cap the open row simply took the width it wanted and ran past the panel's
-       edge, taking the collapse control with it — a disclosure you cannot
-       close. */
-    max-width: 208px;
-    flex-wrap: wrap;
-    justify-content: flex-end;
-    row-gap: 3px;
-    overflow: visible;
-}
-
 /* `+N` is a disclosure, not a label: it opens the row's remaining tags so each
    one can be taken off. It says so with a pointer and with `aria-expanded`. */
 .library-file-row__more.oj-chip {
@@ -545,8 +397,7 @@
     color: var(--danger-ink);
 }
 
-.library-file-row__trash.oj-btn,
-.library-file-row__delete.oj-btn {
+.library-file-row__trash.oj-btn {
     width: 20px;
     height: 20px;
     opacity: 0;
@@ -554,21 +405,13 @@
 }
 
 .library-file-row:hover .library-file-row__trash.oj-btn,
-.library-file-row:hover .library-file-row__delete.oj-btn,
 .library-file-row__trash.oj-btn:focus-visible,
-.library-file-row__delete.oj-btn:focus-visible,
-.library-file-row.is-trashed .library-file-row__trash.oj-btn,
-.library-file-row.is-trashed .library-file-row__delete.oj-btn {
+.library-file-row.is-trashed .library-file-row__trash.oj-btn {
     opacity: 1;
 }
 
-.library-file-row__delete.oj-btn:hover {
-    color: var(--danger-ink);
-}
-
 /* States a row can be in. Each one is a different FACT, so each reads
-   differently: missing (the file left the disk), trashed (you put it away),
-   loading (it is on its way), multi-selected (the marquee caught it). */
+   differently: missing (the file left the disk), trashed (you put it away). */
 .library-file-row.is-missing .library-file-row__name {
     color: var(--danger-ink);
     text-decoration: line-through;
@@ -582,98 +425,13 @@
     text-decoration: line-through;
 }
 
-.library-file-row.is-loading {
-    cursor: progress;
-}
-
-/* Caught by the marquee. `ListRow`'s own selection grammar — the inset ground
-   plus an accent-ink label — with one accent edge on top, because selection in
-   this system is an EDGE, never a colour drench over the row's content. */
-.library-file-row.is-multi-selected {
-    background: var(--bg-tertiary);
-    color: var(--accent-ink);
-    box-shadow: inset 0 0 0 1px var(--accent-primary);
-}
-
 .library-file-row.oj-list-row.is-selected {
     box-shadow: inset 0 0 0 1px var(--accent-primary);
 }
 
-/* The marquee. Same object as the canvas's own selection rectangle. */
-.library-selection-box {
-    position: absolute;
-    border: 1px solid var(--accent-primary);
-    background: color-mix(in oklab, var(--accent-primary) 12%, transparent);
-    border-radius: var(--radius-sm);
-    pointer-events: none;
-    z-index: 2;
-}
-
-/* ---- Empty / scanning -------------------------------------------------- */
-
-.library-onboard {
-    margin: auto;
-    max-width: 320px;
-}
-
-.library-onboard__body,
-.library-onboard__note {
-    margin: 0 0 var(--space-sm);
-    font-size: var(--text-sm);
-    line-height: 1.4;
-}
-
-.library-onboard__note {
-    margin: var(--space-sm) 0 0;
-    color: var(--text-secondary);
-}
-
-.library-onboard__cta.oj-btn {
-    width: 100%;
-}
-
-.library-scanning {
-    display: flex;
-    flex-direction: column;
-    gap: var(--space-sm);
-    flex: 1;
-    min-height: 0;
-}
-
-.library-scanning__status {
-    color: var(--text-secondary);
-}
-
-/* Skeleton rows: the panel keeps the shape it is about to have, so nothing
-   jumps when the real rows arrive. A slow shimmer, stilled by the app's
-   blanket reduced-motion rule — at rest it is still a legible placeholder. */
-.library-skeleton {
-    display: flex;
-    flex-direction: column;
-    gap: 4px;
-}
-
-.library-skeleton__row {
-    height: 24px;
-    border-radius: var(--radius-sm);
-    background: var(--bg-tertiary);
-    animation: library-skeleton-breathe 1400ms ease-in-out infinite;
-}
-
-.library-skeleton__row:nth-child(2) { animation-delay: 120ms; }
-.library-skeleton__row:nth-child(3) { animation-delay: 240ms; }
-.library-skeleton__row:nth-child(4) { animation-delay: 360ms; }
-.library-skeleton__row:nth-child(5) { animation-delay: 480ms; }
-
-@keyframes library-skeleton-breathe {
-    0%, 100% { opacity: 1; }
-    50% { opacity: 0.55; }
-}
-
 /* ---- Files that left the disk ------------------------------------------ */
 
-/* The honest-failure banner. Same construction as the confirm strip below —
-   a Callout that does not shrink, prose on the floor, one action — because it
+/* The honest-failure banner. A Callout that does not shrink, prose on the floor, one action — because it
    is the same shape of thing: the card telling the player something true and
    handing them the one control that answers it. It is `danger` to match the
    `--danger-ink` the struck-through rows are already painted in; the banner and
@@ -689,25 +447,6 @@
 }
 
 .library-missing__cta {
-    margin-top: var(--space-sm);
-}
-
-/* ---- The one destructive question -------------------------------------- */
-
-.library-confirm {
-    flex: 0 0 auto;
-}
-
-.library-confirm__body {
-    margin: 0;
-    font-size: var(--text-sm);
-    line-height: 1.4;
-}
-
-.library-confirm__actions {
-    display: flex;
-    justify-content: flex-end;
-    gap: var(--space-xs);
     margin-top: var(--space-sm);
 }
 

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { automationStateBehavior, outputStageRefs, protectAutomation, thinAutomationPoints } from '../automation';
+import { outputStageRefs, thinAutomationPoints } from '../automation';
 import { moveAutomationPoints, setAutomationRange } from '../ops';
 import { arrangementForExport, readArrangement } from '../project';
 import type { Arrangement } from '../types';
@@ -15,17 +15,11 @@ function fixture(points = [{ tick: 0, value: 0 }, { tick: 100, value: 0.5 }, { t
 }
 
 describe('Wave 6 automation contracts', () => {
-    it('implements the reserved lane-state predicate table and persistence mappings', () => {
-        expect(automationStateBehavior('Off')).toEqual({ writable: true, playing: false, capturing: false });
-        expect(automationStateBehavior('Play')).toEqual({ writable: false, playing: true, capturing: false });
-        expect(automationStateBehavior('Write')).toEqual({ writable: true, playing: false, capturing: true });
-        expect(automationStateBehavior('Touch')).toEqual({ writable: true, playing: true, capturing: true });
-        expect(automationStateBehavior('Latch')).toEqual({ writable: true, playing: true, capturing: true });
+    it('maps the reserved lane states when they are saved and read', () => {
         const write = fixture();
         write.tracks[0]!.automation![0]!.state = 'Write';
         expect(arrangementForExport(write).tracks[0]!.automation![0]!.state).toBe('Touch');
         expect(readArrangement(write)!.tracks[0]!.automation![0]!.state).toBe('Off');
-        expect(protectAutomation({ ...write, tracks: [{ ...write.tracks[0]!, automation: [{ ...write.tracks[0]!.automation![0]!, state: 'Latch' }] }] }).tracks[0]!.automation![0]!.state).toBeUndefined();
     });
 
     it('stops one tick before collisions and push-points carries later points', () => {

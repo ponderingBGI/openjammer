@@ -1,11 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { nodeDefinitions } from '../registry';
-import {
-    allManifests,
-    manifestFor,
-    manifestFromDefinition,
-    type PluginManifest,
-} from '../manifest';
+import { manifestFor, manifestFromDefinition, type PluginManifest } from '../manifest';
 import type { NodeType } from '../types';
 import { PRIMITIVE_KINDS } from '../../core/wire';
 
@@ -47,7 +42,7 @@ describe('PluginManifest derivation', () => {
     });
 
     it('covers every nodeDefinition exactly once', () => {
-        const manifests = allManifests();
+        const manifests = Object.values(nodeDefinitions).map((def) => manifestFor(def.type));
         const ids = manifests.map((m) => m.id);
         expect(ids.length).toBe(Object.keys(nodeDefinitions).length);
         expect(new Set(ids).size).toBe(ids.length); // unique
@@ -83,20 +78,17 @@ describe('PluginManifest derivation', () => {
 
     it('spot-checks bespoke (ui:react) vs free (ui:auto) per NodeWrapper reality', () => {
         // Rich bespoke surfaces (a NodeWrapper branch).
-        expect(manifestFor('looper').ui).toBe('react');
+        expect(manifestFor('speaker').ui).toBe('react');
         expect(manifestFor('effect').ui).toBe('react');
         expect(manifestFor('multiplier').ui).toBe('react');
-        expect(manifestFor('sampler').ui).toBe('react');
-        expect(manifestFor('container').ui).toBe('react'); // ContainerNode (schematic switch)
-        expect(manifestFor('keys').ui).toBe('react'); // InstrumentNode (schematic switch)
-        expect(manifestFor('recorder').ui).toBe('react'); // RecorderNode (content switch)
-        // `instrument` is the generic voice the preset rigs install. It used to
-        // fall through to the free panel; it now takes InstrumentNode's own
-        // `case 'instrument':` branch, so the manifest has to say 'react' — a
-        // manifest that advertises a faceplate the node does not render is the
-        // one thing the `node-registry` doctor gate exists to catch.
-        expect(manifestFor('instrument').ui).toBe('react');
-        // Free AutoParamPanel surfaces (NO NodeWrapper branch).
+        expect(manifestFor('add').ui).toBe('react');
+        expect(manifestFor('container').ui).toBe('react');
+        // Free AutoParamPanel surfaces (NO NodeWrapper branch): the old types
+        // whose face went with the old engine, kept for the importer.
+        expect(manifestFor('looper').ui).toBe('auto');
+        expect(manifestFor('sampler').ui).toBe('auto');
+        expect(manifestFor('keys').ui).toBe('auto');
+        expect(manifestFor('instrument').ui).toBe('auto');
         expect(manifestFor('pan').ui).toBe('auto');
         expect(manifestFor('width').ui).toBe('auto');
     });

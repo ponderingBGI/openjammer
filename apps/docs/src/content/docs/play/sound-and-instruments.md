@@ -78,9 +78,6 @@ their own:
 - **Native plugins.** A CLAP plugin host (`ojhost`) lets you bring instruments and
   effects you already own (VST3 / AU hosting planned).
 
-See the project [ROADMAP](https://github.com/PonderingBGI/openjammer/blob/main/ROADMAP.md)
-§3 for the current status of each bring-your-own path.
-
 ## If you hear nothing
 
 Sound not coming through? You have two fast paths:

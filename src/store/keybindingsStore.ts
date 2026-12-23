@@ -172,15 +172,6 @@ export const keybindingActions: KeybindingAction[] = [
         defaultBinding: { key: String(index + 1) },
         scope: 'global',
     })),
-    ...['q','w','e','r','t','y','u','i','o','p','a','s','d','f','g','h','j','k','l','z','x','c','v','b','n','m',',','.','/'].map((key): KeybindingAction => ({
-        id: `note.${key}`,
-        label: `Play Note (${key.toUpperCase()})`,
-        category: 'Note Input',
-        defaultBinding: { key },
-        scope: 'surface',
-        surface: 'canvas',
-    })),
-    { id: 'note.controlSpace', label: 'Keyboard Control Signal', category: 'Note Input', defaultBinding: { key: ' ' }, scope: 'surface', surface: 'canvas' },
 
     // The rebuilt timeline's own actions (Waves 3-4). Every entry below is
     // REGISTERED by an arrangement or piano-roll binding set at runtime; the
@@ -375,12 +366,6 @@ interface KeybindingsStore {
     // Reset all to defaults
     resetAllBindings: () => void;
 
-    // Check if a key event matches an action
-    matchesAction: (e: KeyboardEvent, actionId: string) => boolean;
-
-    // Get all actions that match a key event
-    getMatchingActions: (e: KeyboardEvent) => string[];
-
     // Get actions that would conflict with a proposed binding
     getConflictingActions: (actionId: string, combo: KeyCombo) => KeybindingAction[];
 
@@ -494,25 +479,6 @@ export const useKeybindingsStore = create<KeybindingsStore>()(
 
             resetAllBindings: () => {
                 set({ customBindings: {} });
-            },
-
-            matchesAction: (e: KeyboardEvent, actionId: string) => {
-                const binding = get().getBinding(actionId);
-                if (!binding) return false;
-                return matchesKeyCombo(e, binding);
-            },
-
-            getMatchingActions: (e: KeyboardEvent) => {
-                const matching: string[] = [];
-
-                for (const action of keybindingActions) {
-                    const binding = get().getBinding(action.id);
-                    if (binding && matchesKeyCombo(e, binding)) {
-                        matching.push(action.id);
-                    }
-                }
-
-                return matching;
             },
 
             getConflictingActions: (actionId: string, combo: KeyCombo) => {

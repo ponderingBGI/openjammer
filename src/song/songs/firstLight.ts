@@ -152,5 +152,3 @@ export function buildFirstLight(apply: typeof applyVerbs = applyVerbs): Arrangem
     verbs.push({ kind: 'addLocation', index: 4, location: { id: 'first-light-peak', name: 'peak', kind: 'mark', startTick: 16 * FIRST_LIGHT_BAR } });
     return normalizeArrangement(apply(seed, verbs).next);
 }
-
-export default buildFirstLight;

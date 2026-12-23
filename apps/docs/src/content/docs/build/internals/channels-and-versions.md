@@ -7,15 +7,14 @@ sidebar:
 
 ## One version, everywhere
 
-OpenJammer has **one** version string, written in lockstep across all four files
+OpenJammer has **one** version string, written in lockstep across all three files
 by the OpenJammer release workflow:
 
 - `Cargo.toml` (`[workspace.package].version` — the canonical seed)
 - `package.json`
 - `src-tauri/tauri.conf.json`
-- `packages/oj-protocol-ts/package.json`
 
-A consistency check (`oj doctor --check version-sync`) asserts the four agree;
+A consistency check (`oj doctor --check version-sync`) asserts the three agree;
 the release script owns the bump, so they never drift by hand. The app reads
 this version at build time (the `__APP_VERSION__` define), so the About panel
 and the issue reporter always show the real shipped version.

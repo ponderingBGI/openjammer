@@ -7,12 +7,12 @@
  * loop lowers it to.
  *
  * ZERO DUPLICATION: manifests are DERIVED from {@link nodeDefinitions} (the
- * single source of truth) by {@link manifestFor} / {@link allManifests} — node
+ * single source of truth) by {@link manifestFor} — node
  * lists are never hand-duplicated here.
  */
 
 import type { EffectType, NodeDefinition, NodeType, UiKind } from './types';
-import { get as getNodeDefinition, nodeDefinitions } from './registry';
+import { get as getNodeDefinition } from './registry';
 import {
     AI_MANIFEST_PARAMS_KEY,
     HOSTED_PLUGIN_DESCRIPTOR_KEY,
@@ -407,11 +407,6 @@ export function manifestFromDefinition(def: NodeDefinition): PluginManifest {
  */
 export function manifestFor(type: NodeType): PluginManifest {
     return manifestFromDefinition(getNodeDefinition(type));
-}
-
-/** Every node's manifest, derived from {@link nodeDefinitions}. */
-export function allManifests(): PluginManifest[] {
-    return (Object.keys(nodeDefinitions) as NodeType[]).map(manifestFor);
 }
 
 /**

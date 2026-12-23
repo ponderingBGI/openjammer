@@ -1,10 +1,8 @@
 /**
  * Audio Store - audio settings the page keeps, keyboard mapping, and mode switching.
  *
- * It drives no engine: on the core the keys are played by `core/coreKeys.ts`
- * and the settings reach the engine through `core/coreAudioSettings.ts`. The
- * key signals below light the old keyboard faces' keys and the pedal; they
- * sound nothing (the old engine they drove is gone).
+ * It drives no engine: the keys are played by `core/coreKeys.ts` and the
+ * settings reach the engine through `core/coreAudioSettings.ts`.
  */
 
 import { create } from 'zustand';
@@ -79,10 +77,6 @@ interface AudioStore {
     setSelectedInputDevice: (deviceId: string | null) => void;
     setSelectedOutputDevice: (deviceId: string | null) => void;
 
-    // Control State (sustain pedal, switches, triggers)
-    controlDown: boolean;
-    setControlDown: (down: boolean) => void;
-
     // Keyboard Velocity (0-1 normalized for computer keyboard)
     defaultVelocity: number; // 0-1, default 0.8
     setDefaultVelocity: (velocity: number) => void;
@@ -93,39 +87,9 @@ interface AudioStore {
 
     // Tracks if current mode has no keyboard assigned (for warning display)
     isModeUnassigned: boolean;
-
-    // Active Keyboard Node (when in mode 2-9)
-    activeKeyboardId: string | null;
-    setActiveKeyboard: (keyboardId: string | null) => void;
-
-    // Keyboard number to node ID mapping
-    keyboardNumberMap: Map<number, string>;
-    registerKeyboard: (num: number, nodeId: string) => void;
-    unregisterKeyboard: (num: number) => void;
-    getKeyboardByNumber: (num: number) => string | null;
-
-    // Active Keys (for visual feedback)
-    activeKeys: Set<string>;
-    pressKey: (key: string) => void;
-    releaseKey: (key: string) => void;
-    clearActiveKeys: () => void;
-
-    // Keyboard signal (lights the pressed key of an old keyboard face)
-    emitKeyboardSignal: (keyboardId: string, row: number, keyIndex: number) => void;
-    releaseKeyboardSignal: (keyboardId: string, row: number, keyIndex: number) => void;
-
-    // Control signal (the pedal's state on an old keyboard face)
-    emitControlDown: (keyboardId: string) => void;
-    emitControlUp: (keyboardId: string) => void;
-
-    // Used keyboard numbers tracking (for auto-assignment)
-    usedKeyboardNumbers: Set<number>;
-    claimKeyboardNumber: (num: number) => void;
-    releaseKeyboardNumber: (num: number) => void;
-    getNextFreeKeyboardNumber: () => number;
 }
 
-export const useAudioStore = create<AudioStore>((set, get) => ({
+export const useAudioStore = create<AudioStore>((set) => ({
     // Audio Context State
     isAudioContextReady: false,
     setAudioContextReady: (ready) => set({ isAudioContextReady: ready }),
@@ -178,119 +142,13 @@ export const useAudioStore = create<AudioStore>((set, get) => ({
     setSelectedInputDevice: (deviceId) => set({ selectedInputDevice: deviceId }),
     setSelectedOutputDevice: (deviceId) => set({ selectedOutputDevice: deviceId }),
 
-    // Control State (sustain pedal, switches, triggers)
-    controlDown: false,
-    setControlDown: (down) => set({ controlDown: down }),
-
     // Keyboard Velocity
     defaultVelocity: 0.8,
     setDefaultVelocity: (velocity) => set({ defaultVelocity: Math.max(0, Math.min(1, velocity)) }),
 
     // Mode Switching
     currentMode: 1, // Start in config mode
-    setCurrentMode: (mode) => {
-        const state = get();
-        // Check if mode 2-9 has a keyboard assigned
-        const isModeUnassigned = mode >= 2 && mode <= 9 && !state.keyboardNumberMap.has(mode);
-
-        // If switching to a keyboard mode, also set the active keyboard
-        if (mode >= 2 && mode <= 9) {
-            const keyboardId = state.keyboardNumberMap.get(mode) || null;
-            set({
-                currentMode: mode,
-                isModeUnassigned,
-                activeKeyboardId: keyboardId
-            });
-        } else {
-            set({
-                currentMode: mode,
-                isModeUnassigned: false,
-                activeKeyboardId: null
-            });
-        }
-    },
+    // Whether a node holds the number is the core's to say (`coreKeys.settleUnassigned`).
+    setCurrentMode: (mode) => set({ currentMode: mode, isModeUnassigned: mode >= 2 && mode <= 9 }),
     isModeUnassigned: false,
-
-    // Active Keyboard
-    activeKeyboardId: null,
-    setActiveKeyboard: (keyboardId) => set({ activeKeyboardId: keyboardId }),
-
-    // Keyboard number mapping
-    keyboardNumberMap: new Map(),
-    registerKeyboard: (num, nodeId) => set((state) => {
-        const newMap = new Map(state.keyboardNumberMap);
-        newMap.set(num, nodeId);
-        // Update isModeUnassigned if current mode now has a keyboard
-        const isModeUnassigned = state.currentMode >= 2 && state.currentMode <= 9 && !newMap.has(state.currentMode);
-        return { keyboardNumberMap: newMap, isModeUnassigned };
-    }),
-    unregisterKeyboard: (num) => set((state) => {
-        const newMap = new Map(state.keyboardNumberMap);
-        newMap.delete(num);
-        // Update isModeUnassigned if current mode lost its keyboard
-        const isModeUnassigned = state.currentMode >= 2 && state.currentMode <= 9 && !newMap.has(state.currentMode);
-        return { keyboardNumberMap: newMap, isModeUnassigned };
-    }),
-    getKeyboardByNumber: (num) => get().keyboardNumberMap.get(num) || null,
-
-    // Active Keys
-    activeKeys: new Set(),
-
-    pressKey: (key) => set((state) => {
-        const newActiveKeys = new Set(state.activeKeys);
-        newActiveKeys.add(key);
-        return { activeKeys: newActiveKeys };
-    }),
-
-    releaseKey: (key) => set((state) => {
-        const newActiveKeys = new Set(state.activeKeys);
-        newActiveKeys.delete(key);
-        return { activeKeys: newActiveKeys };
-    }),
-
-    clearActiveKeys: () => set({ activeKeys: new Set() }),
-
-    // Key signals: the pressed key and the pedal, for the faces that draw them.
-    emitKeyboardSignal: (keyboardId, row, keyIndex) => {
-        const keyId = `${keyboardId}-${row}-${keyIndex}`;
-        set(state => ({
-            activeKeys: new Set(state.activeKeys).add(keyId)
-        }));
-    },
-
-    releaseKeyboardSignal: (keyboardId, row, keyIndex) => {
-        const keyId = `${keyboardId}-${row}-${keyIndex}`;
-        set(state => {
-            const newKeys = new Set(state.activeKeys);
-            newKeys.delete(keyId);
-            return { activeKeys: newKeys };
-        });
-    },
-
-    emitControlDown: () => set({ controlDown: true }),
-
-    emitControlUp: () => set({ controlDown: false }),
-
-    // Keyboard Number Management
-    usedKeyboardNumbers: new Set(),
-
-    claimKeyboardNumber: (num) => set((state) => {
-        const newUsed = new Set(state.usedKeyboardNumbers);
-        newUsed.add(num);
-        return { usedKeyboardNumbers: newUsed };
-    }),
-
-    releaseKeyboardNumber: (num) => set((state) => {
-        const newUsed = new Set(state.usedKeyboardNumbers);
-        newUsed.delete(num);
-        return { usedKeyboardNumbers: newUsed };
-    }),
-
-    getNextFreeKeyboardNumber: () => {
-        const used = get().usedKeyboardNumbers;
-        for (let i = 2; i <= 9; i++) {
-            if (!used.has(i)) return i;
-        }
-        return 2; // Fallback to 2 if all used
-    }
 }));

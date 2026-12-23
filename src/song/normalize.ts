@@ -123,21 +123,3 @@ export function normalizeArrangement(arr: Arrangement): Arrangement {
     if (arr.locations) out.locations = arr.locations.map((location, i) => normalizeLocation(location, mint, i));
     return out;
 }
-
-/** Regenerate addressable ids for paste/import. Audio content ids remain immutable. */
-export function regenerateIds<T>(subtree: T, mint = new IdMint()): T {
-    const visit = (value: unknown): unknown => {
-        if (Array.isArray(value)) return value.map(visit);
-        if (value === null || typeof value !== 'object') return value;
-        const input = value as Record<string, unknown>;
-        const out: Record<string, unknown> = {};
-        for (const [key, child] of Object.entries(input)) out[key] = visit(child);
-        if (typeof input.id === 'string') {
-            if (input.kind === 'audio' && typeof input.assetId === 'string') out.id = `src:audio:${input.assetId.toLowerCase()}`;
-            else if (input.kind === 'midi') out.id = mint.midiSourceId();
-            else out.id = mint.take(undefined, 'pasted');
-        }
-        return out;
-    };
-    return visit(subtree) as T;
-}

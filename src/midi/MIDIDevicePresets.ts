@@ -49,13 +49,6 @@ class MIDIPresetRegistry {
   }
 
   /**
-   * Get all presets except generic
-   */
-  getDevicePresets(): MIDIDevicePreset[] {
-    return this.getAllPresets().filter((p) => p.id !== 'generic');
-  }
-
-  /**
    * Try to match a device name to a preset
    * Returns null if no match found (use generic)
    */
@@ -74,112 +67,6 @@ class MIDIPresetRegistry {
 
     return null;
   }
-
-  /**
-   * Check if a device should use a specific port
-   * (Some devices like MiniLab 3 have multiple ports, we only want the main one)
-   *
-   * Logic: Only reject ports that match ignorePorts patterns.
-   * This is more lenient than requiring an exact preferredPort match,
-   * since device names can vary across OSes and drivers.
-   */
-  shouldUsePort(deviceName: string, preset: MIDIDevicePreset): boolean {
-    const normalizedName = deviceName.toLowerCase();
-
-    // Check if port should be ignored (MCU, DIN, ALV, etc.)
-    if (preset.ignorePorts) {
-      for (const ignorePattern of preset.ignorePorts) {
-        if (normalizedName.includes(ignorePattern.toLowerCase())) {
-          return false;
-        }
-      }
-    }
-
-    // If not explicitly ignored, allow the port
-    return true;
-  }
-
-  /**
-   * Get bundle configurations for a preset
-   * Returns groups of controls that can be bundled together
-   */
-  getBundleConfigs(preset: MIDIDevicePreset): MIDIBundleConfig[] {
-    const bundles: MIDIBundleConfig[] = [];
-
-    if (preset.controls.keys) {
-      const { noteRange } = preset.controls.keys;
-      bundles.push({
-        id: 'keys',
-        name: 'Keys',
-        type: 'notes',
-        count: noteRange[1] - noteRange[0] + 1,
-        channel: preset.controls.keys.channel,
-      });
-    }
-
-    if (preset.controls.pads && preset.controls.pads.length > 0) {
-      bundles.push({
-        id: 'pads',
-        name: 'Pads',
-        type: 'notes',
-        count: preset.controls.pads.length,
-        channel: preset.controls.pads[0].channel,
-      });
-    }
-
-    if (preset.controls.knobs && preset.controls.knobs.length > 0) {
-      bundles.push({
-        id: 'knobs',
-        name: 'Knobs',
-        type: 'cc',
-        count: preset.controls.knobs.length,
-        channel: preset.controls.knobs[0].channel,
-      });
-    }
-
-    if (preset.controls.faders && preset.controls.faders.length > 0) {
-      bundles.push({
-        id: 'faders',
-        name: 'Faders',
-        type: 'cc',
-        count: preset.controls.faders.length,
-        channel: preset.controls.faders[0].channel,
-      });
-    }
-
-    if (preset.controls.pitchBend) {
-      bundles.push({
-        id: 'pitchBend',
-        name: 'Pitch Bend',
-        type: 'pitchBend',
-        count: 1,
-        channel: preset.controls.pitchBend.channel,
-      });
-    }
-
-    if (preset.controls.modWheel) {
-      bundles.push({
-        id: 'modWheel',
-        name: 'Mod Wheel',
-        type: 'cc',
-        count: 1,
-        channel: preset.controls.modWheel.channel,
-      });
-    }
-
-    return bundles;
-  }
-}
-
-/**
- * Bundle configuration for output grouping
- */
-export interface MIDIBundleConfig {
-  id: string;
-  name: string;
-  type: 'notes' | 'cc' | 'pitchBend';
-  count: number;
-  channel: number;
 }
 
 /**
@@ -188,6 +75,3 @@ export interface MIDIBundleConfig {
 export function getPresetRegistry(): MIDIPresetRegistry {
   return MIDIPresetRegistry.getInstance();
 }
-
-// Export for testing
-export { MIDIPresetRegistry };

@@ -23,36 +23,12 @@ export function useMIDIConnectionToast(
     onAddDevice: (deviceId: string, presetId: string) => void
 ) {
     const pendingDevices = useMIDIStore((s) => s.pendingDevices);
-    const dismissPendingDevice = useMIDIStore((s) => s.dismissPendingDevice);
+    const dismissPendingDevice = useMIDIStore((s) => s.removePendingDevice);
     const openBrowser = useMIDIStore((s) => s.openBrowser);
-    const usedDeviceNames = useMIDIStore((s) => s.usedDeviceNames);
-    const deviceSignatures = useMIDIStore((s) => s.deviceSignatures);
 
     // Track active toasts and their countdown states
     const toastStatesRef = useRef<Map<string, ToastState>>(new Map());
     const activeToastIdsRef = useRef<Set<string>>(new Set());
-
-    // Calculate preview device name (what will be assigned)
-    const getPreviewDeviceName = useCallback((
-        deviceId: string,
-        preset: MIDIDevicePreset | null
-    ): string => {
-        const presetId = preset?.id || 'generic';
-        const presetName = preset?.name || 'MIDI Device';
-
-        // Check if this device already has a signature
-        const existingSig = deviceSignatures[deviceId];
-        if (existingSig) return existingSig.deviceName;
-
-        // Calculate what name would be generated
-        let suffix = 1;
-        let candidateName = presetName;
-        while (usedDeviceNames[`${presetId}:${candidateName}`]) {
-            suffix++;
-            candidateName = `${presetName} ${suffix}`;
-        }
-        return candidateName;
-    }, [usedDeviceNames, deviceSignatures]);
 
     // Dismiss toast for a device
     const dismissToast = useCallback((deviceId: string) => {
@@ -86,7 +62,7 @@ export function useMIDIConnectionToast(
         };
         toastStatesRef.current.set(deviceId, state);
 
-        const previewName = getPreviewDeviceName(deviceId, preset);
+        const previewName = preset?.name || 'MIDI Device';
         const presetId = preset?.id || 'generic';
 
         // Function to render the toast
@@ -133,7 +109,7 @@ export function useMIDIConnectionToast(
                 renderToast(currentState.countdown);
             }
         }, 1000);
-    }, [getPreviewDeviceName, onAddDevice, openBrowser, dismissToast]);
+    }, [onAddDevice, openBrowser, dismissToast]);
 
     // React to pendingDevices changes
     useEffect(() => {
