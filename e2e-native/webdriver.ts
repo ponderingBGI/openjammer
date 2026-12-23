@@ -75,6 +75,10 @@ export class TauriWebDriver {
         return this.request<T>('POST', this.path('/execute/sync'), { script, args });
     }
 
+    async executeAsync<T>(script: string, args: unknown[] = []): Promise<T> {
+        return this.request<T>('POST', this.path('/execute/async'), { script, args });
+    }
+
     async invoke<T>(command: string, args: Record<string, unknown> = {}): Promise<T> {
         const result = await this.executeAsync<T | { __error: string }>(
             `const done = arguments[arguments.length - 1]; window.__TAURI__.core.invoke(arguments[0], arguments[1]).then(done, error => done({__error: String(error)}));`,
