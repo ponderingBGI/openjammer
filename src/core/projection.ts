@@ -46,11 +46,6 @@ export function drivenByNode(model: CoreModel): Map<string, Record<string, strin
     return all;
 }
 
-/** Which of a node's inputs a wire feeds, and from where. */
-export function drivenInputs(model: CoreModel, id: string): Record<string, string> {
-    return drivenByNode(model).get(id) ?? {};
-}
-
 /** Whether a face edits an input as text or as a colour (the generic face's rows). */
 export const isTextInput = (port: KindPort) => port.flow === 'value' && port.type === 'text';
 export const isColourInput = (port: KindPort) => port.flow === 'value' && port.type === 'colour';
@@ -417,9 +412,10 @@ const DRAWN_FACES: Partial<Record<NodeType, { width: number; height: number }>> 
 /**
  * About how big a node of a kind is drawn: the size the page's own layout
  * uses, and the Picture card when it puts a photo beside itself. `id` is the
- * node, when it is in the patch (what is wired into it can add rows).
+ * node, when it is in the patch (what is wired into it can add rows); who
+ * asks for many nodes reads the wires once and passes them as `driven`.
  */
-export function nodeSize(model: CoreModel, kindId: string, id?: string): { width: number; height: number } {
+export function nodeSize(model: CoreModel, kindId: string, id?: string, driven?: ReadonlyMap<string, Record<string, string>>): { width: number; height: number } {
     const face = faceForKind(kindId);
     const kind = model.kinds.get(kindId);
     // A group is drawn as a container card.
@@ -433,7 +429,7 @@ export function nodeSize(model: CoreModel, kindId: string, id?: string): { width
         const dims = getNodeDefinition(face.type).dimensions;
         return { width: dims?.width ?? 200, height: (dims?.height ?? 150) + outputsHeight(kind) };
     }
-    const wired = id ? Object.keys(drivenInputs(model, id)) : [];
+    const wired = id ? Object.keys((driven ?? drivenByNode(model)).get(id) ?? {}) : [];
     if (generatorOf(kind)) return pictureCardSize(kind!, wired);
     if (kindId === 'picture.file') return { ...PHOTO_CARD };
     const live = liveFaceOf(kind, kindId);
@@ -443,11 +439,6 @@ export function nodeSize(model: CoreModel, kindId: string, id?: string): { width
         width: Math.max(live?.width ?? 200, 32 + 78 * dials),
         height: (kind ? genericHeight(kind, wired) : 120) + (live?.extraHeight ?? 0),
     };
-}
-
-function sizeOf(model: CoreModel, id: string): { width: number; height: number } {
-    const node = model.patch.nodes.get(id);
-    return node ? nodeSize(model, node.kind, id) : { width: 200, height: 120 };
 }
 
 function placeOf(layout: CoreDoc, id: string): Position | undefined {
@@ -475,14 +466,18 @@ export function settle(model: CoreModel, auto: Map<string, Position>): void {
     const ids = [...model.patch.nodes.keys()];
     const loose = ids.filter((id) => !hasPlace(model, id) && !auto.has(id));
     if (!loose.length) return;
+    // The wires are read once for all the sizes, not once for each node.
+    const driven = drivenByNode(model);
+    const sizeOf = (id: string) => nodeSize(model, model.patch.nodes.get(id)!.kind, id, driven);
+    const unplaced = new Set(loose);
     const at = (id: string) => placeOf(model.layout, id) ?? auto.get(id) ?? { x: 0, y: 0 };
-    const settled = ids.filter((id) => !loose.includes(id));
+    const settled = ids.filter((id) => !unplaced.has(id));
     if (settled.length) {
-        let y = Math.max(...settled.map((id) => at(id).y + sizeOf(model, id).height)) + 40;
+        let y = Math.max(...settled.map((id) => at(id).y + sizeOf(id).height)) + 40;
         const x = Math.min(...settled.map((id) => at(id).x));
         for (const id of loose) {
             auto.set(id, { x, y });
-            y += sizeOf(model, id).height + 32;
+            y += sizeOf(id).height + 32;
         }
         return;
     }
@@ -492,7 +487,7 @@ export function settle(model: CoreModel, auto: Map<string, Position>): void {
         if (known !== undefined) return known;
         if (seen.has(id)) return 0;
         seen.add(id);
-        const feeds = [...model.patch.wires].filter(([to]) => splitRef(to)[0] === id).map(([, from]) => splitRef(from)[0]);
+        const feeds = Object.values(driven.get(id) ?? {}).map((from) => splitRef(from)[0]);
         const d = feeds.length ? 1 + Math.max(...feeds.map((from) => deep(from, seen))) : 0;
         depth.set(id, d);
         return d;
@@ -505,9 +500,9 @@ export function settle(model: CoreModel, auto: Map<string, Position>): void {
         let y = 40;
         for (const id of column) {
             auto.set(id, { x, y });
-            y += sizeOf(model, id).height + 32;
+            y += sizeOf(id).height + 32;
         }
-        x += Math.max(...column.map((id) => sizeOf(model, id).width)) + 70;
+        x += Math.max(...column.map((id) => sizeOf(id).width)) + 70;
     }
 }
 

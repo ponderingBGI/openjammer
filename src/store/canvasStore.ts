@@ -55,8 +55,6 @@ interface CanvasStore {
     // Accept either (nodeId, portIds) or pre-built sources array
     startConnecting: (nodeIdOrSources: string | ConnectionSource[], portIds?: string | string[], pendingDisconnectId?: string) => void;
     stopConnecting: () => void;
-    clearPendingDisconnect: () => void;
-    getPendingDisconnect: () => string | null;
     setHoverTarget: (nodeId: string | null, portId?: string, portType?: 'audio' | 'control' | 'universal', portDirection?: 'input' | 'output') => void;
     toggleGhostMode: () => void;
     setOpenNode: (nodeId: string | null) => void;
@@ -167,10 +165,6 @@ export const useCanvasStore = create<CanvasStore>((set, get) => ({
         hoverTarget: null,
         pendingDisconnect: null
     }),
-
-    clearPendingDisconnect: () => set({ pendingDisconnect: null }),
-
-    getPendingDisconnect: () => get().pendingDisconnect,
 
     setHoverTarget: (nodeId, portId, portType, portDirection) => {
         if (nodeId === null) {

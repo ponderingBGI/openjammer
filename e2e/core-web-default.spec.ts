@@ -20,6 +20,8 @@ type Session = { patch: { nodes: Map<string, unknown> }; request(line: string): 
 
 /** Whether this page runs the engine in the page: its audio and node are there for a browser test (`webCore.ts`). */
 const onPageEngine = (page: Page) => page.evaluate(() => '__ojWebCore' in window);
+/** How many nodes the patch has: none until the engine has it, and a key pressed before then plays nothing. */
+const nodesOf = (page: Page) => page.evaluate(() => (window as unknown as { __ojCore?: { session: Session } }).__ojCore?.session.patch.nodes.size ?? 0);
 
 /** What the old app wrote as its tab closed: the canvas, its arrangement and the project's name. */
 function oldBackup(): string {
@@ -87,7 +89,7 @@ test('a browser page with no ?core= opens on the engine in the page, and a build
         await expect(page.getByTestId('web-project-name')).toBeVisible({ timeout: 30_000 });
         await expect.poll(() => onPageEngine(page), { timeout: 30_000 }).toBe(true);
         // The patch the app starts with, through the same canvas.
-        await expect.poll(() => page.evaluate(() => (window as unknown as { __ojCore?: { session: Session } }).__ojCore?.session.patch.nodes.size ?? 0), { timeout: 30_000 }).toBeGreaterThan(0);
+        await expect.poll(() => nodesOf(page), { timeout: 30_000 }).toBeGreaterThan(0);
         expect(await page.evaluate(() => location.search)).toBe('');
     } else {
         // A build without the engine for a page has no other engine to fall back on: it says so.
@@ -124,7 +126,7 @@ test('a returning visitor finds the song they kept on the old engine, brought in
 
     // It opens as a project of its own, with its canvas and its song, and says what did not come.
     await expect(page.getByTestId('web-project-name')).toHaveText('Night set', { timeout: 30_000 });
-    await expect.poll(() => page.evaluate(() => (window as unknown as { __ojCore?: { session: Session } }).__ojCore?.session.patch.nodes.size ?? 0), { timeout: 30_000 }).toBeGreaterThan(1);
+    await expect.poll(() => nodesOf(page), { timeout: 30_000 }).toBeGreaterThan(1);
     await expect.poll(async () => (await asked(page, 'song')).filter((l) => / track /.test(l)).length, { timeout: 20_000 }).toBe(2);
     const report = page.getByRole('dialog', { name: 'Imported Night set' });
     if (await report.count()) await report.getByRole('button', { name: 'Done' }).click();
@@ -176,8 +178,7 @@ test('an old song that comes in late never stops what plays: the Old song chip o
     // The page did not wait past its limit: it opened what it had, and the person plays it.
     await expect(page.getByTestId('web-project-name')).toHaveText('Untitled', { timeout: 30_000 });
     await expect.poll(() => onPageEngine(page), { timeout: 30_000 }).toBe(true);
-    // The engine is up a moment before its patch is read: a key pressed in between has no keyboard to play.
-    await expect(page.locator('[data-canvas-node-root="keys"]')).toBeVisible();
+    await expect.poll(() => nodesOf(page), { timeout: 30_000 }).toBeGreaterThan(0);
     await page.keyboard.down('KeyZ');
     await expect.poll(() => loudness(page), { timeout: 10_000 }).toBeGreaterThan(0.01);
     await page.evaluate(() => ((window as unknown as { e2eSameDocument?: boolean }).e2eSameDocument = true));

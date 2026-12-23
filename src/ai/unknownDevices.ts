@@ -6,7 +6,7 @@
 
 import { undrawn, useDevices } from '../midi/deviceStore';
 import { logger } from '../utils/log';
-import { useAccount } from './ask/account';
+import { remembered, signIn, useAccount } from './ask/account';
 import { loadAskWork } from './ask/loadWork';
 
 const log = logger('devices');
@@ -19,10 +19,14 @@ export function drawUnknownDevices(): () => void {
     const stop = new AbortController();
     const asked = new Set<string>();
     let settled: ReturnType<typeof setTimeout> | undefined;
-    const ask = () => {
-        const { account } = useAccount.getState();
-        if (!account) return;
-        for (const port of undrawn(useDevices.getState())) {
+    const ask = async () => {
+        const unknown = undrawn(useDevices.getState()).filter((port) => !asked.has(port));
+        if (!unknown.length) return;
+        // The account from last time, where it comes without a question to the person.
+        const account = useAccount.getState().account ?? await remembered();
+        if (!account || stop.signal.aborted) return;
+        if (!useAccount.getState().account) signIn(account);
+        for (const port of unknown) {
             if (asked.has(port)) continue;
             asked.add(port);
             void loadAskWork()
@@ -32,7 +36,7 @@ export function drawUnknownDevices(): () => void {
     };
     const soon = () => {
         clearTimeout(settled);
-        settled = setTimeout(ask, SETTLED_MS);
+        settled = setTimeout(() => void ask(), SETTLED_MS);
     };
     const offs = [
         useDevices.subscribe((now, before) => {

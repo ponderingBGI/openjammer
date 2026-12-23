@@ -6,11 +6,9 @@ import tseslint from 'typescript-eslint'
 import { defineConfig, globalIgnores } from 'eslint/config'
 
 export default defineConfig([
-  // `pi-openjammer-graph/` is a BUNDLED Pi resource (mounted into a Pi worktree,
-  // not the app build), so it is excluded from the app's tsc/vitest/eslint gates.
   // `dist` + the docs site's generated output (`apps/docs/.astro`, `apps/docs/dist`)
-  // are BUILD ARTIFACTS, not source; `pi-openjammer-graph/` and `.claude/` are
-  // agent/worktree resources, not app source — all excluded from the gates.
+  // are BUILD ARTIFACTS, not source; `.claude/` is an agent/worktree resource, not
+  // app source — all excluded from the gates.
   globalIgnores([
     'dist/**',
     'target/**',
@@ -18,10 +16,8 @@ export default defineConfig([
     // The core's own build tree: a JUCE build fetches JUCE's sources, scripts
     // and all, into it.
     'core/target/**',
-    'src-tauri/binaries/**',
     'apps/docs/.astro/**',
     'apps/docs/dist/**',
-    'pi-openjammer-graph/**',
     '.claude/**',
     // Ladle catalog config/provider — dev tooling, not app source.
     '.ladle/**',

@@ -224,10 +224,6 @@ interface GraphStore {
     getNodesByType: (type: NodeType) => GraphNode[];
     getNodesBounds: () => NodeBounds | null;
 
-    // Subscription helpers for AudioGraphManager
-    getNodes: () => Map<string, GraphNode>;
-    getConnections: () => Map<string, Connection>;
-
     // Hierarchy traversal helpers (flat normalized structure)
     getNodeChildren: (nodeId: string) => GraphNode[];
     getRootNodes: () => GraphNode[];
@@ -1767,10 +1763,6 @@ export const useGraphStore = create<GraphStore>()(
                     centerY: (minY + maxY) / 2
                 };
             },
-
-            // Subscription helpers for AudioGraphManager
-            getNodes: () => get().nodes,
-            getConnections: () => get().connections,
 
             // Hierarchy traversal helpers (flat normalized structure)
             getNodeChildren: (nodeId) => {

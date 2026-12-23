@@ -7,7 +7,7 @@
  * and each moves one style on one element.
  */
 
-import { memo, useEffect, useLayoutEffect, useMemo, useRef, type CSSProperties, type HTMLAttributes } from 'react';
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, type CSSProperties, type HTMLAttributes } from 'react';
 import { Hint } from '@openjammer/oj-ui';
 import type { GraphNode } from '../../engine/types';
 import { HINTS } from '../../hints';
@@ -54,20 +54,20 @@ export const DeviceFace = memo(function DeviceFace({ node, device, socket }: { n
 
     // Where the controls are, as far as anyone knows: what the map says until a hand moves one.
     const at = useRef(new Map<string, number>());
-    const paint = (index: number, value: number) => {
+    const paint = useCallback((index: number, value: number) => {
         const element = face.current?.querySelector<HTMLElement>(`[data-control="${index}"]`);
         element?.style.setProperty('--at', String(value));
         const source = device.controls[index]?.[2] ?? '';
         face.current?.querySelector<HTMLElement>(`[data-across="${source}"]`)?.style.setProperty('--across', String(value));
         face.current?.querySelector<HTMLElement>(`[data-up="${source}"]`)?.style.setProperty('--up', String(value));
-    };
+    }, [device.controls]);
     useLayoutEffect(() => {
         for (const [i, [, , source]] of device.controls.entries()) {
             const entry = entries.get(outputs[i]?.[0] ?? '');
             const value = at.current.get(source) ?? (entry && entry.start !== null ? partOf(entry, entry.start) : middle(source) ? 0.5 : undefined);
             if (value !== undefined) paint(i, value);
         }
-    }, [device.controls, entries, outputs]);
+    }, [device.controls, entries, outputs, paint]);
 
     useEffect(() => {
         const off = new Map<number, ReturnType<typeof setTimeout>>();
@@ -91,7 +91,7 @@ export const DeviceFace = memo(function DeviceFace({ node, device, socket }: { n
             stop();
             for (const timer of off.values()) clearTimeout(timer);
         };
-    }, [device.controls, name]);
+    }, [device.controls, name, paint]);
 
     // The card grows into the device from what stood here: its keys stay at the bottom, the rest comes up above them.
     const drawn = useRef<number | null>(null);

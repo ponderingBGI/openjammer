@@ -9,10 +9,27 @@
 .node-canvas-grid {
     position: absolute;
     inset: 0;
+    /* Two sizes of the same dots: the closer ones come up as you go in (`drawPaper`). */
     background-image:
-        radial-gradient(circle, var(--border-subtle) 1px, transparent 1px);
-    background-size: 20px 20px;
+        radial-gradient(circle, var(--border-subtle) 1px, transparent 1px),
+        radial-gradient(circle, color-mix(in srgb, var(--border-subtle) var(--oj-paper-fine, 0%), transparent) 1px, transparent 1px);
     pointer-events: none;
+}
+
+/* One level of the patch, with its own paper. Two of them are on screen while
+   you go into a node or come out of it (`flight.ts`). */
+.node-canvas-stage,
+.node-canvas-world {
+    position: absolute;
+    inset: 0;
+    transform-origin: 0 0;
+}
+.node-canvas-stage {
+    background: var(--bg-primary);
+}
+.node-canvas-stage[data-flying],
+.node-canvas-stage[data-flying] .node-canvas-world {
+    will-change: transform, opacity;
 }
 
 .node-canvas-content {

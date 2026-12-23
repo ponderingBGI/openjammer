@@ -40,6 +40,12 @@ export function nodeOnScreen(id: string): DOMRect | null {
     return (box?.width ? box : root?.firstElementChild?.getBoundingClientRect()) ?? null;
 }
 
+/** Where the cards of all other nodes are drawn now. */
+export function cardsOnScreen(but: string): DOMRect[] {
+    const ids = [...document.querySelectorAll<HTMLElement>('[data-canvas-node-root]')].map((root) => root.dataset.canvasNodeRoot!);
+    return ids.flatMap((id) => (id === but ? [] : (nodeOnScreen(id) ?? [])));
+}
+
 /** Where the light of an ask starts: the middle of its string. */
 export function middleOf(elements: RefObject<Map<number, HTMLElement>>, id: number): { x: number; y: number } | null {
     const box = elements.current.get(id)?.getBoundingClientRect();

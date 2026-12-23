@@ -10,6 +10,7 @@ import { useAudioStore } from '../../store/audioStore';
 import { useCanvasNavigationStore } from '../../store/canvasNavigationStore';
 import { useUIFeedbackStore } from '../../store/uiFeedbackStore';
 import { resolveNodeDefinition } from '../../engine/registry';
+import { attachStage, land, pinchThrough } from './flight';
 import { getPortPosition as calculatePortPosition } from '../../utils/portPositions';
 import { getConnectionBundleCount } from '../../utils/portSync';
 import { useScrollCapture, type ScrollData } from '../../hooks/useScrollCapture';
@@ -62,6 +63,11 @@ interface SelectionBox {
 
 export function NodeCanvas() {
     const canvasRef = useRef<HTMLDivElement>(null);
+    // The level in view, as `flight.ts` moves it: what cuts it off, its paper, what the camera moves, and its cards.
+    const stageRef = useRef<HTMLDivElement>(null);
+    const paperRef = useRef<HTMLDivElement>(null);
+    const worldRef = useRef<HTMLDivElement>(null);
+    const contentRef = useRef<HTMLDivElement>(null);
     const [contextMenu, setContextMenu] = useState<Position | null>(null);
     /** The card the open menu belongs to, or null for the empty-canvas menu. */
     const [contextTarget, setContextTarget] = useState<ContextMenuTarget | null>(null);
@@ -594,9 +600,10 @@ export function NodeCanvas() {
         // Pinch-to-zoom gesture (ctrlKey/metaKey set by browser for pinch gestures)
         if (data.isPinch) {
             const liveRect = refreshCanvasRect();
-            const delta = data.scrollingDown ? 0.9 : 1.1;
-            const newZoom = zoom * delta;
-            zoomTo(newZoom, {
+            // As much as the fingers moved; a notch of a wheel is one tenth.
+            const factor = Math.exp(-Math.max(-10, Math.min(10, data.deltaY)) / 100);
+            if (pinchThrough(factor, data.target)) return;
+            zoomTo(zoom * factor, {
                 x: data.clientX - liveRect.left,
                 y: data.clientY - liveRect.top,
             });
@@ -1018,7 +1025,7 @@ export function NodeCanvas() {
     // DOM twice per wire: on a 1,000-node patch an edit spent over half a second
     // there (measured with a CPU profile, `e2e/perf/core-values.spec.ts`).
     const portElementIndex = useRef<Map<string, HTMLElement> | null>(null);
-    const canvasRectForPorts = useRef<DOMRect | null>(null);
+    const contentRectForPorts = useRef<DOMRect | null>(null);
     const findPortElement = useCallback((nodeId: string, portId: string): HTMLElement | null => {
         if (!portElementIndex.current) {
             const index = new Map<string, HTMLElement>();
@@ -1041,7 +1048,7 @@ export function NodeCanvas() {
             lastPanZoom.current.zoom !== zoom) {
             portPositionCache.current.clear();
             portElementIndex.current = null;
-            canvasRectForPorts.current = null;
+            contentRectForPorts.current = null;
             lastPanZoom.current = { pan, zoom };
         }
     }, [pan, zoom]);
@@ -1050,7 +1057,7 @@ export function NodeCanvas() {
     useEffect(() => {
         portPositionCache.current.clear();
         portElementIndex.current = null;
-        canvasRectForPorts.current = null;
+        contentRectForPorts.current = null;
     }, [allNodes]);
 
     // Connections render before nodes, so the first render pass of a mount or a
@@ -1063,7 +1070,7 @@ export function NodeCanvas() {
     useLayoutEffect(() => {
         portPositionCache.current.clear();
         portElementIndex.current = null;
-        canvasRectForPorts.current = null;
+        contentRectForPorts.current = null;
         setPortLayoutVersion(version => version + 1);
     }, [nodes, connections.size]);
 
@@ -1074,7 +1081,7 @@ export function NodeCanvas() {
         const invalidate = () => {
             portPositionCache.current.clear();
             portElementIndex.current = null;
-            canvasRectForPorts.current = null;
+            contentRectForPorts.current = null;
             setPortLayoutVersion((version) => version + 1);
         };
         const observer = new ResizeObserver(invalidate);
@@ -1093,6 +1100,10 @@ export function NodeCanvas() {
         };
     }, [nodes]);
 
+    useLayoutEffect(() => attachStage({ clip: stageRef.current!, paper: paperRef.current!, world: worldRef.current! }), []);
+    // The new level is in the DOM and not on screen yet: from here it is flown to.
+    useLayoutEffect(() => land(), [currentViewNodeId]);
+
     // Get port position for connection rendering
     // Uses cached positions or DOM query for accurate positions, falls back to math calculation
     const getPortPosition = useCallback((nodeId: string, portId: string): Position | null => {
@@ -1107,21 +1118,17 @@ export function NodeCanvas() {
         // Try DOM query for actual port position (more accurate for schematic nodes)
         const portElement = findPortElement(nodeId, portId);
 
-        if (portElement && canvasRef.current) {
+        if (portElement && contentRef.current) {
             // Read once per invalidation, with the socket index: the canvas does not move between cables.
-            canvasRectForPorts.current ??= canvasRef.current.getBoundingClientRect();
-            const canvasRect = canvasRectForPorts.current;
+            contentRectForPorts.current ??= contentRef.current.getBoundingClientRect();
+            const content = contentRectForPorts.current;
+            const scale = content.width / contentRef.current.offsetWidth || zoom;
             const portRect = portElement.getBoundingClientRect();
 
-            // Convert screen position to canvas coordinates (accounting for pan/zoom)
+            // Against the level as it is drawn, also while it is flown through.
             const screenX = portRect.left + portRect.width / 2;
             const screenY = portRect.top + portRect.height / 2;
-
-            // Reverse the canvas transform to get canvas coordinates
-            const canvasX = (screenX - canvasRect.left - pan.x) / zoom;
-            const canvasY = (screenY - canvasRect.top - pan.y) / zoom;
-
-            const position = { x: canvasX, y: canvasY };
+            const position = { x: (screenX - content.left) / scale, y: (screenY - content.top) / scale };
             portPositionCache.current.set(cacheKey, position);
             return position;
         }
@@ -1130,7 +1137,7 @@ export function NodeCanvas() {
         const node = allNodes.get(nodeId);
         if (!node) return null;
         return calculatePortPosition(node, portId);
-    }, [allNodes, pan, zoom, findPortElement]);
+    }, [allNodes, zoom, findPortElement]);
 
     // Render connection path using memoized component
     const renderConnection = useCallback((conn: Connection) => {
@@ -1637,12 +1644,11 @@ export function NodeCanvas() {
             onDrop={handleDrop}
             style={{ cursor: isPanning || (rightClickStart && rightClickMoved.current) ? 'grabbing' : selectionBox ? 'crosshair' : 'default' }}
         >
-            <div className="node-canvas-grid" style={{
-                backgroundPosition: `${pan.x}px ${pan.y}px`,
-                backgroundSize: `${20 * zoom}px ${20 * zoom}px`
-            }} />
-
-            <div
+            <div ref={stageRef} className="node-canvas-stage">
+                <div ref={paperRef} className="node-canvas-grid" />
+                <div ref={worldRef} className="node-canvas-world">
+                <div
+                    ref={contentRef}
                     className="node-canvas-content"
                     style={{
                         transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})`
@@ -1673,6 +1679,8 @@ export function NodeCanvas() {
                     {/* Selection Box */}
                     {renderSelectionBox()}
                 </div>
+                </div>
+            </div>
 
             {/* Nothing here yet: the one thing to do, in the middle of what the dock leaves free. */}
             {nodes.size === 0 && !isConnecting && (

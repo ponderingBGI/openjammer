@@ -11,6 +11,7 @@ import type { CoreGraphBinding } from '../../core/coreGraph';
 import { barBeat, seekPlace, rollCoreTransport, setCoreTempo, useCoreTransport } from '../../core/coreTransport';
 import { useGraphStore } from '../../store/graphStore';
 import { useCoreRuntime } from '../../core/coreRuntime';
+import { changeAddons } from './addons';
 import { runDevices } from './devices';
 import { exportSong } from './exportSong';
 import { lookAtNode, lookAtSound } from './listen';
@@ -89,6 +90,8 @@ async function run(binding: CoreGraphBinding, name: Parameters<typeof isAskToolN
             return said(await exportSong(binding, args));
         case 'settings':
             return said(await (args.patch === undefined ? readSettings(binding) : changeSettings(binding, (args.patch ?? {}) as AskSettingsPatch)));
+        case 'addons':
+            return said(await changeAddons(binding, args));
         case 'write_node': {
             const answer = await writeNode(binding, args, place.at);
             return { ok: answer.ok, text: answer.summary, ...(answer.nodeId ? { touched: [answer.nodeId], changed: true } : {}) };

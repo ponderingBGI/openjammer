@@ -31,7 +31,6 @@
  * Type-only imports keep this module framework-free: no React, no Zustand.
  */
 
-import type { EngineCapabilities } from '../engine/capabilities';
 import type { Position, GraphNode } from '../engine/types';
 
 // ============================================================================
@@ -56,13 +55,11 @@ export type Surface = 'palette' | 'menu';
 
 /**
  * The context an action is filtered + run against. Built ONCE per surface from
- * the live capability seam + current selection (see `actionContext.ts` for the
+ * the current selection (see `actionContext.ts` for the
  * palette builder). `run` handlers must RE-READ the store by id for mutations —
  * the snapshot here is for display / `enabled` gating only.
  */
 export interface ActionCtx {
-    /** The platform capability ceiling for this session (the ONE seam). */
-    caps: EngineCapabilities;
     /** Canvas point, when the surface has one (context menu). Palette: undefined. */
     point?: Position;
     /** The target kinds present in this context (action must intersect these). */

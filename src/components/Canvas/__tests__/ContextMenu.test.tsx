@@ -16,7 +16,6 @@
  *   - UI-004 — a submenu that would clip the viewport's right edge flips;
  *   - UI-031 — every menu animation is inert under reduced motion.
  *
- * The capability seam is mocked (desktop) so `buildMenuCtx` is deterministic;
  * `useCanvasStore.screenToCanvas` is mocked to an identity so the clicked point
  * is predictable.
  */
@@ -24,16 +23,9 @@
 import { readFileSync } from 'node:fs';
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { render, screen, fireEvent, cleanup, waitFor, within } from '@testing-library/react';
-import { DESKTOP_CAPABILITIES } from '../../../engine/capabilities';
 import type { Position } from '../../../engine/types';
 
 // --- Mocks -----------------------------------------------------------------
-
-// Deterministic capability seam: desktop row.
-vi.mock('../../../engine/capabilities', async (importOriginal) => ({
-    ...(await importOriginal<typeof import('../../../engine/capabilities')>()),
-    platformCapabilities: () => DESKTOP_CAPABILITIES,
-}));
 
 // Identity screenToCanvas so the menu's canvas point == its screen point.
 vi.mock('../../../store/canvasStore', () => ({

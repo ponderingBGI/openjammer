@@ -51,6 +51,7 @@ export const HINTS = {
     clipCropped: { hint: 'Cropped' },
 
     // ── Canvas ──────────────────────────────────────────────────────────────
+    goInside: { hint: 'Go inside', keys: 'E', explain: 'Press the window or pinch into it. Pinch out, or press Q, to come back.' },
     addNode: { hint: 'Add a node', keys: 'Right click', explain: 'Right click anywhere on the canvas adds one there.' },
 
     // ── Nodes and library ───────────────────────────────────────────────────
@@ -84,12 +85,6 @@ export const HINTS = {
     aboutKinds: { hint: 'Kinds', explain: 'The building blocks you can add to the canvas.' },
     recorderTake: { hint: 'Drag to play it', explain: 'Drag it onto the canvas, a sampler or a track to play it.' },
     libraryShared: { hint: 'Shared', explain: 'Its audio is in the shared folder of every project.' },
-
-    // ── Agent and status ────────────────────────────────────────────────────
-    aiModel: { hint: 'Model', keys: '/model' },
-    aiReasoning: { hint: 'Reasoning', keys: '⇧⇥', explain: 'Tap to cycle how hard the agent thinks.' },
-    aiYolo: { hint: 'Toggle YOLO' },
-    aiPrivacy: { hint: 'Runs in the desktop app', explain: 'The agent runs in the OpenJammer desktop app, which drives Pi with your own provider key. Nothing about your session leaves your machine; the browser has no place to run it.' },
 
     // ── Settings rows (their warnings stay on the row) ──────────────────────
     setOutput: { hint: 'Output', explain: 'Where the engine sends sound.' },
@@ -276,8 +271,6 @@ export const HINTS = {
     reportOpenIssue: { hint: 'Opens the issue on GitHub', explain: 'Send could not open it: your browser blocked the new tab, or it was closed.' },
     reportReading: { hint: 'Reading the engine…' },
 } as const satisfies Record<string, HintEntry>;
-
-export type HintId = keyof typeof HINTS;
 
 /**
  * The inputs a generator keeps under More on the Picture card, by port name:
