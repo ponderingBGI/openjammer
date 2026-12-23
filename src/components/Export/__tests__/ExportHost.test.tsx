@@ -33,7 +33,7 @@ const arrangement = {
     ppq: 960,
     tempoBpm: 120,
     timeSignature: [4, 4],
-    tracks: [],
+    tracks: [{ id: 'keys', ref: 'keys', name: 'Keys', clips: [{ id: 'one', sourceId: 'one' }] }],
     sources: {},
     locations: [],
 } as unknown as Arrangement;
@@ -108,5 +108,10 @@ describe('Export', () => {
         render(<ExportHost />);
         act(() => { window.dispatchEvent(new Event('openjammer:export-song')); });
         expect(toast).toHaveBeenCalledOnce();
+        // Nor while nothing is on the timeline, and in the same place.
+        act(() => useArrangementStore.setState({ arrangement: { ...arrangement, tracks: [{ ...arrangement.tracks[0]!, clips: [] }] } }));
+        act(() => { window.dispatchEvent(new Event('openjammer:export-song')); });
+        expect(toast.mock.calls.map(([, more]) => more.id)).toEqual(['export', 'export']);
+        expect(renders).toEqual([]);
     });
 });
