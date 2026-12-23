@@ -100,8 +100,9 @@
 }
 
 .ask-field__fitting {
-    /* Five and a half: the half one says there is more. */
-    max-height: 194px;
+    /* What music begins with at one glance, eleven and a half: the half one says there is more. */
+    /* No further than the transport, which floats over the dock's edge. */
+    max-height: max(194px, min(404px, 100vh - var(--oj-dock-rise, 0px) - 184px));
     padding: 0 8px 8px;
     margin: 0;
     overflow-y: auto;
