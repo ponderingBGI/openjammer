@@ -33,6 +33,9 @@ import { songEditsSent } from '../coreSongQueue';
 import { setRenderSource } from './webRender';
 import { engineKinds, soundDecoder } from './webDecode';
 import { WebPictures } from './webPictures';
+import { WebInputs } from './webInputs';
+import { INPUT } from './webDoor';
+import { unquoteDevice } from '../coreLive';
 import type { Kind } from '../protocol';
 import { describeHistoryEntry } from '../../a11y/historyPhrase';
 
@@ -122,8 +125,19 @@ export async function startWebCore(example = FIRST_EXAMPLE, before?: BeforeOpen)
     const decoder = soundDecoder(engineBytes);
     const context = new AudioContext({ latencyHint: 'interactive' });
     await context.audioWorklet.addModule(processorUrl);
-    const node = new AudioWorkletNode(context, 'oj-web', { numberOfInputs: 0, numberOfOutputs: 1, outputChannelCount: [2] });
+    const node = new AudioWorkletNode(context, 'oj-web', { numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [2], channelCountMode: 'max', channelInterpretation: 'discrete' });
     node.connect(context.destination);
+    const inputs = new WebInputs(
+        {
+            devices: navigator.mediaDevices,
+            play(stream) {
+                const source = context.createMediaStreamSource(stream);
+                source.connect(node);
+                return () => source.disconnect();
+            },
+        },
+        (now, devices) => node.port.postMessage({ type: 'input', now, devices }),
+    );
 
     let endEngine: (why: string) => void = () => {};
     const ended = new Promise<string>((resolve) => (endEngine = resolve));
@@ -230,7 +244,8 @@ export async function startWebCore(example = FIRST_EXAMPLE, before?: BeforeOpen)
                     const moved = [...(bytes ? [bytes.buffer] : []), ...(answer.sound ? [answer.sound.sound.samples.buffer] : [])];
                     node.port.postMessage({ type: 'answered', ask: id, answer: sent }, moved);
                 };
-                const answer = said.line.startsWith('pixels ') ? pictures.answer(said.line) : desk.answer(said.line, said.context);
+                const input = INPUT.exec(said.line)?.[1];
+                const answer = input !== undefined ? inputs.choose(unquoteDevice(input)).then(() => ({ text: 'ok' })) : said.line.startsWith('pixels ') ? pictures.answer(said.line) : desk.answer(said.line, said.context);
                 answer.then(
                     (answer) => answered(answer ?? { text: 'why not a request about blobs\nrefused' }),
                     (error: unknown) => answered({ text: `why ${error instanceof Error ? error.message : String(error)}\nrefused` }),
@@ -336,6 +351,7 @@ export async function startWebCore(example = FIRST_EXAMPLE, before?: BeforeOpen)
             setRenderSource(null);
             decoder.close();
             pictures.close();
+            inputs.end();
             node.disconnect();
             void context.close();
         },

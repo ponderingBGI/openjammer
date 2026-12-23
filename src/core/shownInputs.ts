@@ -72,8 +72,6 @@ const INPUT_RULES: Readonly<Record<string, InputRule>> = {
     'audio.voice': setOnTheCard(['family']),
     // Record and Stop fire start and stop; the gate is there to be wired.
     'audio.recorder': setOnTheCard(['start', 'stop', 'gate']),
-    // In a page the browser chooses what is heard.
-    'audio.in': setOnTheCard(['channel']),
     // A Photo's file is dropped, pasted or chosen on its picture.
     'picture.file': setOnTheCard(['file']),
 };

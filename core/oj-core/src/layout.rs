@@ -13,6 +13,7 @@
 
 use crate::compile::compile;
 use crate::kind::{parse_kind, Kinds};
+use crate::order::sort_by;
 use crate::patch::{Node, Op, Patch};
 use crate::text::Const;
 use alloc::format;
@@ -121,7 +122,9 @@ pub fn drawn(layout: &Patch) -> Vec<&Node> {
         set.and_then(|(_, v)| v.number()).unwrap_or(0.0)
     };
     let mut items: Vec<&Node> = layout.nodes.iter().collect();
-    items.sort_by(|a, b| z(a).total_cmp(&z(b)).then_with(|| a.id.cmp(&b.id)));
+    sort_by(&mut items, |a, b| {
+        z(a).total_cmp(&z(b)).then_with(|| a.id.cmp(&b.id))
+    });
     items
 }
 

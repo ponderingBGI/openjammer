@@ -54,6 +54,7 @@
 //! plugin's, written as manifests and checked by the core's compiler as
 //! any manifest is.
 
+use oj_core::order::{gathered, sort_by};
 use oj_core::{compile, parse_kind, Const, Kinds, Node, Patch};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -451,7 +452,7 @@ pub fn parse_points(text: &str) -> Result<Vec<(f64, f32)>, String> {
             }
         }
     }
-    crate::sort_by(&mut points, |a, b| a.0.total_cmp(&b.0));
+    sort_by(&mut points, |a, b| a.0.total_cmp(&b.0));
     Ok(points)
 }
 
@@ -650,13 +651,7 @@ impl Default for Song {
 impl Song {
     /// The sounds the song's tracks play, by the hash of their bytes.
     pub fn sounds(&self) -> std::collections::BTreeSet<[u8; 32]> {
-        // One by one, not `collect`: collecting sorts a copy first, and that
-        // sort alone is 30 KB of the page's engine.
-        let mut sounds = std::collections::BTreeSet::new();
-        for audio in self.tracks.values().flat_map(|t| t.audio.iter()) {
-            sounds.insert(audio.sound);
-        }
-        sounds
+        gathered((self.tracks.values().flat_map(|t| t.audio.iter())).map(|audio| audio.sound))
     }
 
     /// The song a checked song file holds, as tracks of notes.
@@ -742,8 +737,6 @@ impl Song {
                 notes_of.entry(of).or_default().push(node);
             }
         }
-        // Maps filled one by one, not collected: collecting sorts a copy
-        // first, and each such sort is kilobytes of the page's engine.
         let mut sources: BTreeMap<&str, &Node> = BTreeMap::new();
         let mut tracks: BTreeMap<String, Track> = BTreeMap::new();
         for n in &song.nodes {
@@ -880,12 +873,12 @@ impl Song {
                 })
             })
             .collect();
-        crate::sort_by(&mut lanes, |a, b| a.id.cmp(&b.id));
+        sort_by(&mut lanes, |a, b| a.id.cmp(&b.id));
         for track in tracks.values_mut() {
-            crate::sort_by(&mut track.notes, |a, b| {
+            sort_by(&mut track.notes, |a, b| {
                 a.on.total_cmp(&b.on).then(a.key.cmp(&b.key))
             });
-            crate::sort_by(&mut track.audio, |a, b| a.on.total_cmp(&b.on));
+            sort_by(&mut track.audio, |a, b| a.on.total_cmp(&b.on));
         }
         Song { ppq, tracks, lanes }
     }

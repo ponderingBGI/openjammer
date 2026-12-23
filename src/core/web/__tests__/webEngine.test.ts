@@ -158,6 +158,7 @@ function handEngine(todos: number[][]) {
             return 11;
         },
         oj_answer: () => TODO_AT,
+        oj_input: () => 0,
         oj_run: (n) => {
             frames = n;
             next = 0;
