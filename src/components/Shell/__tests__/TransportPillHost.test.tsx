@@ -2,32 +2,13 @@ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { getHintState, resetHints } from '@openjammer/oj-ui';
 
-const executor = {
-    pauseContinuousSources: vi.fn(),
-    resumeContinuousSources: vi.fn(),
-    setArrangementLoop: vi.fn(),
-    setArrangementPunch: vi.fn(),
-    setArrangementClick: vi.fn(),
-    setArrangementCountIn: vi.fn(),
-    subscribeSignalLevels: () => () => {},
-    subscribeTransport: () => () => {},
-    startArrangementPreview: vi.fn(),
-    updateArrangementPreview: vi.fn(),
-    stopArrangementPreview: vi.fn(),
-    seekArrangement: vi.fn(),
-    getTimelineBackend: () => 'wasm',
-};
-vi.mock('../../../audio/executor', () => ({ getExecutor: () => executor, isTauri: () => false }));
-
-const { useArrangementStore } = await import('../../../store/arrangementStore');
+const { setSongTransportDriver, useArrangementStore } = await import('../../../store/arrangementStore');
 const { useAudioStore } = await import('../../../store/audioStore');
-const { useTransportStore } = await import('../../../store/transportStore');
 const { useUiViewStore } = await import('../../../store/uiViewStore');
 const { TransportPillHost } = await import('../TransportPillHost');
 const { parseBarBeat } = await import('../barBeat');
 const { resolveKeydown } = await import('../../../keymap/arbiter');
 const { emptySong } = await import('../../../song/emptySong');
-const { _resetCoreModeForTests } = await import('../../../core/coreSwitch');
 const { useCoreRuntime } = await import('../../../core/coreRuntime');
 const { useCoreLive } = await import('../../../core/coreLiveStore');
 const { useCoreTransport } = await import('../../../core/coreTransport');
@@ -53,55 +34,18 @@ describe('TransportPillHost', () => {
     beforeEach(() => {
         useArrangementStore.getState().setArrangement(null);
         useAudioStore.setState({ isAudioContextReady: false, currentMode: 1 });
-        useTransportStore.setState({ isGloballyPaused: false });
         useUiViewStore.setState({ surface: 'canvas' });
         useArrangementStore.setState({ transportAwaitedCommand: null, transportError: null, transportPending: null });
         vi.clearAllMocks();
     });
 
     it('shows play and record on a bare canvas, and nothing of a song that is not there', () => {
-        render(<TransportPillHost onRequestAudio={vi.fn()} />);
+        render(<TransportPillHost />);
         expect(screen.getByRole('button', { name: 'Start sound' })).toBeInTheDocument();
         expect((screen.getByRole('button', { name: 'Record' }) as HTMLButtonElement).disabled).toBe(false);
         expect(screen.queryByRole('button', { name: 'Loop' })).toBeNull();
         expect(screen.queryByRole('button', { name: /^Tempo/ })).toBeNull();
         expect(screen.queryByRole('meter')).toBeNull();
-    });
-
-    it('unlocks audio on the play gesture, and that press means start', () => {
-        const onRequestAudio = vi.fn(() => useAudioStore.setState({ isAudioContextReady: true }));
-        render(<TransportPillHost onRequestAudio={onRequestAudio} />);
-        fireEvent.click(screen.getByRole('button', { name: 'Start sound' }));
-        expect(onRequestAudio).toHaveBeenCalledTimes(1);
-        expect(useTransportStore.getState().isGloballyPaused).toBe(false);
-        expect(executor.pauseContinuousSources).not.toHaveBeenCalled();
-        // Once audio is up the pill shows the running state; no second press.
-        expect(screen.getByRole('button', { name: 'Hold all sound' })).toBeInTheDocument();
-    });
-
-    it('releases held loopers when the unlocking press lands on a paused transport', () => {
-        useTransportStore.setState({ isGloballyPaused: true });
-        render(<TransportPillHost onRequestAudio={vi.fn()} />);
-        fireEvent.click(screen.getByRole('button', { name: 'Start sound' }));
-        expect(useTransportStore.getState().isGloballyPaused).toBe(false);
-        expect(executor.resumeContinuousSources).toHaveBeenCalledTimes(1);
-    });
-
-    it('does not ask for audio twice once it is running', () => {
-        useAudioStore.setState({ isAudioContextReady: true });
-        const onRequestAudio = vi.fn();
-        render(<TransportPillHost onRequestAudio={onRequestAudio} />);
-        fireEvent.click(screen.getByRole('button', { name: 'Hold all sound' }));
-        expect(onRequestAudio).not.toHaveBeenCalled();
-    });
-
-    it('pulses only before the first gesture has let sound through', () => {
-        const { container, rerender } = render(<TransportPillHost onRequestAudio={vi.fn()} />);
-        expect(container.querySelector('.oj-transport__play')?.className).toContain('is-attn');
-
-        useAudioStore.setState({ isAudioContextReady: true });
-        rerender(<TransportPillHost onRequestAudio={vi.fn()} />);
-        expect(container.querySelector('.oj-transport__play')?.className).not.toContain('is-attn');
     });
 
     describe('with a song', () => {
@@ -111,7 +55,7 @@ describe('TransportPillHost', () => {
         });
 
         it('opens every time zone and reads the playhead', () => {
-            render(<TransportPillHost onRequestAudio={vi.fn()} />);
+            render(<TransportPillHost />);
             expect(screen.getByRole('button', { name: 'Playhead at 1.1' })).toBeInTheDocument();
             expect(screen.getByRole('meter', { name: 'Master output level' })).toBeInTheDocument();
             expect(screen.getByRole('button', { name: 'Loop' })).toBeInTheDocument();
@@ -122,7 +66,7 @@ describe('TransportPillHost', () => {
 
         it('records with one press: the first track is armed for it', () => {
             const record = vi.spyOn(useArrangementStore.getState(), 'record').mockResolvedValue(undefined);
-            render(<TransportPillHost onRequestAudio={vi.fn()} />);
+            render(<TransportPillHost />);
             fireEvent.click(screen.getByRole('button', { name: 'Record' }));
             expect(useArrangementStore.getState().armedTrackIds).toEqual(['track-1']);
             expect(record).toHaveBeenCalledOnce();
@@ -131,90 +75,37 @@ describe('TransportPillHost', () => {
         });
 
         it('drives the loop toggle through the engine', () => {
-            render(<TransportPillHost onRequestAudio={vi.fn()} />);
-            fireEvent.click(screen.getByRole('button', { name: 'Loop' }));
-            expect(executor.setArrangementLoop).toHaveBeenCalled();
+            // The song's transport (the core's), asked to loop.
+            const loop = vi.fn();
+            setSongTransportDriver({ play: vi.fn(), pause: vi.fn(), seek: vi.fn(), loop, lacks: () => 'lacks' });
+            try {
+                render(<TransportPillHost />);
+                fireEvent.click(screen.getByRole('button', { name: 'Loop' }));
+                expect(loop).toHaveBeenCalledWith(expect.anything(), true);
+                expect(useArrangementStore.getState().loopEnabled).toBe(true);
+            } finally {
+                setSongTransportDriver(null);
+            }
         });
 
         it('commits a clamped tempo through the arrangement store', () => {
-            render(<TransportPillHost onRequestAudio={vi.fn()} />);
+            render(<TransportPillHost />);
             const tempo = screen.getByRole('button', { name: /^Tempo/ });
             fireEvent.keyDown(tempo, { key: 'ArrowUp', shiftKey: true });
             expect(useArrangementStore.getState().arrangement!.tempoBpm).toBe(130);
         });
 
-        /*
-         * `isPlaying` is optimistic — it flips before the engine has said a word,
-         * and when the acknowledgement never comes the 1.5 s timeout leaves it
-         * TRUE beside a transportError. The pill is the one place a performer
-         * looks to ask "is it running", so it waits for the engine's answer
-         * rather than claiming Stop over a frozen playhead.
-         */
-        describe('the glyph tells the truth about the engine', () => {
+        /* What the engine said of the song's transport: the readout, the reason and the way out. */
+        describe('the transport says what the engine said', () => {
             const transport = (patch: Partial<ReturnType<typeof useArrangementStore.getState>>) =>
                 act(() => { useArrangementStore.setState(patch); });
 
-            it('shows Play, with the readout muted, while a start is unconfirmed', () => {
-                const { container } = render(<TransportPillHost onRequestAudio={vi.fn()} />);
+            it('mutes the readout while a start is unconfirmed', () => {
+                const { container } = render(<TransportPillHost />);
                 transport({ isPlaying: true, transportPending: 'play', transportError: null });
 
                 expect(screen.getByRole('button', { name: 'Play' })).toBeInTheDocument();
                 expect(container.querySelector('.oj-transport__position')?.className).toContain('is-pending');
-            });
-
-            it('shows Play when the engine never acknowledged the command', () => {
-                render(<TransportPillHost onRequestAudio={vi.fn()} />);
-                transport({
-                    isPlaying: true,
-                    transportPending: null,
-                    transportError: 'The audio engine did not acknowledge the transport command.',
-                    transportAwaitedCommand: 'play',
-                });
-
-                expect(screen.getByRole('button', { name: 'Play' })).toBeInTheDocument();
-            });
-
-            it('shows Stop once the engine has confirmed it is rolling', () => {
-                const { container } = render(<TransportPillHost onRequestAudio={vi.fn()} />);
-                transport({ isPlaying: true, transportPending: null, transportError: null });
-
-                expect(screen.getByRole('button', { name: 'Stop' })).toBeInTheDocument();
-                expect(container.querySelector('.oj-transport__position')?.className).not.toContain('is-pending');
-            });
-
-            it('does not flicker back to Play while seeking mid-roll', () => {
-                render(<TransportPillHost onRequestAudio={vi.fn()} />);
-                transport({ isPlaying: true, transportPending: 'seek', transportError: null });
-
-                expect(screen.getByRole('button', { name: 'Stop' })).toBeInTheDocument();
-            });
-
-            /*
-             * HA-03, the measured lie: with the glyph showing Play and
-             * `isPlaying` still optimistically true, the press asked `isPlaying`
-             * and STOPPED the song. A button that says Play must play. So the
-             * glyph and the gesture read one predicate
-             * (`transportAwaitingEngine`) and the press asks the engine again.
-             */
-            it('a button showing Play never stops the song — it asks again', () => {
-                render(<TransportPillHost onRequestAudio={vi.fn()} />);
-                transport({ isPlaying: true, transportPending: null, transportError: 'The audio engine did not acknowledge the transport command.', transportAwaitedCommand: 'play' });
-
-                const play = screen.getByRole('button', { name: 'Play' });
-                act(() => { fireEvent.click(play); });
-
-                // Still trying to play — the press did not become a stop.
-                expect(useArrangementStore.getState().isPlaying).toBe(true);
-                expect(screen.queryByRole('button', { name: 'Stop' })).toBeNull();
-            });
-
-            it('agrees with Space, because both read the same predicate', () => {
-                render(<TransportPillHost onRequestAudio={vi.fn()} />);
-                transport({ isPlaying: true, transportPending: 'play', transportError: null });
-
-                act(() => { useTransportStore.getState().toggleGlobalPause(); });
-
-                expect(useArrangementStore.getState().isPlaying).toBe(true);
             });
 
             /*
@@ -231,7 +122,7 @@ describe('TransportPillHost', () => {
              * on a group is read on entry and never again.
              */
             it('carries the reason on the PLAY BUTTON, in ink and in words', () => {
-                const { container } = render(<TransportPillHost onRequestAudio={vi.fn()} />);
+                const { container } = render(<TransportPillHost />);
                 const reason = 'Track 1 has no instrument yet — choose one on the track and it will play.';
                 transport({ isPlaying: true, transportPending: null, transportError: reason, transportAwaitedCommand: 'play' });
 
@@ -250,7 +141,7 @@ describe('TransportPillHost', () => {
              * song the engine may still be sounding.
              */
             it('Escape stops a transport wedged on an unconfirmed start', () => {
-                render(<TransportPillHost onRequestAudio={vi.fn()} />);
+                render(<TransportPillHost />);
                 transport({ isPlaying: true, transportPending: null, transportError: 'silence', transportAwaitedCommand: 'play' });
 
                 act(() => { resolveKeydown(new KeyboardEvent('keydown', { key: 'Escape' })); });
@@ -260,7 +151,7 @@ describe('TransportPillHost', () => {
             });
 
             it('leaves Escape alone when the transport is not wedged', () => {
-                render(<TransportPillHost onRequestAudio={vi.fn()} />);
+                render(<TransportPillHost />);
                 transport({ isPlaying: true, transportPending: null, transportError: null });
 
                 act(() => { resolveKeydown(new KeyboardEvent('keydown', { key: 'Escape' })); });
@@ -276,7 +167,7 @@ describe('TransportPillHost', () => {
              * so the sentence is never said twice.
              */
             it('announces the reason on the canvas, and leaves it to the sky band on the song', () => {
-                const { container, rerender } = render(<TransportPillHost onRequestAudio={vi.fn()} />);
+                const { container, rerender } = render(<TransportPillHost />);
                 transport({ isPlaying: true, transportPending: null, transportError: 'silence', transportAwaitedCommand: 'play' });
 
                 const region = container.querySelector('.oj-transport-host__reason')!;
@@ -285,12 +176,12 @@ describe('TransportPillHost', () => {
                 expect(region.textContent).toBe('silence');
 
                 act(() => { useUiViewStore.setState({ surface: 'arrangement' }); });
-                rerender(<TransportPillHost onRequestAudio={vi.fn()} />);
+                rerender(<TransportPillHost />);
                 expect(container.querySelector('.oj-transport-host__reason')?.textContent).toBe('');
             });
 
             it('shows no fault marking while the transport is simply stopped', () => {
-                const { container } = render(<TransportPillHost onRequestAudio={vi.fn()} />);
+                const { container } = render(<TransportPillHost />);
                 transport({ isPlaying: false, transportPending: null, transportError: null });
 
                 expect(container.querySelector('.oj-transport-host')?.getAttribute('data-transport-fault')).toBeNull();
@@ -305,7 +196,7 @@ describe('TransportPillHost', () => {
      */
     describe('chrome focus', () => {
         it('releases focus after a pointer activation', () => {
-            render(<TransportPillHost onRequestAudio={vi.fn()} />);
+            render(<TransportPillHost />);
             const play = screen.getByRole('button', { name: 'Start sound' });
             play.focus();
 
@@ -315,7 +206,7 @@ describe('TransportPillHost', () => {
         });
 
         it('keeps focus when the same control is activated from the keyboard', () => {
-            render(<TransportPillHost onRequestAudio={vi.fn()} />);
+            render(<TransportPillHost />);
             const play = screen.getByRole('button', { name: 'Start sound' });
             play.focus();
 
@@ -357,7 +248,7 @@ describe('TransportPillHost', () => {
 
         it('writes the measured width onto the document element, from ONE observer', () => {
             widthIs(427.9);
-            render(<TransportPillHost onRequestAudio={vi.fn()} />);
+            render(<TransportPillHost />);
             expect(document.documentElement.style.getPropertyValue('--oj-transport-pill-width')).toBe('427.9px');
             expect(observers).toHaveLength(1);
         });
@@ -370,7 +261,7 @@ describe('TransportPillHost', () => {
          */
         it('writes only when the number actually changes', () => {
             const rect = widthIs(428);
-            render(<TransportPillHost onRequestAudio={vi.fn()} />);
+            render(<TransportPillHost />);
             const spy = vi.spyOn(document.documentElement.style, 'setProperty');
 
             act(() => { observers[0]!.callback([], {} as ResizeObserver); });
@@ -384,7 +275,7 @@ describe('TransportPillHost', () => {
 
         it('falls back to the stylesheet rather than leaving a stale width behind', () => {
             widthIs(427.9);
-            const { unmount } = render(<TransportPillHost onRequestAudio={vi.fn()} />);
+            const { unmount } = render(<TransportPillHost />);
             unmount();
             expect(document.documentElement.style.getPropertyValue('--oj-transport-pill-width')).toBe('');
         });
@@ -399,18 +290,18 @@ describe('TransportPillHost', () => {
         };
 
         it('is said on hover, never on the pill, and only while Space is the transport key', () => {
-            const { rerender, container } = render(<TransportPillHost onRequestAudio={vi.fn()} />);
+            const { rerender, container } = render(<TransportPillHost />);
             expect(container.querySelector('kbd')).toBeNull();
             expect(keys()).toBe('space');
             // Modes 2 to 9 give Space to the sustain pedal, so the hint must go.
             useAudioStore.setState({ currentMode: 2 });
-            rerender(<TransportPillHost onRequestAudio={vi.fn()} />);
+            rerender(<TransportPillHost />);
             expect(keys()).toBeUndefined();
         });
 
         it('is absent on the piano roll, where Space is not bound', () => {
             useUiViewStore.setState({ surface: 'pianoroll' });
-            render(<TransportPillHost onRequestAudio={vi.fn()} />);
+            render(<TransportPillHost />);
             expect(keys()).toBeUndefined();
         });
     });
@@ -423,7 +314,6 @@ describe('TransportPillHost', () => {
         let frames: Array<() => void> = [];
 
         beforeEach(() => {
-            _resetCoreModeForTests(true);
             // As `main.tsx` does once the core's chunk has come.
             provideCoreParts(CORE_PARTS);
             const values = new Map<string, string>();
@@ -459,7 +349,6 @@ describe('TransportPillHost', () => {
         afterEach(() => {
             // Unmounted before the stores it reads are emptied.
             cleanup();
-            _resetCoreModeForTests(undefined);
             provideCoreParts(null);
             useCoreRuntime.setState({ binding: null, hub: null, status: 'idle' });
             useCoreLive.setState({ audio: null, audioKnown: false });
@@ -468,7 +357,7 @@ describe('TransportPillHost', () => {
 
         it('plays and pauses the patch\'s transport, shows its tempo and its bar and beat', async () => {
             await act(async () => {
-                render(<TransportPillHost onRequestAudio={vi.fn()} />);
+                render(<TransportPillHost />);
             });
             expect(screen.getByRole('button', { name: 'Tempo 96 BPM' })).toBeInTheDocument();
             const readout = screen.getByLabelText('Playhead at 2.2');
@@ -508,7 +397,7 @@ describe('TransportPillHost', () => {
             // Record was pressed: the engine records once its transport rolls.
             useArrangementStore.setState({ armedTrackIds: ['x'], isRecording: true, isPlaying: true, transportPending: 'play' });
             await act(async () => {
-                render(<TransportPillHost onRequestAudio={vi.fn()} />);
+                render(<TransportPillHost />);
             });
             const button = screen.getByRole('button', { name: 'Record' });
             expect(button.getAttribute('aria-pressed')).toBe('false');
@@ -523,7 +412,7 @@ describe('TransportPillHost', () => {
 
         it('follows the transport\'s watched bpm through a glide that says no status', async () => {
             await act(async () => {
-                render(<TransportPillHost onRequestAudio={vi.fn()} />);
+                render(<TransportPillHost />);
             });
             expect(screen.getByRole('button', { name: 'Tempo 96 BPM' })).toBeInTheDocument();
             // A glide to 132: the status said 96 as it began, the output goes on.
@@ -541,7 +430,7 @@ describe('TransportPillHost', () => {
 
         it('opens the position editor on the watched bar and beat, not the last status', async () => {
             await act(async () => {
-                render(<TransportPillHost onRequestAudio={vi.fn()} />);
+                render(<TransportPillHost />);
             });
             act(() => {
                 say('clock.bar_number', '5');
@@ -562,7 +451,7 @@ describe('TransportPillHost', () => {
 
         it('sets the tempo as an edit of the transport\'s bpm', async () => {
             await act(async () => {
-                render(<TransportPillHost onRequestAudio={vi.fn()} />);
+                render(<TransportPillHost />);
             });
             const tempo = screen.getByRole('button', { name: 'Tempo 96 BPM' });
             await act(async () => {
@@ -585,7 +474,7 @@ describe('TransportPillHost', () => {
         it('says the engine has no sound card while a transport plays silently', async () => {
             useCoreLive.setState({ audio: null, audioKnown: true });
             await act(async () => {
-                render(<TransportPillHost onRequestAudio={vi.fn()} />);
+                render(<TransportPillHost />);
             });
             const why = 'The engine plays nothing: it was started without a sound card. Start it again with oj serve --play.';
             expect(screen.getByRole('button', { name: 'Pause' })).toHaveAccessibleDescription(new RegExp(why.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
@@ -595,7 +484,7 @@ describe('TransportPillHost', () => {
         it('has no play button while a patch with no transport plays; held, it has one to let it sound', async () => {
             useCoreTransport.setState({ node: null, status: null, asked: null });
             await act(async () => {
-                render(<TransportPillHost onRequestAudio={vi.fn()} />);
+                render(<TransportPillHost />);
             });
             expect(screen.queryByRole('button', { name: /sound|play/i })).toBeNull();
             act(() => useCoreLive.setState((state) => ({ audio: { ...state.audio!, muted: true } })));

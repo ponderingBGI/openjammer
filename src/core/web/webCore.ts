@@ -38,6 +38,17 @@ import { describeHistoryEntry } from '../../a11y/historyPhrase';
 export const FIRST_EXAMPLE = 'start';
 const FIRST_NAME = 'Untitled';
 
+/** Where this browser keeps which add-ons are on. */
+const ADDONS = 'openjammer.addons';
+
+function chosenAddons(): string {
+    try {
+        return localStorage.getItem(ADDONS) ?? '';
+    } catch {
+        return '';
+    }
+}
+
 /** The engine running in this page. */
 export interface WebCore {
     /** For `CoreSession`: each socket is a new channel to the engine. */
@@ -194,6 +205,11 @@ export async function startWebCore(example = FIRST_EXAMPLE, before?: BeforeOpen)
         if (writer && project.meta) spillProject(project.meta.id, writer.unwritten());
     };
     window.addEventListener('pagehide', spill);
+    // A `storage` event comes only from another tab; one with no key is all of it cleared.
+    const addonsElsewhere = (event: StorageEvent) => {
+        if (event.key === ADDONS || event.key === null) node.port.postMessage({ type: 'addons', chosen: chosenAddons() });
+    };
+    window.addEventListener('storage', addonsElsewhere);
 
     const booted = new Promise<string[]>((resolve, reject) => {
         node.port.onmessage = (event: MessageEvent<Said>) => {
@@ -225,6 +241,12 @@ export async function startWebCore(example = FIRST_EXAMPLE, before?: BeforeOpen)
                 void give(said.hashes);
             } else if (said.type === 'sounds' && said.hashes) {
                 void decodeFor(said.hashes);
+            } else if (said.type === 'addons' && said.chosen !== undefined) {
+                try {
+                    localStorage.setItem(ADDONS, said.chosen);
+                } catch (error) {
+                    console.warn('[core] this browser cannot keep which add-ons are on:', error);
+                }
             } else if (said.type === 'problem' && said.text) {
                 console.warn(`[core] ${said.text}`);
             } else if (said.type === 'booted') {
@@ -245,7 +267,7 @@ export async function startWebCore(example = FIRST_EXAMPLE, before?: BeforeOpen)
     });
     const modules = bundle.kinds.flatMap((kind) => (kind.module ? [kind.module] : []));
     node.port.postMessage(
-        { type: 'boot', engine: bundle.engine, kinds: bundle.kinds, start: project.start, peer: `page-${makeWord().slice(0, 12)}`, readOnly: project.readOnly, word, latencyMs: latencyMs() },
+        { type: 'boot', engine: bundle.engine, addons: bundle.addons, chosen: chosenAddons(), kinds: bundle.kinds, start: project.start, peer: `page-${makeWord().slice(0, 12)}`, readOnly: project.readOnly, word, latencyMs: latencyMs() },
         [bundle.engine, ...modules],
     );
 
@@ -293,6 +315,7 @@ export async function startWebCore(example = FIRST_EXAMPLE, before?: BeforeOpen)
         acted: () => acted,
         close() {
             window.removeEventListener('pagehide', spill);
+            window.removeEventListener('storage', addonsElsewhere);
             keeper?.stop();
             unlisten();
             endEngine('the engine in this page was closed');
@@ -350,6 +373,7 @@ interface Said {
     lacking?: string[];
     sounds?: string[];
     text?: string;
+    chosen?: string;
 }
 
 /** A keeper of the project's versions, its snapshots asked of the engine, its edits named as the history names them. */

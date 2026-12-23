@@ -107,6 +107,23 @@ describe.skipIf(skip)('the engine in a page', () => {
         expect(session.patch.wires.get('lp.cutoff')).toBeDefined();
     });
 
+    it('says its add-ons to a session, and tells it when they change', async () => {
+        const { addons: all } = await (staged ??= loadBundle('staged:/', 'wobble', files));
+        let kept = '';
+        const { session } = await start(null, { addons: { all, get: () => kept, set: (text) => (kept = text) } });
+        let changed = 0;
+        session.on('addonsChanged', () => changed++);
+        const before = await session.addons();
+        expect(before.always).toBe(false);
+        expect(before.addons).toEqual(all);
+        expect(before.addons.filter((a) => a.on).map((a) => a.id)).toEqual(['core', 'timeline']);
+        expect(session.kinds.get('audio.saw')?.addon).toBe('synths');
+        expect((await session.request('addon add soundfonts')).ok).toBe(true);
+        expect((await session.request('addon add clap')).reasons).toEqual(['this add-on needs the desktop app']);
+        expect(changed).toBe(1);
+        expect((await session.addons()).addons.find((a) => a.id === 'soundfonts')?.on).toBe(true);
+    });
+
     it('plays it, and a value change is heard and undone', async () => {
         const { engine, session } = await start();
         expect(loudest(engine, 40)).toBeGreaterThan(0.05);

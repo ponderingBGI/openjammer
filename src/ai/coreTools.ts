@@ -27,7 +27,6 @@
  *   dialog, once; a no is remembered). It answers with the compiler's error,
  *   or places one node of the kind, which plays once the person allows it on
  *   the node.
- *   `author_code_node` and `author_dsp_node` point to it.
  *
  * Every tool call is async here: the engine answers over a socket.
  */
@@ -48,7 +47,7 @@ import { gatherDiagnostics } from '../utils/diagnostics';
 import { exportForAgentOnCore } from '../components/Export/coreSongExport';
 import { safeExportFilename } from '../components/Export/exportSpec';
 import type { BounceSpec } from '../components/Export/types';
-import { applyToolCall, type AppliedToolResult, type DspNodeRegistrar } from './tools';
+import { applyToolCall, type AppliedToolResult } from './tools';
 import { createEnvPort } from './envAdapter';
 import { createArrangementPort } from './arrangementAdapter';
 import {
@@ -77,9 +76,6 @@ const NO_OP = (): void => {};
 export function coreBinding(): CoreGraphBinding | null {
     return useCoreRuntime.getState().binding;
 }
-
-/** What `author_code_node` and `author_dsp_node` say on the core: one sentence, pointing to `write_node`. */
-export const AUTHOR_ON_CORE = 'On the core a new node is written in kind.sig with write_node, in the desktop app; build from the kinds list_node_types lists first.';
 
 /** What `write_node` says outside the desktop app: a page never writes a kind. */
 export const WRITE_OFF_DESKTOP = 'write_node: writing a node is offered in the desktop app only; build it from the kinds list_node_types lists.';
@@ -167,8 +163,6 @@ async function exportSong(binding: CoreGraphBinding, args: Record<string, unknow
     }
 }
 
-const registrarUnused: DspNodeRegistrar = { registerDspNode: () => NO_OP, registerCodeNode: () => NO_OP };
-
 /**
  * Apply one tool call on the core. Never throws: what cannot be done comes
  * back as `ok: false` with why.
@@ -218,16 +212,13 @@ async function apply(call: AgentToolCall, binding: CoreGraphBinding): Promise<Ap
         }
         case 'emit_plan':
             return emitPlan(binding, args as unknown as WorkflowPlan);
-        case 'author_code_node':
-        case 'author_dsp_node':
-            return { ok: false, summary: AUTHOR_ON_CORE, undo: NO_OP };
         case 'write_node':
             return writeNode(binding, args);
         case 'export_song':
             return exportSong(binding, args);
         case 'get_logs':
             // The engine's lines are in the same log, under the scope `core`.
-            return applyToolCall(call, null as never, registrarUnused, undefined, createEnvPort());
+            return applyToolCall(call, null as never, undefined, createEnvPort());
         case 'get_diagnostics':
             return typeof args.nodeId === 'string' && args.nodeId ? nodeDiagnostics(binding, args.nodeId) : diagnostics(binding);
         case 'get_signal':
@@ -801,7 +792,7 @@ function timeline(call: AgentToolCall, binding: CoreGraphBinding): AppliedToolRe
     }
     let result: AppliedToolResult | null = null;
     try {
-        result = applyToolCall(call, null as never, registrarUnused, undefined, undefined, createArrangementPort());
+        result = applyToolCall(call, null as never, undefined, undefined, createArrangementPort());
     } finally {
         // An edit that did not apply takes the new song away again.
         if (ownStep) {

@@ -29,7 +29,6 @@ import { createCorePresenceStore, type CorePresenceStore } from '../corePresence
 import { RemoteLink, UNRELATED, type LinkState } from '../coreRemote';
 import { channelPair, type PeerChannel } from '../coreRemoteChannel';
 import { droppedCount } from '../coreRemoteStore';
-import { _resetCoreModeForTests } from '../coreSwitch';
 import { docFromLines, type CoreDoc } from '../protocol';
 import { NodeSocket } from './nodeSocket';
 import { CORE, engineEnv, OJ, skipWithoutOj } from './ojBinary';
@@ -125,7 +124,6 @@ describe.skipIf(SKIP)('two engines on two computers, linked page to page', () =>
         new RemoteLink({ door, channel, socket: (at) => new NodeSocket(at), self: () => presence.getState().self, hold });
 
     beforeAll(async () => {
-        _resetCoreModeForTests(true);
         root = mkdtempSync(join(tmpdir(), 'oj-remote-'));
         const dirA = project(root, 'a');
         const dirB = project(root, 'b');
@@ -183,7 +181,6 @@ describe.skipIf(SKIP)('two engines on two computers, linked page to page', () =>
         binding?.detach();
         for (const engine of engines) engine.kill();
         useHistoryStore.getState().clear();
-        _resetCoreModeForTests(undefined);
         if (root) rmSync(root, { recursive: true, force: true });
     });
 

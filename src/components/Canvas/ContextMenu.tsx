@@ -45,7 +45,6 @@ import { useCanvasStore } from '../../store/canvasStore';
 import { buildMenuCtx } from '../../store/actionContext';
 import { queryActions, type Action } from '../../store/commandRegistry';
 import { keyComboToString, useKeybindingsStore } from '../../store/keybindingsStore';
-import { isCoreMode } from '../../core/coreSwitch';
 import { useCoreLive } from '../../core/coreLiveStore';
 import { useCoreRuntime } from '../../core/coreRuntime';
 import { isPluginNode, learnControl, restartPlugin, savePluginState, toggleEditor } from '../../core/corePlugins';
@@ -404,9 +403,9 @@ export function ContextMenu({ position, onClose, onOpenMIDIBrowser, target, verb
     );
 
     /** Run one edit verb and close, the way selecting an action does. */
-    // On the core, a hosted plugin's card adds what only a plugin has.
+    // A hosted plugin's card adds what only a plugin has.
     const hostedPlugin = useCoreLive((state) => {
-        if (!target || !isCoreMode()) return undefined;
+        if (!target) return undefined;
         const session = useCoreRuntime.getState().binding?.session ?? null;
         if (!isPluginNode(session, target.id)) return undefined;
         return state.plugins[target.id] ?? STARTING;

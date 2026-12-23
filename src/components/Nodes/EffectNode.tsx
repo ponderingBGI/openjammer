@@ -29,11 +29,8 @@ interface EffectNodeProps {
     node: GraphNode;
 }
 
-// Each option's `params` are the UI control names; they map 1:1 to the chosen
-// effect's REAL kernel param ids in the emitter (`EFFECT_LOWERING` in
-// manifest.ts). Every dial here drives the engine — no dead controls. The old
-// 'pitch' option was removed: there is no pitch-shift primitive in ojcore, so it
-// was a fictional no-op (honesty over a dead menu entry).
+// Each option's `params` are the names of its dials. `FACE_TABLE`
+// (`core/faces.ts`) says which input of the kind each one sets.
 const EFFECT_OPTIONS: { value: EffectType; label: string; params: string[] }[] = [
     { value: 'distortion', label: 'Distortion', params: ['amount', 'level'] },
     { value: 'filter', label: 'Filter', params: ['frequency', 'q'] },

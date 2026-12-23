@@ -14,8 +14,8 @@ the bottom, how to hand the whole problem to the AI.
 A correct minimal patch is **Keyboard → Instrument → Speaker**. If you hear nothing, check
 in this order:
 
-1. **Did you start audio?** Look for the **Start OpenJammer** overlay and click it — the
-   browser will not make sound until you do.
+1. **Did you start audio?** In a browser, click the page once: it may not make sound
+   before that.
 2. **Is the keyboard wired to the instrument, and the instrument to a Speaker?** A grey
    Keyboard output goes into the instrument; the instrument's teal output goes into the
    Speaker.
@@ -33,30 +33,27 @@ in this order:
 
 ## Audio crackling or dropouts
 
-- Increase the buffer: **Settings → Audio → Latency Mode → Balanced**.
+- In the desktop app, turn off **Low latency** in **Settings → Audio**, or choose a larger
+  **Advanced → Buffer**.
 - Close other audio applications.
 - Reduce CPU load — fewer effects and instruments.
 - Use a shorter, higher-quality USB cable.
 
 ## High latency despite a USB interface
 
-- Verify **Low Latency Mode** is enabled.
+- In the desktop app, turn on **Low latency** in **Settings → Audio**.
 - Confirm the correct **input and output devices** are selected.
 - Some interfaces need their own configuration software — check the manufacturer docs.
-- On Windows, enable **exclusive mode** in Windows Sound settings.
 
 See [Audio setup & latency](/openjammer/play/audio-and-latency/) for the full tuning guide.
 
-## Microphone sounds echoey with Low Latency Mode
+## A microphone howls
 
-Low Latency Mode disables echo cancellation. Either:
-
-- Use **headphones** instead of speakers for monitoring, or
-- Turn Low Latency Mode back off if you're jamming in an acoustically treated room.
+The speaker feeds back into the microphone. Use headphones.
 
 ## Let the AI fix it
 
 Press **Ctrl/Cmd+K** and say *"I hear nothing."* The assistant can read your on-device logs
 and live audio diagnostics, then repair the obvious cause — select your interface, lower the
-latency, or wire the missing path to a speaker — all **reversibly** (undo with Ctrl+Z). See
+latency, or wire the missing path to a speaker — and tell you what it did. An edit of the patch is undone with Ctrl+Z. See
 [Troubleshooting with the AI](/openjammer/play/troubleshooting-with-the-ai/).

@@ -18,7 +18,7 @@
  */
 
 import { usePaletteLearningStore } from './paletteLearningStore';
-import { getExecutor } from '../audio/executor';
+import { platformCapabilities } from '../engine/capabilities';
 
 /**
  * Fetch the seed boosts to additively merge into the local frecency floor.
@@ -43,13 +43,7 @@ export async function fetchSeedBoosts(): Promise<Record<string, number>> {
  * is additive); the local frecency floor is never lowered.
  */
 export async function seedPaletteLearning(): Promise<void> {
-    let learning: string;
-    try {
-        learning = getExecutor().getCapabilities().learning;
-    } catch {
-        return; // no executor (degenerate env) → nothing to seed
-    }
-    if (learning !== 'pi-memory') return;
+    if (platformCapabilities().learning !== 'pi-memory') return;
 
     const seeds = await fetchSeedBoosts();
     if (Object.keys(seeds).length === 0) return;

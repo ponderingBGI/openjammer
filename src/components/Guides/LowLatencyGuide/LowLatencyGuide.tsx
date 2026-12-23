@@ -6,11 +6,8 @@
  * operating system, lives in the docs ("Audio setup & latency"); the link
  * opens the section for this computer's system.
  *
- * On the core the engine answers the checks (`devices`, `audio`); on the
- * browser engine this page's AudioContext does. The browser's sound check
- * plays a short beep, so it runs only when asked (Check again), never on
- * opening; so does the microphone permission that names the devices, which
- * only the Interface row waits for.
+ * The engine answers the checks (`devices`, `audio`), not an AudioContext
+ * of this page.
  */
 
 import { useEffect, useRef, useState } from 'react';
@@ -19,18 +16,12 @@ import { GuideContainer } from '../GuideContainer';
 import { useLowLatencyGuide } from '../../../store/guideStore';
 import {
   detectPlatform,
-  getExternalAudioDevices,
-  getLatencyInfo,
-  testAudioContextCreation,
-  testAudioPlayback,
-  requestMicrophonePermission,
   type AudioDeviceInfo,
   type LatencyInfo,
   formatLatency,
   getLatencyRating,
   type Platform,
 } from '../../../utils/audioLatencyTests';
-import { isCoreMode } from '../../../core/coreSwitch';
 import { useCoreRuntime } from '../../../core/coreRuntime';
 import { coreAudioCheck, coreExternalDevices, coreLatencyInfo, type CoreAudioCheck } from '../../../core/coreGuideChecks';
 import { openExternal } from '../../../ai/tauri';
@@ -52,12 +43,12 @@ function latencyShown(latency: LatencyInfo): Shown {
   return { status: rating === 'good' ? 'ok' : rating === 'okay' ? 'warn' : 'bad', text: formatLatency(latency.totalLatency) };
 }
 
-/** The sound check's pill. On the core a card given no sound yet is neither green nor red. */
-function soundShown(core: boolean, result: CoreAudioCheck): Shown {
+/** The sound check's pill. A card given no sound yet is neither green nor red. */
+function soundShown(result: CoreAudioCheck): Shown {
   if (result.offline) return { status: 'bad', text: 'No engine' };
   if (result.held === 'silent') return { status: 'idle', text: 'Held silent' };
   if (result.held === 'unplayed') return { status: 'idle', text: 'Not played yet' };
-  return result.success ? { status: 'ok', text: 'Plays' } : { status: 'bad', text: core ? 'No output' : 'Does not play' };
+  return result.success ? { status: 'ok', text: 'Plays' } : { status: 'bad', text: 'No output' };
 }
 
 function interfaceShown(devices: AudioDeviceInfo[]): Shown {
@@ -66,29 +57,10 @@ function interfaceShown(devices: AudioDeviceInfo[]): Shown {
 
 export function LowLatencyGuide() {
   const guide = useLowLatencyGuide();
-  // On the core the engine plays the patch: its `devices` and `audio` answer
-  // the checks, not an AudioContext of this page.
-  const core = isCoreMode();
   const session = useCoreRuntime((s) => s.binding?.session ?? null);
   // Opened before the engine answers, the guide looks again once it does.
   const coreLive = useCoreRuntime((s) => s.status === 'live');
-  const engineKey = core && coreLive ? session : null;
-  const checks = core
-    ? {
-        externalDevices: () => coreExternalDevices(session),
-        latencyInfo: () => coreLatencyInfo(session),
-        askPermission: async () => true,
-        audio: () => coreAudioCheck(session),
-      }
-    : {
-        externalDevices: getExternalAudioDevices,
-        latencyInfo: async () => getLatencyInfo(),
-        askPermission: requestMicrophonePermission,
-        audio: async () => {
-          const context = await testAudioContextCreation();
-          return context.success ? testAudioPlayback() : context;
-        },
-      };
+  const engineKey = coreLive ? session : null;
 
   const [platform] = useState<Platform>(() => detectPlatform());
   const [device, setDevice] = useState<Shown>(CHECKING);
@@ -99,32 +71,22 @@ export function LowLatencyGuide() {
   // Each run's number: a run that a newer one (or a close) replaced writes nothing.
   const lastRun = useRef(0);
 
-  /**
-   * Run the checks. `asked`: the person pressed Check again, so the browser may
-   * beep and ask for the microphone. Only the Interface row waits for that
-   * permission (it names the devices); Sound and Latency need no microphone,
-   * start at once, and they alone hold the button, so a prompt left unanswered
-   * leaves Interface at Checking and nothing else.
-   */
-  const run = async (asked: boolean, alive: () => boolean = () => true) => {
+  /** Run the checks: the engine names the devices, measures the latency and says whether its card plays. */
+  const run = async (alive: () => boolean = () => true) => {
     const id = ++lastRun.current;
     const current = () => alive() && lastRun.current === id;
     setRunning(true);
     setDevice(CHECKING);
     setLatency(CHECKING);
-    if (core || asked) setSound(CHECKING);
-    const permission = asked ? checks.askPermission().catch(() => false) : Promise.resolve(true);
-    void permission
-      .then(() => checks.externalDevices())
+    setSound(CHECKING);
+    void coreExternalDevices(session)
       .then(interfaceShown, (): Shown => ({ status: 'bad', text: 'Could not look' }))
       .then((shown) => {
         if (current()) setDevice(shown);
       });
     const [measured, played] = await Promise.all([
-      checks.latencyInfo().then(latencyShown, (error: unknown): Shown => (error instanceof Error && /no sound card/i.test(error.message) ? { status: 'idle', text: 'Not measured' } : { status: 'bad', text: 'Not measured' })),
-      core || asked
-        ? checks.audio().then((r) => soundShown(core, r), (): Shown => ({ status: 'bad', text: 'Does not play' }))
-        : Promise.resolve<Shown>({ status: 'idle', text: 'Not checked' }),
+      coreLatencyInfo(session).then(latencyShown, (error: unknown): Shown => (error instanceof Error && /no sound card/i.test(error.message) ? { status: 'idle', text: 'Not measured' } : { status: 'bad', text: 'Not measured' })),
+      coreAudioCheck(session).then(soundShown, (): Shown => ({ status: 'bad', text: 'Does not play' })),
     ]);
     if (!current()) return;
     setLatency(measured);
@@ -135,11 +97,11 @@ export function LowLatencyGuide() {
   useEffect(() => {
     if (!guide.isOpen) return undefined;
     let alive = true;
-    void run(false, () => alive);
+    void run(() => alive);
     return () => {
       alive = false;
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- runs when the guide opens (and on the core when the engine answers); `checks` is a fresh object each render, and depending on it would re-run the checks on every render
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- runs when the guide opens and when the engine answers; `run` is a fresh closure each render, and depending on it would re-run the checks on every render
   }, [guide.isOpen, engineKey]);
 
   return (
@@ -154,7 +116,7 @@ export function LowLatencyGuide() {
             How to lower it
           </Button>
           <span className="llg-spacer" />
-          <Button variant="secondary" onClick={() => void run(true)} loading={running} hint={core ? HINTS.llgCheck : HINTS.llgCheckBrowser}>
+          <Button variant="secondary" onClick={() => void run()} loading={running} hint={HINTS.llgCheck}>
             Check again
           </Button>
         </div>
@@ -162,7 +124,7 @@ export function LowLatencyGuide() {
     >
       <ul className="llg-rows" aria-label="Checks">
         <Row label="Interface" hint={HINTS.llgInterface} shown={device} />
-        <Row label="Sound" hint={core ? HINTS.llgSound : HINTS.llgSoundBrowser} shown={sound} />
+        <Row label="Sound" hint={HINTS.llgSound} shown={sound} />
         <Row label="Latency" hint={HINTS.llgLatency} shown={latency} />
       </ul>
     </GuideContainer>

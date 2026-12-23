@@ -9,10 +9,7 @@
  * learn, its other parameters and a restart are part of its face
  * (`CorePluginFace.tsx`) and its header.
  *
- * They sit above the generic face's dials. The old keyboard and sampler faces
- * are bound to the old engine's keyboard modes and buffers, so what is reused
- * is what they are drawn with: `KeyTile` keys, the sampler's slot and its
- * `WaveformView` clip card, with the old clip editor's crop handles. A
+ * They sit above the generic face's dials. A
  * `keys.in` shows its number key (modes 1 to 9, `keysModes.ts`). Notes go out as `note` requests (`coreKeys`), not
  * as edits; a sample goes to the engine as a blob and the input names it.
  */

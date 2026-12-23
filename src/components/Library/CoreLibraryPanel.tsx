@@ -4,7 +4,7 @@
  * names and trash the person gives them kept in `libraryStore` as before
  * (`core/coreLibrary.ts`).
  *
- * It is the same card as `LibraryNode` (NodeShell, the tag rail and the file
+ * It is one card (NodeShell, the tag rail and the file
  * list, its CSS and its one undo step per gesture through
  * `recordLibraryEdit`), floating over the canvas rather than placed on it:
  * the library is the project's, not a node of the patch, so it is opened from

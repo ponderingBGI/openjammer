@@ -4,7 +4,7 @@ import { Chip, Modal, PanelHeader, Swatch, Tabs } from '@openjammer/oj-ui';
 import type { HintEntry } from '@openjammer/oj-ui';
 import { themes, applyTheme, getThemeById, getSavedThemeId, saveThemeId } from '@openjammer/oj-tokens';
 import { KeybindingsPanelSafe } from './KeybindingsPanel';
-import { AudioSettingsPanel } from './AudioSettingsPanel';
+import { CoreAudioSettings } from './CoreAudioSettings';
 import { UpdatesPanel } from './UpdatesPanel';
 import { AboutPanel } from './AboutPanel';
 import './SettingsPanel.css';
@@ -125,7 +125,7 @@ export function SettingsPanel({ onClose }: { onClose: () => void }) {
                                 </section>
                             </div>
                         )}
-                        {activeTab === 'audio' && <AudioSettingsPanel />}
+                        {activeTab === 'audio' && <CoreAudioSettings />}
                         {activeTab === 'keybindings' && <KeybindingsPanelSafe />}
                         {activeTab === 'updates' && <UpdatesPanel />}
                         {activeTab === 'about' && <AboutPanel />}

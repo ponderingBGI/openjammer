@@ -26,7 +26,6 @@ import type { CoreNotice } from '../../../core/coreGraph';
 import { _forgetPicturesForTests } from '../../../core/corePictureFeed';
 import { setAllowWorker, type AllowSaid } from '../../../core/corePictures';
 import { _forgetJobsForTests, parseJobNews } from '../../../core/coreJobs';
-import { _resetCoreModeForTests } from '../../../core/coreSwitch';
 import { emptyOverlay, projectGraph, type CoreModel } from '../../../core/projection';
 import { docFromLines, type Kind } from '../../../core/protocol';
 import { useGraphStore } from '../../../store/graphStore';
@@ -133,7 +132,6 @@ function visibleWords(element: HTMLElement): string[] {
 }
 
 beforeEach(() => {
-    _resetCoreModeForTests(true);
     const hub = new CoreValueHub(session as unknown as ConstructorParameters<typeof CoreValueHub>[0], () => {});
     const binding = {
         session,
@@ -170,7 +168,6 @@ afterEach(() => {
     notices.clear();
     useCoreRuntime.setState({ hub: null, binding: null, status: 'idle', engine: undefined });
     useGraphStore.setState({ nodes: new Map() });
-    _resetCoreModeForTests(undefined);
     window.history.replaceState(null, '', '/');
 });
 

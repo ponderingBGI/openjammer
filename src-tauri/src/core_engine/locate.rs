@@ -1,45 +1,26 @@
-//! Where the desktop app finds the new core: whether core mode is on, which
-//! patch it serves, and the `oj` program with its plugin host and shipped kinds.
+//! Where the desktop app finds the core: which patch it serves, and the `oj` program with its plugin host and shipped kinds.
 //!
 //! Everything here is a pure function of paths and words, so it is tested
 //! without a display, a sound card or a built `oj`.
 
-use std::ffi::{OsStr, OsString};
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
-/// The one switch. The app starts on the new core; `OPENJAMMER_CORE=0` or
-/// `--no-core` starts the old engine, until it is deleted.
-pub const CORE_BY_DEFAULT: bool = true;
-
-/// The environment variable that turns core mode on (`1`) or off (`0`).
-pub const CORE_ENV: &str = "OPENJAMMER_CORE";
-
-/// How the app was asked to run on the core.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// How the app was asked to start.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Launch {
     /// A patch file or project folder named on the command line.
     pub patch: Option<PathBuf>,
 }
 
-/// Core mode from the command line and the environment, or `None` for the old
-/// engine. `--core` turns it on and may be followed by a patch or a folder
-/// (`--core song.oj`, `--core=~/music/set`); `--no-core` turns it off.
-/// `OPENJAMMER_CORE` says `1` or `0`; the command line wins over it (the last
-/// of the two flags, when both are given), and it wins over [`CORE_BY_DEFAULT`].
-pub fn launch_from(args: &[OsString], env: Option<&OsStr>) -> Option<Launch> {
-    let mut on = match env.and_then(OsStr::to_str).map(str::trim) {
-        Some("1" | "true" | "yes" | "on") => true,
-        Some("0" | "false" | "no" | "off") => false,
-        _ => CORE_BY_DEFAULT,
-    };
+/// What the command line asks for: `--core` may be followed by a patch or a
+/// folder (`--core song.oj`, `--core=~/music/set`); the last one named counts.
+pub fn launch_from(args: &[OsString]) -> Launch {
     let mut patch = None;
     let mut it = args.iter();
     while let Some(arg) = it.next() {
         let Some(text) = arg.to_str() else { continue };
-        if text == "--no-core" {
-            on = false;
-        } else if text == "--core" {
-            on = true;
+        if text == "--core" {
             if let Some(next) = it.clone().next() {
                 if !next.to_string_lossy().starts_with('-') {
                     patch = Some(PathBuf::from(next));
@@ -47,13 +28,12 @@ pub fn launch_from(args: &[OsString], env: Option<&OsStr>) -> Option<Launch> {
                 }
             }
         } else if let Some(path) = text.strip_prefix("--core=") {
-            on = true;
             if !path.is_empty() {
                 patch = Some(PathBuf::from(path));
             }
         }
     }
-    on.then_some(Launch { patch })
+    Launch { patch }
 }
 
 /// The project a first run opens: `<Documents>/OpenJammer/Untitled`.
@@ -270,7 +250,7 @@ pub fn find_core(places: &Places) -> Result<CoreFiles, String> {
             .find(|home| home.join("kinds").is_dir())
     });
     // The installed kinds are copied to where `oj` can write (see
-    // [`mirror_kinds`]); their prebuilt modules are read where they are
+    // [`mirror_shipped`]); their prebuilt modules are read where they are
     // installed. Without an installed folder, or with an `OJ_HOME` the person
     // named, `oj` looks beside the kinds it runs.
     let prebuilt = places.env_prebuilt.as_ref().map(absolute).or_else(|| {
@@ -287,28 +267,34 @@ pub fn find_core(places: &Places) -> Result<CoreFiles, String> {
     })
 }
 
-/// Copy the shipped kinds from the app's resources into a folder this person
-/// can write, and return the `OJ_HOME` to hand `oj` (the folder holding
-/// `kinds/`). `oj` keeps the modules it builds in `kinds/.cache`, beside the
+/// Copy the shipped kinds, and the add-ons that say which is part of which,
+/// from the app's resources into a folder this person can write, and return
+/// the `OJ_HOME` to hand `oj` (the folder holding `kinds/` and `addons/`). `oj` keeps the modules it builds in `kinds/.cache`, beside the
 /// kinds, and an installed app's resources are read-only (`/usr/lib/...`,
 /// `Program Files`, a signed `.app`). Each start brings the copy up to date:
 /// kinds are written again, kinds no longer shipped are removed, and the
 /// built modules in `.cache` are kept (`oj` rebuilds one whose source changed).
-pub fn mirror_kinds(home: &Path, into: &Path) -> Result<PathBuf, String> {
-    let from = home.join("kinds");
-    let to = into.join("kinds");
-    let failed = |what: &Path, e: std::io::Error| {
-        format!("cannot copy the kinds to {}: {e}", what.display())
-    };
-    std::fs::create_dir_all(&to).map_err(|e| failed(&to, e))?;
-    let shipped: Vec<std::ffi::OsString> = std::fs::read_dir(&from)
-        .map_err(|e| failed(&from, e))?
+pub fn mirror_shipped(home: &Path, into: &Path) -> Result<PathBuf, String> {
+    for what in ["kinds", "addons"] {
+        mirror(&home.join(what), &into.join(what))?;
+    }
+    Ok(into.to_path_buf())
+}
+
+/// Make the folder `to` hold the folders of `from`, and no others but its
+/// `.cache`.
+fn mirror(from: &Path, to: &Path) -> Result<(), String> {
+    let failed =
+        |what: &Path, e: std::io::Error| format!("cannot copy the core to {}: {e}", what.display());
+    std::fs::create_dir_all(to).map_err(|e| failed(to, e))?;
+    let shipped: Vec<std::ffi::OsString> = std::fs::read_dir(from)
+        .map_err(|e| failed(from, e))?
         .filter_map(Result::ok)
         .filter(|entry| entry.path().is_dir() && entry.file_name() != ".cache")
         .map(|entry| entry.file_name())
         .collect();
-    for entry in std::fs::read_dir(&to)
-        .map_err(|e| failed(&to, e))?
+    for entry in std::fs::read_dir(to)
+        .map_err(|e| failed(to, e))?
         .filter_map(Result::ok)
     {
         let name = entry.file_name();
@@ -325,7 +311,7 @@ pub fn mirror_kinds(home: &Path, into: &Path) -> Result<PathBuf, String> {
     for name in &shipped {
         copy_tree(&from.join(name), &to.join(name)).map_err(|e| failed(&to.join(name), e))?;
     }
-    Ok(into.to_path_buf())
+    Ok(())
 }
 
 fn copy_tree(from: &Path, to: &Path) -> std::io::Result<()> {
@@ -372,68 +358,30 @@ mod tests {
     }
 
     #[test]
-    fn core_mode_is_on_unless_turned_off() {
-        const _: () = assert!(CORE_BY_DEFAULT, "the app starts on the core");
-        let default = Some(Launch { patch: None });
-        assert_eq!(launch_from(&args(&[]), None), default);
-        assert_eq!(launch_from(&args(&["--other"]), None), default);
+    fn the_command_line_may_name_a_patch() {
+        let named = |patch: &str| Launch {
+            patch: Some(PathBuf::from(patch)),
+        };
+        assert_eq!(launch_from(&args(&[])), Launch::default());
+        assert_eq!(launch_from(&args(&["--other"])), Launch::default());
+        assert_eq!(launch_from(&args(&["--core"])), Launch::default());
+        assert_eq!(launch_from(&args(&["--core="])), Launch::default());
         assert_eq!(
-            launch_from(&args(&[]), Some(OsStr::new("nonsense"))),
-            default
-        );
-        assert_eq!(launch_from(&args(&[]), Some(OsStr::new(""))), default);
-    }
-
-    #[test]
-    fn the_way_back_to_the_old_engine() {
-        for off in ["0", "false", "no", "off", " 0 "] {
-            assert_eq!(
-                launch_from(&args(&[]), Some(OsStr::new(off))),
-                None,
-                "OPENJAMMER_CORE={off:?}"
-            );
-        }
-        assert_eq!(launch_from(&args(&["--no-core"]), None), None);
-        // The flag wins over an environment that says on.
-        assert_eq!(
-            launch_from(&args(&["--no-core"]), Some(OsStr::new("1"))),
-            None
-        );
-        // Of the two flags, the last one counts.
-        assert_eq!(launch_from(&args(&["--core", "--no-core"]), None), None);
-        assert_eq!(
-            launch_from(&args(&["--no-core", "--core"]), Some(OsStr::new("0"))),
-            Some(Launch { patch: None })
-        );
-    }
-
-    #[test]
-    fn env_and_flag_turn_core_mode_on() {
-        assert_eq!(
-            launch_from(&args(&[]), Some(OsStr::new("1"))),
-            Some(Launch { patch: None })
+            launch_from(&args(&["--core", "set/song.oj"])),
+            named("set/song.oj")
         );
         assert_eq!(
-            launch_from(&args(&["--core"]), None),
-            Some(Launch { patch: None })
-        );
-        // The flag wins over an environment that says off.
-        assert_eq!(
-            launch_from(&args(&["--core", "set/song.oj"]), Some(OsStr::new("0"))),
-            Some(Launch {
-                patch: Some(PathBuf::from("set/song.oj"))
-            })
+            launch_from(&args(&["--core=/music/set"])),
+            named("/music/set")
         );
         assert_eq!(
-            launch_from(&args(&["--core=/music/set"]), None),
-            Some(Launch {
-                patch: Some(PathBuf::from("/music/set"))
-            })
+            launch_from(&args(&["--core", "a.oj", "--core=b.oj"])),
+            named("b.oj")
         );
         // A flag after --core is not a patch.
         assert_eq!(
-            launch_from(&args(&["--core", "--verbose"]), None),
-            Some(Launch { patch: None })
+            launch_from(&args(&["--core", "--verbose"])),
+            Launch::default()
         );
     }
 
@@ -670,22 +618,24 @@ mod tests {
         touch(&home.join("kinds/audio.sine/kind.rs"));
         touch(&home.join("kinds/ctl.lfo/kind.oj"));
         touch(&home.join("kinds/ctl.lfo/stray.wasm"));
+        touch(&home.join("addons/effects/addon.oj"));
         let into = dir.join("data/core");
-        assert_eq!(mirror_kinds(&home, &into).unwrap(), into);
+        assert_eq!(mirror_shipped(&home, &into).unwrap(), into);
         assert!(into.join("kinds/audio.sine/kind.rs").is_file());
+        assert!(into.join("addons/effects/addon.oj").is_file());
         assert!(!into.join("kinds/ctl.lfo/stray.wasm").exists());
         // oj's builds survive the next start; a kind no longer shipped does not.
         touch(&into.join("kinds/.cache/audio.sine.0123.wasm"));
         std::fs::remove_dir_all(home.join("kinds/ctl.lfo")).unwrap();
         std::fs::write(home.join("kinds/audio.sine/kind.rs"), "changed").unwrap();
-        mirror_kinds(&home, &into).unwrap();
+        mirror_shipped(&home, &into).unwrap();
         assert!(into.join("kinds/.cache/audio.sine.0123.wasm").is_file());
         assert!(!into.join("kinds/ctl.lfo").exists());
         assert_eq!(
             std::fs::read_to_string(into.join("kinds/audio.sine/kind.rs")).unwrap(),
             "changed"
         );
-        assert!(mirror_kinds(&dir.join("nowhere"), &into).is_err());
+        assert!(mirror_shipped(&dir.join("nowhere"), &into).is_err());
         std::fs::remove_dir_all(dir).unwrap();
     }
 

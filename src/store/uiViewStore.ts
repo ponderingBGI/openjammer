@@ -1,5 +1,4 @@
 import { create } from 'zustand';
-import { isCoreMode } from '../core/coreSwitch';
 
 /** The places that edit with a selection and a viewport of their own. */
 export type EditingSurfaceId = 'canvas' | 'arrangement' | 'pianoroll';
@@ -53,13 +52,6 @@ interface UiViewState {
     chooseStudioKind: (kind: string | null) => void;
 }
 
-/** Whether Studio is there: it is a view of a patch the core serves. The old engine has no generators. */
-export function studioAvailable(): boolean {
-    return isCoreMode();
-}
-
-const onSurface = (surface: SurfaceId): SurfaceId => (surface === 'studio' && !studioAvailable() ? 'canvas' : surface);
-
 export const useUiViewStore = create<UiViewState>((set) => ({
     surface: 'canvas',
     dockOpen: true,
@@ -71,15 +63,12 @@ export const useUiViewStore = create<UiViewState>((set) => ({
     studioNodeId: null,
     studioPick: 0,
     studioKind: null,
-    setSurface: (asked, songNodeId) => set((state) => {
-        const surface = onSurface(asked);
-        return {
-            surface,
-            songNodeId: songNodeId === undefined ? state.songNodeId : songNodeId,
-            ...(surface === 'arrangement' || surface === 'pianoroll' ? { dockOpen: true, dockRoom: surface } : {}),
-            ...(surface === 'canvas' && state.dockSize > ROLL_SIZE ? { dockSize: DOCK_SIZE } : {}),
-        };
-    }),
+    setSurface: (surface, songNodeId) => set((state) => ({
+        surface,
+        songNodeId: songNodeId === undefined ? state.songNodeId : songNodeId,
+        ...(surface === 'arrangement' || surface === 'pianoroll' ? { dockOpen: true, dockRoom: surface } : {}),
+        ...(surface === 'canvas' && state.dockSize > ROLL_SIZE ? { dockSize: DOCK_SIZE } : {}),
+    })),
     handsOn: (surface) => set((state) => (state.surface === surface || state.surface === 'studio' ? state : { surface })),
     toggleDock: () => set((state) => {
         if (state.surface === 'studio') return { surface: 'canvas' };
@@ -107,8 +96,8 @@ export const useUiViewStore = create<UiViewState>((set) => ({
         sizeBeforeRoll: null,
     })),
     openStudio: (nodeId) => set((state) => (nodeId === undefined || nodeId === null
-        ? { surface: onSurface('studio') }
-        : { surface: onSurface('studio'), studioNodeId: nodeId, studioPick: state.studioPick + 1, studioKind: null })),
+        ? { surface: 'studio' }
+        : { surface: 'studio', studioNodeId: nodeId, studioPick: state.studioPick + 1, studioKind: null })),
     chooseStudioNode: (studioNodeId) => set((state) => ({ studioNodeId, studioPick: state.studioPick + 1, studioKind: null })),
     settleStudioNode: (studioNodeId) => set({ studioNodeId }),
     chooseStudioKind: (studioKind) => set({ studioKind }),

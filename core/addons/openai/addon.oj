@@ -1,0 +1,4 @@
+addon openai
+title OpenAI
+says  Make pictures with an OpenAI key
+kind  picture.openai

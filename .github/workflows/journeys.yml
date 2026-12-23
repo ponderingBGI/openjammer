@@ -49,8 +49,8 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
-  # Every journey on the engine in the page (`*.core.spec.ts`, the default page of
-  # a build that holds it), in shards, on all three browsers.
+  # Every journey, and every other `*.core.spec.ts`, on the engine in the page
+  # (the default page of a build that holds it), on all three browsers.
   journeys:
     name: Journeys (${{ matrix.engine }}, shard ${{ matrix.shard }}/3)
     needs: stage-core
@@ -126,7 +126,7 @@ jobs:
           pactl info | grep -E 'Server Name|Default Sink'
           env \
             PATH="/tmp/openjammer-bun/bin:$PATH" \
-            /tmp/openjammer-bun/bin/bun run test:e2e -- e2e/journeys/ '\.core\.spec\.ts$' --project=${{ matrix.engine }} --shard=${{ matrix.shard }}/3
+            /tmp/openjammer-bun/bin/bun run test:e2e -- '\.core\.spec\.ts$' --project=${{ matrix.engine }} --shard=${{ matrix.shard }}/3
       - name: Upload traces on failure
         if: failure()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1

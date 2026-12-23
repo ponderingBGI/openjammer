@@ -1,15 +1,12 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { _resetCoreModeForTests } from '../../core/coreSwitch';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { DOCK_SIZE, ROLL_SIZE, useUiViewStore } from '../uiViewStore';
 
 const view = () => useUiViewStore.getState();
 
 describe('uiViewStore', () => {
     beforeEach(() => {
-        _resetCoreModeForTests(true);
         useUiViewStore.setState({ surface: 'canvas', dockOpen: true, dockRoom: 'arrangement', dockSize: DOCK_SIZE, sizeBeforeRoll: null, songNodeId: null, pianoRollClipId: null, studioNodeId: null, studioPick: 0, studioKind: null });
     });
-    afterEach(() => _resetCoreModeForTests(undefined));
 
     it('the timeline opens and closes under the canvas; the hands follow, and the song stays bound', () => {
         view().setSurface('arrangement', 'song-1');
@@ -37,13 +34,10 @@ describe('uiViewStore', () => {
         expect(view().dockSize).toBe(0.8);
     });
 
-    it('Tab leaves Studio for the canvas, and off the core there is no Studio', () => {
+    it('Tab leaves Studio for the canvas', () => {
         view().openStudio('gen');
         view().toggleDock();
         expect(view()).toMatchObject({ surface: 'canvas', dockOpen: true });
-        _resetCoreModeForTests(false);
-        view().openStudio('gen');
-        expect(view().surface).toBe('canvas');
     });
 
     it("a card's open-in-Studio shows that generator, as a fresh screen; a thumbnail's choice too", () => {

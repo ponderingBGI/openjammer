@@ -11,6 +11,7 @@
  *
  *   public/core-web/index.json            what is here, with hashes
  *   public/core-web/oj_web.wasm           the engine (`core/oj-web`)
+ *   public/core-web/addons.json           the add-ons (`oj addons --json`), on as on a first run
  *   public/core-web/kinds/<id>.oj         a kind's manifest
  *   public/core-web/kinds/<id>.wasm       a built kind's module
  *   public/core-web/kinds/<id>.patch.oj   the patch a kind made of a patch holds
@@ -123,7 +124,9 @@ const examples = EXAMPLES.map((name) => {
   }
   return entry;
 });
-const index = { version: 1, engine: put(engine, 'oj_web.wasm'), kinds, examples };
+const addons = join(home, 'addons.json');
+writeFileSync(addons, run(oj, ['addons', '--json'], env));
+const index = { version: 1, engine: put(engine, 'oj_web.wasm'), addons: put(addons, 'addons.json'), kinds, examples };
 writeFileSync(join(out, 'index.json'), `${JSON.stringify(index, null, 2)}\n`);
 rmSync(home, { recursive: true, force: true });
 

@@ -1,10 +1,6 @@
 import { fireEvent, render, screen } from '@testing-library/react';
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it } from 'vitest';
 
-vi.mock('../../../audio/executor', () => ({
-    getExecutor: () => ({ capturePluginStates: vi.fn(), subscribeSignalLevels: () => () => {} }),
-    isTauri: () => false,
-}));
 
 const { Topbar } = await import('../Topbar');
 
@@ -17,7 +13,7 @@ const { Topbar } = await import('../Topbar');
  */
 describe('Topbar chrome focus', () => {
     it('hands focus back to the stage after a pointer activation', () => {
-        render(<Topbar onOpenSettings={vi.fn()} />);
+        render(<Topbar />);
         const settings = screen.getByRole('button', { name: 'Settings' });
         settings.focus();
         expect(document.activeElement).toBe(settings);
@@ -28,7 +24,7 @@ describe('Topbar chrome focus', () => {
     });
 
     it('keeps focus when a control is activated from the keyboard', () => {
-        render(<Topbar onOpenSettings={vi.fn()} />);
+        render(<Topbar />);
         const settings = screen.getByRole('button', { name: 'Settings' });
         settings.focus();
 
@@ -38,7 +34,7 @@ describe('Topbar chrome focus', () => {
     });
 
     it('does not steal focus from a menu the same click just opened', () => {
-        render(<Topbar onOpenSettings={vi.fn()} />);
+        render(<Topbar />);
         const view = screen.getByRole('button', { name: /^View/ });
         view.focus();
 

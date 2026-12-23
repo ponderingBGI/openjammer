@@ -1,4 +1,4 @@
-/* RelinkSamplesDialog — inner-content layout only. The overlay chrome
+/* The missing-files sheets (`CoreRelinkDialog`, `ImportReportDialog`) — inner-content layout only. The overlay chrome
    (scrim/panel/header/close) is the oj-ui Modal + PanelHeader; the banners,
    list rows, and buttons are oj-ui primitives (Callout/List/ListRow/Button),
    which own their tokens. This file is just the body + footer layout. */
@@ -8,16 +8,6 @@
   flex-direction: column;
   gap: var(--space-md);
   padding: var(--space-lg);
-}
-
-.relink-library-info {
-  margin: 0;
-  font-size: var(--text-sm);
-  color: var(--text-secondary);
-}
-
-.relink-library-info strong {
-  color: var(--text-primary);
 }
 
 .relink-banner {
@@ -47,39 +37,6 @@
   display: flex;
   flex-direction: column;
   gap: 2px;
-}
-
-.relink-sample-name {
-  font-size: var(--text-sm);
-  font-weight: 500;
-  color: var(--text-primary);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.relink-sample-path {
-  font-size: var(--text-xs);
-  font-family: var(--font-mono);
-  color: var(--text-muted);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-/* Two routes out, given equal weight and a shared edge. They share the row when
-   the sheet is wide enough and each takes the full width when it is not —
-   either way they line up, instead of two differently-sized pills centred one
-   above the other. */
-.relink-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-sm);
-}
-
-.relink-actions .oj-btn {
-  flex: 1 1 200px;
-  justify-content: center;
 }
 
 .relink-dialog-footer {

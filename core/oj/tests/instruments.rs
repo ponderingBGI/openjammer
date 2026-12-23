@@ -1,4 +1,4 @@
-//! The instrument kinds ported from the old engine (`crates/ojinstrument`),
+//! The instrument kinds ported from the old engine,
 //! measured on what `oj render` writes and compared with the old algorithms,
 //! which are written out again here as they were.
 #![allow(clippy::disallowed_methods)] // The references use std's maths, as the old crates used libm.
@@ -261,8 +261,7 @@ fn sine(frames: usize, cycles_per_frame: f64, level: f32) -> Vec<f32> {
 }
 
 // ---------------------------------------------------------------------------
-// The old sampler (`crates/ojinstrument/src/{sampler,adsr,voice}.rs`), one
-// zone, as it was written: f32 throughout, libm's powf and expf.
+// The old sampler, one zone, as it was written: f32 throughout, libm's powf and expf.
 // ---------------------------------------------------------------------------
 
 #[derive(Clone, Copy, PartialEq)]
@@ -472,8 +471,8 @@ fn sampler_patch(sampler: &str, notes: &str) -> String {
 
 #[test]
 fn a_sampler_plays_its_sample_at_the_root_as_the_old_one_did() {
-    // The old test `sampler_plays_resolved_asset_at_root_pitch`
-    // (crates/ojinstrument/tests/golden_render.rs): 64 frames of a sine,
+    // The old test `sampler_plays_resolved_asset_at_root_pitch`:
+    // 64 frames of a sine,
     // played at its root with gain 1, attack 0, decay 0 and sustain 1, come
     // back as they went in (it allowed 0.05 for the engine's limiter), and
     // fall silent past the end.
@@ -1190,8 +1189,7 @@ fn a_soundfont_that_is_missing_cut_or_wrong_is_silence() {
     assert!(out.iter().all(|s| s.is_finite()));
 }
 
-/// The old SoundFont node (rustysynth 1.3.6 as `crates/ojinstrument` built
-/// it, with its reverb and chorus turned off) playing `test_font()`: for
+/// The old SoundFont node (rustysynth 1.3.6, with its reverb and chorus turned off) playing `test_font()`: for
 /// `(bank, preset, key, MIDI velocity)` held for 1 s, the RMS of the left
 /// and the right in each tenth of a second for 1.5 s.
 #[allow(clippy::type_complexity)]
@@ -2326,9 +2324,7 @@ wire f2.value -> fam.b
 }
 
 // ---------------------------------------------------------------------------
-// The old Karplus-Strong string (`crates/ojinstrument/src/karplus.rs` and
-// `KarplusString` in `crates/ojcore-dsp`), as it was written: f32
-// throughout, a gate of 1 ms up and 10 ms down, gain 0.5.
+// The old Karplus-Strong string as it was written: f32 throughout, a gate of 1 ms up and 10 ms down, gain 0.5.
 // ---------------------------------------------------------------------------
 
 #[derive(Clone)]

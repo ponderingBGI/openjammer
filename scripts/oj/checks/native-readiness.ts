@@ -3,7 +3,7 @@
 // lives in lib/prereqs.ts (the SSOT shared with `oj setup` and `oj dev`).
 //
 // Status reflects TIER-1 only — "can this box build the native app?" — so a
-// missing optional extra (just/bacon) never red-walls it. WARN-never-fail: a
+// missing optional extra (just) never red-walls it. WARN-never-fail: a
 // web-only contributor or a Rust-less maintainer rig must not fail a clean tree.
 
 import type { CheckResult } from '../lib/report';

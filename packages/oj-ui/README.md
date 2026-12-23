@@ -47,13 +47,11 @@ import { Button, Knob, Meter } from '@openjammer/oj-ui';
 Co-located CSS is imported by each component for its side effect; the bundler
 (and Ladle) injects it. Resolved via the `@openjammer/oj-ui` alias in
 `vite.config.ts`, `tsconfig.app.json`, and `vitest.config.ts` — raw source, no
-build step (same pattern as `@openjammer/oj-protocol` / `@openjammer/oj-tokens`).
+build step (same pattern as `@openjammer/oj-tokens`).
 
 ## The catalog
 
-**44 component folders → 60 exported React components** (48 named components +
-12 icons), plus 4 pure helpers (`knobNorm`, `knobValue`, `knobRotation`,
-`cablePath`). Every one previews in both built-in modes, Light and Dark.
+`src/index.ts` is the full list. `bun run ladle` shows them in Light and Dark.
 
 **Base primitives** — Button, IconButton, Input, Textarea, Select, Field,
 Slider, Toggle, **Knob**, SegmentedControl, Tabs, ValueScrubber, ParamRow,
@@ -67,13 +65,12 @@ Waveform, WaveformView, WaveformCanvas.
 
 **Surfaces & feedback** — Surface, Modal, Menu (+ MenuItem, MenuCategory,
 MenuSeparator), PanelHeader, Callout, Banner, Chip, StatusPill, Kbd, Spinner,
-ProgressBar, List, ListRow, CodeBlock, DeviceSelect, EditableLabel.
+ProgressBar, List, ListRow, CodeBlock, DeviceSelect, EditableLabel, Hint.
 
 **Icons** — Apple, Bolt, Check, ChevronDown, ChevronRight, Close, Download,
-Linux, Mute, Speaker, Warning, Windows.
+Linux, Mute, Punch, Speaker, Warning, Windows.
 
-The three newest — **Knob**, **Meter** and **TransportPill** — arrived with the
-New DNA. `Knob` is the standard continuous control on a faceplate (`role="slider"`
+`Knob` is the standard continuous control on a faceplate (`role="slider"`
 with keyboard stepping, vertical drag, linear or log taper). `Meter` is the one
 honest level readout, driven per-frame by `--oj-meter-signal`. `TransportPill`
 is the single floating transport shared by the canvas, the arrangement and the

@@ -119,9 +119,6 @@ function gainLane(ref: string, id: string, base: number, extra: { tick: number; 
 
 export function buildFirstLight(apply: typeof applyVerbs = applyVerbs): Arrangement {
     const seed: Arrangement = { name: 'First Light', tempoBpm: 120, ppq: FIRST_LIGHT_PPQ, timeSignature: [4, 4], sampleRate: 48_000, blockSize: 256,
-        // The catalogue ids are the live/UI timbres. The render CLI has no executor
-        // to bind its generated PCM voice bank, so this proof opts into the existing
-        // asset-free physical model while preserving those family bindings.
         graph: { nodes: [...refs.map((ref) => ({ ref, type: 'instrument', data: { instrumentId: instruments[ref], physicalModelFallback: true } })), { ref: 'master', type: 'speaker' }], connections: refs.map((ref) => ({ from: ref, to: 'master' })) }, tracks: [] };
     const noteSets = [drumNotes(), bassNotes(), keysNotes(), leadNotes(), padNotes()];
     const verbs: Verb[] = [{ kind: 'setTempo', tempoBpm: 84 }];

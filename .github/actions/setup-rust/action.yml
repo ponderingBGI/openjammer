@@ -1,15 +1,11 @@
 name: setup-rust
 description: >
-  System deps + the pinned Rust toolchain(s) + cargo cache — the shared engine
+  System deps + the pinned Rust toolchain(s) + cargo cache — the shared Rust
   setup, so the per-PR CI, the nightly Lane B, and the release/canary workflows
-  all build the engine the SAME way (DRY: collapse the repeated apt/toolchain/
+  all build the SAME way (DRY: collapse the repeated apt/toolchain/
   cache blocks).
 
 inputs:
-  nightly:
-    description: Also install the nightly toolchain + wasm32 target (the wasm/no_std legs).
-    required: false
-    default: 'false'
   cache-workspaces:
     description: >
       The Cargo workspaces whose target folders the cache keeps, as
@@ -44,18 +40,6 @@ runs:
           libsoup-3.0-dev \
           libjavascriptcoregtk-4.1-dev \
           librsvg2-dev
-    # nightly FIRST (only the wasm leg uses `cargo +nightly`), stable LAST so
-    # stable stays the DEFAULT toolchain for fmt/clippy/test/build.
-    - name: Rust nightly (wasm leg)
-      if: inputs.nightly == 'true'
-      # SHA-pinned (supply-chain); `toolchain:` is REQUIRED once pinned because the
-      # channel can no longer be read from the `@nightly` ref name. Dependabot bumps
-      # the pin (preserving the `# nightly` comment).
-      uses: dtolnay/rust-toolchain@5b842231ba77f5c045dba54ac5560fed2db780e2 # nightly
-      with:
-        toolchain: nightly
-        components: rust-src
-        targets: wasm32-unknown-unknown
     - name: Rust stable (default; fmt, clippy)
       uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable
       with:

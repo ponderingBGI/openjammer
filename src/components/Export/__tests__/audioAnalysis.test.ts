@@ -1,12 +1,18 @@
 import { describe, expect, it } from 'vitest';
 import { decodeWav, energyFingerprint, peakDbfs, rmsDbfs } from '../../../../e2e/helpers/audio';
-import { encodeWav24 } from '../wavEncoder';
+import { encodeWAV } from '../../../audio/wav';
 
 describe('WAV analysis decoder', () => {
     it('round-trips the TypeScript 24-bit encoder', () => {
         const input = Float32Array.from([-1, -0.5, 0, 0.25, 0.75, 1]);
-        const bytes = encodeWav24(input, 48_000, 2);
-        const decoded = decodeWav(bytes.slice().buffer);
+        const channels = [0, 1].map((channel) => input.filter((_, index) => index % 2 === channel));
+        const buffer = {
+            length: 3,
+            numberOfChannels: 2,
+            sampleRate: 48_000,
+            getChannelData: (channel: number) => channels[channel]!,
+        } as unknown as AudioBuffer;
+        const decoded = decodeWav(encodeWAV(buffer, { bitDepth: 24 }));
         expect(decoded.bitsPerSample).toBe(24);
         expect(decoded.channels).toBe(2);
         expect(decoded.frames).toBe(3);

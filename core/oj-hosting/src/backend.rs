@@ -90,7 +90,7 @@ pub trait HostedBackend: Send {
     /// garbage and the caller must not trust it. The default has NO boundary: it
     /// calls [`process`] and reports no fault. The JUCE backend overrides it with
     /// the per-OS SEH / signal guard around `processBlock`. On a reported fault the
-    /// caller (the old engine's `PluginHostNode`) latches to a dry passthrough and never
+    /// caller latches to a dry passthrough and never
     /// re-enters the plugin this session ("a held note beats a glitch"; latch-and-
     /// quarantine, never resume out of foreign C++ that may hold the heap lock).
     fn process_guarded(

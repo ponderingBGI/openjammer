@@ -23,8 +23,6 @@ const GLYPHS: Record<string, string> = {
     add_connection: '↬',
     remove_connection: '⌁',
     update_node_data: '✎',
-    author_dsp_node: '✦',
-    author_code_node: '✦',
     write_node: '✦',
     batch_apply: '⛓',
     emit_plan: '⛓',

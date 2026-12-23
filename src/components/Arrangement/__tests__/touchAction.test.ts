@@ -14,7 +14,7 @@
  * the only honest unit-level assertion is that the declaration is present on the
  * elements the hand grabs — and absent from the one place it must NOT be, the
  * lane ground a finger still has to scroll from. The behavioural half is
- * `T39 — Touch parity` in `e2e/timeline-tlist.spec.ts`, driven through CDP touch.
+ * `T39 — Touch parity` in `e2e/timeline-tlist.core.spec.ts`, driven through CDP touch.
  */
 
 import { describe, expect, it } from 'vitest';

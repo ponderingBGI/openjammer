@@ -1,5 +1,4 @@
 import { describe, expect, it } from 'vitest';
-import { conduct } from '../conduct';
 import { normalizeArrangement } from '../normalize';
 import type { Arrangement } from '../types';
 
@@ -58,9 +57,9 @@ describe('normalizeArrangement v2', () => {
         expect(normalized.tracks[0]!.clips[0]!.sourceId).toBe('src:audio:abcdef');
     });
 
-    it('does not mutate input and conduct is blind to entity-id stamping', () => {
+    it('does not mutate input', () => {
         const before = JSON.stringify(base);
-        expect(conduct(normalizeArrangement(base))).toEqual(conduct(base));
+        normalizeArrangement(base);
         expect(JSON.stringify(base)).toBe(before);
     });
 });

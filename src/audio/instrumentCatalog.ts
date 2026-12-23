@@ -1,12 +1,8 @@
 /**
  * Instrument catalog — engine-agnostic instrument metadata (id / name / category).
  *
- * After U-DEDUP the legacy Web-Audio sample loaders (smplr / webaudiofont / Tone)
- * were deleted. The ojcore engine renders instruments natively (selected by the
- * instrument NODE TYPE via the manifest system), but the InstrumentNode picker
- * UI still presents a browsable catalog so a user can label/choose an
- * `instrumentId`. This module provides that catalog as PURE METADATA — no audio
- * loading, no external sample URLs, no dependencies — preserving the picker.
+ * The voice picker lists it (`core/coreInstruments.ts`) and the importer reads
+ * an old project's `instrumentId` with it. Metadata only: no sound is loaded.
  */
 
 export type InstrumentCategory =

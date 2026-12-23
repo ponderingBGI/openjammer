@@ -1,12 +1,8 @@
 import { fireEvent, render, screen } from '@testing-library/react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { AppMenuBar } from '../AppMenuBar';
 import { UNBOUND_KEY, useKeybindingsStore } from '../../../store/keybindingsStore';
 
-vi.mock('../../../audio/executor', () => ({
-    getExecutor: () => ({ capturePluginStates: vi.fn() }),
-    isTauri: () => false,
-}));
 
 describe('AppMenuBar shortcut labels', () => {
     beforeEach(() => useKeybindingsStore.setState({ customBindings: {} }));

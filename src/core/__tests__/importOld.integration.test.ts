@@ -28,7 +28,6 @@ import { applyImport, planImport } from '../coreImport';
 import { readWav, writeWav } from '../coreSamples';
 import { sha256Hex } from '../coreLive';
 import { fileFor, relinkBlob } from '../coreRelink';
-import { _resetCoreModeForTests } from '../coreSwitch';
 import { importOldProject, type CoreImport } from '../importOld';
 import { docFromLines, type CoreDoc, type Kind } from '../protocol';
 import { NodeSocket } from './nodeSocket';
@@ -122,7 +121,6 @@ describe.skipIf(SKIP)('importing into a served patch', () => {
     const layout = (): CoreDoc => (existsSync(`${patchFile}.layout`) ? docFromLines(readFileSync(`${patchFile}.layout`, 'utf8').split('\n')) : docFromLines([]));
 
     beforeAll(async () => {
-        _resetCoreModeForTests(true);
         dir = mkdtempSync(join(tmpdir(), 'oj-import-served-'));
         patchFile = join(dir, 'set.oj');
         // A patch with something in it already: the import lands beside it.
@@ -145,7 +143,6 @@ describe.skipIf(SKIP)('importing into a served patch', () => {
         session?.close();
         binding?.detach();
         engine?.kill();
-        _resetCoreModeForTests(undefined);
         if (dir) rmSync(dir, { recursive: true, force: true });
     });
 

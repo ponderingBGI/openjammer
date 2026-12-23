@@ -32,6 +32,22 @@ body,
     inset: 0;
 }
 
+/*
+ * A room of the dock (timeline, piano roll) whose chunk is still loading
+ * (`RoomPending` in App.tsx): the box and ground of `.arrangement-surface`,
+ * nothing on it, so the room paints in place when it arrives.
+ */
+.surface-pending {
+    position: fixed;
+    inset: auto 0 0;
+    height: var(--oj-dock-height);
+    transform: translateY(calc(var(--oj-dock-height) - var(--oj-dock-rise)));
+    border-top: 1px solid var(--border-subtle);
+    box-shadow: var(--shadow-overlay);
+    z-index: 4;
+    background: var(--timeline-bg);
+}
+
 /* `?chrome=0`: no top bar, so every surface starts at the window's top. */
 :root.oj-chromeless {
     --oj-topbar-height: 0px;

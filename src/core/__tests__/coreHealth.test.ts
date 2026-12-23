@@ -4,7 +4,6 @@
 
 import { afterEach, describe, expect, it } from 'vitest';
 import { coreAboutLines, coreHealthView, parseNotesLine, readCoreFacts, type CoreFacts } from '../coreHealth';
-import { _resetCoreModeForTests } from '../coreSwitch';
 import { parseAudioLine } from '../coreLive';
 import { CORE_AUDIO, connectAsPage, diagnosticEngine } from './diagnosticEngine';
 
@@ -63,12 +62,10 @@ describe('the core’s health in words', () => {
     describe('for the engine in a page', () => {
         afterEach(() => {
             window.history.replaceState(null, '', '/');
-            _resetCoreModeForTests();
         });
 
         it('names the page, and gives advice a page can take', () => {
             window.history.replaceState(null, '', '/?core=web');
-            _resetCoreModeForTests();
             const slow = parseAudioLine(CORE_AUDIO.replace('latency_ms=10.0', 'latency_ms=80.0').replace('underruns=2', 'underruns=0'))!;
             const verdict = coreHealthView(facts({ audio: slow }), '1.0').verdict;
             expect(verdict.detail).toContain('desktop app');

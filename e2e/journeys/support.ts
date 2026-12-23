@@ -1,28 +1,7 @@
 import { expect, type Download, type Locator, type Page } from '@playwright/test';
 
-/**
- * The page on the OLD engine. A browser page with no `?core=` runs the engine
- * in the page when the build holds it (`src/core/coreSwitch.ts`), and this
- * suite's build does when `public/core-web` is staged; the old engine's specs
- * ask for it by name until it is deleted, with them.
- */
-export const OLD_ENGINE_PAGE = '/?core=old';
-
 /** The songs a spec can put on the timeline (`src/test/e2eBridge.ts`). */
 export type SongFixture = 'denseEdit' | 'firstLight' | 'hundredTracks' | 'paperSketch' | 'pathological';
-
-/** Boot the old engine's page, and let its sound start: a click on the transport is the touch a browser asks for. */
-export async function bootApp(page: Page): Promise<void> {
-    await page.goto(OLD_ENGINE_PAGE);
-    await expect(page.locator('#root')).not.toBeEmpty();
-    await page.getByRole('button', { name: /^(Play|Start sound|Hold all sound)$/ }).first().click();
-}
-
-export async function loadFixture(page: Page, name: SongFixture): Promise<void> {
-    await bootApp(page);
-    await page.evaluate((fixture) => (window as unknown as { __openjammerE2E: { setFixture(name: string): void } }).__openjammerE2E.setFixture(fixture), name);
-    await showTimeline(page);
-}
 
 /** Whether the dock is up, as the page says it to a screen reader. */
 const dockShut = (page: Page) => page.locator('[data-surface-root="arrangement"], [data-surface-root="pianoroll"]').evaluateAll((rooms) => rooms.every((room) => room.hasAttribute('hidden') || room.hasAttribute('inert')));
@@ -378,87 +357,6 @@ export const clipCount = async (page: Page): Promise<number> => (await flatClips
 export async function locationsOf(page: Page): Promise<Array<{ id?: string; name: string; kind: string; startTick: number; endTick?: number }>> {
     const document_ = await snapshot(page) as { locations?: Array<{ id?: string; name: string; kind: string; startTick: number; endTick?: number }> };
     return document_.locations ?? [];
-}
-
-/**
- * Stub the engine transport confirmations.
- *
- * MUST be called before `bootApp`. Whether the real worklet answers depends on
- * the browser and on the machine having a sound output, and its ticks follow a
- * real audio clock. So — exactly as `e2e/timeline-preview.spec.ts` already
- * does — we mirror the frames a live W3 worklet would send, and hide the real
- * worklet's own transport frames, so the page hears one engine. The commands
- * still reach the real worklet. `e2e/engine-real.spec.ts` covers the real
- * return path. Anything asserting isPlaying needs this; nothing else does.
- *
- * `samplesPerFrame` is how fast the stub engine runs. The default matches
- * `timeline-preview.spec.ts`; raise it to reach the end of a song quickly.
- */
-export async function installEngineProbe(page: Page, options: { samplesPerFrame?: number } = {}): Promise<void> {
-    const samplesPerFrame = options.samplesPerFrame ?? 960;
-    await page.addInitScript((step: number) => {
-        interface Probe { __ojWorkletReady?: boolean; __ojPosted?: Array<{ type: string; kind?: string }> }
-        const w = window as unknown as Probe;
-        w.__ojWorkletReady = false;
-        w.__ojPosted = [];
-        const Original = window.AudioWorkletNode;
-        if (!Original) return;
-        class Probed extends Original {
-            constructor(...args: ConstructorParameters<typeof AudioWorkletNode>) {
-                super(...args);
-                if (args[1] !== 'ojcore-processor') return;
-                const port = this.port;
-                port.addEventListener('message', (event: MessageEvent) => {
-                    const type = (event.data as { type?: string })?.type;
-                    if (type === 'ready') w.__ojWorkletReady = true;
-                    // The stub is the transport's only voice. Where the real
-                    // worklet renders (Chromium; Firefox with a sound server),
-                    // it answers too, and its "heard the flags, still stopped"
-                    // frame can land after the stub's instant `motion: 1`. That
-                    // frame stops the store, which then ignores every later one.
-                    // The real frames are trusted; the stub's are dispatched.
-                    // This listener is added before the executor's `onmessage`.
-                    if (type === 'transport' && event.isTrusted) event.stopImmediatePropagation();
-                });
-                port.start();
-                const originalPost = port.postMessage.bind(port);
-                let engineSample = 0;
-                let timer: number | null = null;
-                const emit = (motion: number) => {
-                    port.dispatchEvent(new MessageEvent('message', { data: {
-                        type: 'transport',
-                        frame: { sample: engineSample, tick: engineSample / 25, bar: 1, beat: 1, phase: 0, motion, rec: false, loop_on: false },
-                    } }));
-                };
-                (port as MessagePort).postMessage = (message: unknown, transfer?: unknown) => {
-                    try {
-                        const parsed = message as { type?: string; bytes?: Uint8Array };
-                        if (parsed?.type === 'command' && parsed.bytes) {
-                            const command = JSON.parse(new TextDecoder().decode(parsed.bytes)) as Record<string, { samples: number }> | string;
-                            const kind = typeof command === 'string' ? command : Object.keys(command)[0];
-                            w.__ojPosted!.push({ type: 'command', kind });
-                            if (kind === 'Seek' && typeof command !== 'string') { engineSample = command.Seek!.samples; queueMicrotask(() => emit(0)); }
-                            if (kind === 'TransportPlay') {
-                                if (timer !== null) window.clearInterval(timer);
-                                queueMicrotask(() => emit(1));
-                                timer = window.setInterval(() => { engineSample += step; emit(1); }, 20);
-                            } else if (kind === 'TransportPause') {
-                                if (timer !== null) window.clearInterval(timer);
-                                timer = null;
-                                queueMicrotask(() => emit(0));
-                            }
-                        } else if (parsed?.type) {
-                            w.__ojPosted!.push({ type: parsed.type });
-                        }
-                    } catch {
-                        // Best-effort probe; never break the real post.
-                    }
-                    return (originalPost as (m: unknown, t?: unknown) => void)(message, transfer);
-                };
-            }
-        }
-        window.AudioWorkletNode = Probed as unknown as typeof AudioWorkletNode;
-    }, samplesPerFrame);
 }
 
 /** What the shipped transport says about itself, read the way a player reads it. */

@@ -107,7 +107,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          git add Cargo.toml package.json packages/oj-protocol-ts/package.json src-tauri/tauri.conf.json
+          git add Cargo.toml package.json src-tauri/tauri.conf.json
           if ! git diff --cached --quiet; then
             echo "mode=prepare-pr" >> "$GITHUB_OUTPUT"
             exit 0
@@ -177,16 +177,16 @@ jobs:
       matrix:
         include:
           - platform: macos-latest
-            args: "--target aarch64-apple-darwin --features plugin-host-juce --config src-tauri/tauri.core.conf.json"
+            args: "--target aarch64-apple-darwin --config src-tauri/tauri.core.conf.json"
             piTarget: "aarch64-apple-darwin"
           - platform: macos-latest
-            args: "--target x86_64-apple-darwin --features plugin-host-juce --config src-tauri/tauri.core.conf.json"
+            args: "--target x86_64-apple-darwin --config src-tauri/tauri.core.conf.json"
             piTarget: "x86_64-apple-darwin"
           - platform: ubuntu-latest
-            args: "--features plugin-host-juce --config src-tauri/tauri.core.conf.json"
+            args: "--config src-tauri/tauri.core.conf.json"
             piTarget: "x86_64-unknown-linux-gnu"
           - platform: windows-latest
-            args: "--features plugin-host-juce --config src-tauri/tauri.core.conf.json"
+            args: "--config src-tauri/tauri.core.conf.json"
             piTarget: "x86_64-pc-windows-msvc"
 
     runs-on: ${{ matrix.platform }}

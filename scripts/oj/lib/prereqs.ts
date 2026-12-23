@@ -20,9 +20,6 @@ export type Tier = 1 | 2 | 3;
 export type OS = 'win32' | 'darwin' | 'linux';
 export type LinuxPm = 'apt' | 'dnf' | 'pacman';
 
-/** The pinned wasm nightly (mirrors rust-toolchain.toml / justfile call sites). */
-export const WASM_NIGHTLY = '2026-06-01';
-
 /** WebView2 Evergreen runtime client GUID (Microsoft-documented). */
 const WEBVIEW2_GUID = '{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}';
 
@@ -250,28 +247,9 @@ async function detectWasmTarget(): Promise<DetectResult> {
   }
 }
 
-async function detectWasmNightly(): Promise<DetectResult> {
-  const name = `nightly-${WASM_NIGHTLY}`;
-  try {
-    const out = await $`rustup toolchain list`.quiet().nothrow();
-    if (out.exitCode !== 0) {
-      return mk('wasm-nightly', `${name} (+rust-src)`, 2, null, 'rustup absent', `rustup toolchain install ${name} --component rust-src`);
-    }
-    const has = out.text().includes(name);
-    return mk('wasm-nightly', `${name} (+rust-src)`, 2, has, has ? 'installed' : 'not installed', `rustup toolchain install ${name} --component rust-src`);
-  } catch {
-    return mk('wasm-nightly', `${name} (+rust-src)`, 2, null, 'rustup absent', `rustup toolchain install ${name} --component rust-src`);
-  }
-}
-
 async function detectJust(): Promise<DetectResult> {
   const v = await version('just');
   return mk('just', 'just (recipe runner)', 2, v !== null, v ?? 'not found', 'cargo install just');
-}
-
-async function detectBacon(): Promise<DetectResult> {
-  const v = await version('bacon');
-  return mk('bacon', 'bacon (engine watch loop)', 2, v !== null, v ?? 'not found', 'cargo install --locked bacon');
 }
 
 // ── Install-command builders ─────────────────────────────────────────────────
@@ -327,9 +305,7 @@ function normalizeOs(p: NodeJS.Platform): OS {
 
 const TIER2: Prereq[] = [
   { id: 'wasm-target', label: 'wasm32-unknown-unknown target', tier: 2, detect: detectWasmTarget, install: () => cargoInstall('rustup target add wasm32-unknown-unknown', ['rustup', 'target', 'add', 'wasm32-unknown-unknown']) },
-  { id: 'wasm-nightly', label: `nightly-${WASM_NIGHTLY} (+rust-src)`, tier: 2, detect: detectWasmNightly, install: () => cargoInstall(`rustup toolchain install nightly-${WASM_NIGHTLY} --component rust-src`, ['rustup', 'toolchain', 'install', `nightly-${WASM_NIGHTLY}`, '--component', 'rust-src']) },
   { id: 'just', label: 'just (recipe runner)', tier: 2, detect: detectJust, install: () => cargoInstall('cargo install just', ['cargo', 'install', 'just']) },
-  { id: 'bacon', label: 'bacon (engine watch loop)', tier: 2, detect: detectBacon, install: () => cargoInstall('cargo install --locked bacon', ['cargo', 'install', '--locked', 'bacon']) },
 ];
 
 /** The native-build prerequisite matrix for the given OS (defaults to host). */

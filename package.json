@@ -28,7 +28,6 @@
     "native": "bun scripts/oj/index.ts dev",
     "native:all": "bun scripts/oj/index.ts dev --all",
     "native:plugins": "bun scripts/oj/index.ts dev --plugins",
-    "native:clap": "bun scripts/oj/index.ts dev --clap",
     "dev:native": "bun scripts/oj/index.ts dev",
     "oj": "bun scripts/oj/index.ts",
     "build": "tsc -b && vite build",
@@ -51,9 +50,6 @@
     "test:e2e": "playwright test",
     "test:perf": "playwright test --config=playwright.perf.config.ts",
     "bench:web": "vitest bench --run --config vitest.bench.config.ts",
-    "bench": "cargo bench -p ojcore -p ojcore-dsp -p ojproto -p ojinstrument -p ojhost",
-    "bench:codspeed:build": "cargo codspeed build -m simulation -m memory -p ojcore -p ojcore-dsp -p ojproto -p ojinstrument -p ojhost",
-    "bench:codspeed:run": "cargo codspeed run -m simulation && cargo codspeed run -m memory",
     "tauri": "tauri"
   },
   "dependencies": {
@@ -61,11 +57,8 @@
     "caniuse-lite": "^1.0.30001799",
     "cmdk": "1.1.1",
     "idb-keyval": "^6.2.2",
-    "loro-crdt": "1.14.1",
-    "lru-cache": "^11.5.2",
     "music-metadata": "^11.14.0",
     "react": "^19.2.8",
-    "react-arborist": "^3.4.3",
     "react-dom": "^19.2.8",
     "react-markdown": "^10.1.0",
     "remark-gfm": "^4.0.1",
@@ -101,8 +94,6 @@
     "typescript": "~6.0.3",
     "typescript-eslint": "^8.67.0",
     "vite": "^8.2.1",
-    "vite-plugin-top-level-await": "^1.6.0",
-    "vite-plugin-wasm": "^3.6.0",
     "vitest": "^4.0.15"
   }
 }

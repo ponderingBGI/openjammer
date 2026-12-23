@@ -1,0 +1,6 @@
+addon timeline
+title Timeline
+says  Arrange a song on tracks
+start
+surface timeline
+kind  timeline.track

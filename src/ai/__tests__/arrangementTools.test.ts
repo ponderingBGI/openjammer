@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from 'vitest';
-import { applyToolCall, type ArrangementToolPort, type DspNodeRegistrar } from '../tools';
+import { applyToolCall, type ArrangementToolPort } from '../tools';
 import { createArrangementPort } from '../arrangementAdapter';
 import type { GraphStoreApi } from '../graphAdapter';
 import { useArrangementStore } from '../../store/arrangementStore';
@@ -8,7 +8,6 @@ import type { Verb } from '../../song/verbs';
 
 // The timeline handlers touch neither the graph store nor the registrar.
 const dummyStore = {} as unknown as GraphStoreApi;
-const dummyReg = { registerDspNode: () => () => {} } as unknown as DspNodeRegistrar;
 
 describe('agent timeline tools — dispatch through applyToolCall', () => {
     it('describe_arrangement relays the song summary from the port', () => {
@@ -19,7 +18,6 @@ describe('agent timeline tools — dispatch through applyToolCall', () => {
         const r = applyToolCall(
             { name: 'describe_arrangement', args: {} },
             dummyStore,
-            dummyReg,
             undefined,
             undefined,
             port,
@@ -40,7 +38,6 @@ describe('agent timeline tools — dispatch through applyToolCall', () => {
         const r = applyToolCall(
             { name: 'edit_timeline', args: { verbs: [{ kind: 'setTempo', tempoBpm: 100 }] } },
             dummyStore,
-            dummyReg,
             undefined,
             undefined,
             port,
@@ -56,17 +53,17 @@ describe('agent timeline tools — dispatch through applyToolCall', () => {
             apply: () => ({ ok: true, summary: '', undo: () => {} }),
             applyOps: (ops) => { seen = ops[0]!.op; return { ok: true, summary: '', undo: () => {} }; },
         };
-        const result = applyToolCall({ name: 'edit_timeline', args: { ops: [{ op: 'nudge', clipIds: ['c'], amount: 240, direction: 1 }] } }, dummyStore, dummyReg, undefined, undefined, port);
+        const result = applyToolCall({ name: 'edit_timeline', args: { ops: [{ op: 'nudge', clipIds: ['c'], amount: 240, direction: 1 }] } }, dummyStore, undefined, undefined, port);
         expect(result.ok).toBe(true);
         expect(seen).toBe('nudge');
     });
 
     it('both tools degrade cleanly when no timeline port is wired', () => {
-        const d = applyToolCall({ name: 'describe_arrangement', args: {} }, dummyStore, dummyReg);
+        const d = applyToolCall({ name: 'describe_arrangement', args: {} }, dummyStore);
         expect(d.ok).toBe(true);
         expect(d.data).toBeNull();
         // edit is fail-closed: no port = no edit (never a silent drop).
-        const e = applyToolCall({ name: 'edit_timeline', args: { verbs: [] } }, dummyStore, dummyReg);
+        const e = applyToolCall({ name: 'edit_timeline', args: { verbs: [] } }, dummyStore);
         expect(e.ok).toBe(false);
     });
 });

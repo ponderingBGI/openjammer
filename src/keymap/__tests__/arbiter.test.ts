@@ -149,7 +149,6 @@ describe('keymap arbiter', () => {
             'canvas.copy', 'canvas.paste', 'canvas.multiConnect',
             'arrangement.transport', 'arrangement.undo', 'arrangement.redo',
             'arrangement.delete', 'arrangement.deleteBackspace',
-            ...keybindingActions.filter((action) => action.id.startsWith('note.')).map((action) => action.id),
         ];
 
         for (const actionId of actionIds) {

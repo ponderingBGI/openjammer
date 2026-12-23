@@ -10,7 +10,7 @@
  */
 
 import { useEffect, useRef } from 'react';
-import { isCoreMode, inWebCore } from '../../core/coreSwitch';
+import { inWebCore } from '../../core/coreSwitch';
 import { useCoreRuntime } from '../../core/coreRuntime';
 import { liveBinding } from '../../core/liveBinding';
 import { fitLevel } from '../Canvas/levelBounds';
@@ -90,7 +90,7 @@ export function useSurfaceMemory(): void {
     const opened = useRef<string | null>(null);
     const asked = useRef(typeof window !== 'undefined' ? viewFromAddress(window.location.search) : null);
     useEffect(() => {
-        if (!isCoreMode() || !live) return undefined;
+        if (!live) return undefined;
         const web = inWebCore();
         const key = patchKey(patch, web, web ? storage()?.getItem(WEB_PROJECT) ?? null : null);
         if (opened.current !== key) {

@@ -1,4 +1,4 @@
-//! The sound devices of core mode: the choice the app remembers, and what the
+//! The sound devices: the choice the app remembers, and what the
 //! app asks a running engine about its sound.
 //!
 //! The engine changes its device, input, rate and latency while it runs (the

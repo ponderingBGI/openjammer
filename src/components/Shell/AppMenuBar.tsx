@@ -12,20 +12,12 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { useGraphStore } from '../../store/graphStore';
 import { useCanvasStore } from '../../store/canvasStore';
-import { useProjectStore } from '../../store/projectStore';
-import { useTransportStore } from '../../store/transportStore';
-import { useArrangementStore } from '../../store/arrangementStore';
-import { arrangementForExport, readArrangement } from '../../song/project';
-import { collectSaveData } from '../../persistence/collectSaveData';
-import { clearEmergencyBackup } from '../../persistence/recovery';
-import { exportWorkflow, downloadWorkflow, loadWorkflowFromFile, importWorkflow } from '../../engine/serialization';
-import { getExecutor } from '../../audio/executor';
 import { DropdownMenu, type MenuItemOrSeparator } from '../Toolbar/DropdownMenu';
 import { keyComboToString, useKeybindingsStore } from '../../store/keybindingsStore';
-import { Button, Callout, Input } from '@openjammer/oj-ui';
+import { Button, Callout } from '@openjammer/oj-ui';
 import { useConfirmFocus } from './confirmFocus';
-import { engineKeepsThePatch } from './saveProjectNow';
-import { inDesktopCore, inWebCore, isCoreMode } from '../../core/coreSwitch';
+import { saveProjectNow } from './saveProjectNow';
+import { inDesktopCore, inWebCore } from '../../core/coreSwitch';
 import { useWebProject } from '../../core/web/webProjectStore';
 import { oneAtATime } from '../../core/oneAtATime';
 import { useCoreRuntime } from '../../core/coreRuntime';
@@ -38,8 +30,7 @@ import { retryableLazy } from '../Dialogs/retryableLazy';
 import { useCoreLibraryPanel } from '../../core/coreLibraryPanel';
 import { useCoreLive } from '../../core/coreLiveStore';
 import { toggleLoopers, useLoopers } from '../../core/coreLoopers';
-import { askDesktopProjectOrSay, newProjectInvoker, requestNewProject, useNewProjectDialog, type NewProjectIntent } from './newProjectDialog';
-import { isTauri } from '../../audio/executor';
+import { askDesktopProjectOrSay, requestNewProject } from './newProjectDialog';
 
 // The import report is read only after an import, the relink sheet only on the
 // core: both load when first needed, not with the page (the entry chunk stays
@@ -74,109 +65,6 @@ interface MenuConfirm {
     onCancel?: () => void;
 }
 
-/**
- * "Where does my work actually live?" — answered before it is asked.
- *
- * A first-run player who presses Ctrl+S has no project, and the honest answer is
- * not a shrug: their work IS kept (in this browser, through a reload), and it is
- * NOT kept the way they think (clearing site data, another machine, another
- * browser — gone). So the dialog says both, and offers the one thing that fixes
- * it: a folder on their own computer that every save writes into.
- *
- * It is not a native dialog for the reason every other question in this app is
- * not one (HA-15), and the confirm button is the user gesture the folder picker
- * needs, so the OS dialog still opens from a real click.
- */
-function NewProjectDialog({
-    intent,
-    supported,
-    restoreTo,
-    onCancel,
-    onCreate,
-}: {
-    intent: NewProjectIntent;
-    supported: boolean;
-    restoreTo: () => HTMLElement | null;
-    onCancel: () => void;
-    onCreate: (name: string) => void;
-}) {
-    const [name, setName] = useState('Untitled song');
-    const cancelRef = useRef<HTMLButtonElement>(null);
-    const inputRef = useRef<HTMLInputElement>(null);
-    // The name field is where the answer goes, so that is where focus lands —
-    // except when there is nothing to fill in, when it is the way out.
-    useConfirmFocus(true, supported ? inputRef : cancelRef, restoreTo);
-    /*
-     * …and the keyboard goes back where it came from when this UNMOUNTS.
-     * `useConfirmFocus` restores on a real open -> close while it is still
-     * mounted; this dialog is removed from the tree outright, so that path never
-     * runs and focus fell to `<body>`. `restoreTo` is read through a ref so the
-     * cleanup always sees the current commit's closure.
-     */
-    const restoreRef = useRef(restoreTo);
-    useEffect(() => { restoreRef.current = restoreTo; });
-    useEffect(() => () => { restoreRef.current()?.focus(); }, []);
-
-    const saving = intent === 'save-current';
-    const title = saving ? 'Save this song to a folder' : 'New project';
-
-    return (
-        <Callout
-            variant="info"
-            title={title}
-            className="oj-menu-confirm oj-new-project"
-            role="dialog"
-            aria-label={title}
-            onKeyDown={(event) => {
-                if (event.key !== 'Escape') return;
-                event.stopPropagation();
-                onCancel();
-            }}
-        >
-            {supported ? (
-                <>
-                    <p className="oj-menu-confirm__body">
-                        {saving
-                            ? 'Right now this song is only kept in this browser — it survives a reload, but not clearing site data, and it cannot follow you to another machine.'
-                            : 'A project is a folder on your computer. OpenJammer writes the song and the canvas into it every time you save.'}
-                    </p>
-                    <p className="oj-menu-confirm__body">
-                        Pick a folder you own and every {isTauri() ? 'save' : 'Ctrl+S'} writes both halves there — the song and the canvas.
-                    </p>
-                    <label className="oj-new-project__field">
-                        <span>Project name</span>
-                        <Input
-                            ref={inputRef}
-                            value={name}
-                            aria-label="Project name"
-                            onChange={(event) => setName(event.target.value)}
-                            onKeyDown={(event) => {
-                                if (event.key !== 'Enter') return;
-                                event.preventDefault();
-                                onCreate(name);
-                            }}
-                        />
-                    </label>
-                </>
-            ) : (
-                <p className="oj-menu-confirm__body">
-                    This browser can’t open folders (use Chrome or Edge). Your work stays in this browser; File ▸ Export Workflow… saves a copy.
-                </p>
-            )}
-            <div className="oj-menu-confirm__actions">
-                <Button ref={cancelRef} variant="secondary" data-autofocus="true" onClick={onCancel}>
-                    {supported ? 'Not now' : 'Close'}
-                </Button>
-                {supported && (
-                    <Button variant="primary" onClick={() => onCreate(name)}>
-                        Choose a folder…
-                    </Button>
-                )}
-            </div>
-        </Callout>
-    );
-}
-
 export function AppMenuBar() {
     const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -186,13 +74,6 @@ export function AppMenuBar() {
      * hands it back to the File trigger on close — never to `<body>`.
      */
     const [confirming, setConfirming] = useState<MenuConfirm | null>(null);
-    /*
-     * The New Project dialog's open state lives in a store slice, not in an
-     * event, so Ctrl+S / the palette / Safe Mode reach it by a CALL that cannot
-     * silently miss (UX-INV Q4). This bar is its one renderer.
-     */
-    const newProjectIntent = useNewProjectDialog((state) => state.intent);
-    const closeNewProject = useNewProjectDialog((state) => state.close);
     const menusRef = useRef<HTMLDivElement>(null);
     const confirmCancelRef = useRef<HTMLButtonElement>(null);
     useConfirmFocus(
@@ -202,9 +83,7 @@ export function AppMenuBar() {
     );
 
     const nodes = useGraphStore((s) => s.nodes);
-    const connections = useGraphStore((s) => s.connections);
     const clearGraph = useGraphStore((s) => s.clearGraph);
-    const loadGraph = useGraphStore((s) => s.loadGraph);
     const deleteSelected = useGraphStore((s) => s.deleteSelected);
 
     const zoom = useCanvasStore((s) => s.zoom);
@@ -219,17 +98,7 @@ export function AppMenuBar() {
         return binding ? keyComboToString(binding) : undefined;
     };
 
-    // Project state
-    const projectName = useProjectStore((s) => s.name);
-    const projectIsSupported = useProjectStore((s) => s.isSupported);
-    const recentProjects = useProjectStore((s) => s.recentProjects);
-    const isSaving = useProjectStore((s) => s.isSaving);
-    const createProject = useProjectStore((s) => s.createProject);
-    const openProject = useProjectStore((s) => s.openProject);
-    const openRecentProject = useProjectStore((s) => s.openRecentProject);
-    const saveProject = useProjectStore((s) => s.saveProject);
-    const closeProject = useProjectStore((s) => s.closeProject);
-    // The desktop app on the core (`?core=1&desktop=1`): a project is a folder
+    // The desktop app: a project is a folder
     // the app serves with `oj serve`, chosen in the system's folder chooser.
     const desktopCore = inDesktopCore();
     // The engine in the page (`?core=web`): its projects are the page's own, saved as they are edited.
@@ -241,9 +110,8 @@ export function AppMenuBar() {
     const desktopOldSong = useDesktopOldSong((s) => s.waiting);
     const webExamples = useWebProject((s) => s.examples);
     const askProject = askDesktopProjectOrSay;
-    // On the core (browser or desktop) the File menu imports old projects into
-    // the served patch and exports the patch as a core project folder.
-    const coreMode = isCoreMode();
+    // The File menu imports old projects into the served patch and exports the
+    // patch as a core project folder.
     const importReportName = useImportReport((s) => s.report?.name ?? null);
     const closeImportReport = useImportReport((s) => s.close);
     const relinkOpen = useCoreRelink((s) => s.open);
@@ -266,14 +134,11 @@ export function AppMenuBar() {
     // click's gesture: have its module in hand before the click. A head start
     // that fails is no error yet: the export imports it again, and says so.
     useEffect(() => {
-        if (coreMode && !desktopCore) void import('../../core/coreExport').catch(() => {});
-    }, [coreMode, desktopCore]);
+        if (!desktopCore) void import('../../core/coreExport').catch(() => {});
+    }, [desktopCore]);
 
-    // Continuous sources (loopers). The transport GESTURE plays the song when one
-    // exists, so this stays reachable here — consolidating the gesture must never
-    // cost the capability.
-    const isGloballyPaused = useTransportStore((s) => s.isGloballyPaused);
-    // On the core each looper holds itself: the label says whether one is held now.
+    // Loopers. The transport GESTURE plays the song when one exists, so this
+    // stays reachable here. Each looper holds itself: the label says whether one is held now.
     const coreLoopers = useLoopers();
     const pauseCoreLoopers = useCallback(() => {
         const session = useCoreRuntime.getState().binding?.session;
@@ -283,7 +148,7 @@ export function AppMenuBar() {
         });
     }, []);
 
-    // Export the served patch as a core project folder (core mode).
+    // Export the served patch as a core project folder.
     const exportCore = useCallback(async () => {
         try {
             // What a plugin holds beyond its parameters is in the patch only once
@@ -351,30 +216,6 @@ export function AppMenuBar() {
         return () => void once();
     }, [exportCore]);
 
-    // Export workflow
-    const handleExport = useCallback(async () => {
-        try {
-            // Capture each hosted plugin's opaque state into node.data first (the
-            // oj.state save half) so the export persists it and a reopen restores the
-            // plugin. No-op on the browser tier; non-fatal if the engine declines.
-            await getExecutor().capturePluginStates();
-            // Persist the timeline alongside the graph (FROZEN-1): a reopened export
-            // keeps its whole arrangement.
-            const arr = useArrangementStore.getState().arrangement;
-            const workflow = exportWorkflow(
-                nodes,
-                connections,
-                'OpenJammer Workflow',
-                arr ? arrangementForExport(arr) : undefined,
-            );
-            downloadWorkflow(workflow);
-            toast.success('Workflow exported');
-        } catch (err) {
-            console.error('Failed to export workflow:', err);
-            toast.error(`Failed to export workflow: ${(err as Error).message}`);
-        }
-    }, [nodes, connections]);
-
     // Import workflow
     const handleImport = useCallback(() => {
         fileInputRef.current?.click();
@@ -399,44 +240,27 @@ export function AppMenuBar() {
         const file = e.target.files?.[0];
         if (!file) return;
 
-        if (coreMode) {
-            // An old workflow or project file, read into the served patch as one
-            // step of undo; the report says what came and what could not.
-            e.target.value = '';
-            const binding = useCoreRuntime.getState().binding;
-            if (!binding || binding.session.status !== 'live') {
-                toast.error('The engine is not connected yet. Import again once it plays.');
-                return;
-            }
-            try {
-                const [{ importIntoCore }, text] = await Promise.all([import('../../core/coreImport'), file.text()]);
-                const report = await importIntoCore(binding, text);
-                await binding.idle();
-                // Bring what came into view, with what was there.
-                const bounds = useGraphStore.getState().getNodesBounds();
-                if (bounds) useCanvasStore.getState().fitToNodes(bounds, window.innerWidth, window.innerHeight);
-                useImportReport.getState().show(report);
-            } catch (err) {
-                console.error('Failed to import the project:', err);
-                toast.error(`${file.name} could not be imported`, { description: (err as Error).message });
-            }
+        // An old workflow or project file, read into the served patch as one
+        // step of undo; the report says what came and what could not.
+        e.target.value = '';
+        const binding = useCoreRuntime.getState().binding;
+        if (!binding || binding.session.status !== 'live') {
+            toast.error('The engine is not connected yet. Import again once it plays.');
             return;
         }
-
         try {
-            const workflow = await loadWorkflowFromFile(file);
-            const { nodes: importedNodes, connections: importedConnections, arrangement } =
-                importWorkflow(workflow);
-            loadGraph(importedNodes, importedConnections);
-            // Hydrate the timeline (or clear it when the import has none) — FROZEN-1.
-            useArrangementStore.getState().setArrangement(readArrangement(arrangement) ?? null);
+            const [{ importIntoCore }, text] = await Promise.all([import('../../core/coreImport'), file.text()]);
+            const report = await importIntoCore(binding, text);
+            await binding.idle();
+            // Bring what came into view, with what was there.
+            const bounds = useGraphStore.getState().getNodesBounds();
+            if (bounds) useCanvasStore.getState().fitToNodes(bounds, window.innerWidth, window.innerHeight);
+            useImportReport.getState().show(report);
         } catch (err) {
-            console.error('Failed to import workflow:', err);
-            toast.error('Failed to import workflow. Please check the file format.');
+            console.error('Failed to import the project:', err);
+            toast.error(`${file.name} could not be imported`, { description: (err as Error).message });
         }
-
-        e.target.value = '';
-    }, [coreMode, loadGraph]);
+    }, []);
 
     // New Canvas — the project-less workflow: just clears the canvas.
     const handleNew = useCallback(() => {
@@ -462,170 +286,8 @@ export function AppMenuBar() {
         });
     }, [nodes.size, clearGraph, resetView]);
 
-    /*
-     * Project handlers.
-     *
-     * The New Project flow is the ONE place a project folder is created, and it
-     * is reached by a direct call (`requestNewProject`) from File ▸ New
-     * Project…, from Ctrl+S with nowhere to save, from the Ctrl+K palette and
-     * from Safe Mode. It used to be an `openjammer:new-project` event that
-     * nothing anywhere subscribed to (UX-INV Q4).
-     *
-     * The dialog asks for the name BEFORE the folder picker, because the picker
-     * has to be the last thing before the OS dialog opens (it must be a direct
-     * user gesture) and because a native `prompt()` mid-flow is the thing
-     * HA-15 is about.
-     */
-    const runNewProject = useCallback(async (intent: NewProjectIntent, name: string) => {
-        try {
-            // The click that dismissed the dialog IS the user gesture the folder
-            // picker needs, so nothing is lost against the old flow.
-            await createProject({
-                name,
-                confirmOverwrite: (folderName) => new Promise<boolean>((resolve) => {
-                    setConfirming({
-                        id: `overwrite-${folderName}`,
-                        tone: 'danger',
-                        title: 'That folder already has a project',
-                        body: `“${folderName}” already contains an OpenJammer project. Creating a new one there overwrites it.`,
-                        confirmLabel: 'Overwrite it',
-                        confirmVariant: 'danger',
-                        onConfirm: () => resolve(true),
-                        onCancel: () => resolve(false),
-                    });
-                }),
-            });
-            if (intent === 'save-current') {
-                // Ctrl+S asked to SAVE. Clearing the canvas here is the trap the
-                // investigation flagged: the same handler that starts a fresh
-                // project must not be the one that answers "save this". Both
-                // halves are kept, and both are written.
-                await saveProject(collectSaveData());
-                toast.success('Project saved');
-            } else {
-                /*
-                 * A new project is a new DOCUMENT, and the document is two
-                 * halves. Clearing only the canvas left the previous song
-                 * loaded — it followed the player into the brand-new folder,
-                 * was written there by the next Ctrl+S, and came back on every
-                 * clean boot now that a clean boot restores the song. So the
-                 * song goes with the canvas, and the backup that would resurrect
-                 * it goes too.
-                 */
-                clearGraph();
-                useArrangementStore.getState().setArrangement(null);
-                clearEmergencyBackup();
-                resetView();
-            }
-        } catch (err) {
-            if ((err as Error).message !== 'Cancelled' &&
-                (err as Error).message !== 'Cancelled - folder already contains a project' &&
-                (err as DOMException).name !== 'AbortError') {
-                console.error('Failed to create project:', err);
-                toast.error(`Failed to create project: ${(err as Error).message}`);
-            }
-        }
-    }, [createProject, saveProject, clearGraph, resetView]);
-
-    // In the desktop app on the core this asks the app (`requestNewProject`).
-    const handleNewProject = useCallback(() => requestNewProject('new'), []);
-
-    const handleOpenProject = useCallback(async () => {
-        if (desktopCore) {
-            askProject('open');
-            return;
-        }
-        if (!projectIsSupported) {
-            toast.error('File System Access API is not supported in this browser. Use Chrome or Edge for local project folders.');
-            return;
-        }
-
-        try {
-            const { manifest } = await openProject();
-            // Load graph from manifest if it exists
-            if (manifest.graph?.nodes && manifest.graph?.edges) {
-                // Convert to expected format
-                const importedNodes = manifest.graph.nodes as Parameters<typeof loadGraph>[0];
-                const importedConnections = manifest.graph.edges as Parameters<typeof loadGraph>[1];
-                loadGraph(importedNodes, importedConnections);
-            } else {
-                clearGraph();
-            }
-            // Hydrate the timeline from the project (or clear it when absent) — FROZEN-1.
-            useArrangementStore.getState().setArrangement(readArrangement(manifest.arrangement) ?? null);
-            resetView();
-        } catch (err) {
-            if ((err as DOMException).name !== 'AbortError') {
-                const message = (err as Error).message;
-                // Offer to create a new project if folder is empty
-                if (message.includes('No project.openjammer found')) {
-                    setConfirming({
-                        id: 'create-project-here',
-                        tone: 'info',
-                        title: 'No project in that folder',
-                        body: 'That folder has no OpenJammer project in it. Create a new one there instead? Your canvas and song are cleared for it.',
-                        confirmLabel: 'Create project',
-                        confirmVariant: 'primary',
-                        // Straight into the create — the player already answered
-                        // the only question the name dialog would ask, and this
-                        // click IS the user gesture the folder picker needs. One
-                        // intent must not cost three dialogs in a row.
-                        onConfirm: () => { void runNewProject('new', 'Untitled song'); },
-                    });
-                } else {
-                    console.error('Failed to open project:', err);
-                    toast.error(`Failed to open project: ${message}`);
-                }
-            }
-        }
-    }, [desktopCore, askProject, projectIsSupported, openProject, loadGraph, clearGraph, resetView, runNewProject]);
-
-    const handleSaveProject = useCallback(async () => {
-        // On the core the engine writes the patch; Save must not write its projection into a project.
-        if (engineKeepsThePatch()) return;
-        if (!projectName) {
-            // Nowhere to save yet — ask for a home, then write THIS song into it.
-            requestNewProject('save-current');
-            return;
-        }
-
-        try {
-            await saveProject(collectSaveData());
-            toast.success('Project saved');
-        } catch (err) {
-            console.error('Failed to save project:', err);
-            toast.error(`Failed to save project: ${(err as Error).message}`);
-        }
-    }, [projectName, saveProject]);
-
-    const handleCloseProject = useCallback(() => {
-        // The desktop app on the core always serves a project: closing one goes
-        // back to the default project.
-        if (desktopCore) {
-            askProject('default');
-            return;
-        }
-        closeProject();
-    }, [desktopCore, askProject, closeProject]);
-
-    const handleOpenRecentProject = useCallback(async (project: typeof recentProjects[0]) => {
-        try {
-            const { manifest } = await openRecentProject(project);
-            if (manifest.graph?.nodes && manifest.graph?.edges) {
-                const importedNodes = manifest.graph.nodes as Parameters<typeof loadGraph>[0];
-                const importedConnections = manifest.graph.edges as Parameters<typeof loadGraph>[1];
-                loadGraph(importedNodes, importedConnections);
-            } else {
-                clearGraph();
-            }
-            // Hydrate the timeline from the project (or clear it when absent) — FROZEN-1.
-            useArrangementStore.getState().setArrangement(readArrangement(manifest.arrangement) ?? null);
-            resetView();
-        } catch (err) {
-            console.error('Failed to open recent project:', err);
-            toast.error(`Failed to open project: ${(err as Error).message}`);
-        }
-    }, [openRecentProject, loadGraph, clearGraph, resetView]);
+    // In the desktop app this asks the app (`requestNewProject`).
+    const handleNewProject = useCallback(() => requestNewProject(), []);
 
     // Zoom controls
     const handleZoomIn = useCallback(() => zoomTo(zoom * 1.2), [zoom, zoomTo]);
@@ -635,15 +297,6 @@ export function AppMenuBar() {
     // Detect platform for shortcut display
     const isMac = typeof navigator !== 'undefined' && navigator.platform.toUpperCase().indexOf('MAC') >= 0;
     const cmdKey = isMac ? '⌘' : 'Ctrl';
-
-    // Build recent projects submenu
-    const recentProjectsItems: MenuItemOrSeparator[] = recentProjects.length > 0
-        ? recentProjects.map((project) => ({
-            id: `recent-${project.handleKey}`,
-            label: project.name,
-            onClick: () => handleOpenRecentProject(project),
-        }))
-        : [{ id: 'no-recent', label: '(No recent projects)', disabled: true, onClick: () => {} }];
 
     // The desktop app's recent projects on the core: those it served, not the one it serves now.
     const desktopRecentItems: MenuItemOrSeparator[] = (() => {
@@ -720,7 +373,7 @@ export function AppMenuBar() {
                 id: 'open-project',
                 label: 'Open Project Folder...',
                 shortcut: `${cmdKey}+Shift+O`,
-                onClick: handleOpenProject,
+                onClick: () => askProject('open'),
             },
             {
                 id: 'open-default-project',
@@ -730,7 +383,8 @@ export function AppMenuBar() {
             ...(desktopCanClose ? [{
                 id: 'close-project',
                 label: 'Close Project',
-                onClick: handleCloseProject,
+                // Closing goes back to the default project: the app always serves one.
+                onClick: () => askProject('default'),
             }] : []),
             { type: 'separator' as const },
             {
@@ -744,21 +398,6 @@ export function AppMenuBar() {
                 onClick: handleImportDesktopOldSong,
             }] : []),
         ] as MenuItemOrSeparator[] : []),
-        // Project section (Chrome/Edge only)
-        ...(projectIsSupported && !desktopCore ? [
-            {
-                id: 'new-project',
-                label: 'New Project...',
-                shortcut: `${cmdKey}+Shift+N`,
-                onClick: handleNewProject,
-            },
-            {
-                id: 'open-project',
-                label: 'Open Project Folder...',
-                shortcut: `${cmdKey}+Shift+O`,
-                onClick: handleOpenProject,
-            },
-        ] as MenuItemOrSeparator[] : []),
         /*
          * Save is ALWAYS here. It used to render only once a project folder was
          * already open, so the first-run File menu had no Save in it at all and
@@ -769,26 +408,10 @@ export function AppMenuBar() {
          */
         {
             id: 'save-project',
-            label: isSaving ? 'Saving...' : 'Save Project',
+            label: 'Save Project',
             shortcut: `${cmdKey}+S`,
-            disabled: isSaving,
-            onClick: handleSaveProject,
+            onClick: saveProjectNow,
         },
-        ...(projectName && !desktopCore ? [
-            {
-                id: 'close-project',
-                label: 'Close Project',
-                onClick: handleCloseProject,
-            },
-        ] as MenuItemOrSeparator[] : []),
-        ...(projectIsSupported && !desktopCore ? [
-            { type: 'separator' as const },
-            {
-                id: 'recent-projects',
-                label: 'Recent Projects',
-                submenu: recentProjectsItems,
-            },
-        ] as MenuItemOrSeparator[] : []),
         { type: 'separator' as const },
         // File-based workflow (project-less): new canvas, import/export workflow JSON
         {
@@ -806,11 +429,11 @@ export function AppMenuBar() {
             // browser, which was already false — `file.save` never reached the
             // exporter — and is now doubly so: Ctrl+S has its own honest answer.
             id: 'export',
-            label: coreMode ? 'Export Patch Folder...' : 'Export Workflow...',
-            onClick: coreMode ? handleExportCore : handleExport,
+            label: 'Export Patch Folder...',
+            onClick: handleExportCore,
         },
         // Samples the served patch plays whose bytes are not beside it.
-        ...(coreMode && missingSamples > 0 ? [{
+        ...(missingSamples > 0 ? [{
             id: 'relink-samples',
             label: `Find Missing Samples (${missingSamples})...`,
             onClick: () => useCoreRelink.getState().show(),
@@ -845,12 +468,13 @@ export function AppMenuBar() {
     }, []);
 
     const viewMenuItems: MenuItemOrSeparator[] = [
-        // On the core the library is the project's samples, opened over the canvas.
-        ...(coreMode ? [{
+        // The library is the project's samples, opened over the canvas.
+        {
             id: 'core-library',
             label: 'Library',
             onClick: () => useCoreLibraryPanel.getState().toggle(),
-        }, { type: 'separator' as const }] : []),
+        },
+        { type: 'separator' },
         {
             id: 'zoom-in',
             label: 'Zoom In',
@@ -880,13 +504,9 @@ export function AppMenuBar() {
             id: 'pause-continuous',
             // Space plays the SONG when one exists, so the looper hold needs its
             // own door. Named for what it does, not for what it used to be bound to.
-            label: (coreMode ? coreLoopers.held > 0 : isGloballyPaused) ? 'Resume loopers' : 'Pause loopers',
-            ...(coreMode ? { disabled: coreLoopers.count === 0 } : {}),
-            onClick: coreMode ? pauseCoreLoopers : () => {
-                const transport = useTransportStore.getState();
-                if (transport.isGloballyPaused) transport.resume();
-                else transport.pause();
-            },
+            label: coreLoopers.held > 0 ? 'Resume loopers' : 'Pause loopers',
+            disabled: coreLoopers.count === 0,
+            onClick: pauseCoreLoopers,
         },
         { type: 'separator' },
         {
@@ -902,22 +522,6 @@ export function AppMenuBar() {
             <DropdownMenu label="File" items={fileMenuItems} />
             <DropdownMenu label="Edit" items={editMenuItems} />
             <DropdownMenu label="View" items={viewMenuItems} />
-
-            {newProjectIntent && (
-                <NewProjectDialog
-                    intent={newProjectIntent}
-                    supported={projectIsSupported}
-                    // Back to whatever asked — the File trigger, the pill, a
-                    // palette row — and only to the File trigger when that
-                    // control is gone. Focus never falls to `<body>`.
-                    restoreTo={() => newProjectInvoker() ?? menusRef.current?.querySelector<HTMLElement>('.dropdown-trigger') ?? null}
-                    onCancel={closeNewProject}
-                    onCreate={(name) => {
-                        closeNewProject();
-                        void runNewProject(newProjectIntent, name);
-                    }}
-                />
-            )}
 
             {confirming && (
                 <Callout
@@ -962,7 +566,7 @@ export function AppMenuBar() {
             {importReportName !== null && (
                 <LazyDialog dialog={importReportDialog} title={`Imported ${importReportName}`} onClose={closeImportReport} />
             )}
-            {coreMode && relinkOpen && (
+            {relinkOpen && (
                 <LazyDialog dialog={coreRelinkDialog} title="Missing samples" onClose={closeRelink} />
             )}
 
@@ -970,7 +574,7 @@ export function AppMenuBar() {
             <input
                 ref={fileInputRef}
                 type="file"
-                accept={coreMode ? '.json,.openjammer' : '.json'}
+                accept=".json,.openjammer"
                 onChange={handleFileChange}
                 className="file-input-hidden"
             />

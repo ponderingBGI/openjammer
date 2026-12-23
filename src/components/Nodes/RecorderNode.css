@@ -48,13 +48,6 @@
     color: var(--danger-ink);
 }
 
-/* The incoming level, on the card surface so its idle tracks are legible. */
-.recorder-level {
-    display: flex;
-    justify-content: center;
-    margin-top: -2px;
-}
-
 .recorder-arm.oj-btn {
     justify-content: center;
     width: 100%;
@@ -87,13 +80,4 @@
     align-items: center;
     padding: 0 var(--space-xs);
     color: var(--success-ink);
-}
-
-.recorder-hint {
-    margin: 0;
-    font-family: var(--font-sans);
-    font-size: var(--text-sm);
-    line-height: 1.35;
-    color: var(--text-muted);
-    text-align: center;
 }

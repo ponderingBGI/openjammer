@@ -13,20 +13,15 @@ import { useEffect, useRef, useState } from 'react';
 import { Chip, IconButton } from '@openjammer/oj-ui';
 import { AppMenuBar } from './AppMenuBar';
 import { Breadcrumbs } from '../Toolbar/Breadcrumbs';
-import { LatencyChip } from './LatencyChip';
 import { CoreAudioChip } from '../CoreStatus/CoreAudioChip';
-import { inWebCore, isCoreMode } from '../../core/coreSwitch';
 import { WebProjectBar } from '../CoreStatus/WebProjectBar';
 import { releaseChromeFocus } from './chromeFocus';
-import { EngineHealthPill } from '../EngineHealth/EngineHealthPill';
 import { CollabControl } from '../Collab/CollabControl';
 import { useHistoryStore } from '../../store/historyStore';
 import { useGraphStore } from '../../store/graphStore';
 import { resolveNodeDefinition } from '../../engine/registry';
 import { describeHistoryEntry } from '../../a11y/historyPhrase';
-import { useProjectStore } from '../../store/projectStore';
 import { useOnlineStatus } from '../../hooks/usePWA';
-import { useAnotherStudioOpen } from './studioPresence';
 import { HINTS } from '../../hints';
 import './Topbar.css';
 
@@ -64,7 +59,7 @@ function nodeName(nodeId: string): string | undefined {
     return node ? resolveNodeDefinition(node).name : undefined;
 }
 
-export function Topbar({ onOpenSettings }: { onOpenSettings: () => void }) {
+export function Topbar() {
     // The UNIFIED history — undo here reaches the graph and the timeline alike,
     // which is what a player means by "take that back".
     const canUndo = useHistoryStore((state) => state.cursor > 0);
@@ -77,7 +72,6 @@ export function Topbar({ onOpenSettings }: { onOpenSettings: () => void }) {
     const redoEntry = useHistoryStore((state) => state.entries[state.cursor]);
     const undoLabel = undoEntry ? `Undo ${describeHistoryEntry(undoEntry, nodeName).name}` : 'Undo';
     const redoLabel = redoEntry ? `Redo ${describeHistoryEntry(redoEntry, nodeName).name}` : 'Redo';
-    const projectName = useProjectStore((state) => state.name);
     const isOnline = useOnlineStatus();
     /*
      * The sentence that matters most to a performer on a stage with no Wi-Fi —
@@ -87,15 +81,6 @@ export function Topbar({ onOpenSettings }: { onOpenSettings: () => void }) {
      * has been told, so it shrinks back to the one word and stops costing width
      * in the status cluster.
      */
-    /*
-     * Two tabs, one origin-wide `localStorage`, last writer wins — and since a
-     * clean boot restores the song from that store, the loser's SONG is what is
-     * destroyed. Leader election is the fix and is not here; being told is the
-     * part that cannot wait, because "my song vanished" with no word is a
-     * failure a performer cannot even report.
-     */
-    const anotherStudioOpen = useAnotherStudioOpen();
-    const webCore = inWebCore();
 
     const offlineToldRef = useRef(false);
     const [offlineTold, setOfflineTold] = useState(false);
@@ -137,26 +122,11 @@ export function Topbar({ onOpenSettings }: { onOpenSettings: () => void }) {
                     onClick={() => useHistoryStore.getState().redo()}
                 />
 
-                {isCoreMode() ? (
-                    <CoreAudioChip />
-                ) : (
-                    <>
-                        <EngineHealthPill />
-                        <LatencyChip onOpenSettings={onOpenSettings} />
-                    </>
-                )}
+                <span className="oj-topbar__rule oj-topbar__history" aria-hidden="true" />
+
+                <CoreAudioChip />
                 {/* The engine in the page keeps its own projects, and says so itself. */}
                 <WebProjectBar />
-                {projectName && !webCore && (
-                    <Chip hint={HINTS.project} className="oj-topbar__project oj-topbar__near">
-                        {projectName}
-                    </Chip>
-                )}
-                {anotherStudioOpen && !webCore && (
-                    <Chip tone="warning" hint={HINTS.secondTab}>
-                        2nd tab open
-                    </Chip>
-                )}
                 {!isOnline && (
                     <Chip tone="warning" hint={HINTS.offline}>
                         {offlineFirstTime ? 'Offline — everything still works' : 'Offline'}

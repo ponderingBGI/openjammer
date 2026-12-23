@@ -24,7 +24,6 @@ import { CoreSession } from '../CoreSession';
 import { PictureFeed } from '../corePictureFeed';
 import { jobsOf, type JobEnd } from '../coreJobs';
 import { failureKind, failureOf, failureReason, generatorOf, grantCommand } from '../corePictures';
-import { _resetCoreModeForTests } from '../coreSwitch';
 import { docFromLines, type CoreDoc } from '../protocol';
 import { startImagesStandIn, type StandIn } from './imagesStandIn';
 import { NodeSocket } from './nodeSocket';
@@ -77,7 +76,6 @@ describe.skipIf(SKIP)('pictures on a served patch', () => {
     }
 
     beforeAll(async () => {
-        _resetCoreModeForTests(true);
         standIn = await startImagesStandIn({ delayMs: 900 });
         dir = mkdtempSync(join(tmpdir(), 'oj-pictures-'));
         const home = join(dir, 'home');
@@ -124,7 +122,6 @@ describe.skipIf(SKIP)('pictures on a served patch', () => {
         binding?.detach();
         engine?.kill();
         await standIn?.close();
-        _resetCoreModeForTests(undefined);
         if (dir) rmSync(dir, { recursive: true, force: true });
     });
 

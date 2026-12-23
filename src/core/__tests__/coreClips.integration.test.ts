@@ -19,7 +19,6 @@ import { dropSoundOnTrack, useArrangementStore } from '../../store/arrangementSt
 import { useHistoryStore } from '../../store/historyStore';
 import { attachCoreGraph, type CoreGraphBinding } from '../coreGraph';
 import { CoreSession } from '../CoreSession';
-import { _resetCoreModeForTests } from '../coreSwitch';
 import { docFromLines } from '../protocol';
 import { readWav, writeWav } from '../coreSamples';
 import { sha256Hex } from '../coreLive';
@@ -58,7 +57,6 @@ describe.skipIf(SKIP)('clip gain, fades and sound files on a served patch', () =
     const clip = () => arrangement()?.tracks[0]?.clips[0];
 
     beforeAll(async () => {
-        _resetCoreModeForTests(true);
         useArrangementStore.getState().setArrangement(null);
         dir = mkdtempSync(join(tmpdir(), 'oj-clips-'));
         patchFile = join(dir, 'clips.oj');
@@ -94,7 +92,6 @@ describe.skipIf(SKIP)('clip gain, fades and sound files on a served patch', () =
         binding?.detach();
         engine?.kill();
         await wait(200);
-        _resetCoreModeForTests(undefined);
         if (dir) rmSync(dir, { recursive: true, force: true });
     });
 

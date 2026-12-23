@@ -24,7 +24,6 @@ const VERSION_FILES = [
   { path: 'Cargo.toml', re: /^version\s*=\s*"([^"]*)"/m },
   { path: 'package.json', re: /"version"\s*:\s*"([^"]*)"/ },
   { path: 'src-tauri/tauri.conf.json', re: /"version"\s*:\s*"([^"]*)"/ },
-  { path: 'packages/oj-protocol-ts/package.json', re: /"version"\s*:\s*"([^"]*)"/ },
 ];
 
 function tagName(release: ReleaseLike): string {

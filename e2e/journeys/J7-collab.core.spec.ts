@@ -12,7 +12,8 @@ import { activateCore, askEngine, needsPageCore } from './coreSupport';
 needsPageCore();
 
 async function newAppContext(browser: Browser): Promise<{ context: BrowserContext; page: Page }> {
-    const context = await browser.newContext({ baseURL: 'http://localhost:4173' });
+    // The suite's own server, wherever the config put it.
+    const context = await browser.newContext({ baseURL: test.info().project.use.baseURL });
     return { context, page: await context.newPage() };
 }
 

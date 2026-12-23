@@ -1,1 +1,0 @@
-export { MIDIIntegration } from './MIDIIntegration';

@@ -34,7 +34,7 @@ export interface DiagnosticSnapshot {
     version: string;
     /** Release channel derived from the build flags. */
     channel: 'dev' | 'canary' | 'stable';
-    /** Selected audio transport (`VITE_OJ_EXECUTOR`), or `(auto)`. */
+    /** What `VITE_OJ_EXECUTOR` says, or `(auto)`. It chooses nothing. */
     executor: string;
     /** Whether the page is cross-origin isolated (SharedArrayBuffer fast path). */
     crossOriginIsolated: boolean;

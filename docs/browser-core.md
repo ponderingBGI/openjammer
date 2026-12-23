@@ -109,7 +109,7 @@ Not in this step: a sound file dropped on a track (no song until step 6).
 
 **For step 8 (default).** Opening a project merges its log; with a long song log the `s ` lines are replayed each open, so shortening the log (start at the oldest kept version) matters more once the page is the default. The old engine's browser export (`browserExport.ts`, 24-bit WAV only) is what `?core=1`-less pages still use; making `?core=web` the default makes this export the browser's, and the old one can go with the old engine (plan C2, C3). The e2e spec runs in Chromium only.
 
-## The eighth step (this pull request)
+## The eighth step
 
 **Default.** A browser page with no `?core=` runs the engine in the page when its build holds it: `vite.config.ts` says at build time whether `public/core-web` was staged (`__OJ_CORE_WEB_STAGED__`), and `coreSwitch.ts` reads it synchronously. A build without it (Vercel's own Git builds until `deploy-web.yml` deploys) keeps the old engine, so no visitor gets a dead page. `?core=web` and `?core=1` are as before; the desktop app (its webview globals) keeps the old engine by default; `?core=old` is the one way back while the old engine exists, shown nowhere.
 
@@ -120,6 +120,10 @@ Not in this step: a sound file dropped on a track (no song until step 6).
 **Gaps the journeys found, closed.** A note drawn or clicked in the piano roll is heard: the page sends `note <track> on|off` to the track's `timeline.track`, which the engine sounds on the track's instrument and never records. A press on the paused pill goes back to where play started, as Space does in the arrangement. E on a track's `timeline.track` node opens the arrangement. Paper Sketch on the core moves the cutoff of a filter on the chords' strip (`<track>-filter.cutoff`, made with the track); a lane naming a control the patch lacks shows its curve, a `No target` pill and its picker. In a page the Browser offers no scan, Re-scan or Installed tab, and Record says Stop recording once the engine's transport rolls.
 
 **Left.** Shortening the log on open (start at the oldest kept version): the version offsets, the stamps the log merges and the spill all move with it, more than this step. The old engine, its browser export (`browserExport.ts`, still `?core=old`'s) and its specs go together later (plan C2, C3).
+
+## The old engine leaves the interface (C1)
+
+A page decides only between the engine in the page and one on the computer (`coreSwitch.ts`): `?core=1` is an engine behind a door, the desktop app's page follows the app's engine, and anything else (no `?core=`, `?core=web`, and the old `?core=0` or `?core=old`) runs the engine in the page. `__OJ_CORE_WEB_STAGED__` is gone: a build without `public/core-web` opens a page whose engine cannot start, and says so (the page's project bar), rather than falling back. The old engine's specs, which opened `?core=old`, are deleted where a `*.core.spec.ts` covers them.
 
 ## Steps, each a pull request that leaves `canari` working
 

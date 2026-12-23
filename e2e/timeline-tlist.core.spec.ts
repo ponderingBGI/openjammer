@@ -13,31 +13,23 @@
  * the contract (pixel-lock, virtualization, the sky band), and `history()`
  * where the law is "one gesture, one undo".
  *
- * Three things are worth knowing before reading further.
+ * Two things are worth knowing before reading further.
  *
- * 1. THE ENGINE DOES NOT ANSWER HEADLESSLY. Chromium runs the real wasm
- *    worklet here, but no `TransportFrame` ever comes back, so the store
- *    honestly refuses to claim it is playing and raises "The audio engine did
- *    not acknowledge the transport command". That is correct product behaviour
- *    and a useless fixture, so every transport-dependent T-item installs
- *    `installEngineProbe` — the same worklet mirror `e2e/timeline-preview.spec.ts`
- *    has always used. Tests that do not touch the transport do not install it.
- *
- * 2. SOME T-ITEMS ARE NOT E2E ITEMS. T37/T40/T41/T42 are named in §11 as unit
+ * 1. SOME T-ITEMS ARE NOT E2E ITEMS. T37/T40/T41/T42 are named in §11 as unit
  *    gates over pure functions and token files, and T38 is J3, which already
  *    asserts verb-replay convergence and is §11's own "keep as the regression
  *    gate". Re-implementing them here would fork the gate, which is exactly
  *    what the covenant forbids. They are `test.skip` with the owning file
  *    named, and this lane's report verifies those owners are green.
  *
- * 3. GRIP GEOMETRY IS LOAD-BEARING. `clipGrabPoint` keeps every clip press
+ * 2. GRIP GEOMETRY IS LOAD-BEARING. `clipGrabPoint` keeps every clip press
  *    clear of the header column's `col-resize` grip (6px, `z-index: 20`), which
  *    otherwise silently swallows the press on any clip starting at tick 0. And
  *    every geometric assertion measures AFTER the surface's entry animation, via
  *    `settleField` — `surface-transition-in` scales the whole surface from
  *    1.015, so an early `getBoundingClientRect` is 1.5% short of the truth.
  *
- * 4. FOUR ITEMS WERE `test.fixme` OVER A REAL PRODUCT GAP, never over a flaky
+ * 3. FOUR ITEMS WERE `test.fixme` OVER A REAL PRODUCT GAP, never over a flaky
  *    harness: T19b (canvas `E` eaten by the note row), T27 (no shipped path
  *    calls `stop()` twice), T39 (no `touch-action`, so Chromium cancels every
  *    touch drag) and X5b (a pointer gesture on a note clears the inline roll's

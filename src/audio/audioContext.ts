@@ -1,12 +1,7 @@
 /**
- * AudioContext provider — the browser audio-context lifecycle, engine-agnostic.
- *
- * This is shared browser-audio infrastructure (NOT the legacy Web Audio engine,
- * which was deleted in U-DEDUP). The ojcore-wasm executor hosts its engine in an
- * `AudioWorklet` on this context, and the UI uses it for sample decoding, the
- * waveform editor, recorder WAV export, etc. It has no dependency on the deleted
- * Web Audio graph and no Tone.js — it is a thin wrapper over the platform
- * `AudioContext` plus latency diagnostics.
+ * The interface's own `AudioContext`: decoding samples and drawing waveforms.
+ * The engine does not play through it. In a page the engine has a context of
+ * its own (`core/web/webCore.ts`).
  */
 
 let audioContext: AudioContext | null = null;
@@ -24,11 +19,6 @@ export interface AudioContextConfig {
     /** When true, requests absolute-minimum latency (best for live USB interfaces). */
     lowLatencyMode?: boolean;
 }
-
-// Latency measurement no longer lives here. It is a backend concern, owned by the
-// active executor via `Executor.getLatency()` (see `audio/executor/latency.ts`):
-// the wasm tier reads this AudioContext, the native tier reads the cpal stream.
-// This module is now only the browser-context lifecycle + decode/waveform host.
 
 // ============================================================================
 // Audio Context Initialization

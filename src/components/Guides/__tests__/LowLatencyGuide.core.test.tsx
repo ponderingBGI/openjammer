@@ -5,23 +5,20 @@
  */
 
 import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { LowLatencyGuide } from '../LowLatencyGuide/LowLatencyGuide';
 import { lowLatencyDocsUrl } from '../LowLatencyGuide/docsLink';
 import { useLowLatencyGuide } from '../../../store/guideStore';
 import { CORE_AUDIO, connectAsPage, diagnosticEngine } from '../../../core/__tests__/diagnosticEngine';
-import { _resetCoreModeForTests } from '../../../core/coreSwitch';
 import { useCoreRuntime } from '../../../core/coreRuntime';
 import { getHintState, resetHints } from '@openjammer/oj-ui';
 import { readFileSync } from 'node:fs';
 import { HINTS } from '../../../hints';
 
-beforeEach(() => _resetCoreModeForTests(true));
 afterEach(() => {
     const guide = renderHook(() => useLowLatencyGuide()).result.current;
     act(() => guide.close());
     cleanup();
-    _resetCoreModeForTests(undefined);
     useCoreRuntime.setState({ binding: null, status: 'idle' });
     vi.unstubAllGlobals();
     vi.restoreAllMocks();

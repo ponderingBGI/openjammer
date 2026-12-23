@@ -12,9 +12,6 @@
  * and no ceiling, so a dial would have to invent a maximum and then lie about
  * the range under the player's hand. Bounded parameters get knobs (see
  * `AutoParamPanel`'s KNOB_LIMIT); unbounded ones get the mono scrubber.
- *
- * The kernel/lowering live in crates/ojcore/src/structural.rs (PrimitiveKind::
- * Multiply) and src/audio/ojgraph/emit.ts (the FACTOR_ACTIVE edge flag).
  */
 
 import { useCallback, useMemo } from 'react';

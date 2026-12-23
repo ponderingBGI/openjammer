@@ -8,8 +8,9 @@ import { DESKTOP_CAPABILITIES, BROWSER_CAPABILITIES } from '../../engine/capabil
 
 // Swap the active capability row per test (host-jailed desktop vs none browser).
 let caps = DESKTOP_CAPABILITIES;
-vi.mock('../../audio/executor', () => ({
-    getExecutor: () => ({ getCapabilities: () => caps }),
+vi.mock('../../engine/capabilities', async (importOriginal) => ({
+    ...(await importOriginal<typeof import('../../engine/capabilities')>()),
+    platformCapabilities: () => caps,
 }));
 
 import { useSandboxStore } from '../sandboxStore';

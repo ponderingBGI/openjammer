@@ -1,7 +1,7 @@
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { ArrangementSurface } from '../ArrangementSurface';
-import { useArrangementStore } from '../../../store/arrangementStore';
+import { setSongTransportDriver, useArrangementStore } from '../../../store/arrangementStore';
 import { buildPaperSketch } from '../../../song/songs/paperSketch';
 import { useEditingContextStore } from '../../../store/editingContextStore';
 import { useHistoryStore } from '../../../store/historyStore';
@@ -27,7 +27,17 @@ beforeAll(() => {
     vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null);
 });
 
-afterEach(cleanup);
+afterEach(() => {
+    cleanup();
+    setSongTransportDriver(null);
+});
+
+/** The song's transport on the core (`core/coreSong.ts`): what a seek asks of it. */
+function coreTransport() {
+    const seek = vi.fn();
+    setSongTransportDriver({ play: vi.fn(), pause: vi.fn(), seek, loop: vi.fn(), lacks: () => '' });
+    return seek;
+}
 
 function captureAnimationFrames() {
     const callbacks: FrameRequestCallback[] = [];
@@ -293,6 +303,7 @@ describe('ArrangementSurface', () => {
     });
 
     it('pins the remaining arrangement navigation and spatial-selection keys', () => {
+        const seek = coreTransport();
         useArrangementStore.getState().setArrangement(buildPaperSketch());
         useUiViewStore.getState().setSurface('arrangement');
         const { container } = render(<ArrangementSurface active songNodeId="song-1" />);
@@ -312,6 +323,7 @@ describe('ArrangementSurface', () => {
         act(() => { resolveKeydown(new KeyboardEvent('keydown', { key: 'ArrowRight', ctrlKey: true, altKey: true, shiftKey: true, bubbles: true })); });
         expect(useEditingContextStore.getState().viewports.arrangement.selection.clipIds.length).toBeGreaterThan(0);
         act(() => { resolveKeydown(new KeyboardEvent('keydown', { key: 'ArrowRight', ctrlKey: true, bubbles: true })); });
+        expect(seek).toHaveBeenCalledTimes(1);
         expect(useArrangementStore.getState().transportPending).toBe('seek');
     });
 
@@ -326,6 +338,7 @@ describe('ArrangementSurface', () => {
     });
 
     it('retains the ruler element for window-owned scrub moves after React clears currentTarget', () => {
+        const seek = coreTransport();
         useArrangementStore.getState().setArrangement(buildPaperSketch());
         HTMLElement.prototype.setPointerCapture = vi.fn();
         const { container } = render(<ArrangementSurface active songNodeId="song-1" />);
@@ -333,6 +346,7 @@ describe('ArrangementSurface', () => {
         ruler.getBoundingClientRect = () => ({ x: 200, y: 80, left: 200, top: 80, right: 1200, bottom: 120, width: 1000, height: 40, toJSON: () => ({}) });
         fireEvent.pointerDown(ruler, { button: 0, pointerId: 91, clientX: 260, clientY: 100 });
         expect(() => fireEvent.pointerMove(window, { pointerId: 91, clientX: 520, clientY: 100 })).not.toThrow();
+        expect(seek).toHaveBeenCalled();
         expect(useArrangementStore.getState().transportPending).toBe('seek');
         fireEvent.pointerUp(window, { pointerId: 91, clientX: 520, clientY: 100 });
         expect(useEditingContextStore.getState().snapIndicatorTick).toBeNull();

@@ -1,7 +1,6 @@
 // scripts/oj/__tests__/prereqs-ssot.test.ts — the anti-drift guard. The Debian
 // system-lib set in lib/prereqs.ts MUST equal the apt list CI installs in
 // .github/actions/setup-rust/action.yml, so `oj setup` and CI can never diverge.
-// (Same spirit as the ssot-set-equality doctor check.)
 
 import { test, expect } from 'bun:test';
 import { resolve } from 'node:path';

@@ -2,16 +2,14 @@
  * M0 — capability seam gate.
  *
  * Pins the ONE platform-capability descriptor every agent / code-node / auth /
- * learning consumer reads: the native (Tauri) executor must report the full
- * desktop row and the wasm (browser) executor the honest degraded subset. If
+ * learning consumer reads: inside the desktop app the full desktop row, in a
+ * page the honest degraded subset. If
  * either drifts, a platform silently gains/loses a feature — exactly what this
  * seam exists to prevent.
  */
 
 import { describe, it, expect } from 'vitest';
-import { BROWSER_CAPABILITIES, DESKTOP_CAPABILITIES, canHostJail } from '../capabilities';
-import { OjcoreNativeExecutor } from '../../audio/executor/OjcoreNativeExecutor';
-import { OjcoreWasmExecutor } from '../../audio/executor/OjcoreWasmExecutor';
+import { BROWSER_CAPABILITIES, DESKTOP_CAPABILITIES, canHostJail, platformCapabilities } from '../capabilities';
 
 describe('EngineCapabilities (M0 spine seam)', () => {
     it('desktop row is the full flagship set', () => {
@@ -34,12 +32,17 @@ describe('EngineCapabilities (M0 spine seam)', () => {
         });
     });
 
-    it('the native executor reports the full desktop row', () => {
-        expect(new OjcoreNativeExecutor().getCapabilities()).toEqual(DESKTOP_CAPABILITIES);
+    it('inside the desktop app the platform is the full desktop row', () => {
+        (window as unknown as { __TAURI__?: unknown }).__TAURI__ = {};
+        try {
+            expect(platformCapabilities()).toEqual(DESKTOP_CAPABILITIES);
+        } finally {
+            delete (window as unknown as { __TAURI__?: unknown }).__TAURI__;
+        }
     });
 
-    it('the wasm executor reports the degraded browser row', () => {
-        expect(new OjcoreWasmExecutor().getCapabilities()).toEqual(BROWSER_CAPABILITIES);
+    it('in a page the platform is the degraded browser row', () => {
+        expect(platformCapabilities()).toEqual(BROWSER_CAPABILITIES);
     });
 
     it('agent gating: desktop offers the agent, browser does not', () => {

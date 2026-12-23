@@ -13,7 +13,7 @@ pre-commit:
   parallel: true
   commands:
     # Affected-selection doctor: maps each staged path to a <2s check subset and
-    # auto-fixes drift (line-surgical version-sync, stale-doc routing, etc).
+    # auto-fixes drift (line-surgical version-sync).
     # `stage_fixed: true` re-stages whatever --fix modified so the commit is clean.
     doctor:
       run: bun scripts/oj/index.ts doctor --fix --from-files {staged_files}

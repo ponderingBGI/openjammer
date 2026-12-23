@@ -2,7 +2,6 @@
 
 import { act, cleanup, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { _resetCoreModeForTests } from '../../../core/coreSwitch';
 import { useCoreRuntime } from '../../../core/coreRuntime';
 import { useUiViewStore } from '../../../store/uiViewStore';
 import { applyChrome, chromeHidden, patchKey, showsTransport, recallSurface, rememberSurface, useSurfaceMemory, viewFromAddress } from '../surfaceMemory';
@@ -19,7 +18,6 @@ beforeEach(() => {
 
 afterEach(() => {
     cleanup();
-    _resetCoreModeForTests(undefined);
     useCoreRuntime.setState({ binding: null, hub: null, status: 'idle', engine: undefined });
     window.history.replaceState(null, '', '/');
     document.documentElement.classList.remove('oj-chromeless');
@@ -68,7 +66,6 @@ describe('the surface kept per patch', () => {
     });
 
     it('opens the kept surface once the patch is known, and keeps each later choice', () => {
-        _resetCoreModeForTests(true);
         rememberSurface('file:/a.oj', 'studio');
         useCoreRuntime.setState({ binding: {} as never, engine: { patch: '/a.oj' } as never });
         renderHook(() => useSurfaceMemory());
@@ -84,7 +81,6 @@ describe('the surface kept per patch', () => {
     });
 
     it('the address wins over what was kept, for the first patch', () => {
-        _resetCoreModeForTests(true);
         rememberSurface('file:/a.oj', 'arrangement');
         window.history.replaceState(null, '', '/?core=1&view=studio');
         useCoreRuntime.setState({ binding: {} as never, engine: { patch: '/a.oj' } as never });
@@ -92,14 +88,8 @@ describe('the surface kept per patch', () => {
         expect(useUiViewStore.getState().surface).toBe('studio');
     });
 
-    it('does nothing off the core, or before the engine is there', () => {
-        _resetCoreModeForTests(false);
+    it('does nothing before the engine is there', () => {
         rememberSurface('door', 'studio');
-        useCoreRuntime.setState({ binding: {} as never });
-        renderHook(() => useSurfaceMemory());
-        expect(useUiViewStore.getState().surface).toBe('canvas');
-        cleanup();
-        _resetCoreModeForTests(true);
         useCoreRuntime.setState({ binding: null });
         renderHook(() => useSurfaceMemory());
         expect(useUiViewStore.getState().surface).toBe('canvas');

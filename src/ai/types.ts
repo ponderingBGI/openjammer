@@ -10,7 +10,7 @@
  * DESIGN PRINCIPLES (from the project plan):
  * - The agent is an UNTRUSTED GENERATOR, never a trusted runner. It only ever
  *   EMITS {@link AgentToolCall}s — declarative descriptions of graph mutations
- *   or Faust authoring. NOTHING here executes arbitrary code; applying a tool
+ *   or of a node to write. NOTHING here executes arbitrary code; applying a tool
  *   call is centralized in {@link applyToolCall} in `./tools`.
  * - Every run is LIVE/REVERSIBLE: the session applies allowlisted graph verbs as
  *   they stream, records them through normal graph history, and the player can
@@ -21,11 +21,10 @@
  */
 
 import type { NodeType, PortDefinition, Position } from '../engine/types';
-import type { ParamDecl } from '../engine/manifest';
 import type { WorkflowPlan } from './plan';
 import type { Verb } from '../song/verbs';
 import type { TimelineOp } from '../song/ops';
-import type { Severity } from '@openjammer/oj-protocol';
+import type { Severity } from '../core/wire';
 
 // ============================================================================
 // Port summaries — the lean port shape the read tools relay to the agent
@@ -61,7 +60,7 @@ export function toPortSummary(p: PortDefinition): PortSummary {
  * The v1 tool surface. HARD-CUT scope (project plan):
  *   (a) GRAPH-MUTATION tools that emit the SAME graphStore verbs the UI uses
  *       (`addNode` / `addConnection` / `updateNodeData` — each reversible), and
- *   (b) DSP-NODE AUTHORING: generate Faust source and register an `ai-dsp` node,
+ *   (b) `write_node`: write a new kind for the core, in the desktop app,
  *   (c) READ / INTROSPECTION tools (M3): `get_graph` / `list_node_types` /
  *       `find_nodes` let the agent GROUND its plan in the live graph + registry
  *       before mutating. Reads are SIDE-EFFECT-FREE — their applied undo is a
@@ -77,8 +76,6 @@ export const AGENT_TOOL_NAMES = [
     'update_node_data',
     'add_connection',
     'remove_connection',
-    'author_dsp_node',
-    'author_code_node',
     // On the core, in the desktop app: a node written in kind.sig (`coreTools.ts`).
     'write_node',
     'get_graph',
@@ -144,61 +141,6 @@ export interface AddConnectionArgs {
 /** Arguments for `remove_connection`. */
 export interface RemoveConnectionArgs {
     connectionId: string;
-}
-
-/**
- * Arguments for `author_dsp_node`: the agent authored Faust source for a new
- * effect/DSP node. The Tauri backend (when libfaust is present) compiles it via
- * the `ojfaust` crate; otherwise the source is stored and a node definition is
- * registered for later compilation. Reversible by deleting the node.
- */
-export interface AuthorDspNodeArgs {
-    /** Human-readable node name (becomes the registered command title). */
-    name: string;
-    /** The Faust DSP source the agent wrote. */
-    faustSource: string;
-    /** Short description for the command palette / node tooltip. */
-    description?: string;
-    /** Whether the backend reported a successful compile (false when stored only). */
-    compiled?: boolean;
-    /** Number of audio inputs the DSP reports (from the compiler, if known). */
-    nIn?: number;
-    /** Number of audio outputs the DSP reports (from the compiler, if known). */
-    nOut?: number;
-    /**
-     * The REAL manifest params the native compile reported (M6), so the dynamic
-     * plugin carries them and `AutoParamPanel` renders the node's true controls.
-     * Optional + back-compat: absent when only source was stored.
-     */
-    params?: ParamDecl[];
-    /**
-     * The content-addressed wasm hash from the native author step (M6). When
-     * present the dynamic id is keyed `ai.wasm.<hash>`; absent → the
-     * `ai.dsp.<sourceHash>` source-keyed id (faust unavailable / browser).
-     */
-    wasmHash?: string;
-}
-
-/**
- * Arguments for `author_code_node` (M6): author a BRAND-NEW DSP code node from
- * `source` in language `lang` (defaults `'faust'`).
- *
- * The registrar invokes the native `author_wasm_node` command (Tauri) which
- * compiles `source` to a `.wasm` + a validated v1 manifest; in a browser / when
- * no Tauri is present it stores the source like `author_dsp_node` does today.
- * Either way the result is a FIRST-CLASS dynamic plugin (M5 dynamicRegistry)
- * carrying the node's REAL manifest params, so `AutoParamPanel` renders them.
- * Reversible by unregistering the node + the dynamic plugin.
- */
-export interface AuthorCodeNodeArgs {
-    /** Human-readable node name (becomes the registered command title). */
-    name: string;
-    /** The DSP source the agent wrote. */
-    source: string;
-    /** Source language; defaults to `'faust'`. */
-    lang?: string;
-    /** Short description for the command palette / node tooltip. */
-    description?: string;
 }
 
 /**
@@ -410,8 +352,6 @@ export type AgentToolCall =
     | { name: 'update_node_data'; args: UpdateNodeDataArgs }
     | { name: 'add_connection'; args: AddConnectionArgs }
     | { name: 'remove_connection'; args: RemoveConnectionArgs }
-    | { name: 'author_dsp_node'; args: AuthorDspNodeArgs }
-    | { name: 'author_code_node'; args: AuthorCodeNodeArgs }
     | { name: 'write_node'; args: WriteNodeArgs }
     | { name: 'get_graph'; args: GetGraphArgs }
     | { name: 'list_node_types'; args: ListNodeTypesArgs }
