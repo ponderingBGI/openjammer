@@ -25,6 +25,7 @@ To check numbers instead of sound, add a `ctl.probe` node, wire up to four value
 ```bash
 oj tell song.oj set lp.cutoff 800            # an op; answered with its undo and ok, or why and refused
 oj tell song.oj watch lfo.value --listen 1   # prints value lines for a second
+oj tell song.oj watch synth.audio --listen 1 # a stream: its peak, then its wave
 oj tell song.oj check                        # ok when the files on disk are what runs
 oj tell song.oj stop
 ```

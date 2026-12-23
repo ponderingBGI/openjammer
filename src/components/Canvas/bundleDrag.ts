@@ -32,6 +32,11 @@ export const useBundleDrag = create<BundleDragState>((set) => ({
     clear: () => set({ bundle: null, anchor: null, pointer: null }),
 }));
 
+/** Whether something let go on `target` was let go on open paper: on the canvas, and on no card. */
+export function isPaper(target: EventTarget | null): boolean {
+    return target instanceof Element && target.closest('.node-canvas') !== null && target.closest('[data-canvas-node-root]') === null;
+}
+
 /** The node card and the input under a screen point, by their store id and port id. */
 export function dropTargetAt(x: number, y: number): { node: string; port?: string } | null {
     const element = typeof document !== 'undefined' ? document.elementFromPoint(x, y) : null;

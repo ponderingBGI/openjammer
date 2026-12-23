@@ -27,7 +27,9 @@ cables, and an edit that asks for the dry sound as well gets both. A track's
 level moves from an output it now shares to a gain of its own.
 
 **Editing a cable.** A click on the rope chooses all its wires; Delete deletes
-them; dragging the rope to another node moves them there. Each is ONE edit of
+them; dragging the rope to another node moves them there, and letting it go on
+open paper takes them out. Where all of them end in one socket, as on a card at
+rest, that socket takes the whole cable too. Each is ONE edit of
 op lines (`unwire ...`, `wire ...`), asked for with `together`, so the engine
 takes all or, when it refuses one, the adapter takes the others back
 (`CoreSession.edit`). It is one step of undo and one guarded step for

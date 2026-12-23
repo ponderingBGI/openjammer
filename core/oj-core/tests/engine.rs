@@ -1276,3 +1276,142 @@ fn a_fired_trigger_outlives_an_edit_before_the_next_block() {
         assert_eq!(runner.heard, want, "{text}");
     }
 }
+
+#[test]
+fn a_tap_keeps_what_a_stream_carried_though_its_buffer_is_used_again() {
+    // Four gains in a row share two buffers: the first one's sound is gone
+    // from its buffer when the block ends.
+    let text = "node c const value=0.5\nnode a gain gain=0.5\nnode b gain gain=2\n\
+                node d gain gain=2\nnode o out\nwire c.audio -> a.audio\n\
+                wire a.audio -> b.audio\nwire b.audio -> d.audio\nwire d.audio -> o.audio";
+    let program = compile(&Patch::parse(text).unwrap(), &kinds()).unwrap();
+    let names = program.nodes.clone();
+    let node = |name: &str| names.iter().position(|n| n == name).unwrap() as u32;
+    let mut runner = Native {
+        kinds: program.kinds.clone(),
+        heard: Vec::new(),
+    };
+    let mut engine = Engine::new(program, 48_000.0, 128);
+    // The first ask starts it, so nothing was heard yet.
+    assert_eq!(engine.listen(node("a"), 0, false).unwrap().say(), "0");
+    let mut run = |engine: &mut Engine, blocks: usize| {
+        for _ in 0..blocks {
+            engine.block(&mut runner, 128);
+        }
+    };
+    run(&mut engine, 16);
+    let peak = |said: String| said.split(' ').next().unwrap().to_string();
+    let said = engine.listen(node("a"), 0, false).unwrap().say();
+    assert_eq!(said.split(' ').count(), 65);
+    assert_eq!(peak(said), "0.2500");
+    assert_eq!(peak(engine.listen(node("d"), 0, false).unwrap().say()), "0");
+    run(&mut engine, 16);
+    assert_eq!(
+        peak(engine.listen(node("d"), 0, false).unwrap().say()),
+        "1.0000"
+    );
+    assert_eq!(
+        peak(engine.listen(node("a"), 0, false).unwrap().say()),
+        "0.2500"
+    );
+    // One that nobody asks for in two seconds is let go, and starts again.
+    for _ in 0..3 {
+        run(&mut engine, 375);
+        assert_ne!(engine.listen(node("a"), 0, false).unwrap().say(), "0");
+    }
+    assert_eq!(engine.listen(node("d"), 0, false).unwrap().say(), "0");
+    // An output that is not a stream or events has none.
+    assert!(engine.listen(node("o"), 0, false).is_none());
+}
+
+#[test]
+fn a_steady_wave_stands_still_in_its_tap_and_is_the_same_run_step_by_step() {
+    struct Round(usize);
+    impl Runner for Round {
+        fn run(&mut self, step: &Step, io: &mut Io<'_>) {
+            if let Some(&slot) = step.outs.first() {
+                for s in io.stream_out(slot) {
+                    // Two parabolas, one up and one down: round like a sine.
+                    let x = (self.0 % 256) as f32 / 128.0;
+                    let x = if x > 1.0 { x - 2.0 } else { x };
+                    *s = 4.0 * x * (1.0 - x.abs()) * 0.8;
+                    self.0 += 1;
+                }
+            }
+        }
+    }
+    let program = || compile(&Patch::parse("node c const").unwrap(), &kinds()).unwrap();
+    let (mut whole, mut stepped) = (Round(0), Round(0));
+    let mut a = Engine::new(program(), 48_000.0, 100);
+    let mut b = Engine::new(program(), 48_000.0, 100);
+    a.listen(0, 0, false).unwrap();
+    b.listen(0, 0, false).unwrap();
+    let mut last = None;
+    for block in 0..60 {
+        a.block(&mut whole, 100);
+        b.begin(AUDIO, 100);
+        for index in 0..b.schedule(AUDIO).len() {
+            b.step(AUDIO, index, 100, |step, io| stepped.run(step, io));
+        }
+        let (a, b) = (
+            a.listen(0, 0, false).unwrap().say(),
+            b.listen(0, 0, false).unwrap().say(),
+        );
+        assert_eq!(a, b);
+        if block < 21 {
+            continue; // the ring is not full yet
+        }
+        let points: Vec<i32> = a.split(' ').skip(1).map(|p| p.parse().unwrap()).collect();
+        assert!(
+            a.starts_with("0.8000 ") && points[0] >= 0 && points[4] > 90,
+            "{a}"
+        );
+        let last = last.replace(points.clone()).unwrap_or(points.clone());
+        assert!(
+            last.iter().zip(&points).all(|(a, b)| (a - b).abs() <= 1),
+            "{a}"
+        );
+    }
+}
+
+#[test]
+fn a_tap_of_notes_counts_them_and_says_which_are_held() {
+    struct Player(Vec<Vec<Event>>);
+    impl Runner for Player {
+        fn run(&mut self, step: &Step, io: &mut Io<'_>) {
+            for event in self.0.remove(0) {
+                io.emit(step.outs[0], event);
+            }
+        }
+    }
+    let voice = |status: u32, key: u32| Event {
+        frame: 0,
+        data: [0x4000_0000 | status << 20 | key << 8, 0, 0],
+    };
+    let kinds: Kinds = ["kind keys\nout notes event note"]
+        .iter()
+        .map(|text| parse_kind(text).unwrap())
+        .map(|kind| (kind.id.clone(), kind))
+        .collect();
+    let program = compile(&Patch::parse("node k keys").unwrap(), &kinds).unwrap();
+    let mut engine = Engine::new(program, 48_000.0, 64);
+    engine.listen(0, 0, true).unwrap();
+    let mut player = Player(vec![
+        vec![voice(9, 60), voice(9, 127), voice(0xb, 1)],
+        vec![voice(8, 60)],
+        vec![voice(9, 62), voice(8, 62)],
+    ]);
+    for want in ["2 60 127", "2 127", "3 127"] {
+        engine.block(&mut player, 64);
+        assert_eq!(engine.listen(0, 0, true).unwrap().say(), want);
+    }
+    // An edit elsewhere lets go of no key, and counts what the block before
+    // it gave though nobody looked in between.
+    player.0 = vec![vec![voice(9, 64)], vec![]];
+    engine.block(&mut player, 64);
+    let edited = compile(&Patch::parse("node k keys\nnode l keys").unwrap(), &kinds).unwrap();
+    let k = edited.nodes.iter().position(|n| n == "k").unwrap() as u32;
+    let mut next = Engine::new(edited, 48_000.0, 64);
+    next.carry(&engine);
+    assert_eq!(next.listen(k, 0, true).unwrap().say(), "4 64 127");
+}
