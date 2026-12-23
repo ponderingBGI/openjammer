@@ -32,7 +32,7 @@ import { useCorePresence } from '../../core/corePresenceStore';
 import './NodeCanvas.css';
 import { HINTS } from '../../hints';
 import { useFollowsDock } from '../Dock/dockMotion';
-import { toggleCoreSound } from '../../core/coreLiveStore';
+import { toggleTransport } from '../../core/toggleTransport';
 import { coreParts } from '../../core/coreParts';
 import { leaveInside, nodeKeys } from '../Nodes/selectedNodeKeys';
 
@@ -66,6 +66,7 @@ interface SelectionBox {
 }
 
 export function NodeCanvas() {
+    const AddonAsks = coreParts()?.AddonAsks;
     const canvasRef = useRef<HTMLDivElement>(null);
     // The level in view, as `flight.ts` moves it: what cuts it off, its paper, what the camera moves, and its cards.
     const stageRef = useRef<HTMLDivElement>(null);
@@ -587,23 +588,12 @@ export function NodeCanvas() {
             if (id && useCanvasNavigationStore.getState().currentViewNodeId === holder) useGraphStore.setState({ selectedNodeIds: new Set([id]), selectedConnectionIds: new Set() });
             return;
         }
-        // Photos dropped from the computer, a Photo node each.
+        // Files from the computer, each the node that opens it.
         if (e.dataTransfer.files.length) {
             e.preventDefault();
-            const binding = useCoreRuntime.getState().binding;
-            const dropPhotos = coreParts()?.dropPhotosOnCanvas;
-            const dropWorkflows = coreParts()?.dropWorkflowsOnCanvas;
-            if (!binding || !dropPhotos || !dropWorkflows) return;
             const at = useCanvasStore.getState().screenToCanvas({ x: e.clientX - 100, y: e.clientY - 20 });
-            // The level the photos were let go at, with where: the canvas may show another by the time they are sent.
-            const holder = useCanvasNavigationStore.getState().currentViewNodeId;
-            // The list goes when the drop event ends: what was dropped is kept here first.
-            const files = Array.from(e.dataTransfer.files);
-            // A ComfyUI workflow (API format, a JSON file) becomes a ComfyUI card that runs it; photos a Photo node each, below it.
-            const workflows = await dropWorkflows(binding, files, at, holder);
-            const photos = await dropPhotos(binding, files, workflows.ids.length ? { x: at.x, y: at.y + workflows.ids.length * 320 } : at, holder);
-            const ids = [...workflows.ids, ...photos.ids];
-            if (ids.length && useCanvasNavigationStore.getState().currentViewNodeId === holder) useGraphStore.setState({ selectedNodeIds: new Set(ids), selectedConnectionIds: new Set() });
+            // The files and the level are read now: both may be others once this waits.
+            void coreParts()?.dropFiles(Array.from(e.dataTransfer.files), at, useCanvasNavigationStore.getState().currentViewNodeId);
             return;
         }
     }, []);
@@ -841,11 +831,7 @@ export function NodeCanvas() {
                 // Spacebar in config mode - toggle global play/pause for continuous sources
                 if (actionId === 'canvas.transport' && !e.repeat) {
                     e.preventDefault();
-                    // The transport's code comes with the core's lazy chunk; without it, the sound as before.
-                    const session = useCoreRuntime.getState().binding?.session ?? null;
-                    const transport = coreParts()?.transport;
-                    if (transport) transport.toggleCoreTransport(session);
-                    else toggleCoreSound(session);
+                    toggleTransport();
                     return;
                 }
 
@@ -1738,6 +1724,7 @@ export function NodeCanvas() {
                         {Array.from(nodes.values()).map((node) => (
                             <NodeWrapper key={node.id} node={node} />
                         ))}
+                        {AddonAsks && <AddonAsks />}
                     </div>
 
                     {/* Collaboration presence overlay (U23): remote peer cursors +

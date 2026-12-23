@@ -29,18 +29,19 @@ export const HINTS = {
     // ── Transport pill ──────────────────────────────────────────────────────
     transportPlay: { hint: 'Play', explain: 'Starts and stops the transport.' },
     transportRecord: { hint: 'Record', explain: 'Records what you play, from the playhead.' },
-    transportReturn: { hint: 'Return to start', keys: 'Home' },
     transportLoop: { hint: 'Loop', explain: 'Plays the loop range over and over.' },
     transportClick: { hint: 'Click', explain: 'The metronome. Hold or right-click it for a count-in.' },
     transportTempo: { hint: 'Tempo', explain: 'Drag up or down to change it; double-click to type.' },
     transportPosition: { hint: 'Position', explain: 'Click to type where to jump.' },
 
     // ── Arrangement and piano roll ──────────────────────────────────────────
-    punch: { hint: 'Punch', keys: 'P', explain: 'Records only inside the punch range.' },
-    punchUnset: { hint: 'Punch', keys: 'P', explain: 'No punch range yet: set one on the ruler.' },
-    arrangementTool: { hint: 'Tool' },
-    arrangementGrid: { hint: 'Grid', keys: '[ ]', explain: '[ makes the grid coarser, ] finer.' },
-    arrangementFollow: { hint: 'Follow', keys: 'F', explain: 'Keeps the playhead in view while it plays.' },
+    mixer: { hint: 'Mixer' },
+    exportSong: { hint: 'Export' },
+    markTool: { hint: 'Back to the hand', keys: 'V' },
+    markRipple: { hint: 'Later clips move along', keys: 'R' },
+    markSnap: { hint: 'Snapping is off', keys: 'Alt+G' },
+    markGrid: { hint: 'Grid', keys: '[ ]' },
+    keepInk: { hint: 'Keep', keys: 'Enter' },
     arrangementSections: { hint: 'Sections', explain: 'Double-click to rename. Alt+double-click to add a marker.' },
     laneQuantize: { hint: 'Quantize', explain: 'Snaps the selected notes to the grid.' },
     laneNoTarget: { hint: 'Nothing to move', explain: 'This lane names a control the patch does not have. Pick one.' },
@@ -82,12 +83,6 @@ export const HINTS = {
     aboutKinds: { hint: 'Kinds', explain: 'The building blocks you can add to the canvas.' },
     recorderTake: { hint: 'Drag to play it', explain: 'Drag it onto the canvas, a sampler or a track to play it.' },
     libraryShared: { hint: 'Shared', explain: 'Its audio is in the shared folder of every project.' },
-
-    // ── Agent and status ────────────────────────────────────────────────────
-    aiModel: { hint: 'Model', keys: '/model' },
-    aiReasoning: { hint: 'Reasoning', keys: '⇧⇥', explain: 'Tap to cycle how hard the agent thinks.' },
-    aiYolo: { hint: 'Toggle YOLO' },
-    aiPrivacy: { hint: 'Runs in the desktop app', explain: 'The agent runs in the OpenJammer desktop app, which drives Pi with your own provider key. Nothing about your session leaves your machine; the browser has no place to run it.' },
 
     // ── Settings rows (their warnings stay on the row) ──────────────────────
     setOutput: { hint: 'Output', explain: 'Where the engine sends sound.' },
@@ -176,11 +171,8 @@ export const HINTS = {
     // A Photo node (`picture.file`).
     photoEmpty: { hint: 'Drop a photo', keys: 'Enter', explain: 'Drop, paste or choose a PNG or a JPEG. It is kept beside the patch.' },
     photoReplace: { hint: 'Replace', keys: 'Enter', explain: 'Drop, paste or choose another photo.' },
-    photoWeb: { hint: 'Photos need the desktop app', explain: 'The engine in a page cannot read photos yet.' },
-    photoNotTaken: { hint: 'A photo was not taken', explain: 'It could not be sent beside the patch.' },
-    // A ComfyUI workflow (API format) dropped on the canvas: a ComfyUI card that runs it.
-    workflowWeb: { hint: 'Workflows need the desktop app', explain: 'The engine in a page runs no ComfyUI.' },
-    workflowNotTaken: { hint: 'Workflow not taken', explain: 'The file is not a ComfyUI workflow the card can run.' },
+    // A dropped file waiting for the add-on that opens it.
+    addonAlways: { hint: 'Never ask again', explain: 'From now on a dropped file brings what it needs by itself.' },
 
     // ── Export ──────────────────────────────────────────────────────────────
     exportFormat: { hint: 'Format', explain: '24-bit WAV or FLAC at 44.1 or 48 kHz is what streaming services want.' },

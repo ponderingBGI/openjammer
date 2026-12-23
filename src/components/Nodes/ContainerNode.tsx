@@ -65,7 +65,7 @@ export function ContainerNode({
     const coreKindId = (node.data as Record<string, unknown>)[CORE_KIND_KEY];
     const coreKind = useCoreRuntime((s) => (typeof coreKindId === 'string' ? s.binding?.session.kinds.get(coreKindId) : undefined));
 
-    const displayName = (node.data.displayName as string) || 'Untitled';
+    const displayName = (node.data.displayName as string | undefined) ?? 'Untitled';
 
     /**
      * What the player put in here. The container's own input/output panels are
@@ -168,7 +168,7 @@ export function ContainerNode({
                     <Chip>no ports published</Chip>
                 </div>
             )}
-            <Porthole nodeId={node.id} name={displayName} onEnter={open} />
+            <Porthole nodeId={node.id} name={displayName || 'Untitled'} onEnter={open} />
             <NodeFeedback active={isRefusing} message={`${displayName} is empty — there is nothing to open yet.`} />
         </NodeShell>
     );

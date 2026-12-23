@@ -64,6 +64,7 @@ function pointerVelocity(event: ReactPointerEvent): number {
  */
 const Piano = memo(function Piano({ node, live }: { node: string; live: boolean }) {
     const octave = useCoreKeys((state) => state.octave);
+    const doors = useCoreKeys((state) => state.doors);
     const held = useHeld(node);
     const pointerKeys = useRef(new Map<number, number>());
     const low = 48 + 12 * octave;
@@ -103,7 +104,7 @@ const Piano = memo(function Piano({ node, live }: { node: string; live: boolean 
                 active={held.has(key)}
                 aria-pressed={held.has(key)}
                 aria-label={noteName(key)}
-                hint={live ? labelForKey(key, octave) : undefined}
+                hint={live ? labelForKey(key, octave, doors) : undefined}
                 tabIndex={-1}
                 onPointerDown={down(key)}
                 onPointerUp={up}

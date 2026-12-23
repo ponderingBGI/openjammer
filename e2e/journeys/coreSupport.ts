@@ -414,12 +414,9 @@ async function emptyThePatch(page: Page): Promise<void> {
         .toBe(0);
 }
 
-/**
- * The transport on the core says Pause while it rolls (it parks where it
- * stands, `TransportPillHost`); the old engine said Stop.
- */
+/** Whether the transport rolls: its button says what a press would do. */
 export async function isRolling(page: Page): Promise<boolean> {
-    return (await page.locator('.oj-transport__play').getAttribute('aria-label')) === 'Pause';
+    return (await page.locator('.oj-transport__play').getAttribute('aria-label')) === 'Stop';
 }
 
 /**

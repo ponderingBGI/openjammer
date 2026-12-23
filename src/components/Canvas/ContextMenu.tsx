@@ -346,7 +346,9 @@ export function ContextMenu({ position, onClose, onOpenMIDIBrowser, target, verb
         const rect = panel.getBoundingClientRect();
         const offsetX = rect.left - position.x;
         const offsetY = rect.top - position.y;
-        const { width, height } = rect;
+        // The size it is laid out with: while it comes in it is drawn a little
+        // smaller, and a menu measured then fits, and jumps once it is in.
+        const { offsetWidth: width, offsetHeight: height } = panel;
 
         // Flip to the click point's other side when there is no room, then clamp
         // so a tall menu never hangs off the top/left either.

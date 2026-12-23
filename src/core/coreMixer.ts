@@ -354,7 +354,7 @@ function busStripped(patch: CoreDoc, node: string, start: string, kinds?: Readon
  * each sound output of `start`, where its sound starts, an `audio.pan` and
  * an `audio.gain` put between it and everything it fed.
  */
-function busLines(patch: CoreDoc, node: string, start: string, taken: Set<string>, kinds?: ReadonlyMap<string, Kind>): string[] {
+export function busLines(patch: CoreDoc, node: string, start: string, taken: Set<string>, kinds?: ReadonlyMap<string, Kind>): string[] {
     // Each sound output of the start, with the inputs it feeds.
     const fed = new Map<string, string[]>();
     for (const [to, from] of patch.wires) {
@@ -427,13 +427,29 @@ export function onlyLevelsMoved(before: Arrangement | null | undefined, after: A
     return moved;
 }
 
+/** Whether what leaves `node` reaches an output with nothing else joining it on the way. */
+function goesAlone(patch: CoreDoc, wires: Wires, node: string, kinds?: ReadonlyMap<string, Kind>): boolean {
+    const joined = new Set<string>();
+    for (let at = node; !joined.has(at);) {
+        joined.add(at);
+        const targets = [...new Set((wires.out.get(at) ?? []).map(([, target]) => target))];
+        const next = targets[0];
+        if (targets.length !== 1 || !next) return false;
+        const others = [...patch.wires].some(([to, from]) => splitRef(to)[0] === next && splitRef(from)[0] !== at && carriesSound(patch, from, kinds));
+        if (others) return false;
+        if (patch.nodes.get(next)?.kind === STRIP_OUT_KIND) return true;
+        at = next;
+    }
+    return false;
+}
+
 /**
  * The outputs each track's meter reads, by the ids the timeline's levels are
  * keyed by (a track's `ref`, the instrument it shows, and its own id), from
  * the patch: its strips' outputs, or the output its sound reaches. The
  * meter shows the loudest of them.
  */
-export function meterOutputs(patch: CoreDoc, arr: Arrangement | null, names?: SongNames): Map<string, string[]> {
+export function meterOutputs(patch: CoreDoc, arr: Arrangement | null, names?: SongNames, kinds?: ReadonlyMap<string, Kind>): Map<string, string[]> {
     const outs = new Map<string, string[]>();
     if (!arr?.tracks.length) return outs;
     const wires = readWires(patch);
@@ -441,9 +457,10 @@ export function meterOutputs(patch: CoreDoc, arr: Arrangement | null, names?: So
         const id = track.id ?? track.ref;
         const node = songId(id, names);
         const strips = stripOutputsIn(patch, wires, node);
-        // A strip before a bus has no output of its own to meter: the bus is the others' too.
-        if (!strips.length && ledTo(patch, wires, `${node}.level`, 'gain', STRIP_GAIN_KIND)) continue;
         const found = strips.length ? strips : [soundOutFrom(patch, soundStarts(patch, node, wires), undefined, wires)].filter((out): out is string => out !== null);
+        // A strip before a bus has no output of its own to meter: the bus is the others' too.
+        const stage = strips.length ? null : ledTo(patch, wires, `${node}.level`, 'gain', STRIP_GAIN_KIND);
+        if (stage && !goesAlone(patch, wires, stage, kinds)) continue;
         if (!found.length) continue;
         outs.set(track.ref, found);
         outs.set(id, found);
@@ -506,7 +523,7 @@ export function attachCoreMixerLevels(session: CoreSession): () => void {
         const watch = () => {
             hub = useCoreRuntime.getState().hub;
             const next = patchOutputs(session.patch);
-            byTrack = meterOutputs(session.patch, useArrangementStore.getState().arrangement);
+            byTrack = meterOutputs(session.patch, useArrangementStore.getState().arrangement, undefined, session.kinds);
             if (next.join('\n') !== outs.join('\n') || !watched.length) {
                 for (const off of watched) off();
                 watched = [];
@@ -537,7 +554,7 @@ export function attachCoreMixerLevels(session: CoreSession): () => void {
             }),
             useArrangementStore.subscribe((state, before) => {
                 if (state.arrangement?.tracks !== before.arrangement?.tracks) {
-                    byTrack = meterOutputs(session.patch, state.arrangement);
+                    byTrack = meterOutputs(session.patch, state.arrangement, undefined, session.kinds);
                     // The engine says a level only when it changes: a track new to the map hears what is there now.
                     give();
                 }

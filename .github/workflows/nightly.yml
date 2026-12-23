@@ -27,9 +27,6 @@ jobs:
           persist-credentials: false
       - name: Setup Rust
         uses: ./.github/actions/setup-rust
-      # An empty dir satisfies tauri-build (ci.yml, the shell job).
-      - name: Stage Pi sidecar resource dir (bundle-only)
-        run: mkdir -p src-tauri/binaries
       - name: Crash-kill the atomic-write path and verify recovery
         # The real-process cross-check for the SimFs protocol model: a child writes
         # versions through `atomic_write` and is SIGKILLed mid-flight; recovery must

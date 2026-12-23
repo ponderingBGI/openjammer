@@ -66,6 +66,28 @@ describe('BC-17 trim clips', () => {
         expect(clip.lengthTick).toBe(1);
         expect(clip.startTick + clip.lengthTick).toBe(997);
     });
+
+    it('grows past the last note, and the notes stay where they are', () => {
+        const arr = arrangement();
+        const before = arr.tracks[0]!.clips.find((item) => item.id === 'a')!;
+        const source = arr.sources![before.sourceId]!;
+        const far = before.startTick + 100_000;
+        const after = applyVerbs(arr, trimClip(arr, ['a'], 'end', far).verbs).next;
+        const clip = after.tracks[0]!.clips.find((item) => item.id === 'a')!;
+        expect(clip.startTick + clip.lengthTick).toBe(far);
+        expect(clip.startTick).toBe(before.startTick);
+        expect(after.sources![before.sourceId]).toEqual(source);
+    });
+
+    it('stops at its source when the front is pulled out, instead of sliding the notes', () => {
+        const arr = arrangement();
+        const cut = applyVerbs(arr, trimClip(arr, ['a'], 'start', arr.tracks[0]!.clips.find((item) => item.id === 'a')!.startTick + 100).verbs).next;
+        const inside = cut.tracks[0]!.clips.find((item) => item.id === 'a')!;
+        const out = applyVerbs(cut, trimClip(cut, ['a'], 'start', 0).verbs).next.tracks[0]!.clips.find((item) => item.id === 'a')!;
+        expect(out.sourceStart ?? 0).toBe(0);
+        expect(out.startTick).toBe(inside.startTick - (inside.sourceStart ?? 0));
+        expect(out.startTick + out.lengthTick).toBe(inside.startTick + inside.lengthTick);
+    });
 });
 
 describe('BC-20 split clip', () => {

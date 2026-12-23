@@ -13,6 +13,7 @@
 import { act, cleanup, fireEvent, render } from '@testing-library/react';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ArrangementSurface } from '../ArrangementSurface';
+import { toggleTransport } from '../../../core/toggleTransport';
 import { useArrangementStore } from '../../../store/arrangementStore';
 import { useEditingContextStore } from '../../../store/editingContextStore';
 import { useHistoryStore } from '../../../store/historyStore';
@@ -21,6 +22,8 @@ import { useUiViewStore } from '../../../store/uiViewStore';
 import { useKeybindingsStore } from '../../../store/keybindingsStore';
 import { buildPaperSketch } from '../../../song/songs/paperSketch';
 import { resolveKeydown } from '../../../keymap/arbiter';
+
+vi.mock('../../../core/toggleTransport', () => ({ toggleTransport: vi.fn() }));
 
 beforeAll(() => {
     class TestPointerEvent extends MouseEvent {
@@ -134,7 +137,6 @@ const SURFACE_LOCAL_ARRANGEMENT_KEYS: Array<[label: string, init: KeyboardEventI
     ['Ctrl+0 (fit song)', { key: '0', ctrlKey: true }],
     ['Home', { key: 'Home' }],
     ['End', { key: 'End' }],
-    ['Alt+G (snap toggle)', { key: 'g', altKey: true }],
 ];
 
 describe('inline piano roll: arrangement bindings do not fall through', () => {
@@ -156,6 +158,19 @@ describe('inline piano roll: arrangement bindings do not fall through', () => {
         expect(useHistoryStore.getState().cursor).toBe(historyBefore);
         // `arrangement.exit` / `arrangement.enter` would navigate the performer out mid-edit.
         expect(useUiViewStore.getState().surface).toBe('arrangement');
+    });
+
+    it('turns snapping off and on for the roll with Alt+G, and touches nothing else', () => {
+        const { container } = openInlineRoll();
+        focusRoll(container);
+        const historyBefore = useHistoryStore.getState().cursor;
+        const press = () => act(() => { resolveKeydown(new KeyboardEvent('keydown', { bubbles: true, cancelable: true, key: 'g', altKey: true })); });
+        expect(useEditingContextStore.getState().snapMode).toBe('magnetic');
+        press();
+        expect(useEditingContextStore.getState().snapMode).toBe('off');
+        press();
+        expect(useEditingContextStore.getState().snapMode).toBe('magnetic');
+        expect(useHistoryStore.getState().cursor).toBe(historyBefore);
     });
 
     /*
@@ -217,14 +232,14 @@ describe('inline piano roll: arrangement bindings do not fall through', () => {
         act(() => { resolveKeydown(new KeyboardEvent('keydown', { key: 'm', ctrlKey: true, bubbles: true })); });
         expect(markers()).toBe(before + 1);
 
-        // Transport is inherited too. The store's real play() needs an engine, so the
-        // assertion is that the inherited entry reaches it at all.
+        // Transport is inherited too. Playing needs an engine, so the assertion
+        // is that the inherited entry reaches it at all.
         act(() => { useArrangementStore.setState({ play, stop, seek, isPlaying: false }); });
         act(() => { resolveKeydown(new KeyboardEvent('keydown', { key: ' ', bubbles: true })); });
-        expect(play).toHaveBeenCalledOnce();
+        expect(toggleTransport).toHaveBeenCalledOnce();
         act(() => { resolveKeydown(new KeyboardEvent('keydown', { key: ' ', shiftKey: true, bubbles: true })); });
         expect(seek).toHaveBeenCalledOnce();
-        expect(play).toHaveBeenCalledTimes(2);
+        expect(play).toHaveBeenCalledOnce();
     });
 });
 

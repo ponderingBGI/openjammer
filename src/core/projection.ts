@@ -30,6 +30,7 @@ import { AI_MANIFEST_PARAMS_KEY } from '../engine/dynamicRegistry';
 import { getNodeDefinition } from '../engine/registry';
 import { faceData, faceForKind, faceValues, facesForType, kindForFaceData, OLD_TYPES_AS_LIVE_KIND, ownedKeys, type FaceEntry } from './faces';
 import { formatNumber, parseConst, printConst, quoteText, splitRef, type CoreDoc, type Kind, type KindPort } from './protocol';
+import { backstage, stripsAfter, throughCables } from './backstage';
 import { CORE_DRIVEN_KEY, CORE_KIND_KEY, CORE_PLUGIN_PREFIX } from './nodeKeys';
 
 export { CORE_DRIVEN_KEY, CORE_KIND_KEY, CORE_PLUGIN_PREFIX };
@@ -44,11 +45,6 @@ export function drivenByNode(model: CoreModel): Map<string, Record<string, strin
         driven[port] = from;
     }
     return all;
-}
-
-/** Which of a node's inputs a wire feeds, and from where. */
-export function drivenInputs(model: CoreModel, id: string): Record<string, string> {
-    return drivenByNode(model).get(id) ?? {};
 }
 
 /** Whether a face edits an input as text or as a colour (the generic face's rows). */
@@ -430,9 +426,10 @@ const DRAWN_FACES: Partial<Record<NodeType, { width: number; height: number }>> 
 /**
  * About how big a node of a kind is drawn: the size the page's own layout
  * uses, and the Picture card when it puts a photo beside itself. `id` is the
- * node, when it is in the patch (what is wired into it can add rows).
+ * node, when it is in the patch (what is wired into it can add rows); who
+ * asks for many nodes reads the wires once and passes them as `driven`.
  */
-export function nodeSize(model: CoreModel, kindId: string, id?: string): { width: number; height: number } {
+export function nodeSize(model: CoreModel, kindId: string, id?: string, driven?: ReadonlyMap<string, Record<string, string>>): { width: number; height: number } {
     const face = faceForKind(kindId);
     const kind = model.kinds.get(kindId);
     // A group is drawn as a container card.
@@ -446,7 +443,7 @@ export function nodeSize(model: CoreModel, kindId: string, id?: string): { width
         const dims = getNodeDefinition(face.type).dimensions;
         return { width: dims?.width ?? 200, height: (dims?.height ?? 150) + outputsHeight(kind) };
     }
-    const wired = id ? Object.keys(drivenInputs(model, id)) : [];
+    const wired = id ? Object.keys((driven ?? drivenByNode(model)).get(id) ?? {}) : [];
     if (generatorOf(kind)) return pictureCardSize(kind!, wired);
     if (kindId === 'picture.file') return { ...PHOTO_CARD };
     const live = liveFaceOf(kind, kindId);
@@ -456,11 +453,6 @@ export function nodeSize(model: CoreModel, kindId: string, id?: string): { width
         width: Math.max(live?.width ?? 200, 32 + 78 * dials),
         height: (kind ? genericHeight(kind, wired) : 120) + (live?.extraHeight ?? 0),
     };
-}
-
-function sizeOf(model: CoreModel, id: string): { width: number; height: number } {
-    const node = model.patch.nodes.get(id);
-    return node ? nodeSize(model, node.kind, id) : { width: 200, height: 120 };
 }
 
 function placeOf(layout: CoreDoc, id: string): Position | undefined {
@@ -485,19 +477,23 @@ export function hasPlace(model: CoreModel, id: string): boolean {
  * place keeps this one too: the undo of its first move puts it back there.
  * Mutates `auto`.
  */
-export function settle(model: CoreModel, auto: Map<string, Position>): void {
-    for (const id of [...auto.keys()]) if (!model.patch.nodes.has(id)) auto.delete(id);
-    const ids = [...model.patch.nodes.keys()];
+export function settle(model: CoreModel, auto: Map<string, Position>, hidden: ReadonlySet<string> = new Set()): void {
+    for (const id of [...auto.keys()]) if (!model.patch.nodes.has(id) || hidden.has(id)) auto.delete(id);
+    const ids = [...model.patch.nodes.keys()].filter((id) => !hidden.has(id));
     const loose = ids.filter((id) => !hasPlace(model, id) && !auto.has(id));
     if (!loose.length) return;
+    // The wires are read once for all the sizes, not once for each node.
+    const driven = drivenByNode(model);
+    const sizeOf = (id: string) => nodeSize(model, model.patch.nodes.get(id)!.kind, id, driven);
+    const unplaced = new Set(loose);
     const at = (id: string) => placeOf(model.layout, id) ?? auto.get(id) ?? { x: 0, y: 0 };
-    const settled = ids.filter((id) => !loose.includes(id));
+    const settled = ids.filter((id) => !unplaced.has(id));
     if (settled.length) {
-        let y = Math.max(...settled.map((id) => at(id).y + sizeOf(model, id).height)) + 40;
+        let y = Math.max(...settled.map((id) => at(id).y + sizeOf(id).height)) + 40;
         const x = Math.min(...settled.map((id) => at(id).x));
         for (const id of loose) {
             auto.set(id, { x, y });
-            y += sizeOf(model, id).height + 32;
+            y += sizeOf(id).height + 32;
         }
         return;
     }
@@ -507,7 +503,7 @@ export function settle(model: CoreModel, auto: Map<string, Position>): void {
         if (known !== undefined) return known;
         if (seen.has(id)) return 0;
         seen.add(id);
-        const feeds = [...model.patch.wires].filter(([to]) => splitRef(to)[0] === id).map(([, from]) => splitRef(from)[0]);
+        const feeds = Object.values(driven.get(id) ?? {}).map((from) => splitRef(from)[0]);
         const d = feeds.length ? 1 + Math.max(...feeds.map((from) => deep(from, seen))) : 0;
         depth.set(id, d);
         return d;
@@ -520,9 +516,9 @@ export function settle(model: CoreModel, auto: Map<string, Position>): void {
         let y = 40;
         for (const id of column) {
             auto.set(id, { x, y });
-            y += sizeOf(model, id).height + 32;
+            y += sizeOf(id).height + 32;
         }
-        x += Math.max(...column.map((id) => sizeOf(model, id).width)) + 70;
+        x += Math.max(...column.map((id) => sizeOf(id).width)) + 70;
     }
 }
 
@@ -580,31 +576,37 @@ export function projectNode(
     return projected;
 }
 
-/** The whole store slice for a patch and its layout. */
+/** The whole store slice for a patch and its layout, without what is shown elsewhere ({@link backstage}). */
 export function projectGraph(model: CoreModel, overlay: CoreOverlay): GraphSlice {
-    settle(model, overlay.auto);
+    const hidden = backstage(model.patch);
+    settle(model, overlay.auto, hidden);
     const nodes = new Map<string, GraphNode>();
     const driven = drivenByNode(model);
     for (const id of model.patch.nodes.keys()) {
+        if (hidden.has(id)) continue;
         const node = projectNode(model, overlay, id, driven);
         if (node) nodes.set(id, node);
     }
     const connections = new Map<string, Connection>();
-    for (const [to, from] of model.patch.wires) {
+    const cable = (id: string, from: string, to: string, track?: string): void => {
         const [sourceNodeId, sourcePortId] = splitRef(from);
         const [targetNodeId, targetPortId] = splitRef(to);
+        if (hidden.has(sourceNodeId) || hidden.has(targetNodeId)) return;
         const sourceKind = model.kinds.get(model.patch.nodes.get(sourceNodeId)?.kind ?? '');
         // The cable starts at the output's socket, which may not be the core's name.
         const sourceSocket = nodes.get(sourceNodeId)?.ports.find((p) => p.direction === 'output' && corePortName(p.id) === sourcePortId)?.id;
-        connections.set(to, {
-            id: to,
+        connections.set(id, {
+            id,
             sourceNodeId,
             sourcePortId: sourceSocket ?? sourcePortId,
             targetNodeId,
             targetPortId,
             type: connectionTypeOf(sourceKind?.out.find((p) => p.name === sourcePortId)),
+            ...(track ? { track } : {}),
         });
-    }
+    };
+    for (const [to, from] of model.patch.wires) cable(to, from, to);
+    for (const through of throughCables(model.patch, hidden)) cable(through.id, through.from, through.to, through.track);
     return { nodes, connections, rootNodeIds: [...nodes.keys()] };
 }
 
@@ -803,6 +805,8 @@ export function connectLines(model: CoreModel, from: string, to: string): string
 /** Remove nodes (and their places) and wires. Wires of removed nodes go with them. */
 export function deleteLines(model: CoreModel, nodeIds: Iterable<string>, inputs: Iterable<string> = []): string[] {
     const gone = new Set([...nodeIds].filter((id) => model.patch.nodes.has(id)));
+    // The pan and level of a track's mix have no card: they go with the instrument they were for.
+    for (const id of gone) for (const strip of stripsAfter(model.patch, id)) gone.add(strip);
     const lines: string[] = [];
     for (const to of inputs) {
         if (!model.patch.wires.has(to)) continue;

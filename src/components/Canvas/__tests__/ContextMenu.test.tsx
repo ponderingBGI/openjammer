@@ -16,7 +16,6 @@
  *   - UI-004 — a submenu that would clip the viewport's right edge flips;
  *   - UI-031 — every menu animation is inert under reduced motion.
  *
- * The capability seam is mocked (desktop) so `buildMenuCtx` is deterministic;
  * `useCanvasStore.screenToCanvas` is mocked to an identity so the clicked point
  * is predictable.
  */
@@ -24,16 +23,9 @@
 import { readFileSync } from 'node:fs';
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { render, screen, fireEvent, cleanup, waitFor, within } from '@testing-library/react';
-import { DESKTOP_CAPABILITIES } from '../../../engine/capabilities';
 import type { Position } from '../../../engine/types';
 
 // --- Mocks -----------------------------------------------------------------
-
-// Deterministic capability seam: desktop row.
-vi.mock('../../../engine/capabilities', async (importOriginal) => ({
-    ...(await importOriginal<typeof import('../../../engine/capabilities')>()),
-    platformCapabilities: () => DESKTOP_CAPABILITIES,
-}));
 
 // Identity screenToCanvas so the menu's canvas point == its screen point.
 vi.mock('../../../store/canvasStore', () => ({
@@ -501,6 +493,18 @@ describe('ContextMenu (M4)', () => {
             expect(sub!.style.right).toBe('100%');
         });
         spy.mockRestore();
+    });
+
+    it('takes its place by the size it is laid out with, not the smaller one it is drawn with as it comes in', () => {
+        const height = window.innerHeight - POSITION.y - 4;
+        const laidOut = vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(height);
+        try {
+            render(<ContextMenu position={POSITION} onClose={() => {}} />);
+            const host = document.querySelector<HTMLElement>('.context-menu-host')!;
+            expect(host.style.top).not.toBe(`${POSITION.y}px`);
+        } finally {
+            laidOut.mockRestore();
+        }
     });
 
     // ── W4-P5: UI-031 reduced motion ──────────────────────────────────────

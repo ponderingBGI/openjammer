@@ -76,7 +76,7 @@ test.describe('PWA shell on the core', () => {
     test('browser export downloads a valid 24-bit WAV blob', async ({ page }) => {
         test.setTimeout(90_000);
         await openCoreStarter(page, 'Paper Sketch');
-        await page.getByRole('button', { name: 'Export', exact: true }).click();
+        await page.getByRole('button', { name: 'Export song' }).click();
 
         const dialog = page.getByRole('dialog', { name: 'Export song' });
         await expect(dialog).toBeVisible();
@@ -104,7 +104,7 @@ test.describe('PWA shell on the core', () => {
         test.setTimeout(180_000);
         await openCoreStarter(page, 'First Light');
         await expect(page.locator('.arrangement-track')).toHaveCount(5);
-        await page.getByRole('button', { name: 'Export', exact: true }).click();
+        await page.getByRole('button', { name: 'Export song' }).click();
         const dialog = page.getByRole('dialog', { name: 'Export song' });
         const downloadPromise = page.waitForEvent('download', { timeout: 150_000 });
         await dialog.getByRole('button', { name: 'Export song' }).click();

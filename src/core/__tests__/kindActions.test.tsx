@@ -8,13 +8,8 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { DESKTOP_CAPABILITIES } from '../../engine/capabilities';
 import type { Position } from '../../engine/types';
 
-vi.mock('../../engine/capabilities', async (importOriginal) => ({
-    ...(await importOriginal<typeof import('../../engine/capabilities')>()),
-    platformCapabilities: () => DESKTOP_CAPABILITIES,
-}));
 vi.mock('../../store/canvasStore', () => ({
     useCanvasStore: Object.assign(
         (selector: (s: { screenToCanvas: (p: Position) => Position }) => unknown) => selector({ screenToCanvas: (p: Position) => p }),

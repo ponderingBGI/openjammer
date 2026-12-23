@@ -27,7 +27,7 @@ import type { Connection, GraphNode, PortDefinition, Position } from '../engine/
 import { getNodeDefinition } from '../engine/registry';
 import type { CoreInside } from './CoreSession';
 import { formatNumber, parseConst, printConst, splitRef, type CoreDoc, type Kind, type KindPort } from './protocol';
-import { connectionTypeOf, corePortName, projectGraph, type CoreModel, type CoreOverlay, type GraphSlice } from './projection';
+import { categoryOf, connectionTypeOf, corePortName, kindTitle, projectGraph, type CoreModel, type CoreOverlay, type GraphSlice } from './projection';
 
 /** The Inputs panel's name inside a holder. */
 export const PANEL_IN = ':inputs';
@@ -358,8 +358,8 @@ export interface GroupView {
     panels: ReadonlyMap<string, Position>;
 }
 
-/** The name a group's card shows: the text of its place, else none (the card says Untitled). */
-function displayNameOf(layout: CoreDoc, id: string): string | undefined {
+/** The name a person gave a group: the text of its place. */
+function givenName(layout: CoreDoc, id: string): string | undefined {
     const text = layout.nodes.get(id)?.sets.get('text');
     if (text === undefined) return undefined;
     try {
@@ -368,6 +368,32 @@ function displayNameOf(layout: CoreDoc, id: string): string | undefined {
     } catch {
         return undefined;
     }
+}
+
+/**
+ * The name of a group nobody named, read off what is in it: what makes sound
+ * there, else what its outputs come from, else everything. `Synth` for keys
+ * into a synth, `Saw + Kick` for two, `Saw + 3` for more; none for an empty one.
+ */
+function nameFromInside(kind: Kind, level: CoreModel, insides: GroupView['insides'], depth = 0): string | undefined {
+    const nodes = [...level.patch.nodes];
+    const sources = new Set(kind.out.flatMap((port) => port.inside ?? []).map((ref) => splitRef(ref)[0]));
+    const telling = [
+        nodes.filter(([, node]) => categoryOf(level.kinds.get(node.kind)) === 'instruments'),
+        nodes.filter(([id]) => sources.has(id)),
+        nodes,
+    ].find((some) => some.length) ?? [];
+    const names = new Set(telling.flatMap(([id, node]) => {
+        const spec = level.kinds.get(node.kind);
+        if (!spec) return [];
+        if (!isGroupKind(spec)) return [kindTitle(spec)];
+        const inner = insides.get(node.kind);
+        const name = givenName(level.layout, id) ?? (inner && depth < MOST_DEPTH ? nameFromInside(spec, { ...inner, kinds: level.kinds }, insides, depth + 1) : undefined);
+        return name ? [name] : [];
+    }));
+    const [first, second] = names;
+    if (!second) return first;
+    return `${first} + ${names.size === 2 ? second : names.size - 1}`;
 }
 
 const panelPorts = (ports: readonly KindPort[], direction: 'input' | 'output', empty: string): PortDefinition[] => [
@@ -393,15 +419,16 @@ function dressHolders(level: CoreModel, slice: GraphSlice, prefix: string, view:
         const projected = slice.nodes.get(storeId);
         const kind = level.kinds.get(node.kind);
         if (!projected || !kind?.patch) continue;
+        const inside = view.insides.get(node.kind);
         if (isGroupKind(kind)) {
             projected.type = 'container';
             projected.category = 'utility';
             delete projected.pluginId;
-            const name = displayNameOf(level.layout, id);
-            if (name) projected.data.displayName = name;
+            // Not read yet: no name, rather than a wrong one for a moment.
+            const name = givenName(level.layout, id) ?? (inside ? nameFromInside(kind, { ...inside, kinds: level.kinds }, view.insides) : '');
+            if (name !== undefined) projected.data.displayName = name;
             else delete projected.data.displayName;
         }
-        const inside = view.insides.get(node.kind);
         // Panels come before anything is read, so the door opens at once.
         const panels = [`${storeId}/${PANEL_IN}`, `${storeId}/${PANEL_OUT}`];
         projected.childIds = [...panels];
