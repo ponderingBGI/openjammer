@@ -19,7 +19,7 @@ import { afterStrip, backstage } from './backstage';
 import { patchAfter } from './joins';
 import { handLines, isInstrument, isNotes, isSound, kindOf, only, playerOf, plays } from './keyboardInHand';
 import { PLAYED_BY_HAND } from './liveFaces';
-import { connectLines, freeId, type CoreModel } from './projection';
+import { connectLines, freeId, startSets, type CoreModel } from './projection';
 import { parseOp, type Kind } from './protocol';
 
 const SPEAKER = 'audio.out';
@@ -27,7 +27,7 @@ const SPEAKER = 'audio.out';
 /** The lines that add a node of `kind` where it plays, or null when nobody can say where that is. */
 export function playsAtOnce(model: CoreModel, claimed: ReadonlySet<string>, kind: string, sets: ReadonlyMap<string, number> = new Map(), beside?: string): string[] | null {
     const id = freeId(model, kind, claimed);
-    const node = [`node ${id} ${kind}`, ...[...sets].map(([port, value]) => `${port}=${value}`)].join(' ');
+    const node = [`node ${id} ${kind}`, ...[...startSets(kind, sets)].map(([port, value]) => `${port}=${value}`)].join(' ');
     const joins = joinsOf({ ...model, patch: patchAfter(model.patch, [node]) }, id, beside);
     return joins.length ? [node, ...joins] : null;
 }

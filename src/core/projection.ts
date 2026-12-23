@@ -857,6 +857,16 @@ function clampToPort(kind: Kind | undefined, port: string, value: number): numbe
 }
 
 /**
+ * What a new node starts with where the kind's own start would be a shock in
+ * the middle of a song: a distortion raises what a synth plays by some 12 dB,
+ * and with this the sound stays about as loud as it was.
+ */
+const STARTS: Readonly<Record<string, ReadonlyArray<readonly [port: string, value: number]>>> = {
+    'audio.distortion': [['level', 0.3]],
+};
+export const startSets = (kind: string, sets?: ReadonlyMap<string, number>): ReadonlyMap<string, number> => new Map([...(STARTS[kind] ?? []), ...(sets ?? [])]);
+
+/**
  * Add a node of a kind where the pointer is: the node, then its place. With no
  * position the node gets no place, and is laid out under everything like any
  * node the layout does not know (`settle`).
@@ -872,7 +882,7 @@ export function addNodeLines(
     const id = freeId(model, kind, reserved);
     const spec = model.kinds.get(kind);
     const words = [
-        ...[...sets].map(([port, value]) => `${port}=${formatNumber(clampToPort(spec, port, value))}`),
+        ...[...startSets(kind, sets)].map(([port, value]) => `${port}=${formatNumber(clampToPort(spec, port, value))}`),
         ...[...texts].map(([port, text]) => `${port}=${quoteText(text)}`),
     ];
     return {

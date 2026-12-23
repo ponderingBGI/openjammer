@@ -363,6 +363,9 @@ describe('intents become ops', () => {
             lines: ['node filter2 audio.filter cutoff=20000', 'layout node filter2 place x=10 y=21'],
         });
         expect(addNodeLines(m, 'audio.filter', { x: 0, y: 0 }, new Map(), new Set(['filter2'])).id).toBe('filter3');
+        // A distortion is no shock in the middle of a song, unless a level is asked for.
+        expect(addNodeLines(m, 'audio.distortion', undefined).lines).toEqual(['node distortion audio.distortion level=0.3']);
+        expect(addNodeLines(m, 'audio.distortion', undefined, new Map([['level', 1]])).lines).toEqual(['node distortion audio.distortion level=1']);
     });
 
     it('connects into an input, replacing its wire', () => {

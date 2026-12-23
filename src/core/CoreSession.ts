@@ -386,6 +386,8 @@ export class CoreSession {
     private readonly editing = new Map<string, number>();
     /** How many {@link edit} calls are under way. */
     private edits = 0;
+    /** How many of them are of several lines, which are heard at once. */
+    private holds = 0;
     /** The work that has its turn, and all that waits for one ({@link inTurn}). */
     private turn: Promise<void> | null = null;
     /** `left-out` lines heard since the last `scanned`. */
@@ -967,9 +969,13 @@ export class CoreSession {
      */
     async edit(lines: readonly string[], taken?: (line: string, undo: string[]) => void, options: EditOptions = {}): Promise<CoreEditResult> {
         this.edits++;
+        const holds = lines.length > 1;
+        // Until the last line, or until what was taken is taken back, the engine plays what it played before.
+        if (holds && this.holds++ === 0) void this.ask('hold');
         try {
             return await this.editLines(lines, taken, options);
         } finally {
+            if (holds && --this.holds === 0) void this.ask('go');
             if (--this.edits === 0) this.emit('settled');
         }
     }

@@ -132,6 +132,9 @@ pub struct Session {
     compiled: Option<Compiled>,
     /// The patch or the kinds changed since the stage last took a program.
     changed: bool,
+    /// An edit of several lines is under way (`hold`): what played before it
+    /// plays on, and `go` puts all of it in its place at once.
+    held: bool,
 }
 
 /// What the patch as it is now compiles to.
@@ -308,7 +311,7 @@ impl Session {
     }
 
     fn settle(&mut self) {
-        if self.stage.running() && (self.changed || self.stage.stale()) {
+        if !self.held && self.stage.running() && (self.changed || self.stage.stale()) {
             self.changed = false;
             let program = self.program().ok();
             self.stage.edited(program, &self.kinds);
@@ -472,6 +475,14 @@ impl Session {
                 let program = self.program()?;
                 self.stage.start(program, &self.kinds, rate, half);
                 self.changed = false;
+                Ok(Vec::new())
+            }
+            ["hold"] if !layout => {
+                self.held = true;
+                Ok(Vec::new())
+            }
+            ["go"] if !layout => {
+                self.held = false;
                 Ok(Vec::new())
             }
             ["kinds"] if !layout => Ok(self.kinds_json()),

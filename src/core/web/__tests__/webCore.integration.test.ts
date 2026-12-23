@@ -142,9 +142,35 @@ describe.skipIf(skip)('the engine in a page', () => {
     it('holds what is too loud below full scale, as a sound card does', async () => {
         const { engine, session } = await start();
         expect(await session.edit(['set osc.level 1', 'node loud audio.gain gain=4', 'wire osc.audio -> loud.audio', 'unwire out.audio', 'wire loud.audio -> out.audio'])).toMatchObject({ ok: true });
+        await session.request('here');
         const loud = loudest(engine, 400);
         expect(loud).toBeGreaterThan(0.9);
         expect(loud).toBeLessThanOrEqual(1);
+    });
+
+    it('plays on as before until every line of an edit is in, and does not wait for good', async () => {
+        const { engine, hub, session } = await start();
+        for (const word of ['hold', 'unwire out.audio']) await session.request(word);
+        expect(loudest(engine, 100)).toBeGreaterThan(0.05);
+        await session.request('wire osc.audio -> out.audio');
+        await session.request('go');
+        expect(loudest(engine, 100)).toBeGreaterThan(0.05);
+        // One who never says `go` holds it for five seconds.
+        for (const word of ['hold', 'unwire out.audio']) await session.request(word);
+        hub.tick(4 * RATE, RATE);
+        expect(loudest(engine, 100)).toBeGreaterThan(0.05);
+        hub.tick(RATE, RATE);
+        loudest(engine, 100);
+        expect(loudest(engine, 20)).toBe(0);
+        // Nor does one who left.
+        await session.request('wire osc.audio -> out.audio');
+        await session.request('hold');
+        await session.request('unwire out.audio');
+        expect(loudest(engine, 100)).toBeGreaterThan(0.05);
+        session.close();
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        loudest(engine, 100);
+        expect(loudest(engine, 20)).toBe(0);
     });
 
     it('refuses an edit that would break the patch, and keeps playing', async () => {
