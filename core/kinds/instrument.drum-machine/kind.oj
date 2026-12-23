@@ -1,0 +1,11 @@
+kind instrument.drum-machine
+in  notes event note                                    -> kit.notes
+in  kit   value default=0 min=0 max=1 choices=deep,punchy -> kit.kit
+in  tune  value default=0 min=-24 max=24 unit=semitones -> kit.tune
+in  decay value default=1 min=0.25 max=4 unit=x         -> kit.decay
+in  snap  value default=0.5 min=0 max=1                 -> kit.snap
+in  touch value default=1 min=0 max=2                   -> kit.touch
+in  drive value default=0.2 min=0 max=1                 -> kit.drive
+in  room  value default=0.03 min=0 max=1                -> space.mix
+in  level value default=1 min=0 max=4 unit=x            -> kit.level
+out audio stream                                        <- space.audio

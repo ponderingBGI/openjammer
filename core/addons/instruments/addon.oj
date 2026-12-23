@@ -6,6 +6,7 @@ kind  instrument.bass
 kind  instrument.brass
 kind  instrument.clarinet
 kind  instrument.double-bass
+kind  instrument.drum-machine
 kind  instrument.drums
 kind  instrument.electric-grand
 kind  instrument.electric-piano
@@ -20,6 +21,7 @@ kind  instrument.kalimba
 kind  instrument.marimba
 kind  instrument.nylon-guitar
 kind  instrument.oboe
+kind  instrument.organ
 kind  instrument.piano
 kind  instrument.pipe-organ
 kind  instrument.pizzicato
@@ -40,3 +42,5 @@ kind  audio.multisample
 kind  audio.synth
 kind  audio.voice
 kind  audio.drums
+kind  audio.drummachine
+kind  audio.organ

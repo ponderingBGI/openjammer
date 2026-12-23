@@ -109,7 +109,8 @@ fn instruments() -> Vec<(String, PathBuf)> {
         let name = kind.file_name().into_string().unwrap();
         if name.starts_with("instrument.") {
             let patch = std::fs::read_to_string(kind.path().join("patch.oj")).unwrap();
-            // The synths have no recording: `synth.rs` plays those.
+            // The synths, the organ and the drum machine are worked out, not
+            // recorded: they have tests of their own.
             if let Some(hash) = patch.split("sound=blob:").nth(1) {
                 all.push((name, core().join("sounds").join(&hash[..64])));
             }
