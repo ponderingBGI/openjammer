@@ -90,8 +90,8 @@ export function mapAutomationStates(arrangement: Arrangement): Arrangement {
 export function trackOutputParams(track: ArrangementTrack): AddressableParam[] {
     const refs = outputStageRefs(track);
     return [
-        { ref: refs.gain, id: TRACK_GAIN_PARAM, name: 'gain', label: { group: 'Track', name: 'Track Gain' }, min: TRACK_GAIN_MIN_DB, max: TRACK_GAIN_MAX_DB, default: 0, unit: 'dB' },
-        { ref: refs.pan, id: TRACK_PAN_PARAM, name: 'pan', label: { group: 'Track', name: 'Track Pan' }, min: -1, max: 1, default: 0, unit: 'pan' },
+        { ref: refs.gain, id: TRACK_GAIN_PARAM, name: 'gain', label: { group: 'Track', name: 'Level' }, min: TRACK_GAIN_MIN_DB, max: TRACK_GAIN_MAX_DB, default: 0, unit: 'dB' },
+        { ref: refs.pan, id: TRACK_PAN_PARAM, name: 'pan', label: { group: 'Track', name: 'Pan' }, min: -1, max: 1, default: 0, unit: 'pan' },
     ];
 }
 

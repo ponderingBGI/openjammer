@@ -223,8 +223,8 @@ test('the parts of a MIDI file come with their instruments, are heard, and go an
     // Each lane is as loud as its own part, though they share the speaker.
     await page.keyboard.press('Space');
     await expect.poll(() => loudness(page)).toBeGreaterThan(0.01);
-    const levels = page.locator('.arrangement-track__level');
-    for (const lane of [0, 1]) await expect.poll(() => levels.nth(lane).evaluate((strip) => strip.getBoundingClientRect().height)).toBeGreaterThan(1);
+    const levels = page.locator('.arrangement-track__sound');
+    for (const lane of [0, 1]) await expect.poll(() => levels.nth(lane).evaluate((strip) => strip.getBoundingClientRect().width)).toBeGreaterThan(1);
     await page.keyboard.press('Space');
 
     await page.keyboard.press('ControlOrMeta+z');
