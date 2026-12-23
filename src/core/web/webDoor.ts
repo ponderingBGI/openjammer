@@ -180,10 +180,17 @@ function refusal(...why: string[]): string {
     return [...why.map((w) => `why ${w}`), 'refused'].join('\n');
 }
 
+/** An edit holds the sound before it for at most this long: a client that forgot to say `go` does not hold it for good. */
+const HELD_AT_MOST_S = 5;
+
 export class WebHub {
     private readonly clients = new Set<Client>();
     /** Held by a client (`audio mute`): the patch runs on and the page hears silence. */
     muted = false;
+    /** The clients in the middle of an edit of several lines (`hold`): the sound before it plays on until all of them say `go`. */
+    private readonly holding = new Set<Client>();
+    /** For how many frames it has been held. */
+    private held = 0;
     /** The cameras of the page, by name. */
     private videos: string[] = [];
     /** The sound input the page has open, and those there are. */
@@ -226,6 +233,7 @@ export class WebHub {
             },
             leave: () => {
                 this.clients.delete(client);
+                if (this.holding.has(client)) this.go(client);
             },
         };
     }
@@ -239,6 +247,10 @@ export class WebHub {
     tick(frames: number, rate: number): void {
         this.sinceWatch += frames;
         this.sinceTold += frames;
+        if (this.holding.size && (this.held += frames) >= rate * HELD_AT_MOST_S) {
+            this.holding.clear();
+            this.engine.say('go');
+        }
         if (this.sinceWatch >= rate / WATCH_HZ) {
             this.sinceWatch = 0;
             this.readWatches();
@@ -250,6 +262,12 @@ export class WebHub {
             this.passOnTold();
             if (this.recording) this.collectTakes();
         }
+    }
+
+    /** A client's edit is whole, or the client is gone: what it changed is heard once nobody else is in the middle of one. */
+    private go(client: Client): void {
+        this.holding.delete(client);
+        if (!this.holding.size) this.engine.say('go');
     }
 
     /** Tell every client the news in an answer of the engine. */
@@ -338,6 +356,7 @@ export class WebHub {
         }
         if (line.trim() === 'bye') {
             this.clients.delete(client);
+            this.go(client);
             client.close();
             return;
         }
@@ -472,6 +491,13 @@ export class WebHub {
                 // Each page holds its own engine, so no one else is on it.
                 return 'you 1\nok';
             case 'here':
+                return 'ok';
+            case 'hold':
+                if (!this.holding.size) this.held = 0;
+                this.holding.add(client);
+                return this.engine.say('hold');
+            case 'go':
+                this.go(client);
                 return 'ok';
             case 'missing':
                 if (words.length === 1) return this.engine.say(line);

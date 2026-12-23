@@ -5,6 +5,7 @@ import type { Verb } from '../../song/verbs';
 import { gridTicks, snapTimeline, useEditingContextStore } from '../../store/editingContextStore';
 import { useArrangementStore } from '../../store/arrangementStore';
 import { timebase } from '../../song/time';
+import { dbToGain, gainAt, gainHeight, gainToDb } from './clipShape';
 import { scrollAtEdge } from './edgeScroll';
 import { clipEdgeZone, createRafPreview, ownPointerGesture, thresholdAxis, type GestureAxis } from './pointerGestureLifetime';
 
@@ -25,6 +26,8 @@ interface Gesture {
     step: number;
     candidates: number[];
     scroll: HTMLElement | null;
+    /** The press was on the gain line. Pulled up or down it is the clip's level the hand has, pulled sideways the clip. */
+    level: { from: number; place: number; y: number; gain: number } | null;
     copyTemplates?: Extract<Verb, { kind: 'addClip' }>[];
     cleanup?: () => void;
     finalVerbs?: Verb[];
@@ -32,10 +35,10 @@ interface Gesture {
     previewFrame: ReturnType<typeof createRafPreview<PointerEvent>>;
 }
 
-export function useClipGesture(clip: ArrangementClip, trackId: string, pxPerTick: number, width: number, height: number, onClickSelect: (event: React.PointerEvent, phase: 'press' | 'release') => void) {
+export function useClipGesture(clip: ArrangementClip, trackId: string, pxPerTick: number, width: number, height: number, onClickSelect: (event: React.PointerEvent, phase: 'press' | 'release') => void, levelHeight = height) {
     const gesture = useRef<Gesture | null>(null);
     const mounted = useRef(true);
-    const [dragging, setDragging] = useState<'move' | 'trim' | null>(null);
+    const [dragging, setDragging] = useState<'move' | 'trim' | 'level' | null>(null);
 
     const finish = (commit: boolean) => {
         if (commit) gesture.current?.previewFrame.flush();
@@ -60,17 +63,43 @@ export function useClipGesture(clip: ArrangementClip, trackId: string, pxPerTick
         return () => { mounted.current = false; };
     }, []);
 
+    /** The clip's level goes with the hand; the others that are chosen keep their distance from it. */
+    const pullLevel = (g: Gesture, level: NonNullable<Gesture['level']>, event: PointerEvent | React.PointerEvent) => {
+        level.place += (level.y - event.clientY) / levelHeight * (event.shiftKey ? 0.1 : 1);
+        level.y = event.clientY;
+        const gain = gainAt(level.place, levelHeight, event.shiftKey);
+        if (gain === level.gain) return;
+        level.gain = gain;
+        const by = gainToDb(gain) - gainToDb(level.from);
+        const chosen = g.previewBase.tracks.flatMap((track) => track.clips).filter((item) => item.id && !item.locked && g.selectedIds.includes(item.id));
+        useArrangementStore.getState().previewGesture(chosen.map((item) => {
+            const its = item.id === clip.id || gain === 0 ? gain : dbToGain(gainToDb(item.gain) + (Number.isFinite(by) ? by : gainToDb(gain)));
+            return { kind: 'setClipGain', clipId: item.id!, gain: its === 1 ? undefined : its };
+        }));
+    };
+
     const preview = (event: PointerEvent | React.PointerEvent) => {
         const g = gesture.current;
         const arrangement = useArrangementStore.getState().arrangement;
         if (!g || !arrangement) return;
         const dx = event.clientX - g.startX + ((g.scroll?.scrollLeft ?? 0) - g.originalScrollLeft);
         const dy = event.clientY - g.startY;
-        if (!g.active) {
+        const begins = !g.active;
+        if (begins) {
             const axis = thresholdAxis(dx, dy, g.pointerType, g.copy);
             if (!axis) return;
             g.active = true;
             g.axis = axis;
+            if (g.level && axis === 'horizontal') g.level = null;
+            if (g.level) {
+                const store = useArrangementStore.getState();
+                store.abortGesture();
+                store.beginGesture('Clip gain');
+                setDragging('level');
+            }
+        }
+        if (g.level) return pullLevel(g, g.level, event);
+        if (begins) {
             if (g.copy) g.copyTemplates = duplicateClips(arrangement, g.selectedIds, 0, (prefix) => useArrangementStore.getState().mintId(prefix)).verbs.filter((verb): verb is Extract<Verb, { kind: 'addClip' }> => verb.kind === 'addClip');
             setDragging(g.edge || g.slip ? 'trim' : 'move');
             useEditingContextStore.getState().setDragActive(true);
@@ -277,7 +306,9 @@ export function useClipGesture(clip: ArrangementClip, trackId: string, pxPerTick
             // silently becoming a duplicate with snapping inverted.
             const copy = event.altKey && !event.shiftKey && !slip;
             const previewFrame = createRafPreview<PointerEvent>(preview);
-            gesture.current = { previewBase: arrangement, pointerId: event.pointerId, startX: event.clientX, startY: event.clientY, originalScrollLeft: scroll?.scrollLeft ?? 0, copy, slip, edge: slip ? null : edge, axis: null, active: false, selectedIds, relativeOffset: held - nearest, step, candidates, scroll, pointerType: event.pointerType, previewFrame };
+            const onLine = !copy && !slip && !clip.locked && (event.target as Element).closest('.arrangement-clip__level');
+            const level = onLine ? { from: clip.gain ?? 1, place: gainHeight(clip.gain), y: event.clientY, gain: clip.gain ?? 1 } : null;
+            gesture.current = { level, previewBase: arrangement, pointerId: event.pointerId, startX: event.clientX, startY: event.clientY, originalScrollLeft: scroll?.scrollLeft ?? 0, copy, slip, edge: slip ? null : edge, axis: null, active: false, selectedIds, relativeOffset: held - nearest, step, candidates, scroll, pointerType: event.pointerType, previewFrame };
             useEditingContextStore.setState({ followPlayhead: false });
             const releasePointer = ownPointerGesture(event.pointerId, {
                 move: (nativeEvent) => gesture.current?.previewFrame.schedule(nativeEvent),

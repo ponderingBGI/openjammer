@@ -946,3 +946,39 @@ fn a_pause_holds_a_first_take_and_stop_or_record_while_held_act_as_ever() {
         "from its beginning",
     );
 }
+
+#[test]
+fn a_loop_plays_on_when_its_looper_goes_into_a_group_and_comes_out_again() {
+    let scratch = Scratch::new("grouped");
+    let looper = "node loop audio.looper length=0.1 wet=1 dry=0\n";
+    for (file, text) in [
+        (
+            "kind.oj",
+            "kind test.box\nin heard stream audio -> loop.audio\nin record event trigger -> loop.record\n\
+             out sound stream audio <- loop.audio\n",
+        ),
+        ("patch.oj", looper),
+        ("README.md", "A test kind.\n"),
+    ] {
+        let path = scratch.0.join("kinds/test.box").join(file);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    }
+    let loose = patch("length=0.1 wet=1 dry=0", &[("record", "t1=0.1")]);
+    let grouped = "node mic audio.in\nnode box test.box\nnode out audio.out\n\
+                   wire mic.audio -> box.heard\nwire box.sound -> out.audio\n\
+                   node record test.cues t1=0.1\nwire record.cue -> box.record\n";
+    let x = noise(RATE);
+    let mut p = Playing::new(&scratch, &loose, x.clone());
+    p.until(0.25);
+    p.edit(grouped);
+    p.until(0.45);
+    p.edit(&loose);
+    p.until(0.6);
+    // Not even the block of the change differs.
+    let take = &x[at(0.1)..at(0.2)];
+    for round in [0.2, 0.3, 0.4, 0.5] {
+        same(p.heard(round, round + 0.1), take, "the take");
+    }
+    assert_eq!(p.value("layers"), 1.0);
+}

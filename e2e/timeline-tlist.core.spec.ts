@@ -56,6 +56,7 @@ import {
     historyLength,
     insideClip,
     isRolling,
+    loudness,
     loadCoreFixture,
     locationsOf,
     lowerTimeline,
@@ -892,11 +893,71 @@ test.describe('W6-E2E §8 — feedback (core)', () => {
         const [clip] = await flatClips(page);
         expect(await notesOfClip(page, clip!.id!)).toHaveLength(3);
         await expect(ink).toHaveCount(0);
-        // Taken back, it is ink again.
+        // Taken back, it is gone: what is drawn is heard, and this is not.
         await focusArrangement(page);
         await page.keyboard.press('Control+z');
         await expect.poll(() => clipCount(page)).toBe(0);
+        await expect(ink).toHaveCount(0);
+        expect(errors).toEqual([]);
+    });
+
+    test('T32d — Play plays what was just played', async ({ page }) => {
+        const errors = collectPageErrors(page);
+        await bootCore(page, { project: 'example' });
+        const ink = page.getByTestId('ink');
+        await keyboardOn(page);
+        for (const key of ['z', 'c', 'b']) {
+            await page.keyboard.down(key);
+            await page.waitForTimeout(150);
+            await page.keyboard.up(key);
+        }
         await expect(ink.locator('i')).toHaveCount(3);
+        await expect.poll(() => loudness(page)).toBeLessThan(0.001);
+        await page.keyboard.press('Space');
+        await expect(ink).toHaveCount(0);
+        await expect.poll(() => loudness(page)).toBeGreaterThan(0.01);
+        const [clip] = await flatClips(page);
+        expect(await notesOfClip(page, clip!.id!)).toHaveLength(3);
+        await page.keyboard.press('Space');
+        await expect.poll(() => isRolling(page)).toBe(false);
+
+        // Played again in the same lane it stands behind that, and Play begins with it.
+        await page.keyboard.down('v');
+        await page.waitForTimeout(150);
+        await page.keyboard.up('v');
+        await expect(ink.locator('i')).toHaveCount(1);
+        await expect.poll(() => loudness(page)).toBeLessThan(0.001);
+        await page.keyboard.press('Space');
+        await expect.poll(() => loudness(page)).toBeGreaterThan(0.01);
+        expect(await clipCount(page)).toBe(2);
+        await page.keyboard.press('Space');
+        await expect.poll(() => isRolling(page)).toBe(false);
+        expect(errors).toEqual([]);
+    });
+
+    test('T32e — each round of a loop is heard in the next', async ({ page }) => {
+        const errors = collectPageErrors(page);
+        await bootCore(page, { project: 'example' });
+        await keyboardOn(page);
+        const strike = async (key: string) => { await page.keyboard.down(key); await page.waitForTimeout(100); await page.keyboard.up(key); };
+        await strike('z');
+        await page.keyboard.press('Enter');
+        // The letters are shortcuts again, and L loops what was kept, which is chosen.
+        await page.keyboard.press('Escape');
+        await page.keyboard.press('l');
+        await keyboardOn(page);
+        await page.keyboard.press('Space');
+        await expect.poll(() => isRolling(page)).toBe(true);
+        await page.waitForTimeout(700);
+        await strike('b');
+        await expect(page.getByTestId('ink')).toHaveCount(1);
+        const [clip] = await flatClips(page);
+        // The round is over, and the hand did nothing.
+        await expect.poll(async () => (await notesOfClip(page, clip!.id!)).length, { timeout: 5000 }).toBe(2);
+        await expect(page.getByTestId('ink')).toHaveCount(0);
+        expect(await clipCount(page)).toBe(1);
+        await page.keyboard.press('Space');
+        await expect.poll(() => isRolling(page)).toBe(false);
         expect(errors).toEqual([]);
     });
 

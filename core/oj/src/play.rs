@@ -220,8 +220,14 @@ impl Player {
         looked: &Looked,
         stock: impl FnOnce(&mut Player),
     ) -> Result<(), String> {
+        // One that went into a group or came out of one plays on.
+        let plays = |kind: &str| library.kinds.get(kind).is_some_and(|k| !k.spec.job);
+        let moved = oj_core::moved(self.engine.program(), &program, plays);
+        self.rename(&moved);
         if let Err(reason) = self.sandbox.prepare_looked(&program, library, looked) {
             // Getting ready may have stopped half way: put the old plan back.
+            let back: Vec<_> = moved.into_iter().map(|(from, to)| (to, from)).collect();
+            self.rename(&back);
             let _ = self.sandbox.prepare(self.engine.program(), library);
             return Err(reason);
         }
@@ -237,6 +243,14 @@ impl Player {
             self.run(clock, 0);
         }
         Ok(())
+    }
+
+    /// Call nodes by other names, each old one with its new one.
+    fn rename(&mut self, moved: &[(String, String)]) {
+        self.engine.rename(moved);
+        for (from, to) in moved {
+            self.sandbox.rename(from, to);
+        }
     }
 
     /// The sample rate the patch runs at.

@@ -1,7 +1,7 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import type { ArrangementClip, Source } from '../../song/types';
 import type { PitchRange } from '../../store/trackLaneViewStore';
-import { clipBarSpan, clipGeometry, LANE_EDGE, NAMED_LANE, partInSight, shareBox, type Part, type Share } from './geometry';
+import { clipBarSpan, clipGeometry, CLIP_NAME_HEIGHT, LANE_EDGE, NAMED_LANE, partInSight, shareBox, type Part, type Share } from './geometry';
 import { ClipPicture } from './ClipPicture';
 import { useClipGesture } from './useClipGesture';
 import { clipEdgeZone } from './pointerGestureLifetime';
@@ -10,9 +10,18 @@ import { clipName } from '../../song/clipName';
 import { ClipRoll } from './ClipRoll';
 import { ClipSeams } from './ClipSeams';
 import { ClipShapeView } from './ClipShapeView';
+import { gainHeight, gainLabel } from './clipShape';
+import { useArrangementStore } from '../../store/arrangementStore';
+import { Hint } from '@openjammer/oj-ui';
+import { HINTS } from '../../hints';
 
 /** The roll at the end of a clip shows only where there is room to pull it out. */
 const ROLL_ROOM_PX = 20;
+/** The least a clip is for a line across it that says how loud it is. */
+const LEVEL_ROOM = { width: 40, height: 24 };
+
+/** The grip and the words of a clip's line stand where the hand is: the middle of a long clip is out of sight. */
+const atHand = (event: React.PointerEvent<HTMLElement>) => event.currentTarget.style.setProperty('--hand', `${Math.round(event.clientX - event.currentTarget.getBoundingClientRect().left)}px`);
 
 export function ClipView({
     clip,
@@ -64,7 +73,6 @@ export function ClipView({
 }) {
     const geometry = clipGeometry(clip.startTick, clip.lengthTick, 0, pxPerTick);
     const { top, height } = shareBox(laneHeight, share);
-    const gesture = useClipGesture(clip, trackId, pxPerTick, geometry.width, height, onSelect);
     const [pulling, setPulling] = useState(false);
     const noteCount = source.kind === 'midi' ? source.notes.length : 0;
     const { startBar, endBar } = clipBarSpan(timebase, clip.startTick, clip.lengthTick);
@@ -72,21 +80,35 @@ export function ClipView({
     const name = clipName(clip, source, trackName) ?? (faulted ? trackName : undefined);
     const named = name !== undefined && geometry.width >= 36 && height + 2 * LANE_EDGE >= NAMED_LANE;
     const zone = clipEdgeZone(geometry.width);
+    const strip = named ? CLIP_NAME_HEIGHT : 0;
+    const gesture = useClipGesture(clip, trackId, pxPerTick, geometry.width, height, onSelect, height - strip);
+    const levelled = !beside && geometry.width >= LEVEL_ROOM.width && height - strip >= LEVEL_ROOM.height;
+    // Asked at the press: the clip holds the pointer after it, so a click is the clip's own wherever it was.
+    const pressedLevel = useRef(false);
     const enter = (event: React.MouseEvent) => onEnter?.(clip.startTick + (event.clientX - event.currentTarget.getBoundingClientRect().left) / pxPerTick);
-    // A clip of sound is played at its gain, through its fades: they are drawn and edited over it.
+    // A clip of sound is played through its fades: they are drawn and edited over it.
     const shaped = source.kind === 'audio';
     const rolls = !clip.locked && !beside && !gesture.dragging && (pulling || (until - clip.startTick - clip.lengthTick) * pxPerTick >= ROLL_ROOM_PX);
     return (
         <>
         <button
             type="button"
-            className={`arrangement-clip${selected ? ' is-selected' : ''}${clip.mute ? ' is-muted' : ''}${clip.locked ? ' is-locked' : ''}${faulted ? ' is-faulted' : ''}${beside ? ' is-beside' : ''}${gesture.dragging === 'move' ? ' is-dragging' : gesture.dragging ? ' is-trimming' : ''}`}
+            className={`arrangement-clip${selected ? ' is-selected' : ''}${clip.mute ? ' is-muted' : ''}${clip.locked ? ' is-locked' : ''}${faulted ? ' is-faulted' : ''}${beside ? ' is-beside' : ''}${gesture.dragging === 'move' ? ' is-dragging' : gesture.dragging === 'level' ? ' is-levelling' : gesture.dragging ? ' is-trimming' : ''}`}
             style={{ left: geometry.left, top, width: geometry.width, height }}
             data-shares={share?.of}
-            onPointerDown={beside ? (event) => event.stopPropagation() : gesture.onPointerDown}
+            onPointerDown={(event) => {
+                pressedLevel.current = (event.target as Element).closest('.arrangement-clip__level') !== null;
+                if (beside) event.stopPropagation(); else gesture.onPointerDown(event);
+            }}
             onPointerCancel={gesture.onPointerCancel}
             onClick={(event) => { if (beside) enter(event); else onSelect(event as unknown as React.PointerEvent, 'release'); }}
-            onDoubleClick={(event) => { event.stopPropagation(); if (!beside) enter(event); }}
+            onDoubleClick={(event) => {
+                event.stopPropagation();
+                if (beside) return;
+                // On the line of a clip turned up or down: back to 0 dB.
+                if (clip.gain !== undefined && !clip.locked && pressedLevel.current) useArrangementStore.getState().apply({ kind: 'setClipGain', clipId: clip.id!, gain: undefined });
+                else enter(event);
+            }}
             role="listitem"
             data-clip-id={clip.id}
             aria-label={`${trackName} — bars ${startBar} to ${endBar}, ${noteCount} notes${clip.mute ? ', muted' : ''}`}
@@ -95,9 +117,10 @@ export function ClipView({
             {takeCount > 1 && <span className="arrangement-clip__take" aria-label={`${takeCount} stacked takes`}>×{takeCount}</span>}
             <ClipPicture clip={clip} source={source} width={geometry.width} height={height} part={partInSight(geometry, sight)} range={range} above={above} below={below} named={named} timebase={timebase} name={name ?? trackName} />
             <ClipSeams clip={clip} pxPerTick={pxPerTick} pulling={pulling} />
+            {levelled && <Hint {...HINTS.clipGain} describe={false}><span className="arrangement-clip__level" onPointerMove={atHand} style={{ top: strip + (height - strip) * (1 - gainHeight(clip.gain)) }}><b>{gainLabel(clip.gain)}</b></span></Hint>}
             {!clip.locked && !beside && <><span className="arrangement-clip__edge is-left" style={{ width: zone }} /><span className="arrangement-clip__edge is-right" style={{ width: zone }} /></>}
         </button>
-        {shaped && gesture.dragging !== 'move' && <ClipShapeView clip={clip} left={geometry.left} width={geometry.width} height={height} y={top} top={named ? 18 : 0} pxPerTick={pxPerTick} ppq={timebase.ppq || 960} bpm={timebase.tempoBpm || 120} selected={selected} name={name ?? trackName} />}
+        {(shaped || levelled) && gesture.dragging !== 'move' && <ClipShapeView fades={shaped} levelled={levelled} clip={clip} left={geometry.left} width={geometry.width} height={height} y={top} top={strip} pxPerTick={pxPerTick} ppq={timebase.ppq || 960} bpm={timebase.tempoBpm || 120} selected={selected} name={name ?? trackName} />}
         {rolls && <ClipRoll clip={clip} left={geometry.left + geometry.width} y={top} height={height} until={until} pxPerTick={pxPerTick} selected={selected} name={name ?? trackName} onPull={setPulling} />}
         </>
     );

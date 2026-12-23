@@ -51,6 +51,7 @@ import { useEditingContextStore, type GridUnit } from '../../store/editingContex
 import { copySelection, cutSelection, duplicateSelectedRange, paste } from '../../song/editingActions';
 import { useClipboardStore } from '../../store/clipboardStore';
 import { useTrackLaneViewStore } from '../../store/trackLaneViewStore';
+import { playSong } from '../../song/playInk';
 import { timebase } from '../../song/time';
 import { planMusic, type MusicOp, type PlannedMusic, type Players } from './music';
 import type { Found } from './runTool';
@@ -175,7 +176,7 @@ function whyNoLane(patch: CoreDoc, kinds: ReadonlyMap<string, Kind>, node: strin
 }
 
 /** Change the song by the lines of `music.ts`: all of them, or none. Done when the engine has it. */
-export async function writeMusic(binding: CoreGraphBinding, ops: readonly MusicOp[], label: string, chosen?: ChosenInSong): Promise<Found> {
+export async function writeMusic(binding: CoreGraphBinding, ops: readonly MusicOp[], label: string, chosen?: ChosenInSong): Promise<Found & { tracks?: ReadonlyMap<string, string> }> {
     const { patch, kinds } = binding.model();
     const store = useArrangementStore.getState();
     let plan: ReturnType<typeof planMusic> = { refused: '' };
@@ -183,7 +184,10 @@ export async function writeMusic(binding: CoreGraphBinding, ops: readonly MusicO
         plan = planMusic(useArrangementStore.getState().arrangement!, ops, playersOf(patch, kinds, chosen), store.mintId);
         if ('refused' in plan) return { ok: false, summary: plan.refused };
         const queued = plan.verbs.length > 0 && store.apply(plan.verbs).status === 'queued';
-        for (const [track, lane] of plan.lanes) useTrackLaneViewStore.getState().showAutomationLane(track, lane);
+        const view = useTrackLaneViewStore.getState();
+        // One that goes only once they let go stays in view until then.
+        if (!queued) for (const [track, lane] of Object.entries(view.automationLaneByTrack)) if (plan.gone.includes(lane)) view.showAutomationLane(track, null);
+        for (const [track, lane] of plan.lanes) view.showAutomationLane(track, lane);
         if (plan.loop !== undefined) store.setLoopEnabled(plan.loop);
         return { ok: true, summary: [queued ? 'The music comes once they let go of what they are dragging.' : '', ...plan.said].filter(Boolean).join(' ') };
     });
@@ -191,7 +195,7 @@ export async function writeMusic(binding: CoreGraphBinding, ops: readonly MusicO
     const { then, click } = plan as PlannedMusic;
     if (then && 'play' in then) {
         if (then.play && then.from !== undefined) store.seek(then.from);
-        if (then.play) store.play();
+        if (then.play) playSong();
         else store.stop();
     }
     // The next edit, and the next look, find the tracks in the patch; so do the click and the record.
@@ -207,7 +211,7 @@ export async function writeMusic(binding: CoreGraphBinding, ops: readonly MusicO
             if (recordError) refused = [recordError];
         }
     }
-    return refused.length ? { ok: false, summary: `the engine did not take all of it: ${refused.join('; ')}` } : written;
+    return refused.length ? { ok: false, summary: `the engine did not take all of it: ${refused.join('; ')}` } : { ...written, tracks: (plan as PlannedMusic).tracks };
 }
 
 /** Do something to the song as one step of the person's undo, on a new song when there is none. */

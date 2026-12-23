@@ -8,7 +8,10 @@
  * than one grid unit, symmetric for both edges.
  */
 
-import { describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
+import { useArrangementStore } from '../../store/arrangementStore';
+import { useEditingContextStore } from '../../store/editingContextStore';
+import { loopFromSelection } from '../editingActions';
 import { loopRangeForEdge } from '../ops';
 import { applyVerb } from '../verbs';
 import { buildPaperSketch } from '../songs/paperSketch';
@@ -54,5 +57,45 @@ describe('loopRangeForEdge', () => {
             expect(range.endTick - range.startTick).toBeGreaterThanOrEqual(BAR);
             expect(() => applyVerb(arrangement, { kind: 'setLoopRange', location: { id: 'loop-1', name: 'Loop', kind: 'loop', ...range } })).not.toThrow();
         }
+    });
+});
+
+describe('L, the loop', () => {
+    const song = () => useArrangementStore.getState();
+    const loop = () => {
+        const found = song().arrangement!.locations?.find((location) => location.kind === 'loop');
+        return found && [found.startTick, found.endTick, song().loopEnabled];
+    };
+    const choose = (clipIds: string[]) => useEditingContextStore.getState().setSelection('arrangement', { clipIds });
+
+    beforeEach(() => {
+        const bare = buildPaperSketch();
+        song().setArrangement({ ...bare, locations: (bare.locations ?? []).filter((location) => location.kind !== 'loop') });
+        song().setLoopEnabled(false);
+        useEditingContextStore.getState().clearSelection('arrangement');
+    });
+
+    it('goes round the chosen clip and is on at once', () => {
+        const clip = song().arrangement!.tracks.flatMap((track) => track.clips).find((one) => one.startTick > 0)!;
+        choose([clip.id!]);
+        expect(loopFromSelection()).toBe(true);
+        expect(loop()).toEqual([clip.startTick, clip.startTick + clip.lengthTick, true]);
+    });
+
+    it('goes round the whole song with nothing chosen', () => {
+        loopFromSelection();
+        expect(loop()).toEqual([0, arrangementLengthTicks(song().arrangement!), true]);
+    });
+
+    it('said again it is off, and on, and stays where it was', () => {
+        const clip = song().arrangement!.tracks[0]!.clips[0]!;
+        const where = [clip.startTick, clip.startTick + clip.lengthTick];
+        choose([clip.id!]);
+        loopFromSelection();
+        loopFromSelection();
+        expect(loop()).toEqual([...where, false]);
+        choose([]);
+        loopFromSelection();
+        expect(loop()).toEqual([...where, true]);
     });
 });
