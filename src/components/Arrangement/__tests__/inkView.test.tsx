@@ -107,7 +107,7 @@ describe('what is played', () => {
         render(<ArrangementSurface active songNodeId="song-1" />);
         play('keys', 60);
         const { press, release } = useInk.getState();
-        act(() => { press('keys', 72, 100, 1e7, { tick: 0, rolling: false, ticksPerMs: 1.92 }); release('keys', 72, 1e7 + 100); });
+        act(() => { press('keys', 72, 100, 1e7, { tick: 0, rolling: false, ticksPerMs: 1.92 }, 'synth'); release('keys', 72, 1e7 + 100); });
         expect(useInk.getState().phrases).toHaveLength(2);
         fireEvent.click(screen.getByRole('button', { name: 'The phrase before' }));
         expect(screen.queryByRole('button', { name: 'The phrase before' })).toBeNull();

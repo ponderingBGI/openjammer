@@ -4,26 +4,21 @@
  *
  * - An effect (one sound in, one out) goes behind the card the person points at
  *   or has chosen, else right before the speaker, so it is heard in what plays.
- * - An instrument (notes in, sound out) hears the keyboard, and goes to the
- *   speaker beside what is there already.
+ * - An instrument (notes in, sound out) takes the keyboard (`keyboardInHand.ts`),
+ *   and goes to the speaker beside what is there already: two cables in one
+ *   socket add up (`joins.ts`).
  *
  * Only where there is one answer: with two speakers or two keyboards and none of
  * them chosen, the card stays loose. So does anything else, a tone above all: it
  * would sound by itself.
  */
 
-import { joinOf } from './cables';
-import { freeId, freeName, type CoreModel } from './projection';
-import { splitRef, type Kind, type KindPort } from './protocol';
+import { patchAfter } from './joins';
+import { handLines, isInstrument, isNotes, isSound, kindOf, only, playerOf } from './keyboardInHand';
+import { freeId, type CoreModel } from './projection';
+import type { Kind } from './protocol';
 
 const SPEAKER = 'audio.out';
-const MIX = 'audio.mix';
-
-const isSound = (port: KindPort) => port.flow === 'stream' && port.type === 'audio';
-const isNotes = (port: KindPort) => port.flow === 'event' && port.type === 'note';
-
-/** The one item there is, or nothing. */
-const only = <T>(items: readonly T[]): T | undefined => (items.length === 1 ? items[0] : undefined);
 
 /** The lines that add a node of `kind` where it plays, or null when nobody can say where that is. */
 export function playsAtOnce(model: CoreModel, claimed: ReadonlySet<string>, kind: string, sets: ReadonlyMap<string, number> = new Map(), beside?: string): string[] | null {
@@ -31,12 +26,11 @@ export function playsAtOnce(model: CoreModel, claimed: ReadonlySet<string>, kind
     if (!spec) return null;
     const id = freeId(model, kind, claimed);
     const node = [`node ${id} ${kind}`, ...[...sets].map(([port, value]) => `${port}=${value}`)].join(' ');
-    const joins = isEffect(spec) ? effectJoins(model, id, spec, beside) : isInstrument(spec) ? instrumentJoins(model, claimed, id, spec, beside) : [];
+    const joins = isEffect(spec) ? effectJoins(model, id, spec, beside) : isInstrument(spec) ? instrumentJoins(model, id, spec, beside) : [];
     return joins.length ? [node, ...joins] : null;
 }
 
 const isEffect = (kind: Kind) => kind.in.filter(isSound).length === 1 && kind.out.filter(isSound).length === 1 && !kind.in.some(isNotes);
-const isInstrument = (kind: Kind) => kind.in.some(isNotes) && kind.out.some(isSound) && !kind.in.some(isSound);
 
 function effectJoins(model: CoreModel, id: string, spec: Kind, beside: string | undefined): string[] {
     const { from, to } = soundAt(model, beside);
@@ -59,36 +53,13 @@ function soundAt(model: CoreModel, beside: string | undefined): { from?: string;
     return from ? { from, to: [speaker] } : { to: [] };
 }
 
-function instrumentJoins(model: CoreModel, claimed: ReadonlySet<string>, id: string, spec: Kind, beside: string | undefined): string[] {
+function instrumentJoins(model: CoreModel, id: string, spec: Kind, beside: string | undefined): string[] {
     const player = beside !== undefined && kindOf(model, beside)?.out.some(isNotes) ? beside : playerOf(model);
-    const notes = player === undefined ? [] : joinOf(kindOf(model, player), spec, () => true).map(([output, input]) => `wire ${player}.${output} -> ${id}.${input}`);
+    const notes = player === undefined ? [] : handLines({ ...model, patch: patchAfter(model.patch, [`node ${id} ${spec.id}`]) }, player, id, true);
     // Played by nobody, it would only seem to work.
     if (!notes.length) return [];
-    const sound = `${id}.${spec.out.find(isSound)!.name}`;
     const speaker = speakerIn(model);
-    const heard = speaker && model.patch.wires.get(speaker);
-    if (!speaker || !heard) return speaker ? [...notes, `wire ${sound} -> ${speaker}`] : notes;
-    // Beside what is heard already: a free place in the mix there is, else in a new one.
-    const [last] = splitRef(heard);
-    const room = kindOf(model, last)?.id === MIX ? model.kinds.get(MIX)!.in.find((port) => isSound(port) && !model.patch.wires.has(`${last}.${port.name}`)) : undefined;
-    if (room) return [...notes, `wire ${sound} -> ${last}.${room.name}`];
-    const mix = model.kinds.get(MIX);
-    const [first, second] = mix?.in.filter(isSound) ?? [];
-    if (!mix || !first || !second) return notes;
-    const both = freeName(model, 'mix', new Set([...claimed, id]));
-    return [...notes, `node ${both} ${MIX}`, `wire ${heard} -> ${both}.${first.name}`, `wire ${sound} -> ${both}.${second.name}`, `wire ${both}.${mix.out.find(isSound)!.name} -> ${speaker}`];
-}
-
-const kindOf = (model: CoreModel, node: string): Kind | undefined => model.kinds.get(model.patch.nodes.get(node)?.kind ?? '');
-
-/** The only keyboard of this level, or the only one that plays something. */
-function playerOf(model: CoreModel): string | undefined {
-    const players = [...model.patch.nodes.keys()].filter((node) => {
-        const kind = kindOf(model, node);
-        return kind?.out.some(isNotes) && kind.in.every((port) => port.flow === 'value');
-    });
-    const playing = new Set([...model.patch.wires.values()].map((from) => splitRef(from)[0]));
-    return only(players) ?? only(players.filter((node) => playing.has(node)));
+    return speaker ? [...notes, `wire ${id}.${spec.out.find(isSound)!.name} -> ${speaker}`] : notes;
 }
 
 /** The sound input of the only speaker of this level. */

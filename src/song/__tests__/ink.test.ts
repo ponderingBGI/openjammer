@@ -17,7 +17,7 @@ const rolling = (tick: number): InkPlace => ({ tick, rolling: true, ticksPerMs: 
 
 const { press, release, pedal, look, wipe, setKept, clear } = useInk.getState();
 const phrases = () => useInk.getState().phrases;
-const shown = () => shownPhrase(useInk.getState(), ['keys']);
+const shown = () => shownPhrase(useInk.getState(), 'keys');
 
 /** One note, `ms` long. */
 function strike(pitch: number, at: number, place: InkPlace = held(), ms = 100) {
@@ -28,6 +28,15 @@ function strike(pitch: number, at: number, place: InkPlace = held(), ms = 100) {
 beforeEach(clear);
 
 describe('a phrase', () => {
+    it('stays with the instrument it was played on when the keyboard goes to another', () => {
+        press('keys', 60, 100, 5000, held(), 'synth');
+        release('keys', 60, 5100);
+        press('keys', 36, 100, 5200, held(), 'drums');
+        expect(phrases().map(({ on, notes }) => [on, notes.length])).toEqual([['synth', 1], ['drums', 1]]);
+        expect(shownPhrase(useInk.getState(), 'synth')!.notes[0]).toMatchObject({ pitch: 60 });
+        expect(shownPhrase(useInk.getState(), 'drums')!.notes[0]).toMatchObject({ pitch: 36 });
+    });
+
     it('begins with its first note, and holds each as long as the finger did', () => {
         strike(60, 5000, held(), 500);
         strike(64, 5500, held(), 250);

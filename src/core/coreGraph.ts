@@ -59,6 +59,7 @@ import { attachCoreRemote } from './coreRemote';
 import { OLD_TYPES_AS_PANEL, OLD_TYPES_WITHOUT_KIND } from './faces';
 import { useCoreLibraryPanel } from './coreLibraryPanel';
 import { goesOnAWire, kindActions } from './kindActions';
+import { attachKeyboardInHand } from './keyboardInHand';
 import { playsAtOnce } from './playsAtOnce';
 import { instrumentActions } from './kindWords';
 import { corePortName } from './nodeKeys';
@@ -85,9 +86,9 @@ import {
     type CoreOverlay,
 } from './projection';
 import { afterStrip, throughTrack } from './backstage';
-import { cardsOn, patchAfter, tidyLines, withJoints } from './joins';
+import { cardsOn, leftToDo, patchAfter, tidyLines, withJoints } from './joins';
 import { isOpLine, parseOp, quoteText, songOpGroups, splitRef } from './protocol';
-import { changedSince, describeThing, keepOnly, noteHolds, noteTaken, settle, touchedBy, unreadSince, unsettled, type GuardModel } from './coreUndoGuard';
+import { changedSince, describeThing, keepOnly, noteHolds, notePassed, noteTaken, settle, touchedBy, unreadSince, unsettled, type GuardModel } from './coreUndoGuard';
 import {
     dropLeadLines,
     freeGroupKind,
@@ -183,6 +184,8 @@ interface Item {
     prior?: Prior;
     /** Unrecorded, but what its lines leave is noted as they are answered: it becomes another edit's `prior`. */
     noting?: boolean;
+    /** No step of undo, and every step passes over it: it moved what the person had not (`applyEdit`'s `aside`). */
+    aside?: boolean;
     /** Called at once when the last of its lines is answered taken (`applyEdit`'s `landed`). */
     landed?: () => void;
     /** How many of its lines were answered taken. */
@@ -296,12 +299,14 @@ export interface CoreGraphBinding {
      * on in `prior`, the step expects what this page left, not what another
      * page changed between the two edits. `landed` is called the moment the
      * engine has taken the last of its lines, before anything it says after
-     * them is heard: what is heard from then on came after the edit.
+     * them is heard: what is heard from then on came after the edit. `aside`
+     * is an unrecorded edit the app makes by itself (the keyboard's cable
+     * following the hand): the steps before it are undone as if it were theirs.
      */
     applyEdit(
         build: (model: CoreModel, claimed: ReadonlySet<string>) => string[] | null,
         label: string,
-        options?: { record?: boolean; together?: boolean; holder?: string | null; prior?: Prior; landed?: () => void },
+        options?: { record?: boolean; together?: boolean; holder?: string | null; prior?: Prior; landed?: () => void; aside?: boolean },
     ): Promise<CoreEditResult & { lines: string[]; noted?: Map<string, string> }>;
     /**
      * Call the node `nodeId` (a store id) by `name`, or by none what it is
@@ -622,7 +627,7 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
         attachCorePlugins(session),
         attachCoreWritten(session),
         attachCoreTransport(session),
-        attachCoreSong(session),
+        attachCoreSong(session, (line, undo) => passOver(line, undo)),
         attachCoreInk(session),
         installCoreKeys(
             session,
@@ -745,10 +750,17 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
         for (const verb of coreVerbs(verbs)) expected.set(verb, noted);
         if (unsettled(noted)) waitingToSettle.add(noted);
     };
+    /** A line the app asked for by itself, answered: no step of undo stops at it. */
+    const passOver = (line: string, undo: readonly string[]) => {
+        const { entries } = useHistoryStore.getState();
+        const steps = new Set(entries.flatMap((entry) => coreVerbs([...entry.verbs, ...entry.inverse])).map((verb) => expected.get(verb)));
+        for (const noted of steps) if (noted) notePassed(guardModel(), noted, line, undo);
+    };
     /** A line of this page's answered: noted into what its step will expect, now. */
     const taken = (item: Item, line: string, undo: string[]) => {
         item.takenCount = (item.takenCount ?? 0) + 1;
         if (item.takenCount === item.lines?.length) item.landed?.();
+        if (item.aside) passOver(line, undo);
         if (!item.record && !item.history && !item.noting) return;
         // On top of what the gesture's lines before left (or the prior edit's); the gesture takes it once this edit is kept.
         const noted = (item.noted ??= new Map(item.record && item.batch ? item.batch.noted : item.prior?.noted ?? []));
@@ -1082,7 +1094,7 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
         for (const item of verbs) {
             if (item.domain !== 'core') continue;
             const lines = item.verb.lines;
-            enqueue({ build: () => lines, record: false, history: true, noted, label: step?.move === 'redo' ? 'Redo' : 'Undo', answered: (result) => moved(step, result, noted) });
+            enqueue({ build: () => leftToDo(session.patch, lines), record: false, history: true, noted, label: step?.move === 'redo' ? 'Redo' : 'Undo', answered: (result) => moved(step, result, noted) });
         }
     });
 
@@ -1755,7 +1767,8 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
                         const lines = build(level.model, reservedOf(levelOf(level))) ?? [];
                         return lines.length ? scopedLines(level.kind, keepPlaces(level, lines)) : [];
                     },
-                    record: options?.record !== false,
+                    record: options?.record !== false && !options?.aside,
+                    aside: options?.aside,
                     batch: null,
                     label,
                     together: options?.together,
@@ -1818,7 +1831,7 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
         },
     };
     useCoreRuntime.setState({ binding, hub, status: session.status, detail: undefined });
-    offs.push(attachDevices(binding));
+    offs.push(attachDevices(binding), attachKeyboardInHand(session, binding));
     return binding;
 }
 

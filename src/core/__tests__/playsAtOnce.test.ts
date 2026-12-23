@@ -41,11 +41,8 @@ describe('an instrument', () => {
         ]);
     });
 
-    it('sounds beside what is there, in a mix it makes once', () => {
-        const second = add('audio.string')!;
-        expect(second.slice(-4)).toEqual(['node mix audio.mix', 'wire voice.audio -> mix.a', 'wire string.audio -> mix.b', 'wire mix.audio -> out.audio']);
-        const mixed = ['node keys keys.in', 'node voice audio.voice', 'node mix audio.mix', 'node out audio.out', 'wire voice.audio -> mix.a', 'wire mix.audio -> out.audio'];
-        expect(add('audio.string', mixed)!.at(-1)).toBe('wire string.audio -> mix.b');
+    it('takes the keyboard from what it plays, which sounds on beside it', () => {
+        expect(add('audio.string')).toEqual(['node string audio.string', 'unwire voice.notes', 'wire keys.notes -> string.notes', 'wire keys.sustain -> string.pedal', 'wire string.audio -> out.audio']);
     });
 
     it('takes the keyboard that plays when there are two, or the one that is chosen', () => {

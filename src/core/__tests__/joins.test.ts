@@ -2,7 +2,7 @@
 
 import { describe, expect, it } from 'vitest';
 import { throughTrack } from '../backstage';
-import { jointsOf, patchAfter, tidyLines, withJoints } from '../joins';
+import { jointsOf, leftToDo, patchAfter, tidyLines, withJoints } from '../joins';
 import { againLines, connectLines, deleteLines, emptyOverlay, projectGraph, takeCopy, type CoreModel } from '../projection';
 import { docFromLines, type CoreDoc, type Kind } from '../protocol';
 import shipped from './fixtures/kinds.json';
@@ -105,4 +105,13 @@ describe('two cables in one socket', () => {
         const patch = patchAfter(two, ['node rec audio.delay', 'wire mix.audio -> rec.audio']);
         expect(cards(patch)).toContain('mix');
     });
+});
+
+it('leaves out of a step of undo the cables that are as it asks already', () => {
+    const patch = docFromLines(['node keys keys.in', 'node bass audio.voice', 'node drums audio.voice', 'wire keys.notes -> bass.notes']);
+    expect(leftToDo(patch, ['unwire drums.notes', 'del drums', 'wire keys.notes -> bass.notes'])).toEqual(['del drums']);
+    const again = ['unwire bass.notes', 'wire keys.notes -> bass.notes'];
+    expect(leftToDo(patch, again)).toEqual(again);
+    const swap = ['del bass', 'node bass audio.voice', 'wire keys.notes -> bass.notes'];
+    expect(leftToDo(patch, swap)).toEqual(swap);
 });

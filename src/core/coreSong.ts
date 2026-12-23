@@ -1138,7 +1138,7 @@ export function songBeingRead(): boolean {
  * in what others change, and play the song on the patch's transport.
  * Returns the function that stops following.
  */
-export function attachCoreSong(session: CoreSession): () => void {
+export function attachCoreSong(session: CoreSession, passOver?: (line: string, undo: string[]) => void): () => void {
     const store = useArrangementStore;
     /** The song as the engine holds it once every op sent so far is taken. */
     let sent: CoreDoc = emptyDoc();
@@ -1269,7 +1269,7 @@ export function attachCoreSong(session: CoreSession): () => void {
                 return;
             }
             // Asked a few ahead of their answers: a hundred tracks' nodes are 1,101 lines.
-            const result = await session.edit(ops, undefined, { ahead: EDIT_LINES_AHEAD });
+            const result = await session.edit(ops, passOver, { ahead: EDIT_LINES_AHEAD });
             const why = result.ok ? undefined : `The patch refused: ${result.reasons.join('; ')}`;
             edits.answer(at, why);
             if (disposed) return;

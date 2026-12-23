@@ -19,7 +19,7 @@
 
 import { KEYS_KIND, keysModes, newKeysMode, unkeptMode } from './keysModes';
 import { faceInputs, onGenericFace } from './faceInputs';
-import { folded, liveFaceOf, panelShows } from './liveFaces';
+import { folded, liveFaceOf, panelShows, VOICE_FAMILIES } from './liveFaces';
 import { hiddenOutputCount } from './shownOutputs';
 import { hiddenInputCount } from './shownInputs';
 import { familyOf, generatorOf, JOB_OUTPUTS, shapeRatio } from './corePictures';
@@ -299,6 +299,13 @@ export function kindTitle(kind: Kind): string {
 }
 
 const idWords = new WeakMap<ReadonlyMap<string, Kind>, Set<string>>();
+
+/** What an `audio.voice` is called: the instrument it plays. Its first family is the plain voice. */
+function instrumentName(model: CoreModel, overlay: CoreOverlay | undefined, id: string): string | undefined {
+    if (model.patch.nodes.get(id)?.kind !== 'audio.voice') return undefined;
+    const family = numberOf(model, overlay, id, 'family');
+    return family ? VOICE_FAMILIES[family] : undefined;
+}
 
 /**
  * The name in a node's id, where somebody chose one: the `bass` an assistant or
@@ -614,7 +621,7 @@ function projectNode(
     };
     if (pluginId) projected.pluginId = pluginId;
     const given = (node.kind === TRACK_KIND && trackName(model.song, id)) || givenName(model.layout, id);
-    const name = given || chosenName(model.kinds, kind, id);
+    const name = given || (chosenName(model.kinds, kind, id) ?? instrumentName(model, overlay, id));
     if (name) projected.name = name;
     if (given) projected.named = true;
     return projected;
