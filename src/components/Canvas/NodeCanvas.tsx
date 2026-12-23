@@ -30,7 +30,6 @@ import { dropTargetAt, isPaper, useBundleDrag } from './bundleDrag';
 import { LiveBundle, LiveCable, LooseCable } from './LiveCable';
 import type { CableFeed } from './cableSignal';
 import { leanWhileCarried, tilt, useLean } from './leanIn';
-import { useMIDIStore } from '../../store/midiStore';
 import { PresenceOverlay } from '../Collab/PresenceOverlay';
 import { registerBindingSet } from '../../keymap/registry';
 import { runHistory } from '../../keymap/history';
@@ -574,20 +573,14 @@ export function NodeCanvas() {
             if (actionId === 'canvas.escape') {
                 e.preventDefault();
 
-                // Priority 1: Close MIDI browser
-                if (useMIDIStore.getState().isBrowserOpen) {
-                    useMIDIStore.getState().closeBrowser();
-                    return;
-                }
-
-                // Priority 2: Cancel box selection
+                // Priority 1: Cancel box selection
                 if (selectionBox) {
                     setSelectionBox(null);
                     return;
                 }
 
                 /*
-                 * Priority 3: Cancel connection in progress.
+                 * Priority 2: Cancel connection in progress.
                  *
                  * This path is reached whenever focus is NOT on the socket that
                  * armed the cable — press `Enter`, `Tab` away, `Escape` — and it
@@ -602,14 +595,14 @@ export function NodeCanvas() {
                     return;
                 }
 
-                // Priority 4: Clear node/connection selection
+                // Priority 3: Clear node/connection selection
                 const graphState = useGraphStore.getState();
                 if (graphState.selectedNodeIds.size > 0 || graphState.selectedConnectionIds.size > 0) {
                     clearSelection();
                     return;
                 }
 
-                // Priority 5: Exit current node level (like Q key)
+                // Priority 4: Exit current node level (like Q key)
                 if (currentViewNodeId !== null) {
                     exitToParent();
                     return;

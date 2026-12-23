@@ -47,6 +47,9 @@ import { attachCoreSong, TRACK_KIND } from './coreSong';
 import { doorsNow, installCoreKeys, playedNode, setKeysInside, setKeysModes } from './coreKeys';
 import { KEYS_KIND, keysModes, newKeysMode, playsRowsAt } from './keysModes';
 import { CoreValueHub } from './coreValues';
+import { attachDevices, controlsOf } from './coreDevices';
+import { controlWire } from './deviceEdits';
+import { useDevices } from '../midi/deviceStore';
 import { inDesktopCore, inWebCore, type CoreTarget } from './coreSwitch';
 import { attachCorePresence, pageLink } from './corePresence';
 import { attachCoreRemote } from './coreRemote';
@@ -303,13 +306,6 @@ export interface CoreGraphBinding {
      * whether it was taken back.
      */
     takeBackStep(entry: HistoryEntry): Promise<boolean>;
-    /**
-     * Bind the next controller moved or key pressed that a `midi.in` hears to
-     * one of its mapped outputs (`bind <node.output>`), or take the wait back.
-     * The engine writes the map; the binding it makes is one step of undo here.
-     * Resolves to whether the engine took the request.
-     */
-    bindControl(ref: string, on?: boolean): Promise<boolean>;
     /** Listen to notices: refusals, failures, problems, prints, stopped plugins and their notes. */
     onNotice(listener: (notice: CoreNotice) => void): () => void;
     /** Make the chosen nodes at the top of the patch into a group, as one edit. Resolves to the group's id, or null. */
@@ -360,8 +356,6 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
     const original = Object.fromEntries(REPLACED.map((key) => [key, store.getState()[key]])) as unknown as Replaced;
     const registered: Array<() => void> = [];
     const noticeListeners = new Set<(notice: CoreNotice) => void>();
-    /** `midi.in` outputs this page asked to bind, whose `bound` is its step of undo. */
-    const bindsAsked = new Set<string>();
     const queue: Item[] = [];
     /** Names claimed by edits on their way, per level. */
     const reservedSets = new Map<string, Set<string>>();
@@ -408,7 +402,9 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
         const slice = keepUnchanged(state, projectAll(model(), view));
         // The number keys follow the keyboards of the top level (`keysModes.ts`).
         setKeysModes(keysModes(model()));
-        setKeysInside([...slice.nodes.values()].filter((node) => node.parentId && node.pluginId === `${CORE_PLUGIN_PREFIX}${KEYS_KIND}`).map((node) => node.id));
+        const inside = (kind: string) => [...slice.nodes.values()].filter((node) => node.parentId && node.pluginId === `${CORE_PLUGIN_PREFIX}${kind}`).map((node) => node.id);
+        const keyboards = inside(KEYS_KIND);
+        setKeysInside(keyboards.length ? keyboards : inside('midi.in'));
         const changed = slice.nodes !== state.nodes || slice.connections !== state.connections || slice.rootNodeIds !== state.rootNodeIds;
         if (changed) {
             const keep = <T,>(set: Set<T>, has: (item: T) => boolean) => ([...set].every(has) ? set : new Set([...set].filter(has)));
@@ -646,23 +642,8 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
         session.on('print', (node, text) => notice({ level: 'print', text, node })),
         session.on('stopped', (node, why) => notice({ level: 'stopped', text: why || 'its plugin host ended', node })),
         session.on('note', (text) => notice({ level: 'note', text })),
-        // A binding this page asked for is its step of undo: the map as the engine wrote it, and back.
-        session.on('bound', (ref, _entry, undo) => {
-            if (!bindsAsked.delete(ref) || !undo) return;
-            // A node inside a group has its map written inside its kind.
-            const { holder, local } = splitStoreId(ref.slice(0, ref.lastIndexOf('.')));
-            const level = scope(holder);
-            const map = level?.model.patch.nodes.get(local)?.sets.get('map');
-            if (level && map) recordEntry(scopedLines(level.kind, [`set ${local}.map ${map}`]), [undo], 'Bind control');
-        }),
-        session.on('unbound', (ref) => {
-            bindsAsked.delete(ref);
-        }),
         session.on('status', (status: CoreStatus, detail?: string) => {
             useCoreRuntime.setState({ status, detail });
-            // A wait asked over a connection that ended is not this page's any more:
-            // another client's binding after it must not become an undo step here.
-            if (status !== 'live') bindsAsked.clear();
             // On screen as the status banner (CoreStatusHost); the log keeps the history.
             if (status === 'refused' || status === 'retrying') log.warn(`engine ${status}: ${detail ?? ''}`);
         }),
@@ -1110,7 +1091,7 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
     };
     const STEP = 24;
 
-    const moveNodes = (positions: Map<string, Position>) => {
+    const moveNodes = (positions: Map<string, Position>, options?: { record?: boolean }) => {
         const byLevel = new Map<string, { level: Scope; wanted: Map<string, Position> }>();
         let panelMoved = false;
         for (const [id, at] of positions) {
@@ -1137,7 +1118,7 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
                     const now = scope(level.holder);
                     return now ? scopedLines(kind, moveLines(now.model, shown, wanted)) : [];
                 },
-                record: true,
+                record: options?.record !== false,
                 key: `move:${key}:${[...wanted.keys()].sort().join(',')}`,
                 positions: [...wanted.keys()].map((id) => entry(key, id)),
                 label: 'Move',
@@ -1330,12 +1311,17 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
                 return null;
             }
             /** The cable's lines, once the one it takes the place of (`moved`) is pulled out. */
-            const cable = (level: Scope, moved?: string): string[] => {
+            const cable = (level: Scope, moved?: string): { lines: string[]; end?: string } => {
                 const { patch } = level.model;
                 const pulled = moved && patch.wires.has(moved) ? [`unwire ${moved}`] : [];
                 pulled.push(...tidyLines(patch, pulled));
                 const taken = new Set([...reservedOf(levelOf(level)), ...patch.nodes.keys()]);
-                return [...pulled, ...connectLines({ ...level.model, patch: patchAfter(patch, pulled) }, from, to, taken)];
+                // A control of a device brings the range of what it now turns along with its cable.
+                const wire = controlWire(level.model, controlsOf(level.model, source.local), useDevices.getState().first[sourceNodeId] ?? -1, from, to);
+                const joined = connectLines({ ...level.model, patch: patchAfter(patch, pulled) }, wire.from, to, taken);
+                // Where the cable's own wire ends: in the socket, or in what adds it to those that are there.
+                const end = joined.map((line) => line.split(' -> ')).find(([start]) => start === `wire ${wire.from}`)?.[1];
+                return { lines: [...pulled, ...wire.lines, ...joined], end };
             };
             const build = () => {
                 const level = scope(holder);
@@ -1368,14 +1354,13 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
                     }
                     return [...before, ...lines, ...after];
                 }
-                const lines = cable(level, replaced ? undefined : replacingConnectionId?.slice(prefix.length));
+                const { lines } = cable(level, replaced ? undefined : replacingConnectionId?.slice(prefix.length));
                 // An input listens to one thing: a port of the group leading to it lets go of it.
                 if (kind) before.push(...dropLeadLines(model(), session.insides, kind, (side, _port, lead) => side === 'in' && lead === to));
                 return [...before, ...scopedLines(level.kind, lines)];
             };
             const level = scope(holder);
-            // Where the cable's own wire ends: in the socket, or in what adds it to those that are there.
-            const end = level && cable(level, replacingConnectionId?.slice(prefix.length)).map((line) => line.split(' -> ')).find(([wire]) => wire === `wire ${from}`)?.[1];
+            const end = level && cable(level, replacingConnectionId?.slice(prefix.length)).end;
             enqueue({ build, record: true, label: 'Connect' });
             if (source.local === PANEL_IN) return leadConnectionId(prefix, 'in', sourcePortId, to);
             if (target.local === PANEL_OUT) return leadConnectionId(prefix, 'out', targetPortId);
@@ -1715,13 +1700,6 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
                 moveHistoryWhenRecorded();
             });
         },
-        async bindControl(ref, on = true) {
-            const answer = await session.bind(ref, on);
-            if (on && answer.ok) bindsAsked.add(ref);
-            if (!on) bindsAsked.delete(ref);
-            if (!answer.ok) refuse(answer.reasons.join('; ') || `${ref} cannot be bound`);
-            return answer.ok;
-        },
         onNotice(listener) {
             noticeListeners.add(listener);
             return () => noticeListeners.delete(listener);
@@ -1765,6 +1743,7 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
         },
     };
     useCoreRuntime.setState({ binding, hub, status: session.status, detail: undefined });
+    offs.push(attachDevices(binding));
     return binding;
 }
 

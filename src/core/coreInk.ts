@@ -7,7 +7,6 @@
 import { songClock, useArrangementStore } from '../store/arrangementStore';
 import { useGraphStore } from '../store/graphStore';
 import { useHistoryStore, type HistoryEntry } from '../store/historyStore';
-import { useMIDIStore } from '../store/midiStore';
 import { playsTrack } from '../song/beginSong';
 import { useInk, type InkPlace } from '../song/ink';
 import { DEFAULT_PPQ as PPQ, timebase } from '../song/time';
@@ -15,7 +14,7 @@ import { COUNTING_IN } from '../song/transportFrame';
 import type { Verb } from '../song/verbs';
 import type { CoreSession } from './CoreSession';
 import { parseNote, type CoreNote } from './coreLive';
-import { inputNamed, nodesHearingInput } from './coreMidiDevices';
+import { inputNamed, nodesHearingInput, type MidiInput } from './deviceEdits';
 import { CORE_KIND_KEY } from './nodeKeys';
 
 const KEYBOARDS = new Set(['keys.in', 'midi.in']);
@@ -77,11 +76,17 @@ export function noteOf(words: readonly string[]): CoreNote | null {
 
 export function attachCoreInk(session: CoreSession): () => void {
     let countedFrom = 0;
-    const inputs = () => useMIDIStore.getState().inputs.values();
+    /** The inputs of the computer, as the engine numbers them. */
+    let inputs: readonly MidiInput[] = [];
+    let gone = false;
+    const list = async () => {
+        const now = await session.midiInputs();
+        if (now && !gone) inputs = now;
+    };
     /** The keyboards on the canvas a note came through: an input of the computer plays each `midi.in` that hears it. */
     const keyboards = (from: string, channel?: number): string[] => {
         const input = /^midi:(\d+)$/.exec(from);
-        if (input) return nodesHearingInput(session.patch, inputs(), Number(input[1]), channel);
+        if (input) return nodesHearingInput(session.patch, inputs, Number(input[1]), channel);
         // By its id on the canvas, inside a group too.
         const node = useGraphStore.getState().nodes.get(from);
         return KEYBOARDS.has(String(node?.data[CORE_KIND_KEY])) ? [from] : [];
@@ -121,10 +126,14 @@ export function attachCoreInk(session: CoreSession): () => void {
             if (node) hear(node, words);
         }),
         session.on('played', (node, words) => hear(node, words.split(/\s+/))),
-        session.on('status', (status) => { if (status !== 'live') letGo(new Set(useInk.getState().phrases.map((phrase) => phrase.node))); }),
-        session.on('midi', (opened, name) => {
-            const gone = opened ? undefined : inputNamed(inputs(), name)?.number;
-            if (gone !== undefined) letGo(nodesHearingInput(session.patch, inputs(), gone));
+        session.on('status', (status) => {
+            if (status === 'live') void list();
+            else letGo(new Set(useInk.getState().phrases.map((phrase) => phrase.node)));
+        }),
+        session.on('midi', (how, name) => {
+            const pulled = how === 'closed' ? inputNamed(inputs, name)?.n : undefined;
+            if (pulled !== undefined) letGo(nodesHearingInput(session.patch, inputs, pulled));
+            void list();
         }),
         useArrangementStore.subscribe((state, before) => {
             if (state.transportMotion === COUNTING_IN && before.transportMotion !== COUNTING_IN) countedFrom = performance.now();
@@ -134,7 +143,9 @@ export function attachCoreInk(session: CoreSession): () => void {
             if (cursor !== before.cursor && entries === before.entries) follow(entries[Math.min(cursor, before.cursor)], cursor > before.cursor);
         }),
     ];
+    if (session.status === 'live') void list();
     return () => {
+        gone = true;
         for (const off of offs) off();
         useInk.getState().clear();
     };

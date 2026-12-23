@@ -1,0 +1,264 @@
+/* A MIDI device as it lies on the table. Every control has its place from the
+   library or from being touched; `--at` is how far it is turned, 0 to 1. */
+
+.device {
+    position: relative;
+    overflow: hidden;
+    --grown: 1;
+}
+
+/* Held at the bottom: while the card grows the keys stay under the hands. */
+.device__body {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    transition: opacity var(--motion-base, 200ms);
+}
+
+.device.is-away .device__body {
+    opacity: 0.4;
+}
+
+.device__screen {
+    position: absolute;
+    border-radius: var(--radius-sm);
+    background: color-mix(in oklab, var(--text-primary) 10%, var(--bg-tertiary));
+}
+
+.device__keys {
+    position: absolute;
+}
+
+.device__keys .core-piano,
+.device__keys .core-piano .core-piano__key {
+    height: 100%;
+}
+
+.device__keys .core-piano .core-piano__key.oj-key-tile--black {
+    height: 62%;
+}
+
+.device__control {
+    --at: 0;
+    --ink: var(--text-muted);
+    position: absolute;
+    display: grid;
+    place-items: center;
+    padding: 0;
+    border: 0;
+    background: none;
+    cursor: crosshair;
+    opacity: var(--grown);
+    transform: scale(calc(0.7 + 0.3 * var(--grown)));
+}
+
+.device__control:hover,
+.device__control:focus-visible {
+    --ink: var(--text-primary);
+}
+
+.device__control:focus-visible {
+    outline: none;
+}
+
+.device__control:focus-visible .device__cap {
+    box-shadow: var(--focus-ring);
+}
+
+/* Drawn by an agent and not touched yet: it comes out as a hand finds it. */
+.device__control.is-guessed .device__cap {
+    opacity: 0.45;
+}
+
+/* A control with a cable in it carries the colour of what goes down the cable. */
+.device__control.is-wired {
+    --ink: var(--control-connection);
+}
+
+.device__control.is-touched {
+    --ink: var(--accent-primary);
+}
+
+.device__cap {
+    position: relative;
+    display: block;
+    box-sizing: border-box;
+    transition: border-color var(--motion-fast), background-color var(--motion-fast), opacity var(--motion-base, 200ms);
+}
+
+/* ---- Knob: a cap with a line on it, and the way it has gone round it. ---- */
+
+.device__control--knob .device__cap {
+    width: min(78%, 34px);
+    aspect-ratio: 1;
+    border-radius: 50%;
+    background:
+        radial-gradient(circle closest-side, var(--bg-node) 74%, transparent 76%),
+        conic-gradient(from -135deg, var(--ink) calc(var(--at) * 270deg), var(--border-subtle) 0 270deg, transparent 0);
+}
+
+.device__control--knob .device__cap::after {
+    content: '';
+    position: absolute;
+    left: calc(50% - 1px);
+    top: 16%;
+    width: 2px;
+    height: 26%;
+    border-radius: 1px;
+    background: var(--ink);
+    transform-origin: 50% 131%;
+    transform: rotate(calc(-135deg + var(--at) * 270deg));
+}
+
+/* ---- Fader and wheel: a slot and what a finger rests on. ---- */
+
+.device__control--fader .device__cap,
+.device__control--wheel .device__cap {
+    width: 100%;
+    height: 90%;
+}
+
+.device__control--fader .device__cap::before {
+    content: '';
+    position: absolute;
+    left: calc(50% - 1.5px);
+    top: 0;
+    bottom: 0;
+    width: 3px;
+    border-radius: 2px;
+    background: linear-gradient(to top, var(--ink) calc(var(--at) * 100%), var(--border-subtle) 0);
+}
+
+.device__control--fader .device__cap::after {
+    content: '';
+    position: absolute;
+    left: calc(50% - min(38%, 9px));
+    bottom: calc(var(--at) * (100% - 8px));
+    width: min(76%, 18px);
+    height: 8px;
+    border: 1px solid var(--ink);
+    border-radius: 3px;
+    background: var(--bg-node);
+}
+
+.device__control--wheel .device__cap {
+    width: min(72%, 18px);
+    border-radius: var(--radius-sm);
+    background: var(--bg-tertiary);
+    box-shadow: inset 0 0 0 1px var(--border-subtle);
+}
+
+.device__control--wheel .device__cap::after {
+    content: '';
+    position: absolute;
+    left: 3px;
+    right: 3px;
+    bottom: calc(3px + var(--at) * (100% - 9px));
+    height: 3px;
+    border-radius: 2px;
+    background: var(--ink);
+}
+
+/* A stick goes both ways: this is the way across. */
+.device__control--wheel.is-across .device__cap {
+    width: 90%;
+    height: min(72%, 18px);
+}
+
+.device__control--wheel.is-across .device__cap::after {
+    left: calc(3px + var(--at) * (100% - 9px));
+    right: auto;
+    top: 3px;
+    bottom: 3px;
+    width: 3px;
+    height: auto;
+}
+
+/* A stick: a cap in a round well, that leans the way it is pushed. */
+.device__outline {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    opacity: var(--grown);
+}
+
+.device__outline path {
+    fill: color-mix(in oklab, var(--bg-tertiary) 55%, var(--bg-node));
+    stroke: var(--border-subtle);
+    stroke-width: 0.4;
+}
+
+.device__stick {
+    --across: 0.5;
+    --up: 0.5;
+    position: absolute;
+    border-radius: 50%;
+    background: var(--bg-tertiary);
+    box-shadow: inset 0 1px 3px color-mix(in oklab, var(--text-primary) 18%, transparent);
+    opacity: var(--grown);
+}
+
+.device__stick::after {
+    content: '';
+    position: absolute;
+    inset: 17%;
+    border-radius: 50%;
+    background: radial-gradient(circle at 50% 42%, var(--bg-node) 45%, color-mix(in oklab, var(--text-primary) 8%, var(--bg-node)));
+    box-shadow: 0 1px 3px color-mix(in oklab, var(--text-primary) 30%, transparent), inset 0 0 0 1px var(--border-control);
+    transform: translate(calc((var(--across) - 0.5) * 50%), calc((0.5 - var(--up)) * 50%));
+}
+
+/* Each of its two ways is seen when a hand is near, to start a cable from. */
+.device__control.is-stick .device__cap {
+    border-radius: 3px;
+    background: none;
+    box-shadow: none;
+}
+
+.device__control.is-stick .device__cap::after {
+    opacity: 0;
+}
+
+.device__control.is-stick:hover .device__cap {
+    background: color-mix(in oklab, var(--ink) 22%, transparent);
+}
+
+/* ---- Pad and button: lit by how hard they are down. ---- */
+
+.device__control--pad .device__cap,
+.device__control--button .device__cap {
+    display: grid;
+    place-items: center;
+    width: calc(100% - 4px);
+    height: calc(100% - 4px);
+    border: 1px solid var(--border-control);
+    border-radius: var(--radius-sm);
+    background: color-mix(in oklab, var(--accent-primary) calc(var(--at) * 80%), var(--bg-tertiary));
+}
+
+.device__control--button .device__cap {
+    height: min(calc(100% - 4px), 18px);
+    border-color: var(--border-subtle);
+}
+
+.device__control--pad.is-wired .device__cap,
+.device__control--button.is-wired .device__cap,
+.device__control--pad:hover .device__cap,
+.device__control--button:hover .device__cap {
+    border-color: var(--ink);
+}
+
+/* The words on a pad are on the device already: here they come up under the pointer. */
+.device__label {
+    display: none;
+}
+
+/* A second cable from one control hangs from the same place. */
+.device__end {
+    position: absolute;
+    inset: 50% auto auto 50%;
+    width: 0;
+    height: 0;
+}

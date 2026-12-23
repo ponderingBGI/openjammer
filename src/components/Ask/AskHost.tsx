@@ -5,6 +5,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { loadAskWork } from '../../ai/ask/loadWork';
+import { drawUnknownDevices } from '../../ai/unknownDevices';
 import type { Position } from '../../engine/types';
 import { useBindingSet } from '../../keymap/useKeymap';
 import { chosenInSong } from '../../song/chosen';
@@ -108,6 +109,8 @@ export function AskHost() {
         window.addEventListener('pointermove', follow, { passive: true });
         return () => window.removeEventListener('pointermove', follow);
     }, []);
+
+    useEffect(drawUnknownDevices, []);
 
     /** Open the field about a place on the screen; with no place, in the middle. */
     const openAt = useCallback((point: { x: number; y: number } | null, more: Partial<Pick<Open, 'start' | 'words' | 'offer'>> & { from?: Box } = {}) => {

@@ -59,6 +59,7 @@ beforeEach(() => {
     const session = {
         values,
         patch: model.patch,
+        insides: new Map(),
         kinds: KINDS,
         on: (_event: string, listener: (ref: string, value: string) => void) => {
             listeners.add(listener);
@@ -71,7 +72,7 @@ beforeEach(() => {
         fire,
     };
     const hub = new CoreValueHub(session as unknown as ConstructorParameters<typeof CoreValueHub>[0], (flush) => void frames.push(flush));
-    useCoreRuntime.setState({ hub, binding: { session } as never, status: 'live' });
+    useCoreRuntime.setState({ hub, binding: { session, model: () => model } as never, status: 'live' });
     useGraphStore.setState({ updateNodeData });
 });
 

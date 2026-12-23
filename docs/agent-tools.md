@@ -27,6 +27,7 @@ There are two ways in, and one toolbox behind both.
 | `edit` | change the patch and write music on the timeline: lines, taken whole or refused whole |
 | `look` | read the patch, the kinds, one node (with how loud it is) or the sound card |
 | `transport` | play, stop, go to a place, set the tempo |
+| `devices` | the MIDI devices plugged in: what each control turns, join controls to dials, draw a device no one has drawn ([devices.md](devices.md)); a drawing is not part of undo |
 | `read_song`, `edit_song` | the clips of the timeline, by id and tick ([timeline.md](timeline.md)) |
 | `export_song` | render the song to a file beside the patch |
 | `settings` | read and change the sound card's settings and the theme; not part of undo |

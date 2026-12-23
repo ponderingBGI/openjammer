@@ -87,7 +87,7 @@ export function carries(output: KindPort, input: KindPort): boolean {
  * a keyboard's `sustain` is its pedal, and a `sustain` that rests above 0 is
  * the level of an envelope: with the pedal up every held note would go silent.
  */
-function inputNameFor(output: string, inputs: readonly KindPort[]): string | null {
+export function inputNameFor(output: string, inputs: readonly KindPort[]): string | null {
     if (output !== 'sustain') return output;
     if (inputs.some((input) => input.name === 'pedal')) return 'pedal';
     return inputs.some((input) => input.name === 'sustain' && !input.default) ? 'sustain' : null;

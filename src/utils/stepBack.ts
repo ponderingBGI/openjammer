@@ -7,7 +7,8 @@
 
 import { Spring } from '../motion/spring';
 import { useCanvasStore } from '../store/canvasStore';
-import { canvasInSight } from './canvasInSight';
+import { useGraphStore } from '../store/graphStore';
+import { canvasInSight, cardsOnScreen } from './canvasInSight';
 import type { CardBox } from './spawnPlacement';
 
 /** Room to the edge, and how far it steps back at most: past that nothing could be read. */
@@ -54,4 +55,15 @@ export function stepBackFor(made: CardBox): void {
     const spring = new Spring(0, { response: 0.8, onFrame: (value) => !show(value / 1000) && spring.stop() });
     last = spring;
     spring.to(1000);
+}
+
+/** How long a card that was just made may take to be drawn, in frames. */
+const DRAWN_WITHIN = 60;
+
+/** The same for a card that came by itself, once it is drawn. */
+export function stepBackForCard(id: string, frames = 0): void {
+    const size = cardsOnScreen().get(id);
+    const at = useGraphStore.getState().nodes.get(id)?.position;
+    if (size && at) stepBackFor({ ...at, ...size });
+    else if (frames < DRAWN_WITHIN) requestAnimationFrame(() => stepBackForCard(id, frames + 1));
 }
