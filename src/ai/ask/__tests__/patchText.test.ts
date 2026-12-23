@@ -2,6 +2,7 @@
 
 import { describe, expect, it } from 'vitest';
 import shipped from '../../../core/__tests__/fixtures/kinds.json';
+import workflows from '../../../core/__tests__/fixtures/comfyKinds.json';
 import { docFromLines, type CoreDoc, type Kind } from '../../../core/protocol';
 import type { CoreModel } from '../../../core/projection';
 import { planEdit, printKinds, printPatch, type EditPlace, type PlannedEdit } from '../patchText';
@@ -47,7 +48,16 @@ describe('what an agent reads', () => {
         expect(choices('audio.voice', 'family')[0]).toBe('0 Keys');
         // One name for each number the engine takes.
         expect(choices('audio.voice', 'family')).toHaveLength(span('audio.voice', 'family'));
-        expect(choices('audio.filter', 'mode')).toHaveLength(span('audio.filter', 'mode'));
+        for (const [kind, port] of [['audio.filter', 'mode'], ['note.arp', 'order'], ['ctl.cycle', 'shape']] as const) expect(choices(kind, port), kind).toHaveLength(span(kind, port));
+    });
+
+    it('says whose a ComfyUI workflow is, what its choices are, and when it cannot run', () => {
+        const lines = printKinds(new Map((workflows as unknown as Kind[]).map((kind) => [kind.id, kind]))).split('\n');
+        const line = (id: string) => lines.find((one) => one.startsWith(`${id} `))!;
+        expect(line('comfy.snow-fox')).toMatch(/"Snow fox", a workflow of their own in ComfyUI$/);
+        expect(line('comfy.portrait')).toMatch(/cannot run, their ComfyUI lacks dreamshaper_8\.safetensors$/);
+        expect(line('comfy.video-stitch')).toContain('direction:text[one of right, down, left, up]');
+        expect(line('comfy.video-stitch')).toContain('a blueprint');
     });
 });
 
@@ -214,6 +224,23 @@ describe('where new nodes go', () => {
         for (const [i, spot] of spots.slice(1).entries()) expect(spot.x).toBeGreaterThan(spots[i]!.x);
         expect(new Set(spots.map(({ y }) => y)).size).toBe(1);
         for (const { x, y } of spots) expect(x > kept.x + kept.width || y > kept.y + kept.height || y + 60 < kept.y).toBe(true);
+    });
+
+    it('all of them anew when the canvas is tidied: each from left to right, apart, what hears nothing below', () => {
+        const patch = ['node out audio.out', 'node low audio.lowpass', 'node osc audio.sine', 'node lone audio.sine', 'node b audio.sine', 'node b2 audio.lowpass', 'wire osc.audio -> low.audio', 'wire low.audio -> out.audio', 'wire b.audio -> b2.audio'];
+        const messy: Record<string, { x: number; y: number }> = { out: { x: 10, y: 20 }, low: { x: 400, y: 30 }, osc: { x: 380, y: 60 }, lone: { x: 30, y: 25 }, b: { x: 500, y: 300 }, b2: { x: 480, y: 310 } };
+        const size = { width: 200, height: 150 };
+        const made = planEdit(model(patch), new Set(), 'tidy', { placeOf: (id) => messy[id], sizeOf: () => size });
+        if ('refused' in made) throw new Error(made.refused);
+        expect(ops(made)).toEqual([]);
+        expect(made.lines).toHaveLength(6);
+        const at = Object.fromEntries(Object.keys(messy).map((id) => [id, placeOf(made, id)]));
+        expect([at.osc, at.low!.y, at.out!.y]).toEqual([{ x: 10, y: 20 }, 20, 20]);
+        expect(at.low!.x).toBeGreaterThan(at.osc!.x + size.width);
+        expect(at.out!.x).toBeGreaterThan(at.low!.x + size.width);
+        expect(at.b!.y).toBeGreaterThan(at.osc!.y + size.height);
+        expect(at.b2!.x).toBeGreaterThan(at.b!.x + size.width);
+        expect(at.lone!.y).toBeGreaterThan(at.b!.y + size.height);
     });
 
     it('where the person pointed, when it is wired to nothing there', () => {

@@ -38,6 +38,18 @@ describe('the placement rule', () => {
         expect(placed.y).toBeLessThan(560);
     });
 
+    it('stands before what the card feeds, though there is a nearer place after it', () => {
+        const there = [{ x: 0, y: 200, ...CARD, width: 530 }, { x: 600, y: 200, ...CARD }, { x: 870, y: 200, ...CARD }];
+        const low = { ...VIEW, top: 150, bottom: 500 };
+        expect(freePlace({ x: 600, y: 200 }, CARD, there, low).x).toBeGreaterThanOrEqual(1070);
+        const before = { ...freePlace({ x: 600, y: 200 }, CARD, there, low, 870), ...CARD };
+        expect(before.x, 'in line with the card above it').toBe(600);
+        expect(before.y).toBeGreaterThanOrEqual(382);
+        // With no room before it, after it.
+        const full = [{ x: 0, y: 0, width: 1070, height: 900 }];
+        expect(freePlace({ x: 600, y: 200 }, CARD, full, VIEW, 870).x).toBeGreaterThanOrEqual(1070);
+    });
+
     it('goes under what is there when nothing in sight is free, never onto it', () => {
         const wall = Array.from({ length: 40 }, (_, i) => ({ x: i * 40, y: i * 25, width: 1440, height: 900 }));
         const placed = { ...freePlace({ x: 0, y: 0 }, CARD, wall, VIEW), ...CARD };

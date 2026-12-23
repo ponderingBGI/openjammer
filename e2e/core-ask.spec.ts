@@ -1,4 +1,4 @@
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Page } from '@playwright/test';
 import { expect, test } from './helpers/coreTest';
@@ -20,6 +20,9 @@ const turn = (...output: unknown[]) => ({
     headers: { 'content-type': 'text/event-stream', 'access-control-allow-origin': '*' },
     body: `data: ${JSON.stringify({ type: 'response.completed', response: { output } })}\n\n`,
 });
+
+const tool = (page: Page, name: string, args: unknown) =>
+    page.evaluate(([name, args]) => (window as unknown as { __openjammerE2E: { agentTool(name: string, args: unknown): Promise<{ ok: boolean; text: string }> } }).__openjammerE2E.agentTool(name, args), [name, args] as const);
 
 /** The nodes whose cards lie under something. */
 const cardsUnder = (page: Page, over: string) =>
@@ -120,9 +123,7 @@ test('an ask at the timeline opens just above it and is about the clip that is c
     });
     await page.goto('/?core=web');
     await expect(node(page, 'synth')).toBeVisible({ timeout: 30_000 });
-    const tool = (name: string, args: unknown) =>
-        page.evaluate(([name, args]) => (window as unknown as { __openjammerE2E: { agentTool(name: string, args: unknown): Promise<{ ok: boolean; text: string }> } }).__openjammerE2E.agentTool(name, args), [name, args] as const);
-    expect(await tool('edit', { lines: 'track lead -> synth\nnotes lead 1 C4 E4 G4 C5' })).toMatchObject({ ok: true });
+    expect(await tool(page, 'edit', { lines: 'track lead -> synth\nnotes lead 1 C4 E4 G4 C5' })).toMatchObject({ ok: true });
 
     const clip = page.locator('.arrangement-clip').first();
     await clip.click({ position: { x: 30, y: 8 } });
@@ -137,10 +138,10 @@ test('an ask at the timeline opens just above it and is about the clip that is c
     await page.getByLabel('A key from Claude, OpenAI or OpenRouter').fill('sk-or-v1-0123456789abcdef0123456789abcdef');
     await expect(page.getByRole('status').filter({ hasText: 'An octave higher.' })).toBeVisible();
     expect(asked[0]!.input[0]!.content).toContain('lead, bar 1: the clip Lead');
-    expect((await tool('look', { what: 'patch' })).text).toContain('notes lead 1 C5 E5 G5 C6');
+    expect((await tool(page, 'look', { what: 'patch' })).text).toContain('notes lead 1 C5 E5 G5 C6');
 
     await page.keyboard.press('Control+z');
-    await expect.poll(async () => (await tool('look', { what: 'patch' })).text).toContain('notes lead 1 C4 E4 G4 C5');
+    await expect.poll(async () => (await tool(page, 'look', { what: 'patch' })).text).toContain('notes lead 1 C4 E4 G4 C5');
 });
 
 test('opened at a place, the empty field has all there is to add there, a handful first, and a word narrows it', async ({ page }) => {
@@ -159,4 +160,39 @@ test('opened at a place, the empty field has all there is to add there, a handfu
     await page.keyboard.press('Enter');
     await expect(page.locator('[data-canvas-node-root]')).toHaveCount(before + 1);
     await expect(field(page)).toHaveCount(0);
+});
+
+test('"save it as a file" downloads the song when the page runs its own engine', async ({ page }) => {
+    await page.goto('/?core=web');
+    await expect(node(page, 'synth')).toBeVisible({ timeout: 30_000 });
+    expect(await tool(page, 'edit', { lines: 'track lead -> synth\nnotes lead 1 C4 E4 G4 C5' })).toMatchObject({ ok: true });
+    const download = page.waitForEvent('download', { timeout: 60_000 });
+    const answer = await tool(page, 'export_song', { sampleRate: 48000, bitDepth: '16', format: 'flac', tail: { mode: 'auto' } });
+    expect(answer.text).toMatch(/downloaded as .+\.flac/);
+    expect(readFileSync(await (await download).path()).subarray(0, 4).toString('latin1')).toBe('fLaC');
+});
+
+test('Tidy up, typed, lays out cards that lie on each other, and is one undo', async ({ page }) => {
+    await page.goto('/?core=web');
+    await expect(node(page, 'synth')).toBeVisible({ timeout: 30_000 });
+    expect(await tool(page, 'edit', { lines: 'node echo audio.delay\nnode low audio.lowpass\nwire synth.audio -> low.audio\nwire low.audio -> echo.audio\nwire echo.audio -> out.audio' })).toMatchObject({ ok: true });
+    await landed(page, 'echo');
+    const placeOf = async (id: string) => (await node(page, id).locator('.oj-node').boundingBox())!;
+    const [echo, low] = [await placeOf('echo'), await placeOf('low')];
+    await page.mouse.move(echo.x + echo.width / 2, echo.y + 10);
+    await page.mouse.down();
+    await page.mouse.move(low.x + low.width / 2 - 20, low.y + 40, { steps: 8 });
+    await page.mouse.up();
+    await expect.poll(async () => (await placeOf('echo')).x < (await placeOf('low')).x).toBe(true);
+
+    await page.mouse.move(700, 600);
+    await page.keyboard.press('Control+k');
+    await field(page).fill('tidy');
+    await expect(page.getByRole('option').first()).toHaveText('Tidy up');
+    await page.keyboard.press('Enter');
+    const order = async () => (await Promise.all(['synth', 'low', 'echo', 'out'].map(async (id) => ({ id, x: (await placeOf(id)).x })))).sort((a, b) => a.x - b.x).map(({ id }) => id);
+    await expect.poll(order).toEqual(['synth', 'low', 'echo', 'out']);
+    for (const id of ['synth', 'low', 'echo', 'out']) await landed(page, id);
+    await page.keyboard.press('Control+z');
+    await expect.poll(async () => (await placeOf('echo')).x < (await placeOf('low')).x).toBe(true);
 });

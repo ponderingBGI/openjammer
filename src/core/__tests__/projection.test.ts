@@ -27,6 +27,7 @@ import {
     takeCopy,
     typeSwapLines,
     type CoreModel,
+    restingSize,
 } from '../projection';
 import { corePortName } from '../nodeKeys';
 import { docFromLines, emptyDoc, type Kind } from '../protocol';
@@ -488,6 +489,13 @@ describe('intents become ops', () => {
         const { lines } = againLines(inside, clip, 0, 0, new Set(), false);
         expect(lines.filter((line) => line.startsWith('wire '))).toEqual([]);
         expect(againLines(m, clip, 0, 0).lines).toContain('wire sweep.value -> lp2.cutoff');
+    });
+
+    it('keeps room for every dial a card shows, and none for those it folds', () => {
+        const wide = (kind: string) => restingSize(model([]), kind).width;
+        // Four dials of its own, beside the two that follow the song.
+        expect(wide('ctl.cycle')).toBeGreaterThanOrEqual(340);
+        expect(wide('note.arp')).toBeLessThan(300);
     });
 
     it('says which inputs a wire drives, and gives text and colour inputs to the generic face', () => {

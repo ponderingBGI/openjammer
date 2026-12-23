@@ -595,7 +595,7 @@ function freeId(patch: CoreDoc, base: string, taken: Set<string>): string {
  * `ref` names, whether something plays it yet or not, or for a patch's first
  * track the first the keys play. Null when there is none, or a track plays it.
  */
-export function playedInstrument(patch: CoreDoc, ref?: string, kinds?: ReadonlyMap<string, Kind>): { from?: string; to: string } | null {
+function playedInstrument(patch: CoreDoc, ref?: string, kinds?: ReadonlyMap<string, Kind>): { from?: string; to: string } | null {
     const named = ref === undefined ? undefined : patch.nodes.get(ref);
     if (named) {
         const to = `${ref}.notes`;

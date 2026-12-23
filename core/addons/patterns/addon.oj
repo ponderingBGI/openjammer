@@ -3,5 +3,7 @@ title Patterns
 says  Play steps, beats and a click
 kind  note.steps
 kind  note.range
+kind  note.arp
+kind  note.sing
 kind  ctl.pulse
 kind  audio.click

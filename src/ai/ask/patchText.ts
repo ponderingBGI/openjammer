@@ -41,21 +41,38 @@ export function printPatch({ patch }: Pick<CoreModel, 'patch'>): string {
 const CHOICES: Record<string, readonly string[]> = {
     'audio.voice.family': VOICE_FAMILIES,
     'audio.filter.mode': ['low-pass', 'high-pass', 'band-pass', 'notch'],
+    'note.arp.order': ['up', 'down', 'up and down', 'as pressed'],
+    'ctl.cycle.shape': ['round and lowest on the beat', 'rise', 'fall', 'on then off'],
 };
 
 /** What a kind's name and ports do not say, and an agent gets wrong. */
 const REMARKS: Record<string, string> = {
     'keys.in': 'what the person plays, on the computer keyboard and on MIDI keys; it plays everything wired from it, so wire from the one that is there and add no second',
+    'note.arp': 'plays the chord that is held one key at a time, in time with the song by itself: put it between the keys and the instrument',
+    'note.sing': 'turns a hummed, sung or whistled melody into notes: wire audio.in into it and its notes into an instrument',
+    'ctl.cycle': 'keeps time with the song by itself: for a wobble, a swell or a duck on every beat wire its value to the number and set low and high to what that number should reach',
 };
 
 /** How to read a line of {@link printKinds}. */
 export const KINDS_LEGEND =
     '`kind (inputs) -> outputs`. `name~` is a stream of sound (or of what follows the `~`), `name!note` are events, `name=1000[20..20000 Hz]` a number with its start value and range, `name=0[0 Keys, 1 Piano]` a number that chooses, `name:text` another value. A wire joins an output and an input that carry the same; a number output can go to any number input.';
 
+/** The first of a long list: a choice of models can have hundreds. */
+const few = (words: readonly string[]) => words.slice(0, 8).join(', ') + (words.length > 8 ? `, and ${words.length - 8} more` : '');
+
+/** What the person's ComfyUI says of a workflow. */
+function workflowNotes({ comfyui }: Kind): string[] {
+    if (!comfyui) return [];
+    const missing = comfyui.missing?.length ? [`cannot run, their ComfyUI lacks ${few(comfyui.missing)}`] : [];
+    return [`"${comfyui.title}", ${comfyui.file ? 'a workflow of their own' : 'a blueprint'} in ComfyUI`, ...missing];
+}
+
 /** One port in a few characters: `audio~` a stream, `notes!note` events, `cutoff=1000[20..20000 Hz]` a number, `words:text` any other value. */
-function printPort(kind: string, port: KindPort): string {
+function printPort({ id: kind, comfyui }: Kind, port: KindPort): string {
     if (port.flow === 'stream') return `${port.name}~${port.type === 'audio' ? '' : port.type}`;
     if (port.flow === 'event') return `${port.name}!${port.type}`;
+    const words = comfyui?.choices?.[port.name];
+    if (words?.length) return `${port.name}:${port.type}[one of ${few(words)}]`;
     if (port.type !== 'number') return `${port.name}:${port.type}`;
     const start = typeof port.default === 'number' ? `=${formatNumber(port.default)}` : '';
     const choices = CHOICES[`${kind}.${port.name}`];
@@ -75,9 +92,10 @@ export function printKinds(kinds: ReadonlyMap<string, Kind>): string {
                 kind.plugin ? `${kind.plugin.name} by ${kind.plugin.vendor}` : '',
                 kind.plugin && !kind.plugin.installed ? 'not installed here' : '',
                 kind.worker ? 'the person starts each run' : '',
+                ...workflowNotes(kind),
                 REMARKS[kind.id] ?? '',
             ].filter(Boolean);
-            return `${kind.id} (${kind.in.map((port) => printPort(kind.id, port)).join(', ')}) -> ${kind.out.map((port) => printPort(kind.id, port)).join(', ') || 'nothing'}${notes.length ? ` # ${notes.join(', ')}` : ''}`;
+            return `${kind.id} (${kind.in.map((port) => printPort(kind, port)).join(', ')}) -> ${kind.out.map((port) => printPort(kind, port)).join(', ') || 'nothing'}${notes.length ? ` # ${notes.join(', ')}` : ''}`;
         })
         .join('\n');
 }
@@ -114,18 +132,23 @@ export interface EditPlace {
 export function planEdit(model: CoreModel, claimed: ReadonlySet<string>, text: string, place: EditPlace): PlannedEdit | { refused: string } {
     // `unwire <node.out> -> <node.in>` pulls one of several wires out: the core's own op names only the input.
     const ops: Array<CoreOp & { from?: string }> = [];
+    let tidy = false;
     for (const [i, raw] of text.split('\n').entries()) {
         const line = raw.trim();
         if (!line) continue;
+        if (line === 'tidy') {
+            tidy = true;
+            continue;
+        }
         try {
             const one = line.match(/^unwire (\S+) -> (\S+)$/);
             const op = parseOp(one ? `unwire ${one[2]}` : line);
             if (op) ops.push(one ? { ...op, from: one[1] } : op);
         } catch {
-            return { refused: `line ${i + 1} is not an op: ${line}\nAn op is: node <id> <kind> port=value ... | wire <node.out> -> <node.in> | unwire <node.in> | unwire <node.out> -> <node.in> | set <node.port> <value> | unset <node.port> | kind <id> <kind> | del <id>` };
+            return { refused: `line ${i + 1} is not an op: ${line}\nAn op is: node <id> <kind> port=value ... | wire <node.out> -> <node.in> | unwire <node.in> | unwire <node.out> -> <node.in> | set <node.port> <value> | unset <node.port> | kind <id> <kind> | del <id> | tidy` };
         }
     }
-    if (!ops.length) return { refused: 'the edit holds no line' };
+    if (!ops.length && !tidy) return { refused: 'the edit holds no line' };
 
     const names = new Map<string, string>();
     const taken = new Set(claimed);
@@ -220,7 +243,7 @@ export function planEdit(model: CoreModel, claimed: ReadonlySet<string>, text: s
 
     const hidden = backstage(after);
     const added = [...names.values()].filter((id) => !hidden.has(id));
-    const { placed, pushed } = placeNew(model, after, added, place);
+    const { placed, pushed } = tidy ? placeAll(model, after, place) : placeNew(model, after, added, place);
     for (const [id, at] of placed) lines.push(`layout node ${id} place x=${Math.round(at.x)} y=${Math.round(at.y)}`);
     if (placed.size || pushed.size) {
         // The others get the places they are seen at written too, or the next look at the patch would lay them out anew.
@@ -252,13 +275,15 @@ function nearest(asked: string, kinds: ReadonlyMap<string, Kind>): string {
 
 /** Room left between a node and the ones that feed it, for the wires. */
 const BESIDE = 70;
+/** What one more socket adds to the height of a card. */
+const SOCKET_ROW = 32;
 
 /**
  * Places for new nodes. Those wired to each other are laid out together, sound
  * going from left to right, and land as one: right of what feeds them, else
  * left of what they feed, else where the person pointed, else under
  * everything. When that place is taken or out of sight, the nearest free one
- * in sight; and when there is none, down until they cover nothing.
+ * in sight, still left of what they feed where there is room; and when there is none, down until they cover nothing.
  *
  * What is on the canvas already stays where it is, but for two cases: put in
  * the middle of a wire, they push what comes after it to the right, as far as
@@ -270,12 +295,12 @@ function placeNew(model: CoreModel, after: CoreDoc, added: readonly string[], pl
     const placed = new Map<string, CardBox>();
     const pushed = new Map<string, CardBox>();
     const grown: string[] = [];
+    const sizeOf = sizesAfter(model, after, place);
     for (const [id, { kind }] of after.nodes) {
         const at = model.patch.nodes.has(id) ? place.placeOf(id) : undefined;
         if (!at) continue;
-        const same = model.patch.nodes.get(id)!.kind === kind;
-        boxes.set(id, { ...at, ...((same && place.sizeOf?.(id)) || restingSize(model, kind, id)) });
-        if (!same) grown.push(id);
+        boxes.set(id, { ...at, ...sizeOf(id) });
+        if (model.patch.nodes.get(id)!.kind !== kind) grown.push(id);
     }
     for (const id of grown) {
         const box = boxes.get(id)!;
@@ -292,13 +317,11 @@ function placeNew(model: CoreModel, after: CoreDoc, added: readonly string[], pl
             pushed.set(other, to);
         }
     }
-    const hidden = backstage(after);
-    const seen = [...[...after.wires].map(([to, from]) => ({ from, to })), ...throughCables(after, hidden)];
-    const joins = seen.map(({ from, to }) => ({ from: splitRef(from)[0], to: splitRef(to)[0] })).filter(({ from, to }) => !hidden.has(from) && !hidden.has(to));
+    const joins = joinsSeen(after);
     const under = Math.max(0, ...[...boxes.values()].map((box) => box.y + box.height + BELOW));
     const start = place.at ?? { x: Math.min(40, ...[...boxes.values()].map((box) => box.x)), y: boxes.size ? under : 40 };
     for (const group of groupsOf(added, joins)) {
-        const { spots, size } = layOut(group, joins, new Map(group.map((id) => [id, restingSize(model, after.nodes.get(id)!.kind)])));
+        const { spots, size } = layOut(group, joins, new Map(group.map((id) => [id, sizeOf(id)])));
         // The place of the whole group that puts one of its nodes beside one that is there.
         const beside = (inside: string, x: number, y: number) => ({ x: x - spots.get(inside)!.x, y: y - spots.get(inside)!.y });
         const heard = joins.flatMap(({ from, to }) => (spots.has(to) && boxes.has(from) ? [{ to, box: boxes.get(from)! }] : []));
@@ -319,7 +342,7 @@ function placeNew(model: CoreModel, after: CoreDoc, added: readonly string[], pl
                 (placed.has(id) ? placed : pushed).set(id, box);
             }
         }
-        const at = freePlace(wish, size, [...boxes.values(), ...(place.kept ?? [])], between ? undefined : place.view);
+        const at = freePlace(wish, size, [...boxes.values(), ...(place.kept ?? [])], between ? undefined : place.view, heard.length ? undefined : next);
         for (const [id, spot] of spots) {
             const box = { ...spot, x: at.x + spot.x, y: at.y + spot.y };
             boxes.set(id, box);
@@ -327,6 +350,62 @@ function placeNew(model: CoreModel, after: CoreDoc, added: readonly string[], pl
         }
     }
     return { placed, pushed };
+}
+
+/**
+ * A place for every node, the canvas tidied up: what is wired together stands
+ * together, sound going from left to right, one such group under the other, and
+ * what is wired to nothing in a row below. What stood higher stays higher.
+ */
+function placeAll(model: CoreModel, after: CoreDoc, place: EditPlace): { placed: Map<string, CardBox>; pushed: Map<string, CardBox> } {
+    const placed = new Map<string, CardBox>();
+    const pushed = new Map<string, CardBox>();
+    const hidden = backstage(after);
+    const sizeOf = sizesAfter(model, after, place);
+    const spotOf = (id: string) => (model.patch.nodes.has(id) ? place.placeOf(id) : undefined) ?? { x: Infinity, y: Infinity };
+    const byHeight = (a: string, b: string) => {
+        const [one, other] = [spotOf(a), spotOf(b)];
+        return one.y === other.y ? (one.x === other.x ? 0 : one.x - other.x) : one.y - other.y;
+    };
+    const ids = [...after.nodes.keys()].filter((id) => !hidden.has(id)).sort(byHeight);
+    const joins = joinsSeen(after);
+    const groups = groupsOf(ids, joins).map((group) => group.sort(byHeight));
+    const corner = ids.map(spotOf).filter(({ x }) => x !== Infinity);
+    const left = corner.length ? Math.min(...corner.map(({ x }) => x)) : 40;
+    let y = corner.length ? Math.min(...corner.map((spot) => spot.y)) : 40;
+    const put = (id: string, box: CardBox) => (model.patch.nodes.has(id) ? pushed : placed).set(id, box);
+    for (const group of groups.filter(({ length }) => length > 1)) {
+        const { spots, size } = layOut(group, joins, new Map(group.map((id) => [id, sizeOf(id)])));
+        for (const [id, spot] of spots) put(id, { ...spot, x: left + spot.x, y: y + spot.y });
+        y += size.height + 2 * BELOW;
+    }
+    let x = left;
+    for (const id of groups.filter(({ length }) => length === 1).flat()) {
+        const size = sizeOf(id);
+        put(id, { x, y, ...size });
+        x += size.width + BELOW;
+    }
+    return { placed, pushed };
+}
+
+/** How big each node will be drawn after an edit. */
+function sizesAfter(model: CoreModel, after: CoreDoc, place: EditPlace): (id: string) => CardSize {
+    // A new cable can give a card a row for its socket: room for one is kept under it.
+    const wired = new Set([...after.wires].flatMap(([to, from]) => (model.patch.wires.get(to) === from ? [] : [splitRef(to)[0], splitRef(from)[0]])));
+    return (id) => {
+        const { kind } = after.nodes.get(id)!;
+        const was = model.patch.nodes.get(id);
+        if (!was) return restingSize(model, kind);
+        const { width, height } = (was.kind === kind && place.sizeOf?.(id)) || restingSize(model, kind, id);
+        return { width, height: height + (was.kind === kind && wired.has(id) ? SOCKET_ROW : 0) };
+    };
+}
+
+/** Which node feeds which, as the person sees it: a cable through what is kept backstage is one join. */
+function joinsSeen(after: CoreDoc): Join[] {
+    const hidden = backstage(after);
+    const seen = [...[...after.wires].map(([to, from]) => ({ from, to })), ...throughCables(after, hidden)];
+    return seen.map(({ from, to }) => ({ from: splitRef(from)[0], to: splitRef(to)[0] })).filter(({ from, to }) => !hidden.has(from) && !hidden.has(to));
 }
 
 /** Nodes moved right or down by `far`, and with them whatever they would then lie on. */
@@ -367,7 +446,14 @@ function groupsOf(added: readonly string[], joins: readonly Join[]): string[][] 
     return [...new Set(group.values())];
 }
 
-/** A group on a sheet of its own: a column for each step the sound takes, nodes of one step under each other. */
+/** How high a cable is that goes past a column: from the top of the card it leaves to under its socket. */
+const LANE = 60;
+
+/**
+ * A group on a sheet of its own: a column for each step the sound takes. A node
+ * stands level with what feeds it where there is room, so that a chain is a
+ * row, and one that hears nothing under the others, clear of a cable going past.
+ */
 function layOut(group: readonly string[], joins: readonly Join[], sizes: ReadonlyMap<string, CardSize>): { spots: Map<string, CardBox>; size: CardSize } {
     const within = joins.filter(({ from, to }) => sizes.has(from) && sizes.has(to));
     const step = new Map<string, number>();
@@ -389,12 +475,21 @@ function layOut(group: readonly string[], joins: readonly Join[], sizes: Readonl
     for (let column = 0; column <= Math.max(...step.values()); column++) {
         const ids = group.filter((id) => step.get(id) === column);
         if (!ids.length) continue;
-        let y = 0;
-        for (const id of ids) {
-            spots.set(id, { x, y, ...sizes.get(id)! });
-            y += sizes.get(id)!.height + BELOW;
+        const level = (id: string) => Math.min(...within.flatMap(({ from, to }) => (to === id && step.get(from)! < column ? [spots.get(from)!.y] : [])));
+        const past = within.filter(({ from, to }) => step.get(from)! < column && step.get(to)! > column);
+        const rows: Array<{ id?: string; y: number; height: number }> = [
+            ...ids.map((id) => ({ id, y: level(id), height: sizes.get(id)!.height })),
+            ...past.map(({ from }) => ({ y: spots.get(from)!.y, height: LANE })),
+        ];
+        let next = 0;
+        for (const row of rows.sort((a, b) => (a.y === b.y ? 0 : a.y - b.y))) {
+            const y = row.y === Infinity ? next : Math.max(next, row.y);
+            if (row.id !== undefined) {
+                spots.set(row.id, { x, y, ...sizes.get(row.id)! });
+                height = Math.max(height, y + row.height);
+            }
+            next = y + row.height + BELOW;
         }
-        height = Math.max(height, y - BELOW);
         x += Math.max(...ids.map((id) => sizes.get(id)!.width)) + BESIDE;
     }
     return { spots, size: { width: x - BESIDE, height } };

@@ -21,8 +21,8 @@ import { useTrackLaneViewStore } from "../../store/trackLaneViewStore";
 import { quantizeChosenNotes, toggleDrumRows, toggleStepEntry } from "../PianoRoll/actions";
 import { askDesktopProjectOrSay, requestNewProject } from "../Shell/newProjectDialog";
 import { useExamples, useOtherProjects, type OtherProject } from "../Shell/otherProjects";
-import { saveProjectNow } from "../Shell/saveProjectNow";
 import { inDesktopCore } from "../../core/coreSwitch";
+import { loadAskWork } from "../../ai/ask/loadWork";
 import { openAsk } from "./openAsk";
 
 /**
@@ -104,6 +104,13 @@ function buildAppCommands(): Array<Command | Action> {
       targets: ["global"],
       surfaces: ["palette"],
       run: () => window.dispatchEvent(new CustomEvent("openjammer:export-as")),
+    },
+    {
+      id: "canvas.tidy",
+      title: "Tidy up",
+      group: "Canvas",
+      keywords: ["tidy", "clean up", "arrange", "align", "layout", "sort", "order"],
+      run: () => void loadAskWork().then(({ runAskTool }) => runAskTool("edit", { lines: "tidy" }, { label: "Tidy up" })),
     },
     {
       id: "app.settings.toggle",
@@ -218,7 +225,7 @@ function buildAppCommands(): Array<Command | Action> {
   ];
 }
 
-/** Going to another project, by its name. The page keeps every edit by itself, so only the desktop app saves. */
+/** Going to another project, by its name. Every edit is kept by itself, so there is nothing to save. */
 export function projectCommands(others: OtherProject[], examples: OtherProject[]): Action[] {
   const command = (id: string, title: string, keywords: string[], run: () => void): Action => ({ id: `app.project.${id}`, title, group: "Projects", keywords, targets: ["global"], surfaces: ["palette"], run });
   return [
@@ -226,7 +233,6 @@ export function projectCommands(others: OtherProject[], examples: OtherProject[]
     ...examples.map(({ id, name, open }) => command(`example.${id}`, `New from ${name}`, ["example", "demo", "template", "start", "new", "project"], open)),
     ...(inDesktopCore() ? [
       command("folder", "Open Project Folder…", ["open", "project", "song", "load"], () => askDesktopProjectOrSay("open")),
-      command("save", "Save Project", ["save"], saveProjectNow),
     ] : []),
   ];
 }

@@ -3,14 +3,13 @@
  * request, its answer as the dialog's report, and the file delivered: in a
  * browser its bytes are fetched and downloaded; the desktop app copies it from
  * the path the engine gives (`saveRenderOnDesktop`). The agent's `export_song`
- * goes through {@link exportForAgentOnCore} and leaves the file where the engine
- * keeps it.
+ * goes through {@link exportForAgentOnCore}.
  */
 
 import type { CoreSession } from '../../core/CoreSession';
 import { fetchRender, renderSong, type RenderAsk, type Rendered, type RenderFollow, type RenderOutcome } from '../../core/coreRender';
 import { songEditsSent } from '../../core/coreSongQueue';
-import { renderInPage, type PageOutcome } from '../../core/web/webRender';
+import { downloadFile, renderInPage, type PageOutcome } from '../../core/web/webRender';
 import { extensionFor } from './exportSpec';
 import type { BounceSpec, ExportStats } from './types';
 
@@ -103,17 +102,27 @@ export function whyNot(outcome: Exclude<RenderOutcome, { status: 'rendered' }>):
 }
 
 /**
- * The agent's `export_song` on the core: the same request as the dialog, the
- * file left in the patch's folder of stored bytes (the engine writes nowhere
- * else). Resolves to the report with the engine's path and notes, or throws why not.
+ * The agent's `export_song`: the same request as the dialog. With an engine on
+ * this computer the file is left in the patch's folder of stored bytes (the
+ * engine writes nowhere else). A page that runs its own engine (`inPage`) hands
+ * it to the person as a download, as the dialog does. Resolves to the report
+ * and the engine's notes, or throws why not.
  */
 export async function exportForAgentOnCore(
     line: ExportLine,
     spec: BounceSpec,
     name: string,
-    follow?: RenderFollow,
+    follow: RenderFollow = {},
+    inPage = false,
 ): Promise<ExportStats & { constant: string; notes: string[] }> {
-    const outcome = await renderCurrentSong(line, renderAskOf(spec, name), follow);
+    const ask = renderAskOf(spec, name);
+    if (inPage) {
+        const outcome = await renderSongInPage(line, ask, ask.name!, follow, () => {});
+        if (outcome.status !== 'rendered') throw new Error(whyNot(outcome));
+        downloadFile(outcome.file, ask.name!);
+        return { ...statsOf(outcome.rendered, ask.name!), constant: outcome.rendered.constant, notes: outcome.notes };
+    }
+    const outcome = await renderCurrentSong(line, ask, follow);
     if (outcome.status !== 'rendered') throw new Error(whyNot(outcome));
     return { ...statsOf(outcome.rendered, outcome.rendered.path), constant: outcome.rendered.constant, notes: outcome.notes };
 }
