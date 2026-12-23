@@ -53,6 +53,7 @@ import { SampleCrop } from './CoreSampleCrop';
 import { isCropped, type Crop } from '../../core/sampleCrop';
 import { PictureOutPanel } from './CorePicture';
 import { LyricsPanel } from './CoreLyrics';
+import { TunerPanel } from './CoreTuner';
 import { DrumKit } from './drawn/DrumKit';
 import { LoopRing } from './drawn/LoopRing';
 import { StepGrid } from './drawn/StepGrid';
@@ -556,6 +557,8 @@ export function CoreLivePanel({ kind, node, plugin = false, socket, sockets }: {
             return <SamplePanel node={node} />;
         case 'audio.in':
             return <InputPanel node={node} />;
+        case 'audio.tuner':
+            return <TunerPanel node={node} />;
         case 'audio.recorder':
             return <RecorderPanel node={node} />;
         case 'audio.looper':
@@ -572,6 +575,12 @@ export function CoreLivePanel({ kind, node, plugin = false, socket, sockets }: {
         case 'audio.distortion':
         case 'audio.delay':
         case 'audio.reverb':
+        case 'audio.chorus':
+        case 'audio.flanger':
+        case 'audio.phaser':
+        case 'audio.tremolo':
+        case 'audio.compressor':
+        case 'audio.duck':
             return <SoundPicture node={node} kind={kind} />;
         default:
             return null;

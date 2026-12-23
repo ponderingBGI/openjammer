@@ -16,6 +16,13 @@ describe('an effect', () => {
     it('goes before the speaker, where it is heard in all that plays', () => {
         expect(add('audio.reverb')).toEqual(['node reverb audio.reverb', 'wire voice.audio -> reverb.audio', 'wire reverb.audio -> out.audio']);
         expect(add('audio.reverb', START, 'out')).toEqual(add('audio.reverb'));
+        expect(add('audio.duck')).toEqual(['node duck audio.duck', 'wire voice.audio -> duck.audio', 'wire duck.audio -> out.audio']);
+        // With a drum kit it steps back for that, and the kit itself does not.
+        const kit = [...START, 'node kit audio.drums', 'node mix audio.mix', 'wire voice.audio -> mix.a', 'wire kit.audio -> mix.b', 'wire mix.audio -> out.audio'];
+        const pumps = ['node duck audio.duck', 'wire voice.audio -> duck.audio', 'wire duck.audio -> mix.a', 'wire kit.audio -> duck.by'];
+        expect(add('audio.duck', kit)).toEqual(pumps);
+        expect(add('audio.duck', kit, 'voice')).toEqual(pumps);
+        expect(add('audio.duck', kit, 'kit')).toEqual(['node duck audio.duck', 'wire kit.audio -> duck.audio', 'wire duck.audio -> mix.b']);
     });
 
     it('goes behind the card that is chosen, before everything that hears it', () => {
@@ -41,6 +48,45 @@ describe('an effect', () => {
     it('stays loose where there is no sound, or no one place for it', () => {
         expect(add('audio.reverb', ['node out audio.out'])).toBeNull();
         expect(add('audio.reverb', [...START, 'node out2 audio.out'])).toBeNull();
+    });
+});
+
+describe('what changes notes', () => {
+    it('goes between the keyboard and what it plays', () => {
+        expect(add('note.chord')).toEqual(['node chord note.chord', 'wire keys.notes -> chord.notes', 'unwire voice.notes', 'wire chord.notes -> voice.notes']);
+    });
+
+    it('goes behind the track, so that what is kept is what the hand did', () => {
+        const track = ['node keys keys.in', 'node voice audio.voice', 'node lane timeline.track', 'wire keys.notes -> lane.input', 'wire lane.notes -> voice.notes'];
+        for (const chosen of [undefined, 'voice']) {
+            expect(add('note.arp', track, chosen)).toEqual(['node arp note.arp', 'wire lane.notes -> arp.notes', 'unwire voice.notes', 'wire arp.notes -> voice.notes']);
+        }
+    });
+
+    it('goes behind what changes the notes already', () => {
+        const chords = ['node keys keys.in', 'node chord note.chord', 'node voice audio.voice', 'wire keys.notes -> chord.notes', 'wire chord.notes -> voice.notes'];
+        for (const chosen of [undefined, 'chord', 'voice']) {
+            expect(add('note.arp', chords, chosen)).toEqual(['node arp note.arp', 'wire chord.notes -> arp.notes', 'unwire voice.notes', 'wire arp.notes -> voice.notes']);
+        }
+    });
+
+    it('stays loose where no notes go', () => {
+        expect(add('note.chord', ['node voice audio.voice', 'node out audio.out'])).toBeNull();
+    });
+});
+
+describe('a tuner', () => {
+    it('listens to the microphone, and brings one where there is none', () => {
+        expect(add('audio.tuner', [...START, 'node mic audio.in'])).toEqual(['node tuner audio.tuner', 'wire mic.audio -> tuner.audio']);
+        const alone = ['node tuner audio.tuner', 'node in audio.in', 'wire in.audio -> tuner.audio'];
+        expect(add('audio.tuner')).toEqual(alone);
+        // An instrument of the app is in tune.
+        expect(add('audio.tuner', START, 'voice')).toEqual(alone);
+    });
+
+    it('listens beside what is chosen, and takes nothing out of the way of its sound', () => {
+        const chain = ['node mic audio.in', 'node amp audio.distortion', 'node out audio.out', 'wire mic.audio -> amp.audio', 'wire amp.audio -> out.audio'];
+        expect(add('audio.tuner', chain, 'amp')).toEqual(['node tuner audio.tuner', 'wire amp.audio -> tuner.audio']);
     });
 });
 
@@ -126,22 +172,20 @@ describe('a sequencer', () => {
 });
 
 describe('an arpeggiator', () => {
-    const between = (id = 'voice') => ['node arp note.arp', 'wire keys.notes -> arp.notes', `wire arp.notes -> ${id}.notes`];
+    const between = (id = 'voice') => ['node arp note.arp', 'wire keys.notes -> arp.notes', `unwire ${id}.notes`, `wire arp.notes -> ${id}.notes`];
 
     it('goes between the keyboard and the instrument, whichever of the two is chosen', () => {
         for (const beside of [undefined, 'keys', 'voice', 'out']) expect(add('note.arp', START, beside), beside).toEqual(between());
         const two = [...START, 'node string audio.string', 'node pads midi.in', 'wire pads.notes -> string.notes'];
         expect(add('note.arp', two, 'voice')).toEqual(between());
-        expect(add('note.arp', two, 'pads')).toEqual(['node arp note.arp', 'wire pads.notes -> arp.notes', 'wire arp.notes -> string.notes']);
+        expect(add('note.arp', two, 'pads')).toEqual(['node arp note.arp', 'wire pads.notes -> arp.notes', 'unwire string.notes', 'wire arp.notes -> string.notes']);
         expect(add('note.arp', two.filter((line) => !line.includes('pads')))).toEqual(between());
     });
 
-    it('takes the keyboard where a sequencer plays the instrument too, and where a track stands between', () => {
+    it('takes the keyboard where a sequencer plays the instrument too, whose pattern stays as it is', () => {
         const both = ['node keys keys.in', 'node steps note.steps', 'node voice audio.voice', 'node mix note.mix', 'wire keys.notes -> mix.a', 'wire steps.notes -> mix.b', 'wire mix.notes -> voice.notes'];
-        expect(add('note.arp', both)).toEqual(between());
+        expect(add('note.arp', both)).toEqual(['node arp note.arp', 'wire keys.notes -> arp.notes', 'unwire mix.a', 'wire arp.notes -> mix.a']);
         expect(add('note.arp', both, 'steps')).toContain('wire steps.notes -> arp.notes');
-        const track = ['node keys keys.in', 'node track-1 timeline.track', 'node voice audio.voice', 'wire keys.notes -> track-1.input', 'wire track-1.notes -> voice.notes'];
-        expect(add('note.arp', track)).toEqual(between());
     });
 
     it('stays loose with nothing to play or nobody to play it', () => {

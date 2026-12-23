@@ -169,7 +169,7 @@ the timeline, not in the song.
 
 - **A drum that is hit on its card is ink too**, in the lane of the keyboard that plays the kit,
   or in the kit's own.
-- **Press it, or press `Enter`, and it is a clip.** One step of undo, and undone it is ink again.
+- **Press it, or press `Enter`, and it is a clip.** One step of undo, and undone it is ink again. The clip is chosen, so "duplicate", "quantize" and the keys for clips are about it.
 - **Where it stands.** With the transport held, at the playhead, its first note first. While
   the song rolls, where it was heard.
 - **Played over a clip, it joins that clip**, so all that was heard together stays. Between

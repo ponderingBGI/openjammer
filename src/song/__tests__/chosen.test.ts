@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { useEditingContextStore } from '../../store/editingContextStore';
 import { useTrackLaneViewStore } from '../../store/trackLaneViewStore';
-import { chosenInSong } from '../chosen';
+import { useGraphStore } from '../../store/graphStore';
+import { chosenInSong, choseInSongLast } from '../chosen';
 
 const start = useEditingContextStore.getState();
 const choose = (selection: Partial<(typeof start)['viewports']['arrangement']['selection']>) => {
@@ -23,5 +24,18 @@ describe('what is chosen on the timeline', () => {
         expect(chosenInSong()).toEqual({ clipIds: ['c'] });
         choose({ noteIds: ['n'], clipIds: ['c'] });
         expect(chosenInSong()).toEqual({ noteIds: ['n'] });
+    });
+
+    it('is what was chosen last, until a card is, or nothing there is chosen any more', () => {
+        expect(choseInSongLast()).toBe(false);
+        choose({ clipIds: ['a'] });
+        expect(choseInSongLast()).toBe(true);
+        useGraphStore.setState({ selectedNodeIds: new Set(['synth']) });
+        expect(choseInSongLast()).toBe(false);
+        choose({ clipIds: ['b'] });
+        expect(choseInSongLast()).toBe(true);
+        choose({ clipIds: [] });
+        expect(choseInSongLast()).toBe(false);
+        useGraphStore.setState({ selectedNodeIds: new Set() });
     });
 });

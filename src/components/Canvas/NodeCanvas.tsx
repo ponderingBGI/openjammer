@@ -739,6 +739,10 @@ export function NodeCanvas() {
             }
 
             if (actionId === 'canvas.enterNode') {
+                // None chosen: the one the pointer is on.
+                const at = pointerRef.current;
+                const under = at && !useGraphStore.getState().selectedNodeIds.size && document.elementFromPoint(at.x, at.y)?.closest<HTMLElement>('[data-canvas-node-root]')?.dataset.canvasNodeRoot;
+                if (under) useGraphStore.getState().selectNode(under);
                 const selectedIds = Array.from(useGraphStore.getState().selectedNodeIds);
                 // Use fresh state to avoid stale closure issues.
                 const selectedNode = selectedIds.length === 1 ? useGraphStore.getState().nodes.get(selectedIds[0]) : undefined;

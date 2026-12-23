@@ -1,4 +1,5 @@
 import { useEditingContextStore, type TimeRangeSelection } from '../store/editingContextStore';
+import { useGraphStore } from '../store/graphStore';
 import { useTrackLaneViewStore } from '../store/trackLaneViewStore';
 
 /** What the person has chosen on the timeline: notes, a stretch of time, or whole clips. */
@@ -13,3 +14,15 @@ export function chosenInSong(): ChosenInSong | undefined {
     if (inside) return { clipIds: [inside.clipId] };
     return clipIds.length ? { clipIds } : undefined;
 }
+
+/** Whether the last thing the person chose is on the timeline: a card may still be chosen beside it, and "duplicate" means what they chose last. */
+let onTimeline = false;
+useEditingContextStore.subscribe((now, was) => {
+    const { clipIds, noteIds } = now.viewports.arrangement.selection;
+    const before = was.viewports.arrangement.selection;
+    if ((clipIds !== before.clipIds && clipIds.length) || (noteIds !== before.noteIds && noteIds.length)) onTimeline = true;
+});
+useGraphStore.subscribe((now, was) => {
+    if (now.selectedNodeIds !== was.selectedNodeIds && now.selectedNodeIds.size) onTimeline = false;
+});
+export const choseInSongLast = (): boolean => onTimeline && chosenInSong() !== undefined;

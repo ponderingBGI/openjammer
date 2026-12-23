@@ -13,6 +13,7 @@ import { TRACK_KIND } from './backstage';
 import { songId, type SongNames } from './coreSongNotes';
 import { begunTracks, playedInstrument, songOps, takenOutLines, trackPatchLines } from './coreSong';
 import { patchAfter } from './joins';
+import { playedBy, wiresOut } from './passes';
 import { isOpLine, splitRef, type CoreDoc, type Kind } from './protocol';
 
 interface Docs {
@@ -41,6 +42,7 @@ export function stepUnderSong(docs: Docs, step: readonly string[], arr: Arrangem
     const { patch, kinds } = docs;
     const under = withoutSong(docs, arr, names) ?? patch;
     const left = patchAfter(under, step.filter((line) => !besideThePatch(line)));
+    const out = wiresOut(left);
     const begun = begunIn(patch, arr, names);
     const nodeOf = (track: Arrangement['tracks'][number]) => songId(track.id ?? track.ref, names);
     const tracks = arr.tracks.filter((track) => begun.includes(nodeOf(track))).map((track) => {
@@ -50,8 +52,12 @@ export function stepUnderSong(docs: Docs, step: readonly string[], arr: Arrangem
         // With nothing left to play it waits, as a track whose instrument is still to come.
         if (!played) return { ...track, voice: track.voice ?? 'none' };
         // All that the same keys play is one performance.
-        const also = [...left.wires].flatMap(([to, from]) => (from === played.from && splitRef(to)[1] === 'notes' ? [splitRef(to)[0]] : []));
-        return { ...track, voice: undefined, ref: splitRef(played.to)[0], also };
+        const also = [...left.wires].flatMap(([to, from]) => {
+            const [node, port] = splitRef(to);
+            // What only hands the notes on is heard on what plays them.
+            return from === played.from && port === 'notes' ? [playedBy(out, node)[0] ?? node] : [];
+        });
+        return { ...track, voice: undefined, ref: played.by, also };
     });
     const after = patchAfter(left, trackPatchLines({ ...arr, tracks }, left, new Set(), names, kinds).lines);
     // What was set on the song's nodes since (a track is armed), and wired to them (its recorder, the click), stays.
