@@ -168,3 +168,25 @@ test('a MIDI file goes into the song: onto the instrument it is let go on, else 
     await page.keyboard.press('Control+z');
     await expect(clips).toHaveCount(1);
 });
+
+test('a WebP is a picture like any other, and one the browser cannot read says so', async ({ page }) => {
+    await activateCore(page);
+    const webp = await page.evaluate(() => {
+        const canvas = document.createElement('canvas');
+        [canvas.width, canvas.height] = [64, 40];
+        const draw = canvas.getContext('2d')!;
+        draw.fillStyle = 'red';
+        draw.fillRect(0, 0, 64, 40);
+        return canvas.toDataURL('image/webp').split(',')[1]!;
+    });
+    await drop(page, 'poster.webp', { x: 420, y: 200 }, webp);
+    await page.locator('.addon-ask').getByRole('button', { name: 'Always' }).click();
+    // The engine read it: its card shows a picture of that shape.
+    await expect(page.locator('.core-photo-card canvas')).toBeVisible();
+    await expect(page.locator('.core-photo-card__frame')).toHaveAttribute('style', /1\.6/);
+
+    const before = await nodes(page);
+    await drop(page, 'IMG_1.HEIC', { x: 760, y: 200 }, Buffer.from('not a picture').toString('base64'));
+    await expect(page.locator('.addon-ask')).toContainText('save it as a PNG or JPEG');
+    expect(await nodes(page)).toBe(before);
+});

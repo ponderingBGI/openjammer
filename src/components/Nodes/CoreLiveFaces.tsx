@@ -31,7 +31,7 @@ import { useCoreRuntime } from '../../core/coreRuntime';
 import { inWebCore } from '../../core/coreSwitch';
 import { parseBlobRef } from '../../core/coreLive';
 import { BLOB_DRAG_TYPE, isBlobConstant } from '../../core/nodeKeys';
-import { loadSample, peaksOf, sampleProblem, type SampleLoad } from '../../core/coreSamples';
+import { loadSample, peaksOf, sampleProblem, SOUND_ACCEPT, type SampleLoad } from '../../core/coreSamples';
 import { useCoreRelink } from '../Dialogs/coreRelinkStore';
 import { noteName } from '../controls/noteNames';
 import { useGraphStore } from '../../store/graphStore';
@@ -593,7 +593,7 @@ function SamplePanel({ node }: { node: GraphNode }) {
         <input
             ref={fileRef}
             type="file"
-            accept="audio/*,.wav,.mp3,.ogg,.flac,.aiff,.m4a"
+            accept={SOUND_ACCEPT}
             className="sampler-file-input"
             data-core-sample-input={node.id}
             onChange={(event) => {

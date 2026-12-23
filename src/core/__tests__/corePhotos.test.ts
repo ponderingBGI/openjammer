@@ -669,9 +669,9 @@ describe('a photo read, and one not taken', () => {
             await slow;
             return ok();
         });
-        const big = replacePhoto(fake.binding, 'p', new File([new Uint8Array([1])], 'big.png', { type: 'image/png' }));
+        const big = replacePhoto(fake.binding, 'p', new File([new Uint8Array([0x89, 0x50, 0x4e, 0x47, 1])], 'big.png', { type: 'image/png' }));
         await vi.waitFor(() => expect(fake.raw.session.keepBlob).toHaveBeenCalledTimes(1));
-        const small = await replacePhoto(fake.binding, 'p', new File([new Uint8Array([2])], 'small.png', { type: 'image/png' }));
+        const small = await replacePhoto(fake.binding, 'p', new File([new Uint8Array([0x89, 0x50, 0x4e, 0x47, 2])], 'small.png', { type: 'image/png' }));
         expect(small).toEqual({ ok: true, node: 'p' });
         release();
         expect(await big).toEqual({ ok: false, why: '', stale: true });

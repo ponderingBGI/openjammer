@@ -20,8 +20,11 @@ import {
     transportRolling,
     useCoreTransport,
 } from '../coreTransport';
-import { applyOp, docFromLines, parseOp } from '../protocol';
+import { applyOp, docFromLines, parseOp, type Kind } from '../protocol';
 import type { CoreGraphBinding } from '../coreGraph';
+import shipped from './fixtures/kinds.json';
+
+const KINDS = new Map((shipped as Kind[]).map((kind) => [kind.id, kind]));
 
 describe('reading a transport', () => {
     it('reads a status line, and turns away one that is not', () => {
@@ -47,11 +50,14 @@ describe('reading a transport', () => {
 
     it('knows a patch that goes on by itself from one only hands play', () => {
         const played = ['node keys keys.in', 'node synth audio.poly', 'node out audio.out', 'wire keys.notes -> synth.notes', 'wire synth.audio -> out.audio'];
-        expect(soundsByItself(docFromLines(played))).toBe(false);
+        expect(soundsByItself(docFromLines(played), KINDS)).toBe(false);
         // Lying there unwired, it feeds nothing.
-        expect(soundsByItself(docFromLines([...played, 'node osc audio.saw']))).toBe(false);
-        expect(soundsByItself(docFromLines([...played, 'node lfo ctl.lfo', 'wire lfo.out -> synth.bend']))).toBe(true);
-        expect(soundsByItself(docFromLines(['node osc audio.saw', 'node out audio.out', 'wire osc.audio -> out.audio']))).toBe(true);
+        expect(soundsByItself(docFromLines([...played, 'node osc audio.saw']), KINDS)).toBe(false);
+        expect(soundsByItself(docFromLines([...played, 'node lfo ctl.lfo', 'wire lfo.out -> synth.bend']), KINDS)).toBe(true);
+        // A sample waits for its trigger; a looper plays on what it holds.
+        expect(soundsByItself(docFromLines(['node kick audio.sample', 'node out audio.out', 'wire kick.audio -> out.audio']), KINDS)).toBe(false);
+        expect(soundsByItself(docFromLines(['node loop audio.looper', 'node out audio.out', 'wire loop.audio -> out.audio']), KINDS)).toBe(true);
+        expect(soundsByItself(docFromLines(['node osc audio.saw', 'node out audio.out', 'wire osc.audio -> out.audio']), KINDS)).toBe(true);
     });
 
     it('writes bar.beat and reads a typed one as the place a seek names', () => {

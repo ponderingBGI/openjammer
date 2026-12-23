@@ -2,7 +2,7 @@
 
 import { describe, expect, it } from 'vitest';
 import shipped from './fixtures/kinds.json';
-import { playsAtOnce } from '../playsAtOnce';
+import { joinLines, playsAtOnce } from '../playsAtOnce';
 import { docFromLines, type Kind } from '../protocol';
 
 const KINDS = new Map((shipped as Kind[]).map((kind) => [kind.id, kind]));
@@ -54,6 +54,19 @@ describe('an instrument', () => {
         expect(add('audio.string')).toEqual(['node string audio.string', 'unwire voice.notes', 'wire keys.notes -> string.notes', 'wire keys.sustain -> string.pedal', 'wire string.audio -> out.audio']);
     });
 
+    it('sounds beside what is there, also with the metronome on, whose speaker nobody sees', () => {
+        const ticking = [...START, 'node transport ctl.transport', 'node click audio.click', 'node ticks audio.out mute=1', 'wire click.audio -> ticks.audio'];
+        expect(add('audio.string', ticking)).toEqual(add('audio.string'));
+    });
+
+    it('takes the keyboard when it stands on the canvas already, as from a file dropped there', () => {
+        const model = { kinds: KINDS, patch: docFromLines([...START, 'node string audio.string']), layout: docFromLines([]) };
+        expect(joinLines(model, new Set(), 'string')).toEqual([
+            'unwire voice.notes', 'wire keys.notes -> string.notes', 'wire keys.sustain -> string.pedal',
+            'unwire out.audio', 'node mix audio.mix', 'wire voice.audio -> mix.a', 'wire string.audio -> mix.b', 'wire mix.audio -> out.audio',
+        ]);
+    });
+
     it('takes the keyboard that plays when there are two, or the one that is chosen', () => {
         const two = [...START, 'node pads midi.in'];
         expect(add('audio.string', two)).toContain('wire keys.notes -> string.notes');
@@ -63,6 +76,11 @@ describe('an instrument', () => {
     it('stays loose when nothing plays it', () => expect(add('audio.string', ['node out audio.out'])).toBeNull());
 });
 
+it('a sample, which waits to be started, goes to the speaker beside what plays', () => {
+    expect(add('audio.sample', ['node out audio.out'])).toEqual(['node sample audio.sample', 'wire sample.audio -> out.audio']);
+    expect(add('audio.sample', [...START, 'node out2 audio.out'])).toBeNull();
+});
+
 it('leaves everything else loose, above all what would sound by itself', () => {
-    for (const kind of ['audio.sine', 'audio.mix', 'keys.in', 'audio.out', 'ctl.lfo', 'audio.sample']) expect(add(kind), kind).toBeNull();
+    for (const kind of ['audio.sine', 'audio.mix', 'keys.in', 'audio.out', 'ctl.lfo', 'audio.click', 'ctl.transport']) expect(add(kind), kind).toBeNull();
 });

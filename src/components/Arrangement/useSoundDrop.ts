@@ -14,6 +14,7 @@
  */
 
 import { useRef, useState, type DragEvent } from 'react';
+import { SOUND_FILE } from '../../core/coreSamples';
 import { BLOB_DRAG_TYPE } from '../../core/nodeKeys';
 import { holdsSound, openLanes, soundTracks } from '../../song/beginSong';
 import { dropNotes, isMidiFile } from '../../song/dropNotes';
@@ -66,7 +67,7 @@ function carriesNotes({ dataTransfer }: DragEvent): boolean {
 }
 
 /** What a file is shows once it is let go: its name comes with it. */
-const isSound = (file: File): boolean => /^(audio|video)\//.test(file.type) || /\.(wav|mp3|flac|og[ga]|opus|m4a|aac|aiff?|caf)$/i.test(file.name);
+const isSound = (file: File): boolean => /^(audio|video)\//.test(file.type) || SOUND_FILE.test(file.name);
 
 /** Whether a lane is a track of the song: one drawn on an empty timeline is not yet. */
 const inSong = (id: string | undefined): boolean => Boolean(useArrangementStore.getState().arrangement?.tracks.some((track) => (track.id ?? track.ref) === id));
