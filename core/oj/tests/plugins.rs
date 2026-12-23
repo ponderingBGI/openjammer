@@ -62,6 +62,13 @@ impl Scratch {
         self.path(name)
     }
 
+    fn write_kind(&self, kind: &str, ports: &str, code: &str) {
+        std::fs::create_dir_all(self.0.join("kinds").join(kind)).unwrap();
+        self.write(&format!("kinds/{kind}/kind.oj"), ports);
+        self.write(&format!("kinds/{kind}/kind.rs"), code);
+        self.write(&format!("kinds/{kind}/README.md"), "A test kind.\n");
+    }
+
     /// Hold the turn at every file changed here so far, as another writer
     /// would, until what this gives is dropped. The locks are in the home of
     /// the engine under test, which is not the home of the test itself.
@@ -1793,6 +1800,53 @@ fn a_late_plugin_is_let_go_for_its_block_and_counted() {
         "a late plugin is not stopped: {said2}"
     );
     served.stop();
+}
+
+#[test]
+fn a_plugin_that_is_late_now_and_then_is_heard_without_a_click() {
+    let s = Scratch::new("late-soft");
+    s.scan();
+    // The furthest a sound went from one sample to the next, so far.
+    s.write_kind(
+        "test.jump",
+        "kind test.jump\nin audio stream\nout most value\n",
+        "pub struct State {\n    last: f32,\n    most: f32,\n}\n\
+         pub fn process(state: &mut State, p: &Ports) {\n\
+             for sample in p.input(IN_AUDIO) {\n\
+                 state.most = state.most.max((*sample - state.last).abs());\n\
+                 state.last = *sample;\n\
+             }\n\
+             p.set(OUT_MOST, state.most);\n\
+         }\n",
+    );
+    // Upside down when it is done in time, and as it came when it is not.
+    let patch = s.write(
+        "soft.oj",
+        "node osc audio.sine freq=440 level=1\nnode w clap.org.openjammer.test.slow delay=0\n\
+         node jump test.jump\nnode words text.number digits=3\nnode say ctl.print\n\
+         node out audio.out\nwire osc.audio -> w.audio\nwire w.audio -> out.audio\n\
+         wire w.audio -> jump.audio\nwire jump.most -> words.value\nwire words.text -> say.text\n",
+    );
+    let deadline = [("OJ_PLUGIN_DEADLINE_MS", "2")];
+    let mut served = Serving::start_with(&s, &patch, &[], &deadline);
+    served.wait_for("plugins", "running", Duration::from_secs(20));
+    let listener = Listener::join(&patch);
+    // One block at a time: a sleep of 5 ms is over long before the next set.
+    for _ in 0..6 {
+        served.tell(&["set", "w.delay", "5"]);
+        served.tell(&["set", "w.delay", "0"]);
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    let said = served.tell(&["plugins"]);
+    let heard = listener.during(Duration::from_millis(300));
+    served.stop();
+    assert!(!said.contains("late=0"), "it was late: {said}");
+    let most = (heard.iter().filter(|l| l.contains("say")))
+        .filter_map(|l| l.split('"').nth(1)?.parse::<f32>().ok())
+        .fold(0.0, f32::max);
+    // The sine itself goes 0.058 from one sample to the next. A cut goes up
+    // to 2.
+    assert!((0.05..0.2).contains(&most), "{most}: {heard:#?}");
 }
 
 #[test]

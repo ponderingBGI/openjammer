@@ -24,11 +24,12 @@
 //! plugin file, and gives every node a region of shared memory
 //! ([`oj_wire::Region`]) for its audio and events. A block is posted and
 //! waited for: offline (a render) until it is done, live (a served patch)
-//! until a deadline, after which that block is let through or left silent and
-//! counted as late. A host that ends or hangs stops its nodes, never the
+//! until a deadline, after which the last of its sound covers for that block,
+//! which is counted as late. A host that ends or hangs stops its nodes, never the
 //! engine: they say "stopped" and do what their outputs do on failure until
 //! they are restarted.
 
+use crate::cover::Cover;
 use oj_core::{abi::silence, Blob, Step};
 use oj_wire::{kind as wire, Event as WireEvent, Region, Shape};
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
@@ -2000,6 +2001,22 @@ struct Node {
     more_sent: HashMap<u32, f32>,
     /// The parameters that change in this block: index, from, to.
     changes: Vec<(u32, f32, f32)>,
+    /// What its sound was made of in the last block, and what makes one of
+    /// the other follow without a click.
+    heard: Heard,
+    cover: Cover,
+}
+
+/// What a plugin node's sound is made of.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Heard {
+    /// What its plugin made.
+    Plugin,
+    /// Its plugin is late: the last of its sound covers for it.
+    Covered,
+    /// What the node does without its plugin: it lets the sound through, or
+    /// is silent.
+    Instead,
 }
 
 /// What came of handing a plugin node its block.
@@ -2215,6 +2232,9 @@ impl Hosts {
                     wanted: Vec::new(),
                     more_sent: HashMap::new(),
                     changes: Vec::with_capacity(MAX_PARAMS + 16),
+                    heard: Heard::Instead,
+                    // Its length need not be right to the sample.
+                    cover: Cover::new(plugin.main_out as usize, 48_000.0),
                 },
             );
         }
@@ -3010,7 +3030,44 @@ impl Hosts {
                 }
             }
         }
-        silence(step, io);
+        match self.nodes.get(node).is_some_and(|n| n.waiting) {
+            true => self.even_out(node, step, io, Heard::Covered),
+            false => self.even_out(node, step, io, Heard::Instead),
+        }
+    }
+
+    /// Give a node's sound for this block: what its plugin made, which is on
+    /// its outputs already, or what is heard in place of that. Where one
+    /// follows the other in a patch that plays, it is a dip and no click.
+    fn even_out(&mut self, node: &str, step: &Step, io: &mut oj_core::Io<'_>, heard: Heard) {
+        if heard != Heard::Plugin {
+            silence(step, io);
+        }
+        let Some(n) = self.nodes.get_mut(node).filter(|_| self.live) else {
+            return;
+        };
+        let covers = n.heard == Heard::Covered;
+        let heard = match heard {
+            // Late for longer than that.
+            Heard::Covered if (covers && n.cover.is_over()) || n.heard == Heard::Instead => {
+                Heard::Instead
+            }
+            heard => heard,
+        };
+        if n.heard != heard {
+            n.cover.begin();
+            n.heard = heard;
+        }
+        for frame in 0..io.frames.min(self.max_block) {
+            for channel in 0..n.cover.channels {
+                let out = io.channel_out(step, 0, channel).get_mut(frame);
+                let ready = (out.as_deref().copied()).filter(|_| heard != Heard::Covered);
+                let sample = n.cover.sample(channel, ready);
+                if let Some(out) = out {
+                    *out = sample;
+                }
+            }
+        }
     }
 
     /// Run one block of a plugin node.
@@ -3026,7 +3083,7 @@ impl Hosts {
         match self.posted(node, step, io) {
             Post::Works => true,
             Post::Quiet => {
-                silence(step, io);
+                self.even_out(node, step, io, Heard::Instead);
                 false
             }
             Post::SatOut => {
@@ -3279,10 +3336,10 @@ impl Hosts {
         // Its host may have been ended for another node's block meanwhile.
         let running = |n: &&Node| n.status == Status::Running;
         let Some(n) = self.nodes.get(node).filter(running) else {
-            return silence(step, io);
+            return self.even_out(node, step, io, Heard::Instead);
         };
         let Some(region) = &n.region else {
-            return silence(step, io);
+            return self.even_out(node, step, io, Heard::Instead);
         };
         let (seq, frames) = (n.seq, io.frames.min(self.max_block));
         let done = match self.live {
@@ -3299,7 +3356,7 @@ impl Hosts {
                 if let Err(why) = self.alive(node) {
                     let file = self.nodes[node].plugin.file.clone().expect("running");
                     self.stop_file(&file, &why);
-                    return silence(step, io);
+                    return self.even_out(node, step, io, Heard::Instead);
                 }
             },
         };
@@ -3307,7 +3364,7 @@ impl Hosts {
         if !done {
             n.waiting = true;
             n.late += 1;
-            silence(step, io);
+            self.even_out(node, step, io, Heard::Covered);
             if let Err(why) = self.alive(node) {
                 let file = self.nodes[node].plugin.file.clone().expect("running");
                 self.stop_file(&file, &why);
@@ -3323,7 +3380,10 @@ impl Hosts {
                 *to = if from.is_finite() { *from } else { 0.0 };
             }
         }
-        if region.status() == oj_wire::LOST {
+        let lost = region.status() == oj_wire::LOST;
+        self.even_out(node, step, io, Heard::Plugin);
+        if lost {
+            let n = &self.nodes[node];
             let file = n.plugin.file.clone().expect("running");
             self.stop_file(&file, "its sound broke: it gave no numbers any more");
         }

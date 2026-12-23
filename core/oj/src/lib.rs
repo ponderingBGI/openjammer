@@ -15,6 +15,7 @@ pub mod canvas;
 mod cards;
 pub mod comfy;
 pub mod confine;
+mod cover;
 /// Only Linux gives a card to one program directly.
 #[cfg(any(test, all(feature = "cpal", target_os = "linux")))]
 mod direct;

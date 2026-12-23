@@ -27,6 +27,7 @@
 //! that plays on the default, is opened again with the same settings: the
 //! engine makes a new ring for it and starts it once the ring is full.
 
+use crate::cover::Cover;
 use oj_wire::first;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -285,81 +286,6 @@ pub struct Feed {
     gain: f32,
     step: f32,
     cover: Cover,
-}
-
-/// What is heard while the ring is dry, so that a gap is a dip and not a
-/// click: the last sound played, backwards from where it stopped and falling
-/// to silence over [`FADE_SECONDS`], and then blended into what comes next.
-struct Cover {
-    channels: usize,
-    /// The frames played last, `at` being the place of the next.
-    played: Vec<f32>,
-    at: usize,
-    /// As `played` was when the ring ran dry, the newest frame last, and how
-    /// many frames of it were heard since.
-    last: Vec<f32>,
-    heard: usize,
-    /// Frames still to blend once there is sound again: 0 while there is no
-    /// gap, [`Cover::blend`] while there is one.
-    left: usize,
-    blend: usize,
-}
-
-impl Cover {
-    fn new(format: Format) -> Cover {
-        let frames = ((FADE_SECONDS * format.rate as f64) as usize).max(1);
-        Cover {
-            channels: format.channels,
-            played: vec![0.0; frames * format.channels],
-            at: 0,
-            last: vec![0.0; frames * format.channels],
-            heard: 0,
-            left: 0,
-            blend: (frames / 5).max(1),
-        }
-    }
-
-    fn keep(&mut self, frame: usize, sample: f32) {
-        self.played[self.at + frame] = sample;
-        if frame + 1 == self.channels {
-            self.at = (self.at + self.channels) % self.played.len();
-        }
-    }
-
-    /// The ring is dry from here on.
-    fn begin(&mut self) {
-        if self.left == self.blend {
-            return;
-        }
-        let (newer, older) = self.played.split_at(self.at);
-        let (to_older, to_newer) = self.last.split_at_mut(older.len());
-        to_older.copy_from_slice(older);
-        to_newer.copy_from_slice(newer);
-        (self.heard, self.left) = (0, self.blend);
-    }
-
-    /// One sample: the ring's, or what covers for it.
-    fn sample(&mut self, channel: usize, ready: Option<f32>) -> f32 {
-        let sample = match self.left {
-            0 => ready.unwrap_or(0.0),
-            left => {
-                let level = 1.0 - (self.heard * self.channels) as f32 / self.last.len() as f32;
-                let back = (self.heard + 1) * self.channels;
-                let from = self.last.len().checked_sub(back);
-                let covers = from.map_or(0.0, |from| self.last[from + channel] * level);
-                let t = 1.0 - left as f32 / self.blend as f32;
-                ready.map_or(covers, |ready| covers + (ready - covers) * t)
-            }
-        };
-        if self.left > 0 && channel + 1 == self.channels {
-            self.heard += 1;
-            if ready.is_some() {
-                self.left -= 1;
-            }
-        }
-        self.keep(channel, sample);
-        sample
-    }
 }
 
 impl Feed {
@@ -1782,7 +1708,7 @@ pub fn ring_of(format: Format, frames: usize, stats: &Arc<Stats>) -> (rtrb::Prod
         gap: 0,
         gain: 1.0,
         step: (1.0 / fade) as f32,
-        cover: Cover::new(format),
+        cover: Cover::new(format.channels, format.rate as f32),
     };
     (ring, feed)
 }
