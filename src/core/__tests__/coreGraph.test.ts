@@ -227,6 +227,9 @@ describe('the graph binding', () => {
         expect(await b.swapKind('box/gen', 'ctl.other')).toMatchObject({ ok: false, reasons: ['the patch would not compile'] });
         expect(engine.sent).toContain('inside group.box kind gen ctl.other');
         expect(notices.map((notice) => [notice.level, notice.node])).toEqual([['failed', 'box/gen'], ['refused', 'box/gen']]);
+        // An agent's is said to the agent alone.
+        expect(await b.applyEdit(() => ['inside group.box kind gen audio.saw'], 'Ask', { quiet: true })).toMatchObject({ ok: false, reasons: ['the patch would not compile'] });
+        expect(notices).toHaveLength(2);
         // At the top of the patch, as before.
         engine.say(["failed node 'lfo' ran out of time"]);
         expect(notices[2]).toMatchObject({ level: 'failed', node: 'lfo' });

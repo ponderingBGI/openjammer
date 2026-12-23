@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import type { CoreInside } from '../CoreSession';
 import { projectAll } from '../coreGroups';
-import { groupDials } from '../faceInputs';
-import { emptyOverlay } from '../projection';
-import { docFromLines, type Kind } from '../protocol';
+import { groupDialName, groupDials } from '../faceInputs';
+import { emptyOverlay, restingSize } from '../projection';
+import { docFromLines, type Kind, type KindPort } from '../protocol';
 import shipped from './fixtures/kinds.json';
 
 /** A group kind whose one output, if any, comes from `from`. */
@@ -55,6 +55,24 @@ describe('the dials of a group', () => {
         expect([...groupDials(inner, session, { bend: 'keys.bend' })]).toEqual(['dark', 'echo']);
         expect([...groupDials(inner, session, { bend: 'keys.bend', dark: 'lfo.value' })]).toEqual(['dark', 'echo']);
         expect([...groupDials(outer, session, { bend: 'keys.bend' })]).toEqual(['tone']);
+    });
+
+    it('have room on its card, also those a cable turns, but not what a keyboard brings along', () => {
+        const height = (...wires: string[]) => {
+            const patch = docFromLines(['node g group.1', 'node keys keys.in', 'node lfo ctl.lfo', ...wires]);
+            const into = wires.map((wire) => wire.split('-> g.')[1]!);
+            return restingSize({ kinds, patch, layout: docFromLines([]) }, 'group.1', 'g', { in: new Set(into), out: new Set(['audio']) }).height;
+        };
+        expect(height('wire lfo.value -> g.dark')).toBeGreaterThan(height());
+        expect(height('wire keys.bend -> g.bend')).toBeLessThan(height());
+    });
+
+    it('are called by whose they are where the port is only a value', () => {
+        const port = (name: string, lead: string) => ({ name, flow: 'value', type: 'number', inside: [lead] }) as KindPort;
+        expect(groupDialName(port('drift_value', 'drift.value'))).toBe('drift');
+        expect(groupDialName(port('value', 'slow_drift.value'))).toBe('slow drift');
+        expect(groupDialName(port('speed', 'drift.value'))).toBe('speed');
+        expect(groupDialName(port('lp_cutoff', 'lp.cutoff'))).toBe('lp_cutoff');
     });
 
     it('are none until the inside is read', () => {

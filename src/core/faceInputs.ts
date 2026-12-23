@@ -39,6 +39,15 @@ export function faceInputs(kind: Kind, params?: ReadonlySet<string> | null): Set
     return new Set([...PANEL_DIALS[kind.id] ?? [], ...kind.in.filter((port) => onGenericFace(kind, port, params)).map((port) => port.name)]);
 }
 
+/** Names that say nothing by themselves: the node they are on does. */
+const NAMELESS = new Set(['a', 'b', 'value']);
+
+/** What a dial on a group's card is called: its port, or, where that is only somebody's `value`, whose it is. */
+export function groupDialName(port: KindPort): string {
+    const [id, input] = splitRef(port.inside?.[0] ?? '');
+    return id && NAMELESS.has(input) && (port.name === input || port.name === `${id}_${input}`) ? id.replace(/[_-]+/g, ' ') : port.name;
+}
+
 /**
  * The numbers a group's card has a dial for: those of its own inputs that lead
  * to a dial on a card inside it. What a keyboard brings along (its bend, its

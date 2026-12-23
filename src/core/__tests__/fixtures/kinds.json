@@ -119,6 +119,53 @@
     "shipped": true
   },
   {
+    "id": "audio.crossfade",
+    "dir": "core/kinds/audio.crossfade",
+    "in": [
+      {
+        "name": "a",
+        "flow": "stream",
+        "type": "audio",
+        "formats": [
+          "1",
+          "2"
+        ]
+      },
+      {
+        "name": "b",
+        "flow": "stream",
+        "type": "audio",
+        "formats": [
+          "1",
+          "2"
+        ]
+      },
+      {
+        "name": "fade",
+        "flow": "value",
+        "type": "number",
+        "default": 0.5,
+        "min": 0,
+        "max": 1
+      }
+    ],
+    "out": [
+      {
+        "name": "audio",
+        "flow": "stream",
+        "type": "audio",
+        "formats": [
+          "1",
+          "2"
+        ],
+        "as": "a,b",
+        "fail": "zero"
+      }
+    ],
+    "shipped": true,
+    "addon": "effects"
+  },
+  {
     "id": "audio.delay",
     "dir": "core/kinds/audio.delay",
     "in": [
@@ -2622,6 +2669,28 @@
     "shipped": true
   },
   {
+    "id": "ctl.trigger",
+    "dir": "core/kinds/ctl.trigger",
+    "in": [
+      {
+        "name": "value",
+        "flow": "value",
+        "type": "number",
+        "default": 0
+      }
+    ],
+    "out": [
+      {
+        "name": "press",
+        "flow": "event",
+        "type": "trigger",
+        "fail": "zero"
+      }
+    ],
+    "shipped": true,
+    "addon": "core"
+  },
+  {
     "id": "keys.in",
     "dir": null,
     "in": [
@@ -3491,6 +3560,27 @@
       }
     ],
     "shipped": true
+  },
+  {
+    "id": "note.trigger",
+    "dir": "core/kinds/note.trigger",
+    "in": [
+      {
+        "name": "notes",
+        "flow": "event",
+        "type": "note"
+      }
+    ],
+    "out": [
+      {
+        "name": "press",
+        "flow": "event",
+        "type": "trigger",
+        "fail": "zero"
+      }
+    ],
+    "shipped": true,
+    "addon": "core"
   },
   {
     "id": "picture.average",
@@ -4630,6 +4720,114 @@
         "fail": "hold"
       }
     ],
+    "shipped": true,
+    "addon": "pictures"
+  },
+  {
+    "id": "picture.text",
+    "dir": "core/kinds/picture.text",
+    "in": [
+      {
+        "name": "behind",
+        "flow": "value",
+        "type": "picture",
+        "default": null,
+        "formats": [
+          "rgba8"
+        ]
+      },
+      {
+        "name": "text",
+        "flow": "value",
+        "type": "text",
+        "default": "Hello"
+      },
+      {
+        "name": "colour",
+        "flow": "value",
+        "type": "colour",
+        "default": [
+          1,
+          1,
+          1,
+          1
+        ]
+      },
+      {
+        "name": "back",
+        "flow": "value",
+        "type": "colour",
+        "default": [
+          0.003,
+          0.003,
+          0.006,
+          1
+        ]
+      },
+      {
+        "name": "size",
+        "flow": "value",
+        "type": "number",
+        "default": 0.9,
+        "min": 0,
+        "max": 1
+      },
+      {
+        "name": "glow",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": 0,
+        "max": 1
+      },
+      {
+        "name": "x",
+        "flow": "value",
+        "type": "number",
+        "default": 0.5,
+        "min": 0,
+        "max": 1
+      },
+      {
+        "name": "y",
+        "flow": "value",
+        "type": "number",
+        "default": 0.5,
+        "min": 0,
+        "max": 1
+      },
+      {
+        "name": "width",
+        "flow": "value",
+        "type": "number",
+        "default": 640,
+        "min": 16,
+        "max": 2048,
+        "unit": "px"
+      },
+      {
+        "name": "height",
+        "flow": "value",
+        "type": "number",
+        "default": 360,
+        "min": 16,
+        "max": 2048,
+        "unit": "px"
+      }
+    ],
+    "out": [
+      {
+        "name": "picture",
+        "flow": "value",
+        "type": "picture",
+        "default": null,
+        "formats": [
+          "rgba8"
+        ],
+        "fail": "hold"
+      }
+    ],
+    "time": 1,
     "shipped": true,
     "addon": "pictures"
   },

@@ -7,6 +7,7 @@ kind  audio.distortion
 kind  audio.delay
 kind  audio.reverb
 kind  audio.convolution
+kind  audio.crossfade
 kind  audio.pan
 kind  audio.width
 kind  audio.multiply
