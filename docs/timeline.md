@@ -305,8 +305,10 @@ overwrote the surface selection last, so — since every roll keyboard action be
 went dead the moment a pointer touched a note, while the full-surface roll kept working. The
 inline lane and the surface are the same component and never get a second interaction model.
 
-Magnetic snap uses a 12 px grid radius and an 18 px radius for meaningful anchors; anchors
-win equal-distance ties. It is disabled below 3 px per grid unit. Ctrl/Cmd held during
+Whatever is put down lands on a line of the grid, and the lines drawn are the ones it lands on.
+The grid halves the beat for as long as its lines stand 9 px apart, and is the bar where a beat is
+narrower than that; it never makes fifths or sevenths of its own accord. The edge of a clip or a
+marker takes the hand from 18 px away, and wins a tie. It is disabled below 3 px per grid unit. Ctrl/Cmd held during
 motion inverts snap, while Alt+Shift preserves the selection's relative offset. When snap
 displaces the raw point by at least 1 px, the controller publishes the snapped tick and the
 arrangement renders a positioned `.arrangement-snap-indicator`; its visual hairline styling

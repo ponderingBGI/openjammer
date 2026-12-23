@@ -102,14 +102,21 @@ const divisions: Partial<Record<GridUnit, number>> = {
     '1/24': 24, '1/28': 28, '1/32': 32,
 };
 
+/** Lines closer than this are neither drawn nor held to. */
+export const GRID_MIN_PX = 9;
+
+/**
+ * One cell of the grid. The adaptive one halves the beat for as long as its
+ * lines stand apart, so a hand only ever lands on what it sees; a beat too
+ * narrow for that makes it the bar.
+ */
 export function gridTicks(unit: GridUnit, ticksPerBeat: number, ticksPerBar: number, pxPerTick = Infinity, unscaled = false): number | null {
     if (unit === 'none') return null;
     if (unit === 'bar') return ticksPerBar;
     if (unit === 'beat') return ticksPerBeat;
     if (unit === 'adaptive') {
-        const candidates = [32, 28, 24, 20, 16, 14, 12, 10, 8, 7, 6, 5, 4, 3, 2];
-        const div = candidates.find((value) => ticksPerBeat * 4 / value * pxPerTick >= 25) ?? 2;
-        return ticksPerBeat * 4 / div;
+        const cell = [8, 4, 2, 1].map((parts) => ticksPerBeat / parts).find((ticks) => ticks * pxPerTick >= GRID_MIN_PX);
+        return cell ?? ticksPerBar;
     }
     let ticks = ticksPerBeat * 4 / divisions[unit]!;
     if (!unscaled) while (ticks * pxPerTick < 25 && ticks < ticksPerBar) ticks *= 2;
@@ -139,9 +146,8 @@ export function snapTimeline(options: {
     const gridDistance = grid === null ? Infinity : Math.abs(grid - rawTick) * pxPerTick;
     const anchorDistance = anchor === null ? Infinity : Math.abs(anchor - rawTick) * pxPerTick;
     const useAnchor = anchorDistance <= 18 && anchorDistance <= gridDistance;
-    const useGrid = gridDistance <= 12;
-    const tick = useAnchor ? anchor! : useGrid ? grid! : rawTick;
-    return { tick, indicatorTick: Math.abs(tick - rawTick) * pxPerTick >= 1 ? tick : null, target: useAnchor ? 'anchor' : useGrid ? 'grid' : null };
+    const tick = useAnchor ? anchor! : grid ?? rawTick;
+    return { tick, indicatorTick: Math.abs(tick - rawTick) * pxPerTick >= 1 ? tick : null, target: useAnchor ? 'anchor' : grid === null ? null : 'grid' };
 }
 
 interface EditingContextState {

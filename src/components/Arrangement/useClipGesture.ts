@@ -100,9 +100,10 @@ export function useClipGesture(clip: ArrangementClip, trackId: string, pxPerTick
         const held = clip.startTick + (g.edge === 'end' ? clip.lengthTick : 0);
         const grabbedRaw = held + rawDelta;
         const relative = event.altKey && event.shiftKey;
-        const snapInvert = event.ctrlKey || event.metaKey;
+        // What is inside a clip slides by ear: its keys are Ctrl and Shift, so Ctrl says nothing about the grid there.
+        const snapInvert = !g.slip && (event.ctrlKey || event.metaKey);
         const snapRaw = relative ? grabbedRaw - g.relativeOffset : grabbedRaw;
-        const snappedResult = snapTimeline({ rawTick: snapRaw, gridUnitTicks: gridTicks(context.gridUnit, timebase(g.previewBase).ticksPerBeat, timebase(g.previewBase).ticksPerBar, pxPerTick), anchorTicks: g.candidates, pxPerTick, mode: context.snapMode, invert: snapInvert, target: context.snapTarget });
+        const snappedResult = snapTimeline({ rawTick: snapRaw, gridUnitTicks: gridTicks(context.gridUnit, timebase(g.previewBase).ticksPerBeat, timebase(g.previewBase).ticksPerBar, pxPerTick), anchorTicks: g.candidates, pxPerTick, mode: g.slip ? 'off' : context.snapMode, invert: snapInvert, target: context.snapTarget });
         const snapped = snappedResult.tick;
         context.setSnapIndicatorTick(snappedResult.indicatorTick);
         rawDelta = (relative ? snapped + g.relativeOffset : snapped) - held;

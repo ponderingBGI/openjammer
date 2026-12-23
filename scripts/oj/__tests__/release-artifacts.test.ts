@@ -104,6 +104,47 @@ describe('canari release artifact assembly', () => {
     expect(written).toEqual(manifest);
   });
 
+  test('goes out without a Mac whose build left nothing, and says so', async () => {
+    const version = '0.0.4-canari.3';
+    const dirs = await fixture(version);
+    await rm(join(dirs.input, 'canari-aarch64-apple-darwin'), { recursive: true });
+    const manifest = await assembleCanariRelease({
+      inputDir: dirs.input,
+      outputDir: dirs.output,
+      version,
+      repo: 'ponderingBGI/openjammer',
+      tag: `v${version}`,
+      notes: 'Canari fixture.',
+    });
+
+    const names = await Array.fromAsync(new Bun.Glob('*').scan({ cwd: dirs.output }));
+    expect(names).toHaveLength(expectedCanariAssetNames(version).length - 3);
+    expect(names.filter((name) => name.includes('aarch64'))).toEqual([]);
+    expect(Object.keys(manifest.platforms)).toContain('darwin-x86_64');
+    expect(Object.keys(manifest.platforms)).toContain('windows-x86_64');
+    expect(Object.keys(manifest.platforms)).not.toContain('darwin-aarch64');
+    expect(manifest.notes).toContain('Not in this build: Apple silicon Macs.');
+  });
+
+  test('fails closed when a Mac left only half its files', async () => {
+    const version = '0.0.4-canari.3';
+    const dirs = await fixture(version);
+    await unlink(
+      join(dirs.input, 'canari-x86_64-apple-darwin/target/x86_64-apple-darwin/release/bundle/macos/OpenJammer.app.tar.gz.sig'),
+    );
+
+    await expect(
+      assembleCanariRelease({
+        inputDir: dirs.input,
+        outputDir: dirs.output,
+        version,
+        repo: 'ponderingBGI/openjammer',
+        tag: `v${version}`,
+        notes: 'Canari fixture.',
+      }),
+    ).rejects.toThrow(/expected exactly one macOS x64 updater signature; found 0/);
+  });
+
   test('fails closed when a required platform artifact is absent', async () => {
     const version = '0.0.4-canari.3';
     const dirs = await fixture(version);

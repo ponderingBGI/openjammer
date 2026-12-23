@@ -455,7 +455,8 @@ test.describe('W6-E2E §3.2 — field, ruler, locations (core)', () => {
         const sourcesBefore = Object.keys(((await snapshot(page)) as { sources?: object }).sources ?? {}).length;
 
         const x = tickToX(metrics, 58_000);
-        await dragBy(page, { x, y: lane.y + lane.height / 2 }, Math.round(2 * metrics.pxPerBar), 0, { steps: 10 });
+        // To the left: the window ends one bar further on, and Firefox's test mouse stops there.
+        await dragBy(page, { x, y: lane.y + lane.height / 2 }, -Math.round(metrics.pxPerBar), 0, { steps: 10 });
 
         await expect.poll(() => clipCount(page)).toBe(before + 1);
         expect(Object.keys(((await snapshot(page)) as { sources?: object }).sources ?? {}).length).toBe(sourcesBefore + 1);
