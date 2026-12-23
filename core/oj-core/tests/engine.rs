@@ -1380,4 +1380,13 @@ fn a_tap_of_notes_counts_them_and_says_which_are_held() {
         engine.block(&mut player, 64);
         assert_eq!(engine.listen(0, 0, true).unwrap().say(), want);
     }
+    // An edit elsewhere lets go of no key, and counts what the block before
+    // it gave though nobody looked in between.
+    player.0 = vec![vec![voice(9, 64)], vec![]];
+    engine.block(&mut player, 64);
+    let edited = compile(&Patch::parse("node k keys\nnode l keys").unwrap(), &kinds).unwrap();
+    let k = edited.nodes.iter().position(|n| n == "k").unwrap() as u32;
+    let mut next = Engine::new(edited, 48_000.0, 64);
+    next.carry(&engine);
+    assert_eq!(next.listen(k, 0, true).unwrap().say(), "4 64 127");
 }

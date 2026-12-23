@@ -21,6 +21,7 @@ const SHOWN: usize = HELD / 2;
 /// How many points the wave is written with.
 pub const POINTS: usize = 64;
 
+#[derive(Clone)]
 enum Heard {
     /// The last samples, as a ring that is written at `at`.
     Wave { ring: Vec<f32>, at: usize },
@@ -29,6 +30,7 @@ enum Heard {
 }
 
 /// A copy of what one output of a step carries.
+#[derive(Clone)]
 pub struct Tap {
     pub(crate) step: usize,
     pub(crate) out: usize,
@@ -57,6 +59,15 @@ impl Tap {
             asked: 0,
             heard,
         })
+    }
+
+    /// Whether it can go on hearing this output.
+    pub(crate) fn fits(&self, slot: Option<&Slot>) -> bool {
+        matches!(
+            (&self.heard, slot),
+            (Heard::Wave { .. }, Some(Slot::Stream(_)))
+                | (Heard::Events { .. }, Some(Slot::Event(_)))
+        )
     }
 
     /// Take a block of a stream: the mean of its first two channels.

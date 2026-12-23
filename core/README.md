@@ -672,7 +672,7 @@ A client says `hello oj 1` and then one request a line. `oj tell` does the greet
 | Request | Answer |
 |---|---|
 | an op (`node`, `del`, `wire`, `unwire`, `set`, `unset`) | `undo <op>` for each op that undoes it, then `ok`; or `why <reason>` lines, then `refused` |
-| `watch <node.port>`, `unwatch <node.port>` | `value <node.port> <value>` now and whenever the output changes, at most 30 times a second. A number, colour or text is written as in a patch; a picture as `picture 64x64`. An output of a kind made of a patch is the output inside that it comes from |
+| `watch <node.port>`, `unwatch <node.port>` | `value <node.port> <value>` now and whenever the output changes, at most 30 times a second. A number, colour or text is written as in a patch; a picture as `picture 64x64`. A stream is said as its peak and then 64 whole numbers from -99 to 99, about 21 ms of its wave as parts of that peak, from a place where the wave rises through zero, so that a steady sound stands still; `0` alone is silence. A `note` output is said as how many notes began since it was first watched and then the keys held now (`3 60 64`), any other event output as how many events it gave. An output of a kind made of a patch is the output inside that it comes from |
 | `pixels <node.port>`, `pixels <node.port> <longest side>` | `pixels <node.port> <width>x<height> <base64>`: the picture the output holds now, four bytes a pixel (red, green, blue, alpha), rows from the top. A picture with a side longer than asked (256 when nothing is asked, at most 1024) is made smaller by leaving pixels out. A picture that was never made is `0x0` with no pixels |
 | `patch` | the patch that runs, as `is <op>` lines |
 | `group <kind> <node> [<member> ...]` | the members become the kind `kind`, kept in `kinds/<kind>/` beside the patch, and the node `node` of it takes their place, as one edit: `undo <op>` and `undo layout <op>` lines, then `ok` (see [Groups](#groups-making-one-from-nodes)) |
@@ -1212,7 +1212,7 @@ function block(frames) {
 | `module <kind> <bytes of its memory> <bytes of a node's state>` | `module <number>`: the page keeps the instance under it |
 | `run <sample rate>` | the patch runs from now on; an edit is taken in at the next block |
 | `told` | what happened since it was last asked: `print <node> <text>` and `failed <reason>` lines, the newest 1,000 |
-| `watch <node>.<port>` | `value <port> <what the output holds now>` |
+| `watch <node>.<port>` | `value <port> <what the output holds or carries now>`, written as [a served patch says it](#the-engine-as-a-service). A stream or an event output is followed from the first `watch` on, and let go when it is not asked for in two seconds of sound |
 | `pixels <node>` or `pixels <node>.<port>` | `pixels <what> <width>x<height>`, and the pixels are at `oj_pixels()`: the picture a `picture.out` node last read, or the one an output holds now |
 | `blob <hash>`, with the bytes after the first line | the bytes a `blob:` constant names. They are checked against the hash and answered `ok`, or `refused` when they are not those bytes |
 | `missing` | `missing blob:<hash>[:name]` for each blob the patch names whose bytes the page has not given |

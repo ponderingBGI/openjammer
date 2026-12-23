@@ -6,9 +6,10 @@
 //! - an op (`node`, `del`, `wire`, `unwire`, `set`, `unset`). The answer is
 //!   the ops that undo it, one `undo <op>` line each, then `ok`; or the
 //!   reasons it was refused, one `why <reason>` line each, then `refused`.
-//! - `watch <node.port>` and `unwatch <node.port>` for an output that carries
-//!   a value. The engine then says `value <node.port> <value>` whenever it
-//!   changes, at most [`WATCH_RATE`] times a second.
+//! - `watch <node.port>` and `unwatch <node.port>` for an output. The engine
+//!   then says `value <node.port> <value>` whenever it changes, at most
+//!   [`WATCH_RATE`] times a second: what a value is, the wave of a stream,
+//!   or how many events there were and which notes are held.
 //! - `patch`: the patch as `is <op>` lines. `kinds`: one `kind <json>` line
 //!   per kind. `check`: whether the patch on disk and its kinds are in use.
 //! - `sync`: the engine keeps a merge log from now on and answers every
