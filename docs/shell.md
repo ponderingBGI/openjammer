@@ -28,7 +28,8 @@ the computer play its `keys.in` whichever card is chosen, and of several the one
 A card shows its name, its face and the sockets in use. One click opens it in place: every socket,
 the rarely turned dials, the numbers. A cable coming near opens the sockets it could land in, and so
 does keyboard focus. One card is open at a time; the canvas slides along so that it stays clear of
-the transport and the dock, and slides back as it closes.
+the transport and the dock, steps back for one that is taller than the window, and goes back to
+where it was as it closes.
 
 **An open card says each input once.** An input the card draws a control for has its socket at that
 control (`Jack`): under a dial, before the name of a row. The list at the top holds the others, such

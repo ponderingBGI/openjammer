@@ -138,6 +138,15 @@ describe('music lines', () => {
         expect(named('name t', 'Synth')).toEqual({ ops: [], rest: 'name t' });
     });
 
+    it('name a track in the edit that makes it, once it is there, and the new node of that id with it', () => {
+        const split = (text: string) => splitMusic(text, null) as { ops: Array<{ op: string }>; rest: string };
+        const made = split('name beat Loud drums\ntrack beat -> drums\nnotes beat 1 kick');
+        expect(made.ops.map(({ op }) => op)).toEqual(['track', 'notes', 'name']);
+        expect(made.rest).toBe('');
+        expect(split('node beat audio.drums\nname beat Loud drums\ntrack beat -> beat').rest).toBe('node beat audio.drums\nname beat Loud drums');
+        expect(write('track beat -> drums\nname beat Loud drums').song.tracks[0]!.name).toBe('Loud drums');
+    });
+
     it('take a drum by any of its names, and a key by its number', () => {
         expect(parseMusic('notes a 1 Kick 36 C2')).toMatchObject({ struck: [{ keys: [36] }, { keys: [36] }, { keys: [36] }] });
     });
