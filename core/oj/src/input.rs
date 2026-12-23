@@ -529,7 +529,8 @@ impl Input {
             let most = MOST_SPARE * self.rate as f64;
             let more = (BLOCK as f64 / 2.0).min(most - self.spare);
             self.spare += more;
-            self.level = self.level.map(|level| level + more);
+            // Dry before the level was known: it is known now, from below.
+            self.level = Some(self.level.unwrap_or(self.prime as f64) + more);
             self.look_again();
             return;
         }
