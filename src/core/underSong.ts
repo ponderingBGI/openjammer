@@ -44,7 +44,9 @@ export function stepUnderSong(docs: Docs, step: readonly string[], arr: Arrangem
     const begun = begunIn(patch, arr, names);
     const nodeOf = (track: Arrangement['tracks'][number]) => songId(track.id ?? track.ref, names);
     const tracks = arr.tracks.filter((track) => begun.includes(nodeOf(track))).map((track) => {
-        const played = playedInstrument(left, track.ref, kinds) ?? playedInstrument(left, undefined, kinds);
+        // The instrument it is of, unless the step gave the keys to another.
+        const own = playedInstrument(left, track.ref, kinds);
+        const played = own?.from ? own : playedInstrument(left, undefined, kinds) ?? own;
         // With nothing left to play it waits, as a track whose instrument is still to come.
         if (!played) return { ...track, voice: track.voice ?? 'none' };
         // All that the same keys play is one performance.
