@@ -79,6 +79,9 @@ jobs:
     name: Canari installers (${{ matrix.platform }})
     needs: prepare
     if: ${{ vars.CANARY_RELEASES_ENABLED == 'true' }}
+    # The slowest, an Intel Mac, took up to 57 minutes. One that freezes would
+    # hold up every release for the six hours GitHub allows.
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
