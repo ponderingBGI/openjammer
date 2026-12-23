@@ -8,6 +8,9 @@ Plug a device in and play. Nothing is chosen, mapped or confirmed.
 - **Hold a dial, move a control.** That control turns that dial from now on. The dial then moves with the hand on the device, and turning it on screen turns the same thing. This works for every dial of an input (`PortDial.tsx`).
 - **A device nobody knows is learned by playing it** (`src/midi/learn.ts`): a knob goes through values, a button jumps from end to end, an endless knob repeats a small step. What was learned is kept on this computer, and a knob that was found takes a dial still free, as a known one does.
 - **The AI draws it meanwhile.** Once a hand has touched such a device and there is an account to ask (`src/ai/unknownDevices.ts`), the device's name and what was learned of it go to that account, once per device, and the card becomes the whole device. Nothing waits for it and nothing asks for an account. It is a guess: a control it drew is faint until it is touched, no dial is given to it before that, and what it sends is always as it was heard. An agent draws one better, or joins its controls, with the tool `devices` ([agent-tools.md](agent-tools.md)).
+- **A game controller is a device too** (`src/midi/gamepads.ts`). Its buttons play one scale, a stick bends, and the other stick and the triggers join any dial that is held. They take no dial by themselves: a stick let go would pull it to its middle. The page asks it every 4 ms, on the desktop as well. One with a layout of its own is learned by playing it.
+
+In a browser nothing sounds before the first click or key on the page: a note from a device or a controller does not count as one.
 
 ## Where things are
 

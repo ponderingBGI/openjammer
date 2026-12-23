@@ -23,6 +23,9 @@ import './DeviceFace.css';
 /** What makes an element the socket of an output of its node (`NodeWrapper`). */
 export type Socket = (portId: string) => HTMLAttributes<HTMLElement> & { 'data-port-connected'?: true };
 
+/** What stands in its middle until it is moved: a pitch wheel. */
+const middle = (source: string) => source === 'bend';
+
 /** How far one step of an endless knob turns it on screen. */
 const STEP = 1 / 40;
 
@@ -41,6 +44,11 @@ export const DeviceFace = memo(function DeviceFace({ node, device, socket }: { n
     const entries = useMemo(() => readMap(typeof map === 'string' ? map : ''), [map]);
     const outputs = useMemo(() => outputsOf(device.controls, entries, first), [device.controls, entries, first]);
     const pads = useMemo(() => new Set(device.controls.filter(([type]) => type === 'pad').map((control) => readSource(control[2])!.number)), [device.controls]);
+    // A stick is as wide as its way across and as high as its way up.
+    const sticks = useMemo(() => (device.sticks ?? []).flatMap(([across, up]) => {
+        const [x, y] = [across, up].map((source) => device.controls.find((control) => control[2] === source));
+        return x && y ? [[across, up, [x[3]!, y[4]!, x[5]!, y[6]!]] as const] : [];
+    }), [device]);
     const face = useRef<HTMLDivElement>(null);
     const { width, height } = drawnSize(device);
 
@@ -49,11 +57,14 @@ export const DeviceFace = memo(function DeviceFace({ node, device, socket }: { n
     const paint = (index: number, value: number) => {
         const element = face.current?.querySelector<HTMLElement>(`[data-control="${index}"]`);
         element?.style.setProperty('--at', String(value));
+        const source = device.controls[index]?.[2] ?? '';
+        face.current?.querySelector<HTMLElement>(`[data-across="${source}"]`)?.style.setProperty('--across', String(value));
+        face.current?.querySelector<HTMLElement>(`[data-up="${source}"]`)?.style.setProperty('--up', String(value));
     };
     useLayoutEffect(() => {
         for (const [i, [, , source]] of device.controls.entries()) {
             const entry = entries.get(outputs[i]?.[0] ?? '');
-            const value = at.current.get(source) ?? (entry && entry.start !== null ? partOf(entry, entry.start) : undefined);
+            const value = at.current.get(source) ?? (entry && entry.start !== null ? partOf(entry, entry.start) : middle(source) ? 0.5 : undefined);
             if (value !== undefined) paint(i, value);
         }
     }, [device.controls, entries, outputs]);
@@ -115,6 +126,8 @@ export const DeviceFace = memo(function DeviceFace({ node, device, socket }: { n
     >
         <div className="device__body" style={{ height }}>
             {device.screen && <span className="device__screen" aria-hidden="true" style={place(device.screen, device.height)} />}
+            {device.outline && <svg className="device__outline" viewBox={`0 0 100 ${device.height}`} aria-hidden="true"><path d={device.outline} /></svg>}
+            {sticks.map(([across, up, box]) => <span key={across} className="device__stick" data-across={across} data-up={up} style={place(box, device.height)} aria-hidden="true" />)}
             {device.controls.map((control, index) => {
                 const [type, label, source, x = 0, y = 0, w = 0, h = 0] = control;
                 const style = place([x, y, w, h], device.height);
@@ -128,7 +141,7 @@ export const DeviceFace = memo(function DeviceFace({ node, device, socket }: { n
                 return <Hint key={source} {...HINTS.deviceControl} hint={words}><button
                     type="button"
                     {...from}
-                    className={`device__control device__control--${type}${from?.['data-port-connected'] ? ' is-wired' : ''}${device.guessed?.has(source) ? ' is-guessed' : ''}`}
+                    className={`device__control device__control--${type}${type === 'wheel' && w > h ? ' is-across' : ''}${sticks.some((one) => one.includes(source)) ? ' is-stick' : ''}${from?.['data-port-connected'] ? ' is-wired' : ''}${device.guessed?.has(source) ? ' is-guessed' : ''}`}
                     style={style}
                     aria-label={words}
                     tabIndex={-1}

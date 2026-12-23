@@ -27,6 +27,10 @@ export interface Device {
     height?: number;
     /** Where its screen is: drawn, for the eye to know it by. */
     screen?: [x: number, y: number, w: number, h: number];
+    /** What the device is cut from, as a path in the same hundredths: for one that is no box. */
+    outline?: string;
+    /** Sticks, each by what it sends across and up: drawn as one that stands in the middle until it is moved. */
+    sticks?: Array<[across: string, up: string]>;
     controls: Control[];
 }
 

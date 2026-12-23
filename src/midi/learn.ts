@@ -122,6 +122,8 @@ export interface Face {
     name: string;
     height: number;
     screen?: Device['screen'];
+    outline?: string;
+    sticks?: Device['sticks'];
     controls: Control[];
     /** What the controls send that an agent drew and no hand has touched yet: they may not be so. */
     guessed?: ReadonlySet<string>;
@@ -166,9 +168,10 @@ export function faceOf(device: Device | undefined, name: string, learned: readon
         const { controls, height } = layOut(learned, 3);
         return { name: device?.name ?? name, height, controls };
     }
-    if (!learned.length) return { name: device.name, height: device.height, screen: device.screen, controls: device.controls };
+    const { screen, outline, sticks } = device;
+    if (!learned.length) return { name: device.name, height: device.height, screen, outline, sticks, controls: device.controls };
     const below = layOut(learned, device.height);
-    return { name: device.name, height: below.height, screen: device.screen, controls: [...device.controls, ...below.controls] };
+    return { name: device.name, height: below.height, screen, outline, sticks, controls: [...device.controls, ...below.controls] };
 }
 
 /** What a touch teaches about a device, listed or not: a listed control keeps its name and type. */

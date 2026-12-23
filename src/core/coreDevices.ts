@@ -21,6 +21,7 @@
 import { isMappedOutput, messageFor, outputsOf, readMap, valueOf, writeMap, type Entry } from '../midi/controls';
 import { controlFor, deviceOf, hears, keptName, nameMatches, namesIn, playedPorts, readMessage, readSource, type Control, type Heard } from '../midi/devices';
 import { deviceKey, faceFor, heldDial, keepLearned, loadLibrary, tellHeard, useDevices } from '../midi/deviceStore';
+import { followGamepads } from '../midi/gamepads';
 import { drawnSize, touched, type Sent } from '../midi/learn';
 import { logger } from '../utils/log';
 import { stepBackForCard } from '../utils/stepBack';
@@ -122,7 +123,10 @@ export function attachDevices(binding: CoreGraphBinding): () => void {
     let asked = false;
     let settle: ReturnType<typeof setTimeout> | null = null;
 
-    /** In a page, which passes on what a device sends: the keys down on each, with where they went. */
+    /** Game controllers plugged in: the page hears them, not the engine, on the desktop too. */
+    const pads = new Set<string>();
+    const passes = (port: string) => web || pads.has(port);
+    /** Of the devices the page passes on: the keys down on each, with where they went. */
     const down = new Map<string, Map<number, { bytes: number[]; nodes: string[] }>>();
     const pass = (id: string, bytes: number[]) => {
         void session.note(midiLine(id, bytes)!);
@@ -161,7 +165,7 @@ export function attachDevices(binding: CoreGraphBinding): () => void {
         if (node && useCanvasNavigationStore.getState().currentViewNodeId === null) stepBackForCard(node);
         // The keys that brought it are still down: they sound now.
         if (node) for (const [key, bytes] of held) {
-            if (!web) void session.note(midiLine(node, bytes)!);
+            if (!passes(port)) void session.note(midiLine(node, bytes)!);
             else {
                 pass(node, bytes);
                 down.get(port)?.get(key)?.nodes.push(node);
@@ -275,7 +279,7 @@ export function attachDevices(binding: CoreGraphBinding): () => void {
         const heard = readMessage(bytes);
         if (!heard) return;
         const nodes = midiNodes(binding).filter(({ name, any }) => any || nameMatches(name, port));
-        if (web) {
+        if (passes(port)) {
             for (const { id } of nodes) pass(id, bytes);
             if (heard.what === 'note') {
                 const keys = down.get(port) ?? new Map<number, { bytes: number[]; nodes: string[] }>();
@@ -374,7 +378,7 @@ export function attachDevices(binding: CoreGraphBinding): () => void {
             const answer = await session.request('hear on');
             if (!answer.ok || !alive) return;
             const inputs = await session.midiInputs();
-            if (alive && inputs) setHere([...useDevices.getState().here, ...inputs.map(({ name }) => name)]);
+            if (alive && inputs) setHere([...useDevices.getState().here, ...pads, ...inputs.map(({ name }) => name)]);
         };
         offs.push(
             session.on('midi', (how, name) => {
@@ -385,11 +389,22 @@ export function attachDevices(binding: CoreGraphBinding): () => void {
             session.on('heard', heardFrom),
             session.on('status', (status) => {
                 if (status === 'live') void hear();
-                else setHere([]);
+                else setHere([...pads]);
             }),
         );
         if (session.status === 'live') void hear();
     }
+    offs.push(followGamepads({
+        came: (port) => {
+            pads.add(port);
+            came(port);
+        },
+        went: (port) => {
+            went(port);
+            pads.delete(port);
+        },
+        heard: heardFrom,
+    }));
 
     return () => {
         alive = false;

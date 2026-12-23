@@ -36,8 +36,10 @@ describe('a device that is plugged in', () => {
         expect(lines.some((line) => line.includes('-> synth.'))).toBe(false);
     });
 
-    it('comes without controls when nobody knows it yet', () => {
-        expect(arrive(model(START, PLACES), [], null)!.lines).toEqual(['kind keys midi.in', 'set keys.name "Box MIDI"']);
+    it('comes with its pitch wheel and pedal alone when nobody knows it yet', () => {
+        const bends = ['wire keys.bend -> synth.bend', 'wire keys.sustain -> synth.sustain'];
+        expect(arrive(model(START, PLACES), [], null)!.lines).toEqual(['kind keys midi.in', 'set keys.name "Box MIDI"', ...bends]);
+        expect(arrive(model([...START, 'wire keys.bend -> synth.bend'], PLACES), [], null)!.lines.slice(2)).toEqual(bends.slice(1));
     });
 
     it('is moved left when it is wider than the keys it takes over from', () => {

@@ -114,9 +114,19 @@ export function joinLines(model: CoreModel, id: string, controls: readonly Contr
     return lines;
 }
 
+/** What a node plays: the nodes its notes go to. */
+const playedFrom = (model: CoreModel, id: string) => [...new Set([...model.patch.wires].filter(([to, from]) => from === `${id}.notes` && splitRef(to)[1] === 'notes').map(([to]) => splitRef(to)[0]))];
+
+/** Wires from a device's pitch wheel and pedal to what it plays, where nothing else is wired. */
+function bendLines(model: CoreModel, id: string): string[] {
+    return playedFrom(model, id).flatMap((target) => ['bend', 'sustain']
+        .filter((name) => !model.patch.wires.has(`${target}.${name}`) && model.kinds.get(model.patch.nodes.get(target)?.kind ?? '')?.in.some((port) => port.name === name))
+        .map((name) => `wire ${id}.${name} -> ${target}.${name}`));
+}
+
 /** The dials of the one instrument a device plays, taken by the controls it is known to have that turn nothing yet. */
 export function takeDials(model: CoreModel, id: string, face: Pick<Face, 'controls' | 'guessed'>): string[] {
-    const plays = [...new Set([...model.patch.wires].filter(([to, from]) => from === `${id}.notes` && splitRef(to)[1] === 'notes').map(([to]) => splitRef(to)[0]))];
+    const plays = playedFrom(model, id);
     return plays.length === 1 ? dialLines(model, id, readMap(textOf(model, id, 'map')), face, plays[0]!) : [];
 }
 
@@ -159,7 +169,7 @@ export function arriveLines(model: CoreModel, overlay: CoreOverlay, name: string
     const named = quoteText(name);
     if (devices.some((id) => nameMatches(textOf(model, id, 'name'), name))) return null;
     const has = face ?? { controls: [] };
-    const keep = (id: string) => takeDials(model, id, has);
+    const keep = (id: string) => [...bendLines(model, id), ...takeDials(model, id, has)];
     const open = devices.find((id) => textOf(model, id, 'name') === '' && numberOf(model, undefined, id, 'device') === 0 && ![...model.patch.wires.keys()].includes(`${id}.name`));
     if (open) return { node: open, lines: [`set ${open}.name ${named}`, ...keep(open)] };
     const keyboards = nodes.filter(([, node]) => node.kind === KEYS).map(([id]) => id);
