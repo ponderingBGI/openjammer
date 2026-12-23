@@ -25,6 +25,9 @@ They are not decoration. They decide what good work looks like here.
    shipped kind and one written this morning are the same shape to the engine.
    The core earns the right to be small by being perfect; the community earns the right to
    make OpenJammer anything. **When in doubt, it is a kind. Every user makes it their own.**
+   The same goes for other programs: OpenJammer is where they come together, each through its
+   adapter, and never their replacement. ComfyUI makes the pictures, the video and the rest of
+   the AI media ([docs/BOUNDARY.md](docs/BOUNDARY.md#another-program-does-it-well-already)).
 
 ## The guiding star
 
