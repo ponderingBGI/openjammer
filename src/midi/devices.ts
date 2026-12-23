@@ -10,7 +10,8 @@ export type ControlType = 'knob' | 'fader' | 'pad' | 'button' | 'keys' | 'wheel'
 /**
  * A control: what it is, the words on it, what it sends (`source`, as an entry
  * of a `midi.in`'s `map` says it after the `=`: `74`, `n36@10`, `74r2`,
- * `bend`; `keys48-72` for a keyboard), and where it is on the device, in
+ * `bend`; `82|14` for one that sends another number in the device's other
+ * mode; `keys48-72` for a keyboard), and where it is on the device, in
  * hundredths of its width, once someone drew it.
  */
 export type Control = [type: ControlType, label: string, source: string, x?: number, y?: number, w?: number, h?: number];
@@ -31,8 +32,16 @@ export interface Device {
     outline?: string;
     /** Sticks, each by what it sends across and up: drawn as one that stands in the middle until it is moved. */
     sticks?: Array<[across: string, up: string]>;
+    /** One that looks like itself, down to its colours (`LOOKS` in `DeviceFace.tsx`), and how wide it is drawn, in pixels. */
+    look?: DeviceLook;
+    width?: number;
+    /** What else it sends that is no control of its own: a click, a pad's second job. It is not learned. */
+    besides?: string[];
     controls: Control[];
 }
+
+/** The devices drawn as they are, each with a picture of its own (`src/components/Nodes/looks`). */
+export type DeviceLook = 'minilab3';
 
 /** A device as an agent drew it, from its name and what a hand showed of it: a good guess, and no more. */
 export type Drawing = Required<Pick<Device, 'name' | 'height' | 'controls'>>;
@@ -117,6 +126,8 @@ export function playedPorts(library: readonly Device[], ports: readonly string[]
 interface Source {
     what: 'cc' | 'note' | 'bend' | 'keys';
     number: number;
+    /** The other number the same control sends, or the same one again. */
+    or: number;
     to: number;
     channel: number;
     steps: number;
@@ -125,20 +136,21 @@ interface Source {
 /** Read a control's source, or the part of a map entry that says it. */
 export function readSource(source: string): Source | null {
     const keys = /^keys(\d+)-(\d+)$/.exec(source);
-    if (keys) return { what: 'keys', number: Number(keys[1]), to: Number(keys[2]), channel: 0, steps: 0 };
-    const found = /^(?:(n?)(\d{1,3})|bend)(?:@(\d{1,2}))?(?:r([123]))?$/.exec(source);
+    if (keys) return { what: 'keys', number: Number(keys[1]), or: Number(keys[1]), to: Number(keys[2]), channel: 0, steps: 0 };
+    const found = /^(?:(n?)(\d{1,3})(?:\|(\d{1,3}))?|bend)(?:@(\d{1,2}))?(?:r([123]))?$/.exec(source);
     if (!found) return null;
     const number = Number(found[2] ?? 0);
-    const channel = Number(found[3] ?? 0);
-    if (number > 127 || channel > 16) return null;
-    return { what: found[2] === undefined ? 'bend' : found[1] ? 'note' : 'cc', number, to: number, channel, steps: Number(found[4] ?? 0) };
+    const or = Number(found[3] ?? number);
+    const channel = Number(found[4] ?? 0);
+    if (number > 127 || or > 127 || channel > 16) return null;
+    return { what: found[2] === undefined ? 'bend' : found[1] ? 'note' : 'cc', number, or, to: number, channel, steps: Number(found[5] ?? 0) };
 }
 
-/** Whether two sources are one control: a channel only one of them says tells them apart no more than a player does. */
+/** Whether two sources are one control: a number they share says so; a channel only one of them says tells them apart no more than a player does. */
 export function sameSource(a: string, b: string): boolean {
     if (a === b) return true;
     const [one, two] = [readSource(a), readSource(b)];
-    return one !== null && two !== null && one.what === two.what && one.what !== 'keys' && one.number === two.number && (!one.channel || !two.channel);
+    return one !== null && two !== null && one.what === two.what && one.what !== 'keys' && [one.number, one.or].some((number) => number === two.number || number === two.or) && (!one.channel || !two.channel || one.channel === two.channel);
 }
 
 /** A message a device sent, read. `value` is 0 to 1; `raw` the byte it came as. */
@@ -169,7 +181,7 @@ export function readMessage(bytes: ArrayLike<number>): Heard | null {
 export function hears(source: Source, heard: Heard): boolean {
     if (source.channel && source.channel !== heard.channel) return false;
     if (source.what === 'keys') return heard.what === 'note' && heard.number >= source.number && heard.number <= source.to;
-    return source.what === heard.what && (source.what === 'bend' || source.number === heard.number);
+    return source.what === heard.what && (source.what === 'bend' || source.number === heard.number || source.or === heard.number);
 }
 
 /** The control that sent a message: one by name before the keyboard, whose keys may share a pad's note. */

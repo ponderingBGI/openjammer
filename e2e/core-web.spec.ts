@@ -451,29 +451,75 @@ test('in a browser that cannot move a file, a sample is still kept whole', async
     await expect(node(page, 'smp').locator('[data-sample-state]')).toHaveAttribute('data-sample-state', 'loaded');
 });
 
-test('a controller plugged in where another was takes its place, and one undo gives it back', async ({ page }) => {
+/** A browser with MIDI devices of our own: plugged in, pulled out and played from the test. */
+async function fakeMidi(page: import('@playwright/test').Page) {
     await page.addInitScript(() => {
-        const inputs = new Map<string, { name: string; state: string; onmidimessage: null }>();
+        type Input = { name: string; state: string; onmidimessage: null | ((event: { data: Uint8Array }) => void) };
+        const inputs = new Map<string, Input>();
         const access = { inputs, onstatechange: null as null | (() => void) };
         Object.defineProperty(navigator, 'requestMIDIAccess', { value: async () => access });
         const query = navigator.permissions.query.bind(navigator.permissions);
         navigator.permissions.query = async (asked) => ((asked.name as string) === 'midi' ? { state: 'granted' } as PermissionStatus : query(asked));
-        (window as unknown as { __plug: (names: string[]) => void }).__plug = (names) => {
-            inputs.clear();
-            for (const name of names) inputs.set(name, { name, state: 'connected', onmidimessage: null });
-            access.onstatechange?.();
-        };
+        Object.assign(window, {
+            __plug: (names: string[]) => {
+                inputs.clear();
+                for (const name of names) inputs.set(name, { name, state: 'connected', onmidimessage: null });
+                access.onstatechange?.();
+            },
+            __send: (messages: number[][]) => {
+                for (const input of inputs.values()) for (const bytes of messages) input.onmidimessage?.({ data: new Uint8Array(bytes) });
+            },
+        });
     });
+    type Fake = { __plug: (names: string[]) => void; __send: (messages: number[][]) => void };
+    return {
+        plug: (...names: string[]) => page.evaluate((all) => (window as unknown as Fake).__plug(all), names),
+        send: (...messages: number[][]) => page.evaluate((all) => (window as unknown as Fake).__send(all), messages),
+    };
+}
+
+test('a controller plugged in where another was takes its place, and one undo gives it back', async ({ page }) => {
+    const { plug } = await fakeMidi(page);
     await page.goto('/?core=web');
     await opened(page);
-    const plug = (...names: string[]) => page.evaluate((all) => (window as unknown as { __plug: (names: string[]) => void }).__plug(all), names);
     await plug('Minilab3 MIDI');
-    await expect(node(page, 'keys').getByText('Arturia MiniLab 3')).toBeVisible();
+    const minilab = node(page, 'keys').getByRole('group', { name: 'Arturia MiniLab 3' });
+    await expect(minilab).toBeVisible();
     await plug();
     await plug('Launchkey Mini MK3 MIDI Port');
     await expect(node(page, 'keys').getByText('Novation Launchkey Mini MK3')).toBeVisible();
     await page.keyboard.press('Control+z');
-    await expect(node(page, 'keys').getByText('Arturia MiniLab 3')).toBeVisible();
+    // Shown again, and not plugged in.
+    await expect(minilab).toBeVisible();
+});
+
+test('a MiniLab 3 looks like itself, and its faders and knobs turn the sound in both of its modes', async ({ page }) => {
+    const { plug, send } = await fakeMidi(page);
+    await page.goto('/?core=web');
+    await opened(page);
+    // A click: a browser plays nothing before one.
+    await page.mouse.click(5, 450);
+    await plug('Minilab3 MIDI');
+    const face = node(page, 'keys').locator('[data-device]');
+    await expect(face.locator('[data-control]')).toHaveCount(23);
+    const at = (name: string) => face.getByRole('button', { name, exact: true }).evaluate((element) => Number((element as HTMLElement).style.getPropertyValue('--at')));
+    // What the fader's cable carries in the engine, read off its output.
+    const level = () => page.evaluate(() => {
+        const { session } = (window as unknown as { __ojCore: { session: { watch(ref: string): unknown; values: Map<string, string> } } }).__ojCore;
+        void session.watch('keys.f1');
+        return Number(session.values.get('keys.f1'));
+    });
+    // Fader 1 sends 14 in the DAW mode and 82 in the Arturia mode; knob 7 sends 116 and 19.
+    for (const [fader, knob, value] of [[14, 116, 127], [82, 19, 0], [14, 116, 64]] as const) {
+        await send([0xb0, fader, value], [0xb0, knob, value]);
+        await expect.poll(() => at('Fader 1')).toBeCloseTo(value / 127, 2);
+        await expect.poll(() => at('Knob 7')).toBeCloseTo(value / 127, 2);
+        await expect.poll(level).toBeCloseTo(value / 127, 1);
+    }
+    // Pad 3 of bank B, a pad's second job and the click of the main knob: none is a new control.
+    await send([0x99, 46, 100], [0xb0, 107, 127], [0xb0, 118, 127]);
+    await expect.poll(() => at('Pad 3')).toBeCloseTo(100 / 127, 2);
+    await expect(face.locator('[data-control]')).toHaveCount(23);
 });
 
 test('the page asks for MIDI only on a click, and then the device takes the midi.in and plays', async ({ page }) => {
