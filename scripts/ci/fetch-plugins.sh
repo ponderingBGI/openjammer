@@ -8,6 +8,9 @@ selected=",${OJ_PLUGIN_IDS:-},"
 
 mkdir -p "$cache/downloads" "$cache/plugins"
 
+# Every plugin is tried before this fails, so one run names all that is wrong.
+refused=()
+
 fetch_one() {
   local id=$1 version=$2 url=$3 expected=$4 archive=$5 plugin_file=$6
   if [[ "$selected" != ",," && "$selected" != *",$id,"* ]]; then return; fi
@@ -20,13 +23,18 @@ fetch_one() {
   fi
   if [[ ! -f "$asset" ]] || [[ "$(sha256sum "$asset" | cut -d' ' -f1)" != "$expected" ]]; then
     echo "downloading: $id $version"
-    curl --fail --location --retry 3 --output "$asset.part" "$url"
+    if ! curl --fail --location --silent --show-error --retry 3 --output "$asset.part" "$url"; then
+      refused+=("$id: no file at $url")
+      return
+    fi
     mv "$asset.part" "$asset"
   fi
-  echo "$expected  $asset" | sha256sum --check --status || {
-    echo "sha256 mismatch for $id" >&2
-    exit 1
-  }
+  local got
+  got=$(sha256sum "$asset" | cut -d' ' -f1)
+  if [[ "$got" != "$expected" ]]; then
+    refused+=("$id: sha256 is $got, not $expected")
+    return
+  fi
   rm -rf "$out"
   mkdir -p "$out"
   case "$archive" in
@@ -59,5 +67,10 @@ while IFS= read -r line || [[ -n "$line" ]]; do
   esac
 done < "$manifest"
 if [[ -n "$id" ]]; then fetch_one "$id" "$version" "$url" "$sha256" "$archive" "$plugin_file"; fi
+
+if (( ${#refused[@]} )); then
+  printf 'refused: %s\n' "${refused[@]}" >&2
+  exit 1
+fi
 
 echo "OJ_PLUGIN_CACHE=$cache"
