@@ -91,6 +91,19 @@ pub struct State {
     seed: u32,
 }
 
+impl State {
+    /// Move the noise and the six squares on by one frame.
+    fn run_on(&mut self, tune: f32, step: f32) {
+        self.seed ^= self.seed << 13;
+        self.seed ^= self.seed >> 17;
+        self.seed ^= self.seed << 5;
+        for (phase, hz) in self.metal.iter_mut().zip(METAL) {
+            *phase += hz * tune * step;
+            *phase -= (*phase as i32) as f32;
+        }
+    }
+}
+
 /// The drum a key plays.
 fn drum_of(key: u8) -> usize {
     match key {
@@ -135,6 +148,16 @@ pub fn process(state: &mut State, p: &Ports) {
     if state.seed == 0 {
         state.seed = 0x9e37_79b9;
     }
+    // Nothing sounds and nothing starts: silence, for next to no work. The
+    // noise and the metal run on, so that no two hits are quite the same.
+    let events = p.events(IN_NOTES);
+    if events.is_empty() && state.voices.iter().all(|v| v.hit == 0.0 && v.low == 0.0 && v.band == 0.0) {
+        for _ in 0..p.frames {
+            state.run_on(tune, step);
+        }
+        p.output(OUT_AUDIO).fill(0.0);
+        return;
+    }
     // Falls to a thousandth (-60 dB) in that many seconds.
     let fade = |seconds: f32| 1.0 - (6.9 / (seconds * rate)).min(1.0);
     let mut fades = [(0.0, 0.0, 0.0, 0.0); DRUMS];
@@ -148,7 +171,6 @@ pub fn process(state: &mut State, p: &Ports) {
         );
     }
 
-    let events = p.events(IN_NOTES);
     let mut next = 0;
     for (frame, out) in p.output(OUT_AUDIO).iter_mut().enumerate() {
         while next < events.len() && events[next].frame as usize <= frame {
@@ -174,17 +196,11 @@ pub fn process(state: &mut State, p: &Ports) {
             next += 1;
         }
 
-        let mut seed = state.seed;
-        seed ^= seed << 13;
-        seed ^= seed >> 17;
-        seed ^= seed << 5;
-        state.seed = seed;
-        let noise = seed as f32 / 2_147_483_648.0 - 1.0;
+        state.run_on(tune, step);
+        let noise = state.seed as f32 / 2_147_483_648.0 - 1.0;
         let mut metal = 0.0;
-        for (phase, hz) in state.metal.iter_mut().zip(METAL) {
-            *phase += hz * tune * step;
-            *phase -= (*phase as i32) as f32;
-            metal += if *phase < 0.5 { 1.0 / 6.0 } else { -1.0 / 6.0 };
+        for phase in state.metal {
+            metal += if phase < 0.5 { 1.0 / 6.0 } else { -1.0 / 6.0 };
         }
         // The bell is the two highest squares alone.
         let bell = (if state.metal[4] < 0.5 { 0.5 } else { -0.5 }) + (if state.metal[5] < 0.5 { 0.5 } else { -0.5 });

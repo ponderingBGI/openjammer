@@ -16,14 +16,26 @@ pub fn process(state: &mut State, p: &Ports) {
     // one-pole as the old engine's width: exp(-1 / (0.005 * rate)).
     let keep = exp(-1.0 / (0.005 * p.sample_rate));
     let (left, right) = (p.input_channel(IN_AUDIO, 0), p.input_channel(IN_AUDIO, 1));
-    let mut w = state.width;
-    for frame in 0..p.frames {
-        w = flush(target + (w - target) * keep);
-        let (l, r) = (left[frame], right[frame]);
+    let (out_left, out_right) = (p.output_channel(OUT_AUDIO, 0), p.output_channel(OUT_AUDIO, 1));
+    let toward = |w: f32| flush(target + (w - target) * keep);
+    let widen = |l: f32, r: f32, w: f32| {
         let mid = (l + r) * 0.5;
         let side = (l - r) * 0.5 * w;
-        p.output_channel(OUT_AUDIO, 0)[frame] = mid + side;
-        p.output_channel(OUT_AUDIO, 1)[frame] = mid - side;
+        (mid + side, mid - side)
+    };
+    let mut w = state.width;
+    let outs = out_left.iter_mut().zip(out_right.iter_mut());
+    let frames = outs.zip(left.iter().zip(right));
+    // A width at rest takes four samples at a time.
+    if toward(w) == w {
+        for ((out_l, out_r), (l, r)) in frames {
+            (*out_l, *out_r) = widen(*l, *r, w);
+        }
+        return;
+    }
+    for ((out_l, out_r), (l, r)) in frames {
+        w = toward(w);
+        (*out_l, *out_r) = widen(*l, *r, w);
     }
     state.width = w;
 }
