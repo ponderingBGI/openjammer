@@ -96,3 +96,20 @@ test('a name is a command: it adds the node without asking anybody', async ({ pa
     await expect(page.locator('[data-canvas-node-root]')).toHaveCount(before + 1);
     await expect(field(page)).toHaveCount(0);
 });
+
+test('opened at a place, the empty field has a handful to add there, and a word narrows it', async ({ page }) => {
+    await page.goto('/?core=web');
+    await expect(node(page, 'osc')).toBeVisible({ timeout: 30_000 });
+    const before = await page.locator('[data-canvas-node-root]').count();
+    // What the canvas's + and right-click call (`openAsk`).
+    await page.evaluate(() => window.dispatchEvent(new CustomEvent('openjammer:ask', { detail: { at: { x: 420, y: 620 } } })));
+    await expect(page.getByRole('option')).toHaveCount(5);
+    await expect(page.locator('[role="option"][aria-selected="true"]')).toHaveCount(0);
+    await page.keyboard.type('gain');
+    await expect(page.getByRole('option').first()).toHaveText('Gain');
+    await field(page).fill('');
+    await page.keyboard.press('ArrowDown');
+    await page.keyboard.press('Enter');
+    await expect(page.locator('[data-canvas-node-root]')).toHaveCount(before + 1);
+    await expect(field(page)).toHaveCount(0);
+});

@@ -10,7 +10,7 @@
 import { dismissHint } from '@openjammer/oj-ui';
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { subscribe, type ActionCtx } from '../../store/commandRegistry';
-import { fittingCommands, pickCommand, type Fitting } from './commands';
+import { firstCommands, fittingCommands, pickCommand, type Fitting } from './commands';
 import { Strand } from './Strand';
 import { useMorph, type Box } from './useMorph';
 import { useVoice } from './useVoice';
@@ -27,6 +27,8 @@ interface AskFieldProps extends FieldPlace {
     /** `who`: show who does the asking first. */
     start: 'words' | 'who';
     words: string;
+    /** Offer a handful to add before a word is typed. */
+    offer: boolean;
     context: () => ActionCtx;
     /** Ask for it. Resolves to whether it went off, or waits for an account. */
     onAsk: (words: string, box: Box) => Promise<'going' | 'held'>;
@@ -37,7 +39,7 @@ interface AskFieldProps extends FieldPlace {
     onClose: () => void;
 }
 
-export function AskField({ from, place, start, words, context, talking, onSaid, onAsk, onClose }: AskFieldProps) {
+export function AskField({ from, place, start, words, offer, context, talking, onSaid, onAsk, onClose }: AskFieldProps) {
     const { box, inside, now } = useMorph(place, from);
     const [showing, setShowing] = useState(start);
     const [text, setText] = useState(words);
@@ -73,6 +75,7 @@ export function AskField({ from, place, start, words, context, talking, onSaid, 
                     <Words
                         text={text}
                         level={level}
+                        offer={offer}
                         onText={setText}
                         context={context}
                         onAsk={async (said) => {
@@ -95,7 +98,7 @@ export function AskField({ from, place, start, words, context, talking, onSaid, 
 /** While they talk the string is as wide as the field, and swings over all of its height. */
 const LISTENING = { width: 310, height: 40 };
 
-function Words({ text, level, onText, context, onAsk, onClose }: { text: string; level: (() => number) | null; onText: (text: string) => void; context: () => ActionCtx; onAsk: (said: string) => Promise<void>; onClose: () => void }) {
+function Words({ text, level, offer, onText, context, onAsk, onClose }: { text: string; level: (() => number) | null; offer: boolean; onText: (text: string) => void; context: () => ActionCtx; onAsk: (said: string) => Promise<void>; onClose: () => void }) {
     const list = useId();
     const input = useRef<HTMLTextAreaElement>(null);
     // Kinds an engine learns of while the field is open are commands too.
@@ -104,8 +107,8 @@ function Words({ text, level, onText, context, onAsk, onClose }: { text: string;
     const [ctx] = useState(context);
     const fitting = useMemo(() => {
         void learnt;
-        return fittingCommands(text, ctx);
-    }, [text, ctx, learnt]);
+        return offer && !text.trim() && !level ? firstCommands(ctx) : fittingCommands(text, ctx);
+    }, [text, level, offer, ctx, learnt]);
     // -1 is the ask itself: what the person typed, not a command. Moved by hand, it stays until the words change.
     const [moved, setMoved] = useState<{ text: string; to: number } | null>(null);
     const chosen = moved?.text === text ? moved.to : fitting[0]?.named ? 0 : -1;

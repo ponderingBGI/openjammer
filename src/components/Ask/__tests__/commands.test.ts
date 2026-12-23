@@ -1,10 +1,10 @@
 /** A name is a command, a sentence is an ask. */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { buildPaletteCtx } from '../../../store/actionContext';
+import { buildMenuCtx, buildPaletteCtx } from '../../../store/actionContext';
 import { _resetForTests, register } from '../../../store/commandRegistry';
 import { usePaletteLearningStore } from '../../../store/paletteLearningStore';
-import { commandNamed, fittingCommands, pickCommand } from '../commands';
+import { commandNamed, firstCommands, fittingCommands, pickCommand } from '../commands';
 
 const run = vi.fn();
 const add = (id: string, title: string, more: { keywords?: string[]; disabledReason?: string } = {}) => register({ id, title, group: 'Nodes', targets: ['global'], run, ...more });
@@ -42,6 +42,19 @@ describe('the commands that fit', () => {
         pickCommand(recorder, ctx, 're');
         expect(run).toHaveBeenCalledOnce();
         expect(fitting('re')[0]).toEqual(['Add Recorder', true]);
+    });
+
+    it('are a handful to add while nothing is typed: habits, then what most begin with, then the rest', () => {
+        const offer = (id: string, title: string) => register({ id, title, group: 'Nodes', targets: ['canvasPoint'], surfaces: ['palette', 'menu'], run });
+        const ctx = buildMenuCtx({ point: { x: 0, y: 0 } });
+        const first = () => firstCommands(ctx).map(({ action }) => action.title);
+        expect(first()).toEqual([]);
+        for (const name of ['Click', 'Delay', 'Gain', 'Limiter', 'Pan']) offer(`node.add.core.audio.${name.toLowerCase()}`, `Add ${name}`);
+        offer('node.add.core.audio.reverb', 'Add Reverb');
+        offer('node.add.core.keys.in', 'Add Keys');
+        expect(first()).toEqual(['Add Keys', 'Add Reverb', 'Add Click', 'Add Delay', 'Add Gain']);
+        pickCommand(firstCommands(ctx)[3].action, ctx, '');
+        expect(first()).toEqual(['Add Delay', 'Add Keys', 'Add Reverb', 'Add Click', 'Add Gain']);
     });
 
     it('are run by saying the whole name, and only then', () => {

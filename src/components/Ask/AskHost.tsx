@@ -30,6 +30,7 @@ interface Open extends FieldPlace {
     id: number;
     start: 'words' | 'who';
     words: string;
+    offer: boolean;
     /** Where on the canvas it is about. */
     at?: Position;
     /** The node it is about. */
@@ -97,7 +98,7 @@ export function AskHost() {
     }, []);
 
     /** Open the field about a place on the screen; with no place, in the middle. */
-    const openAt = useCallback((point: { x: number; y: number } | null, more: Partial<Pick<Open, 'start' | 'words'>> & { from?: Box } = {}) => {
+    const openAt = useCallback((point: { x: number; y: number } | null, more: Partial<Pick<Open, 'start' | 'words' | 'offer'>> & { from?: Box } = {}) => {
         const canvas = canvasBox();
         const inside = point && point.x >= canvas.x && point.x <= canvas.x + canvas.width && point.y >= canvas.y && point.y <= canvas.y + canvas.height ? point : null;
         const node = inside ? nodeUnder(inside.x, inside.y) : undefined;
@@ -111,6 +112,7 @@ export function AskHost() {
             id: ++openings.current,
             start: more.start ?? 'words',
             words: more.words ?? '',
+            offer: more.offer ?? false,
             from: more.from ?? { x: at.x - 6, y: at.y - 6, width: 12, height: 12 },
             place,
             at: inside ? useCanvasStore.getState().screenToCanvas(inside) : undefined,
@@ -170,7 +172,7 @@ export function AskHost() {
     useEffect(() => {
         const ask = (event: Event) => {
             const { at, words, who } = (event as CustomEvent<OpenAsk>).detail;
-            openAt(at ? useCanvasStore.getState().canvasToScreen(at) : null, { words, start: who ? 'who' : 'words' });
+            openAt(at ? useCanvasStore.getState().canvasToScreen(at) : null, { words, start: who ? 'who' : 'words', offer: at !== undefined });
         };
         window.addEventListener('openjammer:ask', ask);
         return () => window.removeEventListener('openjammer:ask', ask);
@@ -267,7 +269,7 @@ export function AskHost() {
                     setPulledOver(node ? { node, ...at } : null);
                 }}
             />
-            {open && <AskField key={open.id} from={open.from} place={open.place} start={open.start} words={open.words} context={context} talking={keyHeld || pebbleHeld} onSaid={onSaid} onAsk={onAsk} onClose={close} />}
+            {open && <AskField key={open.id} from={open.from} place={open.place} start={open.start} words={open.words} offer={open.offer} context={context} talking={keyHeld || pebbleHeld} onSaid={onSaid} onAsk={onAsk} onClose={close} />}
         </div>
     );
 }
