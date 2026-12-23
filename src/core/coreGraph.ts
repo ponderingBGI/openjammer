@@ -35,6 +35,7 @@ import { cardsAt, placeInSight } from '../utils/canvasInSight';
 import { roomOnCable } from '../utils/roomOnCable';
 import { stepBackFor, stepBackForCards } from '../utils/stepBack';
 import { logger } from '../utils/log';
+import type { PictureSource } from './corePictureFeed';
 import { CoreSession, type CoreAnswer, type CoreEditResult, type CoreStatus, type SocketFactory } from './CoreSession';
 import { useCoreRuntime } from './coreRuntime';
 import { attachCoreInk } from './coreInk';
@@ -1777,11 +1778,11 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
  * is there at once, so a newer door can retarget it before the first
  * conversation got anywhere; `connected` settles when that one does.
  */
-export function openCoreMode(target: CoreTarget, socket?: SocketFactory): { binding: CoreGraphBinding; connected: Promise<void> } {
-    // An engine in this page (`socket` given) is this page's alone: it never
+export function openCoreMode(target: CoreTarget, page?: { socket: SocketFactory; pictures: PictureSource }): { binding: CoreGraphBinding; connected: Promise<void> } {
+    // An engine in this page (`page` given) is this page's alone: it never
     // reconnects to another door, and no other page can join it.
-    const inPage = socket !== undefined;
-    const session = new CoreSession({ url: target.url, word: target.word, ...(inPage ? { socket, reconnect: false } : {}) });
+    const inPage = page !== undefined;
+    const session = new CoreSession({ url: target.url, word: target.word, ...(page ? { socket: page.socket, pictures: page.pictures, reconnect: false } : {}) });
     const binding = attachCoreGraph(session);
     // Who else is on this engine: shown on the canvas and in the collaboration control.
     const leavePresence = attachCorePresence(session, {

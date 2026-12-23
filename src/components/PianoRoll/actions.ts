@@ -122,7 +122,7 @@ export function quantizeChosenNotes(): void {
     if (verbs.length) useArrangementStore.getState().apply(verbs);
 }
 
-export type PianoRollAuditionToken = number;
+type PianoRollAuditionToken = number;
 
 interface AuditionVoice {
     readonly token: PianoRollAuditionToken;

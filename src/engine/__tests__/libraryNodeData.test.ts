@@ -1,32 +1,14 @@
 /**
- * W6-Z T1 — `LibraryNodeData.missingItemIds` is gone, and a save that still
- * carries it opens anyway.
- *
- * The field was a SECOND record of a fact `LibraryItem.status` already owns:
- * the panel strikes the row through and counts the banner from it. Nothing has
- * ever written the node-data copy — and it must not, for two reasons W6-P7D worked
- * out and this file pins:
- *
- *  1. `node.data` is PERSISTED project state. A `.oj` file carrying
- *     `missingItemIds` says "these were missing last Tuesday on another
- *     machine" — derived, environment-specific, and wrong the moment the
- *     project is opened somewhere else.
- *  2. Writing it from the filesystem walk would push a `setNodeData` undo entry
- *     for something the player never did (the sibling defect T4 fixes).
- *
- * The last two tests are the migration argument, made as evidence rather than as
- * a claim: NOTHING whitelists a node's `data` on either load path, so a save
- * written before this deletion still opens, still keeps every key it had, and
- * carries the now-unread one as inert baggage. No migration, no version bump.
+ * `LibraryNodeData` keeps no copy of which sounds are missing: that is
+ * `LibraryItem.status`, a fact of this computer now, not of a saved project.
+ * An old save that still carries the key imports like any other library node.
  */
 
-import { describe, expect, it, beforeEach, afterEach } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { get as getNodeDefinition } from '../registry';
-import { exportWorkflow, importWorkflow } from '../serialization';
-import type { GraphNode, LibraryNodeData } from '../types';
-import { useGraphStore } from '../../store/graphStore';
+import type { LibraryNodeData } from '../types';
 
 /** Built, not written, so this file does not match its own grep. */
 const FIELD = 'missing' + 'ItemIds';
@@ -41,21 +23,6 @@ function sourceFiles(dir: string, out: string[] = []): string[] {
         }
     }
     return out;
-}
-
-function libraryNode(data: Record<string, unknown>): GraphNode {
-    const definition = getNodeDefinition('library');
-    return {
-        id: 'lib-1',
-        type: 'library',
-        category: definition.category,
-        position: { x: 10, y: 20 },
-        data: { ...definition.defaultData, ...data },
-        ports: [...definition.defaultPorts],
-        parentId: null,
-        childIds: [],
-        specialNodes: [],
-    };
 }
 
 describe('LibraryNodeData has no missing-items copy', () => {
@@ -85,44 +52,5 @@ describe('LibraryNodeData has no missing-items copy', () => {
             .filter((file) => readFileSync(file, 'utf8').includes(FIELD))
             .map((file) => file.slice(resolve(process.cwd()).length + 1).replace(/\\/g, '/'));
         expect(offenders).toEqual([]);
-    });
-});
-
-describe('a save written before the deletion still opens', () => {
-    it('workflow import keeps a node whose data carries the removed key', () => {
-        // A project exported by the OLD build: the card's data still has the
-        // field, because `exportWorkflow` deep-clones `node.data` verbatim.
-        const stale = libraryNode({ [FIELD]: ['gone-1', 'gone-2'], libraryId: 'lib-a' });
-        const exported = exportWorkflow(new Map([[stale.id, stale]]), new Map(), 'stale');
-        expect((exported.nodes[0]!.data as Record<string, unknown>)[FIELD]).toEqual(['gone-1', 'gone-2']);
-
-        const { nodes } = importWorkflow(JSON.stringify(exported));
-        expect(nodes).toHaveLength(1);
-        const loaded = nodes[0]!;
-        expect(loaded.type).toBe('library');
-        // Tolerated SILENTLY: the key rides along unread rather than throwing,
-        // being stripped, or taking the node down with it. `importWorkflow`
-        // assigns `data: serialized.data` with no whitelist — FROZEN-1's "a
-        // saved project always opens" is what makes the migration unnecessary.
-        expect((loaded.data as Record<string, unknown>)[FIELD]).toEqual(['gone-1', 'gone-2']);
-        expect((loaded.data as LibraryNodeData).libraryId).toBe('lib-a');
-    });
-
-    beforeEach(() => {
-        localStorage.clear();
-        useGraphStore.setState({
-            nodes: new Map(),
-            connections: new Map(),
-            connectionsByNode: new Map(),
-            rootNodeIds: [],
-            selectedNodeIds: new Set(),
-            selectedConnectionIds: new Set(),
-            clipboard: null,
-            version: 0,
-        });
-    });
-
-    afterEach(() => {
-        localStorage.clear();
     });
 });

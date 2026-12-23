@@ -1,18 +1,10 @@
 /**
- * The library's half of the undo seam — the same shape `graphVerbs.ts` gives the
- * graph, and for the same reason.
+ * The library's half of the undo seam: rename, trash, restore and tagging live
+ * in `libraryStore`, not in the patch, and share the one history with it.
  *
- * The gate measured it plainly: **no Library action was undoable**. Rename,
- * trash, restore and tagging all live in `libraryStore`, which is
- * not the graph, so none of them ever reached the history stack — and `Ctrl+Z`
- * after one of them replayed the last GRAPH entry instead, which on a fresh
- * canvas is still "add the Library node". The card left the screen.
- *
- * The fix follows the existing pattern rather than forking a second history:
- * one verb, applied by one registered `registerHistoryDriver` driver, recorded
- * through the SAME `useHistoryStore.record(forward, inverse, label)` the graph
- * uses — so a step that touches the graph AND the library inside one
- * `beginGesture` bracket is still one entry and one `Ctrl+Z`.
+ * One verb, applied by one registered `registerHistoryDriver` driver, recorded
+ * through `useHistoryStore.record(forward, inverse, label)`, so `Ctrl+Z` takes
+ * back a library edit in its turn between the edits of the patch and the song.
  *
  * Two properties this file exists to keep:
  *
@@ -21,8 +13,8 @@
  *     carries references, and undoing "trash a file" restores the reference, not
  *     a copy of the audio.
  *  2. **Opt-in, never a blanket wrapper.** `libraryStore` is written to by
- *     `syncCoreLibrary` as well as by players. A `set`-wrapper diff (the
- *     graph's trick) would push undo entries for the engine's list. So a
+ *     `syncCoreLibrary` as well as by players. A diff of every
+ *     write would push undo entries for the engine's list. So a
  *     caller opts in per gesture with {@link recordLibraryEdit}, and
  *     everything else stays out of history.
  */
@@ -35,8 +27,7 @@ import { isApplyingHistory, registerHistoryDriver, useHistoryStore, type EditVer
  *
  * `items` maps an item id to its whole record, or to `null` for "this item is
  * not there". Whole records rather than field patches because the inverse then
- * needs no schema knowledge — the same reason `GraphVerb.setNodeData` carries
- * the whole `data` object. The two tag fields are present only when the
+ * needs no schema knowledge. The two tag fields are present only when the
  * gesture actually moved them.
  */
 export type LibraryVerb = {
@@ -112,8 +103,7 @@ function diffLibrary(
 }
 
 function finish(before: LibrarySnapshot, label: string, scope: HistoryScope): void {
-    // The same guard `graphStore` and `arrangementStore` open their recorders
-    // with. Replaying history must never record history. No call site can reach
+    // The same guard `arrangementStore` opens its recorder with. Replaying history must never record history. No call site can reach
     // it that way today — every one is a DOM handler, and the driver writes
     // through `setState` rather than through a recorder — but this is the line
     // that keeps that true when a future caller runs inside an effect.
@@ -131,8 +121,7 @@ function finish(before: LibrarySnapshot, label: string, scope: HistoryScope): vo
  *
  * `scope` stays `'graph'` because these gestures are driven from the Library
  * card on the canvas, so an undo should return the player's attention there.
- * Inside an open `beginGesture` bracket this merges into that bracket, which is
- * what makes a graph edit and a library edit in one gesture one `Ctrl+Z`.
+ * Inside an open `historyStore.begin` it is part of that step.
  */
 export function recordLibraryEdit(label: string, mutate: () => void, scope: HistoryScope = 'graph'): void {
     const before = snapshot();

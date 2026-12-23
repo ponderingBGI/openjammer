@@ -1,21 +1,20 @@
-import { beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { useCanvasNavigationStore } from '../canvasNavigationStore';
 import { useCanvasStore } from '../canvasStore';
+import { closePatch, GROUP, showPatch } from '../../core/__tests__/corePatch';
 import { useGraphStore } from '../graphStore';
 
 describe('canvasNavigationStore viewport ownership', () => {
     beforeEach(() => {
-        useGraphStore.setState({
-            nodes: new Map(), connections: new Map(), connectionsByNode: new Map(),
-            rootNodeIds: [], selectedNodeIds: new Set(), selectedConnectionIds: new Set(),
-            clipboard: null, version: 0,
-        });
         useCanvasNavigationStore.setState({ currentViewNodeId: null, views: new Map() });
         useCanvasStore.setState({ pan: { x: 10, y: 20 }, zoom: 1.2, canvasRect: { left: 0, top: 0, width: 800, height: 600 } });
     });
 
+    afterEach(closePatch);
+
     it('enters and exits containers without mutating audio graph nodes', () => {
-        const containerId = useGraphStore.getState().addNode('container', { x: 0, y: 0 });
+        showPatch(['node group group.1'], [GROUP]);
+        const containerId = 'group';
         const nodesBefore = useGraphStore.getState().nodes;
         const versionBefore = useGraphStore.getState().version;
 
@@ -31,9 +30,10 @@ describe('canvasNavigationStore viewport ownership', () => {
     });
 
     it('gives every level its own view back, and climbs one level or all of them', () => {
-        const graph = useGraphStore.getState();
-        const outer = graph.addNode('container', { x: 0, y: 0 });
-        const inner = graph.addNode('container', { x: 0, y: 0 }, outer);
+        // A group inside a group.
+        const band = { kind: { ...GROUP.kind, id: 'group.2', in: [], out: [] }, lines: ['node inner group.1'] };
+        showPatch(['node outer group.2'], [GROUP, band]);
+        const [outer, inner] = ['outer', 'outer/inner'];
         const nav = useCanvasNavigationStore.getState();
         nav.goToLevel(inner);
         expect(nav.getCurrentPath().map((node) => node.id)).toEqual([outer, inner]);

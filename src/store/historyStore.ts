@@ -1,7 +1,6 @@
 import { create } from 'zustand';
 import type { Verb } from '../song/verbs';
 import type { Arrangement } from '../song/types';
-import type { GraphVerb } from './graphVerbs';
 import type { LibraryVerb } from './libraryVerbs';
 import { useEditingContextStore, type ObjectSelection } from './editingContextStore';
 import { useClipboardStore } from './clipboardStore';
@@ -51,15 +50,14 @@ export interface CoreVerb {
 }
 
 export type EditVerb =
-    | { domain: 'graph'; verb: GraphVerb }
     | { domain: 'core'; verb: CoreVerb }
     | { domain: 'arrangement'; verb: Verb }
     | { domain: 'document'; verb: DocumentVerb }
     /**
      * The project library's player-owned state — rename, trash/restore, tagging.
-     * A fourth domain rather than a fourth history: it rides the same `record` /
-     * `undo` / `begin`+`commit` machinery as the other three, so a gesture that
-     * touches the graph AND the library is still one entry and one `Ctrl+Z`
+     * A domain rather than a history of its own: it rides the same `record` /
+     * `undo` / `begin`+`commit` machinery as the others, so a transaction that
+     * touches the song AND the library is still one entry and one `Ctrl+Z`
      * (see `libraryVerbs.ts`, which owns the verb, the driver and the two
      * opt-in recorders). Metadata and references only — never audio.
      */
@@ -88,16 +86,16 @@ export function registerHistoryDriver(driver: Driver): () => void {
  * to its own domain.
  *
  * The consequence, said out loud because it is a trap and not a design: **apply
- * order is per-DRIVER, not per-verb.** A `graph` verb sequenced AFTER a `document`
- * verb in the same entry is still applied BEFORE it, because `graphStore` runs as
- * one unit at whatever position the insertion-ordered `drivers` Set gives it.
+ * order is per-DRIVER, not per-verb.** A `library` verb sequenced AFTER a `document`
+ * verb in the same entry may still be applied BEFORE it, because `libraryVerbs` runs
+ * as one unit at whatever position the insertion-ordered `drivers` Set gives it.
  * `arrangementStore` goes to real trouble to preserve relative order between
  * `document` and `arrangement` verbs — but that is ordering WITHIN one driver, and
  * it does not and cannot generalise across them.
  *
  * Harmless today: the four domains are disjoint, so no verb depends on another
  * domain's having been applied first. It stops being harmless the moment one does
- * — e.g. a graph verb that reads a document field the same entry swapped. If you
+ * — e.g. a library verb that reads a document field the same entry swapped. If you
  * need that, the fix is to sequence at the ENTRY level (two entries, or an
  * explicit ordered pass), not to hope the `drivers` Set is in the right order.
  */

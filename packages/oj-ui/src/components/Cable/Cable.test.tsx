@@ -37,29 +37,26 @@ describe('Cable', () => {
 
     it('mirrors the state classes onto the group so the halo can sit under the wire', () => {
         const { container } = renderInSvg(
-            <Cable kind="audio" start={{ x: 0, y: 0 }} end={{ x: 10, y: 0 }} selected bundled />,
+            <Cable kind="audio" start={{ x: 0, y: 0 }} end={{ x: 10, y: 0 }} selected />,
         );
         const group = container.querySelector('g')!.getAttribute('class')!;
         expect(group).toContain('oj-cable-group');
         expect(group).toContain('is-selected');
-        expect(group).toContain('is-bundled');
     });
 
-    it('applies selected, bundled and temp state classes', () => {
+    it('applies selected and temp state classes', () => {
         const { container } = renderInSvg(
             <Cable
                 kind="control"
                 start={{ x: 0, y: 0 }}
                 end={{ x: 100, y: 0 }}
                 selected
-                bundled
                 temp
             />,
         );
         const cls = container.querySelector('.oj-cable')!.getAttribute('class')!;
         expect(cls).toContain('oj-cable--control');
         expect(cls).toContain('is-selected');
-        expect(cls).toContain('is-bundled');
         expect(cls).toContain('is-temp');
     });
 
@@ -89,29 +86,5 @@ describe('Cable', () => {
         hit.dispatchEvent(evt);
         expect(onSelect).toHaveBeenCalledTimes(1);
         expect(evt.defaultPrevented).toBe(false);
-    });
-
-    it('renders a bundle title only when bundled with more than one connection', () => {
-        const { container: withTitle } = renderInSvg(
-            <Cable
-                kind="audio"
-                start={{ x: 0, y: 0 }}
-                end={{ x: 10, y: 0 }}
-                bundled
-                bundleCount={3}
-            />,
-        );
-        expect(withTitle.querySelector('title')!.textContent).toBe('Bundle (3 connections)');
-
-        const { container: noTitle } = renderInSvg(
-            <Cable
-                kind="audio"
-                start={{ x: 0, y: 0 }}
-                end={{ x: 10, y: 0 }}
-                bundled
-                bundleCount={1}
-            />,
-        );
-        expect(noTitle.querySelector('title')).toBeNull();
     });
 });

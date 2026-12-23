@@ -503,8 +503,9 @@ fn workflow_add(patch: &Path, file: &Path) -> Outcome {
     let dir = patch.parent().filter(|p| !p.as_os_str().is_empty());
     let kinds = dir.unwrap_or(Path::new(".")).join("kinds");
     let name = file.file_name().map(|n| n.to_string_lossy().into_owned());
-    let id = oj::comfy::add::add(&kinds, &name.unwrap_or_default(), &bytes).map_err(at)?;
+    let added = oj::comfy::add::add(&kinds, &name.unwrap_or_default(), &bytes).map_err(at)?;
     let library = kinds::Library::discover(&kinds::roots(Some(patch), &[]));
+    let id = added.kind;
     library.allow(&id).map_err(|e| vec![e])?;
     println!("workflow {id}");
     println!("use it: oj op {} node gen {id}", patch.display());

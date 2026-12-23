@@ -267,17 +267,18 @@ export function renamePortLines(root: CoreModel, insides: ReadonlyMap<string, Co
  * input, starting from what it holds now. What was wired into the input inside
  * is let go first: an input listens to one thing. `instead` is a lead of the
  * port this one takes the place of (a cable's end moved from one input inside
- * to another): the port is written once, its uses outside kept.
+ * to another): the port is written once, its uses outside kept. `make`: the
+ * port is not there yet and gets this name.
  */
-export function leadInLines(level: Scope, kind: Kind, port: string, to: string, instead?: string): string[] | { refused: string } {
+export function leadInLines(level: Scope, kind: Kind, port: string, to: string, instead?: string, make = port === EMPTY_IN): string[] | { refused: string } {
     const target = portOfNode(level.model, to, 'in');
     if (!target) return { refused: `there is no input ${to} inside` };
     if (kind.in.some((p) => p.name !== port && p.inside?.includes(to))) return { refused: `${to} is led to by another input of the group already` };
     const lines: string[] = [];
     if (level.model.patch.wires.has(to)) lines.push(`inside ${kind.id} unwire ${to}`);
-    if (port === EMPTY_IN) {
+    if (make) {
         const [node, input] = splitRef(to);
-        const name = freePortName(kind, 'in', input);
+        const name = freePortName(kind, 'in', port === EMPTY_IN ? input : port);
         const written = level.model.patch.nodes.get(node)?.sets.get(input);
         lines.push(`inside ${kind.id} ${portLine('in', name, target, [to], written)}`);
         return lines;
@@ -294,12 +295,13 @@ export function leadInLines(level: Scope, kind: Kind, port: string, to: string, 
 /**
  * A cable from an output inside to the Outputs panel's port (or its empty
  * slot): the port gives what that output gives. From the empty slot a port is
- * made, named after the output.
+ * made, named after the output. `make`: the port is not there yet and gets
+ * this name.
  */
-export function leadOutLines(level: Scope, kind: Kind, port: string, from: string): string[] | { refused: string } {
+export function leadOutLines(level: Scope, kind: Kind, port: string, from: string, make = port === EMPTY_OUT): string[] | { refused: string } {
     const source = portOfNode(level.model, from, 'out');
     if (!source) return { refused: `there is no output ${from} inside` };
-    if (port === EMPTY_OUT) return [`inside ${kind.id} ${portLine('out', freePortName(kind, 'out', splitRef(from)[1]), source, [from])}`];
+    if (make) return [`inside ${kind.id} ${portLine('out', freePortName(kind, 'out', port === EMPTY_OUT ? splitRef(from)[1] : port), source, [from])}`];
     const spec = kind.out.find((p) => p.name === port);
     if (!spec) return { refused: `${kind.id} has no output '${port}'` };
     if (spec.inside?.[0] === from) return [];

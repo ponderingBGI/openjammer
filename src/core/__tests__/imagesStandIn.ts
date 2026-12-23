@@ -12,7 +12,7 @@
  *   so a test sees which key went where.
  */
 
-import { createServer, type IncomingMessage, type Server } from 'node:http';
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { deflateSync } from 'node:zlib';
 
 export interface StandIn {
@@ -143,7 +143,7 @@ function formFields(form: Buffer): Record<string, unknown> {
 export async function startImagesStandIn(options: { delayMs?: number } = {}): Promise<StandIn> {
     const seen: StandIn['seen'] = [];
     const keys: StandIn['keys'] = [];
-    const server: Server = createServer(async (request, response) => {
+    const answer = async (request: IncomingMessage, response: ServerResponse) => {
         const send = (status: number, value: unknown) => {
             response.writeHead(status, { 'Content-Type': 'application/json', Connection: 'close' });
             response.end(JSON.stringify(value));
@@ -165,6 +165,10 @@ export async function startImagesStandIn(options: { delayMs?: number } = {}): Pr
         const [width, height] = [Math.max(1, Math.round(w * scale)), Math.max(1, Math.round(h * scale))];
         const png = encodePng(width, height, landscape(prompt, width, height));
         send(200, { created: 1, data: [{ b64_json: png.toString('base64') }] });
+    };
+    // A fault in the answer ends the request, and does not leave the engine waiting.
+    const server: Server = createServer((request, response) => {
+        answer(request, response).catch((error: unknown) => response.destroy(error instanceof Error ? error : new Error(String(error))));
     });
     await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
     const address = server.address();

@@ -83,26 +83,52 @@ function isComfyWorkflow(text: string): boolean {
     }
 }
 
-/** What each `like=` of an add-on's `opens` line looks for in a file. */
-const LIKE: Readonly<Record<string, (text: string) => boolean>> = { 'comfyui-workflow': isComfyWorkflow };
-
 /** The largest file whose text is read to tell what it is. */
 const LOOK_INTO_MAX = 4 << 20;
+
+/** Whether a PNG file says before its pixels which ComfyUI workflow made it. Only the start of each chunk is read. */
+async function isComfyPicture(file: File): Promise<boolean> {
+    // After the file's mark, each chunk is its length, its name, its body and a sum.
+    for (let at = 8; at < file.size;) {
+        const head = await file.slice(at, at + 17).arrayBuffer();
+        if (head.byteLength < 12) return false;
+        const text = new TextDecoder('latin1').decode(head).slice(4);
+        if (/^(tEXt|iTXt)(workflow|prompt\0)/.test(text)) return true;
+        if (/^(IDAT|IEND)/.test(text)) return false;
+        at += 12 + new DataView(head).getUint32(0);
+    }
+    return false;
+}
+
+/** The `like=` of a picture ComfyUI made: a picture still, wherever the workflow in it is of no use. */
+export const COMFY_PICTURE = 'comfyui-picture';
+
+/** What each `like=` of an add-on's `opens` line looks for in a file. */
+const LIKE: Readonly<Record<string, (file: File) => Promise<boolean>>> = {
+    'comfyui-workflow': async (file) => file.size <= LOOK_INTO_MAX && isComfyWorkflow(await file.text()),
+    [COMFY_PICTURE]: isComfyPicture,
+};
 
 export interface Opener {
     addon: Addon;
     opens: Addon['opens'][number];
 }
 
-/** The add-on that opens a file, by its ending and, where an ending says too little, by what is in it. One that cannot be read has none. */
-export async function openerOf(file: File, addons = useAddons.getState().addons): Promise<Opener | null> {
+/** The add-on that opens a file, by its ending and, where an ending says too little, by what is in it. What is in it says more than its ending, so that is asked first. One that cannot be read has none. With `plain`, a picture is a picture, whatever made it. */
+export async function openerOf(file: File, addons = useAddons.getState().addons, plain = false): Promise<Opener | null> {
     const name = file.name.toLowerCase();
+    let byEnding: Opener | null = null;
     for (const addon of addons) {
         for (const opens of addon.opens) {
             if (!name.endsWith(opens.ending)) continue;
-            if (!opens.like) return { addon, opens };
-            if (file.size <= LOOK_INTO_MAX && LIKE[opens.like]?.(await file.text().catch(() => ''))) return { addon, opens };
+            if (!opens.like) {
+                byEnding ??= { addon, opens };
+                continue;
+            }
+            // Nobody is asked to add ComfyUI for a picture.
+            if (opens.like === COMFY_PICTURE && (plain || !addon.on)) continue;
+            if (await LIKE[opens.like]?.(file).catch(() => false)) return { addon, opens };
         }
     }
-    return null;
+    return byEnding;
 }

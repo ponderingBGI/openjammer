@@ -10,7 +10,7 @@ import type { ClipFade, FadeShape } from '../../song/types';
 export const FADE_SHAPES: readonly FadeShape[] = ['linear', 'constantPower', 'fast', 'slow', 'symmetric'];
 
 /** What each curve is called on screen. */
-export const FADE_SHAPE_LABEL: Record<FadeShape, string> = {
+const FADE_SHAPE_LABEL: Record<FadeShape, string> = {
     linear: 'Linear',
     constantPower: 'Constant power',
     fast: 'Fast',
@@ -40,9 +40,9 @@ export function nextShape(shape: FadeShape | undefined): FadeShape {
 }
 
 /** The quietest the gain line goes before it is silence, in dB. */
-export const GAIN_FLOOR_DB = -60;
+const GAIN_FLOOR_DB = -60;
 /** The loudest a clip's gain goes: four times, as the song holds it. */
-export const GAIN_CEILING_DB = 12;
+const GAIN_CEILING_DB = 12;
 
 /** A linear gain in dB: `-Infinity` for silence. */
 export function gainToDb(gain: number | undefined): number {

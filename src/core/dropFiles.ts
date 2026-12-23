@@ -6,10 +6,11 @@
  *
  * One way in for every file: its bytes are kept beside the patch (a sound as a
  * WAV the kinds read) and the node's input names them; a ComfyUI workflow is a
- * node of its own. Files dropped together are one step of undo per add-on. A
- * zip is the folder it holds (`unzipped.ts`). A patch (`dropPatch.ts`) asks once
- * for all it needs. A plugin (`dropPlugin.ts`) is installed by the desktop app,
- * which asks in the system's own dialog.
+ * node of its own, and a picture ComfyUI made is its workflow with that picture
+ * made already, or just a picture when ComfyUI is closed. Files dropped together
+ * are one step of undo per add-on. A zip is the folder it holds (`unzipped.ts`).
+ * A patch (`dropPatch.ts`) asks once for all it needs. Plugins (`dropPlugin.ts`)
+ * are installed by the desktop app, which asks in the system's own dialog.
  */
 
 import { toast } from 'sonner';
@@ -22,7 +23,7 @@ import { useGraphStore } from '../store/graphStore';
 import { droppedFiles } from '../utils/droppedFiles';
 import { unzipped } from '../utils/unzipped';
 import { stepBackForCards } from '../utils/stepBack';
-import { addAddon, openerOf, setAlways, type Opener } from './addons';
+import { addAddon, COMFY_PICTURE, openerOf, setAlways, type Opener } from './addons';
 import type { CoreGraphBinding } from './coreGraph';
 import { BLOB_MAX, blobName, sha256Hex } from './coreLive';
 import { askPromptFocus } from './corePictures';
@@ -38,7 +39,6 @@ import { needsOf, patchesIn, placePatch, type DroppedPatch } from './dropPatch';
 import { cameIn, installPlugins, pluginsIn, wordsFor, type DroppedPlugin } from './dropPlugin';
 import { addNodeLines } from './projection';
 import { splitRef, type Addon } from './protocol';
-import { PHOTO_KIND } from './pictureRefs';
 
 /** A file that was not taken, with why. */
 interface NotTaken {
@@ -80,8 +80,8 @@ export const dismissAsk = (id: string) => useAddonAsks.setState(({ asks }) => ({
 /** How far apart nodes made by one drop stand, top to top. */
 const STEP = 280;
 
-/** A page's engine reads no photo and runs nothing of the computer. */
-const opensOnDesktop = ({ addon, opens }: Opener) => inWebCore() && (addon.desktop || opens.into.startsWith(`${PHOTO_KIND}.`));
+/** A page's engine runs nothing of the computer. */
+const opensOnDesktop = ({ addon }: Opener) => inWebCore() && addon.desktop;
 
 /** The node a file becomes once its bytes are kept: its kind, and what is set on it. */
 interface Becomes {
@@ -104,6 +104,14 @@ async function becomes(binding: CoreGraphBinding, file: File, into: string): Pro
     const hash = await sha256Hex(made.bytes);
     const kept = await binding.session.keepBlob(hash, made.bytes);
     return kept.ok ? { kind, set: `${port}=blob:${hash}:${made.name}` } : { why: kept.reasons[0] ?? 'the engine did not keep it' };
+}
+
+/** What opens a file here. A picture's workflow is taken in at once: only then is it known whether the picture is that or just a picture. */
+async function openerHere(binding: CoreGraphBinding, file: File, addons: readonly Addon[]): Promise<{ opener: Opener | null; kind?: string }> {
+    const opener = await openerOf(file, addons, inWebCore());
+    if (opener?.opens.like !== COMFY_PICTURE) return { opener };
+    const taken = await importWorkflow(binding.session, file);
+    return 'kind' in taken ? { opener, ...taken } : { opener: await openerOf(file, addons, true) };
 }
 
 /** Choose what was just made, unless the canvas shows another level by now. */
@@ -133,12 +141,13 @@ async function nodes(binding: CoreGraphBinding, wanted: ReadonlyArray<{ kind: st
     return { ids };
 }
 
-/** Make a node for each file, as one step of undo, and choose them. Returns the files not taken, with why. */
-async function place(binding: CoreGraphBinding, files: readonly File[], opener: Opener, at: Position, holder: string | null): Promise<NotTaken[]> {
+/** Make a node for each file, as one step of undo, and choose them. `kinds` has the files taken in already. Returns the files not taken, with why. */
+async function place(binding: CoreGraphBinding, files: readonly File[], opener: Opener, at: Position, holder: string | null, kinds: ReadonlyMap<File, string>): Promise<NotTaken[]> {
     const failed: NotTaken[] = [];
     const taken: Array<Becomes & { file: File }> = [];
     for (const file of files) {
-        const one = await becomes(binding, file, opener.opens.into);
+        const kind = kinds.get(file);
+        const one = kind ? { kind, set: '' } : await becomes(binding, file, opener.opens.into);
         if ('kind' in one) taken.push({ file, ...one });
         else failed.push({ file, why: one.why });
     }
@@ -252,7 +261,13 @@ export async function dropFiles(source: DataTransfer | readonly File[], at: Posi
     const { plugins, rest } = pluginsIn(others, said.addons);
     const groups: Together[] = [...patches.map((patch) => patchTogether(patch, said.addons, binding)), ...(plugins.length ? [pluginsTogether(plugins, wire)] : [])];
     const byInput = new Map<string, Together>();
-    const opened = await Promise.all(rest.map(async ({ path, file }) => ({ from: cameIn(path), file, opener: await openerOf(file, said.addons) })));
+    const kinds = new Map<File, string>();
+    const opened: Array<{ from: string | null; file: File; opener: Opener | null }> = [];
+    for (const { path, file } of rest) {
+        const { opener, kind } = await openerHere(binding, file, said.addons);
+        if (kind) kinds.set(file, kind);
+        opened.push({ from: cameIn(path), file, opener });
+    }
     // Of a folder or a zip, what nothing opens is said only when nothing else of it is taken.
     const useful = new Set(opened.flatMap(({ from, opener }) => (opener && from !== null ? from : [])));
     for (const { from, file, opener } of opened) {
@@ -266,7 +281,7 @@ export async function dropFiles(source: DataTransfer | readonly File[], at: Posi
                 rows: 0,
                 needs: opener && !opener.addon.on ? [opener.addon] : [],
                 not: !opener ? { state: 'unknown' } : opensOnDesktop(opener) ? { state: 'desktop' } : undefined,
-                place: opener ? (bound, here, level) => place(bound, files, opener, here, level) : nothing,
+                place: opener ? (bound, here, level) => place(bound, files, opener, here, level, kinds) : nothing,
             };
             byInput.set(key, group);
             groups.push(group);

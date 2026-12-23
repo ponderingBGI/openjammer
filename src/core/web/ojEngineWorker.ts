@@ -2,7 +2,8 @@
  * A second engine in a page, off the audio thread (plan step A13, step 7): it
  * decodes the sounds the song plays, with their peaks, for the engine that
  * plays (`webCore.ts` gives them to it decoded), and it renders the song to a
- * file (`webRenderJob.ts`) as fast as it can, while the page plays on.
+ * file (`webRenderJob.ts`) as fast as it can, while the page plays on. A
+ * worker of its own makes the patch's pictures as it plays (`pictureEngine.ts`).
  *
  * Like the audio thread it reaches nothing outside the page: the engine and
  * the kinds are made with no imports, and the few ways a worker has to the
@@ -14,17 +15,20 @@
  *   { type: 'decode', id, engine, hash, bytes }    `engine` only with the first
  *   { type: 'render', engine, job }                one render per worker; ended by terminate()
  *   { type: 'kinds', engine, kinds }               what the kinds are, before a project opens (`engineKinds`)
+ *   { type: 'pictures', engine, kinds, port }      make the pictures of the patch the audio thread says on `port`;
+ *                                                  then PageAsks (`pictureEngine.ts`)
  * and to it:
  *   { type: 'decoded', id, line, sound } | { type: 'decoded', id, why }
  *   { type: 'kinds', answer } | { type: 'kinds', why }
- *   RenderNews (`webRenderJob.ts`)
+ *   RenderNews (`webRenderJob.ts`), PageHears (`pictureEngine.ts`)
  */
 
 import { WebEngine, kindsAnswer, type DecodedSound, type WebKind } from './webEngine';
+import { PictureEngine, decodePhoto, type PageAsks } from './pictureEngine';
 import { runRender, type RenderJob, type RenderNews } from './webRenderJob';
 
 interface WorkerScope {
-    onmessage: ((event: MessageEvent<Message>) => void) | null;
+    onmessage: ((event: MessageEvent<Message>) => void | Promise<void>) | null;
     postMessage(message: unknown, transfer?: Transferable[]): void;
 }
 const scope = globalThis as unknown as WorkerScope & Record<string, unknown>;
@@ -41,7 +45,8 @@ for (const name of ['fetch', 'XMLHttpRequest', 'WebSocket', 'WebSocketStream', '
 type Message =
     | { type: 'decode'; id: number; engine?: ArrayBuffer; hash: string; bytes: Uint8Array }
     | { type: 'render'; engine: ArrayBuffer; job: RenderJob }
-    | { type: 'kinds'; engine: ArrayBuffer; kinds: WebKind[] };
+    | { type: 'kinds'; engine: ArrayBuffer; kinds: WebKind[] }
+    | { type: 'pictures'; engine: ArrayBuffer; kinds: WebKind[]; port: MessagePort };
 
 export type Decoded = { type: 'decoded'; id: number; line: string; sound: DecodedSound } | { type: 'decoded'; id: number; why: string };
 
@@ -50,8 +55,20 @@ export type KindsSaid = { type: 'kinds'; answer: string } | { type: 'kinds'; why
 
 let engine: WebEngine | null = null;
 
-scope.onmessage = (event) => {
+/** Make pictures from now on. What it throws ends the worker's work, and the page hears it as the worker's error. */
+function makePictures({ engine, kinds, port }: Extract<Message, { type: 'pictures' }>): void {
+    const pictures = new PictureEngine(engine, kinds, {
+        sound: (message, transfer) => port.postMessage(message, transfer ?? []),
+        page: (message, transfer) => scope.postMessage(message, transfer ?? []),
+        photo: decodePhoto,
+    });
+    port.onmessage = (event) => pictures.hear(event.data);
+    scope.onmessage = (event) => pictures.ask(event.data as unknown as PageAsks);
+}
+
+scope.onmessage = async (event) => {
     const data = event.data;
+    if (data.type === 'pictures') return makePictures(data);
     try {
         if (data.type === 'decode') {
             if (data.engine) engine = new WebEngine(data.engine);
@@ -60,7 +77,7 @@ scope.onmessage = (event) => {
             if ('why' in decoded) scope.postMessage({ type: 'decoded', id: data.id, why: decoded.why } satisfies Decoded);
             else scope.postMessage({ type: 'decoded', id: data.id, ...decoded } satisfies Decoded, [decoded.sound.samples.buffer]);
         } else if (data.type === 'render') {
-            runRender(new WebEngine(data.engine), data.job, (news, transfer) => scope.postMessage(news, transfer ?? []));
+            await runRender(new WebEngine(data.engine), data.job, (news, transfer) => scope.postMessage(news, transfer ?? []));
         } else if (data.type === 'kinds') {
             scope.postMessage({ type: 'kinds', answer: kindsAnswer(data.engine, data.kinds) } satisfies KindsSaid);
         }

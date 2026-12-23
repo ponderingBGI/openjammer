@@ -492,6 +492,9 @@ struct Seen {
     blobs: Vec<Blob>,
 }
 
+/// How many pictures made elsewhere wait for their node at once.
+const MOST_BROUGHT: usize = 32;
+
 /// How many bytes of results are held in memory at once.
 const RESULTS_BYTES: usize = 256 << 20;
 
@@ -982,6 +985,9 @@ pub struct Sandbox {
     /// In a served patch only, the latest preview until the node starts
     /// another job or goes away. Independent of queued notifications.
     pub(crate) previews: HashMap<String, crate::worker::Preview>,
+    /// Kinds whose next new node has its picture already, and that picture
+    /// (see [`Sandbox::bring`]), the latest last.
+    brought: Vec<(String, Blob)>,
     /// Told everything that happens to a job as it happens, also while the
     /// engine waits for one.
     pub on_job: Option<TellJobs>,
@@ -1144,6 +1150,7 @@ impl Sandbox {
             keep_news: false,
             job_news: Vec::new(),
             previews: HashMap::new(),
+            brought: Vec::new(),
             on_job: None,
             refusals: Vec::new(),
             kind_of: Vec::new(),
@@ -2486,6 +2493,18 @@ impl Sandbox {
         )
     }
 
+    /// `picture` was made elsewhere by `kind`, a worker's job whose only
+    /// output is a picture, from its inputs at their defaults. The next new
+    /// node of that kind is answered with it, as with a kept result.
+    pub fn bring(&mut self, kind: &str, picture: Blob) {
+        self.brought.retain(|(of, _)| of != kind);
+        // Those nobody makes a node of are not held for ever.
+        if self.brought.len() >= MOST_BROUGHT {
+            self.brought.remove(0);
+        }
+        self.brought.push((kind.to_string(), picture));
+    }
+
     /// Press a node (`make <node>`): a confirm at that node, which flows
     /// on through its wires. Every worker's job it reaches (itself too, if
     /// it is one) is armed for the inputs it has at its next run, which
@@ -3512,11 +3531,19 @@ impl Sandbox {
         };
         let (outs, _) = step.outs.split_at(outs_len);
         let types: Vec<&str> = out_types.iter().map(String::as_str).collect();
-        let found = if held {
+        let mut found = if held {
             Found::No
         } else {
             self.results.get(&key, &types, self.live)
         };
+        let new = matches!(found, Found::No) && !held && !self.seen.contains_key(&node);
+        if new && types == ["picture"] {
+            if let Some(at) = self.brought.iter().position(|(of, _)| *of == kind) {
+                let kept = vec![Kept::Blob(self.brought.remove(at).1)];
+                self.results.keep(key, kept.clone());
+                found = Found::Kept(kept);
+            }
+        }
         if let Found::Later = found {
             // The folders are read beside the engine: asked again at the
             // node's next run, with the key it has now.

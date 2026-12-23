@@ -262,7 +262,7 @@ describe('Knob keyboard', () => {
         expect(onCommit).not.toHaveBeenCalled();
         fireEvent.keyDown(dial(), { key: 'ArrowDown' });
         expect(onCommit).not.toHaveBeenCalled();
-        act(() => vi.advanceTimersByTime(180));
+        act(() => { vi.advanceTimersByTime(180); });
         expect(onCommit).toHaveBeenCalledTimes(1);
     });
 
@@ -293,9 +293,9 @@ describe('Knob quiet commit coalescing', () => {
         for (let i = 0; i < 20; i += 1) fireEvent.wheel(el, { deltaY: -1 });
         expect(onChange).toHaveBeenCalledTimes(20);
         expect(onCommit).not.toHaveBeenCalled();
-        act(() => vi.advanceTimersByTime(179));
+        act(() => { vi.advanceTimersByTime(179); });
         expect(onCommit).not.toHaveBeenCalled();
-        act(() => vi.advanceTimersByTime(1));
+        act(() => { vi.advanceTimersByTime(1); });
         expect(onCommit).toHaveBeenCalledTimes(1);
         expect(onCommit.mock.lastCall?.[0]).toBeCloseTo(70, 9);
     });
@@ -311,7 +311,7 @@ describe('Knob quiet commit coalescing', () => {
         }
         expect(onChange).toHaveBeenCalledTimes(20);
         expect(onCommit).not.toHaveBeenCalled();
-        act(() => vi.advanceTimersByTime(180));
+        act(() => { vi.advanceTimersByTime(180); });
         expect(onCommit).toHaveBeenCalledTimes(1);
         expect(onCommit.mock.lastCall?.[0]).toBeCloseTo(70, 9);
     });
@@ -330,7 +330,7 @@ describe('Knob quiet commit coalescing', () => {
             } else view.unmount();
             expect(onCommit).toHaveBeenCalledTimes(1);
             expect(onCommit).toHaveBeenLastCalledWith(51);
-            act(() => vi.advanceTimersByTime(180));
+            act(() => { vi.advanceTimersByTime(180); });
             expect(onCommit).toHaveBeenCalledTimes(1);
             if (ending !== 'unmount') view.unmount();
         },

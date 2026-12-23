@@ -53,13 +53,9 @@ interface Door {
 
 import { splitSongOps, type Addon } from '../protocol';
 import { insidesText, stampsOf, type Stamped } from './webLog';
-import { base64, shrinkPicture } from './webPixels';
+import { ELSEWHERE, pixelsAnswer } from './webPixels';
 import type { BlobAnswer, BlobContext } from './webBlobs';
 import type { DecodedSound } from './webEngine';
-
-/** The longest side of a picture `pixels` gives when none is asked for, and the most that may be (as `oj serve`). */
-const PIXELS_SIDE = 256;
-const PIXELS_MOST = 1024;
 
 /** The protocol version, as in `hello oj 1`. */
 const VERSION = 1;
@@ -88,7 +84,8 @@ export interface HubOptions {
     before?: () => void;
     /**
      * Answers the requests about blobs (`blobs`, `keep`, `blob`, `fetch`)
-     * away from the audio thread (`webBlobs.ts`). The client's later
+     * away from the audio thread (`webBlobs.ts`), and `pixels` of a picture
+     * the engine says is `elsewhere` (`webPictures.ts`). The client's later
      * requests wait behind the answer.
      */
     aside?: (line: string, context: BlobContext) => Promise<BlobAnswer>;
@@ -293,6 +290,11 @@ export class WebHub {
         return lines.some((l) => l.startsWith('record on')) || this.collectTakes();
     }
 
+    /** What the nodes said that the page's other engine runs, for every client. */
+    said(lines: readonly string[]): void {
+        for (const line of lines) this.tellAll(line);
+    }
+
     private tellAll(line: string): void {
         for (const client of this.clients) if (client.greeted) client.send(line);
     }
@@ -338,14 +340,17 @@ export class WebHub {
             this.answerAside(client, request, this.options.aside);
             return;
         }
-        client.send(this.answer(client, request));
+        const answer = this.answer(client, request);
+        // The other engine of this page holds it (`pictureLink.ts`).
+        if (this.options.aside && ELSEWHERE.test(answer)) this.answerAside(client, request, this.options.aside);
+        else client.send(answer);
     }
 
     private answerAside(client: Client, line: string, aside: NonNullable<HubOptions['aside']>): void {
         client.busy = true;
         // What the song and the groups name counts as named: those sounds are listed, fetched and kept as the patch's are.
-        const snapshot = snapshotOf(this.engine);
-        const context: BlobContext = { patch: snapshot.patch + insidesText(snapshot.own) + snapshot.song, lacking: lackingOf(this.engine) };
+        const snapshot = ASIDE.test(line) ? snapshotOf(this.engine) : null;
+        const context: BlobContext = !snapshot ? { patch: '', lacking: [] } : { patch: snapshot.patch + insidesText(snapshot.own) + snapshot.song, lacking: lackingOf(this.engine) };
         aside(line, context)
             .then((answer) => {
                 let text = answer.text;
@@ -454,7 +459,7 @@ export class WebHub {
                 // Playing is not editing: a note goes to its keys.in or midi.in, in a tab that only reads too.
                 return this.engine.say(line);
             case 'pixels':
-                if (words.length === 2 || words.length === 3) return this.pixels(words[1]!, words[2]);
+                if (words.length === 2 || words.length === 3) return pixelsAnswer({ say: (text) => this.engine.say(text), pixels: () => this.engine.pixels?.() ?? new Uint8Array(0) }, line);
                 break;
             default:
                 break;
@@ -704,29 +709,6 @@ export class WebHub {
             return `${line.slice(0, -1)},"shipped":true${addon ? `,"addon":${JSON.stringify(addon.id)}` : ''}}`;
         });
         return [...said, 'ok'].join('\n');
-    }
-
-    /**
-     * `pixels <node.port> [side]` as a served engine answers it
-     * (`core/oj/src/serve.rs`, `pixels`): the size and the pixels in base64,
-     * a picture longer than `side` (256 when not said) made smaller by
-     * leaving pixels out. `oj-web` says only the size, and holds the pixels
-     * aside for a canvas; they are made smaller and written here.
-     */
-    private pixels(ref: string, side: string | undefined): string {
-        const most = side === undefined ? PIXELS_SIDE : /^\+?\d+$/.test(side) ? Number(side) : 0;
-        if (!(most >= 1 && most <= PIXELS_MOST)) return refusal(`the longest side is a number from 1 to ${PIXELS_MOST}`);
-        const answer = this.engine.say(`pixels ${ref}`);
-        const { lines, ok } = body(answer);
-        if (!ok) return answer;
-        const size = /^pixels \S+ (\d+)x(\d+)$/.exec(lines[0] ?? '');
-        const width = Number(size?.[1]);
-        const height = Number(size?.[2]);
-        if (size && (!width || !height)) return `pixels ${ref} 0x0\nok`;
-        const rgba = this.engine.pixels?.();
-        if (!size || !rgba || rgba.length < width * height * 4) return refusal(`${ref} does not hold a picture that can be shown`);
-        const small = shrinkPicture(rgba, width, height, most);
-        return `pixels ${ref} ${small.width}x${small.height} ${base64(small.rgba)}\nok`;
     }
 
     private watch(client: Client, ref: string): string {

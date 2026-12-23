@@ -6,63 +6,40 @@
 
 import { cleanup, render } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { useGraphStore } from '../../../store/graphStore';
-import { useHistoryStore } from '../../../store/historyStore';
+import { closePatch, GROUP, shown, showPatch } from '../../../core/__tests__/corePatch';
 import { useAskStore, _resetAsksForTests } from '../../../store/askStore';
-import type { NodeType } from '../../../engine/types';
 import { NodeWrapper } from '../NodeWrapper';
 
-function resetGraph() {
-    useGraphStore.setState({
-        nodes: new Map(),
-        connections: new Map(),
-        connectionsByNode: new Map(),
-        rootNodeIds: [],
-        selectedNodeIds: new Set(),
-        selectedConnectionIds: new Set(),
-        clipboard: null,
-        version: 0,
-    });
-    useHistoryStore.getState().clear();
-    _resetAsksForTests();
-}
-
-/** Put a node on the canvas, with an ask in this phase that has touched it, or another node. */
-function renderNode(type: NodeType, phase: 'working' | 'done', touched?: string) {
-    const id = useGraphStore.getState().addNode(type, { x: 0, y: 0 });
+/** Show one node, with an ask in this phase that has touched it, or another node. */
+function renderNode(id: string, phase: 'working' | 'done', touched?: string) {
+    showPatch(CARDS, [GROUP]);
     useAskStore.setState({ asks: [{ id: 1, words: 'louder', phase, text: '', touched: [touched ?? id], changed: true }] });
-    return render(<NodeWrapper node={useGraphStore.getState().nodes.get(id)!} />);
+    return render(<NodeWrapper node={shown(id)} />);
 }
 
-beforeEach(resetGraph);
-afterEach(cleanup);
+beforeEach(_resetAsksForTests);
+afterEach(() => {
+    cleanup();
+    closePatch();
+});
 
-/** Every node type whose component owns its own `NodeShell`: a new one belongs here too. */
-const OWNED: readonly NodeType[] = [
-    'add',
-    'subtract',
-    'speaker',
-    'microphone',
-    'container',
-    'song',
-    'canvas-input',
-    'canvas-output',
-    'input-panel',
-    'output-panel',
-    'looper',
-    'sampler',
-    'sampler-visual',
-    'library',
-] as const;
+/** A node of every card there is: a new card belongs here too. */
+const CARDS = [
+    'node add audio.mix', 'node subtract audio.subtract', 'node multiply audio.gain', 'node speaker audio.out',
+    'node effect audio.filter', 'node pan audio.pan', 'node width audio.width',
+    'node lfo ctl.lfo', 'node sampler audio.sampler', 'node looper audio.looper', 'node microphone audio.in', 'node recorder audio.recorder',
+    'node group group.1',
+];
+const IDS = [...CARDS.map((line) => line.split(' ')[1]!), 'group/:inputs', 'group/:outputs'];
 
 describe('the ring of an ask at work', () => {
-    it.each(OWNED)('is on %s while the ask that touched it runs', (type) => {
-        const { container } = renderNode(type, 'working');
+    it.each(IDS)('is on %s while the ask that touched it runs', (id) => {
+        const { container } = renderNode(id, 'working');
         expect(container.querySelector('.oj-node')!.className).toContain('is-agent-pending');
     });
 
-    it.each(OWNED)('leaves %s once the ask is done', (type) => {
-        const { container } = renderNode(type, 'done');
+    it.each(IDS)('leaves %s once the ask is done', (id) => {
+        const { container } = renderNode(id, 'done');
         expect(container.querySelector('.oj-node')!.className).not.toContain('is-agent-pending');
     });
 

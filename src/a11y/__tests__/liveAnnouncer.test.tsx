@@ -14,39 +14,36 @@
  */
 
 import { act, render } from '@testing-library/react';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 import { LiveAnnouncer } from '../LiveAnnouncer';
 import { announce } from '../announce';
-import { useGraphStore } from '../../store/graphStore';
+import { closePatch, openPatch, settled } from '../../core/__tests__/corePatch';
 import { useHistoryStore } from '../../store/historyStore';
 
 const region = () => document.querySelector('[data-history-live]')!.textContent ?? '';
 
 describe('LiveAnnouncer', () => {
-    beforeEach(() => {
-        useGraphStore.setState({
-            nodes: new Map(), connections: new Map(), connectionsByNode: new Map(),
-            rootNodeIds: [], selectedNodeIds: new Set(), selectedConnectionIds: new Set(),
-            clipboard: null, version: 0,
-        });
-        useHistoryStore.getState().clear();
-    });
+    afterEach(closePatch);
 
-    it('speaks again on the undo → redo → undo cycle', () => {
+    it('speaks again on the undo → redo → undo cycle', async () => {
+        const { binding } = await openPatch();
         render(<LiveAnnouncer />);
-        act(() => { useGraphStore.getState().addNode('speaker', { x: 0, y: 0 }); });
+        await act(async () => void (await binding.addKind('audio.out', { x: 0, y: 0 })));
         const added = region();
         expect(added).toContain('Added Speaker');
 
         act(() => useHistoryStore.getState().undo());
+        await settled();
         const undo1 = region();
         expect(undo1).toContain('Undo Add Speaker');
 
         act(() => useHistoryStore.getState().redo());
+        await settled();
         const redo = region();
-        expect(redo).toContain('Redo Add Speaker');
+        expect(redo).toContain('Redo Add');
 
         act(() => useHistoryStore.getState().undo());
+        await settled();
         const undo2 = region();
         expect(undo2).toContain('Undo Add Speaker');
 

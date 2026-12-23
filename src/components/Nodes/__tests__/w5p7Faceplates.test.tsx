@@ -52,13 +52,9 @@ describe('shared helpers', () => {
 // ---------------------------------------------------------------------------
 
 describe('P7 stylesheet floors', () => {
-    // `_sockets.css` is edited by this lane too, so it is held to the same
-    // floors — the P7 gate caught it sitting outside the list while carrying
-    // four orphan blocks (W5-P7b deleted them; the gate keeps it honest).
     const SHEETS = [
         'SamplerNode.css',
         'LibraryNode.css',
-        '_sockets.css',
     ];
 
     /** The 11px and 9.5px steps are the MONO voice (DESIGN.md §3, "The 13px
@@ -144,26 +140,6 @@ describe('P7b — M1: a tag hue is identity, never a contrast ground', () => {
         expect(name!.body).not.toMatch(/background[^;]*--tag-color/);
         expect(await css()).not.toContain('.library-tag__dot');
     });
-});
-
-describe('P7b — lane follow-ups', () => {
-    async function read(rel: string) {
-        const fs = await import('node:fs/promises');
-        const path = await import('node:path');
-        return fs.readFile(path.resolve(__dirname, rel), 'utf8');
-    }
-
-    it('_sockets.css keeps only the block that still has an emitter', async () => {
-        const sheet = await read('../_sockets.css');
-        for (const orphan of ['.port-row', '.port-label', '.keyboard-schematic-body', '.instrument-output-port']) {
-            expect(sheet.split('*/').join('')).not.toContain(`${orphan} {`);
-        }
-        // The `!important` port-size rule out-ranked inline sizes that no longer
-        // exist, and restated what `Port.css` already declares.
-        expect(sheet).not.toContain('!important');
-        expect(sheet).toContain('.bundle-port-row');
-    });
-
 });
 
 // ---------------------------------------------------------------------------

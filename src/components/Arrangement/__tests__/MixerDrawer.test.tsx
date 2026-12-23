@@ -11,7 +11,7 @@ import { useCoreRuntime } from '../../../core/coreRuntime';
 import type { CoreSession } from '../../../core/CoreSession';
 import type { CoreValueHub } from '../../../core/coreValues';
 import { docFromLines } from '../../../core/protocol';
-import { meterScale } from '../../Shell/masterSignal';
+import { meterScale } from '../../../utils/meterScale';
 
 /** What a control says on hover, through the one hint system: its hint, then its explain words. */
 function hoverHint(element: Element): string {
@@ -96,7 +96,8 @@ describe('the mixer on the core: levels from the engine, mute and solo', () => {
         act(() => deliver!(new Map([['lead-voice', 0.5], ['drums', 1.2], ['__master__', 1.2]])));
         await act(frame);
         const [lead, drums, master] = [...container.querySelectorAll<HTMLElement>('.mixer-meter')];
-        expect((lead!.firstElementChild as HTMLElement).style.transform).toBe(`scaleY(${meterScale(0.5)})`);
+        // A style is read back with six digits.
+        expect((lead!.firstElementChild as HTMLElement).style.transform).toBe(`scaleY(${Number(meterScale(0.5).toPrecision(6))})`);
         expect(lead!.classList.contains('is-clipping')).toBe(false);
         expect(drums!.classList.contains('is-clipping')).toBe(true);
         expect(master!.classList.contains('is-clipping')).toBe(true);

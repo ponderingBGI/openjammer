@@ -2,6 +2,7 @@ import { act, render } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { NodeCanvas } from '../NodeCanvas';
 import { resolveKeydown } from '../../../keymap/arbiter';
+import { closePatch, openPatch, settled, showPatch } from '../../../core/__tests__/corePatch';
 import { useAudioStore } from '../../../store/audioStore';
 import { useCanvasStore } from '../../../store/canvasStore';
 import { useGraphStore } from '../../../store/graphStore';
@@ -27,27 +28,25 @@ class ResizeObserverStub {
 describe('NodeCanvas reliability', () => {
     beforeEach(() => {
         vi.stubGlobal('ResizeObserver', ResizeObserverStub);
-        useGraphStore.setState({
-            nodes: new Map(), connections: new Map(), connectionsByNode: new Map(),
-            rootNodeIds: [], selectedNodeIds: new Set(), selectedConnectionIds: new Set(),
-            clipboard: null, version: 0,
-        });
         useCanvasStore.getState().resetView();
         observedNodeRoots.length = 0;
         resizeCallback = undefined;
         nodeRenderCount = 0;
     });
 
-    it('observes the resizable Library visual root and invalidates layout on resize', () => {
-        useGraphStore.getState().addNode('library', { x: 0, y: 0 });
+    it('observes the card that is seen, not its marker, and lays out again when it changes size', () => {
+        showPatch(['node fx audio.filter']);
         render(<NodeCanvas />);
-        expect(observedNodeRoots.some(element => element.classList.contains('library-node'))).toBe(true);
+        expect(observedNodeRoots.some(element => element.classList.contains('effect-node'))).toBe(true);
         const rendersBeforeResize = nodeRenderCount;
         act(() => resizeCallback?.([], {} as ResizeObserver));
         expect(nodeRenderCount).toBeGreaterThan(rendersBeforeResize);
     });
 
-    afterEach(() => vi.unstubAllGlobals());
+    afterEach(() => {
+        closePatch();
+        vi.unstubAllGlobals();
+    });
 
     it('republishes the canvas rect when its surface ancestor finishes entering', () => {
         let rect = { left: -10, top: -7, width: 800, height: 600 };
@@ -59,7 +58,7 @@ describe('NodeCanvas reliability', () => {
         expect(useCanvasStore.getState().canvasRect.left).toBe(-10);
 
         rect = { left: 32, top: 18, width: 800, height: 600 };
-        act(() => container.querySelector('[data-surface-root]')?.dispatchEvent(new Event('animationend')));
+        act(() => { container.querySelector('[data-surface-root]')?.dispatchEvent(new Event('animationend')); });
 
         expect(useCanvasStore.getState().canvasRect).toEqual(rect);
         spy.mockRestore();
@@ -76,10 +75,12 @@ describe('NodeCanvas reliability', () => {
         useCanvasStore.setState({ canvasRect: { left: -10, top: -7, width: 821, height: 612 } });
         const before = useCanvasStore.getState().screenToCanvas(anchor);
 
-        act(() => container.querySelector('.node-canvas')?.dispatchEvent(new WheelEvent('wheel', {
-            clientX: anchor.x, clientY: anchor.y, deltaY: -100, ctrlKey: true,
-            bubbles: true, cancelable: true,
-        })));
+        act(() => {
+            container.querySelector('.node-canvas')?.dispatchEvent(new WheelEvent('wheel', {
+                clientX: anchor.x, clientY: anchor.y, deltaY: -100, ctrlKey: true,
+                bubbles: true, cancelable: true,
+            }));
+        });
 
         const after = useCanvasStore.getState().screenToCanvas(anchor);
         expect(useCanvasStore.getState().canvasRect).toEqual(rect);
@@ -98,19 +99,21 @@ describe('NodeCanvas reliability', () => {
     it.each([
         ['undo', { key: 'z', ctrlKey: true }, 0, 0],
         ['redo', { key: 'z', ctrlKey: true, shiftKey: true }, 1, 1],
-    ] as const)('runs %s from a keyboard mode, not only config mode', (which, chord, expectedCursor, expectedNodes) => {
-        useHistoryStore.getState().clear();
+    ] as const)('runs %s from a keyboard mode, not only config mode', async (which, chord, expectedCursor, expectedNodes) => {
+        const { binding } = await openPatch();
         useAudioStore.setState({ currentMode: 3 });
         render(<NodeCanvas />);
 
-        act(() => { useGraphStore.getState().addNode('speaker', { x: 10, y: 20 }); });
+        await act(async () => void (await binding.addKind('audio.out', { x: 10, y: 20 })));
         expect(useHistoryStore.getState().cursor).toBe(1);
         if (which === 'redo') {
-            act(() => resolveKeydown(new KeyboardEvent('keydown', { key: 'z', ctrlKey: true, bubbles: true })));
+            act(() => { resolveKeydown(new KeyboardEvent('keydown', { key: 'z', ctrlKey: true, bubbles: true })); });
+            await settled();
             expect(useHistoryStore.getState().cursor).toBe(0);
         }
 
-        act(() => resolveKeydown(new KeyboardEvent('keydown', { ...chord, bubbles: true })));
+        act(() => { resolveKeydown(new KeyboardEvent('keydown', { ...chord, bubbles: true })); });
+        await settled();
 
         expect(useAudioStore.getState().currentMode).toBe(3);
         expect(useHistoryStore.getState().cursor).toBe(expectedCursor);
