@@ -10,6 +10,12 @@ publish.workspace = true
 # Maps the region's file into both processes. MIT or Apache-2.0.
 memmap2 = "0.9.12"
 
-# Wakes the other side through a futex in the shared region, with no lock.
-[target.'cfg(target_os = "linux")'.dependencies]
+# Wakes the other side through a futex in the shared region, with no lock, and
+# sets which threads come first (`first.rs`).
+[target.'cfg(any(target_os = "linux", target_os = "macos"))'.dependencies]
 libc = "0.2"
+
+# Hears the kernel say that a real-time thread ran too long. Already in the
+# tree (`oj` uses it).
+[target.'cfg(target_os = "linux")'.dependencies]
+signal-hook = { version = "0.4", default-features = false, features = ["iterator"] }

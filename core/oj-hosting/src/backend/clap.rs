@@ -65,6 +65,8 @@ struct HostSignals {
     callback: AtomicBool,
     flush: AtomicBool,
     param_rescan: AtomicU32,
+    /// The plugin's cookies hold no more: it said its parameters are others.
+    cookies_stale: AtomicBool,
     descriptor_rescan: AtomicBool,
     tail_changed: AtomicBool,
     /// The plugin said its floating editor window was closed.
@@ -125,6 +127,9 @@ impl clack_extensions::params::HostParamsImplShared for OjShared {
 impl clack_extensions::params::HostParamsImplMainThread for OjMainThread {
     fn rescan(&self, flags: clack_extensions::params::ParamRescanFlags) {
         self.0.param_rescan.fetch_or(flags.bits(), Ordering::AcqRel);
+        if flags.contains(clack_extensions::params::ParamRescanFlags::ALL) {
+            self.0.cookies_stale.store(true, Ordering::Release);
+        }
         if flags.contains(clack_extensions::params::ParamRescanFlags::VALUES) {
             // A preset: the plugin set its own parameters, with no event.
             self.0.values_changed.store(true, Ordering::Release);
@@ -464,10 +469,17 @@ fn query_metadata(
                 let module = String::from_utf8_lossy(pi.module)
                     .trim_end_matches('\0')
                     .to_string();
+                // What it starts with is what a new plugin has now. Many
+                // report a default that is not it: Surge XT and Dexed say 0
+                // for every parameter, their volume too.
+                let default = params_ext
+                    .and_then(|p| p.get_value(&handle, pi.id))
+                    .filter(|v| (pi.min_value..=pi.max_value).contains(v))
+                    .unwrap_or(pi.default_value);
                 let unit = params_ext
                     .and_then(|p| {
                         let mut text = [0u8; 256];
-                        p.value_to_text(&handle, pi.id, pi.default_value, &mut text)
+                        p.value_to_text(&handle, pi.id, default, &mut text)
                             .ok()
                             .map(|bytes| infer_unit(&String::from_utf8_lossy(bytes)))
                     })
@@ -480,7 +492,7 @@ fn query_metadata(
                     unit,
                     min: pi.min_value,
                     max: pi.max_value,
-                    default: pi.default_value,
+                    default,
                 });
             }
         }
@@ -498,6 +510,34 @@ fn infer_unit(text: &str) -> String {
         .trim_start_matches(|c: char| c.is_ascii_digit() || matches!(c, '-' | '+' | '.' | ','))
         .trim()
         .to_owned()
+}
+
+/// The pointer a plugin wants back with every change of each of `ids`, empty
+/// for one it gives none for. CLAP lets a host send none, but a plugin built
+/// with an older clap-juce-extensions (Odin 2 up to 2.4.2) reads through it
+/// without looking and crashes.
+fn cookies(
+    instance: &mut PluginInstance<OjClapHost>,
+    ids: &[clack_host::utils::ClapId],
+) -> Vec<clack_host::utils::Cookie> {
+    use clack_extensions::params::{ParamInfoBuffer, PluginParams};
+    let mut given = std::collections::HashMap::new();
+    if let Some(params) = instance
+        .plugin_shared_handle()
+        .get_extension::<PluginParams>()
+    {
+        let handle = instance.plugin_handle();
+        let mut buffer = ParamInfoBuffer::new();
+        for at in 0..params.count(&handle) {
+            if let Some(info) = params.get_info(&handle, at, &mut buffer) {
+                given.insert(info.id.get(), info.cookie);
+            }
+        }
+    }
+    let cookie = |id: &clack_host::utils::ClapId| given.get(&id.get()).copied();
+    ids.iter()
+        .map(|id| cookie(id).unwrap_or_default())
+        .collect()
 }
 
 fn query_audio_ports(instance: &mut PluginInstance<OjClapHost>) -> Vec<HostedAudioPort> {
@@ -638,6 +678,7 @@ fn open_from_entry(
         .iter()
         .filter_map(|p| clack_host::utils::ClapId::from_raw(p.id))
         .collect();
+    let param_cookies = cookies(&mut instance, &param_ids);
     // Only the main thread touches what is in here, as `ClapBackend`'s own
     // `unsafe impl Send` says; the `Arc` is for the count.
     #[allow(clippy::arc_with_non_send_sync)]
@@ -674,6 +715,7 @@ fn open_from_entry(
         latency: 0,
         tail: clack_extensions::tail::TailLength::Finite(0),
         param_ids,
+        param_cookies,
         signals,
         sample_rate,
         pending_gestures: Vec::with_capacity(256),
@@ -719,6 +761,9 @@ struct ClapBackend {
     /// Index -> CLAP `clap_id` map (from the scanned param list). `set_param`
     /// addresses params by 0-based index; this resolves it to the plugin's id.
     param_ids: Vec<clack_host::utils::ClapId>,
+    /// What the plugin wants back with each parameter's changes, by the same
+    /// index (see [`cookies`]).
+    param_cookies: Vec<clack_host::utils::Cookie>,
     signals: Arc<HostSignals>,
     sample_rate: f32,
     pending_gestures: Vec<ParamGesture>,
@@ -1194,15 +1239,9 @@ impl HostedBackend for ClapBackend {
         // reads it from `in_events` and applies it. CLAP_EVENT_PARAM_VALUE is a
         // CORE event — no extension is needed to SEND a value. `id` is the 0-based
         // index the manifest surfaced; map it to the plugin's stable `clap_id`.
-        let Some(&clap_id) = self.param_ids.get(id as usize) else {
+        let Some(event) = self.param_change(0, id, value as f64) else {
             return;
         };
-        let event = clack_host::events::event_types::ParamValueEvent::new(
-            0, // sample offset within the block
-            clap_id,
-            clack_host::events::Pckn::match_all(), // global: all ports/channels/keys
-            value as f64,
-        );
         // Pre-reserved at `open`, so this push does not allocate on the RT thread.
         self.in_events.push(&event);
         if self.processor.is_none() {
@@ -1257,7 +1296,7 @@ impl HostedBackend for ClapBackend {
 
     fn queue_event(&mut self, event: HostedEvent) {
         use clack_host::events::event_types::{
-            MidiEvent, NoteChokeEvent, NoteEndEvent, NoteOffEvent, NoteOnEvent, ParamValueEvent,
+            MidiEvent, NoteChokeEvent, NoteEndEvent, NoteOffEvent, NoteOnEvent,
         };
         // A plugin that takes no CLAP note events gets its notes as MIDI 1.0,
         // on the same frames, as `note_on`/`note_off` do.
@@ -1273,13 +1312,8 @@ impl HostedBackend for ClapBackend {
                 id,
                 value,
             } => {
-                if let Some(&param_id) = self.param_ids.get(id as usize) {
-                    self.in_events.push(&ParamValueEvent::new(
-                        at_frame,
-                        param_id,
-                        clack_host::events::Pckn::match_all(),
-                        value,
-                    ));
+                if let Some(change) = self.param_change(at_frame, id, value) {
+                    self.in_events.push(&change);
                 }
             }
             HostedEvent::NoteOn {
@@ -1473,6 +1507,30 @@ impl ClapBackend {
         if self.signals.flush.swap(false, Ordering::AcqRel) {
             self.flush_inactive_params();
         }
+    }
+
+    /// The event that gives parameter `id` (its index) a value for every
+    /// port, channel and key.
+    fn param_change(
+        &self,
+        at_frame: u32,
+        id: u16,
+        value: f64,
+    ) -> Option<clack_host::events::event_types::ParamValueEvent> {
+        let param_id = *self.param_ids.get(id as usize)?;
+        let change = clack_host::events::event_types::ParamValueEvent::new(
+            at_frame,
+            param_id,
+            clack_host::events::Pckn::match_all(),
+            value,
+        );
+        let cookie = match self.signals.cookies_stale.load(Ordering::Acquire) {
+            true => clack_host::utils::Cookie::empty(),
+            false => *self.param_cookies.get(id as usize)?,
+        };
+        // SAFETY: the cookie is the one this instance gave for this very
+        // parameter, and the plugin has not said since that they changed.
+        Some(unsafe { change.with_cookie(cookie) })
     }
 
     fn flush_inactive_params(&mut self) {
