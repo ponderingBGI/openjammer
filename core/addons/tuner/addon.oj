@@ -1,0 +1,4 @@
+addon tuner
+title Tuner
+says  Tune a guitar, a bass or a voice
+kind  audio.tuner

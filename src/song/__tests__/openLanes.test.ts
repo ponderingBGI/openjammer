@@ -16,7 +16,7 @@ describe('the lane of an instrument that has no track yet', () => {
         expect(lanes(
             'node keys keys.in', 'node low note.range high=59', 'node high note.range low=60', 'node bass audio.voice', 'node bell audio.voice',
             'wire keys.notes -> low.notes', 'wire keys.notes -> high.notes', 'wire low.notes -> bass.notes', 'wire high.notes -> bell.notes',
-        )).toEqual([['low', 'Bass + Bell']]);
+        )).toEqual([['bass', 'Bass + Bell']]);
         expect(lanes('node keys keys.in', 'node low note.range', 'wire keys.notes -> low.notes')).toEqual([['low', 'Low']]);
     });
 });

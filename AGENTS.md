@@ -68,7 +68,7 @@ and the default answer is a kind. Then:
    core small enough to hold in your head is the whole reason it can be trusted.
 2. **Extend, never fork a parallel version.** `oj` and `oj-web` run the same crates
    (`oj-core`, `oj-transport`, `oj-timeline`, `oj-notes`, `oj-render`). The page speaks one
-   protocol to both, the lines in [core/README.md](core/README.md#the-engine-as-a-service).
+   protocol to both, the lines in [core/docs/service.md](core/docs/service.md).
 3. **One simple path first.** One engine, one protocol, one way to draw a node. Complexity
    on a real-time path needs explicit justification — every branch runs while audio is
    flowing.
@@ -212,7 +212,7 @@ sound); effects are `audio` (they process sound).
 
 ### Extend, don't fork
 
-A new sound, effect or tool is a kind: [core/README.md](core/README.md#a-kind) shows how to
+A new sound, effect or tool is a kind: [core/docs/kinds.md](core/docs/kinds.md#a-kind) shows how to
 write one, [docs/node-standards.md](docs/node-standards.md) how it looks on the canvas. All
 colours are CSS variables, so a theme needs no fork.
 
