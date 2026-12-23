@@ -42,10 +42,11 @@ export function namesMatch(missing: MissingBlob, fileName: string): boolean {
     return converted && stem(name) === stem(missing.name) && stem(name) !== '';
 }
 
-/** The file of a list a missing blob is best found in: the same name first, then the same stem. */
-export function fileFor(missing: MissingBlob, files: readonly File[]): File | null {
+/** The files of a list a missing blob may be found in: the same name first, then the same stem. */
+export function filesFor(missing: MissingBlob, files: readonly File[]): File[] {
     const named = files.filter((file) => namesMatch(missing, file.name));
-    return named.find((file) => blobName(file.name) === missing.name) ?? named[0] ?? null;
+    const exact = (file: File) => blobName(file.name) === missing.name;
+    return [...named.filter(exact), ...named.filter((file) => !exact(file))];
 }
 
 /** The bytes of a file that are the ones a hash names, as they are or as the page writes them for what reads them; else null. */
@@ -59,22 +60,25 @@ async function sameBytes(file: File, hash: string, as: 'wav' | 'picture' | 'raw'
     return null;
 }
 
-/** Supply a missing blob from a file: its own bytes if they are the same, else the file replaces it where it was read. */
-export async function relinkBlob(binding: CoreGraphBinding, missing: MissingBlob, file: File): Promise<RelinkResult> {
+/** Supply a missing blob from the file that holds its bytes; if none does, the first file replaces it where it was read. */
+export async function relinkBlob(binding: CoreGraphBinding, missing: MissingBlob, files: readonly [File, ...File[]]): Promise<RelinkResult> {
     // A WAV the kinds read, by what reads it (a sampler, a sample, a convolution's
     // impulse), not only by the name; a picture for a photo
     // node; a SoundFont or a plugin's state stays raw.
     const kindOf = (reader: string) => binding.session.patch.nodes.get(reader.slice(0, reader.lastIndexOf('.')))?.kind ?? '';
     const wav = /\.wav$/i.test(missing.name) || missing.readers.some((reader) => WAV_KINDS.has(kindOf(reader)));
     const as = wav ? 'wav' : missing.readers.some((reader) => kindOf(reader) === PHOTO_KIND) ? 'picture' : 'raw';
-    const same = await sameBytes(file, missing.hash, as);
-    if (same) {
+    for (const file of files) {
+        // One that cannot be read holds nothing: the next may.
+        const same = await sameBytes(file, missing.hash, as).catch(() => null);
+        if (!same) continue;
         const answer = await binding.session.sendBlob(missing.hash, same);
         await refreshMissing(binding.session);
         return answer.ok
             ? { hash: missing.hash, how: 'supplied', file: file.name }
             : { hash: missing.hash, how: 'refused', file: file.name, why: answer.reasons.join('; ') || 'the engine did not take the bytes' };
     }
+    const file = files[0];
     if (missing.readers.length === 0) return { hash: missing.hash, how: 'refused', file: file.name, why: 'no input reads it, and the file holds other bytes' };
     let replaced = 0;
     for (const reader of missing.readers) {
