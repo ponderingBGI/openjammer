@@ -1354,12 +1354,9 @@ fn open_sound(
     lenient: bool,
     default: &sound::Settings,
 ) -> Result<(Sound, Option<String>), String> {
-    let open = |settings: &sound::Settings, rate: u32| {
-        let mut sound = Sound::open(settings, rate)?;
-        if lenient {
-            sound.start()?;
-        }
-        Ok::<Sound, String>(sound)
+    let open = |settings: &sound::Settings, rate: u32| match lenient {
+        true => Sound::open_started(settings, rate),
+        false => Sound::open(settings, rate),
     };
     match open(settings, rate) {
         Ok(sound) => Ok((sound, None)),
@@ -3647,6 +3644,7 @@ impl Service {
             self.collect_takes();
             self.feed_sounds();
             let plugins = &mut self.player.sandbox.plugins;
+            plugins.rise();
             let stopped: Vec<String> = (plugins.stopped.drain(..))
                 .map(|(node, why)| format!("stopped {node} {}", Const::Text(why)))
                 .chain(plugins.notes.drain(..).map(|note| format!("note {note}")))
@@ -5938,12 +5936,18 @@ impl Service {
         // cannot play at it is opened at its own rate instead, unless the
         // rate is what was asked for.
         settings.rate = Some(asked_rate.unwrap_or(rate));
-        let sink = match crate::sound::open(&settings, rate) {
+        // While nothing is heard the device is tried first, off this thread:
+        // the sound system may be what is stuck.
+        let open = match sound.standing_in() {
+            true => crate::sound::open_tried,
+            false => crate::sound::open,
+        };
+        let sink = match open(&settings, rate) {
             Ok(sink) => sink,
             Err(e) if asked_rate.is_none() && what == "device" => {
                 let mut own = settings.clone();
                 own.rate = None;
-                let sink = crate::sound::open(&own, rate).map_err(|_| vec![e])?;
+                let sink = open(&own, rate).map_err(|_| vec![e])?;
                 settings = own;
                 sink
             }
