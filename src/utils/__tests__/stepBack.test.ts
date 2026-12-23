@@ -56,6 +56,15 @@ describe('stepping back', () => {
         expect(canvasInSight()!.right).toBeGreaterThan(3000);
     });
 
+    it('shows the beginning of what is far larger than the screen, below the cards that were in view', () => {
+        const card = put(100, 60);
+        const made = { x: 0, y: 700, width: 1500, height: 6000 };
+        stepBackFor(made);
+        expect(canvas().zoom).toBeCloseTo(0.4);
+        expect(inView(card)).toBe(true);
+        expect(canvasInSight()!.bottom).toBeGreaterThan(1500);
+    });
+
     it('stays where it is for what is in view, under a hand, and when it would be too far to read', () => {
         put(100, 100);
         const { pan } = canvas();

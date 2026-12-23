@@ -56,8 +56,8 @@ export function stepBackFor(made: CardBox): void {
         x: start(view.left, wide * larger, wanted.left, wanted.right, kept.right),
         y: start(view.top, high * larger, wanted.top, wanted.bottom, kept.bottom),
     };
-    // Too far away to be seen from there either: then nothing moves.
-    const seen = (at: number, size: number, from: number, room: number) => Math.min(at + size, from + room) - Math.max(at, from) > size / 2;
+    // Too far away to be seen from there either: then nothing moves. Of what is larger than the screen, a third of the screen is enough.
+    const seen = (at: number, size: number, from: number, room: number) => Math.min(at + size, from + room) - Math.max(at, from) > Math.min(size / 2, room / 3);
     if (!seen(made.x, made.width, to.x, wide * larger) || !seen(made.y, made.height, to.y, high * larger)) return;
 
     // The corner in sight, on the screen: it stays where it is, and the canvas moves under it.

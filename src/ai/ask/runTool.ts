@@ -151,7 +151,9 @@ async function editPatch(binding: CoreGraphBinding, lines: string, music: readon
         planned = planAll(model, binding.session.insides, claimed, lines, (holder) => placesOnCanvas(holder === (place.inside ?? null) ? place.at : undefined, holder));
         if ('refused' in planned) return null;
         const { renamed, after, lines: ops } = planned;
-        const why = music.length ? whyNoMusic(renameNodes(music, renamed), after, model.kinds, place.inSong ?? chosenInSong()) : null;
+        // A track may play a group that the same edit makes.
+        const kinds = new Map([...model.kinds, ...[...(planned.groups ?? [])].map(([id, { kind }]) => [id, kind] as const)]);
+        const why = music.length ? whyNoMusic(renameNodes(music, renamed), after, kinds, place.inSong ?? chosenInSong()) : null;
         if (why) planned = { refused: why };
         return why || !ops.length ? null : ops;
     }, place.label ?? 'Ask', { quiet: true });

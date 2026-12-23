@@ -516,6 +516,43 @@ fn a_crossfader_goes_from_one_sound_to_the_other_at_equal_power() {
 }
 
 #[test]
+fn a_vocoder_gives_the_synth_the_bands_of_the_voice() {
+    let scratch = Scratch::new("vocoder");
+    let loud = |voice: &str, synth: &str, after: &str| {
+        scratch.probe(&format!(
+            "node voice {voice}\nnode synth {synth}\nnode robot audio.vocoder consonants=0\n\
+             node cut audio.filter {after}\nnode loud audio.envelope release=0.5\nnode look ctl.probe\n\
+             wire voice.audio -> robot.voice\nwire synth.audio -> robot.synth\nwire robot.audio -> cut.audio\n\
+             wire cut.audio -> loud.audio\nwire loud.level -> look.a\n"
+        ))[0]
+    };
+    let (saw, all) = ("audio.saw freq=110 level=0.4", "mode=0 cutoff=20000");
+    let both = loud("audio.saw freq=150 level=0.4", saw, all);
+    assert!((0.1..1.0).contains(&both), "{both}");
+    // Nobody speaks, or nothing plays: silence.
+    assert!(loud("audio.saw level=0", saw, all) < 0.001);
+    assert!(loud("audio.saw level=0.4", "audio.saw level=0", all) < 0.001);
+    // A quiet synth speaks about as loud as a loud one.
+    let quiet = loud(
+        "audio.saw freq=150 level=0.4",
+        "audio.saw freq=110 level=0.1",
+        all,
+    );
+    assert!(quiet > both * 0.6 && quiet < both * 1.1, "{quiet} {both}");
+    // A low voice opens the low bands of the synth, a high one the high bands.
+    let low = |freq: &str| {
+        let voice = format!("audio.sine freq={freq} level=0.5");
+        loud(&voice, saw, "mode=0 cutoff=800") / loud(&voice, saw, "mode=1 cutoff=800")
+    };
+    assert!(
+        low("300") > 3.0 && low("3000") < 0.33,
+        "{} {}",
+        low("300"),
+        low("3000")
+    );
+}
+
+#[test]
 fn a_button_is_pressed_by_a_note_and_by_a_number_that_rises() {
     let scratch = Scratch::new("press");
     // A looper says it records (2) from the first press of `record` on, and plays (3) once it is stopped.
