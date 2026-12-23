@@ -52,7 +52,7 @@ import { buildTempoMap, tickToSample } from '../song/tempoMap';
 import type { Arrangement, ArrangementClip, ArrangementTrack, AudioSource, AutomationLane, ClipFade, FadeShape, Location, LocationKind, MidiSource, Source } from '../song/types';
 import type { CoreAnswer, CoreSession } from './CoreSession';
 import { cloneDoc, EDIT_LINES_AHEAD, emptyDoc, formatNumber, parseConst, quoteText, songOpGroups, splitRef, type CoreConst, type CoreDoc, type CoreNode, type Kind } from './protocol';
-import { TRACK_KIND } from './backstage';
+import { backstage, TRACK_KIND } from './backstage';
 import { firstTransport, isRolling, parseTransportLine, TRANSPORT_KIND, type CoreTransportState, type CoreTransportStatus } from './coreTransport';
 import { COUNTING_IN } from '../song/transportFrame';
 import { useCoreRuntime } from './coreRuntime';
@@ -580,21 +580,34 @@ function freeId(patch: CoreDoc, base: string, taken: Set<string>): string {
 }
 
 /**
- * The instrument the keys play already, for a new track: the track goes into
- * that wire, so it records what is played and plays it back on the same
- * instrument. It is the one `ref` names, or for a patch's first track the
- * first there is. Null when there is no such wire.
+ * Where a new track goes in: before the `notes` input `to` it plays, taking
+ * what plays into it already (`from`, the keys mostly), so it records what is
+ * played and plays it back on the same instrument. That is the instrument
+ * `ref` names, whether something plays it yet or not, or for a patch's first
+ * track the first the keys play. Null when there is none, or a track plays it.
  */
-function playedInstrument(patch: CoreDoc, ref?: string): { from: string; to: string } | null {
-    const named = ref !== undefined && patch.nodes.has(ref);
-    if (!named && [...patch.nodes.values()].some((n) => n.kind === TRACK_KIND)) return null;
+function playedInstrument(patch: CoreDoc, ref?: string, kinds?: ReadonlyMap<string, Kind>): { from?: string; to: string } | null {
+    const named = ref === undefined ? undefined : patch.nodes.get(ref);
+    if (named) {
+        const to = `${ref}.notes`;
+        const from = patch.wires.get(to);
+        if (from) return patch.nodes.get(splitRef(from)[0])?.kind === TRACK_KIND ? null : { from, to };
+        return kinds?.get(named.kind)?.in.some((port) => port.name === 'notes' && port.flow === 'event') ? { to } : null;
+    }
+    if ([...patch.nodes.values()].some((n) => n.kind === TRACK_KIND)) return null;
     for (const [to, from] of patch.wires) {
         const [source, port] = splitRef(from);
-        if (named && splitRef(to)[0] !== ref) continue;
-        if (port !== 'notes' || !INPUT_KINDS.some((kind) => patch.nodes.get(source)?.kind === kind)) continue;
-        return { from, to };
+        if (port === 'notes' && INPUT_KINDS.some((kind) => patch.nodes.get(source)?.kind === kind)) return { from, to };
     }
     return null;
+}
+
+/** Why no new track can play the node `ref`, or null when one can. */
+export function whyNoTrack(patch: CoreDoc, ref: string, kinds: ReadonlyMap<string, Kind>): string | null {
+    const node = patch.nodes.get(ref);
+    if (!node) return `there is no node ${ref} for a track to play`;
+    if (playedInstrument(patch, ref, kinds)) return null;
+    return patch.wires.has(`${ref}.notes`) ? `${ref} is played by a track already` : `${ref} takes no notes: a track plays an instrument, such as audio.voice or audio.drums`;
 }
 
 /**
@@ -606,9 +619,10 @@ function playedInstrument(patch: CoreDoc, ref?: string): { from: string; to: str
  * the patch has none. A track's clock is wired to the transport's beat, so a
  * patch with several transports still compiles. `asked` are tracks already
  * asked for: they are not asked again. A helper never takes a track's id. The
- * first track of a patch takes the instrument the keys play already instead of
- * a voice of its own ({@link playedInstrument}); its mix is on that
- * instrument's own sound, so the speaker's level stays the hand's.
+ * track takes the instrument its `ref` names, and the first of a patch the one
+ * the keys play already, instead of a voice of its own
+ * ({@link playedInstrument}); its mix is on that instrument's own sound, so
+ * the speaker's level stays the hand's.
  */
 export function trackPatchLines(arr: Arrangement, patch: CoreDoc, asked: ReadonlySet<string>, names?: SongNames, kinds?: ReadonlyMap<string, Kind>): { lines: string[]; tracks: string[] } {
     const lines: string[] = [];
@@ -627,17 +641,23 @@ export function trackPatchLines(arr: Arrangement, patch: CoreDoc, asked: Readonl
             const [perBar, unit] = arr.timeSignature ?? [4, 4];
             lines.push(`node ${transport} ${TRANSPORT_KIND} autoplay=0 bpm=${formatNumber(arr.tempoBpm)} per_bar=${int(perBar)} unit=${int(unit)}`);
         }
-        const played = tracks.length === 0 || patch.nodes.has(track.ref) ? playedInstrument(patch, track.ref) : null;
+        const played = tracks.length === 0 || patch.nodes.has(track.ref) ? playedInstrument(patch, track.ref, kinds) : null;
         if (played && !joined.has(played.to)) {
             joined.add(played.to);
             lines.push(
                 `node ${id} ${TRACK_KIND}`,
                 `wire ${transport}.beat -> ${id}.clock`,
-                `wire ${played.from} -> ${id}.input`,
-                `unwire ${played.to}`,
+                ...(played.from ? [`wire ${played.from} -> ${id}.input`, `unwire ${played.to}`] : []),
                 `wire ${id}.notes -> ${played.to}`,
                 ...busLines(patch, id, splitRef(played.to)[0], taken, kinds),
             );
+            // What else the same keys play is played by the track too: it sounds again as it was played.
+            for (const other of played.from ? track.also ?? [] : []) {
+                const to = `${other}.notes`;
+                if (patch.wires.get(to) !== played.from || joined.has(to)) continue;
+                joined.add(to);
+                lines.push(`unwire ${to}`, `wire ${id}.notes -> ${to}`, ...busLines(patch, id, other, taken, kinds));
+            }
             tracks.push(id);
             continue;
         }
@@ -695,6 +715,13 @@ export function untrackLines(patch: CoreDoc, id: string): string[] {
         if (before && before !== from) lines.push(`wire ${before} -> ${to}`);
     }
     return lines;
+}
+
+/** The ops that take away the transport the tracks `gone` were the last to listen to, which would come out on the canvas now. One that has a place there stays. */
+export function idleTransportLines(patch: CoreDoc, layout: CoreDoc, gone: ReadonlySet<string>): string[] {
+    const hidden = backstage(patch);
+    const heard = new Set([...patch.wires].filter(([to]) => !gone.has(splitRef(to)[0])).map(([, from]) => splitRef(from)[0]));
+    return [...patch.nodes].flatMap(([id, { kind }]) => (kind === TRANSPORT_KIND && hidden.has(id) && !heard.has(id) && !layout.nodes.has(id) ? [`del ${id}`] : []));
 }
 
 // ---- recording ----------------------------------------------------------------------
@@ -1143,7 +1170,7 @@ export function attachCoreSong(session: CoreSession): () => void {
         const gone = (before?.tracks ?? []).map((track) => track.id ?? track.ref).filter((id) => !stay.has(id)).map((id) => songId(id, names));
         if (gone.length) {
             for (const id of gone) asked.delete(id);
-            patchEdit(() => gone.flatMap((id) => untrackLines(session.patch, id)));
+            patchEdit(() => [...gone.flatMap((id) => untrackLines(session.patch, id)), ...idleTransportLines(session.patch, session.layout, new Set(gone))]);
         }
         const made = trackPatchLines(arr, session.patch, asked, names, session.kinds);
         for (const id of made.tracks) asked.add(id);
@@ -1572,6 +1599,8 @@ export function attachCoreSong(session: CoreSession): () => void {
         }),
         session.on('op', (op, _line, echoOfEdit) => {
             if (op.op === 'node' || op.op === 'del' || op.op === 'kind') positionDue = true;
+            // The next transport was told no loop yet.
+            if (op.op === 'del' && !transportNode()) loopSent = null;
             if (op.op === 'wire' || op.op === 'unwire' || op.op === 'del' || op.op === 'node' || op.op === 'kind') wiringDue = true;
             patchOps.op(echoOfEdit);
         }),

@@ -96,7 +96,7 @@ describe.skipIf(SKIP)('the graph store on a served patch', () => {
     });
 
     it('adds a node, connects it and sets a value, each written to the patch file', async () => {
-        const id = store().addNode('effect', { x: 600, y: 80 }, null, { effectType: 'filter' });
+        const id = await binding.addKind('audio.filter', { x: 600, y: 80 });
         expect(id).toBe('filter');
         await settle();
         expect(patch().nodes.get('filter')!.kind).toBe('audio.filter');
@@ -111,10 +111,10 @@ describe.skipIf(SKIP)('the graph store on a served patch', () => {
         expect(patch().wires.get('filter.audio')).toBe('osc.audio');
         expect(store().connections.get('filter.audio')!.type).toBe('audio');
 
-        store().updateNodeData('filter', { params: { frequency: 800, q: 0.707 } });
+        store().updateNodeData('filter', { cutoff: 800 });
         await settle();
         expect(patch().nodes.get('filter')!.sets.get('cutoff')).toBe('800');
-        expect(store().nodes.get('filter')!.data).toMatchObject({ params: { frequency: 800 } });
+        expect(store().nodes.get('filter')!.data).toMatchObject({ cutoff: 800 });
         expect(useHistoryStore.getState().entries).toHaveLength(3);
     });
 
@@ -180,20 +180,6 @@ describe.skipIf(SKIP)('the graph store on a served patch', () => {
         await settle();
         expect(patch().wires.get('filter.audio')).toBe('osc.audio');
         expect(patch().nodes.get('filter')!.sets.get('cutoff')).toBe('800');
-    });
-
-    it('swaps the effect type as one edit that keeps the node, its wire and its place', async () => {
-        store().updateNodeData('filter', { effectType: 'delay', params: { time: 0.3, feedback: 0.4, mix: 0.3 } });
-        await settle();
-        expect(patch().nodes.get('filter')!.kind).toBe('audio.delay');
-        expect(patch().nodes.get('filter')!.sets.get('time')).toBe('0.3');
-        expect(patch().wires.get('filter.audio')).toBe('osc.audio');
-        expect(store().nodes.get('filter')!.data).toMatchObject({ effectType: 'delay' });
-        useHistoryStore.getState().undo();
-        await settle();
-        expect(patch().nodes.get('filter')!.kind).toBe('audio.filter');
-        expect(patch().nodes.get('filter')!.sets.get('cutoff')).toBe('800');
-        expect(patch().wires.get('filter.audio')).toBe('osc.audio');
     });
 
     it('says why the engine refused, and leaves the file as it was', async () => {
@@ -310,7 +296,7 @@ describe.skipIf(SKIP)('the graph store on a served patch', () => {
 
     it('drags an effect\'s output to the speaker: the effect feeds it, and its own input cable stays', async () => {
         // audio.filter hears `audio` and makes `audio`, and already has a cable in.
-        const fx = store().addNode('effect', { x: 600, y: 1500 }, null, { effectType: 'filter' });
+        const fx = (await binding.addKind('audio.filter', { x: 600, y: 1500 }))!;
         await settle();
         store().addConnection('osc', 'audio', fx, 'audio');
         await settle();
@@ -323,9 +309,11 @@ describe.skipIf(SKIP)('the graph store on a served patch', () => {
         expect(completeConnectionAt(store().nodes.get('out')!, 'audio').ok).toBe(true);
         await settle();
 
-        expect(patch().wires.get('out.audio')).toBe(`${fx}.audio`);
+        // It adds to what else the speaker plays, and what it hears itself is not played beside it.
+        const played = [...store().connections.values()].filter((wire) => wire.targetNodeId === 'out' && wire.targetPortId === 'audio');
+        expect(played.at(-1)).toMatchObject({ sourceNodeId: fx, sourcePortId: output.id });
+        expect(played.map((wire) => wire.sourceNodeId)).not.toContain('osc');
         expect(patch().wires.get(`${fx}.audio`)).toBe('osc.audio');
-        expect(store().connections.get('out.audio')).toMatchObject({ sourceNodeId: fx, sourcePortId: output.id });
     });
 
     it('gives two keyboards added before the engine answers two numbers', async () => {
@@ -350,10 +338,18 @@ describe.skipIf(SKIP)('the graph store on a served patch', () => {
         expect(patch().wires.get('out.audio')).toBe(`${second}.audio`);
         // Each stands between the two it joins, which make room for it.
         const x = (id: string) => store().nodes.get(id)!.position.x;
-        const source = from!.split('.')[0]!;
-        const order = [source, first!, second!, 'out'].map(x);
-        expect(order).toEqual([...order].sort((a, b) => a - b));
-        expect(new Set(order).size).toBe(4);
+        const inOrder = (...ids: string[]) => {
+            const order = ids.map(x);
+            expect(order).toEqual([...order].sort((a, b) => a - b));
+            expect(new Set(order).size).toBe(ids.length);
+        };
+        inOrder(first!, second!, 'out');
+        // What comes first is several sounds that add up: one of their cables takes an effect as well.
+        const cable = [...store().connections.values()].find((wire) => wire.targetNodeId === first && wire.type === 'audio')!;
+        expect(patch().wires.get(`${first}.audio`)).not.toMatch(new RegExp(`^${cable.sourceNodeId}\\.`));
+        const third = await binding.insertKind('audio.lowpass', cable.id);
+        expect(patch().wires.get(cable.id)).toBe(`${third}.audio`);
+        inOrder(cable.sourceNodeId, third!, first!, second!, 'out');
     });
 
     it('adds an effect in sight while a lead of a group\'s panel is chosen, which has no wire to go on', async () => {

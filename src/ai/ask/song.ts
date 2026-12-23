@@ -6,7 +6,11 @@
 
 import type { CoreGraphBinding } from '../../core/coreGraph';
 import { CORE_SONG_LACKS } from '../../core/coreSongNotes';
+import { whyNoTrack } from '../../core/coreSong';
+import { songEditsSent } from '../../core/coreSongQueue';
 import { firstTransport } from '../../core/coreTransport';
+import type { CoreDoc, Kind } from '../../core/protocol';
+import type { ChosenInSong } from '../../song/chosen';
 import type { Arrangement } from '../../song/types';
 import { useArrangementStore } from '../../store/arrangementStore';
 import { useHistoryStore } from '../../store/historyStore';
@@ -46,6 +50,7 @@ import { useEditingContextStore, type GridUnit } from '../../store/editingContex
 import { copySelection, cutSelection, duplicateSelectedRange, paste } from '../../song/editingActions';
 import { useClipboardStore } from '../../store/clipboardStore';
 import { timebase } from '../../song/time';
+import { planMusic, type MusicOp, type PlannedMusic, type Players } from './music';
 import type { Found } from './runTool';
 
 /** Fill any missing stable id on a verb's ADDED entity (and nested notes), so the
@@ -64,7 +69,7 @@ function withMintedIds(verb: Verb, mint: (prefix: string) => string): Verb {
         (clip.id ? clip : { ...clip, id: mint('clip') }) as T;
     switch (verb.kind) {
         case 'addTrack':
-            return verb.track.id ? verb : { ...verb, track: { ...verb.track, id: mint('track') } };
+            return { ...verb, track: { ...verb.track, id: verb.track.id || mint('track'), clips: verb.track.clips ?? [] } };
         case 'addSource':
             return { ...verb, source: sourceWithIds(verb.source) };
         case 'addClip':
@@ -138,20 +143,69 @@ export function editSong(binding: CoreGraphBinding, args: { verbs?: Verb[]; ops?
     if (!verbs.length && !ops.length) return { ok: false, summary: 'edit_song: there are no verbs and no ops in it.' };
     const refused = notHeld(verbs);
     if (refused) return { ok: false, summary: `edit_song: nothing was applied: ${refused}` };
+    return inSong(binding, 'Edit the song', () => (ops.length ? applyOps(ops) : applyVerbList(verbs)));
+}
+
+/** Why the music of an edit cannot be written on the patch `after` it, or null. */
+export function whyNoMusic(ops: readonly MusicOp[], after: CoreDoc, kinds: ReadonlyMap<string, Kind>, chosen?: ChosenInSong): string | null {
+    let n = 0;
+    const plan = planMusic(useArrangementStore.getState().arrangement ?? EMPTY_SONG, ops, playersOf(after, kinds, chosen), (prefix) => `${prefix}-planned-${++n}`);
+    return 'refused' in plan ? plan.refused : null;
+}
+
+const playersOf = (patch: CoreDoc, kinds: ReadonlyMap<string, Kind>, chosen?: ChosenInSong): Players => ({ chosen, whyNot: (node) => whyNoTrack(patch, node, kinds), taken: (id) => patch.nodes.has(id) });
+
+/** Change the song by the lines of `music.ts`: all of them, or none. Done when the engine has it. */
+export async function writeMusic(binding: CoreGraphBinding, ops: readonly MusicOp[], label: string, chosen?: ChosenInSong): Promise<Found> {
+    const { patch, kinds } = binding.model();
+    const store = useArrangementStore.getState();
+    let plan: ReturnType<typeof planMusic> = { refused: '' };
+    const written = inSong(binding, label, () => {
+        plan = planMusic(useArrangementStore.getState().arrangement!, ops, playersOf(patch, kinds, chosen), store.mintId);
+        if ('refused' in plan) return { ok: false, summary: plan.refused };
+        const queued = plan.verbs.length > 0 && store.apply(plan.verbs).status === 'queued';
+        if (plan.loop !== undefined) store.setLoopEnabled(plan.loop);
+        return { ok: true, summary: [queued ? 'The music comes once they let go of what they are dragging.' : '', ...plan.said].filter(Boolean).join(' ') };
+    });
+    if (!written.ok || 'refused' in plan) return written;
+    const { then, click } = plan as PlannedMusic;
+    if (then && 'play' in then) {
+        if (then.play && then.from !== undefined) store.seek(then.from);
+        if (then.play) store.play();
+        else store.stop();
+    }
+    // The next edit, and the next look, find the tracks in the patch; so do the click and the record.
+    let refused = await songEditsSent();
+    if (!refused.length && click !== undefined) store.setClick(click);
+    if (!refused.length && then && 'record' in then) {
+        const armed = store.armTrack(then.record, true);
+        refused = armed.ok ? await songEditsSent() : [armed.message ?? 'the track could not be armed'];
+        if (!refused.length) {
+            store.setCountIn(then.countIn);
+            await store.record();
+            const { recordError } = useArrangementStore.getState();
+            if (recordError) refused = [recordError];
+        }
+    }
+    return refused.length ? { ok: false, summary: `the engine did not take all of it: ${refused.join('; ')}` } : written;
+}
+
+/** Do something to the song as one step of the person's undo, on a new song when there is none. */
+function inSong(binding: CoreGraphBinding, label: string, edit: () => Found): Found {
     const starting = !useArrangementStore.getState().arrangement;
     // Inside a step someone else holds open, the song joins that step instead.
-    const ownStep = starting && !useHistoryStore.getState().open;
+    const ownStep = !useHistoryStore.getState().open;
+    if (ownStep) useHistoryStore.getState().begin(label, 'arrangement');
     if (starting) {
         // At the transport's tempo: a song at another would move the transport.
         const transport = firstTransport(binding.session.patch);
         const bpm = Number(transport ? binding.session.patch.nodes.get(transport)?.sets.get('bpm') : undefined);
         // The person's history stays: the new song and the edit are one step of it, which Ctrl+Z takes back whole.
-        if (ownStep) useHistoryStore.getState().begin('Edit the song', 'arrangement');
         useArrangementStore.getState().setArrangement({ ...EMPTY_SONG, tempoBpm: Number.isFinite(bpm) && bpm > 0 ? bpm : EMPTY_SONG.tempoBpm }, { history: 'record' });
     }
     let result: Found | null = null;
     try {
-        result = ops.length ? applyOps(ops) : applyVerbList(verbs);
+        result = edit();
         return result;
     } finally {
         // An edit that did not apply takes the new song away again.
@@ -160,6 +214,12 @@ export function editSong(binding: CoreGraphBinding, args: { verbs?: Verb[]; ops?
             else useHistoryStore.getState().abort();
         }
     }
+}
+
+/** What went wrong in words: a step of the wrong shape breaks in the middle of the song's own code. */
+function whyNot(error: unknown): string {
+    if (error instanceof TypeError) return 'a step lacks something it needs, or has it under another name; notes, tracks, tempo and loops are written with `edit`';
+    return error instanceof Error ? error.message : String(error);
 }
 
 function applyOps(ops: TimelineOp[]): Found {
@@ -241,7 +301,7 @@ function applyOps(ops: TimelineOp[]): Found {
             selectedNoteIds = result.selectedNoteIds ?? selectedNoteIds;
         }
     } catch (error) {
-        return { ok: false, summary: `edit_song failed: ${error instanceof Error ? error.message : String(error)}` };
+        return { ok: false, summary: `edit_song failed: ${whyNot(error)}` };
     }
     const application = verbs.length ? store.apply(verbs) : { status: 'applied' as const };
     if (selectedClipIds) useEditingContextStore.getState().setSelection('arrangement', { clipIds: selectedClipIds });
@@ -260,8 +320,8 @@ function applyVerbList(verbs: Verb[]): Found {
     if (!s.arrangement) {
         return { ok: false, summary: 'No song is open on the timeline to edit.' };
     }
-    const minted = verbs.map((v) => withMintedIds(v, s.mintId));
     try {
+        const minted = verbs.map((v) => withMintedIds(v, s.mintId));
         // One store.apply = one command-log entry = one Ctrl+Z (atomic: a bad
         // verb throws inside applyVerbs BEFORE any state commits, so the edit is
         // all-or-nothing).
@@ -269,17 +329,17 @@ function applyVerbList(verbs: Verb[]): Found {
         if (application.status === 'queued') {
             return {
                 ok: true,
-                    summary: `Queued ${minted.length} timeline edit(s); they will land when the person lets go of what they are dragging.`,
+                    summary: `Queued ${verbs.length} timeline edit(s); they will land when the person lets go of what they are dragging.`,
             };
         }
     } catch (err) {
         return {
             ok: false,
-            summary: `edit_song failed: ${err instanceof Error ? err.message : String(err)}`,
+            summary: `edit_song failed: ${whyNot(err)}`,
         };
     }
     return {
         ok: true,
-        summary: `Applied ${minted.length} timeline edit(s).`,
+        summary: `Applied ${verbs.length} timeline edit(s).`,
     };
 }

@@ -11,6 +11,7 @@
 
 import type { Action, ActionCtx } from '../store/commandRegistry';
 import { REPLACED_KINDS } from './corePictures';
+import { JOINT_KINDS } from './joins';
 import { kindTitle } from './projection';
 import type { Kind } from './protocol';
 
@@ -65,7 +66,8 @@ const shipped = (kind: Kind) => Boolean(kind.comfyui && !kind.comfyui.file);
  * menu: choosing it adds it.
  */
 export function kindActions(kinds: Iterable<Kind>, add: (kind: string, ctx?: ActionCtx) => void, on: (kind: Kind) => boolean = () => true): Action[] {
-    const sorted = [...kinds].filter(({ id }) => !REPLACED_KINDS.has(id)).sort((a, b) => rank(a.id) - rank(b.id) || kindGroup(a.id).localeCompare(kindGroup(b.id)) || kindTitle(a).localeCompare(kindTitle(b)));
+    // Two cables in one socket add up by themselves: what does it is no card to pick.
+    const sorted = [...kinds].filter(({ id }) => !JOINT_KINDS.has(id) && !REPLACED_KINDS.has(id)).sort((a, b) => rank(a.id) - rank(b.id) || kindGroup(a.id).localeCompare(kindGroup(b.id)) || kindTitle(a).localeCompare(kindTitle(b)));
     return sorted.map((kind): Action => {
         const group = kindGroup(kind.id);
         return {

@@ -19,7 +19,7 @@ import { releaseChromeFocus } from './chromeFocus';
 import { CollabControl } from '../Collab/CollabControl';
 import { useHistoryStore } from '../../store/historyStore';
 import { useGraphStore } from '../../store/graphStore';
-import { resolveNodeDefinition } from '../../engine/registry';
+import { nodeName } from '../../engine/registry';
 import { describeHistoryEntry } from '../../a11y/historyPhrase';
 import { useOnlineStatus } from '../../hooks/usePWA';
 import { HINTS } from '../../hints';
@@ -54,9 +54,9 @@ const SettingsGlyph = () => (
 );
 
 /** The words on a node's card, for the sentence in an undo tooltip. */
-function nodeName(nodeId: string): string | undefined {
+function nameOf(nodeId: string): string | undefined {
     const node = useGraphStore.getState().nodes.get(nodeId);
-    return node ? resolveNodeDefinition(node).name : undefined;
+    return node && nodeName(node);
 }
 
 export function Topbar() {
@@ -70,8 +70,8 @@ export function Topbar() {
     // player to remember; "Undo Install beat rig" tells them.
     const undoEntry = useHistoryStore((state) => state.entries[state.cursor - 1]);
     const redoEntry = useHistoryStore((state) => state.entries[state.cursor]);
-    const undoLabel = undoEntry ? `Undo ${describeHistoryEntry(undoEntry, nodeName).name}` : 'Undo';
-    const redoLabel = redoEntry ? `Redo ${describeHistoryEntry(redoEntry, nodeName).name}` : 'Redo';
+    const undoLabel = undoEntry ? `Undo ${describeHistoryEntry(undoEntry, nameOf).name}` : 'Undo';
+    const redoLabel = redoEntry ? `Redo ${describeHistoryEntry(redoEntry, nameOf).name}` : 'Redo';
     const isOnline = useOnlineStatus();
     /*
      * The sentence that matters most to a performer on a stage with no Wi-Fi —

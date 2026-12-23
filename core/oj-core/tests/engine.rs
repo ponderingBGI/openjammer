@@ -998,6 +998,7 @@ fn wide_kinds() -> Kinds {
         "kind wide\nin value value default=1 min=0 max=10\nout audio stream formats=2",
         "kind either\nin audio stream formats=2,1\nout audio stream formats=as:audio",
         "kind both\nin value value default=1\nout audio stream formats=1,2",
+        "kind sum\nin a stream formats=1,2\nin b stream formats=1,2\nout audio stream formats=as:a,b",
         "kind takes2\nin audio stream formats=stereo",
         "kind takes4\nin audio stream formats=4",
         "kind to1\nconverts audio 2 -> 1\nin audio stream formats=2\nout audio stream",
@@ -1041,6 +1042,25 @@ fn a_wire_carries_the_first_format_its_ends_share() {
         ["b.audio -> c.audio: 2 channels"]
     );
 
+    // What follows two inputs is as wide as the wider of them, wired or not.
+    for (a, b, sum) in [("a", "a", 2), ("c", "a", 2), ("a", "c", 2), ("c", "c", 1)] {
+        let text = format!("node a wide\nnode c const\nnode s sum\nnode d either\nwire {a}.audio -> s.a\nwire {b}.audio -> s.b\nwire s.audio -> d.audio");
+        let last = carried(&text).pop().unwrap();
+        assert!(
+            last.starts_with(&format!("s.audio -> d.audio: {sum} channel")),
+            "{a} and {b}: {last}"
+        );
+    }
+    assert_eq!(
+        carried(
+            "node a wide\nnode s sum\nnode d either\nwire a.audio -> s.b\nwire s.audio -> d.audio"
+        ),
+        [
+            "a.audio -> s.b: 2 channels",
+            "s.audio -> d.audio: 2 channels"
+        ]
+    );
+
     // Ends that share no format get a converter between them, under a name
     // no patch can write.
     let with = program("node a wide\nnode m meter\nnode c takes2\nwire a.audio -> m.audio\nwire a.audio -> c.audio");
@@ -1067,6 +1087,8 @@ fn a_wire_carries_the_first_format_its_ends_share() {
         "kind k\nin a stream formats=as:b",
         "kind k\nin a value\nout b stream formats=as:a",
         "kind k\nout b stream formats=as:gone",
+        "kind k\nin a stream\nout b stream formats=as:a,gone",
+        "kind k\nin a stream\nout b stream formats=as:a,",
         "kind k\nin a value picture formats=rgb9",
         "kind k\nconverts audio 1 -> 1\nin a stream\nout b stream",
         "kind k\nconverts audio 1 -> 2\nin a stream\nout b stream",

@@ -41,6 +41,7 @@ import { readWav } from './coreSamples';
 import { CLIP_GAIN_MAX, songFromArrangement, songOps, TRACK_KIND } from './coreSong';
 import { songId } from './coreSongNotes';
 import { FACE_TABLE } from './faces';
+import { OLD_EFFECTS } from './oldEffects';
 import { emptyDoc, formatNumber, parseConst, quoteText, type CoreDoc, type Kind, type KindPort } from './protocol';
 
 /** One node of an old project, as `importOld.ts` reads it. */
@@ -963,10 +964,11 @@ function mapLane(lane: AutomationLane, ctx: SongContext, own?: SongNewNode): Map
     if (!decl) return `it moved parameter ${lane.param} of ${spec.type}, which that node does not have`;
     // A group plays as the nodes inside it: its own inputs are no lane's to move (`laneTrouble`).
     if (ctx.kinds.get(node.kind)?.patch) return `${node.id} is a group, and a lane cannot move an input of a group yet`;
-    const entry = FACE_TABLE.find((item) => item.kind === node.kind && item.type === spec.type);
-    const binding = entry?.bind.find((item) => !item.boolean && item.path[item.path.length - 1] === decl.name);
-    const input: KindPort | undefined = binding ? ctx.kinds.get(node.kind)?.in.find((p) => p.name === binding.port && p.flow === 'value' && p.type === 'number') : undefined;
-    if (!binding || !input) return `${node.id} (${node.kind}) has no input that is the old ${decl.name} in the same units, so the lane is not put on another`;
+    const port = spec.type === 'effect'
+        ? Object.values(OLD_EFFECTS).find((effect) => effect.kind === node.kind)?.ports[decl.name]
+        : FACE_TABLE.find((item) => item.kind === node.kind && item.type === spec.type)?.bind.find((item) => !item.boolean && item.path[item.path.length - 1] === decl.name)?.port;
+    const input: KindPort | undefined = port ? ctx.kinds.get(node.kind)?.in.find((p) => p.name === port && p.flow === 'value' && p.type === 'number') : undefined;
+    if (!input) return `${node.id} (${node.kind}) has no input that is the old ${decl.name} in the same units, so the lane is not put on another`;
     const target = `${node.id}.${input.name}`;
     if (ctx.wires.has(target)) return `${target} is wired, and a wire wins over a lane on the core`;
     return { target, ref: () => target, clamp: [input.min ?? -Infinity, input.max ?? Infinity] };

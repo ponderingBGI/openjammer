@@ -20,6 +20,7 @@ import type { Action, Command } from "../../store/commandRegistry";
 import { useTrackLaneViewStore } from "../../store/trackLaneViewStore";
 import { quantizeChosenNotes, toggleDrumRows, toggleStepEntry } from "../PianoRoll/actions";
 import { requestNewProject } from "../Shell/newProjectDialog";
+import { loadAskWork } from "../../ai/ask/loadWork";
 import { openAsk } from "./openAsk";
 
 /**
@@ -92,6 +93,13 @@ function buildAppCommands(): Array<Command | Action> {
       targets: ["global"],
       surfaces: ["palette"],
       run: () => window.dispatchEvent(new CustomEvent("openjammer:export-song")),
+    },
+    {
+      id: "canvas.tidy",
+      title: "Tidy up",
+      group: "Canvas",
+      keywords: ["tidy", "clean up", "arrange", "align", "layout", "sort", "order"],
+      run: () => void loadAskWork().then(({ runAskTool }) => runAskTool("edit", { lines: "tidy" }, { label: "Tidy up" })),
     },
     {
       id: "app.settings.toggle",

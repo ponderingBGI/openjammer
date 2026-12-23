@@ -1,4 +1,4 @@
 kind audio.mix
-in  a      stream
-in  b      stream
-out audio  stream
+in  a      stream formats=1,2
+in  b      stream formats=1,2
+out audio  stream formats=as:a,b

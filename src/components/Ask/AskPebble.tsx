@@ -2,7 +2,8 @@
  * The assistant as a thing on the canvas: a pebble with a string in it, at
  * rest in the corner. A press opens it, and it listens for as long as it is
  * held. Pulled out and let go over a node, it
- * asks about that node; let go anywhere, it springs back.
+ * asks about that node; let go anywhere, it springs back. Under the pointer it
+ * opens a little and says one thing somebody could ask, another each time.
  */
 
 import { Hint } from '@openjammer/oj-ui';
@@ -19,6 +20,9 @@ const PULL = 6;
 /** In the hand it is close behind; let go, it swings past its place and comes back. */
 const IN_HAND = { response: 0.17, damping: 0.83 };
 const THROWN = { response: 0.39, damping: 0.53 };
+
+/** What it says somebody could ask. */
+const SAYS = ['make a slow beat', 'a warm bass', 'a sad chord loop', 'record what I play', 'let me hear myself sing'];
 
 interface AskPebbleProps {
     /** Hidden while the field that grew out of it is open. */
@@ -41,6 +45,8 @@ export function AskPebble({ open, keys, onPress, onHold, onDrop, onPull }: AskPe
     const held = useRef<{ x: number; y: number; as: 'press' | 'pull' | 'hold'; timer: ReturnType<typeof setTimeout> } | null>(null);
     const notAPress = useRef(false);
     const [plucked, setPlucked] = useState(0);
+    const [says, setSays] = useState(-1);
+    const [pulled, setPulled] = useState(false);
     useEffect(() => {
         const draw = () => {
             const speed = Math.min(0.22, Math.hypot(pull.x.velocity, pull.y.velocity) / 9000);
@@ -84,6 +90,7 @@ export function AskPebble({ open, keys, onPress, onHold, onDrop, onPull }: AskPe
         const y = event.clientY - from.y;
         if (from.as === 'press' && Math.hypot(x, y) < PULL) return;
         from.as = 'pull';
+        setPulled(true);
         clearTimeout(from.timer);
         send(x, y, IN_HAND);
         onPull({ x: event.clientX, y: event.clientY });
@@ -98,6 +105,7 @@ export function AskPebble({ open, keys, onPress, onHold, onDrop, onPull }: AskPe
         setTimeout(() => (notAPress.current = false), 0);
         if (from.as === 'hold') return onHold(null);
         onPull(null);
+        setPulled(false);
         if (dropped) onDrop({ x: event.clientX, y: event.clientY });
         send(0, 0, THROWN);
         setPlucked((n) => n + 1);
@@ -110,17 +118,22 @@ export function AskPebble({ open, keys, onPress, onHold, onDrop, onPull }: AskPe
             type="button"
             className="ask-pebble"
             data-open={open}
+            data-pulled={pulled}
             aria-label="Ask"
-            style={{ left: rest.x, top: rest.y, width: rest.width, height: rest.height }}
+            style={{ left: rest.x, top: rest.y, minWidth: rest.width, height: rest.height }}
             onPointerDown={onPointerDown}
             onPointerMove={onPointerMove}
             onPointerUp={(event) => letGo(event, true)}
             onPointerCancel={(event) => letGo(event, false)}
-            onPointerEnter={() => setPlucked((n) => n + 1)}
+            onPointerEnter={() => {
+                setPlucked((n) => n + 1);
+                setSays((n) => (n + 1) % SAYS.length);
+            }}
             onContextMenu={(event) => event.preventDefault()}
             onClick={() => !notAPress.current && onPress(here())}
         >
-            <Strand mood="still" pluck={plucked} width={26} height={22} />
+            <span className="ask-pebble__string" style={{ width: rest.width }}><Strand mood="still" pluck={plucked} width={26} height={22} /></span>
+            <span className="ask-pebble__says" aria-hidden="true"><span>{SAYS[says]}</span></span>
         </button>
         </Hint>
     );

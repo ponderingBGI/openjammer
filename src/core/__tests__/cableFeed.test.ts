@@ -5,7 +5,7 @@ import { cableFeed, readCable } from '../cableFeed';
 import { useCoreRuntime } from '../coreRuntime';
 import { CoreValueHub } from '../coreValues';
 import { CORE_KIND_KEY } from '../nodeKeys';
-import type { Kind } from '../protocol';
+import { docFromLines, type Kind } from '../protocol';
 import shipped from './fixtures/kinds.json';
 
 const kinds = new Map((shipped as Kind[]).map((kind) => [kind.id, kind]));
@@ -17,6 +17,7 @@ function running() {
     let hear: (ref: string) => void = () => {};
     const session = {
         kinds, values,
+        patch: docFromLines(['node osc audio.sine', 'node saw audio.saw', 'node mix audio.mix', 'wire osc.audio -> mix.a', 'wire saw.audio -> mix.b', 'wire mix.audio -> g.in']),
         on: (_: string, listener: (ref: string) => void) => { hear = listener; return () => {}; },
         watch: async (ref: string) => { watched.add(ref); return { ok: true }; },
         unwatch: async (ref: string) => { watched.delete(ref); return { ok: true }; },
@@ -61,6 +62,14 @@ describe('what the output behind a cable says', () => {
         const outside = cableFeed(nodes, wires, { sourceNodeId: 'osc', sourcePortId: 'audio' });
         expect(cableFeed(nodes, wires, { sourceNodeId: 'g/h/:inputs', sourcePortId: 'deep' })).toBe(outside);
         expect(cableFeed(nodes, wires, { sourceNodeId: 'g/:inputs', sourcePortId: 'unwired' })).toBeNull();
+    });
+
+    it('is the sum where two cables add up in the input of a group', () => {
+        const engine = running();
+        const nodes = new Map([node('osc', 'audio.sine'), node('saw', 'audio.saw')]);
+        const wires = new Map([wire('osc', 'audio', 'g', 'in'), ['mix.b', wire('saw', 'audio', 'g', 'in')[1]] as [string, Connection]]);
+        cableFeed(nodes, wires, { sourceNodeId: 'g/:inputs', sourcePortId: 'in' })!.subscribe(() => {});
+        expect(engine.watched).toEqual(new Set(['mix.audio']));
     });
 
     it('is nothing without an engine, or for an output the engine does not know', () => {

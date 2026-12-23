@@ -118,8 +118,8 @@ describe('what is played', () => {
     });
 
     it('is not kept twice while an armed track records it, and another keyboard still is', () => {
-        const [id, input] = wire('keys', songId('track-1'));
-        useGraphStore.setState((state) => ({ connections: new Map(state.connections).set(id.replace(/notes$/, 'input'), input) }));
+        const [id, played] = wire('keys', 'synth');
+        useGraphStore.setState((state) => ({ connections: new Map(state.connections).set(id, { ...played, track: songId('track-1') }) }));
         useArrangementStore.setState({ isRecording: true, armedTrackIds: ['track-1'] });
         play('keys', 60);
         expect(useInk.getState().phrases).toHaveLength(0);
