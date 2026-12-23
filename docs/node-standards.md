@@ -27,6 +27,7 @@ So good ports make a good card. Give each input a range, a unit and a default th
 | a panel above the dials (a keyboard, a list of takes) | `LIVE_FACES` in `src/core/liveFaces.ts`, drawn in `CoreLiveFaces.tsx` |
 | to fold away inputs that are seldom turned | `FOLDED_INPUTS` in the same file |
 | a picture of a note of an instrument, or of what an effect does to the sound, with beads to turn it by | a `Drawing` in `src/components/Nodes/drawn/` (`note.ts`, `effects.ts`), and the inputs its beads turn in `PICTURED_INPUTS` (`src/core/liveFaces.ts`) |
+| something that is drawn in by hand, as a sequencer's steps are | a component of its own in `drawn/` (`StepGrid.tsx`, its arithmetic in `steps.ts`), one gesture one undo, each part a `slider` for the keyboard |
 | something that is played where it stands, as the drum kit is | `pressKey` and `releaseKey` with the node's own id (`src/core/coreKeys.ts`): the engine takes a note straight to an instrument. `useStruck` (`src/core/useStruck.ts`) says what anything else plays on it |
 | one of the older hand-made faces (multiplier, speaker) | a row in `FACE_TABLE`, `src/core/faces.ts` |
 

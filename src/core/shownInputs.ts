@@ -8,7 +8,7 @@
  * Outputs have the same rule in `shownOutputs.ts` (`OUTPUTS_WHEN_WIRED`).
  */
 
-import { LOOPER_LAYERS, looperMute } from './liveFaces';
+import { LOOPER_LAYERS, looperMute, STEPS_CLOCK } from './liveFaces';
 import { generatorOf, generatorShowsInput } from './corePictures';
 import type { Kind } from './protocol';
 
@@ -20,6 +20,8 @@ const HIDDEN: Readonly<Record<string, readonly string[]>> = {
     'audio.voice': ['family'],
     // Record and Stop fire start and stop; the gate is there to be wired.
     'audio.recorder': ['start', 'stop', 'gate'],
+    // It follows the song with no wire.
+    'note.steps': STEPS_CLOCK,
     // In a page the browser chooses what is heard.
     'audio.in': ['channel'],
     // A Photo's file is dropped, pasted or chosen on its picture.

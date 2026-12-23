@@ -55,6 +55,7 @@ import { isCropped, type Crop } from '../../core/sampleCrop';
 import { PictureOutPanel } from './CorePicture';
 import { DrumKit } from './drawn/DrumKit';
 import { LoopRing } from './drawn/LoopRing';
+import { StepGrid } from './drawn/StepGrid';
 import { SoundPicture, FilterModes } from './drawn/SoundPicture';
 import { VideoInPanel, VideoOutPanel } from './CoreVideo';
 import './RecorderNode.css';
@@ -572,6 +573,8 @@ export function CoreLivePanel({ kind, node, plugin = false, socket, sockets }: {
             return <div className="core-voice"><SoundPicture node={node} kind={kind} /><VoicesPanel node={node} kind={kind} /></div>;
         case 'audio.drums':
             return <DrumKit node={node} />;
+        case 'note.steps':
+            return <StepGrid node={node} />;
         case 'audio.sampler':
             return <SamplerPanel node={node}><VoicesPanel node={node} kind={kind} /></SamplerPanel>;
         case 'audio.voice':

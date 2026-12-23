@@ -25,6 +25,7 @@ export const LIVE_FACES: Readonly<Record<string, LiveFace>> = {
     'audio.soundfont': { extraHeight: 80 },
     'audio.string': { extraHeight: 116, width: 258 },
     'audio.drums': { extraHeight: 188, width: 298 },
+    'note.steps': { extraHeight: 190, width: 302 },
     'audio.sample': { extraHeight: 104, width: 240 },
     'audio.in': { extraHeight: 170, width: 220 },
     'audio.recorder': { extraHeight: 190, width: 220 },
@@ -70,6 +71,12 @@ export const LOOPER_LAYERS = 8;
 /** The input that mutes layer `n` (from 1) of an `audio.looper`. */
 export const looperMute = (n: number) => `mute${n}`;
 
+/** The input that holds the key of step `n` (from 1) of a `note.steps`. */
+export const stepInput = (n: number) => `s${n}`;
+const STEP_INPUTS = Array.from({ length: 8 }, (_, i) => stepInput(i + 1));
+/** What a `note.steps` keeps time by: it follows the song with no wire, so there is no dial. */
+export const STEPS_CLOCK = ['playing', 'position', 'bpm'] as const;
+
 /** The inputs of a sampler's eight zones: each a sample and its root. */
 const SAMPLER_PORTS = Array.from({ length: 8 }, (_, i) => [`zone${i + 1}`, `root${i + 1}`]).flat();
 
@@ -77,6 +84,7 @@ const SAMPLER_PORTS = Array.from({ length: 8 }, (_, i) => [`zone${i + 1}`, `root
 export const PANEL_DIALS: Readonly<Record<string, readonly string[]>> = {
     'audio.sampler': ['level', 'attack', 'decay', 'sustain', 'release'],
     'audio.filter': ['mode'],
+    'note.steps': STEP_INPUTS,
     'video.in': ['from', 'live'],
     'video.out': ['picture', 'name'],
 };
@@ -88,7 +96,8 @@ export const PANEL_DIALS: Readonly<Record<string, readonly string[]>> = {
  * envelope as the old Sampler card drew them, a recorder's start and stop
  * and its gate by its Record button, a looper's pedals and mutes by its ring, a
  * sample's crop by the handles on its waveform, a device's map by the cables
- * from its controls, a filter's mode by its curves.
+ * from its controls, a filter's mode by its curves, a sequencer's steps by
+ * their columns.
  */
 const PANEL_INPUTS: Readonly<Record<string, ReadonlySet<string>>> = {
     'midi.in': new Set(['device', 'cc', 'map']),
@@ -98,6 +107,7 @@ const PANEL_INPUTS: Readonly<Record<string, ReadonlySet<string>>> = {
     'audio.looper': new Set(['press', 'record', 'play', 'stop', 'pause', 'clear', 'undo', ...Array.from({ length: LOOPER_LAYERS }, (_, i) => looperMute(i + 1))]),
     'audio.sample': new Set(['sample', 'start', 'end']),
     'audio.filter': new Set(['mode']),
+    'note.steps': new Set([...STEP_INPUTS, ...STEPS_CLOCK]),
     'video.in': new Set(['from', 'live']),
     'video.out': new Set(['picture', 'name']),
 };
@@ -121,6 +131,7 @@ const PANEL_OUTPUTS: Readonly<Record<string, ReadonlySet<string>>> = {
     'audio.in': new Set(['peak']),
     'keys.in': new Set(['bend', 'wheel', 'sustain', 'control']),
     'midi.in': new Set(['bend', 'wheel', 'sustain', 'control']),
+    'note.steps': new Set(['at']),
     'video.in': new Set(['picture', 'said']),
     'video.out': new Set(['seen', 'said']),
 };
@@ -143,6 +154,7 @@ const FOLDED_INPUTS: Readonly<Record<string, ReadonlySet<string>>> = {
     'audio.looper': new Set(['length', 'wet', 'dry']),
     // Position and tempo follow the song with no wire.
     'ctl.cycle': new Set(['position', 'bpm']),
+    'note.steps': new Set(['step', 'velocity', 'beats']),
     'note.arp': new Set(['gate', 'hold', 'position', 'bpm']),
     'audio.poly': new Set(['bend', 'range', 'sustain']),
     'audio.voice': new Set(['transpose', 'pedal', 'bend', 'range']),
@@ -165,6 +177,7 @@ const PICTURED_INPUTS: Readonly<Record<string, ReadonlySet<string>>> = {
     'audio.filter': new Set(['cutoff', 'resonance']),
     'audio.distortion': new Set(['drive', 'level']),
     'audio.delay': new Set(['time', 'feedback', 'mix']),
+    'note.steps': new Set(['length']),
     'video.in': new Set(['side']),
     'audio.reverb': new Set(['size', 'damping', 'mix']),
     'picture.shape': new Set(['x', 'y', 'turn', 'soft', 'width', 'height', 'back']),

@@ -56,7 +56,7 @@ import { inDesktopCore, inWebCore, type CoreTarget } from './coreSwitch';
 import { attachCorePresence, pageLink } from './corePresence';
 import { attachCoreRemote } from './coreRemote';
 import { goesOnAWire, kindActions } from './kindActions';
-import { playsAtOnce } from './playsAtOnce';
+import { firstSets, playsAtOnce } from './playsAtOnce';
 import { instrumentActions } from './kindWords';
 import { corePortName } from './nodeKeys';
 import {
@@ -586,7 +586,7 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
         const level = joined ? null : scope(holder);
         const size = level && nodeSize(level.model, kind);
         const place = size ? placeInSight(size, holder, ctx?.point) : ctx?.point;
-        const id = joined ?? await binding.addKind(kind, place, sets);
+        const id = joined ?? await binding.addKind(kind, place, sets ?? firstSets(kind));
         if (!joined && id && size && place) stepBackFor({ ...place, ...size });
         if (id && !detached) store.setState({ selectedNodeIds: new Set([id]), selectedConnectionIds: new Set() });
     };

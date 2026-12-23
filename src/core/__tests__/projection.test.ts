@@ -200,10 +200,9 @@ describe('the face table', () => {
         expect(paramsHeight(10)).toBeGreaterThanOrEqual(10 * 41);
         expect(paramsHeight(24)).toBeGreaterThan(paramsHeight(23));
         expect(paramsHeight(60)).toBe(paramsHeight(25));
-        // The step line's ten values (s1..s8, length, velocity) are a table, and the card holds all of it.
-        const steps = KINDS.get('note.steps')!;
-        const numbers = steps.in.filter((p) => p.flow === 'value' && p.type === 'number').length;
-        expect(numbers).toBeGreaterThan(6);
+        // Ten values are a table, and the card holds all of it.
+        const numbers = 10;
+        const steps: Kind = { id: 'made.ten', dir: null, in: [{ name: 'step', flow: 'event', type: 'trigger' }, ...Array.from({ length: numbers }, (_, i) => ({ name: `v${i}`, flow: 'value' as const, type: 'number', default: 0, min: 0, max: 1 }))], out: [] };
         expect(genericDefinition(steps).dimensions!.height).toBeGreaterThanOrEqual(40 + 32 * (steps.in.length - numbers) + 41 * numbers);
     });
 

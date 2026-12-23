@@ -785,6 +785,67 @@ fn an_arpeggio_plays_a_chord_in_time() {
 }
 
 #[test]
+fn steps_keep_time_with_the_song_unless_something_else_steps_them() {
+    let scratch = Scratch::new("steps");
+    let play = |clock: &str, steps: &str, more: &str| {
+        let patch = format!("{clock}node n note.steps s1=57 s2=60 s4=64 length=4 {steps}\n{more}");
+        notes_of(&scratch, &patch, "2.05", "8000")
+    };
+    let keys = |notes: &[(f32, u8)]| -> Vec<u8> { notes.iter().map(|note| note.1).collect() };
+    let on = "node clock ctl.transport bpm=120\n";
+    let near = |notes: &[(f32, u8)], times: &[f32]| {
+        assert_eq!(notes.len(), times.len(), "{notes:?}");
+        for (note, time) in notes.iter().zip(times) {
+            assert!((note.0 - time).abs() < 0.011, "{notes:?}");
+        }
+    };
+
+    // An eighth is a quarter of a second; the third step is a rest.
+    let song = play(on, "beats=0.5", "");
+    assert_eq!(keys(&song), [57, 60, 64, 57, 60, 64, 57]);
+    near(&song, &[0.0, 0.25, 0.75, 1.0, 1.25, 1.75, 2.0]);
+    // Round a loop as long as the steps no note comes twice.
+    let round = play(
+        "node clock ctl.transport bpm=120 loop=1 loop_from=0 loop_to=2\n",
+        "beats=0.5",
+        "",
+    );
+    near(&round, &[0.0, 0.25, 0.75, 1.0, 1.25, 1.75, 2.0]);
+
+    // It is silent while the song stands, with none, and where no length of a step is given.
+    let still = "node clock ctl.transport bpm=120 autoplay=0\n";
+    assert_eq!(play(still, "beats=0.5", ""), []);
+    assert_eq!(play("", "beats=0.5", ""), []);
+    assert_eq!(play(on, "", ""), []);
+
+    // What is wired into `step` is all that steps it, with a song or without.
+    let wired = "node beat ctl.pulse rate=2\nwire beat.tick -> n.step\n";
+    for clock in [on, ""] {
+        for beats in ["", "beats=0.5"] {
+            let notes = play(clock, beats, wired);
+            assert_eq!(keys(&notes), [57, 60, 64, 57], "{clock}{beats}");
+            near(&notes, &[0.0, 0.5, 1.5, 2.0]);
+        }
+    }
+}
+
+#[test]
+fn the_steps_say_which_one_is_played() {
+    let scratch = Scratch::new("steps-at");
+    let look = |name: &str, clock: &str| {
+        let text = format!(
+            "{clock}node n note.steps s2=60 length=4 beats=0.5\nnode look ctl.probe rate=100\nwire n.at -> look.a\n"
+        );
+        let rows = probed(&scratch, &scratch.write(name, &text), "1.2", "8000");
+        [10, 35, 60, 85, 110].map(|at| rows[at][1])
+    };
+    let plays = look("plays.oj", "node clock ctl.transport bpm=120\n");
+    assert_eq!(plays, [1.0, 2.0, 3.0, 4.0, 1.0]);
+    let still = look("still.oj", "node clock ctl.transport autoplay=0\n");
+    assert_eq!(still, [0.0; 5]);
+}
+
+#[test]
 fn a_hummed_melody_becomes_notes() {
     let scratch = Scratch::new("sing");
     // A low voice on A and D in turn, half a second each; a whistle; a slide; and noise.

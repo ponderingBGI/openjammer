@@ -116,6 +116,10 @@ pub struct PortSpec {
     /// that wire in. With no node of the kind the input stays unwired; with
     /// two or more it must be wired by hand.
     pub shared: Option<(String, String)>,
+    /// With `shared`: the input of the same kind that takes its place,
+    /// written `unless=<input>`. Nothing is followed while that one is
+    /// wired. Empty for none.
+    pub unless: String,
 }
 
 /// A kind as the core sees it: an id and its ports, in manifest order.
@@ -495,6 +499,7 @@ pub fn parse_kind(text: &str) -> Result<KindSpec, Vec<Error>> {
                 formats: Vec::new(),
                 follows: Vec::new(),
                 shared: None,
+                unless: String::new(),
             });
         }
     }
@@ -503,6 +508,14 @@ pub fn parse_kind(text: &str) -> Result<KindSpec, Vec<Error>> {
             errors.push(Error::new(format!(
                 "port '{}': fail=bypass passes a stream input on, and the kind has none",
                 out.name
+            )));
+        }
+    }
+    for port in ins.iter().filter(|p| !p.unless.is_empty()) {
+        if !ins.iter().any(|p| p.name == port.unless) {
+            errors.push(Error::new(format!(
+                "port '{}': unless={} names no input of the kind",
+                port.name, port.unless
             )));
         }
     }
@@ -736,6 +749,7 @@ fn port(w: &[&str]) -> Result<PortSpec, Error> {
         formats: default_formats(ty),
         follows: Vec::new(),
         shared: None,
+        unless: String::new(),
     };
     if !p.inner.is_empty() {
         if keys.iter().any(|word| word.starts_with("fail=")) {
@@ -833,6 +847,20 @@ fn port(w: &[&str]) -> Result<PortSpec, Error> {
                 )))
             }
         }
+    }
+    let (said, keys): (Vec<&str>, Vec<&str>) = keys
+        .iter()
+        .copied()
+        .partition(|word| word.starts_with("unless="));
+    let keys = keys.as_slice();
+    for word in said {
+        let input = &word[7..];
+        if p.shared.is_none() || !p.unless.is_empty() || !is_name(input) || input == name {
+            return Err(Error::new(format!(
+                "port '{name}': unless=<input> is said once, beside from=, and names another input of the kind"
+            )));
+        }
+        p.unless = input.to_string();
     }
     // What an output does on failure may be said for any flow but events,
     // whose lists start every block empty.
