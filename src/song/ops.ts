@@ -1,6 +1,7 @@
 import type { Arrangement, ArrangementClip, ArrangementNote, AutomationPoint, MidiSource } from './types';
 import type { Verb } from './verbs';
 import { descriptorForLane, evaluateAutomation, thinAutomationPoints } from './automation';
+import { heardOf, lengthOfRound, partOf, roundsOf, tickInSource, windowOf, wrap } from './rounds';
 import { sourceDelta } from './time';
 import type { CutBuffer } from '../store/clipboardStore';
 
@@ -162,6 +163,32 @@ const findClip = (arrangement: Arrangement, clipId: string) => {
     return undefined;
 };
 
+/** A clip of notes gets its own copy of them, so that an edit in it is heard nowhere else. */
+export function ownNotes(source: MidiSource, clip: Pick<ArrangementClip, 'id' | 'sourceStart'>, mintId: (prefix: string) => string): Verb[] {
+    const own: MidiSource = { ...source, id: mintId('src:midi'), notes: source.notes.map((note) => ({ ...note, id: mintId('note') })) };
+    return [{ kind: 'addSource', source: own }, { kind: 'setClipSource', clipId: clip.id!, sourceId: own.id, sourceStart: clip.sourceStart }];
+}
+
+/** What is cut off a loop is there to be played otherwise, as a fill is: it gets its own notes. */
+function ownIfLoop(arrangement: Arrangement, loop: ArrangementClip, part: ArrangementClip, mintId: (prefix: string) => string): Verb[] {
+    const source = arrangement.sources?.[loop.sourceId];
+    return loop.round && source?.kind === 'midi' ? ownNotes(source, part, mintId) : [];
+}
+
+/** A loop as a clip that says every note it plays, for an edit that is for one time of it only. */
+export function writtenOut(arrangement: Arrangement, clip: ArrangementClip, mintId: (prefix: string) => string): Verb[] {
+    const source = arrangement.sources?.[clip.sourceId];
+    if (!clip.round || source?.kind !== 'midi') return [];
+    const rounds = roundsOf(clip);
+    const notes = source.notes.flatMap((note) => heardOf(note, clip, rounds).map(({ tick, endTick }) => ({ ...note, id: mintId('note'), tick: tick - clip.startTick, durTick: endTick - tick })));
+    const own: MidiSource = { ...source, id: mintId('src:midi'), notes: notes.sort((a, b) => a.tick - b.tick), lengthTick: clip.lengthTick };
+    return [
+        { kind: 'addSource', source: own },
+        { kind: 'setClipSource', clipId: clip.id!, sourceId: own.id },
+        { kind: 'setClipWindow', clipId: clip.id!, round: undefined, into: undefined },
+    ];
+}
+
 /** BC-19: move source contents beneath an unchanged timeline window. */
 export function slipClips(arrangement: Arrangement, clipIds: readonly string[], deltaTick: number): OpResult {
     const verbs: Verb[] = [];
@@ -169,7 +196,10 @@ export function slipClips(arrangement: Arrangement, clipIds: readonly string[], 
     for (const id of clipIds) {
         const found = findClip(arrangement, id);
         if (!found || found.clip.locked) { skipped.push(id); continue; }
-        verbs.push({ kind: 'setClipWindow', clipId: id, sourceStart: Math.max(0, (found.clip.sourceStart ?? 0) + sourceDelta(arrangement, found.clip.sourceId, found.clip.startTick, deltaTick)) });
+        const { clip } = found;
+        // A loop turns under its window; what plays once ends where its source begins.
+        if (clip.round) verbs.push({ kind: 'setClipWindow', clipId: id, into: wrap((clip.into ?? 0) + deltaTick, clip.round) });
+        else verbs.push({ kind: 'setClipWindow', clipId: id, sourceStart: Math.max(0, (clip.sourceStart ?? 0) + sourceDelta(arrangement, clip.sourceId, clip.startTick, deltaTick)) });
     }
     return { verbs, skipped };
 }
@@ -189,8 +219,8 @@ export function deleteRange(arrangement: Arrangement, fromTick: number, toTick: 
             const end = clip.startTick + clip.lengthTick;
             if (end <= from || clip.startTick >= to) continue;
             verbs.push({ kind: 'removeClip', clipId: clip.id });
-            if (clip.startTick < from) verbs.push({ kind: 'addClip', trackId, clip: { ...clip, id: mint('clip'), lengthTick: from - clip.startTick } });
-            if (end > to) verbs.push({ kind: 'addClip', trackId, clip: { ...clip, id: mint('clip'), startTick: to, lengthTick: end - to, sourceStart: (clip.sourceStart ?? 0) + sourceDelta(arrangement, clip.sourceId, clip.startTick, to - clip.startTick) } });
+            if (clip.startTick < from) verbs.push({ kind: 'addClip', trackId, clip: { ...partOf(arrangement, clip, clip.startTick, from), id: mint('clip') } });
+            if (end > to) verbs.push({ kind: 'addClip', trackId, clip: { ...partOf(arrangement, clip, to, end), id: mint('clip') } });
         }
         for (const lane of track.automation ?? []) if (lane.id) for (const point of lane.points) if (point.tick >= from && point.tick < to) verbs.push({ kind: 'removeAutomationPoint', laneId: lane.id, tick: point.tick });
     }
@@ -217,7 +247,9 @@ export function splitRange(arrangement: Arrangement, fromTick: number, toTick: n
             for (let index = 0; index < boundaries.length - 1; index++) {
                 const startTick = boundaries[index]!;
                 const id = mint('clip');
-                verbs.push({ kind: 'addClip', trackId, clip: { ...clip, id, startTick, lengthTick: boundaries[index + 1]! - startTick, sourceStart: (clip.sourceStart ?? 0) + sourceDelta(arrangement, clip.sourceId, clip.startTick, startTick - clip.startTick) } });
+                const part = { ...partOf(arrangement, clip, startTick, boundaries[index + 1]!), id };
+                verbs.push({ kind: 'addClip', trackId, clip: part });
+                if (startTick >= from && boundaries[index + 1]! <= to) verbs.push(...ownIfLoop(arrangement, clip, part, mint));
                 selectedClipIds.push(id);
             }
         }
@@ -255,7 +287,7 @@ export function pasteCutBuffer(arrangement: Arrangement, buffer: CutBuffer, opti
             const notes = buffer.buckets.filter((bucket) => bucket.sourceTrackId === focusedTrackId).flatMap((bucket) => bucket.notes);
             for (let iteration = 0; iteration < times; iteration++) for (const note of notes) {
                 const id = options.mint('note');
-                const tick = options.atTick + repeatOffset + iteration * duration + note.offsetTick - focused.clip.startTick + (focused.clip.sourceStart ?? 0);
+                const tick = tickInSource(focused.clip, options.atTick + repeatOffset + iteration * duration + note.offsetTick);
                 if (tick < 0) continue;
                 verbs.push({ kind: 'addNote', sourceId: source.id, index: source.notes.length + selectedNoteIds.length, note: { id, tick, durTick: note.durTick, pitch: note.pitch, vel: note.vel } });
                 selectedNoteIds.push(id);
@@ -327,17 +359,17 @@ export function trimClip(arrangement: Arrangement, clipIds: readonly string[], e
             const end = clip.startTick + clip.lengthTick;
             let startTick = Math.max(0, Math.min(end - 1, atTick));
             const sourceAt = (tick: number) => (clip.sourceStart ?? 0) + sourceDelta(arrangement, clip.sourceId, clip.startTick, tick - clip.startTick);
-            // Before its source there is nothing to show, and what it holds must not slide in time.
-            if (sourceAt(startTick) < 0) {
+            // Before its source there is nothing to show, and what it holds must not slide in time. A loop has no such end.
+            if (!clip.round && sourceAt(startTick) < 0) {
                 const perTick = (sourceAt(clip.startTick) - sourceAt(startTick)) / (clip.startTick - startTick);
                 startTick = Math.ceil(clip.startTick - (clip.sourceStart ?? 0) / perTick);
             }
-            const sourceStart = Math.max(0, sourceAt(startTick));
-            verbs.push({ kind: 'setClipWindow', clipId: id, startTick, lengthTick: end - startTick, sourceStart });
+            const part = windowOf(partOf(arrangement, clip, startTick, end));
+            verbs.push({ kind: 'setClipWindow', clipId: id, ...part, sourceStart: Math.max(0, part.sourceStart ?? 0) });
         } else {
             // Past its last note there is room for more.
             const endTick = Math.max(clip.startTick + 1, atTick);
-            verbs.push({ kind: 'setClipWindow', clipId: id, lengthTick: endTick - clip.startTick });
+            verbs.push({ kind: 'setClipWindow', clipId: id, ...windowOf(partOf(arrangement, clip, clip.startTick, endTick)) });
         }
     }
     return { verbs, skipped };
@@ -354,6 +386,7 @@ export function splitAt(arrangement: Arrangement, clipIds: readonly string[], at
         const left: ArrangementClip = { ...clip, id: mintId('clip') };
         const right: ArrangementClip = { ...clip, id: mintId('clip') };
         verbs.push({ kind: 'splitClip', clipId: id, atTick, left, right });
+        verbs.push(...ownIfLoop(arrangement, clip, { ...partOf(arrangement, clip, atTick, clip.startTick + clip.lengthTick), id: right.id }, mintId));
         // Behind the cut alone: what is done next is for one of the halves, not for both again.
         selectedClipIds.push(right.id!);
     }
@@ -546,21 +579,35 @@ function clipsForSource(arrangement: Arrangement, sourceId: string): Arrangement
     return arrangement.tracks.flatMap((track) => track.clips).filter((clip) => clip.sourceId === sourceId);
 }
 
+/** Where a note of a source goes when it is moved to `tick`. In a loop what leaves at one end comes in at the other, as it is heard there. */
+function placeInLoop(arrangement: Arrangement, sourceId: string): ((tick: number) => number) | undefined {
+    const loop = clipsForSource(arrangement, sourceId).find((clip) => clip.round);
+    if (!loop) return undefined;
+    const start = loop.sourceStart ?? 0;
+    return (tick) => start + wrap(tick - start, loop.round!);
+}
+
 /** BC-31. A shared clamped delta preserves the selection's relative geometry. */
 export function moveNotes(arrangement: Arrangement, noteIds: readonly string[], deltaTick = 0, deltaPitch = 0): OpResult {
     const found = noteIds.map((id) => findNote(arrangement, id)).filter((item): item is LocatedNote => Boolean(item));
     if (!found.length) return { verbs: [], skipped: [...noteIds] };
+    const places = new Map(found.map(({ sourceId }) => [sourceId, placeInLoop(arrangement, sourceId)]));
     const sourceStarts = found.map(({ sourceId }) => {
+        if (places.get(sourceId)) return Number.NEGATIVE_INFINITY;
         const starts = clipsForSource(arrangement, sourceId).map((clip) => clip.sourceStart ?? 0);
         return starts.length ? Math.min(...starts) : 0;
     });
     const tickDelta = Math.max(deltaTick, ...found.map(({ note }, index) => sourceStarts[index]! - note.tick));
     const pitchDelta = Math.max(-Math.min(...found.map(({ note }) => note.pitch)), Math.min(deltaPitch, 127 - Math.max(...found.map(({ note }) => note.pitch))));
-    const verbs: Verb[] = found.map(({ note }) => ({ kind: 'editNote', noteId: note.id!, patch: { tick: note.tick + tickDelta, pitch: note.pitch + pitchDelta } }));
+    const verbs: Verb[] = found.map(({ sourceId, note }) => {
+        const tick = note.tick + tickDelta;
+        return { kind: 'editNote', noteId: note.id!, patch: { tick: places.get(sourceId)?.(tick) ?? tick, pitch: note.pitch + pitchDelta } };
+    });
     for (const sourceId of new Set(found.map((item) => item.sourceId))) {
         const sourceNotes = found.filter((item) => item.sourceId === sourceId);
         const newEnd = Math.max(...sourceNotes.map(({ note }) => note.tick + tickDelta + note.durTick));
         for (const clip of clipsForSource(arrangement, sourceId)) {
+            if (clip.round) continue;
             const needed = newEnd - (clip.sourceStart ?? 0);
             if (needed > clip.lengthTick) verbs.push({ kind: 'setClipWindow', clipId: clip.id!, lengthTick: needed });
         }
@@ -577,12 +624,14 @@ export function copyNotes(
 ): OpResult {
     const found = noteIds.map((id) => findNote(arrangement, id)).filter((item): item is LocatedNote => Boolean(item));
     if (!found.length) return { verbs: [], skipped: [...noteIds] };
-    const tickDelta = Math.max(deltaTick, -Math.min(...found.map(({ note }) => note.tick)));
+    const places = new Map(found.map(({ sourceId }) => [sourceId, placeInLoop(arrangement, sourceId)]));
+    const tickDelta = Math.max(deltaTick, ...found.map(({ sourceId, note }) => (places.get(sourceId) ? Number.NEGATIVE_INFINITY : -note.tick)));
     const pitchDelta = Math.max(-Math.min(...found.map(({ note }) => note.pitch)), Math.min(deltaPitch, 127 - Math.max(...found.map(({ note }) => note.pitch))));
     const selectedNoteIds: string[] = [];
     const perSourceCount = new Map<string, number>();
     const verbs = found.map(({ sourceId, source, note }): Verb => {
-        const copy = { ...note, id: mintId('note'), tick: note.tick + tickDelta, pitch: note.pitch + pitchDelta };
+        const tick = note.tick + tickDelta;
+        const copy = { ...note, id: mintId('note'), tick: places.get(sourceId)?.(tick) ?? tick, pitch: note.pitch + pitchDelta };
         selectedNoteIds.push(copy.id!);
         const index = source.notes.length + (perSourceCount.get(sourceId) ?? 0);
         perSourceCount.set(sourceId, (perSourceCount.get(sourceId) ?? 0) + 1);
@@ -611,7 +660,7 @@ export function resizeNotes(
             const tick = Math.max(0, Math.min(oldEnd - 1, requested));
             verbs.push({ kind: 'editNote', noteId: note.id!, patch: { tick, durTick: oldEnd - tick } });
         } else {
-            const room = Math.max(source.lengthTick, ...arrangement.tracks.flatMap((track) => track.clips.filter((clip) => clip.sourceId === source.id).map((clip) => (clip.sourceStart ?? 0) + clip.lengthTick)));
+            const room = Math.max(source.lengthTick, ...arrangement.tracks.flatMap((track) => track.clips.filter((clip) => clip.sourceId === source.id).map((clip) => (clip.sourceStart ?? 0) + lengthOfRound(clip))));
             const end = Math.max(note.tick + 1, Math.min(room, requested));
             verbs.push({ kind: 'editNote', noteId: note.id!, patch: { durTick: end - note.tick } });
         }

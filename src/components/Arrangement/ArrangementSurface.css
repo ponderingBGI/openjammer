@@ -534,6 +534,74 @@ input.arrangement-section-chip { min-width: 60px; background: var(--bg-node); co
 .arrangement-clip__edge:hover::after { opacity: 1; transform: translateY(-50%); }
 .arrangement-surface[data-tool="erase"] .arrangement-clip__edge,
 .arrangement-surface[data-tool="knife"] .arrangement-clip__edge { display: none; }
+/* The rounds of a clip that repeats hang together like tickets on a strip: a perforated line and two notches between them. */
+.clip-seams { position: absolute; z-index: 1; inset: 0; pointer-events: none; }
+/* On the lines of the bars, not a border's width beside them. */
+.arrangement-clip > .clip-seams { left: -2px; }
+.clip-seams > i { position: absolute; top: 0; bottom: 0; }
+.clip-seams__again { right: 0; left: var(--first); background: color-mix(in oklab, var(--timeline-clip-bg) 42%, transparent); }
+.clip-seams__line { right: 0; left: calc(var(--first) - var(--round) / 2); }
+.clip-seams__line::before,
+.clip-seams__line::after { position: absolute; inset: 0; content: ''; }
+.clip-seams__line::before {
+    background: linear-gradient(90deg, transparent calc(50% - .5px), color-mix(in oklab, var(--track-tint) 55%, var(--text-secondary)) 0 calc(50% + .5px), transparent 0) 0 0 / var(--round) 100%;
+    mask: repeating-linear-gradient(var(--text-primary) 0 3px, transparent 0 6px);
+}
+.clip-seams__line::after {
+    background:
+        radial-gradient(circle at 50% 0, var(--timeline-lane-bg) 0 3.5px, transparent 4px) 0 0 / var(--round) 50% repeat-x,
+        radial-gradient(circle at 50% 100%, var(--timeline-lane-bg) 0 3.5px, transparent 4px) 0 100% / var(--round) 50% repeat-x;
+}
+.clip-seams__newest { width: 3px; margin-left: -1.5px; border-radius: 2px; background: var(--track-tint); animation: clip-seam-pop .42s cubic-bezier(.2, 1.6, .4, 1) forwards; }
+@keyframes clip-seam-pop { 0% { opacity: 1; scale: 1 0; } 45% { opacity: 1; scale: 1.6 1.04; } 100% { opacity: 0; scale: 1 1; } }
+
+/* The rest of the clip, rolled up at its end: pull it and it comes off. */
+.arrangement-clip-roll {
+    position: absolute;
+    z-index: 5;
+    top: 4px;
+    display: grid;
+    width: 26px;
+    padding: 0;
+    place-items: center start;
+    border: 0;
+    background: none;
+    cursor: ew-resize;
+    opacity: 0;
+    touch-action: none;
+    transition: opacity var(--motion-fast);
+}
+/* The drawing lies over the clip's edge, but the hand has the roll only beside the clip: all of the edge trims. */
+.arrangement-clip-roll svg { overflow: visible; pointer-events: none; translate: -9px 0; transition: translate var(--motion-spring), rotate .16s cubic-bezier(.2, .8, .3, 1); }
+.arrangement-clip-roll circle { fill: color-mix(in oklab, var(--track-tint) 26%, var(--timeline-clip-bg)); stroke: var(--track-tint); stroke-width: 1.5; }
+.arrangement-clip-roll path { fill: none; stroke: color-mix(in oklab, var(--track-tint) 70%, var(--text-primary)); stroke-width: 1.2; stroke-linecap: round; }
+.arrangement-clip:hover + .arrangement-clip-roll,
+.arrangement-clip:hover + .arrangement-clip-shape + .arrangement-clip-roll,
+.arrangement-clip-roll:is(:hover, :focus-visible, .is-pulling),
+.arrangement-surface:not([data-several]) .arrangement-clip-roll.is-selected { opacity: 1; }
+.arrangement-clip:hover + .arrangement-clip-roll svg,
+.arrangement-clip:hover + .arrangement-clip-shape + .arrangement-clip-roll svg,
+.arrangement-surface:not([data-several]) .arrangement-clip-roll.is-selected svg { translate: -4px 0; }
+.arrangement-clip-roll:is(:hover, :focus-visible, .is-pulling) svg { translate: 0 0; }
+.arrangement-clip-roll:focus-visible { outline: none; }
+.arrangement-clip-roll:focus-visible svg { border-radius: 50%; box-shadow: var(--focus-ring); }
+.arrangement-clip-roll > span {
+    position: absolute;
+    left: 24px;
+    padding: 1px 6px;
+    border-radius: var(--radius-pill);
+    background: var(--track-tint);
+    color: var(--timeline-lane-bg);
+    font: 600 var(--text-sm)/16px var(--font-mono);
+    animation: clip-count-pop .26s cubic-bezier(.34, 1.56, .64, 1);
+}
+@keyframes clip-count-pop { from { scale: .7; } }
+.arrangement-surface:is([data-tool="erase"], [data-tool="knife"]) .arrangement-clip-roll { display: none; }
+@media (prefers-reduced-motion: reduce) {
+    .clip-seams__newest, .arrangement-clip-roll > span { animation: none; }
+    .clip-seams__newest { opacity: 0; }
+    .arrangement-clip-roll svg { transition: none; }
+}
 .arrangement-clip__take { position: absolute; z-index: 5; right: 4px; bottom: 4px; min-width: 20px; height: 16px; padding: 0 5px; border-radius: var(--radius-pill); background: var(--bg-tertiary); color: var(--text-secondary); font: 500 var(--text-xs)/16px var(--font-mono); text-align: center; pointer-events: none; }
 
 /*

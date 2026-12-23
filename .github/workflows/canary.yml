@@ -91,9 +91,13 @@ jobs:
           - platform: macos-26-intel
             args: "--target x86_64-apple-darwin --config src-tauri/tauri.core.conf.json"
             triple: "x86_64-apple-darwin"
-          - platform: ubuntu-latest
+          # Not `ubuntu-latest`: what is built there asks for the glibc of the
+          # newest Ubuntu and does not start on an older one. `glibc` is this
+          # image's, the oldest the installers support (scripts/ci/glibc.sh).
+          - platform: ubuntu-24.04
             args: "--config src-tauri/tauri.core.conf.json"
             triple: "x86_64-unknown-linux-gnu"
+            glibc: "2.39"
           - platform: windows-latest
             args: "--config src-tauri/tauri.core.conf.json"
             triple: "x86_64-pc-windows-msvc"
@@ -106,12 +110,12 @@ jobs:
       - name: Setup web (Bun + install)
         uses: ./.github/actions/setup-web
       - name: Linux webview build deps
-        if: matrix.platform == 'ubuntu-latest'
+        if: matrix.glibc
         uses: ./.github/actions/setup-rust
         with:
           cache: 'false' # the next cache step is for all platforms
       - name: Rust stable (+ macOS cross-targets)
-        if: matrix.platform != 'ubuntu-latest'
+        if: ${{ !matrix.glibc }}
         uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable
         with:
           toolchain: stable
@@ -119,7 +123,7 @@ jobs:
           targets: ${{ startsWith(matrix.platform, 'macos') && 'aarch64-apple-darwin,x86_64-apple-darwin,wasm32-unknown-unknown' || 'wasm32-unknown-unknown' }}
       # setup-rust (the Linux leg above) installs stable without targets.
       - name: Rust wasm32 target (the core's kinds built ahead of time)
-        if: matrix.platform == 'ubuntu-latest'
+        if: matrix.glibc
         run: rustup target add wasm32-unknown-unknown
       - name: Rust cache
         uses: Swatinem/rust-cache@df37377b3192c40600c03a34012e0a8131f55926 # v2.9.3
@@ -127,7 +131,7 @@ jobs:
           prefix-key: v2-rust
           # Both Mac builds run on the same kind of machine: without the target
           # in the key they had one cache, which held only one of them.
-          key: ${{ matrix.triple }}
+          key: ${{ matrix.triple }}${{ matrix.glibc && format('-glibc{0}', matrix.glibc) }}
           workspaces: |
             . -> target
             core -> target
@@ -194,6 +198,10 @@ jobs:
           projectPath: "."
           args: ${{ matrix.args }}
           uploadUpdaterJson: false
+
+      - name: Whether the Linux packages start on the oldest system we support
+        if: matrix.glibc
+        run: scripts/ci/glibc.sh ${{ matrix.glibc }} target/release/bundle
 
       - name: Build provenance subject list
         id: subjects

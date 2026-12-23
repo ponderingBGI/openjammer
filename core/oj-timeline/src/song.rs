@@ -100,6 +100,8 @@ in source value text
 in at value default=0 min=0 max=16777216 unit=ticks
 in len value default=3840 min=0 max=16777216 unit=ticks
 in start value default=0 min=-16777216 max=16777216 unit=ticks
+in round value default=0 min=0 max=16777216 unit=ticks
+in into value default=0 min=0 max=16777216 unit=ticks
 in mute value default=0 min=0 max=1
 in name value text
 in layer value default=0 min=0 max=1000000
@@ -142,7 +144,10 @@ pub fn song_kinds() -> Kinds {
 const TICKS: [(&str, &[&str]); 4] = [
     ("midi", &["len"]),
     ("note", &["at", "len"]),
-    ("clip", &["at", "len", "start", "fade_in", "fade_out"]),
+    (
+        "clip",
+        &["at", "len", "start", "round", "into", "fade_in", "fade_out"],
+    ),
     ("location", &["at", "end"]),
 ];
 
@@ -482,16 +487,19 @@ pub struct Audio {
     pub on: f64,
     /// Where it stops being heard, after `on`.
     pub off: f64,
-    /// Where its clip begins, in beats: the sound's frame `start` is heard
-    /// there, and the sound plays on at its own rate from it.
+    /// The beat the sound's frame `start` falls on, and the sound plays on
+    /// at its own rate from it: where its clip begins, or for a clip that
+    /// repeats where this round of it does.
     pub origin: f64,
     /// The frame of the sound heard at `origin`.
     pub start: f64,
+    /// Where its clip begins, in beats: where its fade in starts.
+    pub from: f64,
     /// Where its clip ends, in beats: where its fade out ends.
     pub end: f64,
     /// The clip's gain: 1 plays the sound as it is.
     pub gain: f32,
-    /// How long the clip's fade in lasts from `origin`, in beats (0 for
+    /// How long the clip's fade in lasts from `from`, in beats (0 for
     /// none), and its curve.
     pub fade_in: (f64, Curve),
     /// How long the clip's fade out lasts up to `end`, in beats (0 for
@@ -570,6 +578,48 @@ fn blob(node: &Node, port: &str) -> Option<[u8; 32]> {
     }
 }
 
+/// The most rounds a clip that repeats plays: enough for hours of a beat,
+/// and a bound on what a few words of a song file can ask for.
+const MOST_ROUNDS: u32 = 4096;
+
+/// One time a clip plays its source through, in ticks of the song.
+struct Round {
+    /// Where its source's `start` falls, which can lie before the clip.
+    origin: f64,
+    /// What of it is in the clip.
+    from: f64,
+    to: f64,
+}
+
+/// The rounds of the clip `clip`. One of no `round` plays its source once,
+/// from `start` for its length. One that repeats plays the `round` ticks from
+/// `start` again and again for its length, and begins `into` the first.
+fn rounds(clip: &Node) -> impl Iterator<Item = Round> {
+    let at = number(clip, "at", 0.0);
+    let end = at + number(clip, "len", 3840.0);
+    let round = number(clip, "round", 0.0);
+    let repeats = round >= 1.0;
+    let first = match repeats {
+        true => at - number(clip, "into", 0.0) % round,
+        false => at,
+    };
+    (0..if repeats { MOST_ROUNDS } else { 1 })
+        .map(move |k| {
+            let origin = first + f64::from(k) * round;
+            let to = if repeats {
+                end.min(origin + round)
+            } else {
+                end
+            };
+            Round {
+                origin,
+                from: origin.max(at),
+                to,
+            }
+        })
+        .take_while(move |round| round.from < end)
+}
+
 /// What is left of `from..to` once each of `over` is taken out of it.
 fn uncovered(from: f64, to: f64, over: &[(f64, f64)]) -> Vec<(f64, f64)> {
     let mut left = vec![(from, to)];
@@ -614,7 +664,8 @@ impl Song {
     /// A clip plays the notes of its source that sound inside its window,
     /// from `start` for `len` ticks: a note that began before the window is
     /// played from the clip's start, and one that runs past its end is cut
-    /// there, as the old timeline did. A clip of an audio source plays its
+    /// there, as the old timeline did. A clip with a `round` plays that much
+    /// of its source again and again ([`rounds`]). A clip of an audio source plays its
     /// sound where no clip of a higher layer lies, with its gain and fades,
     /// which run over the whole clip whatever covers part of it. A muted clip, a clip of
     /// no length and a clip whose source is missing play nothing.
@@ -738,7 +789,6 @@ impl Song {
             let len = number(clip, "len", 3840.0);
             let at = number(clip, "at", 0.0);
             let start = number(clip, "start", 0.0);
-            let window_end = start + len;
             // Where clips of a higher layer on the same track lie: this one
             // is not heard there.
             let over: Vec<(f64, f64)> = clips
@@ -758,49 +808,57 @@ impl Song {
                     let curve = Curve::parse(text(clip, curve)).unwrap_or_default();
                     (ticks / ppq, curve)
                 };
-                for (on, off) in uncovered(at, at + len, &over) {
-                    track.audio.push(Audio {
-                        on: on / ppq,
-                        off: off / ppq,
-                        origin: at / ppq,
-                        start: start.max(0.0),
-                        end: (at + len) / ppq,
-                        gain: number(clip, "gain", 1.0).clamp(0.0, 4.0) as f32,
-                        fade_in: fade("fade_in", "fade_in_curve"),
-                        fade_out: fade("fade_out", "fade_out_curve"),
-                        sound,
-                        clip: clip_key(&clip.id),
-                    });
+                for round in rounds(clip) {
+                    for (on, off) in uncovered(round.from, round.to, &over) {
+                        track.audio.push(Audio {
+                            on: on / ppq,
+                            off: off / ppq,
+                            origin: round.origin / ppq,
+                            start: start.max(0.0),
+                            from: at / ppq,
+                            end: (at + len) / ppq,
+                            gain: number(clip, "gain", 1.0).clamp(0.0, 4.0) as f32,
+                            fade_in: fade("fade_in", "fade_in_curve"),
+                            fade_out: fade("fade_out", "fade_out_curve"),
+                            sound,
+                            clip: clip_key(&clip.id),
+                        });
+                    }
                 }
                 continue;
             }
-            for note in notes_of.get(source).into_iter().flatten() {
-                let tick = number(note, "at", 0.0);
-                let end = tick + number(note, "len", 240.0).max(1.0);
-                if end <= start || tick >= window_end {
-                    continue;
-                }
-                let on = at + (tick - start).max(0.0);
-                let mut off = at + len.min(end - start);
-                if over.iter().any(|(from, to)| on >= *from && on < *to) {
-                    continue;
-                }
-                // A note that runs under a higher layer stops where it begins.
-                for (from, _) in &over {
-                    if *from > on && *from < off {
-                        off = *from;
+            let notes = notes_of.get(source).map_or(&[][..], Vec::as_slice);
+            // A round is played as a clip of its own that stands there.
+            for Round { origin, from, to } in rounds(clip) {
+                let start = start + (from - origin);
+                for note in notes {
+                    let tick = number(note, "at", 0.0);
+                    let end = tick + number(note, "len", 240.0).max(1.0);
+                    if end <= start || tick >= start + (to - from) {
+                        continue;
                     }
+                    let on = from + (tick - start).max(0.0);
+                    let mut off = to.min(from + (end - start));
+                    if over.iter().any(|(from, to)| on >= *from && on < *to) {
+                        continue;
+                    }
+                    // A note that runs under a higher layer stops where it begins.
+                    for (from, _) in &over {
+                        if *from > on && *from < off {
+                            off = *from;
+                        }
+                    }
+                    if off <= on {
+                        continue;
+                    }
+                    let vel = number(note, "vel", 100.0).round().clamp(1.0, 127.0);
+                    track.notes.push(Note {
+                        on: on / ppq,
+                        off: off / ppq,
+                        key: number(note, "key", 60.0).round().clamp(0.0, 127.0) as u8,
+                        velocity: (vel / 127.0) as f32,
+                    });
                 }
-                if off <= on {
-                    continue;
-                }
-                let vel = number(note, "vel", 100.0).round().clamp(1.0, 127.0);
-                track.notes.push(Note {
-                    on: on / ppq,
-                    off: off / ppq,
-                    key: number(note, "key", 60.0).round().clamp(0.0, 127.0) as u8,
-                    velocity: (vel / 127.0) as f32,
-                });
             }
         }
         let mut lanes: Vec<Lane> = song
@@ -901,6 +959,55 @@ node k clip track=\"t\" source=\"m\" at=3840 start=960 len=1920",
         // The third note runs past the window, and is cut at its end.
         assert_eq!((notes[1].on, notes[1].off, notes[1].key), (5.0, 6.0, 64));
         assert!((notes[1].velocity - 100.0 / 127.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn a_clip_with_a_round_plays_it_again_and_again() {
+        let played = |clip: &str| -> Vec<(f64, f64, u8)> {
+            let s = song(&format!(
+                "node t track
+node m midi len=3840
+node a note of=\"m\" at=0 len=480 key=60
+node b note of=\"m\" at=960 len=1920 key=62
+node c note of=\"m\" at=2400 len=480 key=64
+node k clip track=\"t\" source=\"m\" {clip}"
+            ));
+            let notes = s.tracks["t"].notes.iter();
+            notes.map(|n| (n.on, n.off, n.key)).collect()
+        };
+        // Two beats of the source, two and a half times: a note that runs
+        // past the round is cut at its end, one after it is never heard.
+        assert_eq!(
+            played("at=960 len=4800 round=1920"),
+            [
+                (1.0, 1.5, 60),
+                (2.0, 3.0, 62),
+                (3.0, 3.5, 60),
+                (4.0, 5.0, 62),
+                (5.0, 5.5, 60)
+            ]
+        );
+        // One that begins in the middle of a round goes on from there, and
+        // counts only what is left of whole rounds.
+        for into in ["960", "2880"] {
+            assert_eq!(
+                played(&format!("at=960 len=2880 round=1920 into={into}")),
+                [(1.0, 2.0, 62), (2.0, 2.5, 60), (3.0, 4.0, 62)]
+            );
+        }
+        // A round begins where the window does in the source.
+        assert_eq!(
+            played("at=0 len=1920 start=2400 round=960"),
+            [
+                (0.0, 0.5, 62),
+                (0.0, 0.5, 64),
+                (1.0, 1.5, 62),
+                (1.0, 1.5, 64)
+            ]
+        );
+        // A round of no length is none, and one tick for ever ends.
+        assert_eq!(played("at=0 len=480 round=0").len(), 1);
+        assert_eq!(played("at=0 len=16777216 round=1").len(), 4096);
     }
 
     #[test]
@@ -1020,6 +1127,33 @@ node c2 clip track=\"t\" source=\"a\" at=7680 len=960 mute=1"
         // An audio node without a sound is no source.
         let s = song("node t track\nnode a audio\nnode c clip track=\"t\" source=\"a\"");
         assert!(s.tracks["t"].audio.is_empty());
+    }
+
+    #[test]
+    fn an_audio_clip_with_a_round_plays_its_sound_from_the_start_each_time() {
+        let hash = "ab".repeat(32);
+        let s = song(&format!(
+            "node t track
+node a audio sound=blob:{hash}:beat.wav frames=96000
+node m midi
+node c clip track=\"t\" source=\"a\" at=960 len=4320 start=480 round=1920 into=960 fade_in=960
+node over clip track=\"t\" source=\"m\" at=2880 len=960 layer=1"
+        ));
+        let audio = &s.tracks["t"].audio;
+        let pieces: Vec<(f64, f64, f64, f64)> = audio
+            .iter()
+            .map(|a| (a.on, a.off, a.origin, a.start))
+            .collect();
+        assert_eq!(
+            pieces,
+            [
+                (1.0, 2.0, 0.0, 480.0),
+                (2.0, 3.0, 2.0, 480.0),
+                (4.0, 5.5, 4.0, 480.0)
+            ]
+        );
+        // The fades are the clip's, not each round's.
+        assert!(audio.iter().all(|a| (a.from, a.end) == (1.0, 5.5)));
     }
 
     #[test]
