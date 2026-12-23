@@ -403,7 +403,8 @@ export const generatorName = (kind: Kind): string => kind.comfyui?.title || fami
 export const REPLACED_KINDS: ReadonlySet<string> = new Set(['picture.comfyui']);
 
 /**
- * The generators a Picture can be made with, by name: each makes a picture
+ * The generators a Picture can be made with, the person's own ComfyUI
+ * workflows first, then by name: each makes a picture
  * from words, and a workflow is one the person saved (a ComfyUI blueprint is
  * a tool, added by its name). `now` is the kind a node has already.
  */
@@ -415,7 +416,7 @@ export function generatorKinds(kinds: Iterable<Kind>, now?: string): Kind[] {
     };
     return [...kinds]
         .filter(swaps)
-        .sort((a, b) => generatorName(a).localeCompare(generatorName(b)) || a.id.localeCompare(b.id));
+        .sort((a, b) => Number(!a.comfyui) - Number(!b.comfyui) || generatorName(a).localeCompare(generatorName(b)) || a.id.localeCompare(b.id));
 }
 
 // ---- where a picture comes from --------------------------------------------------
