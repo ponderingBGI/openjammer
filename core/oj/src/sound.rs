@@ -490,6 +490,10 @@ pub trait Sink: Send {
     fn lost(&mut self) -> bool {
         false
     }
+    /// The first of the two outputs that are played on, from 0.
+    fn first(&self) -> usize {
+        0
+    }
     /// More of what the `audio` line says of it: fields after a space.
     fn says(&self) -> String {
         String::new()
@@ -752,6 +756,40 @@ impl Device {
     }
 }
 
+/// A card and the first of the two outputs of it that a name means, from 0:
+/// `M4 (USB) 3+4` is the outputs 3 and 4 of `M4 (USB)`, and a card's own name
+/// is its first two.
+pub fn pair(name: &str) -> (&str, usize) {
+    let of = || {
+        let (card, pair) = name.rsplit_once(' ')?;
+        let (left, right) = pair.split_once('+')?;
+        let (left, right): (usize, usize) = (left.parse().ok()?, right.parse().ok()?);
+        (left >= 3 && right == left + 1).then_some((card, left - 1))
+    };
+    of().unwrap_or((name, 0))
+}
+
+/// What two outputs of a card are called ([`pair`]).
+#[cfg_attr(not(feature = "cpal"), allow(dead_code))]
+pub(crate) fn name_of_pair(card: &str, first: usize) -> String {
+    match first {
+        0 => card.to_string(),
+        _ => format!("{card} {}+{}", first + 1, first + 2),
+    }
+}
+
+/// Up to how many outputs of a card are offered two by two.
+#[cfg_attr(not(feature = "cpal"), allow(dead_code))]
+const MOST_PAIRED: u16 = 32;
+
+/// The names of a card's outputs after the first two.
+#[cfg_attr(not(feature = "cpal"), allow(dead_code))]
+fn pairs(name: &str, channels: u16) -> impl Iterator<Item = String> + '_ {
+    (3..channels.min(MOST_PAIRED))
+        .step_by(2)
+        .map(move |left| format!("{name} {left}+{}", left + 1))
+}
+
 /// Which device `wanted` names, of each its name in the list and the sound
 /// system's own: the one listed so exactly, else the first whose listed name
 /// holds it, else by the system's name, which a choice kept from before the
@@ -885,16 +923,25 @@ pub fn unquote(name: &str) -> String {
 /// device hears the mean of left and right. Channels after the second are
 /// silent. Every sample goes through [`clip`].
 pub fn lay_out(from: &[f32], patch: usize, to: &mut [f32], device: usize) {
+    to.fill(0.0);
+    lay_out_at(from, patch, to, device, 0);
+}
+
+/// [`lay_out`] on two outputs of the device, `first` and the next, leaving
+/// the others as they are.
+pub fn lay_out_at(from: &[f32], patch: usize, to: &mut [f32], device: usize, first: usize) {
     let patch = patch.max(1);
-    for (into, frame) in to.chunks_exact_mut(device).zip(from.chunks_exact(patch)) {
+    let frames = to
+        .chunks_exact_mut(device)
+        .map(|frame| &mut frame[first.min(device - 1)..]);
+    for (into, frame) in frames.zip(from.chunks_exact(patch)) {
         let left = frame[0];
         let right = frame.get(1).copied().unwrap_or(left);
         match into {
             [only] => *only = clip((left + right) * 0.5),
-            [l, r, rest @ ..] => {
+            [l, r, ..] => {
                 *l = clip(left);
                 *r = clip(right);
-                rest.fill(0.0);
             }
             [] => {}
         }
@@ -1440,12 +1487,28 @@ impl Sound {
     /// nothing, and that is a block of silence. Call it only when there is
     /// [`Sound::room`].
     pub fn push(&mut self, from: &[f32], channels: usize, frames: usize) {
+        self.push_all(from, channels, frames, std::iter::empty());
+    }
+
+    /// [`Sound::push`], with what other outputs of the same card play: the
+    /// first of each two, from 0, and their sound, laid out as `from` is.
+    pub fn push_all<'a>(
+        &mut self,
+        from: &[f32],
+        channels: usize,
+        frames: usize,
+        others: impl Iterator<Item = (usize, &'a [f32])>,
+    ) {
         let frames = frames.min(crate::BLOCK);
         let block = &mut self.block[..frames * self.format.channels];
         block.fill(0.0);
         let to = if self.muted { 0.0 } else { 1.0 };
         if self.level > 0.0 || to > 0.0 {
-            lay_out(from, channels, block, self.format.channels);
+            let device = self.format.channels;
+            lay_out_at(from, channels, block, device, self.sink.first());
+            for (first, bus) in others.filter(|(first, _)| first + 1 < device) {
+                lay_out_at(bus, channels, block, device, first);
+            }
         }
         if self.level != 1.0 || to != 1.0 {
             let step = (to - self.level) / frames as f32;
@@ -1916,6 +1979,7 @@ pub(crate) mod card {
 
     struct Card {
         name: String,
+        first: usize,
         device: cpal::Device,
         config: StreamConfig,
         sample_format: SampleFormat,
@@ -2104,6 +2168,14 @@ pub(crate) mod card {
                 false => device.default_output_config(),
                 true => device.default_input_config(),
             };
+            // The converting entry of a card takes any number of channels: the
+            // card itself says how many outputs it has.
+            #[cfg(target_os = "linux")]
+            let has = (!input).then(|| crate::direct::alsa_card::outputs(&alsa_id(&device)));
+            #[cfg(target_os = "linux")]
+            let has = has.flatten();
+            #[cfg(not(target_os = "linux"))]
+            let has: Option<u16> = None;
             let own = match own {
                 Ok(own) => (own.channels(), own.sample_rate()),
                 // A card that something plays on cannot be asked, and is still there.
@@ -2129,13 +2201,24 @@ pub(crate) mod card {
                 }),
             }
             .unwrap_or_else(|_| vec![(own.1, own.1)]);
-            all.push(super::Device {
+            let channels = has.unwrap_or(own.0);
+            let card = super::Device {
                 default: default == Some(at),
                 name,
                 channels: own.0,
                 rate: own.1,
                 ranges,
-            });
+            };
+            let more = (!input).then(|| super::pairs(&card.name, channels));
+            let more: Vec<super::Device> = (more.into_iter().flatten())
+                .map(|name| super::Device {
+                    default: false,
+                    name,
+                    ..card.clone()
+                })
+                .collect();
+            all.push(card);
+            all.extend(more);
         }
         all
     }
@@ -2246,6 +2329,7 @@ pub(crate) mod card {
         let _ = alsa::Output::local_error_handler();
         let host = cpal::default_host();
         let follows_default = matches!(name, None | Some("default"));
+        let name_asked = name;
         let (name, device) = match name {
             None | Some("default") => {
                 let device = host
@@ -2265,11 +2349,12 @@ pub(crate) mod card {
                 let all = host
                     .output_devices()
                     .map_err(|e| format!("the sound system: {e}"))?;
-                find(named(all, false), wanted).ok_or_else(|| {
+                find(named(all, false), super::pair(wanted).0).ok_or_else(|| {
                     format!("there is no sound device '{wanted}' (oj devices lists them)")
                 })?
             }
         };
+        let first = name_asked.map_or(0, |name| super::pair(name).1);
         // A card asked for by its name is played directly.
         #[cfg(target_os = "linux")]
         if by_hand && !follows_default {
@@ -2281,7 +2366,8 @@ pub(crate) mod card {
             });
             let input = input.map(|(name, _)| name);
             let (rate, latency) = (settings.rate, settings.latency_ms);
-            let opened = crate::direct::alsa_card::open(&id, &name, input, rate, latency);
+            let asked = (name.as_str(), first);
+            let opened = crate::direct::alsa_card::open(&id, asked, input, rate, latency);
             if let Some(opened) = opened {
                 return opened;
             }
@@ -2301,9 +2387,12 @@ pub(crate) mod card {
             .iter()
             .filter(|r| r.min_sample_rate() <= rate && rate <= r.max_sample_rate())
             .filter(|r| usable(r.sample_format()))
+            .filter(|r| first == 0 || usize::from(r.channels()) >= first + 2)
             .max_by_key(|r| {
                 (
                     r.channels() == default.channels(),
+                    // No more than it takes to reach the outputs asked for.
+                    std::cmp::Reverse(if first == 0 { 0 } else { r.channels() }),
                     r.sample_format() == SampleFormat::F32,
                     r.channels() >= 2,
                 )
@@ -2331,7 +2420,8 @@ pub(crate) mod card {
         // default that changed while it opened is noticed.
         let default = follows_default.then(|| Followed::watch(&device, false));
         Ok(Box::new(Card {
-            name,
+            name: super::name_of_pair(&name, first),
+            first,
             device,
             config: StreamConfig {
                 channels: best.channels(),
@@ -2379,6 +2469,10 @@ pub(crate) mod card {
 
         fn format(&self) -> Format {
             self.format
+        }
+
+        fn first(&self) -> usize {
+            self.first
         }
 
         fn start(&mut self, feed: Feed) -> Result<(), String> {
@@ -2916,6 +3010,24 @@ mod tests {
         sound.looked_at = Instant::now() - Duration::from_secs(2);
         let said = next_news(&mut sound);
         assert_eq!(sound.sink.name(), NULL, "{said:?}");
+    }
+
+    #[test]
+    fn two_outputs_of_a_card_are_named_and_played_alone() {
+        assert_eq!(pair("M4 (USB)"), ("M4 (USB)", 0));
+        assert_eq!(pair("M4 (USB) 3+4"), ("M4 (USB)", 2));
+        assert_eq!(pair("Desk 1+1"), ("Desk 1+1", 0), "a name of its own");
+        let all: Vec<String> = pairs("Desk", 8).collect();
+        assert_eq!(all, ["Desk 3+4", "Desk 5+6", "Desk 7+8"]);
+        assert_eq!(pairs("Desk", 2).count() + pairs("Desk", 3).count(), 0);
+        for name in &all {
+            let (card, first) = pair(name);
+            assert_eq!(&name_of_pair(card, first), name);
+        }
+        let mut to = [0.0; 8];
+        lay_out(&[0.1, 0.2, 0.3, 0.4], 2, &mut to, 4);
+        lay_out_at(&[0.5, 0.6, 0.7, 0.8], 2, &mut to, 4, 2);
+        assert_eq!(to, [0.1, 0.2, 0.5, 0.6, 0.3, 0.4, 0.7, 0.8]);
     }
 
     #[test]

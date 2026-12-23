@@ -15,7 +15,7 @@
 //! buffer of what covers the gap ([`Feed`]), so the delay never grows.
 
 use crate::input::Block;
-use crate::sound::{Bell, ByHand, Feed, Format, Sink};
+use crate::sound::{name_of_pair, Bell, ByHand, Feed, Format, Sink};
 use crate::BLOCK;
 use std::time::{Duration, Instant};
 
@@ -183,6 +183,8 @@ impl Slow {
 /// A card that is played directly.
 pub(crate) struct Direct {
     name: String,
+    /// The first of the two outputs the patch plays on, from 0.
+    first: usize,
     /// The name and the channels of what the card hears, if it hears.
     input: Option<(String, usize)>,
     plan: Plan,
@@ -204,7 +206,7 @@ pub(crate) struct Direct {
 
 impl Direct {
     pub(crate) fn new(
-        name: String,
+        (card, first): (&str, usize),
         input: Option<(String, usize)>,
         plan: Plan,
         opens: Opens,
@@ -213,7 +215,8 @@ impl Direct {
         Direct {
             out: vec![0; plan.ahead * plan.channels],
             heard: vec![0; plan.turn * heard],
-            name,
+            name: name_of_pair(card, first),
+            first,
             input,
             plan,
             opens,
@@ -322,6 +325,10 @@ impl Sink for Direct {
 
     fn lost(&mut self) -> bool {
         self.gone
+    }
+
+    fn first(&self) -> usize {
+        self.first
     }
 
     fn says(&self) -> String {
@@ -456,6 +463,17 @@ impl ByHand for Direct {
     }
 }
 
+/// The fewest outputs a USB card plays on at once, as the system describes
+/// its streams.
+#[cfg_attr(not(all(feature = "cpal", target_os = "linux")), allow(dead_code))]
+fn usb_outputs(said: &str) -> Option<u16> {
+    let plays = said.split_once("Playback:")?.1;
+    let plays = plays.split("Capture:").next()?;
+    (plays.lines())
+        .filter_map(|line| line.trim().strip_prefix("Channels:")?.trim().parse().ok())
+        .min()
+}
+
 /// The card as ALSA gives it, through its converting entry (`plughw`): that
 /// one lays the samples out as the card wants them and changes nothing else.
 #[cfg(all(feature = "cpal", target_os = "linux"))]
@@ -549,12 +567,26 @@ pub(crate) mod alsa_card {
         2.clamp(can.channels.0, can.channels.1.max(can.channels.0))
     }
 
+    /// How many outputs a card has, when it can be played directly. One that
+    /// something plays on tells it only when it is a USB card, or was asked
+    /// before.
+    pub(crate) fn outputs(id: &str) -> Option<u16> {
+        let (card, device) = id.strip_prefix("plughw:CARD=")?.split_once(",DEV=")?;
+        let said = std::fs::read_to_string(format!("/proc/asound/card{card}/stream{device}"));
+        if let Some(has) = said.ok().as_deref().and_then(super::usb_outputs) {
+            return Some(has);
+        }
+        let can = ask(id, Direction::Playback, 48_000).ok()?;
+        // One that takes two as well sends them to all its sockets.
+        u16::try_from(can.channels.0.max(2)).ok()
+    }
+
     /// The card `id` (`plughw:CARD=2,DEV=0`) played directly, or `None` for
     /// one that has to be opened another way. `input` is what its other side
     /// is called, when it has one.
     pub(crate) fn open(
         id: &str,
-        name: &str,
+        (name, first): (&str, usize),
         input: Option<String>,
         rate: Option<u32>,
         latency_ms: f32,
@@ -578,10 +610,18 @@ pub(crate) mod alsa_card {
             let can = can(id, Direction::Capture, rate).ok()?;
             Some((name, channels(&can).min(crate::input::MOST_CHANNELS)))
         });
+        if first + 2 > plays.channels.1.max(2) {
+            let has = plays.channels.1;
+            return Some(Err(format!(
+                "{name} has {has} outputs, and none that are {} and {}",
+                first + 1,
+                first + 2
+            )));
+        }
         let (turn, period, ahead) = sizes(rate, latency_ms, plays.periods);
         let plan = Plan {
             rate,
-            channels: channels(&plays),
+            channels: channels(&plays).max(first + 2),
             hears: None,
             period,
             turn,
@@ -597,7 +637,7 @@ pub(crate) mod alsa_card {
                     _ => e.to_string(),
                 })
         });
-        let direct = Direct::new(name.to_string(), input, plan, opens);
+        let direct = Direct::new((name, first), input, plan, opens);
         Some(Ok(Box::new(direct)))
     }
 
@@ -905,7 +945,7 @@ mod tests {
         let opens = Box::new(move |plan: &Plan| {
             Ok(Box::new(Fake(given.clone(), plan.ahead)) as Box<dyn Lines>)
         });
-        let direct = Direct::new("card".into(), Some(("card".into(), 1)), plan, opens);
+        let direct = Direct::new(("card", 0), Some(("card".into(), 1)), plan, opens);
         (Sound::new(Box::new(direct)), clock, ahead)
     }
 
@@ -1019,6 +1059,18 @@ mod tests {
         };
         assert!((70..80).contains(&turns), "{turns}");
         assert!(first[0] < 0.02 && first[127] == 0.5);
+    }
+
+    #[test]
+    fn a_usb_card_says_its_outputs_while_it_plays() {
+        let m4 = "MOTU M4 at usb-0000:04:00.3-2 : USB Audio\n\nPlayback:\n  Status: Running\n  \
+                  Interface 1\n    Altset 1\n    Format: S32_LE\n    Channels: 4\n    Rates: \
+                  44100, 48000\nCapture:\n  Interface 2\n    Channels: 6\n";
+        assert_eq!(usb_outputs(m4), Some(4));
+        assert_eq!(
+            usb_outputs("Mic : USB Audio\n\nCapture:\n  Channels: 2\n"),
+            None
+        );
     }
 
     #[test]

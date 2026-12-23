@@ -5669,13 +5669,14 @@ impl Service {
             // A stand-in keeps the place of the device it names.
             name.strip_suffix(" (away)").unwrap_or(name)
         });
-        let (latency_ms, period) = stage
-            .sound
-            .as_ref()
-            .map_or((sound::LATENCY_MS, 0), |sound| {
-                (sound.settings().latency_ms, sound.format().period)
-            });
-        (stage.sides).follow_main(main, stage.rate, latency_ms, period);
+        let (latency_ms, plays) = match &stage.sound {
+            Some(sound) => (sound.settings().latency_ms, sound.format()),
+            None => (
+                sound::LATENCY_MS,
+                sound::Format::new(stage.rate, 2, sound::LATENCY_MS),
+            ),
+        };
+        (stage.sides).follow_main(main, stage.rate, latency_ms, plays);
         if stage.sides.take_placed() {
             let (routes, buses) = stage.sides.buses();
             stage.player.sandbox.route(routes, buses);

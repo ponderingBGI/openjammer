@@ -79,6 +79,8 @@ pub struct Lane {
     feed: Option<Feed>,
     stats: Arc<Stats>,
     format: Format,
+    /// The first of the two outputs of the device it is played on, from 0.
+    first: usize,
     /// The patch's rate.
     rate: u32,
     /// The level the ring is kept at after each block, in frames, and the
@@ -132,6 +134,7 @@ impl Lane {
             feed: Some(feed),
             stats,
             format,
+            first: 0,
             rate,
             target,
             band,
@@ -231,7 +234,9 @@ impl Lane {
         let made = self.stereo.len() / 2;
         self.laid.clear();
         self.laid.resize(made * self.format.channels, 0.0);
-        sound::lay_out(&self.stereo, 2, &mut self.laid, self.format.channels);
+        let channels = self.format.channels;
+        self.laid.fill(0.0);
+        sound::lay_out_at(&self.stereo, 2, &mut self.laid, channels, self.first);
         if self.laid.iter().any(|s| s.abs() > sound::SILENCE) {
             let ring = Duration::from_secs_f64(self.target / self.format.rate as f64);
             let until = Instant::now() + sound::QUIET_AFTER + ring;
@@ -574,12 +579,17 @@ pub struct Sides {
     /// The device each routed node was asked to play on, by node.
     routes: BTreeMap<String, String>,
     sides: Vec<Side>,
+    /// The other outputs of the card the patch plays on that nodes are routed
+    /// to, and the first of each two, from 0. They are no devices of their
+    /// own: the card plays them in the same block as the main two.
+    own: Vec<(String, usize)>,
     /// The device the main output plays on: a node routed to it is heard
     /// on the main output.
     main: Option<String>,
     rate: u32,
     latency_ms: f32,
     main_period: usize,
+    main_channels: usize,
     changed: bool,
 }
 
@@ -589,10 +599,12 @@ impl Sides {
         Sides {
             routes: BTreeMap::new(),
             sides: Vec::new(),
+            own: Vec::new(),
             main: None,
             rate,
             latency_ms: sound::LATENCY_MS,
             main_period: 0,
+            main_channels: 0,
             changed: false,
         }
     }
@@ -622,9 +634,11 @@ impl Sides {
     }
 
     /// Follow the main output, which plays on `main` (none when the patch
-    /// is not played), with these rate, latency and period.
+    /// is not played), with this rate, latency and format.
     /// It makes no memory unless the main output moved.
-    pub fn follow_main(&mut self, main: Option<&str>, rate: u32, latency_ms: f32, period: usize) {
+    pub fn follow_main(&mut self, main: Option<&str>, rate: u32, latency_ms: f32, plays: Format) {
+        let period = plays.period;
+        self.main_channels = plays.channels;
         // A side device is opened again for another latency, for other
         // bursts of the main device, or for the patch at another rate: its
         // ring is sized for them all.
@@ -652,9 +666,17 @@ impl Sides {
             self.let_go();
             return;
         };
-        let wanted: Vec<&String> = (self.routes.values())
-            .filter(|device| **device != main)
-            .collect();
+        let card = sound::pair(&main).0;
+        self.own.clear();
+        let mut wanted: Vec<&String> = Vec::new();
+        for device in self.routes.values().filter(|device| **device != main) {
+            let (of, first) = sound::pair(device);
+            if of != card {
+                wanted.push(device);
+            } else if !self.own.iter().any(|(_, at)| *at == first) {
+                self.own.push((device.clone(), first));
+            }
+        }
         let mut kept = Vec::new();
         for mut side in self.sides.drain(..) {
             if wanted.contains(&&side.name) {
@@ -674,6 +696,7 @@ impl Sides {
 
     /// Let every side device go: they fade out on their own threads.
     pub fn let_go(&mut self) {
+        self.own.clear();
         for mut side in self.sides.drain(..) {
             side.quit();
         }
@@ -689,14 +712,26 @@ impl Sides {
         }
     }
 
-    /// The bus of each node routed to a side device, by node id, and how
+    /// The bus of each node routed to a side device or to other outputs of the
+    /// main card, by node id, and how
     /// many buses there are: for [`crate::sandbox::Sandbox::route`].
     pub fn buses(&self) -> (std::collections::HashMap<String, usize>, usize) {
-        let at = |device: &String| self.sides.iter().position(|s| s.name == *device);
+        let names = (self.sides.iter().map(|side| &side.name)).chain(self.own.iter().map(|o| &o.0));
+        let at = |device: &String| names.clone().position(|name| name == device);
         let routes = (self.routes.iter())
             .filter_map(|(node, device)| Some((node.clone(), at(device)?)))
             .collect();
-        (routes, self.sides.len())
+        (routes, self.sides.len() + self.own.len())
+    }
+
+    /// What nodes play on other outputs of the main card, of all `buses`: the
+    /// first of each two outputs, from 0, and the bus.
+    pub fn on_main<'a>(
+        &'a self,
+        buses: &'a [Vec<f32>],
+    ) -> impl Iterator<Item = (usize, &'a [f32])> + 'a {
+        let own = buses.iter().skip(self.sides.len());
+        (self.own.iter().zip(own)).map(|((_, first), bus)| (*first, bus.as_slice()))
     }
 
     /// Whether which nodes go to which bus changed since this was asked.
@@ -741,7 +776,9 @@ impl Sides {
                 };
                 match heard {
                     Heard::Opened(number, format) => {
-                        side.lane = Some(Lane::new(format, rate, main_period));
+                        let mut lane = Lane::new(format, rate, main_period);
+                        lane.first = sound::pair(&side.name).1;
+                        side.lane = Some(lane);
                         side.opened = number;
                         side.state = State::Opening;
                         changed = true;
@@ -801,6 +838,11 @@ impl Sides {
                 let head = format!("route {node} device={device:?}");
                 if self.main.as_ref() == Some(device) {
                     return format!("{head} state=main");
+                }
+                if let Some((_, first)) = self.own.iter().find(|(name, _)| name == device) {
+                    let there = first + 1 < self.main_channels;
+                    let state = if there { State::Playing } else { State::Away };
+                    return format!("{head} state={}", state.word());
                 }
                 let Some(side) = self.sides.iter().find(|s| s.name == *device) else {
                     return format!("{head} state=off");
@@ -1123,13 +1165,17 @@ mod tests {
     #[test]
     fn a_patch_at_another_rate_gives_its_side_devices_rings_sized_for_it() {
         let mut sides = Sides::new(96_000);
-        sides.follow_main(Some("Speakers"), 96_000, 40.0, 4096);
+        let plays = |rate| Format {
+            period: 4096,
+            ..Format::new(rate, 2, 40.0)
+        };
+        sides.follow_main(Some("Speakers"), 96_000, 40.0, plays(96_000));
         sides.set("click", Some("Headphones".into()));
         let side = Format::new(48_000, 2, 40.0);
         sides.sides[0].lane = Some(Lane::new(side, 96_000, 4096));
         // The main device plays the patch at 8 kHz now, in periods of as
         // many frames: eleven times as long.
-        sides.follow_main(Some("Speakers"), 8_000, 40.0, 4096);
+        sides.follow_main(Some("Speakers"), 8_000, 40.0, plays(8_000));
         let fresh = Lane::new(side, 8_000, 4096);
         assert_eq!(sides.sides.len(), 1, "the route is kept");
         for lane in sides.sides.iter().filter_map(|s| s.lane.as_ref()) {
@@ -1138,9 +1184,46 @@ mod tests {
     }
 
     #[test]
+    fn other_outputs_of_the_main_card_play_in_its_own_block() {
+        let mut sides = Sides::new(48_000);
+        let four = Format::new(48_000, 4, 2.0);
+        sides.follow_main(Some("M4 (USB)"), 48_000, 2.0, four);
+        sides.set("drums", Some("M4 (USB) 3+4".into()));
+        sides.set("bass", Some("M4 (USB) 3+4".into()));
+        sides.set("main", Some("M4 (USB)".into()));
+        assert!(sides.sides.is_empty(), "no device is opened twice");
+        let (routes, buses) = sides.buses();
+        assert_eq!((routes["drums"], routes["bass"], buses), (0, 0, 1));
+        assert!(!routes.contains_key("main"));
+        let bus = vec![vec![0.5, 0.25]];
+        let on: Vec<_> = sides.on_main(&bus).collect();
+        assert_eq!(on, [(2, &[0.5, 0.25][..])]);
+        assert_eq!(
+            sides.describe()[1],
+            "route drums device=\"M4 (USB) 3+4\" state=playing"
+        );
+        // A card with two outputs only, as a stand-in has while it is away.
+        sides.follow_main(
+            Some("M4 (USB)"),
+            48_000,
+            2.0,
+            Format {
+                channels: 2,
+                ..four
+            },
+        );
+        assert!(sides.describe()[1].ends_with("state=away"));
+        // The main output moved to 3 and 4: what was routed there is on it,
+        // and 1 and 2 are the others now.
+        sides.follow_main(Some("M4 (USB) 3+4"), 48_000, 2.0, four);
+        assert!(sides.describe()[1].ends_with("state=main"));
+        assert_eq!(sides.own, [("M4 (USB)".to_string(), 0)]);
+    }
+
+    #[test]
     fn routes_to_the_main_device_or_none_open_no_side_device() {
         let mut sides = Sides::new(48_000);
-        sides.follow_main(Some("null"), 48_000, 40.0, 256);
+        sides.follow_main(Some("null"), 48_000, 40.0, Format::new(48_000, 2, 40.0));
         assert!(sides.set("click", Some("null".into())));
         assert!(!sides.set("click", Some("null".into())));
         assert_eq!(sides.buses().1, 0);
