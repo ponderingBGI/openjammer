@@ -190,10 +190,10 @@ describe('the face table', () => {
         expect(genericDefinition(looper).dimensions!.height).toBeGreaterThan(genericDefinition(without).dimensions!.height);
     });
 
-    it('makes room for every parameter as the panel lays it out: knobs up to six, a row each above, a scroller past 24', () => {
+    it('makes room for every parameter as the panel lays it out: knobs up to nine, a row each above, a scroller past 24', () => {
         expect(paramsHeight(0)).toBe(0);
         expect(paramsHeight(3)).toBe(paramsHeight(1));
-        expect(paramsHeight(6)).toBe(2 * paramsHeight(3));
+        expect(paramsHeight(9)).toBe(3 * paramsHeight(3));
         // A table row is a label over a slider, about 41 px drawn: no card ends inside one.
         expect(paramsHeight(10)).toBeGreaterThanOrEqual(10 * 41);
         expect(paramsHeight(24)).toBeGreaterThan(paramsHeight(23));

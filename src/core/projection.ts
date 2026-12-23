@@ -25,7 +25,7 @@ import { hiddenInputCount } from './shownInputs';
 import { familyOf, generatorOf, JOB_OUTPUTS, shapeRatio } from './corePictures';
 import { pluginFaceParams } from './corePlugins';
 import type { Connection, ConnectionType, GraphNode, NodeCategory, NodeDefinition, NodeType, PortDefinition, Position } from '../engine/types';
-import { KNOB_LIMIT, LONG_TABLE } from '../components/params/paramModel';
+import { KNOB_LIMIT, KNOBS_IN_A_ROW, LONG_TABLE } from '../components/params/paramModel';
 import type { ParamDecl } from '../engine/manifest';
 import { AI_MANIFEST_PARAMS_KEY } from '../engine/dynamicRegistry';
 import { getNodeDefinition } from '../engine/registry';
@@ -455,9 +455,9 @@ export function restingSize(model: CoreModel, kindId: string, id?: string): { wi
     const { width, height } = nodeSize(model, kindId, id);
     const kind = model.kinds.get(kindId);
     if (kind?.patch || kindId.startsWith('picture.') || generatorOf(kind)) return { width, height };
-    // The dials of a card at rest stand in one row, those it keeps folded left out.
+    // Up to six dials of a card at rest stand in one row, those it keeps folded left out.
     const dials = faceForKind(kindId) ? 0 : (kind?.in ?? []).filter((port) => isNumberInput(port) && !folded(kindId, port.name)).length;
-    return { width: dials > 3 && dials <= KNOB_LIMIT ? Math.max(width, 32 + 78 * dials) : width, height: Math.min(height, TALL_AT_REST[kindId] ?? 240) };
+    return { width: dials > 3 && dials <= KNOBS_IN_A_ROW ? Math.max(width, 32 + 78 * dials) : width, height: Math.min(height, TALL_AT_REST[kindId] ?? 240) };
 }
 
 /** How wide the generic face is with four dials in one row. */

@@ -114,7 +114,7 @@ describe('AutoParamPanel', () => {
     });
 
     it('falls back to scannable rows when a plugin has more controls than a face', () => {
-        const many = Array.from({ length: 9 }, (_, index) => ({
+        const many = Array.from({ length: 10 }, (_, index) => ({
             id: index,
             name: `p${index}`,
             min: 0,
@@ -125,7 +125,7 @@ describe('AutoParamPanel', () => {
             <AutoParamPanel node={makeNode({})} manifest={{ ...manifest, params: many }} />,
         );
         expect(container.querySelector('.auto-param-panel__dials')).toBeNull();
-        expect(container.querySelectorAll('.oj-param-row')).toHaveLength(9);
+        expect(container.querySelectorAll('.oj-param-row')).toHaveLength(10);
     });
 
     it('is rows at any number of parameters when asked for rows, and the same rows as a table\'s', () => {
