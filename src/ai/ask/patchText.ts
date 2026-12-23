@@ -53,6 +53,7 @@ const CHOICES: Record<string, readonly string[]> = {
 const REMARKS: Record<string, string> = {
     'keys.in': 'what the person plays, on the computer keyboard and on MIDI keys; it plays everything wired from it, so wire from the one that is there and add no second. The letters are shortcuts until the person presses its number, 2 for the first: say so when they are to play',
     'note.arp': 'plays the chord that is held one key at a time, in time with the song by itself: put it between the keys and the instrument',
+    'audio.in': 'the microphone; it stays closed until the person plucks the string on its card, so say that when you add one',
     'audio.distortion': 'makes what a synth plays far louder: with level near 0.3 it stays about as loud as it was',
     'note.sing': 'turns a hummed, sung or whistled melody into notes: wire audio.in into it and its notes into an instrument',
     'ctl.cycle': 'keeps time with the song by itself: for a wobble, a swell or a duck on every beat wire its value to the number and set low and high to what that number should reach',
