@@ -13,7 +13,7 @@ import type { Action, ActionCtx } from '../store/commandRegistry';
 import { kindTitle } from './projection';
 import type { Kind } from './protocol';
 
-/** The group of each kind prefix, in the order they are offered. */
+/** The group of each kind prefix, in the order they are offered. A plugin in two formats is two kinds: the group tells them apart. */
 export const KIND_GROUPS: Readonly<Record<string, string>> = {
     audio: 'Sound',
     keys: 'Play',
@@ -24,9 +24,9 @@ export const KIND_GROUPS: Readonly<Record<string, string>> = {
     colour: 'Colour',
     picture: 'Picture',
     comfy: 'ComfyUI',
-    clap: 'Plugins',
-    vst3: 'Plugins',
-    au: 'Plugins',
+    clap: 'CLAP',
+    vst3: 'VST3',
+    au: 'AU',
 };
 
 /** The id prefix of a kind: `audio.filter` -> `audio`. */
@@ -35,7 +35,7 @@ export function kindPrefix(kind: string): string {
     return dot > 0 ? kind.slice(0, dot) : kind;
 }
 
-/** The menu group a kind is listed under. */
+/** The group a kind is in. */
 export function kindGroup(kind: string): string {
     const prefix = kindPrefix(kind);
     return KIND_GROUPS[prefix] ?? prefix.charAt(0).toUpperCase() + prefix.slice(1);
@@ -44,8 +44,6 @@ export function kindGroup(kind: string): string {
 /** The action id that adds a kind. */
 export const kindActionId = (kind: string) => `node.add.core.${kind}`;
 
-// Ranked by group, so the plugin formats share one place in the menu and
-// their plugins sort by name together, whatever the format.
 const order = [...new Set(Object.values(KIND_GROUPS))];
 const rank = (kind: string) => {
     const at = order.indexOf(kindGroup(kind));
@@ -54,6 +52,9 @@ const rank = (kind: string) => {
 
 /** A blueprint that comes with ComfyUI: found by its name, so that the word "comfy" finds what the person made. */
 const shipped = (kind: Kind) => Boolean(kind.comfyui && !kind.comfyui.file);
+
+/** Whether a kind can go on a sound wire: it takes a sound in and gives one out. */
+export const goesOnAWire = (kind: Kind): boolean => [kind.in, kind.out].every((ports) => ports.some((port) => port.flow === 'stream'));
 
 /**
  * One "Add <kind>" action per kind, grouped by prefix and sorted within a group
@@ -69,7 +70,7 @@ export function kindActions(kinds: Iterable<Kind>, add: (kind: string, ctx?: Act
             id: kindActionId(kind.id),
             title: `Add ${kindTitle(kind)}`,
             group,
-            keywords: [...(shipped(kind) ? [] : [kind.id, kindPrefix(kind.id)]), ...(kind.plugin ? [kind.plugin.name, kind.plugin.vendor, 'plugin'] : []), ...(kind.comfyui && !shipped(kind) ? ['comfyui', 'workflow'] : []), ...kind.in.map((port) => port.name), ...kind.out.map((port) => port.name), 'add', 'node', 'create'],
+            keywords: [...(shipped(kind) ? [] : [kind.id, kindPrefix(kind.id)]), ...(kind.plugin ? [kind.plugin.name, kind.plugin.vendor, 'plugin', ...(kind.plugin.features ?? [])] : []), ...(kind.comfyui && !shipped(kind) ? ['comfyui', 'workflow'] : []), ...kind.in.map((port) => port.name), ...kind.out.map((port) => port.name), 'add', 'node', 'create'],
             targets: ['global', 'canvasPoint', 'selection'],
             surfaces: on(kind) ? ['palette', 'menu'] : ['palette'],
             run: (ctx) => add(kind.id, ctx),

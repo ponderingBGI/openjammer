@@ -52,7 +52,7 @@ function Ask({ ask }: { ask: AddonAsk }) {
             className="addon-ask"
             data-state={ask.state}
             role="group"
-            aria-label={waits ? `${name}: add ${ask.opener!.addon.title}?` : says}
+            aria-label={waits ? `${name}: add ${ask.needs.map((addon) => addon.title).join(', ')}?` : says}
             aria-live="polite"
             onMouseDown={(event) => event.stopPropagation()}
             onKeyDown={(event) => {

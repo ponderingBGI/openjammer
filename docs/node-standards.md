@@ -4,7 +4,7 @@ How a kind of the engine looks and behaves on the canvas. How to write the kind 
 
 ## A new kind needs no face
 
-Put a kind's folder in `core/kinds/`, or in `kinds/` beside a patch, and it is in the Browser. The canvas draws its card from its ports (`src/components/Nodes/CoreFace.tsx`):
+Put a kind's folder in `core/kinds/`, or in `kinds/` beside a patch, and the ask field finds it by its name. The canvas draws its card from its ports (`src/components/Nodes/CoreFace.tsx`):
 
 | Input | Control |
 |---|---|

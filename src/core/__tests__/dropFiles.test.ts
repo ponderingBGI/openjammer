@@ -13,6 +13,7 @@ vi.mock('../coreSwitch', async (original) => ({ ...(await original<typeof import
 const toasts = vi.hoisted(() => ({ error: vi.fn() }));
 vi.mock('sonner', () => ({ toast: toasts }));
 
+import { useCorePlugins } from '../corePlugins';
 import { useCoreRuntime } from '../coreRuntime';
 import type { CoreGraphBinding } from '../coreGraph';
 import type { CoreAnswer } from '../CoreSession';
@@ -35,14 +36,26 @@ function engine(answer: (line: string) => CoreAnswer = () => ok) {
         addon('samples', true, '.wav', 'audio.sample.sample'),
         addon('pictures', false, '.png', 'picture.file.file'),
         addon('soundfonts', false, '.sf2', 'audio.soundfont.font'),
+        addon('clap', false, '.clap', 'plugin.', { kinds: [], plugins: ['clap'] }),
+        addon('synths', false, '.none', 'audio.saw.none'),
+        addon('effects', false, '.none', 'audio.lowpass.none'),
         addon('comfyui', false, '.json', 'picture.comfyui.workflow', { desktop: true, opens: [{ ending: '.json', into: 'picture.comfyui.workflow', like: 'comfyui-workflow' }] }),
     ];
     let always = false;
+    const kinds = new Map(KINDS);
     const doc = docFromLines([]);
     const edits: Array<{ lines: string[]; holder: unknown }> = [];
     const asked: string[] = [];
     const session = {
-        kinds: KINDS,
+        kinds,
+        scan: async () => {
+            asked.push('scan');
+            setTimeout(() => {
+                kinds.set('clap.org.surge', { id: 'clap.org.surge', in: [], out: [], plugin: { format: 'clap' } } as unknown as Kind);
+                useCorePlugins.setState({ scan: { running: false, result: null } });
+            });
+            return ok;
+        },
         addons: async () => ({ addons, always }),
         keepBlob: async () => ok,
         request: async (line: string) => {
@@ -53,7 +66,7 @@ function engine(answer: (line: string) => CoreAnswer = () => ok) {
             return line.startsWith('workflow add') && said === ok ? { ok: true, reasons: [], lines: [{ head: 'workflow', rest: 'flux-1' }] } : said;
         },
     };
-    const model = (): CoreModel => ({ kinds: KINDS, patch: doc, layout: docFromLines([]) });
+    const model = (): CoreModel => ({ kinds, patch: doc, layout: docFromLines([]) });
     const applyEdit = async (build: (model: CoreModel, claimed: ReadonlySet<string>) => string[], _label: string, options: { holder: unknown }) => {
         const lines = build(model(), new Set());
         edits.push({ lines, holder: options.holder });
@@ -93,7 +106,7 @@ describe('a file whose add-on is not on', () => {
         const { edits, asked } = engine();
         await dropFiles([file('a.sf2'), file('B.SF2')], AT, null);
         expect(edits).toEqual([]);
-        expect(asks()).toMatchObject([{ state: 'asking', at: AT, opener: { addon: { id: 'soundfonts' } } }]);
+        expect(asks()).toMatchObject([{ state: 'asking', at: AT, needs: [{ id: 'soundfonts' }] }]);
         await acceptAsk(asks()[0]!.id);
         expect(asked).toEqual(['addon add soundfonts']);
         expect(edits).toHaveLength(1);
@@ -183,5 +196,64 @@ describe('a file that cannot be opened here', () => {
         await dropFiles([wav(), big], AT, null);
         expect(edits).toHaveLength(1);
         expect(asks()).toMatchObject([{ state: 'failed', files: [{ name: 'big.wav' }], why: 'larger than 256 MiB' }]);
+    });
+});
+
+describe('a patch', () => {
+    const SAW = 'node osc audio.saw freq=110\nnode lp audio.lowpass\nnode out audio.out\nwire osc.audio -> lp.audio\nwire lp.audio -> out.audio\n';
+
+    it('asks once for all it needs, then stands wired beside what is there', async () => {
+        const { edits, asked } = engine();
+        await dropFiles([file('wah.oj', SAW), file('wah.oj.layout', 'node osc place x=10 y=0\nnode lp place x=300 y=40\nnode out place x=600 y=0\n')], AT, null);
+        expect(asks()).toMatchObject([{ state: 'asking', files: [{ name: 'wah.oj' }], needs: [{ id: 'synths' }, { id: 'effects' }] }]);
+        await acceptAsk(asks()[0]!.id);
+        expect(asked).toEqual(['addon add synths', 'addon add effects']);
+        expect(edits.map(({ lines }) => lines)).toEqual([[
+            'node osc audio.saw freq=110', 'layout node osc place x=100 y=50',
+            'node lp audio.lowpass', 'layout node lp place x=390 y=90',
+            'node out audio.out', 'layout node out place x=690 y=50',
+            'wire osc.audio -> lp.audio', 'wire lp.audio -> out.audio',
+        ]]);
+        expect(asks()).toEqual([]);
+        // Again: the add-ons are there, so nothing is asked, and the names are free ones.
+        await dropFiles([file('wah.oj', SAW)], AT, null);
+        expect(edits[1]!.lines).toEqual(expect.arrayContaining(['node osc2 audio.saw freq=110', 'wire osc2.audio -> lp2.audio']));
+    });
+
+    it('with a node nothing here has says which, and makes nothing', async () => {
+        const { edits } = engine();
+        await dropFiles([file('odd.oj', 'node a my.thing\nnode g group.4\n')], AT, null);
+        expect(asks()).toMatchObject([{ state: 'failed', why: 'it needs my.thing, group.4' }]);
+        expect(edits).toEqual([]);
+    });
+
+    it('with a plugin adds its format and looks for it first, and says which is not on this computer', async () => {
+        const { edits, asked } = engine();
+        await dropFiles([file('surge.oj', 'node s clap.org.surge\n')], AT, null);
+        expect(asks()).toMatchObject([{ state: 'asking', needs: [{ id: 'clap' }] }]);
+        await acceptAsk(asks()[0]!.id);
+        expect(asked).toEqual(['addon add clap', 'scan']);
+        expect(edits[0]!.lines[0]).toBe('node s clap.org.surge');
+        await dropFiles([file('vital.oj', 'node v clap.audio.vital\nnode s clap.org.surge\n')], AT, null);
+        expect(asks()).toMatchObject([{ state: 'failed', why: 'it needs clap.audio.vital' }]);
+        expect(edits).toHaveLength(1);
+    });
+
+    it('with a place in its layout that is no number still leaves the file beside it one', async () => {
+        const { edits } = engine();
+        await dropFiles([file('wah.oj', SAW), file('wah.oj.layout', 'node osc place x=10 y=oops\nnode out place x=600 y=0\n'), wav()], AT, null);
+        expect(edits[0]!.lines).toContain('layout node sample place x=100 y=330');
+    });
+
+    it('that is none, only named so, is a file nothing opens', async () => {
+        engine();
+        await dropFiles([file('kind.oj', 'kind audio.thing\nin audio stream audio\n'), file('empty.oj', '')], AT, null);
+        expect(asks()).toMatchObject([{ state: 'unknown', files: [{ name: 'kind.oj' }, { name: 'empty.oj' }] }]);
+    });
+
+    it('leaves the tracks of its song behind', async () => {
+        const { edits } = engine();
+        await dropFiles([file('song.oj', 'node bass timeline.track\nnode out audio.out\nwire bass.audio -> out.audio\n')], AT, null);
+        expect(edits[0]!.lines.map((line) => line.split(' ').slice(0, 3).join(' '))).toEqual(['node out audio.out', 'layout node out']);
     });
 });

@@ -123,7 +123,6 @@ const KNOWN_FLOOR_DEBT: ReadonlyMap<string, readonly string[]> = new Map([
     ['src/components/BundlePortGroup.css', ['.bundle-expand-button', '.bundle-channel-row']],
     ['src/components/Export/ExportDialog.css', ['.export-stats__cell > span:not(.oj-status-pill)']],
     ['src/components/Nodes/PortPanelNode.css', ['.port-panel__name .oj-input']],
-    ['src/components/Plugins/PluginsPanel.css', ['.plugin-browser__status-text']],
     ['packages/oj-ui/src/components/DeviceSelect/DeviceSelect.css', ['.oj-device-select__latency']],
     ['packages/oj-ui/src/components/Field/Field.css', ['.oj-field__label', '.oj-field__description', '.oj-field__error']],
     ['packages/oj-ui/src/components/OffscreenPointer/OffscreenPointer.css', ['.oj-offscreen-pointer__label']],

@@ -31,7 +31,8 @@ import { useCanvasNavigationStore } from '../store/canvasNavigationStore';
 import { useAudioStore } from '../store/audioStore';
 import { registerHistoryDriver, useHistoryStore, type EditVerb, type HistoryEntry } from '../store/historyStore';
 import { useUIFeedbackStore } from '../store/uiFeedbackStore';
-import { placeInSight } from '../utils/canvasInSight';
+import { cardsAt, placeInSight } from '../utils/canvasInSight';
+import { roomOnCable } from '../utils/roomOnCable';
 import { stepBackFor } from '../utils/stepBack';
 import { logger } from '../utils/log';
 import { CoreSession, type CoreAnswer, type CoreEditResult, type CoreStatus, type SocketFactory } from './CoreSession';
@@ -40,7 +41,7 @@ import { attachCoreInk } from './coreInk';
 import { attachCoreLive } from './coreLiveStore';
 import { addAddon, attachAddons, isAddonOn, useAddons } from './addons';
 import { addonActions } from './addonActions';
-import { attachCorePlugins } from './corePlugins';
+import { attachCorePlugins, useCorePlugins } from './corePlugins';
 import { attachCoreWritten } from './coreWritten';
 import { attachCoreTransport } from './coreTransport';
 import { attachCoreSong, TRACK_KIND } from './coreSong';
@@ -55,7 +56,7 @@ import { attachCorePresence, pageLink } from './corePresence';
 import { attachCoreRemote } from './coreRemote';
 import { OLD_TYPES_AS_PANEL, OLD_TYPES_WITHOUT_KIND } from './faces';
 import { useCoreLibraryPanel } from './coreLibraryPanel';
-import { kindActions } from './kindActions';
+import { goesOnAWire, kindActions } from './kindActions';
 import { corePortName } from './nodeKeys';
 import {
     addNodeLines,
@@ -470,7 +471,7 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
         // One action per kind, offered on the canvas and found by name.
         registered.push(registerAll(kindActions(session.kinds.values(), (kind, ctx) => void addAndChoose(kind, ctx?.point), isOn)));
         registered.push(registerAll(groupActions()));
-        registered.push(registerAll(addonActions(useAddons.getState(), inWebCore())));
+        registered.push(registerAll(addonActions(useAddons.getState(), inWebCore(), useCorePlugins.getState().scan.result?.leftOut)));
     };
     /** An empty node, and grouping what is chosen and taking it apart. */
     const groupActions = () => [
@@ -547,7 +548,25 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
             if (!kind || !(await readInside(kind))) return;
         }
     };
+    /** The one sound wire that is chosen, when a kind can go on it. */
+    const chosenWire = (kind: string): string | null => {
+        const { selectedConnectionIds, connections } = store.getState();
+        const [id, ...others] = selectedConnectionIds;
+        const spec = session.kinds.get(kind);
+        return id && !others.length && spec && connections.get(id)?.type === 'audio' && goesOnAWire(spec) ? id : null;
+    };
     const addAndChoose = async (kind: string, position?: Position) => {
+        const wire = chosenWire(kind);
+        if (wire) {
+            const on = await binding.insertKind(kind, wire);
+            if (!on || detached) return;
+            store.setState({ selectedNodeIds: new Set([on]), selectedConnectionIds: new Set() });
+            // What moved on to make room stays in sight.
+            const cards = cardsAt(viewed());
+            const [one, next] = [cards.get(on), cards.get(splitRef(wire)[0])];
+            if (one && next) stepBackFor({ x: Math.min(one.x, next.x), y: Math.min(one.y, next.y), width: Math.max(one.x + one.width, next.x + next.width) - Math.min(one.x, next.x), height: Math.max(one.y + one.height, next.y + next.height) - Math.min(one.y, next.y) });
+            return;
+        }
         const level = scope(viewed());
         const size = level && nodeSize(level.model, kind);
         const place = size ? placeInSight(size, viewed(), position) : position;
@@ -562,6 +581,10 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
         attachAddons(session),
         // An add-on added or removed: its kinds come into the menus, or leave them.
         useAddons.subscribe(() => registerKinds()),
+        // What a look for plugins left out can be tried again.
+        useCorePlugins.subscribe((now, before) => {
+            if (now.scan.result !== before.scan.result) registerKinds();
+        }),
         attachCorePlugins(session),
         attachCoreWritten(session),
         attachCoreTransport(session),
@@ -1464,15 +1487,8 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
                 refuse(`a group cannot hold a node of itself (${kind})`);
                 return null;
             }
-            // Halfway between the wire's two nodes, unless a place was asked for.
-            const [source] = splitRef(from);
-            const [target] = splitRef(local);
-            const at = (id: string) => store.getState().nodes.get(`${level.prefix}${id}`)?.position;
-            const a = at(source);
-            const b = at(target);
-            const place = position ?? (a && b ? { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 + 40 } : undefined);
             const claimed = reservedOf(levelOf(level));
-            const { id, lines } = addNodeLines(level.model, kind, place, new Map(), claimed);
+            const { id, lines } = addNodeLines(level.model, kind, position, new Map(), claimed);
             claimed.add(id);
             bring(kind);
             enqueue({
@@ -1487,7 +1503,11 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
                         refuse(`there is no wire into ${wire} any more`);
                         return [];
                     }
-                    return scopedLines(now.kind, keepPlaces(now, [...lines, `unwire ${local}`, `wire ${was} -> ${id}.${input.name}`, `wire ${id}.${output.name} -> ${local}`]));
+                    // Between the wire's two nodes, which make room, unless a place was asked for.
+                    const room = position ? null : roomOnCable(new Map([...cardsAt(holder)].map(([card, box]) => [card.slice(now.prefix.length), box])), splitRef(was)[0], splitRef(local)[0], nodeSize(now.model, kind));
+                    const places = room ? [...moveLines(now.model, overlayOf(levelOf(now)), room.moved), `layout node ${id} place x=${Math.round(room.at.x)} y=${Math.round(room.at.y)}`] : [];
+                    const edit = [...lines, ...places, `unwire ${local}`, `wire ${was} -> ${id}.${input.name}`, `wire ${id}.${output.name} -> ${local}`];
+                    return scopedLines(now.kind, room ? edit : keepPlaces(now, edit));
                 },
                 record: true,
                 label: `Insert ${kind}`,

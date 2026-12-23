@@ -19,7 +19,8 @@ import type { CoreGraphBinding } from '../coreGraph';
 import { attachCoreLive, useCoreLive } from '../coreLiveStore';
 import { attachCorePlugins, exposeParam, focusEditor, hideParam, learnControl, readParams, restartPlugin, savePluginStates, scanPlugins, stopLearning, toggleEditor, useCorePlugins } from '../corePlugins';
 import { useCoreRuntime } from '../coreRuntime';
-import { coreBrowserItems } from '../../components/Plugins/coreBrowser';
+import { attachAddons } from '../addons';
+import { kindActions } from '../kindActions';
 import { coreBenchCards } from '../../components/Bench/coreBench';
 import { NodeSocket } from './nodeSocket';
 import { engineEnv, OJ, skipWithoutOj } from './ojBinary';
@@ -75,7 +76,7 @@ describe.skipIf(SKIP)('hosted plugins from the page, on a real engine', () => {
         session = new CoreSession({ url, word, socket: (at) => new NodeSocket(at), reconnect: false });
         await session.connect();
         useCoreRuntime.setState({ binding: { session } as unknown as CoreGraphBinding, status: 'live' });
-        offs.push(attachCoreLive(session), attachCorePlugins(session));
+        offs.push(attachCoreLive(session), attachAddons(session), attachCorePlugins(session));
     }, 60_000);
 
     afterAll(() => {
@@ -86,20 +87,18 @@ describe.skipIf(SKIP)('hosted plugins from the page, on a real engine', () => {
         if (dir) rmSync(dir, { recursive: true, force: true });
     });
 
-    it('scans when the Browser asks, and lists the plugins found with their families', async () => {
+    it('looks for plugins by itself once their format is on, and offers the ones found by name, maker and what they are', async () => {
         expect([...session.kinds.keys()].some((id) => id.startsWith('clap.'))).toBe(false);
         // The format is an add-on: nothing is looked for until it is on.
         expect(await scanPlugins()).toBe(false);
+        useCorePlugins.setState({ scan: { running: false, result: null } });
         expect((await session.request('addon add clap')).ok).toBe(true);
-        expect(await scanPlugins()).toBe(true);
         const result = await until('the scan', () => !useCorePlugins.getState().scan.running && useCorePlugins.getState().scan.result, 60_000);
         expect(result).toMatchObject({ ok: true, kinds: 8, probed: 1, known: 0, leftOut: [] });
         // The kinds were read again before the page heard the scan was done.
-        const items = coreBrowserItems(session.kinds.values(), 'browse');
-        const tone = items.find((item) => item.coreKind === 'clap.org.openjammer.test.tone');
-        expect(tone).toMatchObject({ name: 'Test Tone', vendor: 'Openjammer', family: 'Synth', source: 'installed', format: 'CLAP' });
-        expect(items.find((item) => item.coreKind === 'audio.filter')).toMatchObject({ source: 'built-in', family: 'Filter' });
-        expect(coreBrowserItems(session.kinds.values(), 'insert').some((item) => item.coreKind === 'clap.org.openjammer.test.tone')).toBe(false);
+        const tone = kindActions(session.kinds.values(), () => {}).find((action) => action.title === 'Add Test Tone');
+        expect(tone).toMatchObject({ group: 'CLAP' });
+        expect(tone!.keywords).toEqual(expect.arrayContaining(['Openjammer', 'synthesizer']));
     }, 90_000);
 
     it('takes a learn back: the next control touched goes into more, and no port is made', async () => {

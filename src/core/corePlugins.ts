@@ -18,8 +18,10 @@
 import { toast } from 'sonner';
 import { create } from 'zustand';
 import type { CoreParam, CoreScan, CoreSession } from './CoreSession';
+import { useAddons, type AddonsState } from './addons';
 import { useCoreLive } from './coreLiveStore';
 import { useCoreRuntime } from './coreRuntime';
+import { inWebCore } from './coreSwitch';
 import { splitRef, type Kind, type KindPort } from './protocol';
 
 export interface CorePluginsState {
@@ -82,7 +84,17 @@ export function attachCorePlugins(session: CoreSession): () => void {
     const relist = () => {
         for (const node of Object.keys(useCorePlugins.getState().params)) void readParams(node, session);
     };
+    /** The add-ons with a plugin format that were on when last looked. */
+    let formats: readonly string[] = [];
+    const look = ({ addons }: AddonsState) => {
+        const on = addons.filter((addon) => addon.on && addon.plugins.length > 0).map((addon) => addon.id);
+        // In the background, for a format that is on when the engine is there or comes on later: its plugins are there by the time one is wanted.
+        const comes = on.some((id) => !formats.includes(id));
+        formats = on;
+        if (comes && !inWebCore()) void scanPlugins(undefined, session);
+    };
     const offs = [
+        useAddons.subscribe(look),
         session.on('editor', (node, open) => {
             if (open) set({ unsaved: { ...useCorePlugins.getState().unsaved, [node]: true } });
         }),
@@ -333,8 +345,7 @@ export function pluginFaceParams(kind: Kind, sets: Iterable<string>, driven: Rea
  * left out (`retry` its path, or `'all'`). The result arrives in the store's
  * `scan` once the engine says `scanned`.
  */
-export async function scanPlugins(retry?: string): Promise<boolean> {
-    const session = sessionNow();
+export async function scanPlugins(retry?: string, session = sessionNow()): Promise<boolean> {
     if (!session) return false;
     const before = useCorePlugins.getState().scan;
     useCorePlugins.setState({ scan: { ...before, running: true } });
@@ -348,6 +359,31 @@ export async function scanPlugins(retry?: string): Promise<boolean> {
         return false;
     }
     return true;
+}
+
+/** Look for plugins, and wait until the engine has: the kinds it found are there then. */
+export async function findPlugins(retry?: string): Promise<void> {
+    await scanPlugins(retry);
+    if (!useCorePlugins.getState().scan.running) return;
+    await new Promise<void>((done) => {
+        const stop = useCorePlugins.subscribe(({ scan }) => {
+            if (scan.running) return;
+            stop();
+            done();
+        });
+    });
+}
+
+/** Look for plugins because the person asked, and say what came of it. */
+export async function lookForPlugins(retry?: string): Promise<void> {
+    await findPlugins(retry);
+    const { result } = useCorePlugins.getState().scan;
+    if (!result) return;
+    if (!result.ok) toast.warning('Could not look for plugins', { description: result.failed });
+    else {
+        const names = result.leftOut.map(({ file }) => file.split(/[\\/]/).pop()).join(', ');
+        toast.success(result.kinds === 1 ? '1 plugin' : `${result.kinds || 'No'} plugins`, { description: names ? `Left out, they crashed: ${names}` : undefined });
+    }
 }
 
 /** A parameter's name as a person reads it: `cutoff_freq` -> `Cutoff freq`. */

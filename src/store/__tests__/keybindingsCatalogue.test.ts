@@ -30,7 +30,6 @@ const SOURCES = [
     'src/components/PianoRoll/PianoRoll.tsx',
     'src/components/DevLog/DevLogPanel.tsx',
     'src/components/AudioHealth/AudioHealthPanel.tsx',
-    'src/components/Plugins/PluginsPanel.tsx',
 ];
 
 /**

@@ -166,6 +166,14 @@ describe('a press', () => {
         expect(asked).toEqual([{ at: AT }]);
         expect(ring()).toBeNull();
     });
+
+    it('on the paper lets go of a cable chosen elsewhere: what is picked there is not for it', () => {
+        act(() => useGraphStore.setState({ selectedConnectionIds: new Set(['a-cable']) }));
+        const paper = document.querySelector('.node-canvas')!;
+        fireEvent.mouseDown(paper, { button: 2, clientX: AT.x, clientY: AT.y });
+        letGo(0, 0, paper);
+        expect(graph().selectedConnectionIds.size).toBe(0);
+    });
 });
 
 describe('while it is held', () => {
