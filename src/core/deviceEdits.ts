@@ -74,7 +74,7 @@ function dialLines(model: CoreModel, source: string, map: ReturnType<typeof read
     const kind = model.kinds.get(model.patch.nodes.get(target)?.kind ?? '');
     if (!kind) return [];
     const lines: string[] = [];
-    const taken = new Set([...[...map.values()].map((entry) => entry.source), ...guessed]);
+    const taken = new Set([...controls.map(([, , source]) => source).filter((source) => [...map.values()].some((entry) => sameSource(entry.source, source))), ...guessed]);
     const next = (type: 'knob' | 'fader') => controls.findIndex(([t, , said]) => t === type && !/r[123]$/.test(said) && !taken.has(said));
     const dials = dialsOf(model, target, kind);
     for (const port of [...dials.filter((p) => p.name === 'level'), ...dials.filter((p) => p.name !== 'level')]) {
@@ -175,11 +175,14 @@ const played = (kind: Kind | undefined) => kind?.in.some((port) => port.name ===
 
 /** What a card adds around the device on it: its edges, and its header with the row of sockets. */
 const AROUND = { width: 30, height: 112 };
+/** A device drawn as it is has nothing around it. */
+const BARE = { width: 0, height: 0 };
 
 /** The size of a device's card. */
 function cardOf(face: Face | null): { width: number; height: number } {
     const drawn = face ? drawnSize(face) : { width: 272, height: 72 };
-    return { width: drawn.width + AROUND.width, height: drawn.height + AROUND.height };
+    const around = face?.look ? BARE : AROUND;
+    return { width: drawn.width + around.width, height: drawn.height + around.height };
 }
 
 /** Where a new device's card goes: left of what it plays, clear of the other cards. */
@@ -265,15 +268,16 @@ export function arriveLines(model: CoreModel, overlay: CoreOverlay, name: string
     const keep = (id: string) => [...bendLines(model, id), ...takeDials(model, id, has)];
     const open = devices.find((id) => textOf(model, id, 'name') === '' && numberOf(model, undefined, id, 'device') === 0 && ![...model.patch.wires.keys()].includes(`${id}.name`));
     if (open) return { node: open, lines: [`set ${open}.name ${named}`, ...keep(open)] };
-    // A device wider than what it takes over from grows to the left, away from what it plays.
-    const grown = (id: string, was: number) => {
+    // A device wider than what it takes over from grows to the left, away from what it plays; one drawn as it is stays level with it.
+    const grown = (id: string, was: { width: number; height: number }) => {
         const { x, y } = positionOf(model, overlay, id);
-        return own.width - was > 40 ? moveLines(model, overlay, new Map([[id, { x: x - own.width + was, y }]])) : [];
+        const up = face?.look ? Math.max(0, own.height - was.height) / 2 : 0;
+        return own.width - was.width > 40 ? moveLines(model, overlay, new Map([[id, { x: x - own.width + was.width, y: y - up }]])) : [];
     };
     const keyboards = nodes.filter(([, node]) => node.kind === KEYS).map(([id]) => id);
     const [seat] = keyboards;
     if (!devices.length && keyboards.length === 1 && seat && !ROW_OUTPUTS.some((row) => reads(model, `${seat}.${row}`))) {
-        return { node: seat, lines: [...grown(seat, nodeSize(model, KEYS, seat).width), `kind ${seat} ${MIDI}`, `set ${seat}.name ${named}`, ...keep(seat)] };
+        return { node: seat, lines: [...grown(seat, { width: nodeSize(model, KEYS, seat).width, height: cardOf(null).height }), `kind ${seat} ${MIDI}`, `set ${seat}.name ${named}`, ...keep(seat)] };
     }
     const instruments = nodes.filter(([id, node]) => played(model.kinds.get(node.kind)) && !model.patch.wires.has(`${id}.notes`)).map(([id]) => id);
     const free = instruments.find((id) => chosen.has(id)) ?? instruments[0] ?? null;
@@ -281,7 +285,7 @@ export function arriveLines(model: CoreModel, overlay: CoreOverlay, name: string
     const place = plays.find((id) => chosen.has(id) || playedFrom(model, id).some((other) => chosen.has(other))) ?? plays[0];
     if (!free && place) {
         const was = known.get(place)!.face;
-        const lines = [...grown(place, cardOf(was).width), `set ${place}.name ${named}`, ...swapLines(model, place, was?.controls ?? [], has.controls)];
+        const lines = [...grown(place, cardOf(was)), `set ${place}.name ${named}`, ...swapLines(model, place, was?.controls ?? [], has.controls)];
         // What the one before it had no control for is still free.
         const patch = cloneDoc(model.patch);
         for (const line of lines) if (!line.startsWith('layout ')) applyOp(patch, parseOp(line)!);

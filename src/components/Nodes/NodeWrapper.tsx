@@ -723,6 +723,7 @@ export const NodeWrapper = memo(function NodeWrapper({ node }: NodeWrapperProps)
         >
             <NodeShell
                 title={headerTitleNode}
+                className={device?.look ? 'is-device' : undefined}
                 data-lane={lane.tint ? (lane.chosen ? 'chosen' : 'open') : undefined}
                 style={lane.tint ? { '--track-tint': lane.tint } as React.CSSProperties : undefined}
                 headerAction={<>
