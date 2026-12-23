@@ -62,5 +62,5 @@ it('a sample, which waits to be started, goes to the speaker beside what plays',
 });
 
 it('leaves everything else loose, above all what would sound by itself', () => {
-    for (const kind of ['audio.sine', 'audio.mix', 'keys.in', 'audio.out', 'ctl.lfo', 'audio.click']) expect(add(kind), kind).toBeNull();
+    for (const kind of ['audio.sine', 'audio.mix', 'keys.in', 'audio.out', 'ctl.lfo', 'audio.click', 'ctl.transport']) expect(add(kind), kind).toBeNull();
 });

@@ -134,7 +134,7 @@ async function nodes(binding: CoreGraphBinding, wanted: ReadonlyArray<{ kind: st
         ids = [];
         let patch = model.patch;
         return wanted.flatMap(({ kind, set }, n) => {
-            const { id, lines } = addNodeLines(model, kind, { x: at.x, y: at.y + n * STEP }, new Map(), reserved);
+            const { id, lines } = addNodeLines({ ...model, patch }, kind, { x: at.x, y: at.y + n * STEP }, new Map(), reserved);
             if (set) lines[0] += ` ${set}`;
             reserved.add(id);
             ids.push(holder ? `${holder}/${id}` : id);

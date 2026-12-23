@@ -58,11 +58,11 @@ function cablesFor(model: CoreModel, id: string, kind: string, beside?: string):
 
 const isEffect = (kind: Kind) => kind.in.filter(isSound).length === 1 && kind.out.filter(isSound).length === 1 && !kind.in.some(isNotes);
 const isInstrument = (kind: Kind) => kind.in.some(isNotes) && kind.out.some(isSound) && !kind.in.some(isSound);
-/** Makes a sound only when it is told to, by a trigger that nothing gives it by itself. */
-const waits = (kind: Kind) => kind.out.some(isSound) && kind.in.some((port) => port.flow === 'event' && !port.from) && !kind.in.some((port) => isSound(port) || isNotes(port));
+/** Makes a sound, and nothing else, only when it is told to, by a trigger that nothing gives it by itself. */
+const waits = (kind: Kind) => kind.out.length > 0 && kind.out.every(isSound) && kind.in.some((port) => port.flow === 'event' && !port.from) && !kind.in.some((port) => isSound(port) || isNotes(port));
 
-/** Whether a kind of sound is silent while nothing is wired into it: an instrument, an effect, a sample that waits. */
-export const silentAlone = (kind: Kind | undefined): boolean => Boolean(kind && (isEffect(kind) || isInstrument(kind) || waits(kind)));
+/** Whether a kind of sound is silent while nothing is wired into it: an instrument, a sample that waits. An effect may play on what it holds, as a looper does. */
+export const silentAlone = (kind: Kind | undefined): boolean => Boolean(kind && (isInstrument(kind) || waits(kind)));
 
 function effectCables(model: CoreModel, id: string, spec: Kind, beside: string | undefined): Cable[] {
     const { from, to } = soundAt(model, beside);

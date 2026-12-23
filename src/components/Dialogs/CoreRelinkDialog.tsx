@@ -20,6 +20,7 @@ import { useCoreRuntime } from '../../core/coreRuntime';
 import { useCoreLive } from '../../core/coreLiveStore';
 import type { MissingBlob } from '../../core/coreLive';
 import { SOUND_ACCEPT } from '../../core/coreSamples';
+import { PHOTO_ACCEPT } from '../../core/pictureRefs';
 import { ScrollContainer } from '../common/ScrollContainer';
 import { useCoreRelink } from './coreRelinkStore';
 import './RelinkSamplesDialog.css';
@@ -130,7 +131,7 @@ export function CoreRelinkDialog() {
             <input
                 ref={fileRef}
                 type="file"
-                accept={SOUND_ACCEPT}
+                accept={`${SOUND_ACCEPT},${PHOTO_ACCEPT}`}
                 className="file-input-hidden"
                 data-core-relink-file=""
                 onChange={(event) => {

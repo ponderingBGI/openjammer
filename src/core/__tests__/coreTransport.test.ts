@@ -54,8 +54,9 @@ describe('reading a transport', () => {
         // Lying there unwired, it feeds nothing.
         expect(soundsByItself(docFromLines([...played, 'node osc audio.saw']), KINDS)).toBe(false);
         expect(soundsByItself(docFromLines([...played, 'node lfo ctl.lfo', 'wire lfo.out -> synth.bend']), KINDS)).toBe(true);
-        // A sample waits for its trigger, an effect for a sound.
-        expect(soundsByItself(docFromLines(['node kick audio.sample', 'node room audio.reverb', 'node out audio.out', 'node out2 audio.out', 'wire kick.audio -> out.audio', 'wire room.audio -> out2.audio']), KINDS)).toBe(false);
+        // A sample waits for its trigger; a looper plays on what it holds.
+        expect(soundsByItself(docFromLines(['node kick audio.sample', 'node out audio.out', 'wire kick.audio -> out.audio']), KINDS)).toBe(false);
+        expect(soundsByItself(docFromLines(['node loop audio.looper', 'node out audio.out', 'wire loop.audio -> out.audio']), KINDS)).toBe(true);
         expect(soundsByItself(docFromLines(['node osc audio.saw', 'node out audio.out', 'wire osc.audio -> out.audio']), KINDS)).toBe(true);
     });
 
