@@ -26,7 +26,7 @@
 import type { Connection, GraphNode, PortDefinition, Position } from '../engine/types';
 import { getNodeDefinition } from '../engine/registry';
 import type { CoreInside } from './CoreSession';
-import { formatNumber, printConst, splitRef, type CoreDoc, type Kind, type KindPort } from './protocol';
+import { formatNumber, parseConst, printConst, splitRef, words, type CoreDoc, type Kind, type KindPort } from './protocol';
 import { categoryOf, connectionTypeOf, givenName, kindTitle, projectGraph, type CoreModel, type CoreOverlay, type GraphSlice } from './projection';
 import { corePortName } from './nodeKeys';
 
@@ -135,6 +135,25 @@ export function portLine(side: 'in' | 'out', name: string, like: KindPort, leads
     }
     words.push(side === 'in' ? '->' : '<-', ...leads);
     return words.join(' ');
+}
+
+/** A group's kind as a line inside it leaves it: a port written ({@link portLine}) or taken away; any other line changes none. */
+export function kindAfter(kind: Kind, line: string): Kind {
+    const [op, name, flow, type, ...more] = words(line);
+    if (op === 'remove' && (name === 'in' || name === 'out')) return { ...kind, [name]: kind[name].filter((port) => port.name !== flow) };
+    if (op !== 'in' && op !== 'out') return kind;
+    const arrow = more.indexOf(op === 'in' ? '->' : '<-');
+    const said = new Map(more.slice(0, arrow).map((word) => [word.slice(0, word.indexOf('=')), word.slice(word.indexOf('=') + 1)]));
+    const number = (key: string) => (said.has(key) ? { [key]: Number(said.get(key)) } : {});
+    const start = said.has('default') ? parseConst(said.get('default')!) : null;
+    const port = {
+        name, flow, type, ...number('min'), ...number('max'),
+        ...(start && 'value' in start ? { default: start.value } : {}),
+        ...(said.has('unit') ? { unit: said.get('unit') } : {}),
+        inside: more.slice(arrow + 1),
+    } as KindPort;
+    const known = kind[op].some((one) => one.name === name);
+    return { ...kind, [op]: known ? kind[op].map((one) => (one.name === name ? port : one)) : [...kind[op], port] };
 }
 
 /**
@@ -267,18 +286,18 @@ export function renamePortLines(root: CoreModel, insides: ReadonlyMap<string, Co
  * input, starting from what it holds now. What was wired into the input inside
  * is let go first: an input listens to one thing. `instead` is a lead of the
  * port this one takes the place of (a cable's end moved from one input inside
- * to another): the port is written once, its uses outside kept. `make`: the
+ * to another): the port is written once, its uses outside kept. `named`: the
  * port is not there yet and gets this name.
  */
-export function leadInLines(level: Scope, kind: Kind, port: string, to: string, instead?: string, make = port === EMPTY_IN): string[] | { refused: string } {
+export function leadInLines(level: Scope, kind: Kind, port: string, to: string, instead?: string, named?: string): string[] | { refused: string } {
     const target = portOfNode(level.model, to, 'in');
     if (!target) return { refused: `there is no input ${to} inside` };
     if (kind.in.some((p) => p.name !== port && p.inside?.includes(to))) return { refused: `${to} is led to by another input of the group already` };
     const lines: string[] = [];
     if (level.model.patch.wires.has(to)) lines.push(`inside ${kind.id} unwire ${to}`);
-    if (make) {
+    if (named !== undefined || port === EMPTY_IN) {
         const [node, input] = splitRef(to);
-        const name = freePortName(kind, 'in', port === EMPTY_IN ? input : port);
+        const name = freePortName(kind, 'in', named ?? input);
         const written = level.model.patch.nodes.get(node)?.sets.get(input);
         lines.push(`inside ${kind.id} ${portLine('in', name, target, [to], written)}`);
         return lines;
@@ -295,13 +314,13 @@ export function leadInLines(level: Scope, kind: Kind, port: string, to: string, 
 /**
  * A cable from an output inside to the Outputs panel's port (or its empty
  * slot): the port gives what that output gives. From the empty slot a port is
- * made, named after the output. `make`: the port is not there yet and gets
+ * made, named after the output. `named`: the port is not there yet and gets
  * this name.
  */
-export function leadOutLines(level: Scope, kind: Kind, port: string, from: string, make = port === EMPTY_OUT): string[] | { refused: string } {
+export function leadOutLines(level: Scope, kind: Kind, port: string, from: string, named?: string): string[] | { refused: string } {
     const source = portOfNode(level.model, from, 'out');
     if (!source) return { refused: `there is no output ${from} inside` };
-    if (make) return [`inside ${kind.id} ${portLine('out', freePortName(kind, 'out', port === EMPTY_OUT ? splitRef(from)[1] : port), source, [from])}`];
+    if (named !== undefined || port === EMPTY_OUT) return [`inside ${kind.id} ${portLine('out', freePortName(kind, 'out', named ?? splitRef(from)[1]), source, [from])}`];
     const spec = kind.out.find((p) => p.name === port);
     if (!spec) return { refused: `${kind.id} has no output '${port}'` };
     if (spec.inside?.[0] === from) return [];

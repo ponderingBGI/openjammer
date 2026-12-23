@@ -18,6 +18,7 @@ import { deleteLines, emptyOverlay, freeName, givenName, moveLines, restingSize,
 import { afterStrip, backstage, throughCables, throughTrack } from '../../core/backstage';
 import { JOINT_KINDS, patchAfter, tidyLines, wireLines, wiresInto } from '../../core/joins';
 import { VOICE_FAMILIES } from '../../core/liveFaces';
+import { restSockets } from '../../core/restSockets';
 import { BELOW, freePlace, type CardBox, type CardSize } from '../../utils/spawnPlacement';
 import { formatNumber, parseOp, printOp, quoteText, splitRef, type CoreDoc, type CoreOp, type Kind, type KindPort } from '../../core/protocol';
 
@@ -302,8 +303,6 @@ function nearest(asked: string, kinds: ReadonlyMap<string, Kind>): string {
 
 /** Room left between a node and the ones that feed it, for the wires. */
 const BESIDE = 70;
-/** What one more socket adds to the height of a card. */
-const SOCKET_ROW = 32;
 
 /**
  * Places for new nodes. Those wired to each other are laid out together, sound
@@ -417,23 +416,47 @@ function placeAll(model: CoreModel, after: CoreDoc, place: EditPlace): { placed:
 
 /** How big each node will be drawn after an edit. */
 function sizesAfter(model: CoreModel, after: CoreDoc, place: EditPlace): (id: string) => CardSize {
-    // A new cable can give a card a row for its socket: room for one is kept under it.
-    const wired = new Set([...after.wires].flatMap(([to, from]) => (model.patch.wires.get(to) === from ? [] : [splitRef(to)[0], splitRef(from)[0]])));
+    const [before, then] = [socketsSeen(model, model.patch), socketsSeen(model, after)];
+    const rewired = new Set([...after.wires].flatMap(([to, from]) => (model.patch.wires.get(to) === from ? [] : [splitRef(to)[0], splitRef(from)[0]])));
     return (id) => {
         const { kind } = after.nodes.get(id)!;
-        const was = model.patch.nodes.get(id);
-        if (!was) return restingSize(model, kind);
-        const { width, height } = (was.kind === kind && place.sizeOf?.(id)) || restingSize(model, kind, id);
-        return { width, height: height + (was.kind === kind && wired.has(id) ? SOCKET_ROW : 0) };
+        const reckoned = () => restingSize({ ...model, patch: after }, kind, id, then(id));
+        const was = model.patch.nodes.get(id)?.kind === kind ? place.sizeOf?.(id) : undefined;
+        if (!was || !rewired.has(id)) return was ?? reckoned();
+        // Drawn already: it grows by what its new cables add.
+        const [old, next] = [restingSize(model, kind, id, before(id)), reckoned()];
+        return { width: was.width + Math.max(0, next.width - old.width), height: was.height + Math.max(0, next.height - old.height) };
     };
 }
 
-/** Which node feeds which, as the person sees it: a cable through what is kept backstage is one join. */
-function joinsSeen(after: CoreDoc): Join[] {
+/** The sockets each card of a patch shows until it is opened. */
+function socketsSeen(model: CoreModel, patch: CoreDoc): (id: string) => { in: ReadonlySet<string>; out: ReadonlySet<string> } {
+    const ends = { in: new Map<string, Map<string, Set<string>>>(), out: new Map<string, Map<string, Set<string>>>() };
+    const note = (side: 'in' | 'out', ref: string, other: string) => {
+        const [id, port] = splitRef(ref);
+        const ports = ends[side].get(id) ?? new Map<string, Set<string>>();
+        ends[side].set(id, ports.set(port, (ports.get(port) ?? new Set()).add(splitRef(other)[0])));
+    };
+    for (const { from, to } of cablesSeen(patch)) {
+        note('in', to, from);
+        note('out', from, to);
+    }
+    return (id) => {
+        const kind = model.kinds.get(patch.nodes.get(id)?.kind ?? '');
+        const shown = (side: 'in' | 'out') => restSockets(side, (kind?.[side] ?? []).map(({ name, flow }) => ({ id: name, value: flow === 'value' })), ends[side].get(id) ?? new Map()).shown;
+        return { in: shown('in'), out: shown('out') };
+    };
+}
+
+/** The cables as the person sees them: one through what is kept backstage goes from end to end. */
+function cablesSeen(after: CoreDoc): Array<{ from: string; to: string }> {
     const hidden = backstage(after);
     const seen = [...[...after.wires].map(([to, from]) => ({ from, to })), ...throughCables(after, hidden)];
-    return seen.map(({ from, to }) => ({ from: splitRef(from)[0], to: splitRef(to)[0] })).filter(({ from, to }) => !hidden.has(from) && !hidden.has(to));
+    return seen.filter(({ from, to }) => !hidden.has(splitRef(from)[0]) && !hidden.has(splitRef(to)[0]));
 }
+
+/** Which node feeds which, as the person sees it. */
+const joinsSeen = (after: CoreDoc): Join[] => cablesSeen(after).map(({ from, to }) => ({ from: splitRef(from)[0], to: splitRef(to)[0] }));
 
 /** Nodes moved right or down by `far`, and with them whatever they would then lie on. */
 function push(boxes: ReadonlyMap<string, CardBox>, first: readonly string[], way: 'x' | 'y', far: number): Map<string, CardBox> {

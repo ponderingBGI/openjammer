@@ -215,9 +215,14 @@ describe.skipIf(!OJ)('the agent\'s tools on a served patch', () => {
         expect(await edit('wire wob.value -> tone/osc.freq')).toMatchObject({ ok: false, text: expect.stringContaining('tone/:inputs.<port>') });
         expect(await edit('node nope/x audio.sine')).toMatchObject({ ok: false, text: expect.stringContaining('there is no group nope') });
 
-        expect(await edit('ungroup tone')).toMatchObject({ ok: true });
+        // What comes out has its own name, or the group's before it where that one is taken: the planner reckons as the engine does.
+        expect(await edit('node osc audio.saw')).toMatchObject({ ok: true });
         await binding.idle();
-        expect(patchNow().nodes.has('echo')).toBe(true);
+        const apart = await edit('ungroup tone');
+        expect(apart).toMatchObject({ ok: true, touched: expect.arrayContaining(['echo', 'tone_osc']) });
+        await binding.idle();
+        for (const id of apart.touched ?? []) expect(patchNow().nodes.has(id), id).toBe(true);
+        expect(patchNow().wires.get('echo.audio')).toBe('tone_osc.audio');
         for (let steps = history().entries.length; steps > 0; steps--) {
             history().undo();
             await binding.idle();

@@ -338,6 +338,8 @@ export function genericDefinition(kind: Kind): NodeDefinition {
     };
 }
 
+/** What one more socket adds to the height of a card. */
+const SOCKET_ROW = 32;
 /** How tall a row of knobs is, three to a row of a 200 px card. */
 const KNOB_ROW = 95;
 /** How tall one row of the parameter table is (`ParamRow`: label and value over a slider). */
@@ -433,14 +435,26 @@ const DRAWN_FACES: Partial<Record<NodeType, { width: number; height: number }>> 
 /** The cards that are taller than the others until they are opened. */
 const TALL_AT_REST: Record<string, number> = { 'audio.looper': 266, 'audio.sample': 300, 'audio.sampler': 350, 'note.steps': 545, 'ctl.transport': 552 };
 
-/** About how big a card is until it is opened ({@link nodeSize} is what it takes then). */
-export function restingSize(model: CoreModel, kindId: string, id?: string): { width: number; height: number } {
+/**
+ * About how big a card is until it is opened ({@link nodeSize} is what it
+ * takes then). `shown` are the sockets its cables have there (`restSockets`):
+ * each past the first is a row more, and one of a dial that is kept folded
+ * brings the dial out.
+ */
+export function restingSize(model: CoreModel, kindId: string, id?: string, shown?: { in: ReadonlySet<string>; out: ReadonlySet<string> }): { width: number; height: number } {
     const { width, height } = nodeSize(model, kindId, id);
     const kind = model.kinds.get(kindId);
     if (kind?.patch || kindId.startsWith('picture.') || generatorOf(kind)) return { width, height };
-    // The dials of a card at rest stand in one row, those it keeps folded left out.
-    const dials = faceForKind(kindId) ? 0 : (kind?.in ?? []).filter((port) => isNumberInput(port) && !folded(kindId, port.name)).length;
-    return { width: dials > 3 && dials <= KNOB_LIMIT ? Math.max(width, 32 + 78 * dials) : width, height: Math.min(height, TALL_AT_REST[kindId] ?? 240) };
+    // The dials of a card at rest stand in one row.
+    const numbers = faceForKind(kindId) ? [] : (kind?.in ?? []).filter(isNumberInput);
+    const out = numbers.filter((port) => !folded(kindId, port.name)).length;
+    const dials = out + numbers.filter((port) => folded(kindId, port.name) && shown?.in.has(port.name)).length;
+    const drawn = kind && shown ? faceInputs(kind) : new Set<string>();
+    const rows = Math.max(1, [...shown?.in ?? []].filter((port) => !drawn.has(port)).length, shown?.out.size ?? 0);
+    return {
+        width: dials > 3 && dials <= KNOB_LIMIT ? Math.max(width, 32 + 78 * dials) : width,
+        height: Math.min(height, TALL_AT_REST[kindId] ?? 240) + SOCKET_ROW * (rows - 1) + (dials && !out ? KNOB_ROW : 0),
+    };
 }
 
 /** How wide the generic face is with four dials in one row. */

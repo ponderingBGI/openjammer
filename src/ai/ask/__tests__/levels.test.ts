@@ -56,6 +56,52 @@ describe('an edit of a group', () => {
     });
 });
 
+describe('an edit of groups, line after line', () => {
+    const kindOf = (id: string, ports: { in?: object[]; out?: object[] }) => ({ ...KINDS.get('audio.gain')!, id, patch: true, in: [], out: [], ...ports }) as unknown as Kind;
+    /** `outer` holds `sub`, a group too: `p` leads through `sub.dark` to the cutoff. */
+    const cutoff = port('audio.lowpass', 'in', 'cutoff');
+    const deep: CoreModel = {
+        kinds: new Map([...KINDS, ['group.1', GROUP], ['group.2', kindOf('group.2', { in: [{ ...cutoff, name: 'p', inside: ['sub.dark'] }] })]]),
+        patch: docFromLines(['node outer group.2']),
+        layout: docFromLines([]),
+    };
+    const inner = new Map([...insides, ['group.2', { patch: docFromLines(['node sub group.1', 'node osc audio.sine freq=220']), layout: docFromLines([]) }]]);
+    const deepOps = (...lines: string[]) => {
+        const made = planAll(deep, inner, new Set(), lines.join('\n'), () => ({ placeOf: () => ({ x: 0, y: 0 }) }));
+        if ('refused' in made) throw new Error(made.refused);
+        return made.lines.filter((line) => /^inside \S+ (in|out|remove) /.test(line));
+    };
+
+    it('goes by the ports as the inner group left them', () => {
+        const made = deepOps('del outer/sub/lp', 'wire outer/:inputs.p -> outer/osc.freq');
+        expect(made.at(-1)).toMatch(/^inside group\.2 in p .*-> osc\.freq$/);
+        expect(made.join('\n')).not.toMatch(/in p .*sub\.dark/);
+    });
+
+    it('starts a new port from the value its input is given in the same edit, through every group around it', () => {
+        const set = new Map([...inner, ['group.1', { patch: docFromLines(['node osc audio.sine freq=220', 'node lp audio.lowpass']), layout: docFromLines([]) }]]);
+        const made = planAll(deep, set, new Set(), 'set outer/sub/osc.freq 110\nwire outer/sub/:inputs.tune -> outer/sub/osc.freq\nwire outer/:inputs.tune -> outer/sub.tune', () => ({ placeOf: () => ({ x: 0, y: 0 }) }));
+        const ports = 'refused' in made ? [made.refused] : made.lines.filter((line) => / in tune /.test(line));
+        expect(ports).toEqual([expect.stringMatching(/^inside group\.1 in tune .*default=110 .*-> osc\.freq$/), expect.stringMatching(/^inside group\.2 in tune .*default=110 .*-> sub\.tune$/)]);
+    });
+
+    it('takes a port by any name, and words of a text for no port', () => {
+        expect(ops('wire synth/:inputs.empty-in -> synth/osc.freq')[0]).toMatch(/^inside group\.1 in empty-in /);
+        expect(ops('wire synth/osc.audio -> synth/:outputs.empty-out')[0]).toMatch(/^inside group\.1 out empty-out /);
+        expect(ops('name synth/lp from :inputs.dark')).toEqual([expect.stringContaining('layout')]);
+    });
+
+    it('knows what ungroup puts back, by the names the engine gives', () => {
+        const made = planAll({ ...root, patch: docFromLines(['node synth group.1', 'node osc audio.saw', 'node wob ctl.lfo', 'node out audio.out', 'wire wob.value -> synth.dark', 'wire synth.audio -> out.audio']) }, insides, new Set(), 'ungroup synth\ngroup both lp out', () => ({ placeOf: () => ({ x: 0, y: 0 }) }));
+        if ('refused' in made) throw new Error(made.refused);
+        expect(made.lines.slice(-2)).toEqual(['ungroup synth', 'group group.2 both lp out']);
+        expect([...made.after.nodes.keys()].sort()).toEqual(['both', 'osc', 'synth_osc', 'wob']);
+        expect(made.after.wires.get('lp.audio')).toBe('synth_osc.audio');
+        expect(made.after.wires.get('lp.cutoff')).toBe('wob.value');
+        expect(made.after.wires.get('out.audio')).toBe('lp.audio');
+    });
+});
+
 describe('nodes put together', () => {
     it('become one after the rest of the edit is done, named as asked, and a track stays outside', () => {
         const made = ops('group space echo song room', 'name space Big space', 'node room audio.gain', 'wire echo.audio -> room.audio', 'wire room.audio -> out.audio');
