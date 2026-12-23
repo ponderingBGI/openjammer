@@ -602,6 +602,11 @@ pub struct Conductor {
     /// many tracks finds each without looking through all of them. Made
     /// again whenever `players` changes, in [`Conductor::prepare`].
     at: HashMap<String, usize>,
+    /// The lanes of each track that play and move its gain or its pan, as
+    /// they are counted in the song: a track in a song of many finds its
+    /// own without looking through all of them in every block. Made again
+    /// with the song.
+    mixing: HashMap<String, Vec<usize>>,
     /// The beats of the frames of each transport the tracks follow.
     clocks: Vec<Clock>,
     /// Whether the timeline records.
@@ -787,12 +792,12 @@ impl Conductor {
         lane.value(beat)
     }
 
-    /// The value the first lane of `track` that plays and moves `target`
-    /// gives now.
+    /// The value the first lane of `track` that plays and moves `target`,
+    /// its gain or its pan, gives now.
     fn track_lane(&self, track: &str, target: &Target) -> Option<f32> {
-        let lanes = self.song.lanes.iter().enumerate();
-        let mut ours = lanes.filter(|(_, l)| l.track == track && l.target == *target && l.playing);
-        ours.find_map(|(i, _)| self.lane_value(i))
+        let ours = self.mixing.get(track)?.iter();
+        ours.filter(|&&i| self.song.lanes[i].target == *target)
+            .find_map(|&i| self.lane_value(i))
     }
 
     /// Record, or stop recording. While it records, each armed track puts
@@ -1075,6 +1080,12 @@ impl Conductor {
                 }
             }
             player.changed = true;
+        }
+        self.mixing.clear();
+        for (i, lane) in song.lanes.iter().enumerate() {
+            if lane.playing && matches!(lane.target, Target::Gain | Target::Pan) {
+                self.mixing.entry(lane.track.clone()).or_default().push(i);
+            }
         }
         self.song = song;
     }
