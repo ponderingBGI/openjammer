@@ -44,6 +44,12 @@ words.
 Music is in the same lines (`music.ts`), in bars and beats, and an agent reads
 the timeline in the lines that write it:
 
+What a person has chosen on the timeline comes with the ask, in words, and one
+line works on it: `chosen +12`, `chosen copy 9`, `chosen move 5 !-20`,
+`chosen snap 1/4`, `chosen del` (`src/ai/ask/chosen.ts`). It means what was
+chosen when they asked, whatever they choose while it works. An agent from
+outside reads what is chosen now at the end of `look patch`.
+
 ```
 track beat -> drums
 notes beat 1 x4 kick:1 snare kick snare
