@@ -8,6 +8,7 @@
 
 mod agent_program;
 mod backup;
+mod chatgpt;
 mod core_engine;
 mod fs;
 mod logging;
@@ -262,6 +263,7 @@ pub fn run() {
             open_main_window(app)?;
             Ok(())
         })
+        .manage(chatgpt::ChatGpt::default())
         .invoke_handler(tauri::generate_handler![
             plugin_window_shell_open,
             plugin_window_shell_info,
@@ -276,6 +278,10 @@ pub fn run() {
             update_rollback,
             agent_program::agent_program,
             agent_program::agent_extension_open,
+            chatgpt::chatgpt_sign_in,
+            chatgpt::chatgpt_stop,
+            chatgpt::chatgpt_token,
+            chatgpt::chatgpt_sign_out,
             core_engine::core_engine_status,
             core_engine::core_engine_restart,
             core_engine::core_project,

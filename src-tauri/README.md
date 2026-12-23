@@ -10,6 +10,7 @@ How it finds and runs the engine, what it serves and what happens when it crashe
 |---|---|
 | `src/lib.rs` | the window and the list of commands the page may call |
 | `src/core_engine/` | finding `oj`, starting it, watching it, starting it again; projects, the sound choice, allowing workers and written kinds, installing Rust |
+| `src/chatgpt.rs` | signing in with ChatGPT: the way through the browser, renewing it, the keychain |
 | `src/agent_program.rs` | what an agent outside the app (Claude Desktop) needs to reach it |
 | `src/updater.rs`, `src/update_gate.rs`, `src/backup.rs` | updates, the rule that nothing is installed while sound plays, and going back |
 | `src/logging.rs`, `src/fs.rs` | the log file, and saving files so that a crash leaves them whole |
