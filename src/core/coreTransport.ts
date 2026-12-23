@@ -24,7 +24,8 @@ import { holdCoreSound, toggleCoreSound, useCoreLive } from './coreLiveStore';
 import { useCoreRuntime } from './coreRuntime';
 import { useCoreValue } from './useCoreValue';
 import { PLAYABLE_KINDS } from './coreKeys';
-import { formatNumber, splitRef, type CoreDoc } from './protocol';
+import { formatNumber, splitRef, type CoreDoc, type Kind } from './protocol';
+import { silentAlone } from './playsAtOnce';
 import { TRANSPORT_KIND } from './backstage';
 import { songTransportDriven, transportAwaitingEngine, useArrangementStore } from '../store/arrangementStore';
 import { useEditingContextStore } from '../store/editingContextStore';
@@ -91,17 +92,20 @@ export function firstTransport(patch: CoreDoc): string | null {
 /**
  * Whether the patch goes on by itself: something in it starts a chain and is
  * not played by a hand. A keyboard into a synth is silent until a key is
- * pressed; an oscillator, a clock or a microphone is not.
+ * pressed and a sample until it is started; an oscillator, a clock or a
+ * microphone is not.
  */
-export function soundsByItself(patch: CoreDoc): boolean {
+export function soundsByItself(patch: CoreDoc, kinds: ReadonlyMap<string, Kind>): boolean {
     const fed = new Set<string>();
     const feeding = new Set<string>();
     for (const [to, from] of patch.wires) {
         fed.add(splitRef(to)[0]);
         feeding.add(splitRef(from)[0]);
     }
-    for (const id of feeding) if (!fed.has(id) && !PLAYABLE_KINDS.has(patch.nodes.get(id)?.kind ?? '')) return true;
-    return false;
+    return [...feeding].some((id) => {
+        const kind = patch.nodes.get(id)?.kind ?? '';
+        return !fed.has(id) && !PLAYABLE_KINDS.has(kind) && !silentAlone(kinds.get(kind));
+    });
 }
 
 /** `bar.beat`, as the old pill shows a song's position. */
@@ -181,7 +185,7 @@ export function attachCoreTransport(session: CoreSession): () => void {
         useCoreTransport.setState({ node, status: null, asked: null });
         if (node) void read(node);
     };
-    const listen = () => useCoreTransport.setState({ alone: soundsByItself(session.patch) });
+    const listen = () => useCoreTransport.setState({ alone: soundsByItself(session.patch, session.kinds) });
     const offs = [
         session.on('loaded', () => {
             listen();

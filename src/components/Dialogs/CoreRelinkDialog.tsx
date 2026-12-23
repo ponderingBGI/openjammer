@@ -19,11 +19,11 @@ import { Button, Callout, List, ListRow, Modal, PanelHeader } from '@openjammer/
 import { useCoreRuntime } from '../../core/coreRuntime';
 import { useCoreLive } from '../../core/coreLiveStore';
 import type { MissingBlob } from '../../core/coreLive';
+import { SOUND_ACCEPT } from '../../core/coreSamples';
+import { PHOTO_ACCEPT } from '../../core/pictureRefs';
 import { ScrollContainer } from '../common/ScrollContainer';
 import { useCoreRelink } from './coreRelinkStore';
 import './RelinkSamplesDialog.css';
-
-const AUDIO = 'audio/*,.wav,.mp3,.ogg,.flac,.aiff,.aif,.m4a';
 
 export function CoreRelinkDialog() {
     const open = useCoreRelink((state) => state.open);
@@ -39,20 +39,20 @@ export function CoreRelinkDialog() {
 
     const missing = useMemo(() => [...missingMap.values()], [missingMap]);
 
-    const relink = useCallback(async (pairs: Array<[MissingBlob, File]>) => {
+    const relink = useCallback(async (pairs: Array<[MissingBlob, [File, ...File[]]]>) => {
         if (!binding) return;
         const refused: string[] = [];
         try {
             const { relinkBlob } = await import('../../core/coreRelink');
-            for (const [blob, file] of pairs) {
+            for (const [blob, files] of pairs) {
                 setBusy(blob.hash);
                 try {
-                    const result = await relinkBlob(binding, blob, file);
-                    if (result.how === 'refused') refused.push(`${file.name}: ${result.why}`);
+                    const result = await relinkBlob(binding, blob, files);
+                    if (result.how === 'refused') refused.push(`${result.file}: ${result.why}`);
                     else setFound((n) => n + 1);
                 } catch (err) {
                     // A file that cannot be read (a cut-off WAV) is said; the next one is still tried.
-                    refused.push(`${file.name}: ${err instanceof Error ? err.message : String(err)}`);
+                    refused.push(`${files[0].name}: ${err instanceof Error ? err.message : String(err)}`);
                 }
             }
         } finally {
@@ -62,10 +62,10 @@ export function CoreRelinkDialog() {
     }, [binding]);
 
     const pickFolder = useCallback(async (files: File[]) => {
-        const { fileFor } = await import('../../core/coreRelink');
+        const { filesFor } = await import('../../core/coreRelink');
         const pairs = missing.flatMap((blob) => {
-            const file = fileFor(blob, files);
-            return file ? [[blob, file] as [MissingBlob, File]] : [];
+            const [first, ...rest] = filesFor(blob, files);
+            return first ? [[blob, [first, ...rest]] as [MissingBlob, [File, ...File[]]]] : [];
         });
         if (pairs.length === 0) {
             setError('Nothing in that folder matches these names.');
@@ -131,14 +131,14 @@ export function CoreRelinkDialog() {
             <input
                 ref={fileRef}
                 type="file"
-                accept={AUDIO}
+                accept={`${SOUND_ACCEPT},${PHOTO_ACCEPT}`}
                 className="file-input-hidden"
                 data-core-relink-file=""
                 onChange={(event) => {
                     const file = event.target.files?.[0];
                     const blob = target.current;
                     event.target.value = '';
-                    if (file && blob) void relink([[blob, file]]);
+                    if (file && blob) void relink([[blob, [file]]]);
                 }}
             />
             <input

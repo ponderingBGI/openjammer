@@ -165,11 +165,14 @@ function standsBeside(model: CoreModel, gen: string, photo: string, at: (id: str
 
 // ---- files ---------------------------------------------------------------------------
 
-/** What a `picture.file` reads. */
-const PHOTO_TYPES = /^image\/(png|jpeg|pjpeg)$/;
-const PHOTO_ENDINGS = /\.(png|jpe?g)$/i;
+/** What becomes a `picture.file`: what it reads, and what `asStill` makes a PNG of. */
+const PHOTO_TYPES = /^image\/(png|p?jpeg|webp|avif|gif|bmp|hei[cf])$/;
+const PHOTO_ENDINGS = /\.(png|jpe?g|webp|avif|gif|bmp|hei[cf])$/i;
 
-/** Whether a file is a photo a `picture.file` can read (by its type, or its name when the type is not said). */
+/** The same for a file picker. */
+export const PHOTO_ACCEPT = '.png,.jpg,.jpeg,.webp,.avif,.gif,.bmp,.heic,.heif';
+
+/** Whether a file is such a photo (by its type, or its name when the type is not said). */
 export function isPhotoFile(file: Pick<File, 'type' | 'name'>): boolean {
     return PHOTO_TYPES.test(file.type) || (!file.type && PHOTO_ENDINGS.test(file.name));
 }

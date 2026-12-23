@@ -18,3 +18,9 @@ kind  picture.same
 opens .png picture.file.file
 opens .jpg picture.file.file
 opens .jpeg picture.file.file
+opens .webp picture.file.file
+opens .avif picture.file.file
+opens .gif picture.file.file
+opens .bmp picture.file.file
+opens .heic picture.file.file
+opens .heif picture.file.file
