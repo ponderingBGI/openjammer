@@ -33,6 +33,7 @@
 
 use crate::sound::{Format, MIN_RATE, NULL};
 use crate::BLOCK;
+use oj_wire::first;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
@@ -738,6 +739,7 @@ impl Source for Clocked {
         let thread = std::thread::Builder::new()
             .name("oj input".into())
             .spawn(move || {
+                first::come_first(first::Carries::Card);
                 let width = format.period * format.channels;
                 let silence = vec![0.0f32; width];
                 let each = Duration::from_secs_f64(format.period as f64 / format.rate as f64);
@@ -784,6 +786,7 @@ mod card {
     use crate::sound::card::{find, is_device_absent, name_of, named, periods, usable};
     use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
     use cpal::{BufferSize, SampleFormat, StreamConfig};
+    use oj_wire::first;
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::mpsc::{self, Receiver, Sender};
     use std::sync::Arc;
@@ -912,6 +915,7 @@ mod card {
             .build_input_stream::<T, _, _>(
                 config,
                 move |data: &[T], _: &cpal::InputCallbackInfo| {
+                    first::come_first(first::Carries::Card);
                     catch.put(data, <T as cpal::Sample>::to_sample::<f32>)
                 },
                 // On cpal's error thread, not the device's clock.
