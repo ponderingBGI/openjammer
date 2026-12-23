@@ -2,7 +2,7 @@
 
 import { describe, expect, it } from 'vitest';
 import shipped from './fixtures/kinds.json';
-import { playsAtOnce } from '../playsAtOnce';
+import { joinLines, playsAtOnce } from '../playsAtOnce';
 import { docFromLines, type Kind } from '../protocol';
 
 const KINDS = new Map((shipped as Kind[]).map((kind) => [kind.id, kind]));
@@ -23,6 +23,15 @@ describe('an effect', () => {
         expect(add('audio.delay', [...two, 'node also audio.gain', 'wire b.audio -> also.audio'], 'b')).toEqual(['node delay audio.delay', 'wire b.audio -> delay.audio', 'wire delay.audio -> mix.b', 'wire delay.audio -> also.audio']);
     });
 
+    it('goes behind the fader of an instrument that has a track', () => {
+        const track = [
+            'node keys keys.in', 'node voice audio.voice', 'node lane timeline.track', 'node lane-pan audio.pan', 'node lane-gain audio.gain', 'node out audio.out',
+            'wire keys.notes -> lane.input', 'wire lane.notes -> voice.notes', 'wire voice.audio -> lane-pan.audio', 'wire lane.pan -> lane-pan.pan',
+            'wire lane-pan.audio -> lane-gain.audio', 'wire lane.level -> lane-gain.gain', 'wire lane-gain.audio -> out.audio',
+        ];
+        expect(add('audio.reverb', track, 'voice')).toEqual(['node reverb audio.reverb', 'wire lane-gain.audio -> reverb.audio', 'wire reverb.audio -> out.audio']);
+    });
+
     it('takes a sound nobody hears yet to a speaker that is free, and never away from one that is not', () => {
         expect(add('audio.delay', ['node a audio.sine', 'node out audio.out'], 'a')).toContain('wire delay.audio -> out.audio');
         expect(add('audio.delay', [...START, 'node a audio.sine'], 'a')).toEqual(['node delay audio.delay', 'wire a.audio -> delay.audio']);
@@ -41,10 +50,21 @@ describe('an instrument', () => {
         ]);
     });
 
+    it('takes the keyboard from what it plays, which sounds on beside it', () => {
+        expect(add('audio.string')).toEqual(['node string audio.string', 'unwire voice.notes', 'wire keys.notes -> string.notes', 'wire keys.sustain -> string.pedal', 'wire string.audio -> out.audio']);
+    });
+
     it('sounds beside what is there, also with the metronome on, whose speaker nobody sees', () => {
-        expect(add('audio.string')!.at(-1)).toBe('wire string.audio -> out.audio');
         const ticking = [...START, 'node transport ctl.transport', 'node click audio.click', 'node ticks audio.out mute=1', 'wire click.audio -> ticks.audio'];
         expect(add('audio.string', ticking)).toEqual(add('audio.string'));
+    });
+
+    it('takes the keyboard when it stands on the canvas already, as from a file dropped there', () => {
+        const model = { kinds: KINDS, patch: docFromLines([...START, 'node string audio.string']), layout: docFromLines([]) };
+        expect(joinLines(model, new Set(), 'string')).toEqual([
+            'unwire voice.notes', 'wire keys.notes -> string.notes', 'wire keys.sustain -> string.pedal',
+            'unwire out.audio', 'node mix audio.mix', 'wire voice.audio -> mix.a', 'wire string.audio -> mix.b', 'wire mix.audio -> out.audio',
+        ]);
     });
 
     it('takes the keyboard that plays when there are two, or the one that is chosen', () => {

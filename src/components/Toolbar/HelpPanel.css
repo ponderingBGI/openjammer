@@ -57,22 +57,6 @@
     color: var(--text-secondary);
 }
 
-.oj-help.is-warning {
-    border-color: var(--accent-warning);
-}
-
-.oj-help__warning {
-    margin: 0 0 var(--space-sm);
-    padding: 8px 10px;
-    border-radius: var(--radius-md);
-    background: var(--bg-tertiary);
-    /* Sans prose sits on the 13px floor; --text-xs is the mono step. */
-    font-size: var(--text-sm);
-    line-height: 1.4;
-    /* The honesty copy is never the dimmest pixel — contrast-safe warning ink. */
-    color: var(--warning-ink);
-}
-
 .oj-help__list {
     display: flex;
     flex-direction: column;
@@ -99,48 +83,6 @@
     margin-left: auto;
     text-align: right;
     color: var(--text-secondary);
-}
-
-/* The collapsed state: one 34px round button, out of the way of the patch. */
-.oj-help__minimised {
-    position: fixed;
-    right: var(--space-lg);
-    bottom: calc(max(var(--oj-dock-rise), var(--oj-dock-lip)) + var(--space-md));
-    z-index: var(--z-panel);
-    width: 34px;
-    height: 34px;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    border: 1px solid var(--border-subtle);
-    border-radius: 50%;
-    background: var(--bg-node);
-    box-shadow: var(--shadow-raised);
-    font-family: var(--font-sans);
-    font-size: 15px;
-    font-weight: 600;
-    color: var(--text-secondary);
-    cursor: pointer;
-    transition: color var(--motion-fast), border-color var(--motion-fast), transform var(--motion-spring);
-}
-
-.oj-help__minimised:hover {
-    color: var(--text-primary);
-    border-color: var(--border-strong);
-}
-
-.oj-help__minimised:active {
-    transform: scale(var(--press-scale-btn));
-}
-
-.oj-help__minimised:focus-visible {
-    outline: none;
-    box-shadow: var(--shadow-raised), var(--focus-ring);
-}
-
-.oj-help__minimised.is-warning {
-    color: var(--warning-ink);
-    border-color: var(--accent-warning);
 }
 
 /*

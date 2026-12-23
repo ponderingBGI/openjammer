@@ -799,8 +799,8 @@ pub struct Sandbox {
     /// What the sound input took for the block being made, which every
     /// `audio.in` node hears. Whoever runs the patch fills it.
     pub input: crate::input::Block,
-    /// The meter of each `audio.in` node, by node id.
-    in_meters: HashMap<String, oj_core::level::Meter>,
+    /// What each `audio.in` node takes of it, by node id.
+    inlets: HashMap<String, oj_core::level::Inlet>,
     /// The `audio.recorder` nodes and the takes they made.
     pub recorders: crate::recorder::Recorders,
     /// The `audio.out` node that runs first in a block among those heard
@@ -842,10 +842,6 @@ pub struct Sandbox {
     /// Each `timeline.track` node with the transport it follows and its
     /// `arm` input, said to the conductor before the transport runs.
     track_arms: Vec<(String, String, Option<oj_core::Input>)>,
-    /// What each `timeline.track` node leads to, and the notes a track node
-    /// or wire taken away left on, to let go of on the instrument itself:
-    /// whoever prepared the program gives them to its engine.
-    pub left: oj_timeline::host::Left,
     /// The value inputs the song's lanes move.
     aims: oj_timeline::host::Aims,
     /// The nodes of plugin kinds and the processes that host them.
@@ -999,7 +995,7 @@ impl Sandbox {
             bus_first: Vec::new(),
             outlets: HashMap::new(),
             input: crate::input::Block::default(),
-            in_meters: HashMap::new(),
+            inlets: HashMap::new(),
             recorders: Default::default(),
             channels: 1,
             probed: Vec::new(),
@@ -1010,7 +1006,6 @@ impl Sandbox {
             transports: crate::transport::Transports::default(),
             timeline: crate::timeline::Conductor::new(),
             track_arms: Vec::new(),
-            left: oj_timeline::host::Left::default(),
             aims: oj_timeline::host::Aims::default(),
             plugins: crate::plugins::Hosts::new(max_block),
             results: Results::default(),
@@ -1069,27 +1064,7 @@ impl Sandbox {
     /// Load the kinds `program` uses and give every node its state. A node
     /// that already has state keeps it, so editing a patch never resets what
     /// is playing.
-    ///
-    /// A note a `timeline.track` node holds on, on an instrument that stays,
-    /// is let go of when the node or its wire to the instrument goes: it is
-    /// kept in [`Sandbox::left`] for the engine to be given.
     pub fn prepare(&mut self, program: &Program, library: &Library) -> Result<(), String> {
-        self.prepare_tracks(program, library, true)
-    }
-
-    /// Put back the plan of a program that ran before, after
-    /// [`Sandbox::prepare`] failed half way: as that, but no note is let go,
-    /// since the program the engine runs did not change.
-    pub fn restore(&mut self, program: &Program, library: &Library) -> Result<(), String> {
-        self.prepare_tracks(program, library, false)
-    }
-
-    fn prepare_tracks(
-        &mut self,
-        program: &Program,
-        library: &Library,
-        settle: bool,
-    ) -> Result<(), String> {
         let mut targets = Vec::with_capacity(program.kinds.len());
         // The reasons of the nodes that may not run, taken only with the
         // plan they belong to: a prepare that stops half way leaves those of
@@ -1400,10 +1375,6 @@ impl Sandbox {
                 }
             }
         }
-        if settle {
-            let nodes = tracks.iter().map(|(node, _, _)| node.as_str());
-            self.left.settle(program, &self.timeline, nodes);
-        }
         self.track_arms = (tracks.iter())
             .filter_map(|(node, transport, _)| {
                 let step = program
@@ -1459,10 +1430,9 @@ impl Sandbox {
             recorder.then(|| program.nodes[step.node as usize].as_str())
         });
         self.recorders.prepare(recorders);
-        self.in_meters
-            .retain(|node, _| ins.contains(&node.as_str()));
+        self.inlets.retain(|node, _| ins.contains(&node.as_str()));
         for node in ins {
-            self.in_meters.entry(node.to_string()).or_default();
+            self.inlets.entry(node.to_string()).or_default();
         }
         self.out_nodes = program
             .steps
@@ -1741,7 +1711,13 @@ impl Runner for Sandbox {
                 let node = &self.node_ids[step.node as usize];
                 return self.notes.run(node, source, step, io);
             }
-            Target::In => return self.hear_input(step, io),
+            Target::In => {
+                let node = self.node_ids[step.node as usize].as_str();
+                if let Some(inlet) = self.inlets.get_mut(node) {
+                    inlet.hear(step, io, &self.input.samples, self.input.channels);
+                }
+                return;
+            }
             Target::Recorder => {
                 let node = &self.node_ids[step.node as usize];
                 return self.recorders.run(node, step, io);
@@ -1817,45 +1793,6 @@ impl Sandbox {
     /// The song it plays.
     pub fn song(&self) -> &crate::timeline::Song {
         self.timeline.song()
-    }
-
-    /// Run an `audio.in` node: its `audio` is the device's channel that
-    /// `channel` names, counted from 1, and its `stereo` that channel and
-    /// the next. A channel the device does not have is silent, except that
-    /// a device with one channel is heard on both sides of `stereo`. Its
-    /// `peak` and `rms` meter `audio`.
-    fn hear_input(&mut self, step: &Step, io: &mut Io<'_>) {
-        let block = &self.input;
-        let channels = block.channels;
-        let first = step.ins.first().map_or(1.0, |input| io.value(input));
-        let first = (first.round() as usize).max(1) - 1;
-        let read = |channel: usize, frame: usize| match channel < channels {
-            true => block.samples.get(frame * channels + channel).copied(),
-            false => None,
-        };
-        // A mono device gives the channel chosen to both sides.
-        let sides = [first, if channels == 1 { first } else { first + 1 }];
-        for (out, wanted) in [(0, &sides[..1]), (1, &sides[..])] {
-            for (channel, &from) in wanted.iter().enumerate() {
-                let into = io.channel_out(step, out, channel);
-                for (frame, sample) in into.iter_mut().enumerate() {
-                    *sample = read(from, frame).unwrap_or(0.0);
-                }
-            }
-        }
-        let node = self.node_ids[step.node as usize].as_str();
-        let Some(meter) = self.in_meters.get_mut(node) else {
-            return;
-        };
-        meter.take(
-            0,
-            (0..io.frames).map(|frame| read(first, frame).unwrap_or(0.0)),
-        );
-        if let Some(level) = meter.end(io.frames, 1, io.sample_rate) {
-            for (slot, value) in step.outs.iter().skip(2).zip([level.peak[0], level.rms[0]]) {
-                io.set_value(*slot, value);
-            }
-        }
     }
 
     /// Run one node of a loaded kind, and silence it when it fails.

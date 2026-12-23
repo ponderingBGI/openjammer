@@ -9,6 +9,7 @@ import { PASTE } from '../Canvas/canvasVerbs';
 import { queryActions, type Action, type ActionCtx } from '../../store/commandRegistry';
 import { usePaletteLearningStore } from '../../store/paletteLearningStore';
 import { score } from '../../store/paletteScore';
+import { tempoSaid } from './songCommands';
 
 /** How many are shown at once. */
 const MOST = 5;
@@ -40,6 +41,8 @@ export function fittingCommands(query: string, ctx: ActionCtx): Fitting[] {
     if (!said) return [];
     const learned = usePaletteLearningStore.getState();
     const winner = learned.prefixWins[said.slice(0, 3).toLowerCase()];
+    const tempo = tempoSaid(said);
+    if (tempo) return [{ action: tempo, named: true }];
     return queryActions(ctx, { surface: 'palette' })
         .filter((action) => !action.disabledReason && (names(said, action.title) || isCalled(said, action) || (action.keywords ?? []).some((word) => word.toLowerCase().startsWith(said.toLowerCase()))))
         .map((action) => {
@@ -78,7 +81,7 @@ export function firstCommands(ctx: ActionCtx): Fitting[] {
 /** The command somebody said the name of, however the recogniser spelt it: "Undo." */
 export function commandNamed(said: string, ctx: ActionCtx): Action | undefined {
     const name = said.replace(/[.,!?…。]+$/u, '');
-    return fittingCommands(name, ctx).find(({ action }) => names(name, action.title) === 2)?.action;
+    return fittingCommands(name, ctx).find(({ action }) => names(name, action.title) === 2 || action.aka?.includes(name.trim().toLowerCase()))?.action;
 }
 
 export function pickCommand(action: Action, ctx: ActionCtx, query: string): void {

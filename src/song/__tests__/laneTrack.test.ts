@@ -4,14 +4,14 @@ import { act } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { closePatch, showPatch } from '../../core/__tests__/corePatch';
 import { useArrangementStore } from '../../store/arrangementStore';
-import { laneOf, laneTrack } from '../beginSong';
+import { instrumentPlayed, laneOf, laneTrack } from '../beginSong';
 import { trackIsBound } from '../trackBinding';
 
 const tracks = () => useArrangementStore.getState().arrangement!.tracks;
 /** Keep something in the lane of what was played. */
 function keep(player: string) {
     const { mintId, apply } = useArrangementStore.getState();
-    const { trackId, verbs } = laneTrack(laneOf(player), mintId);
+    const { trackId, verbs } = laneTrack(laneOf(instrumentPlayed(player)), mintId);
     if (verbs.length) apply(verbs);
     return trackId;
 }

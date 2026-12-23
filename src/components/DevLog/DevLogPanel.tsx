@@ -3,7 +3,7 @@
  *
  * An oj-ui {@link Modal} overlay (portal + scrim + Escape + focus-trap +
  * click-outside are owned by the Modal) toggled with Ctrl/Cmd+Shift+L and via
- * the "Toggle DevLog" command in the Ctrl/Cmd+K palette. It tails the bounded
+ * the "DevLog" command in the Ctrl/Cmd+K palette. It tails the bounded
  * {@link useLogStore} ring and offers:
  *   • a header with a visible "N dropped" badge (ships day one — the ring drops
  *     under load and without this the panel would silently lie), a Clear button

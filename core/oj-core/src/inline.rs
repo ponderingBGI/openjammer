@@ -2,6 +2,7 @@
 //! its patch before anything is scheduled, so it costs nothing while running.
 
 use crate::kind::{Flow, KindSpec, Kinds};
+use crate::order::gathered;
 use crate::patch::{put, Node, Patch, PortRef, Wire};
 use crate::text::{Const, Error};
 use alloc::collections::{BTreeMap, BTreeSet};
@@ -153,7 +154,7 @@ fn replace(
         flat.made.extend(sub.made.into_iter().map(|m| Made {
             id: format!("{}/{}", node.id, m.id),
             kind: m.kind,
-            outs: m.outs.iter().map(|(k, v)| (k.clone(), inside(v))).collect(),
+            outs: gathered(m.outs.iter().map(|(k, v)| (k.clone(), inside(v)))),
         }));
     }
     for wire in &patch.wires {

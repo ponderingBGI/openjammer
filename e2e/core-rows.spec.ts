@@ -3,6 +3,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'no
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, test } from './helpers/coreTest';
+import { openCard } from './helpers/openCard';
 import { OJ, skipWithoutOj } from '../src/core/__tests__/ojBinary';
 
 /**
@@ -28,7 +29,7 @@ test.afterAll(() => {
 // Tall enough to show every card whole in the pictures.
 test.use({ viewport: { width: 1600, height: 1500 } });
 
-test('a keyboard plays each row on an output of its own, and Space is its pedal', async ({ page }, testInfo) => {
+test('a keyboard plays each row on an output of its own, only the rows chosen, and Space is its pedal', async ({ page }, testInfo) => {
     dir = mkdtempSync(join(tmpdir(), 'oj-e2e-rows-'));
     const patch = join(dir, 'rows.oj');
     writeFileSync(
@@ -54,7 +55,7 @@ test('a keyboard plays each row on an output of its own, and Space is its pedal'
     const plain = page.locator('[data-canvas-node-root="plain"]');
     const lead = page.locator('[data-canvas-node-root="lead"]');
     const bass = page.locator('[data-canvas-node-root="bass"]');
-    await expect(split.locator('[data-core-keys-mode="2"]')).toBeVisible({ timeout: 30_000 });
+    await expect(split.locator('[data-core-keys-on]')).toHaveText('2', { timeout: 30_000 });
     const socket = (card: typeof split, port: string) => card.locator(`[data-port-id="${port}"]`);
 
     // The rows show where they are wired, and nowhere else at rest.
@@ -106,16 +107,16 @@ test('a keyboard plays each row on an output of its own, and Space is its pedal'
     await expect.poll(() => page.evaluate(() => (window as unknown as { __greeted: boolean }).__greeted)).toBe(true);
     await expect.poll(sustain).toBe('0');
 
-    // Mode 2: Q, A and Z are a key of each row.
+    // 2: Q and Z are a key of each row that is wired; A is no note.
     await page.keyboard.press('2');
-    await expect(split.locator('[data-core-keys-mode="2"]')).toHaveClass(/is-on/);
+    await expect(split.locator('[data-core-keys-on]')).toHaveAttribute('aria-pressed', 'true');
     await page.keyboard.down('q');
     await page.keyboard.down('a');
     await page.keyboard.down('z');
     await page.keyboard.down('Space');
     await expect(split.locator('[data-core-key="72"]')).toHaveAttribute('aria-pressed', 'true');
     await expect(split.locator('[data-core-pedal]')).toHaveAttribute('aria-pressed', 'true');
-    // Each instrument lists the key of its own row only: one C, not the three held.
+    // Each instrument lists the key of its own row only: one C, not the two held.
     await expect(lead.getByLabel('lead sounds')).toHaveText('C');
     await expect(bass.getByLabel('bass sounds')).toHaveText('C');
     await expect.poll(sustain).toBe('1');
@@ -128,20 +129,33 @@ test('a keyboard plays each row on an output of its own, and Space is its pedal'
     await expect.poll(sustain).toBe('0');
     await expect.poll(heard).toEqual([
         expect.stringMatching(/^played split on 72 \S+ row=1$/),
-        expect.stringMatching(/^played split on 60 \S+ row=2$/),
         expect.stringMatching(/^played split on 48 \S+ row=3$/),
         'played split cc 64 1',
         'played split cc 64 0',
         'played split off 72 row=1',
-        'played split off 60 row=2',
         'played split off 48 row=3',
     ]);
 
     // Mode 3 plays plain, which has no row wired: the tracker layout, notes with no row.
     await page.keyboard.press('3');
-    await expect(plain.locator('[data-core-keys-mode="3"]')).toHaveClass(/is-on/);
+    await expect(plain.locator('[data-core-keys-on]')).toHaveAttribute('aria-pressed', 'true');
     await page.keyboard.down('q');
     await page.keyboard.up('q');
-    await expect.poll(async () => (await heard()).slice(8)).toEqual([expect.stringMatching(/^played plain on 60 \S+$/), 'played plain off 60']);
+    await expect.poll(async () => (await heard()).slice(6)).toEqual([expect.stringMatching(/^played plain on 60 \S+$/), 'played plain off 60']);
+
+    // Rows are chosen on the card, with no wire of their own: from then on they alone sound, and the others are faint.
+    await openCard(page, 'plain');
+    await plain.locator('[data-core-row-choice="3"]').click();
+    await plain.locator('[data-core-row-choice="1"]').click();
+    await expect(plain.locator('[data-core-row="2"]')).toHaveClass(/is-off/);
+    await expect(plain.locator('[data-core-row="1"]')).not.toHaveClass(/is-off/);
+    await expect.poll(() => readFileSync(`${patch}.layout`, 'utf8')).toContain('set plain.rows 13');
+    await plain.screenshot({ path: testInfo.outputPath('rows-chosen.png') });
+    for (const letter of ['a', 'z']) await page.keyboard.press(letter);
+    await expect.poll(async () => (await heard()).slice(8)).toEqual([expect.stringMatching(/^played plain on 48 \S+ row=3$/), 'played plain off 48 row=3']);
+    // None left chosen: the piano again.
+    await plain.locator('[data-core-row-choice="3"]').click();
+    await plain.locator('[data-core-row-choice="1"]').click();
+    await expect(plain.getByRole('group', { name: 'plain piano' })).toBeVisible();
     await page.keyboard.press('Escape');
 });

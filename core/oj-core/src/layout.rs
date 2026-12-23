@@ -13,6 +13,7 @@
 
 use crate::compile::compile;
 use crate::kind::{parse_kind, Kinds};
+use crate::order::sort_by;
 use crate::patch::{Node, Op, Patch};
 use crate::text::Const;
 use alloc::format;
@@ -31,6 +32,7 @@ in h value default=0 min=0 max=100000
 in colour value colour default=0,0,0,0
 in folded value default=0 min=0 max=1
 in key value default=0 min=0 max=9
+in rows value default=0 min=0 max=123
 in text value text",
     "kind draw.rect
 in x value default=0 min=-1000000 max=1000000
@@ -120,7 +122,9 @@ pub fn drawn(layout: &Patch) -> Vec<&Node> {
         set.and_then(|(_, v)| v.number()).unwrap_or(0.0)
     };
     let mut items: Vec<&Node> = layout.nodes.iter().collect();
-    items.sort_by(|a, b| z(a).total_cmp(&z(b)).then_with(|| a.id.cmp(&b.id)));
+    sort_by(&mut items, |a, b| {
+        z(a).total_cmp(&z(b)).then_with(|| a.id.cmp(&b.id))
+    });
     items
 }
 

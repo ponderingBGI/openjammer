@@ -83,7 +83,7 @@ export function AudioHealthPanel() {
     };
     const openSettings = () => {
         setOpen(false);
-        window.dispatchEvent(new CustomEvent('openjammer:toggle-settings'));
+        window.dispatchEvent(new CustomEvent('openjammer:toggle-settings', { detail: 'audio' }));
     };
 
     // One honest sentence before the table. It never says "all good" while the

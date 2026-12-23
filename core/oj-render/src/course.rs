@@ -11,7 +11,7 @@
 
 use crate::settings::{Length, Settings, Tail, QUIET_LEVEL, QUIET_SECONDS, TAIL_MOST};
 use crate::MAX_FRAMES;
-use oj_transport::{Command, Motion, Transport, Transports};
+use oj_transport::{Motion, Transport, Transports};
 
 /// Where a render is, and where it ends once that is known.
 #[derive(Debug, Clone)]
@@ -142,11 +142,12 @@ impl Course {
     /// A render of the song plays it from its start: the transport it
     /// follows is told to play on the first block, as if its autoplay were
     /// on (a transport the app made waits for a person to press play). One
-    /// that plays already is not changed by it. The host calls this once its
+    /// that plays already is not changed by it. Its loop, its count-in
+    /// and its click are for practising, and are left out. The host calls this once its
     /// transports are made, before the first block runs.
     pub fn play_from_start(&self, transports: &mut Transports) -> Result<(), Vec<String>> {
         match self.followed() {
-            Some(name) => transports.ask(name, Command::Play).map_err(|e| vec![e]),
+            Some(name) => transports.play_once(name).map_err(|e| vec![e]),
             None => Ok(()),
         }
     }
@@ -198,7 +199,7 @@ impl Course {
             let playing = matches!(found.motion(), Motion::Playing | Motion::Counting { .. });
             if beat < self.last_beat - 1e-9 {
                 return Err(vec![format!(
-                    "the transport {name} went back to beat {beat:.3} before the song's end at beat {end:.3} (a loop or a seek): turn its loop off, or render a length in seconds"
+                    "the transport {name} went back to beat {beat:.3} before the song's end at beat {end:.3} (a seek): take out what seeks it, or render a length in seconds"
                 )]);
             }
             self.last_beat = beat;

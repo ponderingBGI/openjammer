@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, test } from './helpers/coreTest';
 import { OJ, skipWithoutOj } from '../src/core/__tests__/ojBinary';
+import { keyboardOn } from './helpers/keyboardOn';
 
 /**
  * Playing a served patch from the page: the keys of the computer and the
@@ -67,7 +68,9 @@ test('keys, the piano and a lost keyboard play and let go; key-to-sound latency 
     await expect(keysCard.locator('[data-core-live-panel="keys.in"]')).toBeVisible();
     await expect(page.locator('[data-canvas-node-root="synth"] [data-core-live-panel="audio.poly"]')).toBeAttached();
 
-    // It is the only keyboard: the keys of the computer play it with nothing chosen, and their letters are on it.
+    // Until it is switched on the letters are shortcuts, and are not on it.
+    await expect(keysCard.locator('[data-core-key="48"]')).not.toContainText('Z');
+    await keyboardOn(page);
     await expect(keysCard.locator('[data-core-key="48"]')).toContainText('Z');
     await page.screenshot({ path: testInfo.outputPath('keys.png') });
 

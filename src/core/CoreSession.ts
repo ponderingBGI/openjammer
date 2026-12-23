@@ -53,6 +53,7 @@ import {
     parseAudioLine,
     parseDeviceLine,
     parseInputLine,
+    parsePiece,
     quoteDevice,
     parseMissingLine,
     parsePluginLine,
@@ -61,6 +62,7 @@ import {
     type CoreAudio,
     type CoreDevice,
     type CoreInput,
+    type CorePiece,
     type CorePlugin,
     type CoreTime,
     type MissingBlob,
@@ -339,6 +341,8 @@ const ANSWER_HEADS = new Set([
     'comfyui-page',
     // `videos` answers a `video` line a source of live video.
     'video',
+    // `tap <node.port>` answers the samples it carried.
+    'tap',
 ]);
 
 interface Waiting {
@@ -386,6 +390,8 @@ export class CoreSession {
     private readonly editing = new Map<string, number>();
     /** How many {@link edit} calls are under way. */
     private edits = 0;
+    /** The work that has its turn, and all that waits for one ({@link inTurn}). */
+    private turn: Promise<void> | null = null;
     /** `left-out` lines heard since the last `scanned`. */
     private leftOut: Array<{ file: string; why: string }> = [];
 
@@ -972,6 +978,21 @@ export class CoreSession {
         }
     }
 
+    /**
+     * Read the patch, write lines for it and {@link edit}, with no other such
+     * work of this page in between: an edit is many lines, and one written for
+     * a patch that another edit is half way through changing is refused, or
+     * leaves two halves. At once when nobody has the turn, else in order.
+     */
+    inTurn<T>(work: () => Promise<T>): Promise<T> {
+        const done = this.turn ? this.turn.then(work) : work();
+        const over = done.then(() => {}, () => {}).then(() => {
+            if (this.turn === over) this.turn = null;
+        });
+        this.turn = over;
+        return done;
+    }
+
     private async editLines(lines: readonly string[], taken: ((line: string, undo: string[]) => void) | undefined, options: EditOptions): Promise<CoreEditResult> {
         // What the engine took, first to last, each with the lines that take it back.
         const steps: { line: string; undo: string[] }[] = [];
@@ -1261,6 +1282,17 @@ export class CoreSession {
         const answer = await this.request(`watch ${ref}`);
         if (!answer.ok && !answer.gone) this.watched.delete(ref);
         return answer;
+    }
+
+    /**
+     * The samples a sound output carried from the frame `since` on, without a
+     * gap: ask a few times a second, each time from where the last ones ended.
+     * It keeps two seconds, so later ones than asked for mean that some are lost.
+     */
+    async tap(ref: string, since?: number): Promise<CorePiece | null> {
+        const answer = await this.request(since === undefined ? `tap ${ref}` : `tap ${ref} ${since}`);
+        const line = answer.lines.find((l) => l.head === 'tap');
+        return answer.ok && line ? parsePiece(line.rest) : null;
     }
 
     /** Stop watching an output. */

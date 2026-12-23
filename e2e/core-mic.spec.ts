@@ -1,0 +1,64 @@
+import { existsSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import type { Page } from '@playwright/test';
+import { expect, test } from './helpers/coreTest';
+
+/** Singing into the page: Chromium's test microphone plays a file, a voice of two seconds every ten. */
+
+const RATE = 48_000;
+function voice(): Buffer {
+    const wav = Buffer.alloc(44 + RATE * 10 * 2);
+    wav.write('RIFF', 0); wav.writeUInt32LE(wav.length - 8, 4); wav.write('WAVEfmt ', 8);
+    wav.writeUInt32LE(16, 16); wav.writeUInt16LE(1, 20); wav.writeUInt16LE(1, 22);
+    wav.writeUInt32LE(RATE, 24); wav.writeUInt32LE(RATE * 2, 28); wav.writeUInt16LE(2, 32); wav.writeUInt16LE(16, 34);
+    wav.write('data', 36); wav.writeUInt32LE(wav.length - 44, 40);
+    for (let i = RATE; i < RATE * 3; i++) wav.writeInt16LE(Math.round(9000 * Math.sin(i / 30)), 44 + i * 2);
+    return wav;
+}
+const file = join(mkdtempSync(join(tmpdir(), 'oj-mic-')), 'voice.wav');
+writeFileSync(file, voice());
+
+test.skip(!existsSync(join(import.meta.dirname, '..', 'public', 'core-web', 'index.json')), 'the engine for a page is not staged: run `bun run build:core-web`');
+test.skip(({ browserName }) => browserName !== 'chromium', 'only Chromium has a test microphone');
+test.use({ launchOptions: { args: ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream', `--use-file-for-fake-audio-capture=${file}`] } });
+
+const edit = (page: Page, lines: string[]) =>
+    page.evaluate((lines) => (window as unknown as { __openjammerE2E: { agentTool(name: string, args: unknown): Promise<{ ok: boolean; text: string }> } }).__openjammerE2E.agentTool('edit', { lines }), lines.join('\n'));
+
+test('what is sung stands in the timeline, and one press keeps it there', async ({ page }) => {
+    // This browser's microphone was shut last time: it opens with a pluck, not by itself.
+    await page.addInitScript(() => localStorage.setItem('openjammer-input', 'off'));
+    await page.goto('/?core=web');
+    await expect(page.locator('[data-canvas-node-root="synth"]')).toBeVisible({ timeout: 30_000 });
+    await page.mouse.click(1000, 120);
+    expect((await edit(page, ['node mic audio.in'])).ok).toBe(true);
+    const card = page.locator('[data-canvas-node-root="mic"]');
+    const string = card.getByRole('button', { name: /^Listen with/ });
+    await string.click();
+    await expect(card.getByRole('img', { name: /hears$/ })).toBeVisible();
+
+    const ink = page.getByTestId('ink');
+    await expect(ink).toBeVisible({ timeout: 15_000 });
+    // Two seconds are a bar, and it stands still once the voice is over.
+    const bar = await page.locator('.oj-time-ruler__mark.is-bar').evaluateAll((marks) => marks[1]!.getBoundingClientRect().x - marks[0]!.getBoundingClientRect().x);
+    const width = async () => (await ink.boundingBox())!.width / bar;
+    await expect.poll(width, { timeout: 15_000 }).toBeGreaterThan(1);
+    await expect.poll(async () => { const before = await width(); await page.waitForTimeout(500); return (await width()) - before; }).toBe(0);
+    const sung = (await ink.boundingBox())!;
+    expect(sung.width / bar).toBeLessThan(1.3);
+
+    await page.keyboard.press('Enter');
+    const clip = page.locator('.arrangement-clip[data-clip-id]');
+    await expect(clip).toHaveCount(1);
+    await expect(ink).toHaveCount(0);
+    const kept = (await clip.boundingBox())!;
+    expect(Math.abs(kept.x - sung.x)).toBeLessThan(3);
+    expect(Math.abs(kept.width - sung.width)).toBeLessThan(4);
+    if (process.env.OJ_SHOT) await page.screenshot({ path: process.env.OJ_SHOT });
+
+    // Taken back, it is what was just sung again.
+    await page.keyboard.press('Control+z');
+    await expect(clip).toHaveCount(0);
+    await expect(ink).toHaveCount(1);
+});
