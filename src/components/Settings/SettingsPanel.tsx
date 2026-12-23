@@ -10,7 +10,7 @@ import { AboutPanel } from './AboutPanel';
 import './SettingsPanel.css';
 import { useModalKeymap } from '../../keymap/useKeymap';
 
-type TabId = 'appearance' | 'audio' | 'keybindings' | 'updates' | 'about';
+export type TabId = 'appearance' | 'audio' | 'keybindings' | 'updates' | 'about';
 
 /**
  * The tab name is the only visible word; what the tab holds is its hint (and
@@ -33,8 +33,8 @@ const TABS: { value: TabId; label: string; hint: HintEntry }[] = [
  * hand-rolls any of it. `useModalKeymap` still parks the app keymap while the
  * dialog is up, so a shortcut typed in here never reaches the canvas.
  */
-export function SettingsPanel({ onClose }: { onClose: () => void }) {
-    const [activeTab, setActiveTab] = useState<TabId>('appearance');
+export function SettingsPanel({ onClose, tab = 'appearance' }: { onClose: () => void; tab?: TabId }) {
+    const [activeTab, setActiveTab] = useState<TabId>(tab);
     const [selectedTheme, setSelectedTheme] = useState(getSavedThemeId());
     const themeGroupRef = useRef<HTMLDivElement>(null);
     useModalKeymap('settings', true);

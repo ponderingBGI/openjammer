@@ -326,7 +326,7 @@ export function CoreAudioSettings() {
                             {isUsb && <Chip tone="success">USB interface</Chip>}
                             {audio.underruns > 0 && (
                                 <Chip tone="warning">
-                                    {audio.underruns} underrun{audio.underruns === 1 ? '' : 's'}
+                                    {audio.underruns} dropout{audio.underruns === 1 ? '' : 's'}
                                 </Chip>
                             )}
                             {audio.muted && <Chip>Held</Chip>}

@@ -9,6 +9,7 @@
 import { beforeAll, expect, it, vi } from 'vitest';
 import { useGraphStore } from '../../store/graphStore';
 import { useHistoryStore } from '../../store/historyStore';
+import { setKeysMode, useCoreKeys } from '../coreKeys';
 import { useCanvasNavigationStore } from '../../store/canvasNavigationStore';
 import type { CoreGraphBinding, CoreNotice } from '../coreGraph';
 import type { CoreSession } from '../CoreSession';
@@ -371,7 +372,8 @@ export function nestedGroupsFlow(home: GroupsHome): void {
             return note(line);
         });
         try {
-            store().selectNodes([keys!]);
+            // Beside nothing at the top it has a number all the same, and is switched on by it from anywhere.
+            setKeysMode(useCoreKeys.getState().modes.get(keys!)!);
             window.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyZ', bubbles: true, cancelable: true }));
             window.dispatchEvent(new KeyboardEvent('keyup', { code: 'KeyZ', bubbles: true, cancelable: true }));
             expect(sent).toEqual([expect.stringMatching(new RegExp(`^note ${keys} on 48 `)), `note ${keys} off 48`]);
@@ -379,6 +381,7 @@ export function nestedGroupsFlow(home: GroupsHome): void {
             expect(answers.map((a) => a.ok)).toEqual([true, true]);
         } finally {
             spy.mockRestore();
+            setKeysMode(1);
             useCanvasNavigationStore.setState({ currentViewNodeId: null });
         }
     });

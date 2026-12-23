@@ -246,8 +246,8 @@ export type Known = ReadonlyMap<string, { face: Face | null; gone: boolean }>;
  * null when a node hears it already.
  *
  * 1. A `midi.in` that hears whatever there is becomes this device.
- * 2. The computer's keys give it their seat when they are all that plays: the
- *    card stays where it is, its cables stay in, and the keys still play it.
+ * 2. The Keyboard card gives it its seat when it is all that plays: the card
+ *    stays where it is and its cables stay in.
  * 3. With no instrument free, it takes the place of a device that is gone
  *    (`known`), and its controls turn what that one's turned.
  * 4. Else it gets a card of its own, beside the chosen instrument or the first

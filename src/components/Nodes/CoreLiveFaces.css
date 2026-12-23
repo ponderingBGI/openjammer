@@ -13,12 +13,6 @@
     gap: var(--space-xs);
 }
 
-/* Its number key: a keycap, tinted while its mode is the one on. */
-.core-play__mode.is-on {
-    background: color-mix(in srgb, var(--accent-primary) 18%, var(--bg-node));
-    border-color: var(--accent-primary);
-}
-
 .core-play__note {
     margin: 0;
     font-family: var(--font-mono);
@@ -265,6 +259,11 @@
 
 .core-rows__row--3 {
     margin-left: 22px;
+}
+
+/* A row that is not chosen: its keys on the computer do something else. */
+.core-rows__row.is-off {
+    opacity: 0.35;
 }
 
 /* A keycap, not a pad: square corners, the letter in the middle at the
