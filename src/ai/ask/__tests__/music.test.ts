@@ -7,7 +7,11 @@ import type { ChosenInSong } from '../../../song/chosen';
 import { parseMusic, planMusic, printChosen, printMusic, splitMusic, type Players } from '../music';
 
 const EMPTY: Arrangement = { name: 'Song', tempoBpm: 120, ppq: 960, timeSignature: [4, 4], graph: { nodes: [], connections: [] }, tracks: [] };
-const players: Players = { whyNot: (node) => (['drums', 'piano', 'bass'].includes(node) ? null : `there is no node ${node}`), taken: (id) => id === 'piano' };
+const players: Players = {
+    whyNot: (node) => (['drums', 'piano', 'bass'].includes(node) ? null : `there is no node ${node}`), taken: (id) => id === 'piano',
+    whyNoLane: (node, port, values) => (port === 'cutoff' && values.every((value) => value <= 2000) ? null : `${node}.${port} cannot be moved`),
+    reaches: (track, node) => track.ref === 'bass' && node === 'lp',
+};
 const kindOf = (node: string) => (node === 'drums' ? 'audio.drums' : 'audio.voice');
 
 let ids = 0;
@@ -112,6 +116,27 @@ describe('music lines', () => {
         expect(write('stop\nclick off', song)).toMatchObject({ then: { play: false }, click: false });
     });
 
+    it('move a number over the bars, on the track it belongs to, and are read back the same', () => {
+        const lines = ['automate lp.cutoff 1=200 5=2000 7.3=400', 'automate beat.gain 1=-60 3=0', 'automate beat.pan 1=-1 2=1 steps'];
+        const { song } = write(`${lines.join('\n')}\ntrack beat -> drums\ntrack low -> bass`);
+        expect(song.tracks.map(({ automation }) => automation?.map(({ ref, interp, points }) => [ref, interp, points.map(({ tick, value }) => [tick, value])]))).toEqual([
+            [['drums:output:gain', 'Linear', [[0, -60], [7680, 0]]], ['drums:output:pan', undefined, [[0, -1], [3840, 1]]]],
+            [['lp.cutoff', 'Linear', [[0, 200], [15360, 2000], [24960, 400]]]],
+        ]);
+        expect(print(song).slice(-3).sort()).toEqual([...lines].sort());
+
+        // Another line takes the place of the first, and off takes it away.
+        const again = write('automate lp.cutoff 1=100 2=300', song).song;
+        expect(again.tracks[1]!.automation).toMatchObject([{ points: [{ value: 100 }, { value: 300 }] }]);
+        expect(write('automate lp.cutoff off', again).song.tracks[1]!.automation).toBeUndefined();
+
+        expect(plan('automate lp.cutoff 1=200')).toEqual({ refused: expect.stringContaining('no track yet') });
+        expect(plan('automate lp.cutoff 1=9000', song)).toEqual({ refused: 'lp.cutoff cannot be moved' });
+        expect(plan('automate beat.gain 1=20', song)).toEqual({ refused: expect.stringContaining('-60 to 12 dB') });
+        expect(plan('automate lp.cutoff 0=200', song)).toEqual({ refused: expect.stringContaining('0=200 is no place and value') });
+        expect(plan('automate lp.q off', song)).toEqual({ refused: 'nothing on the timeline moves lp.q' });
+    });
+
     it('leave the patch its lines, but take away a track of the song', () => {
         const { song } = write('track beat -> drums');
         expect(splitMusic('# a comment\nnode drums audio.drums\ndel beat\ndel osc\nset osc.freq 3', song)).toEqual({ ops: [{ op: 'del', track: 'beat' }], rest: 'node drums audio.drums\ndel osc\nset osc.freq 3' });
@@ -193,6 +218,18 @@ describe('chosen on the timeline', () => {
     it('a clip that shares its notes with another is changed alone', () => {
         const twice = applyVerbs(song, [{ kind: 'addClip', trackId: 'low', clip: { ...low!, id: 'ghost', startTick: 7680 } }]).next;
         expect(print(change('chosen +12', { clipIds: ['ghost'] }, twice))).toEqual(expect.arrayContaining(['notes low 1 x2 A1:4', 'notes low 3 x2 A2:4']));
+    });
+
+    it('a clip that repeats says all it plays, is changed as a loop, and one bar of it alone', () => {
+        const riffs = write('track low -> bass\nnotes low 1 A1:4').song;
+        const [once] = riffs.tracks[0]!.clips;
+        const loop = applyVerbs(riffs, [{ kind: 'setClipWindow', clipId: once!.id!, lengthTick: 4 * 3840, round: 3840 }]).next;
+        expect(print(loop)).toContain('notes low 1 x4 A1:4');
+        const up = change('chosen +12', { clipIds: [once!.id!] }, loop);
+        expect(print(up)).toContain('notes low 1 x4 A2:4');
+        expect(up.tracks[0]!.clips).toMatchObject([{ round: 3840 }]);
+        const third = change('chosen +2', { range: { fromTick: 7680, toTick: 11520, trackIds: ['low'] } }, loop);
+        expect(print(third).slice(-2)).toEqual(['notes low 1 x2 A1:4', 'notes low 3 B1:4 A1']);
     });
 
     it('a stretch of time is what lies in it', () => {

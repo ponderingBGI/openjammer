@@ -1,7 +1,29 @@
-/** A track of sound as one wave, for its card on the canvas. */
+/** The picture of a clip of sound, and a track of them as one wave, for its card on the canvas. */
 
 import { hexPeaksWindow } from '../utils/audioMetadata';
-import type { Arrangement, ArrangementTrack } from './types';
+import { lengthOfRound, wrap } from './rounds';
+import type { Arrangement, ArrangementClip, ArrangementTrack, AudioSource } from './types';
+
+/** More pairs than this are finer than any screen. */
+const MOST_PAIRS = 16384;
+
+/** What one sees of a sound in a clip, as `[min, max]` pairs over its whole length: a loop shows its round again and again. */
+export function clipPeaks(source: AudioSource, clip: ArrangementClip, secondsPerTick: number): Float32Array | null {
+    if (!source.peaks) return null;
+    const long = lengthOfRound(clip);
+    const once = hexPeaksWindow(source.peaks, source.frames, clip.sourceStart ?? 0, long * secondsPerTick * source.sampleRate);
+    if (!clip.round) return once;
+    const pairs = once.length / 2;
+    const count = Math.max(1, Math.min(MOST_PAIRS, Math.round(pairs * clip.lengthTick / long)));
+    const out = new Float32Array(count * 2);
+    for (let i = 0; i < count; i++) {
+        const at = wrap((clip.into ?? 0) + ((i + 0.5) / count) * clip.lengthTick, long);
+        const pair = Math.min(pairs - 1, Math.floor((at / long) * pairs));
+        out[i * 2] = once[pair * 2]!;
+        out[i * 2 + 1] = once[pair * 2 + 1]!;
+    }
+    return out;
+}
 
 /** From where to where in the song the clips of `track` reach. */
 export function reach(track: ArrangementTrack): { start: number; end: number } {
@@ -19,7 +41,7 @@ export function trackPeaks({ sources, tempoBpm, ppq = 960 }: Pick<Arrangement, '
     for (const clip of track.clips) {
         const source = sources?.[clip.sourceId];
         if (clip.mute || source?.kind !== 'audio' || !source.peaks) continue;
-        const wave = hexPeaksWindow(source.peaks, source.frames, clip.sourceStart ?? 0, clip.lengthTick * secondsPerTick * source.sampleRate);
+        const wave = clipPeaks(source, clip, secondsPerTick)!;
         const parts = wave.length / 2;
         const from = ((clip.startTick - start) / (end - start)) * columns;
         const width = (clip.lengthTick / (end - start)) * columns;

@@ -8,6 +8,7 @@ kind  audio.delay
 kind  audio.reverb
 kind  audio.convolution
 kind  audio.crossfade
+kind  audio.vocoder
 kind  audio.pan
 kind  audio.width
 kind  audio.multiply

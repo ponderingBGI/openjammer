@@ -39,7 +39,6 @@ import { PwaUpdatePrompt } from './components/PwaUpdatePrompt';
 import { NativeUpdaterRunner } from './components/NativeUpdaterRunner';
 import { Bench } from './components/Bench/Bench';
 import { useCoreLatency } from './hooks/useCoreLatency';
-import { useAudioStore } from './store/audioStore';
 import { getSavedThemeId } from '@openjammer/oj-tokens';
 import { coversCanvas, useUiViewStore, type EditingSurfaceId } from './store/uiViewStore';
 import { DockEdge } from './components/Dock/DockEdge';
@@ -47,6 +46,7 @@ import { useFollowsDock, useTimelineAddon } from './components/Dock/dockMotion';
 import { chromeHidden, showsTransport, useSurfaceMemory } from './components/Shell/surfaceMemory';
 import { useBindingSet, useKeymapArbiter } from './keymap/useKeymap';
 import { ExportHost } from './components/Export';
+import { setKeysMode } from './core/coreKeys';
 import { coreParts } from './core/coreParts';
 import { isAddonOn } from './core/addons';
 import { getInvoke } from './ai/tauri';
@@ -185,7 +185,7 @@ function App() {
       ...Array.from({ length: 9 }, (_, index) => ({
         actionId: `mode.${index + 1}`,
         run: () => {
-          useAudioStore.getState().setCurrentMode(index + 1);
+          setKeysMode(index + 1);
           return true;
         },
       })),

@@ -78,6 +78,9 @@ export function TrackLaneView({ track, arrangement, pxPerTick, visibleStartTick,
     const isDrawn = drawn.length > 0;
     useEffect(() => { if (isDrawn) rememberPitchRange(trackId, range); }, [isDrawn, rememberPitchRange, trackId, range]);
     const clips = track.clips.filter((clip) => (dragActive && clip.id !== undefined && activeClipDragIds.includes(clip.id)) || (clip.startTick + clip.lengthTick >= visibleStartTick && clip.startTick <= visibleEndTick));
+    const sight = { left: visibleStartTick * pxPerTick, width: (visibleEndTick - visibleStartTick) * pxPerTick };
+    /** Where the clips begin, in order, for where the next one is. */
+    const starts = useMemo(() => track.clips.map((clip) => clip.startTick).sort((a, b) => a - b), [track.clips]);
     const tint = trackTint(track);
     /*
      * Soloed elsewhere: every lane that is NOT the one you are hearing drops to
@@ -132,7 +135,7 @@ export function TrackLaneView({ track, arrangement, pxPerTick, visibleStartTick,
                     if (openSource && clip === openClip) return null;
                     const source = arrangement.sources?.[clip.sourceId];
                     const takeCount = track.clips.filter((item) => item.startTick < clip.startTick + clip.lengthTick && clip.startTick < item.startTick + item.lengthTick && (item.layerIndex !== undefined || clip.layerIndex !== undefined)).length;
-                    return source && clip.id ? <ClipView key={clip.id} clip={clip} source={source} trackName={track.name ?? track.ref} trackId={trackId} range={pitches} above={above} below={below} beside={at > 0} pxPerTick={pxPerTick} laneHeight={laneHeight} timebase={timebase(arrangement)} selected={selectedClipIds.includes(clip.id)} faulted={faulted} takeCount={takeCount} onEnter={source.kind === 'midi' ? (atTick) => useTrackLaneViewStore.getState().enterClip(trackId, clip.id!, atTick) : at > 0 ? () => useTrackLaneViewStore.getState().leaveClip() : undefined} onSelect={(event, phase) => {
+                    return source && clip.id ? <ClipView key={clip.id} clip={clip} sight={sight} source={source} trackName={track.name ?? track.ref} trackId={trackId} range={pitches} above={above} below={below} beside={at > 0} pxPerTick={pxPerTick} laneHeight={laneHeight} timebase={timebase(arrangement)} until={starts.find((tick) => tick >= clip.startTick + clip.lengthTick) ?? Infinity} selected={selectedClipIds.includes(clip.id)} faulted={faulted} takeCount={takeCount} onEnter={source.kind === 'midi' ? (atTick) => useTrackLaneViewStore.getState().enterClip(trackId, clip.id!, atTick) : at > 0 ? () => useTrackLaneViewStore.getState().leaveClip() : undefined} onSelect={(event, phase) => {
                         event.stopPropagation();
                         const context = useEditingContextStore.getState();
                         if (phase === 'press') context.beginSelectionOp('arrangement');

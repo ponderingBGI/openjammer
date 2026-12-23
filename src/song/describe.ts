@@ -7,7 +7,8 @@
 
 import { noteLabel } from '../components/controls/noteNames';
 import { arrangementLengthTicks, formatBarBeat, timebase, type Timebase } from './time';
-import type { Arrangement, ArrangementNote, ArrangementTrack } from './types';
+import { heardOf } from './rounds';
+import type { Arrangement, ArrangementClip, ArrangementNote, ArrangementTrack } from './types';
 import { addressableTrackParams } from './automation';
 
 function clipNotes(arr: Arrangement, sourceId: string): ArrangementNote[] {
@@ -18,13 +19,7 @@ function clipNotes(arr: Arrangement, sourceId: string): ArrangementNote[] {
 /** Keep the grounding summary bounded even for generated/dense MIDI clips. */
 export const DESCRIBE_NOTE_CAP = 24;
 
-function visibleClipNotes(arr: Arrangement, sourceId: string, sourceStart: number, lengthTick: number): ArrangementNote[] {
-    const sourceEnd = sourceStart + lengthTick;
-    return clipNotes(arr, sourceId).filter((note) => {
-        const noteEnd = note.tick + Math.max(1, note.durTick);
-        return noteEnd > sourceStart && note.tick < sourceEnd;
-    });
-}
+const visibleClipNotes = (arr: Arrangement, clip: ArrangementClip): ArrangementNote[] => clipNotes(arr, clip.sourceId).filter((note) => heardOf(note, clip).length > 0);
 
 function describeClipNotes(notes: ArrangementNote[]): string {
     if (notes.length === 0) return '';
@@ -43,16 +38,14 @@ function trackExtent(arr: Arrangement, track: ArrangementTrack): { lo: number; h
     let last = 0;
     let count = 0;
     for (const clip of track.clips) {
-        const sourceStart = clip.sourceStart ?? 0;
         for (const n of clipNotes(arr, clip.sourceId)) {
-            const noteEnd = n.tick + Math.max(1, n.durTick);
-            if (noteEnd <= sourceStart || n.tick >= sourceStart + clip.lengthTick) continue;
+            const heard = heardOf(n, clip);
+            if (!heard.length) continue;
             count++;
             lo = Math.min(lo, n.pitch);
             hi = Math.max(hi, n.pitch);
-            const onset = clip.startTick + Math.max(0, n.tick - sourceStart);
-            first = Math.min(first, onset);
-            last = Math.max(last, clip.startTick + Math.min(clip.lengthTick, noteEnd - sourceStart));
+            first = Math.min(first, heard[0]!.tick);
+            last = Math.max(last, heard.at(-1)!.endTick);
         }
     }
     return count === 0 ? null : { lo, hi, first, last, count };
@@ -69,10 +62,10 @@ function describeTrack(arr: Arrangement, tb: Timebase, track: ArrangementTrack, 
         : `${track.clips.length} ${clipWord}, empty`;
     const clips = track.clips
         .map((c) => {
-            const notes = visibleClipNotes(arr, c.sourceId, c.sourceStart ?? 0, c.lengthTick);
+            const notes = visibleClipNotes(arr, c);
             const gain = c.gain === undefined ? '' : `, gain ${c.gain}`;
             const fades = c.fadeIn || c.fadeOut ? `, fades ${c.fadeIn?.lengthTick ?? 0}/${c.fadeOut?.lengthTick ?? 0}` : '';
-            return `      • clip ${c.id} at ${formatBarBeat(tb, c.startTick)}, length ${c.lengthTick}, source ${c.sourceId} (${notes.length} notes${gain}${fades})${describeClipNotes(notes)}`;
+            return `      • clip ${c.id} at ${formatBarBeat(tb, c.startTick)}, length ${c.lengthTick}${c.round ? `, repeats every ${c.round}` : ''}, source ${c.sourceId} (${notes.length} notes${gain}${fades})${describeClipNotes(notes)}`;
         })
         .join('\n');
     const addressable = addressableTrackParams(arr, track);

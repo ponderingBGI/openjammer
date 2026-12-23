@@ -31,6 +31,7 @@ in h value default=0 min=0 max=100000
 in colour value colour default=0,0,0,0
 in folded value default=0 min=0 max=1
 in key value default=0 min=0 max=9
+in rows value default=0 min=0 max=123
 in text value text",
     "kind draw.rect
 in x value default=0 min=-1000000 max=1000000

@@ -40,3 +40,7 @@ lto = "thin"
 codegen-units = 1
 panic = "abort"
 strip = true
+
+# Runs when a hand makes or changes a group, never for sound: small, for the page that fetches it.
+[profile.release.package.oj-group]
+opt-level = "s"

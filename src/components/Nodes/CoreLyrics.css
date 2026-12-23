@@ -1,0 +1,60 @@
+.core-lyrics {
+    width: 300px;
+    display: flex;
+    align-items: center;
+    gap: var(--space-sm);
+    min-width: 0;
+}
+
+.core-lyrics__sheet {
+    position: relative;
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    background: var(--bg-node);
+    border-radius: var(--radius-md);
+}
+
+/* The field and the copy under it are one sheet: same type, same padding, same lines. */
+.core-lyrics__field.oj-textarea,
+.core-lyrics__under {
+    font-family: inherit;
+    font-size: var(--text-sm);
+    line-height: 1.7;
+    padding: 8px 10px;
+    border: 1px solid var(--border-subtle);
+    white-space: pre-wrap;
+    overflow-wrap: break-word;
+    scrollbar-width: none;
+}
+
+.core-lyrics__field.oj-textarea {
+    position: relative;
+    display: block;
+    width: 100%;
+    resize: none;
+}
+
+.core-lyrics__field.oj-textarea,
+.core-lyrics__field.oj-textarea:read-only {
+    background: transparent;
+}
+
+.core-lyrics__under {
+    position: absolute;
+    inset: 0 0 auto;
+    border-color: transparent;
+    color: transparent;
+    pointer-events: none;
+}
+
+.core-lyrics__under > [data-sung] {
+    background: color-mix(in oklab, var(--accent-primary) 20%, transparent);
+}
+
+.core-lyrics__under > div {
+    margin-inline: -6px;
+    padding-inline: 6px;
+    border-radius: var(--radius-sm);
+    transition: background-color 180ms ease-out;
+}

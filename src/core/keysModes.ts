@@ -1,9 +1,8 @@
 /**
  * Keyboard modes on the core: the number keys `1` to `9`, as in the old app
- * (`audioStore.currentMode`). `1` is no mode: the
- * keys of the computer play the `keys.in` that is chosen, or the one `Play`
- * was pressed on. `2` to `9` each put the hands on one `keys.in`, wherever
- * the eyes are.
+ * (`audioStore.currentMode`). In `1` the keys of the computer are shortcuts
+ * and play nothing. `2` to `9` each switch one `keys.in` on, wherever the eyes
+ * are.
  *
  * The old law holds: a number under a player's hands does not move.
  *
@@ -18,9 +17,9 @@
  *     is given the lowest free one as it is drawn, and it is written the
  *     first time its place is.
  *
- * Only the nodes of the top level have numbers: one inside a group is played
- * by choosing it or its group, or by being the only one there is
- * (`coreKeys.playedNode`). Pure: no store, no session.
+ * One inside a group has a number too, the one it had before it was grouped
+ * where no other took it: those of the top level come first. Pure: no store,
+ * no session.
  */
 
 /** The kind a number key plays. */
@@ -55,29 +54,31 @@ export function keptMode(model: KeysModel, id: string): number | undefined {
     return Number.isInteger(n) && n >= FIRST_KEYS_MODE && n <= LAST_KEYS_MODE ? n : undefined;
 }
 
-/**
- * The number of every `keys.in`, by node, as the law above gives them. Where a
- * device took the keyboard's seat (`deviceEdits.ts`) and there is no `keys.in`,
- * the computer's keys still play: then a `midi.in` is the keyboard.
- */
-export function keysModes(model: KeysModel): Map<string, number> {
-    const of = (kind: string) => [...model.patch.nodes].filter(([, node]) => node.kind === kind).map(([id]) => id);
-    const keyboards = of(KEYS_KIND);
-    const ids = keyboards.length ? keyboards : of('midi.in');
+/** A `keys.in` inside a group: its id as the engine runs it (`group/keys`), and the number its place there keeps. */
+export interface InsideKeys {
+    id: string;
+    kept: number | undefined;
+}
+
+/** The number of every `keys.in`, by node, as the law above gives them. */
+export function keysModes(model: KeysModel, inside: readonly InsideKeys[] = []): Map<string, number> {
     const modes = new Map<string, number>();
     const claimed = new Set<number>();
-    for (const id of ids) {
-        const kept = keptMode(model, id);
-        if (kept === undefined || claimed.has(kept)) continue;
-        claimed.add(kept);
-        modes.set(id, kept);
-    }
-    for (const id of ids) {
-        if (modes.has(id)) continue;
-        const next = lowestFreeMode(claimed);
-        claimed.add(next);
-        modes.set(id, next);
-    }
+    const number = (keyboards: readonly InsideKeys[]) => {
+        for (const { id, kept } of keyboards) {
+            if (kept === undefined || claimed.has(kept)) continue;
+            claimed.add(kept);
+            modes.set(id, kept);
+        }
+        for (const { id } of keyboards) {
+            if (modes.has(id)) continue;
+            const next = lowestFreeMode(claimed);
+            claimed.add(next);
+            modes.set(id, next);
+        }
+    };
+    number([...model.patch.nodes].flatMap(([id, node]) => (node.kind === KEYS_KIND ? [{ id, kept: keptMode(model, id) }] : [])));
+    number(inside);
     return modes;
 }
 
@@ -143,39 +144,37 @@ export function keysOfHolds(holds: readonly number[]): number[] {
     return [...new Set(holds.map(keyOfHold))];
 }
 
-/** The wires of a patch, by the input they reach: what {@link playsRows} reads. */
-interface RowsModel {
-    patch: { wires: ReadonlyMap<string, string> };
-}
-
-/**
- * Whether the computer's keys play a `keys.in` as the old keyboard's three
- * rows: when a wire reads one of its row outputs (`coreKeys.ts`).
- */
-export function playsRows(model: RowsModel, id: string): boolean {
-    return readsRow(model.patch.wires.values(), id);
-}
-
-/** A level of the patch for {@link playsRowsAt}: its wires, and the kind made of a patch it is inside (null at the root). */
+/** A level of the patch: its wires and layout, and the kind made of a patch it is inside (null at the root). */
 interface RowsLevel {
     kind: string | null;
-    model: RowsModel & { kinds: ReadonlyMap<string, { out: readonly { inside?: readonly string[] }[] }> };
+    model: {
+        patch: { wires: ReadonlyMap<string, string> };
+        layout: Doc;
+        kinds: ReadonlyMap<string, { out: readonly { inside?: readonly string[] }[] }>;
+    };
 }
+
+const ROWS = ['1', '2', '3'];
 
 /**
- * {@link playsRows} for a `keys.in` at a level: inside a group, a row that
- * leads out to one of the group's outputs is wired too, as its face shows it.
+ * The rows of the computer's keyboard that sound on a `keys.in`, `'13'` for
+ * the first and the third, or `''` where it is played as a piano over all of
+ * them (`coreKeys.ts`). They are the ones chosen on its card, kept as `rows`
+ * in its place; else the ones wired, inside a group one that leads out of it
+ * too; and all three where something reads `notes` beside them.
  */
-export function playsRowsAt(level: RowsLevel, id: string): boolean {
+export function rowsOf(level: RowsLevel, id: string): string {
+    const place = level.model.layout.nodes.get(id);
+    const kept = place?.kind === 'place' ? place.sets.get('rows') ?? '' : '';
+    const chosen = ROWS.filter((row) => kept.includes(row)).join('');
+    if (chosen) return chosen;
     const outs = level.kind === null ? [] : level.model.kinds.get(level.kind)?.out ?? [];
-    return playsRows(level.model, id) || readsRow(outs.flatMap((port) => port.inside ?? []), id);
+    const read = new Set([...level.model.patch.wires.values(), ...outs.flatMap((port) => port.inside ?? [])]);
+    const wired = ROWS.filter((row) => read.has(`${id}.row${row}`)).join('');
+    return wired && read.has(`${id}.notes`) ? ROWS.join('') : wired;
 }
 
-/** Whether one of these outputs (`node.output`) is a row output of the node `id`. */
-function readsRow(outputs: Iterable<string>, id: string): boolean {
-    for (const from of outputs) {
-        const dot = from.lastIndexOf('.');
-        if (from.slice(0, dot) === id && ROW_OUTPUTS.includes(from.slice(dot + 1))) return true;
-    }
-    return false;
+/** `rows` with one of them put in or taken out: what its place keeps, 0 for none. */
+export function rowsWith(rows: string, row: number): number {
+    return Number(ROWS.filter((one) => rows.includes(one) !== (one === String(row))).join('') || 0);
 }

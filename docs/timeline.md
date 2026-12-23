@@ -156,8 +156,8 @@ the instrument the keys play. Press in the lane for a clip a bar long, drag for 
 just play. Nothing jumps when the first clip lands (`src/song/emptySong.ts`, `beginSong.ts`).
 
 On the canvas `E` goes into the one chosen node that can be entered (a Song opens the timeline)
-and `Q` comes out. When there is nothing to enter or leave the key falls through and plays its
-note, so a keyboard mode never loses a key.
+and `Q` comes out. A card with nothing inside, such as a MIDI device, comes close instead and fills
+the canvas, until `Q` (`cardRoom.ts`).
 
 ## What you play is kept
 
@@ -259,6 +259,17 @@ reported in the transport status and in the next `describe_arrangement` result.
   (18 by touch, never more than a quarter of the clip). What snaps is the edge in the hand. The
   end of a clip of notes goes as far as it is pulled: past its last note is room for more. The
   start stops where its source does, so the notes never slide.
+- **A clip repeats when it is pulled off its roll.** At the end of a clip under the hand, or of the
+  one chosen clip, stands a small roll. Pulled, the clip comes off it again and again, and each
+  seam between two rounds holds for a moment (14 px, `Ctrl` is free). A press lets off one round
+  more, the arrow keys one more or less. Pushed back into the first round it plays once again. It
+  stops at the next clip. The rest of the edge still trims (`ClipRoll.tsx`).
+- **It is one clip and its notes are there once**: `round` is how long the loop is, `into` where in
+  it the clip begins, both in ticks, and every question about them is answered in
+  `src/song/rounds.ts`. So a clip that is cut, trimmed or moved sounds as it did. Inside it every
+  round is there and any of its notes can be taken: what is done to one is done in all, a note that
+  leaves at the end comes in at the start, and what is played over it joins the round. For a fill,
+  split the clip: what is cut off a loop gets notes of its own.
 - Move is Slide by default (BC-09); Ripple is explicit (BC-10). Trim and split preserve
   source-window meaning (BC-17/20); slip moves content under the clip (BC-19).
 - Nudge is grid-aware (BC-21). Object and range selection are exclusive (BC-23), and

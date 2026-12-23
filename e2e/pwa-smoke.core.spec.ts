@@ -1,6 +1,7 @@
 import { test, expect } from '@playwright/test';
 import { assertAudiblePeak, decodeWav } from './helpers/audio';
 import { CORE_PAGE, listenForAudioWords, loudness, needsPageCore, noFilesWarnings, openCoreStarter, pageCoreReady, touchPage } from './journeys/coreSupport';
+import { keyboardOn } from './helpers/keyboardOn';
 
 /**
  * `pwa-smoke.spec.ts` on the new core, in a page: the production bundle
@@ -58,9 +59,10 @@ test.describe('PWA shell on the core', () => {
         await pageCoreReady(page);
         const allowed = [...WARN_ALLOWLIST, ...(await noFilesWarnings(page))];
 
-        // The page's sound starts on a person's touch, and the keys of the computer play.
+        // The page's sound starts on a person's touch, and the keys of the computer play once the keyboard is on.
         await touchPage(page);
         expect(await page.evaluate(() => (window as unknown as { __ojWebCore: { context: AudioContext } }).__ojWebCore.context.state)).toBe('running');
+        await keyboardOn(page);
         await page.keyboard.down('KeyZ');
         await expect.poll(() => loudness(page), { timeout: 10_000 }).toBeGreaterThan(0.01);
         await page.keyboard.up('KeyZ');

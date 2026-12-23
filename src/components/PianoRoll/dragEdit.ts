@@ -2,7 +2,7 @@ import type { PointerEvent as ReactPointerEvent } from 'react';
 import type { Verb } from '../../song/verbs';
 import { useArrangementStore } from '../../store/arrangementStore';
 import { scrollAtEdge } from '../Arrangement/edgeScroll';
-import { ownPointerGesture, POINTER_DRAG_THRESHOLD_PX } from '../Arrangement/pointerGestureLifetime';
+import { ownPointerGesture, POINTER_DRAG_THRESHOLD_PX, type GestureSurface } from '../Arrangement/pointerGestureLifetime';
 
 /** Where the hand is, and the keys it holds down now. */
 type Hand = Pick<PointerEvent, 'clientX' | 'clientY' | 'shiftKey' | 'altKey' | 'ctrlKey' | 'metaKey'>;
@@ -18,8 +18,9 @@ export function capture(event: ReactPointerEvent): void {
  * played beside the grid. From then on every move shows the edit, and letting
  * go makes it one step of undo; Escape takes it back.
  */
-export function dragEdit(event: ReactPointerEvent, { label, after = POINTER_DRAG_THRESHOLD_PX, edit, end }: {
+export function dragEdit(event: ReactPointerEvent, { label, after = POINTER_DRAG_THRESHOLD_PX, on = 'pianoroll', edit, end }: {
     label: string;
+    on?: GestureSurface;
     /** How far the hand moves first; 0 for what answers the press itself. */
     after?: number;
     edit: (at: Hand) => Verb[];
@@ -43,7 +44,7 @@ export function dragEdit(event: ReactPointerEvent, { label, after = POINTER_DRAG
         move: (native) => { if (gesture !== null || Math.hypot(native.clientX - clientX, native.clientY - clientY) >= after) show(native); },
         commit: () => finish(true),
         abort: () => finish(false),
-    }, 'pianoroll', scrollAtEdge(event, 'x'));
+    }, on, scrollAtEdge(event, 'x'));
     capture(event);
     if (after === 0) show(event);
 }
