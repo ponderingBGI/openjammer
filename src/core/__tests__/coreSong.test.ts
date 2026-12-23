@@ -8,6 +8,7 @@ import { describe, expect, it } from 'vitest';
 import { buildPaperSketchForCore } from '../../song/songs/paperSketch';
 import { normalizeArrangement } from '../../song/normalize';
 import type { Arrangement } from '../../song/types';
+import { emptySong } from '../../song/emptySong';
 import { armAudioLines, armedTracks, bringSound, parseSoundLine, soundSource, armLines, arrangementFromSong, arrangementId, clickLines, clickNodes, clickOn, hiddenNodes, keepGains, keepHidden, sameSong, songFromArrangement, songHeader, songId, songNames, songOps, trackBindings, trackInputNode, trackPatchLines, trackRecorder } from '../coreSong';
 import { applyOp, cloneDoc, docFromLines, parseOp } from '../protocol';
 import { trackRecordKind, trackRecordInput } from '../../song/recording';
@@ -197,6 +198,18 @@ describe('the song on the core', () => {
         const made = docFromLines([]);
         for (const line of lines) applyOp(made, parseOp(line)!);
         expect(made.nodes.get(`${id}-filter`)?.kind).toBe('audio.filter');
+    });
+
+    it('gives a performance back to all the instruments the keys played, and leaves alone what other keys play', () => {
+        const patch = docFromLines([
+            'node keys keys.in', 'node pads midi.in', 'node bass audio.voice', 'node bell audio.voice', 'node drums audio.drums', 'node out audio.out',
+            'wire keys.notes -> bass.notes', 'wire keys.notes -> bell.notes', 'wire pads.notes -> drums.notes', 'wire bass.audio -> out.audio',
+        ]);
+        const { lines } = trackPatchLines({ ...emptySong('Bass + Bell', 'bass', ['bell', 'drums']) }, patch, new Set());
+        const wires = lines.filter((line) => /^(un)?wire .*notes/.test(line));
+        expect(wires).toEqual(['wire keys.notes -> track-1.input', 'unwire bass.notes', 'wire track-1.notes -> bass.notes', 'unwire bell.notes', 'wire track-1.notes -> bell.notes']);
+        // A track written for one of them, by the assistant, is that one's alone.
+        expect(trackPatchLines(emptySong('Bass', 'bass'), patch, new Set()).lines.join('\n')).not.toContain('bell');
     });
 
     it('gives a new track a node, a voice, a strip (a pan and an output its mix drives) and a transport, once', () => {

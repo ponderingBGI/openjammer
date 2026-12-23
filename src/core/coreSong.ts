@@ -651,6 +651,13 @@ export function trackPatchLines(arr: Arrangement, patch: CoreDoc, asked: Readonl
                 `wire ${id}.notes -> ${played.to}`,
                 ...busLines(patch, id, splitRef(played.to)[0], taken, kinds),
             );
+            // What else the same keys play is played by the track too: it sounds again as it was played.
+            for (const other of played.from ? track.also ?? [] : []) {
+                const to = `${other}.notes`;
+                if (patch.wires.get(to) !== played.from || joined.has(to)) continue;
+                joined.add(to);
+                lines.push(`unwire ${to}`, `wire ${id}.notes -> ${to}`, ...busLines(patch, id, other, taken, kinds));
+            }
             tracks.push(id);
             continue;
         }

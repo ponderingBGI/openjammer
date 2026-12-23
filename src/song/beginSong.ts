@@ -10,10 +10,12 @@ import type { Verb } from './verbs';
 
 const PLAYED = new Set(['keys.in', 'midi.in']);
 
-/** An instrument the keys play on the canvas that has no track yet: the track it gets takes that wire (`playedInstrument`). */
+/** What a keyboard plays on the canvas that has no track yet: the track it gets takes those wires (`playedInstrument`). */
 export interface OpenLane {
     keys: string;
     instrument: string;
+    /** The other instruments under the same keys: one performance is one track. */
+    also: string[];
     name: string;
 }
 
@@ -33,9 +35,9 @@ function sounding(node: GraphNode, graph: Graph): GraphNode {
     return node;
 }
 
-/** The instruments the keys play on the canvas without a track, in the order they were joined. */
+/** What the keys play on the canvas without a track, one lane for each output of a keyboard, in the order they were joined. */
 export function openLanes(graph: Graph = useGraphStore.getState()): OpenLane[] {
-    const lanes: OpenLane[] = [];
+    const lanes = new Map<string, OpenLane>();
     for (const wire of graph.connections.values()) {
         const from = graph.nodes.get(wire.sourceNodeId);
         const to = graph.nodes.get(wire.targetNodeId);
@@ -43,16 +45,23 @@ export function openLanes(graph: Graph = useGraphStore.getState()): OpenLane[] {
         if (!from || !to || from.parentId || to.parentId || wire.targetPortId !== 'notes') continue;
         if (!PLAYED.has(String((from.data as Record<string, unknown>)[CORE_KIND_KEY]))) continue;
         if (wire.track) continue;
-        lanes.push({ keys: from.id, instrument: to.id, name: nodeName(sounding(to, graph)) });
+        const output = `${from.id}.${wire.sourcePortId}`;
+        const name = nodeName(sounding(to, graph));
+        const lane = lanes.get(output);
+        if (!lane) lanes.set(output, { keys: from.id, instrument: to.id, also: [], name });
+        else {
+            lane.also.push(to.id);
+            if (!lane.name.split(' + ').includes(name)) lane.name += ` + ${name}`;
+        }
     }
-    return lanes;
+    return [...lanes.values()];
 }
 
 /** The song there is, or a new one whose first track is the lane played (`lane`), or the first one there is. */
 export function beginSong(lane: OpenLane | undefined = openLanes()[0]): Arrangement {
     const { arrangement, setArrangement, playheadTick } = useArrangementStore.getState();
     if (arrangement?.tracks.length) return arrangement;
-    const fresh = emptySong(lane?.name, lane?.instrument);
+    const fresh = emptySong(lane?.name, lane?.instrument, lane?.also);
     // Nobody opened anything: what was done before can still be undone, and the patch keeps its own time.
     setArrangement(arrangement ? { ...arrangement, tracks: fresh.tracks } : { ...fresh, ...songClock() }, { history: 'keep' });
     // It begins where the playhead was put on the empty timeline.
@@ -85,6 +94,6 @@ export function laneTrack(on: string | OpenLane | undefined, mintId: (prefix: st
     const song = beginSong(typeof on === 'object' ? on : undefined);
     if (began || on === undefined) return { song, trackId: song.tracks[0]!.id!, verbs: [] };
     if (typeof on === 'string') return { song, trackId: on, verbs: [] };
-    const track: ArrangementTrack = { id: mintId('track'), name: on.name, ref: on.instrument, clips: [] };
+    const track: ArrangementTrack = { id: mintId('track'), name: on.name, ref: on.instrument, ...(on.also.length ? { also: on.also } : {}), clips: [] };
     return { song: { ...song, tracks: [...song.tracks, track] }, trackId: track.id!, verbs: [{ kind: 'addTrack', index: song.tracks.length, track }] };
 }
