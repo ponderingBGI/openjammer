@@ -418,3 +418,24 @@ jobs:
         run: |
           gh release delete "$TAG" --repo "$GITHUB_REPOSITORY" --yes --cleanup-tag || \
           gh api -X DELETE "repos/$GITHUB_REPOSITORY/git/refs/tags/$TAG" || true
+
+  try-again:
+    name: Try again when no machine was free
+    # After the clean-up, so that the next run can reserve the same tag. A run
+    # that a person cancelled stays cancelled.
+    needs: [prepare, build, headless, publish, cleanup-reserved-tag]
+    if: ${{ !cancelled() && github.ref == 'refs/heads/canari' && needs.prepare.result == 'success' && needs.publish.result != 'success' }}
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Start the release again if a job got no machine
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.run_id }}
+          RUN_SHA: ${{ github.sha }}
+        run: scripts/ci/retry-canari.sh
