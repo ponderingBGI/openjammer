@@ -89,6 +89,8 @@ no right-click menu.
 - **On the paper, the right button asks there**: the field opens under the hand with all that can
   be added, what was copied first.
 - The same verbs are found by name in that field, and by voice.
+- The projects opened lately and the examples are found there by their names too. In the page there is
+  nothing to save, so "save" finds the export.
 - Reduced motion: the ring is there at once.
 
 ## The top corners
