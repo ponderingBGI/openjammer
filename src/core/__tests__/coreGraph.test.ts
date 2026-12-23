@@ -277,6 +277,23 @@ describe('the graph binding', () => {
         expect(history.entries).toHaveLength(1);
         expect(history.entries[0]).toMatchObject({ label: 'Agent: two', verbs: [{ domain: 'core', verb: { lines: ['set lfo.rate 2'] } }], inverse: [{ domain: 'core', verb: { lines: ['set lfo.rate 0.5'] } }] });
     });
+
+    it('keeps the prior edit too when the connection goes part way through the one after it', async () => {
+        const { engine, binding: b } = await attach();
+        const first = await b.applyEdit(() => ['set lfo.depth 2'], 'Add song.oj', { record: false });
+        const send = engine.send.bind(engine);
+        engine.send = (line: string) => {
+            if (line === 'set lfo.rate 3') engine.held = true;
+            send(line);
+        };
+        const asking = b.applyEdit(() => ['set lfo.rate 2', 'set lfo.rate 3'], 'Add song.oj', { prior: { lines: first.lines, undo: first.undo, noted: first.noted } });
+        expect(await until(() => engine.sent.includes('set lfo.rate 3'))).toBe(true);
+        engine.readyState = 3;
+        engine.onclose?.({});
+        expect(await asking).toMatchObject({ ok: false, unknown: true, took: ['set lfo.rate 2'] });
+        expect(useHistoryStore.getState().entries).toMatchObject([{ label: 'Add song.oj', verbs: [{ verb: { lines: ['set lfo.depth 2', 'set lfo.rate 2'] } }], inverse: [{ verb: { lines: ['set lfo.rate 0.5', ...first.undo] } }] }]);
+    });
+
     it('records an edit asked for unrecorded before with the next one, as ONE step that undoes both (a photo, then its wire)', async () => {
         const { engine, binding: b } = await attach();
         const first = await b.applyEdit(() => ['set lfo.rate 2'], 'Add reference', { record: false });

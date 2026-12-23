@@ -15,6 +15,7 @@ import { useCanvasNavigationStore } from '../../store/canvasNavigationStore';
 import { useCanvasStore } from '../../store/canvasStore';
 import { useGraphStore } from '../../store/graphStore';
 import { keyComboToString, matchesKeyCombo, useKeybindingsStore } from '../../store/keybindingsStore';
+import { useUiViewStore } from '../../store/uiViewStore';
 import { AskField, type FieldPlace } from './AskField';
 import { AskLines, type AskLine } from './AskLines';
 import { AskAgent } from './AskAgent';
@@ -102,6 +103,8 @@ export function AskHost() {
     const combo = useKeybindingsStore((state) => state.getBinding('commandBar.toggle'));
     const { held: keyHeld, press } = useHold();
     const [pebbleHeld, setPebbleHeld] = useState(false);
+    // ComfyUI's page has its own things in the corners.
+    const inComfy = useUiViewStore((state) => state.surface === 'comfyui');
 
     useEffect(() => {
         const follow = (event: PointerEvent) => {
@@ -290,7 +293,7 @@ export function AskHost() {
                 placed.set(near, before + 1);
                 return <AskTrace key={ask.id} ask={ask} spot={spot} below={before * SLIP} from={from} strand={strandOf} />;
             })}
-            <div ref={corner} className="ask-corner">
+            <div ref={corner} className="ask-corner" hidden={inComfy}>
                 <AskAgent pebble={pebbleBox(canvas)} work={agent} strand={agentStrand} />
                 <AskPebble
                     open={open?.byPebble ?? false}

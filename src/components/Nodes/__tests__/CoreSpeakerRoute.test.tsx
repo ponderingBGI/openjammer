@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { SpeakerNode } from '../SpeakerNode';
+import { closePatch, shown, showPatch } from '../../../core/__tests__/corePatch';
 import { useGraphStore } from '../../../store/graphStore';
 import { useHistoryStore } from '../../../store/historyStore';
 import { useCoreRuntime } from '../../../core/coreRuntime';
@@ -35,18 +36,17 @@ function engine(asked: string[], refuse?: string) {
 }
 
 function speaker() {
-    const id = useGraphStore.getState().addNode('speaker', { x: 0, y: 0 });
-    return useGraphStore.getState().nodes.get(id)!;
+    showPatch(['node out audio.out']);
+    return shown('out');
 }
 
 describe('the speaker face on the core: an output device per node', () => {
     beforeEach(() => {
         where.page = false;
-        useGraphStore.setState({ nodes: new Map(), connections: new Map(), connectionsByNode: new Map(), rootNodeIds: [], selectedNodeIds: new Set(), selectedConnectionIds: new Set(), clipboard: null, version: 0 });
-        useHistoryStore.getState().clear();
         useCoreLive.setState({ audio: AUDIO, audioKnown: true, routes: {} });
     });
     afterEach(() => {
+        closePatch();
         useCoreRuntime.setState({ binding: null, status: 'idle' });
         useCoreLive.setState({ audio: null, audioKnown: false, routes: {} });
         _resetCoreAudioSettings();
@@ -62,7 +62,6 @@ describe('the speaker face on the core: an output device per node', () => {
         const asked: string[] = [];
         useCoreRuntime.setState({ binding: { session: engine(asked) } as never, status: 'live' });
         const node = speaker();
-        useHistoryStore.getState().clear();
         const before = JSON.stringify(node.data);
         render(<SpeakerNode node={node} />);
         const picker = screen.getByRole('combobox', { name: `${node.id} output device` });

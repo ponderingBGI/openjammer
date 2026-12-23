@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import shipped from './fixtures/kinds.json';
 import type { Control } from '../../midi/devices';
-import { arriveLines, controlWire, joinLines, takeDials } from '../deviceEdits';
+import { arriveLines, controlWire, joinLines, takeDials, type Known } from '../deviceEdits';
+import { patchAfter, wiresInto } from '../joins';
 import { emptyOverlay, type CoreModel } from '../projection';
 import { docFromLines, type Kind } from '../protocol';
 
@@ -54,7 +55,7 @@ describe('a device that is plugged in', () => {
         const old: Control[] = [['knob', '1', '20'], ['knob', '2', '21'], ['fader', '1', '22']];
         const patch = ['node m midi.in name="Old" map="k1=20:0.001..5x~0.01 k2=21:0.001..10x~0.3 f1=22~0.6"', 'node synth audio.poly', 'node out audio.out',
             'wire m.notes -> synth.notes', 'wire m.k1 -> synth.attack', 'wire m.k2 -> synth.release', 'wire m.f1 -> synth.level', 'wire synth.audio -> out.audio'];
-        const swap = (face: typeof FACE, absent = new Map([['m', { ...FACE, controls: old }]])) => arriveLines(model(patch), emptyOverlay(), 'Box MIDI', face, new Set(), new Set(), absent)!;
+        const swap = (face: typeof FACE, known: Known = new Map([['m', { face: { ...FACE, controls: old }, gone: true }]])) => arriveLines(model(patch), emptyOverlay(), 'Box MIDI', face, new Set(), new Set(), known)!;
         const { node, lines } = swap(FACE);
         expect(node).toBe('m');
         expect(lines.slice(0, 2)).toEqual(['set m.name "Box MIDI"', 'set m.map "k1=74:0.001..5x~0.01 k2=71:0.001..10x~0.3 f1=82~0.6"']);
@@ -63,8 +64,28 @@ describe('a device that is plugged in', () => {
         expect(swap({ ...FACE, controls: [controls[0]!, controls[1]!, ['knob', '3', '75']] }).lines).toContain('set m.map "k1=74:0.001..5x~0.01 k2=71:0.001..10x~0.3 f1=75~0.6"');
         expect(swap({ ...FACE, controls: [controls[0]!] }).lines.slice(1, 6)).toEqual(['unwire synth.release', 'set synth.release 0.3', 'unwire synth.level', 'set synth.level 0.6', 'set m.map "k1=74:0.001..5x~0.01"']);
         // One that is only another device beside a free instrument leaves the place alone.
-        expect(arriveLines(model([...patch, 'node lead audio.poly']), emptyOverlay(), 'Box MIDI', FACE, new Set(), new Set(), new Map([['m', null]]))!.node).not.toBe('m');
+        expect(arriveLines(model([...patch, 'node lead audio.poly']), emptyOverlay(), 'Box MIDI', FACE, new Set(), new Set(), new Map([['m', { face: null, gone: true }]]))!.node).not.toBe('m');
         expect(swap(FACE, new Map()).node).not.toBe('m');
+    });
+
+    it('plays the instrument together with the device that plays it, and takes the dials still free', () => {
+        const patch = ['node m midi.in name="Other" map="k1=20:0.001..5x~0.005"', 'node synth audio.poly', 'node out audio.out', 'wire m.notes -> synth.notes', 'wire m.bend -> synth.bend', 'wire m.k1 -> synth.attack', 'wire synth.audio -> out.audio'];
+        const { node, lines } = arrive(model(patch, ['node m place x=0 y=0', 'node synth place x=400 y=0', 'node out place x=800 y=0']))!;
+        expect(node).not.toBe('m');
+        expect(lines).toEqual(expect.arrayContaining(['unwire synth.notes', 'node mix note.mix', 'wire m.notes -> mix.a', `wire ${node}.notes -> mix.b`, 'wire mix.notes -> synth.notes', `wire ${node}.f1 -> synth.level`]));
+        expect(lines.some((line) => / -> synth\.(attack|bend)$/.test(line))).toBe(false);
+        // Its card stands right under the other one, as tall as that is drawn.
+        const under = arriveLines(model(patch, ['node m place x=0 y=0', 'node synth place x=400 y=0']), emptyOverlay(), 'Box MIDI', FACE, new Set(), new Set(), new Map([['m', { face: FACE, gone: false }]]))!;
+        expect(under.node).toBe(node);
+        const y = Number(/ y=(\d+)/.exec(under.lines.find((line) => line.startsWith(`layout node ${node} place`))!)![1]);
+        expect(y).toBeGreaterThan(100);
+        expect(y).toBeLessThan(400);
+        // Once it is there, both are known to play the synth, and a third joins them.
+        const both = patchAfter(docFromLines(patch), lines);
+        const third = arriveLines({ ...model([]), patch: both }, emptyOverlay(), 'Third', null, new Set(), new Set())!;
+        expect(wiresInto(patchAfter(both, third.lines), 'synth.notes').map(({ from }) => from)).toEqual(['m.notes', `${node}.notes`, `${third.node}.notes`]);
+        // One of the two gone, the next takes its place and its cable.
+        expect(arriveLines({ ...model([]), patch: both }, emptyOverlay(), 'Third', null, new Set(), new Set(), new Map([[node, { face: null, gone: true }]]))!.node).toBe(node);
     });
 
     it('is moved left when it is wider than the keys it takes over from', () => {

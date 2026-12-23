@@ -187,50 +187,12 @@ function restingOldInput(kind: Kind, port: KindPort, values: Readonly<Record<str
  * patches is left out while it is at its default, and shown once a patch sets it.
  */
 export function moreInputs(kind: Kind, generator: Generator, values?: Readonly<Record<string, unknown>>): KindPort[] {
-    const bound = values ? workflowBinds(kind, values) : null;
     return kind.in.filter((port) => !generator.drawn.has(port.name) && !generatorShowsInput(generator, port.name) && port.flow === 'value'
-        && !(values && restingOldInput(kind, port, values))
-        && !(bound && unboundInput(port.name, bound)));
+        && !(values && restingOldInput(kind, port, values)));
 }
 
-/**
- * The `$` names a workflow's worker fills (`picture.comfyui`'s README, "Your
- * own workflow"), by the input that gives each. `size` gives the width and
- * height through the shape.
- */
-const WORKFLOW_INPUTS: Readonly<Record<string, readonly string[]>> = {
-    negative: ['negative'], checkpoint: ['checkpoint'], steps: ['steps'], cfg: ['cfg'], strength: ['strength'],
-    seed: ['seed'], width: ['width'], height: ['height'], size: ['width', 'height'],
-};
-
-/**
- * The `$` names the workflow a node names says, when its kind lists that
- * workflow (`kind.workflows`, read from its `workflows/` folder); null for a
- * kind with none, or a node on the shipped ones (no `workflow` set).
- */
-function workflowBinds(kind: Kind, values: Readonly<Record<string, unknown>>): ReadonlySet<string> | null {
-    const name = values.workflow;
-    if (typeof name !== 'string' || !name.trim() || !kind.workflows) return null;
-    const said = Object.prototype.hasOwnProperty.call(kind.workflows, name.trim()) ? kind.workflows[name.trim()] : undefined;
-    return Array.isArray(said) ? new Set(said) : null;
-}
-
-/**
- * Whether a card offers the three shapes: a generator with a shape or a
- * size, unless the workflow its node names binds neither `$width` nor
- * `$height`, when a shape would change nothing (and More has no size row).
- */
-export function takesShape(kind: Kind, generator: Generator, values: Readonly<Record<string, unknown>>): boolean {
-    if (!generator.shape && !(generator.width && generator.height)) return false;
-    const bound = workflowBinds(kind, values);
-    return !bound || !unboundInput('size', bound);
-}
-
-/** Whether an input only fills `$` names a workflow does not say: then More has no row for it. Inputs that fill none (server, wait, workflow) always have one. */
-function unboundInput(port: string, bound: ReadonlySet<string>): boolean {
-    const fills = WORKFLOW_INPUTS[port];
-    return Boolean(fills && !fills.some((name) => bound.has(name)));
-}
+/** Whether a card offers the three shapes: a generator with a shape or a size. */
+export const takesShape = (generator: Generator): boolean => Boolean(generator.shape || (generator.width && generator.height));
 
 /** Nodes whose prompt field takes the keys once their card is drawn: a card just made from a dropped workflow. */
 const focusWanted = new Set<string>();
@@ -435,12 +397,19 @@ export function allowHint(kind: Pick<Kind, 'id' | 'needs' | 'sends' | 'costs'>):
 export const generatorName = (kind: Kind): string => kind.comfyui?.title || familyOf(kind.id).name;
 
 /**
+ * Kinds that only run for the patches that have them, and are offered nowhere:
+ * a workflow of the person's own ComfyUI is a kind itself now.
+ */
+export const REPLACED_KINDS: ReadonlySet<string> = new Set(['picture.comfyui']);
+
+/**
  * The generators a Picture can be made with, by name: each makes a picture
  * from words, and a workflow is one the person saved (a ComfyUI blueprint is
- * a tool, added by its name).
+ * a tool, added by its name). `now` is the kind a node has already.
  */
-export function generatorKinds(kinds: Iterable<Kind>): Kind[] {
+export function generatorKinds(kinds: Iterable<Kind>, now?: string): Kind[] {
     const swaps = (kind: Kind) => {
+        if (REPLACED_KINDS.has(kind.id) && kind.id !== now) return false;
         const generator = generatorOf(kind);
         return Boolean(generator?.prompt) && generator?.holds === 'picture' && (!kind.comfyui || Boolean(kind.comfyui.file));
     };

@@ -11,6 +11,8 @@ describe('the sockets of a card at rest', () => {
         const { shown, goesIn } = restSockets('out', KEYS, ends({ bend: ['synth'], notes: ['synth'], sustain: ['piano'] }));
         expect([...shown].sort()).toEqual(['notes', 'sustain']);
         expect(Object.fromEntries(goesIn)).toEqual({ bend: 'notes' });
+        // The notes of two keyboards, the wheel of one.
+        expect([...restSockets('in', KEYS, ends({ notes: ['keys', 'pads'], bend: ['keys'] })).shown]).toEqual(['notes']);
     });
 
     it('are the one a cable would start from when there is none, and never a dial', () => {

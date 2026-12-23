@@ -19,7 +19,6 @@ interface E2EBridge {
     history(): { cursor: number; entries: number; scopes: string[] };
     selection(): unknown;
     graphSnapshot(): { nodes: unknown[]; connections: unknown[] };
-    addGraphNode(label: string): string;
     /** Ask the assistant, with a model that makes these calls and then says this. Resolves once it is done, to what its slip says. */
     ask(asked: ScriptedAsk): Promise<string>;
     /** What an agent hears back for one call of a tool. */
@@ -70,7 +69,6 @@ export function installE2EBridge(): void {
             const graph = useGraphStore.getState();
             return clone({ nodes: [...graph.nodes.values()], connections: [...graph.connections.values()] });
         },
-        addGraphNode: (label) => useGraphStore.getState().addNode('effect', { x: 120, y: 120 }, null, { name: label }),
         ask: async ({ words, calls, says }) => {
             _talkWith(async () => scripted(calls, says));
             useAccount.setState({ account: { service: 'own', url: 'http://script.test', key: '', model: 'script' } });

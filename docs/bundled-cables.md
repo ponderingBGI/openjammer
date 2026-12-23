@@ -2,7 +2,7 @@
 
 The old app had a bundle wire: a keyboard's rows left through one panel port
 and arrived as one thick cable that an instrument grew inputs for
-(`src/utils/bundleManager.ts`, `portSync.ts`). The core keeps its rules: one
+(in code since removed). The core keeps its rules: one
 wire per input, fixed ports, no wire that carries many. So on the core a
 bundle is **only a way the page shows and edits ordinary wires**. Nothing of it
 is saved; the patch holds single wires, and any page, agent or file that adds

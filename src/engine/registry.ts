@@ -49,10 +49,8 @@ export const nodeDefinitions: Record<NodeType, NodeDefinition> = {
         description: 'Virtual keyboard controller (auto-assigned key)',
         ui: 'auto',
         defaultPorts: [], // Ports generated from internal canvas-input/output nodes
-        // `assignedKey` is deliberately ABSENT: a fixed default would pre-claim
-        // mode 2 for every keyboard. `graphStore.addNode` allocates the lowest
-        // free number ONCE when the node enters the graph and persists it there
-        // (`store/keyboardModes.ts`).
+        // `assignedKey` is deliberately ABSENT: the importer gives a keyboard
+        // the number its project saved, and a default would pass for one.
         defaultData: {
             activeRow: null,
             rowOctaves: [4, 4, 4]
@@ -83,7 +81,7 @@ export const nodeDefinitions: Record<NodeType, NodeDefinition> = {
             // the app resolves a per-key port. Thirty wells that lie are worse
             // than no wells. The MIRROR inside a `keyboard` container is the
             // exception and keeps its per-key ports — there they are really wired
-            // to the container's output panel (`nodeInternals.createKeyboardInternals`).
+            // to the container's output panel.
             { id: 'row-1', name: 'Row 1', type: 'control', direction: 'output', position: { x: 1, y: 0.22 } },
             { id: 'row-2', name: 'Row 2', type: 'control', direction: 'output', position: { x: 1, y: 0.45 } },
             { id: 'row-3', name: 'Row 3', type: 'control', direction: 'output', position: { x: 1, y: 0.68 } },
@@ -91,10 +89,7 @@ export const nodeDefinitions: Record<NodeType, NodeDefinition> = {
         ],
         // A playable keyboard, not a mirror: `rowOctaves` is the octave each row
         // sounds at when no instrument row overrides it, exactly as on `keyboard`.
-        // `assignedKey` is deliberately ABSENT — a fixed default would give every
-        // visual keyboard mode 2. `graphStore.addNode` allocates the lowest free
-        // number once and persists it, under the same law as `keyboard`
-        // (`store/keyboardModes.ts`).
+        // `assignedKey` is deliberately ABSENT — as on `keyboard`.
         defaultData: {
             activeRow: null,
             // Three rows, three octaves — the top QWERTY row is the high one, the
@@ -614,7 +609,7 @@ export const nodeDefinitions: Record<NodeType, NodeDefinition> = {
         // the executor `sendSampleBuffer`), so `sample-out` is the single live port.
         // The former `audio-out` (no engine audio bus from the library) and `trigger`
         // (no engine consumer) were dead ports — wiring them did nothing — so they are
-        // removed here and stripped from saved projects by `migrateNodePorts`.
+        // removed here and no longer in a project saved since.
         defaultPorts: [
             { id: 'sample-out', name: 'Sample', type: 'audio', direction: 'output', position: { x: 1, y: 0.5 } }
         ],

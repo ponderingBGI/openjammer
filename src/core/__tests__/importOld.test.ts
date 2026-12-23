@@ -26,6 +26,18 @@ describe('reading an old project', () => {
         expect(() => readOldProject({ version: '2.0.0', nodes: [], connections: [] })).toThrow(/version 2\.0\.0/);
         expect(() => readOldProject({ hello: 1 })).toThrow(/no nodes and connections/);
     });
+
+    it('a node of a type nobody knows is said, and the rest comes', async () => {
+        const made = await importOldProject({
+            version: '1.0.0', name: 'Newer', connections: [],
+            nodes: [
+                { id: 'x', type: 'future-node', position: { x: 0, y: 0 }, data: { keep: 'this' } },
+                { id: 's', type: 'speaker', position: { x: 300, y: 0 }, data: {} },
+            ],
+        }, KINDS);
+        expect(made.report.carried.map((c) => c.kind)).toEqual(['audio.out']);
+        expect(made.report.dropped).toEqual([expect.objectContaining({ type: 'future-node', why: expect.stringMatching(/future-node/) })]);
+    });
 });
 
 describe('the starter rigs', () => {

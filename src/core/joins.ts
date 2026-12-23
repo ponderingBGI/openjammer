@@ -60,6 +60,16 @@ export function wiresInto(patch: CoreDoc, to: string, joints: ReadonlyMap<string
     return wires;
 }
 
+/** The two cards the wire into `to` is a cable between, past any joints: of several it carries the sound of, the first. */
+export function cardsOn(patch: CoreDoc, to: string): [from: string, to: string] | null {
+    const joints = jointsOf(patch);
+    const source = wiresInto(patch, to, joints)[0];
+    if (!source) return null;
+    let [hears] = splitRef(to);
+    for (const seen = new Set<string>(); joints.has(hears) && !seen.has(hears); [hears] = splitRef(joints.get(hears)!)) seen.add(hears);
+    return [splitRef(source.from)[0], hears];
+}
+
 /** The nodes whose signal reaches the output `from`, along wires of the flow it has. */
 function feeding(patch: CoreDoc, kinds: ReadonlyMap<string, Kind>, from: string, flow: string): Set<string> {
     const found = new Set<string>();

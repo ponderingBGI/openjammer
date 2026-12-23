@@ -17,7 +17,7 @@ interface PictureOptions {
     node?: string;
     /** A job: its `busy` going back to 0 asks again. */
     job?: boolean;
-    /** Ask again this often (ms) while on screen, for a picture nothing says changed (0: never). */
+    /** Ask again this often (ms) while on screen, for a picture nothing says changed (0: never). One that moves is asked for more often ({@link MOVING_MS}). */
     poll?: number;
     /** Whether the face is on screen ({@link useOnScreen}): a poll runs only then, and coming back asks again. */
     visible?: boolean;
@@ -48,6 +48,11 @@ const nothing = () => () => {};
 
 /** How long a trail of ops is waited out before the picture is asked for. */
 const OPS_SETTLE_MS = 120;
+
+/** How often a picture that moves is asked for: 30 a second. */
+const MOVING_MS = 33;
+/** How many answers in a row are the same before a picture stands still. */
+const STILL_AFTER = 8;
 
 /**
  * The picture an output (`node.port`) holds, and the feed behind it (for a
@@ -117,14 +122,27 @@ export function useCorePicture(ref: string | null, options: PictureOptions): { s
         return () => offs.forEach((off) => off());
     }, [feed, session, hub, node, job]);
 
-    // A poll, only while on screen: a tiny picture first, the full one only when it changed.
+    // A poll, only while on screen: a tiny picture first, the full one only
+    // when it changed. A picture that moves is asked for again as fast as it
+    // is drawn, one request at a time, until it stands still.
     useEffect(() => {
         if (!feed || poll <= 0 || !visible) return undefined;
-        void feed.refresh({ probe: true });
-        const timer = setInterval(() => {
-            if (typeof document === 'undefined' || !document.hidden) void feed.refresh({ probe: true });
-        }, poll);
-        return () => clearInterval(timer);
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        let left = 0;
+        let ended = false;
+        const ask = async () => {
+            const began = performance.now();
+            const hidden = typeof document !== 'undefined' && document.hidden;
+            const said = hidden ? 'same' : await feed.refresh({ probe: left === 0 });
+            if (ended) return;
+            left = said === 'changed' ? STILL_AFTER : Math.max(0, left - 1);
+            timer = setTimeout(() => void ask(), left ? Math.max(0, MOVING_MS - (performance.now() - began)) : poll);
+        };
+        void ask();
+        return () => {
+            ended = true;
+            clearTimeout(timer);
+        };
     }, [feed, poll, visible]);
 
     return { state, feed };

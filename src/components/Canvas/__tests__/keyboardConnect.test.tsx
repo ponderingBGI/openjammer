@@ -10,7 +10,8 @@
  * The law under test: ONE roving tab stop per card (not one per port — the piano
  * roll already learned what 128 stops feels like), Arrow keys to walk that card's
  * sockets, Enter to arm, Enter on a compatible socket to land, Escape to drop.
- * Landing goes through the SAME `addConnection` path the pointer uses.
+ * Landing goes through the same verb the pointer uses (`connectionVerbs.ts`), here
+ * on a served patch.
  */
 
 import { act, fireEvent, render } from '@testing-library/react';
@@ -19,6 +20,7 @@ import { NodeCanvas } from '../NodeCanvas';
 import { LiveAnnouncer } from '../../../a11y/LiveAnnouncer';
 import { useCanvasStore } from '../../../store/canvasStore';
 import { useGraphStore } from '../../../store/graphStore';
+import { closePatch, openPatch, settled, shown } from '../../../core/__tests__/corePatch';
 import { useHistoryStore } from '../../../store/historyStore';
 import { resolveKeydown } from '../../../keymap/arbiter';
 
@@ -41,35 +43,24 @@ const portsOf = (nodeId: string) =>
 describe('keyboard connect', () => {
     beforeEach(() => {
         vi.stubGlobal('ResizeObserver', ResizeObserverStub);
-        useGraphStore.setState({
-            nodes: new Map(), connections: new Map(), connectionsByNode: new Map(),
-            rootNodeIds: [], selectedNodeIds: new Set(), selectedConnectionIds: new Set(),
-            clipboard: null, version: 0,
-        });
-        useHistoryStore.getState().clear();
         useCanvasStore.getState().resetView();
         useCanvasStore.setState({ isConnecting: false, connectingFrom: null, pendingDisconnect: null });
     });
 
-    afterEach(() => vi.unstubAllGlobals());
+    afterEach(() => {
+        closePatch();
+        vi.unstubAllGlobals();
+    });
 
-    function twoCards() {
-        const graph = useGraphStore.getState();
-        const aId = graph.addNode('effect', { x: 0, y: 0 });
-        const bId = graph.addNode('effect', { x: 400, y: 0 });
+    async function twoCards() {
+        await openPatch(['node a audio.filter', 'node b audio.filter', 'layout node a place x=0 y=0', 'layout node b place x=400 y=0']);
         render(<><NodeCanvas /><LiveAnnouncer /></>);
-        const a = useGraphStore.getState().nodes.get(aId)!;
-        const b = useGraphStore.getState().nodes.get(bId)!;
-        return {
-            aId, bId,
-            aOut: a.ports.find((p) => p.direction === 'output')!,
-            aIn: a.ports.find((p) => p.direction === 'input')!,
-            bIn: b.ports.find((p) => p.direction === 'input')!,
-        };
+        const port = (id: string, portId: string) => shown(id).ports.find((p) => p.id === portId)!;
+        return { aId: 'a', bId: 'b', aOut: port('a', 'audio:out'), aIn: port('a', 'audio'), bIn: port('b', 'audio') };
     }
 
-    it('gives each card exactly one tab stop, and every socket a name', () => {
-        const { aId, bId } = twoCards();
+    it('gives each card exactly one tab stop, and every socket a name', async () => {
+        const { aId, bId } = await twoCards();
         for (const nodeId of [aId, bId]) {
             const ports = portsOf(nodeId);
             expect(ports.length).toBeGreaterThan(1);
@@ -81,8 +72,8 @@ describe('keyboard connect', () => {
         }
     });
 
-    it('Arrow keys move the tab stop between one card’s sockets', () => {
-        const { aId } = twoCards();
+    it('Arrow keys move the tab stop between one card’s sockets', async () => {
+        const { aId } = await twoCards();
         const ports = portsOf(aId);
         const first = ports.find((el) => el.tabIndex === 0)!;
         act(() => { first.focus(); fireEvent.keyDown(first, { key: 'ArrowDown' }); });
@@ -93,8 +84,8 @@ describe('keyboard connect', () => {
         expect(document.activeElement).toBe(stops[0]);
     });
 
-    it('Enter arms a socket, Enter on a compatible socket lands the cable', () => {
-        const { aId, bId, aOut, bIn } = twoCards();
+    it('Enter arms a socket, Enter on a compatible socket lands the cable', async () => {
+        const { aId, bId, aOut, bIn } = await twoCards();
 
         act(() => fireEvent.keyDown(socket(aId, aOut.id), { key: 'Enter' }));
         expect(useCanvasStore.getState().isConnecting).toBe(true);
@@ -102,23 +93,26 @@ describe('keyboard connect', () => {
         expect(socket(aId, aOut.id).hasAttribute('data-armed')).toBe(true);
 
         act(() => fireEvent.keyDown(socket(bId, bIn.id), { key: 'Enter' }));
+        expect(useCanvasStore.getState().isConnecting).toBe(false);
+        await settled();
 
         const wired = Array.from(useGraphStore.getState().connections.values());
         expect(wired).toHaveLength(1);
         expect(wired[0]).toMatchObject({ sourceNodeId: aId, targetNodeId: bId, targetPortId: bIn.id });
-        expect(useCanvasStore.getState().isConnecting).toBe(false);
         // ...and it is one entry on the shared history, so Ctrl+Z reaches it.
         expect(useHistoryStore.getState().cursor).toBeGreaterThan(0);
     });
 
-    it('refuses an incompatible socket without wiring anything', () => {
-        const { aId, bId, aOut } = twoCards();
-        const bOut = useGraphStore.getState().nodes.get(bId)!.ports.find((p) => p.direction === 'output')!;
+    it('refuses an incompatible socket without wiring anything', async () => {
+        const { aId, bId, aOut } = await twoCards();
+        const bOut = shown(bId).ports.find((p) => p.id === 'audio:out')!;
 
         act(() => fireEvent.keyDown(socket(aId, aOut.id), { key: 'Enter' }));
         act(() => fireEvent.keyDown(socket(bId, bOut.id), { key: 'Enter' }));
+        await settled();
 
         expect(useGraphStore.getState().connections.size).toBe(0);
+        expect(live()).toContain('Two outputs cannot connect');
         // Still armed — a refusal drops the target, never the cable in hand.
         expect(useCanvasStore.getState().isConnecting).toBe(true);
     });
@@ -126,29 +120,23 @@ describe('keyboard connect', () => {
     /*
      * 1C-05 — ONE opinion about what is legal.
      *
-     * The keyboard used to carry a private pre-flight refusal set, so it turned
-     * down a card wiring to itself while the identical pointer drag CREATED the
-     * loop (measured at gate time: `6 -> 7`, "Connected Effect to Effect"). The
-     * rule lives in `graphStore.addConnection` now; the keyboard reports the
-     * store's answer instead of pre-judging it, and both routes agree.
+     * The pointer and the keyboard ask the same verb, so both refuse this the
+     * same way (`outputFanOut.test.tsx` has the pointer's half).
      */
-    it('refuses a self-wire the same way the pointer does, and says why', () => {
-        const { aId, aOut, aIn } = twoCards();
+    it('refuses a self-wire the same way the pointer does, and says why', async () => {
+        const { aId, aOut, aIn } = await twoCards();
 
         act(() => fireEvent.keyDown(socket(aId, aOut.id), { key: 'Enter' }));
         act(() => fireEvent.keyDown(socket(aId, aIn.id), { key: 'Enter' }));
+        await settled();
 
         expect(useGraphStore.getState().connections.size).toBe(0);
         expect(document.querySelector('[data-history-live]')?.textContent)
             .toContain('A card cannot be wired to itself');
-        // The pointer route gets the same answer from the same place.
-        const a = useGraphStore.getState().nodes.get(aId)!;
-        expect(useGraphStore.getState().addConnection(aId, aOut.id, aId, aIn.id)).toBeNull();
-        expect(a.ports.length).toBeGreaterThan(1);
     });
 
-    it('Escape drops the cable', () => {
-        const { aId, aOut } = twoCards();
+    it('Escape drops the cable', async () => {
+        const { aId, aOut } = await twoCards();
         act(() => fireEvent.keyDown(socket(aId, aOut.id), { key: 'Enter' }));
         act(() => fireEvent.keyDown(socket(aId, aOut.id), { key: 'Escape' }));
         expect(useCanvasStore.getState().isConnecting).toBe(false);
@@ -164,8 +152,8 @@ describe('keyboard connect', () => {
      * leaving the live region still saying "…armed. Move to another card's
      * socket…" while the cable was already gone.
      */
-    it('says so when the GLOBAL Escape drops an armed cable', () => {
-        const { aId, aOut, bId, bIn } = twoCards();
+    it('says so when the GLOBAL Escape drops an armed cable', async () => {
+        const { aId, aOut, bId, bIn } = await twoCards();
         act(() => fireEvent.keyDown(socket(aId, aOut.id), { key: 'Enter' }));
         expect(live()).toContain('armed');
 
@@ -182,8 +170,8 @@ describe('keyboard connect', () => {
      * RG-04 — copy and select-all record no history, so `LiveAnnouncer` can never
      * name them. Two of HA-26's five new pointer verbs answered with nothing.
      */
-    it('Copy and Select all answer out loud', () => {
-        const { aId } = twoCards();
+    it('Copy and Select all answer out loud', async () => {
+        const { aId } = await twoCards();
         act(() => useGraphStore.getState().selectNode(aId));
         act(() => { resolveKeydown(new KeyboardEvent('keydown', { key: 'c', ctrlKey: true, bubbles: true })); });
         expect(live()).toContain('Copied 1 node');

@@ -1,4 +1,4 @@
-export type GestureSurface = 'arrangement' | 'pianoroll';
+type GestureSurface = 'arrangement' | 'pianoroll';
 
 interface PointerGestureLifetime {
     move?: (event: PointerEvent) => void;
@@ -60,9 +60,9 @@ export function ownPointerGesture(pointerId: number, handlers: PointerGestureLif
 }
 
 export const POINTER_DRAG_THRESHOLD_PX = 4;
-export const COPY_DRAG_X_THRESHOLD_PX = 12;
-export const COARSE_POINTER_THRESHOLD_SCALE = 1.75;
-export type GestureAxis = 'horizontal' | 'vertical';
+const COPY_DRAG_X_THRESHOLD_PX = 12;
+const COARSE_POINTER_THRESHOLD_SCALE = 1.75;
+type GestureAxis = 'horizontal' | 'vertical';
 
 export function gestureThreshold(pointerType: string, copy: boolean) {
     const scale = pointerType === 'touch' || pointerType === 'pen' ? COARSE_POINTER_THRESHOLD_SCALE : 1;

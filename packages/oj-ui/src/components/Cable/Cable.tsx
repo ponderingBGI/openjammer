@@ -19,14 +19,12 @@ export interface CableProps
     kind: CableKind;
     /** Selected — full opacity, a pixel wider, and an accent halo. */
     selected?: boolean;
-    /** This cable stands in for several wired together — drawn heavier. */
-    bundled?: boolean;
-    /** How many connections the bundle represents (for the hover `<title>`). */
-    bundleCount?: number;
     /** Held in a hand, or reaching for a socket: nothing to click. */
     temp?: boolean;
     /** Click the stroke to select the connection. */
     onSelect?: () => void;
+    /** A press on it: the canvas takes the cable in hand from here. */
+    onTake?: (event: ReactMouseEvent) => void;
 }
 
 /**
@@ -43,10 +41,9 @@ const CableBase = forwardRef<CableHandle, CableProps>(function Cable({
     end,
     kind,
     selected = false,
-    bundled = false,
-    bundleCount = 0,
     temp = false,
     onSelect,
+    onTake,
     className,
     ...rest
 }, ref) {
@@ -58,7 +55,6 @@ const CableBase = forwardRef<CableHandle, CableProps>(function Cable({
 
     const states = [
         selected && 'is-selected',
-        bundled && 'is-bundled',
         temp && 'is-temp',
     ].filter(Boolean) as string[];
 
@@ -73,12 +69,9 @@ const CableBase = forwardRef<CableHandle, CableProps>(function Cable({
     return (
         <g ref={group} className={['oj-cable-group', ...states].join(' ')}>
             {/* The click target, under the wire and invisible (UI-022). */}
-            <path ref={hit} d={d} className="oj-cable__hit" onClick={handleSelect} />
+            <path ref={hit} d={d} className="oj-cable__hit" onMouseDown={onTake} onClick={handleSelect} />
             <path ref={glow} d={d} className={`oj-cable__glow oj-cable--${kind}`} />
             <path ref={wire} d={d} className={['oj-cable', `oj-cable--${kind}`, ...states, className].filter(Boolean).join(' ')} {...rest} />
-            {bundled && bundleCount > 1 && (
-                <title>{`Bundle (${bundleCount} connections)`}</title>
-            )}
         </g>
     );
 });
@@ -92,10 +85,9 @@ function areEqual(prev: CableProps, next: CableProps): boolean {
         prev.end.y === next.end.y &&
         prev.kind === next.kind &&
         prev.selected === next.selected &&
-        prev.bundled === next.bundled &&
-        prev.bundleCount === next.bundleCount &&
         prev.temp === next.temp &&
         prev.onSelect === next.onSelect &&
+        prev.onTake === next.onTake &&
         prev.className === next.className
     );
 }

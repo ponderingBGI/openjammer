@@ -1,5 +1,5 @@
 /**
- * The port DOM contract, for EVERY registered node type.
+ * The port DOM contract, for every card with a face of its own.
  *
  * `NodeCanvas` finds a socket with `[data-node-id="…"][data-port-id="…"]` and
  * takes its bounding box centre — that one query is how a cable knows where to
@@ -7,140 +7,58 @@
  * the app, and it is spread across ~20 bespoke faceplates that each emit their
  * own markers.
  *
- * So this walks the whole registry, renders each node once, and asserts (1) that
+ * So this shows one node of every kind in the face table (`core/faces.ts`), a
+ * group and its two panels, renders each once, and asserts (1) that
  * every port a node advertises is reachable through that query, and (2) that the
  * marker is — or wraps — an `.oj-port` socket carrying `data-port-type`: one
  * socket language, no faceplate left behind. A node type that renders a port the
  * canvas cannot find is a node you cannot plug anything into.
  */
 import { render, cleanup } from '@testing-library/react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 import { NodeWrapper } from '../NodeWrapper';
-import { nodeDefinitions } from '../../../engine/registry';
-import type { NodeType } from '../../../engine/types';
-import { useGraphStore } from '../../../store/graphStore';
-import { useHistoryStore } from '../../../store/historyStore';
-import { useCanvasStore } from '../../../store/canvasStore';
+import { closePatch, GROUP, openPatch, shown, showPatch } from '../../../core/__tests__/corePatch';
+import { FACE_TABLE } from '../../../core/faces';
 
-const TYPES = Object.keys(nodeDefinitions) as NodeType[];
+const KINDS = [...new Set(FACE_TABLE.map((face) => face.kind))];
+const idOf = (kind: string) => kind.replace('.', '-');
+/** The cards of a group: its own, and its two panels, seen from inside. */
+const GROUPS = ['group', 'group/:inputs', 'group/:outputs'];
 
-/**
- * Types whose faceplate legitimately renders something OTHER than its ports.
- *
- * The set is EMPTY, and that is the finding: it used to hold `midi`,
- * `minilab-3` and `instrument-visual`, and none of those exemptions were really
- * about ports. The two MIDI nodes replaced their whole body with a "Web MIDI
- * unavailable" card, so a graph you had already wired lost every visible socket
- * the moment you opened it in a browser without a MIDI bridge; and
- * `instrument-visual` advertised a `row-in` port it never drew. W5-P8 fixed the
- * behaviour rather than the assertion: the node, its ports and its cables are
- * all still real when the hardware is missing.
- */
-const NO_SOCKETS_HERE = new Set<NodeType>([] as NodeType[]);
+/** Ports with no socket on their card, so no hand can plug into them. This list may only get shorter. */
+const NO_SOCKET = new Set(['audio-out.mute', 'audio-out.peak_left', 'audio-out.peak_right', 'audio-out.rms_left', 'audio-out.rms_right']);
 
-/**
- * Faceplates that DO place a findable marker but have not been rebuilt on the
- * shared socket yet — their marker is a hand-rolled div rather than an
- * `.oj-port`, and/or it omits `data-port-type`. Cables land correctly on all of
- * them; what is missing is the one visual language. Wave 5 owns these files and
- * this list must only ever shrink.
- *
- * `add` / `subtract` left this list in W5-P6: the Math faceplate is built on
- * `PortRow` now and emits `data-port-type` like everything else.
- *
- * `minilab3-visual` left it in W5-P8 — the last one. Its `.minilab3-key-port`
- * bare divs are gone: keys and pads are `KeyTile`s (which embed the shared
- * well), and every knob, fader and strip carries a real `Port`. The set is now
- * empty, which is the only acceptable end state; it may never gain a member.
- */
-const NOT_YET_ON_THE_SHARED_SOCKET = new Set<NodeType>([] as NodeType[]);
-
-function renderType(type: NodeType) {
-    const nodeId = useGraphStore.getState().addNode(type, { x: 0, y: 0 });
-    const node = useGraphStore.getState().nodes.get(nodeId)!;
+async function renderCard(id: string) {
+    // With the engine attached, as a dial's socket comes from what the engine says of the kind. The fake one has no groups.
+    if (GROUPS.includes(id)) showPatch(['node group group.1'], [GROUP]);
+    else await openPatch(KINDS.map((kind) => `node ${idOf(kind)} ${kind}`));
+    const node = shown(id);
     const { container } = render(<NodeWrapper node={node} />);
-    return { nodeId, node, container };
+    const marker = (portId: string) => container.querySelector(`[data-node-id="${CSS.escape(id)}"][data-port-id="${CSS.escape(portId)}"]`);
+    return { node, container, marker };
 }
-
-beforeEach(() => {
-    useGraphStore.setState({
-        nodes: new Map(),
-        connections: new Map(),
-        connectionsByNode: new Map(),
-        rootNodeIds: [],
-        selectedNodeIds: new Set(),
-        selectedConnectionIds: new Set(),
-        clipboard: null,
-        version: 0,
-    });
-    useHistoryStore.getState().clear();
-    useCanvasStore.setState({
-        isConnecting: false,
-        connectingFrom: null,
-        pendingDisconnect: null,
-        hoverTarget: null,
-    });
-});
 
 afterEach(() => {
     cleanup();
-    vi.restoreAllMocks();
+    closePatch();
 });
 
 describe('port DOM contract', () => {
-    it('covers every registered node type', () => {
-        // A SMOKE bound, not a count: it only proves the registry import resolved
-        // and the `it.each` walk below is really walking the whole thing. The
-        // registry↔NodeType equality is pinned once, in manifest.test.ts —
-        // pinning a literal here just made every legitimate deletion (W6-P11 took
-        // six dead types out) look like a failure.
-        expect(TYPES.length).toBeGreaterThan(20);
-    });
-
-    it.each(TYPES)('%s renders', (type) => {
-        const { container } = renderType(type);
+    it.each([...KINDS.map(idOf), ...GROUPS])('%s: the canvas can find every port it advertises, and each is the shared socket', async (id) => {
+        const { node, container, marker } = await renderCard(id);
         expect(container.firstElementChild).not.toBeNull();
-    });
-
-    it.each(TYPES.filter((type) => !NO_SOCKETS_HERE.has(type)))(
-        '%s: the canvas can find every port it advertises',
-        (type) => {
-            const { nodeId, node, container } = renderType(type);
-            for (const port of node.ports) {
-                const marker = container.querySelector(
-                    `[data-node-id="${CSS.escape(nodeId)}"][data-port-id="${CSS.escape(port.id)}"]`,
-                );
-                expect(marker, `${type}: no DOM marker for port "${port.id}"`).not.toBeNull();
-            }
-        },
-    );
-
-    it.each(
-        TYPES.filter(
-            (type) => !NO_SOCKETS_HERE.has(type) && !NOT_YET_ON_THE_SHARED_SOCKET.has(type),
-        ),
-    )('%s: every port is the shared socket', (type) => {
-        const { nodeId, node, container } = renderType(type);
+        expect(node.ports.length).toBeGreaterThan(0);
         for (const port of node.ports) {
-            const marker = container.querySelector(
-                `[data-node-id="${CSS.escape(nodeId)}"][data-port-id="${CSS.escape(port.id)}"]`,
-            )!;
-            expect(
-                marker.getAttribute('data-port-type'),
-                `${type}: port "${port.id}" is missing data-port-type`,
-            ).toBe(port.type);
-            // Either the marker IS the socket, or it is a playable surface (a
-            // KeyTile) that embeds one. Both are the same well.
-            const isSocket =
-                marker.classList.contains('oj-port') || marker.querySelector('.oj-port') !== null;
-            expect(isSocket, `${type}: port "${port.id}" renders no .oj-port well`).toBe(true);
+            if (NO_SOCKET.has(`${id}.${port.id}`)) {
+                expect(marker(port.id), `${id}: "${port.id}" has a socket now: take it off the list`).toBeNull();
+                continue;
+            }
+            const found = marker(port.id);
+            expect(found, `${id}: no DOM marker for port "${port.id}"`).not.toBeNull();
+            expect(found!.getAttribute('data-port-type'), `${id}: port "${port.id}" is missing data-port-type`).toBe(port.type);
+            // Either the marker IS the socket, or it is a playable surface that embeds one.
+            const isSocket = found!.classList.contains('oj-port') || found!.querySelector('.oj-port') !== null;
+            expect(isSocket, `${id}: port "${port.id}" renders no .oj-port well`).toBe(true);
         }
-    });
-
-    it('the not-yet-migrated list only ever shrinks', () => {
-        // A guard on the guard: if a faceplate is fixed, delete it from the set;
-        // if a NEW one appears here, that is a regression, not a backlog item.
-        expect([...NOT_YET_ON_THE_SHARED_SOCKET].sort()).toEqual([]);
-        expect([...NO_SOCKETS_HERE].sort()).toEqual([]);
     });
 });

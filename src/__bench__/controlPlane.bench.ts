@@ -47,8 +47,8 @@ test('editing control plane', async ({ bench }) => {
     }> = Array.from({ length: 500 }, (_, index) => {
         if (index % 2 === 0) {
             return {
-                verbs: [{ domain: 'graph', verb: { kind: 'moveNode', nodeId: `node-${index % 16}`, position: { x: index, y: -index } } }],
-                inverse: [{ domain: 'graph', verb: { kind: 'moveNode', nodeId: `node-${index % 16}`, position: { x: index - 1, y: 1 - index } } }],
+                verbs: [{ domain: 'core', verb: { lines: [`layout set node-${index % 16}.x ${index}`] } }],
+                inverse: [{ domain: 'core', verb: { lines: [`layout set node-${index % 16}.x ${index - 1}`] } }],
                 scope: 'graph',
             };
         }

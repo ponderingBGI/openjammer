@@ -1,11 +1,9 @@
-// src/song/spec.ts — the friendly graph spec -> {nodes, connections} builder.
-//
-// The graph half of an Arrangement.
+// src/song/spec.ts — the graph half of an Arrangement, as an old song saved it.
 
 import { migrateLegacyInstrumentNode } from '../engine/nodeTypeMigrations';
 import { getNodeDefinition } from '../engine/registry';
 import { currentPortName } from '../engine/portVocabulary';
-import type { Connection, GraphNode, NodeType, PortDefinition } from '../engine/types';
+import type { NodeType, PortDefinition } from '../engine/types';
 
 /** A node in the friendly spec: a symbolic `ref`, a registry `type`, optional data. */
 export interface SpecNode {
@@ -26,25 +24,6 @@ export interface GraphSpec {
     connections?: SpecConn[];
 }
 
-/** Resolve "ref" or "ref:Port Name" against a node's ports for one direction. */
-function resolvePort(
-    endpoint: string,
-    nodes: Map<string, GraphNode>,
-    direction: 'input' | 'output',
-): { nodeId: string; port: PortDefinition } {
-    const [ref, portName] = endpoint.split(':').map((s) => s.trim());
-    const node = nodes.get(ref!);
-    if (!node) throw new Error(`connection references unknown node "${ref}"`);
-    const candidates = node.ports.filter((p) => p.direction === direction);
-    if (candidates.length === 0)
-        throw new Error(`node "${ref}" has no ${direction} port to connect`);
-    const port = portName
-        ? candidates.find((p) => p.name === portName)
-        : (candidates.find((p) => p.type === 'audio') ?? candidates[0]);
-    if (!port) throw new Error(`node "${ref}" has no ${direction} port named "${portName}"`);
-    return { nodeId: ref!, port };
-}
-
 /**
  * A saved graph with the instrument types the old app retired (`piano`, `cello`)
  * as what they became. Before {@link migrateSpecPortNames}: a retired type has no
@@ -61,15 +40,13 @@ export function migrateSpecNodeTypes(spec: GraphSpec): GraphSpec {
  *
  * A song persists its graph by port NAME ("keys:Output" -> "spk:Audio In"), and
  * the In/Out vocabulary (`engine/portVocabulary.ts`) renamed the generic pair.
- * `graphStore.migrateNodePorts` migrates the canvas, which never sees this graph,
- * so this is the arrangement's half of the same migration, read from the same
- * map. It runs once, at the load boundary (`readArrangement`), and the song is
- * held and saved under the current names from then on: `resolvePort` keeps
- * matching exactly, with no retired spelling left on the lowering path.
+ * This brings them over, read from that map. It runs once, at the load boundary (`readArrangement`), and the song is
+ * held under the current names from then on: the importer (`importOldSong.ts`)
+ * matches exactly, with no retired spelling left on its path.
  *
  * Only an endpoint whose name matches no current port is touched, and only when
  * a generic port of that direction answers to it. Unknown nodes and real port
- * names are left for `specToGraph` to report as it always has.
+ * names are left for the importer to report.
  */
 export function migrateSpecPortNames(spec: GraphSpec): GraphSpec {
     if (!spec.connections?.length) return spec;
@@ -100,52 +77,4 @@ export function migrateSpecPortNames(spec: GraphSpec): GraphSpec {
         return { ...connection, from, to };
     });
     return changed ? { ...spec, connections } : spec;
-}
-
-/**
- * Build the live `{nodes, connections}` maps from a friendly graph spec, mirroring
- * `graphStore.addNode`'s node construction (so a spec node is byte-identical to a
- * hand-added one). Pure. Throws a friendly error on an unknown type or bad wire.
- */
-export function specToGraph(spec: GraphSpec): {
-    nodes: Map<string, GraphNode>;
-    connections: Map<string, Connection>;
-} {
-    const nodes = new Map<string, GraphNode>();
-    spec.nodes.forEach((sn, i) => {
-        let def;
-        try {
-            def = getNodeDefinition(sn.type as NodeType);
-        } catch {
-            throw new Error(`unknown node type "${sn.type}" (ref "${sn.ref}")`);
-        }
-        nodes.set(sn.ref, {
-            id: sn.ref,
-            type: sn.type as NodeType,
-            category: def.category,
-            position: { x: i * 220, y: 0 },
-            data: { ...def.defaultData, ...(sn.data ?? {}) },
-            ports: def.defaultPorts.map((p) => ({ ...p })),
-            parentId: null,
-            childIds: [],
-            specialNodes: [],
-        });
-    });
-
-    const connections = new Map<string, Connection>();
-    (spec.connections ?? []).forEach((sc, i) => {
-        const src = resolvePort(sc.from, nodes, 'output');
-        const dst = resolvePort(sc.to, nodes, 'input');
-        const id = `c${i}`;
-        connections.set(id, {
-            id,
-            sourceNodeId: src.nodeId,
-            sourcePortId: src.port.id,
-            targetNodeId: dst.nodeId,
-            targetPortId: dst.port.id,
-            type: src.port.type,
-        });
-    });
-
-    return { nodes, connections };
 }

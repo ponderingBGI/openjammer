@@ -18,16 +18,6 @@
     min-width: 176px;
 }
 
-/* Bundle names are identities, not hints. A 176px panel leaves only ~52px after
-   the disclosure, count and well; the 9.5px tracked mono name needs 90px for
-   `KEYBOARD ROW 1`. Widen only panels that actually contain a bundle.
-   (Moved here from `_sockets.css` in W5-P6, unchanged in value, so the width
-   lives beside the panel it belongs to; `BundlePortGroup.test.tsx` pins it.) */
-.oj-node.port-panel:has(.bundle-port-group) {
-    width: 190px;
-    min-width: 190px;
-}
-
 .port-panel__rows {
     display: flex;
     flex-direction: column;
