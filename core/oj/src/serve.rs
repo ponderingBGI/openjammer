@@ -1387,6 +1387,7 @@ pub fn serve(
     sandbox.keep_news = true;
     let mut player = Player::with_sandbox(program, &loaded.library, sample_rate, sandbox)
         .map_err(|e| vec![e])?;
+    player.sandbox.compile_ahead(loaded.library.clone());
     player.sandbox.results.open(false);
     // A node's earlier results lie beside the patch: going back to one is
     // answered from there when the shared folder does not hold it.
