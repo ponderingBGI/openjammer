@@ -54,7 +54,7 @@
   "dependencies": {
     "@anthropic-ai/sdk": "^1.25.0",
     "@huggingface/transformers": "4.3.2",
-    "baseline-browser-mapping": "^2.10.38",
+    "baseline-browser-mapping": "^2.11.45",
     "caniuse-lite": "^1.0.30001799",
     "idb-keyval": "^6.2.2",
     "react": "^19.2.8",
