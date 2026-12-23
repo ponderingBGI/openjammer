@@ -67,6 +67,21 @@ describe('what changes notes', () => {
     });
 });
 
+describe('a tuner', () => {
+    it('listens to the microphone, and brings one where there is none', () => {
+        expect(add('audio.tuner', [...START, 'node mic audio.in'])).toEqual(['node tuner audio.tuner', 'wire mic.audio -> tuner.audio']);
+        const alone = ['node tuner audio.tuner', 'node in audio.in', 'wire in.audio -> tuner.audio'];
+        expect(add('audio.tuner')).toEqual(alone);
+        // An instrument of the app is in tune.
+        expect(add('audio.tuner', START, 'voice')).toEqual(alone);
+    });
+
+    it('listens beside what is chosen, and takes nothing out of the way of its sound', () => {
+        const chain = ['node mic audio.in', 'node amp audio.distortion', 'node out audio.out', 'wire mic.audio -> amp.audio', 'wire amp.audio -> out.audio'];
+        expect(add('audio.tuner', chain, 'amp')).toEqual(['node tuner audio.tuner', 'wire amp.audio -> tuner.audio']);
+    });
+});
+
 describe('an instrument', () => {
     it('hears the keyboard, its bend and its pedal, and goes to the speaker', () => {
         expect(add('audio.voice', ['node keys keys.in', 'node out audio.out'], undefined, new Map([['family', 1]]))).toEqual([

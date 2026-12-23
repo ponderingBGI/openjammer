@@ -53,6 +53,11 @@ impl Scratch {
     /// Render `patch` and return the numbers its probe `look` read in its
     /// last reading.
     fn probe(&self, patch: &str) -> [f32; 4] {
+        self.probe_after(patch, "0.1")
+    }
+
+    /// The same, after so many seconds.
+    fn probe_after(&self, patch: &str, seconds: &str) -> [f32; 4] {
         let file = self.0.join("patch.oj");
         std::fs::write(&file, patch).unwrap();
         let csv = self.0.join("values.csv");
@@ -60,7 +65,7 @@ impl Scratch {
             "render",
             &file.display().to_string(),
             "--seconds",
-            "0.1",
+            seconds,
             "--values",
             &csv.display().to_string(),
         ]);
@@ -469,6 +474,39 @@ fn a_level_moves_from_low_to_high_with_how_loud_a_sound_is() {
     assert!((soft - 0.55).abs() < 1e-3, "{soft}");
     assert!((loud - 0.8).abs() < 1e-3, "{loud}");
     assert!((0.0..=1.0).contains(&wild), "{wild}");
+}
+
+#[test]
+fn a_tuner_says_the_key_and_how_many_cents_off() {
+    let scratch = Scratch::new("tuner");
+    let heard = |sound: &str, sets: &str| {
+        let [key, cents, ..] = scratch.probe_after(&format!(
+            "node s {sound}\nnode t audio.tuner {sets}\nnode look ctl.probe\nwire s.audio -> t.audio\nwire t.key -> look.a\nwire t.cents -> look.b\n"
+        ), "0.6");
+        (key, cents)
+    };
+    // The low B of a bass, the strings of a guitar and a high whistle, some of them off.
+    for (hz, key, cents) in [
+        (30.868, 23.0, 0.0),
+        (41.8, 28.0, 25.0),
+        (82.407, 40.0, 0.0),
+        (110.0, 45.0, 0.0),
+        (145.99, 50.0, -10.0),
+        (196.0, 55.0, 0.0),
+        (333.45, 64.0, 20.0),
+        (1318.5, 88.0, 0.0),
+    ] {
+        for kind in ["audio.saw", "audio.sine"] {
+            let (k, c) = heard(&format!("{kind} freq={hz}"), "");
+            assert!(k == key && (c - cents).abs() < 1.0, "{kind} {hz}: {k} {c}");
+        }
+    }
+    // Tuned to an A of 432 Hz.
+    let (key, cents) = heard("audio.sine freq=432", "a4=432");
+    assert!(key == 69.0 && cents.abs() < 1.0, "{key} {cents}");
+    // Too soft to be a string, and what never was a sound.
+    assert_eq!(heard("audio.sine freq=220 level=0.0001", ""), (0.0, 0.0));
+    assert_eq!(heard("test.wild", "").0, 0.0);
 }
 
 #[test]

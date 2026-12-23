@@ -1867,6 +1867,47 @@
     "shipped": true
   },
   {
+    "id": "audio.tuner",
+    "dir": "core/kinds/audio.tuner",
+    "in": [
+      {
+        "name": "audio",
+        "flow": "stream",
+        "type": "audio",
+        "formats": [
+          "1"
+        ]
+      },
+      {
+        "name": "a4",
+        "flow": "value",
+        "type": "number",
+        "default": 440,
+        "min": 400,
+        "max": 480,
+        "unit": "Hz"
+      }
+    ],
+    "out": [
+      {
+        "name": "key",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "fail": "hold"
+      },
+      {
+        "name": "cents",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "fail": "hold"
+      }
+    ],
+    "shipped": true,
+    "addon": "tuner"
+  },
+  {
     "id": "audio.vocoder",
     "dir": "core/kinds/audio.vocoder",
     "in": [

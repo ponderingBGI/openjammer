@@ -27,6 +27,7 @@ export const LIVE_FACES: Readonly<Record<string, LiveFace>> = {
     'audio.drums': { extraHeight: 188, width: 298 },
     'audio.sample': { extraHeight: 104, width: 240 },
     'audio.in': { extraHeight: 170, width: 220 },
+    'audio.tuner': { extraHeight: 116, width: 258 },
     'audio.recorder': { extraHeight: 190, width: 220 },
     'audio.looper': { extraHeight: 150, width: 332 },
     'picture.out': { extraHeight: 130, width: 224 },
@@ -132,6 +133,7 @@ export function panelDraws(kind: string, port: string): boolean {
 const PANEL_OUTPUTS: Readonly<Record<string, ReadonlySet<string>>> = {
     'audio.recorder': new Set(['take', 'recording', 'length']),
     'audio.in': new Set(['peak']),
+    'audio.tuner': new Set(['key', 'cents']),
     'keys.in': new Set(['bend', 'wheel', 'sustain', 'control']),
     'midi.in': new Set(['bend', 'wheel', 'sustain', 'control']),
     'text.lyrics': new Set(['line', 'along']),
@@ -154,6 +156,7 @@ const FOLDED_INPUTS: Readonly<Record<string, ReadonlySet<string>>> = {
     'keys.in': new Set(['channel', 'cc']),
     'midi.in': new Set(['channel', 'name']),
     'audio.click': new Set(['pitch', 'length']),
+    'audio.tuner': new Set(['a4']),
     // Position and tempo follow the song with no wire.
     'ctl.cycle': new Set(['position', 'bpm']),
     'text.lyrics': new Set(['position', 'per_bar', 'bpm']),

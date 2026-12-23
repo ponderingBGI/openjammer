@@ -11,6 +11,8 @@
  * - What changes notes (a chord for each key, an arpeggio) goes right before the
  *   instrument, behind its track: what is kept is what the hand did.
  * - A sound that waits to be started (a sample) goes to the speaker the same way.
+ * - A tuner listens beside, to the card that is chosen or to the microphone, and
+ *   brings one where there is none.
  *
  * Only where there is one answer: with two speakers or two keyboards and none of
  * them chosen, the card stays loose. So does anything else, a tone above all: it
@@ -26,6 +28,8 @@ import { connectLines, freeId, type CoreModel } from './projection';
 import { parseOp, type Kind } from './protocol';
 
 const SPEAKER = 'audio.out';
+const TUNER = 'audio.tuner';
+const MICROPHONE = 'audio.in';
 
 /** The lines that add a node of `kind` where it plays, or null when nobody can say where that is. */
 export function playsAtOnce(model: CoreModel, claimed: ReadonlySet<string>, kind: string, sets: ReadonlyMap<string, number> = new Map(), beside?: string): string[] | null {
@@ -50,6 +54,7 @@ export function joinLines(model: CoreModel, claimed: ReadonlySet<string>, id: st
 function joinsOf(model: CoreModel, id: string, beside?: string, byHand?: boolean): string[] {
     const spec = kindOf(model, id);
     if (!spec) return [];
+    if (spec.id === TUNER) return tunerJoins(model, id, spec, beside);
     if (effectOf(spec)) return effectJoins(model, id, spec, beside);
     if (noteEffectOf(spec)) return noteJoins(model, id, spec, beside);
     if (isInstrument(spec)) return instrumentJoins(model, id, spec, beside, byHand ?? PLAYED_BY_HAND.has(spec.id));
@@ -66,6 +71,16 @@ function effectJoins(model: CoreModel, id: string, spec: Kind, beside: string | 
     const { from, to } = soundAt(model, beside);
     if (!from) return [];
     return [`wire ${from} -> ${id}.${spec.in.find(isSound)!.name}`, ...to.map((input) => `wire ${id}.${spec.out.find(isSound)!.name} -> ${input}`)];
+}
+
+/** A string goes in by the microphone; an instrument of the app is in tune. */
+function tunerJoins(model: CoreModel, id: string, spec: Kind, beside: string | undefined): string[] {
+    const chosen = beside === undefined ? undefined : kindOf(model, beside);
+    const out = isInstrument(chosen) ? undefined : chosen?.out.find(isSound);
+    const mics = [...model.patch.nodes].filter(([, { kind }]) => kind === MICROPHONE).map(([mic]) => mic);
+    const mic = mics[0] ?? freeId(model, MICROPHONE);
+    const from = out ? `${beside}.${out.name}` : `${mic}.audio`;
+    return [...(out || mics.length ? [] : [`node ${mic} ${MICROPHONE}`]), `wire ${from} -> ${id}.${spec.in.find(isSound)!.name}`];
 }
 
 /** The sound an effect goes on and the inputs that hear it: behind `beside`, else before the speaker. */
