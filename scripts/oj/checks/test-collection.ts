@@ -6,10 +6,7 @@
 // whole scripts/oj/__tests__ suite — including an SSOT drift guard — was silently
 // uncollected, hiding real config drift until it was un-blinded.)
 //
-// Two runners, two homes:
-//   • vitest (`bun run test:run`): src/** and packages/oj-ui/src/** (jsdom tests).
-//   • bun test (`bun run test:cli`): scripts/oj/__tests__ (Bun CLI tests using
-//     `bun:test` + `Bun.file`, which vitest cannot run).
+// `bun run test` collects src/**, packages/oj-ui/src/** and scripts/oj/__tests__.
 // A test anywhere else is flagged here so it can never silently rot.
 
 import { resolve } from 'node:path';
@@ -22,9 +19,9 @@ export const name = 'Every test file is collected by a CI runner (no born-dead t
 /** Path prefixes a runner CI invokes actually collects, each mapped to its runner.
  * A test outside all of these runs nowhere. */
 const COVERED_PREFIXES = [
-  'src/', // vitest — `bun run test:run`
-  'packages/oj-ui/src/', // vitest — `bun run test:run`
-  'scripts/oj/__tests__/', // bun test — `bun run test:cli`
+  'src/', // `bun run test`
+  'packages/oj-ui/src/', // `bun run test`
+  'scripts/oj/__tests__/', // `bun run test`
   'e2e/', // playwright — `bun run test:e2e`
   'e2e-native/', // bun test — ci.yml, "App on the core" (tauri-driver)
   'pi-extensions/permission-gate/', // node --test — `bun run test:pi-ext`
@@ -57,7 +54,7 @@ export async function run(): Promise<CheckResult> {
       id,
       name,
       status: 'pass',
-      detail: `${total} test files all live under a runner CI runs (vitest test:run, or bun test:cli).`,
+      detail: `${total} test files all live under a runner CI runs.`,
     };
   }
   return {
@@ -67,8 +64,8 @@ export async function run(): Promise<CheckResult> {
     detail: [
       `${orphans.length} test file(s) live where NO CI runner collects them — they run NOWHERE and read green:`,
       ...orphans.map((o) => `  ${o}`),
-      'Move them under src/ (vitest) or scripts/oj/__tests__ (bun test:cli), or add their glob to a runner.',
+      'Move them under src/ or scripts/oj/__tests__ (`bun run test`), or add their glob to a runner.',
     ].join('\n'),
-    fix: 'put each test where a CI runner collects it (vitest include or the test:cli scope)',
+    fix: 'put each test where a CI runner collects it (see COVERED_PREFIXES)',
   };
 }

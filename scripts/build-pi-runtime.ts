@@ -67,10 +67,11 @@ if (!existsSync(piEntry)) {
 rmSync(outDir, { recursive: true, force: true });
 mkdirSync(outDir, { recursive: true });
 
-// The Bun that runs this is the one `packageManager` in package.json names.
-// What Bun 1.5.0 compiles breaks the AppImage: linuxdeploy rewrites the binary
-// once and then aborts on it ("Failed to run ldd"), so no Linux build comes out.
-// Build the AppImage before raising the pin.
+// This one program is compiled by Bun 1.4.5, whatever Bun runs the script. What
+// Bun 1.5.0 compiles breaks the AppImage: linuxdeploy rewrites the binary once
+// and then aborts on it ("Failed to run ldd"), so no Linux build comes out.
+// Build the AppImage before raising this.
+const COMPILER = 'bun@1.4.5';
 const runtimeTarget = target();
 const suffix = runtimeTarget.suffix;
 const outBin = join(outDir, `openjammer-pi-${suffix}`);
@@ -79,12 +80,12 @@ if (runtimeTarget.bunTarget) compileArgs.push('--target', runtimeTarget.bunTarge
 compileArgs.push(piEntry, '--outfile', outBin);
 
 const compile = spawnSync(
-  'bun',
-  compileArgs,
+  'bunx',
+  [COMPILER, ...compileArgs],
   { cwd: root, stdio: 'inherit', shell: process.platform === 'win32' },
 );
 if (compile.status !== 0) {
-  throw new Error(`bun build --compile failed with status ${compile.status}`);
+  throw new Error(`${COMPILER} build --compile failed with status ${compile.status}`);
 }
 
 copyFileSync(join(piPkg, 'package.json'), join(outDir, 'package.json'));

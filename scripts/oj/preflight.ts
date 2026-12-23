@@ -91,7 +91,7 @@ const RECIPES: RecipeSpec[] = [
   },
   {
     recipe: 'web',
-    inputs: ['package.json', 'bun.lock', 'tsconfig.app.json'],
+    inputs: ['package.json', 'bun.lock', 'tsconfig.app.json', 'bunfig.toml'],
     // The web job runs typecheck + lint + unit tests + production build + the
     // Playwright PWA smoke test, so its inputs are the whole TS/JS app AND its
     // tooling: source, packages, the e2e suite, public assets baked into the
@@ -110,9 +110,9 @@ const RECIPES: RecipeSpec[] = [
           p === 'bun.lock' ||
           p.startsWith('tsconfig') ||
           p === 'vite.config.ts' ||
-          p === 'vitest.config.ts' ||
+          p === 'vitest.bench.config.ts' ||
           p === 'playwright.config.ts' ||
-          p === 'eslint.config.js',
+          p === 'bunfig.toml',
       ),
   },
 ];

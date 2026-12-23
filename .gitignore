@@ -81,3 +81,6 @@ perf-results/
 /dist-headless
 # The core for a page, staged by `bun run build:core-web`.
 /public/core-web
+
+# What `bun check` keeps between runs
+*.bun-check.tsbuildinfo

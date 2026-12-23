@@ -147,8 +147,8 @@ Token and component changes target the **`canari`** branch like any other contri
 
 ```bash
 bun run lint
-bun run test:run                  # the interface
-bun run test:cli                  # scripts/oj
+bun run typecheck
+bun run test                      # the interface and scripts/oj
 cd core && cargo test --workspace # the engine
 ```
 

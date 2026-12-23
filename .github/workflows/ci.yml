@@ -124,7 +124,7 @@ jobs:
             echo "No trustworthy diff -> App on the core runs."
             exit 0
           fi
-          if grep -qE '^(src/|e2e/|e2e-native/|core/|src-tauri/|packages/|public/|scripts/ci/|scripts/(build|check)-core-web\.ts$|vercel\.json$|\.github/(workflows|actions)/|index\.html$|package\.json$|bun\.lock$|tsconfig[^/]*\.json$|vite\.config\.ts$|vitest\.config\.ts$|playwright\.config\.ts$|rust-toolchain\.toml$|Cargo\.(toml|lock)$)' <<<"$changed"; then
+          if grep -qE '^(src/|e2e/|e2e-native/|core/|src-tauri/|packages/|public/|scripts/ci/|scripts/(build|check)-core-web\.ts$|vercel\.json$|\.github/(workflows|actions)/|index\.html$|package\.json$|bun\.lock$|tsconfig[^/]*\.json$|vite\.config\.ts$|vitest\.bench\.config\.ts$|bunfig\.toml$|playwright\.config\.ts$|rust-toolchain\.toml$|Cargo\.(toml|lock)$)' <<<"$changed"; then
             echo "app=true" >> "$GITHUB_OUTPUT"
           else
             echo "app=false" >> "$GITHUB_OUTPUT"
@@ -280,20 +280,14 @@ jobs:
         run: |
           set -o pipefail
           files=(src/core/__tests__/*.integration.test.ts src/core/web/__tests__/*.integration.test.ts)
-          report="${RUNNER_TEMP}/core-integration.json"
-          bunx vitest run "${files[@]}" --reporter=verbose --reporter=json --outputFile.json="$report"
-          jq -e --argjson files "${#files[@]}" '
-            (.testResults | length) == $files
-            and .numTotalTests > 0
-            and .numPendingTests == 0
-            and .numTodoTests == 0
-            and .numFailedTests == 0
-          ' "$report" > /dev/null || {
-            echo "::error::Expected ${#files[@]} integration files with every test run and passed:"
-            jq '{files: (.testResults | length), numTotalTests, numPassedTests, numFailedTests, numPendingTests, numTodoTests}' "$report"
+          log="${RUNNER_TEMP}/core-integration.log"
+          bun test "${files[@]}" 2>&1 | tee "$log"
+          if grep -qE '^[[:space:]]*[1-9][0-9]* (skip|todo)' "$log" \
+            || ! grep -qE '^[[:space:]]*[1-9][0-9]* pass' "$log" \
+            || ! grep -qF "across ${#files[@]} files" "$log"; then
+            echo "::error::Expected ${#files[@]} integration files with every test run and passed."
             exit 1
-          }
-          jq -r '"\(.testResults | length) files, \(.numTotalTests) tests, \(.numPassedTests) passed, \(.numPendingTests) skipped"' "$report"
+          fi
       - name: Install Playwright browser
         run: bunx playwright install --with-deps chromium
       # The three specs named one by one are the fast browser check of the song,
@@ -378,17 +372,13 @@ jobs:
       - name: Setup web (Bun + install)
         uses: ./.github/actions/setup-web
       - name: Typecheck
-        run: bunx tsc --noEmit -p tsconfig.app.json
+        run: bun run typecheck
       - name: Lint
         run: bun run lint
+      # The interface, the packages and the `oj` CLI in one run. The
+      # `test-collection` doctor gate keeps every test file inside its folders.
       - name: Test
-        run: bun run test:run
-      # The `oj` CLI's own tests use `bun:test` + `Bun.file` (they test a Bun program),
-      # so they run under `bun test`, not vitest — and were SILENTLY UNCOLLECTED until
-      # now (hiding a real prereqs drift). The `test-collection` doctor gate keeps every
-      # test file mapped to a runner so none is ever born dead again.
-      - name: CLI tests (bun)
-        run: bun run test:cli
+        run: bun run test
       - name: Permission-gate security tests (node --test)
         run: bun run test:pi-ext
       # Build-warning gate: the production build must emit ZERO warnings. A clean

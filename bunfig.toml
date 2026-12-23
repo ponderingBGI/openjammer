@@ -1,0 +1,47 @@
+# Bun runs, type-checks, lints and tests this repository: `bun run typecheck`,
+# `bun run lint`, `bun run test`. Only the CodSpeed bench still runs on Vitest.
+
+[test]
+# Every unit test, `bun test`: the interface's files import from "vitest", which
+# Bun has built in, and the `oj` command's from "bun:test".
+environment = "jsdom"
+globals = "vitest"
+preload = ["./src/setupTests.ts"]
+
+[lint]
+ignorePatterns = [
+  # Ladle's own config: tooling, not the app.
+  ".ladle/",
+  # Snippets pasted into Figma's plugin runtime, with a top-level `return` by design.
+  ".design-sync/figma-scripts/",
+  # Bundled Pi resource, run in Pi's own process.
+  "pi-openjammer-graph/",
+  # Agent skills, kept as their authors wrote them.
+  ".agents/",
+  ".claude/",
+  # Plain scripts with no build step.
+  "core/canvas/",
+  "public/",
+]
+
+# On top of Bun's defaults (ESLint's and typescript-eslint's recommended rules).
+# `bun run lint` lets no warning through, so a rule is on or it is off.
+[lint.rules]
+"no-useless-assignment" = "off"
+"preserve-caught-error" = "off"
+"@typescript-eslint/no-require-imports" = "error"
+"@typescript-eslint/no-unused-vars" = ["error", { argsIgnorePattern = "^_", varsIgnorePattern = "^_", caughtErrorsIgnorePattern = "^_", destructuredArrayIgnorePattern = "^_" }]
+"react/only-export-components" = ["error", { allowConstantExport = true }]
+# What the React Compiler needs of a component.
+"react-hooks/static-components" = "error"
+"react-hooks/use-memo" = "error"
+"react-hooks/component-hook-factories" = "error"
+"react-hooks/preserve-manual-memoization" = "error"
+"react-hooks/globals" = "error"
+"react-hooks/error-boundaries" = "error"
+"react-hooks/purity" = "error"
+"react-hooks/set-state-in-render" = "error"
+"react-hooks/config" = "error"
+"react-hooks/gating" = "error"
+"react-hooks/incompatible-library" = "error"
+"react-hooks/unsupported-syntax" = "error"
