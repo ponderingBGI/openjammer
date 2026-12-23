@@ -12,8 +12,17 @@ needsPageCore();
 const BYTES = 'core/examples/soundfont.oj.blobs';
 const piano = readFileSync(`${BYTES}/${readdirSync(BYTES)[0]}`).toString('base64');
 
+/** The page's own connection to its engine (`coreGraph.ts`). */
+type Core = { session: { status: string; patch: { nodes: { size: number } }; request(line: string): Promise<unknown> } };
+declare global {
+    interface Window { __ojCore?: Core }
+}
+
 /** How many nodes the project has, as the engine says it. */
 const nodes = (page: Page) => page.evaluate(() => window.__ojCore!.session.patch.nodes.size);
+
+/** Ask the engine something, as a terminal or an agent would. */
+const tell = (page: Page, line: string) => page.evaluate(async (said) => { await window.__ojCore!.session.request(said); }, line);
 
 async function drop(page: Page, name: string, at: { x: number; y: number }) {
     await page.evaluate(({ name, bytes, at }) => {
@@ -38,7 +47,7 @@ test('a dropped file asks for its add-on once, and never again after Always', as
     await ask.getByRole('button', { name: 'Always' }).click();
     await expect(ask).toHaveCount(0);
     await expect.poll(() => nodes(page)).toBe(before + 1);
-    await page.evaluate(() => window.__ojCore!.session.request('addon remove soundfonts'));
+    await tell(page, 'addon remove soundfonts');
     await drop(page, 'piano.sf2', { x: 760, y: 200 });
     await expect.poll(() => nodes(page)).toBe(before + 2);
     await expect(ask).toHaveCount(0);
@@ -55,15 +64,14 @@ test('a file nothing opens says so and makes nothing', async ({ page }) => {
 test('the timeline taken out leaves with its key, also after a reload, and comes back up', async ({ page }) => {
     await activateCore(page);
     const edge = page.locator('.oj-dock-edge');
-    const tell = (line: string) => page.evaluate((said) => window.__ojCore!.session.request(said), line);
     await expect(edge).toHaveCount(1);
-    await tell('addon remove timeline');
+    await tell(page, 'addon remove timeline');
     await expect(edge).toHaveCount(0);
     await page.keyboard.press('Tab');
     await expect(edge).toHaveCount(0);
     await page.reload();
     await expect.poll(() => page.evaluate(() => window.__ojCore?.session.status)).toBe('live');
     await expect(edge).toHaveCount(0);
-    await tell('addon add timeline');
+    await tell(page, 'addon add timeline');
     await expect(edge).toHaveCount(1);
 });
