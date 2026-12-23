@@ -28,7 +28,7 @@ import { emptySong } from '../../song/emptySong';
 import { laneWithoutTrack, openLanes } from '../../song/beginSong';
 import { prefersReducedMotion } from '../../motion/spring';
 import { cardsOfTrack } from './cardLanes';
-import { keepLatest, shownPhrase, useInk } from '../../song/ink';
+import { keepLatest, phraseLies, shownPhrase, useInk } from '../../song/ink';
 import { useShallow } from 'zustand/react/shallow';
 import { HINTS } from '../../hints';
 import './ArrangementSurface.css';
@@ -135,8 +135,11 @@ export function ArrangementSurface({ active, visible = active, songNodeId }: { a
     }, [isBlank, field, tb.ticksPerBar]);
     const { ring, ...rightButton } = useTimelineRing(scrollRef);
     const { clipIds, noteIds } = viewport.selection;
+    /** When something was last chosen. */
+    const chosenAt = useRef(-Infinity);
     // What an edit or an undo leaves chosen is seen, unless the view is on its way with the music.
     useEffect(() => {
+        chosenAt.current = performance.now();
         const { followPlayhead, selectionHistoryBySurface: { arrangement: { depth } } } = useEditingContextStore.getState();
         // While a frame is being drawn the view is the hand's.
         if (!depth && !(useArrangementStore.getState().isPlaying && followPlayhead)) live.current.bringIntoSight(chosenSpans());
@@ -154,7 +157,7 @@ export function ArrangementSurface({ active, visible = active, songNodeId }: { a
         entries: [{
             actionId: 'timeline.keepInk',
             guard: (event: KeyboardEvent) => visible && !event.repeat && !(event.target instanceof Element && event.target.closest('button, a, input, textarea, select, [role="button"], [role="slider"], [data-port-id]')),
-            run: keepLatest,
+            run: () => keepLatest(),
         }],
     }), [visible]));
     useBindingSet(useMemo(() => ({
@@ -180,7 +183,8 @@ export function ArrangementSurface({ active, visible = active, songNodeId }: { a
             { actionId: 'arrangement.split', run: () => { if (!splitSelectedRange()) splitSelectionAt(editPoint()); return true; } },
             { actionId: 'arrangement.toggleRipple', run: () => { const context = useEditingContextStore.getState(); context.setEditMode(context.editMode === 'ripple' ? 'slide' : 'ripple'); return true; } },
             { actionId: 'arrangement.escape', inherit: true, guard: () => !useEditingContextStore.getState().dragActive, run: () => { if (!leaveWithNothingChosen()) useEditingContextStore.getState().clearSelection('arrangement'); return true; } },
-            { actionId: 'arrangement.openPianoRoll', run: enterChosenClip },
+            // Of a clip that was chosen and something played, the one that came last.
+            { actionId: 'arrangement.openPianoRoll', run: () => keepLatest(chosenAt.current) || enterChosenClip() },
             { actionId: 'arrangement.enter', inherit: true, defaultBinding: { key: 'e' }, run: () => { if (useTrackLaneViewStore.getState().inside) useTrackLaneViewStore.getState().leaveClip(); else enterChosenClip(); return true; } },
             { actionId: 'arrangement.exit', inherit: true, defaultBinding: { key: 'q' }, run: () => { if (useTrackLaneViewStore.getState().inside) useTrackLaneViewStore.getState().leaveClip(); else useUiViewStore.getState().setDockOpen(false); return true; } },
             { actionId: 'arrangement.playFromSelection', inherit: true, defaultBinding: { key: ' ', shift: true }, guard: (event) => !event.repeat, run: () => { const store = useArrangementStore.getState(); const range = useEditingContextStore.getState().viewports.arrangement.selection.timeRange; const loop = store.arrangement?.locations?.find((location) => location.kind === 'loop'); store.seek(range?.fromTick ?? loop?.startTick ?? store.playheadTick); useEditingContextStore.setState({ followPlayhead: true }); store.play(); return true; } },
@@ -188,8 +192,8 @@ export function ArrangementSurface({ active, visible = active, songNodeId }: { a
             ...([['arrangement.zoomIn', '=', 1.25], ['arrangement.zoomOut', '-', 0.8]] as const).map(([actionId, key, factor]) => ({ actionId, inherit: true, defaultBinding: { key }, run: () => { live.current.zoomStep(useArrangementStore.getState().currentTick(), factor); return true; } })),
             { actionId: 'arrangement.snapToggle', inherit: true, defaultBinding: { key: 'g', alt: true }, run: () => { useEditingContextStore.getState().toggleSnap(); return true; } },
             { actionId: 'arrangement.follow', inherit: true, defaultBinding: { key: 'f' }, run: () => { useEditingContextStore.setState({ followPlayhead: true }); return true; } },
-            { actionId: 'arrangement.home', inherit: true, defaultBinding: { key: 'Home' }, run: () => { useArrangementStore.getState().seek(0); return true; } },
-            { actionId: 'arrangement.end', inherit: true, defaultBinding: { key: 'End' }, run: () => { const arr = useArrangementStore.getState().arrangement; if (arr) useArrangementStore.getState().seek(arrangementLengthTicks(arr)); return true; } },
+            { actionId: 'arrangement.home', inherit: true, defaultBinding: { key: 'Home' }, run: () => { useArrangementStore.getState().seek(0); live.current.bringIntoSight([[0, 0]]); return true; } },
+            { actionId: 'arrangement.end', inherit: true, defaultBinding: { key: 'End' }, run: () => { const arr = useArrangementStore.getState().arrangement; if (arr) { const end = arrangementLengthTicks(arr); useArrangementStore.getState().seek(end); live.current.bringIntoSight([[end, end]]); } return true; } },
             { actionId: 'arrangement.selectAll', defaultBinding: { key: 'a', ctrl: true }, run: () => { const arr = useArrangementStore.getState().arrangement; if (arr) useEditingContextStore.getState().setSelection('arrangement', { clipIds: arr.tracks.flatMap((track) => track.clips.map((clip) => clip.id).filter((id): id is string => Boolean(id))) }); return true; } },
             { actionId: 'arrangement.loop', inherit: true, defaultBinding: { key: 'l' }, run: () => { loopFromSelection(); return true; } },
             ...([['arrangement.loopIn', 'i', 'in'], ['arrangement.loopOut', 'o', 'out']] as const).map(([actionId, key, edge]) => ({ actionId, inherit: true, defaultBinding: { key }, run: () => {
@@ -268,6 +272,18 @@ export function ArrangementSurface({ active, visible = active, songNodeId }: { a
         };
     });
     useEffect(() => { if (chosenCard) showLane.current(chosenCard); }, [chosenCard]);
+    // What is played is seen where it goes, which is behind what is there already, and once it is kept, where it went.
+    useEffect(() => useInk.subscribe(({ phrases }, before) => {
+        const { arrangement: song, isPlaying } = useArrangementStore.getState();
+        if (phrases === before.phrases || (isPlaying && useEditingContextStore.getState().followPlayhead)) return;
+        const last = phrases.at(-1);
+        const wet = last && !last.along && !last.kept && last.id !== before.phrases.at(-1)?.id ? last : undefined;
+        const phrase = wet ?? phrases.find(({ id, kept, lies }) => kept && lies && before.phrases.some((one) => one.id === id && !one.kept));
+        if (!phrase) return;
+        const track = song?.tracks.find((one) => cardsOfTrack(one).includes(phrase.on));
+        live.current.bringIntoSight([wet ? phraseLies(wet, track, song ? timebase(song).ticksPerBar : tb.ticksPerBar) : phrase.lies!]);
+        showLane.current(phrase.on);
+    }), [tb.ticksPerBar]);
     const { timeRange } = viewport.selection;
     /** The lanes the chosen time is in, first and last of each stretch of them. */
     const rangeLanes = trackIds.reduce<[number, number][]>((runs, id, at) => {

@@ -5,7 +5,7 @@
 
 import { beforeEach, describe, expect, it } from 'vitest';
 import { emptySong } from '../emptySong';
-import { PHRASE_GAP_MS, phraseEdit, phraseWindow, shownPhrase, useInk, wetPhrases, type InkPlace } from '../ink';
+import { PHRASE_GAP_MS, phraseEdit, phraseLies, phraseWindow, shownPhrase, useInk, wetPhrases, type InkPlace } from '../ink';
 import type { Arrangement, ArrangementClip } from '../types';
 import { applyVerbs, type Verb } from '../verbs';
 
@@ -78,7 +78,7 @@ describe('a phrase', () => {
 
     it('is another one after undo, so that redo loses nothing', () => {
         strike(60, 0);
-        setKept(phrases()[0]!.id, true, ['n1']);
+        setKept(phrases()[0]!.id, true, { made: ['n1'] });
         setKept(phrases()[0]!.id, false);
         strike(64, 200);
         expect(phrases().map((phrase) => phrase.notes.map((note) => note.pitch))).toEqual([[60], [64]]);
@@ -157,6 +157,7 @@ describe('where a phrase stands', () => {
         const phrase = phrases()[0]!;
         expect(phraseWindow(phrase, { clips: [clip(0, BAR), clip(BAR, 1000)] }, BAR).from).toBe(2 * BAR);
         expect(phraseWindow(phrase, { clips: [clip(2 * BAR, BAR)] }, BAR).from).toBe(0);
+        expect(phraseLies(phrase, { clips: [clip(0, 2 * BAR)] }, BAR)[0]).toBe(2 * BAR);
     });
 
     it('is where it was heard, played along: the bars round it, cut to the room there is', () => {
@@ -164,6 +165,8 @@ describe('where a phrase stands', () => {
         const phrase = phrases()[0]!;
         expect(phraseWindow(phrase, undefined, BAR)).toEqual({ from: BAR, to: 2 * BAR, notesAt: BAR + 1000 });
         expect(phraseWindow(phrase, { clips: [clip(0, BAR + 500), clip(BAR + 3000, BAR)] }, BAR)).toEqual({ from: BAR + 500, to: BAR + 3000, notesAt: BAR + 1000 });
+        // The clip begins with its bar, what was played where it was heard.
+        expect(phraseLies(phrase, undefined, BAR)).toEqual([BAR + 1000, BAR + 1960]);
     });
 });
 

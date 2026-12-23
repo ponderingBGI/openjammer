@@ -53,6 +53,8 @@ export interface Phrase {
     kept?: boolean;
     /** The notes or the clip it was made there, also while undo has taken them out. */
     made?: readonly string[];
+    /** From where to where in the song it went. */
+    lies?: readonly [from: number, to: number];
     /** Wiped away by hand. */
     wiped?: boolean;
 }
@@ -90,7 +92,7 @@ interface InkState {
     /** Look at the phrase before (-1) or after (1) the one shown. */
     look: (on: string, by: -1 | 1) => void;
     wipe: (id: number) => void;
-    setKept: (id: number, kept: boolean, made?: readonly string[]) => void;
+    setKept: (id: number, kept: boolean, how?: Pick<Phrase, 'made' | 'lies'>) => void;
     clear: () => void;
 }
 
@@ -175,7 +177,7 @@ export const useInk = create<InkState>((set) => ({
         return next ? { looked: { ...state.looked, [on]: next.id } } : {};
     }),
     wipe: (id) => set((state) => ({ phrases: state.phrases.map((phrase) => (phrase.id === id ? { ...phrase, wiped: true } : phrase)) })),
-    setKept: (id, kept, made) => set((state) => ({ phrases: state.phrases.map((phrase) => (phrase.id === id ? { ...phrase, keeping: false, kept, made: made ?? phrase.made } : phrase)) })),
+    setKept: (id, kept, how) => set((state) => ({ phrases: state.phrases.map((phrase) => (phrase.id === id ? { ...phrase, keeping: false, kept, ...how } : phrase)) })),
     clear: () => set({ phrases: [], looked: {}, pedals: {} }),
 }));
 
@@ -274,6 +276,12 @@ export function phraseWindow(phrase: Phrase, track: Pick<ArrangementTrack, 'clip
     return { from, to: Math.max(...found.map((landing) => landing.to)), notesAt: phrase.along || phrase.inside ? phrase.startTick : from };
 }
 
+/** From where to where what was played is heard once it is kept: the phrase itself, not the clip it makes or joins. */
+export function phraseLies(phrase: Phrase, track: Pick<ArrangementTrack, 'clips'> | undefined, ticksPerBar: number, at = phrase.startedAt): [from: number, to: number] {
+    const { notesAt } = phraseWindow(phrase, track, ticksPerBar, at);
+    return [notesAt, notesAt + phraseTicks(phrase, at)];
+}
+
 /** The phrase in the song on `trackId`, one step of undo. */
 export function phraseEdit(arrangement: Arrangement, trackId: string, phrase: Phrase, ticksPerBar: number, at: number, mintId: (prefix: string) => string): OpResult {
     const track = arrangement.tracks.find((item) => (item.id ?? item.ref) === trackId);
@@ -329,7 +337,7 @@ async function keepSound(phrase: Phrase, take: Take, on: string | OpenLane | und
         return { trackIds: [trackId], verbs };
     }, from, [{ file, name, lead: take.lead, layer: track ? heardLayer(track, from, to) : 0 }]);
     if (clipIds.length) {
-        setKept(phrase.id, true, clipIds);
+        setKept(phrase.id, true, { made: clipIds, lies: [from, to] });
         return;
     }
     turned(phrase.id, { keeping: false });
@@ -345,19 +353,21 @@ export function keepPhrase(phrase: Phrase, on: string | OpenLane | undefined): v
     }
     const { mintId } = useArrangementStore.getState();
     const { song, trackId, verbs } = laneTrack(on, mintId);
-    const made = phraseEdit(song, trackId, phrase, timebase(song).ticksPerBar, performance.now(), mintId);
+    const [{ ticksPerBar }, now] = [timebase(song), performance.now()];
+    const made = phraseEdit(song, trackId, phrase, ticksPerBar, now, mintId);
     if (!made.selectedNoteIds) return;
+    const lies = phraseLies(phrase, song.tracks.find((track) => (track.id ?? track.ref) === trackId), ticksPerBar, now);
     useArrangementStore.getState().apply([{ kind: 'compound', verbs: [...verbs, ...made.verbs] }]);
-    useInk.getState().setKept(phrase.id, true, made.selectedNoteIds);
+    useInk.getState().setKept(phrase.id, true, { made: made.selectedNoteIds, lies });
 }
 
-/** Keep what was played last, wherever it belongs. Whether there was something to keep. */
-export function keepLatest(): boolean {
+/** Keep what was played last, wherever it belongs, if it went on after `since`. Whether there was something to keep. */
+export function keepLatest(since = -Infinity): boolean {
     const state = useInk.getState();
     const last = state.phrases.at(-1);
     const phrase = last && shownPhrase(state, last.on);
     const on = phrase && laneOf(phrase.on);
-    if (!phrase || !on) return false;
+    if (!phrase || !on || (!isDown(phrase) && phrase.startedAt + endOf(phrase) / phrase.ticksPerMs < since)) return false;
     keepPhrase(phrase, on);
     return true;
 }

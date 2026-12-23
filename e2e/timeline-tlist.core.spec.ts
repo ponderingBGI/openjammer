@@ -899,6 +899,36 @@ test.describe('W6-E2E §8 — feedback (core)', () => {
         await expect(ink.locator('i')).toHaveCount(3);
         expect(errors).toEqual([]);
     });
+
+    test('T32c — what is played goes behind what is there, and is seen there, played and kept', async ({ page }) => {
+        const strike = async (key: string) => { await page.keyboard.down(key); await page.waitForTimeout(80); await page.keyboard.up(key); };
+        await bootCore(page, { project: 'example' });
+        const ink = page.getByTestId('ink');
+        await keyboardOn(page);
+        await strike('z');
+        await ink.getByRole('button', { name: /^Keep/ }).click();
+        // The lane is full for longer than the view shows.
+        const bars = 24;
+        await clips(page).first().click();
+        for (let made = 1; made < bars; made++) {
+            await page.keyboard.press('Control+d');
+            await expect.poll(() => clipCount(page)).toBe(made + 1);
+        }
+        await focusArrangement(page);
+        await page.keyboard.press('Home');
+        await expect(clips(page).first()).toBeInViewport();
+
+        await keyboardOn(page);
+        await strike('c');
+        await expect(ink).toBeInViewport();
+        await page.keyboard.press('Home');
+        await expect(ink).not.toBeInViewport();
+        await page.keyboard.press('Enter');
+        await expect.poll(() => clipCount(page)).toBe(bars + 1);
+        const { id, startTick } = (await flatClips(page)).at(-1)!;
+        expect(startTick).toBe(bars * 3840);
+        await expect(page.locator(`[data-clip-id="${id}"]`)).toBeInViewport();
+    });
 });
 
 // ─────────────────────────────────────────────────────────────────────────────
