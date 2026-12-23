@@ -382,6 +382,8 @@ export class CoreSession {
     private readonly editing = new Map<string, number>();
     /** How many {@link edit} calls are under way. */
     private edits = 0;
+    /** The work that has its turn, and all that waits for one ({@link inTurn}). */
+    private turn: Promise<void> | null = null;
     /** `left-out` lines heard since the last `scanned`. */
     private leftOut: Array<{ file: string; why: string }> = [];
 
@@ -957,6 +959,21 @@ export class CoreSession {
         } finally {
             if (--this.edits === 0) this.emit('settled');
         }
+    }
+
+    /**
+     * Read the patch, write lines for it and {@link edit}, with no other such
+     * work of this page in between: an edit is many lines, and one written for
+     * a patch that another edit is half way through changing is refused, or
+     * leaves two halves. At once when nobody has the turn, else in order.
+     */
+    inTurn<T>(work: () => Promise<T>): Promise<T> {
+        const done = this.turn ? this.turn.then(work) : work();
+        const over = done.then(() => {}, () => {}).then(() => {
+            if (this.turn === over) this.turn = null;
+        });
+        this.turn = over;
+        return done;
     }
 
     private async editLines(lines: readonly string[], taken: ((line: string, undo: string[]) => void) | undefined, options: EditOptions): Promise<CoreEditResult> {

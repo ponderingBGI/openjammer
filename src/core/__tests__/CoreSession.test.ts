@@ -228,6 +228,26 @@ describe('CoreSession', () => {
         expect(settled).toHaveBeenCalledTimes(2);
     });
 
+    it('lets one edit be read, written and answered before the next is written', async () => {
+        const engine = new FakeEngine();
+        const session = new CoreSession({ url: 'ws://x', word: 'secret', socket: engine.open });
+        await session.connect();
+        const door = engine.doors[0]!;
+        door.heard.length = 0;
+        const turn = (rate: number) => session.inTurn(async () => {
+            door.heard.push(`written ${rate}`);
+            return session.edit([`set lfo.rate ${rate}`, `set lfo.depth ${rate}`]);
+        });
+        const first = turn(2);
+        // Nobody had the turn: it is on its way already.
+        expect(door.heard).toEqual(['written 2', 'set lfo.rate 2']);
+        const failed = session.inTurn(() => Promise.reject(new Error('no')));
+        const last = turn(3);
+        await expect(failed).rejects.toThrow('no');
+        expect([(await first).ok, (await last).ok]).toEqual([true, true]);
+        expect(door.heard).toEqual(['written 2', 'set lfo.rate 2', 'set lfo.depth 2', 'written 3', 'set lfo.rate 3', 'set lfo.depth 3']);
+    });
+
     it('takes back what was asked for ahead of a refused line, and asks for nothing after it', async () => {
         const engine = new FakeEngine();
         engine.refuse.add('set out.audio 1');

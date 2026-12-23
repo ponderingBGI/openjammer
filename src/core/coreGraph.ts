@@ -59,7 +59,7 @@ import { attachCoreRemote } from './coreRemote';
 import { OLD_TYPES_AS_PANEL, OLD_TYPES_WITHOUT_KIND } from './faces';
 import { useCoreLibraryPanel } from './coreLibraryPanel';
 import { goesOnAWire, kindActions } from './kindActions';
-import { attachKeyboardInHand } from './keyboardInHand';
+import { attachKeyboardInHand, handedOn } from './keyboardInHand';
 import { playsAtOnce } from './playsAtOnce';
 import { instrumentActions } from './kindWords';
 import { corePortName } from './nodeKeys';
@@ -796,15 +796,16 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
             while (queue.length) {
                 const item = queue[0]!;
                 item.started = true;
-                const asked = item.each || item.history ? item.build() : tidied(item.build());
-                item.lines = asked;
-                const result: CoreEditResult = item.each
-                    ? await editEach(item, asked, item.each)
-                    : asked.length
-                      ? await session.edit(asked, (line, undo) => taken(item, line, undo), { together: item.together })
-                      : item.nowhere?.()
-                        ? { ok: false, undo: [], reasons: [item.nowhere()!] }
-                        : { ok: true, undo: [], reasons: [] };
+                let asked: string[] = [];
+                const result = await session.inTurn(async (): Promise<CoreEditResult> => {
+                    if (detached) return { ok: true, undo: [], reasons: [] };
+                    asked = item.each || item.history ? item.build() : tidied(item.build());
+                    item.lines = asked;
+                    if (item.each) return editEach(item, asked, item.each);
+                    if (asked.length) return session.edit(asked, (line, undo) => taken(item, line, undo), { together: item.together });
+                    const nowhere = item.nowhere?.();
+                    return nowhere ? { ok: false, undo: [], reasons: [nowhere] } : { ok: true, undo: [], reasons: [] };
+                });
                 if (detached) return;
                 // An import keeps the lines the engine took.
                 const lines = item.lines ?? asked;
@@ -1237,7 +1238,7 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
             lines.push(...dropLeadLines(model(), session.insides, kind, (side, port, lead) =>
                 gone.has(splitRef(lead)[0]) || leads.some((l) => l.side === side && l.port === port && (side === 'out' || l.lead === lead))));
         }
-        return [...lines, ...scopedLines(level.kind, keepPlaces(level, deleteLines(level.model, nodes, wires)))];
+        return [...lines, ...scopedLines(level.kind, keepPlaces(level, handedOn(level.model, deleteLines(level.model, nodes, wires))))];
     };
 
     /** Store ids grouped by the holder they are inside. */
@@ -1463,8 +1464,8 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
             const panel = nodes.find((id) => isPanel(splitStoreId(id).local));
             if (panel) refuse(`This ${splitStoreId(panel).local === PANEL_IN ? 'inputs' : 'outputs'} panel cannot be removed.`, panel);
             store.setState({ selectedNodeIds: new Set(), selectedConnectionIds: new Set() });
-            // A track goes with its card: the song takes both out.
-            const tracks = takeOutTracks(nodes);
+            // A track goes with its card, of a sound or of the instrument it plays: the song takes both out.
+            const tracks = takeOutTracks(session.patch, nodes);
             const nodesBy = byHolder(nodes.filter((id) => !tracks.has(id)));
             const cablesBy = byHolder(inputs);
             const holders = new Set([...nodesBy.keys(), ...cablesBy.keys()]);

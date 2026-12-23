@@ -54,6 +54,7 @@ import type { Arrangement, ArrangementClip, ArrangementTrack, AudioSource, Autom
 import type { CoreAnswer, CoreSession } from './CoreSession';
 import { cloneDoc, EDIT_LINES_AHEAD, emptyDoc, formatNumber, parseConst, quoteText, songOpGroups, splitRef, type CoreConst, type CoreDoc, type CoreNode, type Kind } from './protocol';
 import { backstage, isSoundTrack, TRACK_KIND } from './backstage';
+import { handedOn } from './keyboardInHand';
 import { cardsAt } from '../utils/canvasInSight';
 import { BELOW, BESIDE, freePlace, type CardBox } from '../utils/spawnPlacement';
 import { showWhole } from '../components/Canvas/showWhole';
@@ -879,17 +880,23 @@ export function instrumentLines(patch: CoreDoc, layout: CoreDoc, tracks: Readonl
     return lines.length ? [...lines, ...cardPlaces(after, layout, made, INSTRUMENT_CARD)] : [];
 }
 
-/** The patch ops that take the track nodes `gone` out, those of `withTheirs` with the instrument made for them, unless a keyboard plays it too. */
-export function takenOutLines(patch: CoreDoc, layout: CoreDoc, gone: readonly string[], withTheirs: readonly string[] = []): string[] {
+/**
+ * The patch ops that take the track nodes `gone` out, those of `withTheirs`
+ * with the instrument made for them, unless a keyboard plays it too, and
+ * those of `withCards` with the instrument whose card went.
+ */
+export function takenOutLines(patch: CoreDoc, layout: CoreDoc, gone: readonly string[], withTheirs: readonly string[] = [], withCards: ReadonlySet<string> = new Set()): string[] {
     const lines = idleTransportLines(patch, layout, new Set(gone));
     let after = patch;
     for (const node of gone) {
-        const played = withTheirs.includes(node) && !after.wires.has(`${node}.input`) ? [...after.wires].filter(([, from]) => from === `${node}.notes`).map(([to]) => `del ${splitRef(to)[0]}`) : [];
+        const goes = withCards.has(node) || (withTheirs.includes(node) && !after.wires.has(`${node}.input`));
+        const theirs = goes ? new Set([...after.wires].flatMap(([to, from]) => (from === `${node}.notes` ? [splitRef(to)[0]] : []))) : [];
+        const played = [...theirs].flatMap((id) => [`del ${id}`, ...(withCards.has(node) && layout.nodes.has(id) ? [`layout del ${id}`] : [])]);
         const one = [...played, ...untrackLines(patchAfter(after, played), node)];
         after = patchAfter(after, one);
         lines.push(...one);
     }
-    return lines;
+    return [...lines, ...tidyLines(patch, lines)];
 }
 
 /** The room the card of an instrument made for a track takes: the widest is the kit's, the tallest the voice's. */
@@ -943,11 +950,35 @@ function recordCardLines(session: CoreSession, node: string, on: boolean): strin
 const trackOf = (track: ArrangementTrack) => track.id ?? track.ref;
 const songTracks = (cards: readonly string[]) => (useArrangementStore.getState().arrangement?.tracks ?? []).filter((track) => cards.includes(songId(trackOf(track))));
 
-/** Take the tracks of the song that `cards` are of out of it, each with its card: one step of undo. Returns the cards that were. */
-export function takeOutTracks(cards: readonly string[]): Set<string> {
-    const tracks = songTracks(cards);
+/** The tracks that go with the instrument they play, as its card was taken off the canvas: a redo takes both out again. */
+const goWithTheirs = new Set<string>();
+
+/** What the track node `track` plays, where it plays notes and no sound of its own. */
+function playedOnly(patch: CoreDoc, track: string): string[] {
+    const wires = [...patch.wires];
+    if (wires.some(([, from]) => from === `${track}.audio`)) return [];
+    return wires.flatMap(([to, from]) => (from === `${track}.notes` ? [splitRef(to)[0]] : []));
+}
+
+/**
+ * Take the tracks of the song that `cards` are of out of it, each with its
+ * card: one step of undo. The card of an instrument is its track's when that
+ * plays nothing else. Returns the cards that were.
+ */
+export function takeOutTracks(patch: CoreDoc, cards: readonly string[]): Set<string> {
+    const nodes = new Set(cards);
+    const taken = new Set<string>();
+    const tracks = (useArrangementStore.getState().arrangement?.tracks ?? []).filter((track) => {
+        const node = songId(trackOf(track));
+        const played = playedOnly(patch, node);
+        const withTheirs = played.length > 0 && played.every((id) => nodes.has(id));
+        if (withTheirs) goWithTheirs.add(node);
+        const own = nodes.has(node) ? [node] : withTheirs ? played : [];
+        for (const card of own) taken.add(card);
+        return own.length > 0;
+    });
     if (tracks.length) useArrangementStore.getState().apply(tracks.map((track) => ({ kind: 'removeTrack', trackId: trackOf(track) })));
-    return new Set(tracks.map((track) => songId(trackOf(track))));
+    return taken;
 }
 
 /** Another track for each track of the song that `cards` are of, with the same clips: one step of undo. */
@@ -1261,7 +1292,7 @@ export function attachCoreSong(session: CoreSession, passOver?: (line: string, u
     const patchEdit = (lines: string[] | (() => string[]), then?: (back: string[]) => void) => {
         if (Array.isArray(lines) && !lines.length) return;
         const at = edits.queue();
-        queue = queue.then(async () => {
+        queue = queue.then(() => session.inTurn(async () => {
             if (disposed) return;
             const ops = typeof lines === 'function' ? lines() : lines;
             if (!ops.length) {
@@ -1275,7 +1306,7 @@ export function attachCoreSong(session: CoreSession, passOver?: (line: string, u
             if (disposed) return;
             if (why) useArrangementStore.setState({ transportError: why });
             else then?.(result.undo);
-        });
+        }));
     };
 
     /**
@@ -1329,7 +1360,7 @@ export function attachCoreSong(session: CoreSession, passOver?: (line: string, u
         const withTheirs = left.filter((track) => track.voice).map((track) => songId(trackOf(track), names));
         if (gone.length) {
             for (const id of gone) asked.delete(id);
-            patchEdit(() => takenOutLines(session.patch, session.layout, gone, withTheirs), (back) => {
+            patchEdit(() => handedOn(session, takenOutLines(session.patch, session.layout, gone, withTheirs, goWithTheirs)), (back) => {
                 for (const id of gone) wasThere.set(id, { with: gone, lines: back });
             });
         }
@@ -1654,10 +1685,11 @@ export function attachCoreSong(session: CoreSession, passOver?: (line: string, u
                 // otherwise queued when the ops are next followed, would come
                 // after the take began.
                 for (const node of [...armWhenMade.keys()]) {
-                    const ops = armMade(node);
-                    if (!ops.length) continue;
-                    const armed = await session.edit(ops, undefined, { ahead: EDIT_LINES_AHEAD });
-                    if (!armed.ok && !disposed) useArrangementStore.setState({ transportError: `The patch refused: ${armed.reasons.join('; ')}` });
+                    const armed = await session.inTurn(async () => {
+                        const ops = armMade(node);
+                        return ops.length ? session.edit(ops, undefined, { ahead: EDIT_LINES_AHEAD }) : null;
+                    });
+                    if (armed && !armed.ok && !disposed) useArrangementStore.setState({ transportError: `The patch refused: ${armed.reasons.join('; ')}` });
                 }
                 if (cancelled()) return;
                 const node = transportNode();

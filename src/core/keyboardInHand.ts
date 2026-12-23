@@ -15,6 +15,7 @@ import { useGraphStore } from '../store/graphStore';
 import { useTrackLaneViewStore } from '../store/trackLaneViewStore';
 import { TRACK_KIND } from './backstage';
 import { joinOf } from './cables';
+import { patchAfter } from './joins';
 import type { CoreGraphBinding } from './coreGraph';
 import type { CoreSession } from './CoreSession';
 import { songId } from './coreSongNotes';
@@ -81,6 +82,22 @@ export function handLines(model: CoreModel, player: string, instrument: string, 
     const left = new Set([head, ...(model.patch.nodes.get(head)?.kind === TRACK_KIND ? playedBy(model, head) : [])]);
     const gone = [...model.patch.wires].flatMap(([to, from]) => (splitRef(from)[0] === player && left.has(splitRef(to)[0]) ? [`unwire ${to}`] : []));
     return [...gone, ...mine];
+}
+
+/**
+ * `lines` with the keyboard handed on, where they take away the last thing it
+ * plays: to the instrument that came in last of those that stay.
+ */
+export function handedOn(model: CoreModel, lines: readonly string[]): string[] {
+    const player = lines.length ? playerOf(model) : undefined;
+    if (!player) return [...lines];
+    const after = { ...model, patch: patchAfter(model.patch, lines) };
+    const plays = ({ patch }: CoreModel) => [...patch.wires.values()].some((from) => splitRef(from)[0] === player);
+    // A cable pulled out leaves its instrument: that is what was asked for.
+    const lost = [...model.patch.nodes.keys()].some((node) => !after.patch.nodes.has(node) && isInstrument(kindOf(model, node)));
+    if (!lost || !after.patch.nodes.has(player) || !plays(model) || plays(after)) return [...lines];
+    const next = [...after.patch.nodes.keys()].filter((node) => isInstrument(kindOf(after, node))).at(-1);
+    return next ? [...lines, ...handLines(after, player, next, true)] : [...lines];
 }
 
 /** The instrument that was just chosen: by its card alone, or by its track alone. */

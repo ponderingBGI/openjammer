@@ -3,7 +3,7 @@
 import { describe, expect, it } from 'vitest';
 import shipped from './fixtures/kinds.json';
 import { patchAfter } from '../joins';
-import { handLines, isInstrument, playerOf } from '../keyboardInHand';
+import { handedOn, handLines, isInstrument, playerOf } from '../keyboardInHand';
 import { docFromLines, type Kind } from '../protocol';
 
 const KINDS = new Map((shipped as Kind[]).map((kind) => [kind.id, kind]));
@@ -38,5 +38,11 @@ describe('the keyboard in hand', () => {
         const wheel = ['node filter audio.filter', 'wire keys.mod -> filter.cutoff'];
         expect(handLines(model(SONG, wheel), 'keys', 'synth').join()).not.toContain('filter');
         expect(playerOf(model(SONG, ['node pads midi.in', 'wire pads.notes -> synth.notes']))).toBeUndefined();
+    });
+
+    it('is handed on when what it plays is taken away, and stays loose when only its cable is', () => {
+        expect(handedOn(model(SONG), ['del bass'])).toEqual(['del bass', 'wire keys.notes -> lane.input', 'wire keys.bend -> synth.bend', 'wire keys.sustain -> synth.sustain']);
+        for (const lines of [['unwire bass.notes'], ['del out'], ['del keys'], []]) expect(handedOn(model(SONG), lines)).toEqual(lines);
+        expect(handedOn(model(['node keys keys.in', 'node bass audio.voice', 'wire keys.notes -> bass.notes']), ['del bass'])).toEqual(['del bass']);
     });
 });

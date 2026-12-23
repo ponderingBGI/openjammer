@@ -14,7 +14,7 @@ import { normalizeArrangement } from '../../song/normalize';
 import { buildTempoMap, tickToSample } from '../../song/tempoMap';
 import type { Arrangement, MidiSource } from '../../song/types';
 import { trackParamsRevision } from '../../song/automation';
-import type { CoreAnswer, CoreSession } from '../CoreSession';
+import { CoreSession, type CoreAnswer } from '../CoreSession';
 import { attachCoreSong, songBeingRead } from '../coreSong';
 import { EditLog, songEditsSent } from '../coreSongQueue';
 import { EDIT_LINES_AHEAD, SONG_OPS_MOST, applyOp, docFromLines, emptyDoc, parseOp, songOpsRequest, splitSongOps, type CoreDoc, type Kind } from '../protocol';
@@ -71,6 +71,9 @@ class HeldSession {
     /** Patch edits asked, each as its ops, and how. */
     edits: string[][] = [];
     editOptions: Array<{ together?: boolean; ahead?: number } | undefined> = [];
+
+    protected turn: Promise<void> | null = null;
+    inTurn = CoreSession.prototype.inTurn;
 
     /** The engine takes each op of the edit, and tells everyone, before it answers. */
     async edit(lines: string[], _taken?: unknown, options?: { together?: boolean; ahead?: number }): Promise<{ ok: boolean; undo: string[]; reasons: string[] }> {

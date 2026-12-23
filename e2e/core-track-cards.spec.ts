@@ -120,6 +120,47 @@ test('taken off the canvas a sound leaves the song too, and undo brings it back 
     await expect.poll(() => cabled(page)).toEqual(before);
 });
 
+test('an instrument taken off the canvas leaves the song with its track, and the keys play the one that stays', async ({ page }) => {
+    await bootCore(page, { project: 'example' });
+    const add = async (words: string) => {
+        await page.keyboard.press('ControlOrMeta+k');
+        await page.keyboard.type(words);
+        await expect(page.getByRole('option').first()).toContainText(/bass/i);
+        await page.keyboard.press('Enter');
+    };
+    const keep = async (lane: number) => {
+        await page.keyboard.press('KeyZ', { delay: 150 });
+        await page.keyboard.press('KeyC', { delay: 150 });
+        await page.keyboard.press('Enter');
+        await expect(page.locator('.arrangement-lane').nth(lane).locator('.arrangement-clip')).toHaveCount(1);
+    };
+    await keep(0);
+    const bass = page.locator('[data-canvas-node-root]').filter({ hasText: 'Bass' });
+    await add('bass');
+    await expect(bass).toBeVisible();
+    await keep(1);
+    // The lane is there at once, the cables of its track a moment later.
+    await expect.poll(async () => (await cabled(page)).some((wire) => /^track-\S+\.notes -> voice\.notes$/.test(wire))).toBe(true);
+    const made = await cabled(page);
+    const cards = page.locator('[data-canvas-node-root]');
+    await expect(cards).toHaveCount(4);
+
+    const gone = async () => {
+        await expect(lanes(page)).toHaveCount(1);
+        await expect(cards).toHaveCount(3);
+        await expect.poll(async () => (await cabled(page)).filter((wire) => wire.startsWith('keys.notes'))).toEqual(['keys.notes -> track-1.input']);
+    };
+    await bass.locator('.oj-node__header').click();
+    await page.keyboard.press('Delete');
+    await gone();
+    await page.keyboard.press('ControlOrMeta+z');
+    await expect(bass).toBeVisible();
+    await expect(lanes(page)).toHaveCount(2);
+    await expect.poll(() => cabled(page)).toEqual(made);
+    await page.keyboard.press('ControlOrMeta+Shift+z');
+    await gone();
+});
+
 test('the parts of a MIDI file come with their instruments, are heard, and go and come back as one step', async ({ page }) => {
     await bootCore(page, { project: 'example' });
     const before = await cabled(page);
