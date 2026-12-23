@@ -19,7 +19,7 @@ import { AskPebble } from './AskPebble';
 import { AskTrace } from './AskTrace';
 import { commandNamed, pickCommand } from './commands';
 import { useCommandSources } from './useCommandSources';
-import { canvasBox, middleOf, nodeOnScreen, onCanvas, pebbleBox, wholeCanvas } from './onScreen';
+import { canvasBox, cardsOnScreen, middleOf, nodeOnScreen, onCanvas, pebbleBox, wholeCanvas } from './onScreen';
 import type { OpenAsk } from './openAsk';
 import { useFollowsDock } from '../Dock/dockMotion';
 import { useAgentWork } from './useAgentWork';
@@ -45,6 +45,8 @@ const EDGE = 16;
 const BESIDE = 12;
 /** The room the field may still grow into below. */
 const GROWS = 250;
+/** The room it needs under or over a node: as tall as it is with the sign-in in it. */
+const ROOM = 200;
 const ABOVE_PEBBLE = 52;
 /** The string of an agent from outside, among those of the asks. */
 const AGENT = -1;
@@ -62,14 +64,20 @@ function within(x: number, y: number, width: number): { x: number; y: number } {
     };
 }
 
-/** Under the node, or beside it, or over it: wherever there is room, never on it. */
-function besideNode(node: DOMRect, width: number, height: number): { x: number; y: number } {
+/** Under the node, over it or beside it, never on it: where it lies on no other card, and best where it may still grow. */
+function besideNode(id: string, node: DOMRect, width: number, height: number): { x: number; y: number } {
     const canvas = canvasBox();
-    const x = within(node.left, 0, width).x;
-    if (node.bottom + BESIDE + GROWS < canvas.y + canvas.height) return { x, y: node.bottom + BESIDE };
-    if (node.right + BESIDE + width < canvas.x + canvas.width) return { x: node.right + BESIDE, y: within(0, node.top, width).y };
-    if (node.left - BESIDE - width > canvas.x) return { x: node.left - BESIDE - width, y: within(0, node.top, width).y };
-    return { x, y: Math.max(canvas.y + EDGE, node.top - BESIDE - height) };
+    const cards = cardsOnScreen(id);
+    const { x } = within(node.left, 0, width);
+    const { y } = within(0, node.top, width);
+    const sides = [
+        { x, y: node.bottom + BESIDE, room: canvas.y + canvas.height - node.bottom - BESIDE },
+        { x, y: node.top - BESIDE - height, room: node.top - BESIDE - canvas.y },
+        { x: node.right + BESIDE, y, room: node.right + BESIDE + width <= canvas.x + canvas.width ? ROOM : 0 },
+        { x: node.left - BESIDE - width, y, room: node.left - BESIDE - width >= canvas.x ? ROOM : 0 },
+    ].filter(({ room }) => room >= height);
+    const free = sides.filter((side) => !cards.some((card) => side.x < card.right && card.left < side.x + width && side.y < card.bottom && card.top < side.y + height));
+    return free.find(({ room }) => room >= ROOM) ?? free[0] ?? sides[0] ?? { x, y: Math.max(canvas.y + EDGE, node.top - BESIDE - height) };
 }
 
 export function AskHost() {
@@ -111,7 +119,7 @@ export function AskHost() {
         const place: FieldPlace['place'] = ({ width, height }) => {
             const box = node ? nodeOnScreen(node) : null;
             // Its string comes to lie under the pointer.
-            return box ? besideNode(box, width, height) : within(at.x - 28, at.y - 24, width);
+            return box ? besideNode(node!, box, width, height) : within(at.x - 28, at.y - 24, width);
         };
         setOpen({
             id: ++openings.current,

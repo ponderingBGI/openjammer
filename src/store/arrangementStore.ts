@@ -1,5 +1,5 @@
 // src/store/arrangementStore.ts — the runtime single source of truth for the ONE
-// song timeline. A human GUI drag, the in-app Pi agent, and a headless agent all
+// song timeline. A human GUI drag, the assistant, and a headless agent all
 // drive THIS store through the same reversible `Verb`s (src/song/verbs.ts), and one
 // command-log gives them one Ctrl+Z. The store never plays the song itself — the
 // song's transport driver does (the core) — it holds the authoring document,

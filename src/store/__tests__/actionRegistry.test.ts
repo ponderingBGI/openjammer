@@ -24,7 +24,6 @@ import {
     type ActionCtx,
     type Command,
 } from '../commandRegistry';
-import { BROWSER_CAPABILITIES, DESKTOP_CAPABILITIES } from '../../engine/capabilities';
 
 /** A bare palette ctx with the given target kinds (no real selection needed). */
 function ctx(
@@ -32,7 +31,6 @@ function ctx(
     overrides: Partial<ActionCtx> = {},
 ): ActionCtx {
     return {
-        caps: DESKTOP_CAPABILITIES,
         targetKinds,
         selectedIds: [],
         point: undefined,
@@ -127,19 +125,14 @@ describe('actionRegistry (M2)', () => {
             registerAll([
                 makeAction('on', { enabled: () => true }),
                 makeAction('off', { enabled: () => false }),
-                makeAction('agent', {
-                    enabled: (c) => c.caps.agent !== 'none',
-                }),
+                makeAction('chosen', { enabled: (c) => c.selectedIds.length > 0 }),
             ]);
 
-            const desktop = queryActions(ctx(['global']), { surface: 'palette' });
-            expect(desktop.map((a) => a.id).sort()).toEqual(['agent', 'on']);
+            const none = queryActions(ctx(['global']), { surface: 'palette' });
+            expect(none.map((a) => a.id)).toEqual(['on']);
 
-            const browser = queryActions(
-                ctx(['global'], { caps: BROWSER_CAPABILITIES }),
-                { surface: 'palette' },
-            );
-            expect(browser.map((a) => a.id).sort()).toEqual(['on']);
+            const one = queryActions(ctx(['global'], { selectedIds: ['n'] }), { surface: 'palette' });
+            expect(one.map((a) => a.id).sort()).toEqual(['chosen', 'on']);
         });
 
         it('filters by surface (menu actions excluded from palette unless opted in)', () => {

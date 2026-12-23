@@ -10,9 +10,8 @@
  * This is the seam the repo-wide `console.*` sweep (the L4 logging design)
  * lands onto, routing call sites through this facade instead of raw `console.*`.
  *
- * Severity is one of "Trace" | "Debug" | "Info" | "Warn" | "Error". The helpers
- * below (`logDebug`/`logInfo`/`logWarn`/`logError`) and the `logger(scope)`
- * factory are thin sugar over the one {@link log} entry point.
+ * Severity is one of "Trace" | "Debug" | "Info" | "Warn" | "Error". `logError`
+ * and the `logger(scope)` factory are thin sugar over the one {@link log} entry point.
  */
 
 import type { Severity } from '../core/wire';
@@ -76,16 +75,6 @@ export function log(level: Severity, scope: string, message: string, fields?: Lo
     } else {
         ORIGINAL_CONSOLE[method](prefix, message);
     }
-}
-
-/** Append an `Info` entry. */
-export function logInfo(scope: string, message: string, fields?: LogFields): void {
-    log('Info', scope, message, fields);
-}
-
-/** Append a `Warn` entry. */
-export function logWarn(scope: string, message: string, fields?: LogFields): void {
-    log('Warn', scope, message, fields);
 }
 
 /** Append an `Error` entry. */

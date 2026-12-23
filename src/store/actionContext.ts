@@ -1,30 +1,19 @@
 /**
- * Action context (M2) — the SINGLE reader of the capability seam + selection.
+ * What an {@link Action} is offered and run against: what is chosen, and where
+ * the person points. {@link buildPaletteCtx} is for the canvas as a whole,
+ * {@link buildMenuCtx} for a point on it or one of its nodes.
  *
- * Every surface that runs {@link Action}s needs an {@link ActionCtx}: the
- * platform capability ceiling plus the "what is currently targeted" snapshot.
- * This module owns BOTH surface builders. It is the only place that reads
- * `platformCapabilities()` together with `useGraphStore` selection, so
- * the rest of the surfaces stay declarative:
- *  - {@link buildPaletteCtx} — Ctrl/Cmd+K (no canvas point).
- *  - {@link buildMenuCtx} — the right-click context menu (M4): carries the
- *    clicked canvas `point` and, when right-clicking a node, that `node`.
- *
- * IMPORTANT (mutation discipline): the `node` / `selectedIds` captured here are a
- * DISPLAY / `enabled`-gating snapshot. Action `run(ctx)` handlers must RE-READ
- * `useGraphStore.getState()` by id before mutating — never mutate the snapshot.
+ * `node` and `selectedIds` are for showing and for `enabled` only: a `run`
+ * reads the store again before it changes anything.
  */
 
-import { platformCapabilities } from '../engine/capabilities';
 import { useGraphStore } from './graphStore';
 import type { ActionCtx, TargetKind } from './commandRegistry';
 import type { Position, GraphNode } from '../engine/types';
 
 /**
- * Build the palette's {@link ActionCtx} from the live capability seam + current
- * graph selection.
+ * Build the palette's {@link ActionCtx} from the current graph selection.
  *
- * - `caps` ← `platformCapabilities()` (the ONE seam).
  * - `targetKinds` always includes `'global'` and `'selection'`; when EXACTLY one
  *   node is selected it also includes `'node'` and sets `node`.
  * - `selectedIds` ← the current selection (registration/insertion order of the
@@ -32,7 +21,6 @@ import type { Position, GraphNode } from '../engine/types';
  * - `point` is undefined: the palette has no canvas point.
  */
 export function buildPaletteCtx(): ActionCtx {
-    const caps = platformCapabilities();
     const graph = useGraphStore.getState();
     const selectedIds = Array.from(graph.selectedNodeIds);
 
@@ -48,7 +36,6 @@ export function buildPaletteCtx(): ActionCtx {
     }
 
     return {
-        caps,
         targetKinds,
         selectedIds,
         node,
@@ -57,10 +44,9 @@ export function buildPaletteCtx(): ActionCtx {
 }
 
 /**
- * Build the context menu's {@link ActionCtx} from the live capability seam + the
+ * Build the context menu's {@link ActionCtx} from the
  * clicked canvas point (and the right-clicked node, when one is given).
  *
- * - `caps` ← `platformCapabilities()` (the same ONE seam as the palette).
  * - `targetKinds` always includes `'global'`, `'canvasPoint'` and `'selection'`;
  *   when `opts.node` is given it ALSO includes `'node'` and sets `node`. (Port /
  *   connection right-click targets are a FUTURE milestone — intentionally absent.)
@@ -71,7 +57,6 @@ export function buildPaletteCtx(): ActionCtx {
  * RE-READ `useGraphStore.getState()` by id before mutating.
  */
 export function buildMenuCtx(opts: { point: Position; node?: GraphNode }): ActionCtx {
-    const caps = platformCapabilities();
     const graph = useGraphStore.getState();
     const selectedIds = Array.from(graph.selectedNodeIds);
 
@@ -84,7 +69,6 @@ export function buildMenuCtx(opts: { point: Position; node?: GraphNode }): Actio
     }
 
     return {
-        caps,
         targetKinds,
         selectedIds,
         node,

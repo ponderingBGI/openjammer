@@ -1,239 +1,98 @@
 /**
- * Canvas Navigation Store - Manages hierarchical canvas navigation
- *
- * Simplified to track just "which node's children are we viewing?"
- * - currentViewNodeId = null → viewing root level nodes
- * - currentViewNodeId = "node-123" → viewing children of that node
- *
- * Navigation uses the flat structure with parentId references to traverse.
+ * Which level of the canvas is in view: the patch itself (null), or the inside
+ * of one of its nodes. Every level keeps its own view. How it looks to go from
+ * one to the other is `components/Canvas/flight.ts`, which listens to this.
  */
 
 import { create } from 'zustand';
 import type { GraphNode, Position } from '../engine/types';
-import { useGraphStore, getNodeDimensions } from './graphStore';
+import { getNodeDimensions, useGraphStore } from './graphStore';
 import { useCanvasStore } from './canvasStore';
 
-// Root view state (stored separately since root has no parent node)
-interface RootViewState {
+export interface LevelView {
     pan: Position;
     zoom: number;
 }
 
 interface CanvasNavigationState {
-    // The single source of truth: which node's children are we viewing?
-    // null = viewing root level, otherwise = viewing inside that node
     currentViewNodeId: string | null;
+    /** The view each level was left with, the patch's own under null. */
+    views: Map<string | null, LevelView>;
 
-    // Root level viewport state (since root has no node to store it)
-    rootViewState: RootViewState | null;
-    viewStates: Map<string, RootViewState>;
-
-    // Actions
+    /** Show the inside of this node, or the patch itself (null), however far away it is. */
+    goToLevel: (nodeId: string | null) => void;
     enterNode: (nodeId: string) => void;
     exitToParent: () => void;
     exitToRoot: () => void;
+    /** The nodes gone into, from the patch down to the level in view. */
+    getCurrentPath: () => GraphNode[];
+}
 
-    // Helper getters (derived from flat structure)
-    getCurrentPath: () => GraphNode[];  // Path from root to current view
-    getCurrentDepth: () => number;       // How deep we are (0 = root)
+/** The nodes that hold `nodeId`, outermost first, itself last. */
+export function pathTo(nodeId: string | null): GraphNode[] {
+    const { nodes } = useGraphStore.getState();
+    const path: GraphNode[] = [];
+    let at = nodeId;
+    while (at !== null) {
+        const node = nodes.get(at);
+        if (!node || path.includes(node)) break;
+        path.unshift(node);
+        at = node.parentId ?? null;
+    }
+    return path;
+}
+
+/** Everything on a level nobody has looked at yet, in view. */
+function fitFresh(nodeId: string | null): void {
+    const canvas = useCanvasStore.getState();
+    const { width, height } = canvas.canvasRect;
+    const nodes = useGraphStore.getState().getNodesAtLevel(nodeId);
+    if (nodes.length === 0) {
+        useCanvasStore.setState({ pan: { x: width / 2, y: height / 2 }, zoom: 1 });
+        return;
+    }
+    const left = Math.min(...nodes.map((node) => node.position.x));
+    const top = Math.min(...nodes.map((node) => node.position.y));
+    const right = Math.max(...nodes.map((node) => node.position.x + getNodeDimensions(node).width));
+    const bottom = Math.max(...nodes.map((node) => node.position.y + getNodeDimensions(node).height));
+    canvas.fitToNodes({
+        x: left, y: top, width: right - left, height: bottom - top, centerX: (left + right) / 2, centerY: (top + bottom) / 2,
+    }, width, height);
 }
 
 export const useCanvasNavigationStore = create<CanvasNavigationState>((set, get) => ({
     currentViewNodeId: null,
-    rootViewState: null,
-    viewStates: new Map(),
+    views: new Map(),
 
-    // Enter a node's internal view
-    enterNode: (nodeId: string) => {
-        const graphStore = useGraphStore.getState();
-        const canvasStore = useCanvasStore.getState();
-        const state = get();
-
-        // Get the target node
-        const targetNode = graphStore.nodes.get(nodeId);
-        if (!targetNode) {
+    goToLevel: (nodeId) => {
+        const { currentViewNodeId: from, views } = get();
+        if (nodeId === from) return;
+        const graph = useGraphStore.getState();
+        if (nodeId !== null && !graph.nodes.has(nodeId)) {
             console.error('Cannot enter node: node not found', nodeId);
             return;
         }
-
-        // Clear selection when changing levels
-        graphStore.clearSelection();
-
-        // Save current viewport state
-        if (state.currentViewNodeId === null) {
-            // Currently at root - save to rootViewState
-            set({
-                rootViewState: {
-                    pan: { ...canvasStore.pan },
-                    zoom: canvasStore.zoom
-                }
-            });
-        } else {
-            const viewStates = new Map(state.viewStates);
-            viewStates.set(state.currentViewNodeId, { pan: { ...canvasStore.pan }, zoom: canvasStore.zoom });
-            set({ viewStates });
+        graph.clearSelection();
+        const kept = new Map(views);
+        if (from === null || graph.nodes.has(from)) {
+            const { pan, zoom } = useCanvasStore.getState();
+            kept.set(from, { pan: { ...pan }, zoom });
         }
-
-        // Update current view to the target node
-        set({ currentViewNodeId: nodeId });
-
-        // Restore or initialize viewport for the new view
-        const targetViewState = get().viewStates.get(nodeId);
-        if (targetViewState) {
-            // Restore previously saved viewport
-            canvasStore.setPan(targetViewState.pan);
-            canvasStore.setZoom(targetViewState.zoom);
-        } else {
-            // First time entering - auto-center on children
-            const children = graphStore.getNodeChildren(nodeId);
-            if (children.length > 0) {
-                // Calculate bounds of child nodes
-                let minX = Infinity, minY = Infinity;
-                let maxX = -Infinity, maxY = -Infinity;
-
-                children.forEach(node => {
-                    const dims = getNodeDimensions(node);
-                    minX = Math.min(minX, node.position.x);
-                    minY = Math.min(minY, node.position.y);
-                    maxX = Math.max(maxX, node.position.x + dims.width);
-                    maxY = Math.max(maxY, node.position.y + dims.height);
-                });
-
-                const bounds = {
-                    x: minX,
-                    y: minY,
-                    width: maxX - minX,
-                    height: maxY - minY,
-                    centerX: (minX + maxX) / 2,
-                    centerY: (minY + maxY) / 2
-                };
-
-                canvasStore.fitToNodes(bounds, canvasStore.canvasRect.width, canvasStore.canvasRect.height);
-            } else {
-                // No children - center on origin
-                canvasStore.setPan({ x: canvasStore.canvasRect.width / 2, y: canvasStore.canvasRect.height / 2 });
-                canvasStore.setZoom(1);
-            }
-        }
+        // The level first, then its view: what listens to the level can still read the view being left.
+        set({ currentViewNodeId: nodeId, views: kept });
+        const view = kept.get(nodeId);
+        if (view) useCanvasStore.setState({ pan: view.pan, zoom: view.zoom });
+        else fitFresh(nodeId);
     },
 
-    // Go back up one level (exit current node, view parent's siblings)
+    enterNode: (nodeId) => get().goToLevel(nodeId),
+
     exitToParent: () => {
-        const graphStore = useGraphStore.getState();
-        const canvasStore = useCanvasStore.getState();
-        const state = get();
-
-        // Already at root - nothing to do
-        if (state.currentViewNodeId === null) return;
-
-        // Get current node
-        const currentNode = graphStore.nodes.get(state.currentViewNodeId);
-        if (!currentNode) {
-            // Node not found (deleted?) - gracefully reset to root without calling exitToRoot
-            // (which would try to save viewport to the missing node)
-            console.warn('exitToParent: current node not found, resetting to root');
-            graphStore.clearSelection();
-            set({ currentViewNodeId: null });
-            // Restore root viewport if available
-            if (state.rootViewState) {
-                canvasStore.setPan(state.rootViewState.pan);
-                canvasStore.setZoom(state.rootViewState.zoom);
-            }
-            return;
-        }
-
-        // Clear selection when changing levels
-        graphStore.clearSelection();
-
-        const viewStates = new Map(state.viewStates);
-        viewStates.set(currentNode.id, { pan: { ...canvasStore.pan }, zoom: canvasStore.zoom });
-        set({ viewStates });
-
-        // Move up to parent's view
-        const parentId = currentNode.parentId;
-        set({ currentViewNodeId: parentId });
-
-        // Restore parent's viewport
-        if (parentId === null) {
-            // Going back to root
-            if (state.rootViewState) {
-                canvasStore.setPan(state.rootViewState.pan);
-                canvasStore.setZoom(state.rootViewState.zoom);
-            }
-        } else {
-            // Going back to another node
-            const parentViewState = viewStates.get(parentId);
-            if (parentViewState) {
-                canvasStore.setPan(parentViewState.pan);
-                canvasStore.setZoom(parentViewState.zoom);
-            }
-        }
+        const at = get().currentViewNodeId;
+        if (at !== null) get().goToLevel(useGraphStore.getState().nodes.get(at)?.parentId ?? null);
     },
 
-    // Reset directly to root canvas
-    exitToRoot: () => {
-        const graphStore = useGraphStore.getState();
-        const canvasStore = useCanvasStore.getState();
-        const state = get();
+    exitToRoot: () => get().goToLevel(null),
 
-        // Already at root
-        if (state.currentViewNodeId === null) return;
-
-        const viewStates = new Map(state.viewStates);
-        viewStates.set(state.currentViewNodeId, { pan: { ...canvasStore.pan }, zoom: canvasStore.zoom });
-        set({ viewStates });
-
-        // Clear selection
-        graphStore.clearSelection();
-
-        // Reset to root
-        set({ currentViewNodeId: null });
-
-        // Restore root viewport
-        if (state.rootViewState) {
-            canvasStore.setPan(state.rootViewState.pan);
-            canvasStore.setZoom(state.rootViewState.zoom);
-        }
-    },
-
-    // Get the path from root to current view
-    getCurrentPath: () => {
-        const graphStore = useGraphStore.getState();
-        const state = get();
-
-        if (state.currentViewNodeId === null) return [];
-
-        const path: GraphNode[] = [];
-        let currentId: string | null = state.currentViewNodeId;
-
-        // Walk up the parent chain
-        while (currentId !== null) {
-            const node = graphStore.nodes.get(currentId);
-            if (!node) break;
-            path.unshift(node);  // Add to front
-            currentId = node.parentId;
-        }
-
-        return path;
-    },
-
-    // Get current depth (0 = root)
-    getCurrentDepth: () => {
-        const graphStore = useGraphStore.getState();
-        const state = get();
-
-        if (state.currentViewNodeId === null) return 0;
-
-        let depth = 1;
-        let currentId: string | null = state.currentViewNodeId;
-
-        while (currentId !== null) {
-            const node = graphStore.nodes.get(currentId);
-            if (!node?.parentId) break;
-            currentId = node.parentId;
-            depth++;
-        }
-
-        return depth;
-    }
+    getCurrentPath: () => pathTo(get().currentViewNodeId),
 }));

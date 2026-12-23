@@ -106,7 +106,6 @@ describe.skipIf(!enabled || process.platform !== 'linux' || skipWithoutOj())('th
             cwd: root,
             env: {
                 ...process.env,
-                OJ_DEV_SKIP_PI: '1',
                 OPENJAMMER_CORE_DEVICE: 'null',
                 XDG_DATA_HOME: join(dir, 'data'),
                 XDG_CONFIG_HOME: join(dir, 'config'),
@@ -166,7 +165,6 @@ describe.skipIf(!enabled || process.platform !== 'linux' || skipWithoutOj())('th
             cwd: root,
             env: {
                 ...process.env,
-                OJ_DEV_SKIP_PI: '1',
                 OPENJAMMER_CORE_DEVICE: 'null',
                 // A new person: their own home, so Documents is theirs.
                 HOME: home,
