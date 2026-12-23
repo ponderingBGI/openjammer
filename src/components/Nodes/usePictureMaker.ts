@@ -217,7 +217,7 @@ export function usePictureMaker({ node, kind, generator, visible, side = CARD_SI
     const exactSet = exactSize(generator, data).some((side) => side > 0);
     const shape = chosenShape ?? engineShape;
     // No shapes for a workflow of the person's own that takes no size: they would change nothing.
-    const canShape = takesShape(kind, generator, data);
+    const canShape = takesShape(generator);
 
     // ---- allowed: a worker kind runs once the person allowed it
     const engine = useCoreRuntime((s) => s.engine);
@@ -490,7 +490,7 @@ export function usePictureMaker({ node, kind, generator, visible, side = CARD_SI
     }, [yeses, notAllowed, kind.id, nodeId, words]);
 
     const kinds = useCoreRuntime((s) => s.binding?.session.kinds);
-    const generators = useMemo(() => generatorKinds(kinds?.values() ?? []), [kinds]);
+    const generators = useMemo(() => generatorKinds(kinds?.values() ?? [], kind.id), [kinds, kind.id]);
     const swap = (to: string) => {
         if (!binding || !nodeId) return;
         void run(async () => {

@@ -20,6 +20,8 @@ struct State {
     past: Value,
     /// Whether a job never ends.
     slow: bool,
+    /// Nodes it has beside the usual ones.
+    more: Value,
 }
 
 #[derive(Clone)]
@@ -84,9 +86,18 @@ impl Comfy {
             state.asked.push((path.to_string(), body.to_vec()));
         }
         match path {
+            "/" => (
+                200,
+                b"<html><head><title>ComfyUI</title></head></html>".to_vec(),
+            ),
             "/system_stats" => json(json!({ "system": { "comfyui_version": "0.50.0" } })),
             "/queue" => json(json!({ "queue_running": [], "queue_pending": [] })),
-            "/object_info" => json(classes()),
+            "/object_info" => {
+                let mut all = classes();
+                let more = state.more.as_object().cloned().unwrap_or_default();
+                all.as_object_mut().unwrap().extend(more);
+                json(all)
+            }
             "/upload/image" => json(json!({ "name": "x.png" })),
             "/prompt" => {
                 let sent: Value = serde_json::from_slice(body).unwrap();
@@ -200,6 +211,12 @@ fn classes() -> Value {
     })
 }
 
+fn words_node(words: &str) -> Value {
+    json!({ "id": 3, "type": "Words", "mode": 0, "pos": [0, 0], "inputs": [],
+        "outputs": [{ "name": "CONDITIONING", "type": "CONDITIONING", "links": [1] }],
+        "widgets_values": [words] })
+}
+
 fn fox(words: &str) -> Value {
     let node = |id: i64, class: &str, inputs: Value, values: Value| {
         json!({ "id": id, "type": class, "mode": 0, "pos": [0, 0], "inputs": inputs,
@@ -207,7 +224,7 @@ fn fox(words: &str) -> Value {
     };
     json!({
         "nodes": [
-            node(3, "Words", json!([]), json!([words])),
+            words_node(words),
             node(7, "LoadImage", json!([]), json!(["mine.png", "image"])),
             node(4, "Sampler", json!([
                 { "name": "positive", "type": "CONDITIONING", "link": 1 },
@@ -504,4 +521,256 @@ fn a_patch_keeps_the_workflows_it_uses() {
     assert_eq!(found(&kinds)["comfyui"]["title"], "Fox");
     assert_eq!(found(&kinds)["comfyui"]["sockets"]["words"], "prompt");
     assert_eq!(found(&kinds)["comfyui"]["file"], Value::Null);
+}
+
+/// Ask the gate, as a browser would: the whole answer.
+fn knock(at: &str, path: &str, more: &str) -> String {
+    let mut to = TcpStream::connect(at).unwrap();
+    to.set_read_timeout(Some(Duration::from_secs(20))).unwrap();
+    let host = match more.contains("Host: ") {
+        true => String::new(),
+        false => format!("Host: {at}\r\n"),
+    };
+    write!(to, "GET {path} HTTP/1.1\r\n{host}{more}\r\n").unwrap();
+    let mut said = Vec::new();
+    let _ = to.read_to_end(&mut said);
+    String::from_utf8_lossy(&said).into_owned()
+}
+
+#[test]
+fn the_gate_shows_comfyui_to_our_page_and_to_no_other() {
+    let (folder, comfy) = (Folder::new("gate"), Comfy::start());
+    folder.scan(&comfy);
+    let server = oj::comfy::server::Server::at(&format!("http://127.0.0.1:{}", comfy.port));
+    // A workflow that came with a patch is given as well.
+    let beside = folder.0.join("kinds");
+    std::fs::create_dir_all(beside.join("comfy.theirs")).unwrap();
+    std::fs::write(beside.join("comfy.theirs/workflow.json"), "{\"theirs\":1}").unwrap();
+    let kinds = vec![beside, folder.index()];
+    let gate = oj::comfy::gate::Gate::open(server.unwrap(), "word", kinds).unwrap();
+    let at = gate.address().strip_prefix("http://").unwrap();
+    let at = at.strip_suffix("/word/").unwrap();
+
+    // Its page, with our script in it, said to be one that ours may show.
+    let framed = "Sec-Fetch-Site: cross-site\r\nSec-Fetch-Mode: navigate\r\n";
+    let page = knock(at, "/word/", framed);
+    assert!(page.starts_with("HTTP/1.1 200"), "{page}");
+    assert!(page.contains("<head><script src=\"./openjammer-inside.js\"></script><title>"));
+    assert!(page.contains("Cross-Origin-Embedder-Policy: credentialless\r\n"));
+    assert!(page.contains("Cross-Origin-Resource-Policy: cross-origin\r\n"));
+    assert!(knock(at, "/word/openjammer-inside.js", "").contains("Comfy.SaveWorkflow"));
+
+    // What the page asks goes to the server, and only the page is shown elsewhere.
+    let own = "Sec-Fetch-Site: same-origin\r\nSec-Fetch-Mode: cors\r\n";
+    let stats = knock(at, "/word/system_stats", own);
+    assert!(stats.contains("0.50.0"), "{stats}");
+    assert!(!stats.contains("Cross-Origin-Resource-Policy"), "{stats}");
+
+    // The workflow of a kind, and nothing beside it.
+    let kind = knock(at, "/word/openjammer-workflow/comfy.soften", own);
+    assert!(kind.contains("LoadImage"), "{kind}");
+    assert!(knock(at, "/word/openjammer-workflow/comfy.theirs", own).contains("theirs"));
+    for path in ["comfy.nothing", "comfy...", "../comfy.soften", "keys.in"] {
+        let said = knock(at, &format!("/word/openjammer-workflow/{path}"), own);
+        assert!(said.starts_with("HTTP/1.1 404"), "{path}: {said}");
+    }
+
+    // Without the word, by another name, or from another site: nothing is here.
+    let elsewhere = "Sec-Fetch-Site: cross-site\r\nSec-Fetch-Mode: cors\r\n";
+    for (path, more) in [
+        ("/", ""),
+        ("/system_stats", ""),
+        ("/other/system_stats", own),
+        ("/word/system_stats", elsewhere),
+        ("/word/system_stats", "Host: evil.example\r\n"),
+    ] {
+        let said = knock(at, path, more);
+        assert!(said.starts_with("HTTP/1.1 404"), "{path} {more}: {said}");
+        assert!(!said.contains("0.50.0") && !said.contains("ComfyUI"));
+    }
+
+    // It hears how a job goes, over the one connection that stays open.
+    let mut ears = TcpStream::connect(at).unwrap();
+    ears.set_read_timeout(Some(Duration::from_secs(20)))
+        .unwrap();
+    write!(
+        ears,
+        "GET /word/ws?clientId=job HTTP/1.1\r\nHost: {at}\r\nConnection: Upgrade\r\n\
+         Upgrade: websocket\r\nSec-WebSocket-Version: 13\r\n\
+         Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n"
+    )
+    .unwrap();
+    let mut asks = TcpStream::connect(at).unwrap();
+    let job = r#"{"prompt_id":"job"}"#;
+    write!(
+        asks,
+        "POST /word/prompt HTTP/1.1\r\nHost: {at}\r\nContent-Length: {}\r\n\r\n{job}",
+        job.len()
+    )
+    .unwrap();
+    let mut heard = Vec::new();
+    let _ = ears.read_to_end(&mut heard);
+    let heard = String::from_utf8_lossy(&heard);
+    assert!(heard.starts_with("HTTP/1.1 101"), "{heard}");
+    assert!(heard.contains("s3pPLMBiTxaQ9kYGzzhZRbK+xOo="), "{heard}");
+    assert!(heard.contains("execution_start"), "{heard}");
+}
+
+#[test]
+fn a_workflow_that_is_dropped_is_a_kind_beside_the_patch() {
+    let (comfy, here) = (Comfy::start(), Folder::new("drop"));
+    comfy.save("Fox.json", fox("a fox"));
+    here.scan(&comfy);
+    let song = here.0.join("song.oj");
+    std::fs::write(&song, "node show picture.out\n").unwrap();
+    let add = |name: &str, workflow: &Value| {
+        let file = here.0.join(name);
+        std::fs::write(&file, workflow.to_string()).unwrap();
+        let out = here.run(&comfy, &["workflow", "add", "song.oj", name]);
+        let said = String::from_utf8(out.stdout).unwrap();
+        match out.status.success() {
+            true => Ok(said.lines().next().unwrap().to_string()),
+            false => Err(String::from_utf8(out.stderr).unwrap()),
+        }
+    };
+    let kinds = || -> Vec<Value> {
+        let out = here.run(&comfy, &["kinds", "song.oj", "--json"]);
+        serde_json::from_slice(&out.stdout).unwrap()
+    };
+    let kind = |id: &str| kinds().into_iter().find(|k| k["id"] == id).unwrap();
+
+    // One the person has in ComfyUI already is that one, whatever the file is called.
+    assert_eq!(
+        add("Copy.json", &fox("a fox")).unwrap(),
+        "workflow comfy.fox"
+    );
+    assert!(!here.0.join("kinds").exists());
+
+    // Another of that name is told apart from it.
+    let theirs = add("Fox.json", &fox("a hen")).unwrap();
+    assert!(theirs.starts_with("workflow comfy.fox-"), "{theirs}");
+    assert_eq!(add("Fox.json", &fox("a hen")).unwrap(), theirs);
+    let theirs = kind(theirs.strip_prefix("workflow ").unwrap());
+    assert_eq!(theirs["in"][0]["default"], "a hen");
+    assert_eq!(theirs["allowed"], true);
+    assert_eq!(theirs["comfyui"]["title"], "Fox");
+    assert_eq!(theirs["comfyui"]["file"], Value::Null);
+    assert_eq!(
+        theirs["comfyui"]["choices"]["kind"],
+        json!(["euler", "heun"])
+    );
+
+    // Exported for the API is as good, and what ComfyUI lacks for it is said.
+    let exported = json!({
+        "1": { "class_type": "LoadImage", "inputs": { "image": "mine.png" } },
+        "2": { "class_type": "Dream", "inputs": { "image": ["1", 0] } },
+        "3": { "class_type": "SaveImage", "inputs": { "images": ["2", 0], "filename_prefix": "x" } },
+    });
+    assert_eq!(
+        add("Dreamy one.json", &exported).unwrap(),
+        "workflow comfy.dreamy-one"
+    );
+    let dream = kind("comfy.dreamy-one");
+    assert_eq!(dream["comfyui"]["missing"], json!(["Dream"]));
+    assert_eq!(dream["out"][0]["name"], "picture");
+
+    // What is no workflow, or gives nothing, is refused and leaves nothing.
+    assert!(add("a.json", &json!({ "some": "thing" }))
+        .unwrap_err()
+        .contains("not a ComfyUI workflow"));
+    assert!(add("b.json", &json!([1]))
+        .unwrap_err()
+        .contains("not a ComfyUI workflow"));
+    let silent = json!({ "1": { "class_type": "LoadImage", "inputs": { "image": "mine.png" } } });
+    assert!(add("c.json", &silent)
+        .unwrap_err()
+        .contains("saves nothing"));
+    assert_eq!(std::fs::read_dir(here.0.join("kinds")).unwrap().count(), 2);
+
+    // Nothing was sent to run, or saved in ComfyUI.
+    assert!(comfy.state.lock().unwrap().asked.is_empty());
+}
+
+#[test]
+fn a_served_patch_takes_a_workflow_and_learns_when_nothing_is_missing_any_more() {
+    let (comfy, here) = (Comfy::start(), Folder::new("served"));
+    std::fs::write(here.0.join("song.oj"), "node show picture.out\n").unwrap();
+    let on = here.run(&comfy, &["addon", "add", "comfyui"]);
+    assert!(
+        on.status.success(),
+        "{}",
+        String::from_utf8_lossy(&on.stderr)
+    );
+    struct Ends(std::process::Child);
+    impl Drop for Ends {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+    let mut serve = here.oj(&comfy, &["serve", "song.oj"]);
+    let serve = serve.stdout(Stdio::null()).stderr(Stdio::null());
+    let _served = Ends(serve.spawn().unwrap());
+    let tell = |line: &str| {
+        let out = here.run(&comfy, &["tell", "song.oj", line]);
+        let said = String::from_utf8_lossy(&out.stdout).into_owned();
+        (
+            out.status.success(),
+            said + &String::from_utf8_lossy(&out.stderr),
+        )
+    };
+    let until = |what: &str, is: &dyn Fn() -> bool| {
+        let end = Instant::now() + Duration::from_secs(20);
+        while !is() {
+            assert!(Instant::now() < end, "never came: {what}");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    };
+    until("the engine", &|| tell("patch").0);
+
+    let bytes = fox("a hen").to_string();
+    let hex = oj::hash::hex(&oj::hash::of(bytes.as_bytes()));
+    std::fs::create_dir_all(here.0.join("song.oj.blobs")).unwrap();
+    std::fs::write(here.0.join("song.oj.blobs").join(&hex), &bytes).unwrap();
+    assert!(!tell(&format!("workflow add {}", "0".repeat(64))).0);
+    assert!(!tell("workflow add ../../etc/passwd").0);
+    let (ok, said) = tell(&format!("workflow add {hex} My hen.json"));
+    assert!(ok && said.contains("workflow comfy.my-hen\n"), "{said}");
+    // Its node is taken at once, and may run when it is pressed.
+    let (ok, said) = tell("node gen comfy.my-hen");
+    assert!(ok, "{said}");
+    let known = |id: &str| -> Value {
+        let said = tell("kinds").1;
+        let line = said
+            .lines()
+            .find(|l| l.contains(&format!("\"id\":\"{id}\"")));
+        let line = line.unwrap_or_default().trim().trim_start_matches("kind ");
+        serde_json::from_str(line.trim_end_matches(',')).unwrap_or_default()
+    };
+    assert_eq!(
+        known("comfy.my-hen")["allowed"],
+        true,
+        "{}",
+        known("comfy.my-hen")
+    );
+    assert_eq!(known("comfy.my-hen")["comfyui"]["title"], "My hen");
+
+    // One that lacks a node says so for as long as it does. Here it comes in
+    // together with a change of what is saved, which is looked at at once.
+    let bytes = fox("a cow").to_string().replace("\"Words\"", "\"Poem\"");
+    let hex = oj::hash::hex(&oj::hash::of(bytes.as_bytes()));
+    std::fs::write(here.0.join("song.oj.blobs").join(&hex), &bytes).unwrap();
+    let (ok, said) = tell(&format!("workflow add {hex} Cow"));
+    assert!(ok && said.contains("workflow comfy.cow\n"), "{said}");
+    assert_eq!(known("comfy.cow")["comfyui"]["missing"], json!(["Poem"]));
+    comfy.state.lock().unwrap().more = json!({ "Poem": classes()["Words"] });
+    comfy.save("Other.json", fox("another"));
+    until("nothing is missing", &|| {
+        known("comfy.cow")["comfyui"]["missing"] == json!([])
+    });
+    // What it could not be known to have is there now, and it may still run.
+    until("it is made anew", &|| {
+        known("comfy.cow")["in"][0]["default"] == "a cow"
+    });
+    assert_eq!(known("comfy.cow")["allowed"], true);
 }

@@ -47,8 +47,8 @@
 //!   reads and changes the patch a kind of the project is made of (see
 //!   [`crate::group`]).
 //! - `workflow add <hash> [<name>]` makes the ComfyUI workflow a client
-//!   kept beside the patch (`keep`) one of the copy of `picture.comfyui`
-//!   beside the patch ([`crate::comfyui`]): never a path, never a run.
+//!   kept beside the patch (`keep`) a kind there, and says which
+//!   ([`crate::comfy::add`]): never a path, never a run.
 //! - `stop` ends the service and `bye` ends the conversation.
 //!
 //! To every client the engine says `op <op>` for each op it took from anyone,
@@ -610,6 +610,9 @@ enum Said {
     LiveKept(u64, String, bool, Result<(), String>),
     /// A scan for plugins that a client asked for is done.
     Scanned(Result<crate::plugins::Scanned, String>),
+    /// A ComfyUI workflow was made a kind, or could not be: for which client,
+    /// which ask, and the kind or why not.
+    Workflow(u64, u64, Result<String, String>),
     /// The person's ComfyUI was found at this address, or is not there.
     ComfyUi(Option<String>),
     /// A problem found off the engine's thread, to say to every client as
@@ -803,6 +806,8 @@ enum Wait {
     Live(u64),
     /// `addon ...`, answered once it is written down, or could not be.
     Addon(u64),
+    /// `workflow add ...`, answered once it is a kind, or cannot be one.
+    Workflow(u64),
     /// `editor-open <node>` (true) or `editor-close <node>`, answered once
     /// the plugin that runs as this instance has done it, or could not.
     Editor(u32, bool),
@@ -1022,6 +1027,8 @@ struct Service {
     scanning: bool,
     /// Where the person's ComfyUI is, while it is there.
     comfyui: Option<String>,
+    /// The way into its page, once a client asked for it.
+    gate: Option<crate::comfy::gate::Gate>,
     /// When the kinds were last read here rather than by the thread that
     /// looks at the files: a library that thread began to read before then
     /// is older, and is not taken.
@@ -1107,6 +1114,8 @@ struct Service {
     known_addons: KnownAddons,
     addon_asks: Option<Sender<AddonAsk>>,
     addon_asked: u64,
+    /// How many workflows were given to be made kinds.
+    workflows_asked: u64,
     /// The `audio.out` nodes heard on a sound device of their own, and
     /// those devices (see [`crate::side`]).
     sides: crate::side::Sides,
@@ -1416,6 +1425,7 @@ pub fn serve(
     sandbox.keep_news = true;
     let mut player = Player::with_sandbox(program, &loaded.library, sample_rate, sandbox)
         .map_err(|e| vec![e])?;
+    player.sandbox.compile_ahead(loaded.library.clone());
     player.sandbox.results.open(false);
     // A node's earlier results lie beside the patch: going back to one is
     // answered from there when the shared folder does not hold it.
@@ -1519,7 +1529,7 @@ pub fn serve(
         fingerprint(&kinds::roots(Some(path), &options.kinds)),
         tx.clone(),
     );
-    look_at_comfyui(known_addons.clone(), tx.clone());
+    look_at_comfyui(path.clone(), known_addons.clone(), tx.clone());
     let allowed_at = Instant::now();
     let allowed = loaded.library.allowed_workers();
     // Built here once, so that the first `kinds` answer says already which
@@ -1597,8 +1607,10 @@ pub fn serve(
         live_asked: 0,
         known_addons,
         comfyui: None,
+        gate: None,
         addon_asks: None,
         addon_asked: 0,
+        workflows_asked: 0,
         sides: crate::side::Sides::new(sample_rate),
         listed_outputs: Vec::new(),
         routes_writes: None,
@@ -2075,12 +2087,13 @@ const LOOK_AT_COMFYUI: [Duration; 2] = [Duration::from_secs(2), Duration::from_s
 /// While ComfyUI is among the person's add-ons, keep the kinds of its
 /// workflows as they are there, from a thread of its own. The kinds are
 /// written to their index, which [`look_at_files`] watches like any other.
-fn look_at_comfyui(known_addons: KnownAddons, tx: Sender<Said>) {
+fn look_at_comfyui(patch: PathBuf, known_addons: KnownAddons, tx: Sender<Said>) {
     let Some(index) = crate::comfy::index_dir() else {
         return;
     };
     std::thread::spawn(move || {
-        let mut scanner = crate::comfy::scan::Scanner::new(index);
+        let mut scanner =
+            crate::comfy::scan::Scanner::new(index, patch.parent().map(|dir| dir.join("kinds")));
         let mut was: Option<String> = None;
         loop {
             let on = {
@@ -3170,6 +3183,25 @@ impl Service {
     /// Where the person's ComfyUI is, as clients read it.
     fn comfyui_line(&self) -> String {
         format!("comfyui {}", self.comfyui.as_deref().unwrap_or("away"))
+    }
+
+    /// The address of ComfyUI's own page, for a client to show
+    /// ([`crate::comfy::gate`]).
+    fn comfyui_page(&mut self) -> Result<Vec<String>, Vec<String>> {
+        let Some(at) = &self.comfyui else {
+            return Err(vec!["ComfyUI is not open".to_string()]);
+        };
+        if self.gate.is_none() {
+            let server = crate::comfy::server::Server::at(at).map_err(|e| vec![e])?;
+            // A patch that came from somebody else brings its workflows along.
+            let beside = self.own_kinds().ok();
+            let kinds = beside.into_iter().chain(crate::comfy::index_dir());
+            let gate = crate::comfy::gate::Gate::open(server, &secret(), kinds.collect())
+                .map_err(|e| vec![format!("the way into ComfyUI could not be opened: {e}")])?;
+            self.gate = Some(gate);
+        }
+        let gate = self.gate.as_ref().map_or("", |gate| gate.address());
+        Ok(vec![format!("comfyui-page {gate}")])
     }
 
     /// Look for plugins on this computer on a thread of its own, as `oj
@@ -4644,7 +4676,7 @@ impl Service {
                 Wait::Editor(..) => refusal(vec![format!(
                     "whether the editor opened or closed is not said here: {why}"
                 )]),
-                Wait::Live(_) | Wait::Addon(_) => vec![
+                Wait::Live(_) | Wait::Addon(_) | Wait::Workflow(_) => vec![
                     format!("why whether it was written down is not said here: {why}"),
                     "refused".to_string(),
                 ],
@@ -4905,6 +4937,11 @@ impl Service {
             Said::Addons(now) => self.take_addons(now),
             Said::ComfyUi(at) => {
                 self.comfyui = at;
+                if let (Some(gate), Some(at)) = (&self.gate, &self.comfyui) {
+                    if let Ok(server) = crate::comfy::server::Server::at(at) {
+                        gate.lead_to(server);
+                    }
+                }
                 self.tell_all(&self.comfyui_line());
             }
             Said::AddonDone(client, id, done) => {
@@ -4916,6 +4953,10 @@ impl Service {
                     Err(why) => refusal(vec![why]),
                 };
                 self.answer_wait(client, |w| *w == Wait::Addon(id), lines);
+            }
+            Said::Workflow(client, id, added) => {
+                let lines = self.workflow_added(added);
+                self.answer_wait(client, |w| *w == Wait::Workflow(id), lines);
             }
             Said::Fetched(client, id, answer) => {
                 let lines = match answer {
@@ -5282,63 +5323,65 @@ impl Service {
         Ok(vec![format!("keeping {hex}")])
     }
 
-    /// `workflow add <hash> [<stem>]`: the ComfyUI workflow whose bytes a
-    /// client kept beside the patch (`keep`, then `blob` pieces) becomes one
-    /// of the copy of `picture.comfyui` in the kinds folder beside the
-    /// patch, made from the shipped kind when it is not there
-    /// ([`crate::comfyui::add`]). The answer is its name, the names it says
-    /// and what a person should know of it:
+    /// `workflow add <hash> [<name>]`: the ComfyUI workflow whose bytes a
+    /// client kept beside the patch (`keep`, then `blob` pieces) becomes a
+    /// kind in the kinds folder beside the patch ([`crate::comfy::add`]). It
+    /// is read on a thread of its own, as ComfyUI is asked what it has; its
+    /// client is answered then ([`Core::workflow_added`]).
     ///
-    /// ```text
-    /// workflow <name>
-    /// workflow binds <name> ...
-    /// workflow note "<text>"
-    /// ```
-    ///
-    /// Only bytes are taken, never a path. Nothing is sent, pressed or
-    /// allowed: the copy is a version of the kind the person has not
-    /// allowed, so its nodes run once they allow it. The kinds are read
-    /// again before the answer, so a node of it added right after is
-    /// checked against the copy; every client is told `kinds changed`.
-    fn add_workflow(&mut self, hex: &str, stem: &str) -> Result<Vec<String>, Vec<String>> {
+    /// Only bytes are taken, never a path. Nothing is sent or pressed.
+    fn add_workflow(&mut self, client: u64, hex: &str, name: &str) -> Result<(), Vec<String>> {
         let hash = crate::hash::parse_hex(hex)
             .ok_or_else(|| vec![format!("'{hex}' is not a hash: 64 small hex digits")])?;
         let file = self.store.own.join(hex);
-        let small =
-            std::fs::metadata(&file).is_ok_and(|m| m.len() <= crate::comfyui::MOST_BYTES as u64);
-        let bytes = small.then(|| std::fs::read(&file).ok()).flatten();
-        let Some(bytes) = bytes.filter(|b| crate::hash::of(b) == hash) else {
-            return Err(vec![if small {
-                format!("the bytes of {hex} are not beside the patch: keep them first")
-            } else {
-                format!(
-                    "this file is too large for a workflow ({} MB at most), or not kept",
-                    crate::comfyui::MOST_BYTES >> 20
-                )
-            }]);
-        };
         let kinds = self.own_kinds()?;
-        let shipped = kinds::shipped_root().join(crate::comfyui::KIND);
-        let added = crate::comfyui::add(&kinds, &shipped, stem, &bytes).map_err(|e| vec![e])?;
+        self.workflows_asked += 1;
+        let (id, name, back) = (self.workflows_asked, name.to_string(), self.back.clone());
+        std::thread::Builder::new()
+            .name("oj workflow".into())
+            .spawn(move || {
+                let bytes = std::fs::read(&file).ok();
+                let bytes = bytes.filter(|b| crate::hash::of(b) == hash);
+                let added = match bytes {
+                    Some(bytes) => crate::comfy::add::add(&kinds, &name, &bytes),
+                    None => Err("its bytes are not beside the patch: keep them first".into()),
+                };
+                let _ = back.send(Said::Workflow(client, id, added));
+            })
+            .map_err(|e| vec![format!("the workflow could not be read: {e}")])?;
+        if let Some(found) = self.clients.get_mut(&client) {
+            found.waiting.push_back(Waiting {
+                what: Wait::Workflow(id),
+                wanted: None,
+                since: Instant::now(),
+                answer: None,
+                held: Vec::new(),
+            });
+        }
+        Ok(())
+    }
+
+    /// A workflow is a kind now. The kinds are read again before the answer,
+    /// so a node of it added right after is taken. The person at this
+    /// computer brought it, to their own ComfyUI: that is the yes a kind
+    /// from somebody else's patch still asks for, and it runs when pressed.
+    fn workflow_added(&mut self, added: Result<String, String>) -> Vec<String> {
+        let id = match added {
+            Ok(id) => id,
+            Err(why) => return refusal(vec![why]),
+        };
         self.find_kinds();
+        if let Err(why) = self.library.allow(&id) {
+            self.tell_all(&format!("problem {why}"));
+        }
         let problems = self.rebuild().err().unwrap_or_default();
-        // What the kinds list says is allowed follows the copy at once.
         self.allowed = self.library.allowed_workers();
         self.allowed_at = Instant::now();
-        self.tell_all(&format!("kinds changed {}", crate::comfyui::KIND));
+        self.tell_all("kinds changed comfyui");
         for problem in problems {
             self.tell_all(&format!("problem {problem}"));
         }
-        let bound = added.converted.bound.iter().map(String::as_str);
-        let mut lines = vec![
-            format!("workflow {}", added.name),
-            format!("workflow binds {}", bound.collect::<Vec<_>>().join(" "))
-                .trim_end()
-                .to_string(),
-        ];
-        let notes = added.converted.notes.iter();
-        lines.extend(notes.map(|n| format!("workflow note {}", Const::Text(n.clone()))));
-        Ok(lines)
+        vec![format!("workflow {id}"), "ok".to_string()]
     }
 
     /// The bytes of a blob the patch names, of a render this engine made or
@@ -6207,6 +6250,7 @@ impl Service {
             }
             ["missing"] => Ok(self.missing()),
             ["comfyui"] => Ok(vec![self.comfyui_line()]),
+            ["comfyui", "page"] => self.comfyui_page(),
             ["plugins"] => {
                 let mut lines = self.player.sandbox.plugins.report();
                 lines.push(format!("latency {}", self.player.latency()));
@@ -6275,8 +6319,15 @@ impl Service {
             ["render", rest @ ..] => self.render(rest),
             ["blobs"] => Ok(self.blobs()),
             ["keep", hash, size] => self.keep(client, hash, size),
-            ["workflow", "add", hash] => self.add_workflow(hash, ""),
-            ["workflow", "add", hash, stem] => self.add_workflow(hash, stem),
+            // Answered once ComfyUI said what it has.
+            ["workflow", "add", hash, ..] => {
+                // A name may hold spaces: it is the rest of the line.
+                let name = line.split_once(hash).map_or("", |(_, name)| name.trim());
+                match self.add_workflow(client, hash, name) {
+                    Ok(()) => return,
+                    Err(why) => Err(why),
+                }
+            }
             ["workflow", ..] => Err(vec![
                 "expected: workflow add <hash> [<name>], a ComfyUI workflow kept beside the patch"
                     .to_string(),

@@ -9,9 +9,10 @@ import { controlName, nameMatches, readSource, sameSource, type Control, type Co
 import { drawnSize, type Face } from '../midi/learn';
 import { inputNameFor } from './cables';
 import { faceForKind } from './faces';
+import { jointsOf } from './joins';
 import { ROW_OUTPUTS } from './keysModes';
 import { folded, panelDraws } from './liveFaces';
-import { addNodeLines, moveLines, nodeSize, numberOf, positionOf, type CoreModel, type CoreOverlay } from './projection';
+import { addNodeLines, connectLines, moveLines, nodeSize, numberOf, positionOf, type CoreModel, type CoreOverlay } from './projection';
 import { applyOp, cloneDoc, formatNumber, parseConst, parseOp, quoteText, splitRef, type CoreDoc, type Kind, type KindPort } from './protocol';
 
 const MIDI = 'midi.in';
@@ -116,8 +117,19 @@ export function joinLines(model: CoreModel, id: string, controls: readonly Contr
     return lines;
 }
 
-/** What a node plays: the nodes its notes go to. */
-const playedFrom = (model: CoreModel, id: string) => [...new Set([...model.patch.wires].filter(([to, from]) => from === `${id}.notes` && splitRef(to)[1] === 'notes').map(([to]) => splitRef(to)[0]))];
+/** What a node plays: the nodes its notes go to, alone or added up with those of another. */
+function playedFrom(model: CoreModel, id: string): string[] {
+    const joints = jointsOf(model.patch);
+    const inputs = [...model.patch.wires].filter(([, from]) => from === `${id}.notes`).map(([to]) => {
+        const seen = new Set<string>();
+        for (let [node] = splitRef(to); joints.has(node) && !seen.has(node); [node] = splitRef(to)) {
+            seen.add(node);
+            to = joints.get(node)!;
+        }
+        return splitRef(to);
+    });
+    return [...new Set(inputs.filter(([, port]) => port === 'notes').map(([node]) => node))];
+}
 
 /** Wires from a device's pitch wheel and pedal to what it plays, where nothing else is wired. */
 function bendLines(model: CoreModel, id: string, targets = playedFrom(model, id)): string[] {
@@ -171,8 +183,8 @@ function cardOf(face: Face | null): { width: number; height: number } {
 }
 
 /** Where a new device's card goes: left of what it plays, clear of the other cards. */
-function placeBeside(model: CoreModel, overlay: CoreOverlay, own: { width: number; height: number }, target: string | null): { x: number; y: number } {
-    const boxes = [...model.patch.nodes].map(([id, node]) => ({ id, ...positionOf(model, overlay, id), ...nodeSize(model, node.kind, id) }));
+function placeBeside(model: CoreModel, overlay: CoreOverlay, own: { width: number; height: number }, target: string | null, known: Known): { x: number; y: number } {
+    const boxes = [...model.patch.nodes].map(([id, node]) => ({ id, ...positionOf(model, overlay, id), ...(known.has(id) ? cardOf(known.get(id)!.face) : nodeSize(model, node.kind, id)) }));
     const beside = boxes.find((box) => box.id === target) ?? boxes[0];
     if (!beside) return { x: 0, y: 0 };
     const x = beside.x - own.width - 90;
@@ -223,8 +235,8 @@ function swapLines(model: CoreModel, id: string, was: readonly Control[], has: r
     return [...lines, `set ${id}.map ${quoteText(writeMap(next))}`];
 }
 
-/** A `midi.in` whose device is not here, and what is known of that device. */
-export type Absent = ReadonlyMap<string, Face | null>;
+/** What is known of the device each `midi.in` hears, and whether it is `gone`: not plugged in. */
+export type Known = ReadonlyMap<string, { face: Face | null; gone: boolean }>;
 
 /**
  * A device came: the lines that put it into the patch and what node it is, or
@@ -234,14 +246,16 @@ export type Absent = ReadonlyMap<string, Face | null>;
  * 2. The computer's keys give it their seat when they are all that plays: the
  *    card stays where it is, its cables stay in, and the keys still play it.
  * 3. With no instrument free, it takes the place of a device that is gone
- *    (`absent`), and its controls turn what that one's turned.
+ *    (`known`), and its controls turn what that one's turned.
  * 4. Else it gets a card of its own, beside the chosen instrument or the first
  *    one nothing plays yet, with its notes wired in.
+ * 5. With every instrument played already, that card plays the chosen one or
+ *    the first together with what plays it, and takes the dials still free.
  *
  * Its knobs and faders take the dials of what it plays, each at the value it
  * has, so nothing sounds different until one is turned.
  */
-export function arriveLines(model: CoreModel, overlay: CoreOverlay, name: string, face: Face | null, chosen: ReadonlySet<string>, reserved: ReadonlySet<string>, absent: Absent = new Map()): { node: string; lines: string[] } | null {
+export function arriveLines(model: CoreModel, overlay: CoreOverlay, name: string, face: Face | null, chosen: ReadonlySet<string>, reserved: ReadonlySet<string>, known: Known = new Map()): { node: string; lines: string[] } | null {
     const nodes = [...model.patch.nodes];
     const own = cardOf(face);
     const devices = nodes.filter(([, node]) => node.kind === MIDI).map(([id]) => id);
@@ -262,11 +276,11 @@ export function arriveLines(model: CoreModel, overlay: CoreOverlay, name: string
         return { node: seat, lines: [...grown(seat, nodeSize(model, KEYS, seat).width), `kind ${seat} ${MIDI}`, `set ${seat}.name ${named}`, ...keep(seat)] };
     }
     const instruments = nodes.filter(([id, node]) => played(model.kinds.get(node.kind)) && !model.patch.wires.has(`${id}.notes`)).map(([id]) => id);
-    const target = instruments.find((id) => chosen.has(id)) ?? instruments[0] ?? null;
-    const plays = [...absent.keys()].filter((id) => playedFrom(model, id).length);
+    const free = instruments.find((id) => chosen.has(id)) ?? instruments[0] ?? null;
+    const plays = [...known].filter(([id, { gone }]) => gone && playedFrom(model, id).length).map(([id]) => id);
     const place = plays.find((id) => chosen.has(id) || playedFrom(model, id).some((other) => chosen.has(other))) ?? plays[0];
-    if (!target && place) {
-        const was = absent.get(place) ?? null;
+    if (!free && place) {
+        const was = known.get(place)!.face;
         const lines = [...grown(place, cardOf(was).width), `set ${place}.name ${named}`, ...swapLines(model, place, was?.controls ?? [], has.controls)];
         // What the one before it had no control for is still free.
         const patch = cloneDoc(model.patch);
@@ -274,9 +288,11 @@ export function arriveLines(model: CoreModel, overlay: CoreOverlay, name: string
         const now = { ...model, patch };
         return { node: place, lines: [...lines, ...bendLines(now, place), ...takeDials(now, place, has)] };
     }
-    const { id, lines } = addNodeLines(model, MIDI, placeBeside(model, overlay, own, target), new Map(), reserved, new Map([['name', name]]));
+    const shared = [...devices, ...keyboards].flatMap((one) => playedFrom(model, one));
+    const target = free ?? shared.find((one) => chosen.has(one)) ?? shared[0] ?? null;
+    const { id, lines } = addNodeLines(model, MIDI, placeBeside(model, overlay, own, target, known), new Map(), reserved, new Map([['name', name]]));
     // The others keep the places they are seen at.
     const places = moveLines(model, overlay, new Map());
     if (!target) return { node: id, lines: [...places, ...lines] };
-    return { node: id, lines: [...places, ...lines, `wire ${id}.notes -> ${target}.notes`, ...bendLines(model, id, [target]), ...dialLines(model, id, new Map(), has, target)] };
+    return { node: id, lines: [...places, ...lines, ...connectLines(model, `${id}.notes`, `${target}.notes`, new Set([...reserved, id])), ...bendLines(model, id, [target]), ...dialLines(model, id, new Map(), has, target)] };
 }

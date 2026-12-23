@@ -382,7 +382,7 @@ fn id_of(value: &Value) -> Option<String> {
 /// what it shows.
 fn outs(workflow: &Value, graph: &Graph, classes: &Classes) -> Vec<Out> {
     let ends = |id: &String, node: &Node| {
-        let info = info(classes, node)?;
+        let info = info(classes, node).or_else(|| graph.stand_ins.get(id))?;
         (info.get("output_node")? == true).then_some(())?;
         let saves = info.pointer("/input/required/filename_prefix").is_some();
         let (data, into) = given(node, info)?;
@@ -715,6 +715,13 @@ pub fn closed(blueprint: &Value) -> Option<Value> {
         _ => return None,
     };
     let id = host.get("id")?.clone();
+    // Where they stand: what it takes on its left, what it makes on its right.
+    let at = |name: &str, i: usize| {
+        let two = host.get(name);
+        two.and_then(|v| v.get(i)?.as_f64()).unwrap_or(0.0)
+    };
+    let (left, right) = (at("pos", 0) - 340.0, at("pos", 0) + at("size", 0) + 70.0);
+    let row = |n: usize| at("pos", 1) + 380.0 * n as f64;
     let mut next = 1_000_000;
     let (mut nodes, mut links) = (Vec::new(), Vec::new());
     let mut host_inputs = host.get("inputs")?.as_array()?.clone();
@@ -735,7 +742,7 @@ pub fn closed(blueprint: &Value) -> Option<Value> {
         let title = input.get("label").or(input.get("name"))?.clone();
         nodes.push(
             json!({ "id": next, "type": class, "title": title, "mode": 0,
-            "inputs": [], "outputs": [], "widgets_values": [""] }),
+            "pos": [left, row(nodes.len())], "inputs": [], "outputs": [], "widgets_values": [""] }),
         );
         links.push(json!([next, next, from, id, slot, kind]));
         input["link"] = json!(next);
@@ -753,6 +760,7 @@ pub fn closed(blueprint: &Value) -> Option<Value> {
             _ => continue,
         };
         let mut end = json!({ "id": next, "type": class, "mode": 0, "outputs": [],
+            "pos": [right, row(ends.len())],
             "inputs": [{ "name": into, "type": kind, "link": next }] });
         // Most are called what they are, an IMAGE, which is no name.
         let title = output.get("label").or(output.get("name"))?;

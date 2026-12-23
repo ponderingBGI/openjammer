@@ -26,8 +26,8 @@
 import type { Connection, GraphNode, PortDefinition, Position } from '../engine/types';
 import { getNodeDefinition } from '../engine/registry';
 import type { CoreInside } from './CoreSession';
-import { formatNumber, parseConst, printConst, splitRef, type CoreDoc, type Kind, type KindPort } from './protocol';
-import { categoryOf, connectionTypeOf, kindTitle, projectGraph, type CoreModel, type CoreOverlay, type GraphSlice } from './projection';
+import { formatNumber, printConst, splitRef, type CoreDoc, type Kind, type KindPort } from './protocol';
+import { categoryOf, connectionTypeOf, givenName, kindTitle, projectGraph, type CoreModel, type CoreOverlay, type GraphSlice } from './projection';
 import { corePortName } from './nodeKeys';
 
 /** The Inputs panel's name inside a holder. */
@@ -41,7 +41,7 @@ const EMPTY_OUT = 'empty-out';
 const MOST_DEPTH = 8;
 
 /** The kinds the group command makes: `group.1`, `group.2`, ... */
-const GROUP_PREFIX = 'group.';
+export const GROUP_PREFIX = 'group.';
 
 /** Whether a kind is drawn as a container: a kind made of a patch that a group made. */
 export function isGroupKind(kind: Kind | undefined): boolean {
@@ -357,18 +357,6 @@ export interface GroupView {
     overlay(level: string): CoreOverlay;
     /** Where a panel was put on this screen, by its store id (`g/:inputs`). */
     panels: ReadonlyMap<string, Position>;
-}
-
-/** The name a person gave a group: the text of its place. */
-function givenName(layout: CoreDoc, id: string): string | undefined {
-    const text = layout.nodes.get(id)?.sets.get('text');
-    if (text === undefined) return undefined;
-    try {
-        const value = parseConst(text);
-        return value.type === 'text' && value.value ? value.value : undefined;
-    } catch {
-        return undefined;
-    }
 }
 
 /**

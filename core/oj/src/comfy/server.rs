@@ -102,7 +102,17 @@ impl Server {
         })
     }
 
-    fn open(&self, until: Instant) -> Result<TcpStream, String> {
+    /// The server as a browser names it.
+    pub(super) fn door(&self) -> String {
+        format!("{}:{}", self.host, self.port)
+    }
+
+    /// The path there of what is called `rest` beside its page.
+    pub(super) fn path(&self, rest: &str) -> String {
+        format!("{}/{rest}", self.base)
+    }
+
+    pub(super) fn open(&self, until: Instant) -> Result<TcpStream, String> {
         let away = || format!("ComfyUI is not running at {self}");
         let host = self.host.trim_matches(['[', ']']);
         let doors = (host, self.port).to_socket_addrs().map_err(|_| away())?;
@@ -247,22 +257,25 @@ pub fn escaped(text: &str) -> String {
     out
 }
 
-/// The head of an answer.
-struct Head {
-    status: Option<u16>,
-    fields: Vec<(String, String)>,
+/// The head of an answer, or of a question (which has no status).
+pub(super) struct Head {
+    /// Its first line as it came.
+    pub(super) first: String,
+    pub(super) status: Option<u16>,
+    /// Its fields, the names in small letters.
+    pub(super) fields: Vec<(String, String)>,
 }
 
 impl Head {
-    fn field(&self, name: &str) -> Option<&String> {
+    pub(super) fn field(&self, name: &str) -> Option<&String> {
         self.fields.iter().find(|(n, _)| n == name).map(|(_, v)| v)
     }
 }
 
 /// What comes from the server, with what was read too far.
-struct Incoming {
-    stream: TcpStream,
-    ready: Vec<u8>,
+pub(super) struct Incoming {
+    pub(super) stream: TcpStream,
+    pub(super) ready: Vec<u8>,
 }
 
 fn broken(why: &str) -> std::io::Error {
@@ -329,7 +342,7 @@ impl Incoming {
         }
     }
 
-    fn head(&mut self, until: Instant) -> std::io::Result<Head> {
+    pub(super) fn head(&mut self, until: Instant) -> std::io::Result<Head> {
         let text = self.before(b"\r\n\r\n", until)?;
         let text = String::from_utf8_lossy(&text);
         let mut lines = text.split("\r\n");
@@ -339,6 +352,7 @@ impl Incoming {
             .and_then(|rest| rest.get(2..5)?.parse().ok());
         let fields = lines.filter_map(|line| line.split_once(':'));
         Ok(Head {
+            first: first.to_string(),
             status,
             fields: fields
                 .map(|(name, value)| (name.trim().to_ascii_lowercase(), value.trim().to_string()))
@@ -346,7 +360,7 @@ impl Incoming {
         })
     }
 
-    fn body(&mut self, head: &Head, until: Instant) -> std::io::Result<Vec<u8>> {
+    pub(super) fn body(&mut self, head: &Head, until: Instant) -> std::io::Result<Vec<u8>> {
         let too_long = || broken("the answer is too large");
         if head
             .field("transfer-encoding")

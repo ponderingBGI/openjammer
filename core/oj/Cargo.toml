@@ -67,13 +67,16 @@ signal-hook = { version = "0.3", default-features = false, features = ["iterator
 [features]
 default = []
 # Play a served patch on the computer's sound card (`oj serve --play`).
-cpal = ["dep:cpal"]
+cpal = ["dep:cpal", "dep:alsa"]
 # Take notes from MIDI controllers (`midi.in`).
 midir = ["dep:midir"]
 
 # Confines the compiler that builds kinds. Linux only; elsewhere builds are not confined.
 [target.'cfg(target_os = "linux")'.dependencies]
 landlock = "0.4"
+# Asks a sound card for its periods at the rate it is opened at, which cpal
+# lists for all rates together. Already in the tree (cpal uses it).
+alsa = { version = "0.11", optional = true }
 # Closes every kind of network socket to a confined process, UDP included,
 # which Landlock cannot.
 seccompiler = "0.5"

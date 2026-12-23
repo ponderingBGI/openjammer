@@ -315,7 +315,7 @@ const ANSWER_HEADS = new Set([
     'stored', 'keeping', 'binding',
     // `who` answers with this client's number first.
     'you',
-    // `workflow add` answers `workflow <name>`, `workflow binds ...` and `workflow note "..."`.
+    // `workflow add` answers `workflow <kind>`.
     'workflow',
     // `song sound <hash>` answers what the song says of a sound kept beside the patch.
     'sound',
@@ -328,6 +328,8 @@ const ANSWER_HEADS = new Set([
     'making',
     // `hash <node.port>` answers which bytes an output holds.
     'hash',
+    // `comfyui page` answers where the page shows ComfyUI's own.
+    'comfyui-page',
 ]);
 
 interface Waiting {

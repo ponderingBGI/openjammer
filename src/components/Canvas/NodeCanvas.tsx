@@ -27,6 +27,7 @@ import { NodeWrapper } from '../Nodes/NodeWrapper';
 import { beginConnectionFrom, completeConnectionAt } from '../Nodes/connectionVerbs';
 import { Hint, type CableBundleWire } from '@openjammer/oj-ui';
 import { dropTargetAt, isPaper, useBundleDrag } from './bundleDrag';
+import { endIn, nearestIn, shareSockets } from './sharedSocket';
 import { LiveBundle, LiveCable, LooseCable } from './LiveCable';
 import type { CableFeed } from './cableSignal';
 import { leanWhileCarried, tilt, useLean } from './leanIn';
@@ -44,7 +45,7 @@ import { leaveInside, nodeKeys } from '../Nodes/selectedNodeKeys';
 /** A take dragged out of a Picture card (`core/corePhotos.ts`, where it is made). */
 const TAKE_DRAG_TYPE = 'application/x-oj-take';
 import { useCoreRuntime } from '../../core/coreRuntime';
-import { BLOB_DRAG_TYPE, KIND_DRAG_TYPE } from '../../core/nodeKeys';
+import { BLOB_DRAG_TYPE } from '../../core/nodeKeys';
 
 /**
  * Editing commands that must reach the canvas in EVERY mode, not just config
@@ -402,6 +403,8 @@ export function NodeCanvas() {
     }, [isPanning, panBy, setDragging, selectionBox, screenToCanvas, rightClickStart, selectNodesInRect, isConnecting, connectingFrom, collabActive, publishCursor, zoom]);
 
     // A cable that was pulled out runs back into its output; until it has, the engine may still show it wired.
+    /** Where a cable was taken by its body (canvas points), not by its socket. */
+    const takenAt = useRef<{ wire: string; at: Position } | null>(null);
     const [loose, setLoose] = useState<{ ids: ReadonlySet<string>; start: Position; end: Position; kind: Connection['type'] } | null>(null);
     /** Pull out the cable of these wires, let go on paper `at` a place away from where it was `taken` (canvas points). Whether it is out. */
     const pullOut = useCallback((ids: readonly string[], taken: Position, at: Position): boolean => {
@@ -421,7 +424,11 @@ export function NodeCanvas() {
 
         // Let go where it was pressed: ask there.
         if (rightClickStart) {
-            if (!rightClickMoved.current) openAsk({ at: screenToCanvas(rightClickStart) });
+            if (!rightClickMoved.current) {
+                // What is picked goes on the chosen cable, unless this is about another place.
+                if (!(e?.target as Element | undefined)?.closest('.oj-cable-group.is-selected')) useGraphStore.setState({ selectedConnectionIds: new Set() });
+                openAsk({ at: screenToCanvas(rightClickStart) });
+            }
             setRightClickStart(null);
             rightClickMoved.current = false;
         }
@@ -492,16 +499,16 @@ export function NodeCanvas() {
                 if (!stillInHand) return;
                 stopConnecting();
                 const card = held?.[0] && nodes.get(held[0].nodeId);
-                const socket = card && getPortCanvasPositionForSelection(card, held[0]!.portId);
-                announce(at && socket && pendingDisconnect && pullOut([pendingDisconnect], socket, at) ? CABLE_OUT : CABLE_RELEASED);
+                const from = takenAt.current?.wire === pendingDisconnect ? takenAt.current?.at : card && getPortCanvasPositionForSelection(card, held[0]!.portId);
+                announce(at && from && pendingDisconnect && pullOut([pendingDisconnect], from, at) ? CABLE_OUT : CABLE_RELEASED);
             });
         }
     }, [setPanning, setDragging, selectionBox, selectNodesInRect, rightClickStart, screenToCanvas, isConnecting, stopConnecting, nodes, startConnecting, getPortCanvasPositionForSelection, zoom, pullOut]);
 
     // Handle what is dragged over the canvas
     const handleDragOver = useCallback((e: React.DragEvent) => {
-        // A kind from the Browser, a sample, photos (a Photo node each) or a take dragged out of a Picture card.
-        if (e.dataTransfer.types.includes(KIND_DRAG_TYPE) || e.dataTransfer.types.includes(BLOB_DRAG_TYPE) || e.dataTransfer.types.includes(TAKE_DRAG_TYPE) || e.dataTransfer.types.includes('Files')) {
+        // A sample, a take dragged out of a Picture card, or files.
+        if (e.dataTransfer.types.includes(BLOB_DRAG_TYPE) || e.dataTransfer.types.includes(TAKE_DRAG_TYPE) || e.dataTransfer.types.includes('Files')) {
             e.preventDefault();
             e.dataTransfer.dropEffect = 'copy';
         }
@@ -509,16 +516,6 @@ export function NodeCanvas() {
 
     // Handle what is dropped on the canvas
     const handleDrop = useCallback(async (e: React.DragEvent) => {
-        // A kind dragged out of the Browser lands where it is let go.
-        const kind = e.dataTransfer.getData(KIND_DRAG_TYPE);
-        if (kind) {
-            e.preventDefault();
-            const binding = useCoreRuntime.getState().binding;
-            const at = useCanvasStore.getState().screenToCanvas({ x: e.clientX - 100, y: e.clientY - 20 });
-            const id = await binding?.addKind(kind, at);
-            if (id) useGraphStore.setState({ selectedNodeIds: new Set([id]), selectedConnectionIds: new Set() });
-            return;
-        }
         // A sample from the library becomes an `audio.sample` that plays it.
         const blob = e.dataTransfer.getData(BLOB_DRAG_TYPE);
         if (blob) {
@@ -550,8 +547,8 @@ export function NodeCanvas() {
         if (e.dataTransfer.files.length) {
             e.preventDefault();
             const at = useCanvasStore.getState().screenToCanvas({ x: e.clientX - 100, y: e.clientY - 20 });
-            // The files and the level are read now: both may be others once this waits.
-            void coreParts()?.dropFiles(Array.from(e.dataTransfer.files), at, useCanvasNavigationStore.getState().currentViewNodeId);
+            // The drag and the level are read now: both may be others once this waits.
+            void coreParts()?.dropFiles(e.dataTransfer, at, useCanvasNavigationStore.getState().currentViewNodeId);
             return;
         }
     }, []);
@@ -1091,12 +1088,80 @@ export function NodeCanvas() {
     // The cable a hand has taken out of its input: the hand draws it.
     const unplugged = useCanvasStore((s) => s.pendingDisconnect);
 
+    /*
+     * Bundled cables (`docs/bundled-cables.md`): the wires of this
+     * level between the same two nodes are drawn as one rope. Worked out once
+     * per change of the wires, in one pass; null until the core's lazy chunk is
+     * here, when every wire is drawn on its own.
+     */
+    const cableLayout = useMemo(() => {
+        const parts = coreParts()?.cables;
+        return parts ? parts.cablesOf(connections.values()) : null;
+    }, [connections]);
+
+    const selectWires = useCallback((ids: readonly string[]) => {
+        useGraphStore.setState({ selectedNodeIds: new Set(), selectedConnectionIds: new Set(ids) });
+    }, []);
+
+    // A press on a cable: a click chooses it (its own handler); moved past a few pixels, it is picked up.
+    const ropeTakenAt = useRef<Position>({ x: 0, y: 0 });
+    const pressRope = useCallback((rope: { sourceNodeId: string; type: Connection['type']; wires: readonly Connection[] }, event: React.MouseEvent, onClick?: () => void) => {
+        if (event.button !== 0) return;
+        const parts = coreParts()?.cables;
+        const ids = rope.wires.map((wire) => wire.id);
+        event.stopPropagation();
+        if (!parts?.movable(ids)) return;
+        const from = { x: event.clientX, y: event.clientY };
+        const onMove = (move: MouseEvent) => {
+            if (Math.hypot(move.clientX - from.x, move.clientY - from.y) < 5) return;
+            stop();
+            const [one, another] = rope.wires;
+            if (one && !another) {
+                // One wire is in hand as it is when its socket was pressed, and lands where that would.
+                const card = allNodes.get(one.targetNodeId);
+                if (!card) return;
+                takenAt.current = { wire: one.id, at: screenToCanvas(from) };
+                beginConnectionFrom(card, one.targetPortId, one.id);
+                return;
+            }
+            ropeTakenAt.current = screenToCanvas(from);
+            useBundleDrag.getState().pick(parts.ropeInHand(rope.sourceNodeId, rope.wires), rope.type, { x: move.clientX, y: move.clientY });
+        };
+        const stop = () => {
+            window.removeEventListener('mousemove', onMove, true);
+            window.removeEventListener('mouseup', clicked, true);
+        };
+        const clicked = () => { stop(); onClick?.(); };
+        window.addEventListener('mousemove', onMove, true);
+        window.addEventListener('mouseup', clicked, true);
+    }, [allNodes, screenToCanvas]);
+
+    // The bundle in hand: a cable being moved, or one from a handle.
+    const bundleInHand = useBundleDrag((s) => s.bundle);
+
+    // Cables that share a socket lie side by side in it, but for the one that is out of it.
+    const sharedSockets = useMemo(() => {
+        const out = new Set([...(bundleInHand?.wires ?? []), ...(loose?.ids ?? []), unplugged]);
+        const ends = (wires: readonly Connection[]) => wires.flatMap((wire) => {
+            if (out.has(wire.id)) return [];
+            const start = getPortPosition(wire.sourceNodeId, wire.sourcePortId);
+            const end = getPortPosition(wire.targetNodeId, wire.targetPortId);
+            return start && end ? [{ start, end }] : [];
+        });
+        return shareSockets([
+            ...(cableLayout?.single ?? []).map((wire) => ({ key: wire.id, wires: ends([wire]) })),
+            ...(cableLayout?.ropes ?? []).map((rope) => ({ key: rope.key, wires: ends(rope.wires) })),
+        ]);
+        // eslint-disable-next-line react-hooks/exhaustive-deps -- portLayoutVersion is the cache-bust renderConnection has too: getPortPosition reads an untracked cache
+    }, [cableLayout, getPortPosition, portLayoutVersion, bundleInHand, loose, unplugged]);
+
     const renderConnection = useCallback((conn: Connection) => {
         if (conn.id === unplugged || loose?.ids.has(conn.id)) return null;
         const startPos = getPortPosition(conn.sourceNodeId, conn.sourcePortId);
-        const endPos = getPortPosition(conn.targetNodeId, conn.targetPortId);
+        const socket = getPortPosition(conn.targetNodeId, conn.targetPortId);
 
-        if (!startPos || !endPos) return null;
+        if (!startPos || !socket) return null;
+        const endPos = endIn(sharedSockets, conn.id, socket);
 
         const isSelected = selectedConnectionIds.has(conn.id);
 
@@ -1115,72 +1180,41 @@ export function NodeCanvas() {
                 bundled={isBundled}
                 bundleCount={bundleCount}
                 onSelect={() => selectConnection(conn.id)}
+                onTake={(event) => pressRope({ sourceNodeId: conn.sourceNodeId, type: conn.type, wires: [conn] }, event)}
             />
         );
         // eslint-disable-next-line react-hooks/exhaustive-deps -- portLayoutVersion is a deliberate cache-bust: getPortPosition reads the portPositionCache ref (untracked), so this callback must change identity when the cache is invalidated after DOM paint, or cables render with stale anchor positions
-    }, [getPortPosition, feedsOf, unplugged, loose, selectedConnectionIds, selectConnection, allNodes, allConnections, portLayoutVersion]);
-
-    /*
-     * Bundled cables (`docs/bundled-cables.md`): the wires of this
-     * level between the same two nodes are drawn as one rope. Worked out once
-     * per change of the wires, in one pass; null until the core's lazy chunk is
-     * here, when every wire is drawn on its own.
-     */
-    const cableLayout = useMemo(() => {
-        const parts = coreParts()?.cables;
-        return parts ? parts.cablesOf(connections.values()) : null;
-    }, [connections]);
-
-    const selectWires = useCallback((ids: readonly string[]) => {
-        useGraphStore.setState({ selectedNodeIds: new Set(), selectedConnectionIds: new Set(ids) });
-    }, []);
-
-    // A press on a rope: a click chooses it (the rope's own handler); moved past a few pixels, the cable is picked up.
-    const ropeTakenAt = useRef<Position>({ x: 0, y: 0 });
-    const pressRope = useCallback((rope: { sourceNodeId: string; type: Connection['type']; wires: readonly Connection[] }, event: React.MouseEvent, onClick?: () => void) => {
-        if (event.button !== 0) return;
-        const parts = coreParts()?.cables;
-        const ids = rope.wires.map((wire) => wire.id);
-        event.stopPropagation();
-        if (!parts?.movable(ids)) return;
-        const from = { x: event.clientX, y: event.clientY };
-        const onMove = (move: MouseEvent) => {
-            if (Math.hypot(move.clientX - from.x, move.clientY - from.y) < 5) return;
-            stop();
-            ropeTakenAt.current = screenToCanvas(from);
-            useBundleDrag.getState().pick(parts.ropeInHand(rope.sourceNodeId, rope.wires), rope.type, { x: move.clientX, y: move.clientY });
-        };
-        const stop = () => {
-            window.removeEventListener('mousemove', onMove, true);
-            window.removeEventListener('mouseup', clicked, true);
-        };
-        const clicked = () => { stop(); onClick?.(); };
-        window.addEventListener('mousemove', onMove, true);
-        window.addEventListener('mouseup', clicked, true);
-    }, [screenToCanvas]);
+    }, [getPortPosition, feedsOf, sharedSockets, pressRope, unplugged, loose, selectedConnectionIds, selectConnection, allNodes, allConnections, portLayoutVersion]);
 
     /*
      * Where the wires of a rope all end in one socket, as on a card at rest,
      * they are one cable to the eye: taken by that socket, all of it comes. A
-     * click there arms the socket, as any other.
+     * click there arms the socket, as any other. Of several cables in it, the
+     * one under the pointer comes.
      */
     const pressSocket = useCallback((event: React.MouseEvent) => {
+        takenAt.current = null;
         const { nodeId, portId, goesIn } = (event.target as HTMLElement).closest<HTMLElement>('[data-port-id]')?.dataset ?? {};
         const node = nodeId && allNodes.get(nodeId);
         // Taken by a dial's own socket, the one wire there comes.
         if (!node || !portId || goesIn || useCanvasStore.getState().isConnecting) return;
-        const rope = cableLayout?.ropes.find((one) => one.wires.length > 1 && one.wires.some((wire) => wire.targetNodeId === nodeId && wire.targetPortId === portId));
-        if (!rope || !coreParts()?.cables.movable(rope.wires.map((wire) => wire.id))) return;
         const socket = getPortPosition(nodeId, portId);
+        const nearest = socket && nearestIn(sharedSockets, socket, screenToCanvas({ x: event.clientX, y: event.clientY }));
+        if (nearest && event.button === 0 && allConnections.has(nearest)) {
+            event.stopPropagation();
+            beginConnectionFrom(node, portId, nearest);
+            return;
+        }
+        const rope = cableLayout?.ropes.find((one) => (!nearest || one.key === nearest) && one.wires.some((wire) => wire.targetNodeId === nodeId && wire.targetPortId === portId));
+        if (!rope || !coreParts()?.cables.movable(rope.wires.map((wire) => wire.id))) return;
         const here = (wire: Connection) => {
             const end = getPortPosition(wire.targetNodeId, wire.targetPortId);
             return socket && end && Math.hypot(end.x - socket.x, end.y - socket.y) < 1;
         };
         if (rope.wires.every(here)) pressRope(rope, event, () => beginConnectionFrom(node, portId));
-    }, [allNodes, cableLayout, getPortPosition, pressRope]);
+    }, [allNodes, allConnections, cableLayout, sharedSockets, getPortPosition, screenToCanvas, pressRope]);
 
     // A bundle in hand follows the pointer; let go on a node, it is wired there as one edit.
-    const bundleInHand = useBundleDrag((s) => s.bundle);
     useEffect(() => {
         if (!bundleInHand) return;
         // A bundle in hand drops a cable armed before it (Enter on a socket): one release lands one of them, never both.
@@ -1237,7 +1271,7 @@ export function NodeCanvas() {
             const start = getPortPosition(conn.sourceNodeId, conn.sourcePortId);
             const end = getPortPosition(conn.targetNodeId, conn.targetPortId);
             if (!start || !end) continue;
-            wires.push({ id: conn.id, start, end });
+            wires.push({ id: conn.id, start, end: endIn(sharedSockets, rope.key, end) });
         }
         if (wires.length < 2) return wires.length ? renderConnection(rope.wires.find((conn) => conn.id === wires[0]!.id)!) : null;
         const ids = wires.map((wire) => wire.id);
@@ -1256,7 +1290,7 @@ export function NodeCanvas() {
             />
         );
         // eslint-disable-next-line react-hooks/exhaustive-deps -- portLayoutVersion is the cache-bust renderConnection has too: getPortPosition reads an untracked cache
-    }, [getPortPosition, feedsOf, renderConnection, selectedConnectionIds, selectConnection, selectWires, pressRope, portLayoutVersion, bundleInHand, loose]);
+    }, [getPortPosition, feedsOf, sharedSockets, renderConnection, selectedConnectionIds, selectConnection, selectWires, pressRope, portLayoutVersion, bundleInHand, loose]);
 
     // The bundle in hand: from its sockets (a cable being moved) or its handle, to the pointer.
     const bundlePointer = useBundleDrag((s) => s.pointer);
