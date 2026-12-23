@@ -7,7 +7,7 @@ import { useEditingContextStore } from './editingContextStore';
 import { useClipboardStore } from './clipboardStore';
 import type { EditingSurfaceId as SurfaceId } from './uiViewStore';
 
-export type HistoryScope = 'graph' | 'arrangement' | 'pianoroll' | 'mixed';
+export type HistoryScope = 'graph' | 'arrangement' | 'mixed';
 
 /**
  * The transport state a document swap resets, and therefore the state a swap
@@ -132,7 +132,7 @@ interface HistoryState {
 }
 
 const mergeScope = (a: HistoryScope, b: HistoryScope): HistoryScope => a === b ? a : 'mixed';
-const selectionSurface = (scope: HistoryScope): SurfaceId => scope === 'graph' ? 'canvas' : scope === 'pianoroll' ? 'pianoroll' : 'arrangement';
+const selectionSurface = (scope: HistoryScope): SurfaceId => scope === 'graph' ? 'canvas' : 'arrangement';
 
 export const useHistoryStore = create<HistoryState>((set, get) => ({
     entries: [],

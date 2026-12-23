@@ -4,8 +4,7 @@
 
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
-import type { KeymapScope } from '../keymap/types';
-import type { SurfaceId } from './uiViewStore';
+import type { KeymapScope, KeymapSurface } from '../keymap/types';
 
 // ============================================================================
 // Constants
@@ -33,11 +32,11 @@ export interface KeybindingAction {
     defaultBinding: KeyCombo;
     /** Surface where the shortcut is active. Global shortcuts overlap every scope. */
     scope: Exclude<KeymapScope, 'text' | 'modal'>;
-    surface?: SurfaceId;
+    surface?: KeymapSurface;
     /**
      * Mutually-exclusive editing mode inside a surface. Two actions on the same
      * surface whose modes are BOTH set and DIFFERENT can never be live at the
-     * same moment (the piano roll's step-entry keybed vs its tool letters are
+     * same moment (the step-entry keybed inside a clip vs its tool letters are
      * guarded on `stepEntry.trackId`), so they are not a conflict even when they
      * share a combo. An action with no mode is ambient on its surface and
      * conflicts with everything there.
@@ -166,7 +165,7 @@ export const keybindingActions: KeybindingAction[] = [
     { id: 'arrangement.split', label: 'Split Clips at Edit Point', category: 'Arrangement', defaultBinding: { key: 's' }, scope: 'surface', surface: 'arrangement' },
     { id: 'arrangement.toggleRipple', label: 'Toggle Ripple Mode', category: 'Arrangement', defaultBinding: { key: 'r' }, scope: 'surface', surface: 'arrangement' },
     { id: 'arrangement.escape', label: 'Clear Arrangement Selection', category: 'Arrangement', defaultBinding: { key: 'Escape' }, scope: 'surface', surface: 'arrangement' },
-    { id: 'arrangement.openPianoRoll', label: 'Open Selected MIDI Clip in Piano Roll', category: 'Arrangement', defaultBinding: { key: 'Enter' }, scope: 'surface', surface: 'arrangement' },
+    { id: 'arrangement.openPianoRoll', label: 'Go Inside the Selected Clip', category: 'Arrangement', defaultBinding: { key: 'Enter' }, scope: 'surface', surface: 'arrangement' },
     ...Array.from({ length: 9 }, (_, index): KeybindingAction => ({
         id: `mode.${index + 1}`,
         label: `Switch to Mode ${index + 1}`,
@@ -176,14 +175,14 @@ export const keybindingActions: KeybindingAction[] = [
     })),
 
     // The rebuilt timeline's own actions (Waves 3-4). Every entry below is
-    // REGISTERED by an arrangement or piano-roll binding set at runtime; the
+    // REGISTERED by the timeline's binding sets at runtime; the
     // catalogue exists so all of them are visible, rebindable and conflict-
     // checked in Settings -> Keybindings instead of being invisible surface
     // trivia. `keybindingsCatalogue.test.ts` fails if a registered id is missing.
 
     // Arrangement - editing and navigation
-    { id: 'arrangement.enter', label: 'Open Selected Clip', category: 'Arrangement', defaultBinding: { key: 'e' }, scope: 'surface', surface: 'arrangement' },
-    { id: 'arrangement.exit', label: 'Leave Arrangement', category: 'Arrangement', defaultBinding: { key: 'q' }, scope: 'surface', surface: 'arrangement' },
+    { id: 'arrangement.enter', label: 'Go Inside the Selected Clip, or Out', category: 'Arrangement', defaultBinding: { key: 'e' }, scope: 'surface', surface: 'arrangement' },
+    { id: 'arrangement.exit', label: 'Leave the Clip, or the Timeline', category: 'Arrangement', defaultBinding: { key: 'q' }, scope: 'surface', surface: 'arrangement' },
     { id: 'arrangement.selectAll', label: 'Select All Clips', category: 'Arrangement', defaultBinding: { key: 'a', ctrl: true }, scope: 'surface', surface: 'arrangement' },
     { id: 'arrangement.muteClips', label: 'Mute Selected Clips', category: 'Arrangement', defaultBinding: { key: '0' }, scope: 'surface', surface: 'arrangement' },
     { id: 'arrangement.insertTime', label: 'Insert Time', category: 'Arrangement', defaultBinding: { key: 'e', ctrl: true }, scope: 'surface', surface: 'arrangement' },
@@ -228,60 +227,53 @@ export const keybindingActions: KeybindingAction[] = [
     // no button, and did nothing when pressed — so it is gone rather than
     // rebound (U11 / HA-13; code-value #8).
 
-    // Piano roll - note editing
-    { id: 'pianoroll.transport', label: 'Play/Stop (Piano Roll)', category: 'Piano Roll', defaultBinding: { key: ' ' }, scope: 'surface', surface: 'pianoroll', mode: 'edit' },
-    { id: 'pianoroll.undo', label: 'Undo (Piano Roll)', category: 'Piano Roll', defaultBinding: { key: 'z', ctrl: true }, scope: 'surface', surface: 'pianoroll' },
-    { id: 'pianoroll.redo', label: 'Redo (Piano Roll)', category: 'Piano Roll', defaultBinding: { key: 'z', ctrl: true, shift: true }, scope: 'surface', surface: 'pianoroll' },
-    { id: 'pianoroll.escape', label: 'Clear Note Selection', category: 'Piano Roll', defaultBinding: { key: 'Escape' }, scope: 'surface', surface: 'pianoroll' },
-    { id: 'pianoroll.exit', label: 'Close the Piano Roll', category: 'Piano Roll', defaultBinding: { key: 'q' }, scope: 'surface', surface: 'pianoroll' },
-    { id: 'pianoroll.selectAll', label: 'Select All Notes', category: 'Piano Roll', defaultBinding: { key: 'a', ctrl: true }, scope: 'surface', surface: 'pianoroll' },
-    { id: 'pianoroll.selectionUndo', label: 'Undo Note Selection', category: 'Piano Roll', defaultBinding: { key: 'z', ctrl: true, alt: true }, scope: 'surface', surface: 'pianoroll' },
-    { id: 'pianoroll.selectionRedo', label: 'Redo Note Selection', category: 'Piano Roll', defaultBinding: { key: 'y', ctrl: true, alt: true }, scope: 'surface', surface: 'pianoroll' },
-    { id: 'pianoroll.cut', label: 'Cut Notes', category: 'Piano Roll', defaultBinding: { key: 'x', ctrl: true }, scope: 'surface', surface: 'pianoroll' },
-    { id: 'pianoroll.copy', label: 'Copy Notes', category: 'Piano Roll', defaultBinding: { key: 'c', ctrl: true }, scope: 'surface', surface: 'pianoroll' },
-    { id: 'pianoroll.paste', label: 'Paste Notes', category: 'Piano Roll', defaultBinding: { key: 'v', ctrl: true }, scope: 'surface', surface: 'pianoroll' },
-    { id: 'pianoroll.delete', label: 'Delete Notes', category: 'Piano Roll', defaultBinding: { key: 'Delete' }, scope: 'surface', surface: 'pianoroll' },
-    { id: 'pianoroll.deleteBackspace', label: 'Delete Notes (Backspace)', category: 'Piano Roll', defaultBinding: { key: 'Backspace' }, scope: 'surface', surface: 'pianoroll' },
-    { id: 'pianoroll.duplicate', label: 'Duplicate Notes', category: 'Piano Roll', defaultBinding: { key: 'd', ctrl: true }, scope: 'surface', surface: 'pianoroll' },
-    { id: 'pianoroll.nudgeLeft', label: 'Nudge Notes Left', category: 'Piano Roll', defaultBinding: { key: 'ArrowLeft' }, scope: 'surface', surface: 'pianoroll' },
-    { id: 'pianoroll.nudgeRight', label: 'Nudge Notes Right', category: 'Piano Roll', defaultBinding: { key: 'ArrowRight' }, scope: 'surface', surface: 'pianoroll' },
-    { id: 'pianoroll.nudgeLeftFine', label: 'Fine Nudge Notes Left', category: 'Piano Roll', defaultBinding: { key: 'ArrowLeft', shift: true }, scope: 'surface', surface: 'pianoroll' },
-    { id: 'pianoroll.nudgeRightFine', label: 'Fine Nudge Notes Right', category: 'Piano Roll', defaultBinding: { key: 'ArrowRight', shift: true }, scope: 'surface', surface: 'pianoroll' },
-    { id: 'pianoroll.transposeUp', label: 'Transpose Notes Up', category: 'Piano Roll', defaultBinding: { key: 'ArrowUp' }, scope: 'surface', surface: 'pianoroll' },
-    { id: 'pianoroll.transposeDown', label: 'Transpose Notes Down', category: 'Piano Roll', defaultBinding: { key: 'ArrowDown' }, scope: 'surface', surface: 'pianoroll' },
-    { id: 'pianoroll.transposeOctaveUp', label: 'Transpose Notes Up an Octave', category: 'Piano Roll', defaultBinding: { key: 'ArrowUp', alt: true }, scope: 'surface', surface: 'pianoroll' },
-    { id: 'pianoroll.transposeOctaveDown', label: 'Transpose Notes Down an Octave', category: 'Piano Roll', defaultBinding: { key: 'ArrowDown', alt: true }, scope: 'surface', surface: 'pianoroll' },
-    { id: 'pianoroll.velocityUp', label: 'Raise Note Velocity', category: 'Piano Roll', defaultBinding: { key: 'ArrowUp', ctrl: true }, scope: 'surface', surface: 'pianoroll' },
-    { id: 'pianoroll.velocityDown', label: 'Lower Note Velocity', category: 'Piano Roll', defaultBinding: { key: 'ArrowDown', ctrl: true }, scope: 'surface', surface: 'pianoroll' },
-    { id: 'pianoroll.resizeShorter', label: 'Shorten Notes', category: 'Piano Roll', defaultBinding: { key: ',' }, scope: 'surface', surface: 'pianoroll' },
-    { id: 'pianoroll.resizeLonger', label: 'Lengthen Notes', category: 'Piano Roll', defaultBinding: { key: '.' }, scope: 'surface', surface: 'pianoroll' },
-    { id: 'pianoroll.snapToggle', label: 'Toggle Snap (Piano Roll)', category: 'Piano Roll', defaultBinding: { key: 'g', alt: true }, scope: 'surface', surface: 'pianoroll' },
-    { id: 'pianoroll.quantize', label: 'Quantize Notes', category: 'Piano Roll', defaultBinding: { key: 'q', ctrl: true }, scope: 'surface', surface: 'pianoroll' },
+    // Inside a clip - its notes
+    { id: 'pianoroll.escape', label: 'Let Notes Go, Then Leave the Clip', category: 'Inside a Clip', defaultBinding: { key: 'Escape' }, scope: 'surface', surface: 'pianoroll' },
+    { id: 'pianoroll.selectAll', label: 'Select All Notes', category: 'Inside a Clip', defaultBinding: { key: 'a', ctrl: true }, scope: 'surface', surface: 'pianoroll' },
+    { id: 'pianoroll.cut', label: 'Cut Notes', category: 'Inside a Clip', defaultBinding: { key: 'x', ctrl: true }, scope: 'surface', surface: 'pianoroll' },
+    { id: 'pianoroll.copy', label: 'Copy Notes', category: 'Inside a Clip', defaultBinding: { key: 'c', ctrl: true }, scope: 'surface', surface: 'pianoroll' },
+    { id: 'pianoroll.paste', label: 'Paste Notes', category: 'Inside a Clip', defaultBinding: { key: 'v', ctrl: true }, scope: 'surface', surface: 'pianoroll' },
+    { id: 'pianoroll.delete', label: 'Delete Notes', category: 'Inside a Clip', defaultBinding: { key: 'Delete' }, scope: 'surface', surface: 'pianoroll' },
+    { id: 'pianoroll.deleteBackspace', label: 'Delete Notes (Backspace)', category: 'Inside a Clip', defaultBinding: { key: 'Backspace' }, scope: 'surface', surface: 'pianoroll' },
+    { id: 'pianoroll.duplicate', label: 'Duplicate Notes', category: 'Inside a Clip', defaultBinding: { key: 'd', ctrl: true }, scope: 'surface', surface: 'pianoroll' },
+    { id: 'pianoroll.nudgeLeft', label: 'Nudge Notes Left', category: 'Inside a Clip', defaultBinding: { key: 'ArrowLeft' }, scope: 'surface', surface: 'pianoroll' },
+    { id: 'pianoroll.nudgeRight', label: 'Nudge Notes Right', category: 'Inside a Clip', defaultBinding: { key: 'ArrowRight' }, scope: 'surface', surface: 'pianoroll' },
+    { id: 'pianoroll.nudgeLeftFine', label: 'Fine Nudge Notes Left', category: 'Inside a Clip', defaultBinding: { key: 'ArrowLeft', shift: true }, scope: 'surface', surface: 'pianoroll' },
+    { id: 'pianoroll.nudgeRightFine', label: 'Fine Nudge Notes Right', category: 'Inside a Clip', defaultBinding: { key: 'ArrowRight', shift: true }, scope: 'surface', surface: 'pianoroll' },
+    { id: 'pianoroll.transposeUp', label: 'Transpose Notes Up', category: 'Inside a Clip', defaultBinding: { key: 'ArrowUp' }, scope: 'surface', surface: 'pianoroll' },
+    { id: 'pianoroll.transposeDown', label: 'Transpose Notes Down', category: 'Inside a Clip', defaultBinding: { key: 'ArrowDown' }, scope: 'surface', surface: 'pianoroll' },
+    { id: 'pianoroll.transposeOctaveUp', label: 'Transpose Notes Up an Octave', category: 'Inside a Clip', defaultBinding: { key: 'ArrowUp', alt: true }, scope: 'surface', surface: 'pianoroll' },
+    { id: 'pianoroll.transposeOctaveDown', label: 'Transpose Notes Down an Octave', category: 'Inside a Clip', defaultBinding: { key: 'ArrowDown', alt: true }, scope: 'surface', surface: 'pianoroll' },
+    { id: 'pianoroll.velocityUp', label: 'Raise Note Velocity', category: 'Inside a Clip', defaultBinding: { key: 'ArrowUp', ctrl: true }, scope: 'surface', surface: 'pianoroll' },
+    { id: 'pianoroll.velocityDown', label: 'Lower Note Velocity', category: 'Inside a Clip', defaultBinding: { key: 'ArrowDown', ctrl: true }, scope: 'surface', surface: 'pianoroll' },
+    { id: 'pianoroll.resizeShorter', label: 'Shorten Notes', category: 'Inside a Clip', defaultBinding: { key: ',' }, scope: 'surface', surface: 'pianoroll' },
+    { id: 'pianoroll.resizeLonger', label: 'Lengthen Notes', category: 'Inside a Clip', defaultBinding: { key: '.' }, scope: 'surface', surface: 'pianoroll' },
+    { id: 'pianoroll.quantize', label: 'Quantize Notes', category: 'Inside a Clip', defaultBinding: { key: 'q', ctrl: true }, scope: 'surface', surface: 'pianoroll' },
 
-    // Piano roll - tools (live only while step entry is OFF)
-    { id: 'pianoroll.tool.select', label: 'Select Tool (Piano Roll)', category: 'Piano Roll Tools', defaultBinding: { key: 'v' }, scope: 'surface', surface: 'pianoroll', mode: 'edit' },
-    { id: 'pianoroll.tool.draw', label: 'Draw Tool (Piano Roll)', category: 'Piano Roll Tools', defaultBinding: { key: 'b' }, scope: 'surface', surface: 'pianoroll', mode: 'edit' },
-    { id: 'pianoroll.tool.erase', label: 'Erase Tool (Piano Roll)', category: 'Piano Roll Tools', defaultBinding: { key: 'x' }, scope: 'surface', surface: 'pianoroll', mode: 'edit' },
-    { id: 'pianoroll.tool.knife', label: 'Knife Tool (Piano Roll)', category: 'Piano Roll Tools', defaultBinding: { key: 'k' }, scope: 'surface', surface: 'pianoroll', mode: 'edit' },
-    { id: 'pianoroll.tool.step', label: 'Step Entry Tool', category: 'Piano Roll Tools', defaultBinding: { key: 't' }, scope: 'surface', surface: 'pianoroll', mode: 'edit' },
+    // Inside a clip - tools (live only while step entry is OFF)
+    { id: 'pianoroll.tool.select', label: 'Select Tool', category: 'Inside a Clip', defaultBinding: { key: 'v' }, scope: 'surface', surface: 'pianoroll', mode: 'edit' },
+    { id: 'pianoroll.tool.draw', label: 'Draw Tool', category: 'Inside a Clip', defaultBinding: { key: 'b' }, scope: 'surface', surface: 'pianoroll', mode: 'edit' },
+    { id: 'pianoroll.tool.erase', label: 'Erase Tool', category: 'Inside a Clip', defaultBinding: { key: 'x' }, scope: 'surface', surface: 'pianoroll', mode: 'edit' },
+    { id: 'pianoroll.tool.knife', label: 'Knife Tool', category: 'Inside a Clip', defaultBinding: { key: 'k' }, scope: 'surface', surface: 'pianoroll', mode: 'edit' },
+    { id: 'pianoroll.tool.step', label: 'Step Entry Tool', category: 'Inside a Clip', defaultBinding: { key: 't' }, scope: 'surface', surface: 'pianoroll', mode: 'edit' },
 
-    // Piano roll - step entry keybed (live only while step entry is ON)
-    { id: 'pianoroll.step.a', label: 'Step Entry C (A)', category: 'Piano Roll Step Entry', defaultBinding: { key: 'a' }, scope: 'surface', surface: 'pianoroll', mode: 'step' },
-    { id: 'pianoroll.step.w', label: 'Step Entry C# (W)', category: 'Piano Roll Step Entry', defaultBinding: { key: 'w' }, scope: 'surface', surface: 'pianoroll', mode: 'step' },
-    { id: 'pianoroll.step.s', label: 'Step Entry D (S)', category: 'Piano Roll Step Entry', defaultBinding: { key: 's' }, scope: 'surface', surface: 'pianoroll', mode: 'step' },
-    { id: 'pianoroll.step.e', label: 'Step Entry D# (E)', category: 'Piano Roll Step Entry', defaultBinding: { key: 'e' }, scope: 'surface', surface: 'pianoroll', mode: 'step' },
-    { id: 'pianoroll.step.d', label: 'Step Entry E (D)', category: 'Piano Roll Step Entry', defaultBinding: { key: 'd' }, scope: 'surface', surface: 'pianoroll', mode: 'step' },
-    { id: 'pianoroll.step.f', label: 'Step Entry F (F)', category: 'Piano Roll Step Entry', defaultBinding: { key: 'f' }, scope: 'surface', surface: 'pianoroll', mode: 'step' },
-    { id: 'pianoroll.step.t', label: 'Step Entry F# (T)', category: 'Piano Roll Step Entry', defaultBinding: { key: 't' }, scope: 'surface', surface: 'pianoroll', mode: 'step' },
-    { id: 'pianoroll.step.g', label: 'Step Entry G (G)', category: 'Piano Roll Step Entry', defaultBinding: { key: 'g' }, scope: 'surface', surface: 'pianoroll', mode: 'step' },
-    { id: 'pianoroll.step.y', label: 'Step Entry G# (Y)', category: 'Piano Roll Step Entry', defaultBinding: { key: 'y' }, scope: 'surface', surface: 'pianoroll', mode: 'step' },
-    { id: 'pianoroll.step.h', label: 'Step Entry A (H)', category: 'Piano Roll Step Entry', defaultBinding: { key: 'h' }, scope: 'surface', surface: 'pianoroll', mode: 'step' },
-    { id: 'pianoroll.step.u', label: 'Step Entry A# (U)', category: 'Piano Roll Step Entry', defaultBinding: { key: 'u' }, scope: 'surface', surface: 'pianoroll', mode: 'step' },
-    { id: 'pianoroll.step.j', label: 'Step Entry B (J)', category: 'Piano Roll Step Entry', defaultBinding: { key: 'j' }, scope: 'surface', surface: 'pianoroll', mode: 'step' },
-    { id: 'pianoroll.step.advance', label: 'Step Entry: Rest and Advance', category: 'Piano Roll Step Entry', defaultBinding: { key: ' ' }, scope: 'surface', surface: 'pianoroll', mode: 'step' },
-    { id: 'pianoroll.step.retreat', label: 'Step Entry: Step Back', category: 'Piano Roll Step Entry', defaultBinding: { key: 'Backspace' }, scope: 'surface', surface: 'pianoroll', mode: 'step' },
-    { id: 'pianoroll.step.octaveDown', label: 'Step Entry: Octave Down', category: 'Piano Roll Step Entry', defaultBinding: { key: 'z' }, scope: 'surface', surface: 'pianoroll', mode: 'step' },
-    { id: 'pianoroll.step.octaveUp', label: 'Step Entry: Octave Up', category: 'Piano Roll Step Entry', defaultBinding: { key: 'z', shift: true }, scope: 'surface', surface: 'pianoroll', mode: 'step' },
+    // Inside a clip - step entry keybed (live only while step entry is ON)
+    { id: 'pianoroll.step.a', label: 'Step Entry C (A)', category: 'Step Entry', defaultBinding: { key: 'a' }, scope: 'surface', surface: 'pianoroll', mode: 'step' },
+    { id: 'pianoroll.step.w', label: 'Step Entry C# (W)', category: 'Step Entry', defaultBinding: { key: 'w' }, scope: 'surface', surface: 'pianoroll', mode: 'step' },
+    { id: 'pianoroll.step.s', label: 'Step Entry D (S)', category: 'Step Entry', defaultBinding: { key: 's' }, scope: 'surface', surface: 'pianoroll', mode: 'step' },
+    { id: 'pianoroll.step.e', label: 'Step Entry D# (E)', category: 'Step Entry', defaultBinding: { key: 'e' }, scope: 'surface', surface: 'pianoroll', mode: 'step' },
+    { id: 'pianoroll.step.d', label: 'Step Entry E (D)', category: 'Step Entry', defaultBinding: { key: 'd' }, scope: 'surface', surface: 'pianoroll', mode: 'step' },
+    { id: 'pianoroll.step.f', label: 'Step Entry F (F)', category: 'Step Entry', defaultBinding: { key: 'f' }, scope: 'surface', surface: 'pianoroll', mode: 'step' },
+    { id: 'pianoroll.step.t', label: 'Step Entry F# (T)', category: 'Step Entry', defaultBinding: { key: 't' }, scope: 'surface', surface: 'pianoroll', mode: 'step' },
+    { id: 'pianoroll.step.g', label: 'Step Entry G (G)', category: 'Step Entry', defaultBinding: { key: 'g' }, scope: 'surface', surface: 'pianoroll', mode: 'step' },
+    { id: 'pianoroll.step.y', label: 'Step Entry G# (Y)', category: 'Step Entry', defaultBinding: { key: 'y' }, scope: 'surface', surface: 'pianoroll', mode: 'step' },
+    { id: 'pianoroll.step.h', label: 'Step Entry A (H)', category: 'Step Entry', defaultBinding: { key: 'h' }, scope: 'surface', surface: 'pianoroll', mode: 'step' },
+    { id: 'pianoroll.step.u', label: 'Step Entry A# (U)', category: 'Step Entry', defaultBinding: { key: 'u' }, scope: 'surface', surface: 'pianoroll', mode: 'step' },
+    { id: 'pianoroll.step.j', label: 'Step Entry B (J)', category: 'Step Entry', defaultBinding: { key: 'j' }, scope: 'surface', surface: 'pianoroll', mode: 'step' },
+    { id: 'pianoroll.step.advance', label: 'Step Entry: Rest and Advance', category: 'Step Entry', defaultBinding: { key: ' ' }, scope: 'surface', surface: 'pianoroll', mode: 'step' },
+    { id: 'pianoroll.step.retreat', label: 'Step Entry: Step Back', category: 'Step Entry', defaultBinding: { key: 'Backspace' }, scope: 'surface', surface: 'pianoroll', mode: 'step' },
+    { id: 'pianoroll.step.octaveDown', label: 'Step Entry: Octave Down', category: 'Step Entry', defaultBinding: { key: 'z' }, scope: 'surface', surface: 'pianoroll', mode: 'step' },
+    { id: 'pianoroll.step.octaveUp', label: 'Step Entry: Octave Up', category: 'Step Entry', defaultBinding: { key: 'z', shift: true }, scope: 'surface', surface: 'pianoroll', mode: 'step' },
 ];
 
 // ============================================================================

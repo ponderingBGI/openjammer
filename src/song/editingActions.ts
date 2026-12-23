@@ -1,4 +1,3 @@
-import type { SurfaceId } from '../store/uiViewStore';
 import { useArrangementStore } from '../store/arrangementStore';
 import { useClipboardStore, captureCutBuffer, pasteOffset } from '../store/clipboardStore';
 import { gridTicks, useEditingContextStore } from '../store/editingContextStore';
@@ -6,27 +5,23 @@ import { deleteRange, pasteCutBuffer, splitRange } from './ops';
 import { timebase } from './time';
 import type { Verb } from './verbs';
 
-function activeSurface(surface?: SurfaceId): 'arrangement' | 'pianoroll' {
-    return surface === 'pianoroll' ? 'pianoroll' : 'arrangement';
-}
-
-export function copySelection(surface?: SurfaceId): boolean {
+export function copySelection(): boolean {
     const store = useArrangementStore.getState();
     if (!store.arrangement) return false;
     const editing = useEditingContextStore.getState();
-    const which = activeSurface(surface);
-    const buffer = captureCutBuffer(store.arrangement, editing.viewports[which].selection, editing.enteredClipId ?? editing.viewports[which].selection.clipIds[0]);
+    const { selection } = editing.viewports.arrangement;
+    const buffer = captureCutBuffer(store.arrangement, selection, editing.enteredClipId ?? selection.clipIds[0]);
     if (!buffer) return false;
     useClipboardStore.getState().setBuffer(buffer);
     return true;
 }
 
-function removalVerbs(surface?: SurfaceId): Verb[] {
+function removalVerbs(): Verb[] {
     const store = useArrangementStore.getState();
     const arrangement = store.arrangement;
     if (!arrangement) return [];
     const editing = useEditingContextStore.getState();
-    const selection = editing.viewports[activeSurface(surface)].selection;
+    const selection = editing.viewports.arrangement.selection;
     if (selection.timeRange) return deleteRange(arrangement, selection.timeRange.fromTick, selection.timeRange.toTick, selection.timeRange.trackIds, store.mintId).verbs;
     const verbs: Verb[] = selection.clipIds.map((clipId) => ({ kind: 'removeClip', clipId }));
     verbs.push(...selection.noteIds.map((noteId) => ({ kind: 'removeNote', noteId } as const)));
@@ -36,23 +31,23 @@ function removalVerbs(surface?: SurfaceId): Verb[] {
     return verbs;
 }
 
-export function cutSelection(surface?: SurfaceId): boolean {
-    if (!copySelection(surface)) return false;
-    const verbs = removalVerbs(surface);
+export function cutSelection(): boolean {
+    if (!copySelection()) return false;
+    const verbs = removalVerbs();
     if (!verbs.length) return false;
-    useArrangementStore.getState().apply(verbs, { surface: activeSurface(surface) });
-    useEditingContextStore.getState().clearSelection(activeSurface(surface));
-    useEditingContextStore.getState().beginSelectionOpHistory(activeSurface(surface));
+    useArrangementStore.getState().apply(verbs);
+    useEditingContextStore.getState().clearSelection('arrangement');
+    useEditingContextStore.getState().beginSelectionOpHistory('arrangement');
     return true;
 }
 
 /** Delete is intentionally clipboard-preserving (BC-27). */
-export function deleteSelection(surface?: SurfaceId): boolean {
-    const verbs = removalVerbs(surface);
+export function deleteSelection(): boolean {
+    const verbs = removalVerbs();
     if (!verbs.length) return false;
-    useArrangementStore.getState().apply(verbs, { surface: activeSurface(surface) });
-    useEditingContextStore.getState().clearSelection(activeSurface(surface));
-    useEditingContextStore.getState().beginSelectionOpHistory(activeSurface(surface));
+    useArrangementStore.getState().apply(verbs);
+    useEditingContextStore.getState().clearSelection('arrangement');
+    useEditingContextStore.getState().beginSelectionOpHistory('arrangement');
     return true;
 }
 
@@ -70,7 +65,8 @@ function resolveTargetTracks(): string[] {
     return index < 0 ? [] : arrangement.tracks.slice(index).map((track) => track.id ?? track.ref);
 }
 
-export function paste(options: { atTick?: number; times?: number; surface?: SurfaceId; toTrackIds?: string[] } = {}): boolean {
+/** `notes`: inside a clip, where what is pasted is notes and goes into it. */
+export function paste(options: { atTick?: number; times?: number; notes?: boolean; toTrackIds?: string[] } = {}): boolean {
     const arrangementStore = useArrangementStore.getState();
     const arrangement = arrangementStore.arrangement;
     const clipboard = useClipboardStore.getState();
@@ -80,23 +76,22 @@ export function paste(options: { atTick?: number; times?: number; surface?: Surf
     const count = clipboard.notePasteAttempt(position);
     const tb = timebase(arrangement);
     const grid = gridTicks(editing.gridUnit, tb.ticksPerBeat, tb.ticksPerBar, editing.viewports.arrangement.pxPerTick, true) ?? 1;
-    const surface = activeSurface(options.surface);
-    const noteDuration = Math.ceil(clipboard.buffer.durationTick / grid) * grid;
+    const spacingTick = options.notes ? Math.ceil(clipboard.buffer.durationTick / grid) * grid : clipboard.buffer.durationTick;
     const result = pasteCutBuffer(arrangement, clipboard.buffer, {
         atTick: position,
         targetTrackIds: options.toTrackIds ?? resolveTargetTracks(),
-        focusedClipId: editing.enteredClipId ?? editing.viewports.pianoroll.selection.clipIds[0],
+        focusedClipId: editing.enteredClipId,
         times: options.times,
-        repeatOffset: pasteOffset(position, count, surface === 'pianoroll' ? noteDuration : clipboard.buffer.durationTick, grid),
-        spacingTick: surface === 'pianoroll' ? noteDuration : clipboard.buffer.durationTick,
-        consume: surface === 'pianoroll' ? 'notes' : 'all',
+        repeatOffset: pasteOffset(position, count, spacingTick, grid),
+        spacingTick,
+        consume: options.notes ? 'notes' : 'all',
         mint: arrangementStore.mintId,
     });
     if (!result.verbs.length) return false;
     arrangementStore.apply(result.verbs);
     const context = useEditingContextStore.getState();
-    context.setSelection(surface, { clipIds: result.selectedClipIds ?? [], noteIds: result.selectedNoteIds ?? [] });
-    context.beginSelectionOpHistory(surface);
+    context.setSelection('arrangement', { clipIds: result.selectedClipIds ?? [], noteIds: result.selectedNoteIds ?? [] });
+    context.beginSelectionOpHistory('arrangement');
     return true;
 }
 

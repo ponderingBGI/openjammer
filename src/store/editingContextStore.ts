@@ -149,14 +149,7 @@ interface EditingContextState {
     snapTarget: SnapTarget;
     gridUnit: GridUnit;
     editMode: EditMode;
-    drawLength: GridUnit;
     drawVelocity: number;
-    quantizeGrid: GridUnit;
-    quantizeStrength: number;
-    quantizeSwing: number;
-    quantizeThreshold: number;
-    quantizeSnapStart: boolean;
-    quantizeSnapEnd: boolean;
     overlapPolicy: NoteOverlapPolicy;
     stepEntry: StepEntryState;
     enteredTrackId: string | null;
@@ -185,7 +178,6 @@ interface EditingContextState {
     redoSelection: (surface: SurfaceId) => void;
     setViewport: (surface: SurfaceId, patch: Partial<SurfaceViewport>) => void;
     zoomAt: (surface: SurfaceId, pointerPx: number, factor: number, ticksPerBar: number) => void;
-    setQuantize: (patch: Partial<Pick<EditingContextState, 'quantizeGrid' | 'quantizeStrength' | 'quantizeSwing' | 'quantizeThreshold' | 'quantizeSnapStart' | 'quantizeSnapEnd'>>) => void;
     setStepEntry: (patch: Partial<StepEntryState>) => void;
 }
 
@@ -194,14 +186,7 @@ export const useEditingContextStore = create<EditingContextState>((set) => ({
     snapTarget: 'grid',
     gridUnit: 'adaptive',
     editMode: 'slide',
-    drawLength: '1/16',
     drawVelocity: 96,
-    quantizeGrid: '1/16',
-    quantizeStrength: 100,
-    quantizeSwing: 0,
-    quantizeThreshold: 0,
-    quantizeSnapStart: true,
-    quantizeSnapEnd: false,
     overlapPolicy: 'truncate-existing',
     stepEntry: { trackId: null, positionTick: 0, length: '1/16', velocity: 96, channel: 1, octave: 4, pitch: 60 },
     enteredTrackId: null,
@@ -209,14 +194,13 @@ export const useEditingContextStore = create<EditingContextState>((set) => ({
     selectionHistoryBySurface: {
         canvas: { entries: [emptySelection()], index: 0, depth: 0, before: null },
         arrangement: { entries: [emptySelection()], index: 0, depth: 0, before: null },
-        pianoroll: { entries: [emptySelection()], index: 0, depth: 0, before: null },
     },
     dragActive: false,
     activeClipDragIds: [],
     clipDragPreview: null,
     snapIndicatorTick: null,
     followPlayhead: true,
-    viewports: { canvas: makeViewport(), arrangement: makeViewport(), pianoroll: makeViewport() },
+    viewports: { canvas: makeViewport(), arrangement: makeViewport() },
     setGridUnit: (gridUnit) => set({ gridUnit }),
     toggleSnap: () => set((state) => ({ snapMode: state.snapMode === 'magnetic' ? 'off' : 'magnetic' })),
     setEditMode: (editMode) => set({ editMode }),
@@ -285,6 +269,5 @@ export const useEditingContextStore = create<EditingContextState>((set) => ({
     }),
     setViewport: (surface, patch) => set((state) => ({ viewports: { ...state.viewports, [surface]: { ...state.viewports[surface], ...patch } } })),
     zoomAt: (surface, pointerPx, factor, ticksPerBar) => set((state) => ({ viewports: { ...state.viewports, [surface]: { ...state.viewports[surface], ...zoomAroundPointer(state.viewports[surface], pointerPx, factor, ticksPerBar) } } })),
-    setQuantize: (patch) => set(patch),
     setStepEntry: (patch) => set((state) => ({ stepEntry: { ...state.stepEntry, ...patch } })),
 }));

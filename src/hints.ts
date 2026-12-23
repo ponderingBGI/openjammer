@@ -39,16 +39,13 @@ export const HINTS = {
     exportSong: { hint: 'Export' },
     markTool: { hint: 'Back to the hand', keys: 'V' },
     markRipple: { hint: 'Later clips move along', keys: 'R' },
+    markStep: { hint: 'Letters put notes in', keys: 'Esc' },
     markSnap: { hint: 'Snapping is off', keys: 'Alt+G' },
     markGrid: { hint: 'Grid', keys: '[ ]' },
     keepInk: { hint: 'Keep', keys: 'Enter' },
     arrangementSections: { hint: 'Sections', explain: 'Double-click to rename. Alt+double-click to add a marker.' },
-    laneQuantize: { hint: 'Quantize', explain: 'Snaps the selected notes to the grid.' },
     laneNoTarget: { hint: 'Nothing to move', explain: 'This lane names a control the patch does not have. Pick one.' },
-    rollZoomOut: { hint: 'Zoom out', keys: 'Ctrl+Wheel' },
-    rollZoomIn: { hint: 'Zoom in', keys: 'Ctrl+Wheel' },
-    rollGrid: { hint: 'Quantize grid' },
-    rollQuantize: { hint: 'Quantize', keys: 'Ctrl+Q', explain: 'Snaps the selected notes to the grid.' },
+    leaveClip: { hint: 'Out of the clip', keys: 'Esc' },
     clipCropped: { hint: 'Cropped' },
 
     // ── Canvas ──────────────────────────────────────────────────────────────

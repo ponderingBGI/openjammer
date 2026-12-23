@@ -3,19 +3,29 @@ import { useArrangementStore } from '../../store/arrangementStore';
 import { useEditingContextStore } from '../../store/editingContextStore';
 import { useTrackLaneViewStore } from '../../store/trackLaneViewStore';
 import { usePlayheadTransform } from './usePlayheadTransform';
-import { playheadGapMask, type PlayheadGap } from './playheadGapMask';
 
-export function PlayheadLayer({ pxPerTick, scrollRef, height, gaps }: { pxPerTick: number; scrollRef: RefObject<HTMLDivElement | null>; height: number; gaps?: readonly PlayheadGap[] }) {
+export function PlayheadLayer({ pxPerTick, scrollRef, height, within }: {
+    pxPerTick: number;
+    scrollRef: RefObject<HTMLDivElement | null>;
+    height: number;
+    /** The clip one is inside of: the view goes along in it, and does not leave it. */
+    within?: { from: number; to: number };
+}) {
     const ref = useRef<HTMLDivElement>(null);
     const isPlaying = useArrangementStore((state) => state.isPlaying);
+    const { from, to } = within ?? {};
     const follow = useCallback((tick: number) => {
         const scroll = scrollRef.current;
         if (!scroll || !useEditingContextStore.getState().followPlayhead) return;
         const x = tick * pxPerTick;
         const pageWidth = Math.max(1, scroll.clientWidth - useTrackLaneViewStore.getState().headerWidth);
+        if (from !== undefined && to !== undefined) {
+            const seen = x >= scroll.scrollLeft && to * pxPerTick <= scroll.scrollLeft + pageWidth;
+            if (seen || tick < from || tick >= to) return;
+        }
         const rightThreshold = scroll.scrollLeft + pageWidth * 0.85;
         if (x < scroll.scrollLeft || x > rightThreshold) scroll.scrollLeft = Math.max(0, x - pageWidth / 6);
-    }, [pxPerTick, scrollRef]);
+    }, [pxPerTick, scrollRef, from, to]);
     usePlayheadTransform(ref, pxPerTick, isPlaying, follow);
     /*
      * Rolling vs stopped is carried by COLOUR and WIDTH, never by blur: the New
@@ -26,13 +36,8 @@ export function PlayheadLayer({ pxPerTick, scrollRef, height, gaps }: { pxPerTic
      *
      * This is the LINE only. Its 9px cap is `PlayheadCap`, inside the ruler's
      * own clipped viewport — see `.arrangement-playhead-cap`.
-     *
-     * `gaps` are the lanes with an inline roll open: that roll is a second
-     * viewport with its own playhead on its own axis, so the Song's line is
-     * masked out across it instead of crossing it at the Song's pixels.
      */
-    const mask = playheadGapMask(gaps, height);
-    return <div ref={ref} className={`arrangement-playhead${isPlaying ? ' is-rolling' : ''}`} style={{ height, ...(mask ? { maskImage: mask, WebkitMaskImage: mask } : {}) }} aria-hidden="true" />;
+    return <div ref={ref} className={`arrangement-playhead${isPlaying ? ' is-rolling' : ''}`} style={{ height }} aria-hidden="true" />;
 }
 
 /**

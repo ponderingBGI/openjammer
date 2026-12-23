@@ -1,26 +1,60 @@
+import { InstrumentLoader } from '../../audio/instrumentCatalog';
 import { quantizeNotes } from '../../song/ops';
 import { timebase } from '../../song/time';
+import type { Arrangement, ArrangementNote, ArrangementTrack } from '../../song/types';
 import { songTransportAudition, useArrangementStore } from '../../store/arrangementStore';
 import { gridTicks, useEditingContextStore } from '../../store/editingContextStore';
+import { useTrackLaneViewStore } from '../../store/trackLaneViewStore';
+import { shouldAutoDetectDrums } from './geometry';
 
-export function applyPianoRollQuantize(noteIds: readonly string[], surface: 'arrangement' | 'pianoroll' = 'pianoroll'): void {
-    const store = useArrangementStore.getState();
-    const arrangement = store.arrangement;
-    if (!arrangement || !noteIds.length) return;
-    const editing = useEditingContextStore.getState();
-    const tb = timebase(arrangement);
-    const startGrid = gridTicks(editing.quantizeGrid, tb.ticksPerBeat, tb.ticksPerBar, editing.viewports.pianoroll.pxPerTick, true);
-    if (!startGrid) return;
-    const result = quantizeNotes(arrangement, noteIds, {
-        startGrid,
-        snapStart: editing.quantizeSnapStart,
-        snapEnd: editing.quantizeSnapEnd,
-        strength: editing.quantizeStrength,
-        swing: editing.quantizeSwing,
-        threshold: editing.quantizeThreshold,
-        position: store.playheadTick,
+/** Whether a clip's rows are those of a kit: its instrument, its names and its notes tell. */
+export function playsDrums(arrangement: Arrangement, track: ArrangementTrack, notes: readonly ArrangementNote[]): boolean {
+    const instrument = arrangement.graph.nodes.find((node) => node.ref === track.ref)?.data?.instrumentId;
+    const instrumentId = typeof instrument === 'string' ? instrument : undefined;
+    return shouldAutoDetectDrums(notes, {
+        instrumentIsPercussion: instrumentId !== undefined && InstrumentLoader.getDefinition(instrumentId)?.category === 'percussion',
+        trackName: track.name,
+        instrumentId,
+        ppq: arrangement.ppq,
     });
-    if (result.verbs.length) store.apply(result.verbs, { surface });
+}
+
+/** The clip one is inside of, with what it is made of. */
+function clipInside() {
+    const { inside, openLanes } = useTrackLaneViewStore.getState();
+    const { arrangement } = useArrangementStore.getState();
+    const track = arrangement?.tracks.find((item) => (item.id ?? item.ref) === inside?.trackId);
+    const clip = track?.clips.find((item) => item.id === inside?.clipId);
+    const source = clip && arrangement?.sources?.[clip.sourceId];
+    return inside && arrangement && track && clip && source?.kind === 'midi' ? { inside, look: openLanes[inside.trackId], arrangement, track, clip, source } : null;
+}
+
+/** Rows for a kit, or keys, where the notes and names told the other. */
+export function toggleDrumRows(): void {
+    const here = clipInside();
+    if (here) useTrackLaneViewStore.getState().lookInside({ drums: !(here.look?.drums ?? playsDrums(here.arrangement, here.track, here.source.notes)), pitches: undefined });
+}
+
+/** Notes one after the other from the letters, from the start of the clip. */
+export function toggleStepEntry(): void {
+    const here = clipInside();
+    if (!here) return;
+    const { stepEntry, setStepEntry } = useEditingContextStore.getState();
+    setStepEntry(stepEntry.trackId === here.inside.trackId ? { trackId: null } : { trackId: here.inside.trackId, positionTick: here.clip.startTick });
+}
+
+/** Notes onto the grid one sees; without one, onto sixteenths. */
+export function applyPianoRollQuantize(noteIds: readonly string[]): void {
+    const store = useArrangementStore.getState();
+    const { arrangement } = store;
+    if (!arrangement || !noteIds.length) return;
+    const { gridUnit, viewports, enteredClipId } = useEditingContextStore.getState();
+    const { ticksPerBeat, ticksPerBar } = timebase(arrangement);
+    const startGrid = gridTicks(gridUnit, ticksPerBeat, ticksPerBar, viewports.arrangement.pxPerTick, true) ?? ticksPerBeat / 4;
+    // The grid is the song's; a note counts from the start of its source.
+    const clip = arrangement.tracks.flatMap((track) => track.clips).find((item) => item.id === enteredClipId);
+    const { verbs } = quantizeNotes(arrangement, noteIds, { startGrid, position: clip ? clip.startTick - (clip.sourceStart ?? 0) : 0 });
+    if (verbs.length) store.apply(verbs);
 }
 
 export type PianoRollAuditionToken = number;

@@ -26,11 +26,18 @@ export function betweenViews(from: TimeView, to: TimeView, at: number): TimeView
     return { pxPerTick, leftTick: Math.max(0, from.leftTick + (to.leftTick - from.leftTick) * along) };
 }
 
+/** What goes along with a glide, from 0 to 1 with it. */
+export interface GoesAlong {
+    /** Where the lanes are scrolled to when it is there. */
+    top: number;
+    draw: (at: number) => void;
+}
+
 const viewNow = (): TimeView => {
     const { leftTick, pxPerTick } = useEditingContextStore.getState().viewports.arrangement;
     return { leftTick, pxPerTick };
 };
-const showView = (view: TimeView): void => useEditingContextStore.getState().setViewport('arrangement', view);
+const showView = (view: TimeView & { yOrigin?: number }): void => useEditingContextStore.getState().setViewport('arrangement', view);
 
 export function useTimelineView({ headerWidth, rulerHeight, ticksPerBar }: { headerWidth: number; rulerHeight: number; ticksPerBar: number }) {
     const scrollRef = useRef<HTMLDivElement>(null);
@@ -40,7 +47,9 @@ export function useTimelineView({ headerWidth, rulerHeight, ticksPerBar }: { hea
     const frame = useRef<number | null>(null);
     const fade = useRef<number | null>(null);
     const zoom = useRef<{ pointer: number; factor: number; pan: number } | null>(null);
-    const glide = useRef<{ spring: Spring; from: TimeView; to: TimeView } | null>(null);
+    const glide = useRef<{ spring: Spring; to: TimeView; along?: GoesAlong } | null>(null);
+    /** The glide put the lanes up or down: the scroller goes there before the next paint. Else it leads itself. */
+    const lifted = useRef(false);
     const before = useRef<TimeView | null>(null);
 
     /*
@@ -62,8 +71,10 @@ export function useTimelineView({ headerWidth, rulerHeight, ticksPerBar }: { hea
         if (!scroll) return;
         const want = leftTick * pxPerTick;
         if (Math.abs(scroll.scrollLeft - want) >= 1) scroll.scrollLeft = want;
+        if (lifted.current) scroll.scrollTop = yOrigin;
+        lifted.current = false;
         writeScrollTransforms();
-    }, [leftTick, pxPerTick]);
+    }, [leftTick, pxPerTick, yOrigin]);
 
     useEffect(() => {
         const element = scrollRef.current;
@@ -99,7 +110,13 @@ export function useTimelineView({ headerWidth, rulerHeight, ticksPerBar }: { hea
         });
     }, [ticksPerBar]);
 
-    const stopGlide = useCallback(() => { glide.current?.spring.stop(); glide.current = null; }, []);
+    /** Under a hand the view stays where it is; what went along is there at once. */
+    const stopGlide = useCallback(() => {
+        const { spring, along } = glide.current ?? {};
+        glide.current = null;
+        spring?.stop();
+        along?.draw(1);
+    }, []);
 
     /** Closer (`factor` above 1) or further round `pointer` px of the field, which the hand has moved along by `pan` px. */
     const zoomBy = useCallback((pointer: number, factor: number, pan = 0) => {
@@ -112,13 +129,25 @@ export function useTimelineView({ headerWidth, rulerHeight, ticksPerBar }: { hea
         schedule();
     }, [schedule, stopGlide]);
 
-    /** Go to a stretch of time, seen going there. */
-    const glideTo = useCallback((to: TimeView) => {
-        stopGlide();
+    /** Go to a stretch of time, seen going there. One with something along takes over from another like it, without a jump. */
+    const glideTo = useCallback((to: TimeView, along?: GoesAlong) => {
+        if (along) glide.current?.spring.stop();
+        else stopGlide();
         before.current = null;
-        const way = { from: viewNow(), to, spring: new Spring(0, { response: 0.34, rest: 0.001, onFrame: (at) => showView(betweenViews(way.from, way.to, at)), onRest: () => { glide.current = null; } }) };
-        glide.current = way;
-        way.spring.to(1);
+        const from = viewNow();
+        const top = useEditingContextStore.getState().viewports.arrangement.yOrigin;
+        const spring = new Spring(0, {
+            response: along ? 0.42 : 0.34,
+            rest: 0.001,
+            onFrame: (at) => {
+                showView({ ...betweenViews(from, to, at), ...(along && { yOrigin: top + (along.top - top) * at }) });
+                lifted.current = along !== undefined;
+                along?.draw(at);
+            },
+            onRest: () => { glide.current = null; },
+        });
+        glide.current = { spring, to, along };
+        spring.to(1);
     }, [stopGlide]);
 
     const field = Math.max(1, size.width - headerWidth);

@@ -1,10 +1,12 @@
-import type { ArrangementNote } from '../../song/types';
+import type { ArrangementClip, ArrangementNote } from '../../song/types';
 import type { PitchRange } from '../../store/trackLaneViewStore';
 
-export const KEY_COLUMN_WIDTH = 44;
-export const SCROOMER_WIDTH = 12;
-export const VELOCITY_LANE_HEIGHT = 56;
-export const DRUM_ROW_HEIGHT = 18;
+/** The strip below the notes: how hard each was played. */
+export const VELOCITY_HEIGHT = 40;
+/** The least a row can be and still be taken by a hand, and the most it needs. */
+const ROW = { least: 8, most: 16 };
+/** A row of a kit has a name in it. */
+const KIT_ROW = { least: 13, most: 20 };
 
 const BLACK_PITCH_CLASSES = new Set([1, 3, 6, 8, 10]);
 
@@ -12,49 +14,60 @@ export function isBlackPitch(pitch: number): boolean {
     return BLACK_PITCH_CLASSES.has(((pitch % 12) + 12) % 12);
 }
 
-export function isKeyboardSeam(pitch: number): boolean {
-    const pitchClass = ((pitch % 12) + 12) % 12;
-    return pitchClass === 0 || pitchClass === 5;
-}
-
 export function pitchName(pitch: number): string {
     const names = ['C', 'C♯', 'D', 'D♯', 'E', 'F', 'F♯', 'G', 'G♯', 'A', 'A♯', 'B'];
     return `${names[((pitch % 12) + 12) % 12]}${Math.floor(pitch / 12) - 1}`;
 }
 
-/**
- * Row height: `clamp(6px, fieldHeight / pitchSpan, 22px)` (spec 2.7).
- *
- * The floor of 6px is the smallest row a pointer can hit reliably (D18). The
- * ceiling of 22px is what lets a narrow pitch range FILL the surface instead of
- * leaving a third of it blank under the notes — at the old 16px cap the full
- * piano roll drew a short block of rows floating above dead space, which reads
- * as a rendering failure rather than as a two-octave part.
- */
-export function pitchRowHeight(fieldHeight: number, range: PitchRange, drumMode: boolean): number {
-    if (drumMode) return DRUM_ROW_HEIGHT;
-    return Math.max(6, Math.min(22, fieldHeight / Math.max(12, range.hi - range.lo + 1)));
+const span = (pitches: PitchRange): number => pitches.hi - pitches.lo + 1;
+
+/** `rows` rows round `middle`, within what a note can be. */
+function pitchesRound(middle: number, rows: number): PitchRange {
+    const lo = Math.max(0, Math.min(128 - rows, middle - rows / 2));
+    return { lo, hi: lo + rows - 1 };
 }
 
-/**
- * Velocity → the alpha the note is painted at.
- *
- * The floor is **0.68**, not 0.45. A note is the primary object of this editor,
- * so WCAG 1.4.11's 3:1 applies to the quietest one, not just the loudest — and
- * at 0.45 the softest note measured **1.65:1** against a white-key row and
- * 1.63:1 against a black-key one (W4-TB-REVIEW M4, canvas-resolved).
- *
- * Raising the floor alone could not close it: `--universal-connection` at FULL
- * opacity is only 3.35:1 on white, so every velocity below maximum would still
- * have failed. The colour had to move too — see `--piano-roll-note-ink` in
- * `PianoRoll.css`. The two are a pair; `contrast.test.ts` measures the
- * composite of both and will fail if either drifts.
- *
- * Monotonic, and still exactly 1 at velocity 127, so the loudest note is the
- * densest ink on the surface.
- */
-export function velocityOpacity(velocity = 96): number {
-    return 0.68 + 0.32 * Math.max(0, Math.min(127, velocity)) / 127;
+/** As many rows as a hand can take in this height, round the middle of `pitches`. */
+export function fitPitches(pitches: PitchRange, height: number, drums: boolean): PitchRange {
+    const { least, most } = drums ? KIT_ROW : ROW;
+    const rows = Math.min(128, Math.max(height / most, Math.min(height / least, span(pitches))));
+    return rows === span(pitches) ? pitches : pitchesRound((pitches.lo + pitches.hi + 1) / 2, rows);
+}
+
+/** The pitches a clip opens on: all its notes, or where most of them are. */
+export function openingPitches(notes: readonly ArrangementNote[], height: number, drums: boolean): PitchRange {
+    if (!notes.length) return fitPitches({ lo: 54, hi: 66 }, height, drums);
+    const played = notes.map((note) => note.pitch).sort((a, b) => a - b);
+    const all = { lo: played[0]! - 2, hi: played.at(-1)! + 2 };
+    const least = height / (drums ? KIT_ROW : ROW).least;
+    return span(all) <= least ? fitPitches(all, height, drums) : pitchesRound(played[played.length >> 1]! + 0.5, least);
+}
+
+/** Up (`by` above 0) or down, as far as there are pitches. */
+export function movePitches(pitches: PitchRange, by: number): PitchRange {
+    const lo = Math.max(0, Math.min(128 - span(pitches), pitches.lo + by));
+    return { lo, hi: lo + span(pitches) - 1 };
+}
+
+/** Moved just far enough that `lo` to `hi` can be seen. */
+export function showPitches(pitches: PitchRange, lo: number, hi: number): PitchRange {
+    const by = hi > pitches.hi ? hi - pitches.hi : lo < pitches.lo ? lo - pitches.lo : 0;
+    return by ? movePitches(pitches, by) : pitches;
+}
+
+export function betweenPitches(from: PitchRange, to: PitchRange, at: number): PitchRange {
+    return at >= 1 ? to : { lo: from.lo + (to.lo - from.lo) * at, hi: from.hi + (to.hi - from.hi) * at };
+}
+
+/** Every pitch with a row that shows, the highest first. */
+export function pitchesShown({ lo, hi }: PitchRange): number[] {
+    const top = Math.min(127, Math.ceil(hi));
+    return Array.from({ length: Math.max(0, top - Math.max(0, Math.floor(lo)) + 1) }, (_, index) => top - index);
+}
+
+/** How full of its track's colour a note is drawn, 0 to 1: the harder it was played, the fuller. */
+export function noteForce(velocity = 96): number {
+    return 0.28 + 0.67 * Math.max(0, Math.min(127, velocity)) / 127;
 }
 
 /**
@@ -171,53 +184,35 @@ export function resizeEdge(pointerX: number, width: number): 'start' | 'end' | n
     return null;
 }
 
-/**
- * The narrowest note the inline roll is allowed to OPEN on (HA-18).
- *
- * The inline lane inherited the Song's `pxPerTick`, where a half-beat note is
- * 4.8 x 6.2px: below the resize floor, so it could be moved but never trimmed,
- * and the only zoom was a `Ctrl+wheel` advertised nowhere. A half beat is the
- * shortest note most parts are actually built from, so that is the unit the
- * opening zoom is measured in — 24px of it, which is a comfortable grab with two
- * 8px edge zones and 8px of body left between them.
- */
-export const INLINE_MIN_HALF_BEAT_PX = 24;
-
-/** The `pxPerTick` at which a half-beat note is {@link INLINE_MIN_HALF_BEAT_PX} wide. */
-export function inlineOpeningPxPerTick(ppq: number): number {
-    return INLINE_MIN_HALF_BEAT_PX / Math.max(1, ppq / 2);
-}
+/** The narrowest half a beat may be when a clip opens: a note that short still has two ends and a middle to take. */
+const HALF_BEAT = 24;
 
 /**
- * The axis the FULL roll surface opens on (HA-18 / F4).
- *
- * The surface used to inherit whatever the Song was zoomed to — on the shipped
- * starter 0.0101px/tick, so pressing `E` opened 128 notes at 4.8px: under
- * `resizeEdge`'s floor, movable and not trimmable, which is HA-18's symptom
- * surviving on the surface the `E` key opens. Opening FITTED is the answer a DAW
- * gives: the clip you asked to edit fills the field. The floor is the lane's, so
- * a sixty-bar clip still opens with grabbable notes instead of a hairline comb,
- * and it never goes below the Song's own axis — a player already zoomed past the
- * floor keeps their scale.
+ * The stretch of time one sees inside a clip: all of it with a little of what
+ * is beside it, no closer than one bar and no further than a short note can be
+ * taken by its ends. A clip too long for that opens where the hand was. A hand
+ * that was closer already stays as close.
  */
-export function surfaceOpeningPxPerTick(fieldWidth: number, clipLengthTick: number, ppq: number, songPxPerTick: number): number {
-    const fitted = clipLengthTick > 0 ? fieldWidth / clipLengthTick : 0;
-    return Math.max(fitted, inlineOpeningPxPerTick(ppq), songPxPerTick);
+export function clipTimeView(
+    clip: { startTick: number; lengthTick: number },
+    now: { leftTick: number; pxPerTick: number },
+    { field, ticksPerBar, ticksPerBeat, atTick }: { field: number; ticksPerBar: number; ticksPerBeat: number; atTick?: number },
+): { leftTick: number; pxPerTick: number } {
+    const near = field / ticksPerBar;
+    const far = HALF_BEAT / (ticksPerBeat / 2);
+    const pxPerTick = Math.max(now.pxPerTick, Math.min(near, Math.max(far, (field * 0.86) / clip.lengthTick)));
+    const seen = field / pxPerTick;
+    const beside = seen * 0.07;
+    const leftTick = clip.lengthTick <= seen
+        ? clip.startTick - (seen - clip.lengthTick) / 2
+        : Math.max(clip.startTick - beside, Math.min(clip.startTick + clip.lengthTick + beside - seen, (atTick ?? clip.startTick) - seen / 2));
+    return { leftTick: Math.max(0, leftTick), pxPerTick };
 }
 
-export function clippedNoteGeometry(
-    note: ArrangementNote,
-    clipStartTick: number,
-    sourceStart: number,
-    clipLengthTick: number,
-    pxPerTick: number,
-): { left: number; width: number } | null {
-    const visibleStart = Math.max(sourceStart, note.tick);
-    const visibleEnd = Math.min(sourceStart + clipLengthTick, note.tick + note.durTick);
-    if (visibleEnd <= visibleStart) return null;
-    return {
-        left: (clipStartTick + visibleStart - sourceStart) * pxPerTick,
-        width: Math.max(2, (visibleEnd - visibleStart) * pxPerTick),
-    };
+/** What of a note its clip lets through, in ticks of the song; `null` when that is nothing. */
+export function noteInSong(note: ArrangementNote, clip: ArrangementClip): { tick: number; endTick: number } | null {
+    const start = clip.sourceStart ?? 0;
+    const from = Math.max(start, note.tick);
+    const to = Math.min(start + clip.lengthTick, note.tick + note.durTick);
+    return to <= from ? null : { tick: clip.startTick + from - start, endTick: clip.startTick + to - start };
 }
-
