@@ -1,0 +1,223 @@
+/**
+ * Asking, over the whole canvas: the pebble at rest, the field where the
+ * person points, and every ask that is at work. Mounted once.
+ */
+
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { Position } from '../../engine/types';
+import { useBindingSet } from '../../keymap/useKeymap';
+import { buildMenuCtx, buildPaletteCtx } from '../../store/actionContext';
+import { useAskStore } from '../../store/askStore';
+import { useCanvasStore } from '../../store/canvasStore';
+import { useGraphStore } from '../../store/graphStore';
+import { keyComboToString, useKeybindingsStore } from '../../store/keybindingsStore';
+import { AskField, type FieldPlace } from './AskField';
+import { AskLines, type AskLine } from './AskLines';
+import { AskPebble } from './AskPebble';
+import { AskTrace } from './AskTrace';
+import { useCommandSources } from '../CommandBar/useCommandSources';
+import { canvasBox, middleOf, nodeOnScreen } from './onScreen';
+import type { Box } from './useMorph';
+import './Ask.css';
+
+interface Open extends FieldPlace {
+    /** Counts the openings, so that each one is a field of its own. */
+    id: number;
+    start: 'words' | 'who';
+    words: string;
+    /** Where on the canvas it is about. */
+    at?: Position;
+    /** The node it is about. */
+    pointing?: string;
+    byPebble: boolean;
+}
+
+/** Room kept to the canvas's edge, and between the field and the node it is about. */
+const EDGE = 16;
+const BESIDE = 12;
+/** The room the field may still grow into below. */
+const GROWS = 250;
+/** One slip under another. */
+const SLIP = 46;
+
+const nodeUnder = (x: number, y: number): string | undefined => document.elementFromPoint(x, y)?.closest<HTMLElement>('[data-canvas-node-root]')?.dataset.canvasNodeRoot;
+
+/** Within the canvas, with room to grow down. */
+function within(x: number, y: number, width: number): { x: number; y: number } {
+    const canvas = canvasBox();
+    return {
+        x: Math.max(canvas.x + EDGE, Math.min(canvas.x + canvas.width - width - EDGE, x)),
+        y: Math.max(canvas.y + EDGE, Math.min(canvas.y + canvas.height - GROWS - EDGE, y)),
+    };
+}
+
+/** Under the node, or beside it, or over it: wherever there is room, never on it. */
+function besideNode(node: DOMRect, width: number, height: number): { x: number; y: number } {
+    const canvas = canvasBox();
+    const x = within(node.left, 0, width).x;
+    if (node.bottom + BESIDE + GROWS < canvas.y + canvas.height) return { x, y: node.bottom + BESIDE };
+    if (node.right + BESIDE + width < canvas.x + canvas.width) return { x: node.right + BESIDE, y: within(0, node.top, width).y };
+    if (node.left - BESIDE - width > canvas.x) return { x: node.left - BESIDE - width, y: within(0, node.top, width).y };
+    return { x, y: Math.max(canvas.y + EDGE, node.top - BESIDE - height) };
+}
+
+export function AskHost() {
+    useCommandSources();
+    const asks = useAskStore((state) => state.asks);
+    const held = useAskStore((state) => state.held);
+    const [open, setOpen] = useState<Open | null>(null);
+    const openings = useRef(0);
+    const pointer = useRef<{ x: number; y: number } | null>(null);
+    /** Where each ask was made: on the canvas, and the box it was made in. */
+    const [made, setMade] = useState<ReadonlyMap<number, { spot: Position; from: Box }>>(new Map());
+    /** The same of the ask that waits for an account: it goes off from there. */
+    const [waiting, setWaiting] = useState<{ spot: Position; from: Box } | null>(null);
+    const strands = useRef(new Map<number, HTMLElement>());
+    const [pulledOver, setPulledOver] = useState<{ node: string; x: number; y: number } | null>(null);
+    const keys = useKeybindingsStore((state) => {
+        const combo = state.getBinding('commandBar.toggle');
+        return combo && keyComboToString(combo);
+    });
+
+    useEffect(() => {
+        const follow = (event: PointerEvent) => {
+            pointer.current = { x: event.clientX, y: event.clientY };
+        };
+        window.addEventListener('pointermove', follow, { passive: true });
+        return () => window.removeEventListener('pointermove', follow);
+    }, []);
+
+    /** Open the field about a place on the screen; with no place, in the middle. */
+    const openAt = useCallback((point: { x: number; y: number } | null, more: Partial<Pick<Open, 'start' | 'words'>> & { from?: Box } = {}) => {
+        const canvas = canvasBox();
+        const inside = point && point.x >= canvas.x && point.x <= canvas.x + canvas.width && point.y >= canvas.y && point.y <= canvas.y + canvas.height ? point : null;
+        const node = inside ? nodeUnder(inside.x, inside.y) : undefined;
+        const at = inside ?? { x: canvas.x + canvas.width / 2 - 170, y: canvas.y + canvas.height * 0.36 };
+        const place: FieldPlace['place'] = ({ width, height }) => {
+            const box = node ? nodeOnScreen(node) : null;
+            // Its string comes to lie under the pointer.
+            return box ? besideNode(box, width, height) : within(at.x - 28, at.y - 24, width);
+        };
+        setOpen({
+            id: ++openings.current,
+            start: more.start ?? 'words',
+            words: more.words ?? '',
+            from: more.from ?? { x: at.x - 6, y: at.y - 6, width: 12, height: 12 },
+            place,
+            at: inside ? useCanvasStore.getState().screenToCanvas(inside) : undefined,
+            pointing: node,
+            byPebble: more.from !== undefined,
+        });
+    }, []);
+
+    const openFromPebble = useCallback(
+        (from: Box) => {
+            openAt(null, { from });
+            setOpen((now) => now && { ...now, place: ({ height }) => ({ x: from.x, y: from.y + from.height - height }) });
+        },
+        [openAt],
+    );
+
+    const close = useCallback(() => {
+        setOpen(null);
+        useAskStore.getState().drop();
+    }, []);
+
+    useBindingSet(
+        useMemo(
+            () => ({
+                id: 'ask',
+                scope: 'global' as const,
+                entries: [
+                    {
+                        actionId: 'commandBar.toggle',
+                        run: () => {
+                            openAt(pointer.current);
+                            return true;
+                        },
+                    },
+                ],
+            }),
+            [openAt],
+        ),
+    );
+
+    // Other places in the app that hand a question over, or lead to the account.
+    useEffect(() => {
+        const ask = (event: Event) => openAt(null, { words: (event as CustomEvent<{ prompt?: string }>).detail?.prompt ?? '' });
+        const who = () => openAt(null, { start: 'who' });
+        window.addEventListener('openjammer:ask-ai', ask);
+        window.addEventListener('openjammer:configure-ai', who);
+        return () => {
+            window.removeEventListener('openjammer:ask-ai', ask);
+            window.removeEventListener('openjammer:configure-ai', who);
+        };
+    }, [openAt]);
+
+    // An ask whose account did not pay comes back for another one, where it was asked.
+    const isOpen = open !== null;
+    useEffect(() => {
+        if (!held || isOpen) return;
+        const { canvasToScreen } = useCanvasStore.getState();
+        openAt(held.at ? canvasToScreen(held.at) : null, { start: 'who' });
+    }, [held, isOpen, openAt]);
+
+    const onAsk = async (words: string, from: Box) => {
+        if (!open) return 'going' as const;
+        const chosen = [...useGraphStore.getState().selectedNodeIds];
+        const id = await useAskStore.getState().ask({ words, at: open.at, pointing: open.pointing, chosen });
+        const place = { spot: useCanvasStore.getState().screenToCanvas({ x: from.x, y: from.y }), from };
+        if (id === null) {
+            setWaiting(place);
+            return 'held' as const;
+        }
+        setMade((all) => new Map([...all].slice(-20)).set(id, place));
+        return 'going' as const;
+    };
+
+    const strandOf = useCallback((id: number, element: HTMLElement | null) => {
+        if (element) strands.current.set(id, element);
+        else strands.current.delete(id);
+    }, []);
+
+    /** What a command is run on: where the person points, or the canvas as a whole. */
+    const context = () => {
+        const node = open?.pointing ? useGraphStore.getState().nodes.get(open.pointing) : undefined;
+        if (node || !open?.at) return node ? { ...buildMenuCtx({ point: open!.at!, node }), point: undefined } : buildPaletteCtx();
+        return buildMenuCtx({ point: open.at });
+    };
+
+    const lines: AskLine[] = asks.flatMap((ask) => (ask.phase === 'failed' ? [] : ask.touched.map((node) => ({ node, from: () => middleOf(strands, ask.id), mood: 'working' as const }))));
+    if (open?.pointing) lines.push({ node: open.pointing, from: () => null, mood: 'about' });
+    if (pulledOver) lines.push({ node: pulledOver.node, from: () => pulledOver, mood: 'about' });
+
+    const placed = new Map<string, number>();
+    return (
+        <div className="ask">
+            <AskLines lines={lines} />
+            {asks.map((ask) => {
+                const canvas = canvasBox();
+                const { spot, from } = made.get(ask.id) ?? waiting ?? {
+                    spot: ask.at ?? useCanvasStore.getState().screenToCanvas({ x: canvas.x + EDGE, y: canvas.y + EDGE }),
+                    from: { x: canvas.x + EDGE, y: canvas.y + EDGE, width: 40, height: 40 },
+                };
+                // Asked at one place, one after another: they hang one under the other.
+                const near = `${Math.round(spot.x / 80)}:${Math.round(spot.y / 80)}`;
+                const before = placed.get(near) ?? 0;
+                placed.set(near, before + 1);
+                return <AskTrace key={ask.id} ask={ask} spot={spot} below={before * SLIP} from={from} strand={strandOf} />;
+            })}
+            <AskPebble
+                open={open?.byPebble ?? false}
+                keys={keys}
+                onPress={openFromPebble}
+                onDrop={(at) => openAt(at)}
+                onPull={(at) => {
+                    const node = at && nodeUnder(at.x, at.y);
+                    setPulledOver(node ? { node, ...at } : null);
+                }}
+            />
+            {open && <AskField key={open.id} from={open.from} place={open.place} start={open.start} words={open.words} context={context} onAsk={onAsk} onClose={close} />}
+        </div>
+    );
+}

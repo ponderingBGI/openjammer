@@ -1,0 +1,335 @@
+/* Asking on the canvas. Everything here floats over it and lets every press through but its own. */
+
+.ask {
+    position: fixed;
+    inset: 0;
+    z-index: var(--z-panel);
+    pointer-events: none;
+    font-family: var(--font-sans);
+}
+
+/* ---- the box that changes shape: the field, and the slip it leaves behind ---- */
+
+.ask-box {
+    position: absolute;
+    top: 0;
+    left: 0;
+    overflow: hidden;
+    pointer-events: auto;
+    color: var(--text-primary);
+    background: var(--bg-node);
+    border-radius: 22px;
+    box-shadow: var(--shadow-overlay);
+    will-change: transform, width, height;
+}
+
+.ask-strand {
+    flex: none;
+    overflow: visible;
+}
+
+.ask-strand path {
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 2;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+    transition: stroke var(--motion-fast);
+}
+
+.ask-strand:is([data-mood='working'], [data-mood='listening']) path {
+    stroke: var(--accent-primary);
+}
+
+/* ---- the field ---- */
+
+.ask-field {
+    z-index: 2;
+}
+
+.ask-field__inside {
+    width: 340px;
+}
+
+.ask-field__words {
+    display: flex;
+    gap: 10px;
+    align-items: flex-start;
+    padding: 12px 16px 12px 14px;
+}
+
+.ask-field__words .ask-strand {
+    margin-top: 1px;
+}
+
+.ask-field__words[data-chosen='true'] .ask-strand path {
+    stroke: var(--accent-primary);
+}
+
+.ask-field__words textarea {
+    flex: 1;
+    min-width: 0;
+    max-height: 132px;
+    padding: 0;
+    overflow: auto;
+    font: 400 var(--text-lg) / 22px var(--font-sans);
+    color: inherit;
+    resize: none;
+    background: none;
+    border: 0;
+    outline: 0;
+    caret-color: var(--accent-primary);
+    scrollbar-width: none;
+}
+
+.ask-field__fitting {
+    padding: 0 8px 8px;
+    margin: 0;
+    list-style: none;
+}
+
+.ask-field__fitting li {
+    display: flex;
+    gap: var(--space-md);
+    align-items: baseline;
+    justify-content: space-between;
+    padding: 7px 12px 7px 44px;
+    font-size: var(--text-md);
+    cursor: pointer;
+    border-radius: 14px;
+}
+
+.ask-field__fitting small {
+    font-size: var(--text-xs);
+    color: var(--text-muted);
+}
+
+.ask-field__fitting li[aria-selected='true'] {
+    background: var(--bg-tertiary);
+}
+
+/* ---- who does the asking ---- */
+
+.ask-who {
+    display: grid;
+    gap: 10px;
+    padding: 12px 14px 14px;
+}
+
+.ask-who__held {
+    display: flex;
+    gap: 10px;
+    align-items: flex-start;
+    min-width: 0;
+    padding-bottom: 2px;
+    font-size: var(--text-lg);
+    line-height: 22px;
+}
+
+.ask-who .oj-btn {
+    width: 100%;
+}
+
+.ask-who__key {
+    box-sizing: border-box;
+    width: 100%;
+    padding: 9px 12px;
+    font: 400 var(--text-md) var(--font-sans);
+    color: inherit;
+    background: var(--bg-tertiary);
+    border: 0;
+    border-radius: var(--radius-md);
+    outline: 0;
+}
+
+.ask-who__key:focus-visible {
+    box-shadow: var(--focus-ring);
+}
+
+.ask-who__key::placeholder {
+    color: var(--text-muted);
+}
+
+.ask-who__wrong {
+    padding: 7px 12px;
+    margin: 0;
+    font-size: var(--text-sm);
+    color: var(--danger-ink);
+    background: color-mix(in oklab, var(--accent-danger) 12%, transparent);
+    border-radius: var(--radius-md);
+}
+
+.ask-who__account {
+    display: flex;
+    gap: 10px;
+    align-items: baseline;
+}
+
+.ask-who__account small {
+    flex: 1;
+    color: var(--text-muted);
+}
+
+.ask-who__account .oj-btn {
+    width: auto;
+}
+
+/* ---- an ask at work ---- */
+
+.ask-trace {
+    position: absolute;
+    top: 0;
+    left: 0;
+}
+
+.ask-slip__inside {
+    display: flex;
+    gap: 10px;
+    align-items: center;
+    width: max-content;
+    max-width: 300px;
+    padding: 9px 16px 9px 12px;
+    font-size: var(--text-md);
+    line-height: 20px;
+}
+
+.ask-slip[data-phase='working'] .ask-slip__text {
+    color: var(--text-secondary);
+}
+
+.ask-slip[data-phase='failed'] {
+    color: var(--danger-ink);
+    background: color-mix(in oklab, var(--accent-danger) 12%, var(--bg-node));
+}
+
+.ask-slip__strand {
+    display: grid;
+    flex: none;
+    place-items: center;
+}
+
+.ask-slip__strand > * {
+    grid-area: 1 / 1;
+}
+
+.ask-slip__strand .ask-slip__stop {
+    width: 24px;
+    height: 24px;
+    min-height: 0;
+    padding: 0;
+    opacity: 0;
+}
+
+.ask-slip:hover .ask-slip__stop,
+.ask-slip__stop:focus-visible {
+    opacity: 1;
+}
+
+.ask-slip:hover .ask-strand,
+.ask-slip__strand:focus-within .ask-strand {
+    opacity: 0;
+}
+
+/* ---- the light ---- */
+
+.ask-lines {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    overflow: visible;
+}
+
+.ask-lines path,
+.ask-lines rect {
+    fill: none;
+    stroke: var(--accent-primary);
+    stroke-linecap: round;
+}
+
+.ask-lines__glow {
+    stroke-width: 2;
+    animation: ask-appear 180ms ease-out;
+}
+
+.ask-lines__thread {
+    stroke-width: 2;
+    opacity: 0.55;
+    animation: ask-appear-thread 260ms ease-out;
+}
+
+.ask-lines__light {
+    stroke-width: 3;
+    stroke-dasharray: 0.12 2;
+}
+
+.ask-lines [data-mood='about'] .ask-lines__light {
+    display: none;
+}
+
+.ask-lines [data-mood='working'] .ask-lines__glow {
+    display: none;
+}
+
+/* The colour a node wears while it is being changed. */
+.ask-lines [data-mood='working'] path {
+    stroke: var(--universal-connection);
+}
+
+@keyframes ask-appear {
+    from {
+        opacity: 0;
+    }
+}
+
+@keyframes ask-appear-thread {
+    from {
+        opacity: 0;
+    }
+}
+
+/* ---- the pebble ---- */
+
+.ask-pebble {
+    position: absolute;
+    z-index: 1;
+    display: grid;
+    padding: 0;
+    color: var(--text-secondary);
+    touch-action: none;
+    cursor: grab;
+    pointer-events: auto;
+    background: var(--bg-node);
+    border: 0;
+    border-radius: 17px;
+    box-shadow: var(--shadow-overlay);
+    place-items: center;
+}
+
+.ask-pebble:hover {
+    color: var(--accent-primary);
+}
+
+.ask-pebble:active {
+    cursor: grabbing;
+}
+
+.ask-pebble:focus-visible {
+    outline: 0;
+    box-shadow: var(--shadow-overlay), var(--focus-ring);
+}
+
+/* While the field that grew out of it is open, the pebble is the field. */
+.ask-pebble[data-open='true'] {
+    visibility: hidden;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .ask-lines__light {
+        display: none;
+    }
+
+    .ask-lines * {
+        animation: none;
+    }
+}

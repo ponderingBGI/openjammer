@@ -246,7 +246,7 @@ export default defineConfig({
         // /download navigation — so the welcome screen re-renders instead of the
         // download page ("looks like a refresh"). Excluding it lets the request
         // hit the network/host, which serves public/download/index.html.
-        navigateFallbackDenylist: [/^\/download/],
+        navigateFallbackDenylist: [/^\/download/, /^\/signed-in\.html/],
         runtimeCaching: [
           // Audio files - CacheFirst with long expiration
           {

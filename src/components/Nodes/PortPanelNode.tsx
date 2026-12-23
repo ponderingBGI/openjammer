@@ -19,7 +19,7 @@ import { useCallback, useMemo, useState, memo } from 'react';
 import { Button, EditableLabel, NodeShell, PortRow } from '@openjammer/oj-ui';
 import type { GraphNode, BundlePortDefinition } from '../../engine/types';
 import { useGraphStore } from '../../store/graphStore';
-import { useIsAgentPending } from '../../store/agentSessionStore';
+import { useIsAgentPending } from '../../store/askStore';
 import { BundlePortGroup } from '../BundlePortGroup';
 import { isBundlePort, isEmptyPort } from '../../utils/bundleManager';
 import { NodeFeedback } from './NodeFeedback';

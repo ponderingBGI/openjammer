@@ -29,7 +29,7 @@ import { EmptyCue } from './EmptyCue';
 import { HINTS } from '../../hints';
 import type { GraphNode, SamplerNodeData, SamplerRow, AudioClip, ClipDropTarget } from '../../engine/types';
 import { useGraphStore } from '../../store/graphStore';
-import { useIsAgentPending } from '../../store/agentSessionStore';
+import { useIsAgentPending } from '../../store/askStore';
 import { getItemFile, useLibraryStore } from '../../store/libraryStore';
 import { getAudioContext } from '../../audio/audioContext';
 import { getExecutor } from '../../audio/executor';

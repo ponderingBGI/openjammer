@@ -23,7 +23,7 @@
 import { useMemo } from 'react';
 import { KeyTile, NodeFrame, NodeShell, PortRow } from '@openjammer/oj-ui';
 import type { GraphNode, PortDefinition } from '../../engine/types';
-import { useIsAgentPending } from '../../store/agentSessionStore';
+import { useIsAgentPending } from '../../store/askStore';
 import { getPresetRegistry } from '../../midi';
 import { isBlackKey, noteLabel } from '../controls/noteNames';
 import { MiniLab3Visual } from './MiniLab3Visual';

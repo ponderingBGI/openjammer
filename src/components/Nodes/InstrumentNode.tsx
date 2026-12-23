@@ -27,7 +27,7 @@ import type { GraphNode, InstrumentNodeData, InstrumentRow, PortDefinition } fro
 import { isBasicInstrumentNodeData } from '../../engine/typeGuards';
 import { useGraphStore } from '../../store/graphStore';
 import { useCanvasStore } from '../../store/canvasStore';
-import { useIsAgentPending } from '../../store/agentSessionStore';
+import { useIsAgentPending } from '../../store/askStore';
 import { nodeDefinitions } from '../../engine/registry';
 import { InstrumentLoader } from '../../audio/instrumentCatalog';
 import { useModalKeymap } from '../../keymap/useKeymap';

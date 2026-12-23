@@ -17,7 +17,7 @@
 import type { GraphNode } from '../../engine/types';
 import { useArrangementStore } from '../../store/arrangementStore';
 import { useUiViewStore } from '../../store/uiViewStore';
-import { useIsAgentPending } from '../../store/agentSessionStore';
+import { useIsAgentPending } from '../../store/askStore';
 import { arrangementLengthTicks, timebase } from '../../song/time';
 import { Button, Kbd, NodeShell, StatusPill } from '@openjammer/oj-ui';
 import { NodeFeedback } from './NodeFeedback';

@@ -1,0 +1,66 @@
+/**
+ * One ask on the canvas, from the moment it was said: a small slip with the
+ * words on it that stays where it was asked, its string humming while the
+ * work goes on. At the end it says what is there now, and is gone.
+ */
+
+import { useCallback, useEffect, useState } from 'react';
+import { IconButton, IconClose } from '@openjammer/oj-ui';
+import type { Position } from '../../engine/types';
+import { useAskStore, type Ask } from '../../store/askStore';
+import { useCanvasStore } from '../../store/canvasStore';
+import { Strand } from './Strand';
+import { useMorph, type Box } from './useMorph';
+
+/** How long an answer stays: time to look up, and to read it. */
+const LOOK_UP_MS = 1_800;
+const READ_MS_A_LETTER = 55;
+const FAILED_MS = 9_000;
+
+interface AskTraceProps {
+    ask: Ask;
+    /** Its place on the canvas. */
+    spot: Position;
+    /** How far below that place it hangs, under the ones asked there before it. */
+    below: number;
+    /** The box it was asked in, in screen points: it shrinks out of that. */
+    from: Box;
+    /** Where its string is, in screen points, for the light to start from. */
+    strand: (id: number, element: HTMLElement | null) => void;
+}
+
+export function AskTrace({ ask, spot, below, from, strand }: AskTraceProps) {
+    const { stop, clear } = useAskStore.getState();
+    // The slip goes with the canvas; only its shape is a spring.
+    const at = useCanvasStore((state) => state.canvasToScreen(spot).x);
+    const top = useCanvasStore((state) => state.canvasToScreen(spot).y);
+    const [start] = useState<Box>(() => ({ x: from.x - at, y: from.y - top, width: from.width, height: from.height }));
+    const place = useCallback(() => ({ x: 0, y: below }), [below]);
+    const { box, inside } = useMorph(place, start);
+    const [held, setHeld] = useState(false);
+
+    const over = ask.phase !== 'working';
+    useEffect(() => {
+        if (!over || held) return;
+        const timer = setTimeout(() => clear(ask.id), ask.phase === 'failed' ? FAILED_MS : LOOK_UP_MS + ask.text.length * READ_MS_A_LETTER);
+        return () => clearTimeout(timer);
+    }, [over, held, clear, ask.id, ask.phase, ask.text]);
+
+    return (
+        <div className="ask-trace" style={{ transform: `translate3d(${at}px, ${top}px, 0)` }}>
+            <div ref={box} className="ask-box ask-slip" data-phase={ask.phase} onPointerEnter={() => setHeld(true)} onPointerLeave={() => setHeld(false)}>
+                <div ref={inside} className="ask-slip__inside">
+                    <span ref={(element) => strand(ask.id, element)} className="ask-slip__strand">
+                        <Strand mood={over ? 'still' : 'working'} pluck={over ? 1 : 0} />
+                        <IconButton className="ask-slip__stop" label={over ? 'Clear' : 'Stop'} onClick={() => (over ? clear : stop)(ask.id)}>
+                            <IconClose />
+                        </IconButton>
+                    </span>
+                    <span className="ask-slip__text" role="status">
+                        {over ? ask.text || 'Done.' : ask.words}
+                    </span>
+                </div>
+            </div>
+        </div>
+    );
+}

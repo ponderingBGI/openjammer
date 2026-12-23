@@ -19,7 +19,7 @@ import { useCallback, useMemo } from 'react';
 import type { GraphNode, InstrumentRow, PortDefinition } from '../../engine/types';
 import { isBasicInstrumentNodeData } from '../../engine/typeGuards';
 import { useGraphStore } from '../../store/graphStore';
-import { useIsAgentPending } from '../../store/agentSessionStore';
+import { useIsAgentPending } from '../../store/askStore';
 import { Knob, NodeFrame, NodeShell, Port, PortRow, ValueScrubber } from '@openjammer/oj-ui';
 import { NOTE_NAMES, noteLabelFromDegree } from '../controls/noteNames';
 import './InstrumentVisualNode.css';

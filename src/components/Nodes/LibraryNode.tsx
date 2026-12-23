@@ -72,7 +72,7 @@ import {
   type LibraryItem,
 } from '../../store/libraryStore';
 import { recordLibraryEdit, recordSealedLibraryEditAsync } from '../../store/libraryVerbs';
-import { useIsAgentPending } from '../../store/agentSessionStore';
+import { useIsAgentPending } from '../../store/askStore';
 import { base64ToPeaks, formatSampleDuration } from '../../utils/audioMetadata';
 import { isFileSystemAccessSupported, selectLibraryFolder } from '../../utils/fileSystemAccess';
 import { getAudioContext } from '../../audio/audioContext';

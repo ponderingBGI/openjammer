@@ -30,7 +30,7 @@ import { useCallback, useEffect, useMemo, useRef } from 'react';
 import { useAudioStore } from '../../store/audioStore';
 import { useCanvasStore } from '../../store/canvasStore';
 import { useGraphStore } from '../../store/graphStore';
-import { useIsAgentPending } from '../../store/agentSessionStore';
+import { useIsAgentPending } from '../../store/askStore';
 import { useUIFeedbackStore } from '../../store/uiFeedbackStore';
 import type { GraphNode } from '../../engine/types';
 import { KeyTile, NodeFrame, NodeShell, PortRow } from '@openjammer/oj-ui';

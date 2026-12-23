@@ -91,7 +91,7 @@ import { useGraphStore } from '../../store/graphStore';
 import { useHistoryStore } from '../../store/historyStore';
 import { useAudioStore } from '../../store/audioStore';
 import { useAudioClipStore, setClipBuffer, getClipBuffer } from '../../store/audioClipStore';
-import { useIsAgentPending } from '../../store/agentSessionStore';
+import { useIsAgentPending } from '../../store/askStore';
 import { useLibraryStore } from '../../store/libraryStore';
 import { getExecutor, INFINITE_DURATION, isInfiniteDuration, type Loop } from '../../audio/executor';
 import { getAudioContext } from '../../audio/audioContext';
