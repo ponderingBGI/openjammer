@@ -21,7 +21,8 @@ export function shippedSounds(home: string): string[] {
     for (const hash of namedBlobs(readFileSync(patch, 'utf8')).keys()) if (!readers.has(hash)) readers.set(hash, kind);
   }
   const folder = join(home, 'sounds');
-  const there = existsSync(folder) ? readdirSync(folder).filter((name) => !name.startsWith('.') && !name.endsWith('.md')) : [];
+  // Beside the sounds, folders: what they were made with.
+  const there = existsSync(folder) ? readdirSync(folder, { withFileTypes: true }).filter((one) => one.isFile() && !one.name.startsWith('.') && !one.name.endsWith('.md')).map(({ name }) => name) : [];
   const problems = [...readers].filter(([hash]) => !there.includes(hash)).map(([hash, kind]) => `${kind} names ${hash}, which is not in ${folder}`);
   for (const name of there) {
     if (!readers.has(name)) problems.push(`${join(folder, name)}: no shipped kind names it`);
