@@ -5,6 +5,9 @@
  * page cannot open and one refused say so on the spot and make nothing.
  */
 
+import { midiBytes, track } from '../../song/__tests__/midiBytes';
+import { useArrangementStore } from '../../store/arrangementStore';
+import { useEditingContextStore } from '../../store/editingContextStore';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const web = vi.hoisted(() => ({ on: false }));
@@ -195,6 +198,20 @@ describe('a picture ComfyUI made', () => {
         expect(nodes(edits)[3]).toContain('picture.file file=blob:');
         expect(asks()).toEqual([]);
         expect(asked.filter((line) => line.startsWith('workflow'))).toHaveLength(1);
+    });
+});
+
+describe('a MIDI file', () => {
+    it('goes into the song, its clip chosen, and is no card', async () => {
+        const { edits } = engine();
+        const song = new File([midiBytes([track([0, 0x90, 60, 64], [96, 0x80, 60, 0])]) as BlobPart], 'Tune.mid', { type: 'audio/midi' });
+        await dropFiles([song], AT, null);
+        const [made] = useArrangementStore.getState().arrangement!.tracks;
+        expect(made!.name).toBe('Tune');
+        expect(useEditingContextStore.getState().viewports.arrangement.selection.clipIds).toEqual(made!.clips.map(({ id }) => id));
+        expect(edits).toEqual([]);
+        expect(asks()).toEqual([]);
+        useArrangementStore.getState().setArrangement(null);
     });
 });
 

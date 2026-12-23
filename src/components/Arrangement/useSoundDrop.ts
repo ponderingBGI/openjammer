@@ -14,17 +14,16 @@
  */
 
 import { useRef, useState, type DragEvent } from 'react';
-import { coreParts } from '../../core/coreParts';
 import { BLOB_DRAG_TYPE } from '../../core/nodeKeys';
 import { holdsSound, openLanes, soundTracks } from '../../song/beginSong';
+import { broughtIn } from '../../song/broughtIn';
 import { dropNotes, isMidiFile } from '../../song/dropNotes';
 import { timebase } from '../../song/time';
 import type { Arrangement } from '../../song/types';
 import { dropSounds, songTakesSounds, soundName, useArrangementStore, type SoundDrop } from '../../store/arrangementStore';
 import { gridTicks, snapTimeline, useEditingContextStore } from '../../store/editingContextStore';
 import { LANE_HEIGHT } from '../../store/trackLaneViewStore';
-import { useCanvasNavigationStore } from '../../store/canvasNavigationStore';
-import { placeInSight } from '../../utils/canvasInSight';
+import { filesToCanvas } from '../Canvas/filesToCanvas';
 
 /** Where sounds are held, or on their way to: on a track of sound, or on tracks to be made under one (`under`, or under them all). */
 interface Held {
@@ -72,12 +71,6 @@ const isSound = (file: File): boolean => /^(audio|video)\//.test(file.type) || /
 
 /** Whether a lane is a track of the song: one drawn on an empty timeline is not yet. */
 const inSong = (id: string | undefined): boolean => Boolean(useArrangementStore.getState().arrangement?.tracks.some((track) => (track.id ?? track.ref) === id));
-
-/** A file that is no sound is at home on the canvas, as the card that opens it. */
-function toCanvas(files: File[]): void {
-    const level = useCanvasNavigationStore.getState().currentViewNodeId;
-    void coreParts()?.dropFiles(files, placeInSight({ width: 260, height: 200 }, level), level);
-}
 
 /** Where to look for what the pointer is over: the lanes' tops in the song (`offsets`, one past the last), and where the field begins. */
 interface Field {
@@ -147,11 +140,6 @@ export function useSoundDrop({ arrangement, offsets, pxPerTick, headerWidth, rul
     };
 
     /** What came in is chosen, and what could not says why. */
-    const told = ({ clipIds, problems }: { clipIds: string[]; problems: string[] }) => {
-        if (problems.length) useArrangementStore.setState({ transportError: problems.join('; ') });
-        if (clipIds.length) useEditingContextStore.getState().setSelection('arrangement', { clipIds });
-    };
-
     const hands = {
         onDragOver(event: DragEvent<HTMLElement>) {
             if (event.defaultPrevented || !carriesSound(event)) return;
@@ -175,13 +163,13 @@ export function useSoundDrop({ arrangement, offsets, pxPerTick, headerWidth, rul
             const notes = blob ? [] : files.filter(isMidiFile);
             const sounds: SoundDrop[] = blob ? [{ blob }] : files.filter((file) => isSound(file) && !isMidiFile(file)).map((file) => ({ file }));
             letGo();
-            if (!blob && sounds.length + notes.length < files.length) toCanvas(files.filter((file) => !isSound(file) && !isMidiFile(file)));
+            if (!blob && sounds.length + notes.length < files.length) filesToCanvas(files.filter((file) => !isSound(file) && !isMidiFile(file)));
             if (notes.length) {
                 const { tick, on, under } = placeAt(event, notes.length, true);
                 // The lane of an instrument that is in no track yet.
                 const lane = on !== undefined && !inSong(on) ? openLanes()[0] : on;
                 setParting(false);
-                void dropNotes(notes, tick, { ...(lane ? { on: lane } : {}), ...(under ? { under } : {}) }).then(told);
+                void dropNotes(notes, tick, { ...(lane ? { on: lane } : {}), ...(under ? { under } : {}) }).then(broughtIn);
             }
             if (!sounds.length) return;
             const place = placeAt(event, sounds.length, false);
@@ -192,7 +180,7 @@ export function useSoundDrop({ arrangement, offsets, pxPerTick, headerWidth, rul
             setArrivals((all) => [...all, { ...place, id, names }]);
             void dropSounds(inSong(place.on) ? place.on! : ((called) => soundTracks(called, useArrangementStore.getState().mintId, place.under)), place.tick, sounds).then(({ clipIds, problems }) => {
                 setArrivals((all) => all.filter((arrival) => arrival.id !== id));
-                told({ clipIds, problems });
+                broughtIn({ clipIds, problems });
             });
         },
     };
