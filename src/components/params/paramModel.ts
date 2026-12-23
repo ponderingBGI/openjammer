@@ -21,6 +21,9 @@ export function isWholeParam(param: ParamDecl): boolean {
     return Number.isInteger(param.min) && Number.isInteger(param.max) && Number.isInteger(param.default) && stepFor(param) >= 1;
 }
 
+/** Units a kind spells out, as a dial has room for them. */
+const SHORT_UNITS: Readonly<Record<string, string>> = { semitones: 'st' };
+
 /**
  * A parameter's value as its row and dial show it: the plugin's own text when
  * it gives one, else the number (whole for a whole parameter, "20", else with
@@ -29,5 +32,5 @@ export function isWholeParam(param: ParamDecl): boolean {
 export function formatParam(param: ParamDecl, value: number): string {
     if (param.valueText != null && param.valueText !== '') return param.valueText;
     const number = isWholeParam(param) && Number.isInteger(value) ? String(value) : value.toFixed(2);
-    return param.suffix ? `${number} ${param.suffix}` : number;
+    return param.suffix ? `${number} ${SHORT_UNITS[param.suffix] ?? param.suffix}` : number;
 }

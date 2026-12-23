@@ -62,10 +62,10 @@ export function AutoParamPanel({ node, manifest, hints, rows = false }: { node: 
         // that crawls at the bottom and leaps at the top is a knob that lies.
         const log = param.min > 0 && param.max / param.min >= 100;
         const hint = hints?.(param.name);
-        return <PortDial key={`knob:${param.id}`} node={node.id} port={param.name} from={driven[param.name]} value={value}>{(now, turn) => {
+        return <PortDial key={`knob:${param.id}`} node={node.id} port={param.name} from={driven[param.name]} value={value}>{(dialled, turn) => {
             const knob = <Knob
+                {...dialled}
                 label={displayName(param)}
-                value={now}
                 min={param.min}
                 max={param.max}
                 log={log}
@@ -74,7 +74,7 @@ export function AutoParamPanel({ node, manifest, hints, rows = false }: { node: 
                 format={(next) => formatParam(param, next)}
                 onChange={(next) => { if (turn) turn(next); else if (Number.isFinite(next)) updateNodeData<NodeData>(node.id, { [param.name]: next, touchedParams: [...touched.filter((id) => id !== param.id), param.id].slice(-4) }); }}
                 onCommit={() => endGesture()}
-                onPointerDown={() => beginGesture()}
+                onPointerDown={() => { if (!dialled.driven) beginGesture(); }}
             />;
             return hint ? <Hint {...hint}>{knob}</Hint> : knob;
         }}</PortDial>;
@@ -85,8 +85,8 @@ export function AutoParamPanel({ node, manifest, hints, rows = false }: { node: 
         const value = typeof stored === 'number' && Number.isFinite(stored) ? stored : param.default;
         const label = displayName(param);
         const hint = hints?.(param.name);
-        return <PortDial key={`${inPinned ? 'pin' : 'all'}:${param.id}`} node={node.id} port={param.name} from={driven[param.name]} value={value}>{(now, turn) => {
-            const element = <ParamRow label={label} value={now} valueText={formatParam(param, now)} min={param.min} max={param.max} step={stepFor(param)} readOnly={param.readOnly} pinned={pinned.includes(param.id)} hint={hint} onLabelClick={() => updateNodeData<NodeData>(node.id, { pinnedParams: togglePinnedParam(pinned, param.id) })} onGestureStart={beginGesture} onGestureEnd={endGesture} onChange={(next) => { if (turn) turn(next); else if (Number.isFinite(next)) updateNodeData<NodeData>(node.id, { [param.name]: next, touchedParams: [...touched.filter((id) => id !== param.id), param.id].slice(-4) }); }} />;
+        return <PortDial key={`${inPinned ? 'pin' : 'all'}:${param.id}`} node={node.id} port={param.name} from={driven[param.name]} value={value}>{(dialled, turn) => {
+            const element = <ParamRow {...dialled} label={label} valueText={formatParam(param, dialled.value)} min={param.min} max={param.max} step={stepFor(param)} readOnly={param.readOnly} pinned={pinned.includes(param.id)} hint={hint} onLabelClick={() => updateNodeData<NodeData>(node.id, { pinnedParams: togglePinnedParam(pinned, param.id) })} onGestureStart={beginGesture} onGestureEnd={endGesture} onChange={(next) => { if (turn) turn(next); else if (Number.isFinite(next)) updateNodeData<NodeData>(node.id, { [param.name]: next, touchedParams: [...touched.filter((id) => id !== param.id), param.id].slice(-4) }); }} />;
             return hint ? <Hint {...hint}>{element}</Hint> : element;
         }}</PortDial>;
     };

@@ -116,6 +116,11 @@
     min-width: 0;
 }
 
+.core-face__press {
+    display: inline-flex;
+    align-items: center;
+}
+
 .core-face__triggers .core-face__trigger {
     flex: none;
     height: 24px;

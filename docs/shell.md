@@ -25,11 +25,20 @@ in the patch, the keys of the computer play it whichever card the hand is on (`p
 
 `packages/oj-ui/src/components/NodeShell/`, `NodeWrapper.tsx`, `src/components/Canvas/cardRoom.ts`.
 
-A card shows its name, its face and the sockets in use. One click opens it in place: every socket
-with its label, the rarely turned dials, the numbers. A cable coming near opens the sockets it
-could land in, and so does keyboard focus. One card is open at a time; the canvas slides along so
-that it stays clear of the dock, and slides back as it closes. Wires between two cards are one
-cable until one of them is open.
+A card shows its name, its face and the sockets in use. One click opens it in place: every socket,
+the rarely turned dials, the numbers. A cable coming near opens the sockets it could land in, and so
+does keyboard focus. One card is open at a time; the canvas slides along so that it stays clear of
+the transport and the dock, and slides back as it closes.
+
+**An open card says each input once.** An input the card draws a control for has its socket at that
+control (`Jack`): under a dial, before the name of a row. The list at the top holds the others, such
+as notes and sound. `src/core/faceInputs.ts` says which is which, and the control draws the socket it
+is given (`src/components/Nodes/sockets.ts`).
+
+**A dial that a cable turns, turns.** It moves with what the cable brings, its tick in the cable's
+grey. No hand can turn it: pulled at, it gives a little and springs back (`PortDial.tsx`, `Knob`'s
+`driven`). Several wires from one node go into a card as one cable, at one socket, and light the
+sockets of the dials they turn. Pulled from a dial's socket, only that wire comes.
 
 ## Going inside
 

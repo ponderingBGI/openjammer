@@ -210,6 +210,14 @@
         opacity: 0;
         visibility: hidden;
     }
+    /* A dial's socket waits behind the dial, a row's behind its name. */
+    .oj-jack.is-tucked {
+        width: 0;
+        opacity: 0;
+        scale: 0.4;
+        visibility: hidden;
+    }
+    .oj-knob-wrap > .oj-jack.is-tucked { margin-top: -9px; }
     .oj-bundle-handle-row {
         min-height: 0;
         height: 0;

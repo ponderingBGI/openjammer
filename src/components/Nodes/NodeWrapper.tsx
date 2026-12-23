@@ -42,7 +42,7 @@ import { manifestFor, manifestForDynamic } from '../../engine/manifest';
 import { resolveNodeDefinition } from '../../engine/registry';
 import { getDynamicPlugin, HOSTED_PLUGIN_DESCRIPTOR_KEY, type HostedPluginDescriptor } from '../../engine/dynamicRegistry';
 import { getInvoke, isTauri } from '../../ai/tauri';
-import { NodeFrame, NodeShell, PortRow, Hint, StatusPill, NodeRestContext } from '@openjammer/oj-ui';
+import { Jack, NodeFrame, NodeShell, PortRow, Hint, StatusPill, NodeRestContext } from '@openjammer/oj-ui';
 import { CORE_DRIVEN_KEY, CORE_KIND_KEY, CORE_PLUGIN_PREFIX } from '../../core/nodeKeys';
 import { outputShownAtRest } from '../../core/shownOutputs';
 import { isMappedOutput, outputsOf } from '../../midi/controls';
@@ -52,11 +52,12 @@ import { useCoreRuntime } from '../../core/coreRuntime';
 import { coreParts } from '../../core/coreParts';
 import { useCoreWritten } from '../../core/coreWritten';
 import { useInputShown } from '../../core/shownInputs';
+import { SocketContext } from './sockets';
 import { generatorOf, JOB_OUTPUTS } from '../../core/corePictures';
 
 /** The host kind that reads a photo kept beside the patch (`core/pictureRefs.ts`): its card is the picture alone. */
 const PHOTO_KIND = 'picture.file';
-import { drivenFacePaths } from '../../core/faces';
+import { faceInputs } from '../../core/faceInputs';
 import { useCoreLive } from '../../core/coreLiveStore';
 import { focusEditor, isPluginParam, PLUGIN_OWN, pluginFaceParams, toggleEditor, useCorePlugins } from '../../core/corePlugins';
 
@@ -73,6 +74,9 @@ const SCHEMATIC_TYPES = [
     'add',
     'subtract',
 ];
+
+/** A card that draws no input itself. */
+const NONE: ReadonlySet<string> = new Set();
 
 /** The ends of a group, seen from inside: their sockets are all they are. */
 const ALWAYS_OPEN: ReadonlySet<string> = new Set(['input-panel', 'output-panel', 'canvas-input', 'canvas-output']);
@@ -190,14 +194,16 @@ export const NodeWrapper = memo(function NodeWrapper({ node }: NodeWrapperProps)
      * the wires that go there together. With no wire on a side it shows the one
      * a cable would most likely start from or go to, which is never one a dial sets.
      */
-    const isTucked = useMemo(() => {
+    const { tucked, goesIn } = useMemo(() => {
         const shown = new Set<string>();
+        // Where each other wire of a cable goes in: a cable of several wires ends in one place.
+        const first = new Map<string, string>();
         for (const side of ['input', 'output'] as const) {
             const isValue = (id: string) => coreKind?.[side === 'input' ? 'in' : 'out'].find((port) => port.name === id)?.flow === 'value';
             // Sound and notes speak for the wires beside them, never a pedal or a dial for them.
             const all = node.ports.filter((port) => port.direction === side);
             const ports = [...all.filter((port) => !isValue(port.id)), ...all.filter((port) => isValue(port.id))];
-            const places = new Set<string>();
+            const places = new Map<string, string>();
             for (const port of ports) {
                 const ends = new Set<string>();
                 connections.forEach((conn) => {
@@ -205,17 +211,22 @@ export const NodeWrapper = memo(function NodeWrapper({ node }: NodeWrapperProps)
                     if (side === 'input' && conn.targetNodeId === node.id && conn.targetPortId === port.id) ends.add(conn.sourceNodeId);
                 });
                 const place = [...ends].sort().join(' ');
-                if (!place || places.has(place)) continue;
-                places.add(place);
+                if (!place) continue;
+                const main = places.get(place);
+                if (main !== undefined) {
+                    first.set(port.id, main);
+                    continue;
+                }
+                places.set(place, port.id);
                 shown.add(port.id);
             }
             if (places.size > 0) continue;
             const main = ports.find((port) => side === 'output' || !isValue(port.id));
             if (main) shown.add(main.id);
         }
-        return (portId: string) => !shown.has(portId);
+        return { tucked: (portId: string) => !shown.has(portId), goesIn: (portId: string) => first.get(portId) };
     }, [connections, coreKind, node.id, node.ports]);
-    const rest = useMemo(() => ({ open: isOpen, tucked: isTucked }), [isOpen, isTucked]);
+    const rest = useMemo(() => ({ open: isOpen, tucked, goesIn }), [isOpen, tucked, goesIn]);
 
     // A press that did not move the card opens it, and closes it again. What is on the card keeps its own press.
     const moved = useRef(false);
@@ -386,12 +397,63 @@ export const NodeWrapper = memo(function NodeWrapper({ node }: NodeWrapperProps)
         incomingConnectionCount
     ]);
 
+    /** What makes a socket the canvas's: what it carries, whether a cable is in it, and the gestures. */
+    function socketProps(port: GraphNode['ports'][number], side: 'input' | 'output') {
+        // Universal ports (e.g. the Multiplier's in/out) render violet and adopt
+        // the resolved wire color once typed; audio is blue, everything else grey.
+        const portKind = port.type === 'audio' ? 'audio' : port.type === 'universal' ? 'universal' : 'control';
+        const resolved =
+            (node.data as { resolvedType?: 'audio' | 'control' | null }).resolvedType ??
+            port.resolvedType ??
+            undefined;
+        /*
+         * An input that FOLLOWS another node's output with no wire (a core
+         * metronome's click, a looper's beat, both from the patch's transport)
+         * is carrying something, so its socket reads as live, and says from
+         * where on hover. No cable is drawn: there is none, and a drawn one
+         * would offer to be cut. A wire of the player's own still lands here
+         * and wins, and then it is an ordinary connected port.
+         */
+        const follows = side === 'input' && !hasConnection(port.id) ? port.follows : undefined;
+        const followsText = follows
+            ? `${port.name} follows ${follows} with no wire. Drag a cable here to drive it from somewhere else.`
+            : undefined;
+        return {
+            kind: portKind,
+            ...(port.type === 'universal' && resolved ? { resolvedKind: resolved } : {}),
+            ...(followsText ? { title: followsText, 'aria-label': followsText, 'data-port-follows': follows } : {}),
+            connected: hasConnection(port.id) || Boolean(follows),
+            'data-node-id': node.id,
+            'data-port-id': port.id,
+            'data-port-type': port.type,
+            onMouseDown: (e: React.MouseEvent) => handlePortMouseDown(port.id, e),
+            onMouseUp: (e: React.MouseEvent) => handlePortMouseUp(port.id, e),
+            onMouseEnter: () => handlePortMouseEnter(port.id),
+            onMouseLeave: handlePortMouseLeave,
+        } as const;
+    }
+
+    // A written node shows its source in place of its face (E; Q leaves).
+    const sourceShown = sourceOpen && coreKind?.written === true;
+    // A plugin's sockets are those of the parameters on its face, and its sound
+    // and notes; the plumbing (`state`, `ramp`, `more`) only once it is wired.
+    const faceParams = hosted && coreKind
+        ? pluginFaceParams(coreKind, coreBinding?.session.patch.nodes.get(node.id)?.sets.keys() ?? [], ((node.data as Record<string, unknown>)[CORE_DRIVEN_KEY] ?? {}) as Record<string, string>, pinnedOnFace, droppedOffFace)
+        : null;
+    // What the face draws a control for has its socket there, not in the list above it.
+    const drawn = coreKind && !sourceShown && !generatorOf(coreKind) && coreKind.id !== PHOTO_KIND ? faceInputs(coreKind, faceParams) : NONE;
+    /** The socket of an input its control draws beside itself (`sockets.ts`). */
+    const socketAt = (portId: string): ReactNode => {
+        const port = drawn.has(portId) && node.ports.find((one) => one.direction === 'input' && one.id === portId);
+        return port ? <Jack {...socketProps(port, 'input')} name={port.name} /> : null;
+    };
+
     // For schematic nodes, render the component directly without wrapper
     if (isSchematic) {
         const nodeRoot = (child: ReactNode) => (
-            <NodeRestContext value={rest}>
+            <NodeRestContext value={rest}><SocketContext value={socketAt}>
                 <div data-canvas-node-root={node.id} style={{ display: 'contents' }} onClick={handleCardClick}>{child}</div>
-            </NodeRestContext>
+            </SocketContext></NodeRestContext>
         );
         switch (node.type) {
             case 'speaker':
@@ -409,11 +471,6 @@ export const NodeWrapper = memo(function NodeWrapper({ node }: NodeWrapperProps)
     }
 
     // Standard nodes with wrapper
-    // A plugin's sockets are those of the parameters on its face, and its sound
-    // and notes; the plumbing (`state`, `ramp`, `more`) only once it is wired.
-    const faceParams = hosted && coreKind
-        ? pluginFaceParams(coreKind, coreBinding?.session.patch.nodes.get(node.id)?.sets.keys() ?? [], ((node.data as Record<string, unknown>)[CORE_DRIVEN_KEY] ?? {}) as Record<string, string>, pinnedOnFace, droppedOffFace)
-        : null;
     // A wire that carries a picture: a hidden input opens for it only when it takes a picture. A Picture card's
     // words and numbers, or a Photo's file, could not, and opening them grew the card under the cable.
     const pictureWire = isConnecting && Boolean(coreKind) && Boolean(connectingFrom?.length) && connectingFrom!.every((from) => {
@@ -447,7 +504,7 @@ export const NodeWrapper = memo(function NodeWrapper({ node }: NodeWrapperProps)
     const isSlot = (portId: string) => pictureGenerator !== null && pictureGenerator.images.some((port) => port.name === portId);
     // The words' socket sits at the field's left edge: the field says the input, wired or typed, once.
     const onField = (portId: string) => pictureGenerator !== null && portId === pictureGenerator.prompt.name;
-    const inputPorts = node.ports.filter(p => p.direction === 'input' && onFace(p.id) && !isSlot(p.id) && !onField(p.id));
+    const inputPorts = node.ports.filter(p => p.direction === 'input' && !drawn.has(p.id) && onFace(p.id) && !isSlot(p.id) && !onField(p.id));
     const onPictureRow = (portId: string) => (pictureGenerator !== null && (portId === pictureGenerator.picture.name || portId === pictureGenerator.said?.name)) || Boolean(photo);
     // An output a kind shows only once wired (a `keys.in`'s rows) shows too while a wire from an input is in
     // hand, since it could end there; a wire from an output could not, so it does not grow the card.
@@ -517,9 +574,6 @@ export const NodeWrapper = memo(function NodeWrapper({ node }: NodeWrapperProps)
     // A written node's one pill (Allow, Doesn't build), or Stopped on any node the engine stopped: in the header,
     // where a node's one action goes, so the card keeps its height.
     const nodePill = coreForHeader && coreKind ? <coreForHeader.CoreNodePill nodeId={node.id} kind={coreKind} /> : null;
-    // A written node shows its source in place of its face (E; Q leaves).
-    const sourceShown = sourceOpen && coreKind?.written === true;
-
     const renderNodeContent = () => {
         // The core's parts come with its lazy chunk (`core/coreMode.ts`), loaded before a kind can resolve.
         const core = coreKind ? coreParts() : null;
@@ -558,7 +612,7 @@ export const NodeWrapper = memo(function NodeWrapper({ node }: NodeWrapperProps)
         if (dynamic && node.pluginId) {
             return <><CoreLivePanel kind={coreKind.id} node={node} plugin={Boolean(coreKind.plugin)} socket={controlSocket} /><CoreFace node={node} manifest={manifestForDynamic(node.pluginId, dynamic)} kind={coreKind} /><CoreOutputs nodeId={node.id} outputs={outputs} /></>;
         }
-        return <>{renderFace()}<CoreDrivenList node={node} kind={coreKind} /><CoreOutputs nodeId={node.id} outputs={outputs} /></>;
+        return <>{renderFace()}<CoreDrivenList node={node} kind={coreKind} skip={drawn} /><CoreOutputs nodeId={node.id} outputs={outputs} /></>;
     };
 
     const renderFace = () => {
@@ -587,12 +641,7 @@ export const NodeWrapper = memo(function NodeWrapper({ node }: NodeWrapperProps)
                 // node renders with no hand-written component.
                 const manifest = manifestFor(node.type);
                 if (manifest.ui === 'auto') {
-                    // A core node on a manifest face: a param a wire drives has no dial.
-                    const driven = coreKind ? drivenFacePaths(node.data as Record<string, unknown>) : null;
-                    const shown = driven?.size
-                        ? { ...manifest, params: manifest.params.map((param) => (driven.has(param.name) ? { ...param, hidden: true } : param)) }
-                        : manifest;
-                    return <AutoParamPanel node={node} manifest={shown} />;
+                    return <AutoParamPanel node={node} manifest={manifest} />;
                 }
                 return <div>Unknown node type</div>;
             }
@@ -651,42 +700,13 @@ export const NodeWrapper = memo(function NodeWrapper({ node }: NodeWrapperProps)
                 />
             );
         }
-        // Universal ports (e.g. the Multiplier's in/out) render violet and adopt
-        // the resolved wire color once typed; audio is blue, everything else grey.
-        const portKind = port.type === 'audio' ? 'audio' : port.type === 'universal' ? 'universal' : 'control';
-        const resolved =
-            (node.data as { resolvedType?: 'audio' | 'control' | null }).resolvedType ??
-            port.resolvedType ??
-            undefined;
-        /*
-         * An input that FOLLOWS another node's output with no wire (a core
-         * metronome's click, a looper's beat, both from the patch's transport)
-         * is carrying something, so its socket reads as live, and says from
-         * where on hover. No cable is drawn: there is none, and a drawn one
-         * would offer to be cut. A wire of the player's own still lands here
-         * and wins, and then it is an ordinary connected port.
-         */
-        const follows = side === 'input' && !hasConnection(port.id) ? port.follows : undefined;
-        const followsText = follows
-            ? `${port.name} follows ${follows} with no wire. Drag a cable here to drive it from somewhere else.`
-            : undefined;
         return (
             <PortRow
                 key={port.id}
                 side={side}
-                kind={portKind}
-                {...(port.type === 'universal' && resolved ? { resolvedKind: resolved } : {})}
-                {...(followsText ? { title: followsText, 'aria-label': followsText, 'data-port-follows': follows } : {})}
-                connected={hasConnection(port.id) || Boolean(follows)}
+                {...socketProps(port, side)}
                 hideLabel={!!port.hideExternalLabel}
                 label={port.name}
-                data-node-id={node.id}
-                data-port-id={port.id}
-                data-port-type={port.type}
-                onMouseDown={(e: React.MouseEvent) => handlePortMouseDown(port.id, e)}
-                onMouseUp={(e: React.MouseEvent) => handlePortMouseUp(port.id, e)}
-                onMouseEnter={() => handlePortMouseEnter(port.id)}
-                onMouseLeave={handlePortMouseLeave}
             />
         );
     };
@@ -735,7 +755,7 @@ export const NodeWrapper = memo(function NodeWrapper({ node }: NodeWrapperProps)
                 inputs={inputPorts.map((port) => renderPort(port, 'input'))}
                 outputs={bundleHandle ? [...outputPorts.map((port) => renderPort(port, 'output')), bundleHandle] : outputPorts.map((port) => renderPort(port, 'output'))}
             >
-                {renderNodeContent()}
+                <SocketContext value={socketAt}>{renderNodeContent()}</SocketContext>
             </NodeShell>
         </NodeFrame>
         </NodeRestContext>

@@ -387,8 +387,9 @@ the same care everywhere, leave room for what each node needs.
   soft layered shadows. No 2px ink, no hard offset shadow anywhere.
 - **Outfit** is the UI voice at every size; **JetBrains Mono** means "exact." No display
   face in functional UI.
-- Ports are **18px recessed socket wells inside the node body**, in labelled rows —
-  inputs left, outputs right, first row of the body. Ports never glow.
+- Ports are **18px recessed socket wells inside the node body**: under the dial or before
+  the row they belong to, and those with no control in labelled rows, inputs left, outputs
+  right, first row of the body. Ports never glow.
 - Port colour is meaning: **audio = teal, control = grey, universal = violet.**
 - Radii 6 / 10 / 14 / 20 / pill 99; the node card is 14px.
 - Exactly **two themes**, Light (default) and Dark, as pure value swaps of the same 53
@@ -735,8 +736,8 @@ components** (48 named + 12 icons).
   (`.oj-node__ports`): inputs left, outputs right (`margin-left: auto`).
 - **At rest and open** (`nodeRest.ts`, `NodeFold`): at rest a card shows its name, its
   face and the sockets in use, without their labels. One click unfolds the rest in place
-  (`.is-open`, `--motion-unfold`): every socket with its label, the rarely turned dials, the
-  numbers. A cable coming near opens the sockets, and keyboard focus inside opens it too. One
+  (`.is-open`, `--motion-unfold`): every socket, the rarely turned dials, the numbers. It
+  says each input once: where there is a control, the socket is at it (`Jack`). A cable coming near opens the sockets, and keyboard focus inside opens it too. One
   card is open at a time, and the canvas slides to keep it clear of the dock. What a person
   needs while playing belongs on the face; everything else goes in a `NodeFold`.
 - **States:**
@@ -774,6 +775,9 @@ components** (48 named + 12 icons).
   `[socket][label]` left-aligned; outputs are `[label][socket]` right-aligned. Labels are
   micro mono: 9.5px / 600 / uppercase / `--tracking-micro` / `--text-muted`, brightening to
   `--text-secondary` when connected.
+- **At a control** (`Jack`, `.oj-jack`): under a dial the well sits at six o'clock, half on the
+  dial, in the gap between its least and most where the tick never goes. In a row it stands
+  before the name.
 - `data-node-id` / `data-port-id` / `data-port-type` stay on `.oj-port` — the canvas
   connection math resolves against the DOM, so never strip them.
 
@@ -822,6 +826,8 @@ the rope but not the wave, so a cable stays easy to grab while it plays.
   `role="slider"`: ↑/→ ±1 step, ↓/← ∓1, PageUp/Down ±10, Home/End to the ends; vertical
   drag over 150px is a full sweep, `Shift` for 0.1×, double-click resets. Label and value
   sit below in 11px mono.
+  **Driven** (`.is-driven`): a cable turns it, so its tick is `--control-connection`; a pull
+  moves the whole dial by 5px at most and `--motion-spring` brings it back.
 - **Slider** (`.oj-slider`) — 6px pill track, `--accent-primary` fill; 18px `--bg-node`
   thumb with a **1.5px `--border-control`** ring and `--shadow-raised`. Hover scales the
   thumb 1.15× and adds the ring.

@@ -2,9 +2,10 @@
  * The generic face of a core kind: the existing AutoParamPanel for the number
  * inputs a person sets, plus what that panel cannot show.
  *
- * - An input a wire feeds is DRIVEN: it holds what the wire brings, so its dial
- *   is not offered. It is listed as driven, with where from and, when the wire
- *   carries a value, what it brings now.
+ * - Every input is on the face once, with its socket at its control. One a wire
+ *   feeds is DRIVEN: it holds what the wire brings, so its dial moves by itself
+ *   and its field shows what came. Only an input the face has no control for is
+ *   listed as driven, with where from ({@link CoreDrivenList}).
  * - A text input is a text field, a colour input a colour well. Each is written
  *   when the person is done (Enter or leaving the field; the well on change).
  * - Saving and making are two things (`coreConfirm.ts`): a change is sent at
@@ -21,7 +22,7 @@
  *   output (`from`, a looper's beat) is a clock, not a press, and has none.
  */
 
-import { memo, useMemo, useRef, useState, type DragEvent, type KeyboardEvent } from 'react';
+import { memo, useContext, useMemo, useRef, useState, type DragEvent, type KeyboardEvent } from 'react';
 import { Button, IconButton, Input, Hint, NodeFold, type HintEntry } from '@openjammer/oj-ui';
 import type { GraphNode, NodeData } from '../../engine/types';
 import type { PluginManifest } from '../../engine/manifest';
@@ -31,16 +32,16 @@ import { useCoreLive } from '../../core/coreLiveStore';
 import { loadBlob, WAV_KINDS, type SampleLoad } from '../../core/coreSamples';
 import { splitRef, type Kind, type KindPort } from '../../core/protocol';
 import { useCoreRuntime } from '../../core/coreRuntime';
-import { turnedBy } from '../../core/coreDevices';
-import { inWebCore } from '../../core/coreSwitch';
 import { readout } from '../../core/readout';
 import { triggerInputs, triggerValue } from '../../core/projection';
 import { useCoreValue } from '../../core/useCoreValue';
 import { folded, panelDraws } from '../../core/liveFaces';
+import { faceInputs, onGenericFace } from '../../core/faceInputs';
 import { useGraphStore } from '../../store/graphStore';
 import { AutoParamPanel } from '../params/AutoParamPanel';
-import { PLUGIN_OWN, pluginFaceParams, useCorePlugins } from '../../core/corePlugins';
+import { pluginFaceParams, useCorePlugins } from '../../core/corePlugins';
 import { CorePluginFace } from './CorePluginFace';
+import { SocketContext, useSocket } from './sockets';
 import { confirmAt, useBehindDownstream } from '../../core/coreConfirm';
 import { HINTS } from '../../hints';
 import './CoreFace.css';
@@ -54,7 +55,20 @@ const DrivenRow = memo(function DrivenRow({ nodeId, port, from, source }: { node
     </li>;
 });
 
+/** A row's input that a wire feeds: its socket, its name and what came. */
+const FedRow = memo(function FedRow({ nodeId, port, from }: { nodeId: string; port: KindPort; from: string }) {
+    const socket = useSocket(port.name);
+    const value = useCoreValue(from);
+    const shown = value === undefined ? '' : readout(port, value);
+    return <div className="core-face__row" data-driven-input={port.name}>
+        {socket}
+        <span className="core-face__name">{port.name}</span>
+        <Hint hint={shown || `From ${from}`}><output className="core-face__file" aria-label={`${nodeId} ${port.name} now`}>{shown}</output></Hint>
+    </div>;
+});
+
 export function TextRow({ node, port, value, hint }: { node: GraphNode; port: KindPort; value: string; hint?: HintEntry }) {
+    const socket = useSocket(port.name);
     const updateNodeData = useGraphStore((state) => state.updateNodeData);
     const binding = useCoreRuntime((state) => state.binding);
     const [draft, setDraft] = useState(value);
@@ -85,6 +99,7 @@ export function TextRow({ node, port, value, hint }: { node: GraphNode; port: Ki
         onMouseDown={(event) => event.stopPropagation()}
     />;
     return <label className="core-face__row">
+        {socket}
         <span className="core-face__name">{port.name}</span>
         {hint ? <Hint {...hint}>{field}</Hint> : field}
     </label>;
@@ -94,8 +109,10 @@ const hex = (n: number) => Math.round(Math.min(1, Math.max(0, n)) * 255).toStrin
 
 function ColourRow({ node, port, value }: { node: GraphNode; port: KindPort; value: [number, number, number, number] }) {
     const updateNodeData = useGraphStore((state) => state.updateNodeData);
+    const socket = useSocket(port.name);
     const [r, g, b, a] = value;
     return <label className="core-face__row">
+        {socket}
         <span className="core-face__name">{port.name}</span>
         <input
             type="color"
@@ -113,21 +130,6 @@ function ColourRow({ node, port, value }: { node: GraphNode; port: KindPort; val
     </label>;
 }
 
-/**
- * The inputs that choose a device of the computer: no control for them on the
- * engine in a page, which opens none (the browser's MIDI reaches a node from
- * its MIDI button, and a page hears no input).
- */
-const DEVICE_INPUTS: Readonly<Record<string, readonly string[]>> = {
-    'midi.in': ['device', 'name'],
-    'audio.in': ['channel'],
-};
-
-/** Whether an input of a kind has no control here: one that chooses a device, in a page. */
-function deviceInput(kind: string, name: string): boolean {
-    return inWebCore() && (DEVICE_INPUTS[kind]?.includes(name) ?? false);
-}
-
 /** What a file input offers for a kind's bytes. */
 function acceptFor(kind: string): string | undefined {
     if (WAV_KINDS.has(kind)) return 'audio/*,.wav,.mp3,.ogg,.flac,.aiff,.m4a';
@@ -138,6 +140,7 @@ function acceptFor(kind: string): string | undefined {
 /** A `bytes` input: what it names, and a well to drop or choose a file for it. */
 function BlobRow({ node, kind, port, value }: { node: GraphNode; kind: string; port: KindPort; value: string }) {
     const binding = useCoreRuntime((state) => state.binding);
+    const socket = useSocket(port.name);
     const ref = parseBlobRef(value);
     const missing = useCoreLive((state) => (ref ? state.missing.has(ref.hash) : false));
     const sending = useCoreLive((state) => (ref ? state.sending[ref.hash] : undefined));
@@ -177,6 +180,7 @@ function BlobRow({ node, kind, port, value }: { node: GraphNode; kind: string; p
         onDrop={drop}
         onMouseDown={(event) => event.stopPropagation()}
     >
+        {socket}
         <span className="core-face__name">{port.name}</span>
         <Hint hint={load?.stage === 'refused' ? load.reason : value || 'Drop a file here or choose one'}><span className={`core-face__file${missing ? ' core-face__file--missing' : ''}`}>{shown}</span></Hint>
         <Button variant="secondary" className="core-face__load" aria-label={`${node.id} ${port.name}: ${missing ? 'supply' : ref ? 'replace' : 'load'}`} onClick={() => fileRef.current?.click()}>
@@ -197,8 +201,9 @@ function BlobRow({ node, kind, port, value }: { node: GraphNode; kind: string; p
     </div>;
 }
 
-/** The trigger inputs of a node, each a button that fires it. */
+/** The trigger inputs of a node, each a button that fires it, with its socket. */
 function TriggerRow({ node, kind, driven }: { node: GraphNode; kind: Kind; driven: Record<string, string> }) {
+    const socketOf = useContext(SocketContext);
     const session = useCoreRuntime((state) => state.binding?.session);
     const [said, setSaid] = useState<string | null>(null);
     // A trigger the live panel presses itself (a recorder's start and stop) has no second button.
@@ -217,8 +222,7 @@ function TriggerRow({ node, kind, driven }: { node: GraphNode; kind: Kind; drive
         if (event.target instanceof HTMLButtonElement && (event.key === ' ' || event.key === 'Enter')) event.stopPropagation();
     };
     return <div className="core-face__triggers" role="group" aria-label={`${node.id} triggers`} onMouseDown={(event) => event.stopPropagation()} onKeyDown={keepActivation}>
-        {ports.map((port) => <Button
-            key={port.name}
+        {ports.map((port) => <span key={port.name} className="core-face__press">{socketOf(port.name)}<Button
             variant="secondary"
             className="core-face__trigger"
             data-core-trigger={port.name}
@@ -227,7 +231,7 @@ function TriggerRow({ node, kind, driven }: { node: GraphNode; kind: Kind; drive
             onClick={() => fire(port)}
         >
             {port.name}
-        </Button>)}
+        </Button></span>)}
         {said && <span className="core-face__problem" role="alert">{said}</span>}
     </div>;
 }
@@ -236,43 +240,28 @@ function TriggerRow({ node, kind, driven }: { node: GraphNode; kind: Kind; drive
 export function CoreFace({ node, manifest, kind }: { node: GraphNode; manifest: PluginManifest; kind: Kind }) {
     const data = node.data as Record<string, unknown>;
     const driven = (data[CORE_DRIVEN_KEY] ?? {}) as Record<string, string>;
-    const drivenKey = Object.entries(driven).map(([port, from]) => `${port}<${from}`).join(',');
     // A plugin shows some of its parameters (`pluginFaceParams`); the rest are in More.
     const session = useCoreRuntime((state) => state.binding?.session);
     const pinned = useCorePlugins((state) => state.pinned[node.id]);
     const dropped = useCorePlugins((state) => state.dropped[node.id]);
     const sets = session?.patch.nodes.get(node.id)?.sets;
     const faceKey = kind.plugin ? [...pluginFaceParams(kind, sets?.keys() ?? [], driven, pinned, dropped)].join(',') : '';
-    // What a control of a device turns keeps its dial, which moves with the hand on the device.
-    const owner = useCoreRuntime((state) => state.binding);
-    const turned = new Set(kind.in.filter((port) => driven[port.name] && owner && isNumberInput(port) && turnedBy(owner, node.id, driven[port.name]!)).map((port) => port.name));
-    const turnedKey = [...turned].join(',');
-    // Other driven inputs have no dial: the panel is given them hidden.
-    const shown = useMemo<PluginManifest>(
-        () => {
-            const face = new Set(faceKey.split(','));
-            const byDevice = new Set(turnedKey.split(','));
-            const hide = (name: string) => (name in driven && !byDevice.has(name)) || panelDraws(kind.id, name) || folded(kind.id, name) || deviceInput(kind.id, name) || (kind.plugin && (PLUGIN_OWN.has(name) || !face.has(name)));
-            return { ...manifest, params: manifest.params.map((param) => (hide(param.name) ? { ...param, hidden: true } : param)) };
-        },
-        // eslint-disable-next-line react-hooks/exhaustive-deps -- drivenKey is the content of `driven`
-        [manifest, drivenKey, turnedKey, kind.id, faceKey],
-    );
-    const more = kind.in.filter((port) => isNumberInput(port) && folded(kind.id, port.name) && !(port.name in driven) && !deviceInput(kind.id, port.name));
-    const moreKey = more.map((port) => port.name).join(',');
-    const rest = useMemo<PluginManifest>(() => {
-        const names = new Set(moreKey.split(','));
-        return { ...manifest, params: manifest.params.map((param) => (names.has(param.name) ? param : { ...param, hidden: true })) };
-    }, [manifest, moreKey]);
-    const rows = kind.in.filter((port) => (isTextInput(port) || isColourInput(port)) && !(port.name in driven) && !panelDraws(kind.id, port.name) && !deviceInput(kind.id, port.name) && !(kind.plugin && PLUGIN_OWN.has(port.name)));
-    // A plugin's state is saved from its panel, not loaded from a file.
-    const blobs = kind.in.filter((port) => isBytesInput(port) && !(port.name in driven) && !panelDraws(kind.id, port.name) && !(kind.plugin && port.name === 'state'));
+    const { shown, rest } = useMemo(() => {
+        const face = kind.plugin ? new Set(faceKey.split(',')) : null;
+        const numbers = new Map(kind.in.filter((port) => isNumberInput(port) && onGenericFace(kind, port, face)).map((port) => [port.name, folded(kind.id, port.name)]));
+        const only = (inFold: boolean): PluginManifest => ({ ...manifest, params: manifest.params.map((param) => (numbers.get(param.name) === inFold ? param : { ...param, hidden: true })) });
+        return { shown: only(false), rest: only(true) };
+    }, [manifest, kind, faceKey]);
+    const rows = kind.in.filter((port) => (isTextInput(port) || isColourInput(port)) && onGenericFace(kind, port));
+    const blobs = kind.in.filter((port) => isBytesInput(port) && onGenericFace(kind, port));
     const rowsOf = (inFold: boolean) => {
         const own = rows.filter((port) => folded(kind.id, port.name) === inFold);
         return own.length > 0 && <div className="core-face__rows">
-            {own.map((port) => (isTextInput(port)
-                ? <TextRow key={port.name} node={node} port={port} value={typeof data[port.name] === 'string' ? data[port.name] as string : ''} />
-                : <ColourRow key={port.name} node={node} port={port} value={(data[port.name] as [number, number, number, number]) ?? [0, 0, 0, 1]} />))}
+            {own.map((port) => (port.name in driven
+                ? <FedRow key={port.name} nodeId={node.id} port={port} from={driven[port.name]!} />
+                : isTextInput(port)
+                    ? <TextRow key={port.name} node={node} port={port} value={typeof data[port.name] === 'string' ? data[port.name] as string : ''} />
+                    : <ColourRow key={port.name} node={node} port={port} value={(data[port.name] as [number, number, number, number]) ?? [0, 0, 0, 1]} />))}
         </div>;
     };
     const foldedRows = rowsOf(true);
@@ -288,21 +277,20 @@ export function CoreFace({ node, manifest, kind }: { node: GraphNode; manifest: 
     return <div className="core-face" onKeyDown={confirmDial}>
         <TriggerRow node={node} kind={kind} driven={driven} />
         {shown.params.some((param) => !param.hidden) && <AutoParamPanel node={node} manifest={shown} />}
-        {more.length > 0 && <NodeFold><AutoParamPanel node={node} manifest={rest} /></NodeFold>}
+        {rest.params.some((param) => !param.hidden) && <NodeFold><AutoParamPanel node={node} manifest={rest} /></NodeFold>}
         {rowsOf(false)}
         {foldedRows && <NodeFold>{foldedRows}</NodeFold>}
         {blobs.length > 0 && <div className="core-face__rows" aria-label="Stored bytes">
-            {blobs.map((port) => <BlobRow key={port.name} node={node} kind={kind.id} port={port} value={typeof data[port.name] === 'string' ? data[port.name] as string : ''} />)}
+            {blobs.map((port) => port.name in driven ? <FedRow key={port.name} nodeId={node.id} port={port} from={driven[port.name]!} /> : <BlobRow key={port.name} node={node} kind={kind.id} port={port} value={typeof data[port.name] === 'string' ? data[port.name] as string : ''} />)}
         </div>}
-        <CoreDrivenList node={node} kind={kind} skip={turned} />
+        <CoreDrivenList node={node} kind={kind} skip={faceInputs(kind, kind.plugin ? new Set(faceKey.split(',')) : null)} />
         {kind.plugin && <CorePluginFace node={node} kind={kind} driven={driven} />}
     </div>;
 }
 
 /**
- * The inputs of a core node that a wire drives, with where from and what the
- * wire brings now. Under the generic face, and under a bespoke one, whose own
- * control for that input stays (and sets a constant the wire overrides).
+ * The inputs of a core node that a wire drives and its card has no control for
+ * (`skip` are those it has), with where from and what the wire brings now.
  */
 export function CoreDrivenList({ node, kind, skip }: { node: GraphNode; kind: Kind; skip?: ReadonlySet<string> }) {
     const driven = ((node.data as Record<string, unknown>)[CORE_DRIVEN_KEY] ?? {}) as Record<string, string>;
