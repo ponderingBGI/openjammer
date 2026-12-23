@@ -8,7 +8,8 @@
  * engine on the audio thread holds them, and the bytes they name from the
  * project's storage. Its file comes back a piece at a time and is built here
  * as a `Blob`, held once, which the browser may keep on its disk; the person
- * gets it as a download. No path is chosen and nothing is fetched.
+ * gets it as a download. No path is chosen, and nothing is fetched but a
+ * sound that ships with Openjammer and is not here yet.
  */
 
 import { renderLine, type RenderAsk, type RenderFollow } from '../coreRender';
@@ -26,7 +27,7 @@ interface RenderSource {
     kinds: WebKind[];
     /** The patch, the song and the project's own kinds the page plays now; rejects, with why, when the engine stopped. */
     snapshot(): Promise<{ patch: string; song: string; own?: string }>;
-    /** A blob's bytes from the project, checked against its hash; null when it does not hold them. */
+    /** A blob's bytes, from the project or a sound that ships with Openjammer (fetched when it is not kept here), checked against its hash; null when they cannot be had. */
     bytes(hash: string): Promise<Uint8Array | null>;
 }
 

@@ -27,7 +27,7 @@
 /** How the door reaches the engine: `WebEngine.say`, or a stand-in in tests. */
 export interface Engine {
     say(text: string): string;
-    /** Bytes for a `blob:` constant, checked against the hash: `ok`, or `why` lines and `refused`. */
+    /** Bytes for a `blob:` constant, which the caller checked against the hash: `ok`, or `why` lines and `refused`. */
     give?(hash: string, bytes: Uint8Array): string;
     /** A sound the song plays, decoded off the audio thread: `ok`, or `why` lines and `refused`. */
     giveSound?(hash: string, sound: DecodedSound): string;
@@ -93,6 +93,8 @@ export interface HubOptions {
     lacking?: (hashes: string[]) => void;
     /** The song plays sounds the engine has not been given decoded: they are decoded off the audio thread. */
     sounds?: (hashes: string[]) => void;
+    /** The sounds that ship with Openjammer. The page brings them itself, so a client is not told they are missing (`soundsComing.ts` says what is on its way). */
+    shipped?: ReadonlySet<string>;
     /** The add-ons a page has, and where the person's choice of them is kept, as text (see {@link chosen}). */
     addons?: { all: Addon[]; get(): string; set(text: string): void };
 }
@@ -458,7 +460,7 @@ export class WebHub {
             case 'here':
                 return 'ok';
             case 'missing':
-                if (words.length === 1) return this.engine.say(line);
+                if (words.length === 1) return this.missing();
                 break;
             case 'note':
             case 'fire':
@@ -595,6 +597,15 @@ export class WebHub {
             answer.push(...said);
         }
         return [...answer, 'ok'].join('\n');
+    }
+
+    /** `missing`: what the patch names and the project lacks, less the sounds the page brings itself. */
+    private missing(): string {
+        const answer = this.engine.say('missing');
+        return answer
+            .split('\n')
+            .filter((line) => !missingIn(line, 'blob').some((hash) => this.options.shipped?.has(hash)))
+            .join('\n');
     }
 
     /** `time`: the frame heard now (what was made, less the browser's delay), the frames made, and the rate. */
@@ -755,6 +766,9 @@ export class WebHub {
         const { lines, ok } = body(this.engine.say('told'));
         if (!ok) return;
         for (const line of lines) if (/^(print|failed|problem) /.test(line)) this.tellAll(line);
+        // Bytes the patch came to lack with an edit that does not name them: an instrument put in, whose sound is named inside it.
+        // Asked of the engine again: they may have come since it said so.
+        if (missingIn(lines.join('\n'), 'blob').length) this.lookForLacking();
         // A sound the song came to play (a song loaded, a clip moved onto it) is said once.
         const sounds = missingIn(lines.join('\n'), 'sound');
         if (sounds.length) this.options.sounds?.(sounds);
