@@ -3,8 +3,7 @@
  * readout, a `level` as a meter, a colour as a chip, text as text. Each output
  * is watched only while this is on screen (`CoreValueHub`).
  *
- * Streams and events cannot be watched (the engine says so): a sound is
- * metered by an `audio.envelope` behind it, whose `level` this draws.
+ * Sound and notes are not listed here: their cables show them.
  */
 
 import { memo, useEffect, useRef } from 'react';

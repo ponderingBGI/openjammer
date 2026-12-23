@@ -72,6 +72,11 @@ impl Player {
         &self.engine
     }
 
+    /// What a stream or event output carries (see [`Engine::listen`]).
+    pub fn listen(&mut self, node: u32, out: usize, notes: bool) -> Option<String> {
+        Some(self.engine.listen(node, out, notes)?.say())
+    }
+
     /// Give a trigger to an event input of the node with this id, on the
     /// first frame of the next block. See [`Engine::fire`].
     pub fn fire(&mut self, node: &str, input: usize, value: f32) -> bool {

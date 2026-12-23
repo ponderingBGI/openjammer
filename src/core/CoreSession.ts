@@ -10,10 +10,10 @@
  *   requests were sent, so requests are matched first-in, first-out;
  * - events the engine says to every client at any time: `op`, `layout`,
  *   `value`, `failed`, `print`, `problem`, `reloaded`, `audio muted|unmuted`,
- *   `underrun`, `played`, `midi opened|closed|plugged|unplugged`, `missing`, `recorded` (a
+ *   `underrun`, `played`, `midi here|opened|closed`, `heard`, `missing`, `recorded` (a
  *   recorder's take), `record on|off` and `took` (the timeline's recording), and for plugins `stopped`, `note`, `editor`, `edited`,
  *   `exposed`, `hidden`, `learned`, `unlearned`; `kept` (bytes kept for the library),
- *   `bound` and `unbound` (a `midi.in` control bound); `transport <node> ...` when a transport
+ *   `transport <node> ...` when a transport
  *   moves; after `sync`, `stamped` / `layout stamped`; for groups, `inside <kind> ...`
  *   (an edit of the patch inside a kind) and `kinds changed <kind>`; `here` and
  *   `gone` for the other clients on the engine (presence, never an edit).
@@ -160,8 +160,10 @@ export interface CoreSessionEvents {
     played: (node: string, words: string) => void;
     /** This page played a note: the request, as it goes out. */
     noted: (line: string) => void;
-    /** A MIDI input of the computer came or went. */
-    midi: (opened: boolean, name: string, n?: number) => void;
+    /** A MIDI input of the computer was there when the engine first looked (`here`), was plugged in (`opened`) or pulled out (`closed`). */
+    midi: (how: 'here' | 'opened' | 'closed', name: string) => void;
+    /** What a MIDI input sent, once `hear on` was asked: a note, a controller or a pitch bend, in bytes. */
+    heard: (device: string, bytes: number[]) => void;
     /** The patch names a blob whose bytes are not here (`missing blob:<hash>...`). */
     missing: (rest: string) => void;
     /** A recorder kept a take beside the patch: `recorded <node> blob:<hash>:<name>.wav <seconds>`. */
@@ -190,13 +192,6 @@ export interface CoreSessionEvents {
      * picture kept with `results keep <picture>` (`kept <hash> <picture>`), when `from` is that picture's hash.
      */
     kept: (hash: string, from?: string) => void;
-    /**
-     * A control was bound to a `midi.in` output (`bound <node.output> <entry> <undo op>`):
-     * the node's `map` was set by the engine, and `undo` is the op that takes it back.
-     */
-    bound: (ref: string, entry: string, undo: string) => void;
-    /** A `bind` wait was taken back (`unbound <node.output>`). */
-    unbound: (ref: string) => void;
     /**
      * A transport's status line, `transport <node> playing|paused|stopped|counting
      * position=... bar=... beat=... bpm=... meter=... frame=...`: said to every
@@ -367,10 +362,10 @@ export class CoreSession {
         status: new Set(), loaded: new Set(), op: new Set(), layout: new Set(), song: new Set(), songReloaded: new Set(), value: new Set(),
         failed: new Set(), print: new Set(), problem: new Set(), allowed: new Set(), reloaded: new Set(),
         stamped: new Set(), layoutStamped: new Set(), muted: new Set(), audioChanged: new Set(), addonsChanged: new Set(), underrun: new Set(),
-        played: new Set(), noted: new Set(), midi: new Set(), missing: new Set(), recorded: new Set(), record: new Set(), took: new Set(), stopped: new Set(),
+        played: new Set(), noted: new Set(), midi: new Set(), heard: new Set(), missing: new Set(), recorded: new Set(), record: new Set(), took: new Set(), stopped: new Set(),
         note: new Set(), editor: new Set(), edited: new Set(), ports: new Set(), transport: new Set(),
         scanned: new Set(), unlearned: new Set(), inside: new Set(), kinds: new Set(), kindsRead: new Set(),
-        kept: new Set(), bound: new Set(), unbound: new Set(), here: new Set(), gone: new Set(), render: new Set(), job: new Set(), live: new Set(),
+        kept: new Set(), here: new Set(), gone: new Set(), render: new Set(), job: new Set(), live: new Set(),
         settled: new Set(),
     };
     /** The lines asked for by edits under way and not answered yet, each with how many times. */
@@ -745,14 +740,15 @@ export class CoreSession {
                 return;
             }
             case 'midi': {
-                // `midi opened <n> "<name>"` and `midi closed "<name>"` are news, and
-                // `plugged` / `unplugged` the same while inputs are only listed;
-                // `midi <n> "<name>"` answers `notes`.
-                const opened = /^(?:opened|plugged) (\d+) (.*)$/.exec(rest);
-                const closed = /^(?:closed|unplugged) (.*)$/.exec(rest);
-                if (opened) this.emit('midi', true, unquoteText(opened[2]!), Number(opened[1]));
-                else if (closed) this.emit('midi', false, unquoteText(closed[1]!));
+                // `midi here|opened <n> "<name>"` and `midi closed "<name>"` are news; `midi <n> "<name>"` answers `notes`.
+                const news = /^(here|opened|closed) (?:\d+ )?(.*)$/.exec(rest);
+                if (news) this.emit('midi', news[1] as 'here' | 'opened' | 'closed', unquoteText(news[2]!));
                 else this.waiting[0]?.lines.push(said);
+                return;
+            }
+            case 'heard': {
+                const found = /^(".*") ([0-9a-f ]+)$/i.exec(rest);
+                if (found) this.emit('heard', unquoteText(found[1]!), found[2]!.trim().split(' ').map((byte) => parseInt(byte, 16)));
                 return;
             }
             case 'missing': {
@@ -844,15 +840,6 @@ export class CoreSession {
                     const [hash, from] = rest.split(' ');
                     this.emit('kept', hash, from);
                 }
-                return;
-            case 'bound': {
-                const [ref, entry] = rest.split(' ');
-                const undo = rest.split(' ').slice(2).join(' ');
-                if (ref && entry) this.emit('bound', ref, entry, undo);
-                return;
-            }
-            case 'unbound':
-                if (rest) this.emit('unbound', rest);
                 return;
             case 'here': {
                 // Said to everyone else when a client shows itself, and in answer to `who`.
@@ -1425,15 +1412,6 @@ export class CoreSession {
             if (found && name !== '(not open)') inputs.push({ n: Number(found[1]), name });
         }
         return inputs;
-    }
-
-    /**
-     * Bind the next controller moved or key pressed that a `midi.in` node
-     * hears to one of its mapped outputs (`bind <node.output>`), or take the
-     * wait back (`on` false). The binding itself comes as a `bound` event.
-     */
-    bind(ref: string, on = true): Promise<CoreAnswer> {
-        return this.request(on ? `bind ${ref}` : `bind ${ref} off`);
     }
 
     /** Each node of a plugin kind and how it runs (`plugins`), and the patch's latency in frames. */

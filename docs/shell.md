@@ -155,6 +155,17 @@ so the drop always lands on the port underneath rather than on the wire drawn ov
 cannot be wired to itself, on either route: the executor compiles an acyclic schedule, so the
 rule lives in `addConnection` where both the pointer and the keyboard read it.
 
+A cable that is picked up hangs from its output in the hand. Let go on open paper, away from its
+socket, it is out: its loose end runs back into the output, and one `Ctrl+Z` plugs it in again. A
+miss takes nothing out: let go near its socket or on a card, it swings back to where it was.
+
+**Two cards brought together join.** Carry a card to the side of another that it has something
+for, and both lean in while a cable reaches across; let go while it touches and they are
+wired. The move and the cables are one `Ctrl+Z`. Only a card that still waits for a cable on
+that side leans, so moving a wired patch around joins nothing. What goes where is `joinOf`
+(`src/core/cables.ts`): sound, notes and pictures, and with notes the bend and the pedal of the
+same name. Never another number, because that is somebody's dial.
+
 There is no cable-**body** drag. `Cable`'s hit path is a *select* target (then `Delete`), not a
 handle; the way to move a cable is its input end.
 

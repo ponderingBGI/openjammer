@@ -2,7 +2,7 @@ import { generatorOf, JOB_OUTPUTS } from '../corePictures';
 import { describe, expect, it } from 'vitest';
 import { KNOWN_PLUGIN_IDS } from '../../engine/types';
 import { FACE_TABLE, OLD_TYPES_AS_LIVE_KIND, OLD_TYPES_AS_PANEL, OLD_TYPES_WITHOUT_KIND, faceForKind } from '../faces';
-import { hiddenOutputCount, isMappedOutput, MINILAB3_MAP, outputShownAtRest } from '../coreControllers';
+import { hiddenOutputCount, outputShownAtRest } from '../shownOutputs';
 import { LIVE_FACES } from '../liveFaces';
 import { lastPerInput } from '../coreGraph';
 import {
@@ -78,8 +78,8 @@ describe('the face table', () => {
                 expect(KINDS.get(entry!.kind)!.in.find((p) => p.name === port), `${entry!.kind}.${port}`).toMatchObject({ flow: 'value', type: 'text' });
             }
         }
-        // A MiniLab 3 is a midi.in that hears it by its name, with its preset map.
-        expect(kindForNewNode('minilab-3')).toMatchObject({ kind: 'midi.in', startTexts: { name: 'Minilab3', map: MINILAB3_MAP } });
+        // A MiniLab 3 is a midi.in that hears it by its name, and the library draws it.
+        expect(kindForNewNode('minilab-3')).toMatchObject({ kind: 'midi.in', startTexts: { name: 'Minilab3' } });
         for (const entry of Object.values(OLD_TYPES_AS_LIVE_KIND)) {
             expect(KINDS.has(entry!.kind), entry!.kind).toBe(true);
             for (const [port, value] of Object.entries(entry!.sets ?? {})) {
@@ -115,21 +115,6 @@ describe('the face table', () => {
         }
     });
 
-    it('shows the knob, fader and pad outputs of a midi.in that its map gives or a wire reads, and no others', () => {
-        const slice = projectGraph(model([
-            'node m midi.in map="k1=74 p2=n37"',
-            'node plain midi.in',
-            'node g ctl.lfo',
-            'wire plain.f3 -> g.rate',
-        ]), emptyOverlay());
-        const outputs = (id: string) => slice.nodes.get(id)!.ports.filter((p) => p.direction === 'output').map((p) => corePortName(p.id));
-        expect(outputs('m')).toEqual(['notes', 'bend', 'wheel', 'sustain', 'control', 'k1', 'p2']);
-        expect(outputs('plain')).toEqual(['notes', 'bend', 'wheel', 'sustain', 'control', 'f3']);
-        // The MiniLab preset gives all twenty.
-        const mini = projectGraph(model([`node mini midi.in name="Minilab3" map="${MINILAB3_MAP}"`]), emptyOverlay());
-        expect(mini.nodes.get('mini')!.ports.filter((p) => p.direction === 'output')).toHaveLength(25);
-    });
-
     it('draws every kind the engine has as a usable node: a face of its own or the generic face from its manifest', () => {
         const ids = [...KINDS.keys()];
         // The new instruments, sound in, recording and looping are among them.
@@ -141,9 +126,8 @@ describe('the face table', () => {
             const kind = KINDS.get(id)!;
             expect(node.data.pluginLoadError, id).toBeUndefined();
             // Every port, in order, under a socket id unique on the node that names its core port.
-            // A midi.in's knob, fader and pad outputs show only as its map gives them (below);
-            // a Picture card's busy and progress only once wired (its wash and pill show them).
-            const shown = (p: { name: string }) => !isMappedOutput(id, p.name) && !(generatorOf(kind) && JOB_OUTPUTS.has(p.name));
+            // A Picture card's busy and progress only once wired (its wash and pill show them).
+            const shown = (p: { name: string }) => !(generatorOf(kind) && JOB_OUTPUTS.has(p.name));
             expect(node.ports.map((p) => corePortName(p.id)), id).toEqual([...kind.in, ...kind.out.filter(shown)].map((p) => p.name));
             expect(new Set(node.ports.map((p) => p.id)).size, id).toBe(node.ports.length);
             if (faceForKind(id)) expect(node.pluginId, id).toBeUndefined();
@@ -394,6 +378,15 @@ describe('intents become ops', () => {
             'layout set b.x 50',
             'layout set b.y 60',
         ]);
+    });
+
+    it('puts every node back where it was when its first move is undone, whatever has been unwired since', () => {
+        const nodes = ['node a audio.sine', 'node b audio.out'];
+        const overlay = emptyOverlay();
+        const first = projectGraph(model([...nodes, 'wire a.audio -> b.audio']), overlay).nodes;
+        projectGraph(model(nodes, ['node a place x=0 y=300', 'node b place x=500 y=0']), overlay);
+        const undone = projectGraph(model(nodes), overlay).nodes;
+        for (const id of ['a', 'b']) expect(undone.get(id)!.position).toEqual(first.get(id)!.position);
     });
 
     it('gives a keys.in added or pasted the next free number key, and writes a number shown but not kept when its place is', () => {

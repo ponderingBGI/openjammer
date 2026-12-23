@@ -143,7 +143,8 @@ interface GraphStore {
     addNode: (type: NodeType, position: Position, parentId?: string | null, initialData?: Record<string, unknown>) => string;
     removeNode: (nodeId: string) => void;
     updateNodePosition: (nodeId: string, position: Position) => void;
-    moveNodes: (positions: Map<string, Position>) => void;
+    /** `record: false` for a move the player did not make (`updateNodeData`). */
+    moveNodes: (positions: Map<string, Position>, options?: { record?: boolean }) => void;
     /**
      * Merge `data` into a node's `data`.
      *
@@ -568,25 +569,6 @@ export const useGraphStore = create<GraphStore>()(
                                 ports: syncedPorts
                             });
                         }
-                    }
-
-                    // If this is a MIDI node and deviceId/presetId changed, propagate to internal visual nodes
-                    const midiNodeTypes = ['midi', 'minilab-3'];
-                    const midiVisualTypes = ['midi-visual', 'minilab3-visual'];
-                    if (midiNodeTypes.includes(node.type) && (('deviceId' in data) || ('presetId' in data))) {
-                        node.childIds.forEach(childId => {
-                            const child = newNodes.get(childId);
-                            if (child && midiVisualTypes.includes(child.type)) {
-                                newNodes.set(childId, {
-                                    ...child,
-                                    data: {
-                                        ...child.data,
-                                        ...('deviceId' in data ? { deviceId: (data as { deviceId: unknown }).deviceId } : {}),
-                                        ...('presetId' in data ? { presetId: (data as { presetId: unknown }).presetId } : {})
-                                    }
-                                });
-                            }
-                        });
                     }
 
                     return { nodes: newNodes, version: state.version + 1 };
