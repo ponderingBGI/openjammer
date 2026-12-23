@@ -17,7 +17,7 @@ afterEach(() => setKnownHome(null));
 
 function facts(more: Partial<ReportFacts> = {}): ReportFacts {
     return {
-        app: { version: '1', build: null, channel: 'stable', desktop: true, core: true, executor: 'x', installKind: null, updateChannel: null },
+        app: { version: '1', build: null, channel: 'stable', desktop: true, core: true, installKind: null, updateChannel: null },
         system: { os: 'Linux', arch: null, userAgent: 'ua', crossOriginIsolated: true, cores: 4, memoryGb: 8, language: 'en' },
         engine: { status: 'live', protocol: 1 },
         heard: null,

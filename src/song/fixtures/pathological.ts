@@ -1,6 +1,6 @@
 import type { Arrangement } from '../types';
 
-export const PATHOLOGICAL_SEED = 0x7a11;
+const PATHOLOGICAL_SEED = 0x7a11;
 
 export function buildPathological(seed = PATHOLOGICAL_SEED): Arrangement {
     const suffix = (seed >>> 0).toString(16);

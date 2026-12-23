@@ -23,7 +23,7 @@ import { formatNumber, quoteText, splitRef, type CoreDoc, type Kind } from './pr
 import { songId, type SongNames } from './coreSongNotes';
 
 /** What a lane of the song moves, as its `target` says it. */
-export type LaneTarget = 'gain' | 'pan' | `${string}.${string}`;
+type LaneTarget = 'gain' | 'pan' | `${string}.${string}`;
 
 const TRACK_KIND = 'timeline.track';
 const OUTPUT_GAIN = ':output:gain';

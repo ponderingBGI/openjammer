@@ -45,7 +45,7 @@ export interface DesktopOldSongParts {
  * Whether an import came in whole: no line was lost with the connection or
  * left unasked when the patch was let go, and the engine is still there.
  */
-export function importLanded(binding: CoreGraphBinding, report: ImportReport): boolean {
+function importLanded(binding: CoreGraphBinding, report: ImportReport): boolean {
     return binding.session.status === 'live' && !report.refused.some(({ why }) => why.startsWith('the connection to the engine went away') || why.startsWith('not applied:'));
 }
 

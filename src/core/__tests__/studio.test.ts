@@ -1,12 +1,12 @@
 /**
- * Studio's choices: which generator nodes it shows and which one, the kind a
+ * Studio's choices: which generator node it shows, the kind a
  * new generator is (the first allowed, ChatGPT before Gemini), where it goes
  * and the one edit that adds it, the next take Make asks for, and a take's
  * file name.
  */
 
 import { describe, expect, it } from 'vitest';
-import { generatorPlace, kindAllowed, newGeneratorKind, newGeneratorLines, shownNode, studioKinds, studioNodes, takeFileName } from '../studio';
+import { generatorPlace, kindAllowed, newGeneratorKind, newGeneratorLines, shownNode, studioKinds, takeFileName } from '../studio';
 import { nextTake, parseTake } from '../pictureRefs';
 import { docFromLines, type Kind } from '../protocol';
 import type { CoreModel } from '../projection';
@@ -50,11 +50,6 @@ describe('which kind a new generator is', () => {
 });
 
 describe('which node Studio shows', () => {
-    it('lists the generators at the top of the patch, in its order, and nothing else', () => {
-        const patch = docFromLines(['node osc audio.osc', 'node b picture.banana', 'node photo picture.file', 'node a picture.codex']);
-        expect(studioNodes(patch, KINDS)).toEqual(['b', 'a']);
-    });
-
     it('shows the one chosen while it is there, else the first', () => {
         expect(shownNode(['b', 'a'], 'a')).toBe('a');
         expect(shownNode(['b', 'a'], 'gone')).toBe('b');

@@ -50,7 +50,7 @@ export const WRITE_VERDICT_MS = 6_000;
  * to 30 s (`core/README.md`, "What the engine guarantees"). The install
  * before it has a deadline of its own (`RUST_INSTALL_WAIT_MS`).
  */
-export const RUST_WRITE_VERDICT_MS = 45_000;
+const RUST_WRITE_VERDICT_MS = 45_000;
 /** How often it reads the kinds again meanwhile. */
 const WRITE_LOOK_MS = 250;
 

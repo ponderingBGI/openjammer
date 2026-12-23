@@ -58,7 +58,7 @@ export function stripsAfter(patch: CoreDoc, id: string): string[] {
 }
 
 /** A cable seen in place of what is hidden; `track` is the one it is played through. */
-export interface ThroughCable {
+interface ThroughCable {
     id: string;
     from: string;
     to: string;

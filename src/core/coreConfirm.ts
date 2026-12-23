@@ -21,7 +21,7 @@ import { useCoreRuntime } from './coreRuntime';
 import { useGraphStore } from '../store/graphStore';
 
 /** What the reading needs of a session. */
-export interface ConfirmSession {
+interface ConfirmSession {
     patch: CoreDoc;
     kinds: ReadonlyMap<string, Kind>;
     insides: ReadonlyMap<string, CoreInside>;

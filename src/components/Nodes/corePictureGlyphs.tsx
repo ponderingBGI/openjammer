@@ -10,7 +10,7 @@ import type { ReactNode } from 'react';
 import { moreInputs, type FamilyGlyph, type Generator, type Shape } from '../../core/corePictures';
 import type { Kind } from '../../core/protocol';
 
-export const svg = (children: ReactNode, size = 14) => <svg viewBox="0 0 16 16" width={size} height={size} fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false">{children}</svg>;
+const svg = (children: ReactNode, size = 14) => <svg viewBox="0 0 16 16" width={size} height={size} fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false">{children}</svg>;
 
 export const FAMILY_GLYPHS: Readonly<Record<FamilyGlyph, ReactNode>> = {
     chat: svg(<path d="M3 3.5h10a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1H8l-3 2.5v-2.5H3a1 1 0 0 1-1-1v-6a1 1 0 0 1 1-1z" />),

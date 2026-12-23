@@ -20,7 +20,7 @@ import type { CoreAnswer, CoreSession } from './CoreSession';
 import { fetchBlob } from './coreSamples';
 import type { Rendered, RenderNews } from './coreRenderNews';
 
-export { parseRendered, parseRenderNews, type Rendered, type RenderNews } from './coreRenderNews';
+export { parseRenderNews, type Rendered } from './coreRenderNews';
 
 /** What to render: a song to its end and a tail after it, or so many seconds. */
 export interface RenderAsk {
@@ -159,12 +159,12 @@ export async function fetchRender(session: CoreSession, rendered: Rendered): Pro
 }
 
 /** A size as people read it. */
-export function megabytes(bytes: number): string {
+function megabytes(bytes: number): string {
     return `${(bytes / (1024 * 1024)).toFixed(bytes >= 10 * 1024 * 1024 ? 0 : 1)} MiB`;
 }
 
 /** The app's `invoke`, as `desktopBridge.ts` hands it. */
-export type DesktopInvoke = <T>(command: string, args?: Record<string, unknown>) => Promise<T>;
+type DesktopInvoke = <T>(command: string, args?: Record<string, unknown>) => Promise<T>;
 
 /**
  * In the desktop app: the system's save dialog, then a copy of the rendered

@@ -105,7 +105,7 @@ export type PeerMessage =
     | { type: 'bye' };
 
 /** What a message from the other page is. */
-export type PeerReading = { ok: true; message: PeerMessage } | { ok: false; reason: DropReason };
+type PeerReading = { ok: true; message: PeerMessage } | { ok: false; reason: DropReason };
 
 const NAME = /^[A-Za-z0-9_.-]+$/;
 const HASH = /^[0-9a-f]{64}$/;
@@ -133,7 +133,7 @@ function bytes(text: string): number {
 }
 
 /** Read a stamp, or null when it is not one. */
-export function parseStamp(word: string): Stamp | null {
+function parseStamp(word: string): Stamp | null {
     const at = word.indexOf('@');
     if (at <= 0) return null;
     const clock = word.slice(0, at);
@@ -211,7 +211,7 @@ function isRef(word: string): boolean {
  * digits, `_`, `-` and `.`, and every value is one constant. Null when it is
  * not an op the core takes.
  */
-export function parseStrictOp(w: string[]): CoreOp | null {
+function parseStrictOp(w: string[]): CoreOp | null {
     switch (w[0]) {
         case 'node': {
             if (w.length < 3 || !NAME.test(w[1]!) || !NAME.test(w[2]!)) return null;
@@ -449,7 +449,7 @@ export function runsWorker(kind: string, view: PatchView, seen = new Set<string>
 }
 
 /** This engine's patch as the link reads it to judge an edit from the other computer. */
-export interface PatchView {
+interface PatchView {
     patch: CoreDoc;
     kinds: ReadonlyMap<string, Kind>;
     /** The patch inside each kind made of a patch, as read so far (`CoreSession.insides`). */

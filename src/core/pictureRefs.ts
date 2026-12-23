@@ -74,7 +74,7 @@ export function freeImageInput(model: CoreModel, gen: string, generator: Pick<Ge
 }
 
 /** The base of the names of the photo nodes a card makes for a generator. */
-export const refBase = (gen: string) => `${gen}_ref`;
+const refBase = (gen: string) => `${gen}_ref`;
 
 /** Whether a node is a photo the card of `gen` made (`gen_ref`, `gen_ref2`, ...). */
 export function madeByCard(model: CoreModel, gen: string, id: string): boolean {
@@ -348,10 +348,10 @@ export interface NowRead {
 }
 
 /** Where an input going back cannot set gets what it holds now. */
-export type FixedSource = { out: NowRead } | { value: string } | { empty: true } | { unknown: true };
+type FixedSource = { out: NowRead } | { value: string } | { empty: true } | { unknown: true };
 
 /** An input of a take that going back cannot set, what the take was made from (`was`, as the line writes it), and where it gets its value now. */
-export interface FixedInput {
+interface FixedInput {
     port: string;
     type: string;
     was: string;

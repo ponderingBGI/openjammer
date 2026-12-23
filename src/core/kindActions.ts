@@ -14,7 +14,7 @@ import { kindTitle } from './projection';
 import type { Kind } from './protocol';
 
 /** The group of each kind prefix, in the order they are offered. */
-export const KIND_GROUPS: Readonly<Record<string, string>> = {
+const KIND_GROUPS: Readonly<Record<string, string>> = {
     audio: 'Sound',
     keys: 'Play',
     midi: 'Play',
@@ -30,7 +30,7 @@ export const KIND_GROUPS: Readonly<Record<string, string>> = {
 };
 
 /** The id prefix of a kind: `audio.filter` -> `audio`. */
-export function kindPrefix(kind: string): string {
+function kindPrefix(kind: string): string {
     const dot = kind.indexOf('.');
     return dot > 0 ? kind.slice(0, dot) : kind;
 }

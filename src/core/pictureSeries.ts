@@ -47,7 +47,7 @@ export interface SeriesState {
     ended: SeriesEnd | null;
 }
 
-export interface SeriesDeps {
+interface SeriesDeps {
     /** Told when a node's job ends (`CoreJobs.onEnd`). */
     onEnd: (listener: (node: string, end: JobEnd) => void) => () => void;
     /** Told when a node's job begins (`CoreJobs.onBegin`). */
@@ -74,7 +74,7 @@ export interface Asked {
 }
 
 /** The counts "how many" offers. */
-export const SERIES_COUNTS: readonly number[] = [1, 2, 4];
+const SERIES_COUNTS: readonly number[] = [1, 2, 4];
 
 /** The next count after `count` (ArrowUp, a click), back to 1 after the last. */
 export function nextCount(count: number, by = 1): number {
@@ -94,7 +94,7 @@ interface Asking {
     stopped: boolean;
 }
 
-export interface BeginOptions {
+interface BeginOptions {
     /** Make replaces the job the node runs now (the engine ends it first). */
     replacing?: boolean;
 }
