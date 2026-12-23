@@ -83,10 +83,12 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - platform: macos-latest
+          # Intel machines, for both: GitHub's arm64 Macs are so short that a
+          # job waits for one until it is cancelled. Xcode builds for either.
+          - platform: macos-26-intel
             args: "--target aarch64-apple-darwin --config src-tauri/tauri.core.conf.json"
             triple: "aarch64-apple-darwin"
-          - platform: macos-latest
+          - platform: macos-26-intel
             args: "--target x86_64-apple-darwin --config src-tauri/tauri.core.conf.json"
             triple: "x86_64-apple-darwin"
           - platform: ubuntu-latest
@@ -112,7 +114,7 @@ jobs:
         with:
           toolchain: stable
           # The core's kinds are built ahead of time to WebAssembly.
-          targets: ${{ matrix.platform == 'macos-latest' && 'aarch64-apple-darwin,x86_64-apple-darwin,wasm32-unknown-unknown' || 'wasm32-unknown-unknown' }}
+          targets: ${{ startsWith(matrix.platform, 'macos') && 'aarch64-apple-darwin,x86_64-apple-darwin,wasm32-unknown-unknown' || 'wasm32-unknown-unknown' }}
       # setup-rust (the Linux leg above) installs stable without targets.
       - name: Rust wasm32 target (the core's kinds built ahead of time)
         if: matrix.platform == 'ubuntu-latest'
@@ -281,9 +283,13 @@ jobs:
             dist-headless/oj-*.tar.xz.sha256
 
   publish:
-    name: Publish complete canari release
+    name: Publish canari release
     needs: [prepare, build, headless]
-    if: ${{ vars.CANARY_RELEASES_ENABLED == 'true' }}
+    # Also when a platform did not come: `release-artifacts.ts` decides whether
+    # what is there makes a release. Windows, Linux and the headless core must
+    # be there; a Mac that GitHub did not give, or whose build broke, costs the
+    # others nothing, and leaves this run red.
+    if: ${{ !cancelled() && vars.CANARY_RELEASES_ENABLED == 'true' && needs.prepare.result == 'success' && needs.headless.result == 'success' }}
     runs-on: ubuntu-latest
     env:
       CANARI_RELEASE_NOTES: "Canari build for the next stable line ${{ needs.prepare.outputs.base }}."
@@ -315,6 +321,12 @@ jobs:
             --repo "$GITHUB_REPOSITORY" \
             --tag "$TAG" \
             --notes "$CANARI_RELEASE_NOTES"
+          # The notes as assembled: they say which files are not there.
+          {
+            echo 'CANARI_RELEASE_NOTES<<OJEOF'
+            jq -r '.notes' canari-publish/latest.json
+            echo 'OJEOF'
+          } >> "$GITHUB_ENV"
 
       - name: Upload atomically through one retrying publisher
         env:
@@ -402,12 +414,12 @@ jobs:
             echo "::error::$TAG was not published as a prerelease (state: $state)"
             exit 1
           fi
-          echo "Complete canari release published."
+          echo "Canari release published."
 
   cleanup-reserved-tag:
     name: Cleanup reserved failed tag
-    needs: [prepare, build, headless, publish]
-    if: ${{ always() && needs.prepare.outputs.tag != '' && (needs.build.result != 'success' || needs.headless.result != 'success' || needs.publish.result != 'success') }}
+    needs: [prepare, publish]
+    if: ${{ always() && needs.prepare.outputs.tag != '' && needs.publish.result != 'success' }}
     runs-on: ubuntu-latest
     steps:
       - name: Delete reserved tag after failed canari publish

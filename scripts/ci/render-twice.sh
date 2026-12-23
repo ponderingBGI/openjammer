@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Build the engine and render one example twice: both renders must be the same
 # bytes, and not silent. Needs no sound device. For the systems where CI does not
-# run core/'s whole test suite (Windows, macOS on arm64).
+# run core/'s whole test suite (Windows, macOS, Linux on arm64).
 set -euo pipefail
 cd "$(dirname "$0")/../../core"
 
