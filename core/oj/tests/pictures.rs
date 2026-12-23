@@ -5235,3 +5235,45 @@ fn picture_shape_draws_over_a_colour_or_a_picture_and_grows_with_its_size() {
     assert_eq!(at(&over, 0, 0), [255, 0, 0, 255]);
     assert_eq!(at(&over, 31, 23), [0, 255, 0, 255]);
 }
+
+#[test]
+fn picture_pick_shows_one_of_the_pictures_it_has_and_fades_to_the_next() {
+    let scratch = Scratch::new("pick");
+    // Red in `a`, blue in `c`, green in `f`: the gaps between do not count.
+    let shown = |pick: &str, more: &str| {
+        let patch = scratch.write(
+            "pick.oj",
+            &format!(
+                "node red picture.fill colour=1,0,0 width=8 height=4\nnode blue picture.fill colour=0,0,1 width=6 height=6\n\
+                 node green picture.fill colour=0,1,0 width=8 height=4\nnode change picture.pick {pick}\nnode show picture.out\n\
+                 wire red.picture -> change.a\nwire blue.picture -> change.c\nwire green.picture -> change.f\n\
+                 wire change.picture -> show.picture\n{more}"
+            ),
+        );
+        let out = scratch.path("pick");
+        let ran = oj_with(
+            &[],
+            &["render", &patch, "--seconds", "0.5", "--pictures", &out],
+        );
+        assert!(ran.ok, "{}", ran.err);
+        let (width, height, pixels) = read_written(&scratch.path("pick/show.png"));
+        let first = <[u8; 4]>::try_from(&pixels[..4]).unwrap();
+        assert!(pixels.as_chunks::<4>().0.iter().all(|p| *p == first));
+        (width, height, first)
+    };
+    let red = (8, 4, [255, 0, 0, 255]);
+    let blue = (6, 6, [0, 0, 255, 255]);
+    let green = (8, 4, [0, 255, 0, 255]);
+    assert_eq!(
+        ["pick=1", "pick=2", "pick=3", "pick=4"].map(|pick| shown(pick, "")),
+        [red, blue, green, red]
+    );
+
+    // A number that goes from 1 to 2 in half a second: a cut, or a fade under way.
+    let rise = "node wave ctl.lfo rate=0.5\nnode rise ctl.scale low=0 high=2\n\
+                wire wave.value -> rise.value\nwire rise.value -> change.pick\n";
+    assert_eq!(shown("", rise), blue);
+    let (width, height, [r, g, b, a]) = shown("fade=2", rise);
+    assert_eq!((width, height, g, a), (6, 6, 0, 255));
+    assert!(r > b && b > 60, "{r} {b}");
+}
