@@ -26,6 +26,8 @@ const SWINGS = [
     { bellies: 3, speed: 47, fade: 6 },
 ];
 const POINTS = 24;
+/** How soon the string has its new length. */
+const GROWS = 14;
 
 function pathOf(width: number, height: number, swings: readonly number[], time: number): string {
     const middle = height / 2;
@@ -43,6 +45,8 @@ export function Strand({ mood, level, width = 28, height = 20, pluck = 0 }: Stra
     const line = useRef<SVGPathElement>(null);
     const swings = useRef([0, 0, 0]);
     const time = useRef(0);
+    /** It grows to a new length, and does not jump. */
+    const long = useRef(width);
     const heard = useRef(level);
     useEffect(() => {
         heard.current = level;
@@ -53,14 +57,16 @@ export function Strand({ mood, level, width = 28, height = 20, pluck = 0 }: Stra
         if (pluck) swings.current = [0.75, 0.35, 0.2];
         return everyFrame((seconds) => {
             time.current += seconds;
+            long.current += (width - long.current) * (1 - Math.exp(-GROWS * seconds));
+            const grown = Math.abs(width - long.current) < 0.5;
             const now = swings.current;
             const drive = mood === 'listening' ? Math.min(1, 0.08 + (heard.current?.() ?? 0) * 1.4) : mood === 'working' ? 0.34 + 0.1 * Math.sin(time.current * 2.3) : 0;
             for (let n = 0; n < now.length; n++) {
                 const share = mood === 'listening' ? [0.6, 0.55, 0.4][n]! : [0.8, 0.45, 0][n]!;
                 now[n] = Math.max(now[n]! * Math.exp(-SWINGS[n]!.fade * seconds), drive * share);
             }
-            const still = mood === 'still' && now.every((swing) => swing < 0.01);
-            line.current?.setAttribute('d', pathOf(width, height, still ? [0, 0, 0] : now, time.current));
+            const still = mood === 'still' && grown && now.every((swing) => swing < 0.01);
+            line.current?.setAttribute('d', pathOf(grown ? width : long.current, height, still ? [0, 0, 0] : now, time.current));
             return still;
         });
     }, [mood, pluck, width, height]);

@@ -10,7 +10,10 @@ There are two ways in, and one toolbox behind both.
 - **The assistant in the page.** `src/ai/ask/loop.ts` runs it: tap Ctrl+K, say
   what you want about the thing you point at, and go on playing. Several asks
   can be at work at once (`src/store/askStore.ts`); the canvas shows each one
-  where it works (`src/components/Ask`).
+  where it works (`src/components/Ask`). Hold the key, or the pebble in the
+  corner, and it listens instead (`src/ai/voice`): Whisper runs in a worker on
+  the person's computer, so what they say never leaves it as sound. The name of
+  a command ("undo", "add reverb") is done at once, without a model.
 - **An agent of your own** (Claude Desktop, Claude Code, Codex) that comes in
   from outside. It gets the same tools.
 

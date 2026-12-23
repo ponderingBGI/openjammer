@@ -25,17 +25,16 @@
 
 import { useEffect } from "react";
 import { nodeDefinitions, menuCategories, getNodeDefinition } from "../../engine/registry";
-import type { NodeCategory, NodeType, Position } from "../../engine/types";
-import { getNodeDimensions, useGraphStore } from "../../store/graphStore";
-import { useCanvasStore } from "../../store/canvasStore";
+import type { NodeCategory, NodeType } from "../../engine/types";
+import { useGraphStore } from "../../store/graphStore";
 import { useCanvasNavigationStore } from "../../store/canvasNavigationStore";
 import { registerAll } from "../../store/commandRegistry";
 import type { Action, ActionCtx, Command } from "../../store/commandRegistry";
 import { useEditingContextStore } from "../../store/editingContextStore";
 import { applyPianoRollQuantize } from "../PianoRoll";
 import { useUiViewStore } from "../../store/uiViewStore";
-import { canvasInSight, cardsOnScreen } from "../../utils/canvasInSight";
-import { freeSpawnPoint, spawnCardSize, type SpawnBox } from "../../utils/spawnPlacement";
+import { placeInSight } from "../../utils/canvasInSight";
+import { spawnCardSize } from "../../utils/spawnPlacement";
 import { requestNewProject } from "../Shell/newProjectDialog";
 import { isCoreMode } from "../../core/coreSwitch";
 
@@ -50,72 +49,19 @@ const CATEGORY_LABEL: Record<NodeCategory, string> = {
   picture: "Pictures",
 };
 
-/**
- * The palette's spawn point: the canvas position that puts the CARD's centre at
- * the viewport's centre.
- *
- * `addNode` takes a top-LEFT, and this used to return the viewport centre
- * unadjusted — so the card hung down and to the right of the middle, and anything
- * taller than about 400px was already partly off the bottom edge before a single
- * cascade step was taken. Half the card's size is the whole correction, and it is
- * also what makes "centre of the screen" mean what a player would expect.
- */
-function viewportCenter(card: { width: number; height: number }): Position {
-  const rect = useCanvasStore.getState().canvasRect;
-  const screenCenter: Position = {
-    x: rect.left + rect.width / 2,
-    y: rect.top + rect.height / 2,
-  };
-  const centre = useCanvasStore.getState().screenToCanvas(screenCenter);
-  return { x: centre.x - card.width / 2, y: centre.y - card.height / 2 };
-}
-
 /** The canvas level the user is currently viewing (the default add parent). */
 function currentParentId(): string | null {
   return useCanvasNavigationStore.getState().currentViewNodeId;
 }
 
 /**
- * Spawn a new node of `type` for either surface. Mirrors NodeCanvas's add path
- * (canvas coords -> addNode with the active parent) without importing anything
- * from the read-only Nodes lane.
- *
- * - Palette: `ctx.point` is undefined → spawn at the viewport centre.
- * - Context menu (M4): `ctx.point` is the clicked canvas point.
- *
- * Either way the spawn PARENT is the level the player is currently looking at,
- * and nothing else. It used to be `ctx.node?.id ?? currentParentId()`, which
- * reads plausibly and is wrong on both surfaces: `buildPaletteCtx` sets
- * `ctx.node` to the SINGLE SELECTED node, which means "what this command is
- * about", not "where to put the next card". The menu never set it at all (right-
- * click on a card was suppressed until HA-26), so the branch had no correct
- * caller — and the moment an add started selecting what it made (U12), every
- * second palette add vanished INSIDE the first. Measured: `Add Looper` then
- * `Add Library` produced one visible card and one card nested a level down.
- *
- * Either way the point is only the STARTING wish: {@link freeSpawnPoint}
- * cascades off any sibling already sitting there. The palette had no point of
- * its own, so three adds in a row produced three cards on one pixel and the
- * player watched two of them land invisibly.
- *
- * RE-READs the stores at call time (mutation discipline) — never the snapshot.
+ * Add a node: where the person points, or in the middle of what they see, on
+ * the level they look at. Never inside what is selected, though `ctx.node` may
+ * be that. The stores are read now, not when the command was offered.
  */
 function addNodeFromCtx(type: NodeType, ctx?: ActionCtx): void {
   const parentId = currentParentId();
-  // Real RECTANGLES, not origins: a 380px-tall Library and a 90px Multiplier are
-  // not the same obstacle, and two big cards 30px apart cover each other almost
-  // completely while their origins look comfortably separated.
-  const measured = cardsOnScreen();
-  const siblings: SpawnBox[] = [];
-  for (const node of useGraphStore.getState().nodes.values()) {
-    if ((node.parentId ?? null) !== parentId) continue;
-    // The card's REAL footprint where it is on screen; its declared one only as a
-    // fallback. Reserving the largest card's size for every sibling would
-    // artificially exhaust the canvas and push the run off-screen anyway.
-    siblings.push({ position: node.position, ...(measured.byId.get(node.id) ?? getNodeDimensions(node)) });
-  }
-  const card = spawnCardSize(type, getNodeDefinition(type).dimensions);
-  const canvasPos = freeSpawnPoint(ctx?.point ?? viewportCenter(card), siblings, card, canvasInSight());
+  const canvasPos = placeInSight(spawnCardSize(type, getNodeDefinition(type).dimensions), parentId, ctx?.point);
   const id = useGraphStore.getState().addNode(type, canvasPos, parentId);
   /*
    * U12 / HA-07 — SELECT what you just made.

@@ -10,13 +10,15 @@ import { buildMenuCtx, buildPaletteCtx } from '../../store/actionContext';
 import { useAskStore } from '../../store/askStore';
 import { useCanvasStore } from '../../store/canvasStore';
 import { useGraphStore } from '../../store/graphStore';
-import { keyComboToString, useKeybindingsStore } from '../../store/keybindingsStore';
+import { keyComboToString, matchesKeyCombo, useKeybindingsStore } from '../../store/keybindingsStore';
 import { AskField, type FieldPlace } from './AskField';
 import { AskLines, type AskLine } from './AskLines';
 import { AskPebble } from './AskPebble';
 import { AskTrace } from './AskTrace';
+import { commandNamed, pickCommand } from './commands';
 import { useCommandSources } from './useCommandSources';
 import { canvasBox, middleOf, nodeOnScreen } from './onScreen';
+import { useHold } from './useHold';
 import type { Box } from './useMorph';
 import './Ask.css';
 
@@ -37,6 +39,7 @@ const EDGE = 16;
 const BESIDE = 12;
 /** The room the field may still grow into below. */
 const GROWS = 250;
+const ABOVE_PEBBLE = 52;
 /** One slip under another. */
 const SLIP = 46;
 
@@ -74,10 +77,9 @@ export function AskHost() {
     const [waiting, setWaiting] = useState<{ spot: Position; from: Box } | null>(null);
     const strands = useRef(new Map<number, HTMLElement>());
     const [pulledOver, setPulledOver] = useState<{ node: string; x: number; y: number } | null>(null);
-    const keys = useKeybindingsStore((state) => {
-        const combo = state.getBinding('commandBar.toggle');
-        return combo && keyComboToString(combo);
-    });
+    const combo = useKeybindingsStore((state) => state.getBinding('commandBar.toggle'));
+    const { held: keyHeld, press } = useHold();
+    const [pebbleHeld, setPebbleHeld] = useState(false);
 
     useEffect(() => {
         const follow = (event: PointerEvent) => {
@@ -131,16 +133,31 @@ export function AskHost() {
                 entries: [
                     {
                         actionId: 'commandBar.toggle',
-                        run: () => {
+                        run: (event) => {
                             openAt(pointer.current);
+                            if (event.code) press(event.code);
                             return true;
                         },
                     },
                 ],
             }),
-            [openAt],
+            [openAt, press],
         ),
     );
+
+    // With the field open, its key is still its key: held again, it listens again.
+    const isOpen = open !== null;
+    useEffect(() => {
+        if (!isOpen || !combo) return;
+        const again = (event: KeyboardEvent) => {
+            if (!matchesKeyCombo(event, combo)) return;
+            event.preventDefault();
+            event.stopPropagation();
+            if (!event.repeat) press(event.code);
+        };
+        window.addEventListener('keydown', again, true);
+        return () => window.removeEventListener('keydown', again, true);
+    }, [isOpen, combo, press]);
 
     // Other places in the app that hand a question over, or lead to the account.
     useEffect(() => {
@@ -155,24 +172,45 @@ export function AskHost() {
     }, [openAt]);
 
     // An ask whose account did not pay comes back for another one, where it was asked.
-    const isOpen = open !== null;
     useEffect(() => {
         if (!held || isOpen) return;
         const { canvasToScreen } = useCanvasStore.getState();
         openAt(held.at ? canvasToScreen(held.at) : null, { start: 'who' });
     }, [held, isOpen, openAt]);
 
+    /** What an ask is about, besides its words. */
+    const about = () => ({ at: open?.at, pointing: open?.pointing, chosen: [...useGraphStore.getState().selectedNodeIds] });
+    /** Its slip stays where it was asked; one asked at the pebble hangs above it. */
+    const placeOf = (from: Box) => ({ spot: useCanvasStore.getState().screenToCanvas({ x: from.x, y: from.y - (open?.byPebble ? ABOVE_PEBBLE : 0) }), from });
+
     const onAsk = async (words: string, from: Box) => {
         if (!open) return 'going' as const;
-        const chosen = [...useGraphStore.getState().selectedNodeIds];
-        const id = await useAskStore.getState().ask({ words, at: open.at, pointing: open.pointing, chosen });
-        const place = { spot: useCanvasStore.getState().screenToCanvas({ x: from.x, y: from.y }), from };
+        const id = await useAskStore.getState().ask({ words, ...about() });
+        const place = placeOf(from);
         if (id === null) {
             setWaiting(place);
             return 'held' as const;
         }
         setMade((all) => new Map([...all].slice(-20)).set(id, place));
         return 'going' as const;
+    };
+
+    const onSaid = (sound: Float32Array<ArrayBuffer>, from: Box) => {
+        const ctx = context();
+        const id = useAskStore.getState().hear({
+            sound,
+            about: about(),
+            command: (words) => {
+                const action = commandNamed(words, ctx);
+                if (action) pickCommand(action, ctx, words);
+                return action?.title;
+            },
+        });
+        const place = placeOf(from);
+        setMade((all) => new Map([...all].slice(-20)).set(id, place));
+        // Should it have to wait for an account.
+        setWaiting(place);
+        close();
     };
 
     const strandOf = useCallback((id: number, element: HTMLElement | null) => {
@@ -209,15 +247,19 @@ export function AskHost() {
             })}
             <AskPebble
                 open={open?.byPebble ?? false}
-                keys={keys}
+                keys={combo && keyComboToString(combo)}
                 onPress={openFromPebble}
+                onHold={(box) => {
+                    if (box) openFromPebble(box);
+                    setPebbleHeld(box !== null);
+                }}
                 onDrop={(at) => openAt(at)}
                 onPull={(at) => {
                     const node = at && nodeUnder(at.x, at.y);
                     setPulledOver(node ? { node, ...at } : null);
                 }}
             />
-            {open && <AskField key={open.id} from={open.from} place={open.place} start={open.start} words={open.words} context={context} onAsk={onAsk} onClose={close} />}
+            {open && <AskField key={open.id} from={open.from} place={open.place} start={open.start} words={open.words} context={context} talking={keyHeld || pebbleHeld} onSaid={onSaid} onAsk={onAsk} onClose={close} />}
         </div>
     );
 }

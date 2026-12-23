@@ -7,7 +7,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { IconButton, IconClose } from '@openjammer/oj-ui';
 import type { Position } from '../../engine/types';
-import { useAskStore, type Ask } from '../../store/askStore';
+import { atWork, useAskStore, type Ask } from '../../store/askStore';
 import { useCanvasStore } from '../../store/canvasStore';
 import { RustInstallPill } from './RustInstallPill';
 import { Strand } from './Strand';
@@ -30,6 +30,13 @@ interface AskTraceProps {
     strand: (id: number, element: HTMLElement | null) => void;
 }
 
+function textOf(ask: Ask): string {
+    if (ask.phase === 'working') return ask.words;
+    if (ask.phase !== 'hearing') return ask.text || 'Done.';
+    // Only the first time there is something to wait for.
+    return ask.fetched !== undefined && ask.fetched < 1 ? `Learning to listen, ${Math.round(ask.fetched * 100)}%` : '';
+}
+
 export function AskTrace({ ask, spot, below, from, strand }: AskTraceProps) {
     const { stop, clear } = useAskStore.getState();
     // The slip goes with the canvas; only its shape is a spring.
@@ -40,7 +47,7 @@ export function AskTrace({ ask, spot, below, from, strand }: AskTraceProps) {
     const { box, inside } = useMorph(place, start);
     const [held, setHeld] = useState(false);
 
-    const over = ask.phase !== 'working';
+    const over = !atWork(ask);
     useEffect(() => {
         if (!over || held) return;
         const timer = setTimeout(() => clear(ask.id), ask.phase === 'failed' ? FAILED_MS : LOOK_UP_MS + ask.text.length * READ_MS_A_LETTER);
@@ -58,7 +65,7 @@ export function AskTrace({ ask, spot, below, from, strand }: AskTraceProps) {
                         </IconButton>
                     </span>
                     <span className="ask-slip__text" role="status">
-                        {over ? ask.text || 'Done.' : ask.words}
+                        {textOf(ask)}
                     </span>
                     {!over && ask.doing === 'write_node' && <RustInstallPill />}
                 </div>

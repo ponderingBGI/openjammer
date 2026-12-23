@@ -8,6 +8,12 @@ import { useCoreRuntime } from '../../core/coreRuntime';
 import { docFromLines } from '../../core/protocol';
 import { _resetAsksForTests, _talkWith, useAskStore } from '../askStore';
 
+let heard: { say: (words: string) => void; fail: (error: Error) => void };
+vi.mock('../../ai/voice/recognise', () => ({
+    prepareToRecognise: () => {},
+    recognise: () => new Promise((say, fail) => (heard = { say, fail })),
+}));
+
 const ACCOUNT: Account = { service: 'own', url: 'http://x.test', key: '', model: 'm' };
 const asks = () => useAskStore.getState().asks;
 const ask = (words: string) => useAskStore.getState().ask({ words });
@@ -84,5 +90,46 @@ describe('asks', () => {
     it('are none when nothing was said', async () => {
         expect(await ask('  ')).toBeNull();
         expect(useAskStore.getState().held).toBeNull();
+    });
+
+    describe('said aloud', () => {
+        const hear = (command: (words: string) => string | undefined = () => undefined) => useAskStore.getState().hear({ sound: new Float32Array(1), about: { pointing: 'osc' }, command });
+
+        it('are there before the words are, and go to work once they are', async () => {
+            hear();
+            expect(asks()).toMatchObject([{ phase: 'hearing', words: '' }]);
+            heard.say('Louder.');
+            await asked(1);
+            expect(asks()).toMatchObject([{ phase: 'working', words: 'Louder.', spoken: true, pointing: 'osc' }]);
+        });
+
+        it('are a command when they are its name, and need no account', async () => {
+            useAccount.setState({ account: null });
+            hear((words) => (words === 'Undo.' ? 'Undo' : undefined));
+            heard.say('Undo.');
+            await vi.waitFor(() => expect(asks()).toMatchObject([{ phase: 'done', text: 'Undo' }]));
+            expect(answers).toEqual([]);
+            expect(useAskStore.getState().held).toBeNull();
+        });
+
+        it('wait for an account with their words', async () => {
+            useAccount.setState({ account: null });
+            hear();
+            heard.say('A bass.');
+            await vi.waitFor(() => expect(useAskStore.getState().held).toMatchObject({ words: 'A bass.', spoken: true, pointing: 'osc' }));
+            expect(asks()).toEqual([]);
+        });
+
+        it('do nothing once they are stopped, and say when there was nothing in them', async () => {
+            const command = vi.fn(() => undefined);
+            useAskStore.getState().stop(hear(command));
+            heard.say('A bass.');
+            await Promise.resolve();
+            expect(asks()).toEqual([]);
+            expect(command).not.toHaveBeenCalled();
+            hear();
+            heard.say('');
+            await vi.waitFor(() => expect(asks()).toMatchObject([{ phase: 'failed', text: 'I heard no words.' }]));
+        });
     });
 });

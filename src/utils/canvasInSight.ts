@@ -1,6 +1,7 @@
 import { useCanvasStore } from '../store/canvasStore';
-import { useGraphStore } from '../store/graphStore';
-import { measureRenderedCards, type SpawnBounds } from './spawnPlacement';
+import { getNodeDimensions, useGraphStore } from '../store/graphStore';
+import type { Position } from '../engine/types';
+import { freePlace, measureRenderedCards, type CardSize, type SpawnBounds } from './spawnPlacement';
 
 /** The size every card on the canvas is really drawn at, in canvas units, by node id. */
 export function cardsOnScreen() {
@@ -21,4 +22,19 @@ export function canvasInSight(): SpawnBounds | undefined {
     const start = screenToCanvas(from);
     const end = screenToCanvas(to);
     return { left: start.x, top: start.y, right: end.x, bottom: end.y };
+}
+
+/**
+ * Where a new card of this size goes on a level of the canvas: where the
+ * person points, else in the middle of what they see, or the nearest place
+ * from there that is free.
+ */
+export function placeInSight(size: CardSize, level: string | null, at?: Position): Position {
+    const view = canvasInSight();
+    const { byId } = cardsOnScreen();
+    const taken = [...useGraphStore.getState().nodes.values()]
+        .filter((node) => (node.parentId ?? null) === level)
+        .map((node) => ({ ...node.position, ...(byId.get(node.id) ?? getNodeDimensions(node)) }));
+    const middle = view ? { x: (view.left + view.right - size.width) / 2, y: (view.top + view.bottom - size.height) / 2 } : { x: 200, y: 200 };
+    return freePlace(at ?? middle, size, taken, view);
 }

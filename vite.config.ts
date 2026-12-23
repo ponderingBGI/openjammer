@@ -239,6 +239,8 @@ export default defineConfig({
         // and engine together (the page also checks the index's hash).
         // Only when it is staged: a pattern that matches nothing is a build warning.
         globPatterns: ['**/*.{js,css,html,ico,png,svg,woff2,wasm}', ...(CORE_WEB_STAGED ? ['core-web/index.json', 'core-web/**/*.oj', 'core-web/examples/*.blobs/*'] : [])],
+        // The recogniser's runtime is only for who talks: the browser keeps it when it is first used.
+        globIgnores: ['**/node_modules/**/*', '**/ort-wasm-*', '**/recogniser.worker-*'],
         // Allow larger files (audio samples can be big)
         maximumFileSizeToCacheInBytes: 50 * 1024 * 1024, // 50MB
         // The static /download page is NOT the SPA. Without this, the SW's
@@ -289,6 +291,9 @@ export default defineConfig({
       // imported on first host/join (see collabStore), and the PWA glob below
       // precaches `.wasm`, so that first use still works when fully offline.
       'loro-crdt': fileURLToPath(new URL('./node_modules/loro-crdt/bundler/index.js', import.meta.url)),
+      // The recogniser runs on the processor. The build the library asks for by
+      // name brings the graphics card's runtime too, 27 MB that nobody would use.
+      'onnxruntime-web/webgpu': fileURLToPath(new URL('./node_modules/onnxruntime-web/dist/ort.wasm.min.mjs', import.meta.url)),
       '@': '/src',
       // The shared TS protocol package (the wire/event SSOT). Aliased so both the
       // bare workspace specifier and app code resolve to the single source file

@@ -34,6 +34,7 @@ import { useCanvasNavigationStore } from '../store/canvasNavigationStore';
 import { useAudioStore } from '../store/audioStore';
 import { registerHistoryDriver, useHistoryStore, type EditVerb, type HistoryEntry } from '../store/historyStore';
 import { useUIFeedbackStore } from '../store/uiFeedbackStore';
+import { placeInSight } from '../utils/canvasInSight';
 import { logger } from '../utils/log';
 import { CoreSession, type CoreAnswer, type CoreEditResult, type CoreStatus, type SocketFactory } from './CoreSession';
 import { useCoreRuntime } from './coreRuntime';
@@ -67,6 +68,7 @@ import {
     keepUnchanged,
     kindForNewNode,
     moveLines,
+    nodeSize,
     takeCopy,
     swapLines,
     typeSwapLines,
@@ -536,7 +538,8 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
         }
     };
     const addAndChoose = async (kind: string, position?: Position) => {
-        const id = await binding.addKind(kind, position);
+        const level = scope(viewed());
+        const id = await binding.addKind(kind, level ? placeInSight(nodeSize(level.model, kind), viewed(), position) : position);
         // Chosen, like an add from the old menu: the visible answer to "which one is new".
         if (id && !detached) store.setState({ selectedNodeIds: new Set([id]), selectedConnectionIds: new Set() });
     };

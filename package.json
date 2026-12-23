@@ -57,6 +57,7 @@
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.25.0",
+    "@huggingface/transformers": "4.3.2",
     "baseline-browser-mapping": "^2.10.38",
     "caniuse-lite": "^1.0.30001799",
     "idb-keyval": "^6.2.2",
@@ -102,5 +103,8 @@
     "vite-plugin-top-level-await": "^1.6.0",
     "vite-plugin-wasm": "^3.6.0",
     "vitest": "^4.0.15"
+  },
+  "overrides": {
+    "onnxruntime-node": "npm:onnxruntime-common@1.30.0"
   }
 }

@@ -47,6 +47,12 @@ export function fittingCommands(query: string, ctx: ActionCtx): Fitting[] {
         .map(({ action, named }) => ({ action, named }));
 }
 
+/** The command somebody said the name of, however the recogniser spelt it: "Undo." */
+export function commandNamed(said: string, ctx: ActionCtx): Action | undefined {
+    const name = said.replace(/[.,!?…。]+$/u, '');
+    return fittingCommands(name, ctx).find(({ action }) => names(name, action.title) === 2)?.action;
+}
+
 export function pickCommand(action: Action, ctx: ActionCtx, query: string): void {
     // Learnt before it runs: running may leave this place.
     usePaletteLearningStore.getState().recordPick(action.frecencyKey ?? action.id, ctx, query);

@@ -66,6 +66,18 @@
     stroke: var(--accent-primary);
 }
 
+.ask-field__words[data-listening='true'] {
+    gap: 0;
+}
+
+.ask-field__words[data-listening='true'] textarea {
+    opacity: 0;
+}
+
+.ask-field__deaf.ask-who__wrong {
+    margin: 0 12px 12px;
+}
+
 .ask-field__words textarea {
     flex: 1;
     min-width: 0;
@@ -338,7 +350,7 @@
 
 /* While the field that grew out of it is open, the pebble is the field. */
 .ask-pebble[data-open='true'] {
-    visibility: hidden;
+    opacity: 0;
 }
 
 @media (prefers-reduced-motion: reduce) {

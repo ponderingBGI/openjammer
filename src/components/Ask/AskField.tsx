@@ -16,6 +16,7 @@ import { useAskStore } from '../../store/askStore';
 import { fittingCommands, pickCommand, type Fitting } from './commands';
 import { Strand } from './Strand';
 import { useMorph, type Box } from './useMorph';
+import { useVoice } from './useVoice';
 
 export interface FieldPlace {
     /** The box it grows out of. */
@@ -31,13 +32,18 @@ interface AskFieldProps extends FieldPlace {
     context: () => ActionCtx;
     /** Ask for it. Resolves to whether it went off, or waits for an account. */
     onAsk: (words: string, box: Box) => Promise<'going' | 'held'>;
+    /** The person holds on: listen to them. */
+    talking: boolean;
+    /** What they said by the time they let go. */
+    onSaid: (sound: Float32Array<ArrayBuffer>, box: Box) => void;
     onClose: () => void;
 }
 
-export function AskField({ from, place, start, words, context, onAsk, onClose }: AskFieldProps) {
+export function AskField({ from, place, start, words, context, talking, onSaid, onAsk, onClose }: AskFieldProps) {
     const { box, inside, now } = useMorph(place, from);
     const [showing, setShowing] = useState(start);
     const [text, setText] = useState(words);
+    const { level, deaf } = useVoice(talking, (sound) => onSaid(sound, now()));
 
     // A press anywhere else lets go of it: the canvas is live all the while.
     useEffect(() => {
@@ -63,11 +69,12 @@ export function AskField({ from, place, start, words, context, onAsk, onClose }:
     return (
         <div ref={box} className="ask-box ask-field" role="dialog" aria-label="Ask" onKeyDown={onKeyDown}>
             <div ref={inside} className="ask-field__inside">
-                {showing === 'who' ? (
+                {showing === 'who' && !level ? (
                     <Who onDone={onClose} />
                 ) : (
                     <Words
                         text={text}
+                        level={level}
                         onText={setText}
                         context={context}
                         onAsk={async (said) => {
@@ -77,14 +84,22 @@ export function AskField({ from, place, start, words, context, onAsk, onClose }:
                         onClose={onClose}
                     />
                 )}
+                {deaf && (
+                    <p className="ask-who__wrong ask-field__deaf" role="alert">
+                        {deaf}
+                    </p>
+                )}
             </div>
         </div>
     );
 }
 
+/** While they talk the string is as wide as the field. */
+const LISTENING_WIDTH = 310;
+
 // ---- the words ----------------------------------------------------------------------------
 
-function Words({ text, onText, context, onAsk, onClose }: { text: string; onText: (text: string) => void; context: () => ActionCtx; onAsk: (said: string) => Promise<void>; onClose: () => void }) {
+function Words({ text, level, onText, context, onAsk, onClose }: { text: string; level: (() => number) | null; onText: (text: string) => void; context: () => ActionCtx; onAsk: (said: string) => Promise<void>; onClose: () => void }) {
     const list = useId();
     const input = useRef<HTMLTextAreaElement>(null);
     // Kinds an engine learns of while the field is open are commands too.
@@ -132,8 +147,8 @@ function Words({ text, onText, context, onAsk, onClose }: { text: string; onText
 
     return (
         <>
-            <div className="ask-field__words" data-chosen={chosen === -1 && text.trim() !== ''}>
-                <Strand mood="still" pluck={plucked} />
+            <div className="ask-field__words" data-chosen={chosen === -1 && text.trim() !== ''} data-listening={level !== null}>
+                <Strand mood={level ? 'listening' : 'still'} level={level ?? undefined} width={level ? LISTENING_WIDTH : undefined} pluck={plucked} />
                 <textarea
                     ref={input}
                     rows={1}

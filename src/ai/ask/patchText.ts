@@ -16,6 +16,7 @@
 import type { Position } from '../../engine/types';
 import { deleteLines, freeName, nodeSize, type CoreModel } from '../../core/projection';
 import { VOICE_FAMILIES } from '../../core/liveFaces';
+import { BELOW, freePlace, type CardBox } from '../../utils/spawnPlacement';
 import { formatNumber, parseOp, printOp, splitRef, type CoreOp, type Kind, type KindPort } from '../../core/protocol';
 
 const BLOB = /blob:([0-9a-f]{64})/g;
@@ -215,14 +216,8 @@ function nearest(asked: string, kinds: ReadonlyMap<string, Kind>): string {
     return near.length ? `; near it: ${near.join(', ')}` : '; `look` with what: "kinds" lists them all';
 }
 
-interface Box extends Position {
-    width: number;
-    height: number;
-}
-
-/** Room left between two nodes side by side, and one above the other. */
+/** Room left between a node and the ones that feed it, for the wires. */
 const BESIDE = 70;
-const BELOW = 32;
 
 /**
  * Places for new nodes: right of what feeds them, else left of what they
@@ -238,7 +233,7 @@ function placeNew(
     removed: ReadonlySet<string>,
     place: EditPlace,
 ): Map<string, Position> {
-    const boxes = new Map<string, Box>();
+    const boxes = new Map<string, CardBox>();
     for (const [id, node] of model.patch.nodes) {
         const at = place.placeOf(id);
         if (at && !removed.has(id)) boxes.set(id, { ...at, ...(place.sizeOf?.(id) ?? nodeSize(model, node.kind, id)) });
@@ -255,14 +250,11 @@ function placeNew(
     const under = Math.max(0, ...[...boxes.values()].map((box) => box.y + box.height + BELOW));
     const start = place.at ?? { x: Math.min(40, ...[...boxes.values()].map((box) => box.x)), y: boxes.size ? under : 40 };
     const placed = new Map<string, Position>();
-    const covered = (box: Box) => [...boxes.values()].find((other) => box.x < other.x + other.width + 24 && other.x < box.x + box.width + 24 && box.y < other.y + other.height + BELOW && other.y < box.y + box.height + BELOW);
     const settle = (id: string, at: Position) => {
         const size = sizes.get(id)!;
-        const seen = place.view && nearestFree(at, size, place.view, covered);
-        const box: Box = { ...(seen ?? at), ...size };
-        for (let other = covered(box); other; other = covered(box)) box.y = other.y + other.height + BELOW;
-        boxes.set(id, box);
-        placed.set(id, { x: box.x, y: box.y });
+        const free = freePlace(at, size, [...boxes.values()], place.view);
+        boxes.set(id, { ...free, ...size });
+        placed.set(id, free);
     };
     const left = new Set(added);
     while (left.size) {
@@ -282,35 +274,8 @@ function placeNew(
     return placed;
 }
 
-/** How finely the canvas in sight is searched, and how far from its edge a node stays. */
-const SEARCH_STEP = 20;
-const EDGE = 16;
-
-/** The free place in sight nearest to `at`, or null when there is none. To the left counts double: sound goes to the right. */
-function nearestFree(at: Position, size: { width: number; height: number }, view: NonNullable<EditPlace['view']>, covered: (box: Box) => unknown): Position | null {
-    const right = view.right - EDGE - size.width;
-    const bottom = view.bottom - EDGE - size.height;
-    const within = (value: number, from: number, to: number) => Math.max(from, Math.min(to, value));
-    if (right < view.left + EDGE || bottom < view.top + EDGE) return null;
-    const wish = { x: within(at.x, view.left + EDGE, right), y: within(at.y, view.top + EDGE, bottom) };
-    let best: Position | null = null;
-    let least = Infinity;
-    const look = (x: number, y: number) => {
-        const far = Math.max(x - at.x, (at.x - x) * 2) + Math.abs(y - at.y);
-        if (far >= least || covered({ x, y, ...size })) return;
-        least = far;
-        best = { x, y };
-    };
-    look(wish.x, wish.y);
-    if (best) return best;
-    for (let x = view.left + EDGE; x <= right; x += SEARCH_STEP) {
-        for (let y = view.top + EDGE; y <= bottom; y += SEARCH_STEP) look(x, y);
-    }
-    return best;
-}
-
 /** Where the new nodes between `id` and the nearest placed node it leads to would begin, or null when it leads to none. */
-function wayDown(id: string, fed: ReadonlyMap<string, readonly string[]>, boxes: ReadonlyMap<string, Box>, sizes: ReadonlyMap<string, { width: number }>): Position | null {
+function wayDown(id: string, fed: ReadonlyMap<string, readonly string[]>, boxes: ReadonlyMap<string, CardBox>, sizes: ReadonlyMap<string, { width: number }>): Position | null {
     let front = [{ id, back: 0 }];
     const seen = new Set([id]);
     while (front.length) {

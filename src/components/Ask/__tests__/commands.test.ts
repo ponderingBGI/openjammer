@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { buildPaletteCtx } from '../../../store/actionContext';
 import { _resetForTests, register } from '../../../store/commandRegistry';
 import { usePaletteLearningStore } from '../../../store/paletteLearningStore';
-import { fittingCommands, pickCommand } from '../commands';
+import { commandNamed, fittingCommands, pickCommand } from '../commands';
 
 const run = vi.fn();
 const add = (id: string, title: string, more: { keywords?: string[]; disabledReason?: string } = {}) => register({ id, title, group: 'Nodes', targets: ['global'], run, ...more });
@@ -42,5 +42,11 @@ describe('the commands that fit', () => {
         pickCommand(recorder, ctx, 're');
         expect(run).toHaveBeenCalledOnce();
         expect(fitting('re')[0]).toEqual(['Add Recorder', true]);
+    });
+
+    it('are run by saying the whole name, and only then', () => {
+        const said = (words: string) => commandNamed(words, buildPaletteCtx())?.title;
+        expect(['Undo.', 'undo', 'Add reverb!', 'Reverb'].map(said)).toEqual(['Undo', 'Undo', 'Add Reverb', 'Add Reverb']);
+        expect(['Rev', 'Undo the reverb.', 'Room.', ''].map(said)).toEqual([undefined, undefined, undefined, undefined]);
     });
 });

@@ -14,9 +14,11 @@ import { runAskTool } from '../ai/ask/runTool';
 import { TalkError, type Conversation } from '../ai/ask/talk';
 import { ASK_TOOLS, type AskTool } from '../ai/ask/toolbox';
 import { isTauri } from '../ai/tauri';
+import { recognise } from '../ai/voice/recognise';
 import { logError } from '../utils/log';
 
-export type AskPhase = 'working' | 'done' | 'failed';
+/** `hearing`: it was said, and the words are not known yet. */
+export type AskPhase = 'hearing' | 'working' | 'done' | 'failed';
 
 export interface Ask extends AskWords {
     id: number;
@@ -28,6 +30,16 @@ export interface Ask extends AskWords {
     changed: boolean;
     /** The tool it uses, or used last. */
     doing?: string;
+    /** How much of the speech model is here, 0 to 1, the first time. */
+    fetched?: number;
+}
+
+/** Something said, that may turn out to be the name of a command. */
+export interface Said {
+    sound: Float32Array<ArrayBuffer>;
+    about: Omit<AskWords, 'words' | 'spoken'>;
+    /** Runs the command that has this name, and says which; undefined when none has. */
+    command: (words: string) => string | undefined;
 }
 
 interface AskState {
@@ -36,6 +48,8 @@ interface AskState {
     held: (AskWords & { why?: string }) | null;
     /** Ask for something. Resolves to the ask's id once it is on its way, or null when it waits for an account. */
     ask: (words: AskWords) => Promise<number | null>;
+    /** Take what was said, and ask for it once the words are known. The ask is there at once. */
+    hear: (said: Said) => number;
     stop: (id: number) => void;
     /** Take a finished ask off the canvas. */
     clear: (id: number) => void;
@@ -45,6 +59,8 @@ interface AskState {
 
 /** How many asks before this one a model is told of. */
 const TOLD_BEFORE = 4;
+
+export const atWork = ({ phase }: Ask): boolean => phase === 'working' || phase === 'hearing';
 
 const running = new Map<number, AbortController>();
 /** What was asked and done, the latest last: what "louder" is about. */
@@ -107,24 +123,62 @@ export const useAskStore = create<AskState>()((set, get) => {
 
     const wordsOf = ({ words, spoken, at, pointing, chosen }: AskWords): AskWords => ({ words, spoken, at, pointing, chosen });
 
+    async function whoPays(): Promise<Account | null> {
+        const { account } = useAccount.getState();
+        if (account) return account;
+        const kept = await remembered();
+        if (kept) useAccount.setState({ account: kept });
+        return kept;
+    }
+
+    function begin(asked: AskWords, phase: AskPhase): Ask {
+        const ask: Ask = { ...wordsOf(asked), words: asked.words.trim(), id: ++count, phase, text: '', touched: [], changed: false };
+        // What is done and said makes room; what is still at work stays.
+        set((state) => ({ asks: [...state.asks.filter(atWork), ask] }));
+        return ask;
+    }
+
+    async function understand(ask: Ask, { sound, command }: Said): Promise<void> {
+        /** Stopped before it was understood. */
+        const gone = () => !get().asks.some((one) => one.id === ask.id);
+        let words: string;
+        try {
+            words = await recognise(sound, (fetched) => change(ask.id, { fetched }));
+        } catch (error) {
+            logError('ask', 'Speech was not recognised.', { error: error instanceof Error ? error.message : String(error) });
+            return change(ask.id, { phase: 'failed', text: navigator.onLine ? 'I could not listen.' : 'The first time, listening needs a connection.' });
+        }
+        if (gone()) return;
+        if (!words) return change(ask.id, { phase: 'failed', text: 'I heard no words.' });
+        const ran = command(words);
+        if (ran) return change(ask.id, { phase: 'done', words, text: ran });
+        change(ask.id, { phase: 'working', words });
+        const account = await whoPays();
+        if (gone()) return;
+        const heard = { ...ask, words };
+        if (account) return run(heard, account);
+        get().clear(ask.id);
+        set({ held: wordsOf(heard) });
+    }
+
     return {
         asks: [],
         held: null,
         ask: async (asked) => {
             if (!asked.words.trim()) return null;
-            let account = useAccount.getState().account;
-            if (!account) {
-                account = await remembered();
-                if (account) useAccount.setState({ account });
-            }
+            const account = await whoPays();
             if (!account) {
                 set({ held: asked });
                 return null;
             }
-            const ask: Ask = { ...wordsOf(asked), words: asked.words.trim(), id: ++count, phase: 'working', text: '', touched: [], changed: false };
-            // What is done and said makes room; what is still at work stays.
-            set((state) => ({ held: null, asks: [...state.asks.filter((one) => one.phase === 'working'), ask] }));
+            const ask = begin(asked, 'working');
+            set({ held: null });
             void run(ask, account);
+            return ask.id;
+        },
+        hear: (said) => {
+            const ask = begin({ ...said.about, words: '', spoken: true }, 'hearing');
+            void understand(ask, said);
             return ask.id;
         },
         stop: (id) => {

@@ -1,6 +1,7 @@
 /**
  * The assistant as a thing on the canvas: a pebble with a string in it, at
- * rest in the corner. A press opens it. Pulled out and let go over a node, it
+ * rest in the corner. A press opens it, and it listens for as long as it is
+ * held. Pulled out and let go over a node, it
  * asks about that node; let go anywhere, it springs back.
  */
 
@@ -10,6 +11,7 @@ import { useCanvasStore } from '../../store/canvasStore';
 import { canvasBox } from './onScreen';
 import { CALM, everyFrame, prefersStill, Spring, THROWN } from './spring';
 import { Strand } from './Strand';
+import { HELD_AFTER_MS } from './useHold';
 import type { Box } from './useMorph';
 
 const SIZE = 46;
@@ -23,22 +25,31 @@ interface AskPebbleProps {
     /** The key that does the same. */
     keys?: string;
     onPress: (box: Box) => void;
+    /** Held where it is, and let go of again. */
+    onHold: (box: Box | null) => void;
     /** Let go of at a place on the screen. */
     onDrop: (at: { x: number; y: number }) => void;
     /** Pulled over a place, or null when it is home again. */
     onPull: (at: { x: number; y: number } | null) => void;
 }
 
-export function AskPebble({ open, keys, onPress, onDrop, onPull }: AskPebbleProps) {
+export function AskPebble({ open, keys, onPress, onHold, onDrop, onPull }: AskPebbleProps) {
     const button = useRef<HTMLButtonElement>(null);
     const canvas = canvasBox(useCanvasStore((state) => state.canvasRect));
     const home = { x: canvas.x + FROM_EDGE, y: canvas.y + canvas.height - SIZE - FROM_EDGE };
     const [pull] = useState(() => ({ x: new Spring(0), y: new Spring(0) }));
     const stop = useRef<(() => void) | null>(null);
-    const held = useRef<{ x: number; y: number; pulled: boolean } | null>(null);
-    const justPulled = useRef(false);
+    const held = useRef<{ x: number; y: number; as: 'press' | 'pull' | 'hold'; timer: ReturnType<typeof setTimeout> } | null>(null);
+    const notAPress = useRef(false);
     const [plucked, setPlucked] = useState(0);
-    useEffect(() => () => stop.current?.(), []);
+    const box = { x: home.x, y: home.y, width: SIZE, height: SIZE };
+    useEffect(
+        () => () => {
+            stop.current?.();
+            clearTimeout(held.current?.timer);
+        },
+        [],
+    );
 
     const move = () => {
         stop.current ??= everyFrame((seconds) => {
@@ -63,34 +74,41 @@ export function AskPebble({ open, keys, onPress, onDrop, onPull }: AskPebbleProp
     const onPointerDown = (event: PointerEvent) => {
         if (event.button !== 0) return;
         event.currentTarget.setPointerCapture(event.pointerId);
-        held.current = { x: event.clientX, y: event.clientY, pulled: false };
+        const now = { x: event.clientX, y: event.clientY, as: 'press' as 'press' | 'pull' | 'hold', timer: setTimeout(() => {
+            now.as = 'hold';
+            onHold(box);
+        }, HELD_AFTER_MS) };
+        held.current = now;
         setPlucked((n) => n + 1);
     };
     const onPointerMove = (event: PointerEvent) => {
         const from = held.current;
-        if (!from) return;
+        if (!from || from.as === 'hold') return;
         const x = event.clientX - from.x;
         const y = event.clientY - from.y;
-        if (!from.pulled && Math.hypot(x, y) < PULL) return;
-        from.pulled = true;
+        if (from.as === 'press' && Math.hypot(x, y) < PULL) return;
+        from.as = 'pull';
+        clearTimeout(from.timer);
         send(x, y, { pull: 1400, drag: 62 });
         onPull({ x: event.clientX, y: event.clientY });
     };
     const letGo = (event: PointerEvent, dropped: boolean) => {
         const from = held.current;
         held.current = null;
-        if (!from?.pulled) return;
+        clearTimeout(from?.timer);
+        if (!from || from.as === 'press') return;
+        // The browser calls the end of a pull, and of a hold, a click too.
+        notAPress.current = true;
+        setTimeout(() => (notAPress.current = false), 0);
+        if (from.as === 'hold') return onHold(null);
         onPull(null);
         if (dropped) onDrop({ x: event.clientX, y: event.clientY });
         send(0, 0, THROWN);
         setPlucked((n) => n + 1);
-        // The browser calls the end of a pull a click too.
-        justPulled.current = true;
-        setTimeout(() => (justPulled.current = false), 0);
     };
 
     return (
-        <Hint hint="Ask" explain="Say what you want, and it happens on the canvas. Pull it onto a node to ask about that one." keys={keys}>
+        <Hint hint="Ask" explain="Press to type, hold to talk. Pull it onto a node to ask about that one." keys={keys}>
         <button
             ref={button}
             type="button"
@@ -103,7 +121,8 @@ export function AskPebble({ open, keys, onPress, onDrop, onPull }: AskPebbleProp
             onPointerUp={(event) => letGo(event, true)}
             onPointerCancel={(event) => letGo(event, false)}
             onPointerEnter={() => setPlucked((n) => n + 1)}
-            onClick={() => !justPulled.current && onPress({ x: home.x, y: home.y, width: SIZE, height: SIZE })}
+            onContextMenu={(event) => event.preventDefault()}
+            onClick={() => !notAPress.current && onPress(box)}
         >
             <Strand mood="still" pluck={plucked} width={26} height={22} />
         </button>
