@@ -2,13 +2,15 @@
  * MIDI files let go on the timeline. A file with one part, held over an
  * instrument's lane, is played by that instrument. Any other part gets a track
  * with an instrument of its own, the nearest there is to the one the file asks
- * for. A song with no clip yet takes the file's tempo and meter; one that has
+ * for, as loud beside the others and as far to a side as the file has it.
+ * A song with no clip yet takes the file's tempo and meter; one that has
  * some keeps its own, and the notes follow its beat.
  */
 
 import { gestureOver, songClock, songOpened, useArrangementStore } from '../store/arrangementStore';
 import { useHistoryStore } from '../store/historyStore';
 import { newTints } from '../components/Arrangement/trackTint';
+import { dbFromGain } from './automation';
 import { laneTrack, type OpenLane } from './beginSong';
 import { emptySong } from './emptySong';
 import { readMidiFile, type MidiFile, type MidiPart } from './midiFile';
@@ -88,7 +90,9 @@ export async function dropNotes(files: readonly File[], tick: number, place: Not
         const tints = newTints(tracks, parts.length);
         verbs.push(...parts.map((part, at): Verb => {
             const id = trackIds[at]!;
-            return { kind: 'addTrack', index: below + at, track: { id, name: part.name, ref: id, color: tints[at], voice: instrumentOf(part).voice, clips: [] } };
+            // Together they stay as loud as one alone: sounds that have nothing to do with each other add up by the root of how many they are.
+            const gainDb = dbFromGain((part.gain ?? 1) / Math.sqrt(parts.length));
+            return { kind: 'addTrack', index: below + at, track: { id, name: part.name, ref: id, color: tints[at], voice: instrumentOf(part).voice, ...(gainDb ? { gainDb } : {}), ...(part.pan ? { pan: part.pan } : {}), clips: [] } };
         }));
     }
     const song = useArrangementStore.getState().arrangement!;
@@ -106,7 +110,7 @@ export async function dropNotes(files: readonly File[], tick: number, place: Not
         const notes = part.notes.map((note) => ({ ...note, id: mintId('note'), tick: note.tick - from }));
         verbs.push(
             { kind: 'addSource', source: { id: sourceId, kind: 'midi', name: part.name, notes, lengthTick: to - from } },
-            { kind: 'addClip', trackId: trackIds[at]!, clip: { id, sourceId, startTick: tick + from, lengthTick: to - from, name: part.name } },
+            { kind: 'addClip', trackId: trackIds[at]!, clip: { id, sourceId, startTick: tick + from, lengthTick: to - from, ...(alone ? { name: part.name } : {}) } },
         );
         return id;
     });

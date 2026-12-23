@@ -20,13 +20,23 @@ const HELD: usize = 2048;
 const SHOWN: usize = HELD / 2;
 /// How many points the wave is written with.
 pub const POINTS: usize = 64;
+/// How many of the last notes are said, more than begin between two looks.
+const BEGAN: usize = 8;
 
 #[derive(Clone)]
 enum Heard {
     /// The last samples, as a ring that is written at `at`.
     Wave { ring: Vec<f32>, at: usize },
-    /// How many triggers there were, or notes and the keys held now.
-    Events { notes: bool, count: u32, held: u128 },
+    /// How many triggers there were.
+    Triggers { count: u32 },
+    /// How many notes there were, the keys held now, and the last notes that
+    /// began, each a key and how hard it was struck, as a ring that `count`
+    /// is the place in.
+    Notes {
+        count: u32,
+        held: u128,
+        began: [(u8, u8); BEGAN],
+    },
 }
 
 /// A copy of what one output of a step carries.
@@ -46,11 +56,12 @@ impl Tap {
                 ring: vec![0.0; HELD],
                 at: 0,
             },
-            Slot::Event(_) => Heard::Events {
-                notes,
+            Slot::Event(_) if notes => Heard::Notes {
                 count: 0,
                 held: 0,
+                began: [(0, 0); BEGAN],
             },
+            Slot::Event(_) => Heard::Triggers { count: 0 },
             _ => return None,
         };
         Some(Tap {
@@ -66,7 +77,10 @@ impl Tap {
         matches!(
             (&self.heard, slot),
             (Heard::Wave { .. }, Some(Slot::Stream(_)))
-                | (Heard::Events { .. }, Some(Slot::Event(_)))
+                | (
+                    Heard::Notes { .. } | Heard::Triggers { .. },
+                    Some(Slot::Event(_))
+                )
         )
     }
 
@@ -85,22 +99,25 @@ impl Tap {
 
     /// Take a block of events.
     pub(crate) fn events(&mut self, events: &[Event]) {
-        let Heard::Events { notes, count, held } = &mut self.heard else {
-            return;
+        let (count, held, began) = match &mut self.heard {
+            Heard::Wave { .. } => return,
+            Heard::Triggers { count } => {
+                *count = count.wrapping_add(events.len() as u32);
+                return;
+            }
+            Heard::Notes { count, held, began } => (count, held, began),
         };
-        if !*notes {
-            *count = count.wrapping_add(events.len() as u32);
-            return;
-        }
         for event in events {
             // A note is a MIDI 2.0 channel voice message (type 4) with its
-            // key in the first word.
+            // key in the first word, and how hard it was struck on top of
+            // the second.
             let first = event.data[0];
-            let key = 1u128 << (first >> 8 & 0x7f);
+            let key = (first >> 8 & 0x7f) as u8;
             match (first >> 28, first >> 20 & 0xf) {
-                (4, 0x8) => *held &= !key,
+                (4, 0x8) => *held &= !(1u128 << key),
                 (4, 0x9) => {
-                    *held |= key;
+                    *held |= 1u128 << key;
+                    began[*count as usize % BEGAN] = (key, (event.data[1] >> 25) as u8);
                     *count = count.wrapping_add(1);
                 }
                 _ => {}
@@ -111,15 +128,23 @@ impl Tap {
     /// What it carries, as a `value` line says it. A stream: its peak, then
     /// [`POINTS`] points of its wave from -99 to 99 as parts of that peak,
     /// starting where the wave rises through zero so that a steady sound
-    /// stands still; `0` alone is silence. Events: how many there were, then
-    /// the keys held.
+    /// stands still; `0` alone is silence. Triggers: how many there were.
+    /// Notes: how many there were, the keys held, and the last of them that
+    /// began, each `+<key>:<how hard, 0 to 127>`, the newest at the end.
     pub fn say(&self) -> String {
         let mut said = String::new();
         match &self.heard {
-            Heard::Events { count, held, .. } => {
+            Heard::Triggers { count } => {
+                let _ = write!(said, "{count}");
+            }
+            Heard::Notes { count, held, began } => {
                 let _ = write!(said, "{count}");
                 for key in (0..128).filter(|key| held >> key & 1 == 1) {
                     let _ = write!(said, " {key}");
+                }
+                for at in count.saturating_sub(BEGAN as u32)..*count {
+                    let (key, hard) = began[at as usize % BEGAN];
+                    let _ = write!(said, " +{key}:{hard}");
                 }
             }
             Heard::Wave { ring, at } => {

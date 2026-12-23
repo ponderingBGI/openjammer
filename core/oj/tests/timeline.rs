@@ -904,15 +904,11 @@ fn a_note_sent_to_a_track_sounds_on_its_instrument_and_is_never_taken() {
     assert_eq!(other.until("record "), "record off");
     let (song, _) = one.ask("song");
     assert!(!song.iter().any(|l| l.contains("key=62")), "{song:?}");
-    // Only a key on or off, heard at once, and only to a track.
+    // Only a key on or off, heard at once.
     let (why, ok) = one.ask("note bass cc 1 0.5");
     assert!(!ok && why.iter().any(|l| l.contains("on <key>")), "{why:?}");
     assert!(!one.ask("note bass on 60 at=9").1);
-    let (why, ok) = one.ask("note out on 60");
-    assert!(
-        !ok && why.iter().any(|l| l.contains("timeline.track")),
-        "{why:?}"
-    );
+    assert!(!one.ask("note out on 60").1);
 }
 
 /// An `oj serve` process, killed when the test is done with it.
@@ -1771,7 +1767,11 @@ fn a_track_armed_by_its_transport_playing_does_not_play_what_it_records_over() {
     player.sandbox.timeline.record(true, None);
     player.prime();
     player.advance(oj::BLOCK, &mut |_, _| {});
-    assert!(player.fire("clock", 0, 1.0));
+    let play = oj_core::Event {
+        frame: 0,
+        data: [1f32.to_bits(), 0, 0],
+    };
+    assert!(player.give_event("clock", 0, play));
     for _ in 0..8 {
         player.advance(oj::BLOCK, &mut |_, _| {});
         let timeline = &player.sandbox.timeline;

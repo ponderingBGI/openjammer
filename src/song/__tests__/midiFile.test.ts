@@ -36,6 +36,18 @@ describe('a MIDI file', () => {
         expect(parts[0]!.notes.map(({ tick, durTick, pitch }) => [pitch, tick, durTick])).toEqual([[60, 0, 480], [64, 0, 960], [60, 480, 480]]);
     });
 
+    it('knows how loud each instrument is and where it stands when it begins', () => {
+        const mixed = (...events: number[][]) => {
+            const [part] = readMidiFile(midiBytes([track(...events, [0, 0x90, 60, 64], [0, 0xb0, 7, 1], [96, 0x80, 60, 0])])).parts;
+            return [part!.gain, part!.pan];
+        };
+        expect(mixed()).toEqual([undefined, undefined]);
+        expect(mixed([0, 0xb0, 7, 100], [0, 0xb0, 10, 64])).toEqual([undefined, undefined]);
+        expect(mixed([0, 0xb0, 7, 50], [0, 0xb0, 10, 127])).toEqual([0.25, 1]);
+        expect(mixed([0, 0xb0, 7, 50], [0, 0xb0, 7, 100], [0, 0xb0, 10, 0])).toEqual([undefined, -1]);
+        expect(mixed([0, 0xb0, 11, 0], [0, 0xb0, 7, 0])).toEqual([undefined, undefined]);
+    });
+
     it('takes what is there of a file cut short, and says what is no MIDI file or has no notes', () => {
         const whole = midiBytes([track([0, 0x90, 60, 64], [96, 0x80, 60, 0], [0, 0x90, 62, 64], [96, 0x80, 62, 0])]);
         expect(readMidiFile(whole.subarray(0, whole.length - 8)).parts[0]!.notes.length).toBeGreaterThan(0);

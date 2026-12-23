@@ -1,0 +1,50 @@
+/** A song begins with what the empty timeline showed: no lane goes away or moves when the first thing is kept. */
+
+import { act } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { closePatch, showPatch } from '../../core/__tests__/corePatch';
+import { useArrangementStore } from '../../store/arrangementStore';
+import { laneOf, laneTrack } from '../beginSong';
+import { trackIsBound } from '../trackBinding';
+
+const tracks = () => useArrangementStore.getState().arrangement!.tracks;
+/** Keep something in the lane of what was played. */
+function keep(player: string) {
+    const { mintId, apply } = useArrangementStore.getState();
+    const { trackId, verbs } = laneTrack(laneOf(player), mintId);
+    if (verbs.length) apply(verbs);
+    return trackId;
+}
+
+beforeEach(() => act(() => {
+    useArrangementStore.setState({ arrangement: null });
+    showPatch(['node keys keys.in', 'node synth audio.voice', 'node kit audio.drums', 'node out audio.out', 'wire keys.notes -> synth.notes', 'wire synth.audio -> out.audio', 'wire kit.audio -> out.audio']);
+}));
+afterEach(() => { act(closePatch); });
+
+describe('the track of a lane', () => {
+    it('is the first one when that is what was played', () => {
+        const kept = keep('keys');
+        expect(tracks().map(({ id, ref }) => [id, ref])).toEqual([[kept, 'synth']]);
+    });
+
+    it('comes under the lane that was there, which stays', () => {
+        const kept = keep('kit');
+        expect(tracks().map(({ ref }) => ref)).toEqual(['synth', 'kit']);
+        expect(tracks()[1]!.id).toBe(kept);
+    });
+
+    it('is the only one where nothing else is played', () => {
+        act(() => { showPatch(['node kit audio.drums', 'node out audio.out', 'wire kit.audio -> out.audio']); });
+        keep('kit');
+        expect(tracks().map(({ ref }) => ref)).toEqual(['kit']);
+    });
+
+    it('plays its card from the first moment, before the engine lists it in the song', () => {
+        keep('kit');
+        const song = useArrangementStore.getState().arrangement!;
+        expect(song.graph.nodes).toEqual([]);
+        expect(song.tracks.map((track) => trackIsBound(song, track))).toEqual([true, true]);
+        expect(trackIsBound(song, { id: 'gone', ref: 'gone' })).toBe(false);
+    });
+});

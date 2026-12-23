@@ -49,15 +49,17 @@ describe('reading a transport', () => {
     });
 
     it('knows a patch that goes on by itself from one only hands play', () => {
+        const alone = (patch: readonly string[]) => soundsByItself(docFromLines(patch), KINDS);
         const played = ['node keys keys.in', 'node synth audio.poly', 'node out audio.out', 'wire keys.notes -> synth.notes', 'wire synth.audio -> out.audio'];
-        expect(soundsByItself(docFromLines(played), KINDS)).toBe(false);
+        expect(alone(played)).toBe(false);
         // Lying there unwired, it feeds nothing.
-        expect(soundsByItself(docFromLines([...played, 'node osc audio.saw']), KINDS)).toBe(false);
-        expect(soundsByItself(docFromLines([...played, 'node lfo ctl.lfo', 'wire lfo.out -> synth.bend']), KINDS)).toBe(true);
-        // A sample waits for its trigger; a looper plays on what it holds.
-        expect(soundsByItself(docFromLines(['node kick audio.sample', 'node out audio.out', 'wire kick.audio -> out.audio']), KINDS)).toBe(false);
-        expect(soundsByItself(docFromLines(['node loop audio.looper', 'node out audio.out', 'wire loop.audio -> out.audio']), KINDS)).toBe(true);
-        expect(soundsByItself(docFromLines(['node osc audio.saw', 'node out audio.out', 'wire osc.audio -> out.audio']), KINDS)).toBe(true);
+        expect(alone([...played, 'node osc audio.saw'])).toBe(false);
+        expect(alone([...played, 'node lfo ctl.lfo', 'wire lfo.out -> synth.bend'])).toBe(true);
+        // A sample waits for its trigger, a kit for the hand; a looper plays on what it holds.
+        expect(alone(['node kick audio.sample', 'node out audio.out', 'wire kick.audio -> out.audio'])).toBe(false);
+        expect(alone([...played, 'node kit audio.drums', 'wire kit.audio -> out.audio'])).toBe(false);
+        expect(alone(['node loop audio.looper', 'node out audio.out', 'wire loop.audio -> out.audio'])).toBe(true);
+        expect(alone(['node osc audio.saw', 'node out audio.out', 'wire osc.audio -> out.audio'])).toBe(true);
     });
 
     it('writes bar.beat and reads a typed one as the place a seek names', () => {

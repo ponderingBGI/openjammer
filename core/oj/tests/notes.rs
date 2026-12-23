@@ -991,6 +991,42 @@ fn a_page_that_leaves_before_its_note_is_due_leaves_it_silent() {
 }
 
 #[test]
+fn an_instrument_is_played_by_hand_and_a_page_that_leaves_lets_it_go() {
+    let silent = heard_after("by-hand", |patch, client| {
+        let mut page = Page::open(patch);
+        page.ask("note synth on 69 1");
+        let heard = loop {
+            let said = client.next();
+            if said.starts_with("played ") {
+                break said;
+            }
+        };
+        assert_eq!(heard, "played synth on 69 1");
+        let written = std::fs::read_to_string(patch).unwrap();
+        assert_eq!(written, PLAYED, "playing is not editing");
+        for (line, why) in [
+            ("note synth cc 1 0.5", "on <key>"),
+            ("note synth on 60 at=9", "at once"),
+            ("note synth on 60 row=1", "at once"),
+            ("note out on 60", "takes no notes"),
+        ] {
+            let (ok, said) = client.ask(line);
+            assert!(
+                !ok && said.iter().any(|l| l.contains(why)),
+                "{line}: {said:?}"
+            );
+        }
+        let then = client.now();
+        drop(page);
+        then + RATE / 10
+    });
+    assert!(
+        silent,
+        "the key a page played by hand sounds on after it left"
+    );
+}
+
+#[test]
 fn a_page_that_leaves_lets_go_of_a_key_one_row_still_holds_when_another_let_it_go() {
     let silent = heard_after("leaves-rows", |patch, client| {
         let mut page = Page::open(patch);

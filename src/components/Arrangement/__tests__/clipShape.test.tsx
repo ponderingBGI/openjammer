@@ -229,7 +229,7 @@ describe('a sound dropped on a track', () => {
         // Half a second at 120 BPM is a beat: 960 ticks.
         const arr = useArrangementStore.getState().arrangement!;
         expect(arr.sources?.[other.id]).toEqual(other);
-        expect(arr.tracks[1]!.clips).toEqual([{ id: clipIds[0], sourceId: other.id, startTick: 960, lengthTick: 960, name: 'Kick' }]);
+        expect(arr.tracks[1]!.clips).toEqual([{ id: clipIds[0], sourceId: other.id, startTick: 960, lengthTick: 960 }]);
         expect(useHistoryStore.getState().cursor).toBe(1);
         act(() => useArrangementStore.getState().undo());
         const back = useArrangementStore.getState().arrangement!;

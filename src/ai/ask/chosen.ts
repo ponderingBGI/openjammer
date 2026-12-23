@@ -77,9 +77,10 @@ export function planChosen(song: Arrangement, chosen: ChosenInSong | undefined, 
 
     for (const { track, clip, whole, notes } of held) {
         const copy = to?.copy ?? false;
-        if (clip.locked && !copy) return { refused: `the clip ${clip.name ?? clip.id} is locked: they can unlock it, or it can be copied` };
+        const called = `the clip ${clip.name ?? `on ${track.name ?? track.ref}`}`;
+        if (clip.locked && !copy) return { refused: `${called} is locked: they can unlock it, or it can be copied` };
         const source = song.sources?.[clip.sourceId];
-        if (source?.kind !== 'midi' && played) return { refused: `${clip.name ?? clip.id} is a recording and has no notes to change` };
+        if (source?.kind !== 'midi' && played) return { refused: `${called} is a recording and has no notes to change` };
         if (notes.some(({ note }) => note.pitch + semitones < 0 || note.pitch + semitones > 127)) return { refused: 'that is past the last key there is' };
         if (op.del) {
             if (whole) plan.verbs.push({ kind: 'removeClip', clipId: clip.id! });

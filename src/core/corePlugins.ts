@@ -303,9 +303,9 @@ export function dropParam(node: string, port: string): void {
 export const PLUGIN_OWN: ReadonlySet<string> = new Set(['ramp', 'more', 'state']);
 
 /**
- * How many of a plugin's parameters its face shows before any is chosen: as
- * many as the parameter panel draws as dials (`KNOB_LIMIT` in AutoParamPanel),
- * so a plugin first shows as something played, not a table.
+ * How many of a plugin's parameters its face shows before any is chosen: few
+ * enough to be dials (`KNOB_LIMIT` in AutoParamPanel), so a plugin first shows
+ * as something played, not a table.
  */
 export const FACE_FIRST = 6;
 

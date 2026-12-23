@@ -49,9 +49,11 @@ export function stepBackFor(made: CardBox): void {
     if (wanted.left >= view.left && wanted.top >= view.top && wanted.right <= view.right && wanted.bottom <= view.bottom) return;
     const [wide, high] = [view.right - view.left, view.bottom - view.top];
     const larger = Math.max(1, Math.min(canvas.zoom / LEAST_ZOOM, Math.max((wanted.right - wanted.left) / wide, (wanted.bottom - wanted.top) / high)));
-    // As near to where it is as shows all that is wanted; where not all of it fits, the cards that were in view stay.
-    const start = (from: number, size: number, least: number, most: number, stays: number) =>
-        most - least > size + 0.01 ? Math.max(least, stays - size) : Math.min(least, Math.max(from, most - size));
+    // As near to where it is as shows all that is wanted, and in the middle once it steps back; where not all of it fits, the cards that were in view stay.
+    const start = (from: number, size: number, least: number, most: number, stays: number) => {
+        if (most - least > size + 0.01) return Math.max(least, stays - size);
+        return larger > 1 ? (least + most - size) / 2 : Math.min(least, Math.max(from, most - size));
+    };
     const to = {
         x: start(view.left, wide * larger, wanted.left, wanted.right, kept.right),
         y: start(view.top, high * larger, wanted.top, wanted.bottom, kept.bottom),

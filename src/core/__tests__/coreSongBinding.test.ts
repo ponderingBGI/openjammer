@@ -7,7 +7,7 @@
  * or a song that waited for a gesture.
  */
 
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, onTestFinished } from 'vitest';
 import { setSongTransportDriver, useArrangementStore } from '../../store/arrangementStore';
 import { useHistoryStore } from '../../store/historyStore';
 import { normalizeArrangement } from '../../song/normalize';
@@ -770,6 +770,34 @@ describe('tracks made one after the other before the patch answers', () => {
         expect([...session.patch.wires.values()]).toContain('track-2.audio');
         expect(session.patch.wires.get('track-2-voice.notes')).toBe('track-2.notes');
         expect(made().filter((line) => line === 'node track-2-voice audio.poly')).toHaveLength(1);
+    });
+
+    it('play what each was made for, all the way: the second waits for the first and never lets go of its kit', async () => {
+        const session = new HeldSession();
+        session.patch = docFromLines(['node keys keys.in', 'node synth audio.poly', 'node kit audio.drums', 'node out audio.out', 'wire keys.notes -> synth.notes', 'wire synth.audio -> out.audio']);
+        attach(session);
+        session.giveSong([]);
+        await flush();
+        const store = useArrangementStore.getState();
+        const refs = new Set<string>();
+        onTestFinished(useArrangementStore.subscribe(({ arrangement }) => { refs.add(arrangement?.tracks[1]?.ref ?? 'kit'); }));
+        store.setArrangement({ name: 'S', tempoBpm: 120, ppq: 960, timeSignature: [4, 4], graph: { nodes: [], connections: [] }, tracks: [{ id: 'track-1', name: 'Synth', ref: 'synth', clips: [] }] });
+        store.apply([
+            { kind: 'addTrack', index: 1, track: { id: 'track-2', name: 'Kit', ref: 'kit', clips: [] } },
+            { kind: 'addSource', source: { id: 'm', kind: 'midi', name: 'M', lengthTick: 960, notes: [] } },
+            { kind: 'addClip', trackId: 'track-2', clip: { id: 'clip-3', sourceId: 'm', startTick: 0, lengthTick: 960 } },
+        ]);
+        // What the engine holds of it once all is answered.
+        session.song = docFromLines(['node song song name="S" ppq=960', 'node track-1 track name="Synth" order=0', 'node track-2 track name="Kit" order=1']);
+        await answered(session);
+        expect(session.patch.wires.get('synth.notes')).toBe('track-1.notes');
+        expect(session.patch.wires.get('kit.notes')).toBe('track-2.notes');
+        expect([...session.patch.nodes.keys()].filter((id) => id.startsWith('track-2-voice'))).toEqual([]);
+        expect([...refs]).toEqual(['kit']);
+        // Once it is there it follows its cables again.
+        session.patchOp('unwire kit.notes');
+        await flush();
+        expect(useArrangementStore.getState().arrangement!.tracks[1]!.ref).toBe('track-2');
     });
 });
 
