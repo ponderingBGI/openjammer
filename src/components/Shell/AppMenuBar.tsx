@@ -11,7 +11,9 @@
 import { useCallback, useEffect, useMemo, useRef } from 'react';
 import { toast } from 'sonner';
 import { useGraphStore } from '../../store/graphStore';
+import { useArrangementStore } from '../../store/arrangementStore';
 import { useCanvasStore } from '../../store/canvasStore';
+import { useHistoryStore } from '../../store/historyStore';
 import { DropdownMenu, type MenuItemOrSeparator } from '../Toolbar/DropdownMenu';
 import { keyComboToString, useKeybindingsStore } from '../../store/keybindingsStore';
 import { inDesktopCore, inWebCore } from '../../core/coreSwitch';
@@ -45,6 +47,11 @@ export function AppMenuBar() {
     const fileInputRef = useRef<HTMLInputElement>(null);
 
     const deleteSelected = useGraphStore((s) => s.deleteSelected);
+
+    const hasChosen = useGraphStore((s) => s.selectedNodeIds.size + s.selectedConnectionIds.size > 0);
+    const canUndo = useHistoryStore((s) => s.cursor > 0);
+    const canRedo = useHistoryStore((s) => s.cursor < s.entries.length);
+    const hasSong = useArrangementStore((s) => s.arrangement !== null);
 
     const zoom = useCanvasStore((s) => s.zoom);
     const resetView = useCanvasStore((s) => s.resetView);
@@ -117,13 +124,13 @@ export function AppMenuBar() {
                 const unkept = await keepPlugins();
                 const folder = await exportDesktopProject();
                 if (!folder) return;
-                if (unkept) toast.warning('Project exported, except some plugin settings', { description: `${folder}.${unkept}` });
-                else toast.success('Project exported', { description: folder });
+                if (unkept) toast.warning('Copy saved, except some plugin settings', { description: `${folder}.${unkept}` });
+                else toast.success('Copy saved', { description: folder });
                 return;
             }
             const session = useCoreRuntime.getState().binding?.session;
             if (!session || session.status !== 'live') {
-                toast.error('The engine is not connected, so there is nothing to export yet.');
+                toast.error('The engine is not connected, so there is nothing to copy yet.');
                 return;
             }
             // Loaded when the menu bar mounted on the core, so this resolves at once
@@ -142,22 +149,22 @@ export function AppMenuBar() {
             if (parent) {
                 await writeProjectFolder(parent, name, project);
                 const song = project.files.some((file) => file.path.endsWith('.oj.song')) ? ', its song' : '';
-                toast.success('Patch folder exported', { description: `“${name}” holds the patch, its layout${song} and its samples.${lacking}` });
+                toast.success('Copy saved', { description: `“${name}” holds the patch, its layout${song} and its samples.${lacking}` });
                 return;
             }
             // No folder chooser in this browser: the patch and its layout as files.
             const texts = project.files.filter((file) => !file.path.includes('/'));
             for (const file of texts) downloadProjectFile(file);
             const blobs = project.files.length - texts.length;
-            toast.success('Patch exported', {
+            toast.success('Copy saved', {
                 description: blobs
                     ? `This browser cannot write a folder, so the ${blobs} sample${blobs === 1 ? '' : 's'} it plays stayed behind. Chrome or Edge exports them too.${lacking}`
                     : `Downloaded the patch, its layout and its song, if it has one.${lacking}`,
             });
         } catch (err) {
             if ((err as DOMException).name === 'AbortError') return;
-            console.error('Failed to export the patch:', err);
-            toast.error(`Failed to export the patch: ${(err as Error).message}`);
+            console.error('Failed to save a copy:', err);
+            toast.error('The copy was not saved', { description: (err as Error).message });
         }
     }, [desktopCore]);
     // Two exports at once would pick the same free folder name.
@@ -230,6 +237,21 @@ export function AppMenuBar() {
     // Close is offered while the app serves anything but the default project.
     const desktopCanClose = desktopCore && !!servedPatch && !!desktopList && servedPatch !== desktopList.default;
 
+    const exportItems: MenuItemOrSeparator[] = [
+        {
+            id: 'export-song',
+            label: 'Export Song...',
+            shortcut: shortcutFor('file.export'),
+            disabled: !hasSong,
+            onClick: () => window.dispatchEvent(new CustomEvent('openjammer:export-song')),
+        },
+        {
+            id: 'save-copy',
+            label: 'Save a Copy...',
+            onClick: handleExportCore,
+        },
+    ];
+
     // Menu definitions
     const fileMenuItems: MenuItemOrSeparator[] = webCore ? [
         // The engine in the page: no folders and no Save; every edit is kept as it is made.
@@ -258,11 +280,7 @@ export function AppMenuBar() {
             }] : []),
             { type: 'separator' as const },
         ] as MenuItemOrSeparator[] : []),
-        {
-            id: 'export',
-            label: 'Export Patch Folder...',
-            onClick: handleExportCore,
-        },
+        ...exportItems,
     ] : [
         // Desktop on the core: the app serves a project folder.
         ...(desktopCore ? [
@@ -313,11 +331,7 @@ export function AppMenuBar() {
             label: 'Import Workflow...',
             onClick: handleImport,
         },
-        {
-            id: 'export',
-            label: 'Export Patch Folder...',
-            onClick: handleExportCore,
-        },
+        ...exportItems,
         // Samples the served patch plays whose bytes are not beside it.
         ...(missingSamples > 0 ? [{
             id: 'relink-samples',
@@ -331,12 +345,14 @@ export function AppMenuBar() {
             id: 'undo',
             label: 'Undo',
             shortcut: shortcutFor('edit.undo'),
+            disabled: !canUndo,
             onClick: () => useGraphStore.getState().undo(),
         },
         {
             id: 'redo',
             label: 'Redo',
             shortcut: shortcutFor('edit.redo'),
+            disabled: !canRedo,
             onClick: () => useGraphStore.getState().redo(),
         },
         { type: 'separator' },
@@ -344,6 +360,7 @@ export function AppMenuBar() {
             id: 'delete',
             label: 'Delete Selected',
             shortcut: shortcutFor('edit.delete') ?? 'Del',
+            disabled: !hasChosen,
             onClick: deleteSelected,
         },
     ];
@@ -354,10 +371,11 @@ export function AppMenuBar() {
     }, []);
 
     const viewMenuItems: MenuItemOrSeparator[] = [
-        // The library is the project's samples, opened over the canvas.
+        // The sounds of the project, beside the canvas.
         {
             id: 'core-library',
             label: 'Library',
+            shortcut: shortcutFor('panel.library'),
             onClick: () => useCoreLibraryPanel.getState().toggle(),
         },
         { type: 'separator' },
