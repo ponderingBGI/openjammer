@@ -32,6 +32,8 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+pub use oj_core::level::{clip, KNEE};
+
 /// The name of the device that plays nothing.
 pub const NULL: &str = "null";
 /// With this set in the environment, `oj serve` also knows the devices
@@ -118,9 +120,6 @@ fn playable(rate: u32) -> Result<(), String> {
 /// to another device, in seconds: short enough that it is played before
 /// [`PLAY_OUT`], long enough not to click.
 pub const FADE_SECONDS: f64 = 0.005;
-/// Below this level a sample reaches the card untouched. Above it the soft
-/// clip bends it towards full scale, which it never reaches.
-pub const KNEE: f32 = 0.9;
 /// The most the null device keeps for `--capture`, in seconds.
 pub const CAPTURE_SECONDS: usize = 600;
 
@@ -700,25 +699,6 @@ pub fn lay_out(from: &[f32], patch: usize, to: &mut [f32], device: usize) {
             [] => {}
         }
     }
-}
-
-/// One sample, held to full scale. What is not a finite number becomes
-/// silence. Up to [`KNEE`] a sample is untouched; above it the curve bends
-/// smoothly towards 1, so a patch that is too loud is softened, not cut.
-pub fn clip(sample: f32) -> f32 {
-    if !sample.is_finite() {
-        return 0.0;
-    }
-    let level = sample.abs();
-    if level <= KNEE {
-        return sample;
-    }
-    // u / (1 + u) leaves the knee at the slope of a straight line and
-    // never reaches 1, with no function that differs between machines.
-    let room = 1.0 - KNEE;
-    let over = (level - KNEE) / room;
-    let bent = KNEE + room * over / (1.0 + over);
-    bent.min(1.0).copysign(sample)
 }
 
 /// The engine's end of live sound: the writing end of the ring, the device
@@ -2385,25 +2365,6 @@ mod tests {
         sound.looked_at = Instant::now() - Duration::from_secs(2);
         let said = sound.news();
         assert_eq!(sound.sink.name(), NULL, "{said:?}");
-    }
-
-    #[test]
-    fn what_reaches_the_card_is_finite_and_never_past_full_scale() {
-        for x in [0.0, 0.5, -0.5, KNEE, -KNEE] {
-            assert_eq!(clip(x), x, "below the knee a sample is untouched");
-        }
-        for x in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
-            assert_eq!(clip(x), 0.0);
-        }
-        let mut last = 0.0;
-        for i in 0..2000 {
-            let x = i as f32 * 0.01;
-            let y = clip(x);
-            assert!((0.0..=1.0).contains(&y) && y >= last, "{x} -> {y}");
-            assert_eq!(clip(-x), -y);
-            last = y;
-        }
-        assert!(clip(1e30) <= 1.0 && clip(1.0) < 1.0 && clip(1.0) > KNEE);
     }
 
     #[test]

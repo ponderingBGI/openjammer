@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { CableReading } from '../../components/Canvas/cableSignal';
 import type { Connection, GraphNode } from '../../engine/types';
-import { cableFeed, readCable } from '../cableFeed';
+import { cableFeed, readCable, readNotes } from '../cableFeed';
 import { useCoreRuntime } from '../coreRuntime';
 import { CoreValueHub } from '../coreValues';
 import { CORE_KIND_KEY } from '../nodeKeys';
@@ -39,7 +39,8 @@ describe('what the output behind a cable says', () => {
     it('reads sound, notes and numbers as what they are', () => {
         expect(readCable({ flow: 'stream', type: 'audio' }, '0.5 99 0 -99')).toEqual({ carries: 'sound', peak: 0.5, wave: [1, 0, -1] });
         expect(readCable({ flow: 'stream', type: 'audio' }, '0')).toEqual({ carries: 'sound', peak: 0, wave: [] });
-        expect(readCable({ flow: 'event', type: 'note' }, '7 60 64')).toEqual({ carries: 'notes', count: 7, held: 2 });
+        expect(readCable({ flow: 'event', type: 'note' }, '7 60 64 +67:80 +64:127')).toEqual({ carries: 'notes', count: 7, held: 2 });
+        expect(readNotes('7 60 64 +67:0 +64:127')).toEqual({ count: 7, held: [60, 64], began: [{ key: 67, velocity: 0 }, { key: 64, velocity: 1 }] });
         expect(readCable({ flow: 'value', type: 'number' }, '0.25')).toEqual({ carries: 'value', value: '0.25' });
     });
 

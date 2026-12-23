@@ -139,6 +139,14 @@ describe.skipIf(skip)('the engine in a page', () => {
         expect(loudest(engine, 40)).toBeGreaterThan(0.05);
     });
 
+    it('holds what is too loud below full scale, as a sound card does', async () => {
+        const { engine, session } = await start();
+        expect(await session.edit(['set osc.level 1', 'node loud audio.gain gain=4', 'wire osc.audio -> loud.audio', 'unwire out.audio', 'wire loud.audio -> out.audio'])).toMatchObject({ ok: true });
+        const loud = loudest(engine, 400);
+        expect(loud).toBeGreaterThan(0.9);
+        expect(loud).toBeLessThanOrEqual(1);
+    });
+
     it('refuses an edit that would break the patch, and keeps playing', async () => {
         const { engine, session } = await start();
         const refused = await session.edit(['wire osc.audio -> lp.cutoff']);

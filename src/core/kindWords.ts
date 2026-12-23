@@ -65,7 +65,7 @@ export const wordsForKind = (kind: string): string[] => (WORDS[kind] ? listed(WO
 const VOICE = 'audio.voice';
 /** What people call a family, beside its name and the catalogue's instruments. */
 const FAMILY_WORDS: Readonly<Record<string, string>> = {
-    'E-piano': 'electric piano, rhodes, wurlitzer',
+    'Electric piano': 'e-piano, rhodes, wurlitzer',
     Organ: 'hammond',
     Mallet: 'mallets, vibes',
     Bell: 'bells',

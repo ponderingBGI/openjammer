@@ -1,4 +1,4 @@
-import type { Page } from '@playwright/test';
+import type { Locator, Page } from '@playwright/test';
 import { expect, test } from './helpers/coreTest';
 import { activateCore, bootCore, loudness, needsPageCore } from './journeys/coreSupport';
 
@@ -145,4 +145,24 @@ test('the parts of a MIDI file come with their instruments, are heard, and go an
     await page.keyboard.press('ControlOrMeta+Shift+z');
     await expect.poll(() => cabled(page)).toEqual(made);
     await expect.poll(async () => Number(await tempo())).toBeCloseTo(90, 1);
+});
+
+test('a card and its lane wear one colour, and choosing one shows the other', async ({ page }) => {
+    await bootCore(page, { project: 'example' });
+    await dropMidi(page);
+    const instrument = (id: string) => page.locator(`[data-canvas-node-root="${id}"] .oj-node`);
+    const track = (name: string) => page.locator('.arrangement-track').filter({ hasText: name });
+    const tint = (of: Locator) => of.evaluate((element) => getComputedStyle(element).getPropertyValue('--track-tint'));
+    await expect(instrument('bass')).toHaveAttribute('data-lane');
+    expect(await tint(instrument('bass'))).toBe(await tint(track('Bass').locator('.arrangement-track__header')));
+    expect(await tint(instrument('bass'))).not.toBe(await tint(instrument('drums')));
+
+    await instrument('bass').locator('.oj-node__header').click();
+    await expect(track('Bass')).toHaveClass(/is-card-chosen/);
+    await expect(track('Drums')).not.toHaveClass(/is-card-chosen/);
+
+    // What was dropped is still chosen, both clips of it: a lane chosen after them is the only one.
+    await track('Drums').locator('.arrangement-track__header').click({ position: { x: 30, y: 6 } });
+    await expect(instrument('drums')).toHaveAttribute('data-lane', 'chosen');
+    await expect(instrument('bass')).toHaveAttribute('data-lane', 'open');
 });

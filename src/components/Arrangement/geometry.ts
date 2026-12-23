@@ -12,8 +12,12 @@ export function clipGeometry(startTick: number, lengthTick: number, leftTick: nu
     };
 }
 
+/** The narrowest a note is drawn, in a clip and as ink: a drum hit has no length to show. */
+export const LEAST_NOTE = 3;
 /** The strip a clip's name stands in, above its notes. */
 export const CLIP_NAME_HEIGHT = 18;
+/** The lowest lane that has room for one. */
+export const NAMED_LANE = 30;
 
 /**
  * Where the pitches stand in a clip as high as `height`: `top + (range.hi - pitch) * row`.

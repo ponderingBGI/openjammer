@@ -5,7 +5,7 @@ import { pitchRows } from './geometry';
 import { registerTimelineFrameWriter } from './sharedAnimationFrame';
 
 export function RecordGhost({
-    node, startTick, endTick, pxPerTick, laneHeight, notes, pitchRange, below,
+    node, startTick, endTick, pxPerTick, laneHeight, notes, pitchRange, above, below,
 }: {
     node: number;
     startTick: number;
@@ -14,7 +14,8 @@ export function RecordGhost({
     laneHeight: number;
     notes: readonly CapturedNote[];
     pitchRange: { lo: number; hi: number };
-    /** What stands below the notes of the lane. */
+    /** What stands above and below the notes of the lane. */
+    above: number;
     below?: number;
 }) {
     const ref = useRef<HTMLDivElement>(null);
@@ -30,7 +31,7 @@ export function RecordGhost({
     }, [endTick, pxPerTick, startTick]);
 
     const marks = useMemo(() => notes.filter((note) => note.node === node && note.on), [node, notes]);
-    const { top, row } = pitchRows(pitchRange, laneHeight - 8, { below });
+    const { top, row } = pitchRows(pitchRange, laneHeight - 8, { above, below });
     return (
         <div ref={ref} className="arrangement-record-ghost" style={{ left: startTick * pxPerTick, height: laneHeight - 8 }} aria-hidden="true">
             {marks.map((note, index) => (

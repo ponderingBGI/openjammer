@@ -169,7 +169,7 @@ describe('what a phrase becomes in the song', () => {
         expect(made.verbs).toHaveLength(1);
         const [source, clip] = (made.verbs[0] as Extract<Verb, { kind: 'compound' }>).verbs;
         expect(source).toMatchObject({ kind: 'addSource', source: { kind: 'midi', name: 'Piano', lengthTick: BAR, notes: [{ tick: 960, durTick: 960, pitch: 60, vel: 100 }, { tick: 1920, durTick: 960, pitch: 67 }] } });
-        expect(clip).toMatchObject({ kind: 'addClip', trackId: 'track-1', clip: { startTick: BAR, lengthTick: BAR, name: 'Piano' } });
+        expect(clip).toMatchObject({ kind: 'addClip', trackId: 'track-1', clip: { startTick: BAR, lengthTick: BAR } });
         expect(made.selectedClipIds).toHaveLength(1);
     });
 

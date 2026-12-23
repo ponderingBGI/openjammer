@@ -53,6 +53,13 @@ describe('an instrument', () => {
         expect(add('audio.string', two, 'pads')).toContain('wire pads.notes -> string.notes');
     });
 
+    it('leaves the keyboard alone when it is hit on its own card, unless the keyboard plays nothing yet or is the one chosen', () => {
+        expect(add('audio.drums')).toEqual(['node drums audio.drums', 'wire drums.audio -> out.audio']);
+        expect(add('audio.drums', ['node keys keys.in', 'node out audio.out'])).toContain('wire keys.notes -> drums.notes');
+        expect(add('audio.drums', START, 'keys')).toContain('wire keys.notes -> drums.notes');
+        expect(add('audio.drums', ['node out audio.out'])).toEqual(['node drums audio.drums', 'wire drums.audio -> out.audio']);
+    });
+
     it('stays loose when nothing plays it', () => expect(add('audio.string', ['node out audio.out'])).toBeNull());
 });
 

@@ -461,7 +461,8 @@ export class WebHub {
                 if (words.length === 1) return this.engine.say(line);
                 break;
             case 'note':
-                // Playing is not editing: a note goes to its keys.in or midi.in, in a tab that only reads too.
+            case 'fire':
+                // Playing is not editing: a note or a trigger goes in, in a tab that only reads too.
                 return this.engine.say(line);
             case 'pixels':
                 if (words.length === 2 || words.length === 3) return pixelsAnswer({ say: (text) => this.engine.say(text), pixels: () => this.engine.pixels?.() ?? new Uint8Array(0) }, line);

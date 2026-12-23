@@ -18,10 +18,12 @@
 import { memo, useEffect, useMemo, useRef, useState, type DragEvent, type KeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
 import { EmptyCue } from './EmptyCue';
 import { HINTS } from '../../hints';
-import { Button, Callout, Chip, DeviceSelect, IconButton, IconCheck, IconMute, IconSpeaker, Kbd, KeyTile, List, ListRow, Meter, NodeFold, StatusPill, WaveformView, Hint, type DeviceSelectItem, type MeterHandle } from '@openjammer/oj-ui';
+import { Button, Callout, Chip, DeviceSelect, IconButton, IconCheck, IconChevronRight, IconMute, IconSpeaker, Kbd, KeyTile, List, ListRow, Meter, NodeFold, StatusPill, WaveformView, Hint, type DeviceSelectItem, type MeterHandle } from '@openjammer/oj-ui';
+import { nodeName } from '../../engine/registry';
 import type { NodeData } from '../../engine/types';
 import { useCoreValue } from '../../core/useCoreValue';
-import { LOOPER_HELD, LOOPER_LAYERS, LOOPER_STATES, looperMute } from '../../core/liveFaces';
+import { LOOPER_HELD, LOOPER_LAYERS, LOOPER_STATES, VOICE_FAMILIES, looperMute } from '../../core/liveFaces';
+import { playVoice } from '../../core/names';
 import type { GraphNode } from '../../engine/types';
 import { pressKey, releaseKey, togglePlaying, useCoreKeys, ROW_CODES, ROW_BASES, pressPedal, releasePedal } from '../../core/coreKeys';
 import { capOf, useKeyCaps } from '../../core/keyCaps';
@@ -47,11 +49,13 @@ import { openWebMidi } from '../../core/coreDevices';
 import { useDevices } from '../../midi/deviceStore';
 import { SamplerPanel } from './CoreSamplerPanel';
 import { VoicePicker } from './CoreVoicePicker';
+import { playedBy, playedName } from './playedBy';
 import { SampleCrop } from './CoreSampleCrop';
 import { isCropped, type Crop } from '../../core/sampleCrop';
 import { PictureOutPanel } from './CorePicture';
+import { DrumKit } from './drawn/DrumKit';
+import { SoundPicture, FilterModes } from './drawn/SoundPicture';
 import { VideoInPanel, VideoOutPanel } from './CoreVideo';
-import { EffectPicture, FilterModes } from './effects/EffectPicture';
 import './RecorderNode.css';
 import './MicrophoneNode.css';
 import './SamplerNode.css';
@@ -236,10 +240,34 @@ function rowOfDriven(driven: unknown): number {
     return match ? Number(match[1]) : 0;
 }
 
-/** `audio.voice` and `audio.soundfont`: what it plays, by name, a picker for it, and the notes it sounds. */
+/** A voice as its picture, with the voices before and after it a press away: the wave turns into theirs. */
+function VoicePicture({ node }: { node: GraphNode }) {
+    const { family = 0 } = playedBy(node, 'audio.voice');
+    const driven = Boolean((node.data as { coreDriven?: Record<string, string> }).coreDriven?.family);
+    const turn = (by: 1 | -1) => {
+        const next = (family + by + VOICE_FAMILIES.length) % VOICE_FAMILIES.length;
+        return <Hint hint={VOICE_FAMILIES[next]!}>
+            <button
+                type="button"
+                className={`core-voice__turn core-voice__turn--${by > 0 ? 'on' : 'back'}`}
+                aria-label={`${nodeName(node)}: play ${VOICE_FAMILIES[next]} instead`}
+                onMouseDown={(event) => event.stopPropagation()}
+                onClick={(event) => { event.stopPropagation(); void playVoice(node.id, next); }}
+                onDoubleClick={(event) => event.stopPropagation()}
+            ><IconChevronRight /></button>
+        </Hint>;
+    };
+    return <div className="core-voice__picture">
+        <SoundPicture node={node} kind="audio.voice" />
+        {!driven && <>{turn(-1)}{turn(1)}</>}
+    </div>;
+}
+
+/** `audio.voice` and `audio.soundfont`: what it plays, by name, a picker for it, and the notes it sounds. A name that the card has already is said once it is open. */
 function VoicePanel({ node, kind = 'audio.voice' }: { node: GraphNode; kind?: 'audio.voice' | 'audio.soundfont' }) {
     return <div className="core-voice" data-core-live-panel={kind}>
-        <VoicePicker node={node} kind={kind} />
+        {kind === 'audio.voice' && <VoicePicture node={node} />}
+        <NodeFold shown={playedName(node, kind) !== nodeName(node)}><VoicePicker node={node} kind={kind} /></NodeFold>
         <VoicesPanel node={node} kind={kind} />
     </div>;
 }
@@ -624,7 +652,9 @@ export function CoreLivePanel({ kind, node, plugin = false, socket, sockets }: {
             return <PlayPanel node={node} kind={kind} socket={socket} />;
         case 'audio.poly':
         case 'audio.string':
-            return <VoicesPanel node={node} kind={kind} />;
+            return <div className="core-voice"><SoundPicture node={node} kind={kind} /><VoicesPanel node={node} kind={kind} /></div>;
+        case 'audio.drums':
+            return <DrumKit node={node} />;
         case 'audio.sampler':
             return <SamplerPanel node={node}><VoicesPanel node={node} kind={kind} /></SamplerPanel>;
         case 'audio.voice':
@@ -645,11 +675,11 @@ export function CoreLivePanel({ kind, node, plugin = false, socket, sockets }: {
         case 'video.out':
             return <VideoOutPanel node={node} sockets={sockets} />;
         case 'audio.filter':
-            return <><EffectPicture node={node} kind={kind} /><FilterModes node={node} /></>;
+            return <><SoundPicture node={node} kind={kind} /><FilterModes node={node} /></>;
         case 'audio.distortion':
         case 'audio.delay':
         case 'audio.reverb':
-            return <EffectPicture node={node} kind={kind} />;
+            return <SoundPicture node={node} kind={kind} />;
         default:
             return null;
     }

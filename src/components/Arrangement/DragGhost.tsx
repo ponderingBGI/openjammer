@@ -3,7 +3,9 @@ import type { Arrangement } from '../../song/types';
 import { WaveformCanvas } from '@openjammer/oj-ui';
 import { useEditingContextStore } from '../../store/editingContextStore';
 import { useArrangementStore } from '../../store/arrangementStore';
+import { clipName } from '../../song/clipName';
 import { formatBarBeat, timebase, type Timebase } from '../../song/time';
+import { CLIP_NAME_HEIGHT, NAMED_LANE } from './geometry';
 import { initialPitchRange } from '../../store/trackLaneViewStore';
 import { paintClipCanvas } from './clipPaint';
 import { trackTint } from './trackTint';
@@ -64,6 +66,7 @@ export function DragGhostLayer({ bounds }: { bounds?: FieldBounds }) {
 
     const located = locateClip(arrangement, preview?.clipId);
 
+    const name = located && clipName(located.clip, located.source, located.track.name ?? located.track.ref);
     const width = preview?.width ?? 0;
     const height = preview?.height ?? 0;
     useEffect(() => {
@@ -72,8 +75,8 @@ export function DragGhostLayer({ bounds }: { bounds?: FieldBounds }) {
         const notes = located.source.notes;
         const lo = notes.reduce((value, note) => Math.min(value, note.pitch), Infinity);
         const hi = notes.reduce((value, note) => Math.max(value, note.pitch), -Infinity);
-        paintClipCanvas(canvas, located.source, located.clip, width, height, initialPitchRange(lo, hi));
-    }, [located, width, height]);
+        paintClipCanvas(canvas, located.source, located.clip, width, height, initialPitchRange(lo, hi), { above: name === undefined ? 4 : CLIP_NAME_HEIGHT });
+    }, [located, name, width, height]);
 
     /*
      * The readout is placed after layout because its width is its TEXT: a
@@ -98,8 +101,7 @@ export function DragGhostLayer({ bounds }: { bounds?: FieldBounds }) {
     const delta = preview.tick - preview.originTick;
     const sign = delta === 0 ? '' : delta > 0 ? '+' : '−';
     const invalid = preview.locked;
-    const name = located?.clip.name ?? (located?.source?.kind ? located.source.name : undefined);
-    const showBody = width >= 36 && height >= 30;
+    const showBody = name !== undefined && width >= 36 && height >= NAMED_LANE;
 
     return (
         <div className="arrangement-drag-ghost-layer" aria-hidden="true">
@@ -116,7 +118,7 @@ export function DragGhostLayer({ bounds }: { bounds?: FieldBounds }) {
                     transform: `translate3d(${preview.x - preview.width / 2}px, ${preview.y - preview.height / 2}px, 0)`,
                 } as CSSProperties}
             >
-                {showBody && name && <span className="arrangement-clip__name"><span>{name}</span></span>}
+                {showBody && <span className="arrangement-clip__name"><span>{name}</span></span>}
                 {located?.source?.kind === 'midi'
                     ? <canvas ref={canvasRef} className="arrangement-clip__canvas" />
                     : located?.source?.kind === 'audio'
