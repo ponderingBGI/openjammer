@@ -1059,11 +1059,14 @@ fn a_render_plays_an_audio_clip_on_its_beats_at_the_sounds_own_speed() {
         .step_by(done.channels)
         .copied()
         .collect();
-    assert_eq!(left[23_999], 0.0);
-    assert!((left[24_000] - 0.1).abs() < 1e-6, "{}", left[24_000]);
+    // It begins and ends in the middle of the sound: from silence, and
+    // dying away after its last frame, so that neither clicks.
+    assert_eq!(left[24_000], 0.0);
+    assert!(left[24_001] > 0.0);
     assert!((left[30_000] - 10_800.0 / 48_000.0).abs() < 1e-6);
     assert!((left[35_999] - 16_799.0 / 48_000.0).abs() < 1e-6);
-    assert_eq!(left[36_000], 0.0);
+    assert!((left[36_000] - 16_800.0 / 48_000.0).abs() < 1e-6);
+    assert_eq!(left[38_000], 0.0);
 }
 
 #[test]
@@ -2048,6 +2051,9 @@ fn largest_step(samples: &[f32], side: usize) -> f32 {
         .fold(0.0, f32::max)
 }
 
+/// The most of a sound that was cut that goes in one frame, as it dies away.
+const DIES_AWAY: f32 = 1.0 / (0.0015 * RATE as f32);
+
 #[test]
 fn a_change_of_the_mix_while_it_plays_does_not_click() {
     let scratch = Scratch::new("mix-click");
@@ -2091,6 +2097,8 @@ fn a_change_of_the_mix_while_it_plays_does_not_click() {
     );
     // The fader's pace: silence to full in 10 ms, at most this a frame.
     let pace = 1.0 / (0.01 * RATE as f32) + 1e-6;
+    let mut last = before[before.len() - 2..].to_vec();
+    let mut level = 1.0;
     let mut at = 12_000;
     for change in [
         "pan=-1 gain=0.25",
@@ -2101,12 +2109,21 @@ fn a_change_of_the_mix_while_it_plays_does_not_click() {
     ] {
         player.sandbox.timeline.set_song(song(change));
         at += 6_000;
-        let after = run(&mut player, at);
+        // From the last frame before the change on.
+        let after = [last, run(&mut player, at)].concat();
+        last = after[after.len() - 2..].to_vec();
+        // A muted track's clips end there and begin where it is heard
+        // again: that dies away, by a seventy-second of it a frame.
+        let cut = match change.contains("mute") || change == "pan=1" {
+            true => level * DIES_AWAY,
+            false => 0.0,
+        };
+        level = last[0].max(last[1]).max(1.0);
         for side in 0..2 {
             let step = largest_step(&after, side);
             // At gain 4 the fader moves the same pace a frame, times the pan.
             assert!(
-                step <= pace * 1.0001,
+                step <= pace * 1.0001 + cut,
                 "{change}: a step of {step} on side {side}"
             );
         }
@@ -2397,16 +2414,24 @@ fn a_change_of_a_tracks_level_on_a_bus_does_not_click() {
     // The gain stage's pace: silence to 1 in 10 ms, at most this a frame,
     // times the level the sound comes to it at.
     let pace = level / (0.01 * RATE as f32);
+    let mut last = level;
     let mut at = 12_000;
     for change in ["gain=0.25", "gain=4", "gain=4 mute=1", ""] {
         player.sandbox.timeline.set_song(song(change));
         at += 12_000;
-        let after = run(&mut player, at);
+        // From the last frame before the change on. A muted track's clips
+        // end there and begin where it is heard again: that dies away.
+        let after = [vec![last], run(&mut player, at)].concat();
+        let cut = match change.contains("mute") || change.is_empty() {
+            true => last.max(level) * DIES_AWAY,
+            false => 0.0,
+        };
+        last = after[after.len() - 1];
         let step = after
             .windows(2)
             .map(|w| (w[1] - w[0]).abs())
             .fold(0.0, f32::max);
-        assert!(step <= pace * 1.0001, "{change}: a step of {step}");
+        assert!(step <= pace * 1.0001 + cut, "{change}: a step of {step}");
     }
     // Where it ended: as it began.
     let end = run(&mut player, at + 2_000);
