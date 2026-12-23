@@ -57,6 +57,7 @@ pub mod trust;
 pub mod video;
 mod wasm;
 pub mod wav;
+mod windows;
 pub mod worker;
 pub mod ws;
 
