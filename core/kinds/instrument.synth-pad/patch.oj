@@ -1,0 +1,11 @@
+# A wide, slow pad, in a room.
+node player audio.synth wave=2.4 width=0.42 unison=3 detune=16 spread=1 second=0.35 interval=12 cutoff=1000 resonance=0.16 follow=0.4 drive=0.28 sweep=1.6 filter_attack=1.6 filter_decay=5 filter_sustain=0.6 decay=4 sustain=0.85 wobble=0.5 rate=0.17 level=0.2
+node late   ctl.add b=0.3
+node tail   ctl.multiply b=1.8
+node space  audio.reverb size=0.85 damping=0.45
+node loud   audio.gain glide=0.02
+
+wire late.value   -> player.attack
+wire tail.value   -> player.release
+wire player.audio -> space.audio
+wire space.audio  -> loud.audio

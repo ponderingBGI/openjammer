@@ -1,0 +1,11 @@
+# A round synth bass, in a room.
+node player audio.synth mono=1 glide=0.04 wave=2.2 second=0.5 interval=0.06 spread=0.15 sub=0.6 cutoff=850 resonance=0.26 follow=0.45 drive=0.62 sweep=3 filter_decay=0.32 filter_sustain=0.24 decay=1.5 sustain=0.8 level=0.17
+node late   ctl.add b=0.001
+node tail   ctl.multiply b=0.09
+node space  audio.reverb size=0.35 damping=0.6
+node loud   audio.gain glide=0.02
+
+wire late.value   -> player.attack
+wire tail.value   -> player.release
+wire player.audio -> space.audio
+wire space.audio  -> loud.audio
