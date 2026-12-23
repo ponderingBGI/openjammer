@@ -45,7 +45,7 @@ export const ASK_TOOLS: readonly AskTool[] = [
             'What is inside a group is written as <group>/<id> in every line above: set synth/lp.cutoff 400. To give it a port: wire synth/:inputs.dark -> synth/lp.cutoff, or wire synth/lp.audio -> synth/:outputs.wet; then outside it is synth.dark and synth.wet.',
             'tidy   (lays the cards out anew, sound from left to right; only when they ask for it)',
             'Music, on the timeline, in bars and beats from 1:',
-            'track <id> -> <node>   (a new track that plays the notes input of this instrument; it needs no wire)',
+            'track <id> -> <node>   (a new track that plays the notes input of this instrument; it needs no wire. Its notes can move other things too: wire <id>.notes -> glow.colour)',
             'notes <track> <bar.beat> [x<times>] <note> <note> ...   (one after another. A note is C4, F#3 or a drum; A2+C4+E4 is a chord; - is a rest; :2 is its length in beats, else that of the note before; !110 how hard, 1 to 127, else 96)',
             'clear <track> [<first bar> <last bar>]',
             'del <track>',

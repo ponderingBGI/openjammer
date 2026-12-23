@@ -123,7 +123,8 @@ const HEARD_AFTER_MS = 400;
 async function edit(binding: CoreGraphBinding, lines: string, place: ToolPlace): Promise<ToolAnswer> {
     const music = splitMusic(lines, useArrangementStore.getState().arrangement, titleOf);
     if ('refused' in music) return no(`Nothing was changed: ${music.refused}`);
-    const patch = music.rest.trim() || !music.ops.length ? await editPatch(binding, music.rest, music.ops, place) : { ok: true, text: '' };
+    const { now, late } = afterTracks(music.rest, music.ops, binding);
+    const patch = now.trim() || !music.ops.length ? await editPatch(binding, now, music.ops, place) : { ok: true, text: '' };
     if (!patch.ok || !music.ops.length) return patch;
     const ops = renameNodes(music.ops, patch.renamed);
     const chosen = place.inSong ?? chosenInSong();
@@ -132,9 +133,23 @@ async function edit(binding: CoreGraphBinding, lines: string, place: ToolPlace):
     const held = song && chosen && ops.some((op) => op.op === 'chosen') ? heldOf(song, chosen).map(({ track }) => track.ref) : [];
     const written = await writeMusic(binding, ops, place.label ?? 'Ask', chosen);
     if (!written.ok) return { ...patch, ok: false, text: `${patch.changed ? 'The patch is changed, but the music: ' : ''}${written.summary}` };
+    const wired = late ? await editPatch(binding, renamed(late, patch.renamed), [], place) : null;
+    if (wired && !wired.ok) return { ...patch, ok: false, changed: true, text: `All but the wires from the new track is in. ${wired.text}` };
     const played = ops.flatMap((op) => (op.op === 'track' ? [op.to] : op.op === 'automate' ? [op.node] : []));
-    return { ok: true, text: `${patch.text || 'Done.'}${written.summary && ` ${written.summary}`}`, touched: [...new Set([...(patch.touched ?? []), ...held, ...played])], changed: true };
+    return { ok: true, text: `${patch.text || 'Done.'}${written.summary && ` ${written.summary}`}`, touched: [...new Set([...(patch.touched ?? []), ...(wired?.touched ?? []), ...held, ...played])], changed: true };
 }
+
+/** A track is in the patch once the music is written: the wires from one the edit makes come after it. */
+function afterTracks(lines: string, ops: readonly MusicOp[], binding: CoreGraphBinding): { now: string; late: string } {
+    const nodes = new Set([...binding.model().patch.nodes.keys(), ...[...lines.matchAll(/^\s*(?:node|group) (\S+) /gm)].map(([, id]) => id!)]);
+    const made = new Set(ops.flatMap((op) => (op.op === 'track' && !nodes.has(op.id) ? [op.id] : [])));
+    const isLate = (line: string) => made.has(/^\s*wire ([^\s.]+)\./.exec(line)?.[1] ?? '');
+    const all = lines.split('\n');
+    return { now: all.filter((line) => !isLate(line)).join('\n'), late: all.filter(isLate).join('\n') };
+}
+
+/** Wires to nodes by the names they got. */
+const renamed = (lines: string, names?: ReadonlyMap<string, string>) => lines.replace(/(-> )([^\s.]+)/g, (whole, arrow: string, id: string) => (names?.has(id) ? arrow + names.get(id) : whole));
 
 const titleOf = (id: string) => {
     const node = useGraphStore.getState().nodes.get(id);
