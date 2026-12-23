@@ -92,9 +92,11 @@ fn keep_playing(mut stage: Hold<Stage>, stop: &AtomicBool) {
     // What a card with no callback is waited for by.
     let mut bell: Option<Bell> = None;
     while !stop.load(Ordering::Relaxed) {
+        let rung = Instant::now();
         stage.first = first::have_come();
         if let Some(sound) = &mut stage.sound {
             sound.wakes_me();
+            sound.waited(rung.elapsed());
             if let Some(now) = sound.take_bell() {
                 bell = now;
             }
@@ -102,6 +104,10 @@ fn keep_playing(mut stage: Hold<Stage>, stop: &AtomicBool) {
         // The service has its turn between two blocks.
         while !stop.load(Ordering::Relaxed) && stage.play_block() {
             stage.leave();
+            let left = Instant::now();
+            if let Some(sound) = &mut stage.sound {
+                sound.waited(left.elapsed());
+            }
         }
         stage.leave();
         match &mut bell {

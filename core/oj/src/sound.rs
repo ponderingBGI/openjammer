@@ -490,6 +490,10 @@ pub trait Sink: Send {
     fn lost(&mut self) -> bool {
         false
     }
+    /// More of what the `audio` line says of it: fields after a space.
+    fn says(&self) -> String {
+        String::new()
+    }
     /// The card's other face, when the thread that makes the sound plays it
     /// itself rather than a callback.
     fn by_hand(&mut self) -> Option<&mut dyn ByHand> {
@@ -513,6 +517,9 @@ pub trait ByHand {
     fn take(&mut self, block: &mut crate::input::Block);
     /// Play the turn that is on the ring.
     fn give(&mut self);
+    /// How long the thread waited for its turn at the engine before this
+    /// one: a request was being answered.
+    fn waited(&mut self, waited: Duration);
     /// What it hears, by name, if it can.
     fn input(&self) -> Option<(&str, Format)>;
     /// Hear with it too, or no more. It starts again for that.
@@ -1301,6 +1308,13 @@ impl Sound {
         }
     }
 
+    /// Say how long the thread that makes the sound waited for the engine.
+    pub fn waited(&mut self, waited: Duration) {
+        if let Some(card) = self.sink.by_hand() {
+            card.waited(waited);
+        }
+    }
+
     /// Whether the device wants another turn, how many frames that is, and
     /// until when, for a card that says.
     pub fn wants(&mut self) -> Option<(usize, Option<Instant>)> {
@@ -1614,7 +1628,7 @@ impl Sound {
         format!(
             "audio device={:?} rate={} channels={} period={} ahead={} latency_ms={:.1} \
              asked_ms={:.1} played={played} underruns={underruns} silent={silent} longest={longest} \
-             held_ms={:.1} muted={} direct={}",
+             held_ms={:.1} muted={} direct={}{}",
             self.sink.name(),
             f.rate,
             f.channels,
@@ -1625,6 +1639,7 @@ impl Sound {
             self.held.as_secs_f64() * 1000.0,
             if self.muted { "yes" } else { "no" },
             if self.by_hand { "yes" } else { "no" },
+            self.sink.says(),
         )
     }
 

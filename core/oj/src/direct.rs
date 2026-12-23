@@ -66,15 +66,118 @@ type Opens = Box<dyn Fn(&Plan) -> Result<Box<dyn Lines>, String> + Send>;
 fn sizes(rate: u32, latency_ms: f32, (least, most): (usize, usize)) -> (usize, usize, usize) {
     let latency = (f64::from(latency_ms) * f64::from(rate) / 1000.0).max(1.0);
     // A third of it, so that two turns are still to play while one is made,
-    // but no less than 32 frames: on a real card (MOTU M4) two turns of 32
-    // held for minutes under load, and three of 16 did not.
+    // but no less than 32 frames, and 64 at the high rates: on a real card
+    // (MOTU M4) two such turns held for minutes under load. With three of 16
+    // it dropped out, and then took half a second of noise for its input.
     let third = (latency / 3.0) as usize;
-    let turn = if third < BLOCK { BLOCK / 2 } else { BLOCK };
+    let turn = match third < BLOCK && rate <= 48_000 {
+        true => BLOCK / 2,
+        false => BLOCK,
+    };
     let period = turn.clamp(least.max(1), most.max(1));
     let turns = (latency / turn as f64).round() as usize;
     // Past a whole period of the card there is always a turn to spare.
     let ahead = (turns * turn).max((period + turn).next_multiple_of(turn));
     (turn, period, ahead)
+}
+
+/// Keeps what a card hears when it is not sound. A MOTU M4 that had just been
+/// started again gave half a second of noise as loud as can be on every
+/// input, also where nothing was plugged in: samples that are no more than
+/// chance. Played on, that would hurt whoever wears the headphones.
+struct Sane {
+    channels: usize,
+    /// The frame before, how many frames are still kept silent, and how loud
+    /// the last one was let through.
+    last: Vec<f32>,
+    silent: usize,
+    level: f32,
+}
+
+/// Frames looked at together, and how many of them jump by more than half of
+/// all there is, on every channel at once, when it is chance: music does not,
+/// not even a cymbal that clips.
+const LOOKED_AT: usize = 8;
+const JUMPS: usize = 3;
+/// Frames that must be sound before any is heard again.
+const SANE_AGAIN: usize = 2400;
+
+impl Sane {
+    fn new(channels: usize) -> Sane {
+        Sane {
+            channels,
+            last: vec![0.0; channels],
+            silent: 0,
+            level: 0.0,
+        }
+    }
+
+    /// The card was started again: it comes in softly.
+    fn again(&mut self) {
+        self.last.fill(0.0);
+        self.level = 0.0;
+    }
+
+    /// Whether `turn` is chance, wherever in it that begins.
+    fn is_chance(&mut self, turn: &[f32]) -> bool {
+        let channels = self.channels;
+        let mut chance = false;
+        for frames in turn.chunks(LOOKED_AT * channels) {
+            chance |= (0..channels).all(|channel| {
+                let mut last = self.last[channel];
+                let mut jumps = 0;
+                for sample in frames.iter().skip(channel).step_by(channels) {
+                    jumps += usize::from((sample - last).abs() > 0.5);
+                    last = *sample;
+                }
+                self.last[channel] = last;
+                jumps >= JUMPS
+            });
+        }
+        chance
+    }
+
+    fn pass(&mut self, turn: &mut [f32]) {
+        if self.channels == 0 {
+            return;
+        }
+        let frames = turn.len() / self.channels;
+        if self.is_chance(turn) {
+            self.silent = SANE_AGAIN;
+        }
+        if self.silent > 0 {
+            self.silent = self.silent.saturating_sub(frames);
+            self.level = 0.0;
+            turn.fill(0.0);
+        } else if self.level < 1.0 {
+            for (n, frame) in turn.chunks_mut(self.channels).enumerate() {
+                let level = (n + 1) as f32 / frames as f32;
+                frame.iter_mut().for_each(|sample| *sample *= level);
+            }
+            self.level = 1.0;
+        }
+    }
+}
+
+/// What kept the engine from giving the card its turn in time.
+#[derive(Default)]
+struct Slow {
+    /// The longest it was woken late, waited for a request to the engine to
+    /// end, and took to make a turn.
+    woke: Duration,
+    waited: Duration,
+    made: Duration,
+    /// How often the card stopped for each.
+    stops: [u32; 3],
+    /// How long it waited before this turn, and since when it makes it.
+    waits: Duration,
+    since: Option<Instant>,
+}
+
+impl Slow {
+    fn stopped(&mut self, waited: bool, making: bool) {
+        self.stops[if making { 2 } else { usize::from(waited) }] += 1;
+    }
 }
 
 /// A card that is played directly.
@@ -95,6 +198,8 @@ pub(crate) struct Direct {
     tries: u32,
     gone: bool,
     problem: Option<String>,
+    sane: Sane,
+    slow: Slow,
 }
 
 impl Direct {
@@ -118,6 +223,8 @@ impl Direct {
             tries: 0,
             gone: false,
             problem: None,
+            sane: Sane::new(heard),
+            slow: Slow::default(),
         }
     }
 
@@ -128,12 +235,20 @@ impl Direct {
         };
         feed.fill(&mut self.out, whole);
         let started = lines.start(&self.out);
+        self.sane.again();
         self.given = Instant::now();
         started
     }
 
     fn fault(&mut self, fault: Fault) {
         let mut fault = fault;
+        if fault == Fault::Late {
+            let making = self.slow.since.take().is_some();
+            // Half of what the buffer holds is what a wait may take.
+            let half = self.plan.ahead as f64 / f64::from(self.plan.rate) / 2.0;
+            let waited = self.slow.waits.as_secs_f64() > half;
+            self.slow.stopped(waited, making);
+        }
         while fault == Fault::Late && self.tries < TRIES {
             self.tries += 1;
             // It was silent from when its buffer had run out.
@@ -209,6 +324,18 @@ impl Sink for Direct {
         self.gone
     }
 
+    fn says(&self) -> String {
+        let ms = |d: Duration| d.as_secs_f64() * 1000.0;
+        let slow = &self.slow;
+        let [woke, waited, made] = slow.stops;
+        format!(
+            " woke_ms={:.2} waited_ms={:.2} made_ms={:.2} late_by=woke:{woke},waited:{waited},made:{made}",
+            ms(slow.woke),
+            ms(slow.waited),
+            ms(slow.made),
+        )
+    }
+
     fn by_hand(&mut self) -> Option<&mut dyn ByHand> {
         Some(self)
     }
@@ -238,8 +365,13 @@ impl ByHand for Direct {
                 None
             }
             (Ok(room), Ok(heard)) if room >= self.plan.turn && heard >= self.plan.turn => {
-                let left = self.plan.ahead.saturating_sub(room) as f64;
-                let left = left / f64::from(self.plan.rate);
+                let rate = f64::from(self.plan.rate);
+                let left = self.plan.ahead.saturating_sub(room) as f64 / rate;
+                let late = Duration::from_secs_f64((room - self.plan.turn) as f64 / rate);
+                let slow = &mut self.slow;
+                slow.waited = slow.waited.max(slow.waits);
+                slow.woke = slow.woke.max(late.saturating_sub(slow.waits));
+                slow.since = Some(Instant::now());
                 // A fifth of it is for handing the sound over.
                 Some(Instant::now() + Duration::from_secs_f64(left * 0.8))
             }
@@ -258,7 +390,10 @@ impl ByHand for Direct {
             return;
         };
         match lines.read(&mut self.heard) {
-            Ok(()) => block.samples.extend(self.heard.iter().map(|s| part(*s))),
+            Ok(()) => {
+                block.samples.extend(self.heard.iter().map(|s| part(*s)));
+                self.sane.pass(&mut block.samples);
+            }
             Err(fault) => {
                 block.samples.resize(self.plan.turn * channels, 0.0);
                 self.fault(fault);
@@ -273,9 +408,21 @@ impl ByHand for Direct {
         let turn = &mut self.out[..self.plan.turn * self.plan.channels];
         feed.fill(turn, whole);
         match lines.write(turn) {
-            Ok(()) => (self.given, self.tries) = (Instant::now(), 0),
+            Ok(()) => {
+                (self.given, self.tries) = (Instant::now(), 0);
+                let made = self
+                    .slow
+                    .since
+                    .take()
+                    .map_or(Duration::ZERO, |s| s.elapsed());
+                self.slow.made = self.slow.made.max(made);
+            }
             Err(fault) => self.fault(fault),
         }
+    }
+
+    fn waited(&mut self, waited: Duration) {
+        self.slow.waits = waited;
     }
 
     fn input(&self) -> Option<(&str, Format)> {
@@ -829,6 +976,49 @@ mod tests {
         let heard = |clock: &Clock| clock.played.iter().position(|s| *s > 0.4);
         assert_eq!(heard(&clock.lock().unwrap()), Some(40 + ahead));
         assert_eq!(sound.counts()[1], 1);
+    }
+
+    #[test]
+    fn chance_is_never_heard_and_music_always_is() {
+        let mut seed = 7u32;
+        let mut chance = move || {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            part(seed as i32)
+        };
+        let mut sane = Sane::new(4);
+        sane.pass(&mut [0.0; 128]);
+        // Loud music on one input, clipping, and quiet ones beside it.
+        for n in 0..300 {
+            let mut turn: Vec<f32> = (0..32)
+                .flat_map(|_| [(chance() * 3.0).clamp(-1.0, 1.0), 0.01, 0.0, 0.0])
+                .collect();
+            let was = turn.clone();
+            sane.pass(&mut turn);
+            assert_eq!(turn, was, "{n}");
+        }
+        // Noise from the middle of a turn on.
+        let mut turn: Vec<f32> = (0..128)
+            .map(|n| if n < 40 { 0.0 } else { chance() })
+            .collect();
+        sane.pass(&mut turn);
+        assert_eq!(turn, [0.0; 128]);
+        for _ in 0..700 {
+            let mut turn: Vec<f32> = (0..128).map(|_| chance()).collect();
+            sane.pass(&mut turn);
+            assert_eq!(turn, [0.0; 128]);
+        }
+        // Then sound again: soon, and softly.
+        let mut turns = 0;
+        let first = loop {
+            let mut turn = [0.5; 128];
+            sane.pass(&mut turn);
+            turns += 1;
+            if turn != [0.0; 128] {
+                break turn;
+            }
+        };
+        assert!((70..80).contains(&turns), "{turns}");
+        assert!(first[0] < 0.02 && first[127] == 0.5);
     }
 
     #[test]
