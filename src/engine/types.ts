@@ -18,8 +18,6 @@ export interface PortDefinition {
     name: string;
     type: ConnectionType;
     direction: 'input' | 'output';
-    // For universal ports: what type they resolved to after connection
-    resolvedType?: 'audio' | 'control' | null;
 
     // An input that follows another node's output with no wire, as `node.port`
     // (a core kind's `from=`: a metronome's click follows the transport). Shown
@@ -40,10 +38,6 @@ export interface PortDefinition {
     disabled?: boolean;
     disabledReason?: string;
 }
-
-// ============================================================================
-// Bundle Types - For expandable/collapsible bundle connections
-// ============================================================================
 
 export interface Connection {
     id: string;
@@ -110,12 +104,8 @@ export interface NodeData {
 export type EffectType = 'distortion' | 'filter' | 'reverb' | 'delay';
 
 export interface MultiplierNodeData extends NodeData {
-    /** The on-node multiplier, used when the second input ('in-2') is unconnected.
-     *  Floors at 0 (×0 mutes); no ceiling. When 'in-2' is wired, that signal is the
-     *  multiplier instead and this value is overridden. */
+    /** The on-node multiplier: floors at 0 (×0 mutes), no ceiling. A cable into its input is heard instead. */
     factor: number;
-    /** Resolved wire type for the universal ports once connected (audio/control). */
-    resolvedType?: 'audio' | 'control' | null;
 }
 
 export interface SpeakerNodeData extends NodeData {
@@ -157,7 +147,7 @@ export interface GraphNode {
     // Normalized hierarchical structure (flat with references)
     parentId: string | null;  // null = root-level node, otherwise ID of parent node
     childIds: string[];       // IDs of child nodes (empty array if leaf node)
-    specialNodes?: string[];  // IDs of special child nodes (canvas-input/output, undeletable)
+    specialNodes?: string[];  // The Inputs and Outputs panels of a group, which cannot be deleted
 
     // Port visibility configuration (for hierarchical nodes)
 

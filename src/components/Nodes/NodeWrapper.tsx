@@ -79,7 +79,7 @@ const SCHEMATIC_TYPES = [
 const NONE: ReadonlySet<string> = new Set();
 
 /** The ends of a group, seen from inside: their sockets are all they are. */
-const ALWAYS_OPEN: ReadonlySet<string> = new Set(['input-panel', 'output-panel', 'canvas-input', 'canvas-output']);
+const ALWAYS_OPEN: ReadonlySet<string> = new Set(['input-panel', 'output-panel']);
 
 export const NodeWrapper = memo(function NodeWrapper({ node }: NodeWrapperProps) {
     const [isDragging, setIsDragging] = useState(false);
@@ -398,13 +398,8 @@ export const NodeWrapper = memo(function NodeWrapper({ node }: NodeWrapperProps)
 
     /** What makes a socket the canvas's: what it carries, whether a cable is in it, and the gestures. */
     function socketProps(port: GraphNode['ports'][number], side: 'input' | 'output') {
-        // Universal ports (e.g. the Multiplier's in/out) render violet and adopt
-        // the resolved wire color once typed; audio is blue, everything else grey.
+        // A port of no known type renders violet; audio is teal, everything else grey.
         const portKind = port.type === 'audio' ? 'audio' : port.type === 'universal' ? 'universal' : 'control';
-        const resolved =
-            (node.data as { resolvedType?: 'audio' | 'control' | null }).resolvedType ??
-            port.resolvedType ??
-            undefined;
         /*
          * An input that FOLLOWS another node's output with no wire (a core
          * metronome's click, a looper's beat, both from the patch's transport)
@@ -419,7 +414,6 @@ export const NodeWrapper = memo(function NodeWrapper({ node }: NodeWrapperProps)
             : undefined;
         return {
             kind: portKind,
-            ...(port.type === 'universal' && resolved ? { resolvedKind: resolved } : {}),
             ...(followsText ? { title: followsText, 'aria-label': followsText, 'data-port-follows': follows } : {}),
             connected: hasConnection(port.id) || Boolean(follows),
             'data-node-id': node.id,
