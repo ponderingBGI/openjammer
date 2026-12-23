@@ -1,6 +1,7 @@
 /** The canvas steps back for what was made out of sight, and only then. */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { makeRoomFor } from '../../components/Canvas/cardRoom';
 import { useCanvasStore } from '../../store/canvasStore';
 import { getNodeDimensions, useGraphStore } from '../../store/graphStore';
 import { canvasInSight } from '../canvasInSight';
@@ -80,5 +81,17 @@ describe('stepping back', () => {
         stepBackFor(made);
         expect(canvas().zoom).toBe(1);
         expect(inView(made)).toBe(true);
+    });
+
+    it('comes after the room a card makes as it opens, which is no hand', () => {
+        vi.useFakeTimers({ toFake: ['requestAnimationFrame', 'cancelAnimationFrame', 'performance'] });
+        const card = put(100, 60);
+        const made = { x: 200, y: 700, width: 1500, height: 500 };
+        makeRoomFor('a');
+        stepBackFor(made);
+        expect(canvas().zoom).toBe(1);
+        vi.advanceTimersByTime(500);
+        expect([inView(card), inView(made)]).toEqual([true, true]);
+        vi.useRealTimers();
     });
 });
