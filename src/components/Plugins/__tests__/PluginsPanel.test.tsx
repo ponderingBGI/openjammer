@@ -8,7 +8,7 @@ import { useGraphStore } from '../../../store/graphStore';
 import { browserActionWord, defaultBrowserFamilies, filterBrowserItems, type BrowserItem } from '../browserModel';
 
 afterEach(cleanup);
-const open = (context: 'browse' | 'pick' | 'insert' = 'browse') => act(() => window.dispatchEvent(new CustomEvent('openjammer:open-browser', { detail: { context } })));
+const open = (context: 'browse' | 'pick' | 'insert' = 'browse') => act(() => { window.dispatchEvent(new CustomEvent('openjammer:open-browser', { detail: { context } })); });
 
 describe('Browser contexts', () => {
     it('opens as the Browser and autofocuses search', () => { render(<PluginsPanel />); open(); expect(screen.getByRole('dialog', { name: 'Browser' })).toBeTruthy(); expect(document.activeElement).toBe(screen.getByRole('searchbox', { name: 'Search plugins' })); });

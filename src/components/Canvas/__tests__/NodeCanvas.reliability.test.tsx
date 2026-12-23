@@ -59,7 +59,7 @@ describe('NodeCanvas reliability', () => {
         expect(useCanvasStore.getState().canvasRect.left).toBe(-10);
 
         rect = { left: 32, top: 18, width: 800, height: 600 };
-        act(() => container.querySelector('[data-surface-root]')?.dispatchEvent(new Event('animationend')));
+        act(() => { container.querySelector('[data-surface-root]')?.dispatchEvent(new Event('animationend')); });
 
         expect(useCanvasStore.getState().canvasRect).toEqual(rect);
         spy.mockRestore();
@@ -76,10 +76,12 @@ describe('NodeCanvas reliability', () => {
         useCanvasStore.setState({ canvasRect: { left: -10, top: -7, width: 821, height: 612 } });
         const before = useCanvasStore.getState().screenToCanvas(anchor);
 
-        act(() => container.querySelector('.node-canvas')?.dispatchEvent(new WheelEvent('wheel', {
-            clientX: anchor.x, clientY: anchor.y, deltaY: -100, ctrlKey: true,
-            bubbles: true, cancelable: true,
-        })));
+        act(() => {
+            container.querySelector('.node-canvas')?.dispatchEvent(new WheelEvent('wheel', {
+                clientX: anchor.x, clientY: anchor.y, deltaY: -100, ctrlKey: true,
+                bubbles: true, cancelable: true,
+            }));
+        });
 
         const after = useCanvasStore.getState().screenToCanvas(anchor);
         expect(useCanvasStore.getState().canvasRect).toEqual(rect);
@@ -106,11 +108,11 @@ describe('NodeCanvas reliability', () => {
         act(() => { useGraphStore.getState().addNode('speaker', { x: 10, y: 20 }); });
         expect(useHistoryStore.getState().cursor).toBe(1);
         if (which === 'redo') {
-            act(() => resolveKeydown(new KeyboardEvent('keydown', { key: 'z', ctrlKey: true, bubbles: true })));
+            act(() => { resolveKeydown(new KeyboardEvent('keydown', { key: 'z', ctrlKey: true, bubbles: true })); });
             expect(useHistoryStore.getState().cursor).toBe(0);
         }
 
-        act(() => resolveKeydown(new KeyboardEvent('keydown', { ...chord, bubbles: true })));
+        act(() => { resolveKeydown(new KeyboardEvent('keydown', { ...chord, bubbles: true })); });
 
         expect(useAudioStore.getState().currentMode).toBe(3);
         expect(useHistoryStore.getState().cursor).toBe(expectedCursor);

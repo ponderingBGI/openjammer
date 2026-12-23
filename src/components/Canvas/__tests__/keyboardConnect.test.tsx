@@ -96,12 +96,12 @@ describe('keyboard connect', () => {
     it('Enter arms a socket, Enter on a compatible socket lands the cable', () => {
         const { aId, bId, aOut, bIn } = twoCards();
 
-        act(() => fireEvent.keyDown(socket(aId, aOut.id), { key: 'Enter' }));
+        act(() => { fireEvent.keyDown(socket(aId, aOut.id), { key: 'Enter' }); });
         expect(useCanvasStore.getState().isConnecting).toBe(true);
         // The armed socket is painted the same way the pointer path paints it.
         expect(socket(aId, aOut.id).hasAttribute('data-armed')).toBe(true);
 
-        act(() => fireEvent.keyDown(socket(bId, bIn.id), { key: 'Enter' }));
+        act(() => { fireEvent.keyDown(socket(bId, bIn.id), { key: 'Enter' }); });
 
         const wired = Array.from(useGraphStore.getState().connections.values());
         expect(wired).toHaveLength(1);
@@ -115,8 +115,8 @@ describe('keyboard connect', () => {
         const { aId, bId, aOut } = twoCards();
         const bOut = useGraphStore.getState().nodes.get(bId)!.ports.find((p) => p.direction === 'output')!;
 
-        act(() => fireEvent.keyDown(socket(aId, aOut.id), { key: 'Enter' }));
-        act(() => fireEvent.keyDown(socket(bId, bOut.id), { key: 'Enter' }));
+        act(() => { fireEvent.keyDown(socket(aId, aOut.id), { key: 'Enter' }); });
+        act(() => { fireEvent.keyDown(socket(bId, bOut.id), { key: 'Enter' }); });
 
         expect(useGraphStore.getState().connections.size).toBe(0);
         // Still armed — a refusal drops the target, never the cable in hand.
@@ -135,8 +135,8 @@ describe('keyboard connect', () => {
     it('refuses a self-wire the same way the pointer does, and says why', () => {
         const { aId, aOut, aIn } = twoCards();
 
-        act(() => fireEvent.keyDown(socket(aId, aOut.id), { key: 'Enter' }));
-        act(() => fireEvent.keyDown(socket(aId, aIn.id), { key: 'Enter' }));
+        act(() => { fireEvent.keyDown(socket(aId, aOut.id), { key: 'Enter' }); });
+        act(() => { fireEvent.keyDown(socket(aId, aIn.id), { key: 'Enter' }); });
 
         expect(useGraphStore.getState().connections.size).toBe(0);
         expect(document.querySelector('[data-history-live]')?.textContent)
@@ -149,8 +149,8 @@ describe('keyboard connect', () => {
 
     it('Escape drops the cable', () => {
         const { aId, aOut } = twoCards();
-        act(() => fireEvent.keyDown(socket(aId, aOut.id), { key: 'Enter' }));
-        act(() => fireEvent.keyDown(socket(aId, aOut.id), { key: 'Escape' }));
+        act(() => { fireEvent.keyDown(socket(aId, aOut.id), { key: 'Enter' }); });
+        act(() => { fireEvent.keyDown(socket(aId, aOut.id), { key: 'Escape' }); });
         expect(useCanvasStore.getState().isConnecting).toBe(false);
         expect(socket(aId, aOut.id).hasAttribute('data-armed')).toBe(false);
         expect(live()).toContain('Cable released.');
@@ -166,7 +166,7 @@ describe('keyboard connect', () => {
      */
     it('says so when the GLOBAL Escape drops an armed cable', () => {
         const { aId, aOut, bId, bIn } = twoCards();
-        act(() => fireEvent.keyDown(socket(aId, aOut.id), { key: 'Enter' }));
+        act(() => { fireEvent.keyDown(socket(aId, aOut.id), { key: 'Enter' }); });
         expect(live()).toContain('armed');
 
         // Focus somewhere that is not the armed socket, then Escape through the

@@ -107,7 +107,7 @@ describe('U5 — outputs fan out', () => {
         // the real `handlePortMouseDown` runs.
         render(<NodeWrapper node={useGraphStore.getState().nodes.get(effectId)!} />);
         const outputSocket = document.querySelector<HTMLElement>(`[data-port-id="${source.id}"]`)!;
-        act(() => fireEvent.mouseDown(outputSocket, { button: 0 }));
+        act(() => { fireEvent.mouseDown(outputSocket, { button: 0 }); });
 
         // THE fix: no pending disconnect is armed on an output.
         expect(useCanvasStore.getState().isConnecting).toBe(true);
@@ -115,7 +115,7 @@ describe('U5 — outputs fan out', () => {
 
         // Land it on a second target.
         render(<NodeWrapper node={useGraphStore.getState().nodes.get(mixId)!} />);
-        act(() => fireEvent.mouseUp(screen.getByTestId(`mix:${mixIn.id}`)));
+        act(() => { fireEvent.mouseUp(screen.getByTestId(`mix:${mixIn.id}`)); });
 
         const after = useGraphStore.getState();
         const fanned = Array.from(after.connections.values()).filter(
@@ -144,11 +144,11 @@ describe('U5 — outputs fan out', () => {
         const cursorBefore = useHistoryStore.getState().cursor;
 
         render(<NodeWrapper node={useGraphStore.getState().nodes.get(speakerId)!} />);
-        act(() => fireEvent.mouseDown(screen.getByTestId(`speaker:${speakerIn.id}`), { button: 0 }));
+        act(() => { fireEvent.mouseDown(screen.getByTestId(`speaker:${speakerIn.id}`), { button: 0 }); });
         expect(useCanvasStore.getState().pendingDisconnect).toBe(cable);
 
         render(<NodeWrapper node={useGraphStore.getState().nodes.get(mixId)!} />);
-        act(() => fireEvent.mouseUp(screen.getByTestId(`mix:${mixIn.id}`)));
+        act(() => { fireEvent.mouseUp(screen.getByTestId(`mix:${mixIn.id}`)); });
 
         const after = useGraphStore.getState();
         const cables = Array.from(after.connections.values());
@@ -196,9 +196,9 @@ describe('U5 — outputs fan out', () => {
         const cursorBefore = useHistoryStore.getState().cursor;
 
         render(<NodeWrapper node={useGraphStore.getState().nodes.get(speakerId)!} />);
-        act(() => fireEvent.mouseDown(screen.getByTestId(`speaker:${speakerIn.id}`), { button: 0 }));
+        act(() => { fireEvent.mouseDown(screen.getByTestId(`speaker:${speakerIn.id}`), { button: 0 }); });
         render(<NodeWrapper node={useGraphStore.getState().nodes.get(mixId)!} />);
-        act(() => fireEvent.mouseUp(screen.getByTestId(`mix:${mixIn.id}`)));
+        act(() => { fireEvent.mouseUp(screen.getByTestId(`mix:${mixIn.id}`)); });
 
         // Nothing moved...
         expect([...useGraphStore.getState().connections.keys()].sort()).toEqual(edgesBefore);
