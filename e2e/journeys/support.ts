@@ -4,7 +4,7 @@ import { expect, type Download, type Locator, type Page } from '@playwright/test
 export type SongFixture = 'denseEdit' | 'firstLight' | 'hundredTracks' | 'paperSketch' | 'pathological';
 
 /** Whether the dock is up, as the page says it to a screen reader. */
-const dockShut = (page: Page) => page.locator('[data-surface-root="arrangement"], [data-surface-root="pianoroll"]').evaluateAll((rooms) => rooms.every((room) => room.hasAttribute('hidden') || room.hasAttribute('inert')));
+const dockShut = (page: Page) => page.locator('[data-surface-root="arrangement"]').evaluateAll((rooms) => rooms.every((room) => room.hasAttribute('hidden') || room.hasAttribute('inert')));
 
 /** The timeline up, and the hands in it. `Tab` opens it wherever the focus is. */
 export async function showTimeline(page: Page): Promise<void> {
@@ -24,6 +24,18 @@ export async function raiseTimeline(page: Page): Promise<void> {
     await dockAtRest(page);
     expect((await grip.boundingBox())!.y, 'the dock went up with its edge').toBeLessThan(60);
     await page.locator('[data-surface-root="arrangement"]').focus();
+}
+
+/** The timeline a third of the window high, as it stands beside the canvas. */
+export async function lowerTimeline(page: Page): Promise<void> {
+    const grip = (await page.getByRole('button', { name: 'Timeline', exact: true }).boundingBox())!;
+    await page.mouse.move(grip.x + grip.width / 2, grip.y + grip.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(grip.x + grip.width / 2, page.viewportSize()!.height * 0.65, { steps: 12 });
+    // Held a moment before it is let go: a dock let go while it moves flies on, and shuts.
+    await page.waitForTimeout(120);
+    await page.mouse.up();
+    await dockAtRest(page);
 }
 
 /** The timeline away, so the whole canvas is free. */
@@ -224,6 +236,52 @@ export async function visibleSurface(page: Page): Promise<string | null> {
         const shown = [...document.querySelectorAll('[data-surface-root]')].findLast((element) => !element.hasAttribute('hidden') && !element.hasAttribute('inert'));
         return shown?.getAttribute('data-surface-root') ?? null;
     });
+}
+
+/** The clip one is inside of, once the flight into it is over. */
+export const insideClip = (page: Page) => page.locator('.piano-roll:not([inert])');
+
+/** Into a clip, by a double click on it unless `enter` goes another way, until everything is at rest. */
+export async function goInsideClip(page: Page, clip: Locator, enter = () => clip.dblclick({ position: { x: 28, y: 34 } })): Promise<Locator> {
+    await enter();
+    const inside = insideClip(page);
+    await expect(inside).toBeVisible();
+    await expect(inside.locator('.piano-roll-note[data-note-id]').first()).toBeVisible();
+    await inside.evaluate((element) => new Promise<void>((resolve) => {
+        let last = '';
+        let still = 0;
+        const look = () => {
+            const { x, y, width, height } = element.getBoundingClientRect();
+            const now = [x, y, width, height].map(Math.round).join();
+            still = now === last ? still + 1 : 0;
+            last = now;
+            if (still >= 5) resolve();
+            else requestAnimationFrame(look);
+        };
+        requestAnimationFrame(look);
+    }));
+    return inside;
+}
+
+/** The middle of a square of the grid inside a clip, in sight, with `free` pixels to its right that no note is on. */
+export async function emptySquare(inside: Locator, free = 60): Promise<{ x: number; y: number }> {
+    const place = await inside.evaluate((root, wide) => {
+        const view = root.closest('.arrangement-scroll')!.getBoundingClientRect();
+        const field = root.querySelector('.piano-roll__field')!.getBoundingClientRect();
+        const row = Number.parseFloat(root.closest('[data-track-id]')!.querySelector<HTMLElement>('.piano-key')!.style.height);
+        const notes = [...root.querySelectorAll('.piano-roll-note[data-note-id]')].map((note) => note.getBoundingClientRect());
+        const left = Math.max(field.left, document.querySelector('.arrangement-track__header')!.getBoundingClientRect().right) + 37;
+        const top = Math.max(field.top, view.top);
+        const bottom = Math.min(field.bottom, view.bottom);
+        for (let y = field.top + (Math.ceil((top - field.top) / row) + 1.5) * row; y < bottom - row; y += row) {
+            for (let x = left; x < Math.min(field.right, view.right) - wide; x += 12) {
+                if (!notes.some((note) => note.top < y + row / 2 && note.bottom > y - row / 2 && note.left < x + wide && note.right > x - 12)) return { x, y };
+            }
+        }
+        return null;
+    }, free);
+    if (!place) throw new Error('No empty square is in sight inside the clip');
+    return place;
 }
 
 /**

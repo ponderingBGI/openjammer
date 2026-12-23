@@ -55,6 +55,18 @@ describe('a note in the hand', () => {
         expect(chosen().noteIds).toEqual([]);
     });
 
+    it('takes the place of what it is put on, and what it only passed is whole', () => {
+        const from = on('g');
+        const onto = by(from, px(480 - 3840), 7 * rowHeight());
+        drag(noteElement('g'), from, [onto]);
+        expect(noteOf('g')).toMatchObject({ tick: 480, pitch: 48 });
+        expect(noteOf('c')).toMatchObject({ tick: 0, durTick: 480 });
+        undo();
+        expect(noteOf('c')!.durTick).toBe(960);
+        drag(noteElement('g'), on('g'), [onto, by(from, 0, 6 * rowHeight())]);
+        expect(noteOf('c')!.durTick).toBe(960);
+    });
+
     it('leaves a copy with Alt, and the copy is what is chosen', () => {
         const from = on('c');
         drag(noteElement('c'), from, [by(from, px(960))], { altKey: true });

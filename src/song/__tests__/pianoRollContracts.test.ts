@@ -115,6 +115,45 @@ describe('BC-33 velocity gestures', () => {
     });
 });
 
+describe('a key sounds once at a time', () => {
+    const line = (): ArrangementNote[] => [
+        { id: 'a', tick: 0, durTick: 400, pitch: 60 },
+        { id: 'b', tick: 1000, durTick: 400, pitch: 60 },
+        { id: 'c', tick: 2000, durTick: 400, pitch: 62 },
+    ];
+    const after = (notes: ArrangementNote[], edit: (arr: Arrangement) => { verbs: Parameters<typeof applyVerbs>[1] }) => {
+        const arr = arrangement(notes);
+        const { next, inverse } = applyVerbs(arr, edit(arr).verbs);
+        expect(notesOf(applyVerbs(next, inverse).next), 'one undo puts everything back').toEqual(notes);
+        return Object.fromEntries(notesOf(next).map(({ id, tick, durTick, pitch }) => [id, [tick, tick + durTick, pitch]]));
+    };
+
+    it('what a note is moved onto ends where it begins', () => {
+        expect(after(line(), (arr) => moveNotes(arr, ['b'], -800, 0))).toEqual({ a: [0, 200, 60], b: [200, 600, 60], c: [2000, 2400, 62] });
+    });
+
+    it('begins where it ends when it is moved over its start, and is gone when it is covered', () => {
+        expect(after(line(), (arr) => moveNotes(arr, ['c'], -1200, -2))).toEqual({ a: [0, 400, 60], b: [1200, 1400, 60], c: [800, 1200, 60] });
+        expect(after(line(), (arr) => moveNotes(arr, ['c'], -1000, -2))).toEqual({ a: [0, 400, 60], c: [1000, 1400, 60] });
+    });
+
+    it('goes for a copy, a longer note and another key as well', () => {
+        expect(after(line(), (arr) => copyNotes(arr, ['a'], 200, 0, () => 'copy'))).toMatchObject({ a: [0, 200, 60], copy: [200, 600, 60] });
+        expect(after(line(), (arr) => resizeNotes(arr, ['a'], 'end', { deltaTick: 800 }))).toMatchObject({ a: [0, 1200, 60], b: [1200, 1400, 60] });
+        expect(after([...line(), { id: 'd', tick: 100, durTick: 100, pitch: 61 }], (arr) => transposeNotes(arr, ['d'], -1))).toMatchObject({ a: [0, 100, 60], d: [100, 200, 60] });
+    });
+
+    it('two that meet when they are put on the grid stay two', () => {
+        expect(after([{ id: 'a', tick: 0, durTick: 500, pitch: 60 }, { id: 'b', tick: 510, durTick: 200, pitch: 60 }], (arr) => quantizeNotes(arr, ['a', 'b'], { startGrid: 240 }))).toEqual({ a: [0, 480, 60], b: [480, 680, 60] });
+    });
+
+    it('leaves alone what overlapped before and did not move', () => {
+        const notes: ArrangementNote[] = [{ id: 'a', tick: 0, durTick: 400, pitch: 60 }, { id: 'b', tick: 200, durTick: 400, pitch: 60 }];
+        expect(after(notes, (arr) => moveNotes(arr, ['a'], 0, 0))).toEqual({ a: [0, 400, 60], b: [200, 600, 60] });
+        expect(after(notes, (arr) => moveNotes(arr, ['a', 'b'], 100, 0))).toEqual({ a: [100, 500, 60], b: [300, 700, 60] });
+    });
+});
+
 describe('BC-34 erase and overlap policy', () => {
     it('truncates an existing same-pitch note by default and one inverse restores both side effects', () => {
         const arr = arrangement();

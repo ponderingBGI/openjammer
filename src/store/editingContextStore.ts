@@ -6,7 +6,6 @@ export type SnapMode = 'off' | 'magnetic';
 export type SnapTarget = 'grid' | 'other' | 'both';
 export type EditMode = 'slide' | 'ripple' | 'lock';
 export type ZoomFocus = 'mouse' | 'playhead' | 'center';
-export type NoteOverlapPolicy = 'relax' | 'reject' | 'replace' | 'truncate-existing' | 'truncate-addition' | 'extend';
 
 export interface StepEntryState {
     trackId: string | null;
@@ -158,7 +157,6 @@ interface EditingContextState {
     gridUnit: GridUnit;
     editMode: EditMode;
     drawVelocity: number;
-    overlapPolicy: NoteOverlapPolicy;
     stepEntry: StepEntryState;
     enteredTrackId: string | null;
     enteredClipId: string | null;
@@ -197,7 +195,6 @@ export const useEditingContextStore = create<EditingContextState>((set) => ({
     gridUnit: 'adaptive',
     editMode: 'slide',
     drawVelocity: 96,
-    overlapPolicy: 'truncate-existing',
     stepEntry: { trackId: null, positionTick: 0, length: '1/16', velocity: 96, channel: 1, octave: 4, pitch: 60 },
     enteredTrackId: null,
     enteredClipId: null,

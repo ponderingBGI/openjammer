@@ -140,8 +140,8 @@ export function PianoRoll({ arrangement, track, clip, source, pxPerTick, height,
         if (there?.id) return choose([there.id]);
         // On a kit a note is a hit, however long the square is.
         const durTick = drums ? Math.min(endTick - tick, ppq / 4) : endTick - tick;
-        const { drawVelocity, overlapPolicy } = useEditingContextStore.getState();
-        const result = drawNotes(song, clip.id, [{ tick: tick - shift, durTick: Math.max(1, Math.round(durTick)), pitch, vel: drawVelocity }], store().mintId, overlapPolicy);
+        const { drawVelocity } = useEditingContextStore.getState();
+        const result = drawNotes(song, clip.id, [{ tick: tick - shift, durTick: Math.max(1, Math.round(durTick)), pitch, vel: drawVelocity }], store().mintId);
         store().apply(result.verbs);
         choose(result.selectedNoteIds ?? []);
         soundBriefly(pitch, drawVelocity);
@@ -371,7 +371,7 @@ export function PianoRoll({ arrangement, track, clip, source, pxPerTick, height,
             const pitch = Math.max(0, Math.min(127, (octave + 1) * 12 + semitone));
             if (positionTick >= clipEnd) return;
             const song = store().arrangement!;
-            const result = drawNotes(song, clip.id, [{ tick: Math.round(positionTick - shift), durTick: Math.round(Math.min(cell, clipEnd - positionTick)), pitch, vel: velocity }], store().mintId, useEditingContextStore.getState().overlapPolicy);
+            const result = drawNotes(song, clip.id, [{ tick: Math.round(positionTick - shift), durTick: Math.round(Math.min(cell, clipEnd - positionTick)), pitch, vel: velocity }], store().mintId);
             store().apply(result.verbs);
             choose(result.selectedNoteIds ?? []);
             useEditingContextStore.getState().setStepEntry({ positionTick: positionTick + cell, pitch });
