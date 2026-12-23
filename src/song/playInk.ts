@@ -79,7 +79,7 @@ export function playSong(): void {
     const from = moved?.lies[0];
     const begin = from ?? placed;
     const soon = shown.filter(({ lies }) => comesTo(lies, begin)).flatMap(({ phrase, on, lies }) => {
-        const kept = keepPhrase(phrase, on, at);
+        const kept = keepPhrase(phrase, on, { at, choose: false });
         return phrase.take && lies[0] - begin < SOON_MS * phrase.ticksPerMs ? [kept] : [];
     });
     const play = () => useArrangementStore.getState().play(from);
@@ -94,7 +94,8 @@ export function followSong(): () => void {
         for (const { phrase, on, lies } of shownInk(now)) {
             if (!which(phrase) || !comesTo(lies, tick)) continue;
             // What is held so near to the loop's end is held to it.
-            void keepPhrase(phrase, on, end !== undefined && phrase.along ? phrase.startedAt + (end - phrase.startTick) / phrase.ticksPerMs : now);
+            const at = end !== undefined && phrase.along ? phrase.startedAt + (end - phrase.startTick) / phrase.ticksPerMs : now;
+            void keepPhrase(phrase, on, { at, choose: false });
         }
     };
     // What a microphone still hears is kept once it is over, which a loop's end makes it.

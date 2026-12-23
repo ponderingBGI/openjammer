@@ -205,6 +205,26 @@ describe('keymap arbiter', () => {
         parent.remove();
     });
 
+    it('keys about the song answer from the canvas while the timeline is in sight, after the canvas\' own', () => {
+        const loop = vi.fn(() => true);
+        const split = vi.fn(() => true);
+        const canvas = vi.fn(() => false);
+        registerBindingSet({ id: 'canvas', scope: 'surface', surface: 'canvas', entries: [{ actionId: 'arrangement.loop', defaultBinding: { key: 'l' }, run: canvas }] });
+        registerBindingSet({ id: 'timeline', scope: 'surface', surface: 'arrangement', entries: [
+            { actionId: 'arrangement.loop', defaultBinding: { key: 'l' }, fromCanvas: true, run: loop },
+            { actionId: 'arrangement.split', defaultBinding: { key: 's' }, run: split },
+        ] });
+        useUiViewStore.setState({ dockOpen: true });
+        expect(resolveKeydown(key('l'))).toBe(true);
+        expect(canvas).toHaveBeenCalledOnce();
+        expect(loop).toHaveBeenCalledOnce();
+        expect(resolveKeydown(key('s'))).toBe(false);
+        expect(split).not.toHaveBeenCalled();
+        useUiViewStore.setState({ dockOpen: false });
+        expect(resolveKeydown(key('l'))).toBe(false);
+        expect(loop).toHaveBeenCalledOnce();
+    });
+
     it('Tab opens and closes the timeline every time, from wherever the hands are', () => {
         const run = vi.fn(() => true);
         registerBindingSet({ id: 'global', scope: 'global', entries: [{ actionId: 'view.toggleArrangement', run }] });

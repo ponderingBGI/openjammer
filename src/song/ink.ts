@@ -337,7 +337,7 @@ export function phraseEdit(arrangement: Arrangement, trackId: string, phrase: Ph
 }
 
 /** Keep what a microphone heard: a sound of the song, on the microphone's own track. */
-async function keepSound(phrase: Phrase, take: Take, on: string | OpenLane | undefined): Promise<void> {
+async function keepSound(phrase: Phrase, take: Take, on: string | OpenLane | undefined, choose: boolean): Promise<void> {
     const { turned, setKept } = useInk.getState();
     // Pressed while it still sounds, it is kept as far as it goes, and what comes now is the next.
     take.stop();
@@ -353,17 +353,24 @@ async function keepSound(phrase: Phrase, take: Take, on: string | OpenLane | und
     }, from, [{ file, name, lead: take.lead, layer: track ? heardLayer(track, from, to) : 0 }]);
     if (clipIds.length) {
         setKept(phrase.id, true, { made: clipIds, lies: [from, to] });
-        chooseKept(phrase, clipIds);
+        if (choose) chooseKept(phrase, clipIds);
         return;
     }
     turned(phrase.id, { keeping: false });
     if (problems.length) useArrangementStore.setState({ transportError: problems.join('; ') });
 }
 
-/** Keep a phrase, its held notes until `at`: its ink dries into its track, which an instrument that has none gets with it. A sound takes a moment. */
-export async function keepPhrase(phrase: Phrase, on: string | OpenLane | undefined, at = performance.now()): Promise<void> {
+interface Keeping {
+    /** Its held notes end then. */
+    at?: number;
+    /** It is chosen, as when a hand kept it. */
+    choose?: boolean;
+}
+
+/** Keep a phrase: its ink dries into its track, which an instrument that has none gets with it. A sound takes a moment. */
+export async function keepPhrase(phrase: Phrase, on: string | OpenLane | undefined, { at = performance.now(), choose = true }: Keeping = {}): Promise<void> {
     if (phrase.keeping) return;
-    if (phrase.take) return keepSound(phrase, phrase.take, on);
+    if (phrase.take) return keepSound(phrase, phrase.take, on, choose);
     const { mintId } = useArrangementStore.getState();
     const { song, trackId, verbs } = laneTrack(on, mintId);
     const { ticksPerBar } = timebase(song);
@@ -372,10 +379,10 @@ export async function keepPhrase(phrase: Phrase, on: string | OpenLane | undefin
     const lies = phraseLies(phrase, song.tracks.find((track) => (track.id ?? track.ref) === trackId), ticksPerBar, at);
     useArrangementStore.getState().apply([{ kind: 'compound', verbs: [...verbs, ...made.verbs] }]);
     useInk.getState().setKept(phrase.id, true, { made: made.selectedNoteIds, lies });
-    chooseKept(phrase, made.selectedClipIds);
+    if (choose) chooseKept(phrase, made.selectedClipIds);
 }
 
-/** What was kept is chosen, so that the next word or key is about it: again, in time, louder. Inside a clip the clip is open already. */
+/** What a hand kept is chosen, so that the next word or key is about it: again, in time, louder. Inside a clip the clip is open already. */
 function chooseKept(phrase: Phrase, clipIds: readonly string[] = []): void {
     if (!phrase.inside && clipIds.length) useEditingContextStore.getState().setSelection('arrangement', { clipIds: [...clipIds] });
 }
