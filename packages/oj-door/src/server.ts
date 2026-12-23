@@ -22,17 +22,17 @@ const OPEN: Tool = {
 };
 
 /** What the agents call themselves, where that is not what the person calls them. */
-const NAMES: Record<string, string> = {
-    'claude-ai': 'Claude',
-    'claude-code': 'Claude Code',
-    'codex-mcp-client': 'Codex',
-    'cursor-vscode': 'Cursor',
-};
+const NAMES = new Map([
+    ['claude-ai', 'Claude'],
+    ['claude-code', 'Claude Code'],
+    ['codex-mcp-client', 'Codex'],
+    ['cursor-vscode', 'Cursor'],
+]);
 
 /** The agent's name as the person knows it. */
 export function agentName(client: { name?: string; title?: string } | undefined): string {
     const name = client?.name ?? '';
-    return client?.title || NAMES[name] || (name.startsWith('local-agent-mode') ? 'Claude' : name) || 'An agent';
+    return client?.title || NAMES.get(name) || (name.startsWith('local-agent-mode') ? 'Claude' : name) || 'An agent';
 }
 
 function asTool({ name, description, parameters, reads }: AskTool): Tool {

@@ -1,8 +1,19 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { DOOR_PORTS } from '../doorWire';
+import { DOOR_PORTS, greetingText } from '../doorWire';
 
 const runAskTool = vi.hoisted(() => vi.fn());
 vi.mock('../ask/runTool', () => ({ runAskTool }));
+
+type Sign = (greeting: Parameters<typeof greetingText>[0]) => Promise<{ key: string; signature: string }>;
+
+/** A key as a door holds one, and how it signs a greeting. */
+async function holdKey(): Promise<Sign> {
+    const algorithm = { name: 'ECDSA', namedCurve: 'P-256', hash: 'SHA-256' };
+    const { privateKey, publicKey } = await crypto.subtle.generateKey(algorithm, true, ['sign', 'verify']);
+    const base64 = (bytes: ArrayBuffer) => btoa(String.fromCharCode(...new Uint8Array(bytes)));
+    const key = base64(await crypto.subtle.exportKey('spki', publicKey));
+    return async (greeting) => ({ key, signature: base64(await crypto.subtle.sign(algorithm, privateKey, new TextEncoder().encode(greetingText(greeting)))) });
+}
 
 /** The program of an agent, as far as a page can tell. */
 class FakeSocket {
@@ -33,10 +44,11 @@ class FakeSocket {
         this.readyState = 3;
         this.onclose?.();
     }
-    greet(name = 'Claude', run = 'run-1') {
+    async greet(name = 'Claude', run = 'run-1', proof?: Sign) {
         this.readyState = 1;
         this.onopen?.();
-        this.hear({ door: 1, run, agent: { name } });
+        this.hear({ door: 1, run, agent: { name }, proof: await proof?.({ port: this.port, nonce: this.sent[0]!.nonce as string, run, name }) });
+        await settle();
     }
     hear(frame: object) {
         this.onmessage?.({ data: JSON.stringify(frame) });
@@ -81,7 +93,7 @@ describe('the page and an outside agent', () => {
         expect(door.useDoor.getState().state).toBe('looking');
         for (const socket of FakeSocket.all.slice(1)) socket.fail();
         const agent = at(47800);
-        agent.greet();
+        await agent.greet();
         expect(agent.sent[0]).toMatchObject({ hello: 'openjammer', version: 1 });
         expect(door.useDoor.getState()).toMatchObject({ state: 'asking', asking: { port: 47800, name: 'Claude' }, agents: [] });
 
@@ -106,7 +118,7 @@ describe('the page and an outside agent', () => {
         await settle();
         expect(FakeSocket.all.map((socket) => socket.port)).toEqual([47803]);
         expect(window.location.href).toMatch(/\/\?core=web$/);
-        at(47803).greet();
+        await at(47803).greet();
         expect(door.useDoor.getState().state).toBe('asking');
     });
 
@@ -155,14 +167,18 @@ describe('the page and an outside agent', () => {
     });
 
     it('lets an agent in by itself after "always", and asks about any other only when it knocks', async () => {
-        localStorage.setItem('openjammer.agents.always', '["Claude"]');
-        door.startDoor();
+        const key = await holdKey();
+        door.lookForAgents();
         await settle();
-        at(47800).greet('Claude', 'run-9');
-        at(47801).greet('Codex', 'run-5');
-        expect(door.useDoor.getState()).toMatchObject({ state: 'open', asking: null, agents: [{ name: 'Claude' }] });
+        await at(47800).greet('Claude', 'run-1', key);
+        await vi.waitFor(() => expect(door.useDoor.getState().state).toBe('asking'));
+        door.letIn(true);
+        await openAgain();
+        await at(47800).greet('Claude', 'run-9', key);
+        await at(47801).greet('Codex', 'run-5', key);
+        await vi.waitFor(() => expect(door.useDoor.getState()).toMatchObject({ state: 'open', asking: null, agents: [{ name: 'Claude' }] }));
         at(47801).hear({ knock: true });
-        expect(door.useDoor.getState()).toMatchObject({ state: 'asking', asking: { name: 'Codex' } });
+        await vi.waitFor(() => expect(door.useDoor.getState()).toMatchObject({ state: 'asking', asking: { name: 'Codex' } }));
         door.turnAway();
         expect(at(47801).closedWith).toBe(4001);
         expect(door.useDoor.getState().state).toBe('open');
@@ -172,12 +188,46 @@ describe('the page and an outside agent', () => {
     });
 
     it('knows the door again after a reload, but not one that started anew', async () => {
-        sessionStorage.setItem('openjammer.agents.tab', '["run-1"]');
-        door.startDoor();
+        const key = await holdKey();
+        door.lookForAgents();
         await settle();
-        at(47800).greet('Claude', 'run-1');
-        at(47801).greet('Claude', 'run-2');
-        expect(door.useDoor.getState().agents).toEqual([{ port: 47800, name: 'Claude' }]);
+        await at(47800).greet('Claude', 'run-1', key);
+        await vi.waitFor(() => expect(door.useDoor.getState().state).toBe('asking'));
+        door.letIn(false);
+        await openAgain();
+        await at(47801).greet('Claude', 'run-2', key);
+        await at(47800).greet('Claude', 'run-1', key);
+        await vi.waitFor(() => expect(door.useDoor.getState().state).toBe('open'));
+        at(47801).hear({ knock: true });
+        await vi.waitFor(() => expect(door.useDoor.getState()).toMatchObject({ state: 'asking', agents: [{ port: 47800, name: 'Claude' }] }));
+    });
+
+    it('asks about a program that only says it is an agent it knows', async () => {
+        const key = await holdKey();
+        const other = await holdKey();
+        door.lookForAgents();
+        await settle();
+        await at(47800).greet('Claude', 'run-1', key);
+        await vi.waitFor(() => expect(door.useDoor.getState().state).toBe('asking'));
+        door.letIn(true);
+        const impostors: [string, Sign | undefined][] = [
+            ['no proof', undefined],
+            ['a key of its own', other],
+            ['the right key, signed with its own', async (greeting) => ({ ...(await other(greeting)), key: (await key(greeting)).key })],
+            ['what the real one signed for its own port', (greeting) => key({ ...greeting, port: 47800 })],
+            ['what the real one signed before', (greeting) => key({ ...greeting, nonce: 'an old one' })],
+        ];
+        for (const [what, proof] of impostors) {
+            await openAgain();
+            await at(47801).greet('Claude', 'run-1', proof);
+            at(47801).hear({ knock: true });
+            await vi.waitFor(() => expect(door.useDoor.getState(), what).toMatchObject({ state: 'asking', agents: [] }));
+        }
+    });
+
+    it('remembers no agent that proves nothing', async () => {
+        await letIn(true);
+        expect(localStorage.length + sessionStorage.length).toBe(0);
     });
 
     it('is quiet while nobody looks at the page', async () => {
@@ -205,11 +255,22 @@ describe('the page and an outside agent', () => {
         expect(FakeSocket.all).toEqual([]);
     });
 
+    /** The page, loaded anew: it has only what the browser kept. */
+    async function openAgain(): Promise<void> {
+        vi.clearAllTimers();
+        vi.resetModules();
+        FakeSocket.all = [];
+        door = await import('../door');
+        door.startDoor();
+        await settle();
+        expect(FakeSocket.all.map((socket) => socket.port)).toEqual(DOOR_PORTS);
+    }
+
     async function letIn(always = false): Promise<FakeSocket> {
         door.lookForAgents();
         await settle();
         for (const socket of FakeSocket.all.slice(1)) socket.fail();
-        at(47800).greet();
+        await at(47800).greet();
         door.letIn(always);
         return at(47800);
     }

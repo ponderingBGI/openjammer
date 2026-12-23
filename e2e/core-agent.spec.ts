@@ -44,7 +44,7 @@ test.beforeEach(async ({ baseURL }) => {
         new StdioClientTransport({
             command: process.execPath,
             args: [join(dir, 'package', 'openjammer-agent.mjs')],
-            env: { PATH: `${dir}${delimiter}${process.env.PATH}`, OPENJAMMER_URL: `${baseURL}/?core=web` },
+            env: { PATH: `${dir}${delimiter}${process.env.PATH}`, OPENJAMMER_URL: `${baseURL}/?core=web`, HOME: dir },
         }),
     );
 });

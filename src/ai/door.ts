@@ -14,7 +14,7 @@ import { create } from 'zustand';
 import { isDesktopCore } from '../core/coreSwitch';
 import { runAskTool } from './ask/runTool';
 import { ASK_TOOLS } from './ask/toolbox';
-import { DOOR_PORTS, DOOR_VERSION, readFrame, TURNED_AWAY, type FromPage } from './doorWire';
+import { DOOR_PORTS, DOOR_VERSION, greetingText, readFrame, TURNED_AWAY, type FromPage, type Greeting } from './doorWire';
 
 export interface DoorAgent {
     port: number;
@@ -46,9 +46,9 @@ export interface DoorWork {
 
 export const useDoor = create<DoorState>(() => ({ state: 'off', agents: [], asking: null, blocked: false, elsewhere: false }));
 
-/** The names of the agents that need not ask again. A name is no secret, and it is no proof either: what it saves is a question. */
+/** The agents that need not ask again: name and key, since any program on this computer can use a name. */
 const ALWAYS = 'openjammer.agents.always';
-/** The doors let in from this tab, so a reload does not ask again. */
+/** The doors let in from this tab, run and key, so a reload does not ask again. */
 const THIS_TAB = 'openjammer.agents.tab';
 const FIRST_WAIT_MS = 2_000;
 const LONGEST_WAIT_MS = 30_000;
@@ -57,8 +57,14 @@ const HAND_OVER_MS = 400;
 
 interface Link extends DoorAgent {
     socket: WebSocket;
+    /** Sent with hello, for the door to sign. */
+    nonce: string;
+    /** The door answered hello, once; what it said may still be checked. */
+    greeted: boolean;
     /** Empty until the door said who it is. */
     run: string;
+    /** The key the door proved to hold; empty when it proved none, and then nothing about it is remembered. */
+    key: string;
     in: boolean;
     /** The person is to be asked about it. */
     ask: boolean;
@@ -177,7 +183,7 @@ export function letIn(always: boolean): void {
     const link = askedAbout();
     if (!link) return;
     if (always) {
-        remember(localStorage, ALWAYS, link.name);
+        remember(localStorage, ALWAYS, link, link.name);
         look(DOOR_PORTS);
     }
     answered();
@@ -203,7 +209,7 @@ function answered(): void {
 export function stop(port?: number): void {
     const ended = [...links.values()].filter((link) => port === undefined || link.port === port);
     for (const link of ended) {
-        write(localStorage, ALWAYS, remembered(localStorage, ALWAYS).filter((name) => name !== link.name));
+        forget(localStorage, ALWAYS, link, link.name);
         sendAway(link);
     }
     if (port === undefined) {
@@ -217,20 +223,20 @@ export function stop(port?: number): void {
 
 function sendAway(link: Link): void {
     away.add(link.port);
-    write(sessionStorage, THIS_TAB, remembered(sessionStorage, THIS_TAB).filter((run) => run !== link.run));
+    forget(sessionStorage, THIS_TAB, link, link.run);
     links.delete(link.port);
     link.in = false;
     link.socket.close(TURNED_AWAY, 'the person said no');
 }
 
 function askedAbout(): Link | undefined {
-    return [...links.values()].find((link) => link.ask && !link.in);
+    return [...links.values()].find((link) => link.ask && link.run && !link.in);
 }
 
 function admit(link: Link): void {
     link.in = true;
     link.ask = false;
-    remember(sessionStorage, THIS_TAB, link.run);
+    remember(sessionStorage, THIS_TAB, link, link.run);
     send(link, { in: true });
     publish();
 }
@@ -268,12 +274,14 @@ async function isBlocked(): Promise<boolean> {
 
 function connect(port: number): void {
     const socket = new WebSocket(`ws://127.0.0.1:${port}`);
-    const link: Link = { port, name: '', run: '', socket, in: false, ask: false, calls: Promise.resolve(), dropped: new Set() };
+    const nonce = Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) => byte.toString(16).padStart(2, '0')).join('');
+    const link: Link = { port, name: '', socket, nonce, greeted: false, run: '', key: '', in: false, ask: false, calls: Promise.resolve(), dropped: new Set() };
     links.set(port, link);
     socket.onopen = () =>
         send(link, {
             hello: 'openjammer',
             version: DOOR_VERSION,
+            nonce,
             page: { title: document.title, desktop: isDesktopCore(window.location) },
             tools: ASK_TOOLS,
         });
@@ -288,16 +296,11 @@ function connect(port: number): void {
 
 function hear(link: Link, frame: Record<string, unknown> | null): void {
     if (!frame || links.get(link.port) !== link) return;
-    if (!link.run) {
+    if (!link.greeted) {
         const name = (frame.agent as { name?: unknown } | undefined)?.name;
         if (typeof frame.run !== 'string' || !frame.run || typeof name !== 'string') return;
-        link.run = frame.run;
-        link.name = name.replace(/\p{C}/gu, '').trim().slice(0, 40) || 'An agent';
-        if (remembered(sessionStorage, THIS_TAB).includes(link.run) || remembered(localStorage, ALWAYS).includes(link.name)) admit(link);
-        else {
-            link.ask = wanted.has(link.port);
-            publish();
-        }
+        link.greeted = true;
+        void meet(link, { port: link.port, nonce: link.nonce, run: frame.run, name }, frame.proof);
     } else if (frame.knock === true) {
         if (!link.in) link.ask = true;
         publish();
@@ -311,6 +314,33 @@ function hear(link: Link, frame: Record<string, unknown> | null): void {
             if (!link.in || link.dropped.delete(id)) return;
             send(link, { id, ...(await runForAgent(link.name, tool, args)) });
         });
+    }
+}
+
+async function meet(link: Link, greeting: Greeting, proof: unknown): Promise<void> {
+    const key = await provenKey(greeting, proof);
+    if (links.get(link.port) !== link) return;
+    link.key = key;
+    link.run = greeting.run;
+    link.name = greeting.name.replace(/\p{C}/gu, '').trim().slice(0, 40) || 'An agent';
+    if (isRemembered(sessionStorage, THIS_TAB, link, link.run) || isRemembered(localStorage, ALWAYS, link, link.name)) admit(link);
+    else {
+        link.ask ||= wanted.has(link.port);
+        publish();
+    }
+}
+
+/** The public key whose holder signed this greeting, or '' for none. */
+async function provenKey(greeting: Greeting, proof: unknown): Promise<string> {
+    const { key, signature } = (proof ?? {}) as { key?: unknown; signature?: unknown };
+    if (typeof key !== 'string' || typeof signature !== 'string') return '';
+    try {
+        const bytes = (base64: string) => Uint8Array.from(atob(base64), (char) => char.charCodeAt(0));
+        const algorithm = { name: 'ECDSA', namedCurve: 'P-256', hash: 'SHA-256' };
+        const held = await crypto.subtle.importKey('spki', bytes(key), algorithm, false, ['verify']);
+        return (await crypto.subtle.verify(algorithm, held, bytes(signature), new TextEncoder().encode(greetingText(greeting)))) ? key : '';
+    } catch {
+        return '';
     }
 }
 
@@ -347,8 +377,19 @@ function remembered(storage: Storage, key: string): string[] {
     }
 }
 
-function remember(storage: Storage, key: string, word: string): void {
-    write(storage, key, [...new Set([...remembered(storage, key), word])].slice(-20));
+/** `what` of the agent, its name or its run, counts only together with the key it proved to hold. */
+const word = (link: Link, what: string) => `${link.key} ${what}`;
+
+function isRemembered(storage: Storage, list: string, link: Link, what: string): boolean {
+    return !!link.key && remembered(storage, list).includes(word(link, what));
+}
+
+function remember(storage: Storage, list: string, link: Link, what: string): void {
+    if (link.key) write(storage, list, [...new Set([...remembered(storage, list), word(link, what)])].slice(-20));
+}
+
+function forget(storage: Storage, list: string, link: Link, what: string): void {
+    write(storage, list, remembered(storage, list).filter((kept) => kept !== word(link, what)));
 }
 
 function write(storage: Storage, key: string, words: string[]): void {

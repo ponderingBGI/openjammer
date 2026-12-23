@@ -20,8 +20,8 @@ export const DOOR_VERSION = 1;
 export const TURNED_AWAY = 4001;
 
 export type FromPage =
-    /** First. `tools` is what this page can do, which may be newer than the door the person once installed. */
-    | { hello: 'openjammer'; version: number; page: { title: string; desktop: boolean }; tools: readonly AskTool[] }
+    /** First. `tools` is what this page can do, which may be newer than the door the person once installed. `nonce` is new for each connection. */
+    | { hello: 'openjammer'; version: number; nonce: string; page: { title: string; desktop: boolean }; tools: readonly AskTool[] }
     /** The person let the agent in. */
     | { in: true }
     /** The person came to this page: of several, it is the one the agent works on. */
@@ -29,13 +29,25 @@ export type FromPage =
     | { id: number; ok: boolean; text: string };
 
 export type FromDoor =
-    /** The answer to hello. `run` is new each time a door starts, so a page knows it again after a reload. */
-    | { door: number; run: string; agent: { name: string } }
+    /** The answer to hello. `run` is new each time a door starts, so a page knows it again after a reload. `proof` signs `greetingText`. */
+    | { door: number; run: string; agent: { name: string }; proof: { key: string; signature: string } }
     /** The agent wants to do something and is not let in yet: ask the person. */
     | { knock: true }
     | { id: number; tool: string; args: Record<string, unknown> }
     /** The agent no longer waits for this call: do not start it. */
     | { drop: number };
+
+export interface Greeting {
+    port: number;
+    nonce: string;
+    run: string;
+    name: string;
+}
+
+/** What a door signs: only the one that holds the key, at this port, for this connection, can. */
+export function greetingText({ port, nonce, run, name }: Greeting): string {
+    return JSON.stringify(['openjammer agent', port, nonce, run, name]);
+}
 
 /** One frame as an object, or null for anything else. */
 export function readFrame(data: unknown): Record<string, unknown> | null {

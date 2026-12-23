@@ -1,8 +1,13 @@
+import { createPublicKey, generateKeyPairSync, verify } from 'node:crypto';
+import { mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Client, InMemoryTransport } from '@modelcontextprotocol/client';
 import { WebSocket } from 'ws';
 import { ASK_TOOLS } from '../../../../src/ai/ask/toolbox';
-import { TURNED_AWAY } from '../../../../src/ai/doorWire';
+import { greetingText, TURNED_AWAY } from '../../../../src/ai/doorWire';
+import { doorKey, prove } from '../key';
 import { pageUrl } from '../openPage';
 import { isLoopbackHost, isOurs, Pages } from '../pages';
 import { agentName, doorServer } from '../server';
@@ -33,15 +38,37 @@ interface FakePage {
     say(frame: object): void;
 }
 
-const hello = { hello: 'openjammer', version: 1, page: { title: 'Openjammer', desktop: false }, tools: ASK_TOOLS };
+const hello = { hello: 'openjammer', version: 1, nonce: 'n1', page: { title: 'Openjammer', desktop: false }, tools: ASK_TOOLS };
+
+describe('the key', () => {
+    let dir: string;
+    beforeEach(() => (dir = mkdtempSync(join(tmpdir(), 'oj-key-'))));
+    afterEach(() => rmSync(dir, { recursive: true, force: true }));
+
+    const greeting = { port: 47800, nonce: 'n1', run: 'r1', name: 'Claude' };
+
+    it('is made once, for this person\'s account only, and then kept', () => {
+        const file = join(dir, 'new', 'door-key.pem');
+        const { key } = prove(doorKey(file), greeting);
+        if (process.platform !== 'win32') expect(statSync(file).mode & 0o777).toBe(0o600);
+        expect(prove(doorKey(file), greeting).key).toBe(key);
+    });
+
+    it('is new each time where it cannot be kept', () => {
+        vi.spyOn(console, 'error').mockImplementationOnce(() => {});
+        writeFileSync(join(dir, 'file'), '');
+        expect(doorKey(join(dir, 'file', 'door-key.pem')).asymmetricKeyType).toBe('ec');
+    });
+});
 
 describe('the door', () => {
     let pages: Pages;
     let sockets: WebSocket[];
+    const key = generateKeyPairSync('ec', { namedCurve: 'P-256' }).privateKey;
 
     beforeEach(async () => {
         sockets = [];
-        pages = new Pages(Promise.resolve('Claude'));
+        pages = new Pages(Promise.resolve('Claude'), key);
         await pages.listen([0]);
     });
     afterEach(() => {
@@ -84,6 +111,16 @@ describe('the door', () => {
         expect(await status(dial())).toBe(101);
         expect(await status(dial({}, 'https://evil.example'))).toBe(403);
         expect(await status(dial({ host: 'evil.example' }))).toBe(403);
+    });
+
+    it('signs its greeting for this port and this connection', async () => {
+        const { heard } = await open();
+        const { run, proof } = heard[0] as { run: string; proof: { key: string; signature: string } };
+        const holder = createPublicKey({ key: Buffer.from(proof.key, 'base64'), format: 'der', type: 'spki' });
+        const signed = (nonce: string) =>
+            verify('sha256', Buffer.from(greetingText({ port: pages.port, nonce, run, name: 'Claude' })), { key: holder, dsaEncoding: 'ieee-p1363' }, Buffer.from(proof.signature, 'base64'));
+        expect(signed('n1')).toBe(true);
+        expect(signed('n2')).toBe(false);
     });
 
     it('says what to do when no page is there', async () => {
@@ -217,6 +254,20 @@ describe('the door', () => {
             await vi.waitFor(() => expect(changed).toHaveBeenCalledTimes(1));
             expect((await client.listTools()).tools.map((tool) => tool.name)).toEqual(['sing', 'open']);
         });
+
+        it('has the tools of the page its calls go to', async () => {
+            const names = async () => (await client.listTools()).tools.map((tool) => tool.name);
+            const sing = { name: 'sing', description: 'Sing.', parameters: { type: 'object', properties: {}, additionalProperties: false } };
+            const first = await openAndIn();
+            const second = await open({ ...hello, tools: [sing] });
+            expect(await names()).toContain('look');
+            second.say({ in: true });
+            await vi.waitFor(async () => expect(await names()).toEqual(['sing', 'open']));
+            first.say({ focus: true });
+            await vi.waitFor(async () => expect(await names()).toContain('look'));
+            first.socket.close();
+            await vi.waitFor(async () => expect(await names()).toEqual(['sing', 'open']));
+        });
     });
 });
 
@@ -226,6 +277,7 @@ describe('names and addresses', () => {
         expect(agentName({ name: 'local-agent-mode-Openjammer' })).toBe('Claude');
         expect(agentName({ name: 'x', title: 'My agent' })).toBe('My agent');
         expect(agentName({ name: 'x' })).toBe('x');
+        expect(agentName({ name: 'constructor' })).toBe('constructor');
         expect(agentName(undefined)).toBe('An agent');
     });
 

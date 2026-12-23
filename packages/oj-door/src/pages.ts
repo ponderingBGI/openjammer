@@ -5,11 +5,12 @@
  * last. What the two say is in `src/ai/doorWire.ts`.
  */
 
-import { randomUUID } from 'node:crypto';
+import { randomUUID, type KeyObject } from 'node:crypto';
 import { createServer, type IncomingMessage, type Server } from 'node:http';
 import { WebSocketServer, type WebSocket } from 'ws';
 import type { AskTool } from '../../../src/ai/ask/toolbox';
 import { DOOR_PORTS, DOOR_VERSION, readFrame, TURNED_AWAY, type FromDoor } from '../../../src/ai/doorWire';
+import { prove } from './key';
 
 export interface Answer {
     ok: boolean;
@@ -37,6 +38,8 @@ const say = {
 interface Page {
     socket: WebSocket;
     in: boolean;
+    /** What it can do; null when it did not say so in a way that can be read. */
+    tools: AskTool[] | null;
 }
 
 interface Call {
@@ -68,7 +71,7 @@ export function isLoopbackHost(host: string | undefined): boolean {
 export class Pages {
     /** Where the door listens; 0 when no port was free. */
     port = 0;
-    /** Called when a page brings tools other than the ones known so far. */
+    /** Called with the tools of the page that the calls go to, whenever that may be another one. */
     onTools: (tools: AskTool[]) => void = () => {};
 
     /** The page the person used last comes last. */
@@ -80,11 +83,13 @@ export class Pages {
     #run = randomUUID();
     #name: Promise<string>;
     #server: Server | undefined;
+    #key: KeyObject;
     #extraOrigin: string | undefined;
 
     /** `name` is the agent's, once it is known: a page is not answered before that. */
-    constructor(name: Promise<string>, extraOrigin?: string) {
+    constructor(name: Promise<string>, key: KeyObject, extraOrigin?: string) {
         this.#name = name;
+        this.#key = key;
         this.#extraOrigin = extraOrigin;
     }
 
@@ -122,6 +127,11 @@ export class Pages {
         return this.#pages.some((page) => page.in);
     }
 
+    /** The page the calls go to, or will once the person lets the agent in. */
+    get #target(): Page | undefined {
+        return this.#pages.findLast((page) => page.in) ?? this.#pages.at(-1);
+    }
+
     /** Whether a page is there, let in or not. */
     get isThere(): boolean {
         return this.#pages.length > 0;
@@ -149,7 +159,7 @@ export class Pages {
             const not = await this.letIn(signal);
             if (not) return not;
         }
-        const page = this.#pages.findLast((one) => one.in)!;
+        const page = this.#target!;
         const id = this.#nextCall++;
         return new Promise((resolve) => {
             const giveUp = (text: string) => {
@@ -186,6 +196,8 @@ export class Pages {
     }
 
     #changed(): void {
+        const tools = this.#target?.tools;
+        if (tools) this.onTools(tools);
         for (const over of [...this.#waiting]) over();
     }
 
@@ -197,8 +209,8 @@ export class Pages {
             if (!frame) return;
             if (page) this.#hear(page, frame);
             else if (frame.hello === 'openjammer') {
-                page = { socket, in: false };
-                void this.#meet(page, frame.tools);
+                page = { socket, in: false, tools: readTools(frame.tools) };
+                void this.#meet(page, String(frame.nonce));
             }
         });
         socket.on('close', (code) => {
@@ -211,14 +223,13 @@ export class Pages {
         });
     }
 
-    async #meet(page: Page, tools: unknown): Promise<void> {
+    async #meet(page: Page, nonce: string): Promise<void> {
         const name = await this.#name;
         if (page.socket.readyState !== page.socket.OPEN) return;
-        const known = readTools(tools);
-        if (known) this.onTools(known);
         this.#turnedAway = false;
         this.#pages.push(page);
-        send(page, { door: DOOR_VERSION, run: this.#run, agent: { name } });
+        const run = this.#run;
+        send(page, { door: DOOR_VERSION, run, agent: { name }, proof: prove(this.#key, { port: this.port, nonce, run, name }) });
         this.#changed();
     }
 
@@ -226,7 +237,6 @@ export class Pages {
         if (frame.in === true) {
             page.in = true;
             this.#use(page);
-            this.#changed();
         } else if (frame.focus === true) this.#use(page);
         else if (typeof frame.id === 'number') {
             const call = this.#calls.get(frame.id);
@@ -237,6 +247,7 @@ export class Pages {
     /** The person is at this page now. */
     #use(page: Page): void {
         if (this.#pages.includes(page)) this.#pages = [...this.#pages.filter((one) => one !== page), page];
+        this.#changed();
     }
 }
 
