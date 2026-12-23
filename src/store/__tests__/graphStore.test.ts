@@ -47,13 +47,18 @@ describe('choosing', () => {
         expect(history().entries).toHaveLength(0);
     });
 
-    it('takes with a box what lies wholly in it, dragged either way, at the level shown', () => {
+    it('takes with a box what it touches, by the size it is drawn at, dragged either way, at the level shown', () => {
         const { width, height } = getNodeDimensions(shown('fx'));
         store().selectNodesInRect({ x: -1, y: -1, width: width + 2, height: height + 2 });
         expect(chosen()).toEqual(['fx']);
         store().selectNodesInRect({ x: width + 1, y: height + 1, width: -width - 2, height: -height - 2 });
         expect(chosen()).toEqual(['fx']);
-        store().selectNodesInRect({ x: -1, y: -1, width: width - 2, height: height + 2 });
+        store().selectNodesInRect({ x: -20, y: -20, width: 30, height: 30 });
+        expect(chosen()).toEqual(['fx']);
+        store().selectNodesInRect({ x: -20, y: -20, width: 10, height: 10 });
+        expect(chosen()).toEqual([]);
+        // A resting card is smaller than what an open one is thought to take.
+        store().selectNodesInRect({ x: 20, y: 60, width: 5, height: 5 }, () => ({ width: 50, height: 50 }));
         expect(chosen()).toEqual([]);
         useCanvasNavigationStore.setState({ currentViewNodeId: 'group' });
         store().selectNodesInRect({ x: 90, y: 90, width: 1000, height: 1000 });

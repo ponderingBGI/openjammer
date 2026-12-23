@@ -1,5 +1,5 @@
 kind note.sing
 in  audio     stream
 in  level     value default=0.01 min=0.0005 max=0.5
-in  transpose value default=0 min=-48 max=48 unit=semitones
+in  transpose value default=0 min=-48 max=48 unit=semitones step=1
 out notes     event note
