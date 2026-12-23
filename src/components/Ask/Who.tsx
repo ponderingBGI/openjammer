@@ -4,7 +4,7 @@ import { Button, dismissHint, Hint } from '@openjammer/oj-ui';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { accountFrom, SERVICE_NAMES, signIn, signInAtOpenRouter, signOut, useAccount } from '../../ai/ask/account';
 import { lookForAgents, stop, useDoor } from '../../ai/door';
-import { isTauri, openExternal } from '../../ai/tauri';
+import { getInvoke, isTauri, openExternal } from '../../ai/tauri';
 import { useAskStore } from '../../store/askStore';
 import { Strand } from './Strand';
 
@@ -133,22 +133,34 @@ export function Who({ onDone }: { onDone: () => void }) {
     );
 }
 
-/** The desktop app has the program for agents from the site, as everybody does. */
-const site = () => (isTauri() ? 'https://openjammer.app' : window.location.origin);
+/** What a terminal starts: the desktop app hands over the program it carries, and a page serves it. */
+async function program(): Promise<string> {
+    const invoke = getInvoke();
+    return invoke ? `node "${String(await invoke('agent_program'))}"` : `npx -y ${window.location.origin}/agent/openjammer-agent.tgz`;
+}
 const IN_A_TERMINAL = { 'Claude Code': 'claude', Codex: 'codex' } as const;
 
 /** Bring in the agent the person uses already. Once it runs, the question about it is asked at the pebble. */
 function OwnAgent({ onDone }: { onDone: () => void }) {
     const { state, blocked } = useDoor();
     const [copied, setCopied] = useState('');
+    const [wrong, setWrong] = useState('');
     useEffect(lookForAgents, []);
     const found = state === 'asking' || state === 'open';
     useEffect(() => {
         if (found) onDone();
     }, [found, onDone]);
+    const failed = (error: unknown) => setWrong(error instanceof Error ? error.message : String(error));
+    // Known before the click: some browsers let a click copy only at once.
+    const [start, setStart] = useState('');
+    useEffect(() => void program().then(setStart, failed), []);
     const copy = async (name: keyof typeof IN_A_TERMINAL) => {
-        await navigator.clipboard.writeText(`${IN_A_TERMINAL[name]} mcp add openjammer -- npx -y ${site()}/agent/openjammer-agent.tgz`);
+        await navigator.clipboard.writeText(`${IN_A_TERMINAL[name]} mcp add openjammer -- ${start}`);
         setCopied(name);
+    };
+    const add = async () => {
+        const invoke = getInvoke();
+        await (invoke ? invoke('agent_extension_open') : openExternal(`${window.location.origin}/agent/openjammer.mcpb`));
     };
     return (
         <div className="ask-who">
@@ -161,11 +173,16 @@ function OwnAgent({ onDone }: { onDone: () => void }) {
                     Your browser keeps this page from reaching it. Allow it in the settings for this site.
                 </p>
             )}
-            <Button variant="primary" onClick={() => void openExternal(`${site()}/agent/openjammer.mcpb`)} hint={{ hint: 'Open the file once', explain: 'Downloads a small extension. Open it, say yes in Claude Desktop, and ask Claude for something here.' }}>
+            {wrong && (
+                <p className="ask-who__wrong" role="alert">
+                    {wrong}
+                </p>
+            )}
+            <Button variant="primary" onClick={() => void add().catch(failed)} hint={{ hint: isTauri() ? 'Say yes in Claude Desktop' : 'Open the file once', explain: 'A small extension. Open it, say yes in Claude Desktop, and ask Claude for something here.' }}>
                 Add to Claude Desktop
             </Button>
             {(Object.keys(IN_A_TERMINAL) as (keyof typeof IN_A_TERMINAL)[]).map((name) => (
-                <Button key={name} variant="ghost" onClick={() => void copy(name)} hint={{ hint: 'Copies one line for a terminal', explain: `Copies one line. Paste it in a terminal, then ask ${name} for something here.` }}>
+                <Button key={name} variant="ghost" disabled={!start} onClick={() => void copy(name).catch(failed)} hint={{ hint: 'Copies one line for a terminal', explain: `Copies one line. Paste it in a terminal, then ask ${name} for something here.` }}>
                     {copied === name ? 'Copied, paste it in a terminal' : `Add to ${name}`}
                 </Button>
             ))}

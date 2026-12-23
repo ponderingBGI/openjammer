@@ -2,6 +2,8 @@
 
 Claude, Codex or any other MCP client works in the Openjammer that is open on your computer: openjammer.app in your browser, or the desktop app.
 
+In Openjammer: Ctrl+K, "Who does the asking", "Use my own agent". The desktop app hands over the program it carries (`~/.openjammer/for-agents`). By hand:
+
 **Claude Desktop:** download [openjammer.mcpb](https://openjammer.app/agent/openjammer.mcpb) and open it.
 
 **Claude Code:**

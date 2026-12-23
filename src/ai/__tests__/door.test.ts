@@ -122,6 +122,26 @@ describe('the page and an outside agent', () => {
         expect(door.useDoor.getState().state).toBe('asking');
     });
 
+    it('in the desktop app is there for any agent, and asks once it knocks', async () => {
+        window.history.replaceState(null, '', '/?core=1&desktop=1');
+        const seen = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
+        door.startDoor();
+        await settle();
+        expect(FakeSocket.all.map((socket) => socket.port)).toEqual(DOOR_PORTS);
+        for (const socket of FakeSocket.all) socket.fail();
+        // Claude's window covers the app, and Claude Code starts minutes later: it is found in a moment.
+        await vi.advanceTimersByTimeAsync(300_000);
+        const before = FakeSocket.all.length;
+        for (const socket of FakeSocket.all.filter((socket) => socket.readyState !== 3)) socket.fail();
+        await vi.advanceTimersByTimeAsync(2_000);
+        expect(FakeSocket.all.length).toBe(before + DOOR_PORTS.length);
+        await at(47800).greet();
+        expect(door.useDoor.getState()).toMatchObject({ state: 'off', asking: null });
+        at(47800).hear({ knock: true });
+        expect(door.useDoor.getState()).toMatchObject({ state: 'asking', asking: { name: 'Claude' } });
+        seen.mockRestore();
+    });
+
     it('goes to no other port, whatever a link says', async () => {
         window.history.replaceState(null, '', '/#agent=22');
         door.startDoor();

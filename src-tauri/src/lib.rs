@@ -12,6 +12,7 @@
 //! starter graph, and starts the [`AudioHost`](ojcore_native::AudioHost)) and
 //! `manage` it as Tauri state. The commands below are the UI->RT seam.
 
+mod agent_program;
 mod ai;
 mod auth;
 mod backup;
@@ -1235,6 +1236,8 @@ pub fn run() {
             updater::update_status,
             update_backup,
             update_rollback,
+            agent_program::agent_program,
+            agent_program::agent_extension_open,
             core_engine::core_engine_status,
             core_engine::core_engine_restart,
             core_engine::core_project,

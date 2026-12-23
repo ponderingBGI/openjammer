@@ -1,14 +1,15 @@
 #!/usr/bin/env bun
 /**
  * Build the program that lets an outside agent into Openjammer
- * (`packages/oj-door`) and put its two downloads where the site serves them:
+ * (`packages/oj-door`) and put it where the site serves it:
  *
  *   bun run build:door
  *
  *   public/agent/openjammer.mcpb        for Claude Desktop: a zip with a manifest
  *   public/agent/openjammer-agent.tgz   for everything that starts a command: `npx -y <its address>`
+ *   public/agent/openjammer-agent.mjs   the program itself, which the desktop app hands over (`agent_program.rs`)
  *
- * Both hold the same single file, which needs nothing but Node.
+ * All hold the same single file, which needs nothing but Node.
  */
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -73,5 +74,6 @@ const bundle = zipSync({
   [NOTICES]: readFileSync(join(stage, NOTICES)),
 });
 writeFileSync(join(out, 'openjammer.mcpb'), bundle);
+copyFileSync(join(stage, PROGRAM), join(out, PROGRAM));
 rmSync(stage, { recursive: true, force: true });
 console.log(`[door] openjammer.mcpb ${Math.round(bundle.length / 1024)} KiB and openjammer-agent.tgz in ${out}`);

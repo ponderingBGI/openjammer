@@ -4,9 +4,10 @@
  * that is open here. The agent's own program listens on this computer
  * (`packages/oj-door`) and this page connects to it.
  *
- * Nothing connects before the person asked for it, said "always", or came by
- * a link an agent opened (`#agent=<port>`), and no call runs before the person
- * let that agent in. There is no interface here: the canvas draws the question
+ * On a site, nothing connects before the person asked for it, said "always", or
+ * came by a link an agent opened (`#agent=<port>`). The desktop app is always
+ * there for an agent to find, or the agent would open the site instead; the
+ * person is asked once it knocks. No call runs before they let that agent in. There is no interface here: the canvas draws the question
  * and the state from `useDoor`, and the work from `onDoorWork`.
  */
 
@@ -129,7 +130,7 @@ export function startDoor(): void {
     const port = given ? Number(given[1]) : 0;
     if (given) window.history.replaceState(window.history.state, '', window.location.pathname + window.location.search);
     if (DOOR_PORTS.includes(port)) void takeOver(port);
-    else if (remembered(localStorage, ALWAYS).length || remembered(sessionStorage, THIS_TAB).length) look(DOOR_PORTS);
+    else if (isDesktopCore(window.location) || remembered(localStorage, ALWAYS).length || remembered(sessionStorage, THIS_TAB).length) look(DOOR_PORTS);
 }
 
 /**
@@ -251,10 +252,13 @@ function look(more: Iterable<number>): void {
 
 async function scan(): Promise<void> {
     clearTimeout(timer);
-    // A page nobody looks at stays quiet; it looks again when the person is back.
     timer = setTimeout(() => {
-        if (document.visibilityState === 'hidden') return;
-        wait = Math.min(wait * 2, LONGEST_WAIT_MS);
+        // A page nobody looks at stays quiet; it looks again when the person is back.
+        // The app does not: the person may be in Claude's window, which covers it.
+        if (!isDesktopCore(window.location)) {
+            if (document.visibilityState === 'hidden') return;
+            wait = Math.min(wait * 2, LONGEST_WAIT_MS);
+        }
         void scan();
     }, wait);
     const blocked = await isBlocked();
