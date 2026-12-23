@@ -130,6 +130,16 @@ impl Recorder {
             unmade: Vec::with_capacity(UNMADE),
         }
     }
+
+    /// The take being recorded.
+    fn live(&self) -> Option<Live<'_>> {
+        self.recording.then_some(Live {
+            count: self.begun,
+            pass: self.pass,
+            held: &self.buffer,
+            channels: self.channels,
+        })
+    }
 }
 
 /// A take that ended, to be made into a file: its samples, channels, rate,
@@ -277,13 +287,12 @@ impl Recorders {
     /// which take it is (counted from 1), what it holds so far (for each
     /// frame one sample per channel) and its channels.
     pub fn live(&self, node: &str) -> Option<Live<'_>> {
-        let recorder = self.nodes.get(node).filter(|r| r.recording)?;
-        Some(Live {
-            count: recorder.begun,
-            pass: recorder.pass,
-            held: &recorder.buffer,
-            channels: recorder.channels,
-        })
+        self.nodes.get(node)?.live()
+    }
+
+    /// The take each recorder that records is recording now, by recorder.
+    pub fn all_live(&self) -> impl Iterator<Item = (&str, Live<'_>)> {
+        (self.nodes.iter()).filter_map(|(node, r)| Some((node.as_str(), r.live()?)))
     }
 
     /// How many takes are being recorded now.
