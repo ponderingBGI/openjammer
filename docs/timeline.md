@@ -66,7 +66,7 @@ same dB scale as a speaker's meter, red at full scale. `oj render` plays the sam
 A clip of sound shows, under the hand or when it alone is chosen, a square grip at each top corner of its
 sound and a line across it at its level. Drag a corner grip along the clip to fade it in or
 out; double-click it (or press Enter on it) for the next curve: Linear, Constant power, Fast,
-Slow and S-curve, the same curves the engine plays (`core/README.md`, "Gain and fades"). Drag
+Slow and S-curve, the same curves the engine plays (`core/docs/timeline.md`, "Gain and fades"). Drag
 the line up or down for the clip's gain, from silence to +12 dB, with Shift for fine steps; it
 holds at 0 dB within half a dB, and a double-click brings it back there. While a drag runs, a
 pill in the clip's top right corner says the value. Each drag is one step of undo; the grips
@@ -123,7 +123,7 @@ choose a range and then drag the range up or down to raise or lower its points, 
 and Step or Linear between points. Each gesture is one step of undo; a dragged point is
 heard once it is let go. Points are square grips, as a clip's fade grips are.
 
-Each lane is an `automation` node of the song (`core/README.md`, "Automation"), and the
+Each lane is an `automation` node of the song (`core/docs/timeline.md`, "Automation"), and the
 engine plays it: on the first frame of each block of 64 frames it sets the input to the
 lane's value at the beat the transport's playhead is on there, through the tempo map, so a
 lane follows a seek, a loop and a change of tempo, and is heard while the transport is
@@ -187,7 +187,8 @@ the timeline, not in the song.
 - **A drum that is hit on its card is ink too**, in the lane of the keyboard that plays the kit,
   or in the kit's own.
 - **Press it, or press `Enter`, and it is a clip.** One step of undo, and undone it is ink again.
-  With a clip chosen `Enter` goes inside that, unless something was played since.
+  The clip is chosen, so "duplicate", "quantize" and the keys for clips are about it, and `Enter`
+  again goes inside, unless something was played since.
 - **Where it stands.** With the transport held, at the playhead, its first note first, or behind
   what is there already. While the song rolls, where it was heard. The view goes there with it,
   and again when it is kept, unless it is in sight or the view follows the music.

@@ -1,0 +1,5 @@
+kind audio.tuner
+in  audio stream
+in  a4    value default=440 min=400 max=480 unit=Hz
+out key   value
+out cents value

@@ -4,7 +4,7 @@
  * restart after a crash, and scanning for plugins. What a plugin holds of its
  * own (a preset, its samples) the engine keeps by itself.
  *
- * The engine is the truth (`core/README.md`, "Plugins"): every action here is
+ * The engine is the truth (`core/docs/plugins.md`, "Plugins"): every action here is
  * one request of the served patch, and what the page shows follows what the
  * engine then says to every client (`editor`, `learned`, `unlearned`,
  * `exposed`, `hidden`, `stopped`, `scanned`). The store keeps only what the

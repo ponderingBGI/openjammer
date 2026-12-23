@@ -1,0 +1,67 @@
+/* The note that is heard, over a needle: flat is left of the middle, sharp right of it. */
+
+.core-tuner {
+    --cent: 2px;
+    position: relative;
+    display: grid;
+    place-items: center;
+    width: 232px;
+    height: 104px;
+    overflow: hidden;
+    border-radius: var(--radius-md);
+    background: var(--bg-canvas);
+    transition: background var(--motion-fast);
+}
+
+.core-tuner[data-in-tune] { background: color-mix(in oklab, var(--audio-connection) 24%, var(--bg-canvas)); }
+
+/* A mark for every ten cents. */
+.core-tuner__scale {
+    position: absolute;
+    inset: auto 0 0;
+    height: 14px;
+    background: repeating-linear-gradient(90deg, var(--border-strong) 0 1px, transparent 1px calc(10 * var(--cent))) calc(50% + 0.5px) 0 / calc(10 * var(--cent)) 100%;
+}
+
+.core-tuner__needle {
+    position: absolute;
+    left: calc(50% - 2px);
+    bottom: 0;
+    width: 4px;
+    height: 24px;
+    border-radius: var(--radius-pill);
+    background: var(--audio-connection);
+    translate: calc(var(--off, 0) * var(--cent));
+    /* The ballistics of a needle: it is the reading, and no decoration. */
+    transition: translate 80ms linear;
+}
+/* Nothing is heard: no needle. */
+.core-tuner:not(:has(.core-tuner__key *)) .core-tuner__needle { opacity: 0; }
+
+.core-tuner__middle {
+    position: absolute;
+    left: calc(50% - 6px);
+    bottom: 0;
+    width: 12px;
+    height: 32px;
+    border: 1.5px solid var(--border-strong);
+    border-bottom: 0;
+    border-radius: var(--radius-sm) var(--radius-sm) 0 0;
+}
+.core-tuner[data-in-tune] .core-tuner__middle { border-color: var(--audio-connection); }
+
+.core-tuner__key {
+    margin-bottom: 26px;
+    font-family: var(--font-sans);
+    font-size: var(--text-xl);
+    font-weight: 600;
+    line-height: 1;
+    scale: 1.6;
+    color: var(--text-primary);
+
+    small {
+        font-size: var(--text-sm);
+        font-weight: 500;
+        color: var(--text-secondary);
+    }
+}

@@ -115,7 +115,7 @@ test.describe('Timeline live preview on the core', () => {
         const beforeQuantize = await selectedNote.evaluate((element) => (element as HTMLElement).style.left);
         await page.keyboard.press('Control+k');
         await page.locator('.ask-field__words textarea').fill('Quantize selected notes');
-        await page.getByRole('option', { name: 'Quantize selected notes' }).click();
+        await page.getByRole('option', { name: 'Quantize notes' }).click();
         await expect.poll(() => selectedNote.evaluate((element) => (element as HTMLElement).style.left)).not.toBe(beforeQuantize);
         await page.keyboard.press('Control+z');
         await expect.poll(() => selectedNote.evaluate((element) => (element as HTMLElement).style.left)).toBe(beforeQuantize);
