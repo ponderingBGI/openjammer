@@ -1214,8 +1214,8 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
             const key = levelOf(level);
             const fields = { ...(data as Record<string, unknown>) };
             const node = level.model.patch.nodes.get(local);
-            // A group's name is the text of its place.
-            if (typeof fields.displayName === 'string' && node && isGroupKind(session.kinds.get(node.kind))) {
+            // A name is the text of the node's place.
+            if (typeof fields.displayName === 'string' && node) {
                 const text = fields.displayName.trim();
                 delete fields.displayName;
                 enqueue({
