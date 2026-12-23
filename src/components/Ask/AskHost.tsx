@@ -5,6 +5,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { loadAskWork } from '../../ai/ask/loadWork';
+import { drawUnknownDevices } from '../../ai/unknownDevices';
 import type { Position } from '../../engine/types';
 import { useBindingSet } from '../../keymap/useKeymap';
 import { buildMenuCtx, buildPaletteCtx } from '../../store/actionContext';
@@ -108,6 +109,8 @@ export function AskHost() {
         return () => window.removeEventListener('pointermove', follow);
     }, []);
 
+    useEffect(drawUnknownDevices, []);
+
     /** Open the field about a place on the screen; with no place, in the middle. */
     const openAt = useCallback((point: { x: number; y: number } | null, more: Partial<Pick<Open, 'start' | 'words' | 'offer'>> & { from?: Box } = {}) => {
         // Here by the time they have said it.
@@ -125,7 +128,8 @@ export function AskHost() {
             id: ++openings.current,
             start: more.start ?? 'words',
             words: more.words ?? '',
-            offer: more.offer ?? false,
+            // About a node there is something to say, and nothing to add.
+            offer: (more.offer ?? false) && !node,
             from: more.from ?? { x: at.x - 6, y: at.y - 6, width: 12, height: 12 },
             place,
             at: inside ? useCanvasStore.getState().screenToCanvas(inside) : undefined,

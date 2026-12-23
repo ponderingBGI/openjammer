@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Connection } from '../../engine/types';
-import { bundleLines, bundleOutputs, cablesOf, matchBundle, moveRopeLines, ropeKey } from '../cables';
+import { bundleLines, bundleOutputs, cablesOf, joinOf, matchBundle, moveRopeLines, ropeKey } from '../cables';
 import type { CoreModel } from '../projection';
 import { docFromLines, type Kind, type KindPort } from '../protocol';
 import shipped from './fixtures/kinds.json';
@@ -175,5 +175,45 @@ describe('the lines of a bundle', () => {
     it('moving rows from a group onto an instrument: the rows count as free again', () => {
         const wired = [...patch, 'wire keys.row1 -> g.row1', 'wire keys.row2 -> g.row2'];
         expect(moveRopeLines(model(wired), ['g.row1', 'g.row2'], 'lead')).toEqual(['unwire g.row1', 'unwire g.row2', 'wire keys.row1 -> lead.notes']);
+    });
+});
+
+describe('two cards joined without saying which socket', () => {
+    const kind = (id: string) => KINDS.get(id);
+    const any = () => true;
+
+    it('joins sound to sound, and notes with the bend and the pedal that are played along', () => {
+        expect(joinOf(kind('audio.poly'), kind('audio.out'), any)).toEqual([['audio', 'audio']]);
+        expect(joinOf(kind('keys.in'), kind('audio.poly'), any)).toEqual([['notes', 'notes'], ['bend', 'bend'], ['sustain', 'sustain']]);
+        expect(joinOf(kind('picture.plasma'), kind('picture.out'), any)).toEqual([['picture', 'picture']]);
+    });
+
+    it('puts the pedal of a keyboard into the pedal, never into the sustain of an envelope', () => {
+        for (const id of ['audio.voice', 'audio.sampler', 'audio.string', 'audio.soundfont']) {
+            const pairs = joinOf(kind('keys.in'), kind(id), any);
+            expect(pairs, id).toContainEqual(['sustain', 'pedal']);
+            expect(pairs.map(([, input]) => input), id).not.toContain('sustain');
+        }
+        const voice = kind('audio.voice')!;
+        const written: Kind = { ...voice, id: 'my.voice', in: voice.in.filter((port) => port.name !== 'pedal') };
+        expect(joinOf(kind('keys.in'), written, any).map(([output]) => output)).not.toContain('sustain');
+        const taken = joinOf(kind('keys.in'), kind('audio.voice'), (input) => input !== 'pedal');
+        expect(taken.map(([output]) => output)).not.toContain('sustain');
+        const keys = kind('keys.in')!;
+        expect(matchBundle(keys.out.filter((o) => o.name === 'sustain'), kind('audio.voice')!.in, any)).toEqual([['sustain', 'pedal']]);
+    });
+
+    it('takes the next free input, and only what is free', () => {
+        expect(joinOf(kind('audio.sine'), kind('audio.mix'), any)).toEqual([['audio', 'a']]);
+        expect(joinOf(kind('audio.sine'), kind('audio.mix'), (input) => input !== 'a')).toEqual([['audio', 'b']]);
+        expect(joinOf(kind('audio.sine'), kind('audio.out'), (input) => input !== 'audio')).toEqual([]);
+        expect(joinOf(kind('keys.in'), kind('audio.poly'), (input) => input !== 'bend')).toEqual([['notes', 'notes'], ['sustain', 'sustain']]);
+    });
+
+    it('never guesses which dial a number is for, and joins a trigger only when that is all there is', () => {
+        expect(joinOf(kind('ctl.lfo'), kind('audio.gain'), any)).toEqual([]);
+        expect(joinOf(kind('audio.out'), kind('audio.gain'), any)).toEqual([]);
+        expect(joinOf(kind('ctl.pulse'), kind('audio.sample'), any)).toEqual([['tick', 'play']]);
+        expect(joinOf(undefined, kind('audio.out'), any)).toEqual([]);
     });
 });

@@ -16,7 +16,6 @@ import { normalizeArrangement } from '../song/normalize';
 import { buildTempoMap, sampleToTick, tickToSample } from '../song/tempoMap';
 import { applyVerbs, type Verb } from '../song/verbs';
 import { unboundTracks } from '../song/trackBinding';
-import { arrangementLengthTicks } from '../song/time';
 import type { Arrangement, AudioSource } from '../song/types';
 import type { CapturedNote } from '../core/wire';
 import type { RecordTrackBinding } from '../song/recording';
@@ -31,10 +30,7 @@ export type TransportCommandKind = 'play' | 'record' | 'stop' | 'seek';
 
 const visualNow = (): number => globalThis.performance?.now() ?? Date.now();
 
-/** The auto-stop timer: fires the internal end halt when playback reaches the song's end,
- *  so isPlaying never lies. */
-let endTimer: ReturnType<typeof setTimeout> | null = null;
-let gesturePublishTimer: ReturnType<typeof setTimeout> | null = null;
+/** Runs out when the engine does not answer a transport command. */
 let pendingTransportTimer: ReturnType<typeof setTimeout> | null = null;
 let transportGeneration = 0;
 /**
@@ -78,12 +74,6 @@ if (typeof window !== 'undefined') {
     const releasePointer = (event: PointerEvent) => activePointers.delete(event.pointerId);
     window.addEventListener('pointerup', releasePointer, true);
     window.addEventListener('pointercancel', releasePointer, true);
-}
-function clearEndTimer(): void {
-    if (endTimer !== null) {
-        clearTimeout(endTimer);
-        endTimer = null;
-    }
 }
 
 function clearPendingTransportTimer(): void {
@@ -149,6 +139,8 @@ export interface SongTransportDriver {
     seek: (arr: Arrangement, tick: number) => void;
     /** Loop the song's loop range, or stop looping. */
     loop: (arr: Arrangement, on: boolean) => void;
+    /** The tempo and meter it is at. Absent, or `null`: it has none of its own. */
+    clock?: () => Pick<Arrangement, 'tempoBpm' | 'timeSignature'> | null;
     /** Why a feature is not on this transport yet, for the player to read. */
     lacks: (feature: 'record' | 'punch' | 'click' | 'count-in') => string;
     /**
@@ -191,6 +183,11 @@ export function setSongTransportDriver(driver: SongTransportDriver | null): void
 /** Whether a transport plays the song (on the core). */
 export function songTransportDriven(): boolean {
     return songTransport !== null;
+}
+
+/** The tempo and meter of the patch's own clock, when it has one: a song that begins there keeps them. */
+export function songClock(): Pick<Arrangement, 'tempoBpm' | 'timeSignature'> | undefined {
+    return songTransport?.clock?.() ?? undefined;
 }
 
 /** The song's transport's own audition of a key on a track, when it has one (on the core). */
@@ -254,55 +251,14 @@ export async function dropSoundOnTrack(trackId: string, tick: number, what: { bl
     return made ? { clipId, endTick: startTick + lengthTick } : null;
 }
 
-/** When the core transport's count-in, asked with the last play, is over (on `visualNow`'s clock). */
-let countInUntilMs = 0;
-
-/** How long the core transport counts in before playing from `tick`: its bars of the meter there, at its tempo. */
-function countInMs(arr: Arrangement, tick: number, bars: number): number {
-    if (bars <= 0) return 0;
-    const map = buildTempoMap(arr);
-    const ppq = arr.ppq ?? 960;
-    const [perBar, unit] = arr.timeSignature ?? [4, 4];
-    const quarter = (tickToSample(map, tick + ppq) - tickToSample(map, tick)) / map.sample_rate;
-    return bars * perBar * (4 / unit) * quarter * 1000;
-}
-
-/** When the song ends, played from `tick` at its tempo after what is left of a count-in, with a little slop so a last tail is not cut. */
-function endsInMs(arr: Arrangement, tick: number): number {
-    const map = buildTempoMap(arr);
-    const left = tickToSample(map, arrangementLengthTicks(arr)) - tickToSample(map, tick);
-    return Math.max(0, left / map.sample_rate) * 1000 + Math.max(0, countInUntilMs - visualNow()) + 80;
-}
-
-function loopsNow(arr: Arrangement): boolean {
-    const state = useArrangementStore.getState();
-    return state.loopEnabled && (arr.locations ?? []).some((location) => location.kind === 'loop' && location.endTick !== undefined);
-}
-
-/** Play `arr` from `playheadTick` on the song's transport, and arm the end-of-song auto-stop. Throws when nothing plays the song. */
-function startPreview(arr: Arrangement, playheadTick: number, onEnd: () => void): void {
-    clearEndTimer();
+/** Play `arr` from `playheadTick` on the song's transport, until it is stopped. Throws when nothing plays the song. */
+function startPreview(arr: Arrangement, playheadTick: number): void {
     if (!songTransport) throw new Error(NO_ENGINE);
     songTransport.play(arr, playheadTick);
-    countInUntilMs = visualNow() + countInMs(arr, playheadTick, useArrangementStore.getState().countInBars);
-    if (!loopsNow(arr)) endTimer = setTimeout(onEnd, endsInMs(arr, playheadTick));
-}
-
-function republishPreview(arr: Arrangement, playheadTick: number, onEnd: () => void): void {
-    clearEndTimer();
-    // The engine plays the song as it is now from its next block: only the end moves.
-    // A take it records runs past the song's end until Stop, so it has none.
-    if (!songTransport) return;
-    if (!loopsNow(arr) && !useArrangementStore.getState().isRecording) endTimer = setTimeout(onEnd, endsInMs(arr, playheadTick));
 }
 
 /** Stop the song's transport. Never throws. */
 function stopPreview(): void {
-    clearEndTimer();
-    if (gesturePublishTimer !== null) {
-        clearTimeout(gesturePublishTimer);
-        gesturePublishTimer = null;
-    }
     try {
         songTransport?.pause();
     } catch {
@@ -371,7 +327,7 @@ export interface ArrangementStore {
     transportSample: number;
     transportMotion: number;
     transportFrameAtMs: number | null;
-    transportPending: 'play' | 'stop' | 'seek' | null;
+    transportPending: 'play' | 'seek' | null;
     transportError: string | null;
     /**
      * WHICH command the live `transportError` belongs to.
@@ -386,17 +342,6 @@ export interface ArrangementStore {
     lastQueuedEditResult: QueuedEditResult | null;
     pendingSeekSample: number | null;
     playOriginTick: number;
-    /**
-     * Spec §7: the transport has just been stopped by the PLAYER, so the next
-     * Stop is the second one — the one that returns the playhead to
-     * `playOriginTick`. It is store state rather than a private flag because the
-     * callers of the transport gesture (the pill, Space on either DAW surface)
-     * have to ask "is this press a Stop?" before they ask "is it playing?", and
-     * the pill has to SAY so on its button. Cleared by `play`, `seek`, `record`
-     * and the honest end-of-song halt — a rewind you did not ask for is a
-     * musical accident.
-     */
-    returnToOriginArmed: boolean;
     loopOn: boolean;
     loopEnabled: boolean;
     armedTrackIds: string[];
@@ -419,7 +364,11 @@ export interface ArrangementStore {
      * is not an edit to the current one, and an undo across that boundary would
      * put half of one song inside another.
      *
-     * `preserveHistory` is the exception, and it exists for one shape: an atomic
+     * `history: 'keep'` leaves the log as it is and records nothing: the song
+     * begins under what the player does (the first Play, the first phrase kept),
+     * and they opened nothing.
+     *
+     * `history: 'record'` exists for one shape: an atomic
      * graph+arrangement operation — installing a preset rig — where the Song and
      * the patch the player just asked for are ONE gesture. It keeps the log and
      * records a `document` entry whose inverse is the arrangement that was open
@@ -435,7 +384,7 @@ export interface ArrangementStore {
      * snapshot, which is what makes redo reproduce the do and undo restore the
      * switch the player had.
      */
-    setArrangement: (arr: Arrangement | null, options?: { preserveHistory?: boolean; transport?: TransportSnapshot }) => void;
+    setArrangement: (arr: Arrangement | null, options?: { history?: 'keep' | 'record'; transport?: TransportSnapshot }) => void;
     /**
      * Take the song as someone else changed it (another client of the core, or
      * its file on disk), keeping the transport and the history. It is not an
@@ -468,7 +417,6 @@ export interface ArrangementStore {
     stop: () => void;
     /** Ask the engine to start again after it never answered. See {@link transportAwaitingEngine}. */
     retryTransport: () => void;
-    haltAtEnd: () => void;
     /** Move the playhead to a tick (keeps playing if it was playing). */
     seek: (tick: number) => void;
     returnToStart: () => void;
@@ -531,7 +479,6 @@ export const useArrangementStore = create<ArrangementStore>((set, get) => {
                 verbs.length === 1 ? verbs[0]!.kind : 'Edit timeline',
                 surface,
             );
-            if (get().isPlaying) republishPreview(next, get().currentTick(), () => get().haltAtEnd());
             return { ok: true, summary: `Applied ${verbs.length} queued timeline edit(s).` };
         } catch (error) {
             const message = `Timeline edit was rejected: ${error instanceof Error ? error.message : String(error)}`;
@@ -554,22 +501,34 @@ export const useArrangementStore = create<ArrangementStore>((set, get) => {
         }
     };
 
+    /** Stopped, the playhead goes back to where playing began. The engine says so once it is there. */
+    const backToOrigin = (): void => {
+        const { arrangement, playOriginTick } = get();
+        if (!arrangement) return;
+        const generation = ++transportGeneration;
+        const samples = tickToSample(buildTempoMap(arrangement), playOriginTick);
+        playCommandSample = -1;
+        set({
+            isPlaying: false, playheadTick: playOriginTick, transportSample: samples, transportMotion: 0,
+            transportPending: 'seek', pendingSeekSample: samples, transportError: null, transportAwaitedCommand: null,
+        });
+        songTransport?.seek(arrangement, playOriginTick);
+        armPendingTransportTimeout(generation, 'stop');
+    };
+
     const finishRecording = (): void => {
         const state = get();
         if (!state.isRecording || !state.arrangement || state.recordStartTick === null) return;
         // The engine ends the take where the transport stops and puts it in
         // the song itself; it comes back as an edit with its own undo step.
-        clearEndTimer();
-        const generation = ++transportGeneration;
-        playCommandSample = -1;
-        set({ isRecording: false, isPlaying: false, recordStartTick: null, ghostNotes: [], recordingBindings: [], transportPending: 'stop', pendingSeekSample: null, returnToOriginArmed: true });
+        set({ isRecording: false, recordStartTick: null, ghostNotes: [], recordingBindings: [] });
         try {
             songTransport?.stopRecording?.();
         } catch (error) {
-            set({ recordError: `Recording could not be stopped: ${error instanceof Error ? error.message : String(error)}`, transportPending: null });
+            set({ isPlaying: false, recordError: `Recording could not be stopped: ${error instanceof Error ? error.message : String(error)}`, transportPending: null });
             return;
         }
-        armPendingTransportTimeout(generation, 'stop');
+        backToOrigin();
     };
 
     return {
@@ -587,7 +546,6 @@ export const useArrangementStore = create<ArrangementStore>((set, get) => {
         lastQueuedEditResult: null,
         pendingSeekSample: null,
         playOriginTick: 0,
-        returnToOriginArmed: false,
         loopOn: false,
         loopEnabled: false,
         armedTrackIds: [],
@@ -606,7 +564,6 @@ export const useArrangementStore = create<ArrangementStore>((set, get) => {
             // nothing here plays it (the engine's own song, read on connecting)
             // leaves it as it is.
             if (!songTransport || get().isPlaying) stopPreview();
-            else clearEndTimer();
             const previous = get().arrangement;
             // Captured BEFORE the reset below: this is the arm the player had,
             // and the inverse of a preserved swap has to put it back.
@@ -644,7 +601,6 @@ export const useArrangementStore = create<ArrangementStore>((set, get) => {
                 lastQueuedEditResult: null,
                 pendingSeekSample: null,
                 playOriginTick: 0,
-                returnToOriginArmed: false,
                 loopOn: false,
                 loopEnabled: false,
                 armedTrackIds: [],
@@ -666,11 +622,12 @@ export const useArrangementStore = create<ArrangementStore>((set, get) => {
                 get().setLoopEnabled(options.transport.loopEnabled);
                 set({ loopOn: options.transport.loopOn });
             }
-            if (!options?.preserveHistory) {
+            if (!options?.history) {
                 // The law: opening a document resets the command-log.
                 useHistoryStore.getState().clear();
                 return;
             }
+            if (options.history === 'keep') return;
             // Part of a larger gesture. Keep the log, and put the swap IN it so
             // it can be taken back — unless we ARE the undo/redo replaying it,
             // in which case recording would append the step we just reversed.
@@ -723,7 +680,6 @@ export const useArrangementStore = create<ArrangementStore>((set, get) => {
                 verbs.length === 1 ? verbs[0]!.kind : 'Edit timeline',
                 options?.surface ?? 'arrangement',
             );
-            if (get().isPlaying) republishPreview(next, get().currentTick(), () => get().stop());
             return { status: 'applied' };
         },
 
@@ -740,7 +696,6 @@ export const useArrangementStore = create<ArrangementStore>((set, get) => {
             if (playing) {
                 // The same tick on the new map, from now.
                 if (get().transportFrameAtMs !== null) set({ transportSample: tickToSample(buildTempoMap(normalized), tick), transportFrameAtMs: visualNow() });
-                republishPreview(normalized, tick, () => get().haltAtEnd());
             }
             return true;
         },
@@ -774,16 +729,6 @@ export const useArrangementStore = create<ArrangementStore>((set, get) => {
                 : verbs;
             const { next } = applyVerbs(previewBase, verbs);
             set({ arrangement: next });
-            // Mixer/automation gestures are audible while rolling, but graph
-            // publication is bounded to 20 Hz so pointer-rate input cannot flood
-            // the worklet/native bridge.
-            if (get().isPlaying && gesturePublishTimer === null) {
-                gesturePublishTimer = setTimeout(() => {
-                    gesturePublishTimer = null;
-                    const latest = get().arrangement;
-                    if (latest && get().isPlaying) republishPreview(latest, get().currentTick(), () => get().stop());
-                }, 50);
-            }
         },
         commitGesture: (id) => {
             if (!previewBase) return;
@@ -806,10 +751,6 @@ export const useArrangementStore = create<ArrangementStore>((set, get) => {
             gestureIds = [];
             gestureFrames = [];
             clearGestureWatchdog();
-            if (gesturePublishTimer !== null) {
-                clearTimeout(gesturePublishTimer);
-                gesturePublishTimer = null;
-            }
             if (!verbs.length) {
                 set({ arrangement: base });
                 useHistoryStore.getState().commit();
@@ -833,7 +774,6 @@ export const useArrangementStore = create<ArrangementStore>((set, get) => {
                 previewSurface,
             );
             useHistoryStore.getState().commit();
-            if (get().isPlaying) republishPreview(next, get().currentTick(), () => get().haltAtEnd());
             flushQueuedApplies();
         },
         abortGesture: () => {
@@ -847,10 +787,6 @@ export const useArrangementStore = create<ArrangementStore>((set, get) => {
             // it to close (a song from the engine, on the core) hears it.
             if (base) set({ arrangement: base });
             clearGestureWatchdog();
-            if (gesturePublishTimer !== null) {
-                clearTimeout(gesturePublishTimer);
-                gesturePublishTimer = null;
-            }
             useHistoryStore.getState().abort();
             flushQueuedApplies();
         },
@@ -873,10 +809,9 @@ export const useArrangementStore = create<ArrangementStore>((set, get) => {
             const origin = state.transportPending === 'seek' && state.pendingSeekSample !== null
                 ? sampleToTick(buildTempoMap(arr), state.pendingSeekSample)
                 : state.playheadTick;
-            set({ returnToOriginArmed: false });
             try {
                 playCommandSample = tickToSample(buildTempoMap(arr), origin);
-                startPreview(arr, origin, () => get().haltAtEnd());
+                startPreview(arr, origin);
                 const generation = ++transportGeneration;
                 set({ isPlaying: true, playOriginTick: origin, transportPending: 'play', transportError: null, transportAwaitedCommand: null });
                 armPendingTransportTimeout(generation, 'play');
@@ -910,59 +845,38 @@ export const useArrangementStore = create<ArrangementStore>((set, get) => {
             get().play();
         },
 
+        /*
+         * Stop, and the playhead is back where it was placed: hearing a bar
+         * again is Space, Space. Only a hand on the ruler places it, so
+         * nothing that plays, stops or is edited moves where Play begins.
+         */
         stop: () => {
-            if (!get().isPlaying) {
-                if (get().returnToOriginArmed && get().playheadTick !== get().playOriginTick) {
-                    const origin = get().playOriginTick;
-                    set({ returnToOriginArmed: false });
-                    get().seek(origin);
-                }
-                return;
-            }
-            if (get().isRecording) {
+            const state = get();
+            if (!state.isPlaying) return;
+            if (state.isRecording) {
                 finishRecording();
                 return;
             }
-            const generation = ++transportGeneration;
-            playCommandSample = -1;
-            set({ isPlaying: false, transportPending: 'stop', transportError: null, transportAwaitedCommand: null, pendingSeekSample: null, returnToOriginArmed: true });
             stopPreview();
-            armPendingTransportTimeout(generation, 'stop');
-        },
-
-        haltAtEnd: () => {
-            if (!get().isPlaying) return;
-            // A take that runs to the end of the song is finished, not abandoned:
-            // any republish mid-take (a mixer or note-edit gesture) hands this
-            // handler the end callback, and halting without finalizing would
-            // leave the recording, its bindings and the live-note tap running
-            // with no Stop able to reach them (`stop()` bails on !isPlaying).
-            if (get().isRecording) {
-                finishRecording();
-                return;
-            }
-            const generation = ++transportGeneration;
-            playCommandSample = -1;
-            set({ isPlaying: false, transportPending: 'stop', transportError: null, transportAwaitedCommand: null, pendingSeekSample: null, returnToOriginArmed: false });
-            stopPreview();
-            armPendingTransportTimeout(generation, 'stop');
+            backToOrigin();
         },
 
         seek: (tick) => {
             const arr = get().arrangement;
-            const max = arr ? arrangementLengthTicks(arr) : 0;
-            const clamped = Math.max(0, Math.min(tick, max));
-            if (!arr) return;
+            // Anywhere: a timeline does not end where its last clip does.
+            const clamped = Math.max(0, tick);
+            // No song yet: the place is kept for the one that begins there (`beginSong`).
+            if (!arr) return set({ playheadTick: clamped, playOriginTick: clamped });
             const map = buildTempoMap(arr);
             const samples = tickToSample(map, clamped);
             if (!songTransport) {
                 // Nothing plays the song: the playhead is where it was put.
-                set({ playOriginTick: clamped, playheadTick: clamped, transportSample: samples, transportPending: null, transportError: null, transportAwaitedCommand: null, pendingSeekSample: null, returnToOriginArmed: false });
+                set({ playOriginTick: clamped, playheadTick: clamped, transportSample: samples, transportPending: null, transportError: null, transportAwaitedCommand: null, pendingSeekSample: null });
                 return;
             }
             const generation = ++transportGeneration;
             if (playCommandSample >= 0) playCommandSample = samples;
-            set({ playOriginTick: clamped, transportPending: 'seek', transportError: null, transportAwaitedCommand: null, pendingSeekSample: samples, returnToOriginArmed: false });
+            set({ playOriginTick: clamped, transportPending: 'seek', transportError: null, transportAwaitedCommand: null, pendingSeekSample: samples });
             try {
                 songTransport.seek(arr, clamped);
                 armPendingTransportTimeout(generation, 'seek');
@@ -981,7 +895,6 @@ export const useArrangementStore = create<ArrangementStore>((set, get) => {
                 const arr = get().arrangement;
                 set({ loopEnabled: on, loopOn: on, punchEnabled: false });
                 if (arr) songTransport.loop(arr, on);
-                if (arr && get().isPlaying) republishPreview(arr, get().currentTick(), () => get().haltAtEnd());
                 return;
             }
             // Nothing plays the song: only the switch moves.
@@ -999,8 +912,6 @@ export const useArrangementStore = create<ArrangementStore>((set, get) => {
                 const unlooped = on && get().loopEnabled;
                 if (unlooped && arr) songTransport.loop(arr, false);
                 set({ punchEnabled: on, loopEnabled: on ? false : get().loopEnabled, loopOn: on ? false : get().loopOn });
-                // Playing on without its loop, the song ends where it ends.
-                if (unlooped && arr && get().isPlaying) republishPreview(arr, get().currentTick(), () => get().haltAtEnd());
                 return;
             }
             set({ punchEnabled: on, loopEnabled: on ? false : get().loopEnabled });
@@ -1081,7 +992,6 @@ export const useArrangementStore = create<ArrangementStore>((set, get) => {
                 ? arr.locations?.find((location) => location.kind === 'punch' && location.endTick !== undefined)
                 : undefined;
             try {
-                clearEndTimer();
                 songTransport.record(arr, startTick, punch ? { startTick: punch.startTick, endTick: punch.endTick! } : undefined);
             } catch (error) {
                 set({ recordError: `Recording could not start: ${error instanceof Error ? error.message : String(error)}` });
@@ -1091,7 +1001,7 @@ export const useArrangementStore = create<ArrangementStore>((set, get) => {
             playCommandSample = tickToSample(buildTempoMap(arr), startTick);
             // What the ghost of the take is drawn on: each armed track.
             const bindings: RecordTrackBinding[] = state.armedTrackIds.map((trackId) => ({ trackId, ref: arr.tracks.find((track) => (track.id ?? track.ref) === trackId)?.ref ?? trackId, node: -1, kind: 'midi', inputLabel: 'MIDI' }));
-            set({ isPlaying: true, isRecording: true, playOriginTick: startTick, recordStartTick: punch ? Math.max(startTick, punch.startTick) : startTick, ghostNotes: [], recordingBindings: bindings, recordError: null, transportError: null, transportAwaitedCommand: null, transportPending: 'play', returnToOriginArmed: false });
+            set({ isPlaying: true, isRecording: true, playOriginTick: state.isPlaying ? state.playOriginTick : startTick, recordStartTick: punch ? Math.max(startTick, punch.startTick) : startTick, ghostNotes: [], recordingBindings: bindings, recordError: null, transportError: null, transportAwaitedCommand: null, transportPending: 'play', });
             armPendingTransportTimeout(generation, 'record');
         },
 
@@ -1104,7 +1014,6 @@ export const useArrangementStore = create<ArrangementStore>((set, get) => {
             // guard and is unrecoverable once it fires.
             if (frame.motion === 0 && playCommandSample >= 0 && frame.sample <= playCommandSample) return;
             if (pending === 'play' && !isRollingMotion(frame.motion) && frame.motion !== 5) return;
-            if (pending === 'stop' && frame.motion !== 0) return;
             if (!pending && !state.isPlaying) {
                 // Nothing is outstanding and nothing is rolling, so this frame
                 // changes no position — but if we are still WEARING an error
@@ -1123,9 +1032,7 @@ export const useArrangementStore = create<ArrangementStore>((set, get) => {
             const arr = state.arrangement;
             if (!arr) return;
             const map = buildTempoMap(arr);
-            // A take on the core records past the song's end: its playhead goes there too.
-            const end = state.isRecording && songTransport ? Infinity : arrangementLengthTicks(arr);
-            const tick = Math.max(0, Math.min(sampleToTick(map, frame.sample), end));
+            const tick = Math.max(0, sampleToTick(map, frame.sample));
             // This frame post-dates the command, so the send -> first-ack window
             // is over and the stale-frame guard has done its whole job. Left
             // armed it would go on dropping every later `motion: 0` at that
@@ -1140,11 +1047,10 @@ export const useArrangementStore = create<ArrangementStore>((set, get) => {
                 transportError: null,
                 transportAwaitedCommand: null,
                 pendingSeekSample: null,
-                isPlaying: pending === 'stop' || frame.motion === 0 ? false : state.isPlaying,
+                isPlaying: frame.motion !== 0 && state.isPlaying,
                 loopOn: frame.loop_on,
                 loopEnabled: frame.loop_on,
             });
-            if (frame.motion === 0) clearEndTimer();
             clearPendingTransportTimer();
         },
 
@@ -1155,36 +1061,10 @@ export const useArrangementStore = create<ArrangementStore>((set, get) => {
                 state.transportPending === 'play' || state.transportMotion !== 1) return playheadTick;
             const map = buildTempoMap(arrangement);
             const elapsedSamples = Math.max(0, visualNow() - transportFrameAtMs) * map.sample_rate / 1000;
-            return Math.min(
-                sampleToTick(map, state.transportSample + elapsedSamples),
-                state.isRecording && songTransport ? Infinity : arrangementLengthTicks(arrangement),
-            );
+            return sampleToTick(map, state.transportSample + elapsedSamples);
         },
     };
 });
-
-/**
- * Spec §7 — is the next press of the ONE transport gesture a Stop, rather than a Play?
- *
- * "Stop … the playhead freezes where it is (honest). A second Stop returns it to
- * the tick where playback last started." `stop()` has always carried all of that;
- * what was missing was a caller willing to ask this question. Every caller used to
- * ask only `isPlaying`, so the second press played and §7's sentence was
- * unreachable from the product (W6-E2E finding F1).
- *
- * The predicate is deliberately exported rather than folded into `stop()`: it is
- * also what the transport pill READS, so the button can say "Return to where
- * playback started" instead of showing a play triangle that would not play. One
- * question, one answer, three callers and one glyph — the key and the button can
- * never disagree about what the next press does.
- *
- * It is false the moment anything has re-aimed the transport (`play`, `seek`,
- * `record`) or the song simply ended (`haltAtEnd`): a rewind nobody asked for is
- * a musical accident.
- */
-export function stopReturnsToOrigin(state: ArrangementStore = useArrangementStore.getState()): boolean {
-    return Boolean(state.arrangement) && !state.isPlaying && state.returnToOriginArmed && state.playheadTick !== state.playOriginTick;
-}
 
 /**
  * The transport says it is playing; the engine has not said a word.
@@ -1231,7 +1111,6 @@ registerHistoryDriver((verbs) => {
         if (!store.arrangement) return;
         const { next } = applyVerbs(store.arrangement, batch);
         useArrangementStore.setState({ arrangement: next, docVersion: store.docVersion + 1 });
-        if (store.isPlaying) republishPreview(next, store.currentTick(), () => useArrangementStore.getState().stop());
     };
     for (const item of verbs) {
         if (item.domain === 'arrangement') {
@@ -1241,7 +1120,7 @@ registerHistoryDriver((verbs) => {
         if (item.domain !== 'document') continue;
         flush();
         useArrangementStore.getState().setArrangement(item.verb.arrangement, {
-            preserveHistory: true,
+            history: 'record',
             transport: item.verb.transport,
         });
     }

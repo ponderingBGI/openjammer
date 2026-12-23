@@ -26,7 +26,6 @@ import { blobName, printBlobRef, quoteDevice, sha256Hex } from './coreLive';
 import { faceValues, facesForType, kindForFaceData, OLD_TYPES_AS_LIVE_KIND, OLD_TYPES_AS_PANEL, OLD_TYPES_WITHOUT_KIND } from './faces';
 import { freeGroupKind, freePortName, portLine } from './coreGroups';
 import { CORE_DRIVEN_KEY, CORE_KIND_KEY, CORE_PLUGIN_PREFIX } from './nodeKeys';
-import { MINILAB3_MAP } from './coreControllers';
 import { formatNumber, quoteText, splitRef, type CoreDoc, type Kind, type KindPort } from './protocol';
 import { carrySong, readOldSong, type PatchTransport, type SongCarried, type SongContext } from './importOldSong';
 import { FIRST_KEYS_MODE, KEYS_KIND, LAST_KEYS_MODE } from './keysModes';
@@ -169,6 +168,14 @@ export interface ImportOptions {
 // ============================================================================
 // Reading the file
 // ============================================================================
+
+/**
+ * The controls of the old app's MiniLab face, by the outputs its wires come
+ * from: eight knobs, four faders and the eight pads of bank A, as measured on
+ * the device.
+ */
+const MINILAB3_MAP =
+    'k1=74 k2=71 k3=76 k4=77 k5=93 k6=18 k7=19 k8=16 f1=82 f2=83 f3=85 f4=17 p1=n36@10 p2=n37@10 p3=n38@10 p4=n39@10 p5=n40@10 p6=n41@10 p7=n42@10 p8=n43@10';
 
 const isRecord = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === 'object' && !Array.isArray(value);
 
@@ -948,11 +955,10 @@ async function planNode(node: OldNode, { kinds, blobs, options, arithmetic }: Pl
                 // The MiniLab preset: heard by its name, its knobs, faders and pads by its map.
                 sets.set('name', quoteText('Minilab3'));
                 sets.set('map', quoteText(MINILAB3_MAP));
-                lost.push('the MiniLab is drawn as a row of knobs, faders and pads, not as the hardware');
             } else if (typeof data.deviceId === 'string' && data.deviceId) {
-                lost.push('the MIDI device: the browser\'s id for it means nothing to the engine, so the node hears every input until a device is chosen on it');
+                lost.push('the MIDI device: the browser\'s id for it means nothing to the engine, so the node becomes the first device touched');
             }
-            if (isRecord(data.learnedMappings) && Object.keys(data.learnedMappings).length) lost.push('the learned controls: bind them again on the node');
+            if (isRecord(data.learnedMappings) && Object.keys(data.learnedMappings).length) lost.push('the learned controls: touch them once and they are on the card');
             return plan('midi.in');
         }
         case 'instrument':

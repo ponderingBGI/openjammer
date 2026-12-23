@@ -1,0 +1,153 @@
+/**
+ * What is played on this session goes into the ink (`song/ink.ts`): the notes
+ * this page sends, and those another client or a MIDI input of the computer
+ * plays. A take the engine records is not kept twice.
+ */
+
+import { songClock, useArrangementStore } from '../store/arrangementStore';
+import { useGraphStore } from '../store/graphStore';
+import { useHistoryStore, type HistoryEntry } from '../store/historyStore';
+import { useInk, type InkPlace } from '../song/ink';
+import { DEFAULT_PPQ as PPQ, timebase } from '../song/time';
+import { COUNTING_IN } from '../song/transportFrame';
+import type { Verb } from '../song/verbs';
+import type { CoreSession } from './CoreSession';
+import { parseNote, type CoreNote } from './coreLive';
+import { songId } from './coreSongNotes';
+import { inputNamed, nodesHearingInput, type MidiInput } from './deviceEdits';
+import { CORE_KIND_KEY } from './nodeKeys';
+
+const KEYBOARDS = new Set(['keys.in', 'midi.in']);
+const SUSTAIN = 64;
+
+/** A note this little before the song begins is its first beat, struck early. */
+const EARLY = PPQ / 2;
+
+/** Where the song is at `now`, for a note that sounds then. `countedFrom` is when it began to count in. */
+export function inkPlace(now: number, countedFrom: number): InkPlace {
+    const { arrangement, isPlaying, transportPending, transportMotion, playheadTick, playOriginTick, currentTick, countInBars } = useArrangementStore.getState();
+    const ticksPerMs = ((arrangement?.tempoBpm ?? songClock()?.tempoBpm ?? 120) * (arrangement?.ppq ?? PPQ)) / 60000;
+    if (arrangement && isPlaying && transportPending !== 'play') {
+        if (transportMotion !== COUNTING_IN) return { rolling: true, tick: currentTick(), ticksPerMs };
+        // The song stands where it will begin: a pick-up is as long before that as there is left to count.
+        const tick = playheadTick - countInBars * timebase(arrangement).ticksPerBar + (now - countedFrom) * ticksPerMs;
+        if (tick >= -EARLY) return { rolling: true, tick, ticksPerMs };
+    }
+    // A place just pressed on the ruler counts before the engine has said it is there.
+    return { rolling: false, tick: transportPending === 'seek' ? playOriginTick : playheadTick, ticksPerMs };
+}
+
+/** Whether the engine records what `keyboard` plays at `tick`: into a track that is armed, and inside the punch. */
+function isTaken(keyboard: string, tick: number): boolean {
+    const { arrangement, isRecording, armedTrackIds, punchEnabled } = useArrangementStore.getState();
+    if (!isRecording) return false;
+    const punch = punchEnabled ? arrangement?.locations?.find((location) => location.kind === 'punch') : undefined;
+    if (punch?.endTick !== undefined && (tick < punch.startTick || tick >= punch.endTick)) return false;
+    const { connections } = useGraphStore.getState();
+    return armedTrackIds.some((track) => connections.get(`${songId(track)}.input`)?.sourceNodeId === keyboard);
+}
+
+/** The ids of the notes a step of the history wrote into the song. */
+function notesWritten(entry: HistoryEntry | undefined): Set<string> {
+    const written = new Set<string>();
+    const read = (verb: Verb) => {
+        if (verb.kind === 'compound') verb.verbs.forEach(read);
+        else if (verb.kind === 'addNote' && verb.note.id) written.add(verb.note.id);
+        else if (verb.kind === 'addSource' && verb.source.kind === 'midi') for (const note of verb.source.notes) if (note.id) written.add(note.id);
+    };
+    for (const item of entry?.verbs ?? []) if (item.domain === 'arrangement') read(item.verb);
+    return written;
+}
+
+/** A `note` request's words after the node: its own, or a MIDI message's bytes. */
+export function noteOf(words: readonly string[]): CoreNote | null {
+    if (words[0] !== 'midi') return parseNote(words);
+    const [status = 0, a = 0, b = 0] = words.slice(1).map((byte) => parseInt(byte, 16));
+    switch (status & 0xf0) {
+        case 0x90:
+            return b ? { what: 'on', key: a, velocity: b / 127 } : { what: 'off', key: a };
+        case 0x80:
+            return { what: 'off', key: a };
+        case 0xb0:
+            return { what: 'cc', controller: a, amount: b / 127 };
+        default:
+            return null;
+    }
+}
+
+export function attachCoreInk(session: CoreSession): () => void {
+    let countedFrom = 0;
+    /** The inputs of the computer, as the engine numbers them. */
+    let inputs: readonly MidiInput[] = [];
+    let gone = false;
+    const list = async () => {
+        const now = await session.midiInputs();
+        if (now && !gone) inputs = now;
+    };
+    /** The keyboards on the canvas a note came through: an input of the computer plays each `midi.in` that hears it. */
+    const keyboards = (from: string, channel?: number): string[] => {
+        const input = /^midi:(\d+)$/.exec(from);
+        if (input) return nodesHearingInput(session.patch, inputs, Number(input[1]), channel);
+        // By its id on the canvas, inside a group too.
+        const node = useGraphStore.getState().nodes.get(from);
+        return KEYBOARDS.has(String(node?.data[CORE_KIND_KEY])) ? [from] : [];
+    };
+    const hear = (from: string, words: readonly string[]) => {
+        const note = noteOf(words);
+        if (!note) return;
+        const at = performance.now();
+        for (const node of keyboards(from, note.channel)) {
+            const { press, release, pedal } = useInk.getState();
+            if (note.what === 'on' && note.key !== undefined) {
+                const place = inkPlace(at, countedFrom);
+                if (!isTaken(node, place.tick)) press(node, note.key, Math.max(1, Math.round((note.velocity ?? 0.8) * 127)), at, place);
+            } else if (note.what === 'off' && note.key !== undefined) release(node, note.key, at);
+            else if (note.what === 'all') release(node, null, at);
+            else if (note.what === 'cc' && note.controller === SUSTAIN) pedal(node, (note.amount ?? 0) >= 0.5, at);
+        }
+    };
+    /** No key-up comes any more from what played these: their keys and pedals are up. */
+    const letGo = (nodes: Iterable<string>) => {
+        const at = performance.now();
+        for (const node of nodes) {
+            useInk.getState().pedal(node, false, at);
+            useInk.getState().release(node, null, at);
+        }
+    };
+    /** What undo takes out of the song is ink again, and what redo puts back is not. What is deleted by hand stays gone. */
+    const follow = (entry: HistoryEntry | undefined, kept: boolean) => {
+        const { phrases, setKept } = useInk.getState();
+        if (!phrases.some((phrase) => phrase.made)) return;
+        const written = notesWritten(entry);
+        for (const { id, made } of phrases) if (made?.some((note) => written.has(note))) setKept(id, kept);
+    };
+    const offs = [
+        session.on('noted', (line) => {
+            const [, node, ...words] = line.split(/\s+/);
+            if (node) hear(node, words);
+        }),
+        session.on('played', (node, words) => hear(node, words.split(/\s+/))),
+        session.on('status', (status) => {
+            if (status === 'live') void list();
+            else letGo(new Set(useInk.getState().phrases.map((phrase) => phrase.node)));
+        }),
+        session.on('midi', (how, name) => {
+            const pulled = how === 'closed' ? inputNamed(inputs, name)?.n : undefined;
+            if (pulled !== undefined) letGo(nodesHearingInput(session.patch, inputs, pulled));
+            void list();
+        }),
+        useArrangementStore.subscribe((state, before) => {
+            if (state.transportMotion === COUNTING_IN && before.transportMotion !== COUNTING_IN) countedFrom = performance.now();
+        }),
+        // Undo and redo move the cursor and make no entry.
+        useHistoryStore.subscribe(({ cursor, entries }, before) => {
+            if (cursor !== before.cursor && entries === before.entries) follow(entries[Math.min(cursor, before.cursor)], cursor > before.cursor);
+        }),
+    ];
+    if (session.status === 'live') void list();
+    return () => {
+        gone = true;
+        for (const off of offs) off();
+        useInk.getState().clear();
+    };
+}

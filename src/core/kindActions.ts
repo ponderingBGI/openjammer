@@ -1,11 +1,8 @@
 /**
- * The add-node menu on the core: one action per kind the engine said it has,
- * in the same Action registry the right-click menu and the Ctrl+K palette read.
- *
- * The menu groups actions by `path[0]` and the palette searches title, group and
- * keywords, so registering these is all it takes for both surfaces to offer the
- * kinds with the look and the search they already have. The old type list is
- * withdrawn in core mode (`buildNodeActions` in `useCommandSources.ts`).
+ * Adding on the core: one action per kind the engine said it has, in the
+ * registry the field on the canvas reads (`components/Ask/commands.ts`). It
+ * offers them where a hand points and finds them by title, group and keywords,
+ * so registering these is all it takes.
  *
  * Groups follow the kind id's prefix (`audio.filter` -> `audio`), each with a
  * word a person reads; a prefix this table does not know is shown title-cased,
@@ -16,7 +13,7 @@ import type { Action, ActionCtx } from '../store/commandRegistry';
 import { kindTitle } from './projection';
 import type { Kind } from './protocol';
 
-/** The menu group of each kind prefix, in the order the menu shows them. */
+/** The group of each kind prefix, in the order they are offered. */
 export const KIND_GROUPS: Readonly<Record<string, string>> = {
     audio: 'Sound',
     keys: 'Play',
@@ -68,7 +65,6 @@ export function kindActions(kinds: Iterable<Kind>, add: (kind: string, ctx?: Act
             id: kindActionId(kind.id),
             title: `Add ${kindTitle(kind)}`,
             group,
-            path: [group],
             keywords: [kind.id, kindPrefix(kind.id), ...(kind.plugin ? [kind.plugin.name, kind.plugin.vendor, 'plugin'] : []), ...kind.in.map((port) => port.name), ...kind.out.map((port) => port.name), 'add', 'node', 'create'],
             targets: ['global', 'canvasPoint', 'selection'],
             surfaces: on(kind) ? ['palette', 'menu'] : ['palette'],

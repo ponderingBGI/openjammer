@@ -1,0 +1,25 @@
+/** Which outputs of a kind its card lists as sockets, and when. */
+
+import { isMappedOutput } from '../midi/controls';
+import { ROW_OUTPUTS } from './keysModes';
+
+/**
+ * Outputs a kind's card shows as sockets only while a wire reads them, or
+ * while a wire from an input is dragged (one that could end on them): the
+ * rule `shownInputs.ts` keeps for inputs, for outputs. A `keys.in`'s rows:
+ * its card stays as short as it was until a row is wired.
+ */
+export const OUTPUTS_WHEN_WIRED: Readonly<Record<string, readonly string[]>> = {
+    'keys.in': ROW_OUTPUTS,
+};
+
+/** Whether an output of a kind shows on the card with no wire on it and none being dragged. */
+export function outputShownAtRest(kind: string | undefined, output: string): boolean {
+    return !(kind && Object.hasOwn(OUTPUTS_WHEN_WIRED, kind) && OUTPUTS_WHEN_WIRED[kind].includes(output));
+}
+
+/** How many outputs of a kind a fresh node hides: the ones a map gives of a `midi.in`, which are its controls, or a `keys.in`'s rows. */
+export function hiddenOutputCount(kind: { id: string; out: readonly { name: string }[] }): number {
+    if (kind.id === 'midi.in') return kind.out.filter((port) => isMappedOutput(kind.id, port.name)).length;
+    return kind.out.filter((port) => !outputShownAtRest(kind.id, port.name)).length;
+}

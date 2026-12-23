@@ -22,12 +22,21 @@ describe('BC-05 grid units', () => {
         expect(gridTicks('1/16', 960, 3840, 1, true)).toBe(240);
         expect(gridTicks('1/5', 960, 3840, 1, true)).toBe(768);
     });
+
+    it.each([[4, 960], [3, 960], [7, 480]])('halves the beat of a bar of %i while its lines stand apart, and is never a fifth or a seventh', (beats, beat) => {
+        const bar = beats * beat;
+        const cells = [2000, 700, 400, 300, 150, 80, 38, 20, 4].map((pxPerBar) => gridTicks('adaptive', beat, bar, pxPerBar / bar)!);
+        for (const cell of cells) expect([beat / 8, beat / 4, beat / 2, beat, bar]).toContain(cell);
+        expect(cells).toEqual([...cells].sort((a, b) => a - b));
+        expect(cells.at(0)).toBe(beat / 8);
+        expect(cells.at(-1)).toBe(bar);
+    });
 });
 
 describe('BC-06 magnetic snap', () => {
-    it('uses the Wave 3 12px grid radius and live Ctrl/Cmd inversion', () => {
+    it('lands on the grid from anywhere between its lines, and freely with Ctrl/Cmd', () => {
         expect(snapTimeline({ rawTick: 94, gridUnitTicks: 50, pxPerTick: 2, mode: 'magnetic' }).tick).toBe(100);
-        expect(snapTimeline({ rawTick: 93, gridUnitTicks: 50, pxPerTick: 2, mode: 'magnetic' }).tick).toBe(93);
+        expect(snapTimeline({ rawTick: 76, gridUnitTicks: 50, pxPerTick: 2, mode: 'magnetic' }).tick).toBe(100);
         expect(snapTimeline({ rawTick: 94, gridUnitTicks: 50, pxPerTick: 2, mode: 'magnetic', invert: true }).tick).toBe(94);
     });
 });
@@ -65,6 +74,28 @@ describe('BC-17 trim clips', () => {
         const clip = result.tracks[0]!.clips.find((item) => item.id === 'a')!;
         expect(clip.lengthTick).toBe(1);
         expect(clip.startTick + clip.lengthTick).toBe(997);
+    });
+
+    it('grows past the last note, and the notes stay where they are', () => {
+        const arr = arrangement();
+        const before = arr.tracks[0]!.clips.find((item) => item.id === 'a')!;
+        const source = arr.sources![before.sourceId]!;
+        const far = before.startTick + 100_000;
+        const after = applyVerbs(arr, trimClip(arr, ['a'], 'end', far).verbs).next;
+        const clip = after.tracks[0]!.clips.find((item) => item.id === 'a')!;
+        expect(clip.startTick + clip.lengthTick).toBe(far);
+        expect(clip.startTick).toBe(before.startTick);
+        expect(after.sources![before.sourceId]).toEqual(source);
+    });
+
+    it('stops at its source when the front is pulled out, instead of sliding the notes', () => {
+        const arr = arrangement();
+        const cut = applyVerbs(arr, trimClip(arr, ['a'], 'start', arr.tracks[0]!.clips.find((item) => item.id === 'a')!.startTick + 100).verbs).next;
+        const inside = cut.tracks[0]!.clips.find((item) => item.id === 'a')!;
+        const out = applyVerbs(cut, trimClip(cut, ['a'], 'start', 0).verbs).next.tracks[0]!.clips.find((item) => item.id === 'a')!;
+        expect(out.sourceStart ?? 0).toBe(0);
+        expect(out.startTick).toBe(inside.startTick - (inside.sourceStart ?? 0));
+        expect(out.startTick + out.lengthTick).toBe(inside.startTick + inside.lengthTick);
     });
 });
 

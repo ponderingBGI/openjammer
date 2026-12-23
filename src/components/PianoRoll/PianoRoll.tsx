@@ -8,7 +8,7 @@ import { InstrumentLoader } from '../../audio/instrumentCatalog';
 import { gridTicks, snapTimeline, type GridUnit } from '../../store/editingContextStore';
 import { useEditingContextStore } from '../../store/editingContextStore';
 import { copySelection, cutSelection, paste } from '../../song/editingActions';
-import { stopReturnsToOrigin, useArrangementStore } from '../../store/arrangementStore';
+import { useArrangementStore } from '../../store/arrangementStore';
 import { useHistoryStore } from '../../store/historyStore';
 import { getGridLadder } from '../../song/rulerMarks';
 import { growPitchRange, initialPitchRange, useTrackLaneViewStore, type PitchRange } from '../../store/trackLaneViewStore';
@@ -33,6 +33,7 @@ import { cancelPianoRollAuditions, type PianoRollAuditionToken } from './actions
 import { ownPointerGesture } from '../Arrangement/pointerGestureLifetime';
 import { useBindingSet } from '../../keymap/useKeymap';
 import { registerTimelineFrameWriter } from '../Arrangement/sharedAnimationFrame';
+import { toggleTransport } from '../../core/toggleTransport';
 
 export type PianoRollMode = 'inline' | 'surface';
 
@@ -884,7 +885,8 @@ export function PianoRoll(props: PianoRollProps) {
                 { actionId: 'pianoroll.step.advance', defaultBinding: { key: ' ' }, guard: (event: KeyboardEvent) => !event.repeat && useEditingContextStore.getState().stepEntry.trackId === trackId, run: (event: KeyboardEvent) => { keyDownRef.current(event as unknown as React.KeyboardEvent); return true; } },
                 { actionId: 'pianoroll.step.retreat', defaultBinding: { key: 'Backspace' }, guard: (event: KeyboardEvent) => !event.repeat && useEditingContextStore.getState().stepEntry.trackId === trackId && useEditingContextStore.getState().viewports[selectionSurface].selection.noteIds.length === 0, run: (event: KeyboardEvent) => { keyDownRef.current(event as unknown as React.KeyboardEvent); return true; } },
                 ...([['pianoroll.step.octaveDown', 'z', -1, false], ['pianoroll.step.octaveUp', 'z', 1, true]] as const).map(([actionId, key, direction, shift]) => ({ actionId, defaultBinding: { key, shift }, guard: (event: KeyboardEvent) => !event.repeat && useEditingContextStore.getState().stepEntry.trackId === trackId, run: () => { const current = useEditingContextStore.getState().stepEntry.octave; useEditingContextStore.getState().setStepEntry({ octave: Math.max(-1, Math.min(9, current + direction)) }); return true; } })),
-                { actionId: 'pianoroll.transport', defaultBinding: { key: ' ' }, guard: (event: KeyboardEvent) => !event.repeat && useEditingContextStore.getState().stepEntry.trackId !== trackId, run: () => { const store = useArrangementStore.getState(); if (store.isPlaying || stopReturnsToOrigin(store)) store.stop(); else store.play(); return true; } },
+                { actionId: 'pianoroll.transport', defaultBinding: { key: ' ' }, guard: (event: KeyboardEvent) => !event.repeat && useEditingContextStore.getState().stepEntry.trackId !== trackId, run: () => { toggleTransport(); return true; } },
+                { actionId: 'pianoroll.snapToggle', defaultBinding: { key: 'g', alt: true }, run: (): boolean => { useEditingContextStore.getState().toggleSnap(); return true; } },
                 { actionId: 'pianoroll.undo', defaultBinding: { key: 'z', ctrl: true }, run: (): boolean => { useHistoryStore.getState().undo(); return true; } },
                 { actionId: 'pianoroll.redo', defaultBinding: { key: 'z', ctrl: true, shift: true }, run: (): boolean => { useHistoryStore.getState().redo(); return true; } },
                 // TL-18 / spec §4: one level of the Escape and Q grammar per press. When this

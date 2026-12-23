@@ -22,6 +22,7 @@ export async function raiseTimeline(page: Page): Promise<void> {
     const grip = page.getByRole('button', { name: 'Timeline', exact: true });
     await pointerDrag(page, grip, 0, 40 - (await grip.boundingBox())!.y);
     await dockAtRest(page);
+    expect((await grip.boundingBox())!.y, 'the dock went up with its edge').toBeLessThan(60);
     await page.locator('[data-surface-root="arrangement"]').focus();
 }
 
@@ -32,16 +33,26 @@ export async function hideTimeline(page: Page): Promise<void> {
     await dockAtRest(page);
 }
 
-/** Wait until the dock stands still: a press on something that is moving misses. */
+/**
+ * Wait until the dock stands still: a press on something that is moving misses.
+ * Counted in frames the page has drawn, not in time: a browser that draws
+ * slowly (WebKit without a graphics card) shows the same place twice in 80 ms
+ * while the dock is still on its way.
+ */
 async function dockAtRest(page: Page): Promise<void> {
-    const rise = () => page.locator('.oj-dock-edge').evaluate((edge) => edge.style.getPropertyValue('--oj-dock-rise'));
-    let last = await rise();
-    await expect.poll(async () => {
-        const now = await rise();
-        const still = now === last;
-        last = now;
-        return still;
-    }, { intervals: [80] }).toBe(true);
+    await page.evaluate(() => new Promise<void>((resolve) => {
+        const edge = document.querySelector<HTMLElement>('.oj-dock-edge')!;
+        let last = '';
+        let still = 0;
+        const look = () => {
+            const now = edge.style.getPropertyValue('--oj-dock-rise');
+            still = now === last ? still + 1 : 0;
+            last = now;
+            if (still >= 5) resolve();
+            else requestAnimationFrame(look);
+        };
+        requestAnimationFrame(look);
+    }));
 }
 
 export async function pointerDrag(page: Page, locator: Locator, deltaX: number, deltaY = 0, modifiers: readonly ('Alt' | 'Control' | 'Shift')[] = []): Promise<void> {
@@ -69,7 +80,7 @@ export async function downloadBytes(download: Download): Promise<ArrayBuffer> {
 }
 
 export async function exportSong(page: Page, timeout = 150_000): Promise<ArrayBuffer> {
-    await page.getByRole('button', { name: 'Export', exact: true }).click();
+    await page.getByRole('button', { name: 'Export song', exact: true }).click();
     const dialog = page.getByRole('dialog', { name: 'Export song' });
     const pending = page.waitForEvent('download', { timeout });
     await dialog.getByRole('button', { name: 'Export song' }).click();
@@ -152,8 +163,8 @@ export async function documentJson(page: Page): Promise<string> {
  * really is on a surface whose anchoring is in fact correct to 0.15px.
  *
  * So: wait for every animation on the visible surface to finish, then require
- * two consecutive agreeing measurements of the WHOLE field signature — the
- * header edge, the scale and the scroll offset together.
+ * the WHOLE field signature (the header edge, how high the dock is, the scale
+ * and the scroll offset together) to agree over frames the page has drawn.
  */
 export async function settleField(page: Page): Promise<void> {
     await page.waitForFunction(() => {
@@ -163,27 +174,36 @@ export async function settleField(page: Page): Promise<void> {
             .getAnimations({ subtree: true })
             .every((animation) => animation.playState === 'finished' || animation.playState === 'idle');
     });
-    const signature = () => page.evaluate(() => {
+    const settled = await page.evaluate(() => new Promise<boolean>((resolve) => {
         const round = (value: number) => Math.round(value * 100) / 100;
-        const header = document.querySelector<HTMLElement>('.arrangement-track__header');
-        const clip = document.querySelector<HTMLElement>('.arrangement-clip');
-        const scroll = document.querySelector<HTMLElement>('.arrangement-scroll');
-        if (!header) return null;
-        return [
-            round(header.getBoundingClientRect().right),
-            clip ? round(clip.getBoundingClientRect().width) : 0,
-            clip ? round(clip.getBoundingClientRect().x) : 0,
-            round(scroll?.scrollLeft ?? 0),
-        ].join('|');
-    });
-    let last = await signature();
-    for (let attempt = 0; attempt < 30; attempt += 1) {
-        await page.waitForTimeout(50);
-        const now = await signature();
-        if (now !== null && now === last) return;
-        last = now;
-    }
-    throw new Error('The field never stopped moving');
+        const signature = () => {
+            const header = document.querySelector<HTMLElement>('.arrangement-track__header');
+            const clip = document.querySelector<HTMLElement>('.arrangement-clip');
+            const scroll = document.querySelector<HTMLElement>('.arrangement-scroll');
+            if (!header) return null;
+            return [
+                round(header.getBoundingClientRect().right),
+                // The dock rises on a spring of its own, which is no animation the browser knows of.
+                round(header.getBoundingClientRect().top),
+                clip ? round(clip.getBoundingClientRect().width) : 0,
+                clip ? round(clip.getBoundingClientRect().x) : 0,
+                round(scroll?.scrollLeft ?? 0),
+            ].join('|');
+        };
+        const until = performance.now() + 10_000;
+        let last: string | null = null;
+        let still = 0;
+        const look = () => {
+            const now = signature();
+            still = now !== null && now === last ? still + 1 : 0;
+            last = now;
+            if (still >= 5) resolve(true);
+            else if (performance.now() > until) resolve(false);
+            else requestAnimationFrame(look);
+        };
+        requestAnimationFrame(look);
+    }));
+    if (!settled) throw new Error('The field never stopped moving');
 }
 
 /** The last tick any clip in the document reaches — the song's end. */
@@ -217,6 +237,8 @@ export async function zoomIn(page: Page, steps: number): Promise<void> {
         await page.keyboard.press('=');
         await expect.poll(() => pxPerBar(page)).toBeGreaterThan(before);
     }
+    // The view glides there.
+    await settleField(page);
 }
 
 /** Zoom in until a bar is at least `target` pixels wide (T4 wants ~200px). */
@@ -227,6 +249,7 @@ export async function zoomToBarWidth(page: Page, target: number): Promise<number
         if (width >= target) return width;
         await page.keyboard.press('=');
         await expect.poll(() => pxPerBar(page)).toBeGreaterThan(width);
+        await settleField(page);
     }
     throw new Error(`Could not reach ${target}px per bar`);
 }

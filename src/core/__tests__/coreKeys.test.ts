@@ -4,6 +4,7 @@ import { registerBindingSet } from '../../keymap/registry';
 import { doorsNow, installCoreKeys, keyForCode, labelForKey, modeNode, playedNode, rowKeyForCode, setKeysInside, setKeysMode, setKeysModes, togglePlaying, useCoreKeys } from '../coreKeys';
 import { useArrangementStore } from '../../store/arrangementStore';
 import { useAudioStore } from '../../store/audioStore';
+import { emptySelection, useEditingContextStore, type ObjectSelection } from '../../store/editingContextStore';
 import { useKeybindingsStore, type KeyCombo } from '../../store/keybindingsStore';
 import { useUiViewStore } from '../../store/uiViewStore';
 
@@ -17,12 +18,20 @@ const press = (code: string, type: 'keydown' | 'keyup' = 'keydown', extra: Keybo
     return event;
 };
 
+/** Choose things in the timeline, and nothing else there. */
+const choose = (selection: Partial<ObjectSelection>) => useEditingContextStore.setState((state) => ({
+    viewports: { ...state.viewports, arrangement: { ...state.viewports.arrangement, selection: { ...emptySelection(), ...selection } } },
+}));
+
 describe('the keys of the computer', () => {
     let off: (() => void) | null = null;
     afterEach(() => {
         off?.();
         off = null;
         useAudioStore.getState().setCurrentMode(1);
+        useUiViewStore.setState({ surface: 'canvas' });
+        useArrangementStore.setState({ isRecording: false });
+        choose({});
     });
 
     it('lays the piano out by where the keys lie', () => {
@@ -87,6 +96,19 @@ describe('the keys of the computer', () => {
         expect(sent).toEqual(['note keys on 48 0.8', 'note keys off 48']);
     });
 
+    it('plays on while the other hand has a card’s ring open', () => {
+        const sent: string[] = [];
+        off = installCoreKeys(fakeSession(sent), () => 'keys', () => () => undefined);
+        const ring = document.createElement('div');
+        ring.setAttribute('role', 'menu');
+        ring.className = 'card-ring';
+        const tool = ring.appendChild(document.createElement('button'));
+        document.body.append(ring);
+        tool.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyZ', bubbles: true, cancelable: true }));
+        ring.remove();
+        expect(sent).toEqual(['note keys on 48 0.8']);
+    });
+
     it('leaves Enter, Space and Esc to a dropped file that asks, in a keyboard mode too, and still plays the letters', () => {
         const sent: string[] = [];
         off = installCoreKeys(fakeSession(sent), () => 'keys', () => () => undefined);
@@ -117,20 +139,11 @@ describe('the keys of the computer', () => {
         expect(sent).toEqual(['note keys on 48 0.5', 'note keys off 48', 'note keys on 50 1']);
     });
 
-    it('the one keys.in of a patch plays with nothing chosen, unless the hands are in the timeline and it does not record', () => {
+    it('the one keys.in of a patch plays with nothing chosen, on the canvas', () => {
         const kindOf = (id: string) => ({ a: 'keys.in', b: 'keys.in' } as Record<string, string>)[id];
         const none = new Set<string>();
         setKeysModes(new Map([['a', 2]]));
         expect(playedNode(none, kindOf)).toBe('a');
-        try {
-            useUiViewStore.setState({ surface: 'arrangement' });
-            expect(playedNode(none, kindOf)).toBeNull();
-            useArrangementStore.setState({ isRecording: true });
-            expect(playedNode(none, kindOf)).toBe('a');
-        } finally {
-            useUiViewStore.setState({ surface: 'canvas' });
-            useArrangementStore.setState({ isRecording: false });
-        }
         // A hand on another card does not silence it, a group's neither.
         const more = (id: string) => ({ a: 'keys.in', s: 'audio.poly', g: 'group.1' } as Record<string, string>)[id];
         expect(playedNode(new Set(['s']), more)).toBe('a');
@@ -140,6 +153,50 @@ describe('the keys of the computer', () => {
         setKeysModes(new Map([['a', 2], ['b', 3]]));
         expect(playedNode(none, kindOf)).toBeNull();
         setKeysModes(new Map());
+    });
+
+    it('goes on playing in the timeline, unless something there is chosen or the piano roll is open, and always for a take', () => {
+        const kindOf = (id: string) => (id === 'a' ? 'keys.in' : undefined);
+        const played = () => playedNode(new Set(), kindOf);
+        setKeysModes(new Map([['a', 2]]));
+        useUiViewStore.setState({ surface: 'arrangement' });
+        expect(played()).toBe('a');
+        const chosen: Array<Partial<ObjectSelection>> = [
+            { clipIds: ['c'] }, { noteIds: ['n'] }, { sectionIds: ['s'] }, { timeRange: { fromTick: 0, toTick: 960, trackIds: [] } },
+        ];
+        for (const selection of chosen) {
+            choose(selection);
+            expect(played()).toBeNull();
+            // A choice in the timeline is no matter on the canvas.
+            useUiViewStore.setState({ surface: 'canvas' });
+            expect(played()).toBe('a');
+            useUiViewStore.setState({ surface: 'arrangement' });
+            useArrangementStore.setState({ isRecording: true });
+            expect(played()).toBe('a');
+            useArrangementStore.setState({ isRecording: false });
+        }
+        choose({});
+        expect(played()).toBe('a');
+        useUiViewStore.setState({ surface: 'pianoroll' });
+        expect(played()).toBeNull();
+        useArrangementStore.setState({ isRecording: true });
+        expect(played()).toBe('a');
+        setKeysModes(new Map());
+    });
+
+    it('lets a held key go when a clip is chosen, and plays again once it is not', () => {
+        const sent: string[] = [];
+        const kindOf = (id: string) => (id === 'a' ? 'keys.in' : undefined);
+        setKeysModes(new Map([['a', 2]]));
+        useUiViewStore.setState({ surface: 'arrangement' });
+        off = installCoreKeys(fakeSession(sent), () => playedNode(new Set(), kindOf), () => () => undefined);
+        press('KeyZ');
+        choose({ clipIds: ['c'] });
+        expect(sent).toEqual(['note a on 48 0.8', 'note a off 48']);
+        expect(press('KeyX').defaultPrevented).toBe(false);
+        choose({});
+        press('KeyX');
+        expect(sent.at(-1)).toBe('note a on 50 0.8');
     });
 
     it('a keyboard in a group plays on, from outside and inside; of several, the one in the group chosen or on view', () => {

@@ -2,55 +2,50 @@
  * Cable — the wire between two sockets (New DNA: "sound is visible").
  *
  * A cable is one of exactly two things on this canvas allowed to glow, and only
- * while it is carrying something. `--oj-cable-signal` (0..1, written by the
- * canvas each audio frame) drives width, opacity AND the glow, so at rest the
- * wire is a thin quiet line and under a hot signal it swells and lights up. At
- * signal 0 the formulas resolve to 2.5px / 45% / no filter on their own — the
- * `.is-quiet` class is only there for callers that want to state it.
+ * while it is carrying something. `--oj-cable-signal` (0..1, written on the
+ * group by whoever draws the cable, `CableHandle`) drives width, opacity AND
+ * the glow, so at rest the wire is a thin quiet line and under a hot signal it
+ * swells and lights up.
  *
- * `color` is set alongside `stroke` on every kind so the `currentColor` in the
- * drop-shadow is the WIRE's color. Without that pair the glow inherits whatever
- * `color` the SVG happened to have and a teal cable glows in text ink.
+ * The glow is a second, wide, faint stroke and not a `drop-shadow`: a cable
+ * that carries sound is drawn anew on every frame, and a filter would be
+ * worked out anew with it.
  *
- * Reduced motion does NOT still the width/opacity: they are a meter reporting
- * the signal, not decoration (the blanket rule in global.css exempts .oj-cable).
- * The marching dashes of a temp drag ARE decoration, and stop.
+ * Reduced motion does NOT still the width, opacity and glow: they are a meter
+ * reporting the signal, not decoration (the blanket rule in global.css exempts
+ * .oj-cable).
  */
 .oj-cable {
-    --oj-cable-signal: 0;
     fill: none;
     stroke: var(--control-connection);
-    color: var(--control-connection);
     stroke-linecap: round;
+    stroke-linejoin: round;
     pointer-events: none;
-    stroke-width: calc(2.5px + var(--oj-cable-signal) * 2.5px);
-    opacity: calc(0.5 + var(--oj-cable-signal) * 0.5);
-    filter: drop-shadow(0 0 calc(var(--oj-cable-signal) * 7px) currentColor);
-    transition: stroke-width 0.03s linear, opacity 0.03s linear,
-        stroke var(--motion-fast), color var(--motion-fast);
+    stroke-width: calc(2.5px + var(--oj-cable-signal, 0) * 1.5px);
+    opacity: calc(0.5 + var(--oj-cable-signal, 0) * 0.5);
+    transition: stroke var(--motion-fast);
+}
+
+.oj-cable__glow {
+    fill: none;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+    pointer-events: none;
+    stroke-width: calc(4px + var(--oj-cable-signal, 0) * 10px);
+    opacity: calc(var(--oj-cable-signal, 0) * 0.22);
 }
 
 /* Wiring colors — the legend. The port type is the source of truth. */
 .oj-cable--audio {
     stroke: var(--audio-connection);
-    color: var(--audio-connection);
 }
 
 .oj-cable--control {
     stroke: var(--control-connection);
-    color: var(--control-connection);
 }
 
 .oj-cable--universal {
     stroke: var(--universal-connection);
-    color: var(--universal-connection);
-}
-
-/* An explicitly quiet cable — same place the formulas land at signal 0. */
-.oj-cable.is-quiet {
-    stroke-width: 2.5px;
-    opacity: 0.45;
-    filter: none;
 }
 
 /* The hit path: a fat invisible stroke drawn UNDER the wire so a 2.5px line is
@@ -76,15 +71,12 @@
    path so the WIRE keeps its true color. No animation: a selected cable that is
    silent must not look like a cable carrying sound. */
 .oj-cable.is-selected {
-    stroke-width: calc(3.5px + var(--oj-cable-signal) * 2.5px);
+    stroke-width: calc(3.5px + var(--oj-cable-signal, 0) * 1.5px);
     opacity: 1;
 }
 
-/* The halo width is a FIXED px, not a signal calc: `--oj-cable-signal` is set on
-   the wire, and a calc() reading an undefined custom property is invalid at
-   computed-value time — which silently collapsed this stroke to the inherited
-   1px and made the selection halo disappear entirely. Selection is a UI state,
-   not a meter; it has no business scaling with the audio anyway. */
+/* The halo width is fixed: selection is a UI state, not a meter, and has no
+   business scaling with the sound. */
 .oj-cable-group.is-selected .oj-cable__hit {
     stroke: color-mix(in oklab, var(--accent-primary) 42%, transparent);
     stroke-width: 10px;
@@ -92,39 +84,21 @@
 
 /* Bundled — one cable standing in for several: a heavier rope. */
 .oj-cable.is-bundled {
-    stroke-width: calc(4.5px + var(--oj-cable-signal) * 3px);
+    stroke-width: calc(4.5px + var(--oj-cable-signal, 0) * 2px);
 }
 
 .oj-cable.is-bundled.is-selected {
-    stroke-width: calc(5.5px + var(--oj-cable-signal) * 3px);
+    stroke-width: calc(5.5px + var(--oj-cable-signal, 0) * 2px);
 }
 
-/* Temp — an in-progress drag from a socket to the cursor, in the SOURCE port's
-   kind color. Dashed + marching so it reads as pending, not committed. */
+/* In hand: the same rope, all of it lit, in the SOURCE port's kind color. */
 .oj-cable.is-temp {
-    stroke-dasharray: 6 4;
-    opacity: 0.7;
-    filter: none;
-    cursor: default;
-    animation: oj-cable-dash 0.5s linear infinite;
-    will-change: stroke-dashoffset;
+    opacity: 1;
 }
 
 /* Nothing to click on a cable that does not exist yet. */
 .oj-cable-group.is-temp .oj-cable__hit {
     pointer-events: none;
-}
-
-@keyframes oj-cable-dash {
-    to {
-        stroke-dashoffset: -10;
-    }
-}
-
-@media (prefers-reduced-motion: reduce) {
-    .oj-cable.is-temp {
-        animation: none;
-    }
 }
 
 /*
@@ -227,8 +201,4 @@
 
 .oj-bundle.is-temp .oj-bundle__fan {
     display: none;
-}
-
-.oj-bundle.is-lifted {
-    opacity: 0.3;
 }

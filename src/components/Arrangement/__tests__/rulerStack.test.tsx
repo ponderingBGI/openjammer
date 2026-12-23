@@ -1,16 +1,13 @@
 /**
- * TA2d must-fix 2 and 3b — the ruler stack.
+ * The ruler stack.
  *
- * 1. The 64px ruler is ONE number. TA2c raised `.arrangement-ruler-shell` to 64px
- *    and left seven `top: 46px` field offsets behind, so the playhead and every
- *    grid line sat 18px above the lanes they claim to mark.
- * 2. The 14px brace row landed exactly where the old ruler's bars row was and
- *    called `stopPropagation()` before its 4px threshold, so a plain click in that
- *    band did nothing at all — no seek, no range — and the shipped e2e that clicks
- *    the ruler at y=35 to place the edit point failed.
+ * 1. Its height is ONE number: the playhead and every grid line begin where it
+ *    ends, whether or not the song has named parts.
+ * 2. The loop strip lies over the bars, and a plain press on it is still a press
+ *    on the ruler: it puts the playhead there.
  * 3. Pointer capture retargets the synthesized dblclick to the capturing element,
- *    so a double-click on a section chip's label arrived on the chip and dropped a
- *    stray marker instead of opening the rename field.
+ *    so a double-click on a section chip's label arrives on the chip; it opens
+ *    the rename field all the same and drops no stray marker.
  */
 
 import { act, cleanup, fireEvent, render } from '@testing-library/react';
@@ -18,6 +15,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, onTestFinished,
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { ArrangementSurface } from '../ArrangementSurface';
+import { rulerHeight } from '../rulerHeight';
 import { setSongTransportDriver, useArrangementStore } from '../../../store/arrangementStore';
 import { useEditingContextStore } from '../../../store/editingContextStore';
 import { useHistoryStore } from '../../../store/historyStore';
@@ -26,6 +24,8 @@ import { useUiViewStore } from '../../../store/uiViewStore';
 import { buildPaperSketch } from '../../../song/songs/paperSketch';
 
 beforeAll(() => {
+    // jsdom lays nothing out, so nothing is under the pointer.
+    document.elementFromPoint ??= () => null;
     class TestPointerEvent extends MouseEvent {
         pointerId: number;
         constructor(type: string, init: PointerEventInit = {}) { super(type, init); this.pointerId = init.pointerId ?? 0; }
@@ -44,26 +44,15 @@ afterEach(cleanup);
 
 const GESTURE_CSS = readFileSync(resolve(process.cwd(), 'src/components/Arrangement/gestureHandles.css'), 'utf8');
 const SURFACE_CSS = readFileSync(resolve(process.cwd(), 'src/components/Arrangement/ArrangementSurface.css'), 'utf8');
-const SURFACE_TSX = readFileSync(resolve(process.cwd(), 'src/components/Arrangement/ArrangementSurface.tsx'), 'utf8');
-const PILL_HOST_TSX = readFileSync(resolve(process.cwd(), 'src/components/Shell/TransportPillHost.tsx'), 'utf8');
 const TIMELINE_DOC = readFileSync(resolve(process.cwd(), 'docs/timeline.md'), 'utf8');
 
 /** Every field overlay that has to begin exactly where the ruler ends. */
 const RULER_OFFSET_RULES = [
-    '.arrangement-field-ground',
-    '.arrangement-song-end',
     '.arrangement-grid-anchor',
     '.arrangement-playhead',
     '.arrangement-loop-wash',
     '.arrangement-range-selection',
     '.arrangement-marquee.is-range',
-    /*
-     * `.arrangement-record-error` is deliberately NOT in this list any more.
-     * W4-TB moved record/transport failures out of a floating banner and into a
-     * CHIP in the sky band's utility cluster (spec 8.3: never a modal, never
-     * something that shoves the ruler down). There is no longer an element to
-     * offset from the ruler, so a rule for one would be dead CSS.
-     */
 ];
 
 function ruleBody(css: string, selector: string): string {
@@ -72,178 +61,22 @@ function ruleBody(css: string, selector: string): string {
     return css.slice(start, css.indexOf('}', start));
 }
 
-/** The body of `@media (max-width: N px) { … }`, brace-matched so nested rules survive. */
-function mediaBlock(css: string, query: string): string {
-    const start = css.indexOf(`@media (${query}) {`);
-    expect(start, `@media (${query}) must exist`).toBeGreaterThan(-1);
-    let depth = 0;
-    for (let index = css.indexOf('{', start); index < css.length; index++) {
-        if (css[index] === '{') depth++;
-        else if (css[index] === '}' && --depth === 0) return css.slice(css.indexOf('{', start) + 1, index);
-    }
-    throw new Error(`unterminated @media (${query})`);
-}
-
 describe('ruler height is one variable', () => {
-    it('declares --arrangement-ruler-height once and drives the ruler chrome from it', () => {
-        expect(GESTURE_CSS).toMatch(/--arrangement-ruler-height:\s*64px;/);
+    it('drives the ruler chrome from --arrangement-ruler-height', () => {
         expect(GESTURE_CSS).toMatch(/\.arrangement-ruler-shell\s*{[^}]*height:\s*var\(--arrangement-ruler-height\);/s);
         expect(GESTURE_CSS).toMatch(/\.arrangement-ruler-content\s*{[^}]*height:\s*var\(--arrangement-ruler-height\);/s);
-        // Sections 22 + braces 14 + bars 28 = the 64 the variable promises (spec 2.3).
-        expect(GESTURE_CSS).toMatch(/\.arrangement-braces-row\s*{[^}]*top:\s*22px;[^}]*height:\s*14px;/s);
-        expect(GESTURE_CSS).toMatch(/\.arrangement-bars-row\s*{[^}]*top:\s*36px;[^}]*height:\s*28px;/s);
     });
 
-    it('offsets every field overlay from that variable, with no 46px literal left', () => {
-        for (const selector of RULER_OFFSET_RULES) {
-            const body = ruleBody(SURFACE_CSS, selector);
-            expect(body, selector).toContain('top: var(--arrangement-ruler-height)');
-            expect(body, selector).not.toContain('46px');
-        }
+    it('is one row of bars, and one more for the names of its parts once a song has any', () => {
+        const row = (selector: string) => Number(new RegExp(`\\.${selector}\\s*{[^}]*height:\\s*(\\d+)px;`, 's').exec(GESTURE_CSS)![1]);
+        expect(rulerHeight([])).toBe(row('arrangement-bars-row'));
+        expect(rulerHeight([{ name: 'Verse', kind: 'section', startTick: 0 }])).toBe(row('arrangement-bars-row') + row('arrangement-sections-row'));
+    });
+
+    it('offsets every field overlay from that variable', () => {
+        for (const selector of RULER_OFFSET_RULES) expect(ruleBody(SURFACE_CSS, selector), selector).toContain('top: var(--arrangement-ruler-height)');
         // The range marquee needs its `!important` kept, or the inline marquee box wins.
         expect(ruleBody(SURFACE_CSS, '.arrangement-marquee.is-range')).toContain('var(--arrangement-ruler-height) !important');
-    });
-
-    /*
-     * W4-TBb M3. The pill is `position: fixed; left: 50%` — centred on the
-     * WINDOW — so the only construction that can promise it never covers a
-     * control is a symmetric one. The shipped sky band reserved its middle on
-     * ONE side only (a `flex: 0 0 clamp(...)` gap that protected the song name),
-     * and the right-flushed utility cluster walked straight under the pill:
-     * measured 1 152 px² of the ARMED `Slide` button covered at 1024px and
-     * 1 008 px² at 900px, with `elementFromPoint` returning the pill's keycap
-     * both times (`before.json → sky`). Which edit mode is armed is exactly the
-     * thing a performer must be able to read without clicking.
-     */
-    it('reserves the pill lane on BOTH sides of the sky band', () => {
-        const body = ruleBody(SURFACE_CSS, '.arrangement-sky');
-        expect(body).toContain('display: grid');
-        const columns = /grid-template-columns:\s*([^;]+);/.exec(body)![1]!;
-        const [before, centre, after] = columns.split(/\s+(?=minmax|var)/);
-        expect(centre, 'the centre column is the pill reserve').toContain('--arrangement-sky-pill-reserve');
-        expect(before, 'the two side columns must be identical, or the reserve is not centred').toBe(after);
-        // The one-sided flex reserve is gone, and the cluster wraps instead of
-        // sliding: nothing in this band may leave the surface to make room.
-        expect(ruleBody(SURFACE_CSS, '.arrangement-sky__gap')).not.toContain('flex');
-        expect(ruleBody(SURFACE_CSS, '.arrangement-sky__utility')).toContain('flex-wrap: wrap');
-        expect(SURFACE_CSS).not.toMatch(/\.arrangement-edit-mode\s*{[^}]*display:\s*none/);
-    });
-
-    /*
-     * W4-TBc item 4 (W4-TBb §12.2). The reserve used to be the literal `432px`
-     * — a COPY of a measurement (the pill was 427.9px with every zone present),
-     * with a `>= 428` assertion that was a copy of the same measurement. Add a
-     * zone to `TransportPill` and the pill grows past the lane it was promised,
-     * M3 comes straight back, and every gate stays green. So the reserve is now
-     * derived from a width the pill itself publishes, and the number in this
-     * file is only the fallback for the frame before the first measurement.
-     */
-    it('derives the pill lane from a width the pill publishes, not from a copied measurement', () => {
-        const reserve = /--arrangement-sky-pill-reserve:\s*([^;]+);/.exec(SURFACE_CSS)![1]!;
-        expect(reserve).toBe('calc(var(--oj-transport-pill-width, 428px) + 4px)');
-        expect(reserve, 'a literal reserve is exactly the coupling this replaces').not.toMatch(/^\d+px$/);
-        // The fallback still has to cover the measured pill, because it is what
-        // the reserve is worth before the observer has ever fired.
-        expect(Number(/--oj-transport-pill-width,\s*(\d+)px/.exec(reserve)![1])).toBeGreaterThanOrEqual(428);
-        // Declared as well as defaulted, so the gate against undeclared custom
-        // properties can see it and a host that stops publishing degrades to a
-        // real reserve rather than to nothing.
-        expect(SURFACE_CSS).toMatch(/--oj-transport-pill-width:\s*428px;/);
-
-        // …and the publisher exists, with ONE observer that writes on change only.
-        expect(PILL_HOST_TSX).toContain('--oj-transport-pill-width');
-        expect(PILL_HOST_TSX).toContain('new ResizeObserver(publish)');
-        expect((PILL_HOST_TSX.match(/new ResizeObserver/g) ?? []).length).toBe(1);
-        expect(PILL_HOST_TSX).toMatch(/if \(width <= 0 \|\| Math\.abs\(width - published\) < 0\.5\) return;/);
-    });
-
-    /*
-     * W4-TBc item 2 (W4-TBb F2). The cluster starts WRAPPING at ~1177px, but
-     * the compaction that makes two rows fit was at 1024px: measured 2.2px of
-     * overflow and 627–781px² of cluster ∩ ruler at every width from 1030 to
-     * 1177 — a ~150px band containing 1152 and 1176 and any non-maximised
-     * window, in which the ruler's sections row paints over the zoom chip.
-     * Two 30px rows plus the 3px gap is 63px in a 56px band; compacted they are
-     * 24 + 3 + 24 = 51 and fit. The breakpoint has to BE the wrap.
-     */
-    it('compacts the cluster at the width it starts wrapping, not 150px later', () => {
-        const compaction = mediaBlock(SURFACE_CSS, 'max-width: 1180px');
-        for (const rule of [
-            '.arrangement-sky__utility { gap: 3px 4px; }',
-            '.arrangement-sky__utility .oj-btn { height: 24px; min-height: 24px; padding: 0 8px; }',
-            '.arrangement-sky__utility .arrangement-edit-mode { padding: 2px; }',
-            '.arrangement-sky__utility .arrangement-edit-mode button { padding: 0 7px; }',
-        ]) expect(compaction, 'the compaction rules belong on the wrap width').toContain(rule);
-
-        // The `Tab` hint keeps its own, narrower width — it is not what wraps.
-        const hint = mediaBlock(SURFACE_CSS, 'max-width: 1024px');
-        expect(hint).toContain('.arrangement-sky__hint { display: none; }');
-        expect(hint, 'compaction must not still be sitting at 1024').not.toContain('.arrangement-sky__utility');
-
-        // 1180 ≥ the 1177 the cluster actually wraps at, and the zoom chip still
-        // leaves later, at 900 — the order of the three widths is the design.
-        expect(SURFACE_CSS.indexOf('@media (max-width: 1180px)')).toBeLessThan(SURFACE_CSS.indexOf('@media (max-width: 1024px)'));
-        expect(mediaBlock(SURFACE_CSS, 'max-width: 900px')).toContain('.arrangement-zoom-scrubber { display: none; }');
-
-        // The doc must not still teach the wrong threshold.
-        expect(TIMELINE_DOC, 'docs/timeline.md still says the cluster compacts below 1024').not.toMatch(/Below 1024px the cluster's controls compact/);
-        expect(TIMELINE_DOC).toContain('1180px');
-    });
-
-    /*
-     * W6-UI item 8 / W4-TBb-REPORT §2b — THE ALERT SHEDS ITS SENTENCE ON THE
-     * SAME WIDTH.
-     *
-     * A full-sentence chip costs a row's worth of width, so with an alert
-     * present the cluster wanted a THIRD compacted row: 24 + 3 + 24 + 3 + 24 =
-     * 78px inside a 56px band. Measured 24.19px of overflow and 7 621px² of
-     * cluster ∩ ruler from 1030px down, and no cap on the text fixes it (even
-     * 10ch still overflows below 840px). Growing the band is what spec 8.3
-     * forbids. So below the SAME width the cluster compacts at, the chip becomes
-     * the warning glyph.
-     *
-     * On the pre-fix sheet there is no glyph rule and no label rule, and the
-     * chip carried no `title` at all, so the tail of a truncated message was
-     * unreadable at every width.
-     */
-    it('turns the alert chip into a glyph on the compaction width, without silencing it', () => {
-        const compaction = mediaBlock(SURFACE_CSS, 'max-width: 1180px');
-        expect(compaction, 'the 34ch cap is what forced the row; it goes with the text').toMatch(/\.arrangement-sky__alert\s*{[^}]*max-width:\s*none;/s);
-        expect(compaction, 'the glyph sizes itself once the sentence is out of flow').toMatch(/\.arrangement-sky__alert\s*{[^}]*flex:\s*0 0 auto;/s);
-
-        // The label is CLIPPED, never removed: the chip is its own `role=status`
-        // live region and a removed label is a failure nobody hears.
-        const label = /\.arrangement-sky__alert \.oj-chip__label\s*{([^}]*)}/s.exec(compaction)?.[1] ?? '';
-        expect(label, 'display:none would take the message out of the a11y tree').not.toMatch(/display:\s*none/);
-        expect(label).toMatch(/position:\s*absolute/);
-        expect(label).toMatch(/clip:\s*rect\(0, 0, 0, 0\)/);
-        expect(label).toMatch(/width:\s*1px/);
-
-        /*
-         * Wide, the sentence is the chip — but on a flex BASE OF ZERO, so it
-         * takes the slack the controls leave instead of wrapping onto a row of
-         * its own. `flex: 0 1 auto` (wrap is decided before shrink) is what put
-         * 57px of cluster in a 56px band from 1190px up, and 64px from ~1350:
-         * the full sentence only ever fitted on a 1885px window. The 27px floor
-         * is the glyph plus its padding — squeezed, never vanished.
-         */
-        expect(SURFACE_CSS).toMatch(/\.arrangement-sky__alert\s*{[^}]*flex:\s*1 1 0;/s);
-        expect(SURFACE_CSS).toMatch(/\.arrangement-sky__alert\s*{[^}]*min-width:\s*27px;/s);
-        expect(SURFACE_CSS).toMatch(/\.arrangement-sky__alert\s*{[^}]*max-width:\s*34ch;/s);
-
-        // ...and the full message is on `title` at EVERY width, because 34ch
-        // truncates even when the text is showing.
-        const skyBand = readFileSync(resolve(process.cwd(), 'src/components/Arrangement/SkyBand.tsx'), 'utf8');
-        expect(skyBand).toMatch(/title=\{children\}/);
-        expect(skyBand).toMatch(/glyph=\{<IconWarning/);
-        expect(skyBand, 'every alert goes through the one component').not.toMatch(/<Chip className="arrangement-sky__alert"/);
-        expect((skyBand.match(/<Alert tone=/g) ?? []).length, 'faults, transport and record all use it').toBe(3);
-    });
-
-    it('keeps the JS virtualization constant equal to the CSS variable', () => {
-        const cssHeight = Number(/--arrangement-ruler-height:\s*(\d+)px;/.exec(GESTURE_CSS)![1]);
-        const jsHeight = Number(/const RULER_HEIGHT = (\d+);/.exec(SURFACE_TSX)![1]);
-        expect(jsHeight).toBe(cssHeight);
     });
 });
 
@@ -271,9 +104,11 @@ describe('the brace row never swallows a plain click', () => {
         const braces = container.querySelector<HTMLElement>('.arrangement-braces-row')!;
         act(() => { useArrangementStore.setState({ transportPending: null, pendingSeekSample: null }); });
         fireEvent.pointerDown(braces, { button: 0, pointerId: 41, clientX: 500, clientY: 110 });
+        // Not yet: the hand may still go up or down to zoom.
+        expect(seek).not.toHaveBeenCalled();
+        fireEvent.pointerUp(window, { pointerId: 41, clientX: 500, clientY: 110 });
         expect(seek).toHaveBeenCalledTimes(1);
         expect(useArrangementStore.getState().transportPending).toBe('seek');
-        fireEvent.pointerUp(window, { pointerId: 41, clientX: 500, clientY: 110 });
         // A click is a locate, never an edit.
         expect(useHistoryStore.getState().cursor).toBe(0);
     });
@@ -303,6 +138,88 @@ describe('the brace row never swallows a plain click', () => {
         fireEvent.pointerDown(brace, { button: 0, pointerId: 43, clientX: 500, clientY: 110 });
         expect(useArrangementStore.getState().transportPending).toBeNull();
         fireEvent.pointerUp(window, { pointerId: 43, clientX: 500, clientY: 110 });
+    });
+});
+
+describe('one press on the bars, as the hand decides', () => {
+    const view = () => useEditingContextStore.getState().viewports.arrangement;
+    let seek = vi.fn();
+    beforeEach(() => {
+        useArrangementStore.getState().setArrangement(buildPaperSketch());
+        useHistoryStore.getState().clear();
+        useArrangementStore.setState({ transportPending: null, pendingSeekSample: null, playheadTick: 0, playOriginTick: 0 });
+        useEditingContextStore.getState().setViewport('arrangement', { leftTick: 0, pxPerTick: 0.05 });
+        useEditingContextStore.setState({ snapMode: 'magnetic', gridUnit: 'bar' });
+        seek = vi.fn();
+        setSongTransportDriver({ play: vi.fn(), pause: vi.fn(), seek, loop: vi.fn(), lacks: () => '' });
+        onTestFinished(() => { setSongTransportDriver(null); vi.useRealTimers(); });
+        // A frame at a time, by hand.
+        vi.useFakeTimers({ toFake: ['requestAnimationFrame', 'cancelAnimationFrame', 'performance', 'setTimeout', 'clearTimeout'] });
+    });
+
+    function bars() {
+        const { container } = render(<ArrangementSurface active songNodeId="song-1" />);
+        const ruler = container.querySelector<HTMLElement>('.arrangement-ruler-viewport')!;
+        ruler.getBoundingClientRect = () => ({ x: 200, y: 80, left: 200, top: 80, right: 1200, bottom: 132, width: 1000, height: 52, toJSON: () => ({}) });
+        return { ruler, row: container.querySelector<HTMLElement>('.arrangement-bars-row')! };
+    }
+    const frame = () => act(() => { vi.advanceTimersByTime(20); });
+
+    it('along is a scrub: the playhead goes with the hand', () => {
+        const { row } = bars();
+        fireEvent.pointerDown(row, { button: 0, pointerId: 51, clientX: 400, clientY: 120 });
+        fireEvent.pointerMove(window, { pointerId: 51, clientX: 584, clientY: 121 });
+        fireEvent.pointerMove(window, { pointerId: 51, clientX: 776, clientY: 121 });
+        fireEvent.pointerUp(window, { pointerId: 51, clientX: 776, clientY: 121 });
+        frame();
+        expect(seek.mock.calls.length).toBeGreaterThanOrEqual(2);
+        expect(useArrangementStore.getState().playOriginTick).toBe(3 * 3840);
+        expect(view()).toMatchObject({ leftTick: 0, pxPerTick: 0.05 });
+    });
+
+    it('down is closer, round the place that was pressed, and the playhead stays', () => {
+        const { row } = bars();
+        const under = view().leftTick + 400 / view().pxPerTick;
+        fireEvent.pointerDown(row, { button: 0, pointerId: 52, clientX: 600, clientY: 100 });
+        fireEvent.pointerMove(window, { pointerId: 52, clientX: 600, clientY: 160 });
+        frame();
+        fireEvent.pointerUp(window, { pointerId: 52, clientX: 600, clientY: 160 });
+        expect(view().pxPerTick).toBeGreaterThan(0.09);
+        expect(view().leftTick + 400 / view().pxPerTick).toBeCloseTo(under, 0);
+        expect(seek).not.toHaveBeenCalled();
+    });
+
+    it('pressed twice shows the whole song, and again goes back, with the playhead where it was', () => {
+        const { row, ruler } = bars();
+        const twice = () => {
+            for (const detail of [1, 2]) {
+                fireEvent.pointerDown(row, { button: 0, pointerId: 53, detail, clientX: 600, clientY: 120 });
+                fireEvent.pointerUp(window, { pointerId: 53, clientX: 600, clientY: 120 });
+            }
+            fireEvent.doubleClick(ruler, { clientX: 600, clientY: 120, detail: 2 });
+            act(() => { vi.advanceTimersByTime(3000); });
+        };
+        twice();
+        const whole = { ...view() };
+        expect(whole.pxPerTick).not.toBeCloseTo(0.05, 4);
+        expect(useArrangementStore.getState().playOriginTick).toBe(0);
+        twice();
+        expect(view().pxPerTick).toBeCloseTo(0.05, 4);
+    });
+
+    it('a loop drawn on its strip loops at once; a press on it turns it off and on', () => {
+        const { ruler } = bars();
+        const strip = ruler.querySelector<HTMLElement>('.arrangement-braces-row')!;
+        fireEvent.pointerDown(strip, { button: 0, pointerId: 54, clientX: 200, clientY: 105 });
+        fireEvent.pointerMove(window, { pointerId: 54, clientX: 584, clientY: 105 });
+        fireEvent.pointerUp(window, { pointerId: 54, clientX: 584, clientY: 105 });
+        expect(useArrangementStore.getState().arrangement!.locations!.find((location) => location.kind === 'loop')).toMatchObject({ startTick: 0, endTick: 2 * 3840 });
+        expect(useArrangementStore.getState().loopEnabled).toBe(true);
+        for (const on of [false, true]) {
+            fireEvent.pointerDown(ruler.querySelector('.arrangement-loop-brace')!, { button: 0, pointerId: 55, clientX: 300, clientY: 105 });
+            fireEvent.pointerUp(window, { pointerId: 55, clientX: 300, clientY: 105 });
+            expect(useArrangementStore.getState().loopEnabled).toBe(on);
+        }
     });
 });
 
@@ -409,36 +326,3 @@ describe('section chip: rename vs marker', () => {
         expect(markerCount()).toBe(before);
     });
 });
-
-describe('the punch button', () => {
-    beforeEach(() => {
-        useArrangementStore.getState().setArrangement(buildPaperSketch());
-        useArrangementStore.getState().setPunchEnabled(false);
-        useTrackLaneViewStore.setState({ expandedPianoRolls: {}, laneHeights: {}, headerWidth: 200, mixerOpen: false, automationLaneByTrack: {} });
-        useUiViewStore.getState().setSurface('arrangement');
-    });
-
-    it('is an icon named Punch, with the word and its key in the hint, and shows pressed without a dot', async () => {
-        const { getHintState, resetHints } = await import('@openjammer/oj-ui');
-        const { HINTS } = await import('../../../hints');
-        resetHints();
-        const view = render(<ArrangementSurface active songNodeId="song-1" />);
-        const punch = view.getByRole('button', { name: 'Punch' });
-        // No letter on its face: an icon.
-        expect(punch.textContent).toBe('');
-        expect(punch.querySelector('svg')).not.toBeNull();
-        expect(view.queryByRole('button', { name: 'P' })).toBeNull();
-        fireEvent.pointerEnter(punch, { pointerType: 'mouse' });
-        expect(getHintState().target?.hint).toBe('Punch');
-        expect(getHintState().target?.keys).toBe(HINTS.punch.keys);
-        expect(punch.getAttribute('aria-pressed')).toBe('false');
-        fireEvent.click(punch);
-        expect(useArrangementStore.getState().punchEnabled).toBe(true);
-        const pressed = view.getByRole('button', { name: 'Punch' });
-        expect(pressed.getAttribute('aria-pressed')).toBe('true');
-        // Pressed reads as the button's own accent state, not a dot beside it.
-        expect(pressed.className).toMatch(/is-active/);
-        expect(pressed.querySelector('[class*="dot"]')).toBeNull();
-    });
-});
-

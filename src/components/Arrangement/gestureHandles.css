@@ -8,18 +8,10 @@
  */
 
 :root {
-    --arrangement-header-width: 200px;
-
-    /*
-     * Spec 2.3: the ruler stack is 64px — sections 22 + braces 14 + bars 28. It is
-     * declared ONCE here because every ruled overlay in the field (ground, grid
-     * anchor, playhead, loop wash, range selection, range marquee) has to start
-     * exactly where the ruler ends. When the two drifted apart the playhead and
-     * every grid line sat 18px too high, which a performer reads as the wrong beat.
-     * Keep it equal to `RULER_HEIGHT` in ArrangementSurface.tsx — the virtualization
-     * window measures in JS what this rule paints.
-     */
-    --arrangement-ruler-height: 64px;
+    --arrangement-header-width: 148px;
+    --arrangement-field-width: 100%;
+    /* One row of bars. The surface writes what it really is (`rulerHeight`): a song with named parts has a row for them. */
+    --arrangement-ruler-height: 30px;
 }
 
 /*
@@ -44,17 +36,17 @@
 .arrangement-scroll { touch-action: pan-x pan-y; }
 
 .arrangement-clip,
+.arrangement-track__header,
 .arrangement-ruler-viewport,
 .arrangement-lane__resize,
 .arrangement-header-resize,
-.arrangement-track__grab,
 .arrangement-automation__point,
 .mixer-strip__fader,
 .mixer-strip__pan { touch-action: none; }
 
 .arrangement-track {
     position: relative;
-    grid-template-columns: var(--arrangement-header-width, 200px) 1fr;
+    grid-template-columns: var(--arrangement-header-width, 148px) 1fr;
 }
 
 /* The bottom 5px of a lane is the height grip; Alt resizes every lane at once. */
@@ -71,7 +63,7 @@
 /* The seam between the header column and the field is the width grip. */
 .arrangement-header-resize {
     position: absolute;
-    top: calc(var(--arrangement-sky-height) + var(--arrangement-ruler-height));
+    top: var(--arrangement-ruler-height);
     bottom: 0;
     z-index: 20;
     width: 6px;
@@ -92,7 +84,7 @@
 
 .arrangement-ruler-shell {
     height: var(--arrangement-ruler-height);
-    grid-template-columns: var(--arrangement-header-width, 200px) 1fr;
+    grid-template-columns: var(--arrangement-header-width, 148px) 1fr;
 }
 
 .arrangement-ruler-content {
@@ -107,103 +99,61 @@
     height: 22px;
 }
 
-/*
- * The brace row: 14px of dedicated space for the loop and the punch. Before it
- * existed there was no gesture at all to make a loop range — the biggest missing
- * link between the model and the hand (spec D10).
- */
+/* The strip along the top of the bars: a drag across it loops that stretch. */
 .arrangement-braces-row {
     position: absolute;
-    top: 22px;
     right: 0;
+    bottom: 20px;
     left: 0;
     z-index: 3;
-    height: 14px;
-    cursor: crosshair;
-    border-block: 1px solid color-mix(in oklab, var(--border-subtle) 60%, transparent);
+    height: 10px;
+    cursor: ew-resize;
 }
+.arrangement-braces-row:hover { background: color-mix(in oklab, var(--text-primary) 5%, transparent); }
 
 .arrangement-loop-brace,
 .arrangement-punch-brace {
     position: absolute;
-    top: 0;
-    height: 14px;
+    top: 2px;
+    height: 7px;
     display: flex;
     justify-content: space-between;
+    border-radius: 2px;
+    background: color-mix(in oklab, var(--text-primary) 22%, transparent);
     cursor: grab;
+    transition: background var(--motion-fast);
 }
+.arrangement-loop-brace.is-on { background: var(--accent-primary); }
+.arrangement-punch-brace.is-on { background: repeating-linear-gradient(90deg, var(--accent-danger) 0 4px, transparent 4px 8px); }
 .arrangement-loop-brace:active,
 .arrangement-punch-brace:active { cursor: grabbing; }
 
-/* The 3px bar that IS the range, drawn between the two caps. */
-.arrangement-loop-brace::before,
-.arrangement-punch-brace::before {
-    content: '';
-    position: absolute;
-    top: 5px;
-    right: 0;
-    left: 0;
-    height: 3px;
-    border-radius: var(--radius-pill);
-    background: var(--accent-primary);
-}
-.arrangement-punch-brace::before {
-    background: repeating-linear-gradient(90deg, var(--accent-danger) 0 4px, transparent 4px 8px);
-    border-radius: 0;
-}
-
-/* End caps — 7px grips, the only part of the brace that resizes it. */
+/* Its ends, to take hold of; they reach a little further than they look. */
 .arrangement-loop-brace button,
 .arrangement-punch-brace button {
     position: relative;
-    z-index: 1;
-    width: 7px;
-    height: 14px;
+    width: 10px;
+    height: 11px;
+    margin: -2px -4px;
     padding: 0;
     border: 0;
     background: transparent;
-    color: transparent;
-    font-size: 0;
     cursor: ew-resize;
 }
-.arrangement-loop-brace button::before,
-.arrangement-punch-brace button::before {
-    content: '';
-    position: absolute;
-    top: 2px;
-    bottom: 2px;
-    left: 2px;
-    width: 3px;
-    border-radius: 2px;
-    background: var(--accent-primary);
-}
-.arrangement-punch-brace button::before { background: var(--accent-danger); }
-.arrangement-loop-brace button:last-child::before,
-.arrangement-punch-brace button:last-child::before { left: auto; right: 2px; }
 .arrangement-loop-brace button:focus-visible,
 .arrangement-punch-brace button:focus-visible { outline: none; box-shadow: var(--focus-ring); }
 
 .arrangement-bars-row {
     position: absolute;
-    top: 36px;
     right: 0;
-    bottom: auto;
+    bottom: 0;
     left: 0;
-    height: 28px;
+    height: 30px;
 }
 
-.arrangement-loop-bracket {
-    position: absolute;
-    top: 0;
-    left: 0;
-    z-index: 4;
-    height: 22px;
-}
-
-.arrangement-field-ground,
 .arrangement-grid-anchor,
 .arrangement-playhead {
-    left: var(--arrangement-header-width, 200px);
+    left: var(--arrangement-header-width, 148px);
 }
 
 /*

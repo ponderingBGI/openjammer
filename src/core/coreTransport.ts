@@ -25,10 +25,12 @@ import { useCoreRuntime } from './coreRuntime';
 import { useCoreValue } from './useCoreValue';
 import { PLAYABLE_KINDS } from './coreKeys';
 import { formatNumber, splitRef, type CoreDoc } from './protocol';
-import { songTransportDriven, stopReturnsToOrigin, useArrangementStore } from '../store/arrangementStore';
+import { TRANSPORT_KIND } from './backstage';
+import { songTransportDriven, transportAwaitingEngine, useArrangementStore } from '../store/arrangementStore';
+import { useEditingContextStore } from '../store/editingContextStore';
+import { beginSong } from '../song/beginSong';
 
-/** The kind that is a patch's clock of beats. */
-export const TRANSPORT_KIND = 'ctl.transport';
+export { TRANSPORT_KIND };
 
 /** What a transport is doing, as its status line says. */
 export type CoreTransportState = 'playing' | 'paused' | 'stopped' | 'counting';
@@ -207,27 +209,34 @@ export function attachCoreTransport(session: CoreSession): () => void {
 }
 
 /**
- * The pill's play button and Space on the canvas. With a transport: play it,
- * or pause it where it is; the first play of an engine started muted gives the
- * card the patch too, as the old pill's first press starts the sound and the
- * song together. Without one: hold or give back the sound, as before.
- *
- * With a song, the press after a pause goes back to where play started, as
- * the arrangement's Space does (`stopReturnsToOrigin`, which the pill's glyph
- * reads too); the press after that plays.
+ * The transport's one gesture: the play button, and Space wherever the hands
+ * are. With a song it plays from where the playhead was put, or stops and goes
+ * back there. With only a transport in the patch it plays it, or pauses it
+ * where it is. With neither, a patch that sounds by itself is held or given
+ * back, and an empty timeline starts to roll. The first play of an engine
+ * started muted gives the card the patch too.
  */
 export function toggleCoreTransport(session: CoreSession | null): void {
     const view = useCoreTransport.getState();
+    const song = useArrangementStore.getState();
+    const muted = useCoreLive.getState().audio?.muted;
+    if (songTransportDriven() && (song.arrangement || (!view.node && !view.alone && muted === false))) {
+        if (song.isPlaying && !transportAwaitingEngine(song)) {
+            song.stop();
+            return;
+        }
+        if (muted) toggleCoreSound(session);
+        beginSong();
+        useEditingContextStore.setState({ followPlayhead: true });
+        if (transportAwaitingEngine(song)) song.retryTransport();
+        else song.play();
+        return;
+    }
     if (!session || !view.node) {
         toggleCoreSound(session);
         return;
     }
     const play = !transportRolling(view);
-    const song = songTransportDriven() ? useArrangementStore.getState() : null;
-    if (play && song && stopReturnsToOrigin(song)) {
-        song.stop();
-        return;
-    }
     void rollCoreTransport(session, play);
 }
 
@@ -242,7 +251,6 @@ export async function rollCoreTransport(session: CoreSession, play: boolean): Pr
     if (!node) return holdCoreSound(session, !play);
     const sound = play && useCoreLive.getState().audio?.muted ? holdCoreSound(session, false) : null;
     if (transportRolling(view) !== play) {
-        if (!play && songTransportDriven() && useArrangementStore.getState().arrangement) useArrangementStore.setState({ returnToOriginArmed: true });
         const request = ++askedFor;
         useCoreTransport.setState({ asked: play });
         const answer = await session.transport(play ? 'play' : 'pause', node);
@@ -253,12 +261,6 @@ export async function rollCoreTransport(session: CoreSession, play: boolean): Pr
         if (!answer.ok) return answer;
     }
     return (await sound) ?? { ok: true, lines: [], reasons: [] };
-}
-
-/** Go back to the start, playing or not: the pill's return-to-start. */
-export function returnCoreTransport(session: CoreSession | null): void {
-    const node = useCoreTransport.getState().node;
-    if (session && node) void session.transport('seek 0', node);
 }
 
 /** Go to a typed `bar.beat`, in the meters the engine's transport has. A beat its bar does not have is refused there. */
@@ -291,7 +293,6 @@ export interface PillTransport {
     rolling: boolean;
     tempo: { value: number; min: number; max: number; onCommit: (bpm: number) => void };
     position: { display: string; pending: boolean; onSeek: (text: string) => void };
-    onReturnToStart: () => void;
 }
 
 /**
@@ -347,6 +348,5 @@ export function usePillTransport(readout: RefObject<HTMLElement | null>): PillTr
         pending: asked !== null,
         onSeek: (text: string) => seekCoreTransport(session, text),
     }), [bar, beat, asked, session]);
-    const onReturnToStart = useMemo(() => () => returnCoreTransport(session), [session]);
-    return node ? { node, rolling, tempo, position, onReturnToStart } : null;
+    return node ? { node, rolling, tempo, position } : null;
 }

@@ -5,7 +5,6 @@
 import type { NodeDefinition, NodeType, PortDefinition } from './types';
 import { isPluginId } from './types';
 import { getDynamicPlugin, hasDynamicPlugin } from './dynamicRegistry';
-import { MINILAB3_PORTS } from '../components/controls/MIDIDeviceConfig';
 
 // ============================================================================
 // Port Templates
@@ -155,16 +154,7 @@ export const nodeDefinitions: Record<NodeType, NodeDefinition> = {
             { id: 'pitch-bend', name: 'Pitch', type: 'control', direction: 'output' },
             { id: 'mod-wheel', name: 'Mod', type: 'control', direction: 'output' },
         ],
-        defaultData: {
-            deviceId: null,
-            deviceSignature: null,
-            presetId: 'generic',
-            isConnected: false,
-            activeChannel: 0, // 0 = omni (all channels)
-            midiLearnMode: false,
-            learnTarget: null,
-            learnedMappings: {}
-        },
+        defaultData: {},
         dimensions: { width: 160, height: 200 },
         canEnter: true,  // Press E to see per-control visual
         portLayout: {
@@ -249,16 +239,7 @@ export const nodeDefinitions: Record<NodeType, NodeDefinition> = {
         description: 'Arturia MiniLab 3 - 25 keys, 8 pads, 8 knobs, 4 faders',
         ui: 'auto',
         defaultPorts: [], // Ports synced from internal output-panel
-        defaultData: {
-            deviceId: null,
-            deviceSignature: null,
-            presetId: 'arturia-minilab-3',
-            isConnected: false,
-            activeChannel: 0,
-            midiLearnMode: false,
-            learnTarget: null,
-            learnedMappings: {}
-        },
+        defaultData: {},
         dimensions: { width: 160, height: 120 },
         canEnter: true,  // Press E to see full visual with per-control ports
         portLayout: {
@@ -273,10 +254,7 @@ export const nodeDefinitions: Record<NodeType, NodeDefinition> = {
         name: 'MiniLab 3',
         description: 'Visual MiniLab 3 with per-control outputs (internal node)',
         ui: 'auto',
-        // Ports generated from device config - positions determined by DOM lookup
-        // The visual component's port markers have data-node-id and data-port-id
-        // attributes that NodeCanvas uses for accurate position lookup
-        defaultPorts: MINILAB3_PORTS,
+        defaultPorts: [],
         defaultData: {},
         dimensions: { width: 650, height: 400 },
         canEnter: false  // Cannot enter this internal visual node

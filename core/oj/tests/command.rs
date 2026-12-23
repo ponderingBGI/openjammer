@@ -2595,6 +2595,45 @@ fn tidying_a_layout_while_ops_are_made_loses_none_of_them() {
     assert_eq!(kept.lines().count(), 8, "{kept}");
 }
 
+#[test]
+fn a_served_patch_says_the_wave_and_the_notes_that_its_cables_carry() {
+    let scratch = Scratch::new("cables");
+    let patch = scratch.write(
+        "cables.oj",
+        "node keys keys.in\nnode osc audio.sine freq=100 level=0.5\nnode out audio.out volume=0\n\
+         wire osc.audio -> out.audio\n",
+    );
+    let _serving = Serving::start(&patch, &[]);
+    let heard = oj(&["tell", &patch, "watch osc.audio", "--listen", "0.5"]).out;
+    let last = heard
+        .lines()
+        .rfind(|line| line.starts_with("value osc.audio "))
+        .unwrap();
+    let wave: Vec<f32> = last["value osc.audio ".len()..]
+        .split(' ')
+        .map(|part| part.parse().unwrap())
+        .collect();
+    assert_eq!(wave.len(), 65, "{heard}");
+    assert!((wave[0] - 0.5).abs() < 0.01, "{last}");
+    // It starts where the wave rises, and stands still there.
+    assert!(wave[1] >= 0.0 && wave[2] > wave[1], "{last}");
+
+    assert!(oj(&["tell", &patch, "watch keys.notes"]).ok);
+    assert!(oj(&["tell", &patch, "note keys on 60"]).ok);
+    let heard = oj(&["tell", &patch, "watch keys.notes", "--listen", "0.3"]).out;
+    assert!(
+        heard.lines().any(|line| line == "value keys.notes 1 60"),
+        "{heard}"
+    );
+    // An edit elsewhere lets go of no key.
+    assert!(oj(&["tell", &patch, "node lfo ctl.lfo"]).ok);
+    let heard = oj(&["tell", &patch, "watch keys.notes", "--listen", "0.3"]).out;
+    assert!(
+        heard.lines().any(|line| line == "value keys.notes 1 60"),
+        "{heard}"
+    );
+}
+
 /// A WebSocket client with only what a test needs: it opens, sends a text
 /// and reads texts.
 #[derive(Debug)]

@@ -1,0 +1,176 @@
+/**
+ * Which stretch of time the timeline shows. The viewport in
+ * `editingContextStore` is the one truth: a scroll writes it, a zoom writes it,
+ * and before the next paint the scroller is put where it says. So the clips,
+ * the ruler and the playhead can never be drawn for two different places.
+ */
+
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { Spring } from '../../motion/spring';
+import { useEditingContextStore, zoomAroundPointer } from '../../store/editingContextStore';
+import { registerScrollWriter, writeScrollTransforms } from './usePlayheadTransform';
+
+export interface TimeView {
+    leftTick: number;
+    pxPerTick: number;
+}
+
+/**
+ * On the way from one stretch of time to another: the scale changes evenly to
+ * the eye, round the one place both have at the same spot on screen.
+ */
+export function betweenViews(from: TimeView, to: TimeView, at: number): TimeView {
+    const pxPerTick = Math.exp(Math.log(from.pxPerTick) + (Math.log(to.pxPerTick) - Math.log(from.pxPerTick)) * at);
+    const span = 1 / to.pxPerTick - 1 / from.pxPerTick;
+    const along = Math.abs(span * from.pxPerTick) < 1e-3 ? at : (1 / pxPerTick - 1 / from.pxPerTick) / span;
+    return { pxPerTick, leftTick: Math.max(0, from.leftTick + (to.leftTick - from.leftTick) * along) };
+}
+
+const viewNow = (): TimeView => {
+    const { leftTick, pxPerTick } = useEditingContextStore.getState().viewports.arrangement;
+    return { leftTick, pxPerTick };
+};
+const showView = (view: TimeView): void => useEditingContextStore.getState().setViewport('arrangement', view);
+
+export function useTimelineView({ headerWidth, rulerHeight, ticksPerBar }: { headerWidth: number; rulerHeight: number; ticksPerBar: number }) {
+    const scrollRef = useRef<HTMLDivElement>(null);
+    const originRef = useRef<HTMLDivElement>(null);
+    const [size, setSize] = useState({ width: 1000, height: 600 });
+    const { leftTick, pxPerTick, yOrigin } = useEditingContextStore((state) => state.viewports.arrangement);
+    const frame = useRef<number | null>(null);
+    const fade = useRef<number | null>(null);
+    const zoom = useRef<{ pointer: number; factor: number; pan: number } | null>(null);
+    const glide = useRef<{ spring: Spring; from: TimeView; to: TimeView } | null>(null);
+    const before = useRef<TimeView | null>(null);
+
+    /*
+     * What floats over the field holds its things in the timeline's own
+     * coordinates and is moved against the live scroll, inside the scroll event:
+     * a React render later would draw the playhead a frame away from the clips.
+     */
+    const writeOrigin = useCallback(() => {
+        const scroll = scrollRef.current;
+        if (scroll && originRef.current) originRef.current.style.transform = `translate3d(${-headerWidth - scroll.scrollLeft}px,${-rulerHeight - scroll.scrollTop}px,0)`;
+    }, [headerWidth, rulerHeight]);
+    useLayoutEffect(() => {
+        writeOrigin();
+        return registerScrollWriter(writeOrigin);
+    }, [writeOrigin]);
+
+    useLayoutEffect(() => {
+        const scroll = scrollRef.current;
+        if (!scroll) return;
+        const want = leftTick * pxPerTick;
+        if (Math.abs(scroll.scrollLeft - want) >= 1) scroll.scrollLeft = want;
+        writeScrollTransforms();
+    }, [leftTick, pxPerTick]);
+
+    useEffect(() => {
+        const element = scrollRef.current;
+        if (!element) return;
+        // Closed, it has no size: it opens as large as it was.
+        const measure = () => { if (element.clientWidth) setSize({ width: element.clientWidth, height: element.clientHeight }); };
+        measure();
+        const observer = new ResizeObserver(measure);
+        observer.observe(element);
+        return () => observer.disconnect();
+    }, []);
+
+    /** Once a frame, however many events there were. */
+    const schedule = useCallback(() => {
+        if (frame.current !== null) return;
+        frame.current = requestAnimationFrame(() => {
+            frame.current = null;
+            const scroll = scrollRef.current;
+            if (!scroll) return;
+            const context = useEditingContextStore.getState();
+            const asked = zoom.current;
+            zoom.current = null;
+            if (asked) {
+                context.zoomAt('arrangement', asked.pointer, asked.factor, ticksPerBar);
+                const next = viewNow();
+                if (asked.pan) showView({ ...next, leftTick: Math.max(0, next.leftTick - asked.pan / next.pxPerTick) });
+                return;
+            }
+            const { leftTick: left, pxPerTick: scale } = viewNow();
+            // The scroller stands on whole pixels; a place it only rounded is not a new one.
+            const moved = Math.abs(scroll.scrollLeft - left * scale) >= 1;
+            context.setViewport('arrangement', { ...(moved ? { leftTick: scroll.scrollLeft / scale } : {}), yOrigin: scroll.scrollTop });
+        });
+    }, [ticksPerBar]);
+
+    const stopGlide = useCallback(() => { glide.current?.spring.stop(); glide.current = null; }, []);
+
+    /** Closer (`factor` above 1) or further round `pointer` px of the field, which the hand has moved along by `pan` px. */
+    const zoomBy = useCallback((pointer: number, factor: number, pan = 0) => {
+        stopGlide();
+        before.current = null;
+        const waiting = zoom.current;
+        zoom.current = waiting
+            ? { pointer: waiting.pointer, factor: waiting.factor * factor, pan: waiting.pan + pan }
+            : { pointer: Math.max(0, pointer - pan), factor, pan };
+        schedule();
+    }, [schedule, stopGlide]);
+
+    /** Go to a stretch of time, seen going there. */
+    const glideTo = useCallback((to: TimeView) => {
+        stopGlide();
+        before.current = null;
+        const way = { from: viewNow(), to, spring: new Spring(0, { response: 0.34, rest: 0.001, onFrame: (at) => showView(betweenViews(way.from, way.to, at)), onRest: () => { glide.current = null; } }) };
+        glide.current = way;
+        way.spring.to(1);
+    }, [stopGlide]);
+
+    const field = Math.max(1, size.width - headerWidth);
+
+    /** One step closer or further round the playhead, or round the middle when it is out of sight. Quick steps add up. */
+    const zoomStep = useCallback((playhead: number, factor: number) => {
+        const from = glide.current?.to ?? viewNow();
+        const at = (playhead - from.leftTick) * from.pxPerTick;
+        glideTo(zoomAroundPointer(from, at >= 0 && at <= field ? at : field / 2, factor, ticksPerBar));
+    }, [field, glideTo, ticksPerBar]);
+
+    /** All of `ticks` (a short song still has a few bars round it), and back to where the view was. */
+    const fit = useCallback((ticks: number) => {
+        const back = before.current;
+        if (back) return glideTo(back);
+        const from = viewNow();
+        glideTo({ leftTick: 0, pxPerTick: Math.max(4 / ticksPerBar, (field * 0.95) / Math.max(4 * ticksPerBar, ticks)) });
+        before.current = from;
+    }, [field, glideTo, ticksPerBar]);
+
+    useEffect(() => {
+        const element = scrollRef.current;
+        if (!element) return;
+        const wheel = (event: WheelEvent) => {
+            // The hand looks elsewhere: the view stays with it until Play or the ruler.
+            useEditingContextStore.setState({ followPlayhead: false });
+            stopGlide();
+            before.current = null;
+            if (!(event.ctrlKey || event.metaKey)) return;
+            event.preventDefault();
+            zoomBy(event.clientX - element.getBoundingClientRect().left - headerWidth, Math.exp(-event.deltaY * 0.002));
+        };
+        element.addEventListener('wheel', wheel, { passive: false });
+        return () => element.removeEventListener('wheel', wheel);
+    }, [headerWidth, stopGlide, zoomBy]);
+
+    const onScroll = useCallback((event: React.UIEvent<HTMLElement>) => {
+        const target = event.currentTarget;
+        writeScrollTransforms();
+        target.classList.add('is-scrolling');
+        if (fade.current !== null) window.clearTimeout(fade.current);
+        fade.current = window.setTimeout(() => target.classList.remove('is-scrolling'), 200);
+        schedule();
+    }, [schedule]);
+
+    useEffect(() => () => {
+        stopGlide();
+        if (fade.current !== null) window.clearTimeout(fade.current);
+        if (frame.current !== null) cancelAnimationFrame(frame.current);
+        frame.current = null;
+    }, [stopGlide]);
+
+    const view = useMemo(() => ({ ...size, left: leftTick * pxPerTick, top: yOrigin }), [size, leftTick, pxPerTick, yOrigin]);
+    return { scrollRef, originRef, view, field, onScroll, zoomBy, zoomStep, glideTo, fit };
+}

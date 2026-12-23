@@ -13,7 +13,7 @@
  * off a face by hand.
  *
  * Imports no session at run time (types only), so the always-loaded app (the
- * Bench, the context menu) can use it without the core's chunk.
+ * Bench, the ring of a card) can use it without the core's chunk.
  */
 
 import { toast } from 'sonner';
@@ -164,11 +164,6 @@ export async function stopLearning(node: string): Promise<boolean> {
 /** Start a stopped plugin's host anew (`restart`); it is given its state and values again. */
 export function restartPlugin(node: string): Promise<boolean> {
     return ask(`restart ${node}`);
-}
-
-/** Keep what a plugin holds now as its state, beside the patch (`save`), and not a moment later as the engine does by itself. */
-export function savePluginState(node: string): Promise<boolean> {
-    return ask(`save ${node}`);
 }
 
 /** How long a save waits for each plugin's answer before it says that plugin was not saved. */

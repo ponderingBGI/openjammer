@@ -12,6 +12,7 @@ import { barBeat, seekPlace, rollCoreTransport, setCoreTempo, useCoreTransport }
 import { useGraphStore } from '../../store/graphStore';
 import { useCoreRuntime } from '../../core/coreRuntime';
 import { changeAddons } from './addons';
+import { runDevices } from './devices';
 import { exportSong } from './exportSong';
 import { lookAtNode, lookAtSound } from './listen';
 import { canvasInSight, cardsOnScreen, pebbleCorner } from '../../utils/canvasInSight';
@@ -77,6 +78,8 @@ async function run(binding: CoreGraphBinding, name: Parameters<typeof isAskToolN
             return look(binding, String(args.what ?? ''), typeof args.of === 'string' ? args.of.trim() : '');
         case 'transport':
             return transport(binding, args);
+        case 'devices':
+            return runDevices(binding, args, place.label ?? 'Ask');
         case 'read_song':
             return said(readSong());
         case 'edit_song': {

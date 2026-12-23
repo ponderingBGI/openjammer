@@ -62,11 +62,34 @@ cable until one of them is open.
   `Tab` is the browser's.
 - **Whose keys answer** is `surface`: where the hands were last. Opening the dock puts them in
   the timeline, closing it puts them on the canvas, a press on either moves them there.
-- **The empty timeline** is a low strip of ruled paper (`EmptyTimeline`) that grows once there is a song. A clip floats under the pointer;
-  press and it is there, drag and it is as long as the drag.
+- **The empty timeline** is already the timeline, a low strip with the instrument's lane that grows
+  once there is a song ([timeline.md](timeline.md)).
 - **A shut dock is `hidden` and `inert`**, so it never holds the tab order.
 - Opening a clip's piano roll raises the dock and closing it gives the height back.
 - Reduced motion: it arrives at once.
+
+## The hand on the canvas
+
+`src/components/Canvas/CardRing.tsx`, `cardTools.tsx`, `ringAim.ts`, `canvasVerbs.ts`. There is
+no right-click menu.
+
+- **On a card, the right button opens a ring around the hand.** Hold and flick: the tool that
+  lies that way is done as the button comes up. Press and let go: the ring stays, and any press
+  in a tool's direction does it. It lies on the canvas then and goes where that goes, and the
+  computer's keys keep playing.
+- **A way never changes.** Up asks about the card, right makes another, down removes it, left
+  pulls its cables out. What only some cards have lies between those: its inside or a plugin's
+  window up and to the right, grouping up and to the left, learning a control down and to the
+  right. A tool that would do nothing is not there; the others do not move.
+- **Only the direction counts**, so a flick can be learnt and done unseen.
+- **The card shows it first**: it pales before it is removed, and the second one lies where it
+  will be.
+- **A hand that goes on past the ring moves the canvas**, as it does from the paper.
+- **The menu key** opens it on the chosen card; the arrows go to the tool that lies that way.
+- **On the paper, the right button asks there**: the field opens under the hand with all that can
+  be added, what was copied first.
+- The same verbs are found by name in that field, and by voice.
+- Reduced motion: the ring is there at once.
 
 ## The top corners
 
@@ -132,6 +155,17 @@ so the drop always lands on the port underneath rather than on the wire drawn ov
 cannot be wired to itself, on either route: the executor compiles an acyclic schedule, so the
 rule lives in `addConnection` where both the pointer and the keyboard read it.
 
+A cable that is picked up hangs from its output in the hand. Let go on open paper, away from its
+socket, it is out: its loose end runs back into the output, and one `Ctrl+Z` plugs it in again. A
+miss takes nothing out: let go near its socket or on a card, it swings back to where it was.
+
+**Two cards brought together join.** Carry a card to the side of another that it has something
+for, and both lean in while a cable reaches across; let go while it touches and they are
+wired. The move and the cables are one `Ctrl+Z`. Only a card that still waits for a cable on
+that side leans, so moving a wired patch around joins nothing. What goes where is `joinOf`
+(`src/core/cables.ts`): sound, notes and pictures, and with notes the bend and the pedal of the
+same name. Never another number, because that is somebody's dial.
+
 There is no cable-**body** drag. `Cable`'s hit path is a *select* target (then `Delete`), not a
 handle; the way to move a cable is its input end.
 
@@ -140,31 +174,25 @@ handle; the way to move a cable is its input end.
 ## The transport pill
 
 `packages/oj-ui/src/components/TransportPill` (presentational) driven by
-`src/components/Shell/TransportPillHost.tsx` (the wiring). One pill, riding on the dock's edge, or
-low on the canvas when the dock is shut.
+`src/components/Shell/TransportPillHost.tsx` (the wiring). One pill, in the middle just above the
+dock's edge, low on the canvas when the dock is shut, and in the top bar when the dock is all the
+way up. It shows only what is **true**:
 
-Zones appear only when they are **true**:
-
-| Zone | When | Notes |
+| Part | When | Notes |
 |---|---|---|
-| Play / Stop | there is something to start or to hold | On the core that is a song, a `ctl.transport`, muted sound, or a patch that goes on by itself (`soundsByItself`). A patch only hands play has nothing to hold, so the button is not there. Shows **Stop only once the engine has confirmed it**. |
-| Record | always | One press records, whatever is there: it starts a song if there is none and arms the first track if none is armed (`src/song/recordNow.ts`). |
-| Return to start | a song or a transport | |
-| `bar.beat` readout | a song or a transport | Click to type a position. Muted while a transport command is unconfirmed. |
-| Tempo | a song or a transport | Drag `Δx/3` per BPM, `Shift` fine, `Alt` coarse, clamped 20–300, ONE `setTempo` on release. |
-| Loop · Metronome | a song | Long-press or right-click the metronome for the count-in. |
-| Meter | a song | Master output level. |
+| Play / Stop | there is something to start or to hold | On the core that is a song, a `ctl.transport`, muted sound, or a patch that goes on by itself (`soundsByItself`). A patch only hands play has nothing to hold. Shows **Stop only once the engine has confirmed it**. Stop goes back to where the playhead was put. |
+| Record | a track is armed, or a take runs | What is played is kept without it ([timeline.md](timeline.md)). |
+| `bar.beat` | always, but in a patch that only sounds by itself | Click to type a position. Muted while a transport command is unconfirmed. |
+| Loop | the song has a loop | |
+| Click | there is a song | Hold or right-click for the count-in. |
+| Tempo | with `bar.beat` | Drag `Δx/3` per BPM, `Shift` fine, `Alt` coarse, clamped 20–300, ONE `setTempo` on release. |
 
-**One gesture.** The pill's play button and `Space` make the same call, so they can never
-disagree.
+**One gesture.** The pill's play button and `Space` make the same call (`toggleTransport`), so they
+can never disagree.
 
-**The attention pulse** exists for exactly one reason: the browser has not let sound through yet.
-It is an expanding ring behind a button whose box never moves; under reduced motion it is a static
-ring.
-
-**Nothing here goes through React state per frame.** The `bar.beat` readout and the meter
-are written straight onto the DOM from the app's ONE shared animation frame
-(`Arrangement/sharedAnimationFrame`). A rolling transport costs zero renders.
+**Nothing here goes through React state per frame.** The `bar.beat` readout is written straight
+onto the DOM from the app's ONE shared animation frame (`Arrangement/sharedAnimationFrame`). A
+rolling transport costs zero renders.
 
 **The glyph waits for the engine.** `arrangementStore.isPlaying` is optimistic — it flips
 the instant `play()` is called, and when the engine never acknowledges, the 1.5s timeout
@@ -176,8 +204,8 @@ pending a start, and there is no live transport error:
 | Store state | Glyph | Readout | A press means |
 |---|---|---|---|
 | `transportPending: 'play'` — start unconfirmed | Play | `--text-muted` | ask again (Esc stops) |
-| `transportError` from a **play** — engine refused or went silent | Play + warning dot | — | ask again (Esc stops) |
-| `transportError` from a **seek/stop** on a rolling song | Stop + warning dot | — | stop |
+| `transportError` from a **play** — engine refused or went silent | Play in a warning ring | — | ask again (Esc stops) |
+| `transportError` from a **seek/stop** on a rolling song | Stop in a warning ring | — | stop |
 | a **record** start, confirmed or not | Stop | — | stop (finishes the take) |
 | playing, confirmed | Stop | normal | stop |
 | playing, `transportPending: 'seek'` mid-scrub | Stop | `--text-muted` | stop |
@@ -193,21 +221,12 @@ which re-issues the start. Asking `isPlaying` here instead is how a button label
 came to *stop* the song (HA-03). The pill and Space read the same predicate — one owner,
 so a label and its action cannot drift apart.
 
-**The transport reports on the transport.** `transportError` used to render on the
-arrangement's sky band and nowhere else, i.e. on a surface the player is not looking at
-while they press Play on the canvas. It now rides the pill, and specifically the **play
-button** — the control that wears the warning dot is the control a pointer hovers and a
-keyboard lands on:
+**The transport reports on the transport.** A `transportError` shows on the **play button**, the
+control a pointer hovers and a keyboard lands on, wherever the player looks:
 
-- a `--warning-ink` dot on the button (`data-transport-fault` on the host);
-- the sentence appended to the **button's own `title`** (`TransportPill`'s `faultReason`),
-  never the surrounding `role="group"`, where a hover shows "Play (space)" and a description
-  is read on entry and never again;
-- the same sentence as the **button's** `aria-describedby`.
-
-The sky band mirrors it, but the sky band is part of the dock, which may be shut. The pill
-carries a `polite` `role="status"` region that speaks exactly when the arrangement cannot;
-the sentence is announced once, never twice.
+- a `--warning-ink` ring round the button (`data-transport-fault` on the host);
+- the sentence in the button's own hint (`faultReason`) and in its `aria-describedby`;
+- a `polite` `role="status"` region that says it once, when the timeline is not there to say it.
 
 **Which command went unanswered decides what is said.** A track with no instrument explains
 why nothing SOUNDED, so it is named on a **play or record** timeout only. A seek, a stop or
@@ -224,12 +243,8 @@ Stop, so the ordinary gesture still works.
 
 ### The meter
 
-`packages/oj-ui/src/components/Meter` — six bars, each a static track with a fill that
-scales from one custom property, `--oj-meter-signal`. Above `0.99` it turns
-`--accent-danger` and latches for 1.2s.
-
-`Shell/masterSignal.ts` feeds it from the engine's existing per-node level stream:
-`__master__` while a song is conducting, otherwise the loudest speaker node — the same
-address the Speaker node's own meter reads. The value is published on a **dB scale**
-(−60…0 dBFS → 0…1): a comfortably loud held note is about 0.02 RMS, which on a linear bar
-is indistinguishable from silence.
+`packages/oj-ui/src/components/Meter`: bars whose fill scales from one custom property,
+`--oj-meter-signal`, written from the engine's own levels. It stands on a speaker's card and in
+the mixer. The value is on a **dB scale** (−60 to 0 dBFS as 0 to 1), because a comfortably loud
+held note is about 0.02 RMS, which on a linear bar cannot be told from silence. Above `0.99` it
+turns `--accent-danger` and stays so for 1.2 s.
