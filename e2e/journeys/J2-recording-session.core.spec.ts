@@ -1,6 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import { installWebMidiShim, VirtualMidiInput } from '../helpers/midi';
 import { fieldMetrics, loadCoreFixture, needsPageCore, showArrangement, showCanvas, snapshot } from './coreSupport';
+import { laneHead, laneTool } from '../helpers/laneHead';
 
 /**
  * J2 on the new core, in a page: a MIDI keyboard plays into the patch's
@@ -58,9 +59,8 @@ test('@journey J2 Recording Session on the core — count-in, punch, loop takes,
     await showArrangement(page);
 
     // Armed, the track takes the midi.in as its input.
-    const arm = page.getByRole('button', { name: /Arm .* for MIDI recording/i }).first();
-    await arm.click();
-    await expect(arm).toHaveAttribute('aria-pressed', 'true');
+    await laneTool(page, laneHead(page), 'Record into it');
+    await expect(laneHead(page).getByRole('button', { name: /^Disarm .* for MIDI recording/ })).toBeVisible();
 
     const transport = page.getByRole('group', { name: 'Transport' });
     const metronome = transport.getByRole('button', { name: /^Metronome/ });

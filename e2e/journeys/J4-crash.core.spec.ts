@@ -3,6 +3,7 @@ import type { Arrangement } from '../../src/song/types';
 import { arrangementForExport } from '../../src/song/project';
 import { installWebMidiShim, VirtualMidiInput } from '../helpers/midi';
 import { askEngine, editsSaved, skipWithoutPageFiles, loadCoreFixture, needsPageCore, openCoreStarter, pageCoreReady, pointerDrag, showArrangement, showCanvas, snapshot } from './coreSupport';
+import { laneHead, laneTool } from '../helpers/laneHead';
 
 /**
  * J4 on the new core, in a page. There is nothing to recover on the core:
@@ -67,7 +68,7 @@ async function recordIntoTheEngine(page: Page, midi: VirtualMidiInput): Promise<
     await showArrangement(page);
     await editsSaved(page);
     const beforeNotes = noteCount(await snapshot(page) as Arrangement);
-    await page.getByRole('button', { name: /Arm .* for MIDI recording/i }).first().click();
+    await laneTool(page, laneHead(page), 'Record into it');
     await page.getByRole('group', { name: 'Transport' }).getByRole('button', { name: 'Record', exact: true }).click();
     await expect(page.getByRole('group', { name: 'Transport' }).getByRole('button', { name: 'Stop recording', exact: true })).toBeVisible();
     // Played once the engine's transport rolls, as a person plays once the playhead moves.

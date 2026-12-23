@@ -5,9 +5,7 @@
  */
 
 import type { Position } from '../../engine/types';
-
-/** How finely a line is walked, in its own pixels. */
-const STEP = 6;
+import { pointsAlong } from '../../utils/cableLines';
 
 /** How far `at` is from a line through these points. */
 export function distanceToLine(points: readonly Position[], at: Position): number {
@@ -25,9 +23,7 @@ function distanceToPath(path: SVGPathElement, x: number, y: number): number {
     const matrix = path.getScreenCTM();
     if (!matrix) return Infinity;
     const at = new DOMPoint(x, y).matrixTransform(matrix.inverse());
-    const long = path.getTotalLength();
-    const steps = Math.max(1, Math.ceil(long / STEP));
-    return distanceToLine(Array.from({ length: steps + 1 }, (_, i) => path.getPointAtLength((long * i) / steps)), at);
+    return distanceToLine(pointsAlong(path), at);
 }
 
 /**
