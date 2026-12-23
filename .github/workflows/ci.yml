@@ -40,6 +40,7 @@ jobs:
       shell: ${{ steps.plan.outputs.shell }}
       web: ${{ steps.plan.outputs.web }}
       app: ${{ steps.app.outputs.app }}
+      native: ${{ steps.app.outputs.native }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -105,18 +106,21 @@ jobs:
         run: |
           # "App on the core" runs the React app against a real engine: it is
           # needed when the app, its tests, the core, the desktop shell or CI
-          # change. The Windows and macOS legs build the same things and
-          # follow it. Decided from the diff itself, not from `oj plan` (whose
+          # change. The Windows and macOS legs build only the engine and the shell,
+          # so a change to the interface alone does not run them (`native`):
+          # macOS runners are scarce. Decided from the diff itself, not from `oj plan` (whose
           # legs are the shell and the web), and FAIL CLOSED like the plan: a
           # non-PR event, a diff that errors or an empty diff runs it.
           if [ "${{ github.event_name }}" != "pull_request" ]; then
             echo "app=true" >> "$GITHUB_OUTPUT"
+            echo "native=true" >> "$GITHUB_OUTPUT"
             echo "Non-PR event -> App on the core runs."
             exit 0
           fi
           git fetch --no-tags origin "${{ github.base_ref }}" || true
           if ! changed="$(git diff --name-only "origin/${{ github.base_ref }}...HEAD")" || [ -z "$changed" ]; then
             echo "app=true" >> "$GITHUB_OUTPUT"
+            echo "native=true" >> "$GITHUB_OUTPUT"
             echo "No trustworthy diff -> App on the core runs."
             exit 0
           fi
@@ -125,12 +129,18 @@ jobs:
           else
             echo "app=false" >> "$GITHUB_OUTPUT"
           fi
+          if grep -qE '^(core/|src-tauri/|scripts/ci/|\.github/(workflows|actions)/|rust-toolchain\.toml$|Cargo\.(toml|lock)$)' <<<"$changed"; then
+            echo "native=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "native=false" >> "$GITHUB_OUTPUT"
+          fi
       - name: Write merge-gate selection
         shell: bash
         env:
           SHELL_LEG: ${{ steps.plan.outputs.shell }}
           WEB: ${{ steps.plan.outputs.web }}
           APP: ${{ steps.app.outputs.app }}
+          NATIVE: ${{ steps.app.outputs.native }}
         run: |
           mkdir -p ci-gate-selection
           {
@@ -143,6 +153,8 @@ jobs:
             fi
             if [ "$APP" = "true" ]; then
               echo "App on the core"
+            fi
+            if [ "$NATIVE" = "true" ]; then
               echo "Windows native build + audio gate"
               echo "macOS engine + audio gate (arm64)"
             fi
@@ -405,8 +417,8 @@ jobs:
     name: Windows native build + audio gate
     needs: changes
     # The shell and the engine on Windows: what the "App on the core" job builds
-    # on Linux, chosen by the same output.
-    if: needs.changes.outputs.app == 'true'
+    # on Linux.
+    if: needs.changes.outputs.native == 'true'
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -438,7 +450,7 @@ jobs:
     # The engine on arm64: it builds and runs a kind there, and its sound does
     # not depend on the run. It stays on the free standard M1 runner —
     # `-large`/`-xlarge` macOS runners BILL even on public repos.
-    if: needs.changes.outputs.app == 'true'
+    if: needs.changes.outputs.native == 'true'
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
