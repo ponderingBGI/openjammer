@@ -139,7 +139,7 @@ export function AskHost() {
         });
     }, []);
 
-    /** Open it about what is chosen on the dock: just above the dock, over the place pointed at, and it grows up from there. */
+    /** Open it about what is chosen on the dock: just above the dock, over the place pointed at. Where the dock leaves no room there, right under what was pointed at. */
     const openOver = useCallback(
         (point: { x: number; y: number }, words?: string) => {
             openAt(null, { words });
@@ -147,7 +147,8 @@ export function AskHost() {
             const place: FieldPlace['place'] = ({ width, height }) => {
                 const canvas = canvasBox();
                 const { x } = within(point.x - 28, 0, width);
-                return { x, y: Math.max(EDGE, canvas.y + canvas.height - BESIDE - height) };
+                const above = canvas.y + canvas.height - BESIDE - height;
+                return { x, y: above >= canvas.y + EDGE ? above : Math.min(window.innerHeight - GROWS, point.y + BESIDE * 4) };
             };
             setOpen((now) => now && { ...now, from, place });
         },
