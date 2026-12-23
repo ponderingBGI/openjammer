@@ -64,23 +64,30 @@ export async function pageCoreReady(page: Page): Promise<void> {
  * Whether this browser lets a page keep its files: the page writes every file
  * through `createWritable` (`webStorage.ts`). Without it the page plays the
  * example unsaved, with the `Not saved` pill, and has no projects to make.
+ * Asked by opening the folder: a test's window is a private one, where WebKit
+ * has every call since Playwright 1.66 and refuses the first.
  */
 const pageKeepsFiles = (page: Page) =>
-    page.evaluate(() =>
-        typeof navigator.storage?.getDirectory === 'function'
-        && typeof FileSystemFileHandle !== 'undefined'
-        && typeof (FileSystemFileHandle.prototype as unknown as { createWritable?: unknown }).createWritable === 'function');
+    page.evaluate(async () => {
+        if (typeof FileSystemFileHandle === 'undefined' || !('createWritable' in FileSystemFileHandle.prototype)) return false;
+        try {
+            await (await navigator.storage.getDirectory()).getDirectoryHandle('openjammer-core', { create: true });
+            return true;
+        } catch {
+            return false;
+        }
+    });
 
 /**
  * The warning a page that can keep no files gives, once, as it opens the
  * example unsaved (`setSave` in `webCore.ts`, with `opfsStorage`'s reason):
- * expected in such a browser, and in no other. Playwright's WebKit has no
- * `navigator.storage.getDirectory` (the first reason); a browser with it but no
- * `createWritable` gives the second.
+ * expected in such a browser, and in no other: one without
+ * `navigator.storage.getDirectory`, one with it but no `createWritable`, and
+ * one that refuses it in a private window, as Playwright's WebKit does.
  */
 export async function noFilesWarnings(page: Page): Promise<RegExp[]> {
     if (await pageKeepsFiles(page)) return [];
-    return [/^\[core\] this page cannot save its project: this browser (keeps no files for a page|cannot write a page’s files safely)$/];
+    return [/^\[core\] this page cannot save its project: this (browser (keeps no files for a page|cannot write a page’s files safely)|window keeps no files for a page\. A private window may be why)$/];
 }
 
 /**
@@ -115,7 +122,7 @@ export async function fontPreloadWarnings(page: Page): Promise<RegExp[]> {
 
 /** Skip a journey about what the page keeps in a browser that lets it keep nothing. */
 export async function skipWithoutPageFiles(page: Page): Promise<void> {
-    test.skip(!(await pageKeepsFiles(page)), 'this browser cannot write a page\'s files (no createWritable): the page plays unsaved, and this journey is about what it keeps');
+    test.skip(!(await pageKeepsFiles(page)), 'this browser cannot write a page\'s files: the page plays unsaved, and this journey is about what it keeps');
 }
 
 interface CoreBootOptions {

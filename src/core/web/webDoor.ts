@@ -736,6 +736,7 @@ export class WebHub {
     private readWatches(): void {
         const now = new Map<string, string>();
         for (const client of this.clients) {
+            const changed: string[] = [];
             for (const [ref, last] of client.watches) {
                 let line = now.get(ref);
                 if (line === undefined) {
@@ -745,9 +746,11 @@ export class WebHub {
                 }
                 if (line && line !== last) {
                     client.watches.set(ref, line);
-                    client.send(line);
+                    changed.push(line);
                 }
             }
+            // One message for all: a hundred meters are some four hundred lines, thirty times a second.
+            if (changed.length) client.send(changed.join('\n'));
         }
     }
 
