@@ -154,7 +154,7 @@ async function editPatch(binding: CoreGraphBinding, lines: string, music: readon
         const why = music.length ? whyNoMusic(renameNodes(music, renamed), after, model.kinds, place.inSong ?? chosenInSong()) : null;
         if (why) planned = { refused: why };
         return why || !ops.length ? null : ops;
-    }, place.label ?? 'Ask');
+    }, place.label ?? 'Ask', { quiet: true });
     if (!planned) return no(answer.reasons.join('; ') || 'the engine is not connected');
     if ('refused' in planned) return no(`Nothing was changed: ${planned.refused}`);
     if (!planned.lines.length) return { ok: true, text: 'It is so already.', touched: planned.touched };

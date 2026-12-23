@@ -11,6 +11,9 @@ name: CI
 # required check: it passes only when every job this change needs is green
 # (`scripts/ci/gate.sh`), so leaving one out never weakens it.
 #
+# Every job has a time limit, several times what it usually takes: a machine that
+# freezes would otherwise hold a pull request for six hours, GitHub's own limit.
+#
 # The repeated checkout/apt/toolchain/cache/bun blocks are collapsed into the
 # `setup-core`, `setup-rust` and `setup-web` composite actions (.github/actions/*).
 
@@ -36,6 +39,7 @@ jobs:
   quick:
     name: Quick checks
     runs-on: ubuntu-24.04
+    timeout-minutes: 10
     # It only reads the tree.
     permissions:
       contents: read
@@ -116,6 +120,7 @@ jobs:
     needs: quick
     if: needs.quick.outputs.core == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 40
     defaults:
       run:
         working-directory: core
@@ -164,7 +169,7 @@ jobs:
     needs: quick
     if: needs.quick.outputs.app == 'true'
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 30
     env:
       OJ_REQUIRED: '1'
     steps:
@@ -245,7 +250,7 @@ jobs:
     # 24.04: it has the webkit2gtk-driver package this needs (newer images
     # renamed it).
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 30
     env:
       OJ_REQUIRED: '1'
     steps:
@@ -318,6 +323,7 @@ jobs:
     needs: quick
     if: needs.quick.outputs.shell == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Setup Rust
@@ -336,6 +342,7 @@ jobs:
     # on Linux.
     if: needs.quick.outputs.native == 'true'
     runs-on: windows-latest
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Setup Rust (stable)
@@ -370,6 +377,7 @@ jobs:
     # there are many of them.
     if: needs.quick.outputs.native == 'true'
     runs-on: ubuntu-24.04-arm
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/setup-core
@@ -386,6 +394,7 @@ jobs:
     # standard runner — `-large`/`-xlarge` macOS runners BILL even on public repos.
     if: needs.quick.outputs.native == 'true'
     runs-on: macos-26-intel
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/setup-core
@@ -404,6 +413,7 @@ jobs:
     needs: [quick, core, app-core, desktop, shell, windows-native, arm64-native, macos-native]
     if: always()
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     permissions:
       contents: read
     steps:

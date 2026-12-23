@@ -369,6 +369,27 @@ fn a_reverb_tail_is_stereo_bounded_and_dies_away() {
 }
 
 #[test]
+fn a_reverb_that_has_rested_sounds_as_it_did_at_first() {
+    let scratch = Scratch::new("reverb-rest");
+    // A click at the start and one 20 s later, long after the first one's
+    // tail has died away.
+    let out = scratch.render(
+        "node beat ctl.pulse rate=0.05\nnode steps note.steps s1=60 s2=60\n\
+         node voice audio.pluck decay=0.05\nnode fx audio.reverb size=0 damping=1 mix=1\n\
+         node out audio.out\nwire beat.tick -> steps.step\nwire steps.notes -> voice.notes\n\
+         wire voice.audio -> fx.audio\nwire fx.audio -> out.audio\n",
+        "40",
+    );
+    let again = 20 * 48_000 * 2;
+    assert!(peak(&out[..again]) > 1e-3, "the first is heard");
+    assert_eq!(peak(&out[again - 48_000..again]), 0.0, "its tail ends");
+    assert!(
+        out[..again] == out[again..],
+        "the second sounds as the first did, sample for sample"
+    );
+}
+
+#[test]
 fn every_effect_gives_finite_sound_whatever_it_is_given() {
     let scratch = Scratch::new("wild");
     for fx in [
@@ -468,6 +489,59 @@ fn a_chord_has_a_colour_of_its_own_in_any_octave() {
     assert!(far(c, e) > 0.3, "{c:?} {e:?}");
     let up = colour("test.pressed a=79 b=48");
     assert!(far(c, up) < 0.02, "{c:?} {up:?}");
+}
+
+#[test]
+fn a_crossfader_goes_from_one_sound_to_the_other_at_equal_power() {
+    let scratch = Scratch::new("crossfade");
+    let at = |fade: &str| {
+        scratch.probe(&format!(
+            "node one test.dc v=1\nnode two test.dc v=0.5\nnode x audio.crossfade fade={fade}\n\
+             node loud audio.envelope attack=0.0005\nnode look ctl.probe\nwire one.audio -> x.a\n\
+             wire two.audio -> x.b\nwire x.audio -> loud.audio\nwire loud.level -> look.a\n"
+        ))[0]
+    };
+    for (fade, level) in [("0", 1.0), ("0.5", 1.5 * 0.5f32.sqrt()), ("1", 0.5)] {
+        assert!((at(fade) - level).abs() < 0.002, "{fade}: {}", at(fade));
+    }
+    // Each side of a stereo sound stays on its side, and a mono one is on both.
+    let out = scratch.render(
+        "node one test.dc v=0.5\nnode left audio.pan pan=-1\nnode two test.dc v=0.25\nnode x audio.crossfade\nnode out audio.out\n\
+         wire one.audio -> left.audio\nwire left.audio -> x.a\nwire two.audio -> x.b\nwire x.audio -> out.audio\n",
+        "0.1",
+    );
+    let (left, right) = sides(&out);
+    assert!(left.last().unwrap() > &(right.last().unwrap() * 2.5));
+    assert!(right.last().unwrap() > &0.1);
+}
+
+#[test]
+fn a_button_is_pressed_by_a_note_and_by_a_number_that_rises() {
+    let scratch = Scratch::new("press");
+    // A looper says it records (2) from the first press of `record` on, and plays (3) once it is stopped.
+    let state = |by: &str| {
+        scratch.probe(&format!(
+            "node src test.dc v=0.5\n{by}\nnode loop audio.looper\nnode look ctl.probe\n\
+             wire src.audio -> loop.audio\nwire press.press -> loop.record\nwire loop.state -> look.a\n"
+        ))[0]
+    };
+    assert_eq!(
+        state("node none note.mix\nnode press note.trigger\nwire none.notes -> press.notes"),
+        0.0
+    );
+    assert_eq!(state("node key test.pressed\nnode low note.range low=0 high=59\nnode press note.trigger\nwire key.notes -> low.notes\nwire low.notes -> press.notes"), 0.0);
+    assert_eq!(state("node key test.pressed b=20\nnode low note.range low=0 high=59\nnode press note.trigger\nwire key.notes -> low.notes\nwire low.notes -> press.notes"), 2.0);
+    // Up from the start is no press, and neither is a number that stays low.
+    for still in ["0", "0.45", "1"] {
+        assert_eq!(
+            state(&format!("node press ctl.trigger value={still}")),
+            0.0,
+            "{still}"
+        );
+    }
+    // One that goes up and stays there is one press.
+    let up = "node tone test.dc v=1\nnode loud audio.envelope attack=0.02\nnode press ctl.trigger\nwire tone.audio -> loud.audio\nwire loud.level -> press.value";
+    assert_eq!(state(up), 2.0);
 }
 
 #[test]

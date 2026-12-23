@@ -19,7 +19,7 @@
 
 import { KEYS_KIND, keysModes, newKeysMode, unkeptMode } from './keysModes';
 import { faceInputs, onGenericFace } from './faceInputs';
-import { folded, liveFaceOf, panelShows, VOICE_FAMILIES } from './liveFaces';
+import { folded, liveFaceOf, panelDraws, panelShows, VOICE_FAMILIES } from './liveFaces';
 import { hiddenOutputCount } from './shownOutputs';
 import { hiddenInputCount } from './shownInputs';
 import { familyOf, generatorOf, JOB_OUTPUTS, shapeRatio } from './corePictures';
@@ -454,7 +454,9 @@ const DRAWN_FACES: Partial<Record<NodeType, { width: number; height: number }>> 
 };
 
 /** The cards that are taller than the others until they are opened. */
-const TALL_AT_REST: Record<string, number> = { 'audio.looper': 266, 'audio.sample': 300, 'audio.sampler': 350, 'note.steps': 545, 'ctl.transport': 552 };
+const TALL_AT_REST: Record<string, number> = { 'audio.looper': 266, 'audio.sample': 300, 'audio.sampler': 350, 'note.steps': 545, 'ctl.transport': 552, 'colour.mix': 278 };
+/** The cards that are wider than their dials, for the words on them. */
+const WIDE_AT_REST: Record<string, number> = { 'text.join': 304, 'ctl.print': 291, 'note.range': 277 };
 
 /** The card of a track of sound: its wave, and one socket. */
 export const SOUND_TRACK_CARD = { width: 260, height: 86 } as const;
@@ -470,25 +472,40 @@ export function restingSize(model: CoreModel, kindId: string, id?: string, shown
     const kind = model.kinds.get(kindId);
     if (kind?.patch && kindId.startsWith('group.') && shown) {
         const wired = id ? (drivenByNode(model).get(id) ?? {}) : {};
-        const dials = kind.in.filter((port) => isNumberInput(port) && !(port.name in wired)).map(({ name }) => name);
-        return groupCard(dials.length, Math.max([...shown.in].filter((name) => !dials.includes(name)).length, shown.out.size));
+        const dials = dialsOutside(kind, wired);
+        const turned = dials.some((name) => name in wired);
+        return groupCard(dials.length, Math.max([...shown.in].filter((name) => !dials.includes(name)).length, shown.out.size), turned);
     }
     if (kind?.patch || kindId.startsWith('picture.') || generatorOf(kind)) return { width, height };
     // The dials of a card at rest stand in one row; a plugin's are those its face shows.
     const face = kind?.plugin && pluginFaceParams(kind, shown?.in ?? [], {});
-    const numbers = faceForKind(kindId) ? [] : (kind?.in ?? []).filter((port) => (face ? face.has(port.name) : isNumberInput(port)));
+    const numbers = faceForKind(kindId) ? [] : (kind?.in ?? []).filter((port) => (face ? face.has(port.name) : isNumberInput(port) && !panelDraws(kindId, port.name)));
     const out = numbers.filter((port) => !folded(kindId, port.name)).length;
     const dials = out + numbers.filter((port) => folded(kindId, port.name) && shown?.in.has(port.name)).length;
     const drawn = kind && shown ? faceInputs(kind) : new Set<string>();
     const rows = Math.max(1, [...shown?.in ?? []].filter((port) => !drawn.has(port)).length, shown?.out.size ?? 0);
     return {
-        width: dials > 3 && dials <= KNOB_LIMIT ? Math.max(width, 32 + 78 * dials) : width,
+        width: Math.max(width, WIDE_AT_REST[kindId] ?? 0, dials > 3 && dials <= KNOB_LIMIT ? 32 + 78 * dials : 0),
         height: Math.min(height, TALL_AT_REST[kindId] ?? 240) + SOCKET_ROW * (rows - 1) + (dials && !out ? KNOB_ROW : 0) + (numbers.some((port) => shown?.in.has(port.name)) ? DIAL_SOCKET : 0),
     };
 }
 
-/** A group's card (`ContainerNode.css`), as drawn: its window, a row for each socket past the first and one for every two dials. */
-const groupCard = (dials: number, sockets: number) => ({ width: 220, height: 215 + SOCKET_ROW * Math.max(0, sockets - 1) + 88 * Math.ceil(dials / 2) });
+/** What a keyboard brings along beside its notes. */
+const PLAYED_ALONG = new Set(['bend', 'pedal', 'sustain']);
+
+/** The numbers a group's card has a dial for, as far as they can be told without reading what is inside (`groupDials`). */
+const dialsOutside = (kind: Kind, wired: Readonly<Record<string, string>>): string[] =>
+    kind.in.filter((port) => isNumberInput(port) && !(port.name in wired && (port.inside ?? [port.name]).every((lead) => PLAYED_ALONG.has(lead.split('.').at(-1)!)))).map(({ name }) => name);
+
+/**
+ * A group's card (`ContainerNode.css`), as drawn: its window, a row for each
+ * socket past the first and one for every two dials, taller where a cable
+ * turns one (`turned`). Too many for dials are a table.
+ */
+const groupCard = (dials: number, sockets: number, turned: boolean) => ({
+    width: 220,
+    height: 215 + SOCKET_ROW * Math.max(0, sockets - 1) + (dials <= KNOB_LIMIT ? (88 + (turned ? DIAL_SOCKET : 0)) * Math.ceil(dials / 2) : paramsHeight(dials)),
+});
 
 /** How wide the generic face is with four dials in one row. */
 const FOUR_DIALS = 366;
@@ -504,10 +521,9 @@ export function nodeSize(model: CoreModel, kindId: string, id?: string, driven?:
     const kind = model.kinds.get(kindId);
     // A group is drawn as a container card.
     if (kind?.patch && kind.id.startsWith('group.')) {
-        // The numbers nothing is wired to are dials, the others sockets.
         const wired = id ? ((driven ?? drivenByNode(model)).get(id) ?? {}) : {};
-        const dials = kind.in.filter((port) => isNumberInput(port) && !(port.name in wired)).length;
-        return groupCard(dials, Math.max(kind.in.length - dials, kind.out.length));
+        const dials = dialsOutside(kind, wired);
+        return groupCard(dials.length, Math.max(kind.in.length - dials.length, kind.out.length), dials.some((name) => name in wired));
     }
     if (face) {
         const drawn = DRAWN_FACES[face.type];
