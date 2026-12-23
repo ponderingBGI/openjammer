@@ -1,0 +1,25 @@
+{
+  "name": "openjammer-agent",
+  "version": "1.0.0",
+  "description": "Lets a coding agent (Claude Desktop, Claude Code, Codex, any MCP client) work in the Openjammer that is open on your computer.",
+  "license": "AGPL-3.0-only",
+  "homepage": "https://openjammer.app",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/ponderingBGI/openjammer.git",
+    "directory": "packages/oj-door"
+  },
+  "type": "module",
+  "bin": {
+    "openjammer-agent": "openjammer-agent.mjs"
+  },
+  "files": [
+    "openjammer-agent.mjs",
+    "README.md",
+    "LICENSE",
+    "THIRD-PARTY-LICENSES.txt"
+  ],
+  "engines": {
+    "node": ">=20"
+  }
+}

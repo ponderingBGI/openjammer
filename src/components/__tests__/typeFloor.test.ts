@@ -95,7 +95,6 @@ const DECLARES_MONO = /font-family:\s*var\(--font-mono\)|font:[^;]*var\(--font-m
 const NOT_TEXT: ReadonlyMap<string, string> = new Map([
     ['src/components/Canvas/NodeCanvas.css', 'a 48px back-arrow GLYPH, not a text run'],
     ['src/components/MIDI/MIDIDeviceCard.css', 'a 26px device EMOJI, and a status chip in the micro voice'],
-    ['src/components/CommandBar/CommandBar.css', 'the two off-scale values are RELATIVE (0.9em / 0.92em) inside markdown output'],
     ['packages/oj-ui/src/components/TransportPill/TransportPill.css', 'the 9px BPM unit and the count-in superscript, legends on a drawn instrument'],
     ['packages/oj-ui/src/components/Field/Field.css', 'Field s 12px label is DESIGN.md s ONE documented sub-13px sans exception'],
     ['packages/oj-ui/src/components/CodeBlock/CodeBlock.css', '12px inside a MONO code block — the face is already mono at the block level'],
@@ -123,12 +122,6 @@ const NOT_TEXT: ReadonlyMap<string, string> = new Map([
 const KNOWN_FLOOR_DEBT: ReadonlyMap<string, readonly string[]> = new Map([
     ['src/components/AppErrorBoundary.css', ['.app-error-msg']],
     ['src/components/BundlePortGroup.css', ['.bundle-expand-button', '.bundle-channel-row']],
-    ['src/components/CommandBar/CommandBar.css', [
-        '.command-bar-item__hint', '.command-bar-footer', '.command-bar-ask', '.command-bar-md table',
-        '.command-bar-chip', '.command-bar-ai-runtime, .command-bar-ai-notice', '.command-bar-ai-slash-desc',
-        '.command-bar-ai-slash-main span, .command-bar-ai-slash-source',
-        '.command-bar-auth-configured span:last-child',
-    ]],
     ['src/components/Export/ExportDialog.css', ['.export-stats__cell > span:not(.oj-status-pill)']],
     ['src/components/MIDI/MIDIDeviceBrowser.css', ['.midi-browser-section h3', '.midi-browser-footer']],
     ['src/components/MIDI/MIDIDeviceCard.css', ['.midi-device-card-status']],

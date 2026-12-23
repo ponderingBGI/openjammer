@@ -1,0 +1,76 @@
+/**
+ * The commands that fit what is being typed, best first: how well the words
+ * fit, and what the person picks most. A plain name ("reverb", "undo") is a
+ * command; a sentence is an ask.
+ */
+
+import { kindActionId } from '../../core/kindActions';
+import { queryActions, type Action, type ActionCtx } from '../../store/commandRegistry';
+import { usePaletteLearningStore } from '../../store/paletteLearningStore';
+import { score } from '../../store/paletteScore';
+
+/** How many are shown. */
+const MOST = 5;
+
+export interface Fitting {
+    action: Action;
+    /** The words name it: Enter runs it rather than asking. */
+    named: boolean;
+}
+
+const bare = (title: string) => title.toLowerCase().replace(/^(add|toggle|open)\s+/, '').replace(/…$/, '');
+
+/** 2 when the words are the command's name, 1 when a word of the name begins with them, else 0. */
+export function names(query: string, title: string): 0 | 1 | 2 {
+    const said = query.trim().toLowerCase();
+    if (!said) return 0;
+    const name = bare(title);
+    if (name === said || title.toLowerCase() === said) return 2;
+    return title.toLowerCase().startsWith(said) || name.split(/\s+/).some((word) => word.startsWith(said)) || name.startsWith(said) ? 1 : 0;
+}
+
+export function fittingCommands(query: string, ctx: ActionCtx): Fitting[] {
+    const said = query.trim();
+    if (!said) return [];
+    const learned = usePaletteLearningStore.getState();
+    const winner = learned.prefixWins[said.slice(0, 3).toLowerCase()];
+    return queryActions(ctx, { surface: 'palette' })
+        .filter((action) => !action.disabledReason && (names(said, action.title) || (action.keywords ?? []).some((word) => word.toLowerCase().startsWith(said.toLowerCase()))))
+        .map((action) => {
+            const key = action.frecencyKey ?? action.id;
+            const fits = score(said, `${action.title} ${action.group} ${(action.keywords ?? []).join(' ')}`);
+            const named = names(said, action.title);
+            // A name beats a habit, and a habit beats a loose fit.
+            return { action, named: named > 0, worth: named * 1e6 + (key === winner ? 1e5 : 0) + fits + learned.scoreFor(key, ctx) };
+        })
+        .sort((a, b) => b.worth - a.worth)
+        .slice(0, MOST)
+        .map(({ action, named }) => ({ action, named }));
+}
+
+/** What a first patch is made of, offered until the person has habits of their own. */
+const FIRST = ['keys.in', 'audio.poly', 'audio.sampler', 'audio.looper', 'audio.reverb'].map(kindActionId);
+
+/** A handful to add before a word is typed: what the person adds most, then what most begin with. */
+export function firstCommands(ctx: ActionCtx): Fitting[] {
+    const { scoreFor } = usePaletteLearningStore.getState();
+    const early = (action: Action) => (FIRST.indexOf(action.id) + FIRST.length + 1) % (FIRST.length + 1);
+    return queryActions(ctx, { surface: 'menu' })
+        .filter((action) => !action.disabledReason)
+        .map((action) => ({ action, named: false, habit: scoreFor(action.frecencyKey ?? action.id, ctx) }))
+        .sort((a, b) => b.habit - a.habit || early(a.action) - early(b.action))
+        .slice(0, MOST)
+        .map(({ action, named }) => ({ action, named }));
+}
+
+/** The command somebody said the name of, however the recogniser spelt it: "Undo." */
+export function commandNamed(said: string, ctx: ActionCtx): Action | undefined {
+    const name = said.replace(/[.,!?…。]+$/u, '');
+    return fittingCommands(name, ctx).find(({ action }) => names(name, action.title) === 2)?.action;
+}
+
+export function pickCommand(action: Action, ctx: ActionCtx, query: string): void {
+    // Learnt before it runs: running may leave this place.
+    usePaletteLearningStore.getState().recordPick(action.frecencyKey ?? action.id, ctx, query);
+    action.run(ctx);
+}

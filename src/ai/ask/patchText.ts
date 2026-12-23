@@ -1,0 +1,324 @@
+/**
+ * The patch as text, both ways: what an agent reads of it and what it writes
+ * to change it. It is the core's own language (`core/SKILL.md`), one op a
+ * line, so an agent says an edit in the fewest words there are:
+ *
+ *     node echo audio.delay time=0.3
+ *     wire osc.audio -> echo.audio
+ *     wire echo.audio -> out.audio
+ *
+ * {@link planEdit} makes the lines the engine is asked for: it takes only ops
+ * of the patch, gives a new node another name when its own is taken, takes
+ * away a wire an input already has, and finds each new node a free place
+ * beside what it is wired to. Whether the edit is right is the engine's word.
+ */
+
+import type { Position } from '../../engine/types';
+import { deleteLines, freeName, nodeSize, type CoreModel } from '../../core/projection';
+import { VOICE_FAMILIES } from '../../core/liveFaces';
+import { BELOW, freePlace, type CardBox, type CardSize } from '../../utils/spawnPlacement';
+import { formatNumber, parseOp, printOp, splitRef, type CoreOp, type Kind, type KindPort } from '../../core/protocol';
+
+const BLOB = /blob:([0-9a-f]{64})/g;
+/** How much of a stored file's hash an agent is shown. */
+const HASH_SHOWN = 12;
+
+/** The patch, one op a line. */
+export function printPatch(model: CoreModel): string {
+    const lines = [...model.patch.nodes].map(([id, node]) => [`node ${id} ${node.kind}`, ...[...node.sets].map(([port, value]) => `${port}=${value}`)].join(' '));
+    for (const [to, from] of model.patch.wires) lines.push(`wire ${from} -> ${to}`);
+    return lines.join('\n').replace(BLOB, (_, hash: string) => `blob:${hash.slice(0, HASH_SHOWN)}`);
+}
+
+/** What the numbers of an input that chooses stand for, where its manifest has only the numbers. */
+const CHOICES: Record<string, readonly string[]> = {
+    'audio.voice.family': VOICE_FAMILIES,
+    'audio.filter.mode': ['low-pass', 'high-pass', 'band-pass', 'notch'],
+};
+
+/** What a kind's name and ports do not say, and an agent gets wrong. */
+const REMARKS: Record<string, string> = {
+    'keys.in': 'notes from the computer keyboard and from MIDI keys; it plays while the person has chosen its card',
+};
+
+/** How to read a line of {@link printKinds}. */
+export const KINDS_LEGEND =
+    '`kind (inputs) -> outputs`. `name~` is a stream of sound (or of what follows the `~`), `name!note` are events, `name=1000[20..20000 Hz]` a number with its start value and range, `name=0[0 Keys, 1 Piano]` a number that chooses, `name:text` another value. A wire joins an output and an input that carry the same; a number output can go to any number input.';
+
+/** One port in a few characters: `audio~` a stream, `notes!note` events, `cutoff=1000[20..20000 Hz]` a number, `words:text` any other value. */
+function printPort(kind: string, port: KindPort): string {
+    if (port.flow === 'stream') return `${port.name}~${port.type === 'audio' ? '' : port.type}`;
+    if (port.flow === 'event') return `${port.name}!${port.type}`;
+    if (port.type !== 'number') return `${port.name}:${port.type}`;
+    const start = typeof port.default === 'number' ? `=${formatNumber(port.default)}` : '';
+    const choices = CHOICES[`${kind}.${port.name}`];
+    if (choices) return `${port.name}${start}[${choices.map((name, i) => `${i} ${name}`).join(', ')}]`;
+    const range = port.min !== undefined || port.max !== undefined ? `[${port.min ?? ''}..${port.max ?? ''}${port.unit ? ` ${port.unit}` : ''}]` : port.unit ? `[${port.unit}]` : '';
+    return `${port.name}${start}${range}`;
+}
+
+/** Every kind the engine knows, one a line: its id, its inputs, its outputs. */
+export function printKinds(kinds: ReadonlyMap<string, Kind>): string {
+    return [...kinds.values()]
+        .filter((kind) => !kind.converts)
+        .sort((a, b) => a.id.localeCompare(b.id))
+        .map((kind) => {
+            const notes = [
+                kind.plugin ? `${kind.plugin.name} by ${kind.plugin.vendor}` : '',
+                kind.plugin && !kind.plugin.installed ? 'not installed here' : '',
+                kind.worker ? 'the person starts each run' : '',
+                REMARKS[kind.id] ?? '',
+            ].filter(Boolean);
+            return `${kind.id} (${kind.in.map((port) => printPort(kind.id, port)).join(', ')}) -> ${kind.out.map((port) => printPort(kind.id, port)).join(', ') || 'nothing'}${notes.length ? ` # ${notes.join(', ')}` : ''}`;
+        })
+        .join('\n');
+}
+
+export interface PlannedEdit {
+    /** What the engine is asked for, layout lines included. */
+    lines: string[];
+    /** The nodes it adds, by the ids they get. */
+    added: string[];
+    /** Every node it touches that will be there after it. */
+    touched: string[];
+    /** The room on the canvas that what it adds takes. */
+    room?: CardBox;
+    /** Names it had to change, as `asked -> given`. */
+    renamed: string[];
+}
+
+export interface EditPlace {
+    /** Where the person pointed, in canvas units. */
+    at?: Position;
+    /** Where a node is drawn now, placed by the layout or by the page. */
+    placeOf: (id: string) => Position | undefined;
+    /** How big it is drawn, when it is on the screen. */
+    sizeOf?: (id: string) => { width: number; height: number } | undefined;
+    /** The part of the canvas the person sees: new nodes land there when there is room. */
+    view?: { left: number; top: number; right: number; bottom: number };
+    /** What else no node may lie under. */
+    kept?: readonly CardBox[];
+}
+
+/** The lines for an edit written as patch text, or why it is none. */
+export function planEdit(model: CoreModel, claimed: ReadonlySet<string>, text: string, place: EditPlace): PlannedEdit | { refused: string } {
+    const ops: CoreOp[] = [];
+    for (const [i, raw] of text.split('\n').entries()) {
+        const line = raw.trim();
+        if (!line) continue;
+        try {
+            const op = parseOp(line);
+            if (op) ops.push(op);
+        } catch {
+            return { refused: `line ${i + 1} is not an op: ${line}\nAn op is: node <id> <kind> port=value ... | wire <node.out> -> <node.in> | unwire <node.in> | set <node.port> <value> | unset <node.port> | kind <id> <kind> | del <id>` };
+        }
+    }
+    if (!ops.length) return { refused: 'the edit holds no line' };
+
+    const names = new Map<string, string>();
+    const taken = new Set(claimed);
+    const removed = new Set(ops.flatMap((op) => (op.op === 'del' ? [op.id] : [])));
+    for (const op of ops) {
+        if (op.op !== 'node') continue;
+        if (names.has(op.id)) return { refused: `two nodes of the edit are named ${op.id}` };
+        if (!model.kinds.has(op.kind)) return { refused: `there is no kind ${op.kind}${nearest(op.kind, model.kinds)}` };
+        const free = !model.patch.nodes.has(op.id) && !model.layout.nodes.has(op.id) && !taken.has(op.id);
+        // An id is in use until the engine took its `del`, so a node put in another's place gets a name of its own too.
+        const id = free ? op.id : freeName(model, op.id, taken);
+        taken.add(id);
+        names.set(op.id, id);
+    }
+    const named = (ref: string) => {
+        const [id, port] = splitRef(ref);
+        return `${names.get(id) ?? id}.${port}`;
+    };
+
+    const lines: string[] = [];
+    const touched = new Set<string>();
+    const wires = new Map(model.patch.wires);
+    const touch = (ref: string) => touched.add(splitRef(ref)[0]);
+    for (const [i, op] of ops.entries()) {
+        switch (op.op) {
+            case 'node': {
+                const id = names.get(op.id)!;
+                lines.push(printOp({ ...op, id, sets: op.sets.map(([port, value]) => [port, wholeBlobs(model, value)]) }));
+                touched.add(id);
+                break;
+            }
+            case 'wire': {
+                const to = named(op.to);
+                const from = named(op.from);
+                if (wires.get(to) === from) break;
+                if (wires.has(to)) lines.push(`unwire ${to}`);
+                wires.set(to, from);
+                lines.push(printOp({ op: 'wire', from, to }));
+                touch(to);
+                touch(from);
+                break;
+            }
+            case 'unwire': {
+                const to = named(op.to);
+                if (!wires.delete(to)) break;
+                lines.push(`unwire ${to}`);
+                touch(to);
+                break;
+            }
+            case 'set':
+                lines.push(printOp({ op: 'set', ref: named(op.ref), value: wholeBlobs(model, op.value) }));
+                touch(named(op.ref));
+                break;
+            case 'unset':
+                lines.push(printOp({ op: 'unset', ref: named(op.ref) }));
+                touch(named(op.ref));
+                break;
+            case 'kind':
+                if (!model.kinds.has(op.kind)) return { refused: `there is no kind ${op.kind}${nearest(op.kind, model.kinds)}` };
+                // The engine drops the wires that do not fit the new kind. One that a later line
+                // is about goes first, so that what that line asks for does not hang on it.
+                for (const later of ops.slice(i + 1)) {
+                    if (later.op !== 'wire' && later.op !== 'unwire') continue;
+                    const to = named(later.to);
+                    const ends = wires.has(to) ? [to, wires.get(to)!].map((ref) => splitRef(ref)[0]) : [];
+                    if (!ends.includes(names.get(op.id) ?? op.id)) continue;
+                    wires.delete(to);
+                    lines.push(`unwire ${to}`);
+                }
+                lines.push(printOp({ ...op, id: names.get(op.id) ?? op.id }));
+                touched.add(names.get(op.id) ?? op.id);
+                break;
+            case 'del':
+                if (!model.patch.nodes.has(op.id)) return { refused: `there is no node ${op.id}` };
+                lines.push(...deleteLines(model, [op.id]));
+                for (const [to, from] of [...wires]) if (splitRef(to)[0] === op.id || splitRef(from)[0] === op.id) wires.delete(to);
+                break;
+        }
+    }
+    for (const id of removed) touched.delete(id);
+
+    const added = [...names.values()];
+    const kinds = new Map(ops.flatMap((op) => (op.op === 'node' ? [[names.get(op.id)!, op.kind] as const] : [])));
+    const placed = [...placeNew(model, added, kinds, wires, removed, place)];
+    for (const [id, at] of placed) lines.push(`layout node ${id} place x=${Math.round(at.x)} y=${Math.round(at.y)}`);
+    return { lines, added, room: around(placed.map(([, box]) => box)), touched: [...touched], renamed: [...names].flatMap(([asked, given]) => (asked === given ? [] : [`${asked} -> ${given}`])) };
+}
+
+/** A stored file named by the start of its hash, named whole again. */
+function wholeBlobs(model: CoreModel, value: string): string {
+    if (!value.startsWith('blob:')) return value;
+    const said = value.slice(5).split(':', 1)[0]!;
+    if (said.length < HASH_SHOWN || said.length >= 64) return value;
+    for (const node of model.patch.nodes.values()) {
+        for (const kept of node.sets.values()) {
+            if (kept.startsWith(`blob:${said}`)) return `blob:${kept.slice(5, 5 + 64)}${value.slice(5 + said.length)}`;
+        }
+    }
+    return value;
+}
+
+function nearest(asked: string, kinds: ReadonlyMap<string, Kind>): string {
+    const word = asked.split('.').pop()!.toLowerCase();
+    const near = [...kinds.keys()].filter((id) => id.includes(word) || word.includes(id.split('.').pop()!)).slice(0, 5);
+    return near.length ? `; near it: ${near.join(', ')}` : '; `look` with what: "kinds" lists them all';
+}
+
+/** Room left between a node and the ones that feed it, for the wires. */
+const BESIDE = 70;
+
+/**
+ * Places for new nodes. Those wired to each other are laid out together, sound
+ * going from left to right, and land as one: right of what feeds them, else
+ * left of what they feed, else where the person pointed, else under
+ * everything. When that place is taken or out of sight, the nearest free one
+ * in sight; and when there is none, down until they cover nothing. What is on
+ * the canvas already never moves.
+ */
+function placeNew(
+    model: CoreModel,
+    added: readonly string[],
+    kinds: ReadonlyMap<string, string>,
+    wires: ReadonlyMap<string, string>,
+    removed: ReadonlySet<string>,
+    place: EditPlace,
+): Map<string, CardBox> {
+    const boxes = new Map<string, CardBox>();
+    for (const [id, node] of model.patch.nodes) {
+        const at = place.placeOf(id);
+        if (at && !removed.has(id)) boxes.set(id, { ...at, ...(place.sizeOf?.(id) ?? nodeSize(model, node.kind, id)) });
+    }
+    const joins = [...wires].map(([to, from]) => ({ from: splitRef(from)[0], to: splitRef(to)[0] }));
+    const under = Math.max(0, ...[...boxes.values()].map((box) => box.y + box.height + BELOW));
+    const start = place.at ?? { x: Math.min(40, ...[...boxes.values()].map((box) => box.x)), y: boxes.size ? under : 40 };
+    const placed = new Map<string, CardBox>();
+    for (const group of groupsOf(added, joins)) {
+        const { spots, size } = layOut(group, joins, new Map(group.map((id) => [id, nodeSize(model, kinds.get(id)!)])));
+        // The place of the whole group that puts one of its nodes beside one that is there.
+        const beside = (inside: string, x: number, y: number) => ({ x: x - spots.get(inside)!.x, y: y - spots.get(inside)!.y });
+        const heard = joins.flatMap(({ from, to }) => (spots.has(to) && boxes.has(from) ? [{ to, box: boxes.get(from)! }] : []));
+        const fed = joins.flatMap(({ from, to }) => (spots.has(from) && boxes.has(to) ? [{ from, box: boxes.get(to)! }] : []));
+        const wishes = heard.length
+            ? heard.map(({ to, box }) => beside(to, box.x + box.width + BESIDE, box.y))
+            : fed.map(({ from, box }) => beside(from, box.x - BESIDE - spots.get(from)!.width, box.y));
+        const wish = !wishes.length ? start : { x: (heard.length ? Math.max : Math.min)(...wishes.map(({ x }) => x)), y: Math.min(...wishes.map(({ y }) => y)) };
+        const at = freePlace(wish, size, [...boxes.values(), ...(place.kept ?? [])], place.view);
+        for (const [id, spot] of spots) {
+            const box = { ...spot, x: at.x + spot.x, y: at.y + spot.y };
+            boxes.set(id, box);
+            placed.set(id, box);
+        }
+    }
+    return placed;
+}
+
+function around(boxes: readonly CardBox[]): CardBox | undefined {
+    if (!boxes.length) return undefined;
+    const x = Math.min(...boxes.map((box) => box.x));
+    const y = Math.min(...boxes.map((box) => box.y));
+    return { x, y, width: Math.max(...boxes.map((box) => box.x + box.width)) - x, height: Math.max(...boxes.map((box) => box.y + box.height)) - y };
+}
+
+type Join = { from: string; to: string };
+
+/** The new nodes, those that are wired to each other together. */
+function groupsOf(added: readonly string[], joins: readonly Join[]): string[][] {
+    const group = new Map(added.map((id) => [id, [id]]));
+    for (const { from, to } of joins) {
+        const [a, b] = [group.get(from), group.get(to)];
+        if (!a || !b || a === b) continue;
+        a.push(...b);
+        for (const id of b) group.set(id, a);
+    }
+    return [...new Set(group.values())];
+}
+
+/** A group on a sheet of its own: a column for each step the sound takes, nodes of one step under each other. */
+function layOut(group: readonly string[], joins: readonly Join[], sizes: ReadonlyMap<string, CardSize>): { spots: Map<string, CardBox>; size: CardSize } {
+    const within = joins.filter(({ from, to }) => sizes.has(from) && sizes.has(to));
+    const step = new Map<string, number>();
+    const left = new Set(group);
+    while (left.size) {
+        // What everything it hears has a step for, first; a loop is broken by the first that is left.
+        const ready = [...left].find((id) => within.every(({ from, to }) => to !== id || !left.has(from))) ?? [...left][0]!;
+        left.delete(ready);
+        step.set(ready, Math.max(0, ...within.flatMap(({ from, to }) => (to === ready && step.has(from) ? [step.get(from)! + 1] : []))));
+    }
+    // What hears nothing stands right before what it feeds, not at the far left.
+    for (const id of group) {
+        const next = within.flatMap(({ from, to }) => (from === id ? [step.get(to)! - 1] : []));
+        if (next.length && !within.some(({ to }) => to === id)) step.set(id, Math.max(0, Math.min(...next)));
+    }
+    const spots = new Map<string, CardBox>();
+    let x = 0;
+    let height = 0;
+    for (let column = 0; column <= Math.max(...step.values()); column++) {
+        const ids = group.filter((id) => step.get(id) === column);
+        if (!ids.length) continue;
+        let y = 0;
+        for (const id of ids) {
+            spots.set(id, { x, y, ...sizes.get(id)! });
+            y += sizes.get(id)!.height + BELOW;
+        }
+        height = Math.max(height, y - BELOW);
+        x += Math.max(...ids.map((id) => sizes.get(id)!.width)) + BESIDE;
+    }
+    return { spots, size: { width: x - BESIDE, height } };
+}
