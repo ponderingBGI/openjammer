@@ -1188,6 +1188,8 @@ export function attachCoreSong(session: CoreSession, passOver?: (line: string, u
     const asked = new Set<string>();
     let status: CoreTransportStatus | null = null;
     let tempoSent: number | null = null;
+    /** The transport was made for this song and has not said its time yet. */
+    let madeHere = false;
     let meterSent: string | null = null;
     let loopSent: string | null = null;
     let queue: Promise<void> = Promise.resolve();
@@ -1344,6 +1346,19 @@ export function attachCoreSong(session: CoreSession, passOver?: (line: string, u
         });
     };
 
+    /** Tell the transport the tempo and meter of the song, where they are others than it said. */
+    const tellTime = (arr: Arrangement, node: string) => {
+        if (status && arr.tempoBpm !== status.bpm && arr.tempoBpm !== tempoSent) {
+            tempoSent = arr.tempoBpm;
+            void session.transport(`tempo ${formatNumber(arr.tempoBpm)}`, node);
+        }
+        const meter = (arr.timeSignature ?? [4, 4]).join('/');
+        if (status && meter !== status.meter.join('/') && meter !== meterSent) {
+            meterSent = meter;
+            void session.transport(`meter ${meter}`, node);
+        }
+    };
+
     /** Send what the arrangement changed: the song, new tracks' nodes, and the tempo, meter and loop. `before` is what it was, for the strips a change of the mix needs. */
     const send = (arr: Arrangement, before?: Arrangement | null) => {
         // What the arrangement does not show is kept as it is, not deleted.
@@ -1399,6 +1414,7 @@ export function attachCoreSong(session: CoreSession, passOver?: (line: string, u
         const voiced = arr.tracks.flatMap((track) => (track.voice && made.tracks.includes(nodeOf(track)) ? [{ node: nodeOf(track), name: track.name ?? '', voice: track.voice }] : []));
         if (made.tracks.length) patchEdit(() => {
             const { lines } = trackPatchLines(asItIsNow(), session.patch, askedBefore, names, session.kinds);
+            if (!transportNode()) madeHere = true;
             return voiced.length ? [...lines, ...instrumentLines(patchAfter(session.patch, lines), session.layout, voiced, session.kinds)] : lines;
         }, (back) => {
             if (voiced.length) showCards(back);
@@ -1416,15 +1432,7 @@ export function attachCoreSong(session: CoreSession, passOver?: (line: string, u
         if (mixed.length) giveStrips(mixed);
         const node = transportNode();
         if (!node) return;
-        if (status && arr.tempoBpm !== status.bpm && arr.tempoBpm !== tempoSent) {
-            tempoSent = arr.tempoBpm;
-            void session.transport(`tempo ${formatNumber(arr.tempoBpm)}`, node);
-        }
-        const meter = (arr.timeSignature ?? [4, 4]).join('/');
-        if (status && meter !== status.meter.join('/') && meter !== meterSent) {
-            meterSent = meter;
-            void session.transport(`meter ${meter}`, node);
-        }
+        tellTime(arr, node);
         if (store.getState().loopEnabled) loopTo(arr, node);
     };
 
@@ -1829,7 +1837,10 @@ export function attachCoreSong(session: CoreSession, passOver?: (line: string, u
         session.on('op', (op, _line, echoOfEdit) => {
             if (op.op === 'node' || op.op === 'del' || op.op === 'kind') positionDue = true;
             // The next transport was told nothing yet, and said nothing.
-            if (op.op === 'del' && !transportNode()) loopSent = tempoSent = meterSent = status = null;
+            if (op.op === 'del' && !transportNode()) {
+                loopSent = tempoSent = meterSent = status = null;
+                madeHere = false;
+            }
             if (op.op === 'wire' || op.op === 'unwire' || op.op === 'del' || op.op === 'node' || op.op === 'kind') wiringDue = true;
             patchOps.op(echoOfEdit);
         }),
@@ -1839,13 +1850,20 @@ export function attachCoreSong(session: CoreSession, passOver?: (line: string, u
             const next = parseTransportLine(rest);
             if (!next) return;
             const tempoMoved = status && (status.bpm !== next.bpm || status.meter.join('/') !== next.meter.join('/'));
+            const arrNow = store.getState().arrangement;
             status = next;
+            if (madeHere && arrNow) {
+                // It says what it was made with, and the song may have been given another tempo or meter while it was on its way.
+                madeHere = false;
+                tellTime(arrNow, node);
+                status = { ...next, bpm: arrNow.tempoBpm, meter: arrNow.timeSignature ?? [4, 4] };
+            }
             const count = /\bcount=(\d+)/.exec(rest);
             if (count) {
                 const bars = Math.min(2, Number(count[1])) as 0 | 1 | 2;
                 if (store.getState().countInBars !== bars) store.setState({ countInBars: bars });
             }
-            if (tempoMoved || (loaded && store.getState().arrangement?.tempoBpm !== next.bpm)) {
+            if (tempoMoved || (loaded && store.getState().arrangement?.tempoBpm !== status.bpm)) {
                 const arr = store.getState().arrangement;
                 if (arr && !adopting) {
                     tempoSent = next.bpm;
