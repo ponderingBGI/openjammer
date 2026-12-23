@@ -9,6 +9,7 @@
 import type { PictureSource, ShownPicture } from '../corePictureFeed';
 import type { BlobAnswer } from './webBlobs';
 import { makeWorker, type WorkerMaker } from './webDecode';
+import { WebCameras, type CameraDoor } from './webCameras';
 import type { WebKind } from './webEngine';
 import type { PageAsks, PageHears } from './pictureEngine';
 
@@ -17,6 +18,11 @@ export class WebPictures implements PictureSource {
     private readonly kinds: readonly WebKind[];
     private readonly bytes: (hash: string) => Promise<Uint8Array | null>;
     private readonly make: WorkerMaker;
+    private readonly door: CameraDoor | undefined;
+    /** The page's cameras, once a node wants one. */
+    private cameras: WebCameras | null = null;
+    /** Hears the names of the cameras. */
+    named: (names: string[]) => void = () => undefined;
     private worker: Worker | null = null;
     /** Tells the pictures of one worker from the next one's: each counts from 1. */
     private workers = 0;
@@ -24,11 +30,12 @@ export class WebPictures implements PictureSource {
     private readonly followed = new Map<number, { ref: string; side: number; hear: (picture: ShownPicture) => void }>();
     private readonly asked = new Map<number, { line: string; done: (answer: BlobAnswer) => void }>();
 
-    constructor(engine: ArrayBuffer, kinds: readonly WebKind[], bytes: (hash: string) => Promise<Uint8Array | null>, make: WorkerMaker = makeWorker) {
+    constructor(engine: ArrayBuffer, kinds: readonly WebKind[], bytes: (hash: string) => Promise<Uint8Array | null>, make: WorkerMaker = makeWorker, door?: CameraDoor) {
         this.engine = engine;
         this.kinds = kinds;
         this.bytes = bytes;
         this.make = make;
+        this.door = door;
     }
 
     /** Start the worker: `up` hands its port to the audio thread, `ended` says why it is gone. */
@@ -79,6 +86,8 @@ export class WebPictures implements PictureSource {
     close(): void {
         this.worker?.terminate();
         this.worker = null;
+        this.cameras?.close();
+        this.cameras = null;
         for (const { line, done } of this.asked.values()) done(none(line));
         this.asked.clear();
     }
@@ -93,6 +102,11 @@ export class WebPictures implements PictureSource {
             this.asked.delete(said.id);
         } else if (said.type === 'lacking') {
             for (const hash of said.hashes) void this.give(hash);
+        } else if (said.type === 'cameras') {
+            this.cameras ??= new WebCameras((message, transfer) => this.say(message, transfer), (names) => this.named(names), this.door);
+            this.cameras.want(said.wants);
+        } else if (said.type === 'took') {
+            this.cameras?.took(said.node);
         } else {
             const { id, width, height, rgba } = said;
             this.followed.get(id)?.hear(width && height ? { width, height, rgba, mark: `${this.workers}:${said.mark}` } : 'empty');

@@ -2,7 +2,7 @@
 
 What OpenJammer promises will not break, and what may change at any time.
 
-> **Read this first.** This page was written for the old engine, which is deleted. [LICENSE-EXCEPTION.md](../LICENSE-EXCEPTION.md) defines the Plugin Interface by the names FROZEN-1, FROZEN-2 and FROZEN-3 below, and by §7. So the names and section numbers stay until the owner revises that file. Each section says what is left of it in the code today.
+What a plugin may be licensed as is a separate matter, and [LICENSE-EXCEPTION.md](../LICENSE-EXCEPTION.md) settles it without this page.
 
 ## 1. Two promises
 
@@ -11,9 +11,7 @@ What OpenJammer promises will not break, and what may change at any time.
 | **What is saved**: a project, and the id of each node's kind | It keeps opening. |
 | **What code inside the engine is written against** | It holds within one build only. |
 
-## 2. The frozen surfaces
-
-### FROZEN-1: the saved project
+## 2. The saved project
 
 A saved project opens in later versions, and nothing in it is dropped without a word.
 
@@ -23,21 +21,16 @@ A saved project opens in later versions, and nothing in it is dropped without a 
 - **Projects of the old app** are imported: workflow files of version 1.x and `project.openjammer` folders (`src/core/importOld.ts`). What cannot come along is listed in a report. The old file is only read.
 - The old `PluginManifest` and `manifest_id` are not part of a patch. An interface type named `PluginManifest` is left in `src/engine/manifest.ts`; it draws controls. What an old project's node types mean is in `src/engine/oldNodeTypes.ts`.
 
-### FROZEN-2: the old engine's messages
-
-`OjGraph`, `RtCommand`, `RtEvent`, `EngineFrame` and the `Event` envelope are deleted, with the crate that held them. The interface now talks to the engine in lines of text, which start with `hello oj 1` ([core/README.md, "The engine as a service"](../core/README.md#the-engine-as-a-service)). No promise has been made about those lines.
-
-### FROZEN-3: the `DspInstance` trait
-
-`DspInstance`, its hot path (`process`, `set_param`, `note_on`, `note_off`, `looper_action`) and its `extension(ExtId)` query are deleted. A node's code is now a kind: `kind.oj` for its ports and `kind.rs` or `kind.sig` for its sound ([core/README.md, "A kind"](../core/README.md#a-kind)). No promise has been made that a kind written today builds with a later `oj`.
-
 ## 3. What may change
 
-Everything inside `core/` and `src/` that is not saved in a project. That includes the exports of a kind's module ([code-node-abi.md](code-node-abi.md)). The old closed list of primitives, `PrimitiveKind`, is no longer in the engine or the interface.
+Everything inside `core/` and `src/` that is not saved in a project. That includes:
+
+- the lines of text the interface and the engine exchange, which start with `hello oj 1` ([core/README.md, "The engine as a service"](../core/README.md#the-engine-as-a-service));
+- the exports of a kind's module ([code-node-abi.md](code-node-abi.md)). No promise has been made that a kind written today builds with a later `oj`.
 
 ## 4. How a new ability arrives
 
-The `abi` block of the old manifest is not read by the engine. A kind says what it needs in its `kind.oj`, one line each: `limit`, `latency`, and for a worker `needs`. A word `oj` does not know is refused.
+A kind says what it needs in its `kind.oj`, one line each: `limit`, `latency`, and for a worker `needs`. A word `oj` does not know is refused.
 
 ## 5. When something does not fit
 
@@ -59,8 +52,6 @@ There is no C interface for a prebuilt plugin of OpenJammer's own. Others can ad
 
 - a CLAP, VST3 or AU plugin, run by `oj-plughost` in a process of its own ([plugins-hosting.md](plugins-hosting.md));
 - a kind, given as source and built on the computer that plays it, or frozen with a patch.
-
-The Faust and WebAssembly nodes of the old engine are gone.
 
 ## 8. When this changes
 

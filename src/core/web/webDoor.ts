@@ -178,6 +178,8 @@ export class WebHub {
     private readonly clients = new Set<Client>();
     /** Held by a client (`audio mute`): the patch runs on and the page hears silence. */
     muted = false;
+    /** The cameras of the page, by name. */
+    private videos: string[] = [];
     private sinceWatch = 0;
     private sinceTold = 0;
     /** Recording, or a pass still to put in the song: what the tracks recorded is asked for. */
@@ -443,6 +445,9 @@ export class WebHub {
                     return 'ok';
                 }
                 break;
+            case 'videos':
+                if (words.length === 1) return [...this.videos.map((name) => `video ${name}`), 'ok'].join('\n');
+                break;
             case 'audio':
                 if (words.length === 1) return this.audio();
                 if (words.length === 2 && (words[1] === 'mute' || words[1] === 'unmute')) return this.mute(words[1] === 'mute');
@@ -689,6 +694,13 @@ export class WebHub {
         kept.set(lines.map((l) => `${l}\n`).join(''));
         this.addonsChanged();
         return 'ok';
+    }
+
+    /** The names of the cameras the page can see (`webCameras.ts`). */
+    videosAre(names: string[]): void {
+        if (names.join('\n') === this.videos.join('\n')) return;
+        this.videos = names;
+        this.tellAll('videos changed');
     }
 
     /** The person's add-ons changed, here or in another tab. */

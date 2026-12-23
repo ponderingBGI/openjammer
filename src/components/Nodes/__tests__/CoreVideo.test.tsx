@@ -1,6 +1,6 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { VideoInPanel } from '../CoreVideo';
+import { VideoInPanel, VideoOutPanel } from '../CoreVideo';
 import { CoreSession } from '../../../core/CoreSession';
 import { useCoreRuntime } from '../../../core/coreRuntime';
 import { useGraphStore } from '../../../store/graphStore';
@@ -73,10 +73,12 @@ describe('the card of live video coming in', () => {
         expect(update).toHaveBeenLastCalledWith('cam', { live: 1 });
     });
 
-    it('offers no source in a page, which has none', () => {
+    it('is a camera in a page too, and nothing goes out to other programs from there', () => {
         where.page = true;
-        render(<VideoInPanel node={cam()} />);
-        expect(screen.queryByRole('combobox')).toBeNull();
+        const card = render(<VideoInPanel node={cam()} />);
+        expect(screen.getByRole('combobox')).toBeTruthy();
         expect(screen.getByText('No video')).toBeTruthy();
+        card.rerender(<VideoOutPanel node={cam()} />);
+        expect(screen.getByText('No picture')).toBeTruthy();
     });
 });
