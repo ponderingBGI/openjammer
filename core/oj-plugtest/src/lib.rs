@@ -43,6 +43,7 @@
 //! `helper-on-scan` starts a process that outlives it and holds its standard
 //! output open for 30 seconds: `sleep` [`HELPER_SLEEP`].
 
+use std::cell::RefCell;
 use std::ffi::CStr;
 use std::fmt::Write as _;
 use std::io::{Read, Write as _};
@@ -284,7 +285,8 @@ struct Editor {
 struct Main<'a> {
     shared: &'a Shared,
     host: HostMainThreadHandle<'a>,
-    editor: Option<Editor>,
+    /// Never borrowed while the host is called, which may call back.
+    editor: RefCell<Option<Editor>>,
 }
 impl<'a> PluginMainThread<'a, Shared> for Main<'a> {}
 
@@ -325,7 +327,7 @@ impl Plugin for Test {
 impl<'a> PluginAudioProcessor<'a, Shared, Main<'a>> for Voice<'a> {
     fn activate(
         _host: HostAudioProcessorHandle<'a>,
-        main: &mut Main<'a>,
+        main: &Main<'a>,
         shared: &'a Shared,
         config: PluginAudioConfiguration,
     ) -> Result<Self, PluginError> {
@@ -539,7 +541,6 @@ fn give_hand(shared: &Shared, output: &mut OutputEvents) {
                 ClapId::new(id),
                 Pckn::match_all(),
                 value,
-                clack_plugin::utils::Cookie::empty(),
             )),
             Hand::End(id) => output.try_push(ParamGestureEndEvent::new(0, ClapId::new(id))),
         };
@@ -585,11 +586,11 @@ impl PluginAudioProcessorParams for Voice<'_> {
 }
 
 impl PluginMainThreadParams for Main<'_> {
-    fn count(&mut self) -> u32 {
+    fn count(&self) -> u32 {
         self.shared.which.params()
     }
 
-    fn get_info(&mut self, index: u32, writer: &mut ParamInfoWriter) {
+    fn get_info(&self, index: u32, writer: &mut ParamInfoWriter) {
         let which = self.shared.which;
         if index >= which.params() {
             return;
@@ -611,13 +612,13 @@ impl PluginMainThreadParams for Main<'_> {
         });
     }
 
-    fn get_value(&mut self, id: ClapId) -> Option<f64> {
+    fn get_value(&self, id: ClapId) -> Option<f64> {
         let index = (id.get() as usize).checked_sub(1)?;
         (index < self.shared.values.len()).then(|| self.shared.get(index))
     }
 
     fn value_to_text(
-        &mut self,
+        &self,
         _id: ClapId,
         value: f64,
         writer: &mut ParamDisplayWriter,
@@ -625,11 +626,11 @@ impl PluginMainThreadParams for Main<'_> {
         write!(writer, "{value:.3}")
     }
 
-    fn text_to_value(&mut self, _id: ClapId, text: &CStr) -> Option<f64> {
+    fn text_to_value(&self, _id: ClapId, text: &CStr) -> Option<f64> {
         text.to_str().ok()?.trim().parse().ok()
     }
 
-    fn flush(&mut self, input: &InputEvents, output: &mut OutputEvents) {
+    fn flush(&self, input: &InputEvents, output: &mut OutputEvents) {
         take_params(self.shared, input);
         give_hand(self.shared, output);
     }
@@ -638,7 +639,7 @@ impl PluginMainThreadParams for Main<'_> {
 /// The state is a line of text: `ojtest1 value=<v> shape=<0|1> played=<n>`,
 /// and for the many `other=<v>`, its `Level 150`.
 impl PluginStateImpl for Main<'_> {
-    fn save(&mut self, output: &mut OutputStream) -> Result<(), PluginError> {
+    fn save(&self, output: &mut OutputStream) -> Result<(), PluginError> {
         let shared = self.shared;
         let mut line = format!(
             "ojtest1 value={} shape={} played={}",
@@ -670,7 +671,7 @@ impl PluginStateImpl for Main<'_> {
         Ok(())
     }
 
-    fn load(&mut self, input: &mut InputStream) -> Result<(), PluginError> {
+    fn load(&self, input: &mut InputStream) -> Result<(), PluginError> {
         let mut text = String::new();
         input.read_to_string(&mut text)?;
         let mut words = text.split_whitespace();
@@ -703,7 +704,7 @@ impl PluginStateImpl for Main<'_> {
 }
 
 impl PluginLatencyImpl for Main<'_> {
-    fn get(&mut self) -> u32 {
+    fn get(&self) -> u32 {
         match self.shared.which {
             Which::Delay => DELAY as u32,
             _ => 0,
@@ -718,21 +719,21 @@ impl Main<'_> {
 }
 
 impl PluginGuiImpl for Main<'_> {
-    fn is_api_supported(&mut self, configuration: GuiConfiguration) -> bool {
+    fn is_api_supported(&self, configuration: GuiConfiguration) -> bool {
         self.has_editor()
             && configuration.is_floating
             && Some(configuration.api_type) == GuiApiType::default_for_current_platform()
     }
 
-    fn get_preferred_api(&mut self) -> Option<GuiConfiguration<'_>> {
+    fn get_preferred_api(&self) -> Option<GuiConfiguration<'_>> {
         Some(GuiConfiguration {
             api_type: GuiApiType::default_for_current_platform()?,
             is_floating: true,
         })
     }
 
-    fn create(&mut self, configuration: GuiConfiguration) -> Result<(), PluginError> {
-        if !self.is_api_supported(configuration) || self.editor.is_some() {
+    fn create(&self, configuration: GuiConfiguration) -> Result<(), PluginError> {
+        if !self.is_api_supported(configuration) || self.editor.borrow().is_some() {
             return Err(PluginError::Message("cannot make this editor"));
         }
         // A real window when a display can be reached; none, as a stub,
@@ -743,7 +744,7 @@ impl PluginGuiImpl for Main<'_> {
                 let window = connection.window(320, 120);
                 (connection, window)
             });
-        self.editor = Some(Editor {
+        *self.editor.borrow_mut() = Some(Editor {
             window,
             timer: None,
             step: 0,
@@ -752,11 +753,12 @@ impl PluginGuiImpl for Main<'_> {
         Ok(())
     }
 
-    fn destroy(&mut self) {
-        if let Some(editor) = self.editor.take() {
+    fn destroy(&self) {
+        let editor = self.editor.take();
+        if let Some(editor) = editor {
             if let (Some(timer), Some(ext)) = (editor.timer, self.host.get_extension::<HostTimer>())
             {
-                let _ = ext.unregister_timer(&mut self.host, timer);
+                let _ = ext.unregister_timer(&self.host, timer);
             }
             if let Some((connection, window)) = editor.window {
                 connection.destroy(window);
@@ -764,53 +766,51 @@ impl PluginGuiImpl for Main<'_> {
         }
     }
 
-    fn set_scale(&mut self, _scale: f64) -> Result<(), PluginError> {
+    fn set_scale(&self, _scale: f64) -> Result<(), PluginError> {
         Ok(())
     }
 
-    fn get_size(&mut self) -> Option<GuiSize> {
+    fn get_size(&self) -> Option<GuiSize> {
         Some(GuiSize {
             width: 320,
             height: 120,
         })
     }
 
-    fn set_size(&mut self, _size: GuiSize) -> Result<(), PluginError> {
+    fn set_size(&self, _size: GuiSize) -> Result<(), PluginError> {
         Err(PluginError::Message("the editor floats"))
     }
 
-    fn set_parent(&mut self, _window: Window) -> Result<(), PluginError> {
+    fn set_parent(&self, _window: Window) -> Result<(), PluginError> {
         Err(PluginError::Message("the editor floats"))
     }
 
-    fn set_transient(&mut self, _window: Window) -> Result<(), PluginError> {
+    fn set_transient(&self, _window: Window) -> Result<(), PluginError> {
         Ok(())
     }
 
-    fn suggest_title(&mut self, title: &str) {
+    fn suggest_title(&self, title: &str) {
         if let Some(Editor {
             window: Some((connection, window)),
             ..
-        }) = &self.editor
+        }) = &*self.editor.borrow()
         {
             connection.title(*window, title);
         }
     }
 
-    fn show(&mut self) -> Result<(), PluginError> {
+    fn show(&self) -> Result<(), PluginError> {
         let timer = self
             .host
             .get_extension::<HostTimer>()
-            .and_then(|ext| ext.register_timer(&mut self.host, 20).ok());
+            .and_then(|ext| ext.register_timer(&self.host, 20).ok());
         let from = self
             .shared
             .which
             .touched()
             .map_or(0.0, |(index, _)| self.shared.get(index as usize));
-        let editor = self
-            .editor
-            .as_mut()
-            .ok_or(PluginError::Message("no editor"))?;
+        let mut editor = self.editor.borrow_mut();
+        let editor = editor.as_mut().ok_or(PluginError::Message("no editor"))?;
         if let Some((connection, window)) = &editor.window {
             connection.show(*window, true);
         }
@@ -820,11 +820,11 @@ impl PluginGuiImpl for Main<'_> {
         Ok(())
     }
 
-    fn hide(&mut self) -> Result<(), PluginError> {
+    fn hide(&self) -> Result<(), PluginError> {
         if let Some(Editor {
             window: Some((connection, window)),
             ..
-        }) = &self.editor
+        }) = &*self.editor.borrow()
         {
             connection.show(*window, false);
         }
@@ -834,23 +834,26 @@ impl PluginGuiImpl for Main<'_> {
 
 impl PluginTimerImpl for Main<'_> {
     /// The editor's hand: one move every tick, as a person turns a knob.
-    fn on_timer(&mut self, timer_id: TimerId) {
+    fn on_timer(&self, timer_id: TimerId) {
         let which = self.shared.which;
         let Some((index, to)) = which.touched() else {
             return;
         };
-        let Some(editor) = self.editor.as_mut().filter(|e| e.timer == Some(timer_id)) else {
-            return;
-        };
-        editor.step += 1;
         let id = index + 1;
-        let done = match editor.step {
-            1 => Hand::Begin(id),
-            step @ 2..=5 => {
-                let part = (step - 1) as f64 / 4.0;
-                Hand::Value(id, editor.from + (to - editor.from) * part)
+        let done = {
+            let mut editor = self.editor.borrow_mut();
+            let Some(editor) = editor.as_mut().filter(|e| e.timer == Some(timer_id)) else {
+                return;
+            };
+            editor.step += 1;
+            match editor.step {
+                1 => Hand::Begin(id),
+                step @ 2..=5 => {
+                    let part = (step - 1) as f64 / 4.0;
+                    Hand::Value(id, editor.from + (to - editor.from) * part)
+                }
+                _ => Hand::End(id),
             }
-            _ => Hand::End(id),
         };
         let end = matches!(done, Hand::End(_));
         if let Ok(mut hand) = self.shared.hand.lock() {
@@ -865,16 +868,15 @@ impl PluginTimerImpl for Main<'_> {
         if !end {
             return;
         }
-        if let Some(timer) = editor.timer.take() {
+        let timer = (self.editor.borrow_mut().as_mut()).and_then(|editor| editor.timer.take());
+        if let Some(timer) = timer {
             if let Some(ext) = self.host.get_extension::<HostTimer>() {
-                let _ = ext.unregister_timer(&mut self.host, timer);
+                let _ = ext.unregister_timer(&self.host, timer);
             }
         }
         if which == Which::Delay {
             // As when a person closes the window.
-            if let Some((connection, window)) = &editor.window {
-                connection.show(*window, false);
-            }
+            let _ = self.hide();
             if let Some(gui) = self.host.get_extension::<HostGui>() {
                 gui.closed(&self.host.shared(), false);
             }
@@ -883,14 +885,14 @@ impl PluginTimerImpl for Main<'_> {
 }
 
 impl PluginAudioPortsImpl for Main<'_> {
-    fn count(&mut self, is_input: bool) -> u32 {
+    fn count(&self, is_input: bool) -> u32 {
         match (self.shared.which, is_input) {
             (Which::Tone | Which::MidiTone, true) => 0,
             _ => 1,
         }
     }
 
-    fn get(&mut self, index: u32, is_input: bool, writer: &mut AudioPortInfoWriter) {
+    fn get(&self, index: u32, is_input: bool, writer: &mut AudioPortInfoWriter) {
         if index >= PluginAudioPortsImpl::count(self, is_input) {
             return;
         }
@@ -911,11 +913,11 @@ impl PluginAudioPortsImpl for Main<'_> {
 }
 
 impl PluginNotePortsImpl for Main<'_> {
-    fn count(&mut self, is_input: bool) -> u32 {
+    fn count(&self, is_input: bool) -> u32 {
         u32::from(self.shared.which.tone() && is_input)
     }
 
-    fn get(&mut self, index: u32, is_input: bool, writer: &mut NotePortInfoWriter) {
+    fn get(&self, index: u32, is_input: bool, writer: &mut NotePortInfoWriter) {
         if index == 0 && is_input && self.shared.which.tone() {
             let (supported_dialects, preferred) = match self.shared.which {
                 Which::MidiTone => (NoteDialects::MIDI, NoteDialect::Midi),
@@ -1013,7 +1015,7 @@ impl PluginFactoryImpl for TestFactory {
                 Ok(Main {
                     shared,
                     host,
-                    editor: None,
+                    editor: RefCell::new(None),
                 })
             },
         ))

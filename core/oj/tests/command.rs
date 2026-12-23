@@ -4573,7 +4573,11 @@ fn shipped_kinds_run_from_their_prebuilt_modules_with_no_compiler() {
     // with a compiler the edit is built and heard, not the old module.
     let source = home.join("kinds/audio.gain/kind.rs");
     let text = std::fs::read_to_string(&source).unwrap();
-    std::fs::write(&source, text.replace("x * gain", "x * gain * 0.5")).unwrap();
+    std::fs::write(
+        &source,
+        text.replace("p.value(IN_GAIN)", "p.value(IN_GAIN) * 0.5"),
+    )
+    .unwrap();
     let ran = oj_with(&with_compiler, &["prebuilt", "check", &bundle_arg]);
     assert!(
         !ran.ok && ran.err.contains("audio.gain: stale") && !ran.err.contains("audio.sine"),
