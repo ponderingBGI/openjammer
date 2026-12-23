@@ -1,5 +1,5 @@
-//! The starter sets the app offers, as the page does (`scripts/build-core-web.ts`):
-//! a new project folder made of one of `core/examples`.
+//! New projects, and the starter sets the app offers as the page does
+//! (`scripts/build-core-web.ts`): a new folder made of one of `core/examples`.
 
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
@@ -18,7 +18,9 @@ macro_rules! example {
     };
 }
 
-const STARTERS: [Starter; 3] = [
+const STARTERS: [Starter; 4] = [
+    // A new project: what the first one is too.
+    ("song", "Song", &[("", super::START)]),
     (
         "beat",
         "Beat",
@@ -95,11 +97,11 @@ mod tests {
         assert_eq!(second, dir.join("Lofi 2").join("Lofi 2.oj"));
         assert!(dir.join("Lofi 2/Lofi 2.oj.layout").is_file());
         assert_eq!(std::fs::read_to_string(&first).unwrap(), "mine");
-        for id in ["beat", "loop-station"] {
+        for id in ["song", "beat", "loop-station"] {
             assert!(make(id, &dir).unwrap().is_file());
         }
         assert!(make("../lofi", &dir).is_err());
-        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 4);
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 5);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

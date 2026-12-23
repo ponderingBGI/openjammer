@@ -63,12 +63,12 @@ describe('the keys of New Project and Open Project Folder', () => {
 });
 
 describe('New Project', () => {
-    it('asks the desktop app for a folder', () => {
+    it('makes one at once in the desktop app', () => {
         window.history.replaceState(null, '', '/?core=1&desktop=1');
         const invoke = vi.fn(async () => '/music/new/new.oj');
         (window as unknown as { __TAURI__: unknown }).__TAURI__ = { core: { invoke }, event: { listen: vi.fn() } };
         act(() => requestNewProject());
-        expect(invoke).toHaveBeenCalledWith('core_project', { choice: 'new' });
+        expect(invoke).toHaveBeenCalledWith('core_new_starter', { starter: 'song' });
     });
 
     it('makes one at once on the engine in the page', () => {

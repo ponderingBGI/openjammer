@@ -293,7 +293,7 @@ export function AppMenuBar() {
         ...(desktopCore ? [
             {
                 id: 'new-project',
-                label: 'New Project...',
+                label: 'New Project',
                 shortcut: shortcutFor('file.new'),
                 onClick: handleNewProject,
             },

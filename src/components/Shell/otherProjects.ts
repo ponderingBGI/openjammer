@@ -4,11 +4,11 @@
  */
 
 import { useEffect, useMemo, useState } from 'react';
-import { toast } from 'sonner';
 import { useCoreRuntime } from '../../core/coreRuntime';
 import { inDesktopCore, inWebCore } from '../../core/coreSwitch';
 import { DESKTOP_STARTERS, desktopProjects, newDesktopStarter, openRecentDesktopProject, type DesktopProjects } from '../../core/desktopBridge';
 import { exampleTitle, useWebProject } from '../../core/web/webProjectStore';
+import { notOpened } from './newProjectDialog';
 
 export interface OtherProject {
     id: string;
@@ -33,8 +33,6 @@ export function useDesktopProjects(): DesktopProjects | null {
     }, [desktop, served, state]);
     return list;
 }
-
-const notOpened = (err: unknown) => toast.error('The project could not be opened', { description: err instanceof Error ? err.message : String(err) });
 
 /** The projects opened lately, the last first, without the one that is open. */
 export function useOtherProjects(): OtherProject[] {
