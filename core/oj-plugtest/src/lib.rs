@@ -1,5 +1,5 @@
 //! CLAP plugins for the tests of the `oj` plugin path, so that they need no
-//! plugin from anyone else. One library holds eight:
+//! plugin from anyone else. One library holds nine:
 //!
 //! - `org.openjammer.test.gain`, an effect: stereo in and out, each sample
 //!   times the parameter `Gain` (0 to 2), applied on the frame its change
@@ -21,13 +21,19 @@
 //!   never returns from block number `After`, as a plugin that hangs.
 //! - `org.openjammer.test.miditone`, the tone with no editor, that takes
 //!   its notes only as MIDI 1.0 and does not hear CLAP's own note events.
+//! - `org.openjammer.test.preset`, the gain as a synthesizer with samples in
+//!   it is: its editor picks a preset, which moves `Gain` to 0.25 and sets
+//!   the shape, and says so as such a plugin does (its values are others,
+//!   its state is dirty), with no gesture. Its state is of [`STATE_BYTES`],
+//!   takes it [`STATE_TAKES`] to say, and counts how often it was given one.
 //!
-//! The gain, the tone, the delay and the many have an editor that floats in
+//! The gain, the tone, the delay, the many and the preset have an editor that floats in
 //! a window of its own: a real X11 window when a display can be reached, and
 //! no window at all when not (a stub, so that the protocol is tested
 //! without a display). Shown, the editor turns one of its controls as a
 //! person would, on a timer the host runs: a gesture that begins, four
-//! values on the way to [`Which::touched`], and its end. The delay's editor
+//! values on the way to [`Which::touched`], and its end; the preset's picks
+//! its preset at once. The delay's editor
 //! then closes itself, as when a person closes the window.
 //!
 //! Saved with `OJ_TEST_SNOOP` naming a file, a state also says whether the
@@ -111,10 +117,10 @@ use clack_extensions::note_ports::{
     PluginNotePortsImpl,
 };
 use clack_extensions::params::{
-    ParamDisplayWriter, ParamInfo, ParamInfoFlags, ParamInfoWriter, PluginAudioProcessorParams,
-    PluginMainThreadParams, PluginParams,
+    HostParams, ParamDisplayWriter, ParamInfo, ParamInfoFlags, ParamInfoWriter, ParamRescanFlags,
+    PluginAudioProcessorParams, PluginMainThreadParams, PluginParams,
 };
-use clack_extensions::state::{PluginState, PluginStateImpl};
+use clack_extensions::state::{HostState, PluginState, PluginStateImpl};
 use clack_extensions::timer::{HostTimer, PluginTimer, PluginTimerImpl, TimerId};
 use clack_plugin::entry::prelude::*;
 use clack_plugin::events::event_types::{
@@ -135,9 +141,10 @@ enum Which {
     Many,
     Hang,
     MidiTone,
+    Preset,
 }
 
-const IDS: [&str; 8] = [
+const IDS: [&str; 9] = [
     "org.openjammer.test.gain",
     "org.openjammer.test.tone",
     "org.openjammer.test.crash",
@@ -146,8 +153,9 @@ const IDS: [&str; 8] = [
     "org.openjammer.test.many",
     "org.openjammer.test.hang",
     "org.openjammer.test.miditone",
+    "org.openjammer.test.preset",
 ];
-const NAMES: [&str; 8] = [
+const NAMES: [&str; 9] = [
     "Test Gain",
     "Test Tone",
     "Test Crash",
@@ -156,8 +164,9 @@ const NAMES: [&str; 8] = [
     "Test Many",
     "Test Hang",
     "Test MIDI Tone",
+    "Test Preset",
 ];
-const WHICH: [Which; 8] = [
+const WHICH: [Which; 9] = [
     Which::Gain,
     Which::Tone,
     Which::Crash,
@@ -166,6 +175,7 @@ const WHICH: [Which; 8] = [
     Which::Many,
     Which::Hang,
     Which::MidiTone,
+    Which::Preset,
 ];
 
 /// How many parameters `org.openjammer.test.many` has: more than a kind
@@ -175,6 +185,11 @@ pub const MANY: u32 = 200;
 /// How many frames late `org.openjammer.test.delay` plays: not a whole
 /// number of blocks, so a delay that is off by a block shows.
 pub const DELAY: usize = 100;
+
+/// How many bytes the state of `org.openjammer.test.preset` has, and how long
+/// it takes to say it: a synthesizer that packs its samples into its state.
+pub const STATE_BYTES: usize = 8 << 20;
+pub const STATE_TAKES: std::time::Duration = std::time::Duration::from_millis(600);
 
 /// How long the process a `helper-on-scan` file starts sleeps, in seconds.
 pub const HELPER_SLEEP: &str = "30.017";
@@ -207,7 +222,7 @@ impl Which {
     /// at. A plugin without an editor has none.
     pub fn touched(self) -> Option<(u32, f64)> {
         match self {
-            Which::Gain => Some((0, 0.25)),
+            Which::Gain | Which::Preset => Some((0, 0.25)),
             Which::Tone => Some((0, 0.125)),
             Which::Delay => Some((0, 0.5)),
             Which::Many => Some((149, 0.75)),
@@ -219,7 +234,7 @@ impl Which {
     /// of the many has the range and default of its first.
     fn param(self) -> (&'static [u8], f64, f64, f64) {
         match self {
-            Which::Gain => (b"Gain", 0.0, 2.0, 1.0),
+            Which::Gain | Which::Preset => (b"Gain", 0.0, 2.0, 1.0),
             Which::Tone | Which::MidiTone => (b"Level", 0.0, 1.0, 0.5),
             Which::Crash => (b"After", 0.0, 100_000.0, 100.0),
             Which::Slow => (b"Delay", 0.0, 100.0, 0.0),
@@ -249,6 +264,8 @@ struct Shared {
     shape: AtomicU32,
     /// How many notes the sine has started.
     played: AtomicU64,
+    /// How many states it was given.
+    given: AtomicU64,
 }
 impl PluginShared<'_> for Shared {}
 
@@ -486,7 +503,7 @@ impl<'a> PluginAudioProcessor<'a, Shared, Main<'a>> for Voice<'a> {
                 self.at = (at + 1) % DELAY;
             } else {
                 let gain = match which {
-                    Which::Gain => value as f32,
+                    Which::Gain | Which::Preset => value as f32,
                     Which::Many => (value * other) as f32,
                     _ => 1.0,
                 };
@@ -637,7 +654,8 @@ impl PluginMainThreadParams for Main<'_> {
 }
 
 /// The state is a line of text: `ojtest1 value=<v> shape=<0|1> played=<n>`,
-/// and for the many `other=<v>`, its `Level 150`.
+/// for the many `other=<v>`, its `Level 150`, and for the preset
+/// `given=<n>` and dots.
 impl PluginStateImpl for Main<'_> {
     fn save(&self, output: &mut OutputStream) -> Result<(), PluginError> {
         let shared = self.shared;
@@ -649,6 +667,11 @@ impl PluginStateImpl for Main<'_> {
         );
         if shared.which == Which::Many {
             let _ = write!(line, " other={}", shared.get(149));
+        }
+        if shared.which == Which::Preset {
+            std::thread::sleep(STATE_TAKES);
+            let _ = write!(line, " given={} ", shared.given.load(Ordering::Relaxed));
+            line.extend(std::iter::repeat_n('.', STATE_BYTES - line.len()));
         }
         // For the tests of confinement: what this plugin could reach, when
         // a test names a file in `OJ_TEST_SNOOP`.
@@ -674,6 +697,7 @@ impl PluginStateImpl for Main<'_> {
     fn load(&self, input: &mut InputStream) -> Result<(), PluginError> {
         let mut text = String::new();
         input.read_to_string(&mut text)?;
+        self.shared.given.fetch_add(1, Ordering::Relaxed);
         let mut words = text.split_whitespace();
         if words.next() != Some("ojtest1") {
             return Err(PluginError::Message("not a state of this plugin"));
@@ -840,6 +864,29 @@ impl PluginTimerImpl for Main<'_> {
             return;
         };
         let id = index + 1;
+        if which == Which::Preset {
+            let timer = self
+                .editor
+                .borrow_mut()
+                .as_mut()
+                .filter(|e| e.timer == Some(timer_id))
+                .and_then(|e| e.timer.take());
+            let Some(timer) = timer else {
+                return;
+            };
+            if let Some(ext) = self.host.get_extension::<HostTimer>() {
+                let _ = ext.unregister_timer(&self.host, timer);
+            }
+            self.shared.set(id, to);
+            self.shared.shape.store(1, Ordering::Relaxed);
+            if let Some(params) = self.host.get_extension::<HostParams>() {
+                params.rescan(&self.host, ParamRescanFlags::VALUES);
+            }
+            if let Some(state) = self.host.get_extension::<HostState>() {
+                state.mark_dirty(&self.host);
+            }
+            return;
+        }
         let done = {
             let mut editor = self.editor.borrow_mut();
             let Some(editor) = editor.as_mut().filter(|e| e.timer == Some(timer_id)) else {
@@ -1009,6 +1056,7 @@ impl PluginFactoryImpl for TestFactory {
                     hand: Mutex::new(Vec::with_capacity(64)),
                     shape: AtomicU32::new(0),
                     played: AtomicU64::new(0),
+                    given: AtomicU64::new(0),
                 })
             },
             |host, shared| {

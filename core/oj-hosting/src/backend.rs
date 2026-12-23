@@ -48,6 +48,10 @@ pub fn take_latency_rescan_request() -> bool {
 /// period in milliseconds).
 pub type MainThreadWaits = (Vec<(i32, u32)>, Vec<(u32, u32)>);
 
+/// Gives a plugin's state as it is now ([`HostedBackend::state_giver`]). Made,
+/// called and dropped on the main thread, which is why it is not `Send`.
+pub type StateGiver = Box<dyn Fn() -> Vec<u8>>;
+
 /// The live, backend-specific half of a hosted plugin. A [`crate::HostedPlugin`]
 /// owns one and forwards its calls to it. `process` is on the audio thread and MUST NOT allocate or lock — backends
 /// pre-allocate all scratch in [`HostedBackend::activate`].
@@ -198,6 +202,29 @@ pub trait HostedBackend: Send {
     /// Default empty (a backend with no state surface). MAY allocate; never on the
     /// audio thread.
     fn save_state(&self) -> Vec<u8> {
+        Vec::new()
+    }
+
+    /// A way to ask for the state, as [`HostedBackend::save_state`] does,
+    /// that needs no hold of this backend: the main thread may ask while
+    /// another thread runs blocks, so a plugin that is slow to say its state
+    /// holds up no sound. `None` when the backend has no such way.
+    fn state_giver(&self) -> Option<StateGiver> {
+        None
+    }
+
+    /// Whether the plugin said since this was last asked that its state
+    /// changed in a way its parameters' events do not tell: a preset, a
+    /// sample. What follows a state it was given does not count.
+    /// `[main-thread]`.
+    fn take_state_changed(&mut self) -> bool {
+        false
+    }
+
+    /// The parameters whose values the plugin set itself and only said that
+    /// they changed, with no event for each: their ids and values now.
+    /// `[main-thread]`.
+    fn take_changed_values(&mut self) -> Vec<(u32, f64)> {
         Vec::new()
     }
 

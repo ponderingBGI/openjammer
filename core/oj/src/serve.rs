@@ -993,6 +993,16 @@ struct Service {
     editing: HashMap<(String, crate::plugins::Param), Editing>,
     /// Plugin nodes whose next touched control with no port gets one.
     learning: std::collections::HashSet<String>,
+    /// Plugin nodes that may hold what the patch does not name yet, what
+    /// keeps it, and why that failed last, by node.
+    unkept: crate::states::Unkept,
+    keeper: Option<crate::states::Keeper>,
+    unkept_said: HashMap<String, String>,
+    /// What the editors gave the parameters of nodes inside groups, not set
+    /// there yet, and when each node was last given one.
+    inner_values: HashMap<String, (Instant, BTreeMap<crate::plugins::Param, f32>)>,
+    /// The states kept since the service started.
+    states_made: BTreeSet<[u8; 32]>,
     /// Outputs of `midi.in` nodes (node and output) that the next
     /// controller moved or key pressed on them is bound to, in its `map`.
     /// And the client that asked: a page that leaves takes its waits along.
@@ -1267,6 +1277,11 @@ struct Due<'a> {
 /// How long a service that stops waits for the takes still being made.
 const TAKES_PATIENCE: Duration = Duration::from_secs(5);
 
+/// How long a service that stops waits for the plugins to say what they
+/// hold, and one that is about to change its rate does.
+const STATES_PATIENCE: Duration = Duration::from_secs(5);
+const RATE_STATES_PATIENCE: Duration = Duration::from_secs(2);
+
 /// Open the card `settings` name for a service that starts. With
 /// `lenient` (`--or-default`) it is started at once, before its ring is
 /// filled, so that a card that opens and then does not start gives way
@@ -1527,6 +1542,11 @@ pub fn serve(
         shown: HashMap::new(),
         editing: HashMap::new(),
         learning: Default::default(),
+        unkept: Default::default(),
+        keeper: None,
+        unkept_said: HashMap::new(),
+        inner_values: HashMap::new(),
+        states_made: BTreeSet::new(),
         binding: Vec::new(),
         said: tx,
         scanning: false,
@@ -1640,6 +1660,16 @@ pub fn serve(
     ready(&at.display().to_string(), playing.as_deref());
     service.started = Instant::now();
     service.run(&rx);
+    // What a person was doing in a plugin's window ends here, and what the
+    // plugins hold is asked for while the rest ends.
+    let states_by = Instant::now() + STATES_PATIENCE;
+    for e in service.editing.values_mut() {
+        (e.held, e.let_go) = (false, true);
+    }
+    service.take_edits();
+    service.set_inside(Instant::now(), true);
+    service.unkept.all();
+    service.keep_states();
     // The side devices fade out and stop, each on its own thread.
     service.sides.end();
     // The routes asked for are written down before the engine ends.
@@ -1692,6 +1722,8 @@ pub fn serve(
     if let Some(input) = &mut service.input {
         let _ = input.stop();
     }
+    service.wait_for_states(states_by, false);
+    service.drop_states();
     // Takes that ended and are still being made are waited for a while,
     // and said like any other.
     let recorders = &mut service.player.sandbox.recorders;
@@ -2363,7 +2395,12 @@ impl Service {
         let now = Instant::now();
         for edit in self.player.sandbox.plugins.take_edits() {
             let (param, value, held) = match edit.what {
+                Edited::State => {
+                    self.unkept.changed(&edit.node, now);
+                    continue;
+                }
                 Edited::Closed => {
+                    self.unkept.closed(&edit.node);
                     self.tell_all(&format!("editor {} closed", edit.node));
                     // A control held as the editor closed is let go of.
                     for ((node, _), e) in self.editing.iter_mut() {
@@ -2422,6 +2459,18 @@ impl Service {
                 .wires
                 .iter()
                 .any(|w| w.to.node == edit.node && w.to.port == port);
+            // A plugin may load a preset and say no more of it than the
+            // values that moved.
+            let keeps = !wired && self.unkept.changed(&edit.node, now);
+            if let (true, true, Some(value)) = (keeps, edit.node.contains('/'), value) {
+                let fresh = || (now, BTreeMap::new());
+                let given = self
+                    .inner_values
+                    .entry(edit.node.clone())
+                    .or_insert_with(fresh);
+                given.0 = now;
+                given.1.insert(param.clone(), value as f32);
+            }
             if wired || !has_port {
                 continue;
             }
@@ -2447,6 +2496,7 @@ impl Service {
                 entry.changed = now;
             }
         }
+        self.set_inside(now, false);
         if self.editing.is_empty() {
             return;
         }
@@ -2574,6 +2624,234 @@ impl Service {
                 }
             };
             self.tell_all(&format!("edited {node} {undo}"));
+        }
+    }
+
+    /// Keep what the plugins hold of their own once it is due
+    /// ([`crate::states`]), and name it in the patch. Nothing is waited for.
+    fn keep_states(&mut self) {
+        let plugins = &mut self.player.sandbox.plugins;
+        self.unkept.follow(|node| plugins.instance(node));
+        for node in self.unkept.due(Instant::now()) {
+            // One that cannot be asked has ended, which is said on its own.
+            if let Ok(instance) = plugins.ask_state(&node) {
+                self.unkept.asked(&node, instance);
+            }
+        }
+        let mut done = Vec::new();
+        for (instance, state) in plugins.take_states() {
+            match state {
+                // A plugin with nothing to say has nothing to keep, and
+                // what was kept of it before is not thrown away for that.
+                Ok(bytes) if bytes.is_empty() => done.push((instance, Ok(()))),
+                Ok(bytes) => {
+                    let sent = match &self.keeper {
+                        Some(keeper) => Ok(keeper.keep(instance, bytes)),
+                        None => crate::states::Keeper::start(crate::blobs::own_dir(&self.path))
+                            .map(|new| self.keeper.insert(new).keep(instance, bytes)),
+                    };
+                    match sent {
+                        Ok(true) => {}
+                        Ok(false) => done.push((instance, Err("its thread ended".to_string()))),
+                        Err(e) => done.push((instance, Err(e.to_string()))),
+                    }
+                }
+                Err(why) => done.push((instance, Err(why))),
+            }
+        }
+        for (instance, kept) in self
+            .keeper
+            .iter()
+            .flat_map(|k| k.kept())
+            .collect::<Vec<_>>()
+        {
+            let named = match kept {
+                Ok(kept) => self.name_state(kept).map_err(|why| why.join("; ")),
+                Err(why) => Err(why),
+            };
+            done.push((instance, named));
+        }
+        for (instance, kept) in done {
+            let Some(node) = self.unkept.node_of(instance) else {
+                continue;
+            };
+            self.unkept.answered(&node);
+            match kept {
+                Ok(()) => drop(self.unkept_said.remove(&node)),
+                // Said once, not after every change.
+                Err(why) if self.unkept_said.get(&node) != Some(&why) => {
+                    self.tell_all(&format!(
+                        "problem what the plugin of {node} holds is not kept: {why}"
+                    ));
+                    self.unkept_said.insert(node, why);
+                }
+                Err(_) => {}
+            }
+        }
+    }
+
+    /// Set a node's `state` to what its plugin was found to hold, unless
+    /// the patch says so already, or its state comes from elsewhere.
+    fn name_state(&mut self, kept: crate::states::Kept) -> Result<(), Vec<String>> {
+        let Some(node) = self.unkept.node_of(kept.instance) else {
+            return Ok(());
+        };
+        let Some((kind, _, local)) = self.written(&node) else {
+            return Ok(());
+        };
+        let (kind, local) = (kind.map(str::to_string), local.to_string());
+        let named = match self.written_constant(&node, "state") {
+            Some(Const::Blob { hash, .. }) => hash == kept.hash,
+            _ => false,
+        };
+        if kept.fresh && kind.is_none() {
+            self.states_made.insert(kept.hash);
+        }
+        if named || self.fed(&node, "state").is_some() {
+            return Ok(());
+        }
+        // One turn for the bytes and the op that names them, as in
+        // `save_plugin`: a `blob gc` since may have taken them away.
+        let _turn =
+            crate::turn(&self.path).map_err(|e| vec![format!("{}: {e}", self.path.display())])?;
+        if self.store.locate(&kept.hash).is_none() {
+            self.store.put(&kept.bytes).map_err(|e| vec![e])?;
+        }
+        self.store.remember(kept.hash, kept.bytes.clone());
+        let constant = Const::Blob {
+            hash: kept.hash,
+            name: format!("{local}.state"),
+        };
+        let op = [format!("set {local}.state {constant}")];
+        match kind {
+            None => self.ops_in_turn(&op)?,
+            Some(kind) => self.change_inside(&kind, &op)?,
+        };
+        let plugins = &mut self.player.sandbox.plugins;
+        plugins.holds(&node, kept.instance, kept.bytes);
+        Ok(())
+    }
+
+    /// Set what the editors gave the parameters of nodes inside groups in
+    /// the patches inside, once each has been still for [`EDIT_SETTLES`], or
+    /// all of them at once with `all`. A change of a kind is a heavier thing
+    /// than an op, too heavy for every step of a knob; and it is made before
+    /// the patch's old value goes over the editor's again.
+    fn set_inside(&mut self, now: Instant, all: bool) {
+        let due: Vec<String> = (self.inner_values.iter())
+            .filter(|(_, (last, _))| all || now.duration_since(*last) >= EDIT_SETTLES)
+            .map(|(node, _)| node.clone())
+            .collect();
+        for node in due {
+            let Some((_, values)) = self.inner_values.remove(&node) else {
+                continue;
+            };
+            let Some((Some(kind), _, local)) = self.written(&node) else {
+                continue;
+            };
+            let ops = self.values_inside(&node, local, &values);
+            if ops.is_empty() {
+                continue;
+            }
+            let kind = kind.to_string();
+            let made = crate::turn(&self.path)
+                .map_err(|e| vec![format!("{}: {e}", self.path.display())])
+                .and_then(|_turn| self.change_inside(&kind, &ops));
+            for problem in made.err().into_iter().flatten() {
+                self.tell_all(&format!(
+                    "problem the editor's change was not made: {problem}"
+                ));
+            }
+        }
+    }
+
+    /// The values an editor gave a node inside a group, as ops on the patch
+    /// inside, where it is named `local`.
+    fn values_inside(
+        &self,
+        node: &str,
+        local: &str,
+        values: &BTreeMap<crate::plugins::Param, f32>,
+    ) -> Vec<String> {
+        use crate::plugins::Param;
+        let mut ops = Vec::new();
+        let mut more = None;
+        for (param, value) in values {
+            match param {
+                Param::Port(port) if self.fed(node, port).is_none() => {
+                    ops.push(format!("set {local}.{port} {}", Const::Number(*value)));
+                }
+                // One that no port reaches is in the state, unless the
+                // node's `more` says it, which goes over the state.
+                Param::Index(index) if self.fed(node, "more").is_none() => {
+                    let had = more
+                        .take()
+                        .or_else(|| match self.written_constant(node, "more") {
+                            Some(Const::Text(text)) => Some(text),
+                            _ => None,
+                        });
+                    let plugin = (self.written(node))
+                        .and_then(|(_, patch, local)| patch.node(local))
+                        .and_then(|n| self.library.kinds.get(&n.kind)?.plugin.as_ref());
+                    more = had.map(|had| {
+                        let said = plugin.filter(|p| {
+                            let (wanted, _) = crate::plugins::read_more(p, had.as_bytes());
+                            wanted.iter().any(|(i, _)| i == index)
+                        });
+                        said.and_then(|p| more_with(p, &had, *index, *value))
+                            .unwrap_or(had)
+                    });
+                }
+                _ => {}
+            }
+        }
+        ops.extend(more.map(|text| format!("set {local}.more {}", Const::Text(text))));
+        ops
+    }
+
+    /// Keep what the plugins hold before they end, and wait for it until
+    /// `until`. While a card plays, the patch plays on.
+    fn finish_states(&mut self, until: Instant) {
+        self.unkept.all();
+        self.keep_states();
+        self.wait_for_states(until, true);
+    }
+
+    fn wait_for_states(&mut self, until: Instant, playing: bool) {
+        while !self.unkept.waiting().is_empty() && Instant::now() < until {
+            if playing && self.sound.is_some() {
+                self.play(None);
+            }
+            std::thread::sleep(Duration::from_millis(1));
+            self.keep_states();
+        }
+        for node in self.unkept.waiting() {
+            self.tell_all(&format!(
+                "problem what the plugin of {node} holds is not kept: it did not say it in time"
+            ));
+        }
+    }
+
+    /// Take away the states this service kept and that nothing names any
+    /// more: each preset that was tried on the way to the one that stayed.
+    /// Only as it ends, since a page may name one again until then (undo).
+    fn drop_states(&mut self) {
+        if self.states_made.is_empty() {
+            return;
+        }
+        let Ok(_turn) = crate::turn(&self.path) else {
+            return;
+        };
+        // What the file says now: another may have written it since.
+        let patch = std::fs::read_to_string(&self.path)
+            .ok()
+            .and_then(|text| Patch::parse_with(&text, &self.specs).ok());
+        let Some(used) = patch.and_then(|p| crate::blobs::used(&self.path, &p).ok()) else {
+            return;
+        };
+        let own = crate::blobs::own_dir(&self.path);
+        for hash in self.states_made.difference(&used) {
+            let _ = std::fs::remove_file(own.join(crate::hash::hex(hash)));
         }
     }
 
@@ -3041,6 +3319,7 @@ impl Service {
                 self.tell_all(&line);
             }
             self.take_edits();
+            self.keep_states();
             // What the transports did: a change of motion or place at once,
             // one of tempo alone as often as a watched value.
             let due = reported.elapsed().as_secs_f64() >= 1.0 / WATCH_RATE;
@@ -3669,7 +3948,7 @@ impl Service {
                 match inside {
                     // Inside a group, in its kind, under the turn held here.
                     Some((kind, local)) => {
-                        self.inside_with(&kind, &format!("set {local}.map {map}"), true)
+                        self.change_inside(&kind, &[format!("set {local}.map {map}")])
                     }
                     None => self.ops_in_turn(&[format!("set {node}.map {map}")]),
                 }
@@ -4880,7 +5159,13 @@ impl Service {
             hash,
             name: format!("{node}.state"),
         };
-        self.ops_in_turn(&[format!("set {node}.state {constant}")])
+        let held = self.store.held(&hash);
+        let undo = self.ops_in_turn(&[format!("set {node}.state {constant}")])?;
+        let plugins = &mut self.player.sandbox.plugins;
+        if let (Some(instance), Some(state)) = (plugins.instance(node), held) {
+            plugins.holds(node, instance, state);
+        }
+        Ok(undo)
     }
 
     /// Give the running patch the bytes read beside the engine since. Bytes
@@ -5490,6 +5775,8 @@ impl Service {
         // start, is heard at the rate it then runs at.
         if rate_changes {
             self.may_change_rate(format.rate)?;
+            // The plugins start anew at a new rate, with what the patch says.
+            self.finish_states(Instant::now() + RATE_STATES_PATIENCE);
         }
         // Only a rate that was asked for is kept for the next time the
         // device is lost and opened again: else it is the patch's.
@@ -5908,6 +6195,7 @@ impl Service {
             ["save", node] => self.save_plugin(node),
             ["editor-open", node] => match self.player.sandbox.plugins.editor_open(node) {
                 Ok(()) => {
+                    self.unkept.opened(node);
                     self.tell_all(&format!("editor {node} open"));
                     Ok(Vec::new())
                 }
@@ -5915,6 +6203,7 @@ impl Service {
             },
             ["editor-close", node] => match self.player.sandbox.plugins.editor_close(node) {
                 Ok(()) => {
+                    self.unkept.closed(node);
                     self.tell_all(&format!("editor {node} closed"));
                     Ok(Vec::new())
                 }
@@ -6907,16 +7196,6 @@ impl Service {
     /// `inside <kind> ...`. A change of ports is also told as `kinds
     /// changed <kind>`.
     fn inside(&mut self, kind: &str, rest: &str) -> Result<Vec<String>, Vec<String>> {
-        self.inside_with(kind, rest, false)
-    }
-
-    /// [`Service::inside`], with the patch's turn already held when `held`.
-    fn inside_with(
-        &mut self,
-        kind: &str,
-        rest: &str,
-        held: bool,
-    ) -> Result<Vec<String>, Vec<String>> {
         let found = self
             .library
             .kinds
@@ -6936,9 +7215,9 @@ impl Service {
             let (_, layout) = read_layout(&file)?;
             return Ok(layout.ops().iter().map(|op| format!("at {op}")).collect());
         }
-        crate::trust::may_change_kinds()?;
-        let dir = self.own_kind(kind)?;
         if let Some(line) = rest.strip_prefix("layout ") {
+            crate::trust::may_change_kinds()?;
+            let dir = self.own_kind(kind)?;
             let op = Op::parse(line)
                 .map_err(|e| vec![e.to_string()])?
                 .ok_or_else(|| vec!["empty op".to_string()])?;
@@ -6953,13 +7232,16 @@ impl Service {
                 .map(|op| format!("undo inside {kind} layout {op}"))
                 .collect());
         }
-        let _turn = match held {
-            true => None,
-            false => Some(
-                crate::turn(&self.path)
-                    .map_err(|e| vec![format!("{}: {e}", self.path.display())])?,
-            ),
-        };
+        let _turn =
+            crate::turn(&self.path).map_err(|e| vec![format!("{}: {e}", self.path.display())])?;
+        self.change_inside(kind, &[rest.to_string()])
+    }
+
+    /// Make the changes `lines` to a kind made of a patch as one edit, as
+    /// [`Service::inside`] makes one, with the patch's turn already held.
+    fn change_inside(&mut self, kind: &str, lines: &[String]) -> Result<Vec<String>, Vec<String>> {
+        crate::trust::may_change_kinds()?;
+        let dir = self.own_kind(kind)?;
         // The patch inside is a patch file of its own, which `oj op` writes
         // under its turn: held from reading it to replacing it.
         let inner_file = dir.join("patch.oj");
@@ -6975,24 +7257,33 @@ impl Service {
         crate::trust::may_change(&self.path, kind, &kinds::patch_identity(&manifest, &inner))?;
         // A change of ports is taken whether or not the patch's own history
         // reads back with the kinds known.
-        let mut patch = match crate::group::of_ports(rest) {
+        let mut patch = match lines.iter().all(|line| crate::group::of_ports(line)) {
             true => Patch::default(),
             false => Patch::parse_with(&inner, &self.specs)
                 .map_err(|errors| errors.iter().map(ToString::to_string).collect::<Vec<_>>())?,
         };
-        let made = crate::group::change(kind, &manifest, &mut patch, rest, &self.specs)?;
-        let ports = made.manifest.is_some();
-        let new_manifest = made.manifest.unwrap_or_else(|| manifest.clone());
-        let mut new_inner = inner.clone();
-        match &made.op {
-            None => {}
-            Some((op, false)) => crate::add_op(&mut new_inner, op),
-            // A kind swap that dropped values: the patch as it is now,
-            // which reads back the same whether the kinds are known
-            // (the swap drops them again) or not (it is not told).
-            Some((_, true)) => {
-                new_inner = (patch.ops().iter()).map(|op| format!("{op}\n")).collect();
+        let mut ports = false;
+        let (mut new_manifest, mut new_inner) = (manifest.clone(), inner.clone());
+        let (mut told, mut undo) = (Vec::new(), Vec::new());
+        for line in lines {
+            let made = crate::group::change(kind, &new_manifest, &mut patch, line, &self.specs)?;
+            if let Some(manifest) = made.manifest {
+                ports = true;
+                new_manifest = manifest;
             }
+            match &made.op {
+                None => {}
+                Some((op, false)) => crate::add_op(&mut new_inner, op),
+                // A kind swap that dropped values: the patch as it is now,
+                // which reads back the same whether the kinds are known
+                // (the swap drops them again) or not (it is not told).
+                Some((_, true)) => {
+                    new_inner = (patch.ops().iter()).map(|op| format!("{op}\n")).collect();
+                }
+            }
+            told.extend(made.told);
+            // Undone last first.
+            undo.splice(0..0, made.undo);
         }
         // Only the files that change are written: a change of ports leaves
         // the patch inside as it is.
@@ -7060,14 +7351,13 @@ impl Service {
             why.extend(put_back(self, pinned));
             return Err(why);
         }
-        for line in made.told {
+        for line in told {
             self.tell_all(&format!("inside {kind} {line}"));
         }
         if ports {
             self.tell_all(&format!("kinds changed {kind}"));
         }
-        Ok(made
-            .undo
+        Ok(undo
             .iter()
             .map(|op| format!("undo inside {kind} {op}"))
             .collect())

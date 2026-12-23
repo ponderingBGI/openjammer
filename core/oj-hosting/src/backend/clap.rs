@@ -49,7 +49,7 @@ use std::sync::Arc;
 
 use clack_host::prelude::*;
 
-use super::{EditorBackend, HostedBackend, HostedEvent, MainThreadWaits, ParamGesture};
+use super::{EditorBackend, HostedBackend, HostedEvent, MainThreadWaits, ParamGesture, StateGiver};
 use crate::descriptor::{
     HostedAudioPort, HostedParam, HostedPortConfig, PluginDescriptor, PluginFormat, PortCounts,
 };
@@ -69,6 +69,10 @@ struct HostSignals {
     tail_changed: AtomicBool,
     /// The plugin said its floating editor window was closed.
     gui_closed: AtomicBool,
+    /// The plugin said its state changed, beyond its parameters' events.
+    state_changed: AtomicBool,
+    /// The plugin said its parameters have new values, and not which.
+    values_changed: AtomicBool,
     /// The descriptors and timers the plugin asked its host's main loop to
     /// wait on. Only the main thread touches them; the lock is never
     /// contended.
@@ -121,12 +125,23 @@ impl clack_extensions::params::HostParamsImplShared for OjShared {
 impl clack_extensions::params::HostParamsImplMainThread for OjMainThread {
     fn rescan(&self, flags: clack_extensions::params::ParamRescanFlags) {
         self.0.param_rescan.fetch_or(flags.bits(), Ordering::AcqRel);
+        if flags.contains(clack_extensions::params::ParamRescanFlags::VALUES) {
+            // A preset: the plugin set its own parameters, with no event.
+            self.0.values_changed.store(true, Ordering::Release);
+            self.0.state_changed.store(true, Ordering::Release);
+        }
     }
     fn clear(
         &self,
         _param_id: clack_host::utils::ClapId,
         _flags: clack_extensions::params::ParamClearFlags,
     ) {
+    }
+}
+
+impl clack_extensions::state::HostStateImpl for OjMainThread {
+    fn mark_dirty(&self) {
+        self.0.state_changed.store(true, Ordering::Release);
     }
 }
 
@@ -272,6 +287,7 @@ impl HostHandlers for OjClapHost {
         builder.register::<clack_extensions::note_ports::HostNotePorts>();
         builder.register::<clack_extensions::tail::HostTail>();
         builder.register::<clack_extensions::gui::HostGui>();
+        builder.register::<clack_extensions::state::HostState>();
         builder.register::<clack_extensions::timer::HostTimer>();
         #[cfg(unix)]
         builder.register::<clack_extensions::posix_fd::HostPosixFd>();
@@ -622,6 +638,11 @@ fn open_from_entry(
         .iter()
         .filter_map(|p| clack_host::utils::ClapId::from_raw(p.id))
         .collect();
+    // Only the main thread touches what is in here, as `ClapBackend`'s own
+    // `unsafe impl Send` says; the `Arc` is for the count.
+    #[allow(clippy::arc_with_non_send_sync)]
+    let instance = Arc::new(MainThread(std::cell::RefCell::new(Some(instance))));
+    let values = instance.values(&param_ids);
     Ok(Box::new(ClapBackend {
         processor: None,
         stopped: None,
@@ -629,7 +650,7 @@ fn open_from_entry(
         // the `unsafe impl Send` contract). `RefCell` because `save_state(&self)`
         // needs `&mut` for `plugin_handle()`; `Option` so `deactivate` can release
         // it. Touched only on the control thread.
-        instance: std::cell::RefCell::new(Some(instance)),
+        instance,
         in_ports: AudioPorts::with_capacity(channels, in_layout.len()),
         out_ports: AudioPorts::with_capacity(channels, out_layout.len()),
         in_scratch: vec![vec![0.0f32; max_block]; channels],
@@ -655,6 +676,7 @@ fn open_from_entry(
         in_layout,
         out_layout,
         editor: false,
+        values,
     }))
 }
 
@@ -673,7 +695,10 @@ struct ClapBackend {
     /// save/restore pre-publish, and drop via the swap reclaim) — never during the
     /// audio-thread `process`. This is what makes the struct `!Send`; see the
     /// `unsafe impl Send` below.
-    instance: std::cell::RefCell<Option<PluginInstance<OjClapHost>>>,
+    ///
+    /// Shared with the [`StateGiver`] this backend hands out, which asks for
+    /// the state while another thread runs blocks through this struct.
+    instance: Arc<MainThread>,
     /// Pre-sized input/output port wrappers (reused every block).
     in_ports: AudioPorts,
     out_ports: AudioPorts,
@@ -699,6 +724,53 @@ struct ClapBackend {
     out_layout: Vec<usize>,
     /// The plugin's editor is open in a floating window.
     editor: bool,
+    /// Each parameter's value when they were last looked at: what a rescan
+    /// of the values is compared with.
+    values: Vec<Option<f64>>,
+}
+
+/// A plugin's main-thread half: used and let go of on the main thread only.
+struct MainThread(std::cell::RefCell<Option<PluginInstance<OjClapHost>>>);
+
+impl MainThread {
+    fn borrow_mut(&self) -> std::cell::RefMut<'_, Option<PluginInstance<OjClapHost>>> {
+        self.0.borrow_mut()
+    }
+
+    /// The plugin's state, by the `[main-thread]` save of CLAP's state
+    /// extension, which a plugin allows while its blocks run. Empty when it
+    /// has none to give, or could not give it.
+    fn save_state(&self) -> Vec<u8> {
+        use clack_extensions::state::PluginState;
+        let mut guard = self.borrow_mut();
+        let Some(inst) = guard.as_mut() else {
+            return Vec::new();
+        };
+        let Some(state) = inst.plugin_shared_handle().get_extension::<PluginState>() else {
+            return Vec::new();
+        };
+        let mut buf = Vec::new();
+        match state.save(&inst.plugin_handle(), &mut buf) {
+            Ok(()) => buf,
+            Err(_) => Vec::new(),
+        }
+    }
+
+    /// The value the plugin has now for each of these parameters.
+    fn values(&self, ids: &[clack_host::utils::ClapId]) -> Vec<Option<f64>> {
+        use clack_extensions::params::PluginParams;
+        let mut guard = self.borrow_mut();
+        let Some(inst) = guard.as_mut() else {
+            return Vec::new();
+        };
+        let Some(params) = inst.plugin_shared_handle().get_extension::<PluginParams>() else {
+            return Vec::new();
+        };
+        let handle = inst.plugin_handle();
+        ids.iter()
+            .map(|id| params.get_value(&handle, *id))
+            .collect()
+    }
 }
 
 fn port_layout(desc: &PluginDescriptor, input: bool) -> Vec<usize> {
@@ -1281,25 +1353,30 @@ impl HostedBackend for ClapBackend {
     }
 
     fn save_state(&self) -> Vec<u8> {
-        // oj.state SAVE: serialize the plugin's opaque state via the CLAP
-        // `clap_plugin_state` extension's `[main-thread]` save. Off-RT, control
-        // thread, pre-publish (see the `unsafe impl Send` contract). A plugin with
-        // no state extension, or a save that fails, yields an empty blob (the node
-        // simply has nothing to persist) — never an error. `RefCell` gives the
-        // `&mut` `plugin_handle()` needs from this `&self` method.
-        use clack_extensions::state::PluginState;
-        let mut guard = self.instance.borrow_mut();
-        let Some(inst) = guard.as_mut() else {
+        self.instance.save_state()
+    }
+
+    fn state_giver(&self) -> Option<StateGiver> {
+        let instance = Arc::clone(&self.instance);
+        Some(Box::new(move || instance.save_state()))
+    }
+
+    fn take_state_changed(&mut self) -> bool {
+        self.signals.state_changed.swap(false, Ordering::AcqRel)
+    }
+
+    fn take_changed_values(&mut self) -> Vec<(u32, f64)> {
+        if !self.signals.values_changed.swap(false, Ordering::AcqRel) {
             return Vec::new();
-        };
-        let Some(state) = inst.plugin_shared_handle().get_extension::<PluginState>() else {
-            return Vec::new();
-        };
-        let mut buf = Vec::new();
-        match state.save(&inst.plugin_handle(), &mut buf) {
-            Ok(()) => buf,
-            Err(_) => Vec::new(),
         }
+        let now = self.instance.values(&self.param_ids);
+        let was = std::mem::replace(&mut self.values, now);
+        (self.param_ids.iter().zip(&self.values).enumerate())
+            .filter_map(|(k, (id, now))| {
+                let now = (*now)?;
+                (was.get(k) != Some(&Some(now))).then_some((id.get(), now))
+            })
+            .collect()
     }
 
     fn restore_state(&mut self, blob: &[u8]) {
@@ -1324,7 +1401,13 @@ impl HostedBackend for ClapBackend {
             return false;
         };
         let mut reader = std::io::Cursor::new(blob);
-        state.load(&inst.plugin_handle(), &mut reader).is_ok()
+        let taken = state.load(&inst.plugin_handle(), &mut reader).is_ok();
+        drop(guard);
+        // What the plugin says of the state it was given is not news.
+        self.values = self.instance.values(&self.param_ids);
+        self.signals.values_changed.store(false, Ordering::Release);
+        self.signals.state_changed.store(false, Ordering::Release);
+        taken
     }
 
     fn deactivate(&mut self) {
@@ -1348,6 +1431,7 @@ impl Drop for ClapBackend {
         self.deactivate();
         // CLAP [main-thread]: final instance destruction happens on the control
         // thread after deactivation; the audio processor Arc is already gone.
+        // A `StateGiver` that is still there finds nothing from here on.
         *self.instance.borrow_mut() = None;
     }
 }

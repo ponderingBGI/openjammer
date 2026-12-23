@@ -1445,7 +1445,9 @@ impl<'a> Serving<'a> {
         let mut args = vec!["serve", patch, "--device", "null"];
         args.extend_from_slice(more);
         let mut env = env.to_vec();
-        env.push(("OJ_PLUGIN_DEADLINE_MS", "1000"));
+        if !env.iter().any(|(name, _)| *name == "OJ_PLUGIN_DEADLINE_MS") {
+            env.push(("OJ_PLUGIN_DEADLINE_MS", "1000"));
+        }
         let child = scratch
             .command(&args, &env)
             .stdout(Stdio::null())
@@ -1858,6 +1860,190 @@ fn a_change_made_in_a_plugin_editor_comes_back_as_one_undoable_edit() {
     assert!(said.contains("editor g closed"), "{said}");
     let said = served.tell(&["plugins"]);
     assert!(said.contains("editor=closed"), "{said}");
+}
+
+const PRESET: &str = "clap.org.openjammer.test.preset";
+
+/// The stored files beside a patch, but for one being written.
+fn stored(patch: &str) -> Vec<PathBuf> {
+    let files = std::fs::read_dir(format!("{patch}.blobs"));
+    (files.into_iter().flatten().flatten().map(|f| f.path()))
+        .filter(|f| f.extension().is_none())
+        .collect()
+}
+
+/// The first line of the state that `text`, a patch, names last.
+fn named_state(patch: &str, text: &str) -> String {
+    let line = (text.lines().rev())
+        .find(|l| l.contains(".state blob:"))
+        .unwrap_or_else(|| panic!("no state is named: {text}"));
+    let hash = line.split("blob:").nth(1).unwrap().split(':').next();
+    let file = Path::new(&format!("{patch}.blobs")).join(hash.unwrap());
+    let state = std::fs::read_to_string(file).unwrap();
+    state.split('.').take(3).collect::<Vec<_>>().join(".")
+}
+
+/// What `line` says of `word=<n>`.
+fn count(line: &str, word: &str) -> u64 {
+    line.split_whitespace()
+        .find_map(|w| w.strip_prefix(word)?.strip_prefix('=')?.parse().ok())
+        .unwrap_or_else(|| panic!("no {word}= in {line}"))
+}
+
+/// A sine through the preset plugin, whose editor picks a preset.
+fn preset_patch(s: &Scratch) -> String {
+    s.write(
+        "preset.oj",
+        &format!(
+            "node osc audio.sine freq=440\nnode p {PRESET}\nnode out audio.out\n\
+             wire osc.audio -> p.audio\nwire p.audio -> out.audio\n"
+        ),
+    )
+}
+
+#[test]
+fn a_preset_picked_in_a_plugin_is_kept_by_itself_and_costs_no_block() {
+    let s = Scratch::new("preset");
+    s.scan();
+    let patch = preset_patch(&s);
+    // The plugin takes 600 ms to say its 8 MB of state. A block that waited
+    // for it would be late after 200 ms, and an engine that did would leave
+    // the card without sound after 300.
+    let mut served = Serving::start_with(
+        &s,
+        &patch,
+        &["--latency", "300"],
+        &[("OJ_PLUGIN_DEADLINE_MS", "200")],
+    );
+    served.wait_for("plugins", "running", Duration::from_secs(20));
+    let listener = Listener::join(&patch);
+    let sound = || {
+        let audio = served.tell(&["audio"]);
+        let plugins = served.tell(&["plugins"]);
+        assert!(plugins.contains("running"), "{plugins}");
+        let late = plugins.contains("late=").then(|| count(&plugins, "late"));
+        (count(&audio, "underruns"), late.unwrap_or(0))
+    };
+    let before = sound();
+    let said = served.tell(&["editor-open", "p"]);
+    assert!(said.trim_end().ends_with("ok"), "{said}");
+    let heard = listener.until("op set p.state blob:", Duration::from_secs(20));
+    // The value it moved is set too: the patch's values go over a state.
+    assert!(
+        heard.contains(&"op set p.gain 0.25".to_string()),
+        "{heard:#?}"
+    );
+    // Kept once, and not given back: nothing changes any more.
+    let after = listener.during(Duration::from_millis(2500));
+    assert!(after.iter().all(|l| !l.starts_with("op ")), "{after:#?}");
+    assert_eq!(sound(), before, "underruns, late blocks");
+    let text = std::fs::read_to_string(&patch).unwrap();
+    let state = named_state(&patch, &text);
+    assert!(
+        state.starts_with("ojtest1 value=0.25 shape=1 played=0 given=0 "),
+        "{state}"
+    );
+    // The engine ends: what it kept is what it holds, and stays as it is.
+    served.stop();
+    assert_eq!(std::fs::read_to_string(&patch).unwrap(), text);
+    assert_eq!(stored(&patch).len(), 1);
+    // And it is there when the patch is opened again.
+    let served = Serving::start(&s, &patch, &[]);
+    served.wait_for("plugins", "running", Duration::from_secs(20));
+    std::thread::sleep(Duration::from_millis(300));
+    served.tell(&["save", "p"]);
+    let state = named_state(&patch, &std::fs::read_to_string(&patch).unwrap());
+    assert!(
+        state.starts_with("ojtest1 value=0.25 shape=1 played=0 given=1 "),
+        "{state}"
+    );
+}
+
+#[test]
+fn a_plugin_is_kept_when_the_engine_ends_and_only_what_stayed_is() {
+    let s = Scratch::new("preset-stop");
+    s.scan();
+    let patch = preset_patch(&s);
+    // Another state the patch named before: a person's own, not touched.
+    let own = s.write("own.state", "ojtest1 value=1 shape=0 played=0");
+    let (ok, said) = s.oj(&["blob", "add", &patch, &own, "p.state"]);
+    assert!(ok, "{said}");
+    let mut served = Serving::start(&s, &patch, &[]);
+    served.wait_for("plugins", "running", Duration::from_secs(20));
+    // The preset is picked 20 ms after the editor opens, and the engine
+    // ends before that has settled.
+    served.tell(&["editor-open", "p"]);
+    std::thread::sleep(Duration::from_millis(300));
+    served.stop();
+    let text = std::fs::read_to_string(&patch).unwrap();
+    assert!(text.contains("set p.gain 0.25\n"), "{text}");
+    let state = named_state(&patch, &text);
+    assert!(state.contains(" shape=1 "), "{state}");
+    assert_eq!(stored(&patch).len(), 2);
+
+    // Its window is opened and closed: what it holds is kept at once, and
+    // of the states kept on the way only the last one stays.
+    let patch = gain_patch(&s, "closed.oj", false);
+    let mut served = Serving::start(&s, &patch, &[]);
+    served.wait_for("plugins", "running", Duration::from_secs(20));
+    let listener = Listener::join(&patch);
+    for level in ["0.5", "0.75"] {
+        served.tell(&["editor-open", "g"]);
+        listener.until("edited g ", Duration::from_secs(10));
+        served.tell(&["set", "g.gain", level]);
+        std::thread::sleep(Duration::from_millis(200));
+        served.tell(&["editor-close", "g"]);
+        listener.until("op set g.state blob:", Duration::from_secs(10));
+    }
+    assert_eq!(stored(&patch).len(), 2);
+    served.stop();
+    assert_eq!(stored(&patch).len(), 1);
+    let state = named_state(&patch, &std::fs::read_to_string(&patch).unwrap());
+    assert!(state.starts_with("ojtest1 value=0.75 "), "{state}");
+}
+
+#[test]
+fn a_preset_picked_in_a_plugin_inside_a_group_is_kept_there() {
+    let s = Scratch::new("preset-group");
+    s.scan();
+    std::fs::create_dir_all(s.0.join("kinds/wrap")).unwrap();
+    s.write(
+        "kinds/wrap/kind.oj",
+        "kind wrap\nin audio stream -> p.audio\nout audio stream <- p.audio\n",
+    );
+    s.write("kinds/wrap/patch.oj", &format!("node p {PRESET}\n"));
+    s.write("kinds/wrap/README.md", "The preset plugin, wrapped.\n");
+    let patch = s.write(
+        "outer.oj",
+        "node osc audio.sine\nnode w wrap\nnode out audio.out\n\
+         wire osc.audio -> w.audio\nwire w.audio -> out.audio\n",
+    );
+    let served = Serving::start(&s, &patch, &[]);
+    served.wait_for("plugins", "running", Duration::from_secs(20));
+    let listener = Listener::join(&patch);
+    let said = served.tell(&["editor-open", "w/p"]);
+    assert!(said.trim_end().ends_with("ok"), "{said}");
+    let word = "inside wrap set p.state blob:";
+    let heard = listener.until(word, Duration::from_secs(20));
+    assert!(
+        heard.contains(&"inside wrap set p.gain 0.25".to_string()),
+        "{heard:#?}"
+    );
+    let after = listener.during(Duration::from_millis(2500));
+    assert!(
+        after.iter().all(|l| !l.starts_with("inside ")),
+        "{after:#?}"
+    );
+    let inner = std::fs::read_to_string(s.0.join("kinds/wrap/patch.oj")).unwrap();
+    let state = named_state(&patch, &inner);
+    assert!(
+        state.starts_with("ojtest1 value=0.25 shape=1 played=0 given=0 "),
+        "{state}"
+    );
+    // The bytes are the patch's to keep, though only the kind names them.
+    drop(served);
+    let (ok, said) = s.oj(&["blob", "gc", &patch]);
+    assert!(ok && said.contains("0 file(s) removed"), "{said}");
 }
 
 /// A display no X server is on: no socket for it in the file system, none

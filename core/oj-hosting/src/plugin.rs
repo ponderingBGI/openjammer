@@ -7,7 +7,7 @@
 use std::time::Duration;
 
 use crate::backend::{
-    self, EditorBackend, HostedBackend, HostedEvent, MainThreadWaits, ParamGesture,
+    self, EditorBackend, HostedBackend, HostedEvent, MainThreadWaits, ParamGesture, StateGiver,
 };
 use crate::descriptor::PluginDescriptor;
 use crate::error::HostError;
@@ -255,6 +255,21 @@ impl HostedPlugin {
     /// The plugin's state as it is now: bytes only the plugin understands.
     pub fn save_state(&self) -> Vec<u8> {
         self.backend.save_state()
+    }
+
+    /// See [`HostedBackend::state_giver`].
+    pub fn state_giver(&self) -> Option<StateGiver> {
+        self.backend.state_giver()
+    }
+
+    /// See [`HostedBackend::take_state_changed`].
+    pub fn take_state_changed(&mut self) -> bool {
+        self.backend.take_state_changed()
+    }
+
+    /// See [`HostedBackend::take_changed_values`].
+    pub fn take_changed_values(&mut self) -> Vec<(u32, f64)> {
+        self.backend.take_changed_values()
     }
 
     pub fn save_state_blob(&self) -> HostedStateBlob {

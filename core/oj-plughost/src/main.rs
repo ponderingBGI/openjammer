@@ -38,19 +38,23 @@
 //! | `param <n> <index> <value>` | the plugin changed a parameter itself, as its editor does |
 //! | `gesture <n> begin\|end <index>` | a person took hold of a control in the editor, or let go |
 //! | `editor <n> closed` | the person closed the editor's window |
+//! | `value <n> <index> <value>` | the plugin set a parameter itself with no change told, as when it loads a preset |
+//! | `changed <n>` | the plugin said its state changed: a preset, a sample |
 //!
 //! The main thread waits on requests, on the timers and descriptors that a
 //! plugin's editor asks for, and on what the plugins did; each instance's
 //! own thread runs its blocks. CLAP's main-thread calls (state, editor,
 //! timers, descriptors) are made on the main thread, which holds the
-//! instance's plugin for their length. The main thread is also JUCE's message
+//! instance's plugin for their length, but for `state-get`: a plugin may take
+//! long to say its state, and its blocks run on meanwhile, as CLAP and VST3
+//! have it. The main thread is also JUCE's message
 //! thread: between requests it runs what JUCE has waiting (an editor's
 //! drawing and mouse, a plugin's own timers), holding no plugin, at least
 //! every few milliseconds.
 //!
 //! When standard input closes, the engine has gone, and so does this.
 
-use oj_hosting::{HostedEvent, HostedPlugin, ParamGesture, PluginDescriptor};
+use oj_hosting::{HostedEvent, HostedPlugin, ParamGesture, PluginDescriptor, StateGiver};
 use oj_wire::{kind, Region};
 use std::collections::HashMap;
 use std::io::{BufRead, Read, Write};
@@ -221,6 +225,8 @@ struct Instance {
     ids: Vec<u32>,
     /// When each of the plugin's timers is next due.
     timers: HashMap<u32, Instant>,
+    /// Gives the plugin's state while its thread runs blocks.
+    state: Option<StateGiver>,
 }
 
 impl Instance {
@@ -506,10 +512,16 @@ fn answer(
             }
         }
         ["state-get", n] => match instances.get(&number(n)) {
-            Some(instance) => {
-                let plugin = instance.plugin.lock().unwrap_or_else(|e| e.into_inner());
-                state_answer(n, &plugin.save_state_blob().bytes)
-            }
+            Some(instance) => state_answer(
+                n,
+                &match &instance.state {
+                    Some(give) => give(),
+                    None => {
+                        let plugin = instance.plugin.lock().unwrap_or_else(|e| e.into_inner());
+                        plugin.save_state()
+                    }
+                },
+            ),
             None => format!("failed\t{n}\tno such instance\n").into_bytes(),
         },
         ["editor-open", n, title] => match instances.get(&number(n)) {
@@ -601,6 +613,17 @@ fn main_thread_work(instances: &mut HashMap<u32, Instance>, done: &Receiver<Did>
         }
         for (fd, flags) in ready(&fds) {
             plugin.on_fd(fd, flags);
+        }
+        for (id, value) in plugin.take_changed_values() {
+            let Some(at) = instance.ids.iter().position(|known| *known == id) else {
+                continue;
+            };
+            if value.is_finite() {
+                said.push_str(&format!("value\t{n}\t{at}\t{value}\n"));
+            }
+        }
+        if plugin.take_state_changed() {
+            said.push_str(&format!("changed\t{n}\n"));
         }
         if plugin.editor_was_closed() {
             said.push_str(&format!("editor\t{n}\tclosed\n"));
@@ -718,6 +741,7 @@ fn open(
         ));
     }
     region.set_latency(plugin.latency_samples());
+    let state = plugin.state_giver();
     let region = Arc::new(region);
     let plugin = Arc::new(Mutex::new(plugin));
     let stop = Arc::new(AtomicBool::new(false));
@@ -737,6 +761,7 @@ fn open(
         thread: Some(thread),
         ids,
         timers: HashMap::new(),
+        state,
     })
 }
 

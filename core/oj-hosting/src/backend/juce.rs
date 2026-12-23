@@ -19,8 +19,9 @@
 use std::ffi::{c_char, c_float, c_int, CStr, CString};
 use std::path::Path;
 use std::ptr;
+use std::sync::Arc;
 
-use super::{EditorBackend, HostedBackend, HostedEvent, ParamGesture};
+use super::{EditorBackend, HostedBackend, HostedEvent, ParamGesture, StateGiver};
 use crate::descriptor::{
     juce_features, juce_uid, HostedAudioPort, HostedParam, PluginDescriptor, PluginFormat,
     PortCounts,
@@ -125,6 +126,7 @@ extern "C" {
     ) -> i32;
     fn ojhost_get_state(plugin: *mut OjPlugin, out_len: *mut usize) -> *mut u8;
     fn ojhost_free_state(data: *mut u8, len: usize);
+    fn ojhost_take_state_changed(plugin: *mut OjPlugin) -> i32;
     fn ojhost_set_state(plugin: *mut OjPlugin, data: *const u8, len: usize);
     fn ojhost_editor_open(
         plugin: *mut OjPlugin,
@@ -346,8 +348,12 @@ pub(super) fn open(
     _max_block: usize,
 ) -> Result<Box<dyn HostedBackend>, HostError> {
     let plugin = load(desc)?;
+    // Only the main thread asks through it; the `Arc` is for the count.
+    #[allow(clippy::arc_with_non_send_sync)]
+    let loaded = Arc::new(Loaded(plugin));
     Ok(Box::new(JuceBackend {
         plugin,
+        loaded,
         in_ptrs: Vec::new(),
         out_ptrs: Vec::new(),
         in_channels: desc.ports.audio_in as usize,
@@ -425,9 +431,40 @@ impl Drop for JuceEditor {
     }
 }
 
+/// A loaded plugin, unloaded once the backend and each [`StateGiver`] it
+/// handed out are gone. Used and dropped on the message thread.
+struct Loaded(*mut OjPlugin);
+
+impl Loaded {
+    fn save_state(&self) -> Vec<u8> {
+        let mut len: usize = 0;
+        // SAFETY: a live plugin and a length slot; the buffer is freed below.
+        // It reads nothing that a block writes on our side, and JUCE has the
+        // plugin's own state asked for while its blocks run.
+        let data = unsafe { ojhost_get_state(self.0, &mut len) };
+        if data.is_null() || len == 0 {
+            return Vec::new();
+        }
+        // SAFETY: `data` holds `len` bytes until it is freed.
+        let bytes = unsafe { std::slice::from_raw_parts(data, len) }.to_vec();
+        // SAFETY: freed once, by the allocator that made it.
+        unsafe { ojhost_free_state(data, len) };
+        bytes
+    }
+}
+
+impl Drop for Loaded {
+    fn drop(&mut self) {
+        // SAFETY: a live plugin, unloaded once; its editor goes first.
+        unsafe { ojhost_unload(self.0) };
+    }
+}
+
 /// One live plugin and the scratch its audio calls use.
 struct JuceBackend {
+    /// The plugin of `loaded`.
     plugin: *mut OjPlugin,
+    loaded: Arc<Loaded>,
     in_ptrs: Vec<*const c_float>,
     out_ptrs: Vec<*mut c_float>,
     in_channels: usize,
@@ -656,17 +693,17 @@ impl HostedBackend for JuceBackend {
     }
 
     fn save_state(&self) -> Vec<u8> {
-        let mut len: usize = 0;
-        // SAFETY: a live plugin and a length slot; the buffer is freed below.
-        let data = unsafe { ojhost_get_state(self.plugin, &mut len) };
-        if data.is_null() || len == 0 {
-            return Vec::new();
-        }
-        // SAFETY: `data` holds `len` bytes until it is freed.
-        let bytes = unsafe { std::slice::from_raw_parts(data, len) }.to_vec();
-        // SAFETY: freed once, by the allocator that made it.
-        unsafe { ojhost_free_state(data, len) };
-        bytes
+        self.loaded.save_state()
+    }
+
+    fn state_giver(&self) -> Option<StateGiver> {
+        let loaded = Arc::clone(&self.loaded);
+        Some(Box::new(move || loaded.save_state()))
+    }
+
+    fn take_state_changed(&mut self) -> bool {
+        // SAFETY: a live plugin.
+        unsafe { ojhost_take_state_changed(self.plugin) != 0 }
     }
 
     fn restore_state(&mut self, blob: &[u8]) {
@@ -681,16 +718,6 @@ impl HostedBackend for JuceBackend {
             // SAFETY: a live plugin.
             unsafe { ojhost_release(self.plugin) };
             self.active = false;
-        }
-    }
-}
-
-impl Drop for JuceBackend {
-    fn drop(&mut self) {
-        if !self.plugin.is_null() {
-            // SAFETY: a live plugin, unloaded once; its editor goes first.
-            unsafe { ojhost_unload(self.plugin) };
-            self.plugin = ptr::null_mut();
         }
     }
 }
