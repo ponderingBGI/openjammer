@@ -21,6 +21,16 @@ use std::time::{Duration, Instant};
 /// The source every kind is built with. Changing it rebuilds every kind.
 pub const PRELUDE: &str = include_str!("kind_prelude.rs");
 
+/// How a kind is compiled. The vector instructions work on four samples at a
+/// time, every browser and Wasmtime has them, and they give the same bits on
+/// every machine (the relaxed ones do not, and stay off).
+const CODEGEN: [&str; 4] = [
+    "opt-level=3",
+    "panic=abort",
+    "strip=symbols",
+    "target-feature=+simd128",
+];
+
 /// The identity of a kind made of a patch, kept in a folder and not frozen,
 /// from the texts of its `kind.oj` and `patch.oj`: what [`Library::identity`]
 /// gives for it, so files read from disk can be held to a pin before they
@@ -322,6 +332,7 @@ pub(crate) fn build_key(manifest: &str, source: &str, wrapper: &str) -> [u8; 32]
     let mut hash = crate::hash::Sha256::default();
     hash.piece(b"prebuilt")
         .piece(oj_core::abi::VERSION.to_string().as_bytes())
+        .piece(CODEGEN.join(" ").as_bytes())
         .piece(PRELUDE.as_bytes())
         .piece(manifest.as_bytes())
         .piece(source.as_bytes())
@@ -1308,7 +1319,8 @@ impl Library {
             Ahead::Module(bytes) => return Ok((bytes, Duration::ZERO)),
             Ahead::Not(why) => why,
         };
-        let hash = fnv1a(&[PRELUDE, &found.manifest, &source, &wrapper]);
+        let codegen = CODEGEN.join(" ");
+        let hash = fnv1a(&[&codegen, PRELUDE, &found.manifest, &source, &wrapper]);
         let cache = dir.parent().unwrap_or(dir).join(".cache");
         let module = cache.join(format!("{id}.{hash:016x}.wasm"));
         if let Ok(bytes) = std::fs::read(&module) {
@@ -1456,14 +1468,7 @@ impl Library {
         command
             .args(["--edition", "2021", "--target", "wasm32-unknown-unknown"])
             .args(["--crate-type", "cdylib", "--crate-name", "kind"])
-            .args([
-                "-C",
-                "opt-level=3",
-                "-C",
-                "panic=abort",
-                "-C",
-                "strip=symbols",
-            ])
+            .args(CODEGEN.iter().flat_map(|flag| ["-C", *flag]))
             // Errors name the kind's own folder, not the copy.
             .arg("--remap-path-prefix")
             .arg(remap)

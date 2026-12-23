@@ -1,6 +1,6 @@
 import { test, expect, type Page } from '@playwright/test';
 import type { Arrangement } from '../src/song/types';
-import { askEngine, editsSaved, needsPageCore, noFilesWarnings, openCoreStarter, fontPreloadWarnings, snapshot } from './journeys/coreSupport';
+import { askEngine, editsSaved, needsPageCore, noFilesWarnings, openCoreStarter, fontPreloadWarnings, snapshot, settleField } from './journeys/coreSupport';
 
 const openCorePaperSketch = (page: Page) => openCoreStarter(page, 'Paper Sketch');
 
@@ -42,7 +42,7 @@ const sent = (page: Page) => page.evaluate(() => [...(window as unknown as { __o
 const clearSent = (page: Page) => page.evaluate(() => { (window as unknown as { __ojSent: string[] }).__ojSent.length = 0; });
 
 test.describe('Timeline live preview on the core', () => {
-    test('Play rolls the engine transport on the song it holds; Pause sends one verb and no notes', async ({ page }) => {
+    test('Play rolls the engine transport on the song it holds; Stop goes back and sends no notes', async ({ page }) => {
         const consoleErrors: string[] = [];
         const consoleWarnings: string[] = [];
         page.on('console', (msg) => {
@@ -89,20 +89,21 @@ test.describe('Timeline live preview on the core', () => {
         expect(onPlay.some((l) => l.startsWith('note ')), 'Play sends no notes').toBe(false);
         expect(onPlay.some((l) => /^song (node|del|set|wire)/.test(l)), 'Play edits nothing of the song').toBe(false);
 
-        // PAUSE: one verb, no note-off flood: held notes are the engine's to let go.
+        // STOP: it holds and goes back to where Play was pressed, with no note-off flood: held notes are the engine's to let go.
         await clearSent(page);
-        await transport.getByRole('button', { name: 'Pause', exact: true }).click();
+        await transport.getByRole('button', { name: 'Stop', exact: true }).click();
         await expect.poll(async () => (await askEngine(page, 'transport')).join(' ')).not.toMatch(/\bplaying\b/);
-        const onPause = await sent(page);
-        expect(onPause.filter((l) => /^transport\b.*\b(pause|stop)\b/.test(l)), `Pause sends the transport one verb: ${onPause.join(' | ')}`).toHaveLength(1);
-        expect(onPause.some((l) => l.startsWith('note ')), 'Pause sends no notes').toBe(false);
+        const onStop = await sent(page);
+        expect(onStop.filter((l) => /^transport\b.*\b(pause|stop)\b/.test(l)), `Stop holds the transport once: ${onStop.join(' | ')}`).toHaveLength(1);
+        expect(onStop.some((l) => l.startsWith('note ')), 'Stop sends no notes').toBe(false);
         expect((await askEngine(page, 'song')).sort(), 'playing changed nothing of the song').toEqual(song);
 
         // The piano roll: a note drawn goes into the engine's song, and a quantize is one undo.
         await page.locator('.arrangement-clip').first().dblclick({ position: { x: 28, y: 34 } });
         const roll = page.locator('.piano-roll--inline');
         await expect(roll).toBeVisible();
-        await page.getByRole('button', { name: 'Snap to grid' }).click();
+        await page.keyboard.press('Alt+g');
+        await expect(page.locator('.arrangement-corner [data-mark="snap"]')).toBeVisible();
         const noteCount = await roll.locator('.piano-roll-note:not(.piano-roll-note--elsewhere):not(.piano-roll-note--draw)').count();
         await clearSent(page);
         await roll.locator('.piano-roll__field').evaluate((element) => {
@@ -162,6 +163,8 @@ test.describe('Timeline live preview on the core', () => {
         await expect.poll(async () => (await askEngine(page, 'patch')).some((l) => /\bnode \S+-filter audio\.filter\b/.test(l)), { timeout: 10_000 }).toBe(true);
         // And moved: a point drawn on it is the engine's.
         const before = await points.count();
+        // Once the timeline has stopped rising: a press on what still moves scrolls it away.
+        await settleField(page);
         await field.dblclick({ position: { x: 60, y: 20 } });
         await expect(points).toHaveCount(before + 1);
         // Every edit is answered before the song is read: the lane holds the new point.

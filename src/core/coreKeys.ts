@@ -35,6 +35,7 @@ import { getBindingSets } from '../keymap/registry';
 import { useAudioStore } from '../store/audioStore';
 import { matchesKeyCombo, useKeybindingsStore, type KeyCombo } from '../store/keybindingsStore';
 import { useArrangementStore } from '../store/arrangementStore';
+import { useEditingContextStore } from '../store/editingContextStore';
 import { useUiViewStore } from '../store/uiViewStore';
 import { FIRST_KEYS_MODE, holdOf, keyOfHold, keysOfHolds, LAST_KEYS_MODE, nextHolds, nodeOfMode } from './keysModes';
 
@@ -248,14 +249,23 @@ export function togglePlaying(node: string): void {
     useCoreKeys.setState({ playing });
 }
 
+/** Whether the letters are the timeline's tools: something in it is chosen, or a clip is open in its editor. */
+function toolsInHand(): boolean {
+    const { surface } = useUiViewStore.getState();
+    if (surface !== 'arrangement') return surface !== 'canvas';
+    const { clipIds, noteIds, sectionIds, timeRange } = useEditingContextStore.getState().viewports.arrangement.selection;
+    return clipIds.length > 0 || noteIds.length > 0 || sectionIds.length > 0 || timeRange !== null;
+}
+
 /**
  * The node the keys of the computer play now: `Play`'s, the mode's, or in mode
  * 1 the `keys.in` chosen alone, by itself or as the one in the group chosen.
  * Else the one in the group on view (`viewed`) plays, and else the patch's one
  * `keys.in`: the first key pressed in a new patch is a note, and neither a hand
  * on another card, nor grouping it, nor going inside silences it.
- * In mode 1 the letters are the timeline's tools while the hands are there,
- * unless it records.
+ * In mode 1 the letters are the timeline's tools while something in it is
+ * chosen to use them on: a hand that only puts the playhead somewhere goes on
+ * playing, and so does a recording.
  */
 export function playedNode(selected: ReadonlySet<string>, kindOf: (id: string) => string | undefined, viewed: string | null = null): string | null {
     const playing = useCoreKeys.getState().playing;
@@ -264,7 +274,7 @@ export function playedNode(selected: ReadonlySet<string>, kindOf: (id: string) =
     if (moded && kindOf(moded) === 'keys.in') return moded;
     // A number no keyboard holds plays nothing, as in the old app: press 1.
     if (currentKeysMode() !== 1) return null;
-    if (useUiViewStore.getState().surface !== 'canvas' && !useArrangementStore.getState().isRecording) return null;
+    if (toolsInHand() && !useArrangementStore.getState().isRecording) return null;
     const { modes, inside } = useCoreKeys.getState();
     const only = (ids: readonly string[]) => (ids.length === 1 ? ids[0]! : null);
     const within = (group: string | null) => (group === null ? null : only(inside.filter((id) => id.startsWith(`${group}/`))));
@@ -290,12 +300,13 @@ export function doorsNow(selected: ReadonlySet<string>, kindOf: (id: string) => 
 
 /**
  * Whether a key is someone else's: typed into a field, or meant for a
- * chooser that has focus (a device list's typeahead, a menu's rows).
+ * chooser that has focus (a device list's typeahead, a menu's rows). The ring
+ * of a card takes arrows only: the other hand plays on.
  */
 function typing(event: KeyboardEvent): boolean {
     const element = event.target as HTMLElement | null;
     if (!element || typeof element.closest !== 'function') return false;
-    return Boolean(element.closest('input, textarea, select, [contenteditable=""], [contenteditable="true"], [role="dialog"], [role="combobox"], [role="listbox"], [role="menu"]'));
+    return Boolean(element.closest('input, textarea, select, [contenteditable=""], [contenteditable="true"], [role="dialog"], [role="combobox"], [role="listbox"], [role="menu"]:not(.card-ring)'));
 }
 
 /** Enter, Space and Esc answer a dropped file that has the focus (`AddonAsks`); the letters still play. */
@@ -485,6 +496,7 @@ export function installCoreKeys(
         useCoreKeys.setState({ played: now });
     };
     const offHands = useUiViewStore.subscribe((state, before) => { if (state.surface !== before.surface) follow(); });
+    const offPicked = useEditingContextStore.subscribe((state, before) => { if (state.viewports.arrangement.selection !== before.viewports.arrangement.selection) follow(); });
     const offTake = useArrangementStore.subscribe((state, before) => { if (state.isRecording !== before.isRecording) follow(); });
     const offChoice = onChoiceChange(follow);
     const offPlaying = useCoreKeys.subscribe(follow);
@@ -499,6 +511,7 @@ export function installCoreKeys(
         letGo();
         offChoice();
         offHands();
+        offPicked();
         offTake();
         offPlaying();
         offBindings();

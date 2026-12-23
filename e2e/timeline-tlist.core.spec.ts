@@ -64,7 +64,6 @@ import {
     selectionOf,
     settleField,
     snapshot,
-    songEndTick,
     verbLogOf,
     visibleSurface,
     zoomIn,
@@ -101,18 +100,19 @@ const tickToX = (metrics: FieldMetrics, tick: number) => metrics.headerRight + t
  * test therefore names its grid first.
  */
 async function setGridUnit(page: Page, unit: 'none' | 'bar' | 'beat' | '1/4' | '1/8' | '1/16'): Promise<void> {
-    const chip = page.locator('.arrangement-grid-chip');
+    // The mark in the ruler's corner: there once a grid was chosen, away while the grid follows the zoom.
+    const mark = page.locator('.arrangement-corner [data-mark="grid"]');
+    const chosen = async () => ((await mark.count()) ? await mark.getAttribute('data-grid') : 'adaptive');
     const order = ['none', 'bar', 'beat', '1/2', '1/4', '1/8', '1/16', '1/32'];
     await focusArrangement(page);
     for (let attempt = 0; attempt < 12; attempt += 1) {
-        const label = (await chip.getAttribute('aria-label')) ?? '';
-        const current = label.replace('Grid unit: ', '').trim();
+        const current = (await chosen()) ?? '';
         if (current === unit) return;
         const from = order.indexOf(current);
         const to = order.indexOf(unit);
         // `adaptive` is not in the ladder; one `]` lands on `bar`, the bottom rung.
         await page.keyboard.press(from < 0 ? ']' : from < to ? ']' : '[');
-        await expect.poll(() => chip.getAttribute('aria-label')).not.toBe(label);
+        await expect.poll(chosen).not.toBe(current);
     }
     throw new Error(`Could not put the grid on ${unit}`);
 }
@@ -301,6 +301,27 @@ test.describe('W6-E2E §1/§3 — gestures (core)', () => {
         expect(before.lengthTick - after.lengthTick).toBe(startDelta);
     });
 
+    test('T8b — a clip of notes is as long as it is pulled, and its edge shows that it can be', async ({ page }) => {
+        await openCorePaperSketch(page);
+        await setGridUnit(page, 'bar');
+        const barWidth = await zoomToBarWidth(page, 40);
+        // Its clip ends clear of the window's edge, where a drag would scroll.
+        const before = (await flatClips(page)).find((item) => item.id === 't2.c0')!;
+        const clip = page.locator(`[data-clip-id="${before.id}"]`);
+        const edge = clip.locator('.arrangement-clip__edge.is-right');
+        await edge.hover();
+        expect(await edge.evaluate((element) => getComputedStyle(element).cursor)).toBe('ew-resize');
+        await expect.poll(() => edge.evaluate((element) => Number(getComputedStyle(element, '::after').opacity))).toBe(1);
+
+        await dragClipEdge(page, clip, 'end', Math.round(barWidth));
+
+        const after = (await flatClips(page)).find((item) => item.id === before.id)!;
+        const { ticksPerBar } = await fieldMetrics(page);
+        expect(after.lengthTick - before.lengthTick).toBe(ticksPerBar);
+        expect(after.startTick).toBe(before.startTick);
+        expect(after.sourceStart ?? 0).toBe(before.sourceStart ?? 0);
+    });
+
     test('T9 — Slip (BC-19)', async ({ page }) => {
         await openCorePaperSketch(page);
         await zoomIn(page, 5);
@@ -434,7 +455,8 @@ test.describe('W6-E2E §3.2 — field, ruler, locations (core)', () => {
         const sourcesBefore = Object.keys(((await snapshot(page)) as { sources?: object }).sources ?? {}).length;
 
         const x = tickToX(metrics, 58_000);
-        await dragBy(page, { x, y: lane.y + lane.height / 2 }, Math.round(2 * metrics.pxPerBar), 0, { steps: 10 });
+        // To the left: the window ends one bar further on, and Firefox's test mouse stops there.
+        await dragBy(page, { x, y: lane.y + lane.height / 2 }, -Math.round(metrics.pxPerBar), 0, { steps: 10 });
 
         await expect.poll(() => clipCount(page)).toBe(before + 1);
         expect(Object.keys(((await snapshot(page)) as { sources?: object }).sources ?? {}).length).toBe(sourcesBefore + 1);
@@ -551,32 +573,15 @@ test.describe('W6-E2E §4 — keyboard (core)', () => {
         await expect.poll(() => visibleSurface(page)).toBe('canvas');
     });
 
-    /**
-     * The fourth rung of §4's ladder — `E` on the canvas over a selected Song
-     * node — in the state a first run actually lands in: a rig installed, so a
-     * keyboard mode is live and the computer-keyboard note row (`ROW_KEYS[1]` is
-     * `q w e r t y u i o p`) is armed. That row used to be registered BEFORE the
-     * canvas actions in the same binding set and consumed the key
-     * unconditionally, so `canvas.enterNode` never ran (finding F2).
-     *
-     * W6-T lifted `canvas.enterNode` / `canvas.exitLevel` above the row and made
-     * them fall through when they have nowhere to go, so `E` with nothing
-     * selected is still the note E. Both halves are pinned in
-     * `src/components/__tests__/canvasLevelGrammar.test.tsx`.
-     */
-    test('T19b — Level grammar: canvas E enters the selected Song node', async ({ page }) => {
-        // On the core the song is the timeline beside the patch: there is no
-        // Song node. What stands for it on the canvas is a track's node
-        // (`timeline.track`), the node a track of the song plays through.
+    test('T19b — a track is its lane, and no card on the canvas', async ({ page }) => {
+        // On the core the song is the timeline beside the patch. The node a
+        // track plays through (`timeline.track`) is shown there and nowhere else.
         await openCorePaperSketch(page);
         await showCanvas(page);
-        // A track's `ref` is the instrument it plays; its own node is the timeline.track.
-        const track = (await askEngine(page, 'patch')).map((l) => /\bnode (\S+) timeline\.track\b/.exec(l)?.[1]).find(Boolean)!;
-        expect(track, 'the song has a timeline.track node').toBeTruthy();
-        const node = page.locator(`[data-canvas-node-root="${track}"]`);
-        await node.click({ position: { x: 40, y: 10 } });
-        await page.keyboard.press('e');
-        await expect.poll(() => visibleSurface(page)).toBe('arrangement');
+        const tracks = (await askEngine(page, 'patch')).map((l) => /\bnode (\S+) timeline\.track\b/.exec(l)?.[1]).filter(Boolean);
+        expect(tracks.length, 'the song has a timeline.track node for each track').toBeGreaterThan(0);
+        for (const track of tracks) await expect(page.locator(`[data-canvas-node-root="${track}"]`)).toHaveCount(0);
+        await expect(page.locator('.arrangement-track')).toHaveCount(tracks.length);
     });
 
     test('T20 — Text-field guard', async ({ page }) => {
@@ -650,8 +655,9 @@ test.describe('W6-E2E §6 — navigation (core)', () => {
         const scrollTop = () => page.evaluate(() => document.querySelector('.arrangement-scroll')!.scrollTop);
         const beforeScroll = await scrollTop();
 
+        // Its box is as long as the song; the pointer goes on the part that is in view.
         const box = (await roll.boundingBox())!;
-        await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+        await page.mouse.move(box.x + 400, box.y + box.height / 2);
         await page.mouse.wheel(0, 240);
 
         await expect.poll(scrollTop).not.toBe(beforeScroll);
@@ -686,9 +692,15 @@ test.describe('W6-E2E §6 — navigation (core)', () => {
         await page.waitForTimeout(400);
         const during = await scrollLeft();
         await page.mouse.up();
-
         expect(during, 'nothing moves under the cursor mid-gesture').toBe(at);
-        await expect(page.locator('.arrangement-follow')).toHaveAttribute('aria-pressed', 'false');
+
+        // The song rolls on, and the view stays where the hand is until `f` asks for the playhead again.
+        await page.waitForTimeout(1500);
+        expect(await isRolling(page)).toBe(true);
+        expect(await scrollLeft(), 'the view stays with the hand').toBe(at);
+        await focusArrangement(page);
+        await page.keyboard.press('f');
+        await expect.poll(scrollLeft, { timeout: 45_000 }).toBeGreaterThan(at);
     });
 
     test('T24 — Pixel-lock', async ({ page }) => {
@@ -749,68 +761,46 @@ test.describe('W6-E2E §6 — navigation (core)', () => {
 // ─────────────────────────────────────────────────────────────────────────────
 
 test.describe('W6-E2E §7 — transport (core)', () => {
-    /**
-     * The auto-stop is a WALL-CLOCK timer, not an engine-frame count:
-     * `startPreview` arms `setTimeout(onEnd, remainSec * 1000 + 80)`. A faster
-     * stub engine therefore cannot shorten this — only starting nearer the end
-     * can. So park the playhead at 92% of the song and let the real clock run
-     * out; measured ≈5.8s, against the ~45s a play from bar 1 would take.
-     */
-    test('T26 — Honest stop at the end', async ({ page }) => {
+    test('T26 — the end of the last clip is not the end of the timeline', async ({ page }) => {
         const errors = collectPageErrors(page);
         await openCorePaperSketch(page);
-
-        const metrics = await fieldMetrics(page);
-        const ruler = page.locator('.arrangement-ruler-viewport');
-        const rulerBox = (await ruler.boundingBox())!;
-        const nearTheEnd = Math.round((await songEndTick(page)) * 0.92);
-        await ruler.click({ position: { x: tickToX(metrics, nearTheEnd) - rulerBox.x, y: 50 } });
-
         await focusArrangement(page);
+        // End puts the playhead where the song ends; the song plays on from there.
+        const parked = await playheadDisplay(page);
+        await page.keyboard.press('End');
+        await expect.poll(() => playheadDisplay(page), { timeout: 5_000 }).not.toBe(parked);
+        const end = await playheadDisplay(page);
         await page.keyboard.press('Space');
         await expect.poll(() => isRolling(page), { timeout: 10_000 }).toBe(true);
-
-        await expect.poll(() => isRolling(page), { timeout: 30_000 }).toBe(false);
-        await expect(page.locator('.arrangement-sky__alert')).toHaveCount(0);
+        const barOf = async () => Number((await playheadDisplay(page)).split('.')[0]);
+        await expect.poll(barOf, { timeout: 15_000 }).toBeGreaterThan(Number(end.split('.')[0]) + 1);
+        expect(await isRolling(page)).toBe(true);
+        await expect(page.locator('.arrangement-notices__chip')).toHaveCount(0);
         expect(errors).toEqual([]);
     });
 
-    /**
-     * §7's "stop twice and you are back where you started", driven on the pill.
-     *
-     * `arrangementStore.stop()` always carried the behaviour; every caller asked
-     * one question too few (`if (isPlaying) stop() else play()`), so the second
-     * press played (finding F1). W6-T made the gesture the three-state grammar
-     * §7 describes — rolling → Stop, stopped away from the origin → the second
-     * Stop, otherwise → Play — through one shared predicate
-     * (`stopReturnsToOrigin`) that the pill's glyph reads too, so the button
-     * shows a Return arrow rather than a play triangle that would not play. That
-     * is why the old `isPlaying()` (aria-label === 'Stop') still read false between the
-     * two clicks. Pinned in `src/store/__tests__/transportGesture.test.ts`.
-     */
-    test('T27 — Double-stop returns', async ({ page }) => {
+    test('T27 — Stop returns to where the playhead was put', async ({ page }) => {
         await openCorePaperSketch(page);
-        const ruler = page.locator('.arrangement-ruler-viewport');
-        const rulerBox = (await ruler.boundingBox())!;
         const metrics = await fieldMetrics(page);
         const parked = await playheadDisplay(page);
-        await ruler.click({ position: { x: tickToX(metrics, 4 * metrics.ticksPerBar) - rulerBox.x, y: 50 } });
+        const bars = page.locator('.arrangement-bars-row');
+        const box = (await page.locator('.arrangement-ruler-viewport').boundingBox())!;
+        await page.mouse.click(tickToX(metrics, 4 * metrics.ticksPerBar), box.y + box.height - 6);
+        await expect(bars).toBeVisible();
         // On the core the readout is the engine's: the seek lands a block later.
         await expect.poll(() => playheadDisplay(page), { timeout: 5_000 }).not.toBe(parked);
         const origin = await playheadDisplay(page);
 
         await focusArrangement(page);
-        await page.keyboard.press('Space');
-        await expect.poll(() => isRolling(page), { timeout: 10_000 }).toBe(true);
-        await expect.poll(() => playheadDisplay(page), { timeout: 10_000 }).not.toBe(origin);
-
-        await playButton(page).click();
-        await expect.poll(() => isRolling(page)).toBe(false);
-        const frozen = await playheadDisplay(page);
-        expect(frozen, 'the first Stop freezes the playhead where it is').not.toBe(origin);
-
-        await playButton(page).click();
-        await expect.poll(() => playheadDisplay(page), { timeout: 10_000 }).toBe(origin);
+        for (const stop of [() => playButton(page).click(), () => page.keyboard.press('Space')]) {
+            await page.keyboard.press('Space');
+            await expect.poll(() => isRolling(page), { timeout: 10_000 }).toBe(true);
+            await expect.poll(() => playheadDisplay(page), { timeout: 10_000 }).not.toBe(origin);
+            await stop();
+            await expect.poll(() => isRolling(page)).toBe(false);
+            await expect.poll(() => playheadDisplay(page), { timeout: 10_000 }).toBe(origin);
+            await focusArrangement(page);
+        }
     });
 
     /*
@@ -841,8 +831,11 @@ test.describe('W6-E2E §7 — transport (core)', () => {
         await openCorePaperSketch(page);
         const armed = page.locator('.arrangement-track').first().getByRole('button', { name: /^(Arm|Disarm)/ });
         await expect(armed).toHaveAttribute('aria-pressed', 'false');
-        // One press, with nothing armed: the first track takes the recording.
-        await page.locator('.oj-transport__record').click();
+        // What is played is kept anyway, so Record stands there only for a track that was armed for it.
+        await expect(page.locator('.oj-transport__record')).toHaveCount(0);
+        await page.locator('.arrangement-track').first().hover();
+        await armed.click();
+        await expect(page.locator('.oj-transport__record')).toBeVisible();
         await expect(armed).toHaveAttribute('aria-pressed', 'true');
         await expect(page.getByRole('dialog')).toHaveCount(0);
         await expect(page.getByRole('alert')).toHaveCount(0);
@@ -893,20 +886,55 @@ test.describe('W6-E2E §8 — feedback (core)', () => {
         if (motion.dot) expect(motion.dot.name === 'none' || motion.dot.duration === '0s').toBe(true);
     });
 
-    test('T32 — Empty state paths', async ({ page }) => {
+    test('T32 — An empty timeline is the timeline', async ({ page }) => {
         await bootCore(page);
-        const paper = page.getByTestId('empty-timeline');
+        const paper = page.getByTestId('empty-timeline').first();
         await expect(paper).toBeVisible();
-        // A drag on the ruled paper is a clip, and starts the song.
-        const box = (await paper.boundingBox())!;
-        const bar = box.width / 16;
-        await page.mouse.move(box.x + bar * 2.5, box.y + 30);
-        await page.mouse.down();
-        await page.mouse.move(box.x + bar * 4.5, box.y + 30, { steps: 6 });
-        await page.mouse.up();
+        // The instrument there is has its lane, on a ruler with 16 bars, and the playhead stands on it.
         await expect(page.locator('.arrangement-track')).toHaveCount(1);
+        await expect(page.locator('.arrangement-playhead')).toBeVisible();
+        const lane = (await page.locator('.arrangement-track').boundingBox())!;
+        const ruler = (await page.locator('.arrangement-ruler-viewport').boundingBox())!;
+        const room = (await page.locator('.arrangement-scroll').boundingBox())!;
+        const field = { x: ruler.x, width: room.x + room.width - ruler.x };
+        const bar = field.width / 16;
+        await page.mouse.move(field.x + bar * 2.5, lane.y + 30);
+        await page.mouse.down();
+        await page.mouse.move(field.x + bar * 4.5, lane.y + 30, { steps: 6 });
+        await page.mouse.up();
+        await expect.poll(async () => (await flatClips(page)).length).toBe(1);
         const [clip] = await flatClips(page);
         expect(clip).toMatchObject({ startTick: 2 * 3840, lengthTick: 3 * 3840 });
+        // Nothing jumped: the same lane, at the same scale.
+        await expect(page.locator('.arrangement-track')).toHaveCount(1);
+        const made = (await clips(page).first().boundingBox())!;
+        expect(Math.abs(made.x - (field.x + bar * 2))).toBeLessThan(2);
+        expect(Math.abs(made.width - bar * 3)).toBeLessThan(3);
+    });
+
+    test('T32b — what is played is in the timeline with no Record, and one press keeps it', async ({ page }) => {
+        const errors = collectPageErrors(page);
+        await bootCore(page, { project: 'example' });
+        const ink = page.getByTestId('ink');
+        await expect(ink).toHaveCount(0);
+        for (const key of ['z', 'c', 'b']) {
+            await page.keyboard.down(key);
+            await page.waitForTimeout(120);
+            await page.keyboard.up(key);
+        }
+        await expect(ink.locator('i')).toHaveCount(3);
+        expect(await clipCount(page).catch(() => 0)).toBe(0);
+        await ink.getByRole('button', { name: /^Keep/ }).click();
+        await expect.poll(() => clipCount(page)).toBe(1);
+        const [clip] = await flatClips(page);
+        expect(await notesOfClip(page, clip!.id!)).toHaveLength(3);
+        await expect(ink).toHaveCount(0);
+        // Taken back, it is ink again.
+        await focusArrangement(page);
+        await page.keyboard.press('Control+z');
+        await expect.poll(() => clipCount(page)).toBe(0);
+        await expect(ink.locator('i')).toHaveCount(3);
+        expect(errors).toEqual([]);
     });
 });
 
@@ -1039,7 +1067,9 @@ test.describe('W6-E2E §9 — piano roll (core)', () => {
         const roll = page.locator('[data-surface-root="pianoroll"]');
 
         // Turn the magnet off and draw a deliberately off-grid note.
-        await page.getByRole('button', { name: 'Snap to grid' }).click();
+        await focusRoll(page);
+        await page.keyboard.press('Alt+g');
+        await expect(roll.locator('[data-mark="snap"]')).toBeVisible();
         const field = roll.locator('.piano-roll__field').first();
         const box = (await field.boundingBox())!;
         await field.dispatchEvent('dblclick', { bubbles: true, clientX: box.x + 137, clientY: box.y + 41 });
@@ -1161,7 +1191,7 @@ test.describe('W6-E2E §1/§2 — teardown and transactions (core)', () => {
         test.skip(browserName !== 'chromium', 'the touch stream goes through CDP, which only Chromium has');
         await openCorePaperSketch(page);
         await zoomIn(page, 4);
-        await page.getByRole('button', { name: 'Mix', exact: true }).click();
+        await page.getByRole('button', { name: 'Mixer', exact: true }).click();
         const fader = page.locator('.mixer-strip').first().getByRole('slider', { name: /gain/i });
         await expect(fader).toBeVisible();
 
@@ -1193,24 +1223,18 @@ test.describe('W6-E2E §1/§2 — teardown and transactions (core)', () => {
 // ─────────────────────────────────────────────────────────────────────────────
 // W6 extras — the redesign behaviours the orchestrator named that §11's table
 // does not number: the overlay pane, edge auto-scroll, the two view-state
-// handles, the sky band's reserve, the inline roll, and the agent queue.
+// handles, the inline roll, and the agent queue.
 // ─────────────────────────────────────────────────────────────────────────────
 
 /*
- * U11 / HA-13 — the tools that shipped.
- *
- * `X` was a rendered, enabled button in the ruler corner that did nothing when
- * clicked, and `K` was a binding with no behaviour and no button, on BOTH
- * surfaces. These four drive the shipped BUTTONS (not the keys) precisely
- * because "the affordance answered the click" is the thing that was broken, and
- * they assert the §1 law each tool has to obey: one gesture, one Ctrl+Z.
+ * Erase and Knife. On the timeline they are keys, on the piano roll buttons
+ * too. Each obeys the §1 law: one gesture, one Ctrl+Z.
  */
 test.describe('W6-E2E §3 — Erase and Knife (U11) (core)', () => {
-    /** Arm a tool from the Song's own strip, the way a hand does. */
-    async function armSongTool(page: Page, name: 'Erase tool' | 'Knife tool'): Promise<void> {
-        const strip = page.getByRole('group', { name: 'Tool — Song' });
-        await strip.getByRole('button', { name }).click();
-        await expect(strip.getByRole('button', { name })).toHaveAttribute('aria-pressed', 'true');
+    /** The timeline's tools are keys: X erases, K cuts, V is the hand again. */
+    async function armSongTool(page: Page, key: 'x' | 'k'): Promise<void> {
+        await focusArrangement(page);
+        await page.keyboard.press(key);
     }
 
     test('T45 — Erase deletes the clip it is clicked on, in one undo', async ({ page }) => {
@@ -1220,7 +1244,7 @@ test.describe('W6-E2E §3 — Erase and Knife (U11) (core)', () => {
         const count = await clipCount(page);
         const cursor = await historyLength(page);
 
-        await armSongTool(page, 'Erase tool');
+        await armSongTool(page, 'x');
         const point = await clipGrabPoint(page, clips(page).first(), 40);
         await page.mouse.click(point.x, point.y);
 
@@ -1241,9 +1265,9 @@ test.describe('W6-E2E §3 — Erase and Knife (U11) (core)', () => {
         const cursor = await historyLength(page);
 
         const cut = before[0]!;
-        await armSongTool(page, 'Knife tool');
-        const box = (await clips(page).first().boundingBox())!;
-        await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+        await armSongTool(page, 'k');
+        const point = await clipGrabPoint(page, clips(page).first(), 600);
+        await page.mouse.click(point.x, point.y);
 
         await expect.poll(() => clipCount(page)).toBe(count + 1);
         await expect.poll(() => historyLength(page)).toBe(cursor + 1);
@@ -1389,7 +1413,7 @@ test.describe('W6-E2E §3 — Erase and Knife (U11) (core)', () => {
      */
     test('T51 — both playheads mark the same tick, on axes that differ', async ({ page }) => {
         await openCorePaperSketch(page);
-        await zoomIn(page, 4);
+        await zoomIn(page, 2);
         await openInlineRoll(page, clips(page).first());
         const ruler = page.locator('.arrangement-ruler-viewport');
         const rulerBox = (await ruler.boundingBox())!;
@@ -1408,7 +1432,7 @@ test.describe('W6-E2E §3 — Erase and Knife (U11) (core)', () => {
         const songPxPerTick = songMetrics.pxPerTick;
         const lanePxPerTick = axes.markGap / (axes.markStride * songMetrics.ticksPerBar);
         // The premise: the axes really do differ, or this asserts nothing.
-        expect(lanePxPerTick / songPxPerTick).toBeGreaterThan(2);
+        expect(lanePxPerTick / songPxPerTick).toBeGreaterThan(1.5);
 
         const readTicks = () => page.evaluate(() => {
             const px = (element: Element | null) => Number.parseFloat(/translate(?:X|3d)?\(([-\d.]+)px/.exec((element as HTMLElement | null)?.style.transform ?? '')?.[1] ?? 'NaN');
@@ -1420,7 +1444,7 @@ test.describe('W6-E2E §3 — Erase and Knife (U11) (core)', () => {
 
         for (const bar of [0, 4, 9]) {
             const metrics = await fieldMetrics(page);
-            await ruler.click({ position: { x: tickToX(metrics, bar * metrics.ticksPerBar) - rulerBox.x, y: 50 } });
+            await ruler.click({ position: { x: tickToX(metrics, bar * metrics.ticksPerBar) - rulerBox.x, y: rulerBox.height - 4 } });
             await page.waitForTimeout(150);
             const pixels = await readTicks();
             expect(Number.isNaN(pixels.song), `bar ${bar}: the Song draws a playhead`).toBe(false);
@@ -1446,13 +1470,13 @@ test.describe('W6-E2E §3 — Erase and Knife (U11) (core)', () => {
                 .filter((label) => label.startsWith('Tool'));
         });
 
-        expect(await strips()).toEqual(['Tool — Song']);
+        expect(await strips(), 'the timeline has its tools on keys').toEqual([]);
 
         await openInlineRoll(page, clips(page).first());
-        expect(await strips(), 'the inline lane adds no second strip').toEqual(['Tool — Song']);
+        expect(await strips(), 'the inline lane adds no strip').toEqual([]);
 
         await openRollSurface(page, clips(page).first());
-        expect(await strips(), "the roll surface's corner drops the Song's").toEqual(['Tool — piano roll']);
+        expect(await strips()).toEqual(['Tool — piano roll']);
     });
 });
 
@@ -1564,38 +1588,15 @@ test.describe('W6-E2E extras — redesign behaviours (core)', () => {
         expect(await historyLength(page), 'zoom, lane height and header width are never verbs').toBe(cursor);
     });
 
-    test('X4 — the sky band never occludes the armed edit mode at 1024 or 900', async ({ page }) => {
+    test('X4 — the transport stands centred above the timeline and covers nothing of it, at any width', async ({ page }) => {
         await openCorePaperSketch(page);
         for (const width of [1280, 1024, 900]) {
             await page.setViewportSize({ width, height: 820 });
             await settleField(page);
-            const measured = await page.evaluate(() => {
-                const box = (element: Element | null) => {
-                    if (!element) return null;
-                    const rect = element.getBoundingClientRect();
-                    return { left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom };
-                };
-                const area = (a: ReturnType<typeof box>, b: ReturnType<typeof box>) => (a && b
-                    ? Math.max(0, Math.min(a.right, b.right) - Math.max(a.left, b.left)) * Math.max(0, Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top))
-                    : 0);
-                const pill = box(document.querySelector('.oj-transport'));
-                const armed = document.querySelector<HTMLElement>('.arrangement-edit-mode button[aria-pressed="true"]');
-                const armedBox = box(armed);
-                const topmost = armedBox
-                    ? document.elementFromPoint((armedBox.left + armedBox.right) / 2, (armedBox.top + armedBox.bottom) / 2)
-                    : null;
-                const utility = document.querySelector('.arrangement-sky__utility');
-                return {
-                    label: armed?.textContent ?? null,
-                    overlap: Math.round(area(pill, armedBox)),
-                    topmostIsArmed: !!(armed && topmost && (armed === topmost || armed.contains(topmost))),
-                    utilityClipped: utility ? utility.scrollWidth > utility.clientWidth + 1 : null,
-                };
-            });
-            expect(measured.label, `an armed edit mode must be readable at ${width}px`).toBeTruthy();
-            expect(measured.overlap, `the pill must not overlap the armed mode at ${width}px`).toBe(0);
-            expect(measured.topmostIsArmed, `the armed mode must be the topmost element at ${width}px`).toBe(true);
-            expect(measured.utilityClipped, `the utility cluster must not be clipped at ${width}px`).toBe(false);
+            const pill = (await page.locator('.oj-transport').boundingBox())!;
+            const dock = (await page.locator('.arrangement-surface').boundingBox())!;
+            expect(Math.abs(pill.x + pill.width / 2 - width / 2), `centred at ${width}px`).toBeLessThanOrEqual(1);
+            expect(pill.y + pill.height, `clear of the ruler at ${width}px`).toBeLessThanOrEqual(dock.y);
         }
     });
 

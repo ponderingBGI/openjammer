@@ -8,40 +8,13 @@
  * right now). Nothing here glows: the New DNA reserves glow for live-signal
  * carriers, and a position marker is not one (spec D15).
  *
- * Layout, top to bottom:  sky band 56 · ruler stack 64 · ruled field · mixer 188.
+ * Layout, top to bottom: the ruler, the ruled field, the mixer when it is open.
  * The scroller owns both axes; the ruler is sticky-top and the header column is
- * sticky-left INSIDE it, so the browser does the pixel-locking and no rAF
- * translateX compensation can shear them apart.
+ * sticky-left INSIDE it, so the browser keeps them locked to the clips.
  */
 
 :root {
-    --arrangement-sky-height: 56px;
     --arrangement-mixer-height: 188px;
-
-    /*
-     * The pill's own width, PUBLISHED BY THE PILL (`TransportPillHost`, one
-     * `ResizeObserver`, written on `document.documentElement` only when the
-     * number actually changes). The 428px here is the measured full-zone width
-     * and it is a fallback, not the source of truth: it is what the reserve is
-     * worth for the frame between first paint and first measurement, and what
-     * it is worth in a jsdom render with no layout.
-     *
-     * It is declared rather than left to the `var()` fallback because this
-     * directory is gated against undeclared custom properties, and because a
-     * reserve that silently collapsed to nothing if the host ever stopped
-     * publishing would bring M3 back with every test still green.
-     */
-    --oj-transport-pill-width: 428px;
-    /*
-     * The centre lane the floating transport pill occupies, reserved on BOTH
-     * sides. The pill is `position: fixed; left: 50%` — it is centred on the
-     * WINDOW, not on any column — so the only construction that can promise it
-     * never covers a control is a symmetric one, and the only one that can KEEP
-     * that promise is one derived from the pill's real width plus a 4px
-     * shoulder. The old literal 432 was a copy of a measurement: add a zone to
-     * the pill and it went stale with every gate still passing (W4-TBb §12.2).
-     */
-    --arrangement-sky-pill-reserve: calc(var(--oj-transport-pill-width, 428px) + 4px);
 }
 
 .arrangement-surface {
@@ -79,138 +52,21 @@
     to { opacity: 1; transform: scale(1); }
 }
 
-/* ── Sky band ────────────────────────────────────────────────────────────────
- * Identity left, the ONE transport pill floating over the middle, the surface's
- * own utilities right. Undo/redo are deliberately absent: they are document-
- * scoped and already live in the topbar 46px above this line, and a second copy
- * of a control is exactly what "extend, don't fork" forbids.
- */
-
-/*
- * THREE SLOTS, and the middle one is the pill's. A one-sided reserve (a
- * flex gap that only protected the song name) let the right-flushed utility
- * cluster slide under the centred pill at ≤1024px, so at 1024 the armed
- * `Slide` was behind the pill's keycap and at 900 the zoom chip was gone —
- * "which edit mode is armed" is exactly the thing a performer must be able to
- * read without clicking (W4-TB-REVIEW M3). A symmetric grid states the rule
- * geometrically instead of hoping: the cluster CANNOT enter the centre lane.
- */
-.arrangement-sky {
-    position: relative;
-    z-index: 6;
-    flex: 0 0 var(--arrangement-sky-height);
-    height: var(--arrangement-sky-height);
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) var(--arrangement-sky-pill-reserve) minmax(0, 1fr);
-    align-items: center;
-    padding: 0 14px;
-    background: var(--timeline-bg);
-}
-
-.arrangement-sky__identity {
+/* What went wrong, over the corner of the field, only while it is so. */
+.arrangement-notices {
+    position: absolute;
+    top: calc(var(--arrangement-ruler-height) + 8px);
+    right: 12px;
+    z-index: 21;
     display: flex;
-    align-items: baseline;
-    gap: 10px;
-    min-width: 0;
-    padding-right: var(--space-md);
-}
-
-.arrangement-sky__name {
-    min-width: 0;
-    overflow: hidden;
-    color: var(--text-primary);
-    font: 600 var(--text-lg)/1 var(--font-sans);
-    text-overflow: ellipsis;
-    white-space: nowrap;
-}
-
-.arrangement-sky__hint {
-    display: inline-flex;
-    align-items: center;
+    flex-direction: column;
+    align-items: flex-end;
     gap: 6px;
-    flex: none;
-    color: var(--text-muted);
-    font: 500 var(--text-sm)/1 var(--font-sans);
+    max-width: min(46ch, 60%);
 }
-
-/*
- * The cluster WRAPS rather than overflows. Below ~1177px its column is narrower
- * than its controls, and the honest degradation is a second row inside the same
- * 56px band — every arrangement utility stays on the surface where the hand can
- * reach it mid-take. An overflow `⋯` would have hidden the tail behind a click,
- * which is the same failure M3 names, only slower.
- *
- * Two rows only fit COMPACTED (24 + 3 + 24 = 51px), which is why the compaction
- * media query below is 1180px and not 1024px — see the note there.
- */
-.arrangement-sky__utility {
-    display: flex;
-    align-items: center;
-    align-content: center;
-    justify-content: flex-end;
-    flex-wrap: wrap;
-    gap: 4px 6px;
-    min-width: 0;
-    padding-left: var(--space-md);
-}
-
-/* The pill's lane. Empty on purpose — the grid column IS the reserve. */
-.arrangement-sky__gap { min-width: 0; }
-
-.arrangement-sky__utility .oj-btn { height: 30px; min-height: 30px; padding: 0 11px; font-size: var(--text-sm); }
-.arrangement-sky__utility .oj-value-scrubber__value { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
-.arrangement-zoom-scrubber .oj-value-scrubber__value { min-width: 62px; font-size: var(--text-sm); text-align: center; }
-
-/*
- * Errors are a chip in the utility cluster, never a modal and never a banner
- * that shoves the ruler down (spec 8.3). Tinted TEXT only — a red fill up here
- * would be louder than the music.
- *
- * AND IT NEVER TAKES A ROW OF ITS OWN. `flex: 1 1 0` gives the chip a flex BASE
- * of zero, so it can never be the item that pushes the cluster onto a second
- * row — it takes whatever slack the controls leave and ellipsises inside it.
- * The alternative, `flex: 0 1 auto`, sizes from content and wraps before it
- * shrinks (wrapping is decided before shrinking), which is what put a 291px
- * sentence on a row of its own: measured 57px of cluster in a 56px band from
- * 1190 to ~1350 and 64px from ~1350 to ~1880, i.e. the full sentence only ever
- * fitted on a 1885px-wide window. The 27px floor is the glyph plus its padding,
- * so the warning can be squeezed but never vanish — a failure with no marker is
- * worse than a failure with no sentence.
- */
-.arrangement-sky__alert { position: relative; flex: 1 1 0; min-width: 27px; max-width: 34ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.arrangement-notices__chip { max-width: 100%; white-space: normal; box-shadow: var(--shadow-overlay); }
 
 .arrangement-record-live { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; }
-
-/*
- * Slide / Ripple. A two-state segmented control in the New DNA's shape (inset
- * pill, the selected segment RISES onto the surface) but built from plain
- * buttons, because the whole surface's edit mode is a mode switch, not a tab
- * strip, and the shipped e2e names it by button role.
- */
-.arrangement-edit-mode {
-    display: inline-flex;
-    gap: 2px;
-    padding: 3px;
-    border-radius: var(--radius-md);
-    background: var(--bg-tertiary);
-}
-.arrangement-edit-mode button {
-    min-height: 24px;
-    padding: 0 10px;
-    border: 0;
-    border-radius: var(--radius-sm);
-    background: transparent;
-    color: var(--text-secondary);
-    font: 600 var(--text-sm)/1 var(--font-sans);
-    transition: color var(--motion-fast), background var(--motion-fast);
-}
-.arrangement-edit-mode button:hover { color: var(--text-primary); }
-.arrangement-edit-mode button[aria-pressed="true"] {
-    background: var(--bg-node);
-    color: var(--text-primary);
-    box-shadow: var(--shadow-raised);
-}
-.arrangement-edit-mode button:focus-visible { outline: none; box-shadow: var(--focus-ring); }
 
 /* ── Scroller ───────────────────────────────────────────────────────────────── */
 
@@ -258,7 +114,7 @@
  */
 .arrangement-field-overlay {
     position: absolute;
-    top: calc(var(--arrangement-sky-height) + var(--arrangement-ruler-height));
+    top: var(--arrangement-ruler-height);
     z-index: 10;
     overflow: hidden;
     pointer-events: none;
@@ -273,15 +129,11 @@
 }
 .arrangement-field-overlay__origin { will-change: transform; }
 .arrangement-field-overlay__surface {
-    top: calc(-1 * (var(--arrangement-sky-height) + var(--arrangement-ruler-height)));
-    left: calc(-1 * var(--arrangement-header-width, 200px));
+    top: calc(-1 * var(--arrangement-ruler-height));
+    left: calc(-1 * var(--arrangement-header-width, 148px));
 }
 
-/* ── Ruler stack ─────────────────────────────────────────────────────────────
- * Three rows in one 64px band (geometry lives in gestureHandles.css, which is
- * the single place the 64 is written down): sections & marks, loop/punch
- * braces, bars. Closed by one hairline, never a 2px ink rule.
- */
+/* ── The ruler ─────────────────────────────────────────────────────────────── */
 
 .arrangement-ruler-shell {
     position: sticky;
@@ -293,12 +145,7 @@
     box-sizing: border-box;
     background: var(--timeline-chrome-bg);
 }
-/*
- * The closing hairline is DRAWN, not a border. A `border-bottom` sits inside the
- * 64px box, which left the 28px bars row one pixel taller than the viewport that
- * clips it — the 2px overflow TA2d measured. The ruler's baseline belongs on top
- * of the last pixel of the tick ladder anyway.
- */
+/* Drawn over the last pixel of the ticks; a border would make the ruler a pixel taller than its place. */
 .arrangement-ruler-shell::after {
     content: '';
     position: absolute;
@@ -313,81 +160,59 @@
     position: relative;
     z-index: 2;
     display: flex;
-    flex-direction: column;
-    justify-content: center;
-    gap: 5px;
-    padding: 4px 8px 4px 12px;
-    border-right: 1px solid var(--border-strong);
+    align-items: center;
+    justify-content: flex-end;
+    gap: 2px;
+    padding: 0 6px;
+    border-right: 1px solid var(--border-subtle);
     background: var(--timeline-chrome-bg);
 }
-.arrangement-corner__row { display: flex; align-items: center; gap: 6px; min-width: 0; }
-/* The roll's corner is only as wide as its key bed, so it stacks and centres. */
-.arrangement-corner--roll { padding-inline: 6px; }
-.arrangement-corner--roll .arrangement-corner__row { justify-content: center; }
-.arrangement-corner--roll .arrangement-grid-chip { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
-
-/* Grid unit: an exact value, so it is mono on an inset chip. */
-.arrangement-grid-chip {
-    flex: none;
-    height: 22px;
-    padding: 0 7px;
-    border: 0;
-    border-radius: var(--radius-sm);
-    background: var(--bg-tertiary);
-    color: var(--text-secondary);
-    font: 500 var(--text-xs)/22px var(--font-mono);
-    font-variant-numeric: tabular-nums;
-    transition: background var(--motion-fast), color var(--motion-fast);
-}
-.arrangement-grid-chip:hover { background: color-mix(in oklab, var(--text-primary) 8%, var(--bg-tertiary)); color: var(--text-primary); }
-.arrangement-grid-chip:focus-visible { outline: none; box-shadow: var(--focus-ring); }
-
-.arrangement-magnet,
-.arrangement-follow {
-    flex: none;
-    width: 22px;
-    height: 22px;
+.arrangement-corner__button {
     display: grid;
     place-items: center;
+    width: 24px;
+    height: 24px;
     padding: 0;
     border: 0;
     border-radius: var(--radius-sm);
     background: transparent;
     color: var(--text-muted);
-    font: 700 var(--text-sm)/1 var(--font-sans);
     transition: background var(--motion-fast), color var(--motion-fast);
 }
-.arrangement-magnet:hover,
-.arrangement-follow:hover { background: var(--bg-tertiary); color: var(--text-primary); }
-.arrangement-magnet[aria-pressed="true"],
-.arrangement-follow[aria-pressed="true"] { background: var(--bg-tertiary); color: var(--accent-ink); }
-.arrangement-magnet:focus-visible,
-.arrangement-follow:focus-visible { outline: none; box-shadow: var(--focus-ring); }
+.arrangement-corner__button:hover { background: var(--bg-tertiary); color: var(--text-primary); }
+.arrangement-corner__button[aria-pressed="true"] { background: var(--bg-tertiary); color: var(--accent-ink); }
+.arrangement-corner__button:focus-visible { outline: none; box-shadow: var(--focus-ring); }
 
-/* V · B · X — the tool strip, one inset pill, the armed tool rises. */
-.arrangement-tool {
-    display: inline-flex;
-    gap: 2px;
-    padding: 2px;
-    border-radius: var(--radius-md);
-    background: var(--bg-tertiary);
-}
-.arrangement-tool button {
-    width: 26px;
-    height: 22px;
-    padding: 0;
+/* What the hand would do differently now, while it is so (`HandMarks.tsx`). */
+.arrangement-marks { flex: 1; display: flex; align-items: center; gap: 2px; min-width: 0; }
+.arrangement-marks button {
+    display: grid;
+    place-items: center;
+    min-width: 22px;
+    height: 20px;
+    padding: 0 4px;
     border: 0;
     border-radius: var(--radius-sm);
-    background: transparent;
-    color: var(--text-secondary);
-    font: 600 var(--text-sm)/1 var(--font-sans);
-    transition: color var(--motion-fast), background var(--motion-fast);
+    background: color-mix(in oklab, var(--accent-primary) 16%, transparent);
+    color: var(--accent-ink);
+    font-family: var(--font-mono);
+    font-size: var(--text-xs);
+    white-space: nowrap;
+    cursor: pointer;
+    animation: arrangement-mark-in 180ms cubic-bezier(.2, 1.4, .4, 1) both;
 }
-.arrangement-tool button:hover { color: var(--text-primary); }
-.arrangement-tool button[aria-pressed="true"] { background: var(--bg-node); color: var(--text-primary); box-shadow: var(--shadow-raised); }
-.arrangement-tool button:focus-visible { outline: none; box-shadow: var(--focus-ring); }
+.arrangement-marks button:hover { background: color-mix(in oklab, var(--accent-primary) 28%, transparent); }
+.arrangement-marks button:focus-visible { outline: none; box-shadow: var(--focus-ring); }
+@keyframes arrangement-mark-in { from { opacity: 0; transform: scale(.6); } to { opacity: 1; transform: none; } }
 
-.arrangement-ruler-viewport { position: relative; overflow: hidden; cursor: pointer; }
+/* The pointer over a lane is the tool that is held. */
+.arrangement-surface[data-tool="draw"] .arrangement-lanes { cursor: copy; }
+.arrangement-surface[data-tool="erase"] .arrangement-clip { cursor: crosshair; }
+.arrangement-surface[data-tool="knife"] .arrangement-clip { cursor: col-resize; }
+
+/* A few pixels more on the left, so the playhead's cap is whole at bar 1. */
+.arrangement-ruler-viewport { position: relative; z-index: 3; clip-path: inset(0 0 0 -6px); cursor: default; }
+.arrangement-ruler-viewport.is-zooming { cursor: zoom-in; }
 .arrangement-ruler-content { position: relative; will-change: transform; }
 
 /*
@@ -450,35 +275,29 @@ input.arrangement-section-chip { min-width: 60px; background: var(--bg-node); co
 .arrangement-section-chip--mark:hover { background: var(--bg-tertiary); border-color: var(--border-strong); }
 .arrangement-section-chip--mark.is-selected::before { border-top-color: var(--timeline-selection); }
 
-/* Bar numbers: mono, muted, tabular — an exact value read at a glance. */
-/*
- * Bar numbers, one step up from the ruler's own 9.5px so the bars row reads
- * first. The FACE is named here rather than inherited: `TimeRuler.css` already
- * sets `--font-mono`, but a rule that changes the size without restating the
- * face is exactly the shape that lets a later edit turn a numeric run into an
- * 11px sans one without anything noticing.
- */
-.arrangement-bars-row .oj-time-ruler { color: var(--text-muted); font-family: var(--font-mono); font-size: var(--text-xs); }
-
-/*
- * The loop bracket glyphs that ride above the wash. Hairline weight, accent
- * colour, and pointer-transparent so the sections row keeps its double-click.
- */
-.arrangement-loop-bracket {
-    display: flex;
-    justify-content: space-between;
-    color: var(--accent-primary);
-    font: 500 var(--text-md)/22px var(--font-mono);
-    opacity: .55;
-    pointer-events: none;
+/* A bar's number stands beside its line, which runs on into the grid. */
+.arrangement-bars-row .oj-time-ruler {
+    --oj-ruler-floor: 0px;
+    color: var(--text-muted);
+    font: 500 var(--text-xs)/1 var(--font-mono);
 }
+.arrangement-bars-row .oj-time-ruler__mark.is-bar { bottom: 0; height: 18px; padding-left: 6px; line-height: 14px; }
+.arrangement-bars-row .oj-time-ruler__mark.is-bar::before { top: 0; height: 100%; }
+.arrangement-bars-row .oj-time-ruler__mark.is-beat { height: 7px; --oj-ruler-tick: var(--timeline-grid-bar); }
+.arrangement-bars-row .oj-time-ruler__mark.is-sub { height: 4px; --oj-ruler-tick: var(--timeline-grid-beat); }
 
 /* ── The ruled field ────────────────────────────────────────────────────────── */
 
-.arrangement-field-ground { position: absolute; top: var(--arrangement-ruler-height); z-index: 1; background: var(--timeline-lane-bg); pointer-events: none; }
-/* Past the song's end: the honest edge of the piece. */
-.arrangement-song-end { position: absolute; top: var(--arrangement-ruler-height); z-index: 1; background: var(--timeline-lane-alt-bg); pointer-events: none; }
-.arrangement-grid-anchor { position: absolute; top: var(--arrangement-ruler-height); z-index: 2; pointer-events: none; }
+/* The grid goes on under the tracks and fades out, as paper that is free. */
+.arrangement-grid-anchor {
+    /* Where the last lane ends; the surface writes it. */
+    --lanes-end: 0px;
+    position: absolute;
+    top: var(--arrangement-ruler-height);
+    z-index: 2;
+    pointer-events: none;
+    mask-image: linear-gradient(to bottom, currentcolor var(--lanes-end), color-mix(in srgb, currentcolor 45%, transparent) var(--lanes-end), transparent 100%);
+}
 .arrangement-grid-layer { display: block; }
 .arrangement-lanes { position: relative; z-index: 3; }
 
@@ -486,12 +305,12 @@ input.arrangement-section-chip { min-width: 60px; background: var(--bg-node); co
     --track-tint: var(--accent-secondary);
     display: grid;
     border-bottom: 1px solid var(--timeline-lane-divider);
+    /* See-through: the grid is one, under it and past the last track. */
+    background: color-mix(in oklab, var(--timeline-lane-bg) 70%, transparent);
     content-visibility: auto;
     contain-intrinsic-size: auto 72px;
 }
 .arrangement-track.has-automation { contain-intrinsic-size: auto 168px; }
-/* Alternate lane tint at 40% — enough to count rows, quiet enough to ignore. */
-.arrangement-track.is-odd .arrangement-lane { background: color-mix(in oklab, var(--timeline-lane-alt-bg) 40%, transparent); }
 /* Soloed elsewhere: this lane is not the one you are hearing. */
 .arrangement-track.is-dimmed .arrangement-lane,
 .arrangement-track.is-dimmed .arrangement-track__header { opacity: .55; }
@@ -500,123 +319,71 @@ input.arrangement-section-chip { min-width: 60px; background: var(--bg-node); co
     position: sticky;
     left: 0;
     z-index: 5;
-    display: grid;
-    grid-template-rows: 26px 3px 24px;
-    align-content: center;
-    gap: 2px;
-    padding: 3px 8px 3px 14px;
+    padding: 0 8px 0 18px;
     overflow: hidden;
-    border-right: 1px solid var(--border-strong);
+    border-right: 1px solid var(--border-subtle);
     background: var(--timeline-chrome-bg);
+    cursor: grab;
 }
-.arrangement-track.is-selected .arrangement-track__header { background: color-mix(in oklab, var(--accent-primary) 6%, var(--timeline-chrome-bg)); }
-.arrangement-track.has-lane-menu .arrangement-track__header { grid-template-rows: 26px 3px 24px 1fr; align-content: start; }
+.arrangement-track__header.is-blank { cursor: default; }
+.arrangement-track.is-selected .arrangement-track__header { background: color-mix(in oklab, var(--accent-primary) 7%, var(--timeline-chrome-bg)); }
+
+/* Carried up or down, it is off the page; the others make room. */
+.arrangement-lanes.is-sorting .arrangement-track { transition: transform var(--motion-fast); }
+.arrangement-lanes .arrangement-track.is-carried { z-index: 6; transition: none; box-shadow: var(--shadow-overlay); }
+.arrangement-track.is-carried .arrangement-track__header { cursor: grabbing; }
 
 /*
- * The colour stripe is the ONE sanctioned vertical bar on this surface: it is
- * the track's identity, the same colour the clip carries on its left edge, not
- * decoration. Selected widens it to 6px and takes the accent, so "which track
- * am I on" is answerable from the far side of a stage.
+ * The strip is the track's colour, the same one its clips carry, and the sound
+ * of the track rises in it. Under the pointer it opens a little, to be pressed
+ * for another colour.
  */
-.arrangement-track__stripe { position: absolute; inset: 0 auto 0 0; width: 4px; background: var(--track-tint); transition: width var(--motion-fast); }
-.arrangement-track.is-selected .arrangement-track__stripe { width: 6px; background: var(--accent-primary); }
-
-.arrangement-track__top,
-.arrangement-track__controls { display: flex; align-items: center; gap: 4px; min-width: 0; }
-.arrangement-track__grab { width: 12px; padding: 0; border: 0; background: transparent; color: var(--text-muted); opacity: .5; cursor: grab; transition: opacity var(--motion-fast); }
-.arrangement-track__grab:hover { opacity: 1; }
-.arrangement-track__grab:focus-visible { outline: none; box-shadow: var(--focus-ring); }
-.arrangement-track__name { flex: 1; min-width: 0; overflow: hidden; color: var(--text-primary); font: 600 var(--text-md)/26px var(--font-sans); text-overflow: ellipsis; white-space: nowrap; cursor: text; }
-.arrangement-track__rename {
-    flex: 1;
-    min-width: 0;
-    height: 22px;
-    padding: 0 6px;
-    border: 1px solid var(--border-strong);
-    border-radius: var(--radius-sm);
-    background: var(--bg-node);
-    color: var(--text-primary);
-    font: 600 var(--text-md)/1 var(--font-sans);
+.arrangement-track__stripe {
+    position: absolute;
+    inset: 0 auto 0 0;
+    width: 5px;
+    overflow: hidden;
+    background: color-mix(in oklab, var(--track-tint) 45%, var(--timeline-chrome-bg));
+    transition: width var(--motion-fast);
 }
-.arrangement-track__rename:focus { outline: none; border-color: var(--accent-primary); box-shadow: var(--focus-ring); }
-
-/*
- * The swatch. A native colour input is the only picker that reaches the OS
- * palette, so it stays — but it is dressed as a swatch chip rather than the
- * browser's grey button, and its size matches the M/S/R row it sits beside.
- */
-.arrangement-track__swatch {
-    position: relative;
-    flex: none;
-    width: 14px;
-    height: 14px;
-    border-radius: 4px;
+.arrangement-track__header:not(.is-blank) .arrangement-track__stripe:is(:hover, :focus-within) { width: 12px; }
+.arrangement-track__stripe:has(input:focus-visible) { box-shadow: var(--focus-ring); }
+.arrangement-track__level {
+    position: absolute;
+    inset: 0;
     background: var(--track-tint);
-    box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--text-primary) 22%, transparent);
-    cursor: pointer;
-}
-/*
- * The native colour input is the only picker that reaches the OS palette, so it
- * stays — invisible, on top of a swatch that shows the track's EFFECTIVE tint.
- * The browser's own swatch shows the input's `value`, which is a fallback hex
- * whenever the track has no explicit colour: it would claim the lane is blue
- * while its stripe and its clips are orange.
- */
-.arrangement-track__swatch input { position: absolute; inset: 0; width: 100%; height: 100%; padding: 0; border: 0; opacity: 0; cursor: pointer; }
-.arrangement-track__swatch:has(input:focus-visible) { box-shadow: var(--focus-ring); }
-
-/*
- * The LEVEL BEAD — the only animated element in the field region (spec D14).
- * "Sound is visible" is answered once, at one stationary, pixel-cheap place, so
- * the field never has to repaint at 60fps to tell you which track is singing.
- */
-.arrangement-track__level-bead {
-    display: block;
-    width: 100%;
-    height: 3px;
-    border-radius: var(--radius-pill);
-    /*
-     * `--success-ink`, not `--accent-success`: the bead is a 3px non-text
-     * graphical object, so WCAG 1.4.11's 3:1 applies, and the raw accent sits at
-     * 2.97:1 on the header in light. The ink pair is exactly the token this
-     * system minted for "this state colour has to be legible".
-     */
-    background: var(--success-ink);
-    transform: scaleX(0);
-    transform-origin: left center;
+    transform: scaleY(0);
+    transform-origin: center bottom;
     transition: transform 60ms linear;
 }
+.arrangement-track__stripe input { position: absolute; inset: 0; width: 100%; height: 100%; padding: 0; border: 0; opacity: 0; cursor: pointer; }
 
-.arrangement-instrument-chip { min-width: 0; max-width: 104px; height: 20px; display: inline-flex; align-items: center; overflow: hidden; border-radius: var(--radius-sm); background: var(--bg-tertiary); }
-.arrangement-instrument-chip button { height: 20px; padding: 0; border: 0; background: transparent; color: var(--text-secondary); font: 500 var(--text-sm)/20px var(--font-sans); transition: color var(--motion-fast); }
-.arrangement-instrument-chip button:hover { color: var(--text-primary); }
-.arrangement-instrument-chip button:focus-visible { outline: none; box-shadow: var(--focus-ring); }
-.arrangement-instrument-chip__name { min-width: 0; flex: 1; padding-inline: 6px !important; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-/*
- * The swap affordance is a GLYPH (a chevron), not a text run — so it takes the
- * micro mono voice at a size that is actually on the scale. It was `10px
- * !important`, which is off the type scale entirely and needed the `!important`
- * only because it was fighting the button rule above it.
- */
-.arrangement-instrument-chip__swap { flex: 0 0 15px; font: 500 var(--text-xs)/1 var(--font-mono) !important; }
+/* At rest a name in the middle; it steps up when what it carries shows below it. */
+.arrangement-track__name,
+.arrangement-track__rename { position: absolute; top: calc(min(100%, 72px) / 2 - 12px); right: 8px; left: 18px; height: 24px; transition: transform var(--motion-fast); }
+.arrangement-track__name { overflow: hidden; color: var(--text-primary); font: 600 var(--text-md)/24px var(--font-sans); text-overflow: ellipsis; white-space: nowrap; }
+.arrangement-track__rename { width: auto; min-width: 0; padding: 0 6px; border: 1px solid var(--accent-primary); border-radius: var(--radius-sm); background: var(--bg-node); color: var(--text-primary); font: 600 var(--text-md)/1 var(--font-sans); }
+.arrangement-track__rename:focus { outline: none; box-shadow: var(--focus-ring); }
+.arrangement-track__controls { position: absolute; top: calc(min(100%, 72px) / 2 + 2px); left: 16px; display: flex; align-items: center; gap: 3px; }
+.arrangement-track__controls > * { opacity: 0; transition: opacity var(--motion-fast); }
+.arrangement-track__controls > [aria-pressed="true"],
+.arrangement-track__header:is(:hover, :focus-within) .arrangement-track__controls > *,
+.arrangement-track.is-selected .arrangement-track__controls > * { opacity: 1; }
+.arrangement-track__header:is(:hover, :focus-within) .arrangement-track__name,
+.arrangement-track.is-selected .arrangement-track__name,
+.arrangement-track__header:has(.arrangement-track__controls > [aria-pressed="true"]) :is(.arrangement-track__name, .arrangement-track__rename) { transform: translateY(-13px); }
+.arrangement-track__header.is-blank .arrangement-track__name { transform: none; }
+/* A low lane has one line: the controls take the place of the name's end. */
+.arrangement-track__header.is-short .arrangement-track__name { transform: none; top: calc(50% - 12px); }
+.arrangement-track__header.is-short .arrangement-track__controls { top: calc(50% - 12px); right: 4px; left: auto; background: var(--timeline-chrome-bg); }
 
-/*
- * AN UNBOUND TRACK. Its `ref` names nothing in the song graph, so it will make
- * no sound whatever you do to it — and until this existed the only thing that
- * said so was a console line, while the header showed the raw ref as if it were
- * an instrument (FH-1 F11 / UX-INV Q2 cause 2).
- *
- * It is a STATE, not a name, so it takes the whole controls row — mute, solo and
- * automation are hidden while there is no voice for them to act on, which is
- * both honest and what gives these words room inside a 200px header at the type
- * floor (13px; the micro voice is mono-only). `--warning-ink`, not the raw
- * warning fill: this is text, and 4.5:1 is not optional on it.
- */
-.arrangement-track__controls.is-unbound .arrangement-instrument-chip { max-width: none; flex: 1 1 auto; background: color-mix(in oklab, var(--accent-warning) 14%, var(--bg-tertiary)); }
-.arrangement-track__controls.is-unbound .arrangement-instrument-chip button { color: var(--warning-ink); }
-.arrangement-track__controls.is-unbound .arrangement-instrument-chip button:hover { color: var(--warning-ink); text-decoration: underline; }
+/* It plays nothing until it has an instrument, and says so in the place of the controls. */
+.arrangement-track__unbound { height: 22px; padding: 0 8px; border: 0; border-radius: var(--radius-sm); background: color-mix(in oklab, var(--accent-warning) 16%, var(--bg-node)); color: var(--warning-ink); font: 600 var(--text-sm)/1 var(--font-sans); }
+.arrangement-track__unbound:hover { text-decoration: underline; }
+.arrangement-track__unbound:focus-visible { outline: none; box-shadow: var(--focus-ring); }
 
-.arrangement-track__lane-menu { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-content: start; align-items: center; gap: 4px; min-width: 0; padding-top: 5px; color: var(--text-muted); font: 500 var(--text-sm)/1 var(--font-sans); }
+/* What an open note editor adds, below the name and the controls. */
+.arrangement-track__lane-menu { position: absolute; top: 74px; right: 8px; left: 16px; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: center; gap: 4px; color: var(--text-muted); font: 500 var(--text-sm)/1 var(--font-sans); }
 .arrangement-track__lane-menu > span:first-child { grid-column: 1 / -1; }
 .arrangement-track__lane-menu button { height: 20px; padding: 0 6px; border: 0; border-radius: var(--radius-sm); background: var(--bg-tertiary); color: var(--text-secondary); font: 600 var(--text-sm)/1 var(--font-sans); transition: background var(--motion-fast), color var(--motion-fast); }
 .arrangement-track__lane-menu button:hover { color: var(--text-primary); }
@@ -636,6 +403,9 @@ input.arrangement-section-chip { min-width: 60px; background: var(--bg-node); co
     overflow: hidden;
     background: transparent;
 }
+/* An open roll has its own axis and scrolls itself, so it stays in view while the song goes by above it. */
+.arrangement-lane.has-piano-roll { overflow: visible; }
+.arrangement-lane > .piano-roll--inline { position: sticky; left: var(--arrangement-header-width); width: var(--arrangement-field-width); }
 /* Recording: a dashed danger ghost grows in the lane while the take runs. */
 .arrangement-record-ghost { position: absolute; z-index: 3; top: 4px; min-width: 1px; overflow: hidden; border: 1.5px dashed var(--accent-danger); border-radius: var(--radius-sm); background: color-mix(in oklab, var(--accent-danger) 7%, transparent); pointer-events: none; }
 /*
@@ -692,7 +462,8 @@ input.arrangement-section-chip { min-width: 60px; background: var(--bg-node); co
 .arrangement-clip.is-locked:hover { cursor: not-allowed; }
 /* The plugin that plays this track stopped: warn border + a ⚠ in the name bar. */
 .arrangement-clip.is-faulted { border-color: var(--accent-warning); border-width: 1.5px; }
-.arrangement-clip.is-dragging { opacity: .35; box-shadow: none; }
+.arrangement-clip.is-dragging { opacity: .35; box-shadow: none; cursor: grabbing; }
+.arrangement-clip.is-trimming { cursor: ew-resize; }
 
 .arrangement-clip__name {
     position: absolute;
@@ -716,11 +487,19 @@ input.arrangement-section-chip { min-width: 60px; background: var(--bg-node); co
 .arrangement-clip__fault { flex: none; margin-right: 5px; color: var(--warning-ink); font-family: var(--font-mono); font-size: var(--text-xs); }
 .arrangement-clip__canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
 .arrangement-clip__waveform { position: absolute; left: 0; bottom: 0; }
-/* Trim grips: a 6px square on the edge you are about to move. */
-.arrangement-clip__handle { position: absolute; z-index: 4; top: 50%; width: 5px; height: 14px; border-radius: 2px; background: var(--timeline-selection); transform: translateY(-50%); pointer-events: none; }
-.arrangement-clip__handle.is-left { left: 1px; }
-.arrangement-clip__handle.is-right { right: 1px; }
-.arrangement-clip__take { position: absolute; z-index: 5; right: 4px; bottom: 4px; min-width: 20px; height: 16px; padding: 0 5px; border-radius: var(--radius-pill); background: var(--bg-tertiary); color: var(--text-secondary); font: 500 var(--text-xs)/16px var(--font-mono); text-align: center; }
+/* The edges pull: the hand sees it before it presses, chosen or not. */
+.arrangement-clip__edge { position: absolute; z-index: 4; top: 0; bottom: 0; cursor: ew-resize; }
+.arrangement-clip__edge.is-left { left: 0; }
+.arrangement-clip__edge.is-right { right: 0; }
+.arrangement-clip__edge::after { position: absolute; top: 50%; width: 4px; height: 16px; border-radius: 2px; background: var(--timeline-selection); opacity: 0; transform: translateY(-50%) scaleY(.5); transition: opacity var(--motion-fast), transform var(--motion-spring); content: ''; }
+.arrangement-clip__edge.is-left::after { left: 1px; }
+.arrangement-clip__edge.is-right::after { right: 1px; }
+.arrangement-clip.is-selected > .arrangement-clip__edge::after,
+.arrangement-clip.is-trimming > .arrangement-clip__edge::after,
+.arrangement-clip__edge:hover::after { opacity: 1; transform: translateY(-50%); }
+.arrangement-surface[data-tool="erase"] .arrangement-clip__edge,
+.arrangement-surface[data-tool="knife"] .arrangement-clip__edge { display: none; }
+.arrangement-clip__take { position: absolute; z-index: 5; right: 4px; bottom: 4px; min-width: 20px; height: 16px; padding: 0 5px; border-radius: var(--radius-pill); background: var(--bg-tertiary); color: var(--text-secondary); font: 500 var(--text-xs)/16px var(--font-mono); text-align: center; pointer-events: none; }
 
 /*
  * A clip of sound's gain and fades (on the core). The overlay lies over the
@@ -779,7 +558,7 @@ input.arrangement-section-chip { min-width: 60px; background: var(--bg-node); co
  * instead of slicing through the track names when the field is scrolled. Its
  * 9px CAP is a separate element inside the ruler's own viewport — that viewport
  * already begins at the header edge and already clips, so the cap can sit in
- * the bars row where the spec puts it and still never reach the 200px corner.
+ * the bars row where the spec puts it and still never reach the corner.
  * One writer drives both (`usePlayheadTransform`), in the same `onScroll` call,
  * so they cannot disagree about the time they are marking — not at rest and not
  * mid-wheel, where riding the ruler's React-committed transform tore them 150px
@@ -819,7 +598,8 @@ input.arrangement-section-chip { min-width: 60px; background: var(--bg-node); co
 }
 .arrangement-playhead-cap.is-rolling { border-top-color: var(--timeline-playhead); }
 
-.arrangement-loop-wash { position: absolute; z-index: 4; top: var(--arrangement-ruler-height); background: var(--timeline-loop-range); pointer-events: none; }
+.arrangement-loop-wash { display: none; position: absolute; z-index: 4; top: var(--arrangement-ruler-height); background: var(--timeline-loop-range); pointer-events: none; }
+.arrangement-loop-wash.is-on { display: block; }
 
 /*
  * A time range names itself at both edges, so you never have to measure the
@@ -856,14 +636,10 @@ input.arrangement-section-chip { min-width: 60px; background: var(--bg-node); co
 .arrangement-marquee { position: absolute; z-index: 8; border: 1px dashed var(--border-control); background: color-mix(in oklab, var(--text-primary) 5%, transparent); pointer-events: none; }
 .arrangement-marquee.is-range { top: var(--arrangement-ruler-height) !important; border-style: solid; border-color: var(--timeline-selection); border-top: 0; border-bottom: 0; background: color-mix(in oklab, var(--timeline-selection) 10%, transparent); }
 
-/* Hover hairline: where a click would land on this lane. */
-.arrangement-lane::after { content: ''; position: absolute; z-index: 1; left: 0; right: 0; top: 50%; border-top: 1px solid color-mix(in oklab, var(--timeline-selection) 25%, transparent); opacity: 0; pointer-events: none; }
-.arrangement-lane:hover::after { opacity: 1; }
-.arrangement-lane.has-piano-roll::after { display: none; }
 .arrangement-track:has(.arrangement-clip:focus-visible) .arrangement-lane { outline: 1.5px solid var(--accent-primary); outline-offset: -2px; }
 
 /* ── Automation lane ─────────────────────────────────────────────────────────
- * The controls sit in the 200px header COLUMN, in line with the track header
+ * The controls sit in the header column, in line with the track header
  * above them — one column of controls, one column of time. (Spec 2.6 draws them
  * as a 28px row across the top; that would leave a 68px field, which is too
  * shallow to place a point in confidently and breaks the shipped ramp e2e.)
@@ -990,41 +766,59 @@ input.arrangement-section-chip { min-width: 60px; background: var(--bg-node); co
 .arrangement-time-prompt button[type="submit"] { background: var(--accent-primary); color: var(--text-on-accent); }
 .arrangement-time-prompt button:focus-visible { outline: none; box-shadow: var(--focus-ring); }
 
-/* ── Empty and loading ───────────────────────────────────────────────────────
- * A ghosted 32-bar shell behind one surface card. The page is already ruled, so
- * the invitation reads as "this is the paper", not "something failed to load".
- */
-
-.arrangement-paper { position: absolute; inset: 0; }
-.arrangement-paper__ruler {
-    display: flex;
-    height: 28px;
-}
-.arrangement-paper__ruler span {
-    flex: none;
-    padding: 10px 6px 0;
-    color: var(--text-muted);
-    font: 500 var(--text-xs)/1 var(--font-mono);
-}
-.arrangement-paper__field {
-    position: absolute;
-    inset: 28px 0 0;
-    cursor: crosshair;
-    touch-action: none;
-    background-image: linear-gradient(to right, var(--border-subtle) 1px, transparent 1px);
-}
+/* The first track before there is a song: its lane, and the clip a press would make. */
+.arrangement-paper { position: absolute; inset: 0; cursor: copy; }
 .arrangement-paper__ghost {
     position: absolute;
     top: 4px;
+    bottom: 4px;
     left: 0;
-    border-radius: var(--radius-md);
-    border: 1px solid color-mix(in oklab, var(--accent-primary) 55%, transparent);
-    background: color-mix(in oklab, var(--accent-primary) 16%, transparent);
+    border-radius: var(--radius-sm);
+    border: 1px solid color-mix(in oklab, var(--track-tint) 50%, transparent);
+    background: color-mix(in oklab, var(--track-tint) 16%, transparent);
     pointer-events: none;
     transition: transform var(--motion-fast), width var(--motion-fast);
     animation: arrangement-ghost-in 140ms ease-out;
 }
 @keyframes arrangement-ghost-in { from { opacity: 0; } }
+
+/* ── Ink ─────────────────────────────────────────────────────────────────────
+ * What was just played. Each note lands wet, in the accent, and dries to its
+ * track's colour as you watch, on a breath of it. When a hand comes near it
+ * is the clip a press would make.
+ */
+.arrangement-ink { position: absolute; top: 4px; z-index: 2; min-width: 24px; }
+.arrangement-ink__keep {
+    position: absolute;
+    inset: 0;
+    padding: 0;
+    border: 1px solid transparent;
+    border-radius: var(--radius-sm);
+    background: color-mix(in oklab, var(--track-tint) 7%, transparent);
+    cursor: pointer;
+    transition: background var(--motion-fast), border-color var(--motion-fast), transform var(--motion-fast);
+}
+.arrangement-ink:hover .arrangement-ink__keep,
+.arrangement-ink__keep:focus-visible {
+    border-color: color-mix(in oklab, var(--track-tint) 50%, transparent);
+    background: color-mix(in oklab, var(--track-tint) 16%, transparent);
+}
+.arrangement-ink__keep:active { transform: scaleY(.94); }
+.arrangement-ink__notes { position: absolute; inset: 0; pointer-events: none; }
+.arrangement-ink__notes > i {
+    position: absolute;
+    border-radius: 2px;
+    background: var(--track-tint);
+    animation: arrangement-ink-dry 2.4s ease-out;
+}
+.arrangement-ink__notes > i[data-held] { background: var(--accent-primary); animation: none; }
+@keyframes arrangement-ink-dry { from { background: var(--accent-primary); } }
+.arrangement-ink__more { position: absolute; top: 2px; right: 2px; display: flex; opacity: 0; transition: opacity var(--motion-fast); }
+.arrangement-ink:hover .arrangement-ink__more,
+.arrangement-ink:focus-within .arrangement-ink__more { opacity: 1; }
+.arrangement-ink__more > button { display: grid; place-items: center; width: 18px; height: 18px; padding: 0; border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--text-secondary); cursor: pointer; }
+.arrangement-ink__more > button:hover { background: color-mix(in oklab, var(--track-tint) 24%, transparent); color: var(--text-primary); }
+.arrangement-ink__more .is-back { transform: rotate(180deg); }
 
 /*
  * NO arrangement-level loading skeleton. The document is synchronous — there is
@@ -1033,87 +827,10 @@ input.arrangement-section-chip { min-width: 60px; background: var(--bg-node); co
  * whose sound has no picture shows its name bar over an empty tinted body.
  */
 
-/*
- * Narrow. The centre lane never shrinks — the pill does not — so what gives is
- * the chrome around the controls, and then the row count. The zoom chip is the
- * one utility that is genuinely redundant here (Ctrl+wheel, `+`/`-` and Ctrl+0
- * all reach it), so it is the only thing that leaves.
- */
-/*
- * THE BREAKPOINT IS THE WRAP (W4-TBb F2).
- *
- * The cluster starts wrapping at ~1177px, where its controls are still 30px
- * tall: two 30px rows plus the 3px row-gap is 63px inside a 56px band, so the
- * ruler's sections row painted over the bottom of the zoom chip — measured
- * 2.2px of overflow and 627–781px² of cluster ∩ ruler across every width from
- * 1030 to 1177. Compacted, the same two rows are 24 + 3 + 24 = 51px and fit,
- * and 1100–1180 goes back to ONE row, which is strictly better than before.
- * So the compaction has to start where the wrap starts, not 150px later.
- */
-@media (max-width: 1180px) {
-    .arrangement-sky__utility { gap: 3px 4px; }
-    .arrangement-sky__utility .oj-btn { height: 24px; min-height: 24px; padding: 0 8px; }
-    .arrangement-sky__utility .arrangement-edit-mode { padding: 2px; }
-    .arrangement-sky__utility .arrangement-edit-mode button { padding: 0 7px; }
-
-    /*
-     * THE ALERT LOSES ITS SENTENCE, NOT ITS MEANING (W4-TBb-REPORT §2b).
-     *
-     * A full-sentence chip is a row's worth of width, and a THIRD compacted row
-     * (24 + 3 + 24 + 3 + 24 = 78px) cannot fit a 56px band — measured 24.19px of
-     * overflow and 7 621px² of cluster ∩ ruler from 1030px down. No cap on the
-     * text fixes it (10ch still overflows below 840px) and growing the band is
-     * what spec 8.3 forbids, so the chip becomes the glyph.
-     *
-     * The label is CLIPPED, never `display: none`: this chip is its own
-     * `role="status"` live region, and a removed label is a failure a screen
-     * reader stops hearing. The sentence stays in the a11y tree and on `title`.
-     */
-    .arrangement-sky__alert { flex: 0 0 auto; max-width: none; padding: 4px 7px; }
-    .arrangement-sky__alert .oj-chip__label {
-        position: absolute;
-        width: 1px;
-        height: 1px;
-        padding: 0;
-        margin: -1px;
-        overflow: hidden;
-        clip: rect(0, 0, 0, 0);
-        white-space: nowrap;
-        border: 0;
-    }
-}
-
-/*
- * AN ALERT COSTS THE ROW 33px, SO IT MOVES THE WRAP.
- *
- * The five controls start wrapping at ~1177px, which is why compaction is at
- * 1180. Add the alert's 27px floor and its 6px gap and the same wrap happens at
- * ~1245: measured two 30px rows (58.19px of cluster) in a 56px band, and
- * 854px² of cluster ∩ ruler, from 1190 to 1240. Compacting everyone 65px early
- * to pay for a chip that is usually not there would be the wrong trade, so the
- * threshold moves only for the cluster that HAS one. `:has()` is the whole
- * mechanism — no JS, no resize listener, no second layout path.
- */
-@media (max-width: 1260px) {
-    .arrangement-sky__utility:has(.arrangement-sky__alert) { gap: 3px 4px; }
-    .arrangement-sky__utility:has(.arrangement-sky__alert) .oj-btn { height: 24px; min-height: 24px; padding: 0 8px; }
-    .arrangement-sky__utility:has(.arrangement-sky__alert) .arrangement-edit-mode { padding: 2px; }
-    .arrangement-sky__utility:has(.arrangement-sky__alert) .arrangement-edit-mode button { padding: 0 7px; }
-}
-
-/* The `Tab` hint is the first thing to go, and it goes on its own width. */
-@media (max-width: 1024px) {
-    .arrangement-sky__hint { display: none; }
-}
-
-@media (max-width: 900px) {
-    .arrangement-sky__utility .arrangement-zoom-scrubber { display: none; }
-}
-
 @media (pointer: coarse) {
     .arrangement-track { min-height: 56px; }
     .arrangement-clip__name { height: 22px; line-height: 22px; }
-    .arrangement-clip__handle { width: 10px; height: 20px; }
+    .arrangement-clip__edge::after { width: 8px; height: 20px; }
     .arrangement-scroll { scrollbar-color: color-mix(in oklab, var(--text-primary) 22%, transparent) transparent; }
     .arrangement-scroll::-webkit-scrollbar-thumb { background-color: color-mix(in oklab, var(--text-primary) 22%, transparent); }
 }
@@ -1125,19 +842,17 @@ input.arrangement-section-chip { min-width: 60px; background: var(--bg-node); co
  * keeps moving — it is the clock, not decoration.
  */
 @media (prefers-reduced-motion: reduce) {
-    .surface-transition-in { animation: none; }
+    .surface-transition-in,
+    .arrangement-marks button { animation: none; }
     .arrangement-arm.is-recording { animation: none; box-shadow: inset 0 0 0 2px var(--text-on-accent); }
     .arrangement-track__stripe,
-    .arrangement-edit-mode button,
-    .arrangement-tool button,
-    .arrangement-grid-chip,
-    .arrangement-magnet,
-    .arrangement-follow,
+    .arrangement-corner__button,
+    .arrangement-track__name,
     .arrangement-clip,
     .arrangement-section-chip,
     .arrangement-automation__point { transition: none; }
     .mixer-meter > span,
-    .arrangement-track__level-bead { transition: none; }
+    .arrangement-track__level { transition: none; }
     .arrangement-scroll { scrollbar-color: color-mix(in oklab, var(--text-primary) 22%, transparent) transparent; }
     .arrangement-scroll::-webkit-scrollbar-thumb { background-color: color-mix(in oklab, var(--text-primary) 22%, transparent); transition: none; }
 }

@@ -45,7 +45,12 @@ function captureAnimationFrames() {
     return () => act(() => { for (const callback of callbacks.splice(0)) callback(performance.now()); });
 }
 
+const { leftTick: LEFT, pxPerTick: SCALE } = useEditingContextStore.getState().viewports.arrangement;
+
 describe('ArrangementSurface', () => {
+    // An empty timeline fits its first bars into the window, which has no width here.
+    afterEach(() => useEditingContextStore.getState().setViewport('arrangement', { leftTick: LEFT, pxPerTick: SCALE }));
+
     it('stays mounted but is hidden, inert, and aria-hidden while canvas is active', () => {
         useArrangementStore.getState().setArrangement(null);
         const { container } = render(<ArrangementSurface active={false} songNodeId="song-1" />);
@@ -57,20 +62,20 @@ describe('ArrangementSurface', () => {
         expect(surface).toHaveClass('song-interior');
     });
 
-    it('is ruled paper before there is a song, and a drag on it starts one with a clip as long as the drag', () => {
+    it('has a lane to draw in before there is a song, and a drag on it starts one with a clip as long as the drag', () => {
         useArrangementStore.getState().setArrangement(null);
         render(<ArrangementSurface active songNodeId="song-1" />);
         const { leftTick, pxPerTick } = useEditingContextStore.getState().viewports.arrangement;
-        const viewport = { leftTick, pxPerTick };
         const paper = screen.getByTestId('empty-timeline');
         expect(paper).toHaveTextContent('');
         HTMLElement.prototype.setPointerCapture = vi.fn();
         paper.getBoundingClientRect = () => ({ x: 0, y: 0, left: 0, top: 0, right: 1000, bottom: 300, width: 1000, height: 300, toJSON: () => ({}) });
-        const perBar = Number.parseFloat(paper.style.backgroundSize);
+        const perBar = pxPerTick * 3840;
         fireEvent.pointerDown(paper, { button: 0, pointerId: 1, clientX: perBar * 2.5 });
         fireEvent.pointerMove(paper, { pointerId: 1, clientX: perBar * 4.5 });
         fireEvent.pointerUp(paper, { pointerId: 1, clientX: perBar * 4.5 });
-        useEditingContextStore.getState().setViewport('arrangement', viewport);
+        // The clip is where it was drawn, at the same scale.
+        expect(useEditingContextStore.getState().viewports.arrangement).toMatchObject({ leftTick, pxPerTick });
         const song = useArrangementStore.getState().arrangement!;
         expect(song.tracks).toHaveLength(1);
         expect(song.tracks[0]!.clips).toMatchObject([{ startTick: 2 * 3840, lengthTick: 3 * 3840 }]);
@@ -368,15 +373,15 @@ describe('ArrangementSurface', () => {
 
     });
 
-    it('positions the loop bracket from its start tick and scroll offset', () => {
+    it('puts the loop where it is in the song, and moves it with the scroll', () => {
         const arrangement = buildPaperSketch();
         arrangement.locations = [...(arrangement.locations ?? []).filter((location) => location.kind !== 'loop'), { id: 'loop-test', name: 'Loop', kind: 'loop', startTick: 3840, endTick: 7680 }];
         useArrangementStore.getState().setArrangement(arrangement);
-        const { container } = render(<RulerStack fieldWidth={1000} contentWidth={2000} scrollLeft={96} pxPerTick={0.1} ticksPerBar={3840} beatsPerBar={4} gridUnit="bar" snapOn sections={[]} songEnd={20_000} loop={arrangement.locations.at(-1)} onToggleSnap={() => undefined} />);
-        const bracket = container.querySelector<HTMLElement>('.arrangement-loop-bracket')!;
-        expect(bracket).not.toBeNull();
-        expect(bracket.style.transform).toBe('translateX(288px)');
-        expect(bracket.style.width).toBe('384px');
+        const { container } = render(<RulerStack fieldWidth={1000} contentWidth={2000} scrollLeft={96} pxPerTick={0.1} ticksPerBar={3840} beatsPerBar={4} gridUnit="bar" snapOn sections={[]} songEnd={20_000} loop={arrangement.locations.at(-1)} onZoom={() => undefined} />);
+        const brace = container.querySelector<HTMLElement>('.arrangement-loop-brace')!;
+        expect(brace.style.left).toBe('384px');
+        expect(brace.style.width).toBe('384px');
+        expect(container.querySelector<HTMLElement>('.arrangement-ruler-content')!.style.transform).toBe('translateX(-96px)');
     });
 
     it('creates markers from a section chip empty band and Ctrl+M at the playhead', () => {

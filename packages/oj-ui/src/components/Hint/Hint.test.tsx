@@ -83,6 +83,25 @@ describe('Hint', () => {
         expect(document.activeElement).toBe(button);
     });
 
+    it('goes off to the side its control names', () => {
+        render(
+            <>
+                <Hint hint="Left">
+                    <button data-hint-side="left">a</button>
+                </Hint>
+                <HintLayer />
+            </>,
+        );
+        const box = (left: number, top: number, width: number, height: number) => ({ left, top, width, height, right: left + width, bottom: top + height }) as DOMRect;
+        vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+            return this.tagName === 'BUTTON' ? box(300, 200, 40, 40) : box(0, 0, 80, 30);
+        });
+        act(() => screen.getByRole('button').focus());
+        const bubble = document.querySelector<HTMLElement>('.oj-hint')!;
+        expect([bubble.style.left, bubble.style.top]).toEqual(['214px', '205px']);
+        vi.restoreAllMocks();
+    });
+
     it('is the accessible description: the fuller words and the keys', () => {
         setup();
         expect(screen.getByRole('button', { name: 'Back' })).toHaveAccessibleDescription(

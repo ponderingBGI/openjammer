@@ -44,7 +44,6 @@ function makeAction(id: string, overrides: Partial<Action> = {}): Action {
         id,
         title: overrides.title ?? id,
         group: overrides.group ?? 'Test',
-        path: overrides.path,
         targets: overrides.targets ?? ['global'],
         surfaces: overrides.surfaces,
         keywords: overrides.keywords,
@@ -183,7 +182,6 @@ describe('actionRegistry (M2)', () => {
                 makeAction('node.add.looper', {
                     title: 'Add Looper',
                     group: 'Routing',
-                    path: ['Routing'],
                     targets: ['global', 'canvasPoint', 'selection'],
                     surfaces: ['palette', 'menu'],
                 }),
@@ -206,7 +204,6 @@ describe('actionRegistry (M2)', () => {
                 makeAction('node.add.looper', {
                     title: 'Add Looper',
                     group: 'Routing',
-                    path: ['Routing'],
                     targets: ['global', 'canvasPoint', 'selection'],
                     surfaces: ['palette', 'menu'],
                 }),
@@ -221,20 +218,6 @@ describe('actionRegistry (M2)', () => {
             // The palette is the strict SUPERSET: both present.
             expect(palette).toContain('app.settings');
             expect(palette).toContain('node.add.looper');
-        });
-
-        it('preserves the optional `path` for menu nesting (palette ignores it)', () => {
-            register(
-                makeAction('node.add.keys', {
-                    title: 'Add Keys',
-                    group: 'Instruments',
-                    path: ['Instruments'],
-                    surfaces: ['palette', 'menu'],
-                }),
-            );
-
-            const stored = queryActions(menuCtx, { surface: 'menu' })[0];
-            expect(stored.path).toEqual(['Instruments']);
         });
     });
 });

@@ -44,12 +44,11 @@ export function buildPaletteCtx(): ActionCtx {
 }
 
 /**
- * Build the context menu's {@link ActionCtx} from the
- * clicked canvas point (and the right-clicked node, when one is given).
+ * Build the {@link ActionCtx} of the place on the canvas a hand points at (and
+ * of the node there, when one is given).
  *
  * - `targetKinds` always includes `'global'`, `'canvasPoint'` and `'selection'`;
- *   when `opts.node` is given it ALSO includes `'node'` and sets `node`. (Port /
- *   connection right-click targets are a FUTURE milestone — intentionally absent.)
+ *   when `opts.node` is given it ALSO includes `'node'` and sets `node`.
  * - `point` ← `opts.point` (the canvas-space click position the menu acts at).
  * - `selectedIds` ← the current selection snapshot.
  *
@@ -79,7 +78,7 @@ export function buildMenuCtx(opts: { point: Position; node?: GraphNode }): Actio
 /**
  * Context key for context-aware frecency. Single-selected node → `sel:${type}`
  * so a learned pick is keyed to "while a <type> node is selected"; otherwise
- * `'canvas:empty'`. (The menu's richer key is M4 — not added here.)
+ * `'canvas:empty'`.
  */
 export function paletteContextKey(ctx: ActionCtx): string {
     if (ctx.node) return `sel:${ctx.node.type}`;

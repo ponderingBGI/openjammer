@@ -100,9 +100,14 @@
 }
 
 .ask-field__fitting {
+    /* Five and a half: the half one says there is more. */
+    max-height: 194px;
     padding: 0 8px 8px;
     margin: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
     list-style: none;
+    scrollbar-width: none;
 }
 
 .ask-field__fitting li {

@@ -132,6 +132,7 @@ export const keybindingActions: KeybindingAction[] = [
     { id: 'canvas.selectAll', label: 'Select All Nodes', category: 'Canvas', defaultBinding: { key: 'a', ctrl: true }, scope: 'surface', surface: 'canvas' },
     { id: 'canvas.duplicate', label: 'Duplicate Nodes', category: 'Canvas', defaultBinding: { key: 'd', ctrl: true }, scope: 'surface', surface: 'canvas' },
     { id: 'view.toggleArrangement', label: 'Timeline', category: 'View', defaultBinding: { key: 'Tab' }, scope: 'global' },
+    { id: 'timeline.keepInk', label: 'Keep What You Played', category: 'Arrangement', defaultBinding: { key: 'Enter' }, scope: 'global' },
     { id: 'window.focusHost', label: 'Return to OpenJammer', category: 'View', defaultBinding: { key: 'F6' }, scope: 'global' },
     { id: 'commandBar.toggle', label: 'Open Command Bar', category: 'View', defaultBinding: { key: 'k', ctrl: true }, scope: 'global' },
     { id: 'panel.devLog', label: 'Toggle Developer Log', category: 'View', defaultBinding: { key: 'l', ctrl: true, shift: true }, scope: 'global' },
@@ -140,6 +141,7 @@ export const keybindingActions: KeybindingAction[] = [
     { id: 'canvas.escape', label: 'Escape Canvas Action', category: 'Canvas', defaultBinding: { key: 'Escape' }, scope: 'surface', surface: 'canvas' },
     { id: 'canvas.exitLevel', label: 'Exit Node Level', category: 'Canvas', defaultBinding: { key: 'q' }, scope: 'surface', surface: 'canvas' },
     { id: 'canvas.enterNode', label: 'Open Selected Node', category: 'Canvas', defaultBinding: { key: 'e' }, scope: 'surface', surface: 'canvas' },
+    { id: 'canvas.tools', label: 'Tools of the Selected Node', category: 'Canvas', defaultBinding: { key: 'ContextMenu' }, scope: 'surface', surface: 'canvas' },
     { id: 'canvas.confirmNode', label: 'Confirm Selected Node', category: 'Canvas', defaultBinding: { key: 'Enter' }, scope: 'surface', surface: 'canvas' },
     { id: 'canvas.transport', label: 'Toggle Canvas Transport', category: 'Canvas', defaultBinding: { key: ' ' }, scope: 'surface', surface: 'canvas' },
     { id: 'canvas.copy', label: 'Copy Nodes', category: 'Canvas', defaultBinding: { key: 'c', ctrl: true }, scope: 'surface', surface: 'canvas' },
@@ -253,6 +255,7 @@ export const keybindingActions: KeybindingAction[] = [
     { id: 'pianoroll.velocityDown', label: 'Lower Note Velocity', category: 'Piano Roll', defaultBinding: { key: 'ArrowDown', ctrl: true }, scope: 'surface', surface: 'pianoroll' },
     { id: 'pianoroll.resizeShorter', label: 'Shorten Notes', category: 'Piano Roll', defaultBinding: { key: ',' }, scope: 'surface', surface: 'pianoroll' },
     { id: 'pianoroll.resizeLonger', label: 'Lengthen Notes', category: 'Piano Roll', defaultBinding: { key: '.' }, scope: 'surface', surface: 'pianoroll' },
+    { id: 'pianoroll.snapToggle', label: 'Toggle Snap (Piano Roll)', category: 'Piano Roll', defaultBinding: { key: 'g', alt: true }, scope: 'surface', surface: 'pianoroll' },
     { id: 'pianoroll.quantize', label: 'Quantize Notes', category: 'Piano Roll', defaultBinding: { key: 'q', ctrl: true }, scope: 'surface', surface: 'pianoroll' },
 
     // Piano roll - tools (live only while step entry is OFF)

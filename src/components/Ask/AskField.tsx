@@ -174,6 +174,7 @@ function Words({ text, level, offer, onText, context, onAsk, onClose }: { text: 
                             id={`${list}-${i}`}
                             role="option"
                             aria-selected={i === chosen}
+                            ref={i === chosen ? (row) => row?.scrollIntoView?.({ block: 'nearest' }) : undefined}
                             onPointerMove={() => i !== chosen && setMoved({ text, to: i })}
                             onClick={() => run(fit)}
                         >

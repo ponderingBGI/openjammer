@@ -1,0 +1,80 @@
+/* A ring around the hand: a tool lies on it in each direction, and a bead rolls to the one that is meant. */
+
+.card-ring {
+    --grown: 0;
+    --band: 46px;
+
+    position: absolute;
+    /* Over the cards and what floats among them. */
+    z-index: 3;
+    box-sizing: border-box;
+    width: 170px;
+    height: 170px;
+    margin: -85px 0 0 -85px;
+    color: var(--bg-node);
+    border: var(--band) solid var(--text-primary);
+    border-radius: 50%;
+    box-shadow: var(--shadow-overlay);
+    opacity: min(1, calc(var(--grown) * 1.6));
+    transform: scale(calc(0.45 + 0.55 * var(--grown)));
+    cursor: pointer;
+}
+
+.card-ring__bead,
+.card-ring__tool {
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    width: 40px;
+    height: 40px;
+    margin: -20px 0 0 -20px;
+    border-radius: 50%;
+}
+
+.card-ring__bead {
+    background: var(--accent-primary);
+    opacity: 0;
+    transition: opacity var(--motion-fast), background-color var(--motion-fast);
+}
+
+.card-ring[data-aimed] .card-ring__bead {
+    opacity: 1;
+}
+
+.card-ring__tool {
+    display: grid;
+    place-items: center;
+    padding: 0;
+    color: inherit;
+    background: none;
+    border: 0;
+    transform: rotate(var(--way)) translateY(-62px) rotate(calc(-1 * var(--way)));
+    cursor: inherit;
+}
+
+/* The bead is where the focus is. */
+.card-ring:focus-visible,
+.card-ring__tool:focus-visible {
+    outline: none;
+    box-shadow: none;
+}
+
+.card-ring:focus-visible {
+    box-shadow: var(--shadow-overlay);
+}
+
+.card-ring__tool > * {
+    width: 21px;
+    height: 21px;
+}
+
+/* What the tool under the hand would do, shown by the card itself. */
+[data-canvas-node-root][data-would-be='remove'] > * {
+    scale: 0.93;
+    opacity: 0.4;
+}
+
+[data-canvas-node-root][data-would-be='duplicate'] > * {
+    /* Where the second one will lie. */
+    box-shadow: 24px 24px 0 -1px var(--bg-node), 24px 24px 0 0 var(--border-strong), var(--shadow-overlay);
+}
