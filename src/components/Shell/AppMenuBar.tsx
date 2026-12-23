@@ -16,6 +16,7 @@ import { useCanvasStore } from '../../store/canvasStore';
 import { useHistoryStore } from '../../store/historyStore';
 import { DropdownMenu, type MenuItemOrSeparator } from '../Toolbar/DropdownMenu';
 import { keyComboToString, useKeybindingsStore } from '../../store/keybindingsStore';
+import { useBindingSet } from '../../keymap/useKeymap';
 import { inDesktopCore, inWebCore } from '../../core/coreSwitch';
 import { useWebProject } from '../../core/web/webProjectStore';
 import { newCanvas } from '../../core/newCanvas';
@@ -227,9 +228,14 @@ export function AppMenuBar() {
     const handleZoomOut = useCallback(() => zoomTo(zoom / 1.2), [zoom, zoomTo]);
     const handleResetView = useCallback(() => resetView(), [resetView]);
 
-    // Detect platform for shortcut display
-    const isMac = typeof navigator !== 'undefined' && navigator.platform.toUpperCase().indexOf('MAC') >= 0;
-    const cmdKey = isMac ? '⌘' : 'Ctrl';
+    useBindingSet(useMemo(() => ({
+        id: 'project-files',
+        scope: 'global' as const,
+        entries: desktopCore ? [
+            { actionId: 'file.new', run: () => { requestNewProject(); return true; } },
+            { actionId: 'file.open', run: () => { askDesktopProjectOrSay('open'); return true; } },
+        ] : [],
+    }), [desktopCore]));
 
     const recentItems: MenuItemOrSeparator[] = others.length
         ? others.map(({ id, name, open }) => ({ id: `recent-${id}`, label: name, onClick: open }))
@@ -265,7 +271,6 @@ export function AppMenuBar() {
             {
                 id: 'new-project',
                 label: 'New Project',
-                shortcut: `${cmdKey}+Shift+N`,
                 onClick: handleNewProject,
             },
             ...exampleItems,
@@ -289,14 +294,14 @@ export function AppMenuBar() {
             {
                 id: 'new-project',
                 label: 'New Project...',
-                shortcut: `${cmdKey}+Shift+N`,
+                shortcut: shortcutFor('file.new'),
                 onClick: handleNewProject,
             },
             ...exampleItems,
             {
                 id: 'open-project',
                 label: 'Open Project Folder...',
-                shortcut: `${cmdKey}+Shift+O`,
+                shortcut: shortcutFor('file.open'),
                 onClick: () => askProject('open'),
             },
             {

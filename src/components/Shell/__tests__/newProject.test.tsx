@@ -49,6 +49,19 @@ describe('New from Example', () => {
     });
 });
 
+describe('the keys of New Project and Open Project Folder', () => {
+    const files = async () => (await import('../../../store/keybindingsStore')).keybindingActions.map(({ id }) => id).filter((id) => /^file\.(new|open)$/.test(id));
+    afterEach(() => vi.resetModules());
+
+    it('are there in the desktop app, and not in a browser, which keeps them for itself', async () => {
+        vi.resetModules();
+        expect(await files()).toEqual([]);
+        vi.resetModules();
+        window.history.replaceState(null, '', '/?core=1&desktop=1');
+        expect(await files()).toEqual(['file.new', 'file.open']);
+    });
+});
+
 describe('New Project', () => {
     it('asks the desktop app for a folder', () => {
         window.history.replaceState(null, '', '/?core=1&desktop=1');

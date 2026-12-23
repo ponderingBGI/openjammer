@@ -4,6 +4,7 @@
 
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
+import { inDesktopCore } from '../core/coreSwitch';
 import type { KeymapScope, KeymapSurface } from '../keymap/types';
 
 // ============================================================================
@@ -49,8 +50,12 @@ export interface KeybindingAction {
 // ============================================================================
 
 export const keybindingActions: KeybindingAction[] = [
-    // New/import remain menu-driven until their destructive/file-picker flows have
-    // real keymap consumers. Do not advertise shortcuts that silently do nothing.
+    // In a browser Ctrl+Shift+N opens a private window and never reaches the page,
+    // which opens no folders either: only the desktop app has these two.
+    ...(inDesktopCore() ? [
+        { id: 'file.new', label: 'New Project', category: 'File', defaultBinding: { key: 'n', ctrl: true, shift: true }, scope: 'global' },
+        { id: 'file.open', label: 'Open Project Folder', category: 'File', defaultBinding: { key: 'o', ctrl: true, shift: true }, scope: 'global' },
+    ] satisfies KeybindingAction[] : []),
     {
         id: 'file.export',
         label: 'Export Song',

@@ -148,10 +148,11 @@ export function exampleProjectName(example: string, all: readonly ProjectMeta[])
 /**
  * A new project that starts from an example: the bytes it names in the
  * project's folder (under their hashes, which the caller checked), its patch,
- * layout and song as the start (`start.json`). The caller opens it.
+ * layout and song as the start (`start.json`). It is called `name`, else after
+ * the example. The caller opens it.
  */
-export async function projectFromExample(storage: ProjectStorage, example: WebExample): Promise<ProjectMeta> {
-    const meta = await storage.create(exampleProjectName(example.name, await storage.list()));
+export async function projectFromExample(storage: ProjectStorage, example: WebExample, name?: string): Promise<ProjectMeta> {
+    const meta = await storage.create(name ?? exampleProjectName(example.name, await storage.list()));
     for (const blob of example.blobs) await storage.writeBlob(meta.id, blob.hash, blob.bytes);
     await storage.writeNote(meta.id, 'start.json', startText({ patch: example.patch, layout: example.layout, song: example.song, summary: 'New' }));
     return meta;

@@ -218,7 +218,8 @@ export async function startWebCore(example = FIRST_EXAMPLE, before?: BeforeOpen)
     // Going back gives the engine the sounds the version names first, so it never lacks them.
     const keeper = writer && project.storage && project.meta ? makeKeeper(project.storage, project.meta.id, project.versions, writer, saving, ask, (named) => give(namedBlobs(named).keys())) : null;
     const shownVersions = keeper ? null : readVersions(project.versions);
-    showProject(project, writer, keeper, shownVersions, bundle.examples);
+    // The first is what a new project is, so it is not offered beside it.
+    showProject(project, writer, keeper, shownVersions, bundle.examples.filter((name) => name !== FIRST_EXAMPLE));
     // A project an import just made says what of the old song did not come.
     const report = project.meta ? importReportFor(project.meta.id) : null;
     if (report) useImportReport.getState().show(report);
@@ -546,7 +547,7 @@ export function showProject(project: ProjectChoice, writer: ProjectWriter | null
         versions: rows(keeper ? keeper.list() : (versions ?? [])),
         actions: storage
             ? {
-                  create: async () => go((await storage.create(newName(await storage.list()))).id),
+                  create: async () => go((await projectFromExample(storage, await loadExample(folder(), FIRST_EXAMPLE, undefined, corePin()), newName(await storage.list()))).id),
                   open: go,
                   // A tab without the project's lock writes nothing, its name included: its meta may be stale.
                   rename: async (name) => {
