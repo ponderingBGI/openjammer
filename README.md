@@ -98,7 +98,7 @@ full — tokens, components, named rules, and the measured accessibility floors 
 ## The DAW
 
 The timeline is docked below the canvas; **Tab** opens and closes it. It includes clip and range editing, a shared-clock
-piano roll, track mixer and playback automation, MIDI/native-audio recording, section and
+piano roll, track levels and playback automation, MIDI/native-audio recording, section and
 loop markers, live preview, project persistence, and finished-file export. Humans and the
 Ctrl/Cmd+K agent use the same reversible song verbs, so every change is visible and one
 Ctrl+Z away.

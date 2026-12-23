@@ -4,13 +4,14 @@
  * before it are a press back.
  */
 
-import { memo, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { Hint, IconChevronRight, IconClose } from '@openjammer/oj-ui';
 import { HINTS } from '../../hints';
 import { keepPhrase, phraseWindow, useInk, wetPhrases, type InkNote, type Phrase } from '../../song/ink';
 import type { OpenLane } from '../../song/beginSong';
 import type { ArrangementTrack } from '../../song/types';
 import type { PitchRange } from '../../store/trackLaneViewStore';
+import { noteForce } from '../PianoRoll/geometry';
 import { LEAST_NOTE, pitchRows, shareBox, type Part, type Share } from './geometry';
 import { InkWave } from './InkWave';
 import { registerTimelineFrameWriter } from './sharedAnimationFrame';
@@ -28,9 +29,11 @@ interface InkNotesProps {
     hi: number;
     row: number;
     thick: number;
+    /** Among the notes of an open clip, and as clear as they are. */
+    inside: boolean;
 }
 
-const InkNotes = memo(function InkNotes({ notes, at, pxPerTick, top, hi, row, thick }: InkNotesProps) {
+const InkNotes = memo(function InkNotes({ notes, at, pxPerTick, top, hi, row, thick, inside }: InkNotesProps) {
     return notes.map((note, index) => (
         <i
             key={index}
@@ -40,8 +43,8 @@ const InkNotes = memo(function InkNotes({ notes, at, pxPerTick, top, hi, row, th
                 top: top + (hi - note.pitch) * row + (row - thick) / 2,
                 width: note.down ? undefined : Math.max(LEAST_NOTE, note.durTick * pxPerTick),
                 height: thick,
-                opacity: 0.6 + 0.4 * (note.vel / 127),
-            }}
+                ...(inside ? { '--note-force': `${noteForce(note.vel) * 100}%` } : { opacity: 0.6 + 0.4 * (note.vel / 127) }),
+            } as CSSProperties}
         />
     ));
 }, ({ notes: was, ...before }, { notes, ...now }) => (
@@ -100,14 +103,14 @@ export function InkView({ phrase, on, track, pxPerTick, ticksPerBar, laneHeight,
     const what = phrase.take ? 'what was heard' : phrase.notes.length === 1 ? 'the note you played' : `the ${phrase.notes.length} notes you played`;
 
     return (
-        <div ref={boxRef} className={`arrangement-ink${inside && !phrase.take ? ' is-inside' : ''}${phrase.keeping ? ' is-keeping' : ''}`} style={{ left: from * pxPerTick, top: y, width: (to - from) * pxPerTick, height }} data-testid="ink" onPointerDown={(event) => event.stopPropagation()} onClick={(event) => { if (inside && (event.target as Element).closest('.arrangement-ink__notes')) keepPhrase(phrase, on); }} onDoubleClick={(event) => event.stopPropagation()}>
+        <div ref={boxRef} className={`arrangement-ink${inside && !phrase.take ? ' is-inside' : ''}${phrase.keeping ? ' is-keeping' : ''}`} style={{ left: from * pxPerTick, top: y, width: (to - from) * pxPerTick, height }} data-testid="ink" onPointerDown={(event) => event.stopPropagation()} onClick={(event) => { if (inside && (event.target as Element).closest('.arrangement-ink__notes')) void keepPhrase(phrase, on); }} onDoubleClick={(event) => event.stopPropagation()}>
             <Hint {...HINTS.keepInk}>
-                <button type="button" className="arrangement-ink__keep" aria-label={`Keep ${what}`} onClick={() => keepPhrase(phrase, on)} />
+                <button type="button" className="arrangement-ink__keep" aria-label={`Keep ${what}`} onClick={() => void keepPhrase(phrase, on)} />
             </Hint>
             {phrase.take && <InkWave take={phrase.take} box={boxRef} left={from * pxPerTick} pxPerSecond={phrase.ticksPerMs * 1000 * pxPerTick} height={height} sight={sight} />}
             <div ref={heldRef} className="arrangement-ink__notes" aria-hidden="true">
                 {Array.from({ length: Math.ceil(phrase.notes.length / DRAWN_TOGETHER) }, (_, i) => (
-                    <InkNotes key={i} notes={phrase.notes.slice(i * DRAWN_TOGETHER, (i + 1) * DRAWN_TOGETHER)} at={notesAt - from} pxPerTick={pxPerTick} top={top} hi={pitches.hi} row={row} thick={thick} />
+                    <InkNotes key={i} notes={phrase.notes.slice(i * DRAWN_TOGETHER, (i + 1) * DRAWN_TOGETHER)} at={notesAt - from} pxPerTick={pxPerTick} top={top} hi={pitches.hi} row={row} thick={thick} inside={inside} />
                 ))}
             </div>
             <div className="arrangement-ink__more">

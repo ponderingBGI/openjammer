@@ -8,14 +8,10 @@
  * right now). Nothing here glows: the New DNA reserves glow for live-signal
  * carriers, and a position marker is not one (spec D15).
  *
- * Layout, top to bottom: the ruler, the ruled field, the mixer when it is open.
+ * Layout, top to bottom: the ruler, the ruled field.
  * The scroller owns both axes; the ruler is sticky-top and the header column is
  * sticky-left INSIDE it, so the browser keeps them locked to the clips.
  */
-
-:root {
-    --arrangement-mixer-height: 188px;
-}
 
 .arrangement-surface {
     /* Docked below the canvas: as tall as the dock, and as far up as it has risen (`Dock/dockMotion.ts`). */
@@ -328,8 +324,48 @@ input.arrangement-section-chip { min-width: 60px; background: var(--bg-node); co
     cursor: grab;
 }
 .arrangement-track__header.is-blank { cursor: default; }
+
+/*
+ * The track's colour reaches as far as the track is loud, and its edge has a
+ * handle when the hand comes; what plays runs along its foot, and touches the
+ * edge when it is as loud as it can be. The hand may take hold anywhere on the
+ * header, not only of the handle, which keeps below the name.
+ */
+.arrangement-track__fader { position: absolute; inset: 0; --reach: color-mix(in oklab, var(--track-tint) 17%, var(--timeline-chrome-bg)); }
+.arrangement-track__fader::before { content: ''; position: absolute; inset: 0 auto 0 0; width: calc(var(--level) * 100%); background: var(--reach); transition: background var(--motion-fast); }
 /* Chosen here or by its card on the canvas: both wear more of the colour they share. */
-.arrangement-track:is(.is-selected, .is-card-chosen) .arrangement-track__header { background: color-mix(in oklab, var(--track-tint) 26%, var(--timeline-chrome-bg)); }
+.arrangement-track:is(.is-selected, .is-card-chosen) .arrangement-track__header { background: color-mix(in oklab, var(--track-tint) 10%, var(--timeline-chrome-bg)); }
+.arrangement-track:is(.is-selected, .is-card-chosen) .arrangement-track__fader { --reach: color-mix(in oklab, var(--track-tint) 34%, var(--timeline-chrome-bg)); }
+.arrangement-track__sound {
+    position: absolute;
+    inset: auto 0 0;
+    height: 3px;
+    background: var(--track-tint);
+    transform: scaleX(0);
+    transform-origin: left;
+    transition: transform 60ms linear;
+}
+.arrangement-track__lid { position: absolute; top: 0; bottom: 0; left: calc(var(--level) * 100%); width: 13px; margin-left: -7px; cursor: ew-resize; }
+.arrangement-track__lid::after {
+    content: '';
+    position: absolute;
+    inset: 50% 5px 8px 4px;
+    border-radius: 2px;
+    background: var(--track-tint);
+    transform: scaleY(.4);
+    opacity: 0;
+    transition: transform var(--motion-spring), opacity var(--motion-fast);
+}
+.arrangement-track__header:is(:hover, .is-turned-level) .arrangement-track__lid::after,
+.arrangement-track__volume:focus-visible ~ .arrangement-track__lid::after { transform: none; opacity: 1; }
+.arrangement-track__header.is-short .arrangement-track__lid::after { top: 8px; }
+.arrangement-track__volume:focus-visible ~ .arrangement-track__lid::after { box-shadow: var(--focus-ring); }
+.arrangement-track__fader.is-clipping .arrangement-track__sound,
+.arrangement-track__fader.is-clipping .arrangement-track__lid::after { background: var(--accent-danger); }
+.arrangement-track__header.is-silent .arrangement-track__fader { filter: grayscale(1); opacity: .6; }
+/* For the keys and for those who hear the page; the hand has the whole header. */
+.arrangement-track__volume { position: absolute; width: 1px; height: 1px; margin: 0; opacity: 0; pointer-events: none; }
+.arrangement-track__header.is-turned-level { cursor: ew-resize; }
 
 /* Under held sounds the lanes part, and close again when they are taken away. */
 .arrangement-lanes.is-parting .arrangement-track { transition: margin-bottom var(--motion-fast); }
@@ -361,46 +397,51 @@ input.arrangement-section-chip { min-width: 60px; background: var(--bg-node); co
 .arrangement-track.is-carried .arrangement-track__header { cursor: grabbing; }
 
 /*
- * The strip is the track's colour, the same one its clips carry, and the sound
- * of the track rises in it. Under the pointer it opens a little, to be pressed
- * for another colour.
+ * The strip is the track's colour, the same one its clips carry. Under the
+ * pointer it opens a little, to be pressed for another colour.
  */
 .arrangement-track__stripe {
     position: absolute;
     inset: 0 auto 0 0;
     width: 5px;
     overflow: hidden;
-    background: color-mix(in oklab, var(--track-tint) 45%, var(--timeline-chrome-bg));
+    background: var(--track-tint);
     transition: width var(--motion-fast);
 }
 .arrangement-track__header:not(.is-blank) .arrangement-track__stripe:is(:hover, :focus-within) { width: 12px; }
 .arrangement-track__stripe:has(input:focus-visible) { box-shadow: var(--focus-ring); }
-.arrangement-track__level {
-    position: absolute;
-    inset: 0;
-    background: var(--track-tint);
-    transform: scaleY(0);
-    transform-origin: center bottom;
-    transition: transform 60ms linear;
-}
 .arrangement-track__stripe input { position: absolute; inset: 0; width: 100%; height: 100%; padding: 0; border: 0; opacity: 0; cursor: pointer; }
 
 /* At rest a name in the middle; it steps up when what it carries shows below it. */
-.arrangement-track__name { position: absolute; top: calc(min(100%, 72px) / 2 - 12px); right: 8px; left: 18px; height: 24px; overflow: hidden; transition: transform var(--motion-fast); color: var(--text-primary); font: 600 var(--text-md)/24px var(--font-sans); text-overflow: ellipsis; white-space: nowrap; }
+.arrangement-track__title { position: absolute; top: calc(min(100%, 72px) / 2 - 12px); right: 8px; left: 18px; height: 24px; display: flex; align-items: center; gap: 6px; transition: transform var(--motion-fast); pointer-events: none; }
+.arrangement-track__name { min-width: 0; overflow: hidden; color: var(--text-primary); font: 600 var(--text-md)/24px var(--font-sans); text-overflow: ellipsis; white-space: nowrap; pointer-events: auto; }
+.arrangement-track__name:has(.name-field) { flex: 1; }
 .arrangement-track__name > .name-field { max-width: 100%; }
 .arrangement-track__name > .name-field::after { margin-bottom: 1px; }
-.arrangement-track__controls { position: absolute; top: calc(min(100%, 72px) / 2 + 2px); left: 16px; display: flex; align-items: center; gap: 3px; }
-.arrangement-track__controls > * { opacity: 0; transition: opacity var(--motion-fast); }
-.arrangement-track__controls > [aria-pressed="true"],
-.arrangement-track__header:is(:hover, :focus-within) .arrangement-track__controls > *,
+/* What a hand turns says how far, beside the name, for as long as it is turned. */
+.arrangement-track__value { flex: none; margin-left: auto; color: var(--text-primary); font: 500 var(--text-xs)/24px var(--font-mono); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.arrangement-track__header:not(.is-turned, :has(.arrangement-track__volume:focus-visible)) .arrangement-track__value { display: none; }
+.arrangement-track__controls { position: absolute; top: calc(min(100%, 72px) / 2 + 2px); right: 8px; left: 16px; display: flex; pointer-events: none; align-items: center; gap: 4px; }
+.arrangement-track__controls > * { pointer-events: auto; opacity: 0; transition: opacity var(--motion-fast); }
+.arrangement-track__controls > :is([aria-pressed="true"], .is-on),
+.arrangement-track__header:is(:hover, :focus-within, .is-turned) .arrangement-track__controls > *,
 .arrangement-track.is-selected .arrangement-track__controls > * { opacity: 1; }
-.arrangement-track__header:is(:hover, :focus-within) .arrangement-track__name,
-.arrangement-track.is-selected .arrangement-track__name,
-.arrangement-track__header:has(.arrangement-track__controls > [aria-pressed="true"]) .arrangement-track__name { transform: translateY(-13px); }
-.arrangement-track__header.is-blank .arrangement-track__name { transform: none; }
+.arrangement-track__header:is(:hover, :focus-within, .is-turned) .arrangement-track__title,
+.arrangement-track.is-selected .arrangement-track__title,
+.arrangement-track__header:has(.arrangement-track__controls > :is([aria-pressed="true"], .is-on)) .arrangement-track__title { transform: translateY(-13px); }
+.arrangement-track__header.is-blank .arrangement-track__title { transform: none; }
+/* It stands at the end, so that the handle of the level has the middle to itself. */
+.arrangement-track__pan { order: 1; margin-left: auto; }
+.arrangement-track__pan .oj-knob__caption { display: none; }
 /* A low lane has one line: the controls take the place of the name's end. */
-.arrangement-track__header.is-short .arrangement-track__name { transform: none; top: calc(50% - 12px); }
-.arrangement-track__header.is-short .arrangement-track__controls { top: calc(50% - 12px); right: 4px; left: auto; background: var(--timeline-chrome-bg); }
+.arrangement-track__header.is-short .arrangement-track__title { transform: none; top: calc(50% - 12px); }
+.arrangement-track__header.is-short .arrangement-track__controls { top: calc(50% - 12px); right: 4px; left: auto; }
+.arrangement-track__header.is-short.is-turned-level .arrangement-track__controls { visibility: hidden; }
+
+/* What a tool of the ring would do to it. */
+.arrangement-track[data-would-be="remove"] > * { opacity: .3; }
+.arrangement-track[data-would-be="mute"] .arrangement-track__fader { filter: grayscale(1); opacity: .6; }
+.arrangement-track[data-would-be="mute"] .arrangement-track__header.is-silent .arrangement-track__fader { filter: none; opacity: 1; }
 
 /* It plays nothing until it has an instrument, and says so in the place of the controls. */
 .arrangement-track__unbound { height: 22px; padding: 0 8px; border: 0; border-radius: var(--radius-sm); background: color-mix(in oklab, var(--accent-warning) 16%, var(--bg-node)); color: var(--warning-ink); font: 600 var(--text-sm)/1 var(--font-sans); }
@@ -408,9 +449,9 @@ input.arrangement-section-chip { min-width: 60px; background: var(--bg-node); co
 .arrangement-track__unbound:focus-visible { outline: none; box-shadow: var(--focus-ring); }
 
 /* A clip is open: its keys stand at the end of the header, and the controls keep to what is left. */
-.arrangement-track.is-open .arrangement-track__name { right: 42px; }
+.arrangement-track.is-open :is(.arrangement-track__title, .arrangement-track__fader) { right: 42px; }
 .arrangement-track.is-open .arrangement-track__controls { right: 40px; flex-wrap: wrap; }
-.arrangement-track.is-open:has(.piano-keys.is-drums) .arrangement-track__name { right: 70px; }
+.arrangement-track.is-open:has(.piano-keys.is-drums) :is(.arrangement-track__title, .arrangement-track__fader) { right: 70px; }
 .arrangement-track.is-open:has(.piano-keys.is-drums) .arrangement-track__controls { right: 68px; }
 
 .arrangement-arm[aria-pressed="true"] { color: var(--accent-danger); box-shadow: inset 0 0 0 1.5px var(--accent-danger); }
@@ -605,12 +646,32 @@ input.arrangement-section-chip { min-width: 60px; background: var(--bg-node); co
 .arrangement-clip__take { position: absolute; z-index: 5; right: 4px; bottom: 4px; min-width: 20px; height: 16px; padding: 0 5px; border-radius: var(--radius-pill); background: var(--bg-tertiary); color: var(--text-secondary); font: 500 var(--text-xs)/16px var(--font-mono); text-align: center; pointer-events: none; }
 
 /*
- * A clip of sound's gain and fades (on the core). The overlay lies over the
+ * How loud a clip is: a line across it, always there, higher the louder. Under
+ * the hand it is clear, has a grip in its middle and says the level; pulled up
+ * or down it goes along, pulled sideways it is the clip that moves.
+ */
+.arrangement-clip__level { --hand: 50%; position: absolute; z-index: 3; right: 10px; left: 10px; height: 9px; transform: translateY(-50%); cursor: ns-resize; }
+.arrangement-clip__level::before { position: absolute; top: 4px; right: -10px; left: -10px; height: 1px; background: var(--text-primary); opacity: .3; transition: opacity var(--motion-fast); content: ''; }
+.arrangement-clip__level::after { position: absolute; top: 2px; left: clamp(9px, var(--hand), 100% - 9px); width: 18px; height: 5px; border-radius: 3px; background: var(--timeline-selection); opacity: 0; transform: translateX(-50%) scaleX(.5); transition: opacity var(--motion-fast), transform var(--motion-spring); content: ''; }
+.arrangement-clip:hover > .arrangement-clip__level::before { opacity: .55; }
+.arrangement-clip__level:hover::before,
+.arrangement-clip.is-levelling > .arrangement-clip__level::before { background: var(--timeline-selection); opacity: 1; }
+.arrangement-clip:hover > .arrangement-clip__level::after,
+.arrangement-clip.is-levelling > .arrangement-clip__level::after { opacity: 1; transform: translateX(-50%); }
+.arrangement-clip__level > b { position: absolute; bottom: 8px; left: clamp(28px, var(--hand), max(28px, 100% - 28px)); padding: 0 6px; border-radius: var(--radius-pill); background: color-mix(in oklab, var(--timeline-selection) 16%, var(--bg-tertiary)); color: var(--text-primary); font: 500 var(--text-xs)/16px var(--font-mono); white-space: nowrap; opacity: 0; transform: translateX(-50%); transition: opacity var(--motion-fast); pointer-events: none; }
+.arrangement-clip__level:hover > b,
+.arrangement-clip.is-levelling > .arrangement-clip__level > b { opacity: 1; }
+.arrangement-clip.is-locked > .arrangement-clip__level { pointer-events: none; }
+.arrangement-clip.is-dragging > .arrangement-clip__level,
+.arrangement-surface:is([data-tool="erase"], [data-tool="knife"]) .arrangement-clip__level { visibility: hidden; }
+@media (pointer: coarse) { .arrangement-clip__level { height: 21px; } .arrangement-clip__level::before { top: 10px; } .arrangement-clip__level::after { top: 8px; } }
+
+/*
+ * A clip of sound's fades (on the core). The overlay lies over the
  * clip and lets the pointer through but for its handles, which show on the clip
  * under the hand, and on the chosen one while it is the only one. A fade is drawn as what it takes away: the sound
  * above its curve is veiled in the clip's own ground, and the curve is a
- * hairline. The gain line crosses the sound at its level; its grips are the
- * same squares as the trim grips.
+ * hairline.
  */
 /* No z-index of its own: it stacks right over its clip, and a later clip that overlaps it covers it, as the clips cover each other. */
 .arrangement-clip-shape { position: absolute; pointer-events: none; }
@@ -620,21 +681,16 @@ input.arrangement-section-chip { min-width: 60px; background: var(--bg-node); co
 .arrangement-clip-shape__fade,
 .arrangement-clip-shape__gain { position: absolute; opacity: 0; pointer-events: none; transition: opacity var(--motion-fast); touch-action: none; }
 .arrangement-clip:hover + .arrangement-clip-shape:not(.is-locked) > .arrangement-clip-shape__fade,
-.arrangement-clip:hover + .arrangement-clip-shape:not(.is-locked) > .arrangement-clip-shape__gain,
 .arrangement-clip-shape:not(.is-locked):hover > .arrangement-clip-shape__fade,
-.arrangement-clip-shape:not(.is-locked):hover > .arrangement-clip-shape__gain,
 .arrangement-surface:not([data-several]) .arrangement-clip-shape.is-selected:not(.is-locked) > .arrangement-clip-shape__fade,
-.arrangement-surface:not([data-several]) .arrangement-clip-shape.is-selected:not(.is-locked) > .arrangement-clip-shape__gain,
-.arrangement-clip-shape__fade:focus-visible,
-.arrangement-clip-shape__gain:focus-visible { opacity: 1; pointer-events: auto; }
+.arrangement-clip-shape__fade:focus-visible { opacity: 1; pointer-events: auto; }
+.arrangement-clip-shape__gain:focus-visible { opacity: 1; }
 /* A fade grip: a 7px square on the top of the sound, centred on where the fade ends. */
 .arrangement-clip-shape__fade { width: 7px; height: 7px; margin-top: 1px; border: 1px solid var(--timeline-clip-bg); border-radius: 2px; background: var(--timeline-selection); cursor: ew-resize; }
 .arrangement-clip-shape__fade.is-in { transform: translateX(-50%); }
 .arrangement-clip-shape__fade.is-out { transform: translateX(50%); }
-/* The gain line: a hairline across the sound, with a 7px band to grab it by. */
-.arrangement-clip-shape__gain { right: 8px; left: 8px; height: 7px; transform: translateY(-50%); cursor: ns-resize; }
-.arrangement-clip-shape__gain::before { position: absolute; top: 3px; right: 0; left: 0; height: 1px; background: var(--timeline-selection); content: ''; }
-.arrangement-clip-shape__gain::after { position: absolute; top: 0; left: 50%; width: 14px; height: 7px; border-radius: 2px; background: var(--timeline-selection); transform: translateX(-50%); content: ''; }
+/* The line of the level, for the keys: only its focus shows. */
+.arrangement-clip-shape__gain { right: 8px; left: 8px; height: 7px; border-radius: 3px; transform: translateY(-50%); }
 .arrangement-clip-shape__fade:focus-visible,
 .arrangement-clip-shape__gain:focus-visible { outline: none; box-shadow: var(--focus-ring); }
 /* What a drag sets, while it sets it: the take count's pill, top right. */
@@ -757,8 +813,9 @@ input.arrangement-section-chip { min-width: 60px; background: var(--bg-node); co
     border-right: 1px solid var(--border-strong);
     background: var(--timeline-chrome-bg);
 }
-.arrangement-automation__header .oj-select { grid-column: 1 / -1; min-width: 0; height: 26px; padding-block: 0; font: 500 var(--text-sm)/1 var(--font-sans); }
-.arrangement-automation__value { align-self: center; color: var(--text-secondary); font: 500 var(--text-xs)/1 var(--font-mono); font-variant-numeric: tabular-nums; }
+.arrangement-automation__close { grid-area: 1 / 2; width: 22px; height: 22px; justify-self: end; align-self: center; }
+.arrangement-automation__header .oj-select { grid-area: 1 / 1 / auto / -1; margin-right: 26px; min-width: 0; height: 26px; padding-block: 0; font: 500 var(--text-sm)/1 var(--font-sans); }
+.arrangement-automation__value { align-self: center; color: var(--text-secondary); white-space: nowrap; font: 500 var(--text-xs)/1 var(--font-mono); font-variant-numeric: tabular-nums; }
 .arrangement-automation__state,
 .arrangement-automation__interp { justify-self: end; height: 20px; }
 .arrangement-automation__interp { grid-column: 1 / -1; justify-self: stretch; }
@@ -812,44 +869,6 @@ input.arrangement-section-chip { min-width: 60px; background: var(--bg-node); co
     box-shadow: none;
     cursor: ns-resize;
 }
-
-/* ── Mixer drawer ────────────────────────────────────────────────────────────
- * 188px of channel, on the chrome ground, closed by one hairline. Every exact
- * value in it is mono; the meter is the only thing that moves.
- */
-
-.mixer-drawer {
-    flex: 0 0 var(--arrangement-mixer-height);
-    min-height: var(--arrangement-mixer-height);
-    display: flex;
-    border-top: 1px solid var(--border-strong);
-    background: var(--timeline-chrome-bg);
-}
-.mixer-drawer__scroll { flex: 1; display: flex; min-width: 0; overflow-x: auto; overflow-y: hidden; }
-.mixer-strip { flex: 0 0 124px; display: grid; grid-template-rows: 20px minmax(0, 1fr) 16px 22px 22px; gap: 3px; padding: 8px 8px 10px; border-right: 1px solid var(--timeline-lane-divider); }
-.mixer-strip--master { flex-basis: 92px; border-right: 0; border-left: 1px solid var(--border-strong); background: color-mix(in oklab, var(--timeline-lane-alt-bg) 45%, transparent); }
-.mixer-strip__name { overflow: hidden; color: var(--text-primary); font: 600 var(--text-sm)/20px var(--font-sans); text-align: center; text-overflow: ellipsis; white-space: nowrap; }
-.mixer-strip__body { display: flex; align-items: center; justify-content: center; gap: 10px; min-height: 0; }
-/*
- * The fader is the shared oj-ui Slider, rotated. It keeps its own construction —
- * 6px inset rail with the accent progress fill, 18px surface thumb — because a
- * bespoke override here was a second slider language for one control.
- */
-.mixer-strip__fader { position: relative; width: 26px; height: 100%; min-height: 76px; }
-.mixer-strip__fader .oj-slider { position: absolute; top: 50%; left: 50%; width: 76px; transform: translate(-50%, -50%) rotate(-90deg); }
-.mixer-strip__readout { color: var(--text-secondary); font: 500 var(--text-xs)/16px var(--font-mono); font-variant-numeric: tabular-nums; text-align: center; white-space: nowrap; }
-.mixer-meter { position: relative; width: 8px; height: 76px; overflow: hidden; border-radius: var(--radius-pill); background: var(--bg-tertiary); }
-.mixer-meter > span { position: absolute; inset: 0; border-radius: var(--radius-pill); background: var(--success-ink); transform-origin: bottom; transform: scaleY(0); transition: transform 60ms linear; }
-.mixer-meter.is-clipping > span { background: var(--accent-danger); }
-.mixer-drawer.is-idle .mixer-meter > span { transition: none; }
-.mixer-strip__pan { justify-self: center; }
-.mixer-strip__pan .oj-value-scrubber__value { min-width: 40px; padding: 3px 8px; border-radius: var(--radius-pill); background: var(--bg-tertiary); color: var(--text-secondary); font-family: var(--font-mono); font-size: var(--text-xs); text-align: center; cursor: ns-resize; }
-.mixer-strip__switches { display: flex; align-items: center; justify-content: center; gap: 4px; }
-/* A strip that is not heard (muted, or left out by another track's solo) dims only its decoration: the meter, and the fader's filled track in a muted tone. Its name, readout, pan and fader thumb keep their contrast and stay usable; M and S show the state themselves. */
-.mixer-strip.is-silent .mixer-meter { opacity: 0.45; }
-.mixer-strip.is-silent .mixer-strip__fader .oj-slider { --accent-primary: var(--text-muted); }
-.mixer-master-meter { display: grid; place-items: center; }
-.mixer-strip--master > .mixer-strip__readout { align-self: center; }
 
 /* ── Time prompt ─────────────────────────────────────────────────────────────── */
 
@@ -915,10 +934,12 @@ input.arrangement-section-chip { min-width: 60px; background: var(--bg-node); co
 /* Pressed, it is on its way into the song. */
 .arrangement-ink.is-keeping { pointer-events: none; }
 .arrangement-ink.is-keeping .arrangement-ink__keep { border-color: color-mix(in oklab, var(--track-tint) 50%, transparent); background: color-mix(in oklab, var(--track-tint) 24%, transparent); }
-/* In an open clip only the wet notes themselves are pressed: between them the clip's own can be taken. */
+/* In an open clip a note is one of the clip's from the moment its key is up: it looks like them, and Play takes it in.
+   Only the notes themselves are pressed: between them the clip's own can be taken. */
 .arrangement-ink.is-inside { z-index: 4; pointer-events: none; }
 .arrangement-ink.is-inside .arrangement-ink__keep { background: none; }
-.arrangement-ink.is-inside .arrangement-ink__notes > i { pointer-events: auto; cursor: pointer; }
+.arrangement-ink.is-inside .arrangement-ink__notes > i { border-radius: 3px; animation: none; pointer-events: auto; cursor: pointer; }
+.arrangement-ink.is-inside .arrangement-ink__notes > i:not([data-held]) { background: color-mix(in oklab, var(--track-tint) var(--note-force), var(--timeline-lane-bg)); box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--track-tint) 45%, var(--text-primary)); }
 .arrangement-ink.is-inside .arrangement-ink__more { pointer-events: auto; }
 .arrangement-ink__more { position: absolute; top: 2px; right: 2px; display: flex; opacity: 0; transition: opacity var(--motion-fast); }
 .arrangement-ink:hover .arrangement-ink__more,
@@ -954,12 +975,12 @@ input.arrangement-section-chip { min-width: 60px; background: var(--bg-node); co
     .arrangement-arm.is-recording { animation: none; box-shadow: inset 0 0 0 2px var(--text-on-accent); }
     .arrangement-track__stripe,
     .arrangement-corner__button,
-    .arrangement-track__name,
+    .arrangement-track__title,
+    .arrangement-track__lid::after,
     .arrangement-clip,
     .arrangement-section-chip,
     .arrangement-automation__point { transition: none; }
-    .mixer-meter > span,
-    .arrangement-track__level { transition: none; }
+    .arrangement-track__sound { transition: none; }
     .arrangement-scroll { scrollbar-color: color-mix(in oklab, var(--text-primary) 22%, transparent) transparent; }
     .arrangement-scroll::-webkit-scrollbar-thumb { background-color: color-mix(in oklab, var(--text-primary) 22%, transparent); transition: none; }
 }

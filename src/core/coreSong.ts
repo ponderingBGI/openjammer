@@ -56,6 +56,7 @@ import { cloneDoc, EDIT_LINES_AHEAD, emptyDoc, formatNumber, parseConst, quoteTe
 import { backstage, isSoundTrack, TRACK_KIND } from './backstage';
 import { AUDIO_IN_KIND } from './nodeKeys';
 import { givenToNew, handedOn } from './keyboardInHand';
+import { notesInto, notesReach, playedBy, wiresOut } from './passes';
 import { cardsAt } from '../utils/canvasInSight';
 import { BELOW, BESIDE, freePlace, type CardBox } from '../utils/spawnPlacement';
 import { showWhole } from '../components/Canvas/showWhole';
@@ -408,8 +409,9 @@ export function arrangementFromSong(song: CoreDoc, context: SongContext, keep?: 
  * What each track of a song leads to in `patch`, by its song node id: the
  * microphone whose sound goes through it, else the recorder its `start` leads
  * to (a track that records sound shows its recorder: it is an audio track, see
- * {@link trackRecorder}), else the instrument its `notes` output is wired to,
- * else where its sounds go. The wires are read once for all the tracks.
+ * {@link trackRecorder}), else the instrument its `notes` get to
+ * ({@link playedBy}), else where its sounds go. The wires are read once for all
+ * the tracks.
  */
 function trackLeads(patch: CoreDoc): (node: string, only?: 'notes') => string | null {
     const targets = new Map<string, string>();
@@ -421,9 +423,9 @@ function trackLeads(patch: CoreDoc): (node: string, only?: 'notes') => string | 
         if (!targets.has(from)) targets.set(from, target);
         if (port === 'start' && !starts.has(from) && patch.nodes.get(target)?.kind === RECORDER_KIND) starts.set(from, target);
     }
-    return (node, only) => (only
-        ? targets.get(`${node}.${only}`)
-        : heard.get(node) ?? starts.get(`${node}.start`) ?? targets.get(`${node}.notes`) ?? targets.get(`${node}.audio`)) ?? null;
+    const out = wiresOut(patch);
+    const plays = (node: string) => playedBy(out, node)[0];
+    return (node, only) => (only ? plays(node) : heard.get(node) ?? starts.get(`${node}.start`) ?? plays(node) ?? targets.get(`${node}.audio`)) ?? null;
 }
 
 /** The arrangement's graph: the instruments its tracks lead to. */
@@ -603,18 +605,21 @@ function freeId(patch: CoreDoc, base: string, taken: Set<string>): string {
  * `ref` names, whether something plays it yet or not, or for a patch's first
  * track the first the keys play. Null when there is none, or a track plays it.
  */
-function playedInstrument(patch: CoreDoc, ref?: string, kinds?: ReadonlyMap<string, Kind>): { from?: string; to: string } | null {
+function playedInstrument(patch: CoreDoc, ref?: string, kinds?: ReadonlyMap<string, Kind>): { from?: string; to: string; by: string } | null {
     const named = ref === undefined ? undefined : patch.nodes.get(ref);
+    /** What is heard of the notes `node` gets: itself, where it only hands them on what plays them. */
+    const heard = (node: string) => playedBy(wiresOut(patch), node)[0] ?? node;
     if (named) {
-        const to = `${ref}.notes`;
+        const by = heard(ref!);
+        const to = notesInto({ patch, kinds }, ref!);
         const from = patch.wires.get(to);
-        if (from) return patch.nodes.get(splitRef(from)[0])?.kind === TRACK_KIND ? null : { from, to };
-        return kinds?.get(named.kind)?.in.some((port) => port.name === 'notes' && port.flow === 'event') ? { to } : null;
+        if (from) return patch.nodes.get(splitRef(from)[0])?.kind === TRACK_KIND ? null : { from, to, by };
+        return kinds?.get(named.kind)?.in.some((port) => port.name === 'notes' && port.flow === 'event') ? { to, by } : null;
     }
     if ([...patch.nodes.values()].some((n) => n.kind === TRACK_KIND)) return null;
     for (const [to, from] of patch.wires) {
         const [source, port] = splitRef(from);
-        if (port === 'notes' && INPUT_KINDS.some((kind) => patch.nodes.get(source)?.kind === kind)) return { from, to };
+        if (port === 'notes' && INPUT_KINDS.some((kind) => patch.nodes.get(source)?.kind === kind)) return { from, to, by: heard(source) };
     }
     return null;
 }
@@ -701,11 +706,11 @@ export function trackPatchLines(arr: Arrangement, patch: CoreDoc, asked: Readonl
                 `wire ${transport}.beat -> ${id}.clock`,
                 ...(played.from ? [`wire ${played.from} -> ${id}.input`, `unwire ${played.to}`] : []),
                 `wire ${id}.notes -> ${played.to}`,
-                ...busLines(patch, id, splitRef(played.to)[0], taken, kinds),
+                ...busLines(patch, id, played.by, taken, kinds),
             );
             // What else the same keys play is played by the track too: it sounds again as it was played.
             for (const other of played.from ? track.also ?? [] : []) {
-                const to = `${other}.notes`;
+                const to = notesInto({ patch, kinds }, other);
                 if (patch.wires.get(to) !== played.from || joined.has(to)) continue;
                 joined.add(to);
                 lines.push(`unwire ${to}`, `wire ${id}.notes -> ${to}`, ...busLines(patch, id, other, taken, kinds));
@@ -934,8 +939,9 @@ export function takenOutLines(patch: CoreDoc, layout: CoreDoc, gone: readonly st
     let after = patch;
     for (const node of gone) {
         const goes = withCards.has(node) || (withTheirs.includes(node) && !after.wires.has(`${node}.input`));
-        const theirs = goes ? new Set([...after.wires].flatMap(([to, from]) => (from === `${node}.notes` ? [splitRef(to)[0]] : []))) : [];
-        const played = [...theirs].flatMap((id) => [`del ${id}`, ...(withCards.has(node) && layout.nodes.has(id) ? [`layout del ${id}`] : [])]);
+        const reach = goes ? notesReach(wiresOut(after), node) : undefined;
+        const theirs = reach ? [...reach.on, ...reach.ends] : [];
+        const played = theirs.flatMap((id) => [`del ${id}`, ...(withCards.has(node) && layout.nodes.has(id) ? [`layout del ${id}`] : [])]);
         const one = [...played, ...untrackLines(patchAfter(after, played), node)];
         after = patchAfter(after, one);
         lines.push(...one);
@@ -999,9 +1005,8 @@ const goWithTheirs = new Set<string>();
 
 /** What the track node `track` plays, where it plays notes and no sound of its own. */
 function playedOnly(patch: CoreDoc, track: string): string[] {
-    const wires = [...patch.wires];
-    if (wires.some(([, from]) => from === `${track}.audio`)) return [];
-    return wires.flatMap(([to, from]) => (from === `${track}.notes` ? [splitRef(to)[0]] : []));
+    const out = wiresOut(patch);
+    return out(track).some(([output]) => output === 'audio') ? [] : playedBy(out, track);
 }
 
 /**
@@ -1396,7 +1401,14 @@ export function attachCoreSong(session: CoreSession, passOver?: (line: string, u
     };
 
     /** A song that is played before it has a track gets its transport by then, unless one is on its way with a first track. */
-    const makeTransport = (arr: Arrangement) => patchEdit(() => (transportNode() ? [] : [transportLine(freeId(session.patch, 'transport', new Set()), arr)]), () => transportCame(arr));
+    const makeTransport = (arr: Arrangement) => {
+        let made = arr;
+        patchEdit(() => {
+            // The tempo and the meter as they are by then.
+            made = store.getState().arrangement ?? arr;
+            return transportNode() ? [] : [transportLine(freeId(session.patch, 'transport', new Set()), made)];
+        }, () => transportCame(made));
+    };
 
     /** A transport made here started at the tempo and meter of `arr`. */
     const transportCame = (arr: Arrangement) => {
@@ -1665,7 +1677,8 @@ export function attachCoreSong(session: CoreSession, passOver?: (line: string, u
                 if (!cancelled()) await session.transport('play', node);
             };
             const node = transportNode();
-            if (node && !endingTake) {
+            // After the edits before it: what was just played is heard from its first note on.
+            if (node && !endingTake && !edits.busy) {
                 void go(node);
                 return;
             }
@@ -1687,7 +1700,7 @@ export function attachCoreSong(session: CoreSession, passOver?: (line: string, u
             // Whole ticks, as the song keeps them: a tick that went through
             // samples and back (a play's origin) is a hair off its own.
             const say = (at: number, to: string) => session.transport(`seek ${formatNumber(Math.round(at) / (arr.ppq ?? PPQ))}`, to);
-            if (node && !endingTake) {
+            if (node && !endingTake && !edits.busy) {
                 void say(tick, node);
                 return;
             }

@@ -1,0 +1,2 @@
+# A chorus whose copy is so close behind that the two make a comb.
+node copy audio.chorus delay=0.002

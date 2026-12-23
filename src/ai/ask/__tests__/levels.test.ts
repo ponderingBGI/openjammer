@@ -46,6 +46,11 @@ describe('an edit of a group', () => {
         expect(ops('unwire synth/:inputs.dark')).toEqual(['unwire synth.dark', 'inside group.1 remove in dark']);
     });
 
+    it('passes over what is said behind a line', () => {
+        expect(ops('set synth/osc.freq 110 # low', 'unwire synth/osc.audio -> synth/lp.audio # apart')).toEqual(ops('set synth/osc.freq 110', 'unwire synth/osc.audio -> synth/lp.audio'));
+        expect(ops('group both wob echo # one card')).toEqual(ops('group both wob echo'));
+    });
+
     it('lets go of a port whose node goes', () => {
         expect(ops('del synth/lp')).toEqual(expect.arrayContaining(['unwire synth.dark', 'inside group.1 remove in dark', 'unwire echo.audio', 'inside group.1 remove out audio', 'inside group.1 del lp']));
     });

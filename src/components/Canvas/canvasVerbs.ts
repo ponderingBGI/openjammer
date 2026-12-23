@@ -3,6 +3,7 @@
  * its name typed or said on the canvas all run the same.
  */
 
+import { choseInSongLast } from '../../song/chosen';
 import type { Position } from '../../engine/types';
 import { announce } from '../../a11y/announce';
 import { useCanvasNavigationStore } from '../../store/canvasNavigationStore';
@@ -50,13 +51,16 @@ export const canvasVerbs = {
     },
 };
 
+/** A clip or notes chosen after the cards are what these words mean. */
+const cardsMeant = () => graph().selectedNodeIds.size > 0 && !choseInSongLast();
+
 /** The same by name. */
 export function canvasActions(): Action[] {
     const chosen = (title: string, run: () => void, keywords: string[], enabled: () => boolean = () => graph().selectedNodeIds.size > 0): Action => ({ id: `canvas.${title.toLowerCase()}`, title, group: 'Canvas', keywords, targets: ['selection'], enabled, run });
     return [
         chosen('Copy', canvasVerbs.copy, []),
-        chosen('Duplicate', canvasVerbs.duplicate, ['copy', 'twice', 'another']),
-        chosen('Remove', canvasVerbs.remove, ['delete', 'throw away']),
+        chosen('Duplicate', canvasVerbs.duplicate, ['copy', 'twice', 'another'], cardsMeant),
+        chosen('Remove', canvasVerbs.remove, ['delete', 'throw away'], cardsMeant),
         chosen('Unplug', canvasVerbs.unplug, ['disconnect', 'cables', 'wires'], () => wiresOfChosen().size > 0),
         { id: 'canvas.select-all', title: 'Select all', group: 'Canvas', keywords: ['everything'], targets: ['global'], run: canvasVerbs.selectAll },
         { id: PASTE, title: 'Paste', group: 'Canvas', targets: ['global'], surfaces: ['palette', 'menu'], enabled: () => copied, run: (ctx) => canvasVerbs.paste(ctx?.point) },

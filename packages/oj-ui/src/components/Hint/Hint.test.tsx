@@ -45,6 +45,16 @@ describe('Hint', () => {
         expect(bubble()).toBeNull();
     });
 
+    it('goes with a control that is taken away under the pointer', () => {
+        const { rerender } = setup();
+        fireEvent.pointerEnter(screen.getByRole('button'), { pointerType: 'mouse' });
+        act(() => { vi.advanceTimersByTime(HINT_DELAY_MS); });
+        expect(bubble()).not.toBeNull();
+        rerender(<HintLayer />);
+        expect(getHintState().target).toBeNull();
+        expect(bubble()).toBeNull();
+    });
+
     it('does not show for a touch, which has no hover', () => {
         setup();
         fireEvent.pointerEnter(screen.getByRole('button'), { pointerType: 'touch' });

@@ -2,13 +2,21 @@
 
 import { toggleTransport } from '../../core/toggleTransport';
 import { beginSong } from '../../song/beginSong';
+import { chosenInSong } from '../../song/chosen';
+import { chosenClips, deleteSelection, duplicateSelection, editPoint, muteSelection, splitSelectionAt } from '../../song/editingActions';
+import type { Arrangement } from '../../song/types';
 import { useArrangementStore } from '../../store/arrangementStore';
 import type { Action } from '../../store/commandRegistry';
 import { useGraphStore } from '../../store/graphStore';
 import { openFiles } from '../Canvas/filesToCanvas';
+import { nameCard } from '../Nodes/naming';
+import { duplicateNotes, quantizeChosenClips, quantizeChosenNotes, splitChosenNotes } from '../PianoRoll/actions';
 
 const song = () => useArrangementStore.getState();
 const loops = () => song().arrangement?.locations?.some(({ kind, endTick }) => kind === 'loop' && endTick !== undefined) ?? false;
+const oneCard = () => useGraphStore.getState().selectedNodeIds.size === 1;
+const notesChosen = () => 'noteIds' in (chosenInSong() ?? {});
+const clipsChosen = () => !notesChosen() && chosenClips().length > 0;
 const tempo = (bpm?: number) => window.dispatchEvent(new CustomEvent('openjammer:tempo', { detail: bpm }));
 
 const command = (id: string, title: string, run: () => void, more: Pick<Action, 'aka' | 'enabled' | 'keywords'> = {}): Action =>
@@ -25,14 +33,48 @@ export function songCommands(): Action[] {
             song().setClick(!song().clickEnabled);
         }, { aka: ['click track'] }),
         command('transport.loop', 'Loop', () => song().setLoopEnabled(!song().loopEnabled), { enabled: loops }),
-        command('transport.tempo', 'Tempo', () => tempo(), { aka: ['bpm'], keywords: ['speed', 'slower', 'faster'] }),
+        command('transport.tempo', 'Tempo', () => tempo(), { aka: ['bpm', 'speed', 'slower', 'faster', 'slow down', 'speed up'] }),
+        ...[[4, 4], [3, 4], [6, 8], [5, 4], [7, 8]].map(([beats, unit]) => meter(beats!, unit!)),
+        command('collab.share', 'Share', () => window.dispatchEvent(new CustomEvent('openjammer:share')), { aka: ['invite', 'play together', 'jam together'], keywords: ['link', 'collaborate', 'friend', 'band', 'online'] }),
         command('files.open', 'Open file…', openFiles, { aka: ['import', 'load'], keywords: ['sample', 'sound', 'midi', 'picture', 'workflow', 'patch'] }),
+        command('card.rename', 'Rename', () => nameCard([...useGraphStore.getState().selectedNodeIds][0]!), { aka: ['name'], enabled: oneCard }),
+        command('view.full-screen', 'Full screen', () => void (document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen()).catch(() => {}), { aka: ['fullscreen'], enabled: () => document.fullscreenEnabled }),
+        ...([
+            ['duplicate', 'Duplicate', duplicateSelection, duplicateNotes, ['copy', 'repeat', 'twice']],
+            ['remove', 'Remove', deleteSelection, deleteSelection, ['delete', 'erase']],
+            ['split', 'Split', () => splitSelectionAt(editPoint()), () => splitChosenNotes(editPoint()), ['cut', 'chop', 'slice']],
+            ['quantize', 'Quantize', quantizeChosenClips, quantizeChosenNotes, ['tighten', 'on the grid', 'timing']],
+        ] as const).flatMap(([id, does, clips, notes, aka]) => [
+            command(`clip.${id}`, `${does} clip`, clips, { aka, enabled: clipsChosen }),
+            command(`note.${id}`, `${does} notes`, notes, { aka, enabled: notesChosen }),
+        ]),
+        command('clip.mute', 'Mute clip', muteSelection, { aka: ['silence'], enabled: clipsChosen }),
     ];
 }
 
-/** "90 bpm", "tempo 90": the tempo those words set, if they do. */
-export function tempoSaid(words: string): Action | undefined {
+/** Each track silenced, or heard alone, by its name: "mute drums". */
+export function trackCommands(tracks: Arrangement['tracks']): Action[] {
+    return tracks.flatMap((track) => {
+        const trackId = track.id ?? track.ref;
+        return [
+            command(`track.mute.${trackId}`, `${track.mute ? 'Unmute' : 'Mute'} ${track.name}`, () => song().apply({ kind: 'setTrackMute', trackId, mute: !track.mute }), { aka: track.mute ? ['mute'] : ['silence'] }),
+            command(`track.solo.${trackId}`, `${track.solo ? 'Unsolo' : 'Solo'} ${track.name}`, () => song().apply({ kind: 'setTrackSolo', trackId, solo: !track.solo }), { aka: track.solo ? ['solo'] : ['only', 'alone'] }),
+        ];
+    });
+}
+
+function meter(beats: number, unit: number): Action {
+    return command(`transport.meter.${beats}-${unit}`, `${beats}/${unit} time`, () => {
+        if (!song().arrangement) beginSong();
+        song().apply({ kind: 'setTimeSignature', timeSignature: [beats, unit] });
+    }, { aka: ['time signature', 'meter', 'metre', 'measure', ...(beats === 3 ? ['waltz'] : [])] });
+}
+
+/** "90 bpm", "tempo 90", "5/8": the tempo or the meter those words set, if they do. */
+export function timeSaid(words: string): Action | undefined {
     const said = words.trim().toLowerCase();
+    const [, beats, unit] = /^(?:(?:time signature|meter|metre) )?(\d{1,2})\/(2|4|8|16)(?: time)?$/.exec(said) ?? [];
+    if (Number(beats) > 0 && Number(beats) <= 32) return { ...meter(Number(beats), Number(unit)), aka: [said] };
     const [, after, before] = /^(?:(?:set )?(?:the )?(?:tempo|bpm)(?: to)? (\d{2,3})(?: bpm)?|(\d{2,3}) ?bpm)$/.exec(said) ?? [];
     const bpm = Number(after ?? before);
     return bpm >= 20 && bpm <= 300 ? command('transport.tempo-said', `Tempo ${bpm}`, () => tempo(bpm), { aka: [said] }) : undefined;

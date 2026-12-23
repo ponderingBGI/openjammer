@@ -8,6 +8,8 @@ import { openAsk } from '../components/Ask/openAsk';
 import type { Position } from '../engine/types';
 import { useCanvasNavigationStore } from '../store/canvasNavigationStore';
 import { useGraphStore } from '../store/graphStore';
+import { cardsAt, placeInSight } from '../utils/canvasInSight';
+import { freePlace, type CardSize } from '../utils/spawnPlacement';
 import { stepBackForCards } from '../utils/stepBack';
 import type { CoreGraphBinding } from './coreGraph';
 import { parseLeadConnection } from './coreGroups';
@@ -15,7 +17,7 @@ import { wordsFor } from './dropPlugin';
 import { patchAfter } from './joins';
 import { goesOnAWire } from './kindActions';
 import { joinLines } from './playsAtOnce';
-import { addNodeLines } from './projection';
+import { addNodeLines, nodeSize } from './projection';
 import type { CoreDoc, Kind } from './protocol';
 
 /** How far apart nodes made by one drop stand, top to top. */
@@ -28,6 +30,12 @@ const isShown = (holder: string | null) => useCanvasNavigationStore.getState().c
 export function choose(ids: readonly string[], holder: string | null) {
     if (!isShown(holder)) return;
     useGraphStore.setState({ selectedNodeIds: new Set(ids), selectedConnectionIds: new Set() });
+}
+
+/** The place itself while nothing stands there, else the nearest that is free: a card may have come in since the hand let go. */
+function freeNear(at: Position, size: CardSize, holder: string | null): Position {
+    const under = freePlace(at, size, [...cardsAt(holder).values()]);
+    return under.y === at.y ? at : placeInSight(size, holder, at);
 }
 
 export interface Wanted {
@@ -47,8 +55,10 @@ export async function placeNodes(binding: CoreGraphBinding, making: Making, labe
         const { wanted, set: there } = making(model.patch);
         ids = there ? [holder ? `${holder}/${there.id}` : there.id] : [];
         let patch = model.patch;
+        const sizes = wanted.map(({ kind }) => nodeSize(model, kind));
+        const from = sizes.length ? freeNear(at, { width: Math.max(...sizes.map(({ width }) => width)), height: (sizes.length - 1) * STEP + sizes.at(-1)!.height }, holder) : at;
         return [...there?.lines ?? [], ...wanted.flatMap(({ kind, set, byHand }, n) => {
-            const { id, lines } = addNodeLines({ ...model, patch }, kind, { x: at.x, y: at.y + n * STEP }, new Map(), reserved);
+            const { id, lines } = addNodeLines({ ...model, patch }, kind, { x: from.x, y: from.y + n * STEP }, new Map(), reserved);
             if (set) lines[0] += ` ${set}`;
             reserved.add(id);
             ids.push(holder ? `${holder}/${id}` : id);

@@ -1,6 +1,7 @@
 import { test, expect, type Page } from '@playwright/test';
 import type { Arrangement } from '../src/song/types';
 import { askEngine, editsSaved, emptySquare, goInsideClip, needsPageCore, noFilesWarnings, openCoreStarter, fontPreloadWarnings, snapshot, settleField } from './journeys/coreSupport';
+import { laneHead, laneTool } from './helpers/laneHead';
 
 const openCorePaperSketch = (page: Page) => openCoreStarter(page, 'Paper Sketch');
 
@@ -59,7 +60,7 @@ test.describe('Timeline live preview on the core', () => {
 
         // A Linear ramp on a new automation lane, of a track that has none yet: it is the song's, in the engine.
         const bare = (await snapshot(page) as Arrangement).tracks.find((track) => !(track.automation ?? []).length)!;
-        await page.getByRole('button', { name: `Show automation for ${bare.name}` }).click();
+        await laneTool(page, laneHead(page, bare.name), 'Automation');
         const automation = page.locator('.arrangement-automation__field').first();
         await expect(automation).toBeVisible();
         await page.getByRole('tab', { name: 'Linear' }).first().click();
@@ -114,7 +115,7 @@ test.describe('Timeline live preview on the core', () => {
         const beforeQuantize = await selectedNote.evaluate((element) => (element as HTMLElement).style.left);
         await page.keyboard.press('Control+k');
         await page.locator('.ask-field__words textarea').fill('Quantize selected notes');
-        await page.getByRole('option', { name: 'Quantize selected notes' }).click();
+        await page.getByRole('option', { name: 'Quantize notes' }).click();
         await expect.poll(() => selectedNote.evaluate((element) => (element as HTMLElement).style.left)).not.toBe(beforeQuantize);
         await page.keyboard.press('Control+z');
         await expect.poll(() => selectedNote.evaluate((element) => (element as HTMLElement).style.left)).toBe(beforeQuantize);
@@ -143,7 +144,7 @@ test.describe('Timeline live preview on the core', () => {
 
     test("the starter's own automation lane shows, and can be moved, on the core", async ({ page }) => {
         await openCorePaperSketch(page);
-        await page.getByRole('button', { name: /Show automation for/i }).first().click();
+        await laneTool(page, laneHead(page, 'Nylon Chords'), 'Automation');
         const field = page.locator('.arrangement-automation__field').first();
         await expect(field).toBeVisible();
         const points = field.locator('.arrangement-automation__point');

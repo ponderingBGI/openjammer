@@ -6,7 +6,10 @@ import { _resetForTests, register, registerAll } from '../../../store/commandReg
 import { usePaletteLearningStore } from '../../../store/paletteLearningStore';
 import { PASTE } from '../../Canvas/canvasVerbs';
 import { projectCommands } from '../useCommandSources';
-import { songCommands } from '../songCommands';
+import { songCommands, trackCommands } from '../songCommands';
+import { SONG } from '../../PianoRoll/__tests__/inside';
+import { useArrangementStore } from '../../../store/arrangementStore';
+import { useEditingContextStore } from '../../../store/editingContextStore';
 import { commandNamed, firstCommands, fittingCommands, pickCommand } from '../commands';
 
 const run = vi.fn();
@@ -17,6 +20,8 @@ beforeEach(() => {
     _resetForTests();
     usePaletteLearningStore.getState().resetAll();
     run.mockClear();
+    useArrangementStore.setState(useArrangementStore.getInitialState(), true);
+    useEditingContextStore.setState(useEditingContextStore.getInitialState(), true);
     add('reverb', 'Add Reverb', { keywords: ['room'] });
     add('recorder', 'Add Recorder');
     add('undo', 'Undo');
@@ -83,6 +88,67 @@ describe('the commands that fit', () => {
         expect(fitting('90 bpm house beat')).toEqual([]);
     });
 
+    it('set the meter, whichever it is', () => {
+        registerAll(songCommands());
+        useArrangementStore.getState().setArrangement(structuredClone(SONG));
+        const ctx = buildPaletteCtx();
+        expect(fitting('time signature').map(([title]) => title)).toEqual(['4/4 time', '3/4 time', '6/8 time', '5/4 time', '7/8 time']);
+        for (const [words, meter] of [['Waltz', [3, 4]], ['11/8.', [11, 8]], ['time signature 6/8', [6, 8]]] as const) {
+            commandNamed(words, ctx)!.run(ctx);
+            expect(useArrangementStore.getState().arrangement!.timeSignature).toEqual(meter);
+        }
+        expect(commandNamed('0/4', ctx)).toBeUndefined();
+    });
+
+    it('silence a track, or play it alone, by its name', () => {
+        const tracks = () => useArrangementStore.getState().arrangement!.tracks;
+        useArrangementStore.getState().setArrangement(structuredClone(SONG));
+        registerAll(trackCommands(tracks()));
+        const ctx = buildPaletteCtx();
+        expect(fitting('mute')).toEqual([['Mute Bass', true], ['Mute Drums', true]]);
+        commandNamed('Mute drums.', ctx)!.run(ctx);
+        commandNamed('Solo bass', ctx)!.run(ctx);
+        expect(tracks().map(({ mute, solo }) => [mute, solo])).toEqual([[undefined, true], [true, undefined]]);
+        registerAll(trackCommands(tracks()));
+        commandNamed('unmute drums', ctx)!.run(ctx);
+        expect(tracks()[1]!.mute).toBeUndefined();
+    });
+
+    it('do to the chosen clips or notes what their tools do', () => {
+        registerAll(songCommands());
+        useArrangementStore.getState().setArrangement(structuredClone(SONG));
+        const { setSelection } = useEditingContextStore.getState();
+        const line = () => useArrangementStore.getState().arrangement!.sources!.line as { notes: Array<{ tick: number }> };
+        expect(fitting('quantize')).toEqual([]);
+        line().notes[1]!.tick = 1930;
+        // Both clips play these notes: they are moved once.
+        setSelection('arrangement', { clipIds: ['line-1', 'line-2'] });
+        expect(fitting('delete')).toEqual([['Remove clip', true]]);
+        fittingCommands('quantize', buildPaletteCtx())[0]!.action.run(buildPaletteCtx());
+        expect(line().notes.map(({ tick }) => tick)).toEqual([0, 1920, 3840]);
+        setSelection('arrangement', { noteIds: ['c'] });
+        expect(fitting('duplicate')).toEqual([['Duplicate notes', true]]);
+    });
+
+    it('are meant with the words that only point at something, too, once the rest is a whole name', () => {
+        registerAll(trackCommands([{ ref: 'd', id: 'd', name: 'Drums', clips: [] }]));
+        const ctx = buildPaletteCtx();
+        expect(fitting('mute the drums')).toEqual([['Mute Drums', true]]);
+        expect(commandNamed('Undo that, please.', ctx)?.title).toBe('Undo');
+        expect(fitting('reverb it')).toEqual([['Add Reverb', true]]);
+        // An ask that begins like a command stays an ask.
+        expect(fitting('rec it')).toEqual([['Add Recorder', false]]);
+        expect(fitting('the')).toEqual([]);
+        // A name that has such a word in it is found by it.
+        add('mine', 'My synth');
+        expect(fitting('my synth')).toEqual([['My synth', true]]);
+    });
+
+    it('are found with a hyphen or without', () => {
+        add('drums', 'Add Drums', { aka: ['hi hat'] });
+        expect(fitting('Hi-hat')).toEqual([['Add Drums', true]]);
+    });
+
     it('are not named by an add-on that would be taken out', () => {
         add('out', 'Take out ComfyUI', { keywords: ['comfyui'] });
         expect(fitting('comfyui')).toEqual([['Take out ComfyUI', false]]);
@@ -91,7 +157,7 @@ describe('the commands that fit', () => {
 
     it('are what can be added first, and what the app does after it', () => {
         add('log', 'Toggle DevLog');
-        register({ id: 'delay', title: 'Add Delay', group: 'Nodes', targets: ['global', 'canvasPoint'], surfaces: ['palette', 'menu'], run });
+        register({ id: 'delay', kind: 'audio.delay', title: 'Add Delay', group: 'Nodes', targets: ['global', 'canvasPoint'], run });
         expect(fitting('d').map(([title]) => title)).toEqual(['Add Delay', 'Toggle DevLog']);
         // One's own habit goes before that.
         pickCommand(fittingCommands('d', buildPaletteCtx())[1]!.action, buildPaletteCtx(), 'd');
@@ -111,21 +177,27 @@ describe('the commands that fit', () => {
         expect(fitting('re')[0]).toEqual(['Add Recorder', true]);
     });
 
-    it('are all there is to add while nothing is typed: habits, then what music begins with, then the rest', () => {
-        const offer = (id: string, title: string) => register({ id, title, group: 'Nodes', targets: ['canvasPoint'], surfaces: ['palette', 'menu'], run });
+    it('are the shelf while nothing is typed, always at the same places, and behind it what else the person adds', () => {
+        const offer = (id: string, title: string, more: { surfaces?: Array<'palette' | 'menu'> } = {}) => register({ id, title, group: 'Nodes', targets: ['canvasPoint'], surfaces: ['palette', 'menu'], run, ...more });
         const ctx = buildMenuCtx({ point: { x: 0, y: 0 } });
         const first = () => firstCommands(ctx).map(({ action }) => action.title);
         expect(first()).toEqual([]);
-        for (const name of ['Click', 'Delay', 'Gain', 'Pan']) offer(`node.add.core.audio.${name.toLowerCase()}`, `Add ${name}`);
-        offer('node.add.core.audio.reverb', 'Add Reverb');
+        // Of an add-on that is not on.
+        offer('node.add.core.audio.reverb', 'Add Reverb', { surfaces: ['palette'] });
+        for (const name of ['Click', 'Delay', 'Limiter', 'Pan']) offer(`node.add.core.audio.${name.toLowerCase()}`, `Add ${name}`);
+        offer('node.add.core.audio.gain', 'Add Gain', { surfaces: ['palette'] });
         offer('node.add.core.keys.in', 'Add Keys');
-        offer('node.add.instrument.1', 'Add Piano');
-        expect(first()).toEqual(['Add Piano', 'Add Reverb', 'Add Delay', 'Add Keys', 'Add Click', 'Add Gain', 'Add Pan']);
-        pickCommand(firstCommands(ctx)[5].action, ctx, '');
-        expect(first()).toEqual(['Add Gain', 'Add Piano', 'Add Reverb', 'Add Delay', 'Add Keys', 'Add Click', 'Add Pan']);
+        expect(first()).toEqual(['Add Keys', 'Add Delay', 'Add Reverb', 'Add Click', 'Add Limiter', 'Add Pan']);
+        for (const words of ['pan', 'gain', 'gain', 'delay']) pickCommand(fittingCommands(words, ctx)[0]!.action, ctx, words);
+        expect(first()).toEqual(['Add Keys', 'Add Delay', 'Add Reverb', 'Add Gain', 'Add Pan', 'Add Click', 'Add Limiter']);
         // What was copied is what a hand comes back for.
         offer(PASTE, 'Paste');
         expect(first()[0]).toBe('Paste');
+    });
+
+    it('have what is on the shelf first where the words fit two', () => {
+        for (const [id, title] of [['audio.recorder', 'Add Recorder'], ['audio.reverb', 'Add Reverb']] as const) register({ id: `node.add.core.${id}`, kind: id, title, group: 'Sound', targets: ['global'], run });
+        expect(fitting('re').map(([title]) => title).slice(0, 2)).toEqual(['Add Reverb', 'Add Recorder']);
     });
 
     it('are run by saying the whole name, and only then', () => {

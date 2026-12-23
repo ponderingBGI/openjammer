@@ -54,7 +54,7 @@ pub struct Input {
 }
 
 /// One node in running order.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct Step {
     /// Index into [`Program::nodes`].
     pub node: u32,
@@ -109,7 +109,7 @@ pub struct Tick {
 }
 
 /// A compiled patch.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct Program {
     /// The nodes of the audio clock, in an order where every node runs after
     /// its sources.

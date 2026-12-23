@@ -8,7 +8,6 @@
 import { INSTRUMENT_DEFINITIONS } from '../audio/instrumentCatalog';
 import type { Action, ActionCtx } from '../store/commandRegistry';
 import { familyOf } from './coreInstruments';
-import { BEGIN_WITH } from './kindActions';
 import { VOICE_FAMILIES } from './liveFaces';
 
 /** By kind, separated by commas: a word can be two. */
@@ -18,41 +17,49 @@ const WORDS: Readonly<Record<string, string>> = {
     'audio.poly': 'synthesizer, synthesiser, instrument',
     'keys.in': 'keyboard',
     'midi.in': 'midi keyboard, controller, launchpad',
-    'audio.gain': 'volume, loudness, fader, boost, amplifier',
+    'audio.gain': 'volume, loudness, louder, quieter, softer, fader, boost, amplifier',
     'audio.mix': 'mixer, blend sounds, sum',
     'audio.pan': 'panning, balance, left, right',
     'audio.crossfade': 'crossfader, dj, fader, blend, transition',
     'audio.vocoder': 'robot voice, talkbox, talking synth, daft punk',
     'audio.width': 'stereo, wide',
-    'audio.delay': 'echo, dub',
+    'audio.delay': 'echo, dub, slapback, tape echo',
     'audio.reverb': 'room, hall, space, ambience',
     'audio.convolution': 'impulse response, cabinet, room',
     'audio.distortion': 'overdrive, fuzz, drive, saturation, amp',
-    'audio.filter': 'eq, equalizer, equaliser, wah, high pass, highpass, band pass',
+    'audio.filter': 'eq, equalizer, equaliser, wah, high pass, highpass, band pass, low cut, high cut, bass boost, treble, tone',
     'audio.lowpass': 'low pass, muffle, warm',
-    'audio.limiter': 'compressor, maximizer, loud',
-    'audio.multiply': 'ring modulator, multiply, vca',
+    'audio.chorus': 'thicken, detune, ensemble, vibrato, juno, dimension, doubler',
+    'audio.flanger': 'flange, jet, whoosh',
+    'audio.phaser': 'phase, phasing, swirl, rotary, leslie, univibe',
+    'audio.tremolo': 'auto pan, autopan, trance gate, chopper, stutter, pulsing',
+    'audio.compressor': 'compression, compress, punch, glue, leveler, sustain pedal, dynamics',
+    'audio.duck': 'sidechain, side chain, ducking, pump, pumping, ducker',
+    'audio.limiter': 'maximizer, loud, dynamics',
+    'audio.multiply': 'ring modulator, vca',
     'audio.subtract': 'minus, difference',
     'audio.sweep': 'auto wah',
-    'audio.envelope': 'envelope follower, sidechain',
-    'audio.looper': 'loop pedal, loop station, loops, overdub',
+    'audio.envelope': 'envelope follower',
+    'audio.looper': 'loop pedal, loop station, loops, overdub, live looping',
     'audio.recorder': 'recording, tape',
+    'audio.tuner': 'tune, tuning, guitar tuner, pitch, in tune, chromatic tuner',
     'audio.sample': 'sound file, audio file, one shot, wav, mp3',
-    'audio.sampler': 'mpc, pads, chop',
+    'audio.sampler': 'mpc, pads, chop, slice',
     'audio.soundfont': 'sf2, drum kit, orchestra, general midi',
     'audio.sine': 'oscillator, tone, sub',
     'audio.saw': 'oscillator',
-    'audio.drums': 'drum kit, kick, snare, hi hat, beat',
+    'audio.drums': 'drum kit, drum machine, kick, snare, hi hat, hihat, cymbal, clap, beat, 808, 909',
     'audio.string': 'string, harp, acoustic guitar, electric guitar',
     'audio.voice': 'voice, instrument',
     'audio.click': 'metronome, click track, count in',
     'note.steps': 'sequencer, step sequencer, pattern, melody, beat',
     'note.arp': 'arpeggiator, arpeggio, arpeggios',
+    'note.chord': 'chords, harmony, harmonizer, one finger chords, triad, chord player',
     'note.sing': 'hum, voice to notes, audio to midi',
+    'note.range': 'split, split keyboard, keyboard split, zone, octave, octave up, octave down, transpose, capo, pitch up, pitch down',
     'ctl.transport': 'tempo, bpm, clock, metronome',
     'ctl.scale': 'scale, map',
-    'note.range': 'split, keyboard split, zone, octave',
-    'ctl.lfo': 'modulation, wobble, vibrato, tremolo',
+    'ctl.lfo': 'modulation, wobble',
     'ctl.pulse': 'beat, trigger',
     'picture.file': 'picture, image, jpg, png',
     'picture.average': 'average, brightness',
@@ -91,23 +98,26 @@ const FAMILY_WORDS: Readonly<Record<string, string>> = {
     Pad: 'pads, choir, ambient',
 };
 
+/** The action that adds an instrument, by its family. */
+export const instrumentActionId = (family: number) => `node.add.instrument.${family}`;
+
 /**
  * One action per instrument the engine plays by itself, named after it: "Add
  * Piano". Found by the name of every instrument the catalogue has that it
- * stands for ("trumpet" is Brass). The ones music
- * begins with are offered first too (`BEGIN_WITH`). Its first family, plain
- * synth keys, is what the kind itself adds.
+ * stands for ("trumpet" is Brass). Its first family, plain synth keys, is what
+ * the kind itself adds.
  */
 export function instrumentActions(add: (kind: string, sets: ReadonlyMap<string, number>, ctx?: ActionCtx) => void): Action[] {
     const played = VOICE_FAMILIES.map((): string[] => []);
     for (const definition of INSTRUMENT_DEFINITIONS) played[familyOf(definition)]!.push(definition.name.toLowerCase());
     return VOICE_FAMILIES.map((name, family): Action => ({
-        id: `node.add.instrument.${family}`,
+        id: instrumentActionId(family),
+        kind: VOICE,
         title: `Add ${name}`,
         group: 'Instruments',
         aka: [...listed(FAMILY_WORDS[name] ?? name), ...played[family]!],
         targets: ['global', 'canvasPoint', 'selection'],
-        surfaces: BEGIN_WITH.includes(`node.add.instrument.${family}`) ? ['palette', 'menu'] : ['palette'],
+        surfaces: ['palette'],
         run: (ctx) => add(VOICE, new Map([['family', family]]), ctx),
     })).slice(1);
 }

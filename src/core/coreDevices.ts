@@ -128,13 +128,16 @@ export function attachDevices(binding: CoreGraphBinding): () => void {
     /** Game controllers plugged in: the page hears them, not the engine, on the desktop too. */
     const pads = new Set<string>();
     const passes = (port: string) => web || pads.has(port);
-    /** Of the devices the page passes on: the keys down on each, with where they went. */
+    /** The keys down on each device, with the nodes they went to. */
     const down = new Map<string, Map<number, { bytes: number[]; nodes: string[] }>>();
+    /** Light a key on the card. The engine says what others play, and not what came from a page or from a device of its own. */
+    const light = (id: string, bytes: number[]) => {
+        const heard = readMessage(bytes);
+        if (heard?.what === 'note') showPlayed(id, { what: heard.raw ? 'on' : 'off', key: heard.number });
+    };
     const pass = (id: string, bytes: number[]) => {
         void session.note(midiLine(id, bytes)!);
-        const heard = readMessage(bytes);
-        // The engine tells everyone but the page that played.
-        if (heard?.what === 'note') showPlayed(id, { what: heard.raw ? 'on' : 'off', key: heard.number });
+        light(id, bytes);
     };
 
     const setHere = (here: readonly string[]) => useDevices.setState({ here: [...new Set(here)] });
@@ -176,11 +179,8 @@ export function attachDevices(binding: CoreGraphBinding): () => void {
         if (node && useCanvasNavigationStore.getState().currentViewNodeId === null) stepBackForCards([...new Set([node, ...cards])]);
         // The keys that brought it are still down: they sound now.
         if (node) for (const [key, bytes] of held) {
-            if (!passes(port)) void session.note(midiLine(node, bytes)!);
-            else {
-                pass(node, bytes);
-                down.get(port)?.get(key)?.nodes.push(node);
-            }
+            pass(node, bytes);
+            down.get(port)?.get(key)?.nodes.push(node);
         }
     };
 
@@ -205,7 +205,8 @@ export function attachDevices(binding: CoreGraphBinding): () => void {
 
     const went = (port: string) => {
         // Pulled out with keys down: they are let go, as the engine does for its own devices.
-        for (const { bytes, nodes } of down.get(port)?.values() ?? []) for (const id of nodes) pass(id, [bytes[0]!, bytes[1]!, 0]);
+        const release = passes(port) ? pass : light;
+        for (const { bytes, nodes } of down.get(port)?.values() ?? []) for (const id of nodes) release(id, [bytes[0]!, bytes[1]!, 0]);
         down.delete(port);
         setHere(useDevices.getState().here.filter((name) => name !== port));
         fresh.delete(port);
@@ -303,14 +304,12 @@ export function attachDevices(binding: CoreGraphBinding): () => void {
         const heard = readMessage(bytes);
         if (!heard) return;
         const nodes = midiNodes(binding).filter(({ name, any }) => any || nameMatches(name, port));
-        if (passes(port)) {
-            for (const { id } of nodes) pass(id, bytes);
-            if (heard.what === 'note') {
-                const keys = down.get(port) ?? new Map<number, { bytes: number[]; nodes: string[] }>();
-                down.set(port, keys);
-                if (heard.raw) keys.set(heard.number, { bytes, nodes: nodes.map(({ id }) => id) });
-                else keys.delete(heard.number);
-            }
+        for (const { id } of nodes) (passes(port) ? pass : light)(id, bytes);
+        if (heard.what === 'note') {
+            const keys = down.get(port) ?? new Map<number, { bytes: number[]; nodes: string[] }>();
+            down.set(port, keys);
+            if (heard.raw) keys.set(heard.number, { bytes, nodes: nodes.map(({ id }) => id) });
+            else keys.delete(heard.number);
         }
         const state = useDevices.getState();
         const named = nodes.filter(({ any }) => !any);

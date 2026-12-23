@@ -932,6 +932,8 @@ pub struct Sound {
     began: u64,
     /// The device that is away and how it went, as it is said.
     gone: String,
+    /// The device that was lost while it played, until another plays.
+    lost: Option<String>,
     /// What was said the last time it was lost.
     last_loss: Option<String>,
     /// The look for the device under way, and since when.
@@ -1041,6 +1043,11 @@ impl Sound {
         self.pending
     }
 
+    /// The device that was lost while it played and is still away.
+    pub fn lost(&self) -> Option<&str> {
+        self.lost.as_deref().filter(|_| self.pending)
+    }
+
     /// Whether no device was there since the start.
     pub fn is_nowhere(&self) -> bool {
         self.nowhere
@@ -1084,6 +1091,7 @@ impl Sound {
             stood_at: Instant::now(),
             began: 0,
             gone: String::new(),
+            lost: None,
             last_loss: None,
             look: None,
             unanswered: 0,
@@ -1215,6 +1223,7 @@ impl Sound {
     pub fn lose(&mut self) {
         let old = self.stand_in();
         self.gone = format!("{} does not start", old.name());
+        self.lost = None;
         self.look_for(Some(old));
     }
 
@@ -1575,6 +1584,7 @@ impl Sound {
                     false => "was lost",
                 };
                 self.gone = format!("{} {how}", self.sink.name());
+                self.lost = Some(self.sink.name().to_string());
                 (self.last_loss, self.unanswered) = (None, 0);
                 let old = self.stand_in();
                 self.look_for(Some(old));
