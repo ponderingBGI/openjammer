@@ -227,46 +227,6 @@ function hasInternalConnection(childNode: GraphNode, connections: Map<string, Co
 // Bundle Detection
 // ============================================================================
 
-/**
- * Determine if a connection should be displayed as a "bundle" (thicker wire)
- *
- * A connection is bundled when:
- * 1. The source port corresponds to a canvas-output node inside the source node
- * 2. That canvas-output has multiple incoming internal connections
- *
- * @param connection - The connection to check
- * @param nodes - All nodes in the graph
- * @param allConnections - All connections in the graph
- * @returns Number of internal connections (1 = single, >1 = bundle)
- */
-export function getConnectionBundleCount(
-    connection: Connection,
-    nodes: Map<string, GraphNode>,
-    allConnections: Map<string, Connection>
-): number {
-    const sourceNode = nodes.get(connection.sourceNodeId);
-    if (!sourceNode) return 1;
-
-    // Check if source port is a special node (canvas-output)
-    const specialNodes = sourceNode.specialNodes || [];
-    if (!specialNodes.includes(connection.sourcePortId)) {
-        return 1; // Not a canvas-output, so single connection
-    }
-
-    // The sourcePortId IS the canvas-output node's ID
-    // Count internal connections TO this canvas-output
-    let internalConnectionCount = 0;
-
-    for (const conn of allConnections.values()) {
-        // Connection targets this canvas-output node
-        if (conn.targetNodeId === connection.sourcePortId) {
-            internalConnectionCount++;
-        }
-    }
-
-    return Math.max(1, internalConnectionCount);
-}
-
 // ============================================================================
 // Bundle Size Detection for Instrument Nodes
 // ============================================================================

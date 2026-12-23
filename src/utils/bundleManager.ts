@@ -2,40 +2,17 @@
  * BundleManager - Centralized bundle management utility
  *
  * Handles:
- * - "Always one empty slot" invariant for panels
  * - Bundle detection from source ports
- * - Bundle expansion (reveal channels on target)
- * - Bundle collapse back to single port
  * - Channel label generation ({ParentName} {InputType} {Number})
  */
 
 import type {
     GraphNode,
-    PortDefinition,
     Connection,
     BundleInfo,
-    BundleChannel,
-    BundlePortDefinition
+    BundleChannel
 } from '../engine/types';
 import { isValidCompositePortId } from './portSync';
-
-// ============================================================================
-// Configuration
-// ============================================================================
-
-/** Port ID prefix for empty placeholder ports */
-const EMPTY_PORT_PREFIX = 'empty-';
-
-// ============================================================================
-// Empty Slot Management
-// ============================================================================
-
-/**
- * Check if a port is an empty placeholder
- */
-export function isEmptyPort(port: PortDefinition): boolean {
-    return port.id.startsWith(EMPTY_PORT_PREFIX) || port.name === '';
-}
 
 // ============================================================================
 // Bundle Detection
@@ -161,15 +138,4 @@ export function getBundleInfo(
         channels,
         expanded: false  // Start collapsed
     };
-}
-
-// ============================================================================
-// Utility Functions
-// ============================================================================
-
-/**
- * Check if a port is a bundle port
- */
-export function isBundlePort(port: PortDefinition): port is BundlePortDefinition {
-    return 'bundleInfo' in port && (port as BundlePortDefinition).bundleInfo !== undefined;
 }

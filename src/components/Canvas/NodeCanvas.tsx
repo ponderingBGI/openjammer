@@ -12,7 +12,6 @@ import { useUIFeedbackStore } from '../../store/uiFeedbackStore';
 import { resolveNodeDefinition } from '../../engine/registry';
 import { attachStage, land, pinchThrough } from './flight';
 import { getPortPosition as calculatePortPosition } from '../../utils/portPositions';
-import { getConnectionBundleCount } from '../../utils/portSync';
 import { useScrollCapture, type ScrollData } from '../../hooks/useScrollCapture';
 import { ToolRing, type OpenRing } from '../Ring/ToolRing';
 import { cardTools } from './cardTools';
@@ -1098,10 +1097,6 @@ export function NodeCanvas() {
 
         const isSelected = selectedConnectionIds.has(conn.id);
 
-        // Auto-detect bundle status from internal wiring
-        const bundleCount = getConnectionBundleCount(conn, allNodes, allConnections);
-        const isBundled = bundleCount > 1;
-
         return (
             <LiveCable
                 key={conn.id}
@@ -1110,13 +1105,11 @@ export function NodeCanvas() {
                 feeds={feedsOf([conn], startPos, endPos)}
                 kind={conn.type}
                 selected={isSelected}
-                bundled={isBundled}
-                bundleCount={bundleCount}
                 onSelect={() => selectConnection(conn.id)}
             />
         );
         // eslint-disable-next-line react-hooks/exhaustive-deps -- portLayoutVersion is a deliberate cache-bust: getPortPosition reads the portPositionCache ref (untracked), so this callback must change identity when the cache is invalidated after DOM paint, or cables render with stale anchor positions
-    }, [getPortPosition, feedsOf, unplugged, loose, selectedConnectionIds, selectConnection, allNodes, allConnections, portLayoutVersion]);
+    }, [getPortPosition, feedsOf, unplugged, loose, selectedConnectionIds, selectConnection, portLayoutVersion]);
 
     /*
      * Bundled cables (`docs/bundled-cables.md`): the wires of this

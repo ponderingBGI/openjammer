@@ -29,7 +29,6 @@ import type { GraphNode } from '../../engine/types';
 import { resolveNodeDefinition } from '../../engine/registry';
 import { useCanvasStore } from '../../store/canvasStore';
 import { useGraphStore } from '../../store/graphStore';
-import { generateUniqueId } from '../../utils/idGenerator';
 
 /**
  * What a landing did, in words the caller can speak.
@@ -41,9 +40,6 @@ import { generateUniqueId } from '../../utils/idGenerator';
 type ConnectionResult =
     | { ok: true; announcement?: string }
     | { ok: false; reason: string };
-
-/** Node types whose control inputs grow on demand (the ghost-port families). */
-const GROWS_INPUTS = ['instrument', 'strings', 'keys', 'winds', 'sampler'];
 
 /** The words on a card, for a sentence about it. */
 function cardName(nodeId: string): string {
@@ -99,7 +95,6 @@ export function completeConnectionAt(node: GraphNode, portId: string): Connectio
     }
 
     const graph = useGraphStore.getState();
-    const growsInputs = GROWS_INPUTS.includes(node.type);
 
     /*
      * U5's COMPENSATING GESTURE (1C-02) — moving a cable's destination.
@@ -198,58 +193,25 @@ export function completeConnectionAt(node: GraphNode, portId: string): Connectio
      * is used). Its test went with it. If the `empty-…` affordance ever wants
      * growth-on-drop, that is the branch to write, against the ids the app
      * actually emits.
-     *
-     * `growsInputs` survives because the OTHER user of it does: a multi-source
-     * drop still expands an instrument's inputs, and that is reachable today
-     * (`Ctrl+A` over a port arms every matching port, then one drop).
      */
     {
         const updatedNode = useGraphStore.getState().nodes.get(node.id) ?? node;
         const targetPort = updatedNode.ports.find((p) => p.id === portId);
         if (!targetPort) return { ok: false, reason: 'That socket is gone.' };
 
-        // Auto-expand a growing instrument for a multi-source drop.
-        if (growsInputs && targetPort.direction === 'input' && sources.length > 1) {
-            const currentInputs = updatedNode.ports.filter((p) => p.direction === 'input' && p.type === 'control');
-            const clickedIndex = currentInputs.findIndex((p) => p.id === portId);
-            if (clickedIndex === -1) return { ok: false, reason: 'That socket is gone.' };
-            const needed = clickedIndex + sources.length;
-            if (needed > currentInputs.length) {
-                const newPorts = [...updatedNode.ports];
-                for (let i = 0; i < needed - currentInputs.length; i += 1) {
-                    newPorts.push({
-                        id: generateUniqueId('input-'),
-                        name: `In ${currentInputs.length + i + 1}`,
-                        type: 'control',
-                        direction: 'input',
-                    });
-                }
-                useGraphStore.getState().updateNodePorts(node.id, newPorts);
-            }
-        }
-
-        const finalNode = useGraphStore.getState().nodes.get(node.id) ?? updatedNode;
-        const finalInputs = finalNode.ports.filter((p) => p.direction === 'input' && p.type === 'control');
         const pendingDisconnect = useCanvasStore.getState().pendingDisconnect;
 
         let made = 0;
         let refusal: string | null = null;
         sources.forEach((source, index) => {
-            let actualTargetPortId = portId;
-            if (index > 0 && targetPort.direction === 'input' && growsInputs) {
-                const clickedIndex = finalInputs.findIndex((p) => p.id === portId);
-                if (clickedIndex === -1 || (clickedIndex + index) >= finalInputs.length) return;
-                actualTargetPortId = finalInputs[clickedIndex + index].id;
-            }
-
             const store = useGraphStore.getState();
             const wired = targetPort.direction === 'input'
                 ? (pendingDisconnect && index === 0
-                    ? store.reconnectConnection(pendingDisconnect, source.nodeId, source.portId, node.id, actualTargetPortId)
-                    : store.addConnection(source.nodeId, source.portId, node.id, actualTargetPortId))
+                    ? store.reconnectConnection(pendingDisconnect, source.nodeId, source.portId, node.id, portId)
+                    : store.addConnection(source.nodeId, source.portId, node.id, portId))
                 : (pendingDisconnect && index === 0
-                    ? store.reconnectConnection(pendingDisconnect, node.id, actualTargetPortId, source.nodeId, source.portId)
-                    : store.addConnection(node.id, actualTargetPortId, source.nodeId, source.portId));
+                    ? store.reconnectConnection(pendingDisconnect, node.id, portId, source.nodeId, source.portId)
+                    : store.addConnection(node.id, portId, source.nodeId, source.portId));
 
             if (wired) made += 1;
             else if (!refusal) refusal = refuseReason(source, node, targetPort);

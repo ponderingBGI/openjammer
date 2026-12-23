@@ -17,11 +17,9 @@
 
 import { useCallback, useMemo, useState, memo } from 'react';
 import { Button, EditableLabel, NodeShell, PortRow } from '@openjammer/oj-ui';
-import type { GraphNode, BundlePortDefinition } from '../../engine/types';
+import type { GraphNode, PortDefinition } from '../../engine/types';
 import { useGraphStore } from '../../store/graphStore';
 import { useIsAgentPending } from '../../store/askStore';
-import { BundlePortGroup } from '../BundlePortGroup';
-import { isBundlePort, isEmptyPort } from '../../utils/bundleManager';
 import { NodeFeedback } from './NodeFeedback';
 import { useNodeRefusal } from './nodeControls';
 import './PortPanelNode.css';
@@ -80,6 +78,9 @@ const CONFIG: Record<PanelDirection, Config> = {
     },
 };
 
+/** The empty slot of a panel: a cable landing on it makes a port. */
+const isEmptyPort = (port: PortDefinition) => port.id.startsWith('empty-') || port.name === '';
+
 export const PortPanelNode = memo(function PortPanelNode({
     direction,
     node,
@@ -100,7 +101,6 @@ export const PortPanelNode = memo(function PortPanelNode({
     const [editingPort, setEditingPort] = useState<string | null>(null);
 
     const renamePort = useGraphStore((s) => s.renamePort);
-    const updateNodePorts = useGraphStore((s) => s.updateNodePorts);
     const beginGesture = useGraphStore((s) => s.beginGesture);
     const endGesture = useGraphStore((s) => s.endGesture);
     const isRefusing = useNodeRefusal(node.id);
@@ -111,32 +111,19 @@ export const PortPanelNode = memo(function PortPanelNode({
         [node.data.portLabels],
     );
 
-    // Three kinds of row: a bundle (one cable carrying many channels), a named
-    // port, and the one empty slot every panel keeps open.
-    const { bundlePorts, regularPorts, emptySlotPort } = useMemo(() => {
-        const bundles: BundlePortDefinition[] = [];
+    // Two kinds of row: a named port, and the one empty slot every panel keeps open.
+    const { regularPorts, emptySlotPort } = useMemo(() => {
         const regular: typeof node.ports = [];
         let emptySlot: (typeof node.ports)[0] | null = null;
 
         for (const port of node.ports) {
             if (port.direction !== config.portDirection) continue;
-            if (isBundlePort(port)) bundles.push(port as BundlePortDefinition);
-            else if (isEmptyPort(port)) { if (!emptySlot) emptySlot = port; }
+            if (isEmptyPort(port)) { if (!emptySlot) emptySlot = port; }
             else regular.push(port);
         }
-        return { bundlePorts: bundles, regularPorts: regular, emptySlotPort: emptySlot };
+        return { regularPorts: regular, emptySlotPort: emptySlot };
         // eslint-disable-next-line react-hooks/exhaustive-deps -- only node.ports is read; depending on the whole node would recompute on unrelated node changes (position, selection)
     }, [node.ports, config.portDirection]);
-
-    const handleBundleToggle = useCallback((portId: string, expanded: boolean) => {
-        const newPorts = node.ports.map((p) => {
-            if (p.id !== portId) return p;
-            const bundlePort = p as BundlePortDefinition;
-            if (!bundlePort.bundleInfo) return p;
-            return { ...bundlePort, bundleInfo: { ...bundlePort.bundleInfo, expanded } };
-        });
-        updateNodePorts(node.id, newPorts);
-    }, [node.id, node.ports, updateNodePorts]);
 
     /** One verb, one gesture: name and metadata revert together on Ctrl+Z. */
     const commitRename = useCallback((portId: string, next: string) => {
@@ -165,7 +152,7 @@ export const PortPanelNode = memo(function PortPanelNode({
         onKeyDown: (e: React.KeyboardEvent) => activatePort(portId, e),
     });
 
-    const isEmpty = bundlePorts.length === 0 && regularPorts.length === 0 && !emptySlotPort;
+    const isEmpty = regularPorts.length === 0 && !emptySlotPort;
 
     return (
         <NodeShell
@@ -189,21 +176,6 @@ export const PortPanelNode = memo(function PortPanelNode({
                 <p className="port-panel__empty">{config.emptyText}</p>
             ) : (
                 <div className="port-panel__rows">
-                    {bundlePorts.map((port) => (
-                        <BundlePortGroup
-                            key={port.id}
-                            port={port}
-                            nodeId={node.id}
-                            labelPosition={direction === 'input' ? 'left' : 'right'}
-                            handlePortMouseDown={handlePortMouseDown}
-                            handlePortMouseUp={handlePortMouseUp}
-                            handlePortMouseEnter={handlePortMouseEnter}
-                            handlePortMouseLeave={handlePortMouseLeave}
-                            hasConnection={hasConnection}
-                            onToggleExpand={handleBundleToggle}
-                        />
-                    ))}
-
                     {regularPorts.map((port) => {
                         const label = portLabels[port.id] || port.name;
                         const editing = editingPort === port.id;

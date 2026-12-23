@@ -9,7 +9,6 @@ import { describe, it, expect } from 'vitest';
 import type { GraphNode, Connection, PortDefinition } from '../../engine/types';
 import {
     syncPortsWithInternalNodes,
-    getConnectionBundleCount,
     isInstrumentNode,
     detectBundleInfo,
     checkDynamicPortAddition,
@@ -242,70 +241,6 @@ describe('syncPortsWithInternalNodes', () => {
 });
 
 // ============================================================================
-// Bundle Detection Tests
-// ============================================================================
-
-describe('getConnectionBundleCount', () => {
-    it('should return 1 for non-special port connections', () => {
-        const nodes = new Map<string, GraphNode>();
-        const connections = new Map<string, Connection>();
-
-        const sourceNode = createTestNode({
-            id: 'source',
-            ports: [{ id: 'out', name: 'Out', type: 'audio', direction: 'output' }]
-        });
-        nodes.set('source', sourceNode);
-
-        const connection = createConnection('source', 'out', 'target', 'in');
-        connections.set(connection.id, connection);
-
-        const count = getConnectionBundleCount(connection, nodes, connections);
-        expect(count).toBe(1);
-    });
-
-    it('should count internal connections to canvas-output', () => {
-        const nodes = new Map<string, GraphNode>();
-        const connections = new Map<string, Connection>();
-
-        // Create canvas-output node
-        const canvasOutput: GraphNode = {
-            id: 'canvas-output-1',
-            type: 'canvas-output',
-            category: 'routing',
-            position: { x: 0, y: 0 },
-            data: {},
-            ports: [{ id: 'in', name: 'In', type: 'control', direction: 'input' }],
-            childIds: [],
-            parentId: null
-        };
-        nodes.set('canvas-output-1', canvasOutput);
-
-        // Parent node with canvas-output as special node
-        const parent = createTestNode({
-            id: 'keyboard',
-            type: 'keyboard',
-            childIds: ['canvas-output-1'],
-            specialNodes: ['canvas-output-1']
-        });
-        nodes.set('keyboard', parent);
-
-        // Internal connections TO canvas-output (3 keys connecting)
-        const conn1 = createConnection('key-1', 'out', 'canvas-output-1', 'in');
-        const conn2 = createConnection('key-2', 'out', 'canvas-output-1', 'in');
-        const conn3 = createConnection('key-3', 'out', 'canvas-output-1', 'in');
-        connections.set(conn1.id, conn1);
-        connections.set(conn2.id, conn2);
-        connections.set(conn3.id, conn3);
-
-        // External connection from keyboard using canvas-output as port
-        const externalConn = createConnection('keyboard', 'canvas-output-1', 'instrument', 'in');
-
-        const count = getConnectionBundleCount(externalConn, nodes, connections);
-        expect(count).toBe(3);
-    });
-});
-
-// ============================================================================
 // Bundle Size Detection Tests
 // ============================================================================
 
@@ -502,19 +437,6 @@ describe('checkDynamicPortRemoval', () => {
 // ============================================================================
 
 describe('Edge Cases', () => {
-    it('should handle empty connections map', () => {
-        const nodes = new Map<string, GraphNode>();
-        const connections = new Map<string, Connection>();
-
-        const node = createTestNode({ id: 'source' });
-        nodes.set('source', node);
-
-        const conn = createConnection('source', 'out', 'target', 'in');
-        const count = getConnectionBundleCount(conn, nodes, connections);
-
-        expect(count).toBe(1);
-    });
-
     it('should handle missing parent node in checkDynamicPortAddition', () => {
         const nodes = new Map<string, GraphNode>();
         const connections = new Map<string, Connection>();
