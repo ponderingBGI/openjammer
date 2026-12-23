@@ -1100,6 +1100,16 @@ impl Sandbox {
         self.prepare_looked(program, library, &looked)
     }
 
+    /// A node goes on under another name (see [`oj_core::moved`]): with its
+    /// state, or as the plugin it is, its window open.
+    pub(crate) fn rename(&mut self, from: &str, to: &str) {
+        self.wasm.rename(from, to);
+        self.plugins.rename(from, to);
+        if let Some(fallen) = self.fallen.remove(from) {
+            self.fallen.insert(to.to_string(), fallen);
+        }
+    }
+
     /// [`Sandbox::prepare`] with the kinds looked at before.
     pub fn prepare_looked(
         &mut self,
