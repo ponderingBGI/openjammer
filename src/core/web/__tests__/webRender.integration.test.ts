@@ -123,7 +123,7 @@ const inProcess: WorkerMaker = () => {
         onerror: null,
         terminated: false,
         postMessage(data: { type: string; engine: ArrayBuffer; job: RenderJob }) {
-            setTimeout(() => runRender(new WebEngine(data.engine), data.job, (news) => setTimeout(() => !worker.terminated && worker.onmessage?.({ data: news } as MessageEvent))));
+            setTimeout(() => void runRender(new WebEngine(data.engine), data.job, (news) => setTimeout(() => !worker.terminated && worker.onmessage?.({ data: news } as MessageEvent))));
         },
         terminate() {
             worker.terminated = true;
