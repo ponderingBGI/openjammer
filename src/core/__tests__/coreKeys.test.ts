@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import type { CoreSession } from '../CoreSession';
 import { registerBindingSet } from '../../keymap/registry';
-import { installCoreKeys, keyForCode, labelForKey, modeNode, playedNode, rowKeyForCode, setKeysMode, setKeysModes, togglePlaying, useCoreKeys } from '../coreKeys';
+import { doorsNow, installCoreKeys, keyForCode, labelForKey, modeNode, playedNode, rowKeyForCode, setKeysInside, setKeysMode, setKeysModes, togglePlaying, useCoreKeys } from '../coreKeys';
 import { useArrangementStore } from '../../store/arrangementStore';
 import { useAudioStore } from '../../store/audioStore';
 import { emptySelection, useEditingContextStore, type ObjectSelection } from '../../store/editingContextStore';
@@ -130,11 +130,11 @@ describe('the keys of the computer', () => {
         const none = new Set<string>();
         setKeysModes(new Map([['a', 2]]));
         expect(playedNode(none, kindOf)).toBe('a');
-        // A hand on another card does not silence it; a chosen group keeps its keys.
-        const more = (id: string) => ({ a: 'keys.in', s: 'audio.poly', g: 'group.voice' } as Record<string, string>)[id];
+        // A hand on another card does not silence it, a group's neither.
+        const more = (id: string) => ({ a: 'keys.in', s: 'audio.poly', g: 'group.1' } as Record<string, string>)[id];
         expect(playedNode(new Set(['s']), more)).toBe('a');
         expect(playedNode(new Set(['s', 'a']), more)).toBe('a');
-        expect(playedNode(new Set(['g']), more)).toBeNull();
+        expect(playedNode(new Set(['g']), more)).toBe('a');
         // Of two, neither is the one meant.
         setKeysModes(new Map([['a', 2], ['b', 3]]));
         expect(playedNode(none, kindOf)).toBeNull();
@@ -183,6 +183,53 @@ describe('the keys of the computer', () => {
         choose({});
         press('KeyX');
         expect(sent.at(-1)).toBe('note a on 50 0.8');
+    });
+
+    it('a keyboard in a group plays on, from outside and inside; of several, the one in the group chosen or on view', () => {
+        const kindOf = (id: string) => (id.endsWith('keys') ? 'keys.in' : id === 'g' || id === 'h' ? 'group.1' : 'audio.poly');
+        const none = new Set<string>();
+        setKeysInside(['g/keys']);
+        for (const [selected, viewed] of [[none, null], [new Set(['g']), null], [new Set(['s']), null], [none, 'g'], [new Set(['g/synth']), 'g']] as const) {
+            expect(playedNode(selected, kindOf, viewed)).toBe('g/keys');
+        }
+        setKeysInside(['g/keys', 'h/keys']);
+        expect(playedNode(none, kindOf)).toBeNull();
+        expect(playedNode(new Set(['h']), kindOf)).toBe('h/keys');
+        expect(playedNode(none, kindOf, 'g')).toBe('g/keys');
+        // The one keyboard at the top is the one meant, wherever the eyes are.
+        setKeysModes(new Map([['keys', 2]]));
+        expect(playedNode(none, kindOf, 'g')).toBe('keys');
+        expect(playedNode(new Set(['h']), kindOf)).toBe('h/keys');
+        setKeysModes(new Map());
+        setKeysInside([]);
+    });
+
+    it('E still opens the group chosen and Q still leaves the one on view; the letters of the piano say where their notes are', () => {
+        const kindOf = (id: string) => (id === 'g/keys' ? 'keys.in' : id === 'g' ? 'group.1' : undefined);
+        const sent: string[] = [];
+        let selected = new Set(['g']);
+        let viewed: string | null = null;
+        const listeners = new Set<() => void>();
+        off = installCoreKeys(fakeSession(sent), () => 'g/keys', (listener) => (listeners.add(listener), () => listeners.delete(listener)), undefined, undefined, () => doorsNow(selected, kindOf, viewed));
+        const letters = () => [60, 64].map((key) => labelForKey(key, 0, useCoreKeys.getState().doors));
+        expect(press('KeyE', 'keydown', { key: 'e' }).defaultPrevented).toBe(false);
+        expect(letters()).toEqual(['Q', '/']);
+        press('KeyQ', 'keydown', { key: 'q' });
+        expect(sent).toEqual(['note g/keys on 60 0.8']);
+        // Inside: a note held on the way in goes on.
+        selected = new Set();
+        viewed = 'g';
+        for (const listener of listeners) listener();
+        expect(letters()).toEqual([',', 'E']);
+        press('KeyE', 'keydown', { key: 'e' });
+        press('KeyQ', 'keyup', { key: 'q' });
+        expect(press('KeyQ', 'keydown', { key: 'q' }).defaultPrevented).toBe(false);
+        expect(sent.slice(1)).toEqual(['note g/keys on 64 0.8', 'note g/keys off 60']);
+        // The keyboard itself chosen: every letter is a note.
+        selected = new Set(['g/keys']);
+        for (const listener of listeners) listener();
+        expect(letters()).toEqual(['Q', 'E']);
+        expect(press('KeyQ', 'keydown', { key: 'q' }).defaultPrevented).toBe(true);
     });
 
     it('Play on a face wins over the choice, and Esc stops it', () => {

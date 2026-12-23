@@ -63,11 +63,11 @@ async function openWobble(page: Page) {
     for (const id of WOBBLE) await expect(node(page, id)).toBeVisible({ timeout: 30_000 });
 }
 
-/** The saw and the filter made a group, from the menu on them. */
-async function groupTwo(page: Page) {
-    await header(page, 'osc').click();
-    await header(page, 'lp').click({ modifiers: ['Shift'] });
-    await header(page, 'lp').click({ button: 'right' });
+/** Two nodes made a group, from the menu on them: the saw and the filter, unless others are named. */
+async function groupTwo(page: Page, one = 'osc', other = 'lp') {
+    await header(page, one).click();
+    await header(page, other).click({ modifiers: ['Shift'] });
+    await header(page, other).click({ button: 'right' });
     await page.getByRole('menuitem', { name: 'Groups' }).click();
     await page.getByRole('menuitem', { name: 'Group selection' }).click();
 }
@@ -136,4 +136,39 @@ test('undoing the group from inside it brings its nodes back and the person out'
     await page.reload();
     await expect(node(page, 'osc')).toBeVisible({ timeout: 30_000 });
     await expect(node(page, 'group')).toHaveCount(0);
+});
+
+test('the keys and the synth of a new project play on as a group, from outside and inside it, and the group is called Synth', async ({ page }, testInfo) => {
+    await page.goto('/?core=web');
+    await expect(node(page, 'synth')).toBeVisible({ timeout: 30_000 });
+    await groupTwo(page, 'keys', 'synth');
+    await expect(header(page, 'group')).toContainText('Synth');
+
+    // The group stays chosen after grouping: a key is still a note.
+    await page.keyboard.down('KeyZ');
+    await expect.poll(() => loudness(page), { timeout: 10_000 }).toBeGreaterThan(0.01);
+
+    // In with E, the note held all the way, and lit on the keys inside.
+    await page.keyboard.press('e');
+    const c3 = node(page, 'group/keys').locator('[data-core-key="48"]');
+    await expect(c3).toHaveAttribute('aria-pressed', 'true');
+    expect(await loudness(page)).toBeGreaterThan(0.01);
+    await page.screenshot({ path: testInfo.outputPath('inside-playing.png') });
+    await page.keyboard.up('KeyZ');
+    await expect(c3).toHaveAttribute('aria-pressed', 'false');
+    await expect.poll(() => loudness(page), { timeout: 10_000 }).toBeLessThan(0.001);
+
+    // Out with Q, and with nothing chosen it plays as before.
+    await page.keyboard.press('q');
+    await expect(node(page, 'out')).toBeVisible();
+    await page.keyboard.down('KeyZ');
+    await expect.poll(() => loudness(page), { timeout: 10_000 }).toBeGreaterThan(0.01);
+    await page.keyboard.up('KeyZ');
+
+    // So it does after a reload, before anyone has looked inside.
+    await saved(page);
+    await page.reload();
+    await expect(header(page, 'group')).toContainText('Synth', { timeout: 30_000 });
+    await page.keyboard.down('KeyZ');
+    await expect.poll(() => loudness(page), { timeout: 10_000 }).toBeGreaterThan(0.01);
 });
