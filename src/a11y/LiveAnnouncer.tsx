@@ -24,14 +24,14 @@ import { useCallback, useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useHistoryStore } from '../store/historyStore';
 import { useGraphStore } from '../store/graphStore';
-import { resolveNodeDefinition } from '../engine/registry';
+import { nodeName } from '../engine/registry';
 import { describeHistoryEntry } from './historyPhrase';
 import { subscribeAnnounce } from './announce';
 
 /** The words on a node's card, for a sentence about it. */
-function nodeName(nodeId: string): string | undefined {
+function nameOf(nodeId: string): string | undefined {
     const node = useGraphStore.getState().nodes.get(nodeId);
-    return node ? resolveNodeDefinition(node).name : undefined;
+    return node && nodeName(node);
 }
 
 /** The no-break space that makes a repeat a different string, not a different sentence. */
@@ -102,7 +102,7 @@ export function LiveAnnouncer() {
             if (state.cursor > previous.cursor) {
                 const entry = state.entries[state.cursor - 1];
                 if (!entry) return;
-                const phrase = describeHistoryEntry(entry, nodeName);
+                const phrase = describeHistoryEntry(entry, nameOf);
                 // A NEW entry means the player did something; an unchanged entry
                 // list with an advanced cursor is a redo.
                 const isRedo = state.entries.length === previous.entries.length
@@ -113,7 +113,7 @@ export function LiveAnnouncer() {
 
             const undone = previous.entries[previous.cursor - 1];
             if (!undone) return;
-            const phrase = describeHistoryEntry(undone, nodeName);
+            const phrase = describeHistoryEntry(undone, nameOf);
             say(`Undo ${phrase.name}`);
         });
     }, [say]);

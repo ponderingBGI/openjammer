@@ -9,7 +9,7 @@ import { useCanvasStore } from '../../store/canvasStore';
 import { useAudioStore } from '../../store/audioStore';
 import { useCanvasNavigationStore } from '../../store/canvasNavigationStore';
 import { useUIFeedbackStore } from '../../store/uiFeedbackStore';
-import { resolveNodeDefinition } from '../../engine/registry';
+import { nodeName } from '../../engine/registry';
 import { attachStage, land, pinchThrough } from './flight';
 import { getPortPosition as calculatePortPosition } from '../../utils/portPositions';
 import { getConnectionBundleCount } from '../../utils/portSync';
@@ -230,7 +230,7 @@ export function NodeCanvas() {
         const graph = useGraphStore.getState();
         if (!graph.selectedNodeIds.has(node.id)) graph.selectNode(node.id);
         const tools = cardTools(node, { ...canvasVerbs, ask: () => openAsk({ at: useCanvasStore.getState().screenToCanvas(at) }) });
-        setRing({ id: ++rings.current, node: node.id, title: resolveNodeDefinition(node).name, at, by, tools });
+        setRing({ id: ++rings.current, node: node.id, title: nodeName(node), at, by, tools });
     }, []);
     const ringGone = useCallback((id: number) => setRing((now) => (now?.id === id ? null : now)), []);
     /** The hand went on past the ring: the canvas is what it wanted to move. */

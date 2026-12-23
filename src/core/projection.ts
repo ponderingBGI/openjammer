@@ -313,6 +313,23 @@ export function kindTitle(kind: Kind): string {
     return kind.plugin?.name || kindLabel(kind.id);
 }
 
+const idWords = new WeakMap<ReadonlyMap<string, Kind>, Set<string>>();
+
+/**
+ * The name in a node's id, where somebody chose one: the `bass` an assistant or
+ * a file wrote is "Bass". An id made from a kind's last word (`poly2`), one that
+ * is no word (`fx1`, `gen_ref`), and a plugin, which has a name, give none.
+ */
+export function chosenName(kinds: ReadonlyMap<string, Kind>, kind: Kind | undefined, id: string): string | undefined {
+    const [, words, number] = id.match(/^([a-z]+(?:-[a-z]+)*)-?(\d*)$/i) ?? [];
+    if (!words || words.length < 3 || !/[aeiouy]/i.test(words) || !kind || kind.plugin) return undefined;
+    let made = idWords.get(kinds);
+    if (!made) idWords.set(kinds, made = new Set([...kinds.keys(), 'x.node', 'x.group'].map((one) => one.split('.').pop()!.toLowerCase())));
+    if (made.has(words.toLowerCase())) return undefined;
+    const said = words.replace(/-/g, ' ');
+    return `${said.charAt(0).toUpperCase()}${said.slice(1)}${number ? ` ${number}` : ''}`;
+}
+
 /** The definition a generic face is registered with: `AutoParamPanel` over the kind's number inputs. */
 export function genericDefinition(kind: Kind): NodeDefinition {
     const params = kindParams(kind);
@@ -586,6 +603,8 @@ export function projectNode(
         specialNodes: [],
     };
     if (pluginId) projected.pluginId = pluginId;
+    const name = chosenName(model.kinds, kind, id);
+    if (name) projected.name = name;
     return projected;
 }
 

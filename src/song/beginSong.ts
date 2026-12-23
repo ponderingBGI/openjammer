@@ -1,8 +1,9 @@
-import { resolveNodeDefinition } from '../engine/registry';
+import { nodeName } from '../engine/registry';
 import { songId } from '../core/coreSongNotes';
 import { CORE_KIND_KEY } from '../core/nodeKeys';
 import { songClock, useArrangementStore } from '../store/arrangementStore';
 import { useGraphStore } from '../store/graphStore';
+import type { GraphNode } from '../engine/types';
 import { emptySong } from './emptySong';
 import type { Arrangement, ArrangementTrack } from './types';
 import type { Verb } from './verbs';
@@ -18,6 +19,20 @@ export interface OpenLane {
 
 type Graph = Pick<ReturnType<typeof useGraphStore.getState>, 'nodes' | 'connections'>;
 
+/** What is heard of the notes `node` gets: itself, or the first it leads to where it only passes them on. */
+function sounding(node: GraphNode, graph: Graph): GraphNode {
+    const seen = new Set<string>();
+    for (let at = node; !seen.has(at.id);) {
+        seen.add(at.id);
+        if (at.ports.some((port) => port.direction === 'output' && port.type === 'audio')) return at;
+        const next = [...graph.connections.values()].find((wire) => wire.sourceNodeId === at.id && wire.targetPortId === 'notes');
+        const to = next && graph.nodes.get(next.targetNodeId);
+        if (!to) break;
+        at = to;
+    }
+    return node;
+}
+
 /** The instruments the keys play on the canvas without a track, in the order they were joined. */
 export function openLanes(graph: Graph = useGraphStore.getState()): OpenLane[] {
     const lanes: OpenLane[] = [];
@@ -28,7 +43,7 @@ export function openLanes(graph: Graph = useGraphStore.getState()): OpenLane[] {
         if (!from || !to || from.parentId || to.parentId || wire.targetPortId !== 'notes') continue;
         if (!PLAYED.has(String((from.data as Record<string, unknown>)[CORE_KIND_KEY]))) continue;
         if (wire.track) continue;
-        lanes.push({ keys: from.id, instrument: to.id, name: resolveNodeDefinition(to).name });
+        lanes.push({ keys: from.id, instrument: to.id, name: nodeName(sounding(to, graph)) });
     }
     return lanes;
 }

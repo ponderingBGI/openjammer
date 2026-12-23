@@ -26,7 +26,7 @@
  */
 
 import type { GraphNode } from '../../engine/types';
-import { resolveNodeDefinition } from '../../engine/registry';
+import { nodeName } from '../../engine/registry';
 import { useCanvasStore } from '../../store/canvasStore';
 import { useGraphStore } from '../../store/graphStore';
 import { generateUniqueId } from '../../utils/idGenerator';
@@ -48,7 +48,7 @@ const GROWS_INPUTS = ['instrument', 'strings', 'keys', 'winds', 'sampler'];
 /** The words on a card, for a sentence about it. */
 function cardName(nodeId: string): string {
     const node = useGraphStore.getState().nodes.get(nodeId);
-    return node ? resolveNodeDefinition(node).name : 'a card';
+    return node ? nodeName(node) : 'a card';
 }
 
 /**

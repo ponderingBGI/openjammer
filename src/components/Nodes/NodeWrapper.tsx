@@ -459,10 +459,10 @@ export const NodeWrapper = memo(function NodeWrapper({ node }: NodeWrapperProps)
     // node.pluginId) so an AI-authored node shows its own name; falls back to the
     // closed `type` for ordinary built-ins. Title-cased type is the last resort.
     const displayDefinition = resolveNodeDefinition(node);
-    const headerTitle =
-        node.pluginId !== undefined
+    const headerTitle = node.name
+        ?? (node.pluginId !== undefined
             ? displayDefinition.name
-            : node.type.charAt(0).toUpperCase() + node.type.slice(1);
+            : node.type.charAt(0).toUpperCase() + node.type.slice(1));
 
     // Invariant #4a: a non-modal "(missing plugin)" badge when this node degraded
     // to a passthrough stub — a hosted plugin missing/incompatible on load, or one
