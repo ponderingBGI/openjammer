@@ -1,0 +1,7 @@
+# Windows: Microsoft's C++ runtime goes into the programs. Linked the usual way
+# they ask for VCRUNTIME140.dll and MSVCP140.dll, which a new Windows does not
+# have and our installer does not bring, and there the engine would not start.
+# The app itself has had it built in all along (Tauri does that).
+# scripts/ci/msvc-runtime.sh checks it.
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]

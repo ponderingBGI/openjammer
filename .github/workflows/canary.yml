@@ -169,6 +169,11 @@ jobs:
           OJHOST_JUCE_BUILD_DIR: ${{ steps.juce-key.outputs.dir }}
         run: bun run build:core-bundle --target ${{ matrix.triple }}
 
+      - name: Whether the core starts on a new Windows
+        if: runner.os == 'Windows'
+        shell: bash
+        run: scripts/ci/msvc-runtime.sh src-tauri/core-bundle/bin
+
       - name: Canari build config (version stamp + updater artifacts)
         shell: bash
         run: |

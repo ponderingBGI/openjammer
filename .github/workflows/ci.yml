@@ -368,6 +368,9 @@ jobs:
       - name: Live video through Spout, from one process to another (oj-video)
         working-directory: core
         run: cargo test -p oj-video
+      - name: Whether both start on a new Windows
+        shell: bash
+        run: scripts/ci/msvc-runtime.sh core/target/debug/oj.exe core/target/debug/oj-video.exe
 
   arm64-native:
     name: Engine on arm64 + audio gate (Linux)
