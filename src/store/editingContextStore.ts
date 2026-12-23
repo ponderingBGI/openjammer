@@ -5,7 +5,6 @@ export type GridUnit = 'none' | 'adaptive' | 'bar' | 'beat' | '1/2' | '1/3' | '1
 export type SnapMode = 'off' | 'magnetic';
 export type SnapTarget = 'grid' | 'other' | 'both';
 export type EditMode = 'slide' | 'ripple' | 'lock';
-export type RippleScope = 'selected' | 'all' | 'interview';
 export type ZoomFocus = 'mouse' | 'playhead' | 'center';
 export type NoteOverlapPolicy = 'relax' | 'reject' | 'replace' | 'truncate-existing' | 'truncate-addition' | 'extend';
 
@@ -16,10 +15,6 @@ export interface StepEntryState {
     velocity: number;
     channel: number;
     octave: number;
-    chordMode: boolean;
-    triplet: boolean;
-    dotted: boolean;
-    sustain: boolean;
     pitch: number;
 }
 
@@ -153,13 +148,9 @@ interface EditingContextState {
     snapMode: SnapMode;
     snapTarget: SnapTarget;
     gridUnit: GridUnit;
-    gridBeforeInternal: GridUnit;
-    editPoint: 'mouse' | 'playhead' | 'marker';
     editMode: EditMode;
-    rippleScope: RippleScope;
     drawLength: GridUnit;
     drawVelocity: number;
-    drawChannel: number;
     quantizeGrid: GridUnit;
     quantizeStrength: number;
     quantizeSwing: number;
@@ -167,27 +158,18 @@ interface EditingContextState {
     quantizeSnapStart: boolean;
     quantizeSnapEnd: boolean;
     overlapPolicy: NoteOverlapPolicy;
-    selectLastDrawnNoteOnly: boolean;
     stepEntry: StepEntryState;
-    nudgeAmount: GridUnit;
-    timeDomain: 'beats' | 'samples';
-    /** Clipboard contents live in clipboardStore; this field remains only as a migration seam. */
-    clipboard: never[];
     enteredTrackId: string | null;
     enteredClipId: string | null;
-    lastPointerTick: number | null;
     selectionHistoryBySurface: Record<SurfaceId, SurfaceSelectionHistory>;
     dragActive: boolean;
     activeClipDragIds: string[];
     clipDragPreview: ClipDragPreview | null;
     snapIndicatorTick: number | null;
     followPlayhead: boolean;
-    followEdits: boolean;
-    moveAutomationWithClips: boolean;
     viewports: Record<SurfaceId, SurfaceViewport>;
     setGridUnit: (gridUnit: GridUnit) => void;
     toggleSnap: () => void;
-    setSnapTarget: (target: SnapTarget) => void;
     setEditMode: (mode: EditMode) => void;
     setDragActive: (active: boolean) => void;
     setActiveClipDragIds: (ids: string[]) => void;
@@ -211,13 +193,9 @@ export const useEditingContextStore = create<EditingContextState>((set) => ({
     snapMode: 'magnetic',
     snapTarget: 'grid',
     gridUnit: 'adaptive',
-    gridBeforeInternal: 'adaptive',
-    editPoint: 'playhead',
     editMode: 'slide',
-    rippleScope: 'selected',
     drawLength: '1/16',
     drawVelocity: 96,
-    drawChannel: 1,
     quantizeGrid: '1/16',
     quantizeStrength: 100,
     quantizeSwing: 0,
@@ -225,14 +203,9 @@ export const useEditingContextStore = create<EditingContextState>((set) => ({
     quantizeSnapStart: true,
     quantizeSnapEnd: false,
     overlapPolicy: 'truncate-existing',
-    selectLastDrawnNoteOnly: true,
-    stepEntry: { trackId: null, positionTick: 0, length: '1/16', velocity: 96, channel: 1, octave: 4, chordMode: false, triplet: false, dotted: false, sustain: false, pitch: 60 },
-    nudgeAmount: '1/16',
-    timeDomain: 'beats',
-    clipboard: [],
+    stepEntry: { trackId: null, positionTick: 0, length: '1/16', velocity: 96, channel: 1, octave: 4, pitch: 60 },
     enteredTrackId: null,
     enteredClipId: null,
-    lastPointerTick: null,
     selectionHistoryBySurface: {
         canvas: { entries: [emptySelection()], index: 0, depth: 0, before: null },
         arrangement: { entries: [emptySelection()], index: 0, depth: 0, before: null },
@@ -243,12 +216,9 @@ export const useEditingContextStore = create<EditingContextState>((set) => ({
     clipDragPreview: null,
     snapIndicatorTick: null,
     followPlayhead: true,
-    followEdits: false,
-    moveAutomationWithClips: true,
     viewports: { canvas: makeViewport(), arrangement: makeViewport(), pianoroll: makeViewport() },
     setGridUnit: (gridUnit) => set({ gridUnit }),
     toggleSnap: () => set((state) => ({ snapMode: state.snapMode === 'magnetic' ? 'off' : 'magnetic' })),
-    setSnapTarget: (snapTarget) => set({ snapTarget }),
     setEditMode: (editMode) => set({ editMode }),
     setDragActive: (dragActive) => set({ dragActive }),
     setActiveClipDragIds: (activeClipDragIds) => set({ activeClipDragIds }),

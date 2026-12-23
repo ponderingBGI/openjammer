@@ -12,8 +12,7 @@
  * so display/params/canEnter can resolve from the dynamic def while audio keeps
  * flowing through the unchanged effect path.
  *
- * This module is deliberately DEPENDENCY-LIGHT — no React, no Zustand — mirroring
- * {@link commandRegistry}'s subscribe/getSnapshot style so any UI can refresh and
+ * This module is deliberately DEPENDENCY-LIGHT — no React, no Zustand — so
  * any non-React module (serialization, the agent session) can register/unregister
  * at any time.
  */
@@ -255,13 +254,6 @@ export function makeDspNodeDefinition(desc: DspNodeDescriptor): NodeDefinition {
 /** Insertion-ordered map of open id -> dynamic NodeDefinition. */
 const plugins = new Map<string, NodeDefinition>();
 
-/** Subscribers notified whenever the dynamic plugin set changes. */
-const listeners = new Set<() => void>();
-
-function emit(): void {
-    for (const listener of listeners) listener();
-}
-
 // ============================================================================
 // Public API
 // ============================================================================
@@ -274,13 +266,12 @@ function emit(): void {
  */
 export function registerDynamicPlugin(id: string, def: NodeDefinition): () => void {
     plugins.set(id, def);
-    emit();
     return () => unregisterDynamicPlugin(id);
 }
 
 /** Remove a dynamic plugin by id. No-op if it isn't registered. */
 export function unregisterDynamicPlugin(id: string): void {
-    if (plugins.delete(id)) emit();
+    plugins.delete(id);
 }
 
 /** Look up a dynamic plugin definition by open id. */
@@ -293,21 +284,7 @@ export function hasDynamicPlugin(id: string): boolean {
     return plugins.has(id);
 }
 
-/** Snapshot of every registered dynamic plugin, in registration order. */
-export function listDynamicPlugins(): { id: string; def: NodeDefinition }[] {
-    return Array.from(plugins, ([id, def]) => ({ id, def }));
-}
-
-/** Subscribe to dynamic-registry changes. Returns an unsubscribe function. */
-export function subscribe(listener: () => void): () => void {
-    listeners.add(listener);
-    return () => {
-        listeners.delete(listener);
-    };
-}
-
 /** Test-only: drop every registered dynamic plugin. Not used by app code. */
 export function _resetDynamicRegistryForTests(): void {
     plugins.clear();
-    emit();
 }

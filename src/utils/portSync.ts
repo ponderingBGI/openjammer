@@ -66,27 +66,6 @@ export function isValidCompositePortId(id: string): boolean {
 }
 
 /**
- * Sanitize a port ID by removing invalid characters
- * Use this for display purposes only, not for security-critical operations
- *
- * @param id - The port ID to sanitize
- * @returns A sanitized version of the ID, or 'invalid-port' if completely invalid
- */
-export function sanitizePortId(id: string): string {
-    if (!id || typeof id !== 'string') return 'invalid-port';
-
-    // Remove any character that's not alphanumeric, hyphen, or underscore
-    const sanitized = id.replace(/[^a-zA-Z0-9_-]/g, '');
-
-    // Ensure it starts with a letter
-    if (!sanitized || !/^[a-zA-Z]/.test(sanitized)) {
-        return 'port-' + sanitized.substring(0, 50);
-    }
-
-    return sanitized.substring(0, 256);
-}
-
-/**
  * Synchronize a node's ports with its internal canvas-input/output nodes
  *
  * This ensures that:
@@ -244,22 +223,6 @@ function hasInternalConnection(childNode: GraphNode, connections: Map<string, Co
     return false;
 }
 
-/**
- * Update a node's ports to match its internal canvas-input/output nodes
- *
- * This should be called:
- * - After creating/deleting internal canvas-input/output nodes
- * - After renaming internal canvas-input/output nodes
- */
-export function updateNodePortsFromInternals(node: GraphNode): GraphNode {
-    const syncedPorts = syncPortsWithInternalNodes(node);
-
-    return {
-        ...node,
-        ports: syncedPorts
-    };
-}
-
 // ============================================================================
 // Bundle Detection
 // ============================================================================
@@ -304,75 +267,9 @@ export function getConnectionBundleCount(
     return Math.max(1, internalConnectionCount);
 }
 
-/**
- * Check if a connection is bundled (has multiple internal wires)
- */
-export function isConnectionBundled(
-    connection: Connection,
-    nodes: Map<string, GraphNode>,
-    allConnections: Map<string, Connection>
-): boolean {
-    return getConnectionBundleCount(connection, nodes, allConnections) > 1;
-}
-
 // ============================================================================
 // Bundle Size Detection for Instrument Nodes
 // ============================================================================
-
-/**
- * Get bundle size and label from a source port
- *
- * Used when connecting a keyboard output to an instrument input.
- * Detects how many internal connections feed into the keyboard's output-panel port,
- * which tells us how many ports to create on the instrument.
- *
- * @param sourceNodeId - The source node (e.g., keyboard)
- * @param sourcePortId - The source port ID (may be composite like "output-panel-xxx:port-1")
- * @param nodes - All nodes in the graph
- * @param connections - All connections in the graph
- * @returns Bundle size (number of internal connections) and label from source
- */
-export function getBundleSizeFromSourcePort(
-    sourceNodeId: string,
-    sourcePortId: string,
-    nodes: Map<string, GraphNode>,
-    connections: Map<string, Connection>
-): { size: number; label: string } {
-    // Validate port ID to prevent injection attacks
-    if (!isValidCompositePortId(sourcePortId)) {
-        console.warn('[portSync] Invalid source port ID rejected:', sourcePortId);
-        return { size: 1, label: 'In' };
-    }
-
-    // Parse composite port ID: "output-panel-xxx:port-1"
-    const colonIndex = sourcePortId.indexOf(':');
-    const panelId = colonIndex !== -1 ? sourcePortId.substring(0, colonIndex) : sourcePortId;
-    const portId = colonIndex !== -1 ? sourcePortId.substring(colonIndex + 1) : null;
-
-    const sourceNode = nodes.get(sourceNodeId);
-    if (!sourceNode) return { size: 1, label: 'In' };
-
-    // Find the output-panel node
-    const panel = nodes.get(panelId);
-    if (!panel || panel.type !== 'output-panel') {
-        // Not an output-panel, return single connection
-        return { size: 1, label: 'In' };
-    }
-
-    // Get label from panel's portLabels
-    const portLabels = panel.data.portLabels as Record<string, string> | undefined;
-    const label = (portLabels && portId) ? (portLabels[portId] || 'In') : 'In';
-
-    // Count internal connections TO this panel port
-    let size = 0;
-    for (const conn of connections.values()) {
-        if (conn.targetNodeId === panelId && conn.targetPortId === portId) {
-            size++;
-        }
-    }
-
-    return { size: Math.max(1, size), label };
-}
 
 /**
  * Check if a node is an instrument type
@@ -767,75 +664,6 @@ export function expandTargetForBundleWithInfo(
 
     newPorts.push(bundlePort);
     newPortLabels[portId] = bundlePort.name;
-    newPortHideExternalLabel[portId] = false;
-
-    return {
-        panelId: inputPanel.id,
-        newPorts,
-        newPortLabels,
-        newPortHideExternalLabel
-    };
-}
-
-/**
- * Expand a target node to receive a bundle connection
- * Works for ANY node that has an input-panel as a special node
- *
- * @param targetNodeId - The target node receiving the bundle
- * @param bundleSize - Number of ports to create
- * @param bundleLabel - Label for the first port
- * @param nodes - All nodes in the graph
- * @returns Info needed to update the input-panel, or null if target doesn't support expansion
- */
-export function expandTargetForBundle(
-    targetNodeId: string,
-    _bundleSize: number,  // Kept for API compatibility, but we create 1 port per bundle
-    bundleLabel: string,
-    nodes: Map<string, GraphNode>
-): {
-    panelId: string;
-    newPorts: PortDefinition[];
-    newPortLabels: Record<string, string>;
-    newPortHideExternalLabel: Record<string, boolean>;
-} | null {
-    const targetNode = nodes.get(targetNodeId);
-    if (!targetNode) return null;
-
-    // Find input-panel in target's children (if it has one)
-    const specialNodeIds = new Set(targetNode.specialNodes || []);
-    const inputPanel = targetNode.childIds
-        .map(id => nodes.get(id))
-        .find((n): n is GraphNode =>
-            n?.type === 'input-panel' && specialNodeIds.has(n.id)
-        );
-
-    if (!inputPanel) return null;  // Target doesn't support bundle expansion
-
-    // Create ONE port per bundle (not one per key in the bundle)
-    // The bundle size is stored in InstrumentRow.portCount for audio routing
-    const newPorts: PortDefinition[] = [];
-    const newPortLabels: Record<string, string> = {};
-    const newPortHideExternalLabel: Record<string, boolean> = {};
-    const existingOutputPorts = inputPanel.ports.filter(p =>
-        p.direction === 'output' && !p.id.startsWith('port-placeholder')
-    );
-
-    const portId = generateUniqueId('bundle-');
-    const portIndex = existingOutputPorts.length;
-    const totalCount = existingOutputPorts.length + 1;
-
-    // Calculate y position distributed evenly
-    const yPosition = 0.1 + (portIndex / Math.max(totalCount, 1)) * 0.8;
-
-    newPorts.push({
-        id: portId,
-        name: bundleLabel,
-        type: 'control',
-        direction: 'output',  // Output on input-panel = Input on parent
-        position: { x: 1, y: Math.min(yPosition, 0.92) }
-    });
-
-    newPortLabels[portId] = bundleLabel;
     newPortHideExternalLabel[portId] = false;
 
     return {

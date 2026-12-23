@@ -100,8 +100,6 @@ export function paste(options: { atTick?: number; times?: number; surface?: Surf
     return true;
 }
 
-export const pasteRepeat = paste;
-
 export function splitSelectedRange(): boolean {
     const store = useArrangementStore.getState();
     const arrangement = store.arrangement;

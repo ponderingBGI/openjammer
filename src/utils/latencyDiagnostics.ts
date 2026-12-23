@@ -132,26 +132,6 @@ export function diagnoseLatency(
 }
 
 /**
- * Get a user-friendly summary of the current latency state
- */
-export function getLatencySummary(classification: LatencyClassification): string {
-    switch (classification) {
-        case 'excellent':
-            return 'Your audio latency is excellent - perfect for professional use!';
-        case 'good':
-            return 'Your audio latency is good - great for playing instruments.';
-        case 'acceptable':
-            return 'Your audio latency is acceptable - fine for practice.';
-        case 'poor':
-            return 'Your audio latency is high - you may notice a delay when playing.';
-        case 'bad':
-            return 'Your audio latency is very high - not suitable for live playing.';
-        default:
-            return 'Measuring audio latency...';
-    }
-}
-
-/**
  * Check if the user should see a latency warning
  * Returns true if latency is poor/bad and they haven't dismissed the warning recently
  */
@@ -173,57 +153,8 @@ export function shouldShowLatencyWarning(
 }
 
 /**
- * Get Chrome-specific optimization instructions
- */
-export function getChromeOptimizationInstructions(): string {
-    return `To enable low-latency audio in Chrome:
-
-1. Right-click your Chrome shortcut
-2. Select "Properties"
-3. In the "Target" field, add: --enable-exclusive-audio
-4. Click "OK" and restart Chrome
-
-This enables WASAPI exclusive mode which can reduce latency from ~60ms to ~10ms on Windows.
-
-Note: This locks the audio device to Chrome while it's running.`;
-}
-
-/**
  * Detect if we're likely running on Windows
  */
 export function isWindowsPlatform(): boolean {
     return navigator.platform.toLowerCase().includes('win');
-}
-
-/**
- * Detect if we're likely running on macOS
- */
-export function isMacPlatform(): boolean {
-    return navigator.platform.toLowerCase().includes('mac');
-}
-
-/**
- * Get platform-specific latency expectations
- */
-export function getPlatformLatencyExpectation(): { min: number; typical: number; description: string } {
-    if (isMacPlatform()) {
-        return {
-            min: 3,
-            typical: 10,
-            description: 'macOS Core Audio typically achieves 3-10ms latency'
-        };
-    } else if (isWindowsPlatform()) {
-        return {
-            min: 10,
-            typical: 30,
-            description: 'Windows WASAPI typically achieves 10-30ms latency'
-        };
-    } else {
-        // Assume Linux
-        return {
-            min: 5,
-            typical: 30,
-            description: 'Linux audio latency varies by configuration (5-30ms typical)'
-        };
-    }
 }

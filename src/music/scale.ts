@@ -29,10 +29,6 @@ const INTERVALS: Record<Mode, readonly number[]> = {
     minorPentatonic: [0, 3, 5, 7, 10],
 };
 
-export function scaleIntervals(mode: Mode): readonly number[] {
-    return INTERVALS[mode];
-}
-
 /**
  * The MIDI pitch of scale `degree` (0-based). Degrees outside [0, n) wrap into
  * higher/lower octaves (degree n is the root one octave up). Clamped to [0,127].
@@ -48,20 +44,4 @@ export function degreeToMidi(rootMidi: number, mode: Mode, degree: number): numb
 /** `count` ascending scale pitches starting at `rootMidi` (degree 0..count-1). */
 export function scaleNotes(rootMidi: number, mode: Mode, count: number): number[] {
     return Array.from({ length: count }, (_, i) => degreeToMidi(rootMidi, mode, i));
-}
-
-/** Snap an arbitrary MIDI pitch to the nearest pitch in the scale. */
-export function snapToScale(midi: number, rootMidi: number, mode: Mode): number {
-    const pc = ((Math.round(midi) - rootMidi) % 12 + 12) % 12;
-    const iv = INTERVALS[mode];
-    let best = iv[0]!;
-    let bestDist = 12;
-    for (const i of iv) {
-        const d = Math.min(Math.abs(pc - i), 12 - Math.abs(pc - i));
-        if (d < bestDist) {
-            bestDist = d;
-            best = i;
-        }
-    }
-    return clampMidi(Math.round(midi) - pc + best);
 }

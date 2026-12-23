@@ -89,17 +89,3 @@ export function enhanceAudioDevices(devices: MediaDeviceInfo[]): EnhancedAudioDe
         isLowLatency: detectLowLatencyDevice(d.label)
     }));
 }
-
-/**
- * Gets the best audio output device (first low-latency device, or first available)
- */
-export function getBestOutputDevice(devices: EnhancedAudioDevice[]): EnhancedAudioDevice | null {
-    if (devices.length === 0) return null;
-
-    // Prefer first low-latency device
-    const lowLatencyDevice = devices.find(d => d.isLowLatency);
-    if (lowLatencyDevice) return lowLatencyDevice;
-
-    // Fall back to first device
-    return devices[0];
-}

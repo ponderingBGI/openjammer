@@ -58,7 +58,7 @@ interface ControlState {
 
 /**
  * The device's MIDI map (raw, 0-indexed channels). This is the RUNTIME mapping
- * the subscription reads; `MIDIDeviceConfig.MINILAB3_CONFIG` is the PORT mapping
+ * the subscription reads; `MINILAB3_PORTS` is the PORT mapping
  * the registry generates from. They agree by construction (same notes, same CCs)
  * but are two shapes of the same fact — folding them into one is a `src/midi`
  * change and is noted for that lane.
@@ -485,5 +485,3 @@ export const MiniLab3Visual = memo(function MiniLab3Visual({
 
 /** The hardware owns these values; the dial is a readout, not an input. */
 const NOOP = () => { /* read-only mirror */ };
-
-export default MiniLab3Visual;

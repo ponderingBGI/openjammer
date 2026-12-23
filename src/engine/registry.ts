@@ -5,7 +5,7 @@
 import type { NodeDefinition, NodeType, PortDefinition } from './types';
 import { isPluginId } from './types';
 import { getDynamicPlugin, hasDynamicPlugin } from './dynamicRegistry';
-import { MINILAB3_CONFIG, generatePortsFromConfig } from '../components/controls/MIDIDeviceConfig';
+import { MINILAB3_PORTS } from '../components/controls/MIDIDeviceConfig';
 
 // ============================================================================
 // Port Templates
@@ -246,8 +246,8 @@ export const nodeDefinitions: Record<NodeType, NodeDefinition> = {
     'minilab-3': {
         type: 'minilab-3',
         category: 'input',
-        name: MINILAB3_CONFIG.name,
-        description: MINILAB3_CONFIG.description || 'Arturia MiniLab 3 MIDI Controller',
+        name: 'MiniLab 3',
+        description: 'Arturia MiniLab 3 - 25 keys, 8 pads, 8 knobs, 4 faders',
         ui: 'react', // MiniLab3Node (schematic switch)
         defaultPorts: [], // Ports synced from internal output-panel
         defaultData: {
@@ -260,7 +260,7 @@ export const nodeDefinitions: Record<NodeType, NodeDefinition> = {
             learnTarget: null,
             learnedMappings: {}
         },
-        dimensions: MINILAB3_CONFIG.collapsedDimensions,
+        dimensions: { width: 160, height: 120 },
         canEnter: true,  // Press E to see full visual with per-control ports
         portLayout: {
             direction: 'vertical',
@@ -277,9 +277,9 @@ export const nodeDefinitions: Record<NodeType, NodeDefinition> = {
         // Ports generated from device config - positions determined by DOM lookup
         // The visual component's port markers have data-node-id and data-port-id
         // attributes that NodeCanvas uses for accurate position lookup
-        defaultPorts: generatePortsFromConfig(MINILAB3_CONFIG),
+        defaultPorts: MINILAB3_PORTS,
         defaultData: {},
-        dimensions: MINILAB3_CONFIG.visualDimensions,
+        dimensions: { width: 650, height: 400 },
         canEnter: false  // Cannot enter this internal visual node
     },
 

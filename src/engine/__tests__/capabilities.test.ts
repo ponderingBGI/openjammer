@@ -9,12 +9,7 @@
  */
 
 import { describe, it, expect } from 'vitest';
-import {
-    BROWSER_CAPABILITIES,
-    DESKTOP_CAPABILITIES,
-    agentTransportLabel,
-    canHostJail,
-} from '../capabilities';
+import { BROWSER_CAPABILITIES, DESKTOP_CAPABILITIES, canHostJail } from '../capabilities';
 import { OjcoreNativeExecutor } from '../../audio/executor/OjcoreNativeExecutor';
 import { OjcoreWasmExecutor } from '../../audio/executor/OjcoreWasmExecutor';
 
@@ -50,12 +45,6 @@ describe('EngineCapabilities (M0 spine seam)', () => {
     it('agent gating: desktop offers the agent, browser does not', () => {
         expect(DESKTOP_CAPABILITIES.agent !== 'none').toBe(true);
         expect(BROWSER_CAPABILITIES.agent !== 'none').toBe(false);
-    });
-
-    it('agentTransportLabel covers every agent variant', () => {
-        expect(agentTransportLabel('pi-subprocess')).toMatch(/local/i);
-        expect(agentTransportLabel('remote-proxy')).toMatch(/remote/i);
-        expect(agentTransportLabel('none')).toMatch(/unavailable/i);
     });
 
     it('sandbox gating: only a host-jailed platform can offer YOLO', () => {
