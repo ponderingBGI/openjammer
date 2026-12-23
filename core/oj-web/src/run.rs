@@ -65,6 +65,12 @@ struct Module {
     next_state: usize,
     /// States of nodes that are gone, to be given to new ones.
     free: Vec<usize>,
+    /// States that were not filled with zero yet, by their address: each is
+    /// before the node it was given to runs for the first time.
+    unclean: BTreeSet<usize>,
+    /// Whether a run was brought all of the ports: the first one is, which
+    /// grows the kind's memory to hold them.
+    laid: bool,
     /// Bytes this module may ask of the kind's memory, and the same in mebibytes.
     room: usize,
     mebibytes: u32,
@@ -144,11 +150,10 @@ struct Plan {
     job: bool,
 }
 
-/// Where a node's state is and whether it has been filled with zero yet.
+/// Where a node's state is.
 struct State {
     module: usize,
     at: usize,
-    clean: bool,
 }
 
 /// The inputs a job node last ran with, to see that nothing changed.
@@ -165,8 +170,8 @@ struct Pending {
     node: u32,
     module: usize,
     job: bool,
-    /// Whether its state had been filled with zero before.
-    was_clean: bool,
+    /// Its state, when it had not been filled with zero before.
+    unclean: Option<usize>,
 }
 
 #[derive(Clone, Copy, PartialEq, Default)]
@@ -360,6 +365,8 @@ impl Stage {
             layout,
             state_bytes,
             free: Vec::new(),
+            unclean: BTreeSet::new(),
+            laid: false,
             room,
             mebibytes,
             mirror,
@@ -433,6 +440,7 @@ impl Stage {
         for module in self.modules.held.values_mut() {
             module.next_state = module.layout.end;
             module.free.clear();
+            module.unclean.clear();
             module.shelf.clear();
         }
         self.stop_block();
@@ -470,9 +478,7 @@ impl Stage {
             }
             if let Some(module) = self.modules.held.get_mut(&pending.module) {
                 module.shelf.clear();
-            }
-            if let Some(state) = self.states.get_mut(node) {
-                state.clean = pending.was_clean;
+                module.unclean.extend(pending.unclean);
             }
         }
         self.clocks.clear();
@@ -741,11 +747,8 @@ impl Stage {
                 at
             }
         };
-        let state = State {
-            module: k,
-            at,
-            clean: false,
-        };
+        module.unclean.insert(at);
+        let state = State { module: k, at };
         self.states.insert(node.to_string(), state);
         Some(at)
     }
@@ -934,12 +937,11 @@ impl Stage {
                 let wide = (self.heard.len() / io.frames.max(1)).max(1);
                 let node = self.names[step.node as usize].as_str();
                 // Its name is copied only the first time, not every block.
-                if !self.outlets.contains_key(node) {
-                    self.outlets.insert(node.to_string(), Default::default());
-                }
-                if let Some(outlet) = self.outlets.get_mut(node) {
-                    outlet.hear(step, io, &mut self.heard, wide);
-                }
+                let outlet = match self.outlets.get_mut(node) {
+                    Some(outlet) => outlet,
+                    None => self.outlets.entry(node.to_string()).or_default(),
+                };
+                outlet.hear(step, io, &mut self.heard, wide);
                 return false;
             }
             Target::In => {
@@ -1078,44 +1080,37 @@ impl Stage {
         let k = k as u32;
         // A node starts with a state of zeros, and a job starts with one
         // every time: it is a function of its inputs.
-        let node = self.names[step.node as usize].as_str();
-        let clean = self.states.get(node).is_some_and(|state| state.clean);
-        if (!clean || fresh) && module.state_bytes > 0 {
+        let unclean = module.unclean.take(&planned.state);
+        if (unclean.is_some() || fresh) && module.state_bytes > 0 {
             let state = [planned.state as u32, 0, module.state_bytes as u32];
             self.queue.push_back(order(ZERO, k, state, 0));
-        }
-        if let Some(state) = self.states.get_mut(node) {
-            state.clean = true;
         }
         self.pending = Some(Pending {
             node: step.node,
             module: k as usize,
             job: planned.job,
-            was_clean: clean,
+            unclean,
         });
         let at = module.mirror.as_ptr() as usize;
-        let ports = [table as u32, at as u32, (layout.end - table) as u32];
-        self.queue.push_back(order(WRITE, k, ports, 0));
-        for (place, blob) in &module.placed.copy {
-            let blob = [
-                *place as u32,
-                (at + place - table) as u32,
-                blob.len() as u32,
-            ];
-            self.queue.push_back(order(WRITE, k, blob, 0));
+        let place = |from: usize, len: usize| [from as u32, (at + from - table) as u32, len as u32];
+        let queue = &mut self.queue;
+        if module.laid {
+            layout.for_written(step, io, &mut |from, len| {
+                queue.push_back(order(WRITE, k, place(from, len), 0));
+            });
+        } else {
+            let all = place(table, layout.end - table);
+            queue.push_back(order(WRITE, k, all, 0));
+        }
+        for (from, blob) in &module.placed.copy {
+            queue.push_back(order(WRITE, k, place(*from, blob.len()), 0));
         }
         let call = [planned.state as u32, table as u32, io.frames as u32];
-        self.queue
-            .push_back(order(CALL, k, call, io.sample_rate.to_bits()));
+        queue.push_back(order(CALL, k, call, io.sample_rate.to_bits()));
         // Only what the kind may have written comes back: its outputs.
-        if let Some(first) = layout.ports.get(step.ins.len()) {
-            let outs = [
-                *first as u32,
-                (at + first - table) as u32,
-                (layout.end - first) as u32,
-            ];
-            self.queue.push_back(order(READ, k, outs, 0));
-        }
+        layout.for_outputs(step, io, &mut |from, len| {
+            queue.push_back(order(READ, k, place(from, len), 0));
+        });
         true
     }
 
@@ -1125,7 +1120,8 @@ impl Stage {
         let Target::Wasm(k) = plan[step.node as usize].target else {
             return false;
         };
-        let module = &self.modules[k];
+        let module = &mut self.modules[k];
+        module.laid = true;
         let table = module.layout.table;
         let published = module.layout.published(step, &module.mirror, table);
         for (start, len, limit) in published {

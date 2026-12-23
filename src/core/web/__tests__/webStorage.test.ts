@@ -107,6 +107,12 @@ describe('opfsStorage', () => {
         await expect(storage.readNote(meta.id, 'library.json')).rejects.toThrow(/did not answer/);
     });
 
+    it('says that the window keeps no files, whatever words the browser refuses in', async () => {
+        const refused = new DOMException('The operation failed for an unknown transient reason (e.g. out of memory).', 'UnknownError');
+        Object.defineProperty(navigator, 'storage', { configurable: true, value: { getDirectory: () => Promise.reject(refused) } });
+        await expect(opfsStorage()).rejects.toThrow('this window keeps no files for a page. A private window may be why');
+    });
+
     it('lists a project only once whole, and leaves nothing of one whose making failed', async () => {
         const root = browser();
         const storage = await opfsStorage();

@@ -155,6 +155,17 @@ impl Outlet {
         let wide = wide.max(1);
         for channel in 0..wide {
             let samples = io.channel(input, channel.min(has - 1));
+            // Most outputs of a long song are silent at any one time.
+            if silent(samples) {
+                continue;
+            }
+            // A fader that rests is one number for the whole block.
+            if start == target {
+                for (frame, sample) in heard.chunks_exact_mut(wide).zip(samples) {
+                    frame[channel] += faded(*sample, target);
+                }
+                continue;
+            }
             let mut gain = start;
             for (frame, sample) in heard.chunks_exact_mut(wide).zip(samples) {
                 gain = toward(gain, target, pace);
@@ -162,15 +173,26 @@ impl Outlet {
             }
         }
         for channel in 0..has.min(2) {
+            let samples = io.channel(input, channel);
+            if silent(samples) {
+                continue;
+            }
+            if start == target {
+                let samples = samples.iter().map(|sample| faded(*sample, target));
+                self.meter.take(channel, samples);
+                continue;
+            }
             let mut gain = start;
-            let samples = io.channel(input, channel).iter().map(|sample| {
+            let samples = samples.iter().map(|sample| {
                 gain = toward(gain, target, pace);
                 faded(*sample, gain)
             });
             self.meter.take(channel, samples);
         }
-        for _ in 0..io.frames {
-            self.gain = toward(self.gain, target, pace);
+        if start != target {
+            for _ in 0..io.frames {
+                self.gain = toward(self.gain, target, pace);
+            }
         }
         if let Some(level) = self.meter.end(io.frames, has, io.sample_rate) {
             publish(&level, step, 0, io);
@@ -220,6 +242,13 @@ impl Inlet {
             }
         }
     }
+}
+
+/// Whether every sample is zero: such a block adds nothing to what is heard
+/// and nothing to a meter.
+fn silent(samples: &[f32]) -> bool {
+    // The sign is left out: a zero may have one.
+    samples.iter().fold(0, |all, s| all | s.to_bits()) << 1 == 0
 }
 
 /// A sample at a level. At full level it is passed on as it is, bit for bit.
@@ -280,6 +309,14 @@ mod tests {
             last = y;
         }
         assert!(clip(1e30) <= 1.0 && clip(1.0) < 1.0 && clip(1.0) > KNEE);
+    }
+
+    #[test]
+    fn only_zeros_of_either_sign_are_silent() {
+        assert!(silent(&[]) && silent(&[0.0, -0.0, 0.0]));
+        for sample in [1e-45f32, -1.0, f32::NAN, f32::INFINITY] {
+            assert!(!silent(&[0.0, sample]), "{sample}");
+        }
     }
 
     #[test]

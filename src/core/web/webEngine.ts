@@ -87,8 +87,11 @@ export class WebEngine {
     /** The views into the engine's memory, and the answer of a block: made once, not per block. */
     private mine: Views;
     private readonly heard: Heard;
+    private readonly copier: WebAssembly.Module | null;
 
-    constructor(engine: ArrayBuffer | OjWebExports) {
+    /** `copier` is what copies between two memories: the page's own ({@link copierModule}), or none as in Safari, for a test. */
+    constructor(engine: ArrayBuffer | OjWebExports, copier = copierModule) {
+        this.copier = copier;
         // Told apart by what they are, not their class: bytes may come from another realm (a worklet, a test).
         const exports = engine as Partial<OjWebExports>;
         this.wasm = typeof exports.oj_say === 'function' ? (engine as OjWebExports) : (instantiate(engine as ArrayBuffer).exports as unknown as OjWebExports);
@@ -209,7 +212,7 @@ export class WebEngine {
         const answer = this.say(`module ${id} ${exports.memory.buffer.byteLength} ${exports.oj_state_bytes()}`);
         const number = /^module (\d+)$/m.exec(answer);
         if (!answer.endsWith('ok') || !number) throw new Error(reasons(answer).join('; ') || answer);
-        this.kinds[Number(number[1])] = new LoadedKind(exports);
+        this.kinds[Number(number[1])] = new LoadedKind(exports, this.copier, this.wasm.memory);
     }
 
     /**
@@ -324,10 +327,12 @@ export class WebEngine {
                     continue;
                 }
                 if (short > 0) kind.exports.memory.grow(Math.ceil(short / 65536));
-                const theirs = kind.views();
-                if (what === ZERO) theirs.bytes.fill(0, a, a + len);
-                else if (what === WRITE) copy(mine, b, theirs, a, len);
-                else copy(theirs, a, mine, b, len);
+                if (what === ZERO) kind.views().bytes.fill(0, a, a + len);
+                else if (kind.copier) {
+                    if (what === WRITE) kind.copier.give(b, a, len);
+                    else kind.copier.take(a, b, len);
+                } else if (what === WRITE) copy(mine, b, kind.views(), a, len);
+                else copy(kind.views(), a, mine, b, len);
             } catch {
                 // The kind failed while it ran, or its memory would not grow.
                 wasm.oj_failed(what === CALL ? 1 : 2);
@@ -361,13 +366,50 @@ function viewsOf(buffer: ArrayBuffer): Views {
     return { bytes: new Uint8Array(buffer), words: new Uint32Array(buffer, 0, words), floats: new Float32Array(buffer, 0, words) };
 }
 
-/** A kind's exports, and the views into its memory, made again once it grew. */
+/**
+ * A module that holds two memories at once and copies between them with one
+ * instruction, `memory.copy`: two to four times as fast as a loop in the page,
+ * and it makes nothing. `give` copies from the first into the second, `take`
+ * the other way; both are told from where, to where and how many bytes, and
+ * trap when a place is outside.
+ *
+ * ```wat
+ * (module
+ *   (import "m" "a" (memory $a 0)) (import "m" "b" (memory $b 0))
+ *   (func (export "give") (param $from i32) (param $to i32) (param $len i32)
+ *     (memory.copy $b $a (local.get $to) (local.get $from) (local.get $len)))
+ *   (func (export "take") (param $from i32) (param $to i32) (param $len i32)
+ *     (memory.copy $a $b (local.get $to) (local.get $from) (local.get $len))))
+ * ```
+ */
+const COPIER = new Uint8Array([
+    0x00, 0x61, 0x73, 0x6d, 1, 0, 0, 0, // the head of every module
+    1, 7, 1, 0x60, 3, 0x7f, 0x7f, 0x7f, 0, // a function of three i32
+    2, 15, 2, 1, 0x6d, 1, 0x61, 2, 0, 0, 1, 0x6d, 1, 0x62, 2, 0, 0, // the memories m.a and m.b
+    3, 3, 2, 0, 0, // two such functions
+    7, 15, 2, 4, 0x67, 0x69, 0x76, 0x65, 0, 0, 4, 0x74, 0x61, 0x6b, 0x65, 0, 1, // give, take
+    10, 27, 2,
+    12, 0, 0x20, 1, 0x20, 0, 0x20, 2, 0xfc, 10, 1, 0, 0x0b, // memory.copy b <- a
+    12, 0, 0x20, 1, 0x20, 0, 0x20, 2, 0xfc, 10, 0, 1, 0x0b, // memory.copy a <- b
+]);
+
+interface Copier {
+    give(from: number, to: number, len: number): void;
+    take(from: number, to: number, len: number): void;
+}
+
+/** The copier's module, or null in a browser whose modules hold one memory only (Safari, as of version 27): there {@link copy} does it. */
+const copierModule = WebAssembly.validate(COPIER) ? new WebAssembly.Module(COPIER) : null;
+
+/** A kind's exports, the copier to and from the engine's memory, and the views into its own, made again once it grew. */
 class LoadedKind {
     readonly exports: KindExports;
+    readonly copier: Copier | null;
     private seen: Views;
 
-    constructor(exports: KindExports) {
+    constructor(exports: KindExports, copier: WebAssembly.Module | null, engine: WebAssembly.Memory) {
         this.exports = exports;
+        this.copier = copier && (new WebAssembly.Instance(copier, { m: { a: engine, b: exports.memory } }).exports as unknown as Copier);
         this.seen = viewsOf(exports.memory.buffer);
     }
 

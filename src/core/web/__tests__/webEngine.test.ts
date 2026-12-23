@@ -215,7 +215,7 @@ function made(run: () => void): number {
     return count;
 }
 
-describe('WebEngine.block on the audio thread', () => {
+describe.each([['two memories at once', undefined], ['one memory only, as in Safari', null]])('WebEngine.block on the audio thread, in a browser whose modules hold %s', (_, copier) => {
     const rate = new Float32Array([48000]);
     const rateBits = new Uint32Array(rate.buffer)[0]!;
     const todos = [
@@ -228,7 +228,7 @@ describe('WebEngine.block on the audio thread', () => {
 
     function start() {
         const hand = handEngine(todos);
-        const engine = new WebEngine(hand.exports);
+        const engine = new WebEngine(hand.exports, copier);
         engine.loadModule('nothing', NOTHING_KIND);
         new Uint8Array(hand.memory.buffer, FROM, 20).set(Array.from({ length: 20 }, (_, i) => i + 1));
         new Float32Array(hand.memory.buffer, HEARD, 256).fill(0.25);

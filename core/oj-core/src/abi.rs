@@ -226,6 +226,37 @@ impl Layout {
         }
     }
 
+    /// The parts of the ports that [`Layout::write_inputs`] and
+    /// [`Layout::clear_outputs`] wrote for one run: address and length, for
+    /// a host that keeps a copy of the ports and has to bring them to the
+    /// kind. The room for channels and events that this run does not have,
+    /// and for the samples the kind will write, is left out.
+    pub fn for_written(&self, step: &Step, io: &Io<'_>, each: &mut dyn FnMut(usize, usize)) {
+        let count = step.ins.len() + step.outs.len();
+        let mut parts = Parts::new(self.table, count * 8 + 4, each);
+        for (port, input) in step.ins.iter().enumerate() {
+            let events = io.events(input).len();
+            let channels = input.channels as usize;
+            parts.add(self.ports[port], used(&input.slot, io, channels, events));
+        }
+        for (port, slot) in step.outs.iter().enumerate() {
+            parts.add(self.ports[step.ins.len() + port], used(slot, io, 0, 0));
+        }
+        parts.end();
+    }
+
+    /// The parts of the ports a kind may have written in one run, which
+    /// [`Layout::read_outputs`] reads: address and length.
+    pub fn for_outputs(&self, step: &Step, io: &Io<'_>, each: &mut dyn FnMut(usize, usize)) {
+        let mut parts = Parts::new(self.table, 0, each);
+        for (port, slot) in step.outs.iter().enumerate() {
+            let channels = step.channels[port] as usize;
+            let len = used(slot, io, channels, EVENTS_PER_BLOCK);
+            parts.add(self.ports[step.ins.len() + port], len);
+        }
+        parts.end();
+    }
+
     /// Make the outputs of one run of a node ready. An event output starts
     /// every block empty, and a text output starts unwritten. The nodes of a
     /// kind share the place their numbers are written to, so each finds its
@@ -403,6 +434,56 @@ impl Layout {
             }
         }
         outside
+    }
+}
+
+/// The bytes one run uses of a port that carries so many channels or events.
+fn used(slot: &Slot, io: &Io<'_>, channels: usize, events: usize) -> usize {
+    match slot {
+        Slot::Stream(_) => channels * io.frames * 4,
+        Slot::Value(_) => 4,
+        Slot::Colour(_) => 16,
+        Slot::Blob(_) => 8,
+        Slot::Event(_) => EVENT_HEAD + events * EVENT_BYTES,
+    }
+}
+
+/// Parts of a memory in the order of their addresses, given out with those
+/// that lie close together as one: a second copy costs more than a few
+/// hundred bytes that need not have come along.
+struct Parts<'a> {
+    from: usize,
+    to: usize,
+    each: &'a mut dyn FnMut(usize, usize),
+}
+
+impl<'a> Parts<'a> {
+    const GAP: usize = 256;
+
+    fn new(from: usize, len: usize, each: &'a mut dyn FnMut(usize, usize)) -> Parts<'a> {
+        Parts {
+            from,
+            to: from + len,
+            each,
+        }
+    }
+
+    fn add(&mut self, at: usize, len: usize) {
+        if len == 0 {
+            return;
+        }
+        if self.to == self.from || at > self.to + Self::GAP {
+            self.end();
+            self.from = at;
+        }
+        self.to = at + len;
+    }
+
+    fn end(&mut self) {
+        if self.to > self.from {
+            (self.each)(self.from, self.to - self.from);
+        }
+        self.from = self.to;
     }
 }
 
@@ -592,6 +673,25 @@ mod tests {
             place(&mut shelf, 2000, &[&b], 10_000),
             Some((vec![2000], 1, 2048))
         );
+    }
+
+    #[test]
+    fn parts_that_lie_close_are_one_and_empty_ones_are_none() {
+        let mut said = Vec::new();
+        let mut each = |at, len| said.push((at, len));
+        let mut parts = Parts::new(100, 20, &mut each);
+        parts.add(128, 0);
+        parts.add(128, 512);
+        parts.add(128 + 512 + Parts::GAP, 4);
+        parts.add(2000, 16);
+        parts.end();
+        assert_eq!(said, [(100, 28 + 512 + Parts::GAP + 4), (2000, 16)]);
+        said.clear();
+        let mut each = |at, len| said.push((at, len));
+        let mut parts = Parts::new(100, 0, &mut each);
+        parts.add(5000, 8);
+        parts.end();
+        assert_eq!(said, [(5000, 8)]);
     }
 
     #[test]
