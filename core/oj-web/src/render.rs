@@ -79,7 +79,8 @@ impl Session {
         };
         // A page runs no plugin: its sound is never late.
         course.follow(follow, 0)?;
-        self.stage.start(program, &self.kinds, settings.rate);
+        self.stage
+            .start(program, &self.kinds, settings.rate, crate::Half::Both);
         self.changed = false;
         course.play_from_start(self.stage.transports())?;
         self.render = Some(Render {

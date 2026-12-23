@@ -99,7 +99,7 @@ function desktop(patch: string, songText: string, blobs: Record<string, Uint8Arr
 async function page(job: Omit<RenderJob, 'kinds'>): Promise<{ file: Uint8Array; news: RenderNews[] }> {
     const { engine, kinds } = await bundle();
     const news: RenderNews[] = [];
-    runRender(new WebEngine(engine.slice(0)), { ...job, kinds }, (said) => news.push(said));
+    await runRender(new WebEngine(engine.slice(0)), { ...job, kinds }, (said) => news.push(said));
     const end = news[news.length - 1]!;
     if (end.type !== 'rendered') return { file: new Uint8Array(), news };
     const parts = [end.head, ...news.flatMap((n) => (n.type === 'piece' ? [n.bytes] : [])), end.last];

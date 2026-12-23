@@ -45,6 +45,7 @@ import {
     type ServerLine,
 } from './protocol';
 import { parseRenderNews, type RenderNews } from './coreRenderNews';
+import type { PictureSource } from './corePictureFeed';
 import { parseJobNews, type JobNews } from './coreJobs';
 import {
     BLOB_PIECE,
@@ -292,6 +293,8 @@ interface CoreSessionOptions {
     word: string;
     /** How to open a socket. Defaults to the global `WebSocket`. */
     socket?: SocketFactory;
+    /** Where the patch's pictures come from as they change, for an engine in this page. */
+    pictures?: PictureSource;
     /** Reconnect after the engine goes away (default true). */
     reconnect?: boolean;
     /** Longest wait between reconnect attempts, in ms (default 5000). */
@@ -417,7 +420,11 @@ export class CoreSession {
     /** {@link toldOf} for every kind as it was when the kinds held now were heard. */
     private kindsHeard: { at: Map<string, { total: number; own: number }>; all: number; kindsAll: number } | null = null;
 
+    /** Where the patch's pictures come from as they change, for an engine in this page. */
+    readonly pictures?: PictureSource;
+
     constructor(options: CoreSessionOptions) {
+        this.pictures = options.pictures;
         this.url = options.url;
         this.word = options.word;
         this.reconnect = options.reconnect ?? true;
