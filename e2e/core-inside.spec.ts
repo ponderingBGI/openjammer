@@ -96,3 +96,15 @@ test('with reduced motion you are there at once', async ({ page }) => {
     await expect(card(page, 'g/osc')).toBeVisible();
     await expect(ghost(page)).toHaveCount(0);
 });
+
+test('a group that is taken away while you are inside leaves you on the patch', async ({ page }) => {
+    await openGroup(page);
+    await card(page, 'g').locator('.porthole').click();
+    await expect(card(page, 'g/osc')).toBeVisible();
+    await expect(ghost(page)).toHaveCount(0, { timeout: 5_000 });
+    // Someone else plays on the same patch, and takes it out.
+    await page.evaluate(() => (window as unknown as { __ojCore: { session: { request(line: string): Promise<{ ok: boolean }> } } }).__ojCore.session.request('del g'));
+    await expect(card(page, 'out')).toBeVisible();
+    await expect(card(page, 'g')).toHaveCount(0);
+    await expect(ghost(page)).toHaveCount(0);
+});

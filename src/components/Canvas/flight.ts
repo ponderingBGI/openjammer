@@ -193,12 +193,14 @@ export function land(): void {
         hole = seenThrough;
         small = through(seenThrough, lies);
     }
+    // The node you were in is gone, and its window with it: you are there at once.
+    if (!hole) return;
     const here = viewNow();
     const level = inward ? 'outer' : 'inner';
     trip = {
         outer,
         inner,
-        hole: hole!,
+        hole,
         small,
         rest: inward ? { outer: from.view, inner: here } : { outer: here, inner: from.view },
         ghost: { ...from.ghost, level },
