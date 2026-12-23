@@ -16,6 +16,7 @@ import { HINTS } from '../../hints';
 import type { Arrangement, ArrangementClip, ArrangementNote, ArrangementTrack, MidiSource } from '../../song/types';
 import { copyNotes, drawNotes, eraseNotes, moveNotes, noteDragFloor, resizeNotes, setVelocity, splitNotes, transposeNotes } from '../../song/ops';
 import { clipName } from '../../song/clipName';
+import { useInk } from '../../song/ink';
 import { heardOf, roundAt, roundsOf, tickInSource } from '../../song/rounds';
 import { copySelection, cutSelection, paste } from '../../song/editingActions';
 import { gridTicks, snapTimeline, useEditingContextStore } from '../../store/editingContextStore';
@@ -496,6 +497,16 @@ export function PianoRoll({ arrangement, track, clip, source, pxPerTick, height,
         const next = showPitches(view.current, low, high);
         if (next !== view.current) useTrackLaneViewStore.getState().lookInside({ pitches: next });
     }, [active, low, high]);
+    // And so does a key that is played.
+    useEffect(() => {
+        if (!active || drums) return;
+        return useInk.subscribe(({ phrases }, { phrases: before }) => {
+            if (phrases === before) return;
+            const played = phrases.filter((phrase) => phrase.on === track.ref).at(-1)?.notes.at(-1);
+            const next = played?.down === 'key' ? showPitches(view.current, played.pitch, played.pitch) : view.current;
+            if (next !== view.current) useTrackLaneViewStore.getState().lookInside({ pitches: next });
+        });
+    }, [active, drums, track.ref]);
 
     // Notes and their keys light up as they sound.
     const sounding = useRef(shown);

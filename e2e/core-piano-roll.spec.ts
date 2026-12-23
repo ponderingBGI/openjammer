@@ -1,5 +1,6 @@
 import type { Page } from '@playwright/test';
 import { expect, test } from './helpers/coreTest';
+import { keyboardOn } from './helpers/keyboardOn';
 import { goInsideClip, insideClip, loudness, settleField, showArrangement } from './journeys/coreSupport';
 
 /**
@@ -78,4 +79,26 @@ test('the key a hand sets stays with the song', async ({ page }) => {
     await page.waitForTimeout(500);
     await page.reload();
     await expect.poll(song, { timeout: 30_000 }).toBe('C dorian');
+});
+
+test('what is played with a clip open is seen in it, and Play plays it', async ({ page }) => {
+    await open(page, 'track riff -> synth\nnotes riff 4 C5:1');
+    await keyboardOn(page);
+    for (const key of ['z', 'c', 'b']) {
+        await page.keyboard.down(key);
+        await page.waitForTimeout(150);
+        await page.keyboard.up(key);
+    }
+    const field = (await insideClip(page).locator('.piano-roll__field').boundingBox())!;
+    const played = page.getByTestId('ink').locator('i');
+    await expect(played).toHaveCount(3);
+    // It was an octave and more below what the roll showed.
+    for (const { y, height } of await played.evaluateAll((all) => all.map((one) => one.getBoundingClientRect().toJSON() as DOMRect))) {
+        expect(y).toBeGreaterThanOrEqual(field.y);
+        expect(y + height).toBeLessThanOrEqual(field.y + field.height);
+    }
+    await expect.poll(() => loudness(page)).toBeLessThan(0.001);
+    await page.keyboard.press('Space');
+    await expect.poll(async () => (await notes(page)).map((note) => note.pitch)).toEqual([48, 72, 52, 55]);
+    await expect.poll(() => loudness(page), { intervals: [50] }).toBeGreaterThan(0.01);
 });

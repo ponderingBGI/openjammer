@@ -6,7 +6,8 @@ import { setSongTransportDriver, useArrangementStore } from '../../../store/arra
 import { useEditingContextStore } from '../../../store/editingContextStore';
 import { useHistoryStore } from '../../../store/historyStore';
 import { useTrackLaneViewStore } from '../../../store/trackLaneViewStore';
-import { by, chosen, click, drag, field, goInside, noteElement, noteOf, notes, on, place, pxPerTick, roll, rowHeight, stubBrowser, undoSteps } from './inside';
+import { by, chosen, click, drag, field, goInside, noteElement, noteOf, notes, on, place, pxPerTick, roll, rowHeight, SONG, stubBrowser, undoSteps } from './inside';
+import { useInk } from '../../../song/ink';
 
 beforeAll(stubBrowser);
 beforeEach(() => { goInside(); });
@@ -316,6 +317,18 @@ describe('the keys beside the notes', () => {
         expect(rowHeight()).toBeLessThan(row);
         expect(undoSteps()).toBe(0);
         setSongTransportDriver(null);
+    });
+
+    it('come into sight when one of them is played', () => {
+        const { ref } = SONG.tracks[0]!;
+        const place = { tick: 0, rolling: false, ticksPerMs: 1.92, inside: true };
+        const { lo, hi } = pitches();
+        for (const pitch of [Math.floor(lo) - 9, Math.ceil(hi) + 9]) {
+            act(() => { useInk.getState().press('keys', pitch, 96, 0, place, ref); });
+            expect(pitches().lo).toBeLessThan(pitch);
+            expect(pitches().hi).toBeGreaterThan(pitch);
+        }
+        act(() => useInk.getState().clear());
     });
 
     it('light up with the notes as the song goes over them', async () => {
