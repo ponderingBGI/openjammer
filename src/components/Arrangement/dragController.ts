@@ -18,3 +18,8 @@ export function autoScrollDelta(pointer: number, start: number, end: number): nu
     if (pointer > end - edge) return Math.max(0, (pointer - (end - edge)) / edge * 8);
     return 0;
 }
+
+/** How far from its edges a clip is trimmed, and no longer moved: always less than half of it. */
+export function clipEdgeZone(width: number, pointerType = 'mouse'): number {
+    return Math.min(pointerType === 'touch' ? 18 : 10, width / 4);
+}

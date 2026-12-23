@@ -1,0 +1,70 @@
+import { resolveNodeDefinition } from '../engine/registry';
+import { songId } from '../core/coreSongNotes';
+import { CORE_KIND_KEY } from '../core/nodeKeys';
+import { songClock, useArrangementStore } from '../store/arrangementStore';
+import { useGraphStore } from '../store/graphStore';
+import { emptySong } from './emptySong';
+import type { Arrangement, ArrangementTrack } from './types';
+import type { Verb } from './verbs';
+
+const PLAYED = new Set(['keys.in', 'midi.in']);
+
+/** An instrument the keys play on the canvas that has no track yet: the track it gets takes that wire (`playedInstrument`). */
+export interface OpenLane {
+    keys: string;
+    instrument: string;
+    name: string;
+}
+
+type Graph = Pick<ReturnType<typeof useGraphStore.getState>, 'nodes' | 'connections'>;
+
+/** The instruments the keys play on the canvas without a track, in the order they were joined. */
+export function openLanes(graph: Graph = useGraphStore.getState()): OpenLane[] {
+    const lanes: OpenLane[] = [];
+    for (const wire of graph.connections.values()) {
+        const from = graph.nodes.get(wire.sourceNodeId);
+        const to = graph.nodes.get(wire.targetNodeId);
+        // A track is wired at the top of the patch: what is inside a group plays there.
+        if (!from || !to || from.parentId || to.parentId || wire.targetPortId !== 'notes') continue;
+        if (!PLAYED.has(String((from.data as Record<string, unknown>)[CORE_KIND_KEY]))) continue;
+        if (wire.track) continue;
+        lanes.push({ keys: from.id, instrument: to.id, name: resolveNodeDefinition(to).name });
+    }
+    return lanes;
+}
+
+/** The song there is, or a new one whose first track is the lane played (`lane`), or the first one there is. */
+export function beginSong(lane: OpenLane | undefined = openLanes()[0]): Arrangement {
+    const { arrangement, setArrangement, playheadTick } = useArrangementStore.getState();
+    if (arrangement?.tracks.length) return arrangement;
+    const fresh = emptySong(lane?.name, lane?.instrument);
+    // Nobody opened anything: what was done before can still be undone, and the patch keeps its own time.
+    setArrangement(arrangement ? { ...arrangement, tracks: fresh.tracks } : { ...fresh, ...songClock() }, { history: 'keep' });
+    // It begins where the playhead was put on the empty timeline.
+    if (playheadTick > 0) useArrangementStore.getState().seek(playheadTick);
+    return useArrangementStore.getState().arrangement!;
+}
+
+/** Where what is played on `keys` belongs: the track it plays, or the instrument that has none yet. */
+export function laneOf(keys: string): string | OpenLane | undefined {
+    const tracks = useArrangementStore.getState().arrangement?.tracks ?? [];
+    const track = tracks.find((item) => keysOfTrack(item) === keys);
+    return track ? track.id ?? track.ref : openLanes().find((lane) => lane.keys === keys);
+}
+
+/** The keyboard that plays an instrument through `track`. One whose instrument is gone is played by nothing. */
+export function keysOfTrack(track: ArrangementTrack, connections: Graph['connections'] = useGraphStore.getState().connections): string | undefined {
+    const id = songId(track.id ?? track.ref);
+    const wire = connections.get(`${id}.input`);
+    return wire?.track === id ? wire.sourceNodeId : undefined;
+}
+
+/** A track for a lane: the one it is, or a new one for an instrument that has none, with the verbs that make it. */
+export function laneTrack(on: string | OpenLane | undefined, mintId: (prefix: string) => string): { song: Arrangement; trackId: string; verbs: Verb[] } {
+    const began = !useArrangementStore.getState().arrangement?.tracks.length;
+    const song = beginSong(typeof on === 'object' ? on : undefined);
+    if (began || on === undefined) return { song, trackId: song.tracks[0]!.id!, verbs: [] };
+    if (typeof on === 'string') return { song, trackId: on, verbs: [] };
+    const track: ArrangementTrack = { id: mintId('track'), name: on.name, ref: on.instrument, clips: [] };
+    return { song: { ...song, tracks: [...song.tracks, track] }, trackId: track.id!, verbs: [{ kind: 'addTrack', index: song.tracks.length, track }] };
+}

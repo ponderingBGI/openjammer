@@ -18,7 +18,7 @@
     box-shadow: var(--shadow-overlay);
     user-select: none;
     transition: box-shadow var(--motion-fast), border-color var(--motion-fast),
-        opacity var(--motion-fast);
+        opacity var(--motion-fast), scale var(--motion-unfold), translate var(--motion-unfold);
 }
 
 /* Selected — a 1.5px accent edge (1px border + a half-pixel inset, so the

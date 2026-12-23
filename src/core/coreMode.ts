@@ -15,11 +15,14 @@ import { CorePhotoCard } from '../components/Nodes/CorePhotoCard';
 import { CoreNodePill, CoreWrittenSource } from '../components/Nodes/CoreWritten';
 import { CoreLibraryHost } from '../components/Library/CoreLibraryPanel';
 import { dropOnCanvas } from './coreLibrary';
-import { dropPhotosOnCanvas, dropTakeOnCanvas } from './corePhotos';
-import { dropWorkflowsOnCanvas } from './coreWorkflows';
+import { dropTakeOnCanvas } from './corePhotos';
+import { dropFiles } from './dropFiles';
+import { AddonAsks } from '../components/Addons/AddonAsks';
 import { toggleCoreTransport, usePatchAlone, usePillTransport } from './coreTransport';
-import { bundleColour, bundleOutputs, cablesOf } from './cables';
+import { bundleColour, bundleOutputs, cablesOf, joinOf, speaks } from './cables';
 import { dropBundle, movable, ropeInHand } from './coreCables';
+import { cableFeed } from './cableFeed';
+import { corePortName } from './projection';
 import { BundleHandle } from '../components/Nodes/BundleHandle';
 
 export { openCoreMode, startCoreMode } from './coreGraph';
@@ -32,6 +35,6 @@ export { tauriBridge } from './desktopBridge';
 const transport = { usePillTransport, usePatchAlone, toggleCoreTransport };
 
 /** The parts the always-loaded app shows on the core, handed over through `coreParts.ts`. */
-export const CORE_PARTS = { CoreStatusHost, CoreFace, CoreDrivenList, CoreMakeDownstream, CoreNodePill, CoreWrittenSource, CoreLivePanel, CoreOutputs, CorePictureCard, CorePhotoCard, CoreLibraryHost, dropOnCanvas, dropPhotosOnCanvas, dropTakeOnCanvas, dropWorkflowsOnCanvas, transport, cables: { cablesOf, bundleOutputs, bundleColour, dropBundle, movable, ropeInHand, BundleHandle } };
+export const CORE_PARTS = { CoreStatusHost, CoreFace, CoreDrivenList, CoreMakeDownstream, CoreNodePill, CoreWrittenSource, CoreLivePanel, CoreOutputs, CorePictureCard, CorePhotoCard, CoreLibraryHost, dropOnCanvas, dropTakeOnCanvas, dropFiles, AddonAsks, transport, cables: { cablesOf, bundleOutputs, bundleColour, dropBundle, movable, ropeInHand, cableFeed, joinOf, speaks, portName: corePortName, BundleHandle } };
 
 export type CoreParts = typeof CORE_PARTS;

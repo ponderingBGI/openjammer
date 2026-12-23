@@ -32,7 +32,7 @@ A component may rely on exactly these five things, and nothing else:
 | **Motion** | `--motion-fast` for colour/background/border, `--motion-spring` for `transform` only. The app's blanket `prefers-reduced-motion` rule (`src/styles/global.css`) collapses both — the only exemptions are `.oj-cable` and `.oj-meter`, which are *meters*, not decoration. |
 
 Two components additionally publish a **live-signal custom property** that is
-written straight onto the DOM from a shared animation frame, never through React
+written straight onto the DOM through its handle, from an animation frame, never through React
 state: `--oj-cable-signal` (Cable) and `--oj-meter-signal` (Meter). A rolling
 transport costs zero renders.
 
@@ -46,7 +46,7 @@ import { Button, Knob, Meter } from '@openjammer/oj-ui';
 
 Co-located CSS is imported by each component for its side effect; the bundler
 (and Ladle) injects it. Resolved via the `@openjammer/oj-ui` alias in
-`vite.config.ts`, `tsconfig.app.json`, and `vitest.config.ts` — raw source, no
+`vite.config.ts` and `tsconfig.json` — raw source, no
 build step (same pattern as `@openjammer/oj-tokens`).
 
 ## The catalog

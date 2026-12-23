@@ -1,7 +1,9 @@
 import { fireEvent, render } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { CableBundle, type CableBundleWire } from './CableBundle';
-import { bundleGeometry } from './cablePath';
+import { createRef } from 'react';
+import type { CableHandle } from './cableLook';
+import { bundleGeometry, cableHang, type CableHang } from './cablePath';
 
 /** Three rows from a keyboard's sockets (x 100) to a group's (x 400). */
 const ROWS: CableBundleWire[] = [
@@ -28,17 +30,39 @@ describe('CableBundle', () => {
     });
 
     it('lets each strand meet its own socket, and the rope run between the middles', () => {
-        const { ropeStart, ropeEnd, middle } = bundleGeometry(ROWS);
+        const { ropeStart, ropeEnd, one } = bundleGeometry(ROWS);
+        expect(one).toBe(false);
         expect(ropeStart.y).toBe(124);
         expect(ropeEnd.y).toBe(224);
         expect(ropeStart.x).toBeGreaterThan(100);
         expect(ropeEnd.x).toBeLessThan(400);
-        expect(middle.x).toBeCloseTo((ropeStart.x + ropeEnd.x) / 2);
-        expect(middle.y).toBeCloseTo(174);
         const { container } = renderInSvg(<CableBundle wires={ROWS} kind="control" />);
         const strands = [...container.querySelectorAll('.oj-bundle__strand')].map((p) => p.getAttribute('d')!);
         expect(strands[0]).toMatch(/^M 100 100 /);
-        expect(strands[5]).toMatch(/400 248$/);
+        expect(strands[5]).toMatch(/^M 400 248 /);
+    });
+
+    it('draws a look on the rope, its strands run into it where it swings, and its count goes with it', () => {
+        const rope = createRef<CableHandle>();
+        const { container } = renderInSvg(<CableBundle ref={rope} wires={ROWS} kind="control" />);
+        const { ropeStart, ropeEnd } = bundleGeometry(ROWS);
+        const strands = () => [...container.querySelectorAll('.oj-bundle__strand')].map((p) => p.getAttribute('d')!.match(/-?[\d.]+/g)!.map(Number));
+        /** A strand's last control point, where it joins, and the rope's control point there lie on one line, in that order. */
+        const straight = (hang: CableHang) => strands().forEach((d, i) => {
+            const [bx, by, jx, jy] = d.slice(4) as [number, number, number, number];
+            const [join, toward] = i < ROWS.length ? [ropeStart, hang.a] : [ropeEnd, hang.b];
+            expect([jx, jy]).toEqual([join.x, join.y]);
+            expect(Math.atan2(jy - by, jx - bx)).toBeCloseTo(Math.atan2(toward.y - jy, toward.x - jx));
+        });
+        straight(cableHang(ropeStart, ropeEnd));
+        const hang = { a: { x: 200, y: 60 }, b: { x: 310, y: 300 } };
+        rope.current!.draw({ line: 'M 0 0 L 1 1', wire: 'M 0 0 L 2 2', signal: 0.5, hang, middle: { x: 7, y: 9 } });
+        straight(hang);
+        expect(container.querySelector('.oj-bundle__hit')!.getAttribute('d')).toBe('M 0 0 L 1 1');
+        expect(container.querySelector('.oj-bundle__body')!.getAttribute('d')).toBe('M 0 0 L 2 2');
+        expect(container.querySelector('.oj-bundle__count')!.getAttribute('transform')).toBe('translate(7 9)');
+        // What it carries is the rope's: a single wire of the fan never says it carries it.
+        expect(container.querySelector('.oj-bundle__fan')!.closest('[style]')).toBeNull();
     });
 
     it('never runs the rope backwards between two nodes close together', () => {
@@ -92,7 +116,7 @@ describe('CableBundle', () => {
         expect(all).toHaveBeenCalledTimes(2);
     });
 
-    it('draws a rope in hand dashed, with nothing to click', () => {
+    it('draws a rope in hand with nothing to click', () => {
         const ends = ROWS.map((w) => ({ ...w, end: { x: 300, y: 300 } }));
         const { container } = renderInSvg(<CableBundle wires={ends} kind="control" temp />);
         expect(container.querySelector('.oj-bundle')!.getAttribute('class')).toContain('is-temp');

@@ -19,13 +19,11 @@ import { CoreSession } from '../../../core/CoreSession';
 import { attachCoreTransport, useCoreTransport } from '../../../core/coreTransport';
 import { docFromLines } from '../../../core/protocol';
 import { NodeSocket } from '../../../core/__tests__/nodeSocket';
+import { OJ } from '../../../core/__tests__/ojBinary';
 import { runAskTool } from '../runTool';
 import { _forgetWritesForTests, WRITE_OFF_DESKTOP, WRITE_OVER_LINK, WRITTEN } from '../writeNode';
 import { useCoreRemote } from '../../../core/coreRemoteStore';
 import { useDevices } from '../../../midi/deviceStore';
-
-const CORE = join(process.cwd(), 'core');
-const OJ = ['target/release/oj', 'target/debug/oj'].map((path) => join(CORE, path)).find((path) => existsSync(path));
 
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 async function until<T>(what: string, read: () => T | undefined | false, ms = 20_000): Promise<T> {

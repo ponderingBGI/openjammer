@@ -46,6 +46,7 @@ pub mod level;
 mod patch;
 mod shared;
 mod sync;
+mod tap;
 mod text;
 
 pub use beat::{Beat, Due};
@@ -60,4 +61,5 @@ pub use layout::{
 };
 pub use patch::{fit, Node, Op, Patch, PortRef, Wire};
 pub use sync::{diff, diff_with, Clock, Doc, Stamp, Stamped};
+pub use tap::Tap;
 pub use text::{Const, Error};

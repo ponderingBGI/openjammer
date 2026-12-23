@@ -21,6 +21,7 @@
  *   asked for as `inside <kind> <op>`.
  */
 
+import { toast } from 'sonner';
 import { getNodeDefinition } from '../engine/registry';
 import { registerDynamicPlugin } from '../engine/dynamicRegistry';
 import { registerAll } from '../store/commandRegistry';
@@ -35,18 +36,21 @@ import { stepBackFor } from '../utils/stepBack';
 import { logger } from '../utils/log';
 import { CoreSession, type CoreAnswer, type CoreEditResult, type CoreStatus, type SocketFactory } from './CoreSession';
 import { useCoreRuntime } from './coreRuntime';
+import { attachCoreInk } from './coreInk';
 import { attachCoreLive } from './coreLiveStore';
+import { addAddon, attachAddons, isAddonOn, useAddons } from './addons';
+import { addonActions } from './addonActions';
 import { attachCorePlugins } from './corePlugins';
 import { attachCoreWritten } from './coreWritten';
 import { attachCoreTransport } from './coreTransport';
 import { attachCoreSong, TRACK_KIND } from './coreSong';
-import { installCoreKeys, playedNode, setKeysModes } from './coreKeys';
+import { doorsNow, installCoreKeys, playedNode, setKeysInside, setKeysModes } from './coreKeys';
 import { KEYS_KIND, keysModes, newKeysMode, playsRowsAt } from './keysModes';
 import { CoreValueHub } from './coreValues';
 import { attachDevices, controlsOf } from './coreDevices';
 import { controlWire } from './deviceEdits';
 import { useDevices } from '../midi/deviceStore';
-import { inDesktopCore, type CoreTarget } from './coreSwitch';
+import { inDesktopCore, inWebCore, type CoreTarget } from './coreSwitch';
 import { attachCorePresence, pageLink } from './corePresence';
 import { attachCoreRemote } from './coreRemote';
 import { OLD_TYPES_AS_PANEL, OLD_TYPES_WITHOUT_KIND } from './faces';
@@ -76,6 +80,7 @@ import {
     type CoreModel,
     type CoreOverlay,
 } from './projection';
+import { afterStrip, throughTrack } from './backstage';
 import { isOpLine, parseOp, quoteText, songOpGroups, splitRef } from './protocol';
 import { changedSince, describeThing, keepOnly, noteHolds, noteTaken, settle, touchedBy, unreadSince, unsettled, type GuardModel } from './coreUndoGuard';
 import {
@@ -339,6 +344,11 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
         const { holder, local } = splitStoreId(id);
         return scope(holder)?.model.patch.nodes.has(local) ?? false;
     };
+    /** The kind of the node of a store id. */
+    const kindAt = (id: string): string | undefined => {
+        const { holder, local } = splitStoreId(id);
+        return scope(holder)?.model.patch.nodes.get(local)?.kind;
+    };
     const levelOf = (level: Scope) => level.kind ?? '';
     /** The holder the canvas shows now. */
     const viewed = (): string | null => useCanvasNavigationStore.getState().currentViewNodeId;
@@ -391,6 +401,9 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
         const slice = keepUnchanged(state, projectAll(model(), view));
         // The number keys follow the keyboards of the top level (`keysModes.ts`).
         setKeysModes(keysModes(model()));
+        const inside = (kind: string) => [...slice.nodes.values()].filter((node) => node.parentId && node.pluginId === `${CORE_PLUGIN_PREFIX}${kind}`).map((node) => node.id);
+        const keyboards = inside(KEYS_KIND);
+        setKeysInside(keyboards.length ? keyboards : inside('midi.in'));
         const changed = slice.nodes !== state.nodes || slice.connections !== state.connections || slice.rootNodeIds !== state.rootNodeIds;
         if (changed) {
             const keep = <T,>(set: Set<T>, has: (item: T) => boolean) => ([...set].every(has) ? set : new Set([...set].filter(has)));
@@ -441,20 +454,30 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
         schedule();
     };
 
+    /** Whether a kind is on by itself or by its add-on. */
+    const isOn = (kind: { addon?: string }) => !kind.addon || isAddonOn(kind.addon);
+    /** A kind the person picked brings its add-on: nothing to install first. */
+    const bring = (kind: string) => {
+        const spec = session.kinds.get(kind);
+        if (spec?.addon && !isOn(spec)) void addAddon(spec.addon).then((said) => {
+            // The node is made all the same: a patch plays with what it uses.
+            if (!said.ok) toast.error(said.reasons[0] ?? `${spec.addon} was not added`);
+        });
+    };
     const registerKinds = () => {
         for (const unregister of registered.splice(0)) unregister();
         for (const kind of session.kinds.values()) registered.push(registerDynamicPlugin(`${CORE_PLUGIN_PREFIX}${kind.id}`, genericDefinition(kind)));
-        // The add-node menu and the palette: one action per kind.
-        registered.push(registerAll(kindActions(session.kinds.values(), (kind, ctx) => void addAndChoose(kind, ctx?.point))));
+        // One action per kind, offered on the canvas and found by name.
+        registered.push(registerAll(kindActions(session.kinds.values(), (kind, ctx) => void addAndChoose(kind, ctx?.point), isOn)));
         registered.push(registerAll(groupActions()));
+        registered.push(registerAll(addonActions(useAddons.getState(), inWebCore())));
     };
-    /** The old menu's Empty Node, and grouping what is chosen and taking it apart. */
+    /** An empty node, and grouping what is chosen and taking it apart. */
     const groupActions = () => [
         {
             id: 'node.add.core.group',
             title: 'Add Empty Node',
             group: 'Groups',
-            path: ['Groups'],
             keywords: ['group', 'container', 'empty', 'node', 'add', 'create'],
             targets: ['global', 'canvasPoint', 'selection'] as const,
             surfaces: ['palette', 'menu'] as const,
@@ -469,10 +492,8 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
             id: 'node.group.core',
             title: 'Group selection',
             group: 'Groups',
-            path: ['Groups'],
             keywords: ['group', 'container', 'make', 'kind', 'wrap'],
             targets: ['selection'] as const,
-            surfaces: ['palette', 'menu'] as const,
             enabled: (ctx: { selectedIds: readonly string[] }) => ctx.selectedIds.length > 0,
             run: () => void binding.groupSelected(),
         },
@@ -480,10 +501,8 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
             id: 'node.ungroup.core',
             title: 'Ungroup',
             group: 'Groups',
-            path: ['Groups'],
             keywords: ['ungroup', 'group', 'container', 'apart', 'explode'],
             targets: ['node'] as const,
-            surfaces: ['palette', 'menu'] as const,
             enabled: (ctx: { node?: { id: string } }) => Boolean(ctx.node && session.kinds.get(session.patch.nodes.get(ctx.node.id)?.kind ?? '')?.patch),
             run: () => void binding.ungroupSelected(),
         },
@@ -540,20 +559,42 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
 
     const offs = [
         attachCoreLive(session),
+        attachAddons(session),
+        // An add-on added or removed: its kinds come into the menus, or leave them.
+        useAddons.subscribe(() => registerKinds()),
         attachCorePlugins(session),
         attachCoreWritten(session),
         attachCoreTransport(session),
         attachCoreSong(session),
+        attachCoreInk(session),
         installCoreKeys(
             session,
             // Inside a group too: a keys.in there is `<holder>/<name>`, as the engine runs it.
-            () => playedNode(store.getState().selectedNodeIds, (id) => {
-                const { holder, local } = splitStoreId(id);
-                return scope(holder)?.model.patch.nodes.get(local)?.kind;
-            }),
-            (listener) => store.subscribe((state, before) => {
-                if (state.selectedNodeIds !== before.selectedNodeIds) listener();
-            }),
+            () => playedNode(store.getState().selectedNodeIds, kindAt, viewed()),
+            (listener) => {
+                // Going into a group lets go of the choice, then changes the view: heard once, after both, so a held note goes on.
+                let heard = true;
+                let gone = false;
+                const hear = () => {
+                    if (!heard) return;
+                    heard = false;
+                    queueMicrotask(() => {
+                        heard = true;
+                        if (!gone) listener();
+                    });
+                };
+                const offChosen = store.subscribe((state, before) => {
+                    if (state.selectedNodeIds !== before.selectedNodeIds) hear();
+                });
+                const offViewed = useCanvasNavigationStore.subscribe((state, before) => {
+                    if (state.currentViewNodeId !== before.currentViewNodeId) hear();
+                });
+                return () => {
+                    gone = true;
+                    offChosen();
+                    offViewed();
+                };
+            },
             () => useAudioStore.getState().defaultVelocity,
             // Played as the old keyboard's three rows once a row output is wired, or leads out of its group.
             (id) => {
@@ -561,6 +602,7 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
                 const level = scope(holder);
                 return level ? playsRowsAt(level, local) : false;
             },
+            () => doorsNow(store.getState().selectedNodeIds, kindAt, viewed()),
         ),
         session.on('loaded', (snapshot) => {
             settleNoted();
@@ -1244,8 +1286,11 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
             }
             const holder = source.holder;
             const output = corePortName(sourcePortId);
-            const to = `${target.local}.${targetPortId}`;
             const prefix = holder === null ? '' : `${holder}/`;
+            const socket = `${target.local}.${targetPortId}`;
+            const patch = scope(holder)?.model.patch;
+            const to = patch ? throughTrack(patch, socket) : socket;
+            const from = patch ? afterStrip(patch, `${source.local}.${output}`) : `${source.local}.${output}`;
             if (target.local === PANEL_IN || source.local === PANEL_OUT) {
                 refuse('the Inputs panel hands signals in, the Outputs panel takes them out: drag from Inputs, or to Outputs');
                 return null;
@@ -1282,7 +1327,7 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
                     return [...before, ...lines, ...after];
                 }
                 // A control of a device brings the range of what it now turns along with its cable.
-                const wire = controlWire(level.model, controlsOf(level.model, source.local), useDevices.getState().first[sourceNodeId] ?? -1, `${source.local}.${output}`, to);
+                const wire = controlWire(level.model, controlsOf(level.model, source.local), useDevices.getState().first[sourceNodeId] ?? -1, from, to);
                 const lines = [...wire.lines, ...connectLines(level.model, wire.from, to)];
                 if (replacingConnectionId && !replaced) {
                     const local = holder === null ? replacingConnectionId : replacingConnectionId.slice(prefix.length);
@@ -1392,6 +1437,7 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
             const { id, lines } = addNodeLines(level.model, kind, position, sets, claimed);
             for (const [port, constant] of constants) lines[0] += ` ${port}=${constant}`;
             claimed.add(id);
+            bring(kind);
             enqueue({ build: () => scopedLines(level.kind, keepPlaces(level, lines)), record: true, label: `Add ${kind}` });
             await this.idle();
             // A detach lets go of everyone waiting: what they waited for is no longer this binding's to hand out.
@@ -1428,6 +1474,7 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
             const claimed = reservedOf(levelOf(level));
             const { id, lines } = addNodeLines(level.model, kind, place, new Map(), claimed);
             claimed.add(id);
+            bring(kind);
             enqueue({
                 // The wire's source as it is when this edit is made: an insert
                 // queued before it may have put a node on the wire already, and

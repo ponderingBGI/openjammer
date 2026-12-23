@@ -105,23 +105,6 @@ export function Topbar() {
             </div>
 
             <div className="oj-topbar__cluster oj-topbar__cluster--right">
-                <IconButton
-                    className="oj-topbar__history"
-                    label={undoLabel}
-                    hint={{ ...HINTS.undo, hint: undoLabel }}
-                    icon={<UndoGlyph />}
-                    disabled={!canUndo}
-                    onClick={() => useHistoryStore.getState().undo()}
-                />
-                <IconButton
-                    className="oj-topbar__history"
-                    label={redoLabel}
-                    hint={{ ...HINTS.redo, hint: redoLabel }}
-                    icon={<RedoGlyph />}
-                    disabled={!canRedo}
-                    onClick={() => useHistoryStore.getState().redo()}
-                />
-
                 <CoreAudioChip />
                 {/* The engine in the page keeps its own projects, and says so itself. */}
                 <WebProjectBar />
@@ -139,6 +122,22 @@ export function Topbar() {
                     icon="?"
                     onClick={() => window.dispatchEvent(new CustomEvent('openjammer:toggle-help'))}
                 />
+                <span className="oj-topbar__history">
+                    <IconButton
+                        label={undoLabel}
+                        hint={{ ...HINTS.undo, hint: undoLabel }}
+                        icon={<UndoGlyph />}
+                        disabled={!canUndo}
+                        onClick={() => useHistoryStore.getState().undo()}
+                    />
+                    <IconButton
+                        label={redoLabel}
+                        hint={{ ...HINTS.redo, hint: redoLabel }}
+                        icon={<RedoGlyph />}
+                        disabled={!canRedo}
+                        onClick={() => useHistoryStore.getState().redo()}
+                    />
+                </span>
                 <IconButton
                     label="Settings"
                     hint={HINTS.settings}

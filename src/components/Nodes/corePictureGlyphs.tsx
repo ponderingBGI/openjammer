@@ -4,6 +4,8 @@
  * Stroke-only icons on a 16 px grid, drawn in the text's colour.
  */
 
+/* eslint-disable react/only-export-components -- glyphs and a rule: no component to refresh */
+
 import type { ReactNode } from 'react';
 import { moreInputs, type FamilyGlyph, type Generator, type Shape } from '../../core/corePictures';
 import type { Kind } from '../../core/protocol';

@@ -1,8 +1,10 @@
-import { memo } from 'react';
-import type { CSSProperties, MouseEvent as ReactMouseEvent } from 'react';
-import { bundleGeometry, cablePath } from './cablePath';
-import type { CablePoint } from './cablePath';
+import { forwardRef, memo, useImperativeHandle, useRef } from 'react';
+import type { MouseEvent as ReactMouseEvent } from 'react';
+import { bundleGeometry, cableHang, cablePath, cablePoint, strandPath } from './cablePath';
+import type { CableHang, CablePoint } from './cablePath';
 import type { CableKind } from './Cable';
+import { drawCable } from './cableLook';
+import type { CableHandle } from './cableLook';
 import './Cable.css';
 
 /** One wire of a bundle: its id and its two sockets. */
@@ -19,8 +21,6 @@ export interface CableBundleProps {
     kind: CableKind;
     /** The ids of its wires that are chosen. All of them: the bundle is chosen. */
     selectedIds?: readonly string[];
-    /** Live signal, 0..1, of the loudest wire. */
-    signalLevel?: number;
     /** Drawn fanned out whatever the pointer does (a drag is near, a test). */
     open?: boolean;
     /** Click on the rope: choose every wire. */
@@ -31,13 +31,11 @@ export interface CableBundleProps {
     onRopeMouseDown?: (event: ReactMouseEvent<SVGElement>) => void;
     /** Marks the rope's `<g>` for the canvas and tests. */
     ropeKey?: string;
-    /** In hand, from a bundle handle or a rope being moved: dashed, its count by the pointer, nothing to click. */
+    /** In hand, from a bundle handle or a rope being moved: its count by the pointer, nothing to click. */
     temp?: boolean;
     /** Picked up and being moved: drawn faint where it was until it lands. */
     lifted?: boolean;
 }
-
-const near = (a: CablePoint, b: CablePoint) => Math.abs(a.x - b.x) < 1 && Math.abs(a.y - b.y) < 1;
 
 /**
  * Several wires between the same two nodes, drawn as one cable: a heavier
@@ -47,13 +45,13 @@ const near = (a: CablePoint, b: CablePoint) => Math.abs(a.x - b.x) < 1 && Math.a
  * stays faint under them so the pointer keeps its place.
  *
  * Only SVG, like {@link Cable}: the canvas places it in its connections
- * layer and owns what a click or a drag does.
+ * layer and owns what a click or a drag does. Its {@link CableHandle} draws
+ * the rope; the single wires stay at rest.
  */
-function CableBundleBase({
+const CableBundleBase = forwardRef<CableHandle, CableBundleProps>(function CableBundle({
     wires,
     kind,
     selectedIds = [],
-    signalLevel = 0,
     open = false,
     onSelectAll,
     onSelectWire,
@@ -61,22 +59,36 @@ function CableBundleBase({
     ropeKey,
     temp = false,
     lifted = false,
-}: CableBundleProps) {
+}, ref) {
+    const live = useRef<SVGGElement>(null);
+    const hit = useRef<SVGPathElement>(null);
+    const glow = useRef<SVGPathElement>(null);
+    const body = useRef<SVGPathElement>(null);
+    const pill = useRef<SVGGElement>(null);
+
     const chosen = new Set(selectedIds);
     const all = wires.length > 0 && wires.every((w) => chosen.has(w.id));
     const some = wires.some((w) => chosen.has(w.id));
-    // Between two cards at rest all of them run from one socket to one socket: that is one cable.
-    const one = wires.length > 0 && wires.every((w) => near(w.start, wires[0]!.start) && near(w.end, wires[0]!.end));
-    const geometry = bundleGeometry(wires);
-    const middle = geometry.middle;
-    const ropeStart = one ? wires[0]!.start : geometry.ropeStart;
-    const ropeEnd = one ? wires[0]!.end : geometry.ropeEnd;
-    const rope = cablePath(ropeStart, ropeEnd);
-    const signal = Math.max(0, Math.min(1, signalLevel));
-    const style = { '--oj-cable-signal': signal.toFixed(3) } as CSSProperties;
+    const { ropeStart, ropeEnd, one } = bundleGeometry(wires);
+    const rest = cableHang(ropeStart, ropeEnd);
+    const rope = cablePath(ropeStart, ropeEnd, rest);
+    const at = temp ? ropeEnd : cablePoint(ropeStart, ropeEnd, rest, 0.5);
+    /** The strands into the rope at its start, then those out of it at its end. */
+    const strandsOf = (hang: CableHang) => (one ? [] : [
+        ...wires.map((w) => strandPath(w.start, ropeStart, hang.a)),
+        ...wires.map((w) => strandPath(w.end, ropeEnd, hang.b)),
+    ]);
+    const strands = useRef<SVGGElement>(null);
+    useImperativeHandle(ref, () => ({
+        draw(look) {
+            drawCable(look, live.current, hit.current, glow.current, body.current);
+            strandsOf(look.hang).forEach((d, i) => strands.current?.children[i]?.setAttribute('d', d));
+            if (!temp) pill.current?.setAttribute('transform', `translate(${look.middle.x} ${look.middle.y})`);
+        },
+    }));
     const count = String(wires.length);
     const pillWidth = 10 + count.length * 7;
-    const states = [open || some ? 'is-open' : '', all ? 'is-selected' : '', signal === 0 ? 'is-quiet' : '', temp ? 'is-temp' : '', lifted ? 'is-lifted' : ''].filter(Boolean);
+    const states = [open || some ? 'is-open' : '', all ? 'is-selected' : '', temp ? 'is-temp' : '', lifted ? 'is-lifted' : ''].filter(Boolean);
 
     return (
         <g
@@ -86,19 +98,20 @@ function CableBundleBase({
         >
             {/* The rope's click target, under everything; wider while fanned so the pointer keeps the fan. */}
             <path
+                ref={hit}
                 d={rope}
                 className="oj-bundle__hit"
                 onMouseDown={onRopeMouseDown}
                 onClick={onSelectAll ? (e) => { e.stopPropagation(); onSelectAll(); } : undefined}
             />
-            <g className="oj-bundle__rope" aria-hidden="true">
-                {!one && wires.map((w) => (
-                    <path key={`s${w.id}`} d={cablePath(w.start, ropeStart)} className={`oj-cable oj-cable--${kind} oj-bundle__strand`} style={style} />
-                ))}
-                {!one && wires.map((w) => (
-                    <path key={`e${w.id}`} d={cablePath(ropeEnd, w.end)} className={`oj-cable oj-cable--${kind} oj-bundle__strand`} style={style} />
-                ))}
-                <path d={rope} className={`oj-cable oj-cable--${kind} ${one ? '' : 'is-bundled '}oj-bundle__body${all ? ' is-selected' : ''}${temp ? ' is-temp' : ''}`} style={style} />
+            <g ref={live} className="oj-bundle__rope" aria-hidden="true">
+                <g ref={strands}>
+                    {strandsOf(rest).map((d, i) => (
+                        <path key={i} d={d} className={`oj-cable oj-cable--${kind} oj-bundle__strand`} />
+                    ))}
+                </g>
+                <path ref={glow} d={rope} className={`oj-cable__glow oj-cable--${kind}`} />
+                <path ref={body} d={rope} className={`oj-cable oj-cable--${kind} ${one ? '' : 'is-bundled '}oj-bundle__body${all ? ' is-selected' : ''}${temp ? ' is-temp' : ''}`} />
             </g>
             <g className="oj-bundle__fan">
                 {wires.map((w) => {
@@ -111,7 +124,7 @@ function CableBundleBase({
                                 className="oj-cable__hit oj-bundle__wire-hit"
                                 onClick={onSelectWire ? (e) => { e.stopPropagation(); onSelectWire(w.id); } : undefined}
                             />
-                            <path d={d} className={`oj-cable oj-cable--${kind}${picked ? ' is-selected' : ''}`} style={style} />
+                            <path d={d} className={`oj-cable oj-cable--${kind}${picked ? ' is-selected' : ''}`} />
                         </g>
                     );
                 })}
@@ -119,8 +132,9 @@ function CableBundleBase({
             {/* The count, on the rope: a tinted pill with a number, no dot. Over the fanned
                 wires, so it always takes the whole cable, to choose or to drag. */}
             <g
+                ref={pill}
                 className="oj-bundle__count"
-                transform={`translate(${temp ? ropeEnd.x : middle.x} ${temp ? ropeEnd.y : middle.y})`}
+                transform={`translate(${at.x} ${at.y})`}
                 aria-hidden="true"
                 onMouseDown={onRopeMouseDown}
                 onClick={onSelectAll ? (e) => { e.stopPropagation(); onSelectAll(); } : undefined}
@@ -130,7 +144,7 @@ function CableBundleBase({
             </g>
         </g>
     );
-}
+});
 
 const samePoint = (a: CablePoint, b: CablePoint) => a.x === b.x && a.y === b.y;
 
@@ -154,8 +168,7 @@ function areEqual(prev: CableBundleProps, next: CableBundleProps): boolean {
         prev.onSelectWire === next.onSelectWire &&
         prev.onRopeMouseDown === next.onRopeMouseDown &&
         prevSel.length === nextSel.length &&
-        prevSel.every((id, i) => id === nextSel[i]) &&
-        Math.abs((prev.signalLevel ?? 0) - (next.signalLevel ?? 0)) < 0.01
+        prevSel.every((id, i) => id === nextSel[i])
     );
 }
 

@@ -110,8 +110,23 @@ export type { CodeBlockProps } from './components/CodeBlock/CodeBlock';
 
 // ── Icons ────────────────────────────────────────────────────────────────────
 export {
+    IconAsk,
+    IconBin,
     IconClose,
-    IconPunch,
+    IconDuplicate,
+    IconGroup,
+    IconInside,
+    IconKnob,
+    IconRestart,
+    IconUngroup,
+    IconUnplug,
+    IconWindow,
+    IconMixer,
+    IconEraser,
+    IconMagnetOff,
+    IconPencil,
+    IconRipple,
+    IconScissors,
     IconChevronDown,
     IconChevronRight,
     IconMute,
@@ -159,10 +174,11 @@ export type { ValueScrubberProps } from './components/ValueScrubber/ValueScrubbe
 
 export { Cable } from './components/Cable/Cable';
 export type { CableProps, CableKind } from './components/Cable/Cable';
+export type { CableHandle, CableLook } from './components/Cable/cableLook';
 export { CableBundle } from './components/Cable/CableBundle';
 export type { CableBundleProps, CableBundleWire } from './components/Cable/CableBundle';
-export { bundleGeometry, cablePath } from './components/Cable/cablePath';
-export type { CablePoint } from './components/Cable/cablePath';
+export { bundleGeometry, cableHang, cablePath, cablePoint } from './components/Cable/cablePath';
+export type { CableHang, CablePoint } from './components/Cable/cablePath';
 
 export { Waveform } from './components/Waveform/Waveform';
 export type { WaveformProps } from './components/Waveform/Waveform';

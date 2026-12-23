@@ -75,15 +75,25 @@ function releaseDownloadUrl(repo: string, tag: string, assetName: string): strin
   return `https://github.com/${encodedRepo}/releases/download/${encodeURIComponent(tag)}/${encodeURIComponent(assetName)}`;
 }
 
-export function expectedCanariAssetNames(version: string): string[] {
+/**
+ * The Macs a canari release is built for. It goes out without one whose build
+ * left nothing: GitHub is short of Macs and cancels a job none was free for,
+ * and Windows and Linux do not wait for that.
+ */
+const MACS = [
+  { target: 'aarch64-apple-darwin', arch: 'aarch64', called: 'Apple silicon Macs' },
+  { target: 'x86_64-apple-darwin', arch: 'x64', called: 'Intel Macs' },
+] as const;
+type Mac = (typeof MACS)[number];
+
+export function expectedCanariAssetNames(version: string, macs: readonly Mac[] = MACS): string[] {
   const prefix = `${PRODUCT}_${version}`;
   return [
-    `${prefix}_aarch64.dmg`,
-    `${prefix}_aarch64.app.tar.gz`,
-    `${prefix}_aarch64.app.tar.gz.sig`,
-    `${prefix}_x64.dmg`,
-    `${prefix}_x64.app.tar.gz`,
-    `${prefix}_x64.app.tar.gz.sig`,
+    ...macs.flatMap(({ arch }) => [
+      `${prefix}_${arch}.dmg`,
+      `${prefix}_${arch}.app.tar.gz`,
+      `${prefix}_${arch}.app.tar.gz.sig`,
+    ]),
     `${prefix}_amd64.deb`,
     `${prefix}_amd64.deb.sig`,
     `${prefix}_amd64.AppImage`,
@@ -116,10 +126,9 @@ export async function assembleCanariRelease(options: BundleOptions): Promise<Upd
   }
 
   const stagedUpdaters: StagedUpdater[] = [];
-  for (const mac of [
-    { target: 'aarch64-apple-darwin', arch: 'aarch64' },
-    { target: 'x86_64-apple-darwin', arch: 'x64' },
-  ]) {
+  // What a Mac's build left lies in a folder named after it. Half of it is an error, as below.
+  const macs = MACS.filter((mac) => files.some((file) => file.path.includes(mac.target)));
+  for (const mac of macs) {
     const stem = `${prefix}_${mac.arch}`;
     await stage(
       `macOS ${mac.arch} DMG`,
@@ -198,16 +207,19 @@ export async function assembleCanariRelease(options: BundleOptions): Promise<Upd
     }
   }
 
+  const missing = MACS.filter((mac) => !macs.includes(mac)).map((mac) => mac.called);
   const manifest: UpdaterManifest = {
     version,
-    notes,
+    notes: missing.length
+      ? `${notes}\n\nNot in this build: ${missing.join(' and ')}. The last build that has them still works.`
+      : notes,
     pub_date: (options.publishedAt ?? new Date()).toISOString(),
     platforms,
   };
   await writeFile(join(outputDir, 'latest.json'), `${JSON.stringify(manifest, null, 2)}\n`);
 
   const actualNames = (await readdir(outputDir)).sort();
-  const expectedNames = expectedCanariAssetNames(version);
+  const expectedNames = expectedCanariAssetNames(version, macs);
   if (JSON.stringify(actualNames) !== JSON.stringify(expectedNames)) {
     throw new Error(
       `assembled asset set differs from the release contract\nexpected: ${expectedNames.join(', ')}\nactual: ${actualNames.join(', ')}`,
@@ -249,9 +261,7 @@ async function main(): Promise<void> {
     tag: required('--tag'),
     notes: required('--notes'),
   });
-  console.log(
-    `Assembled ${expectedCanariAssetNames(manifest.version).length} complete release assets in ${outputDir}.`,
-  );
+  console.log(`Assembled the release in ${outputDir} for ${Object.keys(manifest.platforms).join(', ')}.`);
 }
 
 if (import.meta.main) {

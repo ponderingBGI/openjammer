@@ -60,7 +60,7 @@ async function call(name: string, args: Record<string, unknown> = {}): Promise<{
 }
 
 test('an outside agent opens the page, is let in, builds a sound, and the person takes it back', async ({ page }) => {
-    expect(await call('look', { what: 'patch' })).toMatchObject({ ok: false, text: expect.stringContaining('`open`') as string });
+    expect(await call('look', { what: 'patch' })).toMatchObject({ ok: false, text: expect.stringContaining('`open`') });
 
     const opened = call('open');
     await expect.poll(() => existsSync(join(dir, 'opened')) && readFileSync(join(dir, 'opened'), 'utf8')).toMatch(/\/\?core=web#agent=4780\d$/);

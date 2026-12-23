@@ -7,7 +7,7 @@ This repository uses Claude AI-powered automated code review through GitHub Acti
 ### 🤖 Automated PR Reviews
 When you open or update a pull request, Claude automatically:
 - Reviews all code changes
-- Checks for TypeScript errors, ESLint violations, security issues, and test failures
+- Checks for TypeScript errors, lint violations, security issues, and test failures
 - **Automatically fixes issues** it finds
 - Commits fixes with `[skip ci]` prefix to avoid loops
 - Runs up to **5 review-fix iterations** until code is clean
@@ -158,7 +158,7 @@ Claude reads the code and explains it.
 - Type mismatches
 - Strict mode violations
 
-### ESLint Issues
+### Lint issues
 - Code style violations
 - React hooks rules
 - Unused variables

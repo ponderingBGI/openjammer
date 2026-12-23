@@ -19,7 +19,7 @@ import { useHistoryStore } from '../../store/historyStore';
 import { attachCoreGraph, type CoreGraphBinding } from '../coreGraph';
 import { useCoreLive } from '../coreLiveStore';
 import { CoreSession } from '../CoreSession';
-import { returnCoreTransport, setCoreTempo, toggleCoreTransport, transportRolling, useCoreTransport } from '../coreTransport';
+import { seekCoreTransport, setCoreTempo, toggleCoreTransport, transportRolling, useCoreTransport } from '../coreTransport';
 import { docFromLines } from '../protocol';
 import { NodeSocket } from './nodeSocket';
 import { CORE, OJ, skipWithoutOj } from './ojBinary';
@@ -116,7 +116,7 @@ describe.skipIf(SKIP)('the transport and triggers on a served metronome', () => 
         const seeked = await until('the pill shows the seek', () => (useCoreTransport.getState().status?.position === 6 ? useCoreTransport.getState().status! : undefined));
         // Beat 6 in 3/4 is the first beat of bar 3.
         expect(seeked).toMatchObject({ bar: 3, beat: 1 });
-        returnCoreTransport(page);
+        seekCoreTransport(page, '1.1');
         await until('back at the start', () => useCoreTransport.getState().status?.position === 0);
         toggleCoreTransport(page);
         await until('playing again', () => other.values.get('clock.playing') === '1');

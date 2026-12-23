@@ -1,0 +1,125 @@
+import { existsSync } from 'node:fs';
+import { join } from 'node:path';
+import type { Locator, Page } from '@playwright/test';
+import { expect, test } from './helpers/coreTest';
+
+/**
+ * Cables that show what travels in them, and two cards that join when they
+ * are brought together (`src/components/Canvas/LiveCable.tsx`, `leanIn.ts`),
+ * on the page's own engine and the patch the app starts with.
+ */
+
+const STAGED = join(import.meta.dirname, '..', 'public', 'core-web', 'index.json');
+test.skip(!existsSync(STAGED), 'the engine for a page is not staged: run `bun run build:core-web`');
+
+const card = (page: Page, id: string) => page.locator(`[data-canvas-node-root="${id}"]`);
+/** The sound cable: the synth into the speakers. */
+const sound = (page: Page) => page.locator('.oj-cable.oj-cable--audio').first();
+
+async function open(page: Page): Promise<void> {
+    await page.goto('/?core=web');
+    for (const id of ['keys', 'synth', 'out']) await expect(card(page, id)).toBeVisible({ timeout: 30_000 });
+    // The cards have come to rest, and the cables with them.
+    await expect.poll(() => changes(sound(page), 200)).toBe(1);
+}
+
+/** How many shapes a cable has within a time. */
+const changes = (cable: Locator, ms: number) =>
+    cable.evaluate(async (path, ms) => {
+        const shapes = new Set<string>();
+        const end = performance.now() + ms;
+        while (performance.now() < end) {
+            shapes.add(path.getAttribute('d')!);
+            await new Promise(requestAnimationFrame);
+        }
+        return shapes.size;
+    }, ms);
+
+type Core = { __ojCore: { session: { patch: { wires: Map<string, string> }; request(line: string): Promise<unknown> } } };
+const wires = (page: Page) => page.evaluate(() => [...(window as unknown as Core).__ojCore.session.patch.wires].map(([input, output]) => `${output} -> ${input}`).sort());
+const ask = (page: Page, line: string) => page.evaluate((line) => (window as unknown as Core).__ojCore.session.request(line), line);
+
+/** Take a card by its head and bring it somewhere, in the hand until `drop`. */
+async function carry(page: Page, id: string, by: [number, number]) {
+    const box = (await card(page, id).locator('> *').first().boundingBox())!;
+    const [x, y] = [box.x + 60, box.y + 14];
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(x + by[0], y + by[1], { steps: 8 });
+}
+
+test('a cable moves while sound is in it, and is still again after', async ({ page }) => {
+    await open(page);
+    const rest = await sound(page).getAttribute('d');
+    await page.keyboard.down('KeyZ');
+    await expect.poll(() => changes(sound(page), 300), { timeout: 10_000 }).toBeGreaterThan(5);
+    await page.keyboard.up('KeyZ');
+    await expect.poll(() => changes(sound(page), 200), { timeout: 10_000 }).toBe(1);
+    expect(await sound(page).getAttribute('d')).toBe(rest);
+});
+
+test('the sound that comes out of a group is in its cable, outside and inside', async ({ page }) => {
+    await open(page);
+    await ask(page, 'group group.1 g synth');
+    await expect.poll(() => wires(page)).toContain('g.audio -> out.audio');
+    await page.keyboard.down('KeyZ');
+    const signal = () => page.locator('.oj-cable-group').filter({ has: page.locator('.oj-cable--audio') }).first()
+        .evaluate((cable) => Number(getComputedStyle(cable).getPropertyValue('--oj-cable-signal')) || 0);
+    await expect.poll(signal, { timeout: 10_000 }).toBeGreaterThan(0.1);
+    await card(page, 'g').locator('.porthole').click();
+    await expect(card(page, 'g/synth')).toBeVisible();
+    await expect.poll(signal, { timeout: 10_000 }).toBeGreaterThan(0.1);
+    await page.keyboard.up('KeyZ');
+    await expect.poll(signal, { timeout: 10_000 }).toBe(0);
+});
+
+test('with reduced motion a cable keeps its shape while sound is in it, and still shows that there is some', async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await open(page);
+    const group = page.locator('.oj-cable-group').filter({ has: page.locator('.oj-cable--audio') }).first();
+    const signal = () => group.evaluate((cable) => Number(getComputedStyle(cable).getPropertyValue('--oj-cable-signal')) || 0);
+    expect(await signal()).toBe(0);
+    await page.keyboard.down('KeyZ');
+    await expect.poll(signal, { timeout: 10_000 }).toBeGreaterThan(0.1);
+    expect(await changes(sound(page), 400)).toBe(1);
+    await page.keyboard.up('KeyZ');
+    await expect.poll(signal, { timeout: 10_000 }).toBe(0);
+});
+
+test('two cards brought together are joined when let go, as one step of undo', async ({ page }) => {
+    await open(page);
+    const before = await wires(page);
+    for (const input of ['synth.notes', 'synth.bend', 'synth.sustain']) await ask(page, `unwire ${input}`);
+    await expect.poll(() => wires(page)).toEqual(['synth.audio -> out.audio']);
+
+    const place = () => card(page, 'keys').evaluate((node) => (node as HTMLElement).style.transform);
+    const from = await place();
+
+    // Near, and away again: nothing is joined.
+    await carry(page, 'keys', [5, 5]);
+    await expect(page.locator('.oj-cable.oj-cable--control')).not.toHaveCount(0);
+    const { x, y } = (await card(page, 'keys').locator('> *').first().boundingBox())!;
+    await page.mouse.move(x - 150, y + 100, { steps: 8 });
+    await expect(page.locator('.oj-cable.oj-cable--control')).toHaveCount(0);
+    await page.mouse.up();
+    expect(await wires(page)).toEqual(['synth.audio -> out.audio']);
+    await page.keyboard.press('Control+z');
+    await expect.poll(place).toBe(from);
+
+    await carry(page, 'keys', [5, 5]);
+    await page.mouse.up();
+    await expect.poll(() => wires(page)).toEqual(before);
+    expect(await place()).not.toBe(from);
+    await page.keyboard.press('Control+z');
+    await expect.poll(() => wires(page)).toEqual(['synth.audio -> out.audio']);
+    await expect.poll(place).toBe(from);
+});
+
+test('a card that has its cables is moved about and joins nothing', async ({ page }) => {
+    await open(page);
+    const before = await wires(page);
+    await carry(page, 'synth', [30, 60]);
+    await carry(page, 'synth', [-20, -10]);
+    await page.mouse.up();
+    expect(await wires(page)).toEqual(before);
+});

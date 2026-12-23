@@ -97,9 +97,8 @@
 
 /* ============================================================================
    Cables — now the oj-ui <Cable> component (packages/oj-ui/src/components/Cable),
-   whose CSS owns all wire styling: signal-reactive width/opacity/glow (the
-   DESIGN.md §5 live-connection exception — "more signal = thicker, brighter
-   wire"), selected, bundled, and the temp drag. Only the ghost-mode cable
+   whose CSS owns all wire styling: signal-reactive width/opacity/glow
+   (DESIGN.md §5), selected and bundled. Only the ghost-mode cable
    overrides below remain here, re-pointed to .oj-cable.
    ============================================================================ */
 

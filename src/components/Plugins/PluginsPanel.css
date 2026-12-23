@@ -276,3 +276,9 @@
     color: var(--text-muted);
     font-size: var(--text-sm);
 }
+
+/* Of an add-on that is not on: an outline, as a file that waits for one is. */
+.plugin-browser__row.is-off {
+    outline: 1.5px dashed var(--border-control);
+    outline-offset: -2px;
+}

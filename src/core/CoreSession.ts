@@ -158,6 +158,8 @@ export interface CoreSessionEvents {
     underrun: (times: number, ms: number) => void;
     /** Another client, or a MIDI input of the computer (`midi:<n>`), played a note. */
     played: (node: string, words: string) => void;
+    /** This page played a note: the request, as it goes out. */
+    noted: (line: string) => void;
     /** A MIDI input of the computer was there when the engine first looked (`here`), was plugged in (`opened`) or pulled out (`closed`). */
     midi: (how: 'here' | 'opened' | 'closed', name: string) => void;
     /** What a MIDI input sent, once `hear on` was asked: a note, a controller or a pitch bend, in bytes. */
@@ -360,7 +362,7 @@ export class CoreSession {
         status: new Set(), loaded: new Set(), op: new Set(), layout: new Set(), song: new Set(), songReloaded: new Set(), value: new Set(),
         failed: new Set(), print: new Set(), problem: new Set(), allowed: new Set(), reloaded: new Set(),
         stamped: new Set(), layoutStamped: new Set(), muted: new Set(), audioChanged: new Set(), addonsChanged: new Set(), underrun: new Set(),
-        played: new Set(), midi: new Set(), heard: new Set(), missing: new Set(), recorded: new Set(), record: new Set(), took: new Set(), stopped: new Set(),
+        played: new Set(), noted: new Set(), midi: new Set(), heard: new Set(), missing: new Set(), recorded: new Set(), record: new Set(), took: new Set(), stopped: new Set(),
         note: new Set(), editor: new Set(), edited: new Set(), ports: new Set(), transport: new Set(),
         scanned: new Set(), unlearned: new Set(), inside: new Set(), kinds: new Set(), kindsRead: new Set(),
         kept: new Set(), here: new Set(), gone: new Set(), render: new Set(), job: new Set(), live: new Set(),
@@ -1305,6 +1307,7 @@ export class CoreSession {
      * being read, but the answer still comes in order.
      */
     note(line: string): Promise<CoreAnswer> {
+        this.emit('noted', line);
         return this.request(line);
     }
 

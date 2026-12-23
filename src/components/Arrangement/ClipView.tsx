@@ -6,6 +6,7 @@ import { clipBarSpan, clipGeometry } from './geometry';
 import { paintClipCanvas } from './clipPaint';
 import { WaveformCanvas } from '@openjammer/oj-ui';
 import { useClipGesture } from './useClipGesture';
+import { clipEdgeZone } from './dragController';
 import type { Timebase } from '../../song/time';
 import { ClipShapeView } from './ClipShapeView';
 
@@ -56,13 +57,14 @@ export function ClipView({
     const noteCount = source.kind === 'midi' ? source.notes.length : 0;
     const { startBar, endBar } = clipBarSpan(timebase, clip.startTick, clip.lengthTick);
     const named = geometry.width >= 36 && laneHeight >= 30;
+    const zone = clipEdgeZone(geometry.width);
     // A clip of sound is played at its gain, through its fades: they are drawn and edited over it.
     const shaped = source.kind === 'audio';
     return (
         <>
         <button
             type="button"
-            className={`arrangement-clip${selected ? ' is-selected' : ''}${clip.mute ? ' is-muted' : ''}${clip.locked ? ' is-locked' : ''}${faulted ? ' is-faulted' : ''}${gesture.dragging ? ' is-dragging' : ''}`}
+            className={`arrangement-clip${selected ? ' is-selected' : ''}${clip.mute ? ' is-muted' : ''}${clip.locked ? ' is-locked' : ''}${faulted ? ' is-faulted' : ''}${gesture.dragging === 'move' ? ' is-dragging' : gesture.dragging ? ' is-trimming' : ''}`}
             style={{ left: geometry.left, width: geometry.width, height }}
             onPointerDown={gesture.onPointerDown}
             onPointerCancel={gesture.onPointerCancel}
@@ -75,9 +77,9 @@ export function ClipView({
             {named && <span className="arrangement-clip__name">{faulted && <i className="arrangement-clip__fault" aria-hidden="true">⚠</i>}<span>{clip.name ?? source.name}</span></span>}
             {takeCount > 1 && <span className="arrangement-clip__take" aria-label={`${takeCount} stacked takes`}>×{takeCount}</span>}
             {source.kind === 'midi' ? <canvas ref={canvasRef} className="arrangement-clip__canvas" role="img" aria-label={`midi content for ${clip.name ?? source.name}`} /> : <WaveformCanvas peaks={peaks} width={geometry.width} height={Math.max(1, height - (named ? 18 : 0))} gain={clip.gain} className="arrangement-clip__waveform" label={`audio content for ${clip.name ?? source.name}`} />}
-            {selected && <><span className="arrangement-clip__handle is-left" /><span className="arrangement-clip__handle is-right" /></>}
+            {!clip.locked && <><span className="arrangement-clip__edge is-left" style={{ width: zone }} /><span className="arrangement-clip__edge is-right" style={{ width: zone }} /></>}
         </button>
-        {shaped && !gesture.dragging && <ClipShapeView clip={clip} left={geometry.left} width={geometry.width} height={height} top={named ? 18 : 0} pxPerTick={pxPerTick} ppq={timebase.ppq || 960} bpm={timebase.tempoBpm || 120} selected={selected} name={clip.name ?? source.name} />}
+        {shaped && gesture.dragging !== 'move' && <ClipShapeView clip={clip} left={geometry.left} width={geometry.width} height={height} top={named ? 18 : 0} pxPerTick={pxPerTick} ppq={timebase.ppq || 960} bpm={timebase.tempoBpm || 120} selected={selected} name={clip.name ?? source.name} />}
         </>
     );
 }

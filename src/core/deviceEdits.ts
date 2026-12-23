@@ -7,11 +7,12 @@
 import { entryFor, isMappedOutput, joined, outputsOf, readMap, writeMap } from '../midi/controls';
 import { controlName, nameMatches, type Control } from '../midi/devices';
 import { drawnSize, type Face } from '../midi/learn';
+import { inputNameFor } from './cables';
 import { faceForKind } from './faces';
 import { ROW_OUTPUTS } from './keysModes';
 import { folded, panelDraws } from './liveFaces';
 import { addNodeLines, moveLines, nodeSize, numberOf, positionOf, type CoreModel, type CoreOverlay } from './projection';
-import { applyOp, cloneDoc, parseConst, parseOp, quoteText, splitRef, type Kind, type KindPort } from './protocol';
+import { applyOp, cloneDoc, parseConst, parseOp, quoteText, splitRef, type CoreDoc, type Kind, type KindPort } from './protocol';
 
 const MIDI = 'midi.in';
 const KEYS = 'keys.in';
@@ -116,20 +117,37 @@ export function joinLines(model: CoreModel, id: string, controls: readonly Contr
 /** What a node plays: the nodes its notes go to. */
 const playedFrom = (model: CoreModel, id: string) => [...new Set([...model.patch.wires].filter(([to, from]) => from === `${id}.notes` && splitRef(to)[1] === 'notes').map(([to]) => splitRef(to)[0]))];
 
-/**
- * The input a pedal holds notes with: `pedal`, or a `sustain` that rests at 0.
- * Any other `sustain` is the level of an envelope, and a pedal that is up
- * would silence every held note there.
- */
-const pedalOf = (kind: Kind | undefined) => (kind?.in.find((port) => port.name === 'pedal') ?? kind?.in.find((port) => port.name === 'sustain' && !port.default))?.name;
-
 /** Wires from a device's pitch wheel and pedal to what it plays, where nothing else is wired. */
 function bendLines(model: CoreModel, id: string, targets = playedFrom(model, id)): string[] {
     return targets.flatMap((target) => {
-        const kind = model.kinds.get(model.patch.nodes.get(target)?.kind ?? '');
-        const ways = [['bend', kind?.in.find((port) => port.name === 'bend')?.name], ['sustain', pedalOf(kind)]];
-        return ways.filter(([, input]) => input && !model.patch.wires.has(`${target}.${input}`)).map(([output, input]) => `wire ${id}.${output} -> ${target}.${input}`);
+        const inputs = model.kinds.get(model.patch.nodes.get(target)?.kind ?? '')?.in ?? [];
+        return ['bend', 'sustain'].flatMap((output) => {
+            const input = inputNameFor(output, inputs);
+            return inputs.some((port) => port.name === input) && !model.patch.wires.has(`${target}.${input}`) ? [`wire ${id}.${output} -> ${target}.${input}`] : [];
+        });
     });
+}
+
+/** An input of the computer: its number, as the engine lists it, and its name. */
+export interface MidiInput { n: number; name: string }
+
+/** The input of the computer a name chooses, as the engine does (`named`): the whole name first, then a part of it. */
+export function inputNamed(inputs: readonly MidiInput[], name: string): MidiInput | undefined {
+    return inputs.find((input) => input.name.toLowerCase() === name.trim().toLowerCase()) ?? inputs.find((input) => nameMatches(name, input.name));
+}
+
+/** The `midi.in` nodes at the top of the patch that hear the computer's input `n`, on `channel` (1 to 16). */
+export function nodesHearingInput(patch: CoreDoc, inputs: readonly MidiInput[], n: number, channel = 1): string[] {
+    const model = { patch } as CoreModel;
+    return [...patch.nodes].filter(([id, node]) => {
+        if (node.kind !== MIDI) return false;
+        const only = Number(node.sets.get('channel') ?? 0);
+        if (only > 0 && only !== channel) return false;
+        const name = textOf(model, id, 'name');
+        if (name.trim()) return inputNamed(inputs, name)?.n === n;
+        const device = Number(node.sets.get('device') ?? 0);
+        return device === 0 || device === n;
+    }).map(([id]) => id);
 }
 
 /** The dials of the one instrument a device plays, taken by the controls it is known to have that turn nothing yet. */

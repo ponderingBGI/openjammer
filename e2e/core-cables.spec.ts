@@ -32,6 +32,16 @@ test.afterAll(() => {
 
 test.use({ viewport: { width: 1600, height: 1300 }, deviceScaleFactor: 2 });
 
+/** A cable that was just plugged in swings for a moment. */
+async function hangsStill(cable: Locator) {
+    let last = '';
+    await expect.poll(async () => {
+        const before = last;
+        last = JSON.stringify(await cable.boundingBox());
+        return last === before;
+    }).toBe(true);
+}
+
 /** Press at the middle of one thing, move there in steps, and let go at the middle of another (or a point). */
 async function drag(page: Page, from: Locator, to: Locator | { x: number; y: number }, beforeRelease?: () => Promise<void>) {
     const a = (await from.boundingBox())!;
@@ -195,6 +205,7 @@ test('a keyboard\'s rows are one cable: wired, fanned, deleted, undone, moved an
 
     // 5. Dragged by its count onto the other node of the group: all three move, as one step.
     await page.mouse.move(5, 1290);
+    await hangsStill(count);
     await drag(page, count, card('h'), async () => {
         await expect(page.locator('.oj-bundle.is-temp')).toHaveCount(1);
         await page.screenshot({ path: testInfo.outputPath('cables-drag.png') });

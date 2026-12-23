@@ -7,7 +7,11 @@ type WebDriverError = { error?: string; message?: string; stacktrace?: string };
 export class TauriWebDriver {
     private sessionId: string | null = null;
 
-    constructor(private readonly endpoint = 'http://127.0.0.1:4444') {}
+    private readonly endpoint: string;
+
+    constructor(endpoint = 'http://127.0.0.1:4444') {
+        this.endpoint = endpoint;
+    }
 
     private async request<T>(method: string, path: string, body?: unknown): Promise<T> {
         const response = await fetch(`${this.endpoint}${path}`, {

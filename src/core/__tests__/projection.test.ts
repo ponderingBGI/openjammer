@@ -380,6 +380,15 @@ describe('intents become ops', () => {
         ]);
     });
 
+    it('puts every node back where it was when its first move is undone, whatever has been unwired since', () => {
+        const nodes = ['node a audio.sine', 'node b audio.out'];
+        const overlay = emptyOverlay();
+        const first = projectGraph(model([...nodes, 'wire a.audio -> b.audio']), overlay).nodes;
+        projectGraph(model(nodes, ['node a place x=0 y=300', 'node b place x=500 y=0']), overlay);
+        const undone = projectGraph(model(nodes), overlay).nodes;
+        for (const id of ['a', 'b']) expect(undone.get(id)!.position).toEqual(first.get(id)!.position);
+    });
+
     it('gives a keys.in added or pasted the next free number key, and writes a number shown but not kept when its place is', () => {
         const m = model(['node keys keys.in', 'node lead keys.in', 'node o audio.out'], ['node keys place x=0 y=0 key=2']);
         // `lead` has no number kept: it is shown under 3, so a new one takes 4.

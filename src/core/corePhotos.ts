@@ -12,10 +12,7 @@
  * (`applyEdit`'s `prior`), so one Ctrl+Z takes both back.
  */
 
-import { toast } from 'sonner';
 import type { CoreGraphBinding } from './coreGraph';
-import { inWebCore } from './coreSwitch';
-import { HINTS } from '../hints';
 import type { CoreSession } from './CoreSession';
 import { BLOB_MAX, blobName, sha256Hex } from './coreLive';
 import { fetchBlob } from './coreSamples';
@@ -28,7 +25,6 @@ import { useGraphStore } from '../store/graphStore';
 import { useHistoryStore } from '../store/historyStore';
 import type { Position } from '../engine/types';
 import {
-    photoFiles,
     fixedInputs,
     freeImageInput,
     goBackLines,
@@ -380,74 +376,6 @@ export async function replacePhoto(binding: CoreGraphBinding, node: string, file
     } finally {
         if (newest()) latest.delete(node);
     }
-}
-
-/** Whether the page was told once that its engine reads no photos. */
-let toldNoPhotos = false;
-
-/** What photos dropped on the canvas came to: the ids made, and each file not taken with why. */
-export interface DroppedPhotos {
-    ids: string[];
-    failed: Array<{ name: string; why: string }>;
-}
-
-/** Say, in a few words, which dropped photos were not taken and why: the canvas has no card to hint on. */
-function tellNotTaken(failed: DroppedPhotos['failed']): void {
-    if (!failed.length) return;
-    const description = failed.map((one) => `${one.name}: ${one.why}`).join('\n');
-    toast.warning(failed.length === 1 ? HINTS.photoNotTaken.hint : `${failed.length} photos were not taken`, { id: 'core-photo-not-taken', description, duration: 6000 });
-}
-
-/**
- * Photos dropped on the empty canvas: a Photo node each where they were let
- * go, stacked, at the level the drop was made at (`holder`, read when the
- * photos were let go: the canvas may show another level by the time they
- * are sent). The engine in a page reads no photo yet: there nothing is
- * made, and the person is told why once, in a few words. A file not taken
- * (too large, not readable, refused) is said, the others are still made.
- */
-export async function dropPhotosOnCanvas(binding: CoreGraphBinding, files: Iterable<File> | ArrayLike<File>, at: Position, holder: string | null = null): Promise<DroppedPhotos> {
-    const photos = photoFiles(files);
-    if (!photos.length) return { ids: [], failed: [] };
-    if (inWebCore()) {
-        if (!toldNoPhotos) {
-            toldNoPhotos = true;
-            toast.warning(HINTS.photoWeb.hint, { id: 'core-photo-web', description: HINTS.photoWeb.explain, duration: 6000 });
-        }
-        return { ids: [], failed: [] };
-    }
-    const sent: string[] = [];
-    const failed: DroppedPhotos['failed'] = [];
-    for (const file of photos) {
-        const one = await sendPhoto(binding.session, file).catch(() => ({ why: 'the photo could not be sent' }));
-        if ('constant' in one) sent.push(one.constant);
-        else failed.push({ name: file.name || photoName(file), why: one.why });
-    }
-    if (!sent.length) {
-        tellNotTaken(failed);
-        return { ids: [], failed };
-    }
-    // One gesture, one edit and one step of undo, at the level the drop was made at.
-    const ids: string[] = [];
-    const result = await binding.applyEdit((model, claimed) => {
-        const taken = new Set(claimed);
-        ids.length = 0;
-        return sent.flatMap((constant, n) => {
-            const { id, lines } = addNodeLines(model, PHOTO_KIND, { x: at.x, y: at.y + n * 256 }, new Map(), taken);
-            taken.add(id);
-            ids.push(id);
-            lines[0] += ` ${PHOTO_FILE}=${constant}`;
-            return lines;
-        });
-    }, 'Add photos', { holder });
-    if (!result.ok) failed.push(...photos.filter((file) => !failed.some((one) => one.name === (file.name || photoName(file)))).map((file) => ({ name: file.name || photoName(file), why: result.reasons.join('; ') || 'the engine refused the photo' })));
-    tellNotTaken(failed);
-    return { ids: result.ok ? ids.map((id) => storeIdOf(holder, id)) : [], failed };
-}
-
-/** Forget that the page was told (tests). */
-export function _forgetToldForTests(): void {
-    toldNoPhotos = false;
 }
 
 // ---- takes ---------------------------------------------------------------------------

@@ -3,5 +3,12 @@
   "references": [
     { "path": "./tsconfig.app.json" },
     { "path": "./tsconfig.node.json" }
-  ]
+  ],
+  "compilerOptions": {
+    /* Where the workspace packages are (design tokens, components), for the type check and for Bun's own runs. */
+    "paths": {
+      "@openjammer/oj-tokens": ["./packages/oj-tokens/src/index.ts"],
+      "@openjammer/oj-ui": ["./packages/oj-ui/src/index.ts"]
+    }
+  }
 }

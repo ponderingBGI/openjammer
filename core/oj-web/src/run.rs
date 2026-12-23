@@ -1278,15 +1278,19 @@ impl Stage {
     }
 
     /// The type and the slot of an output of the program that runs.
-    fn output(&self, port: &str) -> Result<(&Going, &str, Slot), String> {
+    fn output(&self, port: &str) -> Result<(&Going, &str, Slot, u32, usize), String> {
         let going = self
             .going
             .as_ref()
             .ok_or("nothing runs: say 'run <sample rate>' first")?;
         let program = going.engine.program();
-        let (node, name) = port
-            .rsplit_once('.')
-            .ok_or_else(|| format!("expected <node>.<port>, found '{port}'"))?;
+        // An output of a group is the output inside that it comes from.
+        let (node, name) = match program.leads.get(port) {
+            Some(inside) => (inside.node.as_str(), inside.port.as_str()),
+            None => port
+                .rsplit_once('.')
+                .ok_or_else(|| format!("expected <node>.<port>, found '{port}'"))?,
+        };
         let step = program
             .all_steps()
             .find(|step| program.nodes[step.node as usize] == node)
@@ -1295,15 +1299,14 @@ impl Stage {
         // The outputs are the ones the running program was compiled with:
         // a kind.oj said since is not in use before the next block.
         let outs = going.outs.get(kind).map(|outs| &outs[..]).unwrap_or(&[]);
-        let found = outs.iter().zip(&step.outs).find(|((n, _), _)| n == name);
-        let ((_, ty), slot) = found.ok_or_else(|| {
+        let at = outs.iter().position(|(n, _)| n == name).ok_or_else(|| {
             let names: Vec<&str> = outs.iter().map(|(n, _)| n.as_str()).collect();
             format!(
                 "kind '{kind}' has no output '{name}' (it has: {})",
                 names.join(", ")
             )
         })?;
-        Ok((going, ty, *slot))
+        Ok((going, &outs[at].1, step.outs[at], step.node, at))
     }
 
     /// Hold the picture `what` names for the page to show, and say how
@@ -1320,7 +1323,7 @@ impl Stage {
         let blob = match (shows, what.contains('.')) {
             (true, _) => self.shown.get(what).cloned(),
             (false, true) => {
-                let (going, ty, slot) = self.output(what)?;
+                let (going, ty, slot, ..) = self.output(what)?;
                 if ty != "picture" {
                     return Err(format!("{what} has the type '{ty}', not picture"));
                 }
@@ -1346,9 +1349,17 @@ impl Stage {
         held.get(abi::PICTURE_HEAD..).unwrap_or_default()
     }
 
-    /// What an output holds now, as it is written in a `value` line.
-    pub fn read(&self, port: &str) -> Result<String, String> {
-        let (going, ty, slot) = self.output(port)?;
+    /// What an output holds or carries now, as it is written in a `value` line.
+    pub fn read(&mut self, port: &str) -> Result<String, String> {
+        let (going, ty, slot, node, at) = self.output(port)?;
+        if matches!(slot, Slot::Stream(_) | Slot::Event(_)) {
+            let notes = ty == "note";
+            let engine = self.going.as_mut().map(|going| &mut going.engine);
+            let heard = engine.and_then(|engine| engine.listen(node, at, notes));
+            return heard
+                .map(|tap| tap.say())
+                .ok_or_else(|| format!("{port} is not on the audio clock"));
+        }
         let engine = &going.engine;
         Ok(match (slot, ty) {
             (slot @ Slot::Value(_), _) => engine.value(slot).unwrap_or(0.0).to_string(),
@@ -1366,11 +1377,7 @@ impl Stage {
                     _ => format!("{ty} {} bytes", blob.len()),
                 }
             }
-            (Slot::Stream(_) | Slot::Event(_), _) => {
-                return Err(format!(
-                "{port} is not a value: put an audio.envelope behind a stream and watch its level"
-            ))
-            }
+            (Slot::Stream(_) | Slot::Event(_), _) => String::new(),
         })
     }
 }

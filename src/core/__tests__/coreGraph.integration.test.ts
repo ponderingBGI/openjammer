@@ -28,7 +28,7 @@ import { beginConnectionFrom, completeConnectionAt } from '../../components/Node
 
 const SKIP = skipWithoutOj();
 
-// Vitest runs from the repository root (see vitest.config.ts).
+// The tests run from the repository root (`bun run test`).
 
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -278,7 +278,7 @@ describe.skipIf(SKIP)('the graph store on a served patch', () => {
 
     it('offers every kind the engine has in the add-node menu, and a row adds and chooses it', async () => {
         const add = getCommand(kindActionId('ctl.lfo'))!;
-        expect(add).toMatchObject({ title: 'Add Lfo', path: ['Control'] });
+        expect(add).toMatchObject({ title: 'Add Lfo', group: 'Control' });
         add.run({ point: { x: 9000, y: 700 } } as ActionCtx);
         await until('the lfo from the menu', () => (store().nodes.has('lfo2') ? true : undefined), 5000);
         await settle();
