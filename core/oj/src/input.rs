@@ -913,7 +913,7 @@ impl Drop for Clocked {
 #[cfg(feature = "cpal")]
 mod card {
     use super::{Catch, Format, Settings, Source};
-    use crate::sound::card::{find, is_device_absent, name_of, named, periods, usable};
+    use crate::sound::card::{find, is_device_absent, name_of, named, periods, usable, Followed};
     use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
     use cpal::{BufferSize, SampleFormat, StreamConfig};
     use oj_wire::first;
@@ -933,16 +933,7 @@ mod card {
         gone: Arc<AtomicBool>,
         /// When the patch hears the default input: which device that was,
         /// to notice that the default changed.
-        default: Option<Identity>,
-    }
-
-    #[derive(PartialEq, Eq)]
-    struct Identity(String, u32, u16);
-
-    fn identity(device: &cpal::Device) -> Option<Identity> {
-        let config = device.default_input_config().ok()?;
-        let id = device.id().ok()?.to_string();
-        Some(Identity(id, config.sample_rate(), config.channels()))
+        default: Option<Followed>,
     }
 
     pub fn devices() -> Vec<String> {
@@ -1016,7 +1007,7 @@ mod card {
             Some(_) => BufferSize::Fixed(format.period as u32),
             None => BufferSize::Default,
         };
-        let default = follows_default.then(|| identity(&device)).flatten();
+        let default = follows_default.then(|| Followed::watch(&device, true));
         Ok(Box::new(Card {
             name,
             device,
@@ -1098,12 +1089,7 @@ mod card {
             if self.gone.load(Ordering::Relaxed) {
                 return true;
             }
-            let Some(was) = &self.default else {
-                return false;
-            };
-            let now = cpal::default_host().default_input_device();
-            now.and_then(|d| identity(&d))
-                .is_some_and(|now| now != *was)
+            self.default.as_ref().is_some_and(Followed::has_changed)
         }
     }
 }

@@ -1479,6 +1479,7 @@ pub(crate) mod card {
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::mpsc::{self, Receiver, Sender};
     use std::sync::Arc;
+    use std::time::Duration;
 
     struct Card {
         name: String,
@@ -1492,7 +1493,7 @@ pub(crate) mod card {
         gone: Arc<AtomicBool>,
         /// When the patch plays on the default output: which device that
         /// was, to notice that the default changed.
-        default: Option<Identity>,
+        default: Option<Followed>,
     }
 
     /// Which device is the default output, cheaply compared: its id, rate
@@ -1500,14 +1501,58 @@ pub(crate) mod card {
     #[derive(PartialEq, Eq)]
     struct Identity(String, u32, u16);
 
-    fn default_identity(host: &cpal::Host) -> Option<Identity> {
-        identity(&host.default_output_device()?)
-    }
-
-    fn identity(device: &cpal::Device) -> Option<Identity> {
-        let config = device.default_output_config().ok()?;
+    fn identity(device: &cpal::Device, input: bool) -> Option<Identity> {
+        let config = match input {
+            true => device.default_input_config().ok()?,
+            false => device.default_output_config().ok()?,
+        };
         let id = device.id().ok()?.to_string();
         Some(Identity(id, config.sample_rate(), config.channels()))
+    }
+
+    /// Whether the default device is still the one it was. The sound system
+    /// is asked once a second on a thread of its own: it can take ten
+    /// milliseconds to answer, which the sound does not wait for.
+    pub(crate) struct Followed(Arc<AtomicBool>);
+
+    impl Followed {
+        /// Watch that the default stays `device`, which is it now.
+        pub(crate) fn watch(device: &cpal::Device, input: bool) -> Followed {
+            let changed = Arc::new(AtomicBool::new(false));
+            // ALSA's default has one name whatever it leads to, and PipeWire
+            // or PulseAudio behind it moves what plays by itself. To ask
+            // opens it anew each time.
+            if cfg!(target_os = "linux") {
+                return Followed(changed);
+            }
+            let Some(was) = identity(device, input) else {
+                return Followed(changed);
+            };
+            let told = Arc::downgrade(&changed);
+            let watch = move || loop {
+                std::thread::sleep(Duration::from_secs(1));
+                let Some(told) = told.upgrade() else { return };
+                let host = cpal::default_host();
+                let now = match input {
+                    true => host.default_input_device(),
+                    false => host.default_output_device(),
+                };
+                let now = now.and_then(|device| identity(&device, input));
+                if now.is_some_and(|now| now != was) {
+                    told.store(true, Ordering::Relaxed);
+                    return;
+                }
+            };
+            // Without the thread the patch plays on where it does.
+            let _ = std::thread::Builder::new()
+                .name("oj default device".into())
+                .spawn(watch);
+            Followed(changed)
+        }
+
+        pub(crate) fn has_changed(&self) -> bool {
+            self.0.load(Ordering::Relaxed)
+        }
     }
 
     /// Whether an error means there is no usable device any more.
@@ -1824,7 +1869,7 @@ pub(crate) mod card {
         };
         // The device it plays on, not whatever is the default by now: a
         // default that changed while it opened is noticed.
-        let default = follows_default.then(|| identity(&device)).flatten();
+        let default = follows_default.then(|| Followed::watch(&device, false));
         Ok(Box::new(Card {
             name,
             device,
@@ -1913,10 +1958,7 @@ pub(crate) mod card {
             if self.gone.load(Ordering::Relaxed) {
                 return true;
             }
-            let Some(was) = &self.default else {
-                return false;
-            };
-            default_identity(&cpal::default_host()).is_some_and(|now| now != *was)
+            self.default.as_ref().is_some_and(Followed::has_changed)
         }
     }
 }
