@@ -16,7 +16,7 @@
 import type { Position } from '../../engine/types';
 import { deleteLines, freeName, nodeSize, type CoreModel } from '../../core/projection';
 import { VOICE_FAMILIES } from '../../core/liveFaces';
-import { BELOW, freePlace, type CardBox } from '../../utils/spawnPlacement';
+import { BELOW, freePlace, type CardBox, type CardSize } from '../../utils/spawnPlacement';
 import { formatNumber, parseOp, printOp, splitRef, type CoreOp, type Kind, type KindPort } from '../../core/protocol';
 
 const BLOB = /blob:([0-9a-f]{64})/g;
@@ -81,6 +81,8 @@ export interface PlannedEdit {
     added: string[];
     /** Every node it touches that will be there after it. */
     touched: string[];
+    /** The room on the canvas that what it adds takes. */
+    room?: CardBox;
     /** Names it had to change, as `asked -> given`. */
     renamed: string[];
 }
@@ -94,6 +96,8 @@ export interface EditPlace {
     sizeOf?: (id: string) => { width: number; height: number } | undefined;
     /** The part of the canvas the person sees: new nodes land there when there is room. */
     view?: { left: number; top: number; right: number; bottom: number };
+    /** What else no node may lie under. */
+    kept?: readonly CardBox[];
 }
 
 /** The lines for an edit written as patch text, or why it is none. */
@@ -193,8 +197,9 @@ export function planEdit(model: CoreModel, claimed: ReadonlySet<string>, text: s
 
     const added = [...names.values()];
     const kinds = new Map(ops.flatMap((op) => (op.op === 'node' ? [[names.get(op.id)!, op.kind] as const] : [])));
-    for (const [id, at] of placeNew(model, added, kinds, wires, removed, place)) lines.push(`layout node ${id} place x=${Math.round(at.x)} y=${Math.round(at.y)}`);
-    return { lines, added, touched: [...touched], renamed: [...names].flatMap(([asked, given]) => (asked === given ? [] : [`${asked} -> ${given}`])) };
+    const placed = [...placeNew(model, added, kinds, wires, removed, place)];
+    for (const [id, at] of placed) lines.push(`layout node ${id} place x=${Math.round(at.x)} y=${Math.round(at.y)}`);
+    return { lines, added, room: around(placed.map(([, box]) => box)), touched: [...touched], renamed: [...names].flatMap(([asked, given]) => (asked === given ? [] : [`${asked} -> ${given}`])) };
 }
 
 /** A stored file named by the start of its hash, named whole again. */
@@ -220,10 +225,12 @@ function nearest(asked: string, kinds: ReadonlyMap<string, Kind>): string {
 const BESIDE = 70;
 
 /**
- * Places for new nodes: right of what feeds them, else left of what they
- * feed, else where the person pointed, else under everything. When that place
- * is taken or out of sight, the nearest free one in sight; and when there is
- * none, down until they cover nothing. What is on the canvas already never moves.
+ * Places for new nodes. Those wired to each other are laid out together, sound
+ * going from left to right, and land as one: right of what feeds them, else
+ * left of what they feed, else where the person pointed, else under
+ * everything. When that place is taken or out of sight, the nearest free one
+ * in sight; and when there is none, down until they cover nothing. What is on
+ * the canvas already never moves.
  */
 function placeNew(
     model: CoreModel,
@@ -232,64 +239,86 @@ function placeNew(
     wires: ReadonlyMap<string, string>,
     removed: ReadonlySet<string>,
     place: EditPlace,
-): Map<string, Position> {
+): Map<string, CardBox> {
     const boxes = new Map<string, CardBox>();
     for (const [id, node] of model.patch.nodes) {
         const at = place.placeOf(id);
         if (at && !removed.has(id)) boxes.set(id, { ...at, ...(place.sizeOf?.(id) ?? nodeSize(model, node.kind, id)) });
     }
-    const feeds = new Map<string, string[]>(added.map((id) => [id, []]));
-    const fed = new Map<string, string[]>(added.map((id) => [id, []]));
-    for (const [to, from] of wires) {
-        const [target] = splitRef(to);
-        const [source] = splitRef(from);
-        feeds.get(target)?.push(source);
-        fed.get(source)?.push(target);
-    }
-    const sizes = new Map(added.map((id) => [id, nodeSize(model, kinds.get(id)!)]));
+    const joins = [...wires].map(([to, from]) => ({ from: splitRef(from)[0], to: splitRef(to)[0] }));
     const under = Math.max(0, ...[...boxes.values()].map((box) => box.y + box.height + BELOW));
     const start = place.at ?? { x: Math.min(40, ...[...boxes.values()].map((box) => box.x)), y: boxes.size ? under : 40 };
-    const placed = new Map<string, Position>();
-    const settle = (id: string, at: Position) => {
-        const size = sizes.get(id)!;
-        const free = freePlace(at, size, [...boxes.values()], place.view);
-        boxes.set(id, { ...free, ...size });
-        placed.set(id, free);
-    };
-    const left = new Set(added);
-    while (left.size) {
-        // What everything it hears is placed for, first; a loop is broken by the first that is left.
-        const ready = [...left].find((id) => feeds.get(id)!.every((from) => !left.has(from))) ?? [...left][0]!;
-        left.delete(ready);
-        const size = sizes.get(ready)!;
-        const sources = feeds.get(ready)!.flatMap((id) => boxes.get(id) ?? []);
-        if (sources.length) {
-            settle(ready, { x: Math.max(...sources.map((box) => box.x + box.width)) + BESIDE, y: Math.min(...sources.map((box) => box.y)) });
-            continue;
+    const placed = new Map<string, CardBox>();
+    for (const group of groupsOf(added, joins)) {
+        const { spots, size } = layOut(group, joins, new Map(group.map((id) => [id, nodeSize(model, kinds.get(id)!)])));
+        // The place of the whole group that puts one of its nodes beside one that is there.
+        const beside = (inside: string, x: number, y: number) => ({ x: x - spots.get(inside)!.x, y: y - spots.get(inside)!.y });
+        const heard = joins.flatMap(({ from, to }) => (spots.has(to) && boxes.has(from) ? [{ to, box: boxes.get(from)! }] : []));
+        const fed = joins.flatMap(({ from, to }) => (spots.has(from) && boxes.has(to) ? [{ from, box: boxes.get(to)! }] : []));
+        const wishes = heard.length
+            ? heard.map(({ to, box }) => beside(to, box.x + box.width + BESIDE, box.y))
+            : fed.map(({ from, box }) => beside(from, box.x - BESIDE - spots.get(from)!.width, box.y));
+        const wish = !wishes.length ? start : { x: (heard.length ? Math.max : Math.min)(...wishes.map(({ x }) => x)), y: Math.min(...wishes.map(({ y }) => y)) };
+        const at = freePlace(wish, size, [...boxes.values(), ...(place.kept ?? [])], place.view);
+        for (const [id, spot] of spots) {
+            const box = { ...spot, x: at.x + spot.x, y: at.y + spot.y };
+            boxes.set(id, box);
+            placed.set(id, box);
         }
-        // The way to a node that is on the canvas already, through new ones.
-        const way = wayDown(ready, fed, boxes, sizes);
-        settle(ready, way ? { x: way.x - size.width - BESIDE, y: way.y } : start);
     }
     return placed;
 }
 
-/** Where the new nodes between `id` and the nearest placed node it leads to would begin, or null when it leads to none. */
-function wayDown(id: string, fed: ReadonlyMap<string, readonly string[]>, boxes: ReadonlyMap<string, CardBox>, sizes: ReadonlyMap<string, { width: number }>): Position | null {
-    let front = [{ id, back: 0 }];
-    const seen = new Set([id]);
-    while (front.length) {
-        const next: typeof front = [];
-        for (const step of front) {
-            for (const target of fed.get(step.id) ?? []) {
-                const box = boxes.get(target);
-                if (box) return { x: box.x - step.back, y: box.y };
-                if (seen.has(target)) continue;
-                seen.add(target);
-                next.push({ id: target, back: step.back + (sizes.get(target)?.width ?? 0) + BESIDE });
-            }
-        }
-        front = next;
+function around(boxes: readonly CardBox[]): CardBox | undefined {
+    if (!boxes.length) return undefined;
+    const x = Math.min(...boxes.map((box) => box.x));
+    const y = Math.min(...boxes.map((box) => box.y));
+    return { x, y, width: Math.max(...boxes.map((box) => box.x + box.width)) - x, height: Math.max(...boxes.map((box) => box.y + box.height)) - y };
+}
+
+type Join = { from: string; to: string };
+
+/** The new nodes, those that are wired to each other together. */
+function groupsOf(added: readonly string[], joins: readonly Join[]): string[][] {
+    const group = new Map(added.map((id) => [id, [id]]));
+    for (const { from, to } of joins) {
+        const [a, b] = [group.get(from), group.get(to)];
+        if (!a || !b || a === b) continue;
+        a.push(...b);
+        for (const id of b) group.set(id, a);
     }
-    return null;
+    return [...new Set(group.values())];
+}
+
+/** A group on a sheet of its own: a column for each step the sound takes, nodes of one step under each other. */
+function layOut(group: readonly string[], joins: readonly Join[], sizes: ReadonlyMap<string, CardSize>): { spots: Map<string, CardBox>; size: CardSize } {
+    const within = joins.filter(({ from, to }) => sizes.has(from) && sizes.has(to));
+    const step = new Map<string, number>();
+    const left = new Set(group);
+    while (left.size) {
+        // What everything it hears has a step for, first; a loop is broken by the first that is left.
+        const ready = [...left].find((id) => within.every(({ from, to }) => to !== id || !left.has(from))) ?? [...left][0]!;
+        left.delete(ready);
+        step.set(ready, Math.max(0, ...within.flatMap(({ from, to }) => (to === ready && step.has(from) ? [step.get(from)! + 1] : []))));
+    }
+    // What hears nothing stands right before what it feeds, not at the far left.
+    for (const id of group) {
+        const next = within.flatMap(({ from, to }) => (from === id ? [step.get(to)! - 1] : []));
+        if (next.length && !within.some(({ to }) => to === id)) step.set(id, Math.max(0, Math.min(...next)));
+    }
+    const spots = new Map<string, CardBox>();
+    let x = 0;
+    let height = 0;
+    for (let column = 0; column <= Math.max(...step.values()); column++) {
+        const ids = group.filter((id) => step.get(id) === column);
+        if (!ids.length) continue;
+        let y = 0;
+        for (const id of ids) {
+            spots.set(id, { x, y, ...sizes.get(id)! });
+            y += sizes.get(id)!.height + BELOW;
+        }
+        height = Math.max(height, y - BELOW);
+        x += Math.max(...ids.map((id) => sizes.get(id)!.width)) + BESIDE;
+    }
+    return { spots, size: { width: x - BESIDE, height } };
 }

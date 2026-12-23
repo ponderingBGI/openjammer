@@ -113,6 +113,21 @@ describe('where new nodes go', () => {
         expect(placeOf(made, 'lp').x).toBeLessThan(PLACES.out.x);
     });
 
+    it('together when they are wired to each other, from left to right, clear of what is kept free', () => {
+        const kept = { x: 0, y: 700, width: 240, height: 130 };
+        const made = planEdit(
+            model(),
+            new Set(),
+            'node speaker audio.out\nnode keys keys.in\nnode dirt audio.distortion\nnode bass audio.voice\nnode lp audio.filter\nwire keys.notes -> bass.notes\nwire bass.audio -> lp.audio\nwire lp.audio -> dirt.audio\nwire dirt.audio -> speaker.audio',
+            { view: { left: 0, top: 0, right: 1440, bottom: 830 }, kept: [kept], placeOf: (id) => PLACES[id] },
+        );
+        if ('refused' in made) throw new Error(made.refused);
+        const spots = ['keys', 'bass', 'lp', 'dirt', 'speaker'].map((id) => placeOf(made, id));
+        for (const [i, spot] of spots.slice(1).entries()) expect(spot.x).toBeGreaterThan(spots[i]!.x);
+        expect(new Set(spots.map(({ y }) => y)).size).toBe(1);
+        for (const { x, y } of spots) expect(x > kept.x + kept.width || y > kept.y + kept.height || y + 60 < kept.y).toBe(true);
+    });
+
     it('where the person pointed, when it is wired to nothing there', () => {
         expect(placeOf(planned('node s audio.saw', { at: { x: 2000, y: 1500 } }), 's')).toEqual({ x: 2000, y: 1500 });
     });

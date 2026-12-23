@@ -4,6 +4,7 @@
  */
 
 import type { CoreGraphBinding } from '../../core/coreGraph';
+import { useCoreLive } from '../../core/coreLiveStore';
 import { useCoreRuntime } from '../../core/coreRuntime';
 import { splitRef } from '../../core/protocol';
 import { useLogStore } from '../../store/logStore';
@@ -173,9 +174,11 @@ async function level(binding: CoreGraphBinding, nodeId: string): Promise<{ summa
     const at = via ? ` (at ${via}, the ${SINK_KIND} it reaches)` : '';
     const summary = peak === null
         ? `No reading from ${refs.join(', ')}.`
-        : hasSignal
-          ? `${nodeId} reads ${peak.toFixed(3)}${at}: it is making sound.`
-          : `${nodeId} reads ~0${at} right now: silent, or between notes; look again.`;
+        : useCoreLive.getState().audio?.muted
+          ? `The sound is stopped, so nobody hears it: \`transport\` with do "play" gives it back. ${nodeId} reads ${peak.toFixed(3)}${at}.`
+          : hasSignal
+            ? `${nodeId} reads ${peak.toFixed(3)}${at}: it is making sound.`
+            : `${nodeId} reads ~0${at} right now: silent, or between notes; look again.`;
     return { summary, peak };
 }
 

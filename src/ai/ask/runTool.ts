@@ -13,7 +13,8 @@ import { useGraphStore } from '../../store/graphStore';
 import { useCoreRuntime } from '../../core/coreRuntime';
 import { exportSong } from './exportSong';
 import { lookAtNode, lookAtSound } from './listen';
-import { canvasInSight, cardsOnScreen } from '../../utils/canvasInSight';
+import { canvasInSight, cardsOnScreen, pebbleCorner } from '../../utils/canvasInSight';
+import { stepBackFor } from '../../utils/stepBack';
 import { KINDS_LEGEND, planEdit, printKinds, printPatch, type EditPlace, type PlannedEdit } from './patchText';
 import { changeSettings, readSettings, type AskSettingsPatch } from './settings';
 import { editSong, readSong } from './song';
@@ -98,7 +99,8 @@ async function run(binding: CoreGraphBinding, name: Parameters<typeof isAskToolN
 export function onCanvas(at?: Position): EditPlace {
     const { nodes } = useGraphStore.getState();
     const { byId } = cardsOnScreen();
-    return { at, placeOf: (id) => nodes.get(id)?.position, sizeOf: (id) => byId.get(id), view: canvasInSight() };
+    const view = canvasInSight();
+    return { at, placeOf: (id) => nodes.get(id)?.position, sizeOf: (id) => byId.get(id), view, kept: pebbleCorner(view) };
 }
 
 /** When the patch was last changed from here, and how long what it plays needs to follow, the meters included. */
@@ -119,6 +121,7 @@ async function edit(binding: CoreGraphBinding, lines: string, place: ToolPlace):
         return no(answer.unknown ? `The connection to the engine went away, so some of it may be in: look at the patch. ${why}` : `Nothing was changed: ${why}`);
     }
     changedAt = performance.now();
+    if (planned.room) stepBackFor(planned.room);
     const renamed = planned.renamed.length ? ` Names that were taken: ${planned.renamed.join(', ')}.` : '';
     return { ok: true, text: `Done.${renamed}${unheard(binding, planned.added)}`, touched: planned.touched, changed: true };
 }

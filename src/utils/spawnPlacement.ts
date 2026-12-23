@@ -36,9 +36,9 @@ export const BELOW = 32;
  */
 export function freePlace(at: Position, size: CardSize, taken: readonly CardBox[], view?: SpawnBounds): Position {
     const covered = ({ x, y }: Position) => taken.find((other) => x < other.x + other.width + BESIDE && other.x < x + size.width + BESIDE && y < other.y + other.height + BELOW && other.y < y + size.height + BELOW);
-    // When it fits nowhere whole, it sticks out of the edge as little as it can.
+    // When it fits nowhere whole, it sticks out as little as it can: to the right or below, where a patch goes on.
     for (let out = 0; view && out < Math.max(size.width, size.height); out += STICKS_OUT) {
-        const seen = nearestFree(at, size, { left: view.left - out, top: view.top - out, right: view.right + out, bottom: view.bottom + out }, covered);
+        const seen = nearestFree(at, size, { left: view.left, top: view.top, right: view.right + out, bottom: view.bottom + out }, covered);
         if (seen) return seen;
     }
     const place = { x: at.x, y: at.y };
