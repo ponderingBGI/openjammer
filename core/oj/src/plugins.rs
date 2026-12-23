@@ -56,8 +56,8 @@ pub const PARAMS_FILE: &str = "params";
 pub const PORTS_FILE: &str = "ports";
 
 /// Set to run plugin hosts unconfined in the open trust mode, for a plugin
-/// that needs files outside its folder (its presets, its licence). The
-/// cautious mode does not hear it.
+/// that needs files outside its folder and its home (a sample library, a
+/// licence). The cautious mode does not hear it.
 pub const UNCONFINED: &str = "OJ_PLUGINS_UNCONFINED";
 
 /// How long a probe of one file may take.
@@ -1093,10 +1093,18 @@ fn read_seen(index: &Path) -> BTreeMap<PathBuf, Seen> {
 
 /// The command that runs the plugin host `program` for the plugin `file`.
 /// Where the system allows it, the host is confined as a worker is: it
-/// reads the system, the plugin's folder and its own, writes only `dir`,
-/// and opens no socket but a local one. With `must`, a host that cannot be
-/// confined is not started. Arguments for the host follow.
-fn host_command(program: &Path, file: &Path, dir: &Path, must: bool) -> Result<Command, String> {
+/// reads the system, the plugin's folder and its own, writes only `dir` and
+/// the plugin's home (see [`crate::plughome`]), and opens no socket but a
+/// local one. The home is in `homes` and lasts; without `homes` it is in
+/// `dir`. With `must`, a host that cannot be confined is not started.
+/// Arguments for the host follow.
+fn host_command(
+    program: &Path,
+    file: &Path,
+    dir: &Path,
+    homes: Option<&Path>,
+    must: bool,
+) -> Result<Command, String> {
     let unconfined = std::env::var_os(UNCONFINED).is_some() && !must;
     let helper =
         crate::kinds::Library::helper().filter(|_| cfg!(target_os = "linux") && !unconfined);
@@ -1127,13 +1135,15 @@ fn host_command(program: &Path, file: &Path, dir: &Path, must: bool) -> Result<C
         run.arg("--read").arg(own);
     }
     // An editor reaches the display through its socket, which needs no
-    // file right, and with its cookie, which does.
+    // file right, and with its cookie, which does. It is looked for in the
+    // home folder, so the host, which has another, is told where it is.
     let cookie = std::env::var_os("XAUTHORITY")
         .map(PathBuf::from)
         .or_else(|| std::env::var_os("HOME").map(|h| Path::new(&h).join(".Xauthority")));
     if let Some(cookie) = cookie.filter(|c| c.is_file()) {
-        run.arg("--read").arg(cookie);
+        run.arg("--read").arg(&cookie).env("XAUTHORITY", cookie);
     }
+    crate::plughome::give(&mut run, file, dir, homes);
     run.arg("--").arg(program).env("TMPDIR", dir);
     Ok(run)
 }
@@ -1184,7 +1194,8 @@ const PROBE_DRAIN: Duration = Duration::from_secs(2);
 
 /// Probe one file in a process of its own, for at most [`PROBE_PATIENCE`].
 fn probe(host: &Path, file: &Path) -> Result<Vec<Probed>, Unprobed> {
-    // A probe loads the plugin, so it is confined as its host will be.
+    // A probe loads the plugin, so it is confined as its host will be. Its
+    // home is in this folder too: looking at a file leaves nothing behind.
     let dir = std::env::temp_dir().join(format!("oj-probe-{}", std::process::id()));
     std::fs::create_dir_all(&dir).map_err(|e| Unprobed::Host(format!("{}: {e}", dir.display())))?;
     let probed = probe_in(host, file, &dir);
@@ -1194,7 +1205,7 @@ fn probe(host: &Path, file: &Path) -> Result<Vec<Probed>, Unprobed> {
 
 fn probe_in(host: &Path, file: &Path, dir: &Path) -> Result<Vec<Probed>, Unprobed> {
     let must = must_confine().map_err(Unprobed::Host)?;
-    let mut child = host_command(host, file, dir, must)
+    let mut child = host_command(host, file, dir, None, must)
         .map_err(Unprobed::Host)?
         .arg("probe")
         .arg(file)
@@ -1569,8 +1580,8 @@ struct Process {
     heard: Instant,
     /// The answers that came to it and nobody took yet, or why none will.
     came: Vec<(Asked, Result<Answer, String>)>,
-    /// The folder of its regions, the one folder it may write when it is
-    /// confined. It goes when the process does.
+    /// The folder of its regions, which it may write when it is confined,
+    /// beside the plugin's home. It goes when the process does.
     dir: PathBuf,
     stdin: Option<ChildStdin>,
     answers: Receiver<Answer>,
@@ -1582,8 +1593,8 @@ struct Process {
 impl Process {
     /// Start a host for the plugin `file`. Where the system allows it, the
     /// host is confined as a worker is: it reads the system, the plugin's
-    /// folder and its own, writes only its folder of regions, and opens no
-    /// socket but a local one. With `must`, a host that cannot be confined
+    /// folder and its own, writes only its folder of regions and the
+    /// plugin's home, which lasts, and opens no socket but a local one. With `must`, a host that cannot be confined
     /// is not started.
     fn start(program: &Path, file: &Path, must: bool) -> Result<Process, String> {
         static STARTED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -1599,7 +1610,8 @@ impl Process {
             STARTED.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
         ));
         std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-        let mut run = match host_command(program, file, &dir, must) {
+        let homes = crate::plughome::homes_dir();
+        let mut run = match host_command(program, file, &dir, homes.as_deref(), must) {
             Ok(run) => run,
             Err(e) => {
                 let _ = std::fs::remove_dir_all(&dir);

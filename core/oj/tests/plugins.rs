@@ -97,6 +97,8 @@ impl Scratch {
             .env_remove("OJ_TRUST")
             .env_remove("CLAP_PATH")
             .env_remove("OJ_CLAP_DIRS")
+            .env_remove("OJ_PLUGIN_HOMES")
+            .env_remove("XDG_CONFIG_HOME")
             // Editors are stubs without a display; a test that wants a
             // window names one.
             .env_remove("DISPLAY");
@@ -1174,6 +1176,100 @@ fn a_plugin_host_reads_only_its_folder_and_opens_no_network() {
     let (state, report) = reached(&s, "open.oj", &open);
     assert!(report.contains("confined=no"), "{report}");
     assert!(state.ends_with(" read=ok write=ok net=ok"), "{state}");
+}
+
+/// The test plugin under the file name of `sfizz`, which has folders it
+/// shares with other programs.
+fn as_sfizz(s: &Scratch) {
+    let to = s.0.join("clap/sfizz.clap");
+    std::fs::rename(s.0.join("clap/oj-test.clap"), to).unwrap();
+    s.scan();
+}
+
+#[test]
+#[cfg(target_os = "linux")]
+fn a_confined_plugin_has_a_home_that_lasts() {
+    let s = Scratch::new("home");
+    s.scan();
+    let homes = s.0.join("home/.local/share/openjammer/plugin-homes");
+    assert!(!homes.exists(), "a scan leaves nothing behind");
+    // The plugin reads the file, then writes it: only the second engine
+    // finds it.
+    let kept = [("OJ_TEST_SNOOP", "~/Documents/kept.written")];
+    let (state, report) = reached(&s, "first.oj", &kept);
+    assert!(state.contains(" read=denied write=ok "), "{state}");
+    let (state, _) = reached(&s, "second.oj", &kept);
+    assert!(state.contains(" read=ok write=ok "), "{state}");
+    assert!(homes.join("oj-test/Documents/kept.written").is_file());
+    assert!(!s.0.join("home/Documents").exists());
+
+    // An empty OJ_PLUGIN_HOMES means a home that goes with the host.
+    let none = [("OJ_PLUGIN_HOMES", ""), kept[0]];
+    for patch in ["third.oj", "fourth.oj"] {
+        let (state, _) = reached(&s, patch, &none);
+        assert!(state.contains(" read=denied write=ok "), "{state}");
+    }
+
+    // Unconfined, the plugin has the person's home, as in any other program.
+    std::fs::write(s.0.join("home/own.txt"), "the person's").unwrap();
+    let own = ("OJ_TEST_SNOOP", "~/own.txt");
+    let (state, _) = reached(&s, "open.oj", &[own, ("OJ_PLUGINS_UNCONFINED", "1")]);
+    assert!(state.contains(" read=ok write=ok "), "{state}");
+
+    if report.contains("confined=no") {
+        eprintln!("skipped the rest: this kernel cannot confine the plugin host");
+        return;
+    }
+    let own = s.path("home/own.txt");
+    let (state, _) = reached(&s, "shut.oj", &[("OJ_TEST_SNOOP", &own)]);
+    assert!(state.contains(" read=denied write=denied "), "{state}");
+}
+
+#[test]
+#[cfg(target_os = "linux")]
+fn a_plugin_shares_the_folders_it_has_in_other_programs() {
+    let s = Scratch::new("shared-home");
+    as_sfizz(&s);
+    let person = s.0.join("home");
+    let settings = person.join(".config/SFZTools/sfizz");
+    let sounds = person.join("Dokumente/SFZ instruments");
+    for folder in [&settings, &sounds] {
+        std::fs::create_dir_all(folder).unwrap();
+        std::fs::write(folder.join("theirs.txt"), "from another program").unwrap();
+    }
+    std::fs::write(person.join(".config/SFZTools/beside.txt"), "not its").unwrap();
+    // The person's desktop names the documents folder in their language.
+    let dirs = "# made by xdg-user-dirs-update\nXDG_DOCUMENTS_DIR=\"$HOME/Dokumente\"\n";
+    std::fs::write(person.join(".config/user-dirs.dirs"), dirs).unwrap();
+
+    let snoop = "~/.config/SFZTools/sfizz/theirs.txt";
+    let (state, report) = reached(&s, "a.oj", &[("OJ_TEST_SNOOP", snoop)]);
+    assert!(state.contains(" read=ok write=ok "), "{state}");
+    assert!(settings.join("theirs.written").is_file(), "in the person's");
+    let snoop = "~/Documents/SFZ instruments/theirs.txt";
+    let (state, _) = reached(&s, "b.oj", &[("OJ_TEST_SNOOP", snoop)]);
+    assert!(state.contains(" read=ok write=ok "), "{state}");
+    assert!(sounds.join("theirs.written").is_file(), "in the person's");
+    if report.contains("confined=no") {
+        eprintln!("skipped the rest: this kernel cannot confine the plugin host");
+        return;
+    }
+
+    // The folder beside the one it shares is not open to it.
+    let beside = s.path("home/.config/SFZTools/beside.txt");
+    let (state, _) = reached(&s, "c.oj", &[("OJ_TEST_SNOOP", &beside)]);
+    assert!(state.contains(" read=denied write=denied "), "{state}");
+
+    // A plugin that puts a link in its home does not get anything made
+    // where that leads.
+    let private = person.join("private");
+    std::fs::create_dir(&private).unwrap();
+    let home = person.join(".local/share/openjammer/plugin-homes/sfizz");
+    std::fs::remove_dir_all(home.join(".config")).unwrap();
+    std::os::unix::fs::symlink(&private, home.join(".config")).unwrap();
+    let (state, _) = reached(&s, "d.oj", &[("OJ_TEST_SNOOP", "~/.config/x.txt")]);
+    assert!(state.contains(" read=denied write=denied "), "{state}");
+    assert_eq!(std::fs::read_dir(&private).unwrap().count(), 0);
 }
 
 #[test]
