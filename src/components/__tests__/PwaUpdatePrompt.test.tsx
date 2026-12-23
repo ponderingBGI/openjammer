@@ -43,7 +43,7 @@ describe('PwaUpdatePrompt', () => {
         useAudioStore.getState().setAudioContextReady(false);
         render(<PwaUpdatePrompt />);
         expect(updateSW).not.toHaveBeenCalled(); // grace period
-        act(() => vi.advanceTimersByTime(1600));
+        act(() => { vi.advanceTimersByTime(1600); });
         expect(updateSW).toHaveBeenCalledTimes(1);
         expect(toastFn).not.toHaveBeenCalled();
     });
@@ -52,7 +52,7 @@ describe('PwaUpdatePrompt', () => {
         needRefresh = true;
         useAudioStore.getState().setAudioContextReady(true);
         render(<PwaUpdatePrompt />);
-        act(() => vi.advanceTimersByTime(5000));
+        act(() => { vi.advanceTimersByTime(5000); });
         expect(updateSW).not.toHaveBeenCalled();
         expect(toastFn).toHaveBeenCalledTimes(1);
     });
@@ -63,19 +63,19 @@ describe('PwaUpdatePrompt', () => {
         useAudioStore.getState().setAudioContextReady(false);
         useWebProject.setState({ sounding: true });
         render(<PwaUpdatePrompt />);
-        act(() => vi.advanceTimersByTime(5000));
+        act(() => { vi.advanceTimersByTime(5000); });
         expect(updateSW).not.toHaveBeenCalled();
         expect(toastFn).toHaveBeenCalledTimes(1);
         // Its sound stopped: the update applies after the grace period.
         act(() => useWebProject.setState({ sounding: false }));
-        act(() => vi.advanceTimersByTime(1600));
+        act(() => { vi.advanceTimersByTime(1600); });
         expect(updateSW).toHaveBeenCalledTimes(1);
     });
 
     it('does nothing when no update is pending', () => {
         needRefresh = false;
         render(<PwaUpdatePrompt />);
-        act(() => vi.advanceTimersByTime(5000));
+        act(() => { vi.advanceTimersByTime(5000); });
         expect(updateSW).not.toHaveBeenCalled();
         expect(toastFn).not.toHaveBeenCalled();
     });

@@ -13,7 +13,7 @@ beforeEach(() => {
 afterEach(() => cleanup());
 
 function open(): void {
-    act(() => window.dispatchEvent(new CustomEvent('openjammer:toggle-audio-health')));
+    act(() => { window.dispatchEvent(new CustomEvent('openjammer:toggle-audio-health')); });
 }
 
 describe('AudioHealthPanel', () => {
@@ -32,7 +32,7 @@ describe('AudioHealthPanel', () => {
         // Focus is trapped inside the Modal, so a real Escape originates within
         // the dialog and bubbles to the Modal's handler (vs the old global window
         // listener). Fire it from the dialog to reflect that.
-        act(() => fireEvent.keyDown(dialog, { key: 'Escape' }));
+        act(() => { fireEvent.keyDown(dialog, { key: 'Escape' }); });
         expect(screen.queryByRole('dialog', { name: /audio health/i })).toBeNull();
     });
 

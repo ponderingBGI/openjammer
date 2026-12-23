@@ -193,7 +193,7 @@ describe('a flick on a note', () => {
         hold(noteElement('e'), 3840 + 2000);
         expect(screen.queryByRole('menuitem', { name: 'Onto the grid' })).toBeNull();
         fireEvent.keyDown(ring()!, { key: 'Escape' });
-        act(() => useArrangementStore.getState().apply({ kind: 'editNote', noteId: 'e', patch: { tick: 1950 } }));
+        act(() => { useArrangementStore.getState().apply({ kind: 'editNote', noteId: 'e', patch: { tick: 1950 } }); });
         hold(noteElement('e'), 3840 + 2000, 44, 44);
         const [last] = screen.getAllByRole('menu').slice(-1);
         expect(Number.parseFloat(noteElement('e').style.getPropertyValue('--would'))).toBeCloseTo(-30 * pxPerTick());

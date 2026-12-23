@@ -43,7 +43,7 @@ type ColorKey = keyof typeof light.color;
 function hex(value: string): string {
     const coords = new Color(value)
         .to('srgb')
-        .coords.map((c) => Math.round(Math.max(0, Math.min(1, c)) * 255));
+        .coords.map((c) => Math.round(Math.max(0, Math.min(1, c ?? 0)) * 255));
     return `#${coords.map((c) => c.toString(16).padStart(2, '0')).join('')}`.toUpperCase();
 }
 
