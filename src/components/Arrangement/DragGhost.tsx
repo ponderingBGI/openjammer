@@ -54,7 +54,7 @@ function locateClip(arrangement: Arrangement | null, clipId: string | undefined)
  * half a number is worse than a moved number, so it is clamped whole inside the
  * pane rather than cropped.
  */
-export interface FieldBounds { left: number; top: number; right: number; bottom: number }
+interface FieldBounds { left: number; top: number; right: number; bottom: number }
 
 export function DragGhostLayer({ bounds }: { bounds?: FieldBounds }) {
     const preview = useEditingContextStore((state) => state.clipDragPreview);

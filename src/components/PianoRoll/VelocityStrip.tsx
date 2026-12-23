@@ -6,7 +6,7 @@ import { useArrangementStore } from '../../store/arrangementStore';
 import { useEditingContextStore } from '../../store/editingContextStore';
 import { dragEdit } from './dragEdit';
 
-export interface StripNote {
+interface StripNote {
     id: string;
     left: number;
     velocity: number;

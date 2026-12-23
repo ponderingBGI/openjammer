@@ -5,7 +5,7 @@ import { useArrangementStore } from '../../store/arrangementStore';
 import { ownPointerGesture } from './pointerGestureLifetime';
 import { HINTS } from '../../hints';
 import { registerTimelineLevelWriter } from './timelineSignalLevels';
-import { meterScale } from '../Shell/masterSignal';
+import { meterScale } from '../../utils/meterScale';
 
 /**
  * A strip's meter: the peak of what it sends on, drawn on the master meter's

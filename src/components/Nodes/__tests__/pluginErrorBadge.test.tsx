@@ -20,20 +20,16 @@ import { getHintState } from '@openjammer/oj-ui';
  * off the scale most easily when it is filed under a component that never looks
  * at it.
  *
- * The badge is reachable in a test without a real crash: `pluginDegraded` reads
- * `node.data.pluginLoadError`, the same boolean the executors write through
- * `setNodePluginLoadError`. So the first test renders the REAL element from the
- * REAL flag — no stub, no fault injection — and the sheet tests hold the run.
+ * The first test shows a patch with a kind the engine does not have, so the
+ * projection sets the real flag (`pluginLoadError`); the sheet tests hold the run.
  */
 
 import { render } from '@testing-library/react';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { NodeWrapper } from '../NodeWrapper';
-import { useGraphStore } from '../../../store/graphStore';
-import { useHistoryStore } from '../../../store/historyStore';
-import type { NodeData } from '../../../engine/types';
+import { closePatch, shown, showPatch } from '../../../core/__tests__/corePatch';
 
 /** What a control says on hover, through the one hint system: its hint, then its explain words. */
 function hoverHint(element: Element): string {
@@ -60,34 +56,19 @@ const badgeRule = (css: string) =>
     rules(css).find((rule) => rule.selector === '.node-plugin-error-pill');
 
 describe('the degraded-plugin badge renders from the engine flag', () => {
-    beforeEach(() => {
-        useGraphStore.setState({
-            nodes: new Map(),
-            connections: new Map(),
-            connectionsByNode: new Map(),
-            rootNodeIds: [],
-            selectedNodeIds: new Set(),
-            selectedConnectionIds: new Set(),
-            clipboard: null,
-            version: 0,
-        });
-        useHistoryStore.getState().clear();
-    });
+    afterEach(closePatch);
 
     it('marks a node whose plugin is missing or crashed, and only that node', () => {
-        const graph = useGraphStore.getState();
-        const degradedId = graph.addNode('effect', { x: 0, y: 0 });
-        const healthyId = graph.addNode('effect', { x: 300, y: 0 });
-        // The real flag the executors set — `pluginLoadError`, off the undo history.
-        graph.updateNodeData<NodeData>(degradedId, { pluginLoadError: true }, { record: false });
-
+        // A node of a kind this engine does not have: a plugin that is not on this computer.
+        showPatch(['node gone clap.com.acme.verb', 'node fx audio.filter']);
         const { container } = render(<>
-            <NodeWrapper node={useGraphStore.getState().nodes.get(degradedId)!} />
-            <NodeWrapper node={useGraphStore.getState().nodes.get(healthyId)!} />
+            <NodeWrapper node={shown('gone')} />
+            <NodeWrapper node={shown('fx')} />
         </>);
 
         const badges = container.querySelectorAll('.node-plugin-error-pill');
         expect(badges).toHaveLength(1);
+        expect(badges[0]!.closest('[data-canvas-node-root]')!.getAttribute('data-canvas-node-root')).toBe('gone');
         // It says what it is to a screen reader, and it does not steal focus.
         expect(badges[0]!.getAttribute('aria-label')).toBe('Plugin missing or crashed');
         expect(badges[0]!.hasAttribute('tabindex')).toBe(false);

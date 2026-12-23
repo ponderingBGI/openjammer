@@ -12,6 +12,7 @@
 
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { closePatch, GROUP, openPatch, settled, shown, showPatch } from '../../../core/__tests__/corePatch';
 import { useGraphStore } from '../../../store/graphStore';
 import { useHistoryStore } from '../../../store/historyStore';
 import { useCanvasStore } from '../../../store/canvasStore';
@@ -23,6 +24,7 @@ import { useCoreLive } from '../../../core/coreLiveStore';
 let levelWriter: ((levels: ReadonlyMap<string, number>) => void) | null = null;
 
 vi.mock('../../Arrangement/timelineSignalLevels', () => ({
+    setTimelineLevelSource: () => undefined,
     registerTimelineLevelWriter: (write: (levels: ReadonlyMap<string, number>) => void) => {
         levelWriter = write;
         return () => { levelWriter = null; };
@@ -33,29 +35,9 @@ const { SpeakerNode } = await import('../SpeakerNode');
 const { OutputPanelNode } = await import('../OutputPanelNode');
 const { MathNode } = await import('../MathNode');
 
-function resetGraph() {
-    useGraphStore.setState({
-        nodes: new Map(),
-        connections: new Map(),
-        connectionsByNode: new Map(),
-        rootNodeIds: [],
-        selectedNodeIds: new Set(),
-        selectedConnectionIds: new Set(),
-        clipboard: null,
-        version: 0,
-    });
-    useHistoryStore.getState().clear();
-    useCanvasStore.setState({
-        isConnecting: false,
-        connectingFrom: null,
-        pendingDisconnect: null,
-        hoverTarget: null,
-    });
-    useUIFeedbackStore.setState({ flashingNodes: new Set() });
-}
-
 beforeEach(() => {
-    resetGraph();
+    useCanvasStore.setState({ isConnecting: false, connectingFrom: null, pendingDisconnect: null, hoverTarget: null });
+    useUIFeedbackStore.setState({ flashingNodes: new Set() });
     levelWriter = null;
     Object.defineProperty(navigator, 'mediaDevices', {
         configurable: true,
@@ -73,6 +55,7 @@ beforeEach(() => {
 
 afterEach(() => {
     cleanup();
+    closePatch();
     useCoreRuntime.setState({ binding: null });
     useCoreLive.setState({ audio: null });
     vi.clearAllMocks();
@@ -80,8 +63,8 @@ afterEach(() => {
 
 describe('Speaker faceplate', () => {
     it('writes the level to a custom property and the dB readout to a text node — never to state', () => {
-        const id = useGraphStore.getState().addNode('speaker', { x: 0, y: 0 });
-        const { container } = render(<SpeakerNode node={useGraphStore.getState().nodes.get(id)!} />);
+        showPatch(['node out audio.out']);
+        const { container } = render(<SpeakerNode node={shown('out')} />);
 
         const meter = container.querySelector<HTMLElement>('.oj-meter')!;
         const readout = container.querySelector<HTMLElement>('.speaker-db')!;
@@ -89,119 +72,121 @@ describe('Speaker faceplate', () => {
         expect(readout.textContent).toContain('dB');
 
         // A level arrives on the shared frame. Nothing re-renders; the DOM moves.
-        act(() => { levelWriter?.(new Map([[id, 0.5]])); });
+        act(() => { levelWriter?.(new Map([['out', 0.5]])); });
         const signal = Number(meter.style.getPropertyValue('--oj-meter-signal'));
         expect(signal).toBeGreaterThan(0.85);
         expect(signal).toBeLessThanOrEqual(1);
         expect(readout.textContent).toBe('-6.0 dB');
 
         // Silence reads as silence, not as "0.0".
-        act(() => { levelWriter?.(new Map([[id, 0]])); });
+        act(() => { levelWriter?.(new Map([['out', 0]])); });
         expect(Number(meter.style.getPropertyValue('--oj-meter-signal'))).toBe(0);
         expect(readout.textContent).toBe('-∞ dB');
     });
 
-    it('exposes the LEVEL knob as a keyboard slider and the output route as a listbox', async () => {
-        // The route is the engine's: it is offered while an engine plays.
-        useCoreRuntime.setState({ binding: { session: { devices: async () => ({ outputs: [], inputs: [] }) } } as never });
-        useCoreLive.setState({ audio: {} as never });
-        const id = useGraphStore.getState().addNode('speaker', { x: 0, y: 0 });
-        render(<SpeakerNode node={useGraphStore.getState().nodes.get(id)!} />);
+    it('turns the LEVEL knob from the keyboard, as one step of undo', async () => {
+        await openPatch(['node out audio.out']);
+        render(<SpeakerNode node={shown('out')} />);
+        const volume = () => (shown('out').data as { volume: number }).volume;
+        const before = volume();
 
         const knob = screen.getByRole('slider', { name: 'LEVEL' });
         expect(knob).toHaveProperty('tabIndex', 0);
         act(() => { fireEvent.keyDown(knob, { key: 'ArrowDown' }); });
-        expect((useGraphStore.getState().nodes.get(id)!.data as { volume: number }).volume).toBeLessThan(1);
+        act(() => { fireEvent.keyDown(knob, { key: 'ArrowDown' }); });
+        // Leaving the knob ends the burst of keys.
+        act(() => { fireEvent.blur(knob); });
+        await settled();
+        expect(useHistoryStore.getState().cursor).toBe(1);
+        expect(volume()).toBeLessThan(before);
+        act(() => { useHistoryStore.getState().undo(); });
+        await settled();
+        expect(volume()).toBe(before);
+    });
 
-        const trigger = await screen.findByRole('combobox', { name: `${id} output device` });
+    it('offers the output route as a listbox', async () => {
+        showPatch(['node out audio.out']);
+        // The route is the engine's: it is offered while an engine plays.
+        useCoreRuntime.setState({ binding: { session: { devices: async () => ({ outputs: [], inputs: [] }) } } as never });
+        useCoreLive.setState({ audio: {} as never });
+        render(<SpeakerNode node={shown('out')} />);
+
+        const trigger = await screen.findByRole('combobox', { name: 'out output device' });
         expect(trigger.getAttribute('aria-expanded')).toBe('false');
         act(() => { fireEvent.keyDown(trigger, { key: 'ArrowDown' }); });
         expect(trigger.getAttribute('aria-expanded')).toBe('true');
-        expect(await screen.findByRole('listbox', { name: `${id} output device` })).not.toBeNull();
+        expect(await screen.findByRole('listbox', { name: 'out output device' })).not.toBeNull();
     });
 
-    it('mute is one reversible step and silences the meter', () => {
-        const id = useGraphStore.getState().addNode('speaker', { x: 0, y: 0 });
-        const { container, rerender } = render(<SpeakerNode node={useGraphStore.getState().nodes.get(id)!} />);
+    it('mute is one reversible step and silences the meter', async () => {
+        await openPatch(['node out audio.out']);
+        const { container, rerender } = render(<SpeakerNode node={shown('out')} />);
+        const muted = () => (shown('out').data as { isMuted?: boolean }).isMuted;
 
         act(() => { fireEvent.click(screen.getByRole('button', { name: 'Mute speaker' })); });
-        expect((useGraphStore.getState().nodes.get(id)!.data as { isMuted: boolean }).isMuted).toBe(true);
+        await settled();
+        expect(muted()).toBe(true);
 
-        rerender(<SpeakerNode node={useGraphStore.getState().nodes.get(id)!} />);
-        act(() => { levelWriter?.(new Map([[id, 0.9]])); });
+        rerender(<SpeakerNode node={shown('out')} />);
+        act(() => { levelWriter?.(new Map([['out', 0.9]])); });
         const meter = container.querySelector<HTMLElement>('.oj-meter')!;
         expect(Number(meter.style.getPropertyValue('--oj-meter-signal'))).toBe(0);
 
         act(() => { useHistoryStore.getState().undo(); });
-        expect((useGraphStore.getState().nodes.get(id)!.data as { isMuted?: boolean }).isMuted).toBe(false);
+        await settled();
+        expect(muted()).toBe(false);
     });
 });
 
+/*
+ * A group's ports are its kind's, which the fake engine cannot rename: what the
+ * store and the engine make of `renamePort`, undo included, is in
+ * `core/__tests__/groupsFlow.ts`.
+ */
 describe('Port panel', () => {
-    it('renames a port as ONE undo step — name and metadata revert together', () => {
-        const graph = useGraphStore.getState();
-        const id = graph.addNode('output-panel', { x: 0, y: 0 });
-        // The OUTPUTS panel ships four named rows; rename the first.
-        const port = useGraphStore.getState().nodes.get(id)!.ports.find((p) => p.direction === 'input')!;
-
-        act(() => {
-            useGraphStore.getState().beginGesture();
-            useGraphStore.getState().renamePort(id, port.id, 'Sustain');
-            useGraphStore.getState().endGesture();
-        });
-
-        const renamed = useGraphStore.getState().nodes.get(id)!;
-        expect(renamed.ports.find((p) => p.id === port.id)!.name).toBe('Sustain');
-        expect((renamed.data.portLabels as Record<string, string>)[port.id]).toBe('Sustain');
-
-        act(() => { useHistoryStore.getState().undo(); });
-
-        const reverted = useGraphStore.getState().nodes.get(id)!;
-        expect(reverted.ports.find((p) => p.id === port.id)!.name).toBe(port.name);
-        expect((reverted.data.portLabels as Record<string, string>)[port.id]).toBe(port.name);
-    });
+    beforeEach(() => showPatch(['node group group.1'], [GROUP]));
 
     it('renames through the panel UI in one gesture', () => {
-        const graph = useGraphStore.getState();
-        const id = graph.addNode('output-panel', { x: 0, y: 0 });
-        render(<OutputPanelNode node={useGraphStore.getState().nodes.get(id)!} />);
-
-        // The row's name rests as an EditableLabel; double-click opens the field.
-        act(() => { fireEvent.doubleClick(screen.getByText('Pedal')); });
-        const input = screen.getByRole('textbox');
-        act(() => { fireEvent.change(input, { target: { value: 'Pedal A' } }); });
-        act(() => { fireEvent.keyDown(input, { key: 'Enter' }); });
-
-        const node = useGraphStore.getState().nodes.get(id)!;
-        expect(node.ports.some((p) => p.name === 'Pedal A')).toBe(true);
-
-        act(() => { useHistoryStore.getState().undo(); });
-        expect(useGraphStore.getState().nodes.get(id)!.ports.some((p) => p.name === 'Pedal A')).toBe(false);
+        const asked: string[] = [];
+        const old = useGraphStore.getState();
+        useGraphStore.setState({
+            beginGesture: () => void asked.push('begin'),
+            renamePort: (nodeId, portId, name) => void asked.push(`${nodeId} ${portId} ${name}`),
+            endGesture: () => void asked.push('end'),
+        });
+        try {
+            render(<OutputPanelNode node={shown('group/:outputs')} />);
+            // The row's name rests as an EditableLabel; double-click opens the field.
+            const rename = (name: string) => {
+                act(() => { fireEvent.doubleClick(screen.getByText('audio')); });
+                const input = screen.getByRole('textbox');
+                act(() => { fireEvent.change(input, { target: { value: name } }); });
+                act(() => { fireEvent.keyDown(input, { key: 'Enter' }); });
+            };
+            rename('wet');
+            expect(asked).toEqual(['begin', 'group/:outputs audio wet', 'end']);
+            // The same name again is no edit.
+            rename('audio');
+            expect(asked).toHaveLength(3);
+        } finally {
+            useGraphStore.setState({ beginGesture: old.beginGesture, renamePort: old.renamePort, endGesture: old.endGesture });
+        }
     });
 
-    it('starts a connection from a socket with the keyboard', () => {
-        const graph = useGraphStore.getState();
-        const id = graph.addNode('output-panel', { x: 0, y: 0 });
-        const port = useGraphStore.getState().nodes.get(id)!.ports[0];
+    it('starts a connection from every socket with the keyboard, the empty one too', () => {
+        const node = shown('group/:outputs');
         const started: string[] = [];
-
-        const { container } = render(
-            <OutputPanelNode
-                node={useGraphStore.getState().nodes.get(id)!}
-                handlePortMouseDown={(portId) => started.push(portId)}
-            />,
-        );
-
-        const socket = container.querySelector<HTMLElement>(`[data-port-id="${port.id}"]`)!;
-        act(() => { fireEvent.keyDown(socket, { key: 'Enter' }); });
-        expect(started).toContain(port.id);
+        const { container } = render(<OutputPanelNode node={node} handlePortMouseDown={(portId) => started.push(portId)} />);
+        for (const port of node.ports) act(() => { fireEvent.keyDown(container.querySelector<HTMLElement>(`[data-port-id="${port.id}"]`)!, { key: 'Enter' }); });
+        expect(started).toEqual(node.ports.map((port) => port.id));
+        expect(started).toHaveLength(2);
     });
 });
 
 describe('Refusal feedback', () => {
     it('draws the shared class and says why in an aria-live region', () => {
-        const id = useGraphStore.getState().addNode('add', { x: 0, y: 0 });
-        const node = useGraphStore.getState().nodes.get(id)!;
+        showPatch(['node mix audio.mix']);
+        const node = shown('mix');
 
         const { container, rerender } = render(<MathNode node={node} />);
         const card = container.querySelector('.math-node')!;
@@ -209,25 +194,27 @@ describe('Refusal feedback', () => {
         expect(card.classList.contains('deletion-attempted')).toBe(false);
         expect(live.textContent).toBe('');
 
-        act(() => { useUIFeedbackStore.getState().flashNode(id); });
+        act(() => { useUIFeedbackStore.getState().flashNode('mix'); });
         rerender(<MathNode node={node} />);
 
         expect(container.querySelector('.math-node')!.classList.contains('deletion-attempted')).toBe(true);
         expect(container.querySelector('[aria-live="polite"]')!.textContent).toMatch(/cannot be entered/i);
     });
 
-    it('flips the operation with the segmented control, keeping every socket', () => {
-        const id = useGraphStore.getState().addNode('add', { x: 0, y: 0 });
-        const before = useGraphStore.getState().nodes.get(id)!;
+    it('flips the operation with the segmented control, keeping every socket', async () => {
+        await openPatch(['node mix audio.mix']);
+        const before = shown('mix');
         const { rerender } = render(<MathNode node={before} />);
 
         act(() => { fireEvent.click(screen.getByRole('tab', { name: 'Subtract' })); });
-        const after = useGraphStore.getState().nodes.get(id)!;
+        await settled();
+        const after = shown('mix');
         expect(after.type).toBe('subtract');
         expect(after.ports.map((p) => p.id)).toEqual(before.ports.map((p) => p.id));
 
         rerender(<MathNode node={after} />);
         act(() => { useHistoryStore.getState().undo(); });
-        expect(useGraphStore.getState().nodes.get(id)!.type).toBe('add');
+        await settled();
+        expect(shown('mix').type).toBe('add');
     });
 });

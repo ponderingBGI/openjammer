@@ -120,7 +120,6 @@ const NOT_TEXT: ReadonlyMap<string, string> = new Map([
  */
 const KNOWN_FLOOR_DEBT: ReadonlyMap<string, readonly string[]> = new Map([
     ['src/components/AppErrorBoundary.css', ['.app-error-msg']],
-    ['src/components/BundlePortGroup.css', ['.bundle-expand-button', '.bundle-channel-row']],
     ['src/components/Export/ExportDialog.css', ['.export-stats__cell > span:not(.oj-status-pill)']],
     ['src/components/Nodes/PortPanelNode.css', ['.port-panel__name .oj-input']],
     ['packages/oj-ui/src/components/DeviceSelect/DeviceSelect.css', ['.oj-device-select__latency']],

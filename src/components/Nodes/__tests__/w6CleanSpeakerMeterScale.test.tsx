@@ -16,8 +16,8 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { act, cleanup, render } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { useGraphStore } from '../../../store/graphStore';
-import { meterScale } from '../../Shell/masterSignal';
+import { closePatch, shown, showPatch } from '../../../core/__tests__/corePatch';
+import { meterScale } from '../../../utils/meterScale';
 
 /** The shared frame writer, captured so a level can be pushed synchronously. */
 let levelWriter: ((levels: ReadonlyMap<string, number>) => void) | null = null;
@@ -38,16 +38,6 @@ const SPEAKER_SOURCE = readFileSync(
 
 beforeEach(() => {
     levelWriter = null;
-    useGraphStore.setState({
-        nodes: new Map(),
-        connections: new Map(),
-        connectionsByNode: new Map(),
-        rootNodeIds: [],
-        selectedNodeIds: new Set(),
-        selectedConnectionIds: new Set(),
-        clipboard: null,
-        version: 0,
-    });
     Object.defineProperty(navigator, 'mediaDevices', {
         configurable: true,
         value: {
@@ -60,26 +50,25 @@ beforeEach(() => {
 
 afterEach(() => {
     cleanup();
+    closePatch();
     vi.clearAllMocks();
 });
 
 describe('W6-CLEAN — one meter scale, imported not copied', () => {
     it('imports the shared meterScale and defines none of its own', () => {
-        expect(SPEAKER_SOURCE).toContain("from '../Shell/masterSignal'");
+        expect(SPEAKER_SOURCE).toContain("from '../../utils/meterScale'");
         expect(SPEAKER_SOURCE).not.toMatch(/function\s+meterScale\s*\(/);
     });
 
     it.each([0.1, 0.02, 0.5, 1])(
         'writes meterScale(%f) to the bar — the same number as before the copy went',
         (level) => {
-            const id = useGraphStore.getState().addNode('speaker', { x: 0, y: 0 });
-            const { container } = render(
-                <SpeakerNode node={useGraphStore.getState().nodes.get(id)!} />,
-            );
+            showPatch(['node out audio.out']);
+            const { container } = render(<SpeakerNode node={shown('out')} />);
             const meter = container.querySelector<HTMLElement>('.oj-meter')!;
             expect(meter).not.toBeNull();
 
-            act(() => { levelWriter?.(new Map([[id, level]])); });
+            act(() => { levelWriter?.(new Map([['out', level]])); });
 
             expect(meter.style.getPropertyValue('--oj-meter-signal'))
                 .toBe(meterScale(level).toFixed(3));
@@ -87,19 +76,16 @@ describe('W6-CLEAN — one meter scale, imported not copied', () => {
     );
 
     it('keeps silence at the floor and a muted speaker silent', () => {
-        const id = useGraphStore.getState().addNode('speaker', { x: 0, y: 0 });
-        useGraphStore.getState().updateNodeData(id, { isMuted: true });
-        const { container } = render(
-            <SpeakerNode node={useGraphStore.getState().nodes.get(id)!} />,
-        );
+        showPatch(['node out audio.out mute=1']);
+        const { container } = render(<SpeakerNode node={shown('out')} />);
         const meter = container.querySelector<HTMLElement>('.oj-meter')!;
 
-        act(() => { levelWriter?.(new Map([[id, 0]])); });
+        act(() => { levelWriter?.(new Map([['out', 0]])); });
         expect(meter.style.getPropertyValue('--oj-meter-signal')).toBe('0.000');
 
         // Muted is silent on the bar too — the mute is the reading, not a filter
         // applied after it.
-        act(() => { levelWriter?.(new Map([[id, 0.5]])); });
+        act(() => { levelWriter?.(new Map([['out', 0.5]])); });
         expect(meter.style.getPropertyValue('--oj-meter-signal')).toBe('0.000');
     });
 });

@@ -14,12 +14,9 @@
  * canvas-only feedback states — hover-while-connecting, clip drop target, and
  * the refusal flash.
  *
- * Socket rules live in `_sockets.css`, imported here so one import carries the
- * whole shared node language. Imported once, first, by `NodeWrapper.tsx`.
+ * Sockets are drawn by `Port.css`. Imported once, first, by `NodeWrapper.tsx`.
  *
  * Rebuilt in W5-P6 out of the verbatim SchematicNodes.css split (W5-S5). */
-
-@import './_sockets.css';
 
 /* ============================================
  * 1. The card — mirror of `.oj-node`

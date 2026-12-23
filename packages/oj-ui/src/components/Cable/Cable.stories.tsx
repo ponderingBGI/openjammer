@@ -38,16 +38,9 @@ export const Kinds: Story = () => {
     );
 };
 
-export const SelectedAndBundled: Story = () => (
+export const Selected: Story = () => (
     <Stage>
         <Cable kind="audio" start={{ x: 30, y: 50 }} end={{ x: 330, y: 50 }} selected />
-        <Cable
-            kind="audio"
-            start={{ x: 30, y: 130 }}
-            end={{ x: 330, y: 130 }}
-            bundled
-            bundleCount={4}
-        />
     </Stage>
 );
 
