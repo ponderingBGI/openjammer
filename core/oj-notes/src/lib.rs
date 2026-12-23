@@ -1344,8 +1344,10 @@ mod tests {
             [3.0, 4.0, 5.0]
         );
         // Given to an output later, it stands where the controller does.
-        let mut held = Held::default();
-        held.moved = 1 << 14;
+        let mut held = Held {
+            moved: 1 << 14,
+            ..Held::default()
+        };
         held.controls[14] = 0.25;
         held.read_map(b"f1=82|14");
         let (mapped, place) = held.map.iter().flatten().next().unwrap();
