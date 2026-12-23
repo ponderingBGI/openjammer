@@ -3,7 +3,7 @@
  * graph, and for the same reason.
  *
  * The gate measured it plainly: **no Library action was undoable**. Rename,
- * trash, restore, tagging and tag deletion all live in `libraryStore`, which is
+ * trash, restore and tagging all live in `libraryStore`, which is
  * not the graph, so none of them ever reached the history stack — and `Ctrl+Z`
  * after one of them replayed the last GRAPH entry instead, which on a fresh
  * canvas is still "add the Library node". The card left the screen.
@@ -17,15 +17,14 @@
  * Two properties this file exists to keep:
  *
  *  1. **Metadata only, never audio.** A `LibraryItem` is the record card for a
- *     sample (name, tags, duration, handle KEY, crop frames) — its PCM lives
- *     behind a `FileSystemFileHandle` and its peaks in IndexedDB. So a patch
+ *     sample (name, tags, duration) — its bytes are the engine's. So a patch
  *     carries references, and undoing "trash a file" restores the reference, not
  *     a copy of the audio.
  *  2. **Opt-in, never a blanket wrapper.** `libraryStore` is written to by
- *     folder scans and waveform loads as well as by players. A
- *     `set`-wrapper diff (the graph's trick) would push undo entries for a
- *     directory scan. So a caller opts in per gesture with
- *     {@link recordLibraryEdit}, and everything else stays out of history.
+ *     `syncCoreLibrary` as well as by players. A `set`-wrapper diff (the
+ *     graph's trick) would push undo entries for the engine's list. So a
+ *     caller opts in per gesture with {@link recordLibraryEdit}, and
+ *     everything else stays out of history.
  */
 
 import { useLibraryStore, type LibraryItem } from './libraryStore';
@@ -37,23 +36,20 @@ import { isApplyingHistory, registerHistoryDriver, useHistoryStore, type EditVer
  * `items` maps an item id to its whole record, or to `null` for "this item is
  * not there". Whole records rather than field patches because the inverse then
  * needs no schema knowledge — the same reason `GraphVerb.setNodeData` carries
- * the whole `data` object. The three tag fields are present only when the
- * gesture actually moved them, so undoing a rename never also snaps the
- * player's current filter back.
+ * the whole `data` object. The two tag fields are present only when the
+ * gesture actually moved them.
  */
 export type LibraryVerb = {
     kind: 'patchLibrary';
     items: Record<string, LibraryItem | null>;
     allTags?: string[];
     pinnedTags?: string[];
-    activeFilterTag?: string | null;
 };
 
 interface LibrarySnapshot {
     items: Record<string, LibraryItem>;
     allTags: string[];
     pinnedTags: string[];
-    activeFilterTag: string | null;
 }
 
 function snapshot(): LibrarySnapshot {
@@ -62,7 +58,6 @@ function snapshot(): LibrarySnapshot {
         items: state.items,
         allTags: state.allTags,
         pinnedTags: state.pinnedTags,
-        activeFilterTag: state.activeFilterTag,
     };
 }
 
@@ -82,20 +77,11 @@ function applyLibraryVerb(verb: LibraryVerb): void {
         items,
         allTags: verb.allTags ?? state.allTags,
         pinnedTags: verb.pinnedTags ?? state.pinnedTags,
-        activeFilterTag: verb.activeFilterTag === undefined ? state.activeFilterTag : verb.activeFilterTag,
     });
 }
 
 /** The reversible pair for a change that already happened. `null` when nothing
- *  the player owns actually moved.
- *
- *  It covers `items` and the three tag fields — the player-owned state. It does
- *  NOT cover `libraries[id].itemCount`, which `emptyTrash` and
- *  `permanentlyDeleteItem` both mutate. That is harmless only because those two
- *  are exactly the SEALED pair: their inverse is their forward, so nothing is
- *  restored and no count can drift. The first RECORDED action that changes an
- *  item count has to add it here, or undo will leave the sidebar counting
- *  files that are back. */
+ *  the player owns actually moved. */
 function diffLibrary(
     before: LibrarySnapshot,
     after: LibrarySnapshot,
@@ -120,11 +106,6 @@ function diffLibrary(
     if (!same(before.pinnedTags, after.pinnedTags)) {
         forward.pinnedTags = after.pinnedTags;
         inverse.pinnedTags = before.pinnedTags;
-        moved = true;
-    }
-    if (before.activeFilterTag !== after.activeFilterTag) {
-        forward.activeFilterTag = after.activeFilterTag;
-        inverse.activeFilterTag = before.activeFilterTag;
         moved = true;
     }
     return moved ? { forward, inverse } : null;

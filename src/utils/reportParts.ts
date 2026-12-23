@@ -26,8 +26,8 @@ export const ENGINE_READ_SECONDS = 5;
  * connection detail and reason, what a plugin said, log lines) when the
  * desktop app could not read the home folder: such text could carry the
  * user's name, which could then not be taken out. Device, MIDI and plugin
- * names stay (their hints say they can carry a name); the browser engine's
- * health reasons and the errors shown are fixed words, and stay too.
+ * names stay (their hints say they can carry a name); the errors shown are
+ * fixed words, and stay too.
  */
 const UNREAD = 'left out: the home folder could not be read';
 
@@ -116,7 +116,6 @@ export interface ReportFacts {
         protocol: number;
         detail?: string;
         desktop?: DesktopEngineStatus;
-        health: { state: string; reason: string };
     };
     /** `'reading'` while this opening's read is out, `'silent'` when it did not answer in time; `null` when there is no engine to ask. */
     heard: EngineHeard | 'reading' | 'silent' | null;
@@ -139,7 +138,6 @@ export interface ReportFacts {
         keyboardMode: number;
     };
     errors: {
-        pluginFaults: Array<{ pluginName: string; kind: string; count: number }>;
         /** Errors and warnings shown whose words are safe by construction (a fixed list of titles, `reportGather.ts`). */
         toasts: Array<{ type: string; text: string }>;
         /** Errors and warnings shown whose words could name the person's files or patch: counted, left out. */
@@ -244,8 +242,8 @@ const yes = (value: boolean) => (value ? 'yes' : 'no');
 const quoted = (name: string) => `“${name}”`;
 
 /**
- * Messages that name one of the person's files (logged through the console:
- * `libraryStore.ts`, `audioMetadata.ts`, `projectStore.ts`), the file's name
+ * Messages that name one of the person's files (`projectStore.ts` logs one;
+ * the others were the old library's scan, kept out all the same), the file's name
  * between the given text and the end. The name becomes `<a file>`, whatever
  * its extension or spaces.
  */
@@ -255,7 +253,7 @@ const FILE_MESSAGES: readonly RegExp[] = [
     /^(\[ProjectStore\] Blocked potentially unsafe audio file path: )([\s\S]+)()$/,
 ];
 
-/** The library's summary of a scan (`libraryStore.ts`): its count is kept, the files it lists are not. */
+/** The library's summary of a scan of the old app: its count is kept, the files it lists are not. */
 const FILE_SUMMARY = /^(\[Library\] \d+ files? failed to process:)[\s\S]*$/;
 
 /** A message with the person's file names out; `listed` when it listed files, so its fields go too. */
@@ -305,7 +303,7 @@ function systemLines(f: ReportFacts): string[] {
 
 function engineLines(f: ReportFacts): string[] {
     const e = f.engine;
-    if (e.status === null) return [`- Engine: the browser engine, ${e.health.state.toLowerCase()}${e.health.reason ? ` (${e.health.reason})` : ''}`];
+    if (e.status === null) return ['- Engine: the browser engine'];
     const lines = [e.status === 'not connected' ? '- Engine: the core, not connected' : `- Engine: the core, protocol ${e.protocol}, ${e.status}${e.detail ? ` (${f.homeUnknown ? UNREAD : e.detail})` : ''}`];
     const d = e.desktop;
     if (d) {
@@ -464,10 +462,6 @@ function errorLines(f: ReportFacts): string[] {
     const lines: string[] = [];
     const d = f.engine.desktop;
     if (d && (d.state === 'restarting' || d.state === 'gave-up')) lines.push(`- Engine ${d.state === 'gave-up' ? 'gave up' : 'restarting'}: ${f.homeUnknown ? `(reason ${UNREAD})` : d.reason}`);
-    if (f.engine.status === null && (f.engine.health.state === 'DEAD' || f.engine.health.state === 'DEGRADED')) {
-        lines.push(`- Engine ${f.engine.health.state.toLowerCase()}: ${f.engine.health.reason || 'no reason given'}`);
-    }
-    for (const fault of f.errors.pluginFaults) lines.push(`- Plugin ${quoted(fault.pluginName)}: ${fault.kind} ×${fault.count}`);
     for (const toast of f.errors.toasts) lines.push(`- Shown (${toast.type}): ${toast.text}`);
     if (f.errors.toastsLeftOut) lines.push(`- ${f.errors.toastsLeftOut} more ${f.errors.toastsLeftOut === 1 ? 'error' : 'errors'} shown, left out: their words can name your files`);
     if (f.homeUnknown) {

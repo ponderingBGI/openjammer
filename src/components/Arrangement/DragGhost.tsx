@@ -1,10 +1,8 @@
-import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
+import { useEffect, useLayoutEffect, useRef, type CSSProperties } from 'react';
 import type { Arrangement } from '../../song/types';
 import { WaveformCanvas } from '@openjammer/oj-ui';
 import { useEditingContextStore } from '../../store/editingContextStore';
 import { useArrangementStore } from '../../store/arrangementStore';
-import { getWaveform } from '../../store/libraryStore';
-import { base64ToPeaks } from '../../utils/audioMetadata';
 import { formatBarBeat, timebase, type Timebase } from '../../song/time';
 import { initialPitchRange } from '../../store/trackLaneViewStore';
 import { paintClipCanvas } from './clipPaint';
@@ -63,24 +61,8 @@ export function DragGhostLayer({ bounds }: { bounds?: FieldBounds }) {
     const arrangement = useArrangementStore((state) => state.arrangement);
     const canvasRef = useRef<HTMLCanvasElement>(null);
     const readoutRef = useRef<HTMLDivElement>(null);
-    const [peaks, setPeaks] = useState<Float32Array | null>(null);
 
     const located = locateClip(arrangement, preview?.clipId);
-
-    const source = located?.source;
-    useEffect(() => {
-        let live = true;
-        if (source?.kind === 'audio') {
-            void getWaveform(source.assetId).then((encoded) => {
-                if (!live || !encoded) return;
-                const legacy = base64ToPeaks(encoded);
-                const interleaved = new Float32Array(legacy.length * 2);
-                legacy.forEach((peak, index) => { interleaved[index * 2] = -Math.abs(peak); interleaved[index * 2 + 1] = Math.abs(peak); });
-                setPeaks(interleaved);
-            });
-        }
-        return () => { live = false; };
-    }, [source]);
 
     const width = preview?.width ?? 0;
     const height = preview?.height ?? 0;
@@ -138,7 +120,7 @@ export function DragGhostLayer({ bounds }: { bounds?: FieldBounds }) {
                 {located?.source?.kind === 'midi'
                     ? <canvas ref={canvasRef} className="arrangement-clip__canvas" />
                     : located?.source?.kind === 'audio'
-                        ? <WaveformCanvas peaks={peaks} width={preview.width} height={Math.max(1, preview.height - (showBody ? 18 : 0))} gain={located.clip.gain} className="arrangement-clip__waveform" label="" />
+                        ? <WaveformCanvas peaks={null} width={preview.width} height={Math.max(1, preview.height - (showBody ? 18 : 0))} gain={located.clip.gain} className="arrangement-clip__waveform" label="" />
                         : null}
             </div>
             <div
