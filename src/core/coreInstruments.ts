@@ -93,25 +93,8 @@ export function voiceRows(query: string): PickerGroup[] {
 /** The General MIDI instruments of the catalogue, in program order: the presets of bank 0. */
 export const GM_PROGRAMS: readonly InstrumentDefinition[] = INSTRUMENT_DEFINITIONS.filter((definition) => definition.id.startsWith('gm-'));
 
-/** The old app's own presets, by the General MIDI program nearest to each. */
-const OWN_PRESETS: Readonly<Record<string, number>> = {
-    'salamander-piano': 0,
-    'karplus-nylon': 24,
-    'karplus-acoustic': 25,
-    'karplus-electric': 27,
-    'karplus-harp': 46,
-};
-
 /** The bank General MIDI fonts keep their drum kits in. */
 export const DRUM_BANK = 128;
-
-/** The bank and preset of a SoundFont that a catalogue instrument is, or `null` for one with none. */
-export function presetOf(id: string): { bank: number; preset: number } | null {
-    const program = GM_PROGRAMS.findIndex((definition) => definition.id === id);
-    if (program >= 0) return { bank: 0, preset: program };
-    const own = OWN_PRESETS[id];
-    return own === undefined ? null : { bank: 0, preset: own };
-}
 
 const CATEGORY_LABELS: Readonly<Record<InstrumentCategory, string>> = {
     piano: 'Piano', strings: 'Strings', woodwinds: 'Woodwinds', brass: 'Brass', guitar: 'Guitar', bass: 'Bass', synth: 'Synth', percussion: 'Percussion', world: 'World',

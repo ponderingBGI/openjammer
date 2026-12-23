@@ -309,15 +309,6 @@ export function parseNote(words: readonly string[]): CoreNote | null {
     }
 }
 
-/** A `played` line: who played what. `node` is `midi:<n>` for a MIDI input of the computer. */
-export function parsePlayed(rest: string): { node: string; note: CoreNote } | null {
-    const words = rest.split(/\s+/).filter(Boolean);
-    const [node, ...more] = words;
-    if (!node) return null;
-    const note = parseNote(more);
-    return note ? { node, note } : null;
-}
-
 /** The note request for a key going down or up. Velocity is 0 to 1. */
 export function noteLine(node: string, note: CoreNote): string {
     const channel = note.channel ? ` channel=${note.channel}` : '';

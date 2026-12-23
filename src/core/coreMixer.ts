@@ -73,14 +73,6 @@ export function dbFromGain(gain: number): number {
     return Math.max(TRACK_GAIN_MIN_DB, Math.min(TRACK_GAIN_MAX_DB, db));
 }
 
-/** A track's strip as the patch has it: the output, the gain stage and the pan its node's mix outputs lead to. */
-export interface TrackStrip {
-    out: string | null;
-    pan: string | null;
-    /** The `audio.gain` its `level` drives: a strip on its own sound, before a shared bus. */
-    stage: string | null;
-}
-
 /**
  * The patch's wires read once, by where they come from, each in the patch's
  * order: what the meters ask of every track is looked up, not found by
@@ -120,21 +112,6 @@ function ledTo(patch: CoreDoc, wires: Wires, from: string, input: string, kind: 
 
 function stripOutputsIn(patch: CoreDoc, wires: Wires, node: string): string[] {
     return (wires.from.get(`${node}.gain`) ?? []).filter(([target, port]) => port === 'volume' && patch.nodes.get(target)?.kind === STRIP_OUT_KIND).map(([target]) => target);
-}
-
-/** Every output the track node `node`'s gain leads to: a track whose own recorded sound has a strip beside its instrument's has two. */
-export function stripOutputs(patch: CoreDoc, node: string): string[] {
-    return stripOutputsIn(patch, readWires(patch), node);
-}
-
-/** The strip of the track node `node`: what its `gain` and `pan` lead to. */
-export function trackStrip(patch: CoreDoc, node: string): TrackStrip {
-    const wires = readWires(patch);
-    return {
-        out: ledTo(patch, wires, `${node}.gain`, 'volume', STRIP_OUT_KIND),
-        pan: ledTo(patch, wires, `${node}.pan`, 'pan', STRIP_PAN_KIND),
-        stage: ledTo(patch, wires, `${node}.level`, 'gain', STRIP_GAIN_KIND),
-    };
 }
 
 /** The sound outputs a track's sound starts from: the instrument its notes play, and its own recorded sound when that is wired. */
@@ -208,19 +185,7 @@ function startShared(patch: CoreDoc, node: string, start: string): boolean {
     return false;
 }
 
-
-
-/**
- * The `audio.out` a track's sound reaches first, following the wires that
- * carry sound from where it starts (its instrument, or its own sound). Null
- * when it reaches none.
- */
-export function soundOut(patch: CoreDoc, node: string, kinds?: ReadonlyMap<string, Kind>): string | null {
-    const wires = readWires(patch);
-    return soundOutFrom(patch, soundStarts(patch, node, wires), kinds, wires);
-}
-
-/** The `audio.out` the sound from `starts` reaches first (see {@link soundOut}). */
+/** The `audio.out` the sound from `starts` reaches first, following the wires that carry sound. Null when it reaches none. */
 function soundOutFrom(patch: CoreDoc, starts: readonly string[], kinds?: ReadonlyMap<string, Kind>, wires: Wires = readWires(patch)): string | null {
     const seen = new Set<string>();
     const queue = [...starts];
