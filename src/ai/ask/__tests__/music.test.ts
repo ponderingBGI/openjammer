@@ -52,6 +52,26 @@ describe('music lines', () => {
         expect(print(again.song, true)).toEqual(lines);
     });
 
+    it('tell bars that come again once, and each drum in a line of its own', () => {
+        const { song } = write('track beat -> drums\nnotes beat 1 x7 kick+hat:0.5 hat snare+hat hat kick+hat hat snare+hat openhat\nnotes beat 8 kick:1 snare snare:0.5 snare\ntrack low -> bass\nnotes low 1 x3 A1:3 C2:5 G1:4 G1');
+        expect(print(song)).toEqual([
+            'tempo 120',
+            'track beat -> drums',
+            'notes beat 1 x7 kick:0.5 -:1.5 kick:0.5 -:1.5',
+            'notes beat 8 kick',
+            'notes beat 1 x7 hat:0.5 hat hat hat hat hat hat -',
+            'notes beat 1 x7 - snare:0.5 -:1.5 snare:0.5 -',
+            'notes beat 8.2 snare snare:0.5 snare',
+            'notes beat 1 x7 -:3.5 openhat:0.5',
+            'track low -> bass',
+            'notes low 1 x3 A1:3 C2:5 G1:4 G1',
+        ]);
+    });
+
+    it('read a loudness or a length that stands apart from its note', () => {
+        expect(parseMusic('notes a 1 x2 C4+E4:2 !80 D4 :1')).toMatchObject({ times: 2, struck: [{ keys: [60, 64], beats: 2, vel: 80 }, { keys: [62], beats: 1 }] });
+    });
+
     it('go into the clip that is there, and make one only for the bars that have none', () => {
         const first = write('track beat -> drums\nnotes beat 1 kick kick kick kick');
         const { song } = write('notes beat 1 -:3 snare\nnotes beat 2 crash:4', first.song);
@@ -78,6 +98,13 @@ describe('music lines', () => {
         expect(ticks.filter((tick) => tick % 960 === 0)).toHaveLength(16);
     });
 
+    it('say what the song does then', () => {
+        const { song, then, click } = write('track take -> bass\nclick on\nrecord take 2');
+        expect([then, click]).toEqual([{ record: 'take', countIn: 2 }, true]);
+        expect(write('play 3', song).then).toEqual({ play: true, from: 7680 });
+        expect(write('stop\nclick off', song)).toMatchObject({ then: { play: false }, click: false });
+    });
+
     it('leave the patch its lines, but take away a track of the song', () => {
         const { song } = write('track beat -> drums');
         expect(splitMusic('# a comment\nnode drums audio.drums\ndel beat\ndel osc\nset osc.freq 3', song)).toEqual({ ops: [{ op: 'del', track: 'beat' }], rest: 'node drums audio.drums\ndel osc\nset osc.freq 3' });
@@ -91,6 +118,8 @@ describe('music lines', () => {
         ['track a -> drums\nnotes a 0 kick', 'a line is one of'],
         ['track a -> drums\nnotes a 1 C4:0', 'its length in beats is over 0'],
         ['track a -> drums\nnotes a 1 C4!200', '1 to 127'],
+        ['click on', 'the click needs a song'],
+        ['record take', 'there is no track take'],
         ['tempo fast', 'beats a minute'],
         ['loop 4 2', 'a line is one of'],
         ['track a -> drums\nnotes a 1 x9999 kick kick kick kick', 'more than 4000 notes'],

@@ -293,7 +293,7 @@ describe.skipIf(!OJ)('the agent\'s tools on a served patch', () => {
         const told = (await tool('look', { what: 'patch' })).text.split('\n');
         expect(told).toEqual(expect.arrayContaining(['node drums audio.drums', 'wire drums.audio -> box.audio', 'track beat -> drums', 'loop 1 2']));
         expect(told.filter((line) => /^node (beat|.*(pan|gain))/.test(line))).toEqual([]);
-        expect(told.find((line) => line.startsWith('notes beat 1 '))).toContain('kick+hat:0.5');
+        expect(told).toContain('notes beat 1 x2 kick:0.5 -:1.5 kick:0.5 -:1.5');
 
         // An effect goes between the drums and the speaker the agent sees, whatever is backstage there.
         expect((await edit('node dirt audio.distortion', 'wire drums.audio -> dirt.audio', 'wire dirt.audio -> box.audio')).ok).toBe(true);
@@ -302,6 +302,19 @@ describe.skipIf(!OJ)('the agent\'s tools on a served patch', () => {
         expect((await edit('del beat', 'del drums', 'del dirt', 'del box')).ok).toBe(true);
         await until('the track gone', () => !patchNow().nodes.has('beat'));
         expect((await tool('look', { what: 'patch' })).text).not.toMatch(/beat|drums/);
+        await binding.idle();
+    }, 30_000);
+
+    it('records what is played on an instrument, and leaves nothing on the canvas once the track goes', async () => {
+        expect((await edit('click on')).text).toContain('the click needs a song');
+        const made = await edit('node rec_keys keys.in', 'node pluck audio.pluck', 'node box audio.out', 'wire rec_keys.notes -> pluck.notes', 'wire pluck.audio -> box.audio', 'track take -> pluck', 'click on', 'record take');
+        expect(made).toMatchObject({ ok: true, changed: true });
+        expect(useArrangementStore.getState()).toMatchObject({ isRecording: true, clickEnabled: true, armedTrackIds: ['take'] });
+        await until('the armed track in the patch', () => patchNow().nodes.get('take')?.sets.get('arm') === '1');
+        expect((await edit('stop', 'click off')).ok).toBe(true);
+        await until('the recording stopped', () => !useArrangementStore.getState().isRecording);
+        expect((await edit('del take', 'del rec_keys', 'del pluck', 'del box')).ok).toBe(true);
+        await until('the track gone', () => !patchNow().nodes.has('take'));
         await binding.idle();
     }, 30_000);
 

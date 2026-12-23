@@ -14,7 +14,7 @@
  */
 
 import type { Position } from '../../engine/types';
-import { deleteLines, emptyOverlay, freeName, moveLines, nodeSize, type CoreModel } from '../../core/projection';
+import { deleteLines, emptyOverlay, freeName, moveLines, restingSize, type CoreModel } from '../../core/projection';
 import { afterStrip, backstage, stripsAfter, throughCables, throughTrack } from '../../core/backstage';
 import { VOICE_FAMILIES } from '../../core/liveFaces';
 import { BELOW, freePlace, type CardBox, type CardSize } from '../../utils/spawnPlacement';
@@ -266,12 +266,12 @@ function placeNew(model: CoreModel, after: CoreDoc, added: readonly string[], pl
         const at = model.patch.nodes.has(id) ? place.placeOf(id) : undefined;
         if (!at) continue;
         const same = model.patch.nodes.get(id)!.kind === kind;
-        boxes.set(id, { ...at, ...((same && place.sizeOf?.(id)) || nodeSize(model, kind, id)) });
+        boxes.set(id, { ...at, ...((same && place.sizeOf?.(id)) || restingSize(model, kind, id)) });
         if (!same) grown.push(id);
     }
     for (const id of grown) {
         const box = boxes.get(id)!;
-        const was = place.sizeOf?.(id) ?? nodeSize(model, model.patch.nodes.get(id)!.kind, id);
+        const was = place.sizeOf?.(id) ?? restingSize(model, model.patch.nodes.get(id)!.kind, id);
         const lies = [...boxes].filter(([other, one]) => other !== id && overlap(one, box));
         const [below, aside] = [lies.filter(([, { y }]) => y >= box.y + was.height), lies.filter(([, { y }]) => y < box.y + was.height)];
         const moves = [
@@ -290,7 +290,7 @@ function placeNew(model: CoreModel, after: CoreDoc, added: readonly string[], pl
     const under = Math.max(0, ...[...boxes.values()].map((box) => box.y + box.height + BELOW));
     const start = place.at ?? { x: Math.min(40, ...[...boxes.values()].map((box) => box.x)), y: boxes.size ? under : 40 };
     for (const group of groupsOf(added, joins)) {
-        const { spots, size } = layOut(group, joins, new Map(group.map((id) => [id, nodeSize(model, after.nodes.get(id)!.kind)])));
+        const { spots, size } = layOut(group, joins, new Map(group.map((id) => [id, restingSize(model, after.nodes.get(id)!.kind)])));
         // The place of the whole group that puts one of its nodes beside one that is there.
         const beside = (inside: string, x: number, y: number) => ({ x: x - spots.get(inside)!.x, y: y - spots.get(inside)!.y });
         const heard = joins.flatMap(({ from, to }) => (spots.has(to) && boxes.has(from) ? [{ to, box: boxes.get(from)! }] : []));
@@ -304,7 +304,9 @@ function placeNew(model: CoreModel, after: CoreDoc, added: readonly string[], pl
         // In the middle of a wire that goes to the right.
         const between = heard.length > 0 && fed.length > 0 && before < next;
         if (between) {
-            for (const [id, box] of push(boxes, fed.map(({ to }) => to), 'x', before + BESIDE + size.width + BESIDE - next)) {
+            // What of the group stands between the two; the rest of it may lie elsewhere.
+            const wide = Math.max(...fed.map(({ from }) => spots.get(from)!.x + spots.get(from)!.width)) - Math.min(...heard.map(({ to }) => spots.get(to)!.x));
+            for (const [id, box] of push(boxes, fed.map(({ to }) => to), 'x', before + BESIDE + wide + BESIDE - next)) {
                 boxes.set(id, box);
                 (placed.has(id) ? placed : pushed).set(id, box);
             }
