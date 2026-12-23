@@ -97,6 +97,15 @@
     max-width: 60ch;
 }
 
+/* A cable turns it: the track wears the cable's grey, as a dial's tick does. */
+.oj-toggle.is-driven {
+    cursor: default;
+}
+
+.oj-toggle.is-driven.is-checked .oj-toggle__track {
+    background: var(--control-connection);
+}
+
 .oj-toggle.is-disabled {
     cursor: not-allowed;
     opacity: 0.45;

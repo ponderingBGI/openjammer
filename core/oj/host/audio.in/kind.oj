@@ -1,5 +1,5 @@
 kind audio.in
-in  channel value default=1 min=1 max=64
+in  channel value default=1 min=1 max=64 step=1
 out audio   stream
 out stereo  stream formats=2
 out peak    value

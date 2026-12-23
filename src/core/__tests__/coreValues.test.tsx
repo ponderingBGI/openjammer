@@ -158,15 +158,45 @@ describe('CoreOutputs', () => {
             session.say('lfo.text', '"hi there"');
             frame.run();
         });
-        expect(screen.getByLabelText('lfo value').textContent).toBe('0.123');
+        expect(screen.getByLabelText('lfo value').textContent).toBe('0.12');
         expect(screen.getByLabelText('lfo text').textContent).toBe('hi there');
         expect(session.asked).toEqual(['watch lfo.value', 'watch lfo.text']);
+        // A text with nothing in it has no row.
+        act(() => {
+            session.say('lfo.text', '""');
+            frame.run();
+        });
+        expect(screen.queryByLabelText('lfo text')).toBeNull();
+    });
+
+    it('says what is missing in a sentence, only while nothing is made, and never how far a job is', () => {
+        const session = new FakeSession();
+        const frame = frames();
+        useCoreRuntime.setState({ hub: hubOf(session, frame.schedule) });
+        const job: KindPort[] = [
+            { name: 'mask', flow: 'value', type: 'model.mask' },
+            { name: 'said', flow: 'value', type: 'text' },
+            ...['busy', 'progress'].map((name): KindPort => ({ name, flow: 'value', type: 'number' })),
+        ];
+        render(<CoreOutputs nodeId="m" outputs={job} />);
+        const say = (made: string, said: string) => act(() => {
+            session.say('m.mask', made);
+            session.say('m.said', said);
+            frame.run();
+        });
+        say('picture 0x0', '"connect a picture"');
+        expect(screen.getByText('Connect a picture')).toBeTruthy();
+        expect(document.body.textContent).not.toMatch(/busy|progress/i);
+        say('picture 64x64', '"64 by 64"');
+        expect(screen.queryByLabelText('m said')).toBeNull();
     });
 
     it('reads numbers the way a person does', () => {
         const number = ports[0]!;
-        expect(readout(number, '1234.5678')).toBe('1230');
-        expect(readout(number, '0.0001')).toBe('1.00e-4');
+        expect(readout(number, '1234.5678')).toBe('1235');
+        expect(readout(number, '0.0001')).toBe('0');
+        expect(readout({ ...number, unit: 's' }, '2.345')).toBe('2.35 s');
+        expect(readout({ ...number, choices: ['off', 'on'] }, '1')).toBe('On');
         expect(readout(number, undefined)).toBe('–');
         // A recorder's take is bytes: its size is what shows.
         const take = { name: 'take', flow: 'value', type: 'bytes' } as const;

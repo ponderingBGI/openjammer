@@ -32,7 +32,8 @@ for (const [width, height] of [[1440, 900], [1280, 720]] as const) {
             await expect(socket(page, 'synth', port)).toHaveCount(1);
             await expect(socket(page, 'synth', port)).toBeVisible();
         }
-        await expect(card(page, 'synth').getByRole('slider')).toHaveCount(6);
+        await expect(card(page, 'synth').getByRole('slider')).toHaveCount(5);
+        await expect(card(page, 'synth').getByRole('checkbox', { name: 'Sustain' })).toHaveCount(1);
     });
 }
 
@@ -58,4 +59,49 @@ test('a cable let go on a dial turns it, and pulled from there only that one com
     // The rope into the synth goes in at its notes, as before.
     await expect(socket(page, 'synth', 'release')).toHaveAttribute('data-goes-in', 'notes');
     expect(await wire(page, 'synth.notes')).toBe('keys.notes');
+});
+
+test('an opened card pushes the ones beside it out of its way, and they come back', async ({ page }) => {
+    // Room for all of them above the timeline.
+    await page.setViewportSize({ width: 1440, height: 1400 });
+    await page.goto('/?core=web');
+    await expect(card(page, 'synth')).toBeVisible({ timeout: 30_000 });
+    await page.evaluate(() => (window as unknown as { __ojCore: { session: { edit(lines: string[]): Promise<unknown> } } }).__ojCore.session.edit([
+        'node room audio.reverb', 'node echo audio.delay',
+        'layout node room place x=300 y=250', 'layout node echo place x=320 y=470',
+    ]));
+    const box = async (id: string) => (await card(page, id).locator('.oj-node').first().boundingBox())!;
+    // In the canvas's own pixels: it steps back for a card that is taller than the room there is.
+    const under = (over: string, below: string) => page.evaluate(([over, below]) => {
+        const [a, b] = [over, below].map((id) => document.querySelector<HTMLElement>(`[data-canvas-node-root="${id}"] .oj-node`)!);
+        return (b!.getBoundingClientRect().top - a!.getBoundingClientRect().bottom) * a!.offsetWidth / a!.getBoundingClientRect().width;
+    }, [over, below] as const);
+    const placeOf = (id: string) => page.evaluate((id) => (window as unknown as { __ojCore: { session: { patch: { layout: { get(id: string): unknown } } } } }).__ojCore.session.patch.layout?.get?.(id), id);
+    await expect(card(page, 'echo')).toBeVisible();
+    const [atRest, behind] = [await under('synth', 'room'), await under('room', 'echo')];
+    const place = await placeOf('room');
+    const { height } = await box('room');
+
+    await openCard(page, 'synth');
+    await expect.poll(() => under('synth', 'room')).toBeCloseTo(atRest, 0);
+    await expect.poll(() => under('room', 'echo')).toBeCloseTo(behind, 0);
+    expect(await placeOf('room')).toEqual(place);
+
+    // Pressed, it stays under the pointer, though the other card closes; carried, it is where the hand is.
+    const held = await box('room');
+    await page.mouse.move(held.x + 60, held.y + 16);
+    await page.mouse.down();
+    await expect(card(page, 'synth').locator('.oj-node').first()).not.toHaveClass(/is-open/);
+    await page.waitForTimeout(400);
+    expect((await box('room')).y).toBeCloseTo(held.y, 0);
+    await page.mouse.move(held.x + 100, held.y + 6, { steps: 5 });
+    await expect.poll(async () => (await box('room')).x).toBeCloseTo(held.x + 40, 0);
+    expect((await box('room')).y).toBeCloseTo(held.y - 10, 0);
+    // The one behind it is not in the hand, and goes home.
+    await page.mouse.up();
+    await expect.poll(() => under('synth', 'echo')).toBeCloseTo(atRest + behind + height, 0);
+
+    // Carrying it was one step.
+    await page.keyboard.press('ControlOrMeta+z');
+    await expect.poll(() => under('synth', 'room')).toBeCloseTo(atRest, 0);
 });

@@ -120,16 +120,15 @@ describe('generators, by their ports', () => {
 
     it('shows only the reference pictures as sockets until one is wired', () => {
         const comfy = KINDS.get('picture.comfyui')!;
-        const read = () => undefined;
         expect(generatorShowsInput(generatorOf(comfy)!, 'image')).toBe(true);
-        expect(inputShown(comfy.id, 'gen', 'image', read, comfy)).toBe(true);
-        expect(inputShown(comfy.id, 'gen', 'prompt', read, comfy)).toBe(false);
-        expect(inputShown(comfy.id, 'gen', 'steps', read, comfy)).toBe(false);
-        expect(inputShown(comfy.id, 'gen', 'image4', read, comfy)).toBe(true);
+        expect(inputShown(comfy.id, 'image', comfy)).toBe(true);
+        expect(inputShown(comfy.id, 'prompt', comfy)).toBe(false);
+        expect(inputShown(comfy.id, 'steps', comfy)).toBe(false);
+        expect(inputShown(comfy.id, 'image4', comfy)).toBe(true);
         expect(hiddenInputCount(comfy.id, [], comfy)).toBe(comfy.in.length - 4);
         expect(hiddenInputCount(comfy.id, ['prompt'], comfy)).toBe(comfy.in.length - 5);
         // A kind that is not a generator keeps showing every input.
-        expect(inputShown('picture.plasma', 'p', 'seed', read, KINDS.get('picture.plasma'))).toBe(true);
+        expect(inputShown('picture.plasma', 'seed', KINDS.get('picture.plasma'))).toBe(true);
     });
 
     it('lists the generators by family, and names each as a person knows it', () => {
@@ -163,7 +162,7 @@ describe('generators, by their ports', () => {
         expect(shapeOfText(String(codex.shape!.default))).toBe('square');
         expect(['square', 'wide', 'tall'].map(shapeOfText)).toEqual(['square', 'wide', 'tall']);
         // Only the four pictures show as sockets; the rest is on the card or under More.
-        expect(CODEX.in.filter((port) => inputShown(CODEX.id, 'gen', port.name, () => undefined, CODEX)).map((port) => port.name)).toEqual(['image', 'image2', 'image3', 'image4']);
+        expect(CODEX.in.filter((port) => inputShown(CODEX.id, port.name, CODEX)).map((port) => port.name)).toEqual(['image', 'image2', 'image3', 'image4']);
     });
     it('reads picture.banana as the engine gives it: the same contract as picture.codex', () => {
         const banana = generatorOf(BANANA)!;
@@ -174,7 +173,7 @@ describe('generators, by their ports', () => {
         expect(moreInputs(BANANA, banana).map((port) => port.name)).toEqual(['model', 'wait']);
         expect(categoryOf(BANANA)).toBe('picture');
         expect(shapeSize(banana, 'tall')).toBeNull();
-        expect(BANANA.in.filter((port) => inputShown(BANANA.id, 'gen', port.name, () => undefined, BANANA)).map((port) => port.name)).toEqual(['image', 'image2', 'image3', 'image4']);
+        expect(BANANA.in.filter((port) => inputShown(BANANA.id, port.name, BANANA)).map((port) => port.name)).toEqual(['image', 'image2', 'image3', 'image4']);
         expect(hiddenInputCount(BANANA.id, [], BANANA)).toBe(BANANA.in.length - 4);
     });
 });

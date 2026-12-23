@@ -68,29 +68,6 @@
     pointer-events: none;
 }
 
-.sound-picture__modes {
-    display: flex;
-    align-items: center;
-    gap: var(--space-sm);
-}
-.sound-picture__modes .oj-seg {
-    display: flex;
-    flex: 1;
-    min-width: 0;
-}
-.sound-picture__modes .oj-seg__btn {
-    flex: 1;
-    min-width: 0;
-    padding-inline: 0;
-}
-.sound-picture__modes path {
-    fill: none;
-    stroke: currentColor;
-    stroke-width: 1.6;
-    stroke-linecap: round;
-}
-.sound-picture__modes svg { display: block; }
-
 @media (prefers-reduced-motion: reduce) {
     .sound-picture__bead circle { transition: none; }
 }

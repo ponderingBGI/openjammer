@@ -71,6 +71,24 @@ fn a_wire_or_a_set_wins_and_without_the_kind_nothing_follows() {
 }
 
 #[test]
+fn an_input_follows_nothing_while_the_one_in_its_place_is_wired() {
+    let mut kinds = kinds();
+    let steps =
+        "kind steps\nin step event trigger\nin tempo value from=clock.beats.tempo unless=step";
+    let steps = parse_kind(steps).unwrap();
+    kinds.insert(steps.id.clone(), steps);
+    let lone = "node s steps\nnode clock clock.beats\nnode p pulse";
+    let program = compile(&Patch::parse(lone).unwrap(), &kinds).unwrap();
+    assert_eq!(reads(&program, "s", 1), writes(&program, "clock", 1));
+    let wired = format!("{lone}\nwire p.tick -> s.step");
+    let program = compile(&Patch::parse(&wired).unwrap(), &kinds).unwrap();
+    assert_ne!(reads(&program, "s", 1), writes(&program, "clock", 1));
+    // Nothing is left to choose between two clocks then.
+    let two = format!("{wired}\nnode other clock.beats");
+    assert!(compile(&Patch::parse(&two).unwrap(), &kinds).is_ok());
+}
+
+#[test]
 fn two_nodes_of_the_kind_must_be_chosen_between() {
     let kinds = kinds();
     let two = "node a follower\nnode c1 clock.beats\nnode c2 clock.beats";
@@ -92,6 +110,8 @@ fn a_manifest_says_from_on_an_input_only() {
         ("kind k\nout x value from=a.b.c", "from=<kind>.<output>"),
         ("kind k\nin x value from=nodot", "from=<kind>.<output>"),
         ("kind k\nin x value from=a.b.c from=a.b.d", "said once"),
+        ("kind k\nin x value unless=y\nin y value", "beside from="),
+        ("kind k\nin x value from=a.b.c unless=y", "names no input"),
     ] {
         let errors = parse_kind(text).unwrap_err();
         assert!(errors[0].to_string().contains(says), "{text}: {:?}", errors);
