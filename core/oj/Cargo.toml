@@ -29,7 +29,7 @@ wasmtime = { version = "52", default-features = false, features = ["cranelift", 
 # Writes the modules `oj` compiles itself from a kind's `kind.sig`
 # (`sig.rs`): an encoder only, already in the tree through wasmtime.
 # Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT.
-wasm-encoder = { version = "0.263", default-features = false, features = ["std"] }
+wasm-encoder = { version = "0.264", default-features = false, features = ["std"] }
 # The ring between the engine thread and the sound card's callback: one
 # writer, one reader, no locks and no allocation once made.
 rtrb = "0.4.1"
@@ -62,7 +62,7 @@ midir = { version = "0.11.2", optional = true }
 rustix = { version = "1.1.6", default-features = false, features = ["std", "process", "fs"] }
 # Ctrl-C and SIGTERM end `oj make` and `oj serve` cleanly, workers first,
 # instead of leaving them running. A safe flag set from the handler.
-signal-hook = { version = "0.3", default-features = false, features = ["iterator"] }
+signal-hook = { version = "0.4", default-features = false, features = ["iterator"] }
 
 [features]
 default = []
