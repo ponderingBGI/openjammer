@@ -55,7 +55,7 @@
 //! When standard input closes, the engine has gone, and so does this.
 
 use oj_hosting::{HostedEvent, HostedPlugin, MainSide, ParamGesture, PluginDescriptor};
-use oj_wire::{kind, Region};
+use oj_wire::{first, kind, Region};
 use std::collections::HashMap;
 use std::io::{BufRead, Read, Write};
 use std::path::Path;
@@ -264,6 +264,8 @@ fn run(
     let mut ins = vec![vec![0.0f32; block]; shape.ins as usize];
     let mut outs = vec![vec![0.0f32; block]; shape.outs as usize];
     let (n_ins, n_outs) = (ins.len(), outs.len());
+    // The engine waits for each block of this thread.
+    first::come_first(first::Carries::Blocks);
     // A new region starts at block 0: the engine may post the first block
     // before this thread looks.
     let mut last = 0;
@@ -396,6 +398,7 @@ fn read_requests(to: Sender<Request>) {
 /// do the main-thread work of the plugins: their timers, their descriptors,
 /// their callbacks, and telling the engine what their editors did.
 fn serve() -> i32 {
+    first::start();
     let regions: Arc<Mutex<Vec<Arc<Region>>>> = Arc::default();
     // The engine tells a hung host from a busy one by this beat.
     let beating = Arc::clone(&regions);

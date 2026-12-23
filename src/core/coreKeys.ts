@@ -20,9 +20,9 @@
  *   semitone a key, each note sent with its row so the engine gives it on that
  *   row's output too. Only its rows sound (`keysModes.rowsOf`). The numbers are
  *   not notes there, so they change the mode, as they did.
- * - **The pedal.** While a number is on, Space is the sustain pedal
- *   (controller 64, the node's `sustain` output), as in the old app; else it is
- *   the transport's.
+ * - **The pedal.** Played as rows, Space is the sustain pedal (controller 64,
+ *   the node's `sustain` output): the card shows it as a key. Else Space
+ *   plays and stops the song, as everywhere.
  * - **Nothing is left sounding.** Every key this page holds is let go when the
  *   page loses the keyboard, is hidden or closed, or stops playing that node.
  *   (The engine lets a closed page's keys go too.)
@@ -301,14 +301,14 @@ export function installCoreKeys(
         }
         const node = modeNode();
         if (!node) return;
-        // While it is on Space is the pedal, as in the old app; else the transport's.
-        if (event.code === 'Space' && !event.shiftKey) {
+        const rows = useCoreKeys.getState().rows.get(node) ?? '';
+        const asRows = rows !== '';
+        // The rows have a pedal on the card; else Space is the transport's.
+        if (asRows && event.code === 'Space' && !event.shiftKey) {
             take();
             if (!event.repeat) pressPedal(node);
             return;
         }
-        const rows = useCoreKeys.getState().rows.get(node) ?? '';
-        const asRows = rows !== '';
         // The numbers that are not notes: 1 is mode 1 again; 4 and 8 lie
         // between black keys, so a slip there changes nothing. Played as
         // rows, no number is a note, and each picks its mode, as it did.
