@@ -52,7 +52,7 @@ import { restSockets } from '../../core/restSockets';
 import { useCoreRuntime } from '../../core/coreRuntime';
 import { coreParts } from '../../core/coreParts';
 import { useCoreWritten } from '../../core/coreWritten';
-import { useInputShown } from '../../core/shownInputs';
+import { inputShown } from '../../core/shownInputs';
 import { SocketContext } from './sockets';
 import { generatorOf, JOB_OUTPUTS } from '../../core/corePictures';
 
@@ -152,7 +152,7 @@ export const NodeWrapper = memo(function NodeWrapper({ node }: NodeWrapperProps)
     const deviceName = device?.name;
     const drawnOutputs = useMemo(() => new Set(device ? outputsOf(device.controls, new Map()).flat() : []), [device]);
     // Inputs a kind shows only while they are of use (a looper's mute of a layer it has), or wired where its card sets them.
-    const inputOfUse = useInputShown(coreKind?.id, node.id, coreKind);
+    const inputOfUse = useCallback((input: string) => inputShown(coreKind?.id, input, coreKind), [coreKind]);
 
     // Check if this node is being hovered while connections are active
     const isHoveredWithConnections = isConnecting && hoverTarget?.nodeId === node.id;

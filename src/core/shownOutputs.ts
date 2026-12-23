@@ -11,6 +11,8 @@ import { ROW_OUTPUTS } from './keysModes';
  */
 export const OUTPUTS_WHEN_WIRED: Readonly<Record<string, readonly string[]>> = {
     'keys.in': ROW_OUTPUTS,
+    // The ring shows them.
+    'audio.looper': ['state', 'layers', 'position', 'loop'],
 };
 
 /** Whether an output of a kind shows on the card with no wire on it and none being dragged. */

@@ -17,6 +17,9 @@ import { docFromLines, type Kind } from '../protocol';
 import shipped from './fixtures/kinds.json';
 
 const KINDS = new Map((shipped as Kind[]).map((kind) => [kind.id, kind]));
+/** A kind somebody made: many triggers, and no panel of its own. */
+const PLAIN = 'test.triggers';
+KINDS.set(PLAIN, { ...KINDS.get('audio.looper')!, id: PLAIN });
 const PATCH = [
     'node lfo ctl.lfo rate=0.5',
     'node sweep ctl.scale low=200 high=2400',
@@ -27,7 +30,7 @@ const PATCH = [
     `node sp audio.sampler zone1=blob:${'b'.repeat(64)}:piano.wav`,
     'node v audio.voice family=8',
     'node clock ctl.transport',
-    'node loop audio.looper',
+    `node loop ${PLAIN}`,
     'node p ctl.pulse',
     'wire p.tick -> loop.stop',
     `node smp audio.sample sample=blob:${'c'.repeat(64)}:kick.wav`,
@@ -87,7 +90,7 @@ describe('CoreFace', () => {
     it('gives each trigger input a button that fires it, beside a wire, and none to an input that follows the transport', async () => {
         face('loop');
         const triggers = screen.getByRole('group', { name: 'loop triggers' });
-        expect(within(triggers).getAllByRole('button').map((b) => b.textContent)).toEqual(['record', 'play', 'stop', 'pause', 'clear', 'undo']);
+        expect(within(triggers).getAllByRole('button').map((b) => b.textContent)).toEqual(['press', 'record', 'play', 'stop', 'pause', 'clear', 'undo']);
         expect(screen.queryByRole('button', { name: 'loop: fire beat' })).toBeNull();
         fireEvent.click(screen.getByRole('button', { name: 'loop: fire record' }));
         expect(fire).toHaveBeenCalledWith('loop.record', undefined);

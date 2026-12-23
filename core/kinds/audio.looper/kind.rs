@@ -199,6 +199,19 @@ impl State {
         }
     }
 
+    /// The one pedal: whatever a player means next.
+    fn press(&mut self, timed: bool, channels: usize) {
+        if self.pausing != 0 || self.keeping != 0 || self.mode == PAUSED {
+            self.go_on();
+            return;
+        }
+        match self.mode {
+            IDLE | PLAYING => self.record(timed, channels),
+            STOPPED => self.play(timed),
+            _ => self.stop(timed),
+        }
+    }
+
     fn undo(&mut self) {
         match self.mode {
             ARMED | RECORDING => self.clear(),
@@ -248,8 +261,10 @@ pub fn process(state: &mut State, p: &Ports) {
     }
     // The ports a trigger can come on, in the order that triggers on one
     // frame act in.
-    let ports = [IN_CLEAR, IN_UNDO, IN_STOP, IN_PAUSE, IN_PLAY, IN_RECORD];
-    let mut next = [0usize; 6];
+    let ports = [
+        IN_CLEAR, IN_UNDO, IN_STOP, IN_PAUSE, IN_PLAY, IN_PRESS, IN_RECORD,
+    ];
+    let mut next = [0usize; 7];
     let mut next_beat = 0;
     let beats = p.events(IN_BEAT);
     for frame in 0..p.frames {
@@ -262,6 +277,7 @@ pub fn process(state: &mut State, p: &Ports) {
                     IN_CLEAR => state.clear(),
                     IN_PAUSE => state.pause(),
                     IN_PLAY => state.play(timed),
+                    IN_PRESS => state.press(timed, ins),
                     _ => {
                         state.go_on();
                         match *port {

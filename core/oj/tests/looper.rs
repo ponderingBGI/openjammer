@@ -269,6 +269,39 @@ fn a_first_take_is_as_long_as_it_was_played_and_stop_and_play_stop_and_restart_i
 }
 
 #[test]
+fn one_pedal_records_closes_lays_over_and_plays_what_was_stopped() {
+    let scratch = Scratch::new("press");
+    let x = noise(RATE);
+    let mut p = Playing::new(
+        &scratch,
+        &patch(
+            "wet=1 dry=0",
+            &[("press", "t1=0.1 t2=0.2 t3=0.4 t4=0.5"), ("stop", "t1=0.6")],
+        ),
+        x.clone(),
+    );
+    p.until(0.15);
+    assert_eq!(p.value("state"), 2.0, "the first press records");
+    p.until(0.3);
+    assert_eq!(p.value("state"), 3.0, "the second closes the loop");
+    let first = &x[at(0.1)..at(0.2)];
+    same(p.heard(0.2, 0.3), first, "the take");
+    p.until(0.45);
+    assert_eq!(p.value("state"), 4.0, "the third lays a layer over it");
+    p.until(0.7);
+    assert_eq!(p.value("layers"), 2.0, "the fourth keeps the layer");
+    let both = sum(first, &x[at(0.4)..at(0.5)]);
+    same(p.heard(0.5, 0.6), &both, "both layers");
+    assert_eq!(p.value("state"), 5.0, "stopped");
+    // The same pedal plays it again, and records nothing over it.
+    p.edit(&patch("wet=1 dry=0", &[("press", "t1=0.8")]));
+    p.until(1.0);
+    assert_eq!(p.value("state"), 3.0);
+    assert_eq!(p.value("layers"), 2.0);
+    same(p.heard(0.8, 0.9), &both, "played again");
+}
+
+#[test]
 fn a_layer_records_from_where_the_loop_is_and_keeps_what_it_has_when_stopped() {
     let scratch = Scratch::new("where");
     let x = noise(RATE);

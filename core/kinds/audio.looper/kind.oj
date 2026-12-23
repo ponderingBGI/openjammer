@@ -1,5 +1,6 @@
 kind audio.looper
 in  audio    stream formats=1,2
+in  press    event trigger
 in  record   event trigger
 in  play     event trigger
 in  stop     event trigger

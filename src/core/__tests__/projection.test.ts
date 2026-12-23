@@ -179,14 +179,15 @@ describe('the face table', () => {
     });
 
     it('offers a button for each trigger input that follows nothing, and sends a transport\'s seek to the start', () => {
-        expect(triggerInputs(KINDS.get('audio.looper')!).map((p) => p.name)).toEqual(['record', 'play', 'stop', 'pause', 'clear', 'undo']);
+        // A looper's ring draws its own; the same kind under an id with no panel has a button for each.
+        const looper = { ...KINDS.get('audio.looper')!, id: 'test.triggers' };
+        expect(triggerInputs(looper).map((p) => p.name)).toEqual(['press', 'record', 'play', 'stop', 'pause', 'clear', 'undo']);
         expect(triggerInputs(KINDS.get('ctl.transport')!).map((p) => p.name)).toEqual(['play', 'pause', 'stop', 'seek']);
         expect(triggerInputs(KINDS.get('audio.click')!)).toEqual([]);
         expect(triggerValue('ctl.transport', 'seek')).toBe(0);
         expect(triggerValue('ctl.transport', 'play')).toBeUndefined();
         expect(triggerValue('audio.looper', 'record')).toBeUndefined();
         // The card makes room for them.
-        const looper = KINDS.get('audio.looper')!;
         const without = { ...looper, in: looper.in.filter((p) => p.flow !== 'event') };
         expect(genericDefinition(looper).dimensions!.height).toBeGreaterThan(genericDefinition(without).dimensions!.height);
     });

@@ -605,6 +605,11 @@
         ]
       },
       {
+        "name": "press",
+        "flow": "event",
+        "type": "trigger"
+      },
+      {
         "name": "record",
         "flow": "event",
         "type": "trigger"

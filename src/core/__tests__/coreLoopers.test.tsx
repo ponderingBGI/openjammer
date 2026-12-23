@@ -1,10 +1,10 @@
 /**
- * A looper on the core: its face lists its layers, each with a mute that is
- * an edit of its `mute<n>` input, and "Pause loopers" fires `pause` on every
+ * A looper on the core: its face has a ring for each layer, a press on which is
+ * an edit of its `mute<n>` input, and one pedal, and "Pause loopers" fires `pause` on every
  * looper and `play` on the ones held.
  */
 
-import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { CoreFace } from '../../components/Nodes/CoreFace';
 import { CoreLivePanel } from '../../components/Nodes/CoreLiveFaces';
@@ -91,99 +91,81 @@ afterEach(() => {
 describe('the looper face on the core', () => {
     const model = modelOf(['node loop audio.looper mute2=1', 'node pad ctl.lfo', 'node wired audio.looper', 'wire pad.value -> wired.mute1']);
     const nodes = projectGraph(model, emptyOverlay()).nodes;
+    const layers = () => screen.queryAllByRole('button', { name: /^Layer/ }).map((ring) => ring.getAttribute('aria-label'));
 
-    it('lists each recorded layer with a mute, and a mute is an edit of its input', () => {
+    it('has a ring for each layer, and a press on it is an edit of its mute', () => {
         attach(model);
         render(<CoreLivePanel kind="audio.looper" node={nodes.get('loop')!} />);
-        expect(screen.queryByRole('list', { name: 'loop layers' })).not.toBeNull();
+        expect(layers()).toEqual([]);
         tell({ 'loop.layers': '3', 'loop.state': '3' });
-        const rows = within(screen.getByRole('list', { name: 'loop layers' })).getAllByLabelText(/^Layer/);
-        expect(rows.map((row) => row.getAttribute('aria-label'))).toEqual(['Layer 1', 'Layer 2, muted', 'Layer 3']);
-        // The muted one is drawn muted: a tinted row, and its mute pressed.
-        expect(rows[1]!.classList.contains('is-muted')).toBe(true);
-        const unmute = screen.getByRole('button', { name: 'Unmute Layer 2' });
-        expect(unmute.getAttribute('aria-pressed')).toBe('true');
-        fireEvent.click(unmute);
+        expect(layers()).toEqual(['Layer 1', 'Layer 2, muted', 'Layer 3']);
+        fireEvent.click(screen.getByRole('button', { name: 'Layer 2, muted' }));
         expect(updateNodeData).toHaveBeenLastCalledWith('loop', { mute2: 0 });
-        fireEvent.click(screen.getByRole('button', { name: 'Mute Layer 3' }));
+        fireEvent.keyDown(screen.getByRole('button', { name: 'Layer 3' }), { key: 'Enter' });
         expect(updateNodeData).toHaveBeenLastCalledWith('loop', { mute3: 1 });
     });
 
-    it('silences every layer in one edit, and unmutes them all once all are muted', () => {
+    it('leaves a layer that a wire mutes to the wire', () => {
+        attach(model);
+        render(<CoreLivePanel kind="audio.looper" node={nodes.get('wired')!} />);
+        tell({ 'wired.layers': '1', 'wired.state': '3', 'pad.value': '1' });
+        fireEvent.click(screen.getByRole('button', { name: 'Layer 1, muted, by pad.value' }));
+        expect(updateNodeData).not.toHaveBeenCalled();
+        expect(screen.getByRole('button', { name: 'wired: Silence every layer' })).toBeDisabled();
+    });
+
+    it('silences every layer in one edit, and lets them all be heard again', () => {
         attach(model);
         const { rerender } = render(<CoreLivePanel kind="audio.looper" node={nodes.get('loop')!} />);
-        expect((screen.getByRole('button', { name: 'Silence every layer' }) as HTMLButtonElement).disabled).toBe(true);
+        expect(screen.getByRole('button', { name: 'loop: Silence every layer' })).toBeDisabled();
         tell({ 'loop.layers': '2' });
-        fireEvent.click(screen.getByRole('button', { name: 'Silence every layer' }));
-        expect(updateNodeData).toHaveBeenCalledTimes(1);
+        fireEvent.click(screen.getByRole('button', { name: 'loop: Silence every layer' }));
         expect(updateNodeData).toHaveBeenLastCalledWith('loop', { mute1: 1, mute2: 1 });
-        const all = projectGraph(modelOf(['node loop audio.looper mute1=1 mute2=1']), emptyOverlay()).nodes.get('loop')!;
-        rerender(<CoreLivePanel kind="audio.looper" node={all} />);
-        const unmute = screen.getByRole('button', { name: 'Unmute every layer' });
-        expect(unmute.getAttribute('aria-pressed')).toBe('true');
-        fireEvent.click(unmute);
+        rerender(<CoreLivePanel kind="audio.looper" node={projectGraph(modelOf(['node loop audio.looper mute1=1 mute2=1']), emptyOverlay()).nodes.get('loop')!} />);
+        fireEvent.click(screen.getByRole('button', { name: 'loop: Hear every layer' }));
         expect(updateNodeData).toHaveBeenLastCalledWith('loop', { mute1: 0, mute2: 0 });
     });
 
-    it('lists a muted number with no layer yet, as the take that comes next', () => {
+    it('fires the one pedal as the finger comes down, and says what it does next', () => {
         attach(model);
         render(<CoreLivePanel kind="audio.looper" node={nodes.get('loop')!} />);
-        tell({ 'loop.layers': '1' });
-        expect(screen.getByLabelText('Layer 2, muted, not recorded yet').textContent).toContain('next take');
+        const pedal = screen.getByRole('button', { name: 'loop: Record a loop' });
+        fireEvent.pointerDown(pedal, { button: 0 });
+        fireEvent.click(pedal, { detail: 1 });
+        expect(fire.mock.calls).toEqual([['loop.press']]);
+        for (const [state, says] of [['1', 'Waiting for the beat'], ['2', 'Close the loop'], ['3', 'Record a layer'], ['4', 'Keep it and play on'], ['5', 'Play the loop'], ['6', 'Play the loop']]) {
+            tell({ 'loop.state': state! });
+            expect(pedal.getAttribute('aria-label')).toBe(`loop: ${says}`);
+        }
     });
 
-    it('shows a mute a wire drives as what the wire brings, with no button to press', () => {
-        attach(model);
-        render(<CoreLivePanel kind="audio.looper" node={nodes.get('wired')!} />);
-        tell({ 'wired.layers': '1', 'pad.value': '1' });
-        const mute = screen.getByRole('button', { name: 'Unmute Layer 1' }) as HTMLButtonElement;
-        expect(mute.disabled).toBe(true);
-        expect(mute).toHaveAccessibleDescription('Muted by pad.value');
-        tell({ 'pad.value': '0' });
-        expect(screen.getByRole('button', { name: 'Mute Layer 1' })).toBeTruthy();
-        // Nothing of its own to silence: the one layer is the wire's.
-        expect((screen.getByRole('button', { name: 'Silence every layer no wire mutes' }) as HTMLButtonElement).disabled).toBe(true);
+    it('clears only when held', () => {
+        vi.useFakeTimers();
+        try {
+            attach(model);
+            render(<CoreLivePanel kind="audio.looper" node={nodes.get('loop')!} />);
+            tell({ 'loop.layers': '1', 'loop.state': '3' });
+            const clear = screen.getByRole('button', { name: 'loop: Hold to clear' });
+            fireEvent.pointerDown(clear, { button: 0 });
+            vi.advanceTimersByTime(300);
+            fireEvent.pointerUp(clear);
+            fireEvent.click(clear, { detail: 1 });
+            vi.advanceTimersByTime(1000);
+            expect(fire).not.toHaveBeenCalled();
+            fireEvent.pointerDown(clear, { button: 0 });
+            act(() => void vi.advanceTimersByTime(600));
+            expect(fire.mock.calls).toEqual([['loop.clear']]);
+        } finally {
+            vi.useRealTimers();
+        }
     });
 
-    it('gives each layer row the list item role', () => {
-        attach(model);
-        render(<CoreLivePanel kind="audio.looper" node={nodes.get('loop')!} />);
-        tell({ 'loop.layers': '2' });
-        const list = screen.getByRole('list', { name: 'loop layers' });
-        expect(within(list).getAllByRole('listitem').map((row) => row.getAttribute('aria-label'))).toEqual(['Layer 1', 'Layer 2, muted']);
-    });
-
-    it('says the bulk mute leaves a layer a wire mutes alone, only when there is one', () => {
-        attach(model);
-        render(<CoreLivePanel kind="audio.looper" node={nodes.get('wired')!} />);
-        tell({ 'wired.layers': '2', 'pad.value': '0' });
-        const bulk = screen.getByRole('button', { name: 'Silence every layer no wire mutes' });
-        fireEvent.click(bulk);
-        expect(updateNodeData).toHaveBeenLastCalledWith('wired', { mute2: 1 });
-        cleanup();
-        render(<CoreLivePanel kind="audio.looper" node={nodes.get('loop')!} />);
-        tell({ 'loop.layers': '2' });
-        expect(screen.getByRole('button', { name: 'Silence every layer' })).toBeTruthy();
-    });
-
-    it('says a held loop is paused, in a tinted chip', () => {
-        attach(model);
-        render(<CoreLivePanel kind="audio.looper" node={nodes.get('loop')!} />);
-        tell({ 'loop.state': '6' });
-        const chip = screen.getByText('Paused').closest('.oj-chip')!;
-        expect(chip.classList.contains('oj-chip--warning')).toBe(true);
-        tell({ 'loop.state': '2' });
-        expect(screen.getByText('Recording').closest('.oj-chip')!.classList.contains('oj-chip--danger')).toBe(true);
-    });
-
-    it('gives the mutes no dials on the generic face, and pause a trigger button', () => {
+    it('has its dials below, and no second buttons', () => {
         attach(model);
         const kind = KINDS.get('audio.looper')!;
         render(<CoreFace node={nodes.get('loop')!} manifest={manifestForDynamic(`${CORE_PLUGIN_PREFIX}${kind.id}`, genericDefinition(kind))} kind={kind} />);
-        expect(screen.queryByRole('slider', { name: /mute/i })).toBeNull();
-        expect(screen.getAllByRole('slider').length).toBeGreaterThanOrEqual(3);
-        fireEvent.click(screen.getByRole('button', { name: 'loop: fire pause' }));
-        expect(fire).toHaveBeenCalledWith('loop.pause', undefined);
+        expect(screen.getAllByRole('slider')).toHaveLength(3);
+        expect(screen.queryByRole('button', { name: /fire/ })).toBeNull();
     });
 });
 
