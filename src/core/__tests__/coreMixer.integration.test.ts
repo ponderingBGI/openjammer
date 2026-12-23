@@ -24,7 +24,6 @@ import { useHistoryStore } from '../../store/historyStore';
 import { registerTimelineLevelWriter } from '../../components/Arrangement/timelineSignalLevels';
 import { attachCoreGraph, type CoreGraphBinding } from '../coreGraph';
 import { CoreSession } from '../CoreSession';
-import { _resetCoreModeForTests } from '../coreSwitch';
 import { docFromLines } from '../protocol';
 import { readWav, writeWav } from '../coreSamples';
 import { sha256Hex } from '../coreLive';
@@ -66,7 +65,6 @@ describe.skipIf(SKIP)('the mixer on a served patch', () => {
     };
 
     beforeAll(async () => {
-        _resetCoreModeForTests(true);
         useArrangementStore.getState().setArrangement(null);
         dir = mkdtempSync(join(tmpdir(), 'oj-mixer-'));
         patchFile = join(dir, 'mixer.oj');
@@ -140,7 +138,6 @@ describe.skipIf(SKIP)('the mixer on a served patch', () => {
         binding?.detach();
         engine?.kill();
         await wait(200);
-        _resetCoreModeForTests(undefined);
         if (dir) rmSync(dir, { recursive: true, force: true });
     });
 

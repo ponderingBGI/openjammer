@@ -8,19 +8,16 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { Bench } from '../Bench';
 import type { CorePlugin } from '../../../core/coreLive';
 import { useCoreLive } from '../../../core/coreLiveStore';
-import { _resetCoreModeForTests } from '../../../core/coreSwitch';
 
 const stopped = (node: string): CorePlugin => ({ node, kind: `clap.test.${node}`, state: 'stopped', latency: 0, late: 0, editor: false, confined: true, said: 'its host ended' });
 
 afterEach(() => {
     cleanup();
     useCoreLive.setState({ plugins: {} });
-    _resetCoreModeForTests();
 });
 
 describe('Bench on the core', () => {
     it('shows every stopped node past the first three, not only the fourth', () => {
-        _resetCoreModeForTests(true);
         useCoreLive.setState({ plugins: Object.fromEntries(['a', 'b', 'c', 'd', 'e'].map((node) => [node, stopped(node)])) });
         const { container } = render(<Bench />);
         const shown = () => [...container.querySelectorAll('[data-bench-node]')].map((card) => card.getAttribute('data-bench-node'));

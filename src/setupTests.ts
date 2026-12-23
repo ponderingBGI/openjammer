@@ -36,6 +36,10 @@ Object.defineProperty(window, 'localStorage', {
 beforeEach(() => {
     localStorageMock.clear();
     vi.clearAllMocks();
+    // Vitest has no engine for a page (no build, no WebAssembly): each test
+    // starts on a page that follows an engine behind a door (`?core=1`,
+    // `core/coreSwitch.ts`), and one about the engine in the page says so.
+    window.history.replaceState(null, '', '/?core=1');
 });
 
 // Mock matchMedia

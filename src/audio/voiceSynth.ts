@@ -1,29 +1,16 @@
 /**
- * Procedural voice engine — a distinct, characterful tone for EVERY instrument
- * in the picker, with zero sample assets.
- *
- * OpenJammer's melodic instrument nodes lower to the engine's `builtin.sampler`,
- * which is silent until PCM is bound (the repo ships no samples). Rather than
- * leave 133 catalogue entries either silent or all sharing one tone, each instrument
- * FAMILY has a recipe — a struck string for pianos, a bowed saw for strings, a reedy
- * buzz for saxes, a metallic ring for mallets, drawbar harmonics for organs, and so
- * on — and each specific instrument SYNTHESIZES a deterministic per-instrument
- * variation of its family recipe (see {@link getInstrumentVoice}), so two pianos
- * differ instead of sharing one waveform. The engine sampler pitch-shifts the
- * one-shot across the keyboard (`2^((note-root)/12)`) and its ADSR release fades it
- * on note-off, so one C4 render plays the whole range.
- *
- * Everything here is PURE + DETERMINISTIC (seeded noise), so it is unit-testable
- * and identical every run. A user who brings their own sample / SoundFont /
- * plugin simply overrides the synthesized voice — this is the floor, not the
- * ceiling.
+ * The old app's drawn voices, by family. The app uses only
+ * {@link resolveVoiceFamily}: it finds the family of a catalogue instrument,
+ * which the voice picker and the importer set on an `audio.voice`. The engine
+ * draws its voices itself (`core/kinds/audio.voice`). The synthesis below is
+ * used by its own tests alone.
  */
 
-/** A decoded mono voice ready to lower into the engine sampler. */
+/** A mono voice, drawn. */
 export interface SynthVoice {
     /** Mono PCM, peak-normalized to ~0.9. */
     pcm: Float32Array;
-    /** Sample rate of {@link pcm} (the engine SR-corrects on load). */
+    /** Sample rate of {@link pcm}. */
     sampleRate: number;
     /** The MIDI note the sample is recorded at (C4) — the sampler's unity pitch. */
     rootNote: number;
@@ -358,15 +345,12 @@ const CATEGORY_FAMILY: Record<string, VoiceFamily> = {
 };
 
 /**
- * Families backed by the engine's real Karplus-Strong physical-model primitive
- * (`builtin.karplus`) rather than the additive procedural sampler: plucked
- * strings (guitars, harp, …) and basses. The emit lowers these instrument nodes
- * to `KarplusString` so the engine plucks a live, per-note string; the executors
- * skip sample-binding them (Karplus needs no PCM).
+ * The families the old app played as a plucked string: guitars, harps and
+ * basses.
  */
 const KARPLUS_FAMILIES: ReadonlySet<VoiceFamily> = new Set<VoiceFamily>(['pluck', 'bass']);
 
-/** Whether a {@link VoiceFamily} is rendered by the real Karplus primitive. */
+/** Whether the old app played a {@link VoiceFamily} as a plucked string. */
 export function isKarplusFamily(family: VoiceFamily): boolean {
     return KARPLUS_FAMILIES.has(family);
 }
@@ -540,8 +524,7 @@ export function getFamilyVoice(family: VoiceFamily): SynthVoice {
 /**
  * The voice for a specific instrument selection: resolve its family, then render a
  * deterministic per-instrument variation of that family's recipe (cached by id).
- * This is what the executors bind into the engine sampler when an instrument node
- * carries an `instrumentId`. With no id it falls back to the plain family voice.
+ * With no id it falls back to the plain family voice.
  */
 export function getInstrumentVoice(
     instrumentId: string | undefined,

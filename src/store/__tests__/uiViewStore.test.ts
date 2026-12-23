@@ -1,7 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { cleanup, render, screen } from '@testing-library/react';
 import { createElement } from 'react';
-import { _resetCoreModeForTests } from '../../core/coreSwitch';
 import { SurfaceSwitcher } from '../../components/Shell/SurfaceSwitcher';
 import { useUiViewStore } from '../uiViewStore';
 
@@ -9,12 +8,13 @@ describe('uiViewStore', () => {
     beforeEach(() => useUiViewStore.setState({ surface: 'canvas', songNodeId: null }));
     afterEach(() => {
         cleanup();
-        _resetCoreModeForTests();
     });
 
-    it('toggles between canvas and arrangement without losing the Song binding', () => {
+    it('toggles through arrangement, Studio and canvas without losing the Song binding', () => {
         useUiViewStore.getState().setSurface('arrangement', 'song-1');
         expect(useUiViewStore.getState()).toMatchObject({ surface: 'arrangement', songNodeId: 'song-1' });
+        useUiViewStore.getState().toggle();
+        expect(useUiViewStore.getState()).toMatchObject({ surface: 'studio', songNodeId: 'song-1' });
         useUiViewStore.getState().toggle();
         expect(useUiViewStore.getState()).toMatchObject({ surface: 'canvas', songNodeId: 'song-1' });
         useUiViewStore.getState().toggle();
@@ -26,7 +26,6 @@ describe('uiViewStore', () => {
      * served patch (`src/core/coreSong.ts`), so they open there as anywhere.
      */
     it('opens the arrangement and the piano roll on the core too', () => {
-        _resetCoreModeForTests(true);
         const view = useUiViewStore.getState();
         view.toggle();
         expect(useUiViewStore.getState().surface).toBe('arrangement');

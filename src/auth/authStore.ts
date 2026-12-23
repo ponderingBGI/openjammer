@@ -26,7 +26,7 @@
 import { create } from 'zustand';
 import { persist, createJSONStorage } from 'zustand/middleware';
 import { getInvoke } from '../ai/tauri';
-import { getExecutor } from '../audio/executor';
+import { platformCapabilities } from '../engine/capabilities';
 
 // ============================================================================
 // Types
@@ -116,15 +116,10 @@ interface AuthStoreState {
  * Whether this platform has an in-app auth surface at all. Reads the ONE
  * capability seam (M0): `'none'` (browser) means every auth action is a no-op and
  * `configured` stays false. We read it lazily inside actions (not at module load)
- * so the executor is resolved at call time + mockable in tests.
+ * so the platform is resolved at call time + mockable in tests.
  */
 function authAvailable(): boolean {
-    try {
-        return getExecutor().getCapabilities().auth !== 'none';
-    } catch {
-        // No executor (e.g. a unit test without one) → treat as unavailable.
-        return false;
-    }
+    return platformCapabilities().auth !== 'none';
 }
 
 const STORAGE_NAME = 'openjammer-auth';

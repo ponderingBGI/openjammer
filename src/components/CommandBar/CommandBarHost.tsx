@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect, useMemo, useState } from 'react';
-import { startBridgeListener } from '../../ai/bridgeListener';
+import { isTauri } from '../../ai/tauri';
 import { useCommandSources } from './useCommandSources';
 import type { CommandBarOpenIntent } from './CommandBar';
 import { useBindingSet } from '../../keymap/useKeymap';
@@ -38,11 +38,14 @@ export function CommandBarHost() {
         }],
     }), []));
 
-    // Keep the native AI tool bridge eager even though the palette UI is lazy.
+    // Keep the native AI tool bridge listening from boot even though the palette UI is lazy.
+    // Only the desktop app has the bridge, so only it loads the agent's tools for it.
     useEffect(() => {
+        if (!isTauri()) return;
         let unlisten: (() => void) | null = null;
         let cancelled = false;
-        void startBridgeListener()
+        void import('../../ai/bridgeListener')
+            .then(({ startBridgeListener }) => startBridgeListener())
             .then((fn) => {
                 if (cancelled) fn?.();
                 else unlisten = fn;

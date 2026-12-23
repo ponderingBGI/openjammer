@@ -24,7 +24,6 @@ import { useLogStore } from '../../store/logStore';
 import { buildIssueReport } from '../../utils/diagnostics';
 import { REPORT_PART_IDS, REPORT_PART_NAMES, reportParts, type EngineHeard, type ReportPartId } from '../../utils/reportParts';
 import { gatherReportFacts, readEngineHeard, readHome, readNativeInfo, type HomeRead, type NativeInfo } from '../../utils/reportGather';
-import { isCoreMode } from '../../core/coreSwitch';
 import { useCoreRuntime } from '../../core/coreRuntime';
 import { HINTS } from '../../hints';
 import { openExternal } from '../../ai/tauri';
@@ -215,7 +214,6 @@ export function IssueReporter() {
 
     const close = useCallback(() => setOpen(false), []);
 
-    const core = isCoreMode();
     const session = useCoreRuntime((s) => s.binding?.session ?? null);
     const desktopEngine = useCoreRuntime((s) => s.engine);
     const status = useCoreRuntime((s) => s.status);
@@ -231,11 +229,11 @@ export function IssueReporter() {
     // always wait for the home folder (`readHome`), whatever is kept:
     // every part is cleaned with it.
     const reading =
-        (core && session !== null && fresh === null && ENGINE_PARTS.some((id) => kept[id])) ||
+        (session !== null && fresh === null && ENGINE_PARTS.some((id) => kept[id])) ||
         (!homeIn && desktopHome()) ||
         (!nativeIn && NATIVE_PARTS.some((id) => kept[id]));
     useEffect(() => {
-        if (!open || !core || !session) return undefined;
+        if (!open || !session) return undefined;
         let alive = true;
         void readEngineHeard(session).then((heard) => {
             if (alive) setRead({ opening, session, status, heard });
@@ -243,7 +241,7 @@ export function IssueReporter() {
         return () => {
             alive = false;
         };
-    }, [open, core, opening, session, status]);
+    }, [open, opening, session, status]);
     useEffect(() => {
         if (!open) return undefined;
         let alive = true;
@@ -262,19 +260,19 @@ export function IssueReporter() {
         if (!open) return [];
         const facts = gatherReportFacts({
             session,
-            core,
-            status: core && !session ? 'not connected' : status,
+            core: true,
+            status: !session ? 'not connected' : status,
             detail,
             desktop: desktopEngine,
-            heard: core && session ? (fresh ? fresh.heard : 'reading') : null,
+            heard: session ? (fresh ? fresh.heard : 'reading') : null,
             native: nativeIn ? native.info : null,
             logs: entries,
             homeUnknown: homeIn && home.read === 'unread',
         });
         return reportParts(facts);
-    }, [open, core, session, status, detail, desktopEngine, fresh, native, nativeIn, home, homeIn, entries]);
+    }, [open, session, status, detail, desktopEngine, fresh, native, nativeIn, home, homeIn, entries]);
 
-    const patchPath = core ? (desktopEngine?.patch ?? null) : null;
+    const patchPath = desktopEngine?.patch ?? null;
     const report = useMemo(
         () => buildIssueReport({ title, whatHappened, parts: parts.filter((p) => kept[p.id]), known: { patch: patchPath } }),
         [title, whatHappened, parts, kept, patchPath],

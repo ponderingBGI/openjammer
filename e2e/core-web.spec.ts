@@ -476,7 +476,7 @@ test('the page asks for MIDI only on a click, passes it on to a midi.in, and sho
     await expect(node(page, 'm').getByRole('textbox', { name: /map/i })).toHaveCount(1);
     await expect(node(page, 'inp').getByText('No input')).toBeVisible();
     await expect(node(page, 'out')).toBeVisible();
-    await expect(node(page, 'out').getByLabel('Speaker output device')).toHaveCount(0);
+    await expect(node(page, 'out').getByLabel('output device')).toHaveCount(0);
 
     await node(page, 'm').getByRole('button', { name: 'MIDI' }).click();
     const pill = node(page, 'm').getByTestId('core-midi-pill');

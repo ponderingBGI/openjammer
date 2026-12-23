@@ -6,7 +6,6 @@ import { useEditingContextStore } from '../../store/editingContextStore';
 import { timebase } from '../../song/time';
 import { useTrackLaneViewStore } from '../../store/trackLaneViewStore';
 import { usePluginFaultCards } from '../../store/pluginFaultStore';
-import { isCoreMode } from '../../core/coreSwitch';
 
 /**
  * A failure in the utility cluster.
@@ -68,7 +67,6 @@ function Alert({ tone, children }: { tone: 'warning' | 'danger'; children: strin
 export function SkyBand({ fieldWidth }: { fieldWidth: number; onOpenSettings?: () => void }) {
     const arrangement = useArrangementStore((state) => state.arrangement);
     const punchEnabled = useArrangementStore((state) => state.punchEnabled);
-    const isPlaying = useArrangementStore((state) => state.isPlaying);
     const recordError = useArrangementStore((state) => state.recordError);
     const transportError = useArrangementStore((state) => state.transportError);
     const pxPerTick = useEditingContextStore((state) => state.viewports.arrangement.pxPerTick);
@@ -100,7 +98,6 @@ export function SkyBand({ fieldWidth }: { fieldWidth: number; onOpenSettings?: (
         setRecordLive(`${state.isRecording ? 'Recording started' : 'Recording stopped'}${state.recordError ? `. ${state.recordError}` : ''}`);
     }), []);
     if (!arrangement) return <div className="arrangement-sky" aria-hidden="true" />;
-    const core = isCoreMode();
     const tb = timebase(arrangement);
     const visibleBars = Math.max(1, fieldWidth / (pxPerTick * tb.ticksPerBar));
     const punch = arrangement.locations?.find((location) => location.kind === 'punch' && location.endTick !== undefined);
@@ -133,16 +130,10 @@ export function SkyBand({ fieldWidth }: { fieldWidth: number; onOpenSettings?: (
                     <button type="button" aria-pressed={editMode === 'slide'} onClick={() => useEditingContextStore.getState().setEditMode('slide')}>Slide</button>
                     <button type="button" aria-pressed={editMode === 'ripple'} onClick={() => useEditingContextStore.getState().setEditMode('ripple')}>Ripple</button>
                 </div>
-                {core ? <>
-                    {punchButton}
-                    <Button aria-pressed={mixerOpen} title={mixerOpen ? 'Close mixer' : 'Open mixer'} onClick={() => useTrackLaneViewStore.getState().toggleMixer()}>Mix</Button>
-                    {/* The engine renders from a snapshot while it plays on: no need to stop first. */}
-                    <Button title="Export song" onClick={() => window.dispatchEvent(new CustomEvent('openjammer:export-song'))}>Export</Button>
-                </> : <>
-                    {punchButton}
-                    <Button aria-pressed={mixerOpen} title={mixerOpen ? 'Close mixer' : 'Open mixer'} onClick={() => useTrackLaneViewStore.getState().toggleMixer()}>Mix</Button>
-                    <Button title="Export song" disabled={isPlaying} onClick={() => window.dispatchEvent(new CustomEvent('openjammer:export-song'))}>Export</Button>
-                </>}
+                {punchButton}
+                <Button aria-pressed={mixerOpen} title={mixerOpen ? 'Close mixer' : 'Open mixer'} onClick={() => useTrackLaneViewStore.getState().toggleMixer()}>Mix</Button>
+                {/* The engine renders from a snapshot while it plays on: no need to stop first. */}
+                <Button title="Export song" onClick={() => window.dispatchEvent(new CustomEvent('openjammer:export-song'))}>Export</Button>
                 <ValueScrubber
                     className="arrangement-zoom-scrubber"
                     value={visibleBars}

@@ -10,20 +10,21 @@ It is loaded every session; read it before you change anything.
 They are not decoration. They decide what good work looks like here.
 
 1. **Perception is the medium.** A musician feels latency in their fingers and hears a
-   glitch before they read a spec. So the audio path blocks for nothing, editing never
-   drops a sample, and `<5ms` MIDI→audio (native) is not a number — it is the threshold
-   below which the software disappears and only the music is left. The browser tier is
-   honestly `~15–25ms`, and we say so; we never market it as sub-5ms. When something
-   breaks mid-set, **a held note beats a glitch**: preserve the last good sound, report
-   without stealing focus, let the performer choose when to recover.
+   glitch before they read a spec. So the audio path blocks for nothing and editing never
+   drops a sample. The aim is under 5 ms from MIDI to sound on the desktop. We are not
+   there: the engine runs 40 ms ahead of the card by default, 10 ms with Low latency on
+   and 3 ms at the least, and nothing has been measured on real hardware yet. Say what was
+   measured and never more. When something breaks mid-set, **a held note beats a glitch**:
+   preserve the last good sound, report without stealing focus, let the performer choose
+   when to recover.
 
-2. **A minimal core, made infinite by everyone.** `ojcore` is deliberately tiny and does
-   one thing perfectly without ever blocking: turn a graph into sound. *Everything else* —
-   every instrument, effect, AI-authored DSP node, hosted VST3/AU/CLAP — is community and
-   user territory behind one contract: a `PluginManifest` + one CLAP-shaped `DspInstance`
-   trait. Built-in DSP and a synth written this morning are the same shape to the engine.
+2. **A minimal core, made infinite by everyone.** The engine (`core/`) is deliberately
+   small and does one thing: run a patch. *Everything else* — every instrument, effect and node the
+   agent writes — is a **kind** behind one contract: its ports in `kind.oj`, its code in
+   `kind.rs` or `kind.sig`, run in a sandbox. A hosted CLAP, VST3 or AU is a kind too. A
+   shipped kind and one written this morning are the same shape to the engine.
    The core earns the right to be small by being perfect; the community earns the right to
-   make OpenJammer anything. **When in doubt, it is a plugin. Every user makes it their own.**
+   make OpenJammer anything. **When in doubt, it is a kind. Every user makes it their own.**
 
 ## The guiding star
 
@@ -44,8 +45,8 @@ true. When two designs compete, the one that keeps the player's eyes off the scr
 their hands on the music wins.
 
 For *who* plays this and *why*, and for the design philosophy, see
-[PRODUCT.md](../../PRODUCT.md) (strategy, users, the instrument-not-a-dashboard line) and
-[DESIGN.md](../../DESIGN.md) (the visual system — "The Living Sketchbook"). Read those
+[PRODUCT.md](PRODUCT.md) (strategy, users, the instrument-not-a-dashboard line) and
+[DESIGN.md](DESIGN.md) (the visual system). Read those
 before any UI change. The bar is high because the medium is unforgiving. That is the point.
 
 ## The code values
@@ -53,46 +54,40 @@ before any UI change. The bar is high because the medium is unforgiving. That is
 One boundary governs all of them — it is what makes "minimal core, infinite edges" real
 instead of a slogan:
 
-> **Only what must be real-time-safe and universal lives in the core. Anything that can
-> be a plugin, stays a plugin.**
+> **Only what every patch needs and no kind can do lives in the engine. Anything that can
+> be a kind, stays a kind.**
 
 When you are about to add code, the first question is always *which side of this line*,
-and the default answer is the plugin side. Then:
+and the default answer is a kind. Then:
 
-1. **Keep the core lean.** Remove duplication; every line in `ojcore` earns its place. A
+1. **Keep the core lean.** Remove duplication; every line in `core/oj-core` earns its place. A
    core small enough to hold in your head is the whole reason it can be trusted.
-2. **Strong, reusable pillars.** The DSP kernels live once in `ojcore-dsp`; the wire
-   contract lives once in `ojproto` (`OjGraph`, `RtCommand`, `ParamPatch`, `EngineFrame`);
-   the plugin contract is one `DspInstance` trait. **Extend these; never fork a parallel version.**
-3. **One simple path first.** One wire contract, one executor selected by `VITE_OJ_EXECUTOR`
-   (`ojcore-native` / `ojcore-wasm`). Complexity on a real-time path needs
-   explicit justification — every branch runs while audio is flowing.
-4. **Fallbacks are exceptional.** None inside `ojcore`. Fallbacks live only at the edges we
-   don't own — a host audio backend that may not exist, an interface that may be unplugged,
-   an external plugin that may misbehave.
-5. **Docs are part of the feature.** A node or plugin others cannot safely author is not
-   finished. The agent is an **untrusted generator, never a trusted runner**: it emits the
-   same reversible graph verbs a user drives by hand, applied live to the canvas and undone
-   with plain **Ctrl+Z** — no Approve/Reject gate; reversibility plus the OS/Pi sandbox is
-   the boundary ([docs/agent-tools.md](../../docs/agent-tools.md)).
-6. **Reliability before novelty.** The audio thread never allocates, locks, or blocks —
-   enforced mechanically (`assert_no_alloc` in CI, the compile-time `RtCommand` size guard,
-   the acyclic-schedule invariant the compiler proves). A dropout is a bug, not a trade-off.
-7. **Migrate fully, remove legacy paths.** The `ojcore` rewrite *is* this value in motion:
-   the legacy `webaudio` executor was already removed in the U-DEDUP migration — `ojcore`
-   is the one engine, not a permanent twin. After a migration, keep no legacy path, shim,
-   or obsolete format.
+2. **Extend, never fork a parallel version.** `oj` and `oj-web` run the same crates
+   (`oj-core`, `oj-transport`, `oj-timeline`, `oj-notes`, `oj-render`). The page speaks one
+   protocol to both, the lines in [core/README.md](core/README.md#the-engine-as-a-service).
+3. **One simple path first.** One engine, one protocol, one way to draw a node. Complexity
+   on a real-time path needs explicit justification — every branch runs while audio is
+   flowing.
+4. **Fallbacks are exceptional.** They live only at the edges we don't own — a sound card
+   that may be unplugged, an external plugin that may misbehave.
+5. **Docs are part of the feature.** A kind others cannot safely use is not finished. The
+   agent is an **untrusted generator, never a trusted runner**: it emits the same reversible
+   graph verbs a user drives by hand, applied live to the canvas and undone with plain
+   **Ctrl+Z** — no Approve/Reject gate; reversibility plus the OS/Pi sandbox is the boundary ([docs/agent-tools.md](docs/agent-tools.md)).
+6. **Reliability before novelty.** Running a block takes no lock and makes no memory.
+   Only `core/oj/tests/side.rs` checks that so far, for a node on a sound card of its own,
+   so look twice. A patch with a loop of wires is refused before it runs. A dropout is a bug, not a trade-off.
+7. **Migrate fully, remove legacy paths.** The old engine was deleted, not kept as a twin.
+   After a migration, keep no legacy path, shim, or obsolete format. Reading an old
+   project is the importer's job (`src/core/importOld.ts`).
 8. **Every production line is used.** No dormant DSP, no half-wired node shipped "just in
    case." If it isn't needed for real behavior now, remove it.
 9. **Design for instant.** Render from what you already know, preload what's next, apply
    graph edits optimistically so the player watches the change land while the engine catches
    up. The audio path blocks for nothing.
 
-Which side of that line a given piece of code falls on — and *why* — is worked out in
-full in [docs/BOUNDARY.md](../../docs/BOUNDARY.md): the four tiers, the three gates, and the
-reasoning derived from the two beliefs (it is why `emitOjGraph` / `resolveKeyboardNotes`
-stay TypeScript). Full crate map and the CI commands that enforce all of this:
-[docs/ARCHITECTURE.md](../../docs/ARCHITECTURE.md).
+What goes where: [docs/BOUNDARY.md](docs/BOUNDARY.md). The parts of the repository and the
+commands: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 ---
 
@@ -167,12 +162,12 @@ Do not introduce `npm`/`yarn`/`pnpm` commands anywhere in the codebase or the do
 
 ### Code standards
 
-- **File structure:** components in `/src/components/` (node UIs one file each in
-  `/src/components/Nodes/`); node definitions in `/src/engine/registry.ts`; audio engine in
-  `/src/audio/`; state in `/src/store/` (Zustand); theming via the `packages/oj-tokens` CSS
+- **File structure:** the engine in `/core/`, shipped kinds in `/core/kinds/`; the
+  interface's side of the engine in `/src/core/`; components in `/src/components/` (node
+  faces in `/src/components/Nodes/`); state in `/src/store/` (Zustand); theming via the `packages/oj-tokens` CSS
   variables (+ global styles in `/src/styles/`).
-- **Naming:** components `PascalCase` (`KeyboardNode.tsx`); utilities `camelCase`
-  (`spawnPlacement.ts`); constants `SCREAMING_SNAKE_CASE`.
+- **Naming:** components `PascalCase` (`SpeakerNode.tsx`); utilities `camelCase`
+  (`portPositions.ts`); constants `SCREAMING_SNAKE_CASE`.
 - **Commits:** conventional — `feat:`, `fix:`, `docs:`, `refactor:`, `style:`, `test:`,
   `perf:`. Atomic and focused — one reversible idea each.
 
@@ -197,7 +192,7 @@ actually paints.
 
 Sound is the only saturated one; control is deliberately desaturated so the signal that
 matters reads first. If you see `#4A90C2` — the old blue — it is stale
-([DESIGN.md](../../DESIGN.md) §2, "Wiring — the legend"). That is now mechanically enforced:
+([DESIGN.md](DESIGN.md) §2, "Wiring — the legend"). That is now mechanically enforced:
 `src/components/Arrangement/__tests__/tokenLiteralGate.test.ts` fails on the literal in any
 `.css`, `.ts` or `.tsx` under `src` or `packages/oj-ui/src`.
 
@@ -210,26 +205,20 @@ Examples: keyboard outputs are `control` (they send numbers, not sound); instrum
 inputs are `control` (they receive triggers); instrument outputs are `audio` (they make
 sound); effects are `audio` (they process sound).
 
-### Extend, don't fork (the plugin boundary)
+### Extend, don't fork
 
-Everything beyond the core is a plugin. Before adding a capability, decide which side of
-the boundary it belongs on (the code-values spine above). Design with these open edges in
-mind:
-
-- **MIDI:** node inputs are abstracted to accept MIDI events.
-- **Custom nodes:** a plugin architecture for community nodes — one manifest, one
-  `DspInstance`, the same shape as built-ins.
-- **Themes:** all colors are CSS variables, stored in theme JSON, so the community can
-  reskin the instrument without forking it.
+A new sound, effect or tool is a kind: [core/README.md](core/README.md#a-kind) shows how to
+write one, [docs/node-standards.md](docs/node-standards.md) how it looks on the canvas. All
+colours are CSS variables, so a theme needs no fork.
 
 ### Performance is correctness here
 
 A dropout is not a slow frame — it is a lie told to the performer's hands (code-value #6).
 Treat the audio path as sacred:
 
-- Create and destroy Web Audio nodes carefully; leaks on an instrument are bugs.
-- Use `requestAnimationFrame` for *visual* updates — never for audio timing.
-- Audio timing must use `AudioContext.currentTime`. The audio path blocks for nothing.
+- Sound is worked out in the engine only, never in `src/`.
+- Use `requestAnimationFrame` for *visual* updates, never for timing. Time comes from the
+  engine.
 
 ### Offline support
 
@@ -244,7 +233,8 @@ A stage cannot count on Wi-Fi:
 bun dev
 ```
 
-Opens at `http://localhost:5173` (or similar). **Test with audio actually playing** —
+Opens at `http://localhost:5173`. Run `bun run build:core-web` once before it, or the page has
+no engine. `bun native` runs the desktop app. **Test with audio actually playing** —
 a change that compiles but clicks, drops, or adds latency has failed the only test that
 matters. Use headphones to avoid feedback loops when testing microphone input.
 
@@ -257,7 +247,7 @@ Before you open a pull request:
 - [ ] Followed the existing structure and naming
 - [ ] **Tested with audio actually playing** — no clicks, no dropouts, no added latency
 - [ ] Verified nodes connect and disconnect cleanly, and undo/redo works
-- [ ] Updated the README if you added a new node type
+- [ ] Wrote a README for a new kind, in its folder
 - [ ] No console errors or warnings
 - [ ] Can name which belief or value your change honors — perception you can feel, or a
       core kept minimal so the community can make it their own

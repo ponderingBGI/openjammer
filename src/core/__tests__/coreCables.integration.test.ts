@@ -24,7 +24,6 @@ import { dropBundle, ropeInHand } from '../coreCables';
 import { attachCoreGraph, type CoreGraphBinding, type CoreNotice } from '../coreGraph';
 import { applyImport, planImport } from '../coreImport';
 import { CoreSession } from '../CoreSession';
-import { _resetCoreModeForTests } from '../coreSwitch';
 import { docFromLines, type CoreDoc } from '../protocol';
 import { NodeSocket } from './nodeSocket';
 import { OJ, skipWithoutOj } from './ojBinary';
@@ -67,7 +66,6 @@ describe.skipIf(SKIP)('bundled cables on a served patch', () => {
     const groupInputs = (node: string) => a.kinds.get(a.patch.nodes.get(node)!.kind)!.in.map((port) => port.name);
 
     beforeAll(async () => {
-        _resetCoreModeForTests(true);
         dir = mkdtempSync(join(tmpdir(), 'oj-cables-'));
         patchFile = join(dir, 'cables.oj');
         writeFileSync(
@@ -107,7 +105,6 @@ describe.skipIf(SKIP)('bundled cables on a served patch', () => {
         binding?.detach();
         engine?.kill();
         useHistoryStore.getState().clear();
-        _resetCoreModeForTests(undefined);
         if (dir) rmSync(dir, { recursive: true, force: true });
     });
 

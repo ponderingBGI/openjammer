@@ -1,5 +1,4 @@
-import type { CaptureResult, CapturedNote } from '@openjammer/oj-protocol';
-import type { LiveNoteEvent } from '../audio/executor/timelinePlayback';
+import type { CaptureResult, CapturedNote } from '../core/wire';
 import type { Arrangement, ArrangementNote, ArrangementTrack } from './types';
 import type { Verb } from './verbs';
 
@@ -12,10 +11,6 @@ export interface RecordTrackBinding {
 }
 
 export interface RecordSpan { startTick: number; endTick: number }
-
-export function wasmTapToCapturedNote(event: LiveNoteEvent, blockTick: number): CapturedNote {
-    return { node: event.node, note: event.note, velocity: event.velocity, on: event.on, tick: Math.round(blockTick) };
-}
 
 export function punchRecordState(enabled: boolean, range: { startTick: number; endTick?: number } | undefined, tick: number): 'off' | 'inside' | 'outside' {
     if (!enabled || !range?.endTick) return 'off';

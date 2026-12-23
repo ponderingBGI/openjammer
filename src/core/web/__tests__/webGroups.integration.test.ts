@@ -19,7 +19,6 @@ import '../../__tests__/kindsRun';
 import { groupsFlow, nestedGroupsFlow, wait, type GroupsHome } from '../../__tests__/groupsFlow';
 import { skipWithoutOj } from '../../__tests__/ojBinary';
 import { attachCoreGraph, type CoreGraphBinding, type CoreNotice } from '../../coreGraph';
-import { _resetCoreModeForTests } from '../../coreSwitch';
 import { docFromLines } from '../../protocol';
 import { PortSocket } from '../portSocket';
 import { loadBundle, type Fetcher, type WebBundle } from '../webAssets';
@@ -99,7 +98,6 @@ function home(): GroupsHome {
         await at.binding.idle();
     };
     beforeAll(async () => {
-        _resetCoreModeForTests(true);
         built = await bundle();
         at.binding = attachCoreGraph(at.session);
         at.binding.onNotice((notice) => notices.push(notice));
@@ -110,7 +108,6 @@ function home(): GroupsHome {
     }, 60_000);
     afterAll(() => {
         at.binding?.detach();
-        _resetCoreModeForTests(undefined);
     });
     const said = (request: string, word: string) =>
         kept()

@@ -7,11 +7,6 @@ import { useCanvasStore } from '../../../store/canvasStore';
 import { useGraphStore } from '../../../store/graphStore';
 import { useHistoryStore } from '../../../store/historyStore';
 
-vi.mock('../../../audio/executor', () => ({
-    getExecutor: () => ({
-        subscribeSignalLevels: () => () => {},
-    }),
-}));
 
 const observedNodeRoots: Element[] = [];
 let resizeCallback: ResizeObserverCallback | undefined;
@@ -53,60 +48,6 @@ describe('NodeCanvas reliability', () => {
     });
 
     afterEach(() => vi.unstubAllGlobals());
-
-    it('keeps a held note alive across a graph mutation and releases it once from an input', () => {
-        const emit = vi.fn();
-        const release = vi.fn();
-        useAudioStore.setState({
-            currentMode: 2,
-            activeKeyboardId: 'keyboard-1',
-            emitKeyboardSignal: emit,
-            releaseKeyboardSignal: release,
-        });
-        const { unmount } = render(<NodeCanvas />);
-
-        act(() => {
-            resolveKeydown(new KeyboardEvent('keydown', { key: 'q', bubbles: true }));
-        });
-        expect(emit).toHaveBeenCalled();
-
-        act(() => {
-            useGraphStore.getState().addNode('speaker', { x: 10, y: 20 });
-        });
-        expect(release).not.toHaveBeenCalled();
-
-        const input = document.createElement('input');
-        document.body.appendChild(input);
-        act(() => input.dispatchEvent(new KeyboardEvent('keyup', { key: 'q', bubbles: true })));
-        expect(release).toHaveBeenCalledTimes(1);
-
-        unmount();
-        expect(release).toHaveBeenCalledTimes(1);
-        input.remove();
-    });
-
-    it.each(['blur', 'visibilitychange', 'unmount'] as const)('flushes each held source exactly once on %s', (ending) => {
-        const release = vi.fn();
-        useAudioStore.setState({
-            currentMode: 2,
-            activeKeyboardId: 'keyboard-1',
-            emitKeyboardSignal: vi.fn(),
-            releaseKeyboardSignal: release,
-        });
-        const view = render(<NodeCanvas />);
-        act(() => resolveKeydown(new KeyboardEvent('keydown', { key: 'q', bubbles: true })));
-        if (ending === 'blur') {
-            act(() => window.dispatchEvent(new Event('blur')));
-        } else if (ending === 'visibilitychange') {
-            vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
-            act(() => document.dispatchEvent(new Event('visibilitychange')));
-        } else {
-            view.unmount();
-        }
-        expect(release).toHaveBeenCalledTimes(1);
-        if (ending !== 'unmount') view.unmount();
-        expect(release).toHaveBeenCalledTimes(1);
-    });
 
     it('republishes the canvas rect when its surface ancestor finishes entering', () => {
         let rect = { left: -10, top: -7, width: 800, height: 600 };
@@ -159,7 +100,7 @@ describe('NodeCanvas reliability', () => {
         ['redo', { key: 'z', ctrlKey: true, shiftKey: true }, 1, 1],
     ] as const)('runs %s from a keyboard mode, not only config mode', (which, chord, expectedCursor, expectedNodes) => {
         useHistoryStore.getState().clear();
-        useAudioStore.setState({ currentMode: 3, activeKeyboardId: 'keyboard-1' });
+        useAudioStore.setState({ currentMode: 3 });
         render(<NodeCanvas />);
 
         act(() => { useGraphStore.getState().addNode('speaker', { x: 10, y: 20 }); });
@@ -174,15 +115,5 @@ describe('NodeCanvas reliability', () => {
         expect(useAudioStore.getState().currentMode).toBe(3);
         expect(useHistoryStore.getState().cursor).toBe(expectedCursor);
         expect(useGraphStore.getState().rootNodeIds).toHaveLength(expectedNodes);
-    });
-
-    it('still plays a bare note key in a keyboard mode after the chord hoist', () => {
-        const emit = vi.fn();
-        useAudioStore.setState({ currentMode: 3, activeKeyboardId: 'keyboard-1', emitKeyboardSignal: emit });
-        render(<NodeCanvas />);
-
-        act(() => resolveKeydown(new KeyboardEvent('keydown', { key: 'z', bubbles: true })));
-
-        expect(emit).toHaveBeenCalledWith('keyboard-1', 3, 0);
     });
 });

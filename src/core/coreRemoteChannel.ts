@@ -8,8 +8,7 @@
  * before the text is made, so one text goes each way.
  *
  * To find a way through a home router, each page asks a public STUN server
- * what address it is seen at: the one the Loro path already used,
- * `stun.l.google.com:19302`. That server learns each page's public address,
+ * what address it is seen at, `stun.l.google.com:19302`. That server learns each page's public address,
  * and each side learns the other's, which is how two computers find each
  * other at all. No TURN server: when the two cannot reach each other
  * directly, the link is not made, and nothing is relayed through anyone.
@@ -18,7 +17,7 @@
  * message, as text. The channel is encrypted by WebRTC (DTLS) end to end.
  */
 
-import { DEFAULT_ICE, waitForIce } from '../collab/transport/ManualWebRTCTransport';
+import { DEFAULT_ICE, waitForIce } from './webrtcIce';
 
 /** The STUN server both pages ask for their own address, as the panel names it. */
 export const STUN_SERVER = 'stun.l.google.com';

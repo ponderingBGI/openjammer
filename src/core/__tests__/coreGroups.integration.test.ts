@@ -21,7 +21,6 @@ import { CoreSession } from '../CoreSession';
 import { NodeSocket } from './nodeSocket';
 import { CORE, OJ, skipWithoutOj } from './ojBinary';
 import './kindsRun';
-import { _resetCoreModeForTests } from '../coreSwitch';
 import { docFromLines, type CoreDoc } from '../protocol';
 import { groupsFlow, nestedGroupsFlow, until, wait, type GroupsHome } from './groupsFlow';
 
@@ -41,7 +40,6 @@ function served(): GroupsHome {
     };
 
     beforeAll(async () => {
-        _resetCoreModeForTests(true);
         at.dir = mkdtempSync(join(tmpdir(), 'oj-groups-'));
         at.patchFile = join(at.dir, 'wobble.oj');
         copyFileSync(join(CORE, 'examples/wobble.oj'), at.patchFile);
@@ -65,7 +63,6 @@ function served(): GroupsHome {
         at.session?.close();
         at.binding?.detach();
         at.engine?.kill();
-        _resetCoreModeForTests(undefined);
         if (at.dir) rmSync(at.dir, { recursive: true, force: true });
     });
 

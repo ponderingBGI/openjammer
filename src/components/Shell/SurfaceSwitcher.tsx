@@ -1,8 +1,8 @@
 /**
  * SurfaceSwitcher — Canvas / Arrangement / Studio, and the key that does the same thing.
  *
- * Studio (one generator and its pictures, no nodes) is there on the core only
- * (`studioAvailable`); the key walks the three in the switch's order.
+ * Studio is one generator and its pictures, no nodes; the key walks the three
+ * in the switch's order.
  *
  * It lives in the TOPBAR, not in the transport pill. The pill carries only what
  * is true on every surface and is about time; *where you are editing* is a
@@ -15,7 +15,7 @@
  */
 
 import { Kbd, SegmentedControl } from '@openjammer/oj-ui';
-import { studioAvailable, useUiViewStore } from '../../store/uiViewStore';
+import { useUiViewStore } from '../../store/uiViewStore';
 import { keyComboToString, useKeybindingsStore } from '../../store/keybindingsStore';
 import './SurfaceSwitcher.css';
 
@@ -24,9 +24,8 @@ type SwitchValue = 'canvas' | 'arrangement' | 'studio';
 const OPTIONS: { value: SwitchValue; label: string }[] = [
     { value: 'canvas', label: 'Canvas' },
     { value: 'arrangement', label: 'Arrangement' },
+    { value: 'studio', label: 'Studio' },
 ];
-
-const WITH_STUDIO: { value: SwitchValue; label: string }[] = [...OPTIONS, { value: 'studio', label: 'Studio' }];
 
 export function SurfaceSwitcher() {
     const surface = useUiViewStore((state) => state.surface);
@@ -44,7 +43,7 @@ export function SurfaceSwitcher() {
             <SegmentedControl
                 aria-label="Editing surface"
                 value={value}
-                options={studioAvailable() ? WITH_STUDIO : OPTIONS}
+                options={OPTIONS}
                 onChange={(next) => {
                     const view = useUiViewStore.getState();
                     if (next !== 'arrangement' && view.surface === 'pianoroll') view.closePianoRoll();

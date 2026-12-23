@@ -22,9 +22,7 @@ describe('Pi extension ↔ host tool parity', () => {
         [...src.matchAll(/name:\s*'([a-z_]+)'/g)].map((m) => m[1]),
     );
 
-    // The model-facing surface is TOOL_CATALOGUE (the catalogue Pi is told about) — a
-    // superseded host tool kept only for back-compat (e.g. author_dsp_node, replaced by
-    // author_code_node) is deliberately NOT advertised, so it need not be declared.
+    // The model-facing surface is TOOL_CATALOGUE (the catalogue Pi is told about).
     it('declares every ADVERTISED tool (TOOL_CATALOGUE) to the model', () => {
         const missing = TOOL_CATALOGUE.map((t) => t.name).filter((n) => !registered.has(n));
         expect(

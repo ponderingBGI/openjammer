@@ -1114,8 +1114,8 @@ function rowOfPort(words: string): number {
 
 /**
  * The octave each row of an old keyboard started on: its own, else what the
- * old engine played a keyboard saved without them from (`noteRouting.ts`:
- * 4, 3 and 2), since a restored node was not given its type's defaults.
+ * old engine played a keyboard saved without them from (4, 3 and 2), since
+ * a restored node was not given its type's defaults.
  */
 function oldRowOctaves(node: OldNode): readonly number[] {
     const own = node.data.rowOctaves;

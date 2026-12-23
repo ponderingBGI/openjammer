@@ -22,9 +22,6 @@ import { useGraphStore } from '../../../store/graphStore';
 import { useHistoryStore } from '../../../store/historyStore';
 import { resolveKeydown } from '../../../keymap/arbiter';
 
-vi.mock('../../../audio/executor', () => ({
-    getExecutor: () => ({ subscribeSignalLevels: () => () => {} }),
-}));
 
 class ResizeObserverStub {
     observe() {}

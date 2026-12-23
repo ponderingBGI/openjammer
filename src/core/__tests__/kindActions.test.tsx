@@ -11,8 +11,9 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { DESKTOP_CAPABILITIES } from '../../engine/capabilities';
 import type { Position } from '../../engine/types';
 
-vi.mock('../../audio/executor', () => ({
-    getExecutor: () => ({ getCapabilities: () => DESKTOP_CAPABILITIES }),
+vi.mock('../../engine/capabilities', async (importOriginal) => ({
+    ...(await importOriginal<typeof import('../../engine/capabilities')>()),
+    platformCapabilities: () => DESKTOP_CAPABILITIES,
 }));
 vi.mock('../../store/canvasStore', () => ({
     useCanvasStore: Object.assign(

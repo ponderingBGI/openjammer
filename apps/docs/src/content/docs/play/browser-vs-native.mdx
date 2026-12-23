@@ -1,68 +1,30 @@
 ---
 title: Browser vs native
-description: The same Rust engine runs in your browser and on your desktop — here's which to pick and why.
+description: The same engine runs in your browser and on your desktop. Which to pick.
 sidebar:
   order: 9
 ---
 
-OpenJammer is a **dual-target** instrument: the *same* Rust engine (`ojcore`) runs both ways.
-In the browser it's compiled to WebAssembly and runs inside an AudioWorklet; on the desktop
-it runs natively on a small-buffer audio stream. You get the same instrument either way — the
-difference is latency and plugin hosting, not features.
+The same engine runs in both. The difference is latency, plugins and what the computer lets a page do.
 
-## At a glance
-
-| | Browser (PWA) | Desktop (native) |
+| | Browser | Desktop |
 |---|---|---|
-| **Install** | None — open a tab | Per-OS installer |
-| **Latency** | ~15–25 ms (honest tier) | **device-dependent: ~1.3 ms to ~10 ms+** |
-| **Plugin hosting** | — | CLAP (VST3 / AU planned) |
-| **Offline** | After first visit | Always |
-| **Best for** | Sketching, jamming, trying it out | Live performance, lowest latency |
+| **Install** | none | an installer |
+| **Latency** | what the browser gives; you cannot set it | 40 ms, or 10 ms with **Low latency** on, plus your sound card's own |
+| **Plugins** | none | CLAP and VST3; AU on macOS |
+| **Your projects** | kept in the browser | files in a folder |
+| **AI assistant** | no | yes |
+| **Offline** | after the first visit | always |
 
-We never market the browser tier as sub-5 ms — and we don't over-promise one fixed native
-figure either, because native latency is **device-dependent**. The engine asks the device for a
-small **64-frame buffer (~1.3 ms)**: many devices grant it **even in WASAPI shared mode** — we
-measured ~1.3 ms (`Fixed(64)` @ 48 kHz) on a Windows test machine, genuinely sub-5 ms — while
-some fall back to a larger device period (**~10 ms+**). A **WASAPI-exclusive or ASIO** driver
-(not routed by default yet) *guarantees* the low buffer on any device, and we say so plainly.
-
-## Why the latency difference
-
-Browsers **cannot access ASIO drivers**. They go through the operating system's audio layer:
-
-- **Windows** — WASAPI (10–30 ms typical)
-- **macOS** — Core Audio (3–5 ms typical)
-- **Linux** — ALSA / JACK (varies by configuration)
-
-The native app talks to the audio device directly and asks for a small 64-frame buffer
-(~1.3 ms). How low it actually lands is device-dependent: many devices grant that buffer even on
-the default Windows WASAPI-shared path (measured ~1.3 ms on a test machine — genuinely sub-5 ms),
-while some fall back to a larger device period (~10 ms+). A WASAPI-exclusive or ASIO driver (not
-routed by default yet) guarantees the low buffer on any device. A USB audio interface meaningfully
-narrows the gap in the browser — see
-[Audio setup & latency](/openjammer/play/audio-and-latency/).
-
-## Browser support
-
-The browser tier needs the Web Audio API, AudioWorklet, and Service Workers.
-
-| Browser | Version | Status | Notes |
-|---|---|---|---|
-| **Chrome** | 110+ | ✅ Recommended | Full support, device selection (`setSinkId`) |
-| **Edge** | 110+ | ✅ Recommended | Chromium-based, same as Chrome |
-| **Firefox** | Latest | ⚠️ Partial | Web Audio works, no output-device selection |
-| **Safari** | 15+ | ⚠️ Limited | macOS Core Audio is excellent; iOS is limited |
-
-For output-device selection (picking a specific USB interface as the output), use a
-Chromium-based browser — Chrome or Edge 110+.
+These desktop numbers are how far ahead the engine runs. The full delay on a real interface has not been measured yet. AU has not been tried yet either.
 
 ## Which should I pick?
 
-- **Just trying it out, or on a borrowed machine?** The browser — nothing to install, and it
-  works offline after the first visit.
-- **Playing live, or chasing the lowest latency?** The [desktop app](/openjammer/play/install/)
-  — it asks the device for a small 64-frame buffer (~1.3 ms); many devices grant it even in
-  WASAPI shared mode, and an exclusive/ASIO driver will guarantee it on any device.
-- **Want to host plugins you already own?** The desktop app — CLAP hosting is
-  native-only (VST3 / AU planned).
+- **To try it, or on a borrowed machine:** the browser.
+- **To play live, or with your own plugins:** the [desktop app](/openjammer/play/install/).
+
+## Browser support
+
+The page needs AudioWorklet, WebAssembly and Service Workers. Chrome and Edge are what we test most. Firefox and Safari get less testing.
+
+A browser cannot use ASIO drivers. A USB audio interface still helps: see [Audio setup & latency](/openjammer/play/audio-and-latency/).

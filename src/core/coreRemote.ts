@@ -43,7 +43,7 @@
  *   {@link BLOB_BYTES_OUT} in all.
  */
 
-import type { PeerPresence } from '../collab/types';
+import type { PeerPresence } from './peerPresence';
 import { CoreSession, type SocketFactory } from './CoreSession';
 import { parseMissingLine } from './coreLive';
 import type { CorePresenceStore } from './corePresenceStore';

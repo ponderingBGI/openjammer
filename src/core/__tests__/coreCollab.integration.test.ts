@@ -21,7 +21,6 @@ import { attachCoreGraph, type CoreGraphBinding, type CoreNotice } from '../core
 import { CoreSession } from '../CoreSession';
 import { attachCorePresence } from '../corePresence';
 import { createCorePresenceStore, type CorePresenceStore } from '../corePresenceStore';
-import { _resetCoreModeForTests } from '../coreSwitch';
 import { docFromLines, type CoreDoc } from '../protocol';
 import { NodeSocket } from './nodeSocket';
 import { CORE, OJ, skipWithoutOj } from './ojBinary';
@@ -62,7 +61,6 @@ describe.skipIf(SKIP)('two pages on one served patch', () => {
     const freq = () => patch().nodes.get('osc')?.sets.get('freq');
 
     beforeAll(async () => {
-        _resetCoreModeForTests(true);
         dir = mkdtempSync(join(tmpdir(), 'oj-collab-'));
         patchFile = join(dir, 'wobble.oj');
         copyFileSync(join(CORE, 'examples/wobble.oj'), patchFile);
@@ -94,7 +92,6 @@ describe.skipIf(SKIP)('two pages on one served patch', () => {
         binding?.detach();
         engine?.kill();
         useHistoryStore.getState().clear();
-        _resetCoreModeForTests(undefined);
         if (dir) rmSync(dir, { recursive: true, force: true });
     });
 

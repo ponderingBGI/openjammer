@@ -47,12 +47,14 @@ export interface CarryParts {
     wait(ms: number): Promise<void>;
 }
 
+// Each part is read when it is used, not when this module loads: the bundle may
+// run this module before the ones it takes them from have set them up.
 const pageParts: CarryParts = {
     waiting: () => oldSongWaiting(),
-    storage: opfsStorage,
+    storage: () => opfsStorage(),
     bring: (storage, kinds) => importOldSong(storage, kinds),
-    lock: pageLock,
-    remember: rememberProject,
+    get lock() { return pageLock; },
+    remember: (id) => rememberProject(id),
     wait: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
 };
 

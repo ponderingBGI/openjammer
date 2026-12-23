@@ -16,13 +16,13 @@ updates:
         patterns:
           - "*"
 
-  # Rust workspace crates (ojcore, ojcore-native, ojhost, oj-tauri, etc.).
+  # The desktop shell (src-tauri/, the root Cargo workspace).
   - package-ecosystem: "cargo"
     directory: "/"
     schedule:
       interval: "weekly"
 
-  # The new core: its own Cargo workspace and lockfile (core/Cargo.lock).
+  # The engine: its own Cargo workspace and lockfile (core/Cargo.lock).
   - package-ecosystem: "cargo"
     directory: "/core"
     schedule:

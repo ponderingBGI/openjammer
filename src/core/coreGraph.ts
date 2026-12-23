@@ -2,8 +2,7 @@
  * The graph store on the new core: `graphStore` as a projection of patch plus
  * layout, its user-intent actions sent as core ops through a {@link CoreSession}.
  *
- * Attached only behind the switch (`?core=1`, see `coreSwitch.ts`). While
- * attached:
+ * While attached:
  * - the store's `nodes`, `connections` and `rootNodeIds` change only from what
  *   the engine said (`op`, `layout`, a fresh snapshot), projected by
  *   `projection.ts`. The one exception is what is under the hand: a node being
@@ -20,9 +19,6 @@
  *   a container card, gone into as the old app went into one: what is inside
  *   is in the store under the node's id (`coreGroups.ts`), and edits there are
  *   asked for as `inside <kind> <op>`.
- *
- * Nothing here touches the old engine: the App does not start the executor on
- * this path (see `App.tsx`), so the patch is seen and edited, not heard yet.
  */
 
 import { getNodeDefinition } from '../engine/registry';
@@ -104,7 +100,7 @@ const ECHOES_DRAWN_EVERY_MS = 250;
 /** The store actions this binding replaces while attached. */
 const REPLACED = [
     'addNode', 'removeNode', 'updateNodePosition', 'moveNodes', 'updateNodeData', 'updateNodePorts', 'renamePort',
-    'updateNodeType', 'setNodePluginId', 'updateInstrumentRow', 'updateKeyGain', 'updateSamplerRow', 'addConnection',
+    'updateNodeType', 'setNodePluginId', 'addConnection',
     'reconnectConnection', 'removeConnection', 'deleteSelected', 'clearGraph', 'loadGraph', 'copySelected',
     'pasteClipboard', 'duplicateSelected', 'beginGesture', 'endGesture',
 ] as const;
@@ -1253,9 +1249,6 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
             enqueue({ build: () => scopedLines(found.level.kind, lines), record: true, label: 'Change node' });
         },
         setNodePluginId: () => refuse('a node is its kind on the core'),
-        updateInstrumentRow: () => refuse('instrument rows are not on the core: audio.voice plays one family, audio.soundfont one preset'),
-        updateKeyGain: () => refuse('per-key gains are not on the core: a voice\'s loudness is its velocity'),
-        updateSamplerRow: () => refuse('sampler rows are not on the core: audio.sampler spreads eight zones by their root notes'),
         addConnection: (sourceNodeId, sourcePortId, targetNodeId, targetPortId, replacingConnectionId) => {
             const source = splitStoreId(sourceNodeId);
             const target = splitStoreId(targetNodeId);

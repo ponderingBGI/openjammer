@@ -1,33 +1,12 @@
 [workspace]
 resolver = "2"
-# `crates/*` are the engine crates; `src-tauri` is the native desktop shell
-# (U22) — a workspace member so it shares the pinned deps + one Cargo.lock.
-members = ["crates/*", "src-tauri"]
-# `core/` is the new core's own workspace. `crates/ojhost` depends on
-# `core/oj-hosting` by path; without this line Cargo would take that crate for a
-# member of this workspace (it lies under this folder) instead of the core's.
-exclude = ["core"]
+# The native desktop shell. `core/`, the engine it runs, is its own workspace.
+members = ["src-tauri"]
 
 [workspace.package]
 edition = "2021"
 version = "0.0.0"
 license = "AGPL-3.0-only"
-
-# Pinned from a fresh cargo at scaffold time (governing principle #9).
-[workspace.dependencies]
-serde = { version = "1.0.228", default-features = false, features = ["derive", "alloc"] }
-libm = "0.2"
-
-# L1 — the off-RT structured logging sink (`tracing`). STD-ONLY: these land in
-# `ojcore-native` + `src-tauri` only and MUST NOT appear in any `no_std`/wasm
-# crate (`ojcore`, `ojcore-dsp`, `ojinstrument`, `ojproto`, `ojcore-wasm`). The
-# existing `cargo build -p ojcore --no-default-features` + nightly wasm CI legs
-# enforce that boundary for free. `tracing` is the off-RT backbone ONLY — never
-# called on the audio thread (foundation F-shared).
-tracing = "0.1.41"
-tracing-subscriber = { version = "0.3.20", features = ["json", "env-filter", "fmt"] }
-tracing-appender = "0.2.3"
-tracing-log = "0.2.0"
 
 # Keep release builds tight + deny accidental panics-as-control-flow later.
 [profile.release]

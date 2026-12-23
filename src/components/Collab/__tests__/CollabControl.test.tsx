@@ -6,7 +6,6 @@
 
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { _resetCoreModeForTests } from '../../../core/coreSwitch';
 import { useCorePresence } from '../../../core/corePresenceStore';
 import { CollabControl } from '../CollabControl';
 
@@ -17,7 +16,6 @@ const person = (peerId: string, name: string, color: string, remote = false) => 
 
 describe('Share on the core', () => {
     beforeEach(() => {
-        _resetCoreModeForTests(true);
         useCorePresence.setState({
             active: true,
             self: person('self', 'Ann', '#3b82f6'),
@@ -28,7 +26,6 @@ describe('Share on the core', () => {
     });
     afterEach(() => {
         useCorePresence.setState(initial, true);
-        _resetCoreModeForTests();
     });
 
     it('says who is here in the trigger, as a count in a pill', () => {

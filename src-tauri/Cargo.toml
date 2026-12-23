@@ -1,6 +1,6 @@
 [package]
 name = "oj-tauri"
-description = "OpenJammer native desktop shell (Tauri v2). Hosts the existing Vite web UI as the frontend and the native <5ms ojcore engine (ojcore-native AudioHost) as the realtime backend. Control-rate Tauri commands bridge the UI to the RT command ring + graph hot-swap."
+description = "OpenJammer native desktop shell (Tauri v2). Shows the web interface and runs the engine in `core/` (`oj serve`) in its own process, under a supervisor."
 edition.workspace = true
 version.workspace = true
 license.workspace = true
@@ -22,63 +22,26 @@ path = "src/main.rs"
 tauri-build = { version = "2.6.2", features = [] }
 
 [dependencies]
-# --- the native OpenJammer engine (this is the whole point of the unit) ------
-# `ojcore` (std) gives us compile/Engine/PluginRegistry/CommandQueue/ProgramSwap;
-# `ojcore-native` owns the cpal AudioHost; `ojinstrument` ships the Osc/Sampler/
-# Karplus loaders; `ojproto` is the control-rate IR/command wire type.
-ojcore = { path = "../crates/ojcore" }
-# `persist` turns on the L3 SQLite/FTS5 local log store (bundled SQLite, no system
-# dep). The shell wires it into the off-RT event drain as the queryable durable
-# local tail (the NDJSON remains the post-crash SSOT). LOCAL-ONLY, never network,
-# and fed ONLY off the audio thread (the control-side `drain_events`).
-ojcore-native = { path = "../crates/ojcore-native", features = ["persist"] }
-ojinstrument = { path = "../crates/ojinstrument" }
-ojproto = { path = "../crates/ojproto" }
-
-# --- third-party plugin host (U-JUCE) ----------------------------------------
-# Scans for and hosts VST2/VST3/CLAP/AU plugins as ojcore nodes (NATIVE-ONLY).
-# Local dev defaults to the scaffold backend so `bun native` stays fast; release
-# and installer jobs opt into `plugin-host-juce`, while `plugin-host-clap` gives a
-# pure-Rust CLAP-only backend for CI and local plugin-host work.
-ojhost = { path = "../crates/ojhost" }
-
-# --- AI DSP-node authoring (U20) ---------------------------------------------
-# Host-side Faust compilation behind the AI agent's `author_dsp_node` tool.
-# Default build is a dependency-free stub (`compile` -> Unavailable); enable real
-# compilation with `--features ojfaust/libfaust` once libfaust is installed
-# (see crates/ojfaust/README.md). NEVER on the realtime path.
-ojfaust = { path = "../crates/ojfaust" }
-
-# --- AI code-node EXECUTION host (M6) ----------------------------------------
-# Runs AI-authored faust code nodes natively: `native-host` compiles faust to a
-# .dll (faust -lang cpp -> cl.exe) and drives it via libloading behind ojcore's
-# DspInstance, with the permanent OutputGuard chain. (The wasmtime `oj_*` sandbox
-# path is also in this crate but unused here — faust's wasm needs an exception
-# proposal wasmtime can't run; see docs/code-node-abi.md.) NATIVE-ONLY.
-ojwasm = { path = "../crates/ojwasm", features = ["native-host"] }
-
 # --- the Tauri v2 shell ------------------------------------------------------
 tauri = { version = "2.11.2", features = [] }
 tauri-plugin-opener = "2.5.4"
 
-# JSON (de)serialization for the control-rate IPC boundary (OjGraph / RtCommand
-# travel as JSON across `invoke`). Pin to the workspace serde + a fresh serde_json.
-serde = { workspace = true, features = ["std"] }
+# JSON for the commands the page calls and the files the shell keeps.
+serde = { version = "1.0.228", features = ["derive"] }
 serde_json = "1.0.150"
 
-# --- off-RT structured logging (L1) ------------------------------------------
-# The shell brings up the `tracing` NDJSON sink (`ojcore_native::init_logging`)
-# and routes a panic hook through it. STD-only, OFF the audio thread — the audio
-# callback owns the engine inside cpal and has no `tracing` dependency, so a
-# `tracing::*` call there cannot compile. `tracing-appender` is needed only to
-# name the `WorkerGuard` flush-guard parked in managed state.
-tracing = { workspace = true }
-tracing-appender = { workspace = true }
+# --- structured logging (`src/logging.rs`) -------------------------------------
+# Human-readable stderr plus a daily NDJSON file in the app's log folder;
+# `tracing-log` brings in what Tauri and its plugins log with `log`.
+tracing = "0.1.41"
+tracing-subscriber = { version = "0.3.20", features = ["json", "env-filter", "fmt"] }
+tracing-appender = "0.2.3"
+tracing-log = "0.2.0"
 
-# --- the new core's desktop half (D1/F1) --------------------------------------
-# Core mode (the default; `OPENJAMMER_CORE=0` turns it off) asks the person for a project folder
-# with the system's folder chooser. Called from Rust only (no JS permission is
-# granted), so the page can ask to open a project but never names a path itself.
+# --- projects and the engine --------------------------------------------------
+# Open and New ask the person for a project folder with the system's folder
+# chooser. Called from Rust only (no JS permission is granted), so the page can
+# ask to open a project but never names a path itself.
 tauri-plugin-dialog = "2.7.3"
 # Whether a save destination is the rendered file itself under another name (a
 # hard link), on Windows too. Already in the tree through walkdir; Unlicense OR MIT.
@@ -87,22 +50,6 @@ same-file = "1.0.6"
 sha2 = "0.10.9"
 
 [features]
-# Fast local default: the native app opens with the real ojcore engine but the
-# third-party plugin host in scaffold mode (scan returns empty, no CMake/JUCE
-# build). `bun native` must feel like a dev server, not a minutes-long installer
-# build. Release/canary installer jobs opt into `plugin-host-juce` explicitly;
-# local plugin-host testing can use `bun native --all` / `--plugins` (JUCE) or `--clap`.
-default = ["plugin-host-scaffold"]
-plugin-host-scaffold = []
-plugin-host-juce = ["ojhost/juce"]
-plugin-host-clap = ["ojhost/clap-host"]
-
-# NOTE: the dev/test crash-boundary harness is gated on the ENV VAR
-# `OJHOST_FAULT_INJECT=1` (read by ojhost's build.rs), NOT a cargo feature — so it
-# reuses the existing JUCE build instead of forcing a second full clone+rebuild.
-# Run `OJHOST_FAULT_INJECT=1 bun native`; arm via `debug_arm_plugin_fault`. A no-op
-# in any build without the var set (the fault code isn't compiled in).
-
 # This feature must be enabled when building the app in production, so the
 # webview loads the bundled frontend instead of the dev server. Tauri's CLI sets
 # it via `tauri build`; harmless in `cargo build`.
@@ -119,14 +66,9 @@ apple-notarized = []
 # `unwrap()`/`expect()` panic the WHOLE app — on stage that is a dead set, not a
 # recoverable glitch. So the desktop shell, where the audited panic risk lives
 # (subprocess spawn, IPC, env, fs), must surface a `Result`/honest fallback
-# instead. This deny is DELIBERATELY scoped to `oj-tauri` ONLY and is NEVER
-# promoted workspace-wide: the no_std DSP crates (`ojcore`, `ojcore-dsp`, …) are
-# full of legitimate INFALLIBLE unwraps on compile-time-proven invariants, and a
-# workspace deny would push silent `.unwrap_or(default)` fallbacks into the audio
-# path — a lie told to the performer's hands (code-values #4/#6). Tests are
-# exempt (their `unwrap`/`expect` IS the assertion); a handful of production sites
-# whose precondition is a build-time invariant carry a justified, documented
-# `#[allow(clippy::expect_used)]` at the call site.
+# instead. Tests are exempt (`clippy.toml`: their `unwrap`/`expect` IS the
+# assertion); a handful of production sites whose precondition is a build-time
+# invariant carry a justified, documented `#[allow(clippy::expect_used)]`.
 [lints.clippy]
 unwrap_used = "deny"
 expect_used = "deny"
@@ -157,7 +99,7 @@ windows-sys = { version = "0.61.2", features = [
 # `any(windows, linux, macos+apple-notarized)`, so a non-notarized macOS build
 # never ships a Gatekeeper-broken self-updater. These deps build on every desktop
 # target; on a non-updating macOS build the updater code is off and they sit
-# unused. Downloads hand off to `ojcore_native::UpdateGate` so an install never
+# unused. Downloads hand off to `update_gate::UpdateGate` so an install never
 # swaps the binary out from under live audio (a held note beats a glitch).
 # Owner-enabled: needs the split stable/canary minisign keys + endpoints
 # (OWNER-PROVISIONING.md §3).

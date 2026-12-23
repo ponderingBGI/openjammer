@@ -172,15 +172,6 @@ export const keybindingActions: KeybindingAction[] = [
         defaultBinding: { key: String(index + 1) },
         scope: 'global',
     })),
-    ...['q','w','e','r','t','y','u','i','o','p','a','s','d','f','g','h','j','k','l','z','x','c','v','b','n','m',',','.','/'].map((key): KeybindingAction => ({
-        id: `note.${key}`,
-        label: `Play Note (${key.toUpperCase()})`,
-        category: 'Note Input',
-        defaultBinding: { key },
-        scope: 'surface',
-        surface: 'canvas',
-    })),
-    { id: 'note.controlSpace', label: 'Keyboard Control Signal', category: 'Note Input', defaultBinding: { key: ' ' }, scope: 'surface', surface: 'canvas' },
 
     // The rebuilt timeline's own actions (Waves 3-4). Every entry below is
     // REGISTERED by an arrangement or piano-roll binding set at runtime; the

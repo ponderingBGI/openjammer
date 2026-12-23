@@ -40,10 +40,9 @@ const piSessionsMock = vi.hoisted(() => ({
 /** The tier the panel sees: the desktop row, or the browser's (no agent). */
 const tierMock = vi.hoisted(() => ({ browser: false }));
 
-vi.mock('../../../audio/executor', () => ({
-    getExecutor: () => ({
-        getCapabilities: () => (tierMock.browser ? { ...DESKTOP_CAPABILITIES, agent: 'none' } : DESKTOP_CAPABILITIES),
-    }),
+vi.mock('../../../engine/capabilities', async (importOriginal) => ({
+    ...(await importOriginal<typeof import('../../../engine/capabilities')>()),
+    platformCapabilities: () => (tierMock.browser ? { ...DESKTOP_CAPABILITIES, agent: 'none' } : DESKTOP_CAPABILITIES),
 }));
 vi.mock('../../../ai', () => ({ getAgentBackend: () => ({ id: 'stub' }) }));
 vi.mock('../../../ai/piSessions', () => ({

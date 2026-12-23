@@ -12,8 +12,9 @@ import { DESKTOP_CAPABILITIES, BROWSER_CAPABILITIES } from '../../engine/capabil
 
 // Swappable capability row, read lazily inside seedPaletteLearning.
 let caps = DESKTOP_CAPABILITIES;
-vi.mock('../../audio/executor', () => ({
-    getExecutor: () => ({ getCapabilities: () => caps }),
+vi.mock('../../engine/capabilities', async (importOriginal) => ({
+    ...(await importOriginal<typeof import('../../engine/capabilities')>()),
+    platformCapabilities: () => caps,
 }));
 
 import {

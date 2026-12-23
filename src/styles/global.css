@@ -38,6 +38,18 @@ body,
     transform-origin: center;
 }
 
+/*
+ * A ruled surface (arrangement, piano roll) whose chunk is still loading
+ * (`SurfacePending` in App.tsx): the surface's own box and ground, nothing on it,
+ * so the surface paints in place when it arrives.
+ */
+.surface-pending {
+    position: fixed;
+    inset: var(--oj-surface-top, var(--oj-topbar-height, 46px)) 0 0;
+    z-index: 4;
+    background: var(--timeline-bg);
+}
+
 /* `?chrome=0`: no top bar, so every surface starts at the window's top. */
 :root.oj-chromeless {
     --oj-topbar-height: 0px;

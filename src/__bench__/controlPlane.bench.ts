@@ -1,9 +1,7 @@
 import { bench, describe } from 'vitest';
-import { encodeTimelineDocuments } from '../audio/executor/timelinePlayback';
 import { encodeWAV } from '../audio/wav';
 import { virtualizationWindow } from '../components/Arrangement/geometry';
-import { conduct, type ConductResult } from '../song/conduct';
-import { buildDenseEdit, buildFirstLight, buildHundredTracks } from '../song/fixtures';
+import { buildDenseEdit, buildHundredTracks } from '../song/fixtures';
 import { seededRandom } from '../song/fixtures/prng';
 import { normalizeArrangement } from '../song/normalize';
 import { getGridLadder } from '../song/rulerMarks';
@@ -19,27 +17,8 @@ function assertBench(condition: unknown, message: string): asserts condition {
     if (!condition) throw new Error(`benchmark invariant: ${message}`);
 }
 
-const firstLight = buildFirstLight();
 const hundredTracks = buildHundredTracks();
 const denseEdit = buildDenseEdit();
-
-// Pinned fixture facts make an accidentally empty/partial lowering fail loudly.
-const FIRST_LIGHT_EVENT_COUNT = 2_714;
-const HUNDRED_TRACK_EVENT_COUNT = 183_000;
-
-describe('conduct', () => {
-    bench('conduct(firstLight)', () => {
-        const result = conduct(firstLight);
-        assertBench(result.events.length === FIRST_LIGHT_EVENT_COUNT, `First Light produced ${result.events.length} events`);
-        assertBench(result.timeline.events.length === result.events.length, 'First Light timeline/event parity');
-    });
-
-    bench('conduct(hundredTracks)', () => {
-        const result = conduct(hundredTracks);
-        assertBench(result.events.length === HUNDRED_TRACK_EVENT_COUNT, `Hundred Tracks produced ${result.events.length} events`);
-        assertBench(Object.keys(result.trackIndex).length === 100, 'Hundred Tracks lost a track');
-    });
-});
 
 const verbRandom = seededRandom(0x72b5_1000);
 const denseTrackIds = denseEdit.tracks.map((track) => track.id!);
@@ -144,23 +123,6 @@ describe('arrangement viewport math', () => {
         assertBench(checksum > 10_000, `virtualization checksum was ${checksum}`);
         assertBench(finalWindow.lastLane <= 100 && finalWindow.lastLane > finalWindow.firstLane, 'virtualization returned an invalid lane range');
     });
-});
-
-const conductedFirstLight = conduct(firstLight);
-const conductedHundredTracks = conduct(hundredTracks);
-
-function benchTimelineWireBuild(name: string, conducted: ConductResult, expectedEvents: number): void {
-    bench(name, () => {
-        const result = encodeTimelineDocuments(conducted.tempoMap, conducted.timeline);
-        assertBench(conducted.timeline.events.length === expectedEvents, 'wire-build input event count changed');
-        assertBench(result.tempoMap.byteLength > 100, 'tempo-map wire document was empty');
-        assertBench(result.timeline.byteLength > expectedEvents * 20, 'timeline wire document was implausibly small');
-    });
-}
-
-describe('Timeline wire-build', () => {
-    benchTimelineWireBuild('Timeline wire-build(firstLight)', conductedFirstLight, FIRST_LIGHT_EVENT_COUNT);
-    benchTimelineWireBuild('Timeline wire-build(hundredTracks)', conductedHundredTracks, HUNDRED_TRACK_EVENT_COUNT);
 });
 
 const PCM_SAMPLE_RATE = 48_000;

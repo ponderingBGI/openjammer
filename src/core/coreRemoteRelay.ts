@@ -32,7 +32,7 @@
  */
 
 import { parsePresence, presenceFields } from './corePresence';
-import type { PeerPresence } from '../collab/types';
+import type { PeerPresence } from './peerPresence';
 import { printOp, words, type CoreDoc, type CoreOp, type Kind } from './protocol';
 
 /** The version of the link between two pages, said in `hello`. */

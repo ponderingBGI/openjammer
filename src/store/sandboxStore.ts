@@ -22,7 +22,7 @@
  */
 
 import { create } from 'zustand';
-import { getExecutor } from '../audio/executor';
+import { platformCapabilities } from '../engine/capabilities';
 import { canHostJail } from '../engine/capabilities';
 
 export type SandboxMode = 'jailed' | 'yolo';
@@ -60,7 +60,7 @@ export const useSandboxStore = create<SandboxStore>((set, get) => ({
     mode: 'jailed',
     projectLabel: '',
 
-    canYolo: () => canHostJail(getExecutor().getCapabilities().sandbox),
+    canYolo: () => canHostJail(platformCapabilities().sandbox),
 
     requestYolo: () => {
         if (!get().canYolo()) return false;

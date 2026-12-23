@@ -17,10 +17,9 @@ import { useArrangementStore } from '../../store/arrangementStore';
 import { useHistoryStore } from '../../store/historyStore';
 import { attachCoreGraph, type CoreGraphBinding } from '../../core/coreGraph';
 import { CoreSession } from '../../core/CoreSession';
-import { _resetCoreModeForTests } from '../../core/coreSwitch';
 import { docFromLines } from '../../core/protocol';
 import { NodeSocket } from '../../core/__tests__/nodeSocket';
-import { _resetCoreToolRuns, AUTHOR_ON_CORE, coreBinding, runCoreTool, WRITE_OFF_DESKTOP, WRITE_OVER_LINK, WRITTEN } from '../coreTools';
+import { _resetCoreToolRuns, coreBinding, runCoreTool, WRITE_OFF_DESKTOP, WRITE_OVER_LINK, WRITTEN } from '../coreTools';
 import { useCoreRemote } from '../../core/coreRemoteStore';
 import { bridgeAnswer } from '../bridgeListener';
 import type { AgentToolCall } from '../types';
@@ -81,7 +80,6 @@ describe.skipIf(!OJ)('the agent\'s tools on a served patch', () => {
     };
 
     beforeAll(async () => {
-        _resetCoreModeForTests(true);
         useArrangementStore.getState().setArrangement(null);
         dir = mkdtempSync(join(tmpdir(), 'oj-agent-'));
         patchFile = join(dir, 'set.oj');
@@ -108,7 +106,6 @@ describe.skipIf(!OJ)('the agent\'s tools on a served patch', () => {
         binding?.detach();
         engine?.kill();
         await wait(200);
-        _resetCoreModeForTests(undefined);
         if (dir) rmSync(dir, { recursive: true, force: true });
     });
 
@@ -317,8 +314,7 @@ describe.skipIf(!OJ)('the agent\'s tools on a served patch', () => {
         expect(hint.data).toMatchObject({ applied: ['latencyMs'], settings: { latencyMs: 40 } });
     });
 
-    it('says why authoring a node is not offered on the core, and asks the engine to export the song', async () => {
-        expect(await tool({ name: 'author_code_node', args: { name: 'x', source: 'process = _;' } })).toMatchObject({ ok: false, summary: AUTHOR_ON_CORE });
+    it('asks the engine to export the song', async () => {
         // No song yet: the engine renders nothing and says why, and nothing is written at outPath.
         const exported = await tool({ name: 'export_song', args: { outPath: join(dir, 'x.wav'), sampleRate: 48000, bitDepth: '16', format: 'wav', tail: { mode: 'auto' } } });
         expect(exported.ok).toBe(false);

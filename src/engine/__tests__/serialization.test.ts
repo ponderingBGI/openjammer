@@ -1,7 +1,6 @@
 import { describe, expect, it, beforeEach } from 'vitest';
 import { exportWorkflow, importWorkflow } from '../serialization';
 import { arrangementForExport, readArrangement } from '../../song/project';
-import { conduct } from '../../song/conduct';
 import { normalizeArrangement } from '../../song/normalize';
 import { buildPaperSketch } from '../../song/songs/paperSketch';
 import { resolveNodeDefinition } from '../registry';
@@ -23,8 +22,8 @@ describe('workflow serialization — timeline persistence (FROZEN-1)', () => {
         const { arrangement } = importWorkflow(workflow);
         const reopened = readArrangement(arrangement);
         expect(reopened).toBeDefined();
-        // … and a reopened song conducts to the EXACT same sound (the timeline survived).
-        expect(conduct(reopened!)).toEqual(conduct(arr));
+        // … and the reopened song is the saved one (the timeline survived).
+        expect(arrangementForExport(reopened!)).toEqual(arrangementForExport(arr));
     });
 
     it('omits the arrangement entirely when there is no song', () => {

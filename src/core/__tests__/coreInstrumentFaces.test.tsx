@@ -26,7 +26,6 @@ import { useCoreLive } from '../coreLiveStore';
 import { _resetCoreAudioSettings, useCoreAudioSettings } from '../coreAudioSettings';
 import { useCoreRuntime } from '../coreRuntime';
 import { CoreSession } from '../CoreSession';
-import { _resetCoreModeForTests } from '../coreSwitch';
 import { CoreValueHub } from '../coreValues';
 import { getBindingSets } from '../../keymap/registry';
 import { panelShows, VOICE_FAMILIES } from '../liveFaces';
@@ -58,7 +57,6 @@ let session: CoreSession | null = null;
 
 /** A page on a fake engine that knows the shipped kinds, with the store and the faces' runtime attached to it. */
 async function served(patch: string[], replies: Record<string, string[]> = {}) {
-    _resetCoreModeForTests(true);
     const engine = new FakeEngine(patch);
     engine.reply = (line) => {
         if (line === 'kinds') return KINDS.map((kind) => `kind ${JSON.stringify(kind)}`);
@@ -103,7 +101,6 @@ afterEach(() => {
     useCoreRuntime.setState({ hub: null, binding: null, status: 'idle' });
     useCoreLive.setState({ takes: {}, input: null, audioKnown: false, missing: new Map() });
     _resetCoreAudioSettings();
-    _resetCoreModeForTests();
 });
 
 describe('the Sampler card on an audio.sampler', () => {

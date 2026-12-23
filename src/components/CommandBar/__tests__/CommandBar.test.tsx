@@ -21,10 +21,9 @@ import { DESKTOP_CAPABILITIES } from '../../../engine/capabilities';
 // --- Mocks -----------------------------------------------------------------
 
 // Deterministic capability seam: desktop row (agent available).
-vi.mock('../../../audio/executor', () => ({
-    getExecutor: () => ({
-        getCapabilities: () => DESKTOP_CAPABILITIES,
-    }),
+vi.mock('../../../engine/capabilities', async (importOriginal) => ({
+    ...(await importOriginal<typeof import('../../../engine/capabilities')>()),
+    platformCapabilities: () => DESKTOP_CAPABILITIES,
 }));
 
 // Don't pull in the real node-add/app command sources; the test registers its own.

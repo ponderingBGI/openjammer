@@ -19,7 +19,6 @@ import { useHistoryStore } from '../../store/historyStore';
 import { attachCoreGraph, type CoreGraphBinding } from '../coreGraph';
 import { useCoreLive } from '../coreLiveStore';
 import { CoreSession } from '../CoreSession';
-import { _resetCoreModeForTests } from '../coreSwitch';
 import { returnCoreTransport, setCoreTempo, toggleCoreTransport, transportRolling, useCoreTransport } from '../coreTransport';
 import { docFromLines } from '../protocol';
 import { NodeSocket } from './nodeSocket';
@@ -50,7 +49,6 @@ describe.skipIf(SKIP)('the transport and triggers on a served metronome', () => 
     const bpmInFile = () => docFromLines(readFileSync(patchFile, 'utf8').split('\n')).nodes.get('clock')?.sets.get('bpm');
 
     beforeAll(async () => {
-        _resetCoreModeForTests(true);
         dir = mkdtempSync(join(tmpdir(), 'oj-transportbar-'));
         patchFile = join(dir, 'metronome.oj');
         writeFileSync(patchFile, readFileSync(join(CORE, 'examples/metronome.oj'), 'utf8'));
@@ -76,7 +74,6 @@ describe.skipIf(SKIP)('the transport and triggers on a served metronome', () => 
         page?.close();
         binding?.detach();
         engine?.kill();
-        _resetCoreModeForTests(undefined);
         if (dir) rmSync(dir, { recursive: true, force: true });
     });
 

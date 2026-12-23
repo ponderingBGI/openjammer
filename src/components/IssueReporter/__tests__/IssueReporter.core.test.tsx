@@ -5,17 +5,14 @@
  */
 
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { IssueReporter } from '../IssueReporter';
 import { useLogStore } from '../../../store/logStore';
 import { connectAsPage, diagnosticEngine } from '../../../core/__tests__/diagnosticEngine';
-import { _resetCoreModeForTests } from '../../../core/coreSwitch';
 import { useCoreRuntime } from '../../../core/coreRuntime';
 
-beforeEach(() => _resetCoreModeForTests(true));
 afterEach(() => {
     cleanup();
-    _resetCoreModeForTests(undefined);
     useCoreRuntime.setState({ binding: null, status: 'idle', engine: undefined });
     useLogStore.getState().clear();
     vi.restoreAllMocks();

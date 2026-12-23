@@ -1,41 +1,30 @@
 # OpenJammer documentation
 
-Reference guides for understanding, running, and extending OpenJammer. Start with the
-[project README](../README.md) for setup, then read the philosophy — it explains *why*
-everything else is the way it is.
+- [AGENTS.md](../AGENTS.md): how to work here. Read it first.
+- [PRODUCT.md](../PRODUCT.md): who plays OpenJammer and why.
+- [DESIGN.md](../DESIGN.md): the visual system.
+- [CONTRIBUTING.md](../CONTRIBUTING.md): set-up, pull requests and sign-off.
 
-## Start here
+## The engine
 
-- [agents.md](../agents.md): the working covenant and the
-  one doc to read first — the two beliefs (perception is the medium; a minimal core made
-  infinite by everyone), the nine code values, and the day-to-day playbook. Loaded every session.
-- [PRODUCT.md](../PRODUCT.md): who plays OpenJammer and why — register, users,
-  anti-references, the design principles, and the Live Performance Rule. The strategic brief.
-- [DESIGN.md](../DESIGN.md): the visual system — calm ground, loud signal (Outfit on a warm
-  dot-grid canvas, soft layered depth, audio-teal/control-grey/universal-violet ports).
+- [core/README.md](../core/README.md): the engine, `oj`: patches, kinds, the service, sound, plugins, the timeline.
+- [core/SKILL.md](../core/SKILL.md): the same for coding agents, shorter.
+- [ARCHITECTURE.md](ARCHITECTURE.md): the parts of the repository, how to build and test them, how it is released.
+- [BOUNDARY.md](BOUNDARY.md): what goes in the engine, in a kind, in the desktop shell and in the page.
+- [browser-core.md](browser-core.md): the engine in a browser page.
+- [plugins-hosting.md](plugins-hosting.md): CLAP, VST3 and AU.
+- [code-node-abi.md](code-node-abi.md): what the WebAssembly module of a kind exports.
+- [STABILITY.md](STABILITY.md): what may not break.
 
-## Architecture & extension
+## The interface
 
-- [ARCHITECTURE.md](ARCHITECTURE.md): the North star, the `ojcore` crate map, and the
-  build/run/test/CI commands.
-- [shell.md](shell.md): the app shell — the topbar, the one floating transport
-  pill, the three-question first run, the preset rigs and the density personas.
-- [timeline.md](timeline.md): the on-canvas DAW — the `Song` node, the shared
-  `Arrangement` a human and an agent co-author through reversible verbs, how it plays and
-  persists, and the honest roadmap of what's still ahead.
-- [agent-tools.md](agent-tools.md): the Ctrl+K AI agent's tool surface and the
-  reuse-first, untrusted-generator workflow.
-- [creating-nodes.md](creating-nodes.md) and
-  [creating-resizable-nodes.md](creating-resizable-nodes.md): author a new node.
-- [node-standards.md](node-standards.md): the conventions every node follows.
-- [code-node-abi.md](code-node-abi.md): the `.wasm` ABI for code nodes.
-- [plugins-hosting.md](plugins-hosting.md): supported third-party formats, the
-  published reliability contract, quarantine/Bench behavior, and the verified OSS matrix.
-- [TESTING.md](TESTING.md): the test lanes and how to run them.
+- [shell.md](shell.md): the app around the canvas.
+- [node-standards.md](node-standards.md): the face of a node.
+- [bundled-cables.md](bundled-cables.md): several wires drawn as one.
+- [timeline.md](timeline.md): the song.
+- [agent-tools.md](agent-tools.md): what the Ctrl+K agent can call.
+- [design-figma-handoff.md](design-figma-handoff.md): code, claude.ai/design and Figma.
 
----
+## Checks
 
-Working guidance for contributors and the AI agent lives at
-[agents.md](../agents.md) — the values made into a
-daily practice. [.claude/CLAUDE.md](../.claude/CLAUDE.md) is the same covenant for
-Claude Code.
+- [TESTING.md](TESTING.md): what to check on real hardware.

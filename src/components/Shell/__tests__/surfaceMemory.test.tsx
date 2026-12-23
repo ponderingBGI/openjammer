@@ -1,14 +1,12 @@
 /**
- * Getting into Studio and out: the switch's order and the Tab cycle (Studio
- * only on the core), the address (`?view=studio`, `?chrome=0`), and the
+ * Getting into Studio and out: the switch's order and the Tab cycle, the address (`?view=studio`, `?chrome=0`), and the
  * surface kept per patch.
  */
 
 import { act, cleanup, fireEvent, render, renderHook, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { _resetCoreModeForTests } from '../../../core/coreSwitch';
 import { useCoreRuntime } from '../../../core/coreRuntime';
-import { nextSurface, studioAvailable, switchSurfaces, useUiViewStore } from '../../../store/uiViewStore';
+import { nextSurface, switchSurfaces, useUiViewStore } from '../../../store/uiViewStore';
 import { applyChrome, chromeHidden, patchKey, showsTransport, recallSurface, rememberSurface, useSurfaceMemory, viewFromAddress } from '../surfaceMemory';
 import { SurfaceSwitcher } from '../SurfaceSwitcher';
 
@@ -21,16 +19,13 @@ beforeEach(() => {
 
 afterEach(() => {
     cleanup();
-    _resetCoreModeForTests(undefined);
     useCoreRuntime.setState({ binding: null, hub: null, status: 'idle', engine: undefined });
     window.history.replaceState(null, '', '/');
     document.documentElement.classList.remove('oj-chromeless');
 });
 
 describe('the switch and Tab', () => {
-    it('on the core: Canvas, Arrangement, Studio, and round again; the piano roll counts as the arrangement', () => {
-        _resetCoreModeForTests(true);
-        expect(studioAvailable()).toBe(true);
+    it('Canvas, Arrangement, Studio, and round again; the piano roll counts as the arrangement', () => {
         expect(switchSurfaces()).toEqual(['canvas', 'arrangement', 'studio']);
         expect(nextSurface('canvas')).toBe('arrangement');
         expect(nextSurface('arrangement')).toBe('studio');
@@ -44,23 +39,7 @@ describe('the switch and Tab', () => {
         expect(useUiViewStore.getState().surface).toBe('canvas');
     });
 
-    it('off the core there is no Studio: Tab goes between the two, and asking for Studio opens the canvas', () => {
-        _resetCoreModeForTests(false);
-        expect(switchSurfaces()).toEqual(['canvas', 'arrangement']);
-        useUiViewStore.getState().toggle();
-        expect(useUiViewStore.getState().surface).toBe('arrangement');
-        useUiViewStore.getState().toggle();
-        expect(useUiViewStore.getState().surface).toBe('canvas');
-        useUiViewStore.getState().openStudio('gen');
-        expect(useUiViewStore.getState().surface).toBe('canvas');
-    });
-
-    it('the switch shows Studio on the core only, and choosing it opens it', () => {
-        _resetCoreModeForTests(false);
-        const { unmount } = render(<SurfaceSwitcher />);
-        expect(screen.queryByRole('radio', { name: 'Studio' }) ?? screen.queryByText('Studio')).toBeNull();
-        unmount();
-        _resetCoreModeForTests(true);
+    it('the switch shows Studio, and choosing it opens it', () => {
         render(<SurfaceSwitcher />);
         const studio = screen.getByText('Studio');
         fireEvent.click(studio);
@@ -68,7 +47,6 @@ describe('the switch and Tab', () => {
     });
 
     it("a card's open-in-Studio shows that generator, as a fresh screen; a thumbnail's choice too", () => {
-        _resetCoreModeForTests(true);
         useUiViewStore.getState().openStudio('gen2');
         expect(useUiViewStore.getState()).toMatchObject({ surface: 'studio', studioNodeId: 'gen2', studioPick: 1 });
         // Opened again with no node: the one shown stays, on the same screen.
@@ -125,7 +103,6 @@ describe('the surface kept per patch', () => {
     });
 
     it('opens the kept surface once the patch is known, and keeps each later choice', () => {
-        _resetCoreModeForTests(true);
         rememberSurface('file:/a.oj', 'studio');
         useCoreRuntime.setState({ binding: {} as never, engine: { patch: '/a.oj' } as never });
         renderHook(() => useSurfaceMemory());
@@ -141,7 +118,6 @@ describe('the surface kept per patch', () => {
     });
 
     it('the address wins over what was kept, for the first patch', () => {
-        _resetCoreModeForTests(true);
         rememberSurface('file:/a.oj', 'arrangement');
         window.history.replaceState(null, '', '/?core=1&view=studio');
         useCoreRuntime.setState({ binding: {} as never, engine: { patch: '/a.oj' } as never });
@@ -149,14 +125,8 @@ describe('the surface kept per patch', () => {
         expect(useUiViewStore.getState().surface).toBe('studio');
     });
 
-    it('does nothing off the core, or before the engine is there', () => {
-        _resetCoreModeForTests(false);
+    it('does nothing before the engine is there', () => {
         rememberSurface('door', 'studio');
-        useCoreRuntime.setState({ binding: {} as never });
-        renderHook(() => useSurfaceMemory());
-        expect(useUiViewStore.getState().surface).toBe('canvas');
-        cleanup();
-        _resetCoreModeForTests(true);
         useCoreRuntime.setState({ binding: null });
         renderHook(() => useSurfaceMemory());
         expect(useUiViewStore.getState().surface).toBe('canvas');

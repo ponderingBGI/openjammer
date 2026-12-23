@@ -1,9 +1,7 @@
 /**
  * WAV encoder — pure, dependency-free AudioBuffer -> WAV conversion.
  *
- * Engine-agnostic export helper used by the recorder/library save paths and the
- * ojcore recorder handle. Pure JavaScript: no AudioContext, no Tone.js, no Web
- * Audio engine dependency.
+ * Pure JavaScript, with no AudioContext.
  */
 
 // ============================================================================

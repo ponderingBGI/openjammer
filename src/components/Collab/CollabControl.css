@@ -71,34 +71,6 @@
     color: var(--text-primary);
 }
 
-.collab-code {
-    font-family: var(--font-mono);
-    letter-spacing: 0.08em;
-}
-
-.collab-session-head {
-    display: flex;
-    align-items: center;
-    gap: var(--space-xs);
-}
-
-/* ── "or" divider ──────────────────────────────────────────────────────── */
-
-.collab-divider {
-    display: flex;
-    align-items: center;
-    gap: var(--space-sm);
-    font-size: var(--text-xs);
-    color: var(--text-muted);
-}
-
-.collab-divider::before,
-.collab-divider::after {
-    content: '';
-    flex: 1;
-    border-bottom: 1px solid var(--border-subtle);
-}
-
 /* ── Join ──────────────────────────────────────────────────────────────── */
 
 .collab-join-row {
@@ -112,13 +84,6 @@
     font-family: var(--font-mono);
     font-size: var(--text-xs);
     text-overflow: ellipsis;
-}
-
-.collab-code-input {
-    flex: 1;
-    min-width: 0;
-    text-transform: uppercase;
-    letter-spacing: 0.08em;
 }
 
 /* ── Peers ─────────────────────────────────────────────────────────────── */
@@ -137,17 +102,6 @@
     white-space: nowrap;
 }
 
-/* ── Manual WebRTC signalling block ────────────────────────────────────── */
-
-.collab-signaling {
-    display: flex;
-    flex-direction: column;
-    gap: var(--space-sm);
-    padding: var(--space-sm) 0;
-    border-top: 1px solid var(--border-subtle);
-    border-bottom: 1px solid var(--border-subtle);
-}
-
 /* The two signalling steps are labelled textareas. They keep `<label>` (the
    caption IS the control's name here) but wear the Field caption exactly, so
    they read as the same kind of thing as the Fields above them. */
@@ -163,13 +117,6 @@
     font-weight: 600;
     line-height: 1.3;
     color: var(--text-secondary);
-}
-
-.collab-signaling textarea {
-    resize: vertical;
-    font-family: var(--font-mono);
-    font-size: var(--text-xs);
-    word-break: break-all;
 }
 
 /* ── Across computers: a page on another computer linked to this patch ── */
@@ -329,10 +276,6 @@
     font-size: var(--text-sm);
     line-height: 1.4;
     color: var(--text-secondary);
-}
-
-.collab-session-head .collab-copy {
-    margin-left: auto;
 }
 
 /* A pasted text's caption, with its Copy on the same line. */

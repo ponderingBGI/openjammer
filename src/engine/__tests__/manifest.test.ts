@@ -1,116 +1,35 @@
-import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { nodeDefinitions } from '../registry';
 import { manifestFor, manifestFromDefinition, type PluginManifest } from '../manifest';
 import type { NodeType } from '../types';
+import { PRIMITIVE_KINDS } from '../../core/wire';
 
-// Load the frozen v1 schema from the real file (single source of truth — the
-// same schema the Rust PluginManifest mirrors). vitest runs from the repo root.
-const SCHEMA_PATH = resolve(process.cwd(), 'schemas/oj-plugin-v1.json');
-const schema = JSON.parse(readFileSync(SCHEMA_PATH, 'utf8')) as JsonSchema;
-
-// ---------------------------------------------------------------------------
-// A small JSON-Schema validator covering exactly the features oj-plugin-v1.json
-// uses (object/array/string/number/integer, required, enum, minLength,
-// minimum/maximum, additionalProperties:false, items). No external deps.
-// ---------------------------------------------------------------------------
-
-interface JsonSchema {
-    type?: string;
-    required?: string[];
-    enum?: unknown[];
-    properties?: Record<string, JsonSchema>;
-    items?: JsonSchema;
-    additionalProperties?: boolean;
-    minLength?: number;
-    minimum?: number;
-    maximum?: number;
-}
-
-function validate(value: unknown, s: JsonSchema, path: string, errors: string[]): void {
-    if (s.enum) {
-        if (!s.enum.includes(value as never)) {
-            errors.push(`${path}: ${JSON.stringify(value)} not in enum ${JSON.stringify(s.enum)}`);
-        }
-        return;
-    }
-
-    switch (s.type) {
-        case 'object': {
-            if (typeof value !== 'object' || value === null || Array.isArray(value)) {
-                errors.push(`${path}: expected object`);
-                return;
-            }
-            const obj = value as Record<string, unknown>;
-            for (const key of s.required ?? []) {
-                if (!(key in obj)) errors.push(`${path}: missing required "${key}"`);
-            }
-            if (s.additionalProperties === false) {
-                for (const key of Object.keys(obj)) {
-                    if (!(s.properties && key in s.properties)) {
-                        errors.push(`${path}: additional property "${key}" not allowed`);
-                    }
-                }
-            }
-            for (const [key, sub] of Object.entries(s.properties ?? {})) {
-                if (key in obj) validate(obj[key], sub, `${path}.${key}`, errors);
-            }
-            return;
-        }
-        case 'array': {
-            if (!Array.isArray(value)) {
-                errors.push(`${path}: expected array`);
-                return;
-            }
-            if (s.items) value.forEach((v, i) => validate(v, s.items as JsonSchema, `${path}[${i}]`, errors));
-            return;
-        }
-        case 'string': {
-            if (typeof value !== 'string') {
-                errors.push(`${path}: expected string`);
-                return;
-            }
-            if (s.minLength !== undefined && value.length < s.minLength) {
-                errors.push(`${path}: shorter than minLength ${s.minLength}`);
-            }
-            return;
-        }
-        case 'integer':
-        case 'number': {
-            if (typeof value !== 'number' || !Number.isFinite(value)) {
-                errors.push(`${path}: expected number`);
-                return;
-            }
-            if (s.type === 'integer' && !Number.isInteger(value)) {
-                errors.push(`${path}: expected integer`);
-            }
-            if (s.minimum !== undefined && value < s.minimum) errors.push(`${path}: below minimum ${s.minimum}`);
-            if (s.maximum !== undefined && value > s.maximum) errors.push(`${path}: above maximum ${s.maximum}`);
-            return;
-        }
-        default:
-            // No `type` constraint (e.g. the `kind` property declared only via
-            // its enum) — nothing further to check here.
-            return;
-    }
-}
-
-function schemaErrors(manifest: PluginManifest): string[] {
+/** What is wrong with a manifest's shape: names, closed sets and number ranges. */
+function shapeErrors(manifest: PluginManifest): string[] {
     const errors: string[] = [];
-    validate(manifest, schema, manifest.id, errors);
+    const check = (ok: boolean, what: string) => { if (!ok) errors.push(`${manifest.id}: ${what}`); };
+    const whole = (value: unknown, max: number) => Number.isInteger(value) && (value as number) >= 0 && (value as number) <= max;
+    check(manifest.id.length > 0 && manifest.name.length > 0, 'id and name');
+    check(manifest.kind === undefined || PRIMITIVE_KINDS.includes(manifest.kind), `kind ${manifest.kind}`);
+    check(['builtin', 'faust', 'wasm', 'none'].includes(manifest.dsp), `dsp ${manifest.dsp}`);
+    check(['auto', 'react'].includes(manifest.ui), `ui ${manifest.ui}`);
+    for (const param of manifest.params) {
+        check(whole(param.id, 65_535) && param.name.length > 0, `param ${param.id} ${param.name}`);
+        check([param.min, param.max, param.default].every(Number.isFinite), `range of ${param.name}`);
+    }
+    const { audio_in, audio_out, control_in, control_out } = manifest.ports;
+    check([audio_in, audio_out, control_in, control_out].every((count) => whole(count, 255)), 'ports');
     return errors;
 }
 
 describe('PluginManifest derivation', () => {
-    it('derives a schema-valid manifest for every nodeDefinition', () => {
+    it('derives a well-formed manifest for every nodeDefinition', () => {
         const types = Object.keys(nodeDefinitions) as NodeType[];
         expect(types.length).toBeGreaterThan(0);
 
         for (const type of types) {
             const manifest = manifestFor(type);
-            const errors = schemaErrors(manifest);
-            expect(errors, `manifest for "${type}" must be schema-valid`).toEqual([]);
+            expect(shapeErrors(manifest)).toEqual([]);
         }
     });
 
@@ -159,20 +78,17 @@ describe('PluginManifest derivation', () => {
 
     it('spot-checks bespoke (ui:react) vs free (ui:auto) per NodeWrapper reality', () => {
         // Rich bespoke surfaces (a NodeWrapper branch).
-        expect(manifestFor('looper').ui).toBe('react');
+        expect(manifestFor('speaker').ui).toBe('react');
         expect(manifestFor('effect').ui).toBe('react');
         expect(manifestFor('multiplier').ui).toBe('react');
-        expect(manifestFor('sampler').ui).toBe('react');
-        expect(manifestFor('container').ui).toBe('react'); // ContainerNode (schematic switch)
-        expect(manifestFor('keys').ui).toBe('react'); // InstrumentNode (schematic switch)
-        expect(manifestFor('recorder').ui).toBe('react'); // RecorderNode (content switch)
-        // `instrument` is the generic voice the preset rigs install. It used to
-        // fall through to the free panel; it now takes InstrumentNode's own
-        // `case 'instrument':` branch, so the manifest has to say 'react' — a
-        // manifest that advertises a faceplate the node does not render is the
-        // one thing the `node-registry` doctor gate exists to catch.
-        expect(manifestFor('instrument').ui).toBe('react');
-        // Free AutoParamPanel surfaces (NO NodeWrapper branch).
+        expect(manifestFor('add').ui).toBe('react');
+        expect(manifestFor('container').ui).toBe('react');
+        // Free AutoParamPanel surfaces (NO NodeWrapper branch): the old types
+        // whose face went with the old engine, kept for the importer.
+        expect(manifestFor('looper').ui).toBe('auto');
+        expect(manifestFor('sampler').ui).toBe('auto');
+        expect(manifestFor('keys').ui).toBe('auto');
+        expect(manifestFor('instrument').ui).toBe('auto');
         expect(manifestFor('pan').ui).toBe('auto');
         expect(manifestFor('width').ui).toBe('auto');
     });

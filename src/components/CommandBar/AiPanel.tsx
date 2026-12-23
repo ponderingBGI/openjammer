@@ -31,7 +31,7 @@ import {
     Hint,
 } from '@openjammer/oj-ui';
 import { getAgentBackend } from '../../ai';
-import { getExecutor } from '../../audio/executor';
+import { platformCapabilities } from '../../engine/capabilities';
 import {
     BUILTIN_AI_SLASH_COMMANDS,
     filterSlashCommands,
@@ -239,7 +239,7 @@ export function AiPanel({
     const backend = useMemo(() => getAgentBackend(), []);
     // Gate on the platform capability seam (M0): 'none' (browser) shows the
     // desktop-only state; otherwise the agent is offered.
-    const available = getExecutor().getCapabilities().agent !== 'none';
+    const available = platformCapabilities().agent !== 'none';
 
     // WHO PAYS must be configured before the composer is usable.
     const configured = useAuthStore((s) => s.configured);

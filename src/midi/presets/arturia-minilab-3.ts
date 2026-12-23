@@ -11,9 +11,8 @@ export const arturiaMinilab3Preset: MIDIDevicePreset = {
   manufacturer: 'Arturia',
   matchPatterns: ['MiniLab 3', 'MiniLab3', 'Minilab 3', 'Minilab3'],
 
-  // Only use the main MIDI port, ignore MCU/DIN/ALV ports
+  // The main MIDI port, not its MCU, DIN or ALV ones
   preferredPort: 'MiniLab 3 MIDI',
-  ignorePorts: ['MCU', 'DIN', 'ALV'],
 
   controls: {
     // 25 velocity-sensitive keys (no aftertouch on keys)

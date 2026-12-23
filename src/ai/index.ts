@@ -18,7 +18,6 @@ export type {
     UpdateNodeDataArgs,
     AddConnectionArgs,
     RemoveConnectionArgs,
-    AuthorDspNodeArgs,
 } from './types';
 
 export { PiAgentBackend } from './PiAgentBackend';
@@ -26,7 +25,6 @@ export { MockAgentBackend, demoScript, type MockAgentOptions } from './MockAgent
 export { applyToolCall, TOOL_CATALOGUE } from './tools';
 export type {
     AppliedToolResult,
-    DspNodeRegistrar,
     ToolDescriptor,
     AgentEnvPort,
     LogEntrySummary,
