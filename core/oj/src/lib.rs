@@ -9,6 +9,8 @@
 pub mod addons;
 pub mod blobs;
 pub mod canvas;
+#[cfg(any(test, all(feature = "cpal", target_os = "linux")))]
+mod cards;
 pub mod comfy;
 pub mod comfyui;
 pub mod confine;

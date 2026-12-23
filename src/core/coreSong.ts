@@ -927,12 +927,6 @@ function tracksWithFirstNotes(arr: Arrangement, before?: Arrangement | null): Ar
     return arr.tracks.filter((track) => sounds.has(track.id) && holds(arr, track, 'midi'));
 }
 
-/** The node a track hears live, if one is wired into its `input`. */
-export function trackInputNode(patch: CoreDoc, node: string): string | null {
-    const from = patch.wires.get(`${node}.input`);
-    return from ? splitRef(from)[0] : null;
-}
-
 /** The click's nodes, as the page makes them: a click that follows the transport, and one heard only while counting in. */
 interface ClickNodes {
     click?: string;

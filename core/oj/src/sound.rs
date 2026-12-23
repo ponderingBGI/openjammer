@@ -540,6 +540,24 @@ impl Device {
     }
 }
 
+/// Which device `wanted` names, of each its name in the list and the sound
+/// system's own: the one listed so exactly, else the first whose listed name
+/// holds it, else by the system's name, which a choice kept from before the
+/// list had names of its own, or a person who knows ALSA, goes by.
+pub fn wanted(names: &[(&str, String)], wanted: &str) -> Option<usize> {
+    let lower = wanted.to_lowercase();
+    let at = |fits: &dyn Fn(&str, &str) -> bool| {
+        names
+            .iter()
+            .position(|(name, own)| fits(&name.to_lowercase(), &own.to_lowercase()))
+    };
+    names
+        .iter()
+        .position(|(name, _)| *name == wanted)
+        .or_else(|| at(&|name, _| name.contains(&lower)))
+        .or_else(|| at(&|_, own| own.contains(&lower) || !own.is_empty() && lower.starts_with(own)))
+}
+
 /// Names that tell devices apart: the first device of a name keeps it, and
 /// the next ones of the same name are `<name> (2)`, `<name> (3)` and so on,
 /// in the order the sound system lists them. `devices` lists them so, and
@@ -1480,28 +1498,60 @@ pub(crate) mod card {
     }
 
     /// The devices of one side with the names that tell them apart
-    /// ([`super::distinct`]), in the order cpal lists them.
+    /// ([`super::distinct`]), in the order cpal lists them: on Linux those a
+    /// person would choose from, by the names they would know (`cards.rs`).
     pub(crate) fn named(
         devices: impl Iterator<Item = cpal::Device>,
+        input: bool,
     ) -> Vec<(String, cpal::Device)> {
-        let devices: Vec<cpal::Device> = devices.collect();
-        let names: Vec<String> = devices.iter().map(name_of).collect();
+        let (names, devices): (Vec<String>, Vec<cpal::Device>) = offered(devices, input).unzip();
         super::distinct(&names).into_iter().zip(devices).collect()
     }
 
-    /// The device `wanted` names: the one of that name exactly, else the
-    /// first whose name holds it, whatever the case.
+    #[cfg(target_os = "linux")]
+    fn offered(
+        devices: impl Iterator<Item = cpal::Device>,
+        input: bool,
+    ) -> impl Iterator<Item = (String, cpal::Device)> {
+        use crate::cards::{monitor, names, Entry};
+        let devices: Vec<cpal::Device> = devices.collect();
+        let said: Vec<(String, String)> =
+            devices.iter().map(|d| (alsa_id(d), name_of(d))).collect();
+        let entries: Vec<Entry> = said.iter().map(|(id, says)| Entry { id, says }).collect();
+        let names = names(&entries, input, monitor);
+        names
+            .into_iter()
+            .zip(devices)
+            .filter_map(|(name, device)| Some((name?, device)))
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    fn offered(
+        devices: impl Iterator<Item = cpal::Device>,
+        _input: bool,
+    ) -> impl Iterator<Item = (String, cpal::Device)> {
+        devices.map(|device| (name_of(&device), device))
+    }
+
+    /// What ALSA calls a device: `plughw:CARD=0,DEV=3`.
+    #[cfg(target_os = "linux")]
+    fn alsa_id(device: &cpal::Device) -> String {
+        device
+            .id()
+            .map(|id| id.id().to_string())
+            .unwrap_or_default()
+    }
+
+    /// The device `wanted` names ([`super::wanted`]).
     pub(crate) fn find(
         named: Vec<(String, cpal::Device)>,
         wanted: &str,
     ) -> Option<(String, cpal::Device)> {
-        let exact = named.iter().position(|(name, _)| name == wanted);
-        let lower = wanted.to_lowercase();
-        let at = exact.or_else(|| {
-            named
-                .iter()
-                .position(|(name, _)| name.to_lowercase().contains(&lower))
-        })?;
+        let names: Vec<(&str, String)> = named
+            .iter()
+            .map(|(name, device)| (name.as_str(), name_of(device)))
+            .collect();
+        let at = super::wanted(&names, wanted)?;
         named.into_iter().nth(at)
     }
 
@@ -1530,7 +1580,7 @@ pub(crate) mod card {
         let Ok(devices) = devices else {
             return Vec::new();
         };
-        let named = named(devices);
+        let named = named(devices, input);
         let default = default.and_then(|d| which_of(&named, &d));
         let mut all = Vec::new();
         for (at, (name, device)) in named.into_iter().enumerate() {
@@ -1538,8 +1588,11 @@ pub(crate) mod card {
                 false => device.default_output_config(),
                 true => device.default_input_config(),
             };
-            let Ok(own) = own else {
-                continue; // a device that cannot say how it plays is not offered
+            let own = match own {
+                Ok(own) => (own.channels(), own.sample_rate()),
+                // A card that something plays on cannot be asked, and is still there.
+                Err(e) if e.kind() == cpal::ErrorKind::DeviceBusy => (2, 48_000),
+                Err(_) => continue, // one that cannot say how it plays is not offered
             };
             let usable_range = |format: SampleFormat, low: u32, high: u32| {
                 let (low, high) = (low.max(super::MIN_RATE), high.min(super::MAX_RATE));
@@ -1559,12 +1612,12 @@ pub(crate) mod card {
                     .collect()
                 }),
             }
-            .unwrap_or_default();
+            .unwrap_or_else(|_| vec![(own.1, own.1)]);
             all.push(super::Device {
                 default: default == Some(at),
                 name,
-                channels: own.channels(),
-                rate: own.sample_rate(),
+                channels: own.0,
+                rate: own.1,
                 ranges,
             });
         }
@@ -1611,7 +1664,10 @@ pub(crate) mod card {
                     .default_output_device()
                     .ok_or("this computer has no sound card to play on (oj devices lists them)")?;
                 // Named as `devices` lists it, among others of its name.
-                let all = host.output_devices().map(named).unwrap_or_default();
+                let all = host
+                    .output_devices()
+                    .map(|all| named(all, false))
+                    .unwrap_or_default();
                 let name = which_of(&all, &device)
                     .and_then(|at| all.into_iter().nth(at))
                     .map_or_else(|| name_of(&device), |(name, _)| name);
@@ -1621,7 +1677,7 @@ pub(crate) mod card {
                 let all = host
                     .output_devices()
                     .map_err(|e| format!("the sound system: {e}"))?;
-                find(named(all), wanted).ok_or_else(|| {
+                find(named(all, false), wanted).ok_or_else(|| {
                     format!("there is no sound device '{wanted}' (oj devices lists them)")
                 })?
             }
@@ -2088,6 +2144,28 @@ mod tests {
             distinct(&names),
             ["USB Audio", "Speakers", "USB Audio (2)", "USB Audio (3)"]
         );
+    }
+
+    #[test]
+    fn a_device_is_found_by_its_listed_name_and_by_the_sound_system_s() {
+        let devices = [
+            ("System Default", "Default ALSA Output"),
+            (
+                "Built-in speakers or headphones",
+                "HD-Audio Generic, ALC257 Analog",
+            ),
+            ("M4 (USB)", "M4, USB Audio"),
+        ]
+        .map(|(name, own)| (name, own.to_string()));
+        assert_eq!(wanted(&devices, "M4 (USB)"), Some(2));
+        assert_eq!(wanted(&devices, "speakers"), Some(1));
+        assert_eq!(wanted(&devices, "USB Audio"), Some(2));
+        // Kept from a list that numbered a card's many entries.
+        assert_eq!(
+            wanted(&devices, "HD-Audio Generic, ALC257 Analog (2)"),
+            Some(1)
+        );
+        assert_eq!(wanted(&devices, "Focusrite"), None);
     }
 
     #[test]
