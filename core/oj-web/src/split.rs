@@ -17,7 +17,7 @@
 use super::{Stage, Target};
 use oj_core::abi::picture_size;
 use oj_core::{Blob, Kinds, Program, Slot, Step, AUDIO};
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::BTreeMap;
 
 /// Which clocks of the patch an engine runs.
 #[derive(Clone, Copy, PartialEq, Default, Debug)]
@@ -51,8 +51,8 @@ pub(super) struct Split {
     /// The numbers and colours made there.
     backs: Vec<Slot>,
     blobs: Vec<Made>,
-    /// The stored blobs nodes there read, and those nodes here do.
-    stored: [BTreeSet<[u8; 32]>; 2],
+    /// The stored blobs, and which nodes read each.
+    stored: Vec<([u8; 32], u8)>,
     /// Two engines whose splits have one mark count slots alike.
     mark: u32,
     /// What [`Stage::gives`] last gave of each of `blobs`.
@@ -73,64 +73,92 @@ fn cells(slot: Slot) -> usize {
     }
 }
 
-impl Split {
-    pub(super) fn new(program: &Program, kinds: &Kinds) -> Split {
-        let ports = |step: &Step| {
-            let spec = kinds.get(&program.kinds[step.kind as usize]);
-            spec.into_iter().flat_map(|s| s.ins.iter().chain(&s.outs))
+/// What is known of each slot of a program: a few bits for each number (or
+/// colour, at its first) and each blob.
+#[derive(Default)]
+struct Slots {
+    values: Vec<u8>,
+    blobs: Vec<u8>,
+}
+
+const MADE_THERE: u8 = 1;
+const READ_THERE: u8 = 2;
+const READ_HERE: u8 = 4;
+
+impl Slots {
+    /// Note `what` of a slot, and answer what was known before.
+    fn note(&mut self, slot: Slot, what: u8) -> u8 {
+        let (held, at) = match slot {
+            Slot::Value(at) | Slot::Colour(at) => (&mut self.values, at as usize),
+            Slot::Blob(at) => (&mut self.blobs, at as usize),
+            _ => return 0,
         };
-        let shows = |steps: &[Step]| steps.iter().any(|s| ports(s).any(|p| p.ty == "picture"));
+        if at >= held.len() {
+            held.resize(at + 1, 0);
+        }
+        let was = held[at];
+        held[at] |= what;
+        was
+    }
+}
+
+impl Split {
+    #[inline(never)]
+    pub(super) fn new(program: &Program, kinds: &Kinds) -> Split {
+        let spec = |step: &Step| kinds.get(&program.kinds[step.kind as usize]);
+        let shows = |steps: &[Step]| {
+            let mut ports = steps.iter().filter_map(spec);
+            ports.any(|s| s.ins.iter().chain(&s.outs).any(|p| p.ty == "picture"))
+        };
+        let mut split = Split::default();
         let mut away = vec![false, shows(&program.main)];
         away.extend(program.ticks.iter().map(|tick| shows(&tick.steps)));
         // A text for a picture is made on the main clock, so it goes along.
         away[1] = away.contains(&true);
         if !away[1] {
-            return Split::default();
+            return split;
         }
-        let there = |step: &&Step| away[program.clocks[step.node as usize] as usize];
-        let made: HashSet<Slot> = (program.all_steps().filter(there))
-            .flat_map(|step| step.outs.iter().copied())
+        split.away = away;
+        let steps: Vec<(&Step, bool)> = program
+            .all_steps()
+            .map(|step| (step, split.is_away(program.clocks[step.node as usize])))
             .collect();
-        let read_here: HashSet<Slot> = (program.all_steps().filter(|step| !there(step)))
-            .flat_map(|step| step.ins.iter().map(|input| input.slot))
-            .collect();
-        let mut split = Split::default();
-        let mut fed = HashSet::new();
-        let mut read_there = HashSet::new();
-        for step in program.all_steps().filter(there) {
+        let mut slots = Slots::default();
+        for (step, there) in &steps {
+            let read = if *there { READ_THERE } else { READ_HERE };
             for input in &step.ins {
-                read_there.insert(input.slot);
-                let feeds = cells(input.slot) > 0 && !made.contains(&input.slot);
-                if feeds && fed.insert(input.slot) {
+                slots.note(input.slot, read);
+            }
+            for &slot in step.outs.iter().filter(|_| *there) {
+                slots.note(slot, MADE_THERE);
+            }
+        }
+        // Once said it counts as made there, so each is said once.
+        for (step, _) in steps.iter().filter(|(_, there)| *there) {
+            for input in &step.ins {
+                if cells(input.slot) > 0 && slots.note(input.slot, MADE_THERE) & MADE_THERE == 0 {
                     split.feeds.push(input.slot);
                 }
             }
-            let spec = kinds.get(&program.kinds[step.kind as usize]);
             for (out, &slot) in step.outs.iter().enumerate() {
                 if cells(slot) > 0 {
                     split.backs.push(slot);
                 } else if let Slot::Blob(_) = slot {
-                    let text =
-                        spec.is_some_and(|s| s.outs.get(out).is_some_and(|p| p.ty == "text"));
+                    let port = spec(step).and_then(|spec| spec.outs.get(out));
                     split.blobs.push(Made {
                         slot,
                         node: step.node,
                         out,
-                        whole: text || read_here.contains(&slot),
+                        whole: port.is_some_and(|port| port.ty == "text")
+                            || slots.note(slot, 0) & READ_HERE != 0,
                     });
                 }
             }
         }
         for (blob, hash) in &program.stored {
-            let slot = Slot::Blob(*blob);
-            for (held, read) in split.stored.iter_mut().zip([&read_there, &read_here]) {
-                if read.contains(&slot) {
-                    held.insert(*hash);
-                }
-            }
+            split.stored.push((*hash, slots.note(Slot::Blob(*blob), 0)));
         }
-        split.given = split.blobs.iter().map(|_| None).collect();
-        split.away = away;
+        split.given.resize(split.blobs.len(), None);
         split.mark = split.marked(program);
         split
     }
@@ -182,12 +210,13 @@ impl Split {
 
     /// Whether the engine of this half needs the bytes of a stored blob.
     pub(super) fn needs(&self, half: Half, hash: &[u8; 32]) -> bool {
-        let [there, here] = &self.stored;
+        let of = self.stored.iter().filter(|(held, _)| held == hash);
+        let read = of.fold(0, |read, (_, by)| read | by);
         match half {
             Half::Both => true,
             // One no node is known to read is asked for where it always was.
-            Half::Sound => here.contains(hash) || !there.contains(hash),
-            Half::Pictures => there.contains(hash),
+            Half::Sound => read & READ_HERE != 0 || read & READ_THERE == 0,
+            Half::Pictures => read & READ_THERE != 0,
         }
     }
 }
@@ -390,11 +419,11 @@ impl Stage {
                 }
                 PICTURE => {
                     let size = format!("picture {a}x{}", words.next().unwrap_or(0));
-                    self.sizes.insert((node.clone(), made.out), size);
+                    self.sizes.insert(output(node, made.out), size);
                 }
                 _ => {
                     let size = format!("bytes {a} bytes");
-                    self.sizes.insert((node.clone(), made.out), size);
+                    self.sizes.insert(output(node, made.out), size);
                 }
             }
         }
@@ -436,10 +465,16 @@ impl Stage {
 
     /// The sizes of what the other engine holds, for the nodes that stay.
     pub(super) fn keep_sizes(&mut self, stays: impl Fn(&str) -> bool) {
-        self.sizes.retain(|(node, _), _| stays(node));
+        self.sizes
+            .retain(|of, _| of.split_once(' ').is_some_and(|(_, node)| stays(node)));
         self.owed.clear();
     }
 }
 
 /// The size of each blob the other engine holds, by node and output.
-pub(super) type Sizes = BTreeMap<(String, usize), String>;
+pub(super) type Sizes = BTreeMap<String, String>;
+
+/// The name `Sizes` has for an output of a node.
+pub(super) fn output(node: &str, out: usize) -> String {
+    format!("{out} {node}")
+}

@@ -272,7 +272,7 @@ pub struct Stage {
     /// Stored blobs the other engine holds and this one does not.
     elsewhere: BTreeSet<[u8; 32]>,
     /// The last picture shown of each output, and the number it was given.
-    marks: BTreeMap<String, (Blob, u32)>,
+    marks: Vec<(String, Blob, u32)>,
     marked: u32,
     /// The pictures of the photo files the patch reads, decoded by the page.
     photos: photo::Photos,
@@ -491,7 +491,7 @@ impl Stage {
             .map(|step| program.nodes[step.node as usize].as_str())
             .collect();
         self.outlets.retain(|node, _| outs.contains(node.as_str()));
-        self.marks.retain(|what, _| {
+        self.marks.retain(|(what, ..)| {
             let node = what
                 .rsplit_once('.')
                 .map_or(what.as_str(), |(node, _)| node);
@@ -1388,12 +1388,13 @@ impl Stage {
     ) -> Result<Option<(u32, u32, u32)>, String> {
         let (width, height) = self.picture(what)?;
         let held = self.pixels.clone().unwrap_or_default();
-        let last = self.marks.get(what);
-        let mark = match last {
-            Some((was, mark)) if Blob::ptr_eq(was, &held) || *was == held => *mark,
+        let last = self.marks.iter().position(|(of, ..)| of == what);
+        let mark = match last.map(|at| &self.marks[at]) {
+            Some((_, was, mark)) if Blob::ptr_eq(was, &held) || *was == held => *mark,
             _ => {
                 self.marked = self.marked.wrapping_add(1).max(1);
-                self.marks.insert(what.to_string(), (held, self.marked));
+                last.map(|at| self.marks.swap_remove(at));
+                self.marks.push((what.to_string(), held, self.marked));
                 self.marked
             }
         };
@@ -1444,7 +1445,7 @@ impl Stage {
     pub fn read(&mut self, port: &str) -> Result<String, String> {
         let (going, ty, slot, node, at) = self.output(port)?;
         if ty != "text" && matches!(slot, Slot::Blob(_)) && self.is_elsewhere(node) {
-            let of = (self.names[node as usize].clone(), at);
+            let of = split::output(&self.names[node as usize], at);
             let held = self.sizes.get(&of).cloned();
             return Ok(held.unwrap_or_else(|| match ty {
                 "picture" => "picture 0x0".to_string(),

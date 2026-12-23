@@ -1146,7 +1146,7 @@ node l0      location type="loop" at=0 end=15360 name="Loop"
 
 ## In the browser
 
-`oj-web` is the core as one WebAssembly module of about 1.3 MB (480 KB compressed) with no imports: a page loads it, holds a patch in it and runs it without any server.
+`oj-web` is the core as one WebAssembly module of about 1.4 MB (510 KB compressed) with no imports: a page loads it, holds a patch in it and runs it without any server.
 
 ```bash
 cargo build --release -p oj-web --target wasm32-unknown-unknown   # target/wasm32-unknown-unknown/release/oj_web.wasm
