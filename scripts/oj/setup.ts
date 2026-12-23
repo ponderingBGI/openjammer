@@ -4,7 +4,7 @@
 //   oj setup --install    non-interactive: install without prompting (CI/scripts)
 //   oj setup --yes        alias for --install
 //   oj setup --dry-run    print the plan, install NOTHING
-//   oj setup --wasm       also install the browser-worklet wasm nightly + target
+//   oj setup --wasm       also install the wasm32 target the core builds its kinds for
 //   oj setup --json       machine-readable detection + plan (report-only)
 //
 // Detection + the per-OS install commands live in lib/prereqs.ts (the SSOT shared
@@ -24,7 +24,7 @@ export interface SetupArgs {
   install: boolean; // --install (non-interactive yes)
   yes: boolean; // --yes (alias)
   dryRun: boolean; // --dry-run
-  wasm: boolean; // --wasm (include the wasm nightly leg)
+  wasm: boolean; // --wasm (include the wasm32 target)
   json: boolean; // --json (report-only)
 }
 
@@ -39,7 +39,7 @@ export async function setup(_rest: string[], args: SetupArgs): Promise<number> {
 
   // Target tier-1 (the native build) always; tier-2 wasm only with --wasm.
   const prereqs = nativePrereqs().filter(
-    (p) => p.tier === 1 || (args.wasm && (p.id === 'wasm-target' || p.id === 'wasm-nightly')),
+    (p) => p.tier === 1 || (args.wasm && p.id === 'wasm-target'),
   );
   const detected = await Promise.all(prereqs.map(async (p) => ({ p, d: await p.detect() })));
 
@@ -74,7 +74,7 @@ export async function setup(_rest: string[], args: SetupArgs): Promise<number> {
   }
 
   if (isLinux && pm === null && candidates.length === 0) {
-    process.stdout.write('\nNo supported package manager (apt/dnf/pacman) detected — see docs/ARCHITECTURE.md for manual install.\n');
+    process.stdout.write('\nNo supported package manager (apt/dnf/pacman) detected — see CONTRIBUTING.md for manual install.\n');
   }
 
   if (candidates.length === 0) {

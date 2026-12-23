@@ -60,7 +60,7 @@ function portHarness(testId: string) {
 }
 
 vi.mock('../SpeakerNode', () => ({ SpeakerNode: portHarness('speaker') }));
-vi.mock('../LooperNode', () => ({ LooperNode: portHarness('looper') }));
+vi.mock('../MathNode', () => ({ MathNode: portHarness('mix') }));
 
 function resetStores() {
     useGraphStore.setState({
@@ -94,11 +94,11 @@ describe('U5 — outputs fan out', () => {
         const graph = useGraphStore.getState();
         const effectId = graph.addNode('effect', { x: 0, y: 0 });
         const speakerId = graph.addNode('speaker', { x: 300, y: 0 });
-        const looperId = graph.addNode('looper', { x: 300, y: 300 });
+        const mixId = graph.addNode('add', { x: 300, y: 300 });
 
         const source = useGraphStore.getState().nodes.get(effectId)!.ports.find((p) => p.direction === 'output')!;
         const speakerIn = useGraphStore.getState().nodes.get(speakerId)!.ports.find((p) => p.direction === 'input')!;
-        const looperIn = useGraphStore.getState().nodes.get(looperId)!.ports.find((p) => p.direction === 'input')!;
+        const mixIn = useGraphStore.getState().nodes.get(mixId)!.ports.find((p) => p.direction === 'input')!;
 
         const first = graph.addConnection(effectId, source.id, speakerId, speakerIn.id)!;
         expect(first).toBeTruthy();
@@ -114,8 +114,8 @@ describe('U5 — outputs fan out', () => {
         expect(useCanvasStore.getState().pendingDisconnect).toBeNull();
 
         // Land it on a second target.
-        render(<NodeWrapper node={useGraphStore.getState().nodes.get(looperId)!} />);
-        act(() => fireEvent.mouseUp(screen.getByTestId(`looper:${looperIn.id}`)));
+        render(<NodeWrapper node={useGraphStore.getState().nodes.get(mixId)!} />);
+        act(() => fireEvent.mouseUp(screen.getByTestId(`mix:${mixIn.id}`)));
 
         const after = useGraphStore.getState();
         const fanned = Array.from(after.connections.values()).filter(
@@ -135,11 +135,11 @@ describe('U5 — outputs fan out', () => {
         const graph = useGraphStore.getState();
         const effectId = graph.addNode('effect', { x: 0, y: 0 });
         const speakerId = graph.addNode('speaker', { x: 300, y: 0 });
-        const looperId = graph.addNode('looper', { x: 300, y: 300 });
+        const mixId = graph.addNode('add', { x: 300, y: 300 });
 
         const source = useGraphStore.getState().nodes.get(effectId)!.ports.find((p) => p.direction === 'output')!;
         const speakerIn = useGraphStore.getState().nodes.get(speakerId)!.ports.find((p) => p.direction === 'input')!;
-        const looperIn = useGraphStore.getState().nodes.get(looperId)!.ports.find((p) => p.direction === 'input')!;
+        const mixIn = useGraphStore.getState().nodes.get(mixId)!.ports.find((p) => p.direction === 'input')!;
         const cable = graph.addConnection(effectId, source.id, speakerId, speakerIn.id)!;
         const cursorBefore = useHistoryStore.getState().cursor;
 
@@ -147,8 +147,8 @@ describe('U5 — outputs fan out', () => {
         act(() => fireEvent.mouseDown(screen.getByTestId(`speaker:${speakerIn.id}`), { button: 0 }));
         expect(useCanvasStore.getState().pendingDisconnect).toBe(cable);
 
-        render(<NodeWrapper node={useGraphStore.getState().nodes.get(looperId)!} />);
-        act(() => fireEvent.mouseUp(screen.getByTestId(`looper:${looperIn.id}`)));
+        render(<NodeWrapper node={useGraphStore.getState().nodes.get(mixId)!} />);
+        act(() => fireEvent.mouseUp(screen.getByTestId(`mix:${mixIn.id}`)));
 
         const after = useGraphStore.getState();
         const cables = Array.from(after.connections.values());
@@ -157,8 +157,8 @@ describe('U5 — outputs fan out', () => {
         expect(cables[0]).toMatchObject({
             sourceNodeId: effectId,
             sourcePortId: source.id,
-            targetNodeId: looperId,
-            targetPortId: looperIn.id,
+            targetNodeId: mixId,
+            targetPortId: mixIn.id,
         });
         // And one gesture, so one Ctrl+Z puts it back where it was.
         expect(useHistoryStore.getState().cursor).toBe(cursorBefore + 1);
@@ -183,22 +183,22 @@ describe('U5 — outputs fan out', () => {
         const graph = useGraphStore.getState();
         const effectId = graph.addNode('effect', { x: 0, y: 0 });
         const speakerId = graph.addNode('speaker', { x: 300, y: 0 });
-        const looperId = graph.addNode('looper', { x: 300, y: 300 });
+        const mixId = graph.addNode('add', { x: 300, y: 300 });
 
         const source = useGraphStore.getState().nodes.get(effectId)!.ports.find((p) => p.direction === 'output')!;
         const speakerIn = useGraphStore.getState().nodes.get(speakerId)!.ports.find((p) => p.direction === 'input')!;
-        const looperIn = useGraphStore.getState().nodes.get(looperId)!.ports.find((p) => p.direction === 'input')!;
+        const mixIn = useGraphStore.getState().nodes.get(mixId)!.ports.find((p) => p.direction === 'input')!;
 
         // The gate's exact topology: ONE output feeding BOTH inputs.
         graph.addConnection(effectId, source.id, speakerId, speakerIn.id);
-        graph.addConnection(effectId, source.id, looperId, looperIn.id);
+        graph.addConnection(effectId, source.id, mixId, mixIn.id);
         const edgesBefore = [...useGraphStore.getState().connections.keys()].sort();
         const cursorBefore = useHistoryStore.getState().cursor;
 
         render(<NodeWrapper node={useGraphStore.getState().nodes.get(speakerId)!} />);
         act(() => fireEvent.mouseDown(screen.getByTestId(`speaker:${speakerIn.id}`), { button: 0 }));
-        render(<NodeWrapper node={useGraphStore.getState().nodes.get(looperId)!} />);
-        act(() => fireEvent.mouseUp(screen.getByTestId(`looper:${looperIn.id}`)));
+        render(<NodeWrapper node={useGraphStore.getState().nodes.get(mixId)!} />);
+        act(() => fireEvent.mouseUp(screen.getByTestId(`mix:${mixIn.id}`)));
 
         // Nothing moved...
         expect([...useGraphStore.getState().connections.keys()].sort()).toEqual(edgesBefore);

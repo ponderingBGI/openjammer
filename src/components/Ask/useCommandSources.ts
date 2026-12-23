@@ -5,126 +5,23 @@
  * them into the {@link register registry} for the lifetime of the mounted
  * command bar:
  *
- * 1. Node-add actions — one per registered {@link nodeDefinitions} entry that
- *    appears in a user-facing {@link menuCategories} bucket, grouped by the
- *    node's {@link NodeCategory}. (`registry.ts` is imported READ-ONLY.)
- *    M4 promotes these from legacy zero-arg `Command`s into real {@link Action}s
- *    offered on BOTH surfaces (`surfaces: ['palette','menu']`) with a `path` for
- *    the menu's nested categories — so the right-click menu is a FILTERED
- *    PROJECTION of this same registry. `run(ctx)` spawns at the menu's clicked
- *    `ctx.point` (and inside `ctx.node`) when present, else at viewport centre.
- * 2. App actions — trivial global toggles dispatched as the same window
+ * 1. App actions — trivial global toggles dispatched as the same window
  *    CustomEvents the toolbar/menus already listen for (settings, help). These
  *    stay palette-ONLY (`surfaces: ['palette']`): the curated right-click menu
  *    is for new users and need not surface app chrome.
  *
- * Future AI-generated nodes register through the SAME `commandRegistry`
- * singleton, so they appear on BOTH surfaces automatically without touching
- * this file.
+ * The node-add actions are the engine's kinds (`core/kindActions.ts`),
+ * registered through the same `commandRegistry` singleton.
  */
 
 import { useEffect } from "react";
-import { nodeDefinitions, menuCategories, getNodeDefinition } from "../../engine/registry";
-import type { NodeCategory, NodeType } from "../../engine/types";
-import { useGraphStore } from "../../store/graphStore";
-import { useCanvasNavigationStore } from "../../store/canvasNavigationStore";
 import { registerAll } from "../../store/commandRegistry";
-import type { Action, ActionCtx, Command } from "../../store/commandRegistry";
+import type { Action, Command } from "../../store/commandRegistry";
 import { useEditingContextStore } from "../../store/editingContextStore";
-import { applyPianoRollQuantize } from "../PianoRoll";
+import { applyPianoRollQuantize } from "../PianoRoll/actions";
 import { useUiViewStore } from "../../store/uiViewStore";
-import { placeInSight } from "../../utils/canvasInSight";
-import { spawnCardSize } from "../../utils/spawnPlacement";
 import { requestNewProject } from "../Shell/newProjectDialog";
-import { isCoreMode } from "../../core/coreSwitch";
 import { openAsk } from "./openAsk";
-
-// Human-readable group label per category (matches the menu's casing).
-const CATEGORY_LABEL: Record<NodeCategory, string> = {
-  instruments: "Instruments",
-  input: "Input",
-  effects: "Effects",
-  routing: "Routing",
-  output: "Output",
-  utility: "Utility",
-  picture: "Pictures",
-};
-
-/** The canvas level the user is currently viewing (the default add parent). */
-function currentParentId(): string | null {
-  return useCanvasNavigationStore.getState().currentViewNodeId;
-}
-
-/**
- * Add a node: where the person points, or in the middle of what they see, on
- * the level they look at. Never inside what is selected, though `ctx.node` may
- * be that. The stores are read now, not when the command was offered.
- */
-function addNodeFromCtx(type: NodeType, ctx?: ActionCtx): void {
-  const parentId = currentParentId();
-  const canvasPos = placeInSight(spawnCardSize(type, getNodeDefinition(type).dimensions), parentId, ctx?.point);
-  const id = useGraphStore.getState().addNode(type, canvasPos, parentId);
-  /*
-   * U12 / HA-07 — SELECT what you just made.
-   *
-   * `addNode`'s returned id was discarded here, and the measured consequence is
-   * that a palette add produced no confirmation of any kind: `selected: 0` after
-   * every one of seven probes. On a busy canvas — or after a cascade step moved
-   * the card away from the point the player was looking at — there was no way to
-   * tell WHICH card was new. Selecting it is the visible half of the answer (the
-   * live region is the spoken half); it costs nothing, it is what a mouse add
-   * would have done, and the ring is already drawn.
-   *
-   * Not part of the same history entry on purpose: selection is view state, and
-   * an undo that also had to restore a selection is a bigger promise than this
-   * needs to make.
-   */
-  useGraphStore.getState().selectNode(id);
-}
-
-/**
- * Build the node-add actions. Only node types surfaced in `menuCategories`
- * become actions — internal/visual helper types (e.g. `*-visual`,
- * `canvas-input`) are intentionally excluded, exactly as the right-click menu
- * excludes them.
- *
- * Each is a real {@link Action} offered on BOTH surfaces: `targets` cover the
- * canvas point + selection the menu carries, and `path` places it in the menu's
- * nested category. The id stays `node.add.<type>` (so `frecencyKey === id` is
- * unchanged across M2's learning).
- */
-function buildNodeActions(): Action[] {
-  // On the core the menu lists the engine's kinds instead (`core/kindActions.ts`).
-  if (isCoreMode()) return [];
-  const userFacingTypes = new Set<NodeType>(
-    menuCategories.flatMap((category) => category.items)
-  );
-
-  const result: Action[] = [];
-  for (const type of userFacingTypes) {
-    const def = nodeDefinitions[type];
-    if (!def) continue;
-    const label = CATEGORY_LABEL[def.category] ?? def.category;
-    result.push({
-      id: `node.add.${type}`,
-      title: `Add ${def.name}`,
-      group: label,
-      path: [label],
-      keywords: [
-        def.type,
-        def.category,
-        def.description,
-        "add",
-        "node",
-        "create",
-      ],
-      targets: ["global", "canvasPoint", "selection"],
-      surfaces: ["palette", "menu"],
-      run: (ctx) => addNodeFromCtx(type, ctx),
-    });
-  }
-  return result;
-}
 
 /**
  * App-action commands sourced from menus/keybindings where trivially available.
@@ -281,7 +178,7 @@ function buildAppCommands(): Array<Command | Action> {
       keywords: ["new", "project", "create", "file"],
       // A direct call, not an event: `openjammer:new-project` had no listener
       // anywhere in the app, so this entry did nothing at all (UX-INV Q4).
-      run: () => requestNewProject("new"),
+      run: () => requestNewProject(),
     },
     {
       id: "app.ai.configure",
@@ -300,7 +197,6 @@ function buildAppCommands(): Array<Command | Action> {
 export function useCommandSources(): void {
   useEffect(() => {
     return registerAll([
-      ...buildNodeActions(),
       ...buildAppCommands(),
     ]);
   }, []);

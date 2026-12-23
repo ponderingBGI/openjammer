@@ -8,19 +8,16 @@
  * canvas, which is where the two old laws collided.
  */
 
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach } from 'vitest';
 import { useGraphStore } from '../graphStore';
 import { useHistoryStore } from '../historyStore';
 import { useCanvasNavigationStore } from '../canvasNavigationStore';
 import { lowestFreeKeyboardMode, normalizeKeyboardModes, keyboardModeOf } from '../keyboardModes';
 import type { GraphNode, NodeType } from '../../engine/types';
 
-const STORAGE_KEY = 'openjammer-graph-v2';
-
 const KEYBOARD_KINDS: NodeType[] = ['keyboard', 'keyboard-visual'];
 
 function reset() {
-    localStorage.removeItem(STORAGE_KEY);
     useGraphStore.setState({
         nodes: new Map(),
         connections: new Map(),
@@ -43,7 +40,6 @@ function add(type: NodeType): string {
 
 describe('keyboard mode numbers', () => {
     beforeEach(reset);
-    afterEach(() => localStorage.removeItem(STORAGE_KEY));
 
     describe.each(KEYBOARD_KINDS)('%s', (kind) => {
         it('is allocated the lowest free number and persisted on the node', () => {
@@ -127,24 +123,6 @@ describe('keyboard mode numbers', () => {
         expect(keyboardModeOf(mirror)).toBeUndefined();
         // …so it does not consume a number the next real keyboard wants.
         expect(modeOf(add('keyboard-visual'))).toBe(3);
-    });
-
-    it('survives a reload byte-identically', () => {
-        const a = add('keyboard-visual');
-        const b = add('keyboard');
-        const c = add('keyboard-visual');
-        useGraphStore.getState().removeNode(b);
-        const before = [modeOf(a), modeOf(c)];
-
-        // The persist middleware's own round trip: serialize, then rehydrate.
-        const serialized = localStorage.getItem(STORAGE_KEY);
-        expect(serialized, 'the graph persisted').toBeTruthy();
-        useGraphStore.persist.clearStorage();
-        localStorage.setItem(STORAGE_KEY, serialized!);
-        useGraphStore.persist.rehydrate();
-
-        expect([modeOf(a), modeOf(c)]).toEqual(before);
-        expect(before).toEqual([2, 4]);
     });
 
     it('re-allocates only the PASTED copy when a keyboard is duplicated', () => {

@@ -11,43 +11,37 @@
  * engine — so both branches are pinned.
  */
 
-import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { setSongTransportDriver, stopReturnsToOrigin, transportAwaitingEngine, useArrangementStore, type SongTransportDriver } from '../arrangementStore';
+import type { Arrangement } from '../../song/types';
 
 /*
- * The SAME executor stub `transportGesture.test.ts` drives this store with, and
- * complete for the same reason: a partial one is not a lighter fixture, it is a
- * different engine. Mine was missing `subscribeLiveNotes`, so the moment a test
- * started a RECORD the store's `startPreview` reached a method that was not
- * there and threw from inside a promise — every assertion still passed and the
- * run still failed, on three unhandled rejections. One hoisted object, so
- * `getExecutor()` returns the same engine on every call rather than a fresh
- * literal that forgets what it was told.
+ * The song's transport (the core's), faked with everything a record reaches:
+ * it plays nothing and never answers, so every command here goes unanswered
+ * unless a test hands the store a frame itself. One object, so the store asks
+ * the same transport on every call.
  */
-const executorSpies = vi.hoisted(() => ({
-    getTimelineBackend: vi.fn(() => 'wasm' as const),
-    startArrangementPreview: vi.fn(),
-    updateArrangementPreview: vi.fn(),
-    stopArrangementPreview: vi.fn(),
-    seekArrangement: vi.fn(),
-    setArrangementLoop: vi.fn(),
-    setArrangementPunch: vi.fn(),
-    setArrangementClick: vi.fn(),
-    setArrangementCountIn: vi.fn(),
-    subscribeLiveNotes: vi.fn(() => () => {}),
-    stopArrangementRecording: vi.fn(async () => null),
-    pauseContinuousSources: vi.fn(),
-    resumeContinuousSources: vi.fn(),
-    subscribeTransport: vi.fn(() => () => {}),
-}));
+const core = {
+    play: vi.fn(),
+    pause: vi.fn(),
+    seek: vi.fn(),
+    loop: vi.fn(),
+    lacks: vi.fn(() => 'lacks'),
+    arm: vi.fn(() => null),
+    record: vi.fn(),
+    stopRecording: vi.fn(),
+};
 
-vi.mock('../../audio/executor', () => ({
-    getExecutor: () => executorSpies,
-    isTauri: () => false,
-}));
-
-const { useArrangementStore, transportAwaitingEngine } = await import('../arrangementStore');
-const { useTransportStore } = await import('../transportStore');
-import type { Arrangement } from '../../song/types';
+/**
+ * `Space` on the arrangement (`ArrangementSurface`'s `arrangement.transport`),
+ * asking again first when the engine never answered the last start.
+ */
+const press = () => {
+    const state = useArrangementStore.getState();
+    if (transportAwaitingEngine(state)) state.retryTransport();
+    else if (state.isPlaying || stopReturnsToOrigin(state)) state.stop();
+    else state.play();
+};
 
 function song(bound: boolean): Arrangement {
     return {
@@ -67,8 +61,16 @@ function withSecondUnboundTrack(): Arrangement {
 }
 
 beforeEach(() => {
+    vi.clearAllMocks();
     vi.useFakeTimers();
+    setSongTransportDriver(core as unknown as SongTransportDriver);
     useArrangementStore.getState().setArrangement(null);
+});
+
+afterEach(() => {
+    useArrangementStore.getState().setArrangement(null);
+    setSongTransportDriver(null);
+    vi.useRealTimers();
 });
 
 describe('when the transport goes unanswered', () => {
@@ -128,6 +130,39 @@ describe('when the transport goes unanswered', () => {
     });
 });
 
+/*
+ * Before the core binds, nothing plays the song. Play and Record say so at
+ * once instead of waiting out an acknowledgement nobody will send, and a seek
+ * simply puts the playhead where it was asked.
+ */
+describe('before an engine plays the song', () => {
+    beforeEach(() => setSongTransportDriver(null));
+
+    it('says the engine is not connected, on a PLAY and on a RECORD', async () => {
+        useArrangementStore.getState().setArrangement(song(true));
+        useArrangementStore.getState().play();
+        expect(useArrangementStore.getState().isPlaying).toBe(false);
+        expect(useArrangementStore.getState().transportPending).toBeNull();
+        expect(useArrangementStore.getState().transportError).toBe('Playback could not start: the engine is not connected yet.');
+
+        useArrangementStore.setState({ armedTrackIds: ['track-1'] });
+        await useArrangementStore.getState().record();
+        expect(useArrangementStore.getState().isRecording).toBe(false);
+        expect(useArrangementStore.getState().recordError).toBe('Recording could not start: the engine is not connected yet.');
+    });
+
+    it('moves the playhead itself on a SEEK, with nothing left pending', () => {
+        useArrangementStore.getState().setArrangement(song(true));
+        useArrangementStore.getState().seek(960);
+        vi.advanceTimersByTime(1600);
+        const state = useArrangementStore.getState();
+        expect(state.playheadTick).toBe(960);
+        expect(state.playOriginTick).toBe(960);
+        expect(state.transportPending).toBeNull();
+        expect(state.transportError).toBeNull();
+    });
+});
+
 describe('transportAwaitingEngine', () => {
     it('is the gap between what was asked for and what was confirmed', () => {
         useArrangementStore.getState().setArrangement(song(true));
@@ -152,6 +187,8 @@ describe('transportAwaitingEngine', () => {
         expect(useArrangementStore.getState().isPlaying).toBe(true);
         expect(useArrangementStore.getState().transportPending).toBe('play');
         expect(useArrangementStore.getState().transportError).toBeNull();
+        expect(core.play).toHaveBeenCalledTimes(2);
+        expect(core.pause).not.toHaveBeenCalled();
     });
 
     it('does nothing when the transport is not waiting on anyone', () => {
@@ -191,7 +228,7 @@ describe('transportAwaitingEngine', () => {
         useArrangementStore.getState().seek(9600);
         vi.advanceTimersByTime(1600);
 
-        useTransportStore.getState().toggleGlobalPause();
+        press();
 
         expect(useArrangementStore.getState().isPlaying).toBe(false);
         expect(useArrangementStore.getState().transportPending).toBe('stop');

@@ -1,0 +1,70 @@
+/** Where a new card goes: in sight, on nothing. */
+
+import { beforeEach, describe, expect, it } from 'vitest';
+import type { GraphNode } from '../../engine/types';
+import { useCanvasStore } from '../../store/canvasStore';
+import { useGraphStore } from '../../store/graphStore';
+import { placeInSight } from '../canvasInSight';
+import { freePlace, type CardBox } from '../spawnPlacement';
+
+describe('the placement rule', () => {
+    const CARD = { width: 200, height: 150 };
+    const VIEW = { left: 0, top: 0, right: 1440, bottom: 900 };
+    const covers = (a: CardBox, b: CardBox) => a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
+    const inside = (box: CardBox) => box.x >= VIEW.left && box.y >= VIEW.top && box.x + box.width <= VIEW.right && box.y + box.height <= VIEW.bottom;
+
+    it('returns the wish itself when nothing is there', () => {
+        expect(freePlace({ x: 100, y: 50 }, CARD, [], VIEW)).toEqual({ x: 100, y: 50 });
+    });
+
+    it('finds a place of its own in sight for one card after another', () => {
+        const placed: CardBox[] = [];
+        for (let i = 0; i < 12; i += 1) {
+            const next = { ...freePlace({ x: 100, y: 50 }, CARD, placed, VIEW), ...CARD };
+            expect(placed.some((other) => covers(next, other)), `add ${i} covers a card`).toBe(false);
+            expect(inside(next), `add ${i} is in sight`).toBe(true);
+            placed.push(next);
+        }
+    });
+
+    it('brings a card that would hang off the edge back in', () => {
+        expect(inside({ ...freePlace({ x: 1300, y: 800 }, { width: 580, height: 380 }, [], VIEW), width: 580, height: 380 })).toBe(true);
+    });
+
+    it('sticks out a little where it does not fit whole', () => {
+        // Room for all but 40 of its height, on the right.
+        const placed = freePlace({ x: 0, y: 0 }, { width: 300, height: 400 }, [{ x: 0, y: 0, width: 1440, height: 500 }], VIEW);
+        expect(placed.y).toBeGreaterThanOrEqual(532);
+        expect(placed.y).toBeLessThan(560);
+    });
+
+    it('goes under what is there when nothing in sight is free, never onto it', () => {
+        const wall = Array.from({ length: 40 }, (_, i) => ({ x: i * 40, y: i * 25, width: 1440, height: 900 }));
+        const placed = { ...freePlace({ x: 0, y: 0 }, CARD, wall, VIEW), ...CARD };
+        expect(wall.some((other) => covers(placed, other))).toBe(false);
+    });
+});
+
+describe('a new card on the canvas', () => {
+    const CARD = { width: 200, height: 150 };
+    const holds = (id: string, parentId: string | null, position: { x: number; y: number }) =>
+        useGraphStore.setState((state) => ({ nodes: new Map(state.nodes).set(id, { id, type: 'effect', category: 'effects', position, data: {}, ports: [], parentId, childIds: [] } as unknown as GraphNode) }));
+
+    beforeEach(() => {
+        useGraphStore.setState({ nodes: new Map() });
+        useCanvasStore.setState({ canvasRect: { left: 0, top: 0, width: 1280, height: 800 }, pan: { x: 0, y: 0 }, zoom: 1 });
+    });
+
+    it('goes in the middle of what the person sees, and where they point when they do', () => {
+        const middle = placeInSight(CARD, null);
+        expect(middle.x + CARD.width / 2).toBeGreaterThan(400);
+        expect(placeInSight(CARD, null, { x: 640, y: 400 })).toEqual({ x: 640, y: 400 });
+    });
+
+    it('makes way for the cards of its own level only', () => {
+        const first = placeInSight(CARD, null);
+        holds('a', null, first);
+        expect(placeInSight(CARD, null)).not.toEqual(first);
+        expect(placeInSight(CARD, 'a')).toEqual(first);
+    });
+});

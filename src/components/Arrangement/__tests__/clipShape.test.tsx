@@ -295,40 +295,34 @@ describe('a sound dropped on a track', () => {
 describe('a lane on the core', () => {
     it('takes a library row dropped on it at the grid under the pointer, and a file after another', async () => {
         const { TrackLaneView } = await import('../TrackLaneView');
-        const { _resetCoreModeForTests } = await import('../../../core/coreSwitch');
         const { useEditingContextStore } = await import('../../../store/editingContextStore');
         const { BLOB_DRAG_TYPE } = await import('../../../core/nodeKeys');
         vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
         // jsdom has no DragEvent: a mouse event carries where the drop is.
         vi.stubGlobal('DragEvent', class extends MouseEvent {});
         vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null);
-        _resetCoreModeForTests(true);
         useEditingContextStore.setState({ snapMode: 'magnetic', gridUnit: 'beat' } as never);
         const brought: unknown[] = [];
         setSongTransportDriver({ play: () => undefined, pause: () => undefined, seek: () => undefined, loop: () => undefined, lacks: () => '', bringSound: async (what) => { brought.push(what); return SOUND; } });
-        try {
-            const arr = useArrangementStore.getState().arrangement!;
-            const { container } = render(<TrackLaneView track={arr.tracks[1]!} arrangement={arr} pxPerTick={0.1} visibleStartTick={0} visibleEndTick={100_000} index={1} />);
-            const lane = container.querySelector<HTMLElement>('.arrangement-lane')!;
-            vi.spyOn(lane, 'getBoundingClientRect').mockReturnValue({ left: 10, right: 1010, top: 0, bottom: 72, width: 1000, height: 72, x: 10, y: 0, toJSON: () => ({}) } as DOMRect);
-            const dataTransfer = { types: [BLOB_DRAG_TYPE], files: [], getData: (type: string) => (type === BLOB_DRAG_TYPE ? SOUND.blob : ''), dropEffect: 'none' };
-            fireEvent.dragOver(lane, { dataTransfer, clientX: 110 });
-            expect(container.querySelector('.arrangement-track')).toHaveClass('is-drop-target');
-            // 100 px at a tenth of a pixel a tick is 1,000 ticks: the beat at 960.
-            await act(async () => { fireEvent.drop(lane, { dataTransfer, clientX: 110 }); await new Promise((done) => setTimeout(done, 0)); });
-            expect(brought).toEqual([{ blob: SOUND.blob }]);
-            const clips = useArrangementStore.getState().arrangement!.tracks[1]!.clips;
-            expect(clips).toEqual([expect.objectContaining({ sourceId: SOUND.id, startTick: 960, lengthTick: 1_920 })]);
-            expect(useEditingContextStore.getState().viewports.arrangement.selection.clipIds).toEqual([clips[0]!.id]);
-            expect(container.querySelector('.arrangement-track')).not.toHaveClass('is-drop-target');
-            // Two files: one after the other.
-            const files = [new File([new Uint8Array(4)], 'a.wav'), new File([new Uint8Array(4)], 'b.wav')];
-            await act(async () => { fireEvent.drop(lane, { dataTransfer: { types: ['Files'], files, getData: () => '' }, clientX: 10 }); await new Promise((done) => setTimeout(done, 0)); });
-            const after = useArrangementStore.getState().arrangement!.tracks[1]!.clips.map((clip) => clip.startTick).sort((a, b) => a - b);
-            expect(after).toEqual([0, 960, 1_920]);
-            expect(brought.slice(1)).toEqual([{ file: files[0] }, { file: files[1] }]);
-        } finally {
-            _resetCoreModeForTests(undefined);
-        }
+        const arr = useArrangementStore.getState().arrangement!;
+        const { container } = render(<TrackLaneView track={arr.tracks[1]!} arrangement={arr} pxPerTick={0.1} visibleStartTick={0} visibleEndTick={100_000} index={1} />);
+        const lane = container.querySelector<HTMLElement>('.arrangement-lane')!;
+        vi.spyOn(lane, 'getBoundingClientRect').mockReturnValue({ left: 10, right: 1010, top: 0, bottom: 72, width: 1000, height: 72, x: 10, y: 0, toJSON: () => ({}) } as DOMRect);
+        const dataTransfer = { types: [BLOB_DRAG_TYPE], files: [], getData: (type: string) => (type === BLOB_DRAG_TYPE ? SOUND.blob : ''), dropEffect: 'none' };
+        fireEvent.dragOver(lane, { dataTransfer, clientX: 110 });
+        expect(container.querySelector('.arrangement-track')).toHaveClass('is-drop-target');
+        // 100 px at a tenth of a pixel a tick is 1,000 ticks: the beat at 960.
+        await act(async () => { fireEvent.drop(lane, { dataTransfer, clientX: 110 }); await new Promise((done) => setTimeout(done, 0)); });
+        expect(brought).toEqual([{ blob: SOUND.blob }]);
+        const clips = useArrangementStore.getState().arrangement!.tracks[1]!.clips;
+        expect(clips).toEqual([expect.objectContaining({ sourceId: SOUND.id, startTick: 960, lengthTick: 1_920 })]);
+        expect(useEditingContextStore.getState().viewports.arrangement.selection.clipIds).toEqual([clips[0]!.id]);
+        expect(container.querySelector('.arrangement-track')).not.toHaveClass('is-drop-target');
+        // Two files: one after the other.
+        const files = [new File([new Uint8Array(4)], 'a.wav'), new File([new Uint8Array(4)], 'b.wav')];
+        await act(async () => { fireEvent.drop(lane, { dataTransfer: { types: ['Files'], files, getData: () => '' }, clientX: 10 }); await new Promise((done) => setTimeout(done, 0)); });
+        const after = useArrangementStore.getState().arrangement!.tracks[1]!.clips.map((clip) => clip.startTick).sort((a, b) => a - b);
+        expect(after).toEqual([0, 960, 1_920]);
+        expect(brought.slice(1)).toEqual([{ file: files[0] }, { file: files[1] }]);
     });
 });

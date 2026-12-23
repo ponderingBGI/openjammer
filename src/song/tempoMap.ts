@@ -1,10 +1,9 @@
-// Authoring-side mirror of ojcore's immutable tempo-map arithmetic. Wire field
-// names stay snake_case because serde_json preserves the ojproto Rust names.
+// The arithmetic of a tempo map: ticks to seconds and to samples.
 
-import { PPQ, type TempoMap, type TempoPoint } from '@openjammer/oj-protocol';
+import { PPQ, type TempoMap, type TempoPoint } from '../core/wire';
 import type { Arrangement } from './types';
 
-export type { MeterPoint, TempoMap, TempoPoint } from '@openjammer/oj-protocol';
+export type { MeterPoint, TempoMap, TempoPoint } from '../core/wire';
 
 const DEFAULT_SAMPLE_RATE = 48_000;
 const DEFAULT_TIME_SIGNATURE: readonly [number, number] = [4, 4];
@@ -14,7 +13,7 @@ export type TempoMapArrangement = Pick<
     'ppq' | 'sampleRate' | 'tempoBpm' | 'timeSignature'
 >;
 
-/** Build today's one-tempo/one-meter arrangement as an ojproto wire document. */
+/** Build today's one-tempo/one-meter arrangement as a tempo map. */
 export function buildTempoMap(arrangement: TempoMapArrangement): TempoMap {
     const ppq = arrangement.ppq ?? PPQ;
     const sampleRate = arrangement.sampleRate ?? DEFAULT_SAMPLE_RATE;
@@ -113,7 +112,7 @@ export function tickToSeconds(map: TempoMap, tick: number): number {
         omega / map.sample_rate;
 }
 
-/** Resolve an authored tick to the integer sample coordinate published to ojcore. */
+/** Resolve an authored tick to the whole sample it falls on. */
 export function tickToSample(map: TempoMap, tick: number): number {
     return Math.max(0, Math.round(tickToSeconds(map, tick) * map.sample_rate));
 }

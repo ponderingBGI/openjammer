@@ -6,9 +6,9 @@
  * lists them (`midi <n> "<name>"`), and `midi opened` / `midi closed` say when
  * one comes or goes. Before the patch has a `midi.in`, asking `notes` makes the
  * engine list the inputs without opening any, and `midi plugged` / `midi
- * unplugged` say when one comes or goes; a `midi.in` added opens them. They fill the same `midiStore` slice the old integration
- * fills (`inputs`, `pendingDevices`), so `MIDIDeviceBrowser`, `MIDIDeviceCard`
- * and `useMIDIConnectionToast` draw them unchanged.
+ * unplugged` say when one comes or goes; a `midi.in` added opens them. They fill `midiStore`
+ * (`inputs`, `pendingDevices`), which `MIDIDeviceBrowser`, `MIDIDeviceCard` and
+ * `useMIDIConnectionToast` draw.
  *
  * A device is chosen by its name: a new `midi.in` is added with `name` set to
  * it (and a preset's `map`, the MiniLab 3's knobs, faders and pads), or the

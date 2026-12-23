@@ -7,7 +7,6 @@ import { useArrangementStore } from '../../store/arrangementStore';
 import { ownPointerGesture } from './pointerGestureLifetime';
 import { gridTicks, snapTimeline, useEditingContextStore } from '../../store/editingContextStore';
 import { timebase } from '../../song/time';
-import { isCoreMode } from '../../core/coreSwitch';
 import { HINTS } from '../../hints';
 import type { AddressableParam } from '../../song/automation';
 
@@ -15,12 +14,12 @@ export const AUTOMATION_LANE_HEIGHT = 96;
 const LANE_HEIGHT = AUTOMATION_LANE_HEIGHT;
 
 export function AutomationLaneView({ arrangement, track, lane, pxPerTick }: { arrangement: Arrangement; track: ArrangementTrack; lane: AutomationLane; pxPerTick: number }) {
-    // The parameters are the patch's on the core: read again when it is rewired.
+    // The parameters are the patch's: read again when it is rewired.
     const revision = useSyncExternalStore(subscribeTrackParams, trackParamsRevision);
-    // On the core a lane may name a control the patch does not have (an old
+    // A lane may name a control the patch does not have (an old
     // song's node): it still shows its curve, says so on a pill, and its
     // picker offers what it can move.
-    const descriptor = descriptorForLane(arrangement, lane) ?? (isCoreMode() ? missingTarget(lane) : undefined);
+    const descriptor = descriptorForLane(arrangement, lane) ?? missingTarget(lane);
     const missing = descriptor?.ref === MISSING;
     const params = useMemo(() => (revision >= 0 ? addressableTrackParams(arrangement, track) : []), [arrangement, track, revision]);
     const paramGroups = useMemo(() => [...new Set(params.map((param) => param.label.group))], [params]);

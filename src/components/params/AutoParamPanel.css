@@ -64,20 +64,6 @@
     font-size: var(--text-sm);
 }
 
-.plugin-window-glyph.oj-btn {
-    width: 28px;
-    min-width: 28px;
-    height: 28px;
-    min-height: 28px;
-    padding: 0;
-    color: var(--text-muted);
-}
-
-.plugin-window-glyph[aria-pressed='true'] {
-    background: var(--accent-primary);
-    color: var(--text-on-accent);
-}
-
 .auto-param-panel__scroll {
     padding: 2px var(--space-sm);
 }

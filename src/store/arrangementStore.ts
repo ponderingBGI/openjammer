@@ -1,8 +1,9 @@
 // src/store/arrangementStore.ts — the runtime single source of truth for the ONE
 // song timeline. A human GUI drag, the in-app Pi agent, and a headless agent all
 // drive THIS store through the same reversible `Verb`s (src/song/verbs.ts), and one
-// command-log gives them one Ctrl+Z. The store never lowers audio itself — `conduct`
-// does — it holds the authoring document, selection, and transport.
+// command-log gives them one Ctrl+Z. The store never plays the song itself — the
+// song's transport driver does (the core) — it holds the authoring document,
+// selection, and transport.
 //
 // Invariant: `arrangement` is ALWAYS normalized (every track/clip/note/lane/section
 // has a stable id), so selection and the command-log can name any entity. Transport
@@ -10,20 +11,17 @@
 // visible playhead waits for the engine's confirming sample position.
 
 import { create } from 'zustand';
-import { getExecutor } from '../audio/executor';
-import { isRollingMotion, type TransportFrame } from '../audio/executor/timelinePlayback';
-import { conduct } from '../song/conduct';
+import { isRollingMotion, type TransportFrame } from '../song/transportFrame';
 import { normalizeArrangement } from '../song/normalize';
 import { buildTempoMap, sampleToTick, tickToSample } from '../song/tempoMap';
 import { applyVerbs, type Verb } from '../song/verbs';
-import { unboundTracks } from '../song/bindTrack';
+import { unboundTracks } from '../song/trackBinding';
 import { arrangementLengthTicks } from '../song/time';
 import type { Arrangement, AudioSource } from '../song/types';
-import type { CapturedNote } from '@openjammer/oj-protocol';
-import { captureResultToVerbs, recordBindings, trackRecordKind, wasmTapToCapturedNote, type RecordTrackBinding } from '../song/recording';
+import type { CapturedNote } from '../core/wire';
+import type { RecordTrackBinding } from '../song/recording';
 import { logger } from '../utils/log';
 import { isApplyingHistory, registerHistoryDriver, useHistoryStore, type EditVerb, type TransportSnapshot } from './historyStore';
-import { appendMidiRecordJournal, beginMidiRecordJournal, clearMidiRecordJournal } from '../persistence/recovery/midiRecordJournal';
 import type { SurfaceId } from './uiViewStore';
 
 const log = logger('song');
@@ -33,8 +31,8 @@ export type TransportCommandKind = 'play' | 'record' | 'stop' | 'seek';
 
 const visualNow = (): number => globalThis.performance?.now() ?? Date.now();
 
-/** The auto-stop timer: fires the internal end halt when playback reaches the song's end (incl. the
- *  conduct release tail), so isPlaying never lies and the canvas graph is restored. */
+/** The auto-stop timer: fires the internal end halt when playback reaches the song's end,
+ *  so isPlaying never lies. */
 let endTimer: ReturnType<typeof setTimeout> | null = null;
 let gesturePublishTimer: ReturnType<typeof setTimeout> | null = null;
 let pendingTransportTimer: ReturnType<typeof setTimeout> | null = null;
@@ -62,7 +60,6 @@ let transportGeneration = 0;
  */
 let playCommandSample = -1;
 let documentGeneration = 0;
-let recordSessionGeneration = 0;
 const GESTURE_WATCHDOG_MS = 5_000;
 const activePointers = new Set<number>();
 function verbValueEqual(a: unknown, b: unknown): boolean {
@@ -133,20 +130,15 @@ function armPendingTransportTimeout(generation: number, kind: TransportCommandKi
     }, 1500);
 }
 
-/**
- * Start (or re-anchor) live audio preview of `arr` from `playheadTick`, and arm the
- * end-of-song auto-stop. Conducts to the wasm backend and hands the graph + schedule
- * to the executor's look-ahead scheduler. Publication fails closed: callers restore
- * the last good graph and expose an actionable transport error.
- */
-let transportUnsubscribe: (() => void) | null = null;
+/** What play and record say before an engine plays the song. */
+const NO_ENGINE = 'the engine is not connected yet.';
 
 /**
- * Who plays the song instead of the page's executor: on the core, the
- * served patch's transport (`src/core/coreSong.ts`). The engine conducts the
- * song there, so play, stop, seek and loop become requests to its transport
- * and its status comes back through `receiveTransportFrame`. `null` (the
- * default) leaves everything to the executor, as before.
+ * Who plays the song: on the core, the served patch's transport
+ * (`src/core/coreSong.ts`). The engine conducts the song there, so play, stop,
+ * seek and loop become requests to its transport and its status comes back
+ * through `receiveTransportFrame`. `null` (until the core binds): nothing
+ * plays; the store keeps its own playhead and switches.
  */
 export interface SongTransportDriver {
     /** Play from `tick`. Throws with words for the player when it cannot. */
@@ -157,7 +149,7 @@ export interface SongTransportDriver {
     seek: (arr: Arrangement, tick: number) => void;
     /** Loop the song's loop range, or stop looping. */
     loop: (arr: Arrangement, on: boolean) => void;
-    /** Why a feature the executor has is not on this transport yet, for the player to read. */
+    /** Why a feature is not on this transport yet, for the player to read. */
     lacks: (feature: 'record' | 'punch' | 'click' | 'count-in') => string;
     /**
      * Arm a track for recording, or disarm it. Returns why it cannot be,
@@ -184,19 +176,19 @@ export interface SongTransportDriver {
     /**
      * Sound a key on the instrument a track plays, or let it go: the piano
      * roll's audition of a drawn or clicked note. Not recorded, not an edit.
-     * `velocity` is 0 to 127. Absent: the executor auditions.
+     * `velocity` is 0 to 127. Absent: nothing auditions.
      */
     audition?: (trackId: string, pitch: number, velocity: number, on: boolean) => void;
 }
 
 let songTransport: SongTransportDriver | null = null;
 
-/** Give the song to another transport, or back to the executor with `null`. */
+/** Give the song to a transport (the core's), or take it away with `null`. */
 export function setSongTransportDriver(driver: SongTransportDriver | null): void {
     songTransport = driver;
 }
 
-/** Whether another transport than the executor plays the song (on the core). */
+/** Whether a transport plays the song (on the core). */
 export function songTransportDriven(): boolean {
     return songTransport !== null;
 }
@@ -275,7 +267,7 @@ function countInMs(arr: Arrangement, tick: number, bars: number): number {
     return bars * perBar * (4 / unit) * quarter * 1000;
 }
 
-/** When the song ends, played from `tick` at its tempo after what is left of a count-in, with the slop the executor's end timer has. */
+/** When the song ends, played from `tick` at its tempo after what is left of a count-in, with a little slop so a last tail is not cut. */
 function endsInMs(arr: Arrangement, tick: number): number {
     const map = buildTempoMap(arr);
     const left = tickToSample(map, arrangementLengthTicks(arr)) - tickToSample(map, tick);
@@ -287,87 +279,24 @@ function loopsNow(arr: Arrangement): boolean {
     return state.loopEnabled && (arr.locations ?? []).some((location) => location.kind === 'loop' && location.endTick !== undefined);
 }
 
-function ensureTransportSubscription(): void {
-    if (transportUnsubscribe || songTransport) return;
-    transportUnsubscribe = getExecutor().subscribeTransport((frame) => {
-        useArrangementStore.getState().receiveTransportFrame(frame);
-    });
-}
-
-function lowerPreview(arr: Arrangement, capture?: { armedTrackIds: readonly string[]; countInBars: 0 | 1 | 2 }) {
-    const executor = getExecutor();
-    const result = conduct(arr, executor.getTimelineBackend(), { lenient: true });
-    if (capture) {
-        const bindings = recordBindings(arr, capture.armedTrackIds, result.trackIndex);
-        result.timeline.armed_tracks = bindings.map((binding) => ({ node: binding.node, align: 0 }));
-        result.timeline.count_in_beats = capture.countInBars * (arr.timeSignature?.[0] ?? 4);
-    }
-    return { executor, result };
-}
-
-function startPreview(arr: Arrangement, playheadTick: number, onEnd: () => void, recording = false): RecordTrackBinding[] {
+/** Play `arr` from `playheadTick` on the song's transport, and arm the end-of-song auto-stop. Throws when nothing plays the song. */
+function startPreview(arr: Arrangement, playheadTick: number, onEnd: () => void): void {
     clearEndTimer();
-    if (songTransport) {
-        songTransport.play(arr, playheadTick);
-        countInUntilMs = visualNow() + countInMs(arr, playheadTick, useArrangementStore.getState().countInBars);
-        if (!loopsNow(arr)) endTimer = setTimeout(onEnd, endsInMs(arr, playheadTick));
-        return [];
-    }
-    const state = useArrangementStore.getState();
-    const { executor, result } = lowerPreview(arr, { armedTrackIds: state.armedTrackIds, countInBars: state.countInBars });
-        const { graph, tempoMap, timeline, meterIndex, seconds, skipped } = result;
-        if (skipped.length > 0) {
-            log.warn('timeline preview skipped tracks with unresolved refs (the rest plays)', {
-                detail: skipped.join(', '),
-            });
-        }
-        ensureTransportSubscription();
-        const startSample = tickToSample(tempoMap, playheadTick);
-        const looping = state.loopEnabled && (arr.locations ?? []).some((location) => location.kind === 'loop' && location.endTick !== undefined);
-        executor.startArrangementPreview({ graph, tempoMap, timeline, meterIndex }, startSample, {
-            loop: looping,
-            punch: state.punchEnabled,
-            click: state.clickEnabled,
-            countIn: state.countInBars > 0,
-            record: recording,
-        });
-        // Auto-stop at the end of the song (conduct.seconds includes the release tail),
-        // so the UI never claims to be playing a finished song and the canvas graph is
-        // restored. A small slop keeps a final note/tail from being clipped.
-        const remainSec = Math.max(0, seconds - startSample / tempoMap.sample_rate);
-    if (!looping) endTimer = setTimeout(onEnd, remainSec * 1000 + 80);
-    return recordBindings(arr, state.armedTrackIds, result.trackIndex);
+    if (!songTransport) throw new Error(NO_ENGINE);
+    songTransport.play(arr, playheadTick);
+    countInUntilMs = visualNow() + countInMs(arr, playheadTick, useArrangementStore.getState().countInBars);
+    if (!loopsNow(arr)) endTimer = setTimeout(onEnd, endsInMs(arr, playheadTick));
 }
 
 function republishPreview(arr: Arrangement, playheadTick: number, onEnd: () => void): void {
     clearEndTimer();
     // The engine plays the song as it is now from its next block: only the end moves.
     // A take it records runs past the song's end until Stop, so it has none.
-    if (songTransport) {
-        if (!loopsNow(arr) && !useArrangementStore.getState().isRecording) endTimer = setTimeout(onEnd, endsInMs(arr, playheadTick));
-        return;
-    }
-    try {
-        const state = useArrangementStore.getState();
-        const { executor, result } = lowerPreview(arr, { armedTrackIds: state.armedTrackIds, countInBars: state.countInBars });
-        const { graph, tempoMap, timeline, meterIndex, seconds, skipped } = result;
-        if (skipped.length > 0) {
-            log.warn('timeline preview skipped tracks with unresolved refs (the rest plays)', {
-                detail: skipped.join(', '),
-            });
-        }
-        executor.updateArrangementPreview({ graph, tempoMap, timeline, meterIndex });
-        const remainSec = Math.max(0, seconds - tickToSample(tempoMap, playheadTick) / tempoMap.sample_rate);
-        const looping = state.loopEnabled && (arr.locations ?? []).some((location) => location.kind === 'loop' && location.endTick !== undefined);
-        if (!looping) endTimer = setTimeout(onEnd, remainSec * 1000 + 80);
-    } catch (err) {
-        log.warn('timeline edit could not be published; the last good snapshot keeps playing', {
-            detail: err instanceof Error ? err.message : String(err),
-        });
-    }
+    if (!songTransport) return;
+    if (!loopsNow(arr) && !useArrangementStore.getState().isRecording) endTimer = setTimeout(onEnd, endsInMs(arr, playheadTick));
 }
 
-/** Stop live audio preview (release held notes + restore the canvas graph). Never throws. */
+/** Stop the song's transport. Never throws. */
 function stopPreview(): void {
     clearEndTimer();
     if (gesturePublishTimer !== null) {
@@ -375,10 +304,9 @@ function stopPreview(): void {
         gesturePublishTimer = null;
     }
     try {
-        if (songTransport) songTransport.pause();
-        else getExecutor().stopArrangementPreview();
+        songTransport?.pause();
     } catch {
-        // No executor / already stopped — the transport state is authoritative.
+        // Already stopped — the transport state is authoritative.
     }
 }
 
@@ -558,8 +486,6 @@ export interface ArrangementStore {
 }
 
 let idCounter = 1;
-let liveNoteUnsubscribe: (() => void) | null = null;
-let activeRecordBindings: RecordTrackBinding[] = [];
 
 export const useArrangementStore = create<ArrangementStore>((set, get) => {
     let previewBase: Arrangement | null = null;
@@ -628,65 +554,22 @@ export const useArrangementStore = create<ArrangementStore>((set, get) => {
         }
     };
 
-    const finishRecording = async (): Promise<void> => {
+    const finishRecording = (): void => {
         const state = get();
         if (!state.isRecording || !state.arrangement || state.recordStartTick === null) return;
-        if (songTransport) {
-            // The engine ends the take where the transport stops and puts it in
-            // the song itself; it comes back as an edit with its own undo step.
-            clearEndTimer();
-            const generation = ++transportGeneration;
-            playCommandSample = -1;
-            set({ isRecording: false, isPlaying: false, recordStartTick: null, ghostNotes: [], recordingBindings: [], transportPending: 'stop', pendingSeekSample: null, returnToOriginArmed: true });
-            try {
-                songTransport.stopRecording?.();
-            } catch (error) {
-                set({ recordError: `Recording could not be stopped: ${error instanceof Error ? error.message : String(error)}`, transportPending: null });
-                return;
-            }
-            armPendingTransportTimeout(generation, 'stop');
-            return;
-        }
-        const captureDocumentGeneration = documentGeneration;
-        const captureSessionGeneration = recordSessionGeneration;
-        const endTick = Math.max(state.recordStartTick, state.currentTick());
-        const punch = state.punchEnabled
-            ? state.arrangement.locations?.find((location) => location.kind === 'punch' && location.endTick !== undefined)
-            : undefined;
-        const span = {
-            startTick: Math.max(state.recordStartTick, punch?.startTick ?? state.recordStartTick),
-            endTick: Math.min(endTick, punch?.endTick ?? endTick),
-        };
-        const wasmNotes = state.ghostNotes;
-        set({ isRecording: false, isPlaying: false, transportPending: 'stop', pendingSeekSample: null });
+        // The engine ends the take where the transport stops and puts it in
+        // the song itself; it comes back as an edit with its own undo step.
         clearEndTimer();
-        liveNoteUnsubscribe?.();
-        liveNoteUnsubscribe = null;
-        const native = getExecutor().getTimelineBackend() === 'native';
-        let result;
+        const generation = ++transportGeneration;
+        playCommandSample = -1;
+        set({ isRecording: false, isPlaying: false, recordStartTick: null, ghostNotes: [], recordingBindings: [], transportPending: 'stop', pendingSeekSample: null, returnToOriginArmed: true });
         try {
-            result = await getExecutor().stopArrangementRecording();
+            songTransport?.stopRecording?.();
         } catch (error) {
-            set({ recordError: `Recording could not be finalized: ${error instanceof Error ? error.message : String(error)}`, transportPending: null });
+            set({ recordError: `Recording could not be stopped: ${error instanceof Error ? error.message : String(error)}`, transportPending: null });
             return;
         }
-        const capture = native ? result : {
-            take_id: Date.now(), segments: [], notes: wasmNotes, recovered: false,
-        };
-        const latest = get().arrangement;
-        if (captureDocumentGeneration !== documentGeneration || captureSessionGeneration !== recordSessionGeneration) {
-            clearMidiRecordJournal();
-            activeRecordBindings = [];
-            set({ recordStartTick: null, ghostNotes: [], recordingBindings: [], transportPending: null, recordError: 'Recording capture belongs to a different song session and was not applied.' });
-            return;
-        }
-        if (capture && latest && span.endTick > span.startTick) {
-            const verbs = captureResultToVerbs({ arrangement: latest, result: capture, bindings: activeRecordBindings, span, mint: get().mintId });
-            if (verbs.length) get().apply(verbs);
-        }
-        clearMidiRecordJournal();
-        activeRecordBindings = [];
-        set({ recordStartTick: null, ghostNotes: [], recordingBindings: [] });
+        armPendingTransportTimeout(generation, 'stop');
     };
 
     return {
@@ -738,7 +621,6 @@ export const useArrangementStore = create<ArrangementStore>((set, get) => {
             queuedApplies = [];
             idCounter = normalized ? seedCounter(normalized) : 1;
             documentGeneration += 1;
-            recordSessionGeneration += 1;
             transportGeneration += 1;
             clearPendingTransportTimer();
             set({
@@ -778,7 +660,7 @@ export const useArrangementStore = create<ArrangementStore>((set, get) => {
             playCommandSample = -1;
             // A document can arrive with its loop already armed: the rig
             // installer asks for it, and undo/redo replay carries the arm in
-            // the snapshot. Routed through `setLoopEnabled` so the executor
+            // the snapshot. Routed through `setLoopEnabled` so the transport
             // hears it, not just the store. Omitted, the reset above stands.
             if (options?.transport) {
                 get().setLoopEnabled(options.transport.loopEnabled);
@@ -1038,7 +920,7 @@ export const useArrangementStore = create<ArrangementStore>((set, get) => {
                 return;
             }
             if (get().isRecording) {
-                void finishRecording();
+                finishRecording();
                 return;
             }
             const generation = ++transportGeneration;
@@ -1056,7 +938,7 @@ export const useArrangementStore = create<ArrangementStore>((set, get) => {
             // leave the recording, its bindings and the live-note tap running
             // with no Stop able to reach them (`stop()` bails on !isPlaying).
             if (get().isRecording) {
-                void finishRecording();
+                finishRecording();
                 return;
             }
             const generation = ++transportGeneration;
@@ -1073,13 +955,16 @@ export const useArrangementStore = create<ArrangementStore>((set, get) => {
             if (!arr) return;
             const map = buildTempoMap(arr);
             const samples = tickToSample(map, clamped);
+            if (!songTransport) {
+                // Nothing plays the song: the playhead is where it was put.
+                set({ playOriginTick: clamped, playheadTick: clamped, transportSample: samples, transportPending: null, transportError: null, transportAwaitedCommand: null, pendingSeekSample: null, returnToOriginArmed: false });
+                return;
+            }
             const generation = ++transportGeneration;
             if (playCommandSample >= 0) playCommandSample = samples;
             set({ playOriginTick: clamped, transportPending: 'seek', transportError: null, transportAwaitedCommand: null, pendingSeekSample: samples, returnToOriginArmed: false });
             try {
-                ensureTransportSubscription();
-                if (songTransport) songTransport.seek(arr, clamped);
-                else getExecutor().seekArrangement(samples);
+                songTransport.seek(arr, clamped);
                 armPendingTransportTimeout(generation, 'seek');
             } catch (error) {
                 set({ transportPending: null, pendingSeekSample: null, transportError: `Seek failed: ${error instanceof Error ? error.message : String(error)}` });
@@ -1099,11 +984,8 @@ export const useArrangementStore = create<ArrangementStore>((set, get) => {
                 if (arr && get().isPlaying) republishPreview(arr, get().currentTick(), () => get().haltAtEnd());
                 return;
             }
+            // Nothing plays the song: only the switch moves.
             set({ loopEnabled: on, punchEnabled: on ? false : get().punchEnabled });
-            if (on) getExecutor().setArrangementPunch(false);
-            getExecutor().setArrangementLoop(on);
-            const arr = get().arrangement;
-            if (arr && get().isPlaying) republishPreview(arr, get().currentTick(), () => get().haltAtEnd());
         },
 
         setPunchEnabled: (on) => {
@@ -1122,10 +1004,6 @@ export const useArrangementStore = create<ArrangementStore>((set, get) => {
                 return;
             }
             set({ punchEnabled: on, loopEnabled: on ? false : get().loopEnabled });
-            if (on) getExecutor().setArrangementLoop(false);
-            getExecutor().setArrangementPunch(on);
-            const arr = get().arrangement;
-            if (arr && get().isPlaying) republishPreview(arr, get().currentTick(), () => get().stop());
         },
 
         setClick: (on) => {
@@ -1139,7 +1017,6 @@ export const useArrangementStore = create<ArrangementStore>((set, get) => {
                 return;
             }
             set({ clickEnabled: on });
-            getExecutor().setArrangementClick(on);
         },
 
         setCountIn: (bars) => {
@@ -1154,9 +1031,6 @@ export const useArrangementStore = create<ArrangementStore>((set, get) => {
                 return;
             }
             set({ countInBars: safe });
-            getExecutor().setArrangementCountIn(safe > 0);
-            const arr = get().arrangement;
-            if (arr && get().isPlaying) republishPreview(arr, get().currentTick(), () => get().stop());
         },
 
         armTrack: (trackId, on, as) => {
@@ -1174,89 +1048,51 @@ export const useArrangementStore = create<ArrangementStore>((set, get) => {
                 set({ armedTrackIds: [...armed], recordError: null });
                 return { ok: true };
             }
-            if (on && trackRecordKind(arr, track) === 'audio' && getExecutor().getTimelineBackend() === 'wasm') {
-                const message = 'Audio recording is native-only for now. MIDI recording remains available in the browser.';
-                set({ recordError: message });
-                return { ok: false, message };
-            }
             const armed = new Set(get().armedTrackIds);
             if (on) armed.add(trackId); else armed.delete(trackId);
             set({ armedTrackIds: [...armed], recordError: null });
-            if (get().isPlaying) republishPreview(arr, get().currentTick(), () => get().stop());
             return { ok: true };
         },
 
         record: async () => {
             if (get().isRecording) {
-                await finishRecording();
+                finishRecording();
                 return;
             }
             const state = get();
-            if (songTransport) {
-                if (!songTransport.record) {
-                    set({ recordError: songTransport.lacks('record') });
-                    return;
-                }
-                if (!state.arrangement || state.armedTrackIds.length === 0) {
-                    set({ recordError: 'Arm at least one track before recording.' });
-                    return;
-                }
-                const arr = state.arrangement;
-                // From where a seek not answered yet goes, as a play starts.
-                const startTick = state.transportPending === 'seek' && state.pendingSeekSample !== null
-                    ? sampleToTick(buildTempoMap(arr), state.pendingSeekSample)
-                    : state.currentTick();
-                const punch = state.punchEnabled
-                    ? arr.locations?.find((location) => location.kind === 'punch' && location.endTick !== undefined)
-                    : undefined;
-                try {
-                    clearEndTimer();
-                    songTransport.record(arr, startTick, punch ? { startTick: punch.startTick, endTick: punch.endTick! } : undefined);
-                } catch (error) {
-                    set({ recordError: `Recording could not start: ${error instanceof Error ? error.message : String(error)}` });
-                    return;
-                }
-                recordSessionGeneration += 1;
-                const generation = ++transportGeneration;
-                playCommandSample = tickToSample(buildTempoMap(arr), startTick);
-                // What the ghost of the take is drawn on: each armed track.
-                const bindings: RecordTrackBinding[] = state.armedTrackIds.map((trackId) => ({ trackId, ref: arr.tracks.find((track) => (track.id ?? track.ref) === trackId)?.ref ?? trackId, node: -1, kind: 'midi', inputLabel: 'MIDI' }));
-                set({ isPlaying: true, isRecording: true, playOriginTick: startTick, recordStartTick: punch ? Math.max(startTick, punch.startTick) : startTick, ghostNotes: [], recordingBindings: bindings, recordError: null, transportError: null, transportAwaitedCommand: null, transportPending: 'play', returnToOriginArmed: false });
-                armPendingTransportTimeout(generation, 'record');
+            if (!songTransport) {
+                set({ recordError: `Recording could not start: ${NO_ENGINE}` });
+                return;
+            }
+            if (!songTransport.record) {
+                set({ recordError: songTransport.lacks('record') });
                 return;
             }
             if (!state.arrangement || state.armedTrackIds.length === 0) {
                 set({ recordError: 'Arm at least one track before recording.' });
                 return;
             }
-            const startTick = state.currentTick();
+            const arr = state.arrangement;
+            // From where a seek not answered yet goes, as a play starts.
+            const startTick = state.transportPending === 'seek' && state.pendingSeekSample !== null
+                ? sampleToTick(buildTempoMap(arr), state.pendingSeekSample)
+                : state.currentTick();
+            const punch = state.punchEnabled
+                ? arr.locations?.find((location) => location.kind === 'punch' && location.endTick !== undefined)
+                : undefined;
             try {
-                activeRecordBindings = startPreview(state.arrangement, startTick, () => void finishRecording(), true);
-                if (activeRecordBindings.length === 0) throw new Error('No armed track could be bound to the audio engine.');
+                clearEndTimer();
+                songTransport.record(arr, startTick, punch ? { startTick: punch.startTick, endTick: punch.endTick! } : undefined);
             } catch (error) {
-                stopPreview();
-                set({ isPlaying: state.isPlaying, isRecording: false, recordStartTick: null, ghostNotes: [], recordingBindings: [], transportPending: null, recordError: `Recording could not start: ${error instanceof Error ? error.message : String(error)}` });
+                set({ recordError: `Recording could not start: ${error instanceof Error ? error.message : String(error)}` });
                 return;
             }
-            recordSessionGeneration += 1;
             const generation = ++transportGeneration;
-            // The stale-frame guard has to cover a record start exactly as it
-            // covers a play start; without this the guard did not protect the one
-            // command a performer cannot afford to have silently orphaned.
-            playCommandSample = tickToSample(buildTempoMap(state.arrangement), startTick);
-            set({ isPlaying: true, isRecording: true, playOriginTick: startTick, recordStartTick: startTick, ghostNotes: [], recordError: null, transportError: null, transportAwaitedCommand: null, transportPending: 'play', returnToOriginArmed: false });
+            playCommandSample = tickToSample(buildTempoMap(arr), startTick);
+            // What the ghost of the take is drawn on: each armed track.
+            const bindings: RecordTrackBinding[] = state.armedTrackIds.map((trackId) => ({ trackId, ref: arr.tracks.find((track) => (track.id ?? track.ref) === trackId)?.ref ?? trackId, node: -1, kind: 'midi', inputLabel: 'MIDI' }));
+            set({ isPlaying: true, isRecording: true, playOriginTick: startTick, recordStartTick: punch ? Math.max(startTick, punch.startTick) : startTick, ghostNotes: [], recordingBindings: bindings, recordError: null, transportError: null, transportAwaitedCommand: null, transportPending: 'play', returnToOriginArmed: false });
             armPendingTransportTimeout(generation, 'record');
-            set({ recordingBindings: activeRecordBindings });
-            beginMidiRecordJournal(startTick, activeRecordBindings);
-            const armedNodes = new Set(activeRecordBindings.filter((binding) => binding.kind === 'midi').map((binding) => binding.node));
-            liveNoteUnsubscribe?.();
-            liveNoteUnsubscribe = getExecutor().subscribeLiveNotes((event) => {
-                const current = get();
-                if (!current.isRecording || !armedNodes.has(event.node)) return;
-                const note = wasmTapToCapturedNote(event, current.currentTick());
-                appendMidiRecordJournal(note);
-                set({ ghostNotes: [...current.ghostNotes, note] });
-            });
         },
 
         receiveTransportFrame: (frame) => {
@@ -1413,9 +1249,9 @@ registerHistoryDriver((verbs) => {
 });
 
 // Playwright's production-bundle gate cannot instantiate a physical MIDI device.
-// Under browser automation only, expose the same block-quantized tap shape the
-// executor emits so the end-to-end test still crosses the real record/store/history/UI
-// path. This listener is inert for every human session.
+// Under browser automation only, a test's note is drawn as the take's ghost, so the
+// end-to-end test still crosses the real record/store/UI path. This listener is
+// inert for every human session.
 if (typeof window !== 'undefined' && navigator.webdriver) {
     window.addEventListener('openjammer:test-live-note', ((event: CustomEvent<{ note: number; velocity: number; on: boolean; tick: number }>) => {
         const state = useArrangementStore.getState();
@@ -1424,7 +1260,6 @@ if (typeof window !== 'undefined' && navigator.webdriver) {
         if (!binding) return;
         const tick = Math.max(0, Math.round(event.detail.tick));
         const note = { node: binding.node, note: event.detail.note, velocity: event.detail.velocity, on: event.detail.on, tick };
-        appendMidiRecordJournal(note);
         useArrangementStore.setState({
             playheadTick: Math.max(state.playheadTick, tick),
             transportFrameAtMs: null,

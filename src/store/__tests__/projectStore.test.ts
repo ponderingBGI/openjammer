@@ -1,7 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Arrangement } from '../../song/types';
-import { readArrangement } from '../../song/project';
-import { collectSaveData } from '../../persistence/collectSaveData';
+import { arrangementForExport, readArrangement } from '../../song/project';
 import { useArrangementStore } from '../arrangementStore';
 
 const fsMocks = vi.hoisted(() => ({
@@ -67,7 +66,12 @@ describe('projectStore arrangement persistence', () => {
         });
         fsMocks.restoreHandle.mockResolvedValue(project.handle);
 
-        const saveData = collectSaveData();
+        const saveData = {
+            nodes: [],
+            edges: [],
+            viewport: { x: 0, y: 0, zoom: 1 },
+            arrangement: arrangementForExport(useArrangementStore.getState().arrangement!),
+        };
         await useProjectStore.getState().saveProject(saveData);
 
         expect(readArrangement(project.read().arrangement)).toEqual(saveData.arrangement);

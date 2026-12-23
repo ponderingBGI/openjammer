@@ -17,7 +17,6 @@ import { useHistoryStore } from '../../../store/historyStore';
 import { attachCoreGraph, type CoreGraphBinding } from '../../../core/coreGraph';
 import { CoreSession } from '../../../core/CoreSession';
 import { attachCoreTransport, useCoreTransport } from '../../../core/coreTransport';
-import { _resetCoreModeForTests } from '../../../core/coreSwitch';
 import { docFromLines } from '../../../core/protocol';
 import { NodeSocket } from '../../../core/__tests__/nodeSocket';
 import { runAskTool } from '../runTool';
@@ -84,7 +83,6 @@ describe.skipIf(!OJ)('the agent\'s tools on a served patch', () => {
     };
 
     beforeAll(async () => {
-        _resetCoreModeForTests(true);
         useArrangementStore.getState().setArrangement(null);
         dir = mkdtempSync(join(tmpdir(), 'oj-agent-'));
         patchFile = join(dir, 'set.oj');
@@ -113,7 +111,6 @@ describe.skipIf(!OJ)('the agent\'s tools on a served patch', () => {
         binding?.detach();
         engine?.kill();
         await wait(200);
-        _resetCoreModeForTests(undefined);
         if (dir) rmSync(dir, { recursive: true, force: true });
     });
 

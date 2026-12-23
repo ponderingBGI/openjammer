@@ -445,8 +445,7 @@ fn width_is_the_old_mid_side_and_glides_like_it() {
             "0.05",
         ))
     };
-    // The old engine's tests (crates/ojinstrument/tests/golden_render.rs,
-    // `width_collapses_a_panned_signal_to_mono` and
+    // The old engine's tests (`width_collapses_a_panned_signal_to_mono` and
     // `pan_into_width_unity_routes_the_stereo_chain`) held these within 0.001;
     // here they are exact to a rounding.
     let (l, r) = stereo(0.5, 0.0, "width=0");
@@ -507,7 +506,7 @@ fn multiply_and_subtract_combine_two_sounds_sample_by_sample() {
     assert_eq!(peak(&scratch.render(patch, "0.1")), 0.0);
 }
 
-/// The old engine's master limiter, `ojcore_dsp::guards::soft_limit`, at a
+/// The old engine's master limiter, `soft_limit`, at a
 /// ceiling of `ceiling`, as written there.
 fn old_soft_limit(sample: f32, ceiling: f32) -> f32 {
     if !sample.is_finite() {

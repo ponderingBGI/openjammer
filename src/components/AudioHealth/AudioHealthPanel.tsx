@@ -1,29 +1,24 @@
 /**
  * AudioHealthPanel (§4) — a one-screen "is my sound OK?" readout.
  *
- * Surfaces the SAME live diagnostics the AI assistant reads (`look sound`):
- * whether the AudioContext is running, the measured round-trip latency + its
- * classification, the sample rate, the selected output device, and cross-origin
- * isolation. Each row is a calm green / amber / red status so a performer can see
+ * Surfaces what the engine says of its sound (`audio`, `plugins`, `notes`,
+ * through `core/coreHealth.ts`): the card, its latency, the input, the
+ * plugins and the notes. Each row is a calm green / amber / red status so a performer can see
  * at a glance what's wrong — and fix it in one tap (Open Settings, or hand it to
  * the AI). Toggled with Ctrl/Cmd+Shift+H or the "Audio health" palette command.
  *
- * It reads the live Zustand audio store directly (reactive), mirroring the shape
- * of {@link import('../../ai/envAdapter').createEnvPort}'s diagnostics so the
- * panel and the agent never tell the player two different stories. The overlay
+ * The overlay
  * chrome (portal, scrim, Escape, focus-trap, click-outside) is the oj-ui Modal;
  * the header, status pills, and actions are oj-ui primitives.
  */
 
 import { useEffect, useMemo, useState } from 'react';
 import { Modal, PanelHeader, Button, Callout, Hint, List, ListRow, StatusPill } from '@openjammer/oj-ui';
-import type { CalloutVariant, StatusPillStatus } from '@openjammer/oj-ui';
-import { useAudioStore } from '../../store/audioStore';
-import { isTauri } from '../../audio/executor';
+import type { StatusPillStatus } from '@openjammer/oj-ui';
 import { gatherDiagnostics } from '../../utils/diagnostics';
 import './AudioHealthPanel.css';
 import { useBindingSet, useModalKeymap } from '../../keymap/useKeymap';
-import { inWebCore, isCoreMode } from '../../core/coreSwitch';
+import { inWebCore } from '../../core/coreSwitch';
 import { useCoreFacts } from '../../core/useCoreFacts';
 import { coreHealthView, type CoreFacts } from '../../core/coreHealth';
 import { openAsk } from '../Ask/openAsk';
@@ -48,19 +43,6 @@ function Row({ label, value, status, hint }: { label: string; value: string; sta
     );
 }
 
-/** The latency classification → status colour. */
-function latencyStatus(cls: string): Status {
-    switch (cls) {
-        case 'excellent':
-        case 'good':
-            return 'ok';
-        case 'acceptable':
-            return 'warn';
-        default:
-            return 'bad';
-    }
-}
-
 /** Before the engine answered: the view says it is asking. */
 const EMPTY_FACTS: CoreFacts = { status: 'connecting', audio: null, audioKnown: false, input: null, plugins: null, pluginLatency: 0, notes: null, kinds: null };
 
@@ -78,15 +60,8 @@ export function AudioHealthPanel() {
         entries: [{ actionId: 'panel.audioHealth', run: () => { setOpen((value) => !value); return true; } }],
     }), []));
 
-    // On the core the readout is what the engine says (`audio`, `plugins`,
-    // `notes`), read while the panel is open; the old engine's store is not.
-    const core = isCoreMode();
-    const facts = useCoreFacts(core && open);
-
-    const ready = useAudioStore((s) => s.isAudioContextReady);
-    const metrics = useAudioStore((s) => s.audioMetrics);
-    const device = useAudioStore((s) => s.deviceInfo);
-    const config = useAudioStore((s) => s.audioConfig);
+    // The readout is what the engine says (`audio`, `plugins`, `notes`), read while the panel is open.
+    const facts = useCoreFacts(open);
 
     // Global toggle (Ctrl/Cmd+Shift+H) + the palette-command bridge. Escape-to-
     // close is now owned by the Modal's focus-trapped handler.
@@ -101,8 +76,6 @@ export function AudioHealthPanel() {
     const close = () => setOpen(false);
 
     const env = gatherDiagnostics();
-    const rtMs = metrics.estimatedRoundTrip;
-    const coi = env.crossOriginIsolated;
 
     const askAi = () => {
         setOpen(false);
@@ -115,44 +88,8 @@ export function AudioHealthPanel() {
 
     // One honest sentence before the table. It never says "all good" while the
     // engine is stopped, and it never hides a bad latency behind a green tick.
-    const coreView = core ? coreHealthView(facts ?? EMPTY_FACTS, `${env.version} (${env.channel})`) : null;
-    const verdict: { variant: CalloutVariant; title: string; subtitle: string; detail: string } = coreView ? coreView.verdict : (() => {
-        if (!ready) {
-            return {
-                variant: 'info',
-                title: 'Audio has not started yet',
-                subtitle: 'Nothing is wrong — the engine is simply idle.',
-                detail: isTauri()
-                    ? 'The desktop engine unlocks on launch; if this stays idle, check the output device below.'
-                    : 'Browsers only start audio after a gesture. Press play once and this fills in.',
-            };
-        }
-        const latency = latencyStatus(metrics.classification);
-        if (latency === 'bad') {
-            return {
-                variant: 'danger',
-                title: `${Math.round(rtMs)} ms round-trip is too much to play against`,
-                subtitle: 'Running, but the delay is audible.',
-                detail: 'Turn on Low latency in Settings → Audio, use wired headphones, and prefer a USB interface.',
-            };
-        }
-        if (latency === 'warn' || !coi) {
-            return {
-                variant: 'warning',
-                title: 'Playable, with room to improve',
-                subtitle: 'Everything works; one thing is slower than it could be.',
-                detail: coi
-                    ? 'The round-trip is usable but not tight. Settings → Audio has the fastest path.'
-                    : 'Cross-origin isolation is off, so the low-latency control ring falls back to a slower path.',
-            };
-        }
-        return {
-            variant: 'success',
-            title: `${Math.round(rtMs)} ms round-trip — tight enough to play`,
-            subtitle: 'Everything the agent reads says this is healthy.',
-            detail: 'Nothing needs fixing. The rows below are the same numbers the AI assistant sees.',
-        };
-    })();
+    const view = coreHealthView(facts ?? EMPTY_FACTS, `${env.version} (${env.channel})`);
+    const verdict = view.verdict;
 
     return (
         <Modal open={open} onClose={close} ariaLabel="Audio health" size="md">
@@ -167,38 +104,7 @@ export function AudioHealthPanel() {
             </div>
 
             <List aria-label="Audio diagnostics" className="ah-rows">
-                {coreView ? coreView.rows.map((row) => <Row key={row.label} {...row} />) : <>
-                <Row
-                    label="Audio engine"
-                    value={ready ? 'running' : 'not started'}
-                    status={ready ? 'ok' : 'idle'}
-                    hint={ready || isTauri() ? undefined : 'Choose "Play here in your browser" to enable audio.'}
-                />
-                <Row
-                    label="Round-trip latency"
-                    value={ready ? `${Math.round(rtMs)} ms (${metrics.classification})` : '—'}
-                    status={ready ? latencyStatus(metrics.classification) : 'idle'}
-                    hint="Lower is better; a USB interface + the interactive hint help."
-                />
-                <Row
-                    label="Sample rate"
-                    value={ready ? `${metrics.sampleRate || config.sampleRate} Hz` : `${config.sampleRate} Hz (set)`}
-                    status="ok"
-                />
-                <Row
-                    label="Output device"
-                    value={device.deviceLabel || 'system default'}
-                    status={device.isUSBAudioInterface ? 'ok' : 'warn'}
-                    hint={device.isUSBAudioInterface ? 'USB audio interface detected.' : 'Built-in output — a USB interface lowers latency.'}
-                />
-                <Row
-                    label="Cross-origin isolation"
-                    value={coi ? 'on (low-latency path)' : 'off (fallback path)'}
-                    status={coi ? 'ok' : 'warn'}
-                    hint="Required for the SharedArrayBuffer zero-latency control ring."
-                />
-                <Row label="OpenJammer" value={`${env.version} (${env.channel})`} status="ok" />
-                </>}
+                {view.rows.map((row) => <Row key={row.label} {...row} />)}
             </List>
 
             <footer className="ah-footer">

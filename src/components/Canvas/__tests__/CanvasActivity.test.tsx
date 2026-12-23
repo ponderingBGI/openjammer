@@ -1,18 +1,12 @@
 /**
- * The canvas behind another surface lets its effects go only on the core.
- * On the old engine, nodes do work in their effects that no other surface
- * does for them: a looper saves its takes to the library and notes them for
- * undo through callbacks it gives the engine in an effect, and takes them
- * back when the effect is let go. So there the hidden canvas keeps them.
- *
- * On the core, what a face starts ends when the canvas hides: a control
- * waiting to be learned stops waiting, a key held with the pointer is let go.
+ * The canvas behind another surface lets its effects go: what a face starts
+ * ends when the canvas hides. A control waiting to be learned stops waiting,
+ * a key held with the pointer is let go.
  */
 
 import { act, cleanup, fireEvent, render } from '@testing-library/react';
 import { useEffect } from 'react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
-import { _resetCoreModeForTests } from '../../../core/coreSwitch';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useCoreRuntime } from '../../../core/coreRuntime';
 import { installCoreKeys, useCoreKeys } from '../../../core/coreKeys';
 import type { CoreSession } from '../../../core/CoreSession';
@@ -21,9 +15,12 @@ import { ControllerPanel } from '../../Nodes/CoreControllerPanel';
 import { PlayPanel } from '../../Nodes/CoreLiveFaces';
 import { CanvasActivity } from '../CanvasActivity';
 
+// A served patch: a page of the engine in the page learns no controls.
+beforeEach(() => window.history.replaceState(null, '', '/?core=1'));
+
 afterEach(() => {
     cleanup();
-    _resetCoreModeForTests();
+    window.history.replaceState(null, '', '/');
     useCoreRuntime.setState({ binding: null, hub: null });
 });
 
@@ -40,8 +37,7 @@ function track(log: string[]) {
     return Node;
 }
 
-function shownThenHidden(core: boolean): string[] {
-    _resetCoreModeForTests(core);
+function shownThenHidden(): string[] {
     const log: string[] = [];
     const Node = track(log);
     const { rerender } = render(<CanvasActivity shown><Node /></CanvasActivity>);
@@ -50,17 +46,12 @@ function shownThenHidden(core: boolean): string[] {
 }
 
 describe('the canvas behind another surface', () => {
-    it('keeps its effects on the old engine', () => {
-        expect(shownThenHidden(false)).toEqual(['on']);
-    });
-
-    it('lets its effects go on the core, and takes them up again when shown', () => {
-        const log = shownThenHidden(true);
+    it('lets its effects go, and takes them up again when shown', () => {
+        const log = shownThenHidden();
         expect(log).toEqual(['on', 'off']);
     });
 
-    it('on the core, a control waiting to be learned stops waiting', () => {
-        _resetCoreModeForTests(true);
+    it('a control waiting to be learned stops waiting', () => {
         const bindControl = vi.fn(async () => true);
         const binding = { session: { on: () => () => undefined }, bindControl, setInput: vi.fn(async () => true) };
         useCoreRuntime.setState({ binding: binding as never, hub: null });
@@ -76,8 +67,7 @@ describe('the canvas behind another surface', () => {
         expect(knob().getAttribute('aria-pressed')).toBe('false');
     });
 
-    it('on the core, a key held with the pointer is let go', () => {
-        _resetCoreModeForTests(true);
+    it('a key held with the pointer is let go', () => {
         const sent: string[] = [];
         const session = { note: async (line: string) => (sent.push(line), { ok: true, lines: [], reasons: [] }) } as unknown as CoreSession;
         const off = installCoreKeys(session, () => null, () => () => undefined);
@@ -95,9 +85,8 @@ describe('the canvas behind another surface', () => {
         }
     });
 
-    it('on the core, a typed note held while the surface changes sounds until its key is let go', () => {
+    it('a typed note held while the surface changes sounds until its key is let go', () => {
         // The core's keys are taken outside the canvas (`installCoreKeys`, from `coreGraph`).
-        _resetCoreModeForTests(true);
         const sent: string[] = [];
         const session = { note: async (line: string) => (sent.push(line), { ok: true, lines: [], reasons: [] }) } as unknown as CoreSession;
         const off = installCoreKeys(session, () => 'keys', () => () => undefined);

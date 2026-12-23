@@ -2,63 +2,47 @@
 
 Thank you for your interest in contributing to OpenJammer! This document provides guidelines for contributing to the project.
 
-> **Before you start, read the philosophy.** OpenJammer is an instrument people play
-> live, and that sets the bar for every change. For design, read
-> [PRODUCT.md](PRODUCT.md) (who plays this and why, plus the design principles) and
-> [DESIGN.md](DESIGN.md) (the visual system). For the engine and the working covenant —
-> the perception beliefs, the nine code values, and the playbook — read
-> [agents.md](agents.md). The best contributions can name
-> which value they honor: perception you can feel, and a core kept minimal so the community
-> can make it their own.
+> **Read first:** [PRODUCT.md](PRODUCT.md) (who plays this and why), [DESIGN.md](DESIGN.md) (how
+> it looks) and [AGENTS.md](AGENTS.md) (how we work).
 
 ## Development Setup
 
-### Prerequisites
-- [Bun](https://bun.sh) runtime installed
+### In the browser
 
-### Getting Started
+You need [Bun](https://bun.sh), and Rust for the engine (`rust-toolchain.toml` names the version and the WebAssembly target).
+
 ```bash
-# Clone the repository
 git clone https://github.com/YOUR_USERNAME/openjammer.git
 cd openjammer
-
-# Install dependencies and enable repo-local git hooks
-bun install
-
-# Start development server
-bun dev
+bun install               # also turns on the git hooks
+bun run build:core-web    # builds the engine for the page; again when core/ changes
+bun dev                   # http://localhost:5173
 ```
 
-The app will be available at `http://localhost:5173` (Vite's default).
+Without the engine the page opens and says `No engine`.
 
 ### Native desktop (Tauri)
 
-This is the canonical reference for running the native low-latency app. Two commands:
-
 ```bash
-bun run oj setup   # one-time: install the native prerequisites (first run only)
-bun native         # run the desktop app — opens the window, streams logs live
+bun run oj setup   # once: finds what is missing and asks before it installs it
+bun native         # builds the engine and opens the app
 ```
 
-`bun native` is the desktop counterpart to `bun dev`. It uses the fast scaffold plugin host by
-default (real ojcore-native audio, no VST/AU scan and no JUCE/CMake build), so a warm start opens
-in a few seconds. The window opens on its own once the engine builds; **edit `src/**`** and it
-hot-reloads, **edit Rust (`crates/**`, `src-tauri/**`)** and it rebuilds + restarts the window,
-**Ctrl+C** stops everything. (There's no Vite-style keypress menu: the loop hands its whole
-lifecycle and clean Ctrl+C teardown to the Tauri CLI, so it behaves identically on
-Windows/macOS/Linux — see [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).)
+An edit in `src/` shows at once. An edit in `src-tauri/` builds and opens the app again. An edit in `core/` needs `bun native` started again. Ctrl+C stops everything.
 
-`oj setup` detects every native prerequisite (Rust; **Win:** MSVC "Desktop development with C++"
-\+ WebView2; **macOS:** Xcode CLT; **Linux:** the `libwebkit2gtk-4.1`/`gtk-3`/`libsoup-3` set) and
-installs the missing ones after a confirm. Its set is derived from CI, so local matches CI;
-`--dry-run` previews, `--wasm` adds the browser-worklet nightly, and `bun run oj doctor --check
-native-readiness` reports without installing.
+`oj setup` looks for Rust and, on Windows, the C++ build tools and WebView2; on macOS, the Xcode command-line tools; on Linux, WebKitGTK 4.1 and the ALSA headers with the rest of Tauri's libraries. `--dry-run` only shows the plan. `--wasm` adds the WebAssembly target.
 
-<sub>Power-user extras: `bun native --all` opts into the full JUCE VST3/CLAP/AU host (first
-CMake build can take minutes; `--plugins` is an alias), `bun native --clap` uses the pure-Rust
-CLAP host, and `bun native --engine` is a windowless Rust/DSP inner-loop (bacon over the `render`/`nextest`
-harnesses — `cargo install --locked bacon`). `OJ_DEV_SKIP_PI=1` skips the Ctrl+K AI sidecar build.
-`bun native` is also reachable as `just dev` / `bun run dev:native`.</sub>
+`bun native` hosts CLAP plugins. `bun native --all` adds VST3 and AU; it needs CMake, and its first build takes minutes. `OJ_DEV_SKIP_PI=1` leaves out the agent.
+
+### The engine alone
+
+```bash
+cd core
+cargo build --release
+./target/release/oj render examples/wobble.oj --seconds 4 --out wobble.wav
+```
+
+More: [core/README.md](core/README.md).
 
 ### Design system
 
@@ -76,28 +60,7 @@ Token and component changes target the **`canari`** branch like any other contri
 
 ## Project Structure
 
-OpenJammer is a Bun workspace: the web app in `src/`, the design-system and protocol
-packages under `packages/`, and the Rust audio core in `crates/`.
-
-```
-openjammer/
-├── src/                       # The web app
-│   ├── components/            # React components (the canvas + chrome)
-│   │   └── Nodes/             # Individual node types
-│   ├── audio/                 # ojcore executor seam: graph emit, worklet/native host, voice synth
-│   ├── engine/                # Node system types & registry
-│   ├── store/                 # Zustand state management
-│   ├── midi/  ai/  collab/    # MIDI, the Ctrl+K agent, multiplayer
-│   └── utils/                 # Utility functions
-├── packages/
-│   ├── oj-tokens/             # DTCG design tokens (Style Dictionary)
-│   ├── oj-ui/                 # React component library (@openjammer/oj-ui)
-│   └── oj-protocol-ts/        # The TypeScript wire contract (@openjammer/oj-protocol)
-├── crates/                    # The Rust audio core
-│   ├── ojcore* / ojproto      # The real-time engine + wire contract
-│   └── ojhost / ojfaust / …   # Host backends, DSP, plugin hosting
-└── public/                    # Static assets
-```
+`core/` is the engine, `src/` the interface, `src-tauri/` the desktop app, `packages/` the design tokens and components. The full list: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#where-things-are).
 
 ## How to Contribute
 
@@ -165,15 +128,10 @@ openjammer/
 - Keep components focused and single-purpose
 - Extract reusable logic into custom hooks
 
-### Audio (the ojcore engine)
-- You author/patch an `OjGraph` via `graphStore`; `emit.ts` lowers it and the
-  selected ojcore executor (native `cpal`, or wasm in an AudioWorklet) renders it.
-  React components never build or tear down a Web Audio node graph by hand.
-- The audio thread is real-time-safe — it never allocates, locks, or blocks
-  (enforced by `assert_no_alloc` + the compile-time `RtCommand` size guard). Drive
-  the engine with control-rate `RtCommand`s; never add work to the audio thread.
-- Test with audio actually playing, across sample rates and output devices. Direct
-  Web Audio survives only at the edges we don't own (e.g. microphone capture).
+### Sound
+- Sound is worked out in the engine only. The interface sends edits and requests and shows what the engine says.
+- A new sound or effect is a kind. A kind makes no memory, takes no lock and reaches nothing outside itself; the sandbox sees to it.
+- Test with sound playing, at more than one sample rate.
 
 ### State Management
 - Use Zustand for global state
@@ -182,14 +140,21 @@ openjammer/
 
 ### Styling
 - Use the oj-tokens CSS variables and oj-ui components (no Tailwind in this project)
-- Follow the hand-drawn aesthetic theme
+- Follow [DESIGN.md](DESIGN.md)
 - Ensure responsive design (laptop-first)
 
 ## Testing
 
+```bash
+bun run lint
+bun run test:run                  # the interface
+bun run test:cli                  # scripts/oj
+cd core && cargo test --workspace # the engine
+```
+
 Before submitting a PR:
 - [ ] Test on Chrome (primary target browser)
-- [ ] Test keyboard routing and bank switching
+- [ ] Play from the computer's keys
 - [ ] Test audio playback without glitches
 - [ ] Verify nodes connect/disconnect properly
 - [ ] Test undo/redo functionality
@@ -197,15 +162,19 @@ Before submitting a PR:
 
 ## Adding New Node Types
 
-1. Create node component in `src/components/Nodes/`
-2. Register in `src/engine/registry.ts`
-3. Add audio implementation if applicable
-4. Update context menu categories
-5. Document in README.md
+Write a kind: a folder in `core/kinds/` with `kind.oj` (its ports), `kind.rs` (its code) and `README.md`. [core/README.md, "A kind"](core/README.md#a-kind) shows each. Then:
+
+```bash
+cd core
+cargo run -p oj -- check my-patch.oj
+cargo run -p oj -- render my-patch.oj --seconds 2 --out out.wav
+```
+
+The canvas draws a card for it from its ports. For more than that, see [docs/node-standards.md](docs/node-standards.md).
 
 ## Performance Considerations
 
-- The ojcore engine renders on its own real-time thread (native `cpal` / browser AudioWorklet) — never block it, and keep the main thread free for the UI
+- In a page the engine runs on the audio thread, so a slow request is heard. Keep requests small.
 - Minimize re-renders in canvas components
 - Use React.memo for expensive components
 - Profile with Chrome DevTools Performance tab
@@ -215,8 +184,8 @@ Before submitting a PR:
 Primary target: **Chrome/Edge (Chromium) 110+**
 
 We use:
-- Web Audio API with `setSinkId()` for device selection
-- AudioWorklet for custom audio processing
+- AudioWorklet and WebAssembly for the engine
+- OPFS (the browser's own file store) for projects
 - Service Workers for offline functionality
 
 ## Community

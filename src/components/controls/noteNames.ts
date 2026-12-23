@@ -2,16 +2,15 @@
  * MIDI note names — the ONE place a note number becomes a name.
  *
  * Four faceplates had their own copy of this twelve-element array and its
- * octave arithmetic (`MiniLab3Visual`, `MIDIDeviceConfig`, the instrument
- * faceplates, the Sampler). A note name is an exact machine fact rendered in
+ * octave arithmetic (`MIDIDeviceConfig`, the instrument faceplates, the Sampler). A note name is an exact machine fact rendered in
  * mono; there is no room for two versions of it that disagree at the edges.
  *
  * Convention: MIDI 60 = C4 (the "scientific" octave used everywhere else in
- * this codebase — see `audio/ojgraph/noteRouting.toMidi`).
+ * this codebase).
  */
 
 /** The chromatic scale, sharps — index = semitone within the octave. */
-export const NOTE_NAMES = [
+const NOTE_NAMES = [
     'C',
     'C#',
     'D',
@@ -36,7 +35,7 @@ export function noteName(midiNote: number): string {
 }
 
 /** Octave number for a MIDI note — `60` → `4`. */
-export function noteOctave(midiNote: number): number {
+function noteOctave(midiNote: number): number {
     return Math.floor(Math.round(midiNote) / 12) - 1;
 }
 
@@ -48,11 +47,4 @@ export function noteLabel(midiNote: number): string {
 /** Is this MIDI note a black key? */
 export function isBlackKey(midiNote: number): boolean {
     return BLACK_SEMITONES.has(((Math.round(midiNote) % 12) + 12) % 12);
-}
-
-/** Label from a (semitone-within-octave, octave) pair — `(0, 4)` → `C4`. */
-export function noteLabelFromDegree(semitone: number, octave: number): string {
-    const rounded = Math.round(semitone);
-    const carried = octave + Math.floor(rounded / 12);
-    return `${noteName(rounded)}${carried}`;
 }

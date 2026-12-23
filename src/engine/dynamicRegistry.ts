@@ -49,14 +49,6 @@ export function shortHash(input: string): string {
 /** Namespace prefix for AI-authored DSP node ids: `"ai.dsp." + shortHash(src)`. */
 export const AI_DSP_ID_PREFIX = 'ai.dsp.';
 
-/**
- * Namespace prefix for AI-authored, COMPILED wasm code-node ids (M6):
- * `"ai.wasm." + wasmHash`. Used when the native author step produced a `.wasm` +
- * validated manifest (the host returns this exact id). Falls back to
- * {@link AI_DSP_ID_PREFIX} keying when faust is unavailable (browser / no Tauri).
- */
-export const AI_WASM_ID_PREFIX = 'ai.wasm.';
-
 /** Namespace prefix for hosted native plugins: `host.plugin.<format>.<hash>`. */
 export const HOSTED_PLUGIN_ID_PREFIX = 'host.plugin.';
 
@@ -67,16 +59,6 @@ export const HOSTED_PLUGIN_ID_PREFIX = 'host.plugin.';
  */
 export function dspPluginIdFor(faustSource: string): string {
     return AI_DSP_ID_PREFIX + shortHash(faustSource);
-}
-
-/**
- * The open id for a COMPILED wasm code node (M6): `"ai.wasm." + wasmHash`. The
- * `wasmHash` is the FNV-1a hex of the wasm bytes the native `author_wasm_node`
- * returned (same algorithm as {@link shortHash}), so the id is content-addressed
- * to the compiled artifact, not just the source.
- */
-export function wasmPluginIdFor(wasmHash: string): string {
-    return AI_WASM_ID_PREFIX + wasmHash;
 }
 
 // ============================================================================
@@ -115,8 +97,7 @@ export const HOSTED_PLUGIN_DESCRIPTOR_KEY = 'hostedPluginDescriptor';
  * `node.data` key holding a hosted plugin's saved opaque STATE blob (the bytes from
  * the engine's `save_plugin_states`, a plugin's `getStateInformation` / CLAP state),
  * as a number[] of bytes. Persisted in the project so a reopened project restores
- * each plugin; the native executor stages it back to the engine on graph push
- * (lockfile-gated on the hosted plugin id, like the descriptor). Empty/absent for a
+ * each plugin; the importer reads it. Empty/absent for a
  * plugin with no extra state or before the first save.
  */
 export const HOSTED_PLUGIN_STATE_KEY = 'hostedPluginState';
@@ -129,7 +110,7 @@ function hostedFormatSlug(format: string): string {
     return 'clap';
 }
 
-/** Match Rust `ojhost::hosted_plugin_id`: FNV-1a over `format\0uid\0path`. */
+/** The old app's id of a hosted plugin: FNV-1a over `format\0uid\0path`. */
 export function hostedPluginIdFor(desc: HostedPluginDescriptor): string {
     const slug = hostedFormatSlug(desc.format);
     return `${HOSTED_PLUGIN_ID_PREFIX}${slug}.${shortHash(`${slug}\0${desc.uid}\0${desc.path}`)}`;

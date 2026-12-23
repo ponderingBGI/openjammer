@@ -26,7 +26,7 @@ import { inWebCore } from '../../core/coreSwitch';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useBindingSet, useModalKeymap } from '../../keymap/useKeymap';
 import { useDebounce } from 'use-debounce';
-import type { Severity } from '@openjammer/oj-protocol';
+import type { Severity } from '../../core/wire';
 import {
     Modal,
     PanelHeader,

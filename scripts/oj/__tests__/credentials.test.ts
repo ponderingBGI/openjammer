@@ -50,7 +50,7 @@ test('flags secret filenames and .tauri paths', () => {
 test('does not flag ordinary source paths', () => {
   expect(isSecretPath('src/engine/manifest.ts')).toBe(false);
   expect(isSecretPath('package.json')).toBe(false);
-  expect(isSecretPath('docs/creating-nodes.md')).toBe(false);
+  expect(isSecretPath('docs/README.md')).toBe(false);
   // "key" only as a substring, not an extension, is fine.
   expect(isSecretPath('src/keyboard.ts')).toBe(false);
 });

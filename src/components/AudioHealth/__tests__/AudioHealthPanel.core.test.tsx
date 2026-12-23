@@ -4,10 +4,9 @@
  */
 
 import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 import { AudioHealthPanel } from '../AudioHealthPanel';
 import { CORE_AUDIO, connectAsPage as connect, diagnosticEngine } from '../../../core/__tests__/diagnosticEngine';
-import { _resetCoreModeForTests } from '../../../core/coreSwitch';
 import { useCoreRuntime } from '../../../core/coreRuntime';
 
 function open(): void {
@@ -16,10 +15,8 @@ function open(): void {
 
 const row = (label: string) => screen.getByText(label).closest('.ah-row') as HTMLElement;
 
-beforeEach(() => _resetCoreModeForTests(true));
 afterEach(() => {
     cleanup();
-    _resetCoreModeForTests(undefined);
     useCoreRuntime.setState({ binding: null, status: 'idle', engine: undefined });
 });
 

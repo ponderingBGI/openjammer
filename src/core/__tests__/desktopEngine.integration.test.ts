@@ -17,7 +17,7 @@ import { useGraphStore } from '../../store/graphStore';
 import { attachCoreGraph, type CoreGraphBinding } from '../coreGraph';
 import { CoreSession } from '../CoreSession';
 import { useCoreRuntime } from '../coreRuntime';
-import { _resetCoreModeForTests, type CoreTarget } from '../coreSwitch';
+import { type CoreTarget } from '../coreSwitch';
 import type { DesktopBridge } from '../desktopBridge';
 import { followDesktopEngine, type DesktopEngineStatus, type DesktopFollow } from '../desktopEngine';
 import { docFromLines } from '../protocol';
@@ -50,12 +50,10 @@ describe.skipIf(SKIP)('the desktop app restarts its engine', () => {
         for (const session of sessions) session.close();
         binding?.detach();
         engine?.kill();
-        _resetCoreModeForTests(undefined);
         if (dir) rmSync(dir, { recursive: true, force: true });
     });
 
     it('follows the new door the app hands over, and is back on the patch', async () => {
-        _resetCoreModeForTests(true);
         dir = mkdtempSync(join(tmpdir(), 'oj-desktop-'));
         const patch = join(dir, 'wobble.oj');
         copyFileSync(join(CORE, 'examples/wobble.oj'), patch);

@@ -8,15 +8,15 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { AboutPanel } from '../AboutPanel';
 import { connectAsPage, diagnosticEngine } from '../../../core/__tests__/diagnosticEngine';
 import { LFO } from '../../../core/__tests__/fakeEngine';
-import { _resetCoreModeForTests } from '../../../core/coreSwitch';
 import { useCoreRuntime } from '../../../core/coreRuntime';
 import { countKinds } from '../../../core/coreHealth';
 import type { Kind } from '../../../core/protocol';
 
-beforeEach(() => _resetCoreModeForTests(true));
+// A served patch: the engine on the computer, behind a door.
+beforeEach(() => window.history.replaceState(null, '', '/?core=1'));
 afterEach(() => {
     cleanup();
-    _resetCoreModeForTests(undefined);
+    window.history.replaceState(null, '', '/');
     useCoreRuntime.setState({ binding: null, status: 'idle', engine: undefined });
 });
 
@@ -55,11 +55,5 @@ describe('About on the core', () => {
             kind('my.kind', {}),
         ]);
         expect(countKinds(kinds)).toEqual({ shipped: 2, plugins: 1, other: 1 });
-    });
-
-    it('shows nothing of the core outside it', () => {
-        _resetCoreModeForTests(false);
-        render(<AboutPanel />);
-        expect(screen.queryByText('Sound engine')).toBeNull();
     });
 });

@@ -125,9 +125,11 @@ const LEAVING: &str = "rust-removing";
 /// The lock file every copy of the app takes before it changes the folders.
 const LOCK: &str = "rust.lock";
 
-/// [`LOCK`], held. Dropping it unlocks the file, which closing it alone does
-/// not always do: a program started at that moment has a copy of the open file
-/// until it runs, and the lock lasts as long as the last copy.
+/// Said when another copy of the app holds [`LOCK`].
+const ELSEWHERE: &str = "Rust is being installed or removed in another window of the app";
+
+/// The taken [`LOCK`]. Dropping it says so to the system instead of only closing the file: a program the app starts at that moment (the engine) has a copy
+/// of every open file until it runs, and would keep the lock that long.
 struct Held(std::fs::File);
 
 impl Drop for Held {
@@ -135,9 +137,6 @@ impl Drop for Held {
         let _ = self.0.unlock();
     }
 }
-
-/// Said when another copy of the app holds [`LOCK`].
-const ELSEWHERE: &str = "Rust is being installed or removed in another window of the app";
 
 /// The host Rust is installed for here, which is also the installer's.
 /// Windows takes the GNU host, so no Visual Studio is needed (a wasm build
@@ -1669,6 +1668,19 @@ echo "info: installing component 'rustc'" >&2
         assert!(at.rust.declined());
         std::fs::remove_dir_all(&at.dir).unwrap();
         std::fs::remove_dir_all(&log_dir).unwrap();
+    }
+
+    #[test]
+    fn a_lock_let_go_is_free_though_a_starting_program_has_a_copy_of_the_file() {
+        let at = place("rust-lock-copy", true, routes(Vec::new(), None));
+        let held = at.rust.hold().unwrap().unwrap();
+        // What a process has between its start and its program.
+        let copy = held.0.try_clone().unwrap();
+        assert!(at.rust.hold().unwrap().is_none());
+        drop(held);
+        assert!(at.rust.hold().unwrap().is_some());
+        drop(copy);
+        std::fs::remove_dir_all(&at.dir).unwrap();
     }
 
     #[test]

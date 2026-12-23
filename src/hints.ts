@@ -22,10 +22,6 @@ export const HINTS = {
     settings: { hint: 'Settings', explain: 'Audio devices, MIDI, keys, plugins and updates.' },
     theme: { hint: 'Theme', explain: 'Light for daylight, dark for a dark stage.' },
     project: { hint: 'Project', explain: 'The project this patch is saved in.' },
-    secondTab: {
-        hint: 'Open in another tab',
-        explain: 'Both tabs save to the same place, and the last one closed wins. Work in one tab.',
-    },
     offline: { hint: 'Offline', explain: 'Everything still works without the internet.' },
 
     // ── Transport pill ──────────────────────────────────────────────────────
@@ -270,10 +266,8 @@ export const HINTS = {
     // ── Low latency: what each check means ──────────────────────────────────
     llgInterface: { hint: 'An interface, by its name', explain: 'The first device whose name suggests an audio interface. One is the biggest step to low latency.' },
     llgSound: { hint: 'The engine plays on a card', explain: 'Whether the engine has a sound card to play on.' },
-    llgSoundBrowser: { hint: 'Plays a short beep', explain: 'Checked when you press Check again: it plays a short beep.' },
     llgLatency: { hint: 'Estimated delay', explain: 'The engine’s or browser’s estimate, with the input’s share when one is open. Under 10 ms you will not feel it; from 20 ms you will.' },
     llgCheck: { hint: 'Run the checks again' },
-    llgCheckBrowser: { hint: 'Run again, with a beep', explain: 'Asks for the microphone to name the devices, and plays a short beep.' },
     llgDocs: { hint: 'Opens the docs', explain: 'Drivers, buffer sizes and system settings for your computer, in the OpenJammer docs.' },
 
     // ── Report a problem: what each part holds ───────────────────────────────

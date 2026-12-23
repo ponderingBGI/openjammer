@@ -1,7 +1,7 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-vi.mock('../../../audio/executor', () => ({ isTauri: () => false }));
+vi.mock('../../../ai/tauri', async (importOriginal) => ({ ...(await importOriginal<typeof import('../../../ai/tauri')>()), isTauri: () => false }));
 
 const { Onboarding } = await import('../Onboarding');
 

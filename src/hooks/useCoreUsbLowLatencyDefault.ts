@@ -1,7 +1,7 @@
 import { useEffect, useRef } from 'react';
 import { useAudioStore } from '../store/audioStore';
 import { detectLowLatencyDevice } from '../utils/audioDeviceDetection';
-import { isCoreMode, inDesktopCore } from '../core/coreSwitch';
+import { inDesktopCore } from '../core/coreSwitch';
 import { useCoreLive } from '../core/coreLiveStore';
 import { useCoreRuntime } from '../core/coreRuntime';
 import { LOW_LATENCY_MS, changeAudio, loadRemembered, useCoreAudioSettings, type AudioChoice } from '../core/coreAudioSettings';
@@ -30,14 +30,12 @@ export function shouldDefaultToLowLatency(
 }
 
 /**
- * The core's half of {@link useUsbLowLatencyDefault}: with a USB interface the
- * engine runs at Low latency by default, as the old engine did. Strictly a
+ * With a USB interface the engine runs at Low latency by default. Strictly a
  * default: an explicit choice wins, each device is tried once a session, and
  * the card is moved only while the patch is silent. In the desktop app the
  * change is remembered like any other, so the next start begins there.
  */
 export function useCoreUsbLowLatencyDefault(): void {
-    const core = isCoreMode();
     const audio = useCoreLive((s) => s.audio);
     const session = useCoreRuntime((s) => s.binding?.session ?? null);
     const live = useCoreRuntime((s) => s.status === 'live');
@@ -47,19 +45,19 @@ export function useCoreUsbLowLatencyDefault(): void {
     // writing what the app remembers: wait for it, or the two writes race.
     const changing = useCoreAudioSettings((s) => s.changing);
     const tried = useRef(new Set<string>());
-    const desktop = core && inDesktopCore();
+    const desktop = inDesktopCore();
 
     useEffect(() => {
         if (desktop) void loadRemembered();
     }, [desktop]);
 
     useEffect(() => {
-        if (!core || !live || !session) return;
+        if (!live || !session) return;
         // In the desktop app wait for the remembered choice, which may be the player's own.
         if (desktop && remembered === null) return;
         if (changing !== null) return;
         if (!shouldDefaultToLowLatency(audio, userSet, remembered, tried.current)) return;
         tried.current.add(audio!.device);
         void changeAudio(session, 'latency', LOW_LATENCY_MS);
-    }, [core, desktop, live, session, audio, userSet, remembered, changing]);
+    }, [desktop, live, session, audio, userSet, remembered, changing]);
 }

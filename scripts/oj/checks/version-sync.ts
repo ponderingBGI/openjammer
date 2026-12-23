@@ -1,4 +1,4 @@
-// scripts/oj/checks/version-sync.ts — assert the four version files are equal
+// scripts/oj/checks/version-sync.ts — assert the three version files are equal
 // (consistency check, NOT an SSOT). --fix line-surgically aligns them to the
 // Cargo workspace canonical. Pure TS via lib/ssot.
 
@@ -6,7 +6,7 @@ import type { CheckResult } from '../lib/report';
 import { checkVersionSync, fixVersionSync } from '../lib/ssot';
 
 export const id = 'version-sync';
-export const name = 'Version sync across the four version files';
+export const name = 'Version sync across the three version files';
 
 export async function run(opts: { fix?: boolean } = {}): Promise<CheckResult> {
   if (opts.fix) {
@@ -26,7 +26,7 @@ export async function run(opts: { fix?: boolean } = {}): Promise<CheckResult> {
       id,
       name,
       status: 'pass',
-      detail: `all four files at "${res.distinct[0]}"`,
+      detail: `all three files at "${res.distinct[0]}"`,
     };
   }
   return drift(res);
@@ -47,6 +47,6 @@ function drift(
     name,
     status: 'fail',
     detail,
-    fix: `align all four files to the Cargo canonical "${res.canonical ?? '?'}" via: bun scripts/oj/index.ts doctor --check version-sync --fix (clean tree required)`,
+    fix: `align all three files to the Cargo canonical "${res.canonical ?? '?'}" via: bun scripts/oj/index.ts doctor --check version-sync --fix (clean tree required)`,
   };
 }

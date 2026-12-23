@@ -11,7 +11,7 @@ import { installConsoleCapture, installGlobalErrorHandlers } from './utils/log'
 import { recoverFromStaleBundle } from './utils/staleBundleGuard'
 import './components/AppErrorBoundary.css'
 import { PluginWindowShell } from './components/Plugins/PluginWindowShell'
-import { isCoreMode, isDesktopCore, isWebCore, readCoreTarget, type CoreTarget } from './core/coreSwitch'
+import { isDesktopCore, isWebCore, readCoreTarget, type CoreTarget } from './core/coreSwitch'
 import { provideCoreParts } from './core/coreParts'
 import { useCoreRuntime } from './core/coreRuntime'
 import { applyChrome } from './components/Shell/surfaceMemory'
@@ -45,11 +45,12 @@ void recoverFromStaleBundle()
 // What the browser tests reach in by. Nobody else's app fetches it.
 const testBridge = navigator.webdriver ? import('./test/e2eBridge').then(({ installE2EBridge }) => installE2EBridge()) : null
 
-// The switch onto the new core (`coreSwitch.ts`): `?core=1&engine=127.0.0.1:<port>#<word>`,
-// the desktop app's `?core=1&desktop=1`, or the engine in the page (`?core=web`, and a
-// browser page with no `?core=` when the build holds that engine). Attached before the first render, so the graph store is already a
+// The interface always runs on the core (`coreSwitch.ts`): the desktop app's engine
+// (`?core=1&desktop=1`, or any page of the app), an engine behind a door
+// (`?core=1&engine=127.0.0.1:<port>#<word>`), or the engine in the page (`?core=web`, and a
+// browser page with no `?core=`). Attached before the first render, so the graph store is already a
 // projection of the served patch when the canvas mounts. The core's code is one
-// chunk loaded only here, so a page without the switch never downloads it.
+// chunk loaded here, beside the first paint.
 const pluginWindowLabel = new URLSearchParams(window.location.search).get('plugin-window')
 function render() {
   createRoot(document.getElementById('root')!).render(
@@ -67,11 +68,11 @@ function mount() {
 
 /** Say why in the console and on screen too (CoreStatusHost). */
 function coreUnreachable(error: unknown) {
-  console.error(isWebCore(window.location) ? '[core] the engine in this page did not start:' : '[core] the switch is on but the engine cannot be reached:', error)
+  console.error(isWebCore(window.location) ? '[core] the engine in this page did not start:' : '[core] the engine cannot be reached:', error)
   useCoreRuntime.setState({ status: 'closed', detail: error instanceof Error ? error.message : String(error) })
 }
 
-if (isCoreMode() && isDesktopCore(window.location)) {
+if (isDesktopCore(window.location)) {
   // The desktop app serves the patch and hands the door over IPC, again after
   // each restart of its engine (`desktopEngine.ts`).
   void import('./core/coreMode')
@@ -88,7 +89,7 @@ if (isCoreMode() && isDesktopCore(window.location)) {
     })
     .catch(coreUnreachable)
     .then(mount)
-} else if (isCoreMode() && isWebCore(window.location)) {
+} else if (isWebCore(window.location)) {
   // The engine runs in this page (`?core=web`, or the default): nothing on the computer.
   // Mounting does not wait for it; a failure to start it is said.
   void import('./core/coreMode')
@@ -97,7 +98,7 @@ if (isCoreMode() && isDesktopCore(window.location)) {
       core.startWebCoreMode().catch(coreUnreachable)
     }, coreUnreachable)
     .then(mount)
-} else if (isCoreMode()) {
+} else {
   let target: CoreTarget | null = null
   try {
     target = readCoreTarget(window.location)
@@ -110,6 +111,4 @@ if (isCoreMode() && isDesktopCore(window.location)) {
       if (target) void core.startCoreMode(target)
     }, coreUnreachable)
     .then(mount)
-} else {
-  mount()
 }

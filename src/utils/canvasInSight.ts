@@ -4,8 +4,8 @@ import type { Position } from '../engine/types';
 import { freePlace, measureRenderedCards, type CardBox, type CardSize, type SpawnBounds } from './spawnPlacement';
 
 /** The size every card on the canvas is really drawn at, in canvas units, by node id. */
-export function cardsOnScreen() {
-    return measureRenderedCards(useCanvasStore.getState().zoom, (id) => useGraphStore.getState().nodes.get(id)?.type);
+export function cardsOnScreen(): Map<string, CardSize> {
+    return measureRenderedCards(useCanvasStore.getState().zoom);
 }
 
 /**
@@ -40,10 +40,10 @@ export function pebbleCorner(view: SpawnBounds | undefined): CardBox[] {
  */
 export function placeInSight(size: CardSize, level: string | null, at?: Position): Position {
     const view = canvasInSight();
-    const { byId } = cardsOnScreen();
+    const sizes = cardsOnScreen();
     const taken = [...useGraphStore.getState().nodes.values()]
         .filter((node) => (node.parentId ?? null) === level)
-        .map((node) => ({ ...node.position, ...(byId.get(node.id) ?? getNodeDimensions(node)) }));
+        .map((node) => ({ ...node.position, ...(sizes.get(node.id) ?? getNodeDimensions(node)) }));
     const middle = view ? { x: (view.left + view.right - size.width) / 2, y: (view.top + view.bottom - size.height) / 2 } : { x: 200, y: 200 };
     return freePlace(at ?? middle, size, [...taken, ...pebbleCorner(view)], view);
 }

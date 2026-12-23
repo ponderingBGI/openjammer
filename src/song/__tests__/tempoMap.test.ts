@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import type { TempoMap } from '@openjammer/oj-protocol';
+import type { TempoMap } from '../../core/wire';
 import { buildTempoMap, secondsToTick, tickToSeconds } from '../tempoMap';
 
 describe('tempo map', () => {
-    it('builds the current scalar arrangement as an ojproto map', () => {
+    it('builds the current scalar arrangement as a tempo map', () => {
         const map = buildTempoMap({ tempoBpm: 120 });
         expect(map).toEqual({
             ppq: 960,

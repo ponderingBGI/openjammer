@@ -6,7 +6,7 @@ import { useTrackLaneViewStore } from '../../store/trackLaneViewStore';
 import { useBindingSet } from '../../keymap/useKeymap';
 import { arrangementLengthTicks, formatBarBeat, timebase } from '../../song/time';
 import { buildTempoMap, sampleToTick } from '../../song/tempoMap';
-import { buildPaperSketch, buildPaperSketchForCore } from '../../song/songs/paperSketch';
+import { buildPaperSketchForCore } from '../../song/songs/paperSketch';
 import { buildFirstLight } from '../../song/songs/firstLight';
 import { SkyBand } from './SkyBand';
 import { RulerStack } from './RulerStack';
@@ -18,7 +18,7 @@ import { addMarker, createClip, deleteTime, duplicateClips, insertTime, loopRang
 import { gridTicks } from '../../store/editingContextStore';
 import { useHistoryStore } from '../../store/historyStore';
 import { useUiViewStore } from '../../store/uiViewStore';
-import { inWebCore, isCoreMode } from '../../core/coreSwitch';
+import { inWebCore } from '../../core/coreSwitch';
 import './ArrangementSurface.css';
 import './DragGhost.css';
 import './gestureHandles.css';
@@ -62,7 +62,7 @@ const EMPTY_GHOST_TRACKS = [0, 1, 2].map((index) => ({ id: `empty-ghost-${index}
  * A track drawn by hand starts UNBOUND: its `ref` names nothing in this
  * (deliberately empty) graph, so `conduct` cannot voice it and the lane header
  * says so in words, before Play. Choosing an instrument writes the node and
- * repoints the ref through `setTrackRef` — one reversible edit (`song/bindTrack`).
+ * repoints the ref through `setTrackRef` — one reversible edit.
  */
 const EMPTY_TRACK_ARRANGEMENT = { name: 'Untitled song', tempoBpm: 120, ppq: 960, timeSignature: [4, 4] as [number, number], graph: { nodes: [], connections: [] }, tracks: [{ id: 'track-1', name: 'Track 1', ref: 'track-1', clips: [] }] };
 
@@ -295,15 +295,15 @@ export function ArrangementSurface({ active, visible = active, transition, songN
                          * are the product.
                          */}
                         <div className="arrangement-empty-starters">
-                            <Button variant="primary" onClick={() => useArrangementStore.getState().setArrangement(isCoreMode() ? buildPaperSketchForCore() : { ...buildPaperSketch(), codeNodes: undefined })}>Start from 'Paper Sketch'</Button>
+                            <Button variant="primary" onClick={() => useArrangementStore.getState().setArrangement(buildPaperSketchForCore())}>Start from 'Paper Sketch'</Button>
                             <Button onClick={() => useArrangementStore.getState().setArrangement(buildFirstLight())}>Start from 'First Light'</Button>
                             {<Button onClick={() => {
                                 const store = useArrangementStore.getState();
                                 store.setArrangement(EMPTY_TRACK_ARRANGEMENT);
                                 store.armTrack(EMPTY_TRACK_ARRANGEMENT.tracks[0]!.id, true);
                             }}>Record something</Button>}
-                            {isCoreMode() && !inWebCore() && <Button onClick={() => {
-                                // On the core a track records sound through a recorder of its own, fed by the sound card's input.
+                            {!inWebCore() && <Button onClick={() => {
+                                // A track records sound through a recorder of its own, fed by the sound card's input.
                                 // A page hears no input: it records notes only.
                                 const store = useArrangementStore.getState();
                                 store.setArrangement(EMPTY_TRACK_ARRANGEMENT);

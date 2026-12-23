@@ -3,7 +3,7 @@
 // Generates the "Find the code" component index from the repo-root component-map.json
 // (the single cross-surface source produced by `bun run gen:component-map`). Runs before
 // every astro dev/build, so the page is always in step with the map and never hand-edited.
-// Output is gitignored (mirrors the starlight-typedoc api/ pattern).
+// Output is gitignored.
 
 import { readFileSync, writeFileSync, mkdirSync, existsSync } from 'node:fs';
 import { dirname, join } from 'node:path';

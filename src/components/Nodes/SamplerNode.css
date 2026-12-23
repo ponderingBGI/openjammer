@@ -1,15 +1,4 @@
-/* SamplerNode — one sample, played chromatically.
- *
- * The card is a NodeShell and the slot is an oj-ui `WaveformView` — the SAME
- * clip card the canvas and the library show, so "this is a piece of audio you
- * can pick up" is learned once and true everywhere. This file owns the well the
- * card sits in, the drop states, and the dial grid.
- *
- * Rebuilt in W5-P7. */
-
-.oj-node.sampler-node {
-    width: 224px;
-}
+/* The sample slot of a sampler's face (`CoreSamplerPanel.tsx`, `CoreLiveFaces.tsx`). */
 
 .sampler-body {
     display: flex;
@@ -76,18 +65,6 @@
     cursor: grabbing;
 }
 
-/* ERR-1 — the slot LOOKS loaded but the engine has no PCM. The clip card's OWN
-   edge turns warning and the shape de-saturates, so a broken sample can never
-   be mistaken for a working one — and still only one line is drawn. The
-   sentence beside it is a Callout, not a toast. */
-.oj-node.sampler-node.has-load-error .oj-waveform-view {
-    border-color: var(--accent-warning);
-}
-
-.oj-node.sampler-node.has-load-error .oj-waveform__trace {
-    stroke: var(--text-muted);
-}
-
 .sampler-empty {
     display: flex;
     flex-direction: column;
@@ -128,27 +105,3 @@
     display: inline-flex;
     min-width: 0;
 }
-
-/* ---- The dials --------------------------------------------------------- */
-
-.sampler-dials {
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-    gap: var(--space-sm) var(--space-md);
-    justify-items: center;
-    padding-top: var(--space-sm);
-    border-top: 1px solid var(--border-subtle);
-}
-
-.sampler-hint {
-    margin: 0;
-    font-family: var(--font-sans);
-    font-size: var(--text-sm);
-    line-height: 1.35;
-    color: var(--text-secondary);
-}
-
-/* The degraded-plugin mark (once `.node-plugin-error-badge`, now the
- * `.node-plugin-error-pill`) is emitted by `NodeWrapper.tsx`, not by this
- * faceplate: its rule lives in `SchematicBase.css`, the sheet owned by the
- * component that renders it. Nothing to do here. */

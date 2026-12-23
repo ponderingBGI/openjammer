@@ -1,13 +1,6 @@
 import { defineConfig, type Plugin, type Connect } from 'vite'
 import react from '@vitejs/plugin-react'
 import { VitePWA } from 'vite-plugin-pwa'
-// wasm-bindgen libraries (e.g. loro-crdt, the collab CRDT) import their `.wasm`
-// via the ESM-integration proposal, which Vite's dev server can't transform on
-// its own ("ESM integration proposal for Wasm is not supported"). These two
-// plugins add that support (+ the top-level-await wasm-bindgen emits), so the
-// app boots in `tauri dev` / `vite dev`. They are build-safe too.
-import wasm from 'vite-plugin-wasm'
-import topLevelAwait from 'vite-plugin-top-level-await'
 import { createSocket, type RemoteInfo } from 'node:dgram'
 import { execFileSync } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
@@ -173,8 +166,7 @@ function pinCoreWeb(): Plugin {
     name: 'openjammer-pin-core-web',
     config(_config, { command }) {
       const pin = command === 'build' && CORE_WEB_STAGED ? createHash('sha256').update(readFileSync(CORE_WEB_INDEX)).digest('hex') : null
-      // Whether the engine for a page is in this build: then it is what a browser opens by default (`src/core/coreSwitch.ts`).
-      return { define: { __OJ_CORE_WEB_PIN__: JSON.stringify(pin), __OJ_CORE_WEB_STAGED__: JSON.stringify(CORE_WEB_STAGED) } }
+      return { define: { __OJ_CORE_WEB_PIN__: JSON.stringify(pin) } }
     },
   }
 }
@@ -189,8 +181,6 @@ export default defineConfig({
     serveE2ELoopbackStun(),
     simulateE2EOriginOutage(),
     serveDownloadPage(),
-    wasm(),
-    topLevelAwait(),
     react(),
     VitePWA({
       // PROMPT, not autoUpdate: a new service worker must NEVER silently reload
@@ -230,10 +220,8 @@ export default defineConfig({
       },
       workbox: {
         inlineWorkboxRuntime: true,
-        // The application entry imports the CRDT and audio-engine wasm modules.
-        // Caching only JS/CSS leaves the offline shell stranded before React can
-        // mount, even though the navigation itself is served successfully.
-        // `core-web/` is the engine for a page with its kinds, examples and
+        // `core-web/` is the engine for a page (`oj_web.wasm`, matched by the
+        // first pattern with the kinds' `.wasm`) with its kinds, examples and
         // their bytes: precached with the page that was built with it, so the
         // page runs offline and an installed worker serves one build's page
         // and engine together (the page also checks the index's hash).
@@ -287,21 +275,14 @@ export default defineConfig({
   ],
   resolve: {
     alias: {
-      // Use Loro's bundler entry so its 3 MB WASM is emitted as a real asset
-      // instead of a 4.3 MB minified base64 JavaScript module. Collaboration is
-      // imported on first host/join (see collabStore), and the PWA glob below
-      // precaches `.wasm`, so that first use still works when fully offline.
-      'loro-crdt': fileURLToPath(new URL('./node_modules/loro-crdt/bundler/index.js', import.meta.url)),
       // The recogniser runs on the processor. The build the library asks for by
       // name brings the graphics card's runtime too, 27 MB that nobody would use.
       'onnxruntime-web/webgpu': fileURLToPath(new URL('./node_modules/onnxruntime-web/dist/ort.wasm.min.mjs', import.meta.url)),
       '@': '/src',
-      // The shared TS protocol package (the wire/event SSOT). Aliased so both the
-      // bare workspace specifier and app code resolve to the single source file
-      // without a build step. Mirrors the tsconfig `paths` + vitest alias.
-      '@openjammer/oj-protocol': '/packages/oj-protocol-ts/src/index.ts',
-      // The design-token SSOT (themes + engine). Same alias-only pattern as the
-      // protocol package — generated CSS is imported by relative path in main.tsx.
+      // The design-token SSOT (themes + engine). Aliased so the bare workspace
+      // specifier resolves to the source file without a build step (mirrors the
+      // tsconfig `paths` + vitest alias); generated CSS is imported by relative
+      // path in main.tsx.
       '@openjammer/oj-tokens': '/packages/oj-tokens/src/index.ts',
       // The presentational component library (theme-agnostic primitives).
       '@openjammer/oj-ui': '/packages/oj-ui/src/index.ts',
@@ -309,8 +290,8 @@ export default defineConfig({
     }
   },
   build: {
-    // Default 500 kB is too tight for an app that bundles a CRDT +
-    // tree-view stack; 900 kB is the honest ceiling AFTER the split below. We do
+    // Default 500 kB is too tight for an app that bundles its own engine
+    // page; 900 kB is the honest ceiling AFTER the split below. We do
     // NOT raise it to paper over a fat entry — the manualChunks split keeps the
     // entry under it (see below).
     chunkSizeWarningLimit: 900,
@@ -320,9 +301,8 @@ export default defineConfig({
         // into vendor chunks caused production-only circular ESM init crashes
         // (white screen before React mounted). So this split is deliberately
         // NARROW: it only peels off a few LEAF third-party libraries that have
-        // no import edge back into app code or React internals — the CRDT
-        // (loro-crdt, ~MB of wasm-bindgen glue) and the tree-view + beat-detector
-        // leaves. React, react-dom, zustand and ALL src/ stay in the
+        // no import edge back into app code or React internals — the toast and
+        // IndexedDB leaves. React, react-dom, zustand and ALL src/ stay in the
         // entry chunk untouched, so the load-order that React's mount depends on
         // is byte-for-byte what Rollup already proved safe. Anything that is not
         // one of these explicit leaves falls through to Rollup's default
@@ -338,8 +318,7 @@ export default defineConfig({
           // a self-contained vendor island with NO import edge back into app
           // code, so peeling them into one `react-vendor` chunk is safe — unlike
           // the earlier broken attempt that grouped app modules WITH React and
-          // tripped a circular-init order bug. The e2e smoke (clicks "Play here",
-          // asserts the worklet posts `ready` and React actually mounted) is the
+          // tripped a circular-init order bug. The e2e smoke (`e2e/pwa-smoke.core.spec.ts`) is the
           // guard that this load order stays correct.
           if (
             /\/node_modules\/(react|react-dom|scheduler|react-reconciler|use-sync-external-store)\//.test(
@@ -347,16 +326,8 @@ export default defineConfig({
             )
           )
             return 'react-vendor'
-          if (path.includes('/node_modules/loro-crdt/')) return 'loro-crdt'
-          // The file-tree view (react-arborist + its react-dnd/redux runtime)
-          // and the toast layer (sonner) are large, self-contained leaves used
-          // only by a few panels — split so they don't weigh the entry.
-          if (
-            /\/node_modules\/(react-arborist|react-dnd|react-dnd-html5-backend|dnd-core|@react-dnd\/[^/]+|redux|@redux\/[^/]+)\//.test(
-              path,
-            )
-          )
-            return 'tree-view'
+          // The toast layer (sonner) is a self-contained leaf used only by a
+          // few panels — split so it does not weigh the entry.
           if (path.includes('/node_modules/sonner/')) return 'sonner'
           // idb-keyval is a tiny, dependency-free persistence leaf. Keeping it
           // separate prevents the project store's IndexedDB adapter from tipping
@@ -371,17 +342,8 @@ export default defineConfig({
   worker: {
     format: 'es'
   },
-  // Cross-Origin Isolation (U17) — required for SharedArrayBuffer, which the
-  // ojcore-wasm AudioWorklet uses for the zero-latency UI<->engine command ring.
-  // These headers make `crossOriginIsolated === true` so SAB is available.
-  //
-  // PRODUCTION HOSTING MUST SERVE THESE TOO. Any host serving the built `dist/`
-  // (Vercel/Netlify/nginx/etc.) has to emit the same two response headers on the
-  // app's HTML/JS, or the wasm executor silently falls back to the (functional,
-  // higher-latency) postMessage control path and SharedArrayBuffer is undefined:
-  //     Cross-Origin-Opener-Policy: same-origin
-  //     Cross-Origin-Embedder-Policy: require-corp
-  // (e.g. Vercel: vercel.json `headers`; nginx: `add_header`; Netlify: _headers.)
+  // Cross-origin isolation, as `vercel.json` serves it in production. The engine
+  // in a page does not need it (docs/browser-core.md, "Where the engine runs").
   server: {
     headers: {
       'Cross-Origin-Opener-Policy': 'same-origin',

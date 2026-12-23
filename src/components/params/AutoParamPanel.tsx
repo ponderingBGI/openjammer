@@ -1,9 +1,8 @@
 import { useMemo, useState } from 'react';
-import { Button, Input, Knob, ParamRow, StatusPill, Hint, type HintEntry } from '@openjammer/oj-ui';
+import { Input, Knob, ParamRow, StatusPill, Hint, type HintEntry } from '@openjammer/oj-ui';
 import type { GraphNode, NodeData } from '../../engine/types';
 import type { ParamDecl, PluginManifest } from '../../engine/manifest';
 import { HOSTED_PLUGIN_DESCRIPTOR_KEY, type HostedPluginDescriptor } from '../../engine/dynamicRegistry';
-import { getInvoke, isTauri } from '../../ai/tauri';
 import { useGraphStore } from '../../store/graphStore';
 import './AutoParamPanel.css';
 import { formatParam, KNOB_LIMIT, LONG_TABLE, seededParamIds, stepFor, togglePinnedParam } from './paramModel';
@@ -29,19 +28,6 @@ function groupParams(params: readonly ParamDecl[]): Array<{ name: string; params
         groups.set(group, [...(groups.get(group) ?? []), param]);
     }
     return [...groups].map(([name, members]) => ({ name: members.length === 1 ? '' : name, params: members }));
-}
-
-function WindowGlyph({ node, descriptor }: { node: GraphNode; descriptor: HostedPluginDescriptor }) {
-    const [open, setOpen] = useState(false);
-    if (!descriptor.has_gui) return null;
-    const toggle = async () => {
-        const invoke = getInvoke();
-        if (!invoke || !isTauri()) return;
-        const command = open ? 'plugin_editor_close' : 'plugin_editor_open';
-        await invoke(command, open ? { nodeId: node.id } : { nodeId: node.id, descriptor });
-        setOpen(!open);
-    };
-    return <Button className="plugin-window-glyph" aria-label={`${open ? 'Close' : 'Open'} ${descriptor.name} window`} aria-pressed={open} onClick={() => void toggle()} title="Open plugin window"><span aria-hidden="true">↗</span></Button>;
 }
 
 /**
@@ -104,7 +90,7 @@ export function AutoParamPanel({ node, manifest, hints, rows = false }: { node: 
     // wants the full width of the card, its own scroller and a footer, so it
     // bleeds out to the card edges instead.
     return <div className={rows ? 'auto-param-panel auto-param-panel--rows' : asKnobs ? 'auto-param-panel auto-param-panel--dials' : 'auto-param-panel auto-param-panel--table'}>
-        {descriptor && <div className="auto-param-panel__window"><span>{descriptor.vendor}</span><WindowGlyph node={node} descriptor={descriptor} /></div>}
+        {descriptor && <div className="auto-param-panel__window"><span>{descriptor.vendor}</span></div>}
         {(long || query !== '') && <Input aria-label="Filter parameters" placeholder="filter parameters" value={query} onChange={(event) => setQuery(event.target.value)} />}
         <div className={long ? 'auto-param-panel__scroll auto-param-panel__scroll--long' : 'auto-param-panel__scroll'}>
             {long && <section className="auto-param-panel__pinned"><h3>Pinned</h3>{shownPinned.length ? shownPinned.map((param) => row(param, true)) : <p>⌐ pin the ones you play — click a name</p>}</section>}

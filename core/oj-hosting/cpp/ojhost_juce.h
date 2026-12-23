@@ -127,8 +127,8 @@ typedef enum OjProcessStatus {
 
 /* [audio] `ojhost_process` behind a fault boundary (SEH on Windows, a signal
  * guard elsewhere) around the plugin's own call. On OJ_PROCESS_FAULT the
- * caller must never call the plugin again. The old app's engine uses this;
- * `oj-plughost` does not, as its process is the boundary. */
+ * caller must never call the plugin again. `oj-plughost` does
+ * not use this, as its process is the boundary. */
 int32_t ojhost_process_guarded(OjPlugin* plugin, const float* const* inputs, int32_t in_channels,
                                float* const* outputs, int32_t out_channels, int32_t nframes);
 

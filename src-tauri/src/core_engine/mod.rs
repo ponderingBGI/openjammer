@@ -1,7 +1,6 @@
-//! The desktop app on the new core (`core/`): core mode, the default.
+//! The desktop app's engine: the core (`core/`), in its own process.
 //!
-//! Unless `OPENJAMMER_CORE=0` or `--no-core` asks for the old engine, the app
-//! does not build it. It starts `oj serve <patch> --ws 127.0.0.1:0 --play` under a
+//! The app starts `oj serve <patch> --ws 127.0.0.1:0 --play` under a
 //! [`Supervisor`], opens its window on `index.html?core=1&desktop=1`, and hands
 //! the page the engine's door (address and word) over IPC: the
 //! `core_engine_status` command and the `core-engine` event, which also brings
@@ -38,7 +37,7 @@ use supervisor::{EngineStatus, Policy, Stamped, Supervisor};
 /// The event that carries every change of [`EngineStatus`] to the page.
 pub const EVENT: &str = "core-engine";
 
-/// The page the main window opens in core mode. It mirrors the browser's
+/// The page the main window opens. It mirrors the browser's
 /// `?core=1`; `desktop=1` says the door comes from the app, not the address.
 pub const CORE_PAGE: &str = "index.html?core=1&desktop=1";
 
@@ -49,7 +48,7 @@ pub const DEVICE_ENV: &str = "OPENJAMMER_CORE_DEVICE";
 /// Hears every change of the engine's status.
 type OnStatus = Arc<dyn Fn(&Stamped) + Send + Sync>;
 
-/// The app's hold on the core, kept as Tauri state in core mode only.
+/// The app's hold on the core, kept as Tauri state.
 pub struct CoreState {
     /// Set once a patch is served; until then (no patch could be chosen at
     /// launch) the next project the person picks starts it.
@@ -198,8 +197,7 @@ impl CoreState {
         let reason = self.unavailable.clone().unwrap_or_default();
         match (self.supervisor().as_ref(), &self.files) {
             (Some(supervisor), _) => supervisor.status(),
-            // No program to start: nothing the page can retry, and never the
-            // old engine in its place.
+            // No program to start: nothing the page can retry.
             (None, None) if !self.found => Stamped {
                 seq: 0,
                 status: EngineStatus::Missing {
@@ -411,7 +409,7 @@ fn export_project(patch: &Path, into: &Path) -> Result<PathBuf, String> {
     Ok(folder)
 }
 
-/// Bring core mode up during `setup`: find the core, choose the patch, and
+/// Bring the core up during `setup`: find the core, choose the patch, and
 /// start supervising the engine. Never fails the app: a core that cannot be
 /// found is said on the page, which offers to try again.
 pub fn setup(app: &tauri::App, launch: &Launch) -> CoreState {
@@ -449,7 +447,7 @@ pub fn setup(app: &tauri::App, launch: &Launch) -> CoreState {
     });
     let rust = rust_setup(app);
     let unavailable = |files: Option<locate::CoreFiles>, found: bool, reason: String| {
-        tracing::error!(target: "core", "core mode has no engine: {reason}");
+        tracing::error!(target: "core", "there is no engine to start: {reason}");
         CoreState {
             supervisor: Mutex::new(None),
             files,
@@ -496,7 +494,7 @@ pub fn setup(app: &tauri::App, launch: &Launch) -> CoreState {
         target: "core",
         oj = %files.oj.display(),
         patch = %patch.display(),
-        "core mode: serving the patch"
+        "serving the patch"
     );
     let state = CoreState {
         supervisor: Mutex::new(None),
@@ -512,7 +510,7 @@ pub fn setup(app: &tauri::App, launch: &Launch) -> CoreState {
         rust,
     };
     if let Err(reason) = state.serve(patch) {
-        tracing::error!(target: "core", "core mode has no engine: {reason}");
+        tracing::error!(target: "core", "there is no engine to start: {reason}");
     }
     state
 }
@@ -653,7 +651,7 @@ fn spec(
 /// The file in the app's config folder that remembers the sound choice.
 pub const AUDIO_FILE: &str = "core-audio.json";
 
-/// The sound the person chose last in core mode, which the next engine
+/// The sound the person chose last, which the next engine
 /// starts on.
 #[tauri::command]
 pub fn core_audio_choice(state: tauri::State<'_, CoreState>) -> audio::AudioChoice {
@@ -790,7 +788,7 @@ pub fn core_open_recent(
 pub async fn core_export_project(app: tauri::AppHandle) -> Result<Option<String>, String> {
     let state = app
         .try_state::<CoreState>()
-        .ok_or("the app is not in core mode")?;
+        .ok_or("the app is still starting")?;
     let patch = state.served().ok_or("no project is served")?;
     let start = state.documents.clone();
     let ask = app.clone();
@@ -861,7 +859,7 @@ pub async fn core_save_render(
 ) -> Result<Option<String>, String> {
     let state = app
         .try_state::<CoreState>()
-        .ok_or("the app is not in core mode")?;
+        .ok_or("the app is still starting")?;
     let patch = state.served().ok_or("no project is served")?;
     let from = rendered_file(&patch, Path::new(&file))?;
     let name = save_name(&name);
@@ -980,7 +978,7 @@ pub async fn core_allow_worker(
 ) -> Result<allow::Said, String> {
     let state = app
         .try_state::<CoreState>()
-        .ok_or("the app is not in core mode")?;
+        .ok_or("the app is still starting")?;
     let files = state
         .files
         .clone()
@@ -1018,7 +1016,7 @@ pub async fn core_allow_written(
 ) -> Result<allow::Said, String> {
     let state = app
         .try_state::<CoreState>()
-        .ok_or("the app is not in core mode")?;
+        .ok_or("the app is still starting")?;
     let files = state
         .files
         .clone()
@@ -1059,7 +1057,7 @@ pub async fn core_write_kind(
 ) -> Result<(), String> {
     let state = app
         .try_state::<CoreState>()
-        .ok_or("the app is not in core mode")?;
+        .ok_or("the app is still starting")?;
     let served = state.served();
     tauri::async_runtime::spawn_blocking(move || {
         write::write_kind(
@@ -1085,7 +1083,7 @@ pub async fn core_read_kind(
 ) -> Result<write::KindText, String> {
     let state = app
         .try_state::<CoreState>()
-        .ok_or("the app is not in core mode")?;
+        .ok_or("the app is still starting")?;
     let served = state.served();
     tauri::async_runtime::spawn_blocking(move || write::read_kind(served.as_deref(), &kind))
         .await
@@ -1094,7 +1092,7 @@ pub async fn core_read_kind(
 
 fn rust_of(app: &tauri::AppHandle) -> Result<Arc<rust::Rust>, String> {
     app.try_state::<CoreState>()
-        .ok_or("the app is not in core mode")?
+        .ok_or("the app is still starting")?
         .rust
         .clone()
         .ok_or_else(|| "the app has no folder to install Rust in".into())
@@ -1199,7 +1197,7 @@ pub async fn core_project(
 ) -> Result<Option<String>, String> {
     let documents = app
         .try_state::<CoreState>()
-        .ok_or("the app is not in core mode")?
+        .ok_or("the app is still starting")?
         .documents
         .clone();
     let folder = match choice {
@@ -1235,7 +1233,7 @@ pub async fn core_project(
     let patch = locate::patch_in(&folder, choice != ProjectChoice::Open)?;
     let state = app
         .try_state::<CoreState>()
-        .ok_or("the app is not in core mode")?;
+        .ok_or("the app is still starting")?;
     state.switch(patch).map(Some)
 }
 
@@ -1545,7 +1543,7 @@ mod tests {
         );
         assert!(!state.in_use(), "an update may install");
         assert_eq!(state.served(), None);
-        // Nothing to start: no engine, no project made, no old engine.
+        // Nothing to start: no engine, no project made.
         assert_eq!(state.restart(false), Err(reason.clone()));
         assert_eq!(state.restart(true), Err(reason.clone()));
         assert!(state.switch(dir.join("set.oj")).is_err());

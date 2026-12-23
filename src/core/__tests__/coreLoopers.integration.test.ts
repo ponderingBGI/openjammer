@@ -21,7 +21,6 @@ import { useHistoryStore } from '../../store/historyStore';
 import { attachCoreGraph, type CoreGraphBinding } from '../coreGraph';
 import { loopersIn, toggleLoopers } from '../coreLoopers';
 import { CoreSession } from '../CoreSession';
-import { _resetCoreModeForTests } from '../coreSwitch';
 import { docFromLines } from '../protocol';
 import { NodeSocket } from './nodeSocket';
 import { engineEnv, OJ, skipWithoutOj } from './ojBinary';
@@ -66,7 +65,6 @@ describe.skipIf(SKIP)('a looper\'s mutes and Pause loopers on a served patch', (
     const store = () => useGraphStore.getState();
 
     beforeAll(async () => {
-        _resetCoreModeForTests(true);
         dir = mkdtempSync(join(tmpdir(), 'oj-looper-'));
         patchFile = join(dir, 'loop.oj');
         writeFileSync(patchFile, PATCH);
@@ -93,7 +91,6 @@ describe.skipIf(SKIP)('a looper\'s mutes and Pause loopers on a served patch', (
         page?.close();
         binding?.detach();
         engine?.kill();
-        _resetCoreModeForTests(undefined);
         if (dir) rmSync(dir, { recursive: true, force: true });
     });
 

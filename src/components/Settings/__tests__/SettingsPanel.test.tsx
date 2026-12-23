@@ -5,7 +5,7 @@ import { SettingsPanel } from '../SettingsPanel';
 
 vi.mock('../../../keymap/useKeymap', () => ({ useModalKeymap: vi.fn() }));
 vi.mock('../KeybindingsPanel', () => ({ KeybindingsPanelSafe: () => null }));
-vi.mock('../AudioSettingsPanel', () => ({ AudioSettingsPanel: () => null }));
+vi.mock('../CoreAudioSettings', () => ({ CoreAudioSettings: () => null }));
 vi.mock('../UpdatesPanel', () => ({ UpdatesPanel: () => null }));
 vi.mock('../AboutPanel', () => ({ AboutPanel: () => null }));
 

@@ -1,20 +1,17 @@
 import { useMemo, useRef, useState } from 'react';
 import { Button, Callout, Chip, Field, Hint, Input, Modal, PanelHeader, ProgressBar, SegmentedControl, StatusPill, ValueScrubber } from '@openjammer/oj-ui';
 import { toast } from 'sonner';
-import { isTauri } from '../../ai/tauri';
 import { useModalKeymap } from '../../keymap/useKeymap';
 import type { Arrangement } from '../../song/types';
 import { useProjectStore } from '../../store/projectStore';
-import { assembleExportArgs, clipWarning, extensionFor, joinExportPath, peakWarning, safeExportFilename } from './exportSpec';
-import { exportBrowser } from './browserExport';
-import { exportNative, revealExport } from './nativeExport';
+import { clipWarning, extensionFor, peakWarning, safeExportFilename } from './exportSpec';
 import { downloadRender, renderAskOf, renderCurrentSong, renderSongInPage, statsOf, whyNot } from './coreSongExport';
-import { inDesktopCore, inWebCore, isCoreMode } from '../../core/coreSwitch';
+import { inDesktopCore, inWebCore } from '../../core/coreSwitch';
 import { downloadFile } from '../../core/web/webRender';
 import { useCoreRuntime } from '../../core/coreRuntime';
 import { tauriBridge } from '../../core/desktopBridge';
 import { cancelRender, saveRenderOnDesktop, type Rendered } from '../../core/coreRender';
-import type { BounceSpec, ExportBitDepth, ExportFormat, ExportProgress, ExportSampleRate, ExportStats } from './types';
+import type { BounceSpec, ExportBitDepth, ExportFormat, ExportSampleRate, ExportStats } from './types';
 import { arrangementLengthTicks, tickToSeconds, timebase } from '../../song/time';
 import { HINTS } from '../../hints';
 import './ExportDialog.css';
@@ -69,33 +66,13 @@ function formatPreflightDuration(seconds: number): string {
     return `${Math.floor(rounded / 60)}:${String(rounded % 60).padStart(2, '0')}`;
 }
 
-async function pickNativeDirectory(): Promise<string | null> {
-    const tauri = (window as unknown as {
-        __TAURI__?: { dialog?: { open?: (options: { directory: boolean; multiple: boolean; title: string }) => Promise<string | string[] | null> } };
-    }).__TAURI__;
-    const selected = await tauri?.dialog?.open?.({ directory: true, multiple: false, title: 'Choose an export folder' });
-    const direct = Array.isArray(selected) ? selected[0] ?? null : selected ?? null;
-    if (direct) return direct;
-    // Existing project/library flows use the File System Access picker. Some native
-    // webviews add an absolute `path` to its handle; standard browsers intentionally do not.
-    if (window.showDirectoryPicker) {
-        const handle = await window.showDirectoryPicker({ mode: 'readwrite', startIn: 'music' });
-        return (handle as FileSystemDirectoryHandle & { path?: string }).path ?? null;
-    }
-    return null;
-}
-
 export function ExportDialog({ open, arrangement, onClose }: Props) {
-    const native = isTauri();
-    // On the core the engine renders the song, in the desktop app and in a
-    // browser alike, so every format and bit depth it writes is offered; the
-    // desktop app copies the file to where the person saves it, a browser
-    // downloads it.
-    const onCore = isCoreMode();
-    const desktopCore = onCore && inDesktopCore();
+    // The engine renders the song, in the desktop app and in a browser alike,
+    // so every format and bit depth it writes is offered; the desktop app
+    // copies the file to where the person saves it, a browser downloads it.
+    const desktopCore = inDesktopCore();
     // A page that runs its own engine renders in a worker of its own, and downloads the file.
-    const pageCore = onCore && inWebCore();
-    const choices = native || onCore;
+    const pageCore = inWebCore();
     const projectName = useProjectStore((state) => state.name);
     const [filename, setFilename] = useState(() => safeExportFilename(projectName ?? arrangement.name));
     const [format, setFormat] = useState<ExportFormat>('wav');
@@ -103,9 +80,8 @@ export function ExportDialog({ open, arrangement, onClose }: Props) {
     const [sampleRate, setSampleRate] = useState<ExportSampleRate>(48_000);
     const [tailMode, setTailMode] = useState<'auto' | 'fixed'>('auto');
     const [tailSeconds, setTailSeconds] = useState(2);
-    const [destination, setDestination] = useState('');
     const [status, setStatus] = useState<'idle' | 'exporting' | 'done' | 'error' | 'cancelled'>('idle');
-    // On the core: the render under way (its number once the engine took it),
+    // The render under way (its number once the engine took it),
     // what the engine said of it, and where its file went.
     const [renderId, setRenderId] = useState<number | null>(null);
     const [stopping, setStopping] = useState(false);
@@ -145,24 +121,6 @@ export function ExportDialog({ open, arrangement, onClose }: Props) {
 
     const close = () => {
         if (!busy) onClose();
-    };
-
-    const reportProgress = (next: ExportProgress) => {
-        const ratio = next.totalBlocksEstimate > 0 ? next.blocksRendered / next.totalBlocksEstimate : 0;
-        const percent = Math.round(Math.max(0, Math.min(1, ratio)) * 100);
-        setProgress(percent);
-        setProgressText(`Export ${percent}% complete`);
-    };
-
-    const chooseDestination = async () => {
-        try {
-            const path = await pickNativeDirectory();
-            if (path) setDestination(path);
-            else setError('This shell cannot return a folder path. Type the full destination folder below.');
-        } catch (caught) {
-            if (caught instanceof DOMException && caught.name === 'AbortError') return;
-            setError(caught instanceof Error ? caught.message : String(caught));
-        }
     };
 
     const saveOnDesktop = async (made: Rendered, fileName: string, run = exportRun.current) => {
@@ -321,40 +279,7 @@ export function ExportDialog({ open, arrangement, onClose }: Props) {
             await startInPage(cleanName);
             return;
         }
-        if (onCore) {
-            await startOnCore(cleanName);
-            return;
-        }
-        if (native && !destination.trim()) {
-            setError('Choose a folder, or type its full path.');
-            setStatus('error');
-            return;
-        }
-        setStatus('exporting');
-        setError('');
-        setStats(null);
-        setProgress(0);
-        setProgressText('Export started');
-        try {
-            let result: ExportStats;
-            if (native) {
-                const outPath = joinExportPath(destination.trim(), cleanName, spec);
-                const args = assembleExportArgs(arrangement, spec, outPath, 'native');
-                result = await exportNative(args, reportProgress);
-            } else {
-                result = await exportBrowser(arrangement, spec, cleanName, reportProgress);
-            }
-            setProgress(100);
-            setProgressText('Export complete');
-            setStats(result);
-            setStatus('done');
-            toast.success('Your song found its way onto the page.', { description: native ? result.path : `${cleanName}.wav downloaded` });
-        } catch (caught) {
-            const message = caught instanceof Error ? caught.message : String(caught);
-            setError(message);
-            setStatus('error');
-            setProgressText('Export failed');
-        }
+        await startOnCore(cleanName);
     };
 
     return (
@@ -367,48 +292,33 @@ export function ExportDialog({ open, arrangement, onClose }: Props) {
                         <Input id="export-filename" value={filename} onChange={(event) => setFilename(event.target.value)} disabled={busy} />
                     </Field>
 
-                    {/* Off the desktop there is no choice to make, so the value is
-                        STATED rather than shown as a greyed-out control you cannot
-                        read the selection off. */}
-                    <Field label="Format" description={choices ? undefined : 'FLAC is desktop only'}>
+                    <Field label="Format">
                         {/* What streaming services want is advice: it lives in the format's hint. */}
                         <Hint {...HINTS.exportFormat} describe={false}>
                         <span className="export-dialog__format">
-                        {choices ? (
-                            <SegmentedControl
-                                aria-label="Export format"
-                                value={format}
-                                disabled={busy}
-                                options={FORMATS}
-                                onChange={(next) => {
-                                    setFormat(next);
-                                    // FLAC has no 32-bit float — keep the pair legal.
-                                    if (next === 'flac' && bitDepth === '32f') setBitDepth('24');
-                                }}
-                            />
-                        ) : (
-                            <span className="export-dialog__fixed" aria-label="Export format">
-                                <Chip>WAV</Chip>
-                            </span>
-                        )}
+                        <SegmentedControl
+                            aria-label="Export format"
+                            value={format}
+                            disabled={busy}
+                            options={FORMATS}
+                            onChange={(next) => {
+                                setFormat(next);
+                                // FLAC has no 32-bit float — keep the pair legal.
+                                if (next === 'flac' && bitDepth === '32f') setBitDepth('24');
+                            }}
+                        />
                         </span>
                         </Hint>
                     </Field>
 
-                    <Field label="Bit depth" description={choices ? undefined : 'The browser writes 24-bit'}>
-                        {choices ? (
-                            <SegmentedControl
-                                aria-label="Bit depth"
-                                value={bitDepth}
-                                disabled={busy}
-                                options={BIT_DEPTHS[format]}
-                                onChange={setBitDepth}
-                            />
-                        ) : (
-                            <span className="export-dialog__fixed" aria-label="Bit depth">
-                                <Chip>24-bit</Chip>
-                            </span>
-                        )}
+                    <Field label="Bit depth">
+                        <SegmentedControl
+                            aria-label="Bit depth"
+                            value={bitDepth}
+                            disabled={busy}
+                            options={BIT_DEPTHS[format]}
+                            onChange={setBitDepth}
+                        />
                     </Field>
 
                     <Field className="export-dialog__wide" label="Sample rate">
@@ -449,32 +359,14 @@ export function ExportDialog({ open, arrangement, onClose }: Props) {
 
                     {desktopCore ? (
                         <p className="export-dialog__destination-note export-dialog__wide">Destination: you choose where to save the file once it is made.</p>
-                    ) : native && !onCore ? (
-                        // Field stamps its id onto its ONE child, so the input is that
-                        // child and the Choose button sits beside the Field: wrapped
-                        // together, the wrapper took the id and the label pointed at it.
-                        <div className="export-dialog__wide export-dialog__destination">
-                            <Field label="Destination folder" htmlFor="export-destination">
-                                <Input mono id="export-destination" value={destination} placeholder="Choose a folder or type its full path" onChange={(event) => setDestination(event.target.value)} disabled={busy} />
-                            </Field>
-                            <Button type="button" disabled={busy} onClick={() => void chooseDestination()}>Choose…</Button>
-                        </div>
                     ) : <p className="export-dialog__destination-note export-dialog__wide">Destination: your browser’s Downloads folder.</p>}
                 </div>
 
                 <div className="export-dialog__preflight" aria-label="Estimated export size">
                     <Chip>{preflight}</Chip>
                 </div>
-                {!native && !onCore && <Callout variant="info" title="Browser export">24-bit WAV, faster than real time. FLAC and 16-bit: desktop app.</Callout>}
 
-                {status === 'exporting' && !onCore && (
-                    <div className="export-dialog__progress">
-                        <ProgressBar value={progress} max={100} aria-label="Song export progress" />
-                        <p className="export-dialog__progress-line">Writing the song… <span className="export-dialog__mono">{progress}%</span></p>
-                        <p className="export-dialog__cancel-note">Can’t be cancelled: open until the file is done.</p>
-                    </div>
-                )}
-                {status === 'exporting' && onCore && (
+                {status === 'exporting' && (
                     <div className="export-dialog__progress">
                         <ProgressBar value={progress} max={100} aria-label="Song export progress" />
                         <div className="export-dialog__progress-row">
@@ -532,11 +424,10 @@ export function ExportDialog({ open, arrangement, onClose }: Props) {
                             </div>
                         </div>
                         {clipWarning(stats.clippedSampleCount) && <p className="export-stats__hint">A few samples hit the ceiling. Lower the master fader and try once more.</p>}
-                        {onCore && saved === false && <p className="export-stats__hint">Not saved yet. The file is kept beside the patch at:</p>}
+                        {saved === false && <p className="export-stats__hint">Not saved yet. The file is kept beside the patch at:</p>}
                         {delivery && <p className="export-stats__hint">{delivery}</p>}
                         <p className="export-stats__path">{stats.path}</p>
                         <div className="export-stats__actions">
-                            {native && !onCore && <Button onClick={() => void revealExport(stats.path)}>Reveal file</Button>}
                             {desktopCore && saved === false && rendered && (
                                 <Button
                                     disabled={saving}
@@ -554,7 +445,7 @@ export function ExportDialog({ open, arrangement, onClose }: Props) {
                 )}
                 <div className="export-dialog__actions">
                     <Button variant="ghost" onClick={close} disabled={busy}>{stats ? 'Close' : 'Not now'}</Button>
-                    <Button variant="primary" loading={busy && !onCore} onClick={() => void start()} disabled={busy || !filename.trim()}>{busy ? 'Exporting…' : 'Export song'}</Button>
+                    <Button variant="primary" onClick={() => void start()} disabled={busy || !filename.trim()}>{busy ? 'Exporting…' : 'Export song'}</Button>
                 </div>
             </div>
         </Modal>

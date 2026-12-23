@@ -187,10 +187,10 @@ test('parseBespokeRendered reads switch case literals', () => {
   expect(parseBespokeRendered(src)).toEqual(new Set(['looper', 'effect']));
 });
 
-test('parsePrimitiveKinds reads the SSOT json', () => {
-  expect(parsePrimitiveKinds(JSON.stringify({ kinds: ['Looper', 'Gain'] }))).toEqual(
-    new Set(['Looper', 'Gain']),
-  );
+test('parsePrimitiveKinds reads the PRIMITIVE_KINDS tuple', () => {
+  const src = "export const PRIMITIVE_KINDS = [\n    'Looper',\n    'Gain',\n] as const;\nconst other = ['Not'];";
+  expect(parsePrimitiveKinds(src)).toEqual(new Set(['Looper', 'Gain']));
+  expect(parsePrimitiveKinds('nothing here')).toEqual(new Set());
 });
 
 // ---------------------------------------------------------------------------

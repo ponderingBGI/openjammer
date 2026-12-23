@@ -66,34 +66,15 @@ function nearestFree(at: Position, size: CardSize, view: SpawnBounds, covered: (
     return best;
 }
 
-/** The size each type was last drawn at: a card is as tall as what is in it, which no declaration knows. */
-const measuredByType = new Map<string, CardSize>();
-
-/** For tests: nothing was ever drawn. */
-export function resetMeasuredCards(): void {
-    measuredByType.clear();
-}
-
-/** The size of every card that is drawn now, by node id. */
-export function measureRenderedCards(zoom: number, typeOf: (nodeId: string) => string | undefined): { byId: Map<string, CardSize> } {
-    const byId = new Map<string, CardSize>();
-    if (typeof document === 'undefined') return { byId };
-    const scale = zoom || 1;
+/** The size of every card that is drawn now, in canvas units, by node id. */
+export function measureRenderedCards(zoom: number): Map<string, CardSize> {
+    const sizes = new Map<string, CardSize>();
     for (const element of document.querySelectorAll('.oj-node')) {
         const box = element.getBoundingClientRect();
         if (!box.width || !box.height) continue;
         // A card carries no id of its own; every one of its ports does.
         const id = element.querySelector('[data-node-id]')?.getAttribute('data-node-id');
-        if (!id) continue;
-        const size = { width: box.width / scale, height: box.height / scale };
-        byId.set(id, size);
-        const type = typeOf(id);
-        if (type) measuredByType.set(type, size);
+        if (id) sizes.set(id, { width: box.width / (zoom || 1), height: box.height / (zoom || 1) });
     }
-    return { byId };
-}
-
-/** How big a card of this type will be: as it was drawn before, else as it is declared. */
-export function spawnCardSize(type: string, declared: CardSize = { width: 200, height: 150 }): CardSize {
-    return measuredByType.get(type) ?? declared;
+    return sizes;
 }

@@ -13,7 +13,7 @@
  */
 
 import { create, type StoreApi, type UseBoundStore } from 'zustand';
-import { PEER_COLORS, type PeerPresence } from '../collab/types';
+import { PEER_COLORS, type PeerPresence } from './peerPresence';
 import type { Position } from '../engine/types';
 
 /** Where the name and colour a person picked are kept in this browser. */

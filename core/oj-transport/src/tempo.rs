@@ -4,9 +4,8 @@
 //! a position is a number of beats from the start. A tempo map is a list of
 //! tempos, each from a beat on, and a list of meters, each from a bar line
 //! on. Between two tempos the tempo either holds or glides, and a glide is
-//! straight in beats per frame against beats, as in the app's old engine
-//! (`crates/ojcore/src/tempo.rs`), whose numbers this keeps: a frame is
-//! found from the tempo point before it, whose own frame is whole, so a
+//! straight in beats per frame against beats, as in the app's old engine,
+//! whose numbers this keeps: a frame is found from the tempo point before it, whose own frame is whole, so a
 //! long song does not drift.
 
 /// One tempo of a map, from `beat` on.
@@ -539,8 +538,7 @@ impl Map {
 
 #[cfg(test)]
 mod tests {
-    //! The tests of the app's old `crates/ojcore/src/tempo.rs` and
-    //! `transport.rs`, with its ticks (960 to a quarter note) as beats.
+    //! The tests of the app's old engine, with its ticks (960 to a quarter note) as beats.
     use super::*;
 
     const PPQ: f64 = 960.0;

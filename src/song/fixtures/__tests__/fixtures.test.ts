@@ -1,5 +1,4 @@
 import { describe, expect, it } from 'vitest';
-import { conduct } from '../../conduct';
 import { buildDenseEdit } from '../denseEdit';
 import { buildFirstLight } from '../../songs/firstLight';
 import { buildHundredTracks } from '../hundredTracks';
@@ -13,13 +12,10 @@ describe.each([
     ['denseEdit', buildDenseEdit],
     ['pathological', buildPathological],
 ] as const)('%s fixture', (_name, build) => {
-    it('is byte-deterministic and conduct-able', () => {
+    it('is byte-deterministic', () => {
         const first = build();
         const second = build();
         expect(stable(first)).toBe(stable(second));
-        const lowered = conduct(first, 'wasm');
-        expect(lowered.timeline.events.length).toBeGreaterThan(0);
-        expect(lowered.seconds).toBeGreaterThan(0);
     });
 });
 

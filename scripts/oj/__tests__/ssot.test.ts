@@ -37,7 +37,7 @@ const CARGO = (v: string) =>
   [
     '[workspace]',
     'resolver = "2"',
-    'members = ["crates/*", "src-tauri"]',
+    'members = ["src-tauri"]',
     '',
     '[workspace.package]',
     'edition = "2021"',
@@ -53,9 +53,9 @@ const CARGO = (v: string) =>
 
 const PKG = (v: string) => JSON.stringify({ name: 'x', version: v }, null, 2) + '\n';
 
-test('version-sync PASSES on the real unified tree (all four at the same version)', async () => {
+test('version-sync PASSES on the real unified tree (all three at the same version)', async () => {
   const res = await checkVersionSync();
-  // All four files resolve and agree.
+  // All three files resolve and agree.
   expect(res.files.every((f) => f.version != null)).toBe(true);
   expect(res.inSync).toBe(true);
   expect(res.distinct.length).toBe(1);

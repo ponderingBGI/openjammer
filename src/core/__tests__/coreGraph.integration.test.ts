@@ -21,7 +21,6 @@ import { CoreSession } from '../CoreSession';
 import { NodeSocket } from './nodeSocket';
 import { CORE, OJ, skipWithoutOj } from './ojBinary';
 import './kindsRun';
-import { _resetCoreModeForTests } from '../coreSwitch';
 import { docFromLines, type CoreDoc } from '../protocol';
 import { getCommand, type ActionCtx } from '../../store/commandRegistry';
 import { kindActionId } from '../kindActions';
@@ -58,7 +57,6 @@ describe.skipIf(SKIP)('the graph store on a served patch', () => {
     const settle = () => binding.idle();
 
     beforeAll(async () => {
-        _resetCoreModeForTests(true);
         dir = mkdtempSync(join(tmpdir(), 'oj-adapter-'));
         patchFile = join(dir, 'wobble.oj');
         copyFileSync(join(CORE, 'examples/wobble.oj'), patchFile);
@@ -83,7 +81,6 @@ describe.skipIf(SKIP)('the graph store on a served patch', () => {
         session?.close();
         binding?.detach();
         engine?.kill();
-        _resetCoreModeForTests(undefined);
         if (dir) rmSync(dir, { recursive: true, force: true });
     });
 

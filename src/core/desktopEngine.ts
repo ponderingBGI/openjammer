@@ -279,7 +279,8 @@ export async function followDesktopEngine(bridge: DesktopBridge, options: Deskto
     try {
         apply(await bridge.invoke<StampedEngineStatus>('core_engine_status'));
     } catch (error) {
-        useCoreRuntime.setState({ status: 'closed', detail: `the app did not say where its engine is: ${error instanceof Error ? error.message : String(error)}` });
+        const why = error instanceof Error ? error.message : String(error);
+        useCoreRuntime.setState({ status: 'closed', detail: `the app did not say where its engine is: ${why}` });
     }
     return {
         stop: () => {

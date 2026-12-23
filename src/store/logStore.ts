@@ -2,15 +2,9 @@
  * Log store (L4, Layer 2) — the bounded ring buffer behind the in-app DevLog
  * panel and the {@link import('../utils/log') console facade}.
  *
- * The store ingests from TWO sources, normalized into one {@link LogEntry}
- * shape:
- *   • the TS console facade (`src/utils/log.ts`) — UI-side, source `"Ui"`, and
- *   • the engine `Event` stream (`ingestEngineEvent`) — the L2-decoded ojproto
- *     `Event`/`EventKind`, source `"Engine"`/`"Wasm"`/`"Native"`.
- *
- * It deliberately reuses the ojproto `Severity`/`Source`/`EventKind` taxonomy
- * (imported from `@openjammer/oj-protocol`) rather than inventing a second one —
- * the L4 "no fourth schema" reuse principle.
+ * Entries come from the TS console facade (`src/utils/log.ts`) and from the
+ * core's own lines, normalized into one {@link LogEntry} shape with the
+ * `Severity`/`Source` taxonomy of `core/wire.ts`.
  *
  * BOUNDED by construction: a fixed-capacity ring ({@link LOG_CAPACITY}). When it
  * is full the OLDEST entry is evicted and {@link LogState.droppedCount} is
@@ -23,7 +17,7 @@
  */
 
 import { create } from 'zustand';
-import type { Event as EngineEvent, EventKind, Severity, Source } from '@openjammer/oj-protocol';
+import type { Severity, Source } from '../core/wire';
 
 // ============================================================================
 // Constants
@@ -52,7 +46,7 @@ export interface LogEntry {
     id: number;
     /** Wall-clock capture time, ms since epoch. */
     ts: number;
-    /** ojproto severity. */
+    /** How serious it is. */
     level: Severity;
     /** Which side emitted it. */
     source: Source;
@@ -92,8 +86,6 @@ interface LogState {
 
     /** Append a normalized entry, stamping id + ts and evicting the oldest on overflow. */
     append: (entry: LogEntryInput) => void;
-    /** Map an L2-decoded ojproto `Event` to a `LogEntry` and append it. */
-    ingestEngineEvent: (event: EngineEvent) => void;
     /** Empty the ring and reset the dropped counter. */
     clear: () => void;
 }
@@ -107,70 +99,6 @@ let entryCounter = 0;
 function nextEntryId(): number {
     entryCounter += 1;
     return entryCounter;
-}
-
-// ============================================================================
-// Engine `Event` → `LogEntry` mapping (pure)
-// ============================================================================
-
-/** Map a `Source` to the conventional short scope tag used for faceting. */
-function sourceScope(source: Source): string {
-    switch (source) {
-        case 'Engine':
-            return 'engine';
-        case 'Wasm':
-            return 'wasm';
-        case 'Native':
-            return 'native';
-        case 'Ui':
-            return 'ui';
-    }
-}
-
-/**
- * Render an `EventKind` into a `(message, fields)` pair. Externally-tagged
- * variants (single-key objects) carry their payload into `fields`; the bare
- * unit-string variants become a plain message.
- */
-export function describeEventKind(kind: EventKind): { message: string; fields?: LogFields } {
-    if (typeof kind === 'string') {
-        return { message: kind };
-    }
-    if ('Xrun' in kind) {
-        return { message: `Xrun: ${kind.Xrun.dropped} dropped`, fields: { dropped: kind.Xrun.dropped } };
-    }
-    if ('NodeFault' in kind) {
-        const { node, fault } = kind.NodeFault;
-        return { message: `NodeFault: ${fault} (node ${node})`, fields: { node, fault } };
-    }
-    if ('LooperEdge' in kind) {
-        const { node, from, to } = kind.LooperEdge;
-        return {
-            message: `LooperEdge: ${from} -> ${to} (node ${node})`,
-            fields: { node, from, to },
-        };
-    }
-    // Message — the only String-carrying variant.
-    const { code, text } = kind.Message;
-    return { message: text, fields: { code } };
-}
-
-/**
- * Convert an L2-decoded ojproto `Event` into a `LogEntry` (sans id/ts, which
- * the store stamps). Pure and exported for direct testing.
- */
-export function engineEventToEntry(event: EngineEvent): LogEntryInput {
-    const { message, fields } = describeEventKind(event.kind);
-    return {
-        level: event.severity,
-        source: event.source,
-        scope: sourceScope(event.source),
-        message,
-        // ts_us is engine microseconds; convert to ms for the wall-clock column.
-        ts: Math.round(event.ts_us / 1000),
-        ...(fields !== undefined ? { fields } : {}),
-        ...(event.corr_id !== 0 ? { corr: event.corr_id } : {}),
-    };
 }
 
 // ============================================================================
@@ -204,10 +132,6 @@ export const useLogStore = create<LogState>((set) => ({
                 droppedCount: state.droppedCount + 1,
             };
         }),
-
-    ingestEngineEvent: (event) =>
-        // Reuse `append` via the store so capacity/drop accounting stays in one place.
-        useLogStore.getState().append(engineEventToEntry(event)),
 
     clear: () => set({ entries: [], droppedCount: 0 }),
 }));

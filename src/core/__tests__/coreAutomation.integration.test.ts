@@ -19,7 +19,6 @@ import { useHistoryStore } from '../../store/historyStore';
 import { descriptorForLane } from '../../song/automation';
 import { attachCoreGraph, type CoreGraphBinding } from '../coreGraph';
 import { CoreSession } from '../CoreSession';
-import { _resetCoreModeForTests } from '../coreSwitch';
 import { docFromLines } from '../protocol';
 import { readWav } from '../coreSamples';
 import { NodeSocket } from './nodeSocket';
@@ -79,7 +78,6 @@ describe.skipIf(SKIP)('automation on a served patch', () => {
     }
 
     beforeAll(async () => {
-        _resetCoreModeForTests(true);
         useArrangementStore.getState().setArrangement(null);
         dir = mkdtempSync(join(tmpdir(), 'oj-automation-'));
         patchFile = join(dir, 'sweep.oj');
@@ -122,7 +120,6 @@ describe.skipIf(SKIP)('automation on a served patch', () => {
         binding?.detach();
         engine?.kill();
         await wait(200);
-        _resetCoreModeForTests(undefined);
         if (dir) rmSync(dir, { recursive: true, force: true });
     });
 

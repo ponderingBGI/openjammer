@@ -4,7 +4,7 @@ description: Node-driven, real-time music creation for live performance — nati
 template: splash
 hero:
   title: An instrument you patch on a canvas.
-  tagline: Wire up instruments and effects on a calm canvas where only the live signal lights up, then play it live. The same Rust engine runs natively at low latency (a small 64-frame buffer ~1.3 ms, device-dependent), or right in your browser.
+  tagline: Wire up instruments and effects on a calm canvas where only the live signal lights up, then play it live. The same engine runs on your desktop and in your browser.
   actions:
     - text: Try in the browser
       link: https://openjammer.app
@@ -23,32 +23,27 @@ import { Card, CardGrid, LinkCard } from '@astrojs/starlight/components';
 <CardGrid>
   <Card title="Play" icon="open-book">
     Open the canvas, drop a keyboard and a synth, draw a cable between them, and you are
-    making sound. Native desktop gives you low latency — it asks the device for a small 64-frame
-    buffer (~1.3 ms), which many devices grant even in WASAPI shared mode, down to ~10 ms+ on
-    devices that force a larger period; the browser tier is an honest **~15-25ms** —
-    fast enough to jam, no install required.
+    making sound. The desktop app gives you the lowest latency and your own plugins. The
+    browser needs no install.
 
     [Start playing →](https://openjammer.app)
   </Card>
   <Card title="Build" icon="setting">
-    A deliberately tiny Rust core (`ojcore`) turns a graph into sound and blocks for
-    nothing. *Everything else* — instruments, effects, AI-authored DSP — is a plugin
-    behind one `DspInstance` contract. Extend the edges; never fork the core.
+    A small Rust engine runs a patch. Every instrument and effect is a kind: a small
+    sandboxed module that anyone can write.
 
     [Read the architecture →](/openjammer/build/architecture/real-time-safety/)
   </Card>
 </CardGrid>
 
 :::tip[A held note beats a glitch]
-The audio thread never allocates, locks, or blocks — enforced mechanically in CI. When
-something breaks mid-set, OpenJammer preserves the last good sound and reports without
-stealing your focus. Latency is not a number here; it is the threshold below which the
-software disappears and only the music is left.
+When something breaks mid-set, OpenJammer keeps the rest playing and reports without
+stealing your focus.
 :::
 
 <CardGrid>
   <LinkCard title="Audio setup & USB interfaces" href="/openjammer/play/audio-and-latency/" />
-  <LinkCard title="Real-time safety" href="/openjammer/build/architecture/real-time-safety/" />
+  <LinkCard title="How the sound keeps running" href="/openjammer/build/architecture/real-time-safety/" />
   <LinkCard title="Channels & versions" href="/openjammer/build/internals/channels-and-versions/" />
   <LinkCard title="Contributing" href="/openjammer/build/contributing/" />
 </CardGrid>

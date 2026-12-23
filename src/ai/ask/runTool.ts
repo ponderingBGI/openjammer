@@ -98,9 +98,9 @@ async function run(binding: CoreGraphBinding, name: Parameters<typeof isAskToolN
 /** The canvas as it is now, for what an edit adds to find its place on. */
 export function onCanvas(at?: Position): EditPlace {
     const { nodes } = useGraphStore.getState();
-    const { byId } = cardsOnScreen();
+    const sizes = cardsOnScreen();
     const view = canvasInSight();
-    return { at, placeOf: (id) => nodes.get(id)?.position, sizeOf: (id) => byId.get(id), view, kept: pebbleCorner(view) };
+    return { at, placeOf: (id) => nodes.get(id)?.position, sizeOf: (id) => sizes.get(id), view, kept: pebbleCorner(view) };
 }
 
 /** When the patch was last changed from here, and how long what it plays needs to follow, the meters included. */

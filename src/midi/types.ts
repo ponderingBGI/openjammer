@@ -1,65 +1,7 @@
 /**
  * MIDI Type Definitions
- * Core types for Web MIDI API integration in OpenJammer
+ * MIDI devices and the presets of known controllers
  */
-
-// ============================================================================
-// MIDI Message Events
-// ============================================================================
-
-export interface MIDINoteEvent {
-  type: 'noteOn' | 'noteOff';
-  note: number;           // 0-127
-  velocity: number;       // 0-127 (0 = note off for noteOn)
-  normalizedVelocity: number; // 0-1
-  channel: number;        // 0-15
-  timestamp: number;      // DOMHighResTimeStamp
-  deviceId: string;
-}
-
-export interface MIDICCEvent {
-  type: 'cc';
-  controller: number;     // CC number 0-127
-  value: number;          // 0-127
-  normalizedValue: number; // 0-1
-  channel: number;        // 0-15
-  timestamp: number;
-  deviceId: string;
-}
-
-export interface MIDIPitchBendEvent {
-  type: 'pitchBend';
-  value: number;          // -8192 to +8191 (0 = center)
-  normalizedValue: number; // -1 to +1
-  channel: number;        // 0-15
-  timestamp: number;
-  deviceId: string;
-}
-
-export interface MIDIAftertouchEvent {
-  type: 'aftertouch';
-  pressure: number;       // 0-127
-  normalizedPressure: number; // 0-1
-  note?: number;          // For polyphonic aftertouch
-  channel: number;
-  timestamp: number;
-  deviceId: string;
-}
-
-export interface MIDIProgramChangeEvent {
-  type: 'programChange';
-  program: number;        // 0-127
-  channel: number;
-  timestamp: number;
-  deviceId: string;
-}
-
-export type MIDIEvent =
-  | MIDINoteEvent
-  | MIDICCEvent
-  | MIDIPitchBendEvent
-  | MIDIAftertouchEvent
-  | MIDIProgramChangeEvent;
 
 // ============================================================================
 // Device Information
@@ -132,37 +74,4 @@ export interface MIDIDevicePreset {
 
   // Port configuration for known multi-port devices
   preferredPort?: string;     // Port name pattern to use (e.g., "MiniLab 3 MIDI")
-  ignorePorts?: string[];     // Port patterns to ignore (e.g., ["MCU", "DIN Thru"])
 }
-
-// ============================================================================
-// MIDI Manager Types
-// ============================================================================
-
-export interface MIDIManagerConfig {
-  sysex?: boolean;           // Request SysEx access (requires more permissions)
-  software?: boolean;        // Include software synths
-}
-
-export type MIDIEventCallback = (event: MIDIEvent) => void;
-export type MIDIDeviceCallback = (device: MIDIDeviceInfo) => void;
-
-export interface MIDISubscription {
-  unsubscribe: () => void;
-}
-
-// ============================================================================
-// Constants
-// ============================================================================
-
-// MIDI command bytes (upper nibble)
-export const MIDI_COMMANDS = {
-  NOTE_OFF: 0x80,
-  NOTE_ON: 0x90,
-  POLY_AFTERTOUCH: 0xA0,
-  CONTROL_CHANGE: 0xB0,
-  PROGRAM_CHANGE: 0xC0,
-  CHANNEL_AFTERTOUCH: 0xD0,
-  PITCH_BEND: 0xE0,
-  SYSTEM: 0xF0,
-} as const;

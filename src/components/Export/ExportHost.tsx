@@ -1,6 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react';
 import { toast } from 'sonner';
-import { isCoreMode } from '../../core/coreSwitch';
 import { useBindingSet } from '../../keymap/useKeymap';
 import { useArrangementStore } from '../../store/arrangementStore';
 
@@ -28,20 +27,14 @@ export function ExportHost() {
         return () => window.cancelIdleCallback(idle);
     }, []);
     const arrangement = useArrangementStore((state) => state.arrangement);
-    const isPlaying = useArrangementStore((state) => state.isPlaying);
     const requestOpen = useCallback(() => {
         if (!arrangement) {
             toast('There isn’t a song on the page yet.');
             return;
         }
-        // On the core the engine renders from a snapshot while it plays on.
-        if (isPlaying && !isCoreMode()) {
-            toast('Stop playback before opening export.');
-            return;
-        }
         setWanted(true);
         setOpen(true);
-    }, [arrangement, isPlaying]);
+    }, [arrangement]);
     useBindingSet(useMemo(() => ({
         id: 'export-song',
         scope: 'global' as const,

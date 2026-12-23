@@ -2,7 +2,6 @@ import { useEffect, useState } from 'react';
 import { Button, Chip } from '@openjammer/oj-ui';
 import { HINTS } from '../../hints';
 import { RowLabel } from './RowLabel';
-import { isCoreMode } from '../../core/coreSwitch';
 import { useCoreRuntime } from '../../core/coreRuntime';
 import { coreAboutLines, countKinds } from '../../core/coreHealth';
 import { tauriBridge } from '../../core/desktopBridge';
@@ -74,7 +73,7 @@ export function AboutPanel() {
                 </div>
             </section>
 
-            {isCoreMode() && <CoreEngineSection />}
+            <CoreEngineSection />
 
             <section className="oj-set-section">
                 <h3 className="oj-set-section__title">Diagnostics</h3>

@@ -8,13 +8,12 @@
  */
 
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 import { CoreRustRow } from '../CoreRustRow';
 import { megabytes } from '../../../core/coreRust';
 import { AboutPanel } from '../AboutPanel';
 import type { DesktopBridge } from '../../../core/desktopBridge';
 import type { RustState } from '../../../core/desktopEngine';
-import { _resetCoreModeForTests } from '../../../core/coreSwitch';
 
 /** The app as the row sees it: its Rust, and every command it was asked. */
 function app(start: RustState, answers: Record<string, unknown> = {}) {
@@ -191,9 +190,7 @@ describe('the Rust row', () => {
 });
 
 describe('the Rust row in About', () => {
-    beforeEach(() => _resetCoreModeForTests(true));
     afterEach(() => {
-        _resetCoreModeForTests(undefined);
         delete (window as unknown as { __TAURI__?: unknown }).__TAURI__;
     });
 
