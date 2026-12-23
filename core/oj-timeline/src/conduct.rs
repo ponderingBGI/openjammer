@@ -139,11 +139,40 @@ impl Segment {
         let (from, to, curve) = self.fade_out;
         if p >= from && to > from {
             // Played backwards: the last frame is the first of a fade in.
-            g *= curve.gain(((to - 1.0 - p) / (to - from)) as f32);
+            g *= curve.gain((((to - 1.0 - p) / (to - from)) as f32).max(0.0));
         }
         g
     }
+
+    /// Both sides of `sound`, played at `ratio` of its frames a frame, on
+    /// the frame `p` frames of the patch after its origin, through its
+    /// fades; none before the sound begins and after it ends.
+    fn heard(&self, sound: &Sound, ratio: f64, p: f64) -> Option<[f32; 2]> {
+        let channels = sound.channels.max(1);
+        let frames = sound.samples.len() / channels;
+        let pos = self.start + p * ratio;
+        let i = pos as usize;
+        if pos < 0.0 || i >= frames {
+            return None;
+        }
+        let next = (i + 1).min(frames - 1);
+        let frac = (pos - i as f64) as f32;
+        let fade = self.fade(p);
+        let side = |channel: usize| {
+            let read = |frame: usize| sound.samples[frame * channels + channel.min(channels - 1)];
+            (read(i) + (read(next) - read(i)) * frac) * fade
+        };
+        Some([side(0), side(1)])
+    }
 }
+
+/// How long a step in a track's sound takes to die away to a third, in
+/// seconds. A sound that is cut goes on from there to silence, instead of
+/// jumping: that jump is a click.
+const SETTLE: f32 = 0.0015;
+
+/// What is left of a step when it is silent.
+const SETTLED: f32 = 1e-6;
 
 /// How far a clip's gain moves in a frame when it is changed while it
 /// plays: from 1 to 0 in 256 frames, so that the change does not click.
@@ -157,6 +186,50 @@ struct Level {
     /// Whether it played in this block: one that did not starts at its
     /// own gain when it plays again.
     heard: bool,
+}
+
+impl Level {
+    /// A frame further to `gain`.
+    fn step(&mut self, gain: f32) {
+        self.now += (gain - self.now).clamp(-GAIN_STEP, GAIN_STEP);
+    }
+}
+
+/// Add to both sides what is left of the steps in them, as it dies away.
+fn settle(
+    steps: &mut [(u32, [f32; 2])],
+    settling: &mut [f32; 2],
+    rate: f32,
+    left: &mut [f32],
+    right: &mut [f32],
+) {
+    steps.sort_unstable_by_key(|(at, _)| *at);
+    let keep = libm::expf(-1.0 / (SETTLE * rate.max(1.0)));
+    let mut from = 0;
+    let mut steps = steps.iter().peekable();
+    while from < left.len() {
+        // All that ends and begins on one frame is one step.
+        let mut step = [0.0; 2];
+        while let Some((_, by)) = steps.next_if(|(at, _)| *at as usize <= from) {
+            step = [step[0] + by[0], step[1] + by[1]];
+        }
+        let to = steps.peek().map_or(left.len(), |(at, _)| *at as usize);
+        for (side, (left_over, step)) in [&mut *left, &mut *right]
+            .into_iter()
+            .zip(settling.iter_mut().zip(step))
+        {
+            *left_over += step;
+            for sample in &mut side[from..to] {
+                if left_over.abs() < SETTLED {
+                    *left_over = 0.0;
+                    break;
+                }
+                *sample += *left_over;
+                *left_over *= keep;
+            }
+        }
+        from = to;
+    }
 }
 
 /// A track's place in the mix, as the song gives it ([`Conductor::mix`]).
@@ -353,6 +426,15 @@ struct Player {
     segments: Vec<Segment>,
     /// The gain each clip that plays is at, as it moves.
     levels: Vec<Level>,
+    /// The steps in its sound in this block, by frame: up by what ends,
+    /// down by what begins. What goes on under another clip or in another
+    /// block is as much of both, so it is played as it is.
+    steps: Vec<(u32, [f32; 2])>,
+    /// What the stretches that ran to the end of the last block would have
+    /// gone on to.
+    due: [f32; 2],
+    /// What is left of the steps it came to, as it dies away.
+    settling: [f32; 2],
     /// Where passes began (true) and ended in this block, by frame, each
     /// with its pass.
     edges: Vec<(u32, bool, u32)>,
@@ -387,6 +469,10 @@ impl Player {
             lost: 0,
             segments: Vec::with_capacity(SEGMENTS),
             levels: Vec::with_capacity(SEGMENTS),
+            // Its start and its end for each, and what the last block owes.
+            steps: Vec::with_capacity(2 * SEGMENTS + 1),
+            due: [0.0; 2],
+            settling: [0.0; 2],
             edges: Vec::with_capacity(EDGES),
             pass: 0,
             arm_said: false,
@@ -774,19 +860,32 @@ impl Conductor {
     /// what they hold. A sound at another rate is played at its own speed.
     /// Each clip is played at its gain, through its fades, on the frames
     /// the transport played them at; a gain changed while the clip plays
-    /// moves to its new value by [`GAIN_STEP`] a frame. Called once a
-    /// block for each track, after its transport ran.
+    /// moves to its new value by [`GAIN_STEP`] a frame. Where its sound is
+    /// cut, by the end of a clip, a stop, a seek, a loop or an edit, what
+    /// was heard dies away in a few milliseconds, so it does not click; a
+    /// sound that goes on after a cut as it did before is played as it is,
+    /// and so is a sound from its own first frame. Called once a block for
+    /// each track, after its transport ran.
     pub fn sound(&mut self, node: &str, rate: f32, left: &mut [f32], right: &mut [f32]) {
         let Some(&at) = self.at.get(node) else {
             return;
         };
-        let player = &mut self.players[at];
         let Player {
-            segments, levels, ..
-        } = player;
+            segments,
+            levels,
+            steps,
+            due,
+            settling,
+            ..
+        } = &mut self.players[at];
         // The levels of clips this block does not play go first, so that a
         // clip that begins as as many others end finds room.
         levels.retain(|l| segments.iter().any(|s| s.clip == l.clip));
+        let block = left.len().min(right.len());
+        steps.clear();
+        if *due != [0.0; 2] {
+            steps.push((0, std::mem::take(due)));
+        }
         for segment in segments.drain(..) {
             let Some(sound) = self.sounds.get(&segment.sound) else {
                 continue;
@@ -805,41 +904,52 @@ impl Conductor {
             };
             let level = &mut levels[level];
             level.heard = true;
-            let channels = sound.channels.max(1);
-            let frames = sound.samples.len() / channels;
             let ratio = sound.rate as f64 / rate.max(1.0) as f64;
-            for k in 0..segment.frames as usize {
-                level.now += (segment.gain - level.now).clamp(-GAIN_STEP, GAIN_STEP);
-                let at = segment.at as usize + k;
-                let p = segment.offset + k as f64;
-                let pos = segment.start + p * ratio;
-                if pos < 0.0 {
+            let end = (segment.at as usize + segment.frames as usize).min(block);
+            let mut last = None;
+            for at in segment.at as usize..end {
+                level.step(segment.gain);
+                let p = segment.offset + (at - segment.at as usize) as f64;
+                let Some(here) = segment.heard(sound, ratio, p) else {
+                    if last.is_some() {
+                        break;
+                    }
                     continue;
-                }
-                let i = pos as usize;
-                if i >= frames {
-                    break;
-                }
-                let next = (i + 1).min(frames - 1);
-                let frac = (pos - i as f64) as f32;
-                let read = |frame: usize, channel: usize| {
-                    sound.samples[frame * channels + channel.min(channels - 1)]
                 };
-                let g = level.now * segment.fade(p);
-                let l = read(i, 0) + (read(next, 0) - read(i, 0)) * frac;
-                let r = read(i, 1) + (read(next, 1) - read(i, 1)) * frac;
-                if let Some(out) = left.get_mut(at) {
-                    *out += l * g;
+                let here = here.map(|side| side * level.now);
+                // The sound's own first frame is played as it was made.
+                if last.is_none() && at == segment.at as usize && segment.start + p * ratio >= ratio
+                {
+                    steps.push((at as u32, here.map(|side| -side)));
                 }
-                if let Some(out) = right.get_mut(at) {
-                    *out += r * g;
-                }
+                left[at] += here[0];
+                right[at] += here[1];
+                last = Some((at, here));
+            }
+            let Some((at, last)) = last else { continue };
+            let mut then = *level;
+            then.step(segment.gain);
+            let p = segment.offset + (at + 1 - segment.at as usize) as f64;
+            // Where the sound is over it stays where it was.
+            let next = (segment.heard(sound, ratio, p))
+                .map_or(last, |next| next.map(|side| side * then.now));
+            if at + 1 < block {
+                steps.push((at as u32 + 1, next));
+            } else {
+                *due = [due[0] + next[0], due[1] + next[1]];
             }
         }
         levels.retain(|l| l.heard);
         for level in levels.iter_mut() {
             level.heard = false;
         }
+        settle(
+            steps,
+            settling,
+            rate,
+            &mut left[..block],
+            &mut right[..block],
+        );
     }
 
     /// Whether it records, and where.
