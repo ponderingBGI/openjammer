@@ -22,7 +22,7 @@
  */
 
 import type { ProjectStart } from './webBoot';
-import { logText, readLog, type Stamped } from './webLog';
+import { logText, readLog, wholeLog, type Stamped } from './webLog';
 import { byOpened, isProjectId, type ProjectMeta, type ProjectStorage } from './webStorage';
 
 /** What the page says of its project's saving. */
@@ -87,9 +87,10 @@ export async function chooseProject(options: ChooseOptions): Promise<ProjectChoi
         if (mine) meta = await storage.touch(meta);
         if (fresh) return { storage, meta, start: { patch: options.example.patch }, readOnly: !mine, recent, versions: '', logBytes: 0 };
         let log = await storage.read(meta.id);
-        if (mine && log && !log.endsWith('\n')) {
-            // A write cut short left half a line: it goes, so the next line does not run on from it.
-            log = log.slice(0, log.lastIndexOf('\n') + 1);
+        const whole = wholeLog(log);
+        if (mine && whole !== log) {
+            // What a write cut short left goes, so the next line does not run on from it.
+            log = whole;
             await storage.rewrite(meta.id, log);
         }
         const spill = mine ? options.spilled?.(meta.id) : null;

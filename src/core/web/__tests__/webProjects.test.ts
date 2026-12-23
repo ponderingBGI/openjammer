@@ -6,7 +6,7 @@
 
 import { describe, expect, it } from 'vitest';
 import { namedBlobs } from '../webBlobs';
-import { insidesText, logText, readLog, stampsOf } from '../webLog';
+import { insidesText, logText, readLog, stampsOf, wholeLog } from '../webLog';
 import { ProjectSaving, ProjectWriter, byteLength, chooseProject, exampleProjectName, projectFromExample, readStart, startText, type ChooseOptions, type SaveState } from '../webProjects';
 import { cleanName, isProjectId, newProjectId, type ProjectStorage } from '../webStorage';
 import { memory } from './memoryStorage';
@@ -31,8 +31,22 @@ describe('the log', () => {
     it('keeps the project’s own kinds, each before the nodes of it', () => {
         const stamped = stampsOf(['own group.1', 'own group.1 node a audio.saw', 'stamped 1@p node g group.1', 'ok']);
         const text = logText(stamped);
-        expect(text).toBe('k group.1\nk group.1 node a audio.saw\np 1@p node g group.1\n');
+        expect(text).toBe('b\nk group.1\nk group.1 node a audio.saw\np 1@p node g group.1\ne\n');
         expect(readLog(text)).toEqual({ patch: ['1@p node g group.1'], layout: [], own: ['group.1', 'group.1 node a audio.saw'] });
+    });
+
+    it('takes an edit that changes a kind whole or not at all, wherever its write was cut', () => {
+        const before = logText({ patch: ['1@p node a audio.saw'], layout: [], own: ['group.1', 'group.1 node a audio.saw'] });
+        const edit = logText({ patch: ['2@p set a.freq 2'], layout: ['3@p node a place x=1'], song: ['node t track'], own: ['group.1'] });
+        for (let cut = 0; cut < edit.length; cut++) {
+            const torn = before + edit.slice(0, cut);
+            expect(wholeLog(torn)).toBe(before);
+            expect(readLog(torn)).toEqual(readLog(before));
+        }
+        expect(wholeLog(before + edit)).toBe(before + edit);
+        // Written again after a write that was cut short: read once.
+        expect(readLog(`${before}b\nk group.1\n${edit}`)).toEqual(readLog(before + edit));
+        expect(wholeLog('b\nk group.1\n')).toBe('');
     });
 
     it('finds the sounds a group names inside', () => {

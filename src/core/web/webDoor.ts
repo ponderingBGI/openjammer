@@ -625,8 +625,8 @@ export class WebHub {
         const loaded = this.engine.say(`load\n${patch}`);
         const lines = loaded.split('\n');
         if (lines[lines.length - 1] !== 'ok') {
-            if (held) grouped.push(...body(this.engine.say(`own load\n${held}`)).lines);
-            if (grouped.length) this.took(grouped);
+            // Nothing of the step stays, so there is nothing to keep either.
+            if (own) this.engine.say(`own only\n${held ?? ''}`);
             return lines.filter((l) => l.startsWith('why ')).map((l) => l.slice(4)).join('; ') || 'the engine refused it';
         }
         lines.push(...grouped);
@@ -636,8 +636,7 @@ export class WebHub {
         // The song as the version holds it; what changed is kept as ops of the song.
         const sung = body(this.engine.say(`song load\n${song}`));
         const ops = sung.ok ? sung.lines.filter((l) => l.startsWith('song ')).map((l) => l.slice('song '.length)) : [];
-        if (ops.length) this.options.keep?.({ patch: [], layout: [], song: ops });
-        this.took(lines);
+        this.took(lines, ops);
         this.lookForLacking();
         // The kinds are read again before the nodes of them.
         for (const said of grouped) if (said.startsWith('kinds changed ')) this.tellAll(said);
@@ -647,9 +646,9 @@ export class WebHub {
     }
 
     /** An edit was taken: its stamps go to be kept, and whoever follows edits hears of it. */
-    private took(lines: readonly string[]): void {
-        const stamped = stampsOf(lines);
-        if (stamped.patch.length || stamped.layout.length || stamped.own) this.options.keep?.(stamped);
+    private took(lines: readonly string[], song: string[] = []): void {
+        const stamped = { ...stampsOf(lines), ...(song.length ? { song } : {}) };
+        if (stamped.patch.length || stamped.layout.length || stamped.own || song.length) this.options.keep?.(stamped);
         this.options.edited?.();
     }
 

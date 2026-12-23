@@ -185,8 +185,28 @@ describe.skipIf(SKIP)('a project with a group in a page', () => {
         const now = snapshotOf(at.engine);
         const own = now.own.replaceAll('freq=300', 'freq=100');
         expect(own).not.toBe(now.own);
-        expect(at.hub.restore('node a no.such\n', '', '', own)).toMatch(/no\.such/);
+        const { log } = at;
+        // A group the version has and the project does not, too.
+        expect(at.hub.restore('node a no.such\n', '', '', `${own}\ngroup.9\ngroup.9 node a audio.saw`)).toMatch(/no\.such/);
         expect(snapshotOf(at.engine)).toEqual(now);
+        expect(at.log).toBe(log);
+    });
+
+    it('comes back as it was before or after a step back, wherever its write was cut short', async () => {
+        const then = snapshotOf(at.engine);
+        for (const request of ['unset g.tone', 'inside group.1 remove in tone', 'inside group.1 set osc.freq 150']) {
+            expect((await at.session.request(request)).ok).toBe(true);
+        }
+        const before = { log: at.log, is: snapshotOf(at.engine) };
+        expect(at.hub.restore(then.patch, then.layout, then.song, then.own)).toBeNull();
+        const step = at.log.slice(before.log.length);
+        expect(step.split('\n').length).toBeGreaterThan(5);
+        for (const cut of [2, step.indexOf('\n', 2) + 1, step.indexOf('\np ') + 1, step.length - 1]) {
+            const torn = await boot({ log: readLog(before.log + step.slice(0, cut)) }, 'page-t');
+            expect(snapshotOf(torn.engine)).toEqual(before.is);
+        }
+        const whole = await boot({ log: readLog(at.log) }, 'page-t');
+        expect(snapshotOf(whole.engine)).toEqual(snapshotOf(at.engine));
     });
 
     it('is read, not changed, in a tab that only reads', async () => {

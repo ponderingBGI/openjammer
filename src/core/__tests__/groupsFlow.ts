@@ -233,6 +233,26 @@ export function groupsFlow(home: GroupsHome): void {
         // The kinds read again after the port is made may come after the edit's answer.
         expect(await until('the new port on the card', () => (store().nodes.get('group')?.ports.length ? store().nodes.get('group')!.ports.map((p) => p.id) : undefined))).toEqual(['audio']);
         expect(notices.filter((n) => n.level === 'refused')).toEqual([]);
+        useCanvasNavigationStore.setState({ currentViewNodeId: null });
+    });
+
+    it('leaves a track outside, wired to the group of what it plays', async () => {
+        const track = (await binding.addKind('timeline.track', { x: 0, y: 700 }))!;
+        const voice = (await binding.addKind('audio.poly', { x: 200, y: 700 }))!;
+        await settle();
+        store().addConnection(track, 'notes', voice, 'notes');
+        await settle();
+        store().selectNodes([track, voice]);
+        const id = (await binding.groupSelected())!;
+        await settle();
+        expect(patch().nodes.get(track)?.kind).toBe('timeline.track');
+        expect(patch().nodes.has(voice)).toBe(false);
+        expect(patch().wires.get(`${id}.notes`)).toBe(`${track}.notes`);
+        expect(notices.filter((n) => n.level === 'refused')).toEqual([]);
+        // The track alone has nothing to group, and it says so.
+        store().selectNodes([track]);
+        expect(await binding.groupSelected()).toBeNull();
+        expect(notices.pop()?.level).toBe('refused');
     });
 }
 

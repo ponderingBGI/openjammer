@@ -150,6 +150,9 @@ pub fn port_line(
     line
 }
 
+/// The kind whose nodes play the song's track of their own name.
+const TRACK_KIND: &str = "timeline.track";
+
 /// Make `members` of `patch` into the kind `kind`, with one node `id` of it
 /// in their place. `layout` is the patch's layout and `kinds` the kinds the
 /// patch is checked with. No member is a group with none: an empty kind
@@ -182,6 +185,10 @@ pub fn group(
             Some(node) if !kinds.contains_key(&node.kind) => problems.push(format!(
                 "node '{member}' is of the kind '{}', which is not here: its ports are not known",
                 node.kind
+            )),
+            // Inside a group it would be `g/<track>`, which is no track of the song: silent.
+            Some(node) if node.kind == TRACK_KIND => problems.push(format!(
+                "node '{member}' plays the song's track of its name, so it stays outside a group: leave it out, and its wires come to the group"
             )),
             Some(_) => {}
         }
@@ -628,6 +635,15 @@ pub struct Changed {
     pub told: Vec<String>,
 }
 
+/// Whether what an `inside <kind>` request says is about a port of the kind
+/// and not about its patch, which [`change`] then does not look at.
+pub fn of_ports(rest: &str) -> bool {
+    matches!(
+        rest.split_whitespace().next(),
+        Some("in" | "out" | "remove")
+    )
+}
+
 /// Change a kind made of a patch: `rest` is what an `inside <kind>` request
 /// says after the kind, a port line (`in <port line>`, `out <port line>`, in
 /// place of the port of that name or beside the others), `remove in|out
@@ -866,6 +882,28 @@ wire lp.audio -> out.audio
                 "wire g_osc.audio -> o.audio"
             ]
         );
+    }
+
+    #[test]
+    fn a_node_that_plays_a_track_stays_outside() {
+        let mut kinds = kinds();
+        for text in [
+            "kind timeline.track\nin clock value\nout notes event note",
+            "kind audio.poly\nin notes event note\nout audio stream",
+        ] {
+            let spec = parse_kind(text).unwrap();
+            kinds.insert(spec.id.clone(), spec);
+        }
+        let patch = "node bass timeline.track\nnode voice audio.poly\nnode out audio.out\n\
+                     wire bass.notes -> voice.notes\nwire voice.audio -> out.audio";
+        let patch = Patch::parse(patch).unwrap();
+        let none = Patch::default();
+        let made = |members: &[&str]| group(&patch, &none, &kinds, "group.1", "g", members);
+        let why = made(&["bass", "voice"]).unwrap_err();
+        assert_eq!(why.len(), 1);
+        assert!(why[0].contains("'bass' plays the song's track"), "{why:?}");
+        let voice = made(&["voice"]).unwrap();
+        assert!(voice.manifest.contains("-> voice.notes"));
     }
 
     #[test]

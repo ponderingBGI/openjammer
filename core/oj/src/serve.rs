@@ -6973,8 +6973,13 @@ impl Service {
         // What is changed is what was looked at: files changed from outside
         // since the patch pinned the kind are not changed, nor pinned, here.
         crate::trust::may_change(&self.path, kind, &kinds::patch_identity(&manifest, &inner))?;
-        let mut patch = Patch::parse_with(&inner, &self.specs)
-            .map_err(|errors| errors.iter().map(ToString::to_string).collect::<Vec<_>>())?;
+        // A change of ports is taken whether or not the patch's own history
+        // reads back with the kinds known.
+        let mut patch = match crate::group::of_ports(rest) {
+            true => Patch::default(),
+            false => Patch::parse_with(&inner, &self.specs)
+                .map_err(|errors| errors.iter().map(ToString::to_string).collect::<Vec<_>>())?,
+        };
         let made = crate::group::change(kind, &manifest, &mut patch, rest, &self.specs)?;
         let ports = made.manifest.is_some();
         let new_manifest = made.manifest.unwrap_or_else(|| manifest.clone());

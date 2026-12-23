@@ -8,8 +8,12 @@
  * of the project (its groups) are kept there too, `k ` before each `own` line
  * the engine said: in order and not stamped either.
  *
- * A write cut short may leave a last line with no end: it is not read. A
- * line of none of these is not read either. What is read is a prefix
+ * An edit that changes a kind stands between a line `b` and a line `e`, and
+ * is read whole or not at all: a kind half replaced, or replaced without the
+ * wires to its new ports, is a project that never was.
+ *
+ * A write cut short may leave a last line with no end, or a `b` with no `e`:
+ * neither is read (`wholeLog`). A line of none of these is not read either. What is read is a prefix
  * of what was written, in order, so a merge of it is the project as it was
  * at some edit.
  */
@@ -39,33 +43,49 @@ export function stampsOf(lines: readonly string[]): Stamped {
 
 /**
  * The text to append for some stamped lines: whole lines, each ending in a
- * newline. A kind goes before the nodes of it, so a write cut short never
- * leaves a node whose kind is missing.
+ * newline. A kind goes before the nodes of it, and an edit that changes one
+ * is marked as one, so a write cut short leaves none of it.
  */
 export function logText(stamped: Stamped): string {
     const clean = (line: string) => !line.includes('\n') && !line.includes('\r');
+    const own = (stamped.own ?? []).filter(clean).map((l) => `k ${l}\n`);
     return [
-        ...(stamped.own ?? []).filter(clean).map((l) => `k ${l}\n`),
+        ...(own.length ? ['b\n'] : []),
+        ...own,
         ...stamped.patch.filter(clean).map((l) => `p ${l}\n`),
         ...stamped.layout.filter(clean).map((l) => `l ${l}\n`),
         ...(stamped.song ?? []).filter(clean).map((l) => `s ${l}\n`),
+        ...(own.length ? ['e\n'] : []),
     ].join('');
+}
+
+/** A log without what a write cut short left at its end: half a line, or an edit that was begun and not ended. */
+export function wholeLog(text: string): string {
+    const lines = text.slice(0, text.lastIndexOf('\n') + 1);
+    const begun = `\n${lines}`.lastIndexOf('\nb\n');
+    return begun < 0 || lines.indexOf('\ne\n', begun) >= 0 ? lines : lines.slice(0, begun);
 }
 
 /** Read a log: every whole line of each side, of the song and of the project's kinds, in order. */
 export function readLog(text: string): Stamped {
-    const lines = text.split('\n');
-    // The last piece has no end: a write cut short, or nothing at all.
-    lines.pop();
     const patch: string[] = [];
     const layout: string[] = [];
     const song: string[] = [];
     const own: string[] = [];
-    for (const line of lines) {
+    const sides = [patch, layout, song, own];
+    // How much of each side there was when the edit being read began.
+    let begun: number[] | null = null;
+    for (const line of wholeLog(text).split('\n')) {
         if (line.startsWith('p ')) patch.push(line.slice(2));
         else if (line.startsWith('l ')) layout.push(line.slice(2));
         else if (line.startsWith('s ')) song.push(line.slice(2));
         else if (line.startsWith('k ')) own.push(line.slice(2));
+        else if (line === 'e') begun = null;
+        else if (line === 'b') {
+            // One begun before it and never ended was cut short, and written again from here.
+            begun?.forEach((length, at) => (sides[at]!.length = length));
+            begun = sides.map((side) => side.length);
+        }
     }
     return { patch, layout, ...(song.length ? { song } : {}), ...(own.length ? { own } : {}) };
 }
