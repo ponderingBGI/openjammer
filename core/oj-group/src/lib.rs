@@ -142,6 +142,12 @@ pub fn port_line(
         if !spec.unit.is_empty() && !spec.unit.contains(char::is_whitespace) {
             line.push_str(&format!(" unit={}", spec.unit));
         }
+        if !spec.choices.is_empty() {
+            line.push_str(&format!(" choices={}", spec.choices.join(",")));
+        }
+        if let Some(step) = spec.step {
+            line.push_str(&format!(" step={step}"));
+        }
     }
     line.push_str(if input { " ->" } else { " <-" });
     for lead in leads {

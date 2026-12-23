@@ -61,6 +61,13 @@ fn port(p: &PortSpec, output: bool) -> String {
         if !p.unit.is_empty() {
             let _ = write!(s, ",\"unit\":{}", quote(&p.unit));
         }
+        if !p.choices.is_empty() {
+            let list: Vec<String> = p.choices.iter().map(|c| quote(c)).collect();
+            let _ = write!(s, ",\"choices\":[{}]", list.join(","));
+        }
+        if let Some(step) = p.step {
+            let _ = write!(s, ",\"step\":{step}");
+        }
     }
     if !p.formats.is_empty() {
         let list: Vec<String> = p.formats.iter().map(|f| quote(f)).collect();
@@ -156,6 +163,25 @@ mod tests {
         assert!(ports(&kind.outs, true).starts_with("{\"name\":\"level\""));
         assert!(ports(&kind.outs, true).contains(",\"fail\":\"hold\"}"));
         assert_eq!(traits(&kind), ",\"clock\":\"job\",\"time\":2");
+    }
+
+    #[test]
+    fn a_port_says_its_choices_and_its_step() {
+        let kind = parse_kind(
+            "kind t.two\nin loop value default=0 min=0 max=1 choices=off,on\nin fit value text default=\"contain\" choices=contain,cover\nin octaves value default=1 min=1 max=4 step=1\nout same value choices=no,yes",
+        )
+        .unwrap();
+        let ins = ports(&kind.ins, false);
+        assert!(
+            ins.contains("\"max\":1,\"choices\":[\"off\",\"on\"]}"),
+            "{ins}"
+        );
+        assert!(
+            ins.contains("\"default\":\"contain\",\"choices\":[\"contain\",\"cover\"]}"),
+            "{ins}"
+        );
+        assert!(ins.contains("\"max\":4,\"step\":1}"), "{ins}");
+        assert!(ports(&kind.outs, true).contains("\"choices\":[\"no\",\"yes\"]"));
     }
 
     #[test]

@@ -104,6 +104,13 @@ pub fn process(state: &mut State, p: &Ports) {
 
 `oj` generates the `IN_*` and `OUT_*` constants from `kind.oj` and supplies `Ports` (`oj/src/kind_prelude.rs`). `State` starts as all zero bytes and is one per node.
 
+**What a number is.** Two more words on a port line tell a person, and an agent, what its values are. They change nothing in how the kind runs:
+
+- `choices=up,down,up_and_down` is for a value that chooses. Of a number the value is the place in the list, from 0, and the line says that range too: three choices need `min=0 max=2`. Of a text the word itself is the value (`in fit value text default="contain" choices=contain,cover`); the kind still says what it does with any other. `choices=off,on` is a switch. A word is letters, digits, `-`, `.` and `_`, which is shown as a space. An output can have them too, to be read out as a word.
+- `step=1` is for a number that counts: a dial on it goes by ones.
+
+`kinds` gives both as `"choices"` and `"step"`. They are left out of the hash a kind is pinned and allowed by, so a kind that gains them is the version it was.
+
 ### A kind written in kind.sig
 
 In place of `kind.rs`, a folder may hold `kind.sig`: a program in a small signal language that `oj` compiles itself, in its own process, straight to the kind's module (`oj/src/sig.rs`). It needs no Rust compiler, so it builds on any computer that has `oj`. A folder with both is refused. Its `README.md` is welcome but not needed: the desktop app writes a written kind as `kind.oj` and `kind.sig` alone. Its id starts with `made.` (`kinds/made.wobble/`), so that a kind someone wrote never takes the place of a shipped one, and it is a **written kind**: it runs only once this version of it is allowed (see [Written kinds](#written-kinds)). A `kind.rs` whose id starts with `made.` is a written kind too.

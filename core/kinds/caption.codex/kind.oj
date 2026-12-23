@@ -10,8 +10,8 @@ costs attempt
 in  image   value picture
 in  subject value text default=""
 in  trigger value text default=""
-in  style   value text default="training"
-in  take    value default=1 min=0 max=16777215
+in  style   value text default="training" choices=training,alt
+in  take    value default=1 min=0 max=16777215 step=1
 in  model   value text default=""
 in  wait    value default=300 min=1 max=590 unit=s
 out caption value text
