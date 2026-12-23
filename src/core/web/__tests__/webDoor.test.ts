@@ -146,7 +146,7 @@ describe('WebHub', () => {
     });
 
     it('plays notes and fires triggers, in a tab that only reads too', () => {
-        const fake = engine({});
+        const fake = engine({ 'note kit on 36 0.9': 'ok', 'fire loop.record': 'ok' });
         const hub = new WebHub(fake, 'w', () => SOUND);
         const a = client(hub);
         a.say('note kit on 36 0.9');

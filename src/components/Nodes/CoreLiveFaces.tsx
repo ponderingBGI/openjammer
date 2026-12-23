@@ -52,6 +52,7 @@ import { playedBy, playedName } from './playedBy';
 import { SampleCrop } from './CoreSampleCrop';
 import { isCropped, type Crop } from '../../core/sampleCrop';
 import { PictureOutPanel } from './CorePicture';
+import { DrumKit } from './drawn/DrumKit';
 import { SoundPicture, FilterModes } from './drawn/SoundPicture';
 import './RecorderNode.css';
 import './MicrophoneNode.css';
@@ -650,6 +651,8 @@ export function CoreLivePanel({ kind, node, plugin = false, socket }: { kind: st
         case 'audio.poly':
         case 'audio.string':
             return <div className="core-voice"><SoundPicture node={node} kind={kind} /><VoicesPanel node={node} kind={kind} /></div>;
+        case 'audio.drums':
+            return <DrumKit node={node} />;
         case 'audio.sampler':
             return <SamplerPanel node={node}><VoicesPanel node={node} kind={kind} /></SamplerPanel>;
         case 'audio.voice':

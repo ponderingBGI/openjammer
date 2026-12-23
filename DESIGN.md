@@ -879,6 +879,13 @@ the rope but not the wave, so a cable stays easy to grab while it plays.
   colour is where a hand takes hold; it fills while it is held, and is small and full where a
   cable has hold of it. The fill is as strong as the sound that comes out is loud. What a bead
   turns has its dial in the fold, for the exact number.
+- **Drum kit** (`.drum-kit`, `src/components/Nodes/drawn/DrumKit.tsx`) — drums and cymbals from
+  above, on `--bg-canvas`, played by hitting them: harder in the middle, a snare's rim, an open
+  hat at the edge, a ride's bell, and a hand that slides strikes what it comes to. A skin dips
+  and a ripple runs from the stick, a cymbal swings on its stand, hands clap, an egg shakes. A
+  drum is lit in the colour of sound for as long as it rings, whoever plays it: the hand, the
+  keys or the song. No names on it. Its four dials are in the fold. Reduced motion leaves the
+  light alone.
 - **Track face** (`.track-face`, `src/components/Nodes/TrackFace.tsx`) — a sound of the song on
   the canvas: its wave in `--timeline-waveform-fill` on 14% of the track's colour, as its clips
   are, with the playhead in `--accent-primary` and the socket at the end of the wave. At 40%

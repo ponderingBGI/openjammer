@@ -892,8 +892,8 @@ export function takenOutLines(patch: CoreDoc, layout: CoreDoc, gone: readonly st
     return lines;
 }
 
-/** The room the card of an instrument made for a track takes: the widest is the kit's, the tallest the voice's. */
-const INSTRUMENT_CARD = { width: 338, height: 205 };
+/** The room the card of an instrument made for a track takes: the largest is the kit's. */
+const INSTRUMENT_CARD = { width: 302, height: 278 };
 
 /** How far cards that come in together stand under one another, up to how tall a column of them, before the next stands beside it. */
 const STACKED = 14;

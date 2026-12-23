@@ -95,9 +95,13 @@ describe.skipIf(SKIP)('a real engine playing on the null device', () => {
         await until('the page sees the key', () => useCoreLive.getState().heldByOthers.keys?.includes(64));
         await other.note('note keys off all');
         await until('and sees it let go', () => useCoreLive.getState().heldByOthers.keys?.length === 0);
-        const refused = await other.note('note synth on 60');
+        // An instrument is played by hand too, with nothing wired to it for that.
+        expect((await other.note('note synth on 60')).ok).toBe(true);
+        await until('the page sees it', () => useCoreLive.getState().heldByOthers.synth?.includes(60));
+        expect((await other.note('note synth off 60')).ok).toBe(true);
+        const refused = await other.note('note out on 60');
         expect(refused.ok).toBe(false);
-        expect(refused.reasons.join(' ')).toMatch(/keys\.in|midi\.in|not/);
+        expect(refused.reasons.join(' ')).toContain('takes no notes');
     });
 });
 

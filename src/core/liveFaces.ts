@@ -24,6 +24,7 @@ export const LIVE_FACES: Readonly<Record<string, LiveFace>> = {
     'audio.sampler': { extraHeight: 560, width: 280 },
     'audio.soundfont': { extraHeight: 80 },
     'audio.string': { extraHeight: 116, width: 258 },
+    'audio.drums': { extraHeight: 188, width: 298 },
     'audio.sample': { extraHeight: 104, width: 240 },
     'audio.in': { extraHeight: 170, width: 220 },
     'audio.recorder': { extraHeight: 190, width: 220 },
@@ -133,6 +134,8 @@ const FOLDED_INPUTS: Readonly<Record<string, ReadonlySet<string>>> = {
     'audio.poly': new Set(['bend', 'range', 'sustain']),
     'audio.voice': new Set(['transpose', 'pedal', 'bend', 'range']),
     'audio.string': new Set(['transpose', 'release', 'pedal']),
+    // The kit is what is played: how it sounds is set when its card is open.
+    'audio.drums': new Set(['tune', 'decay', 'drive', 'level']),
     'audio.sampler': new Set(['loop', 'loop_start', 'loop_end', 'pedal', 'bend', 'range', 'transpose']),
     // The picker names General MIDI's programs; a font of its own may keep presets in any bank.
     'audio.soundfont': new Set(['bank', 'preset', 'pedal', 'bend', 'range', 'transpose']),

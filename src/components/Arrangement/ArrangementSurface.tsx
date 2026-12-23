@@ -96,11 +96,12 @@ export function ArrangementSurface({ active, visible = active, songNodeId }: { a
      * instrument the keys play. Nothing jumps when the first clip lands.
      */
     const connections = useGraphStore((state) => state.connections);
-    const open = useMemo(() => openLanes({ nodes: useGraphStore.getState().nodes, connections }), [connections]);
+    const players = useInk(useShallow((state) => [...new Set(state.phrases.map((phrase) => phrase.node))]));
+    const open = useMemo(() => openLanes({ nodes: useGraphStore.getState().nodes, connections }, players), [connections, players]);
     const blank = useMemo(() => emptySong(open[0]?.name, open[0]?.instrument), [open]);
     const arrangement = song ?? blank;
-    /** The keyboard played into each track, and the lanes of those that play what has no track, once they were played. */
-    const keysOf = (track: ArrangementTrack) => (song ? keysOfTrack(track, connections) : open[0]?.keys);
+    /** The keyboard, or the instrument hit by hand, played into each track, and the lanes of those that play what has no track, once they were played. */
+    const keysOf = (track: ArrangementTrack) => (song ? keysOfTrack(track, connections) ?? track.ref : open[0]?.keys);
     const kept = arrangement.tracks.map(keysOf);
     const played = useInk(useShallow((state) => [...new Set(open.map((lane) => lane.keys))].filter((keys) => shownPhrase(state, [keys]))));
     const more = open.filter((lane, at) => played.includes(lane.keys) && !kept.includes(lane.keys) && open.findIndex((other) => other.keys === lane.keys) === at);

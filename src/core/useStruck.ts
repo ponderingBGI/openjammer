@@ -1,0 +1,24 @@
+/** Every note that comes into a node, as it begins, whoever plays it: the keys, the song, a sequencer. */
+
+import { useEffect } from 'react';
+import { readNotes } from './cableFeed';
+import { splitStoreId } from './coreGroups';
+import { useCoreRuntime } from './coreRuntime';
+
+/** `from` is the output that is wired into the notes of `node`, as its own scope names it (`coreDriven`). */
+export function useStruck(node: string, from: string | undefined, hear: (key: number, velocity: number) => void): void {
+    const hub = useCoreRuntime((state) => state.hub);
+    useEffect(() => {
+        if (!hub || !from) return;
+        const { holder } = splitStoreId(node);
+        /** How many had begun when it was last said. What began before anybody looked is past. */
+        let known: number | null = null;
+        return hub.subscribe(holder === null ? from : `${holder}/${from}`, (said) => {
+            if (said === undefined) return;
+            const { count, began } = readNotes(said);
+            const fresh = known === null ? 0 : count - known;
+            known = count;
+            if (fresh > 0) for (const { key, velocity } of began.slice(-fresh)) hear(key, velocity);
+        });
+    }, [hub, node, from, hear]);
+}

@@ -1,14 +1,14 @@
 /**
  * What is played on this session goes into the ink (`song/ink.ts`): the notes
- * this page sends, and those another client or a MIDI input of the computer
- * plays. A take the engine records is not kept twice.
+ * this page sends, to a keyboard or straight to an instrument that is hit, and
+ * those another client or a MIDI input of the computer plays. A take the engine records is not kept twice.
  */
 
 import { songClock, useArrangementStore } from '../store/arrangementStore';
 import { useGraphStore } from '../store/graphStore';
 import { useHistoryStore, type HistoryEntry } from '../store/historyStore';
 import { useTrackLaneViewStore } from '../store/trackLaneViewStore';
-import { playsTrack } from '../song/beginSong';
+import { playerOf, playsTrack } from '../song/beginSong';
 import { useInk, type InkPlace } from '../song/ink';
 import { DEFAULT_PPQ as PPQ, timebase } from '../song/time';
 import { COUNTING_IN } from '../song/transportFrame';
@@ -99,11 +99,13 @@ export function attachCoreInk(session: CoreSession): () => void {
         const note = noteOf(words);
         if (!note) return;
         const at = performance.now();
-        for (const node of keyboards(from, note.channel)) {
+        // A drum that is hit on its card is played as from the keys that play the kit, but the engine records only those keys.
+        const hit = useGraphStore.getState().nodes.get(from)?.ports.some((port) => port.direction === 'input' && port.id === 'notes');
+        for (const node of hit ? [playerOf(from)] : keyboards(from, note.channel)) {
             const { press, release, pedal } = useInk.getState();
             if (note.what === 'on' && note.key !== undefined) {
                 const place = inkPlace(at, countedFrom);
-                if (!isTaken(node, place.tick)) press(node, note.key, Math.max(1, Math.round((note.velocity ?? 0.8) * 127)), at, place);
+                if (hit || !isTaken(node, place.tick)) press(node, note.key, Math.max(1, Math.round((note.velocity ?? 0.8) * 127)), at, place);
             } else if (note.what === 'off' && note.key !== undefined) release(node, note.key, at);
             else if (note.what === 'all') release(node, null, at);
             else if (note.what === 'cc' && note.controller === SUSTAIN) pedal(node, (note.amount ?? 0) >= 0.5, at);

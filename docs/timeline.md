@@ -167,6 +167,8 @@ There is no need to press Record. Whatever is played on a keyboard of the patch 
 instrument's lane while it is played, as ink that is still wet: it is on the timeline, not in
 the song.
 
+- **A drum that is hit on its card is ink too**, in the lane of the keyboard that plays the kit,
+  or in the kit's own.
 - **Press it, or press `Enter`, and it is a clip.** One step of undo, and undone it is ink again.
 - **Where it stands.** With the transport held, at the playhead, its first note first. While
   the song rolls, where it was heard.

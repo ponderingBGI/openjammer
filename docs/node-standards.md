@@ -27,6 +27,7 @@ So good ports make a good card. Give each input a range, a unit and a default th
 | a panel above the dials (a keyboard, a list of takes) | `LIVE_FACES` in `src/core/liveFaces.ts`, drawn in `CoreLiveFaces.tsx` |
 | to fold away inputs that are seldom turned | `FOLDED_INPUTS` in the same file |
 | a picture of a note of an instrument, or of what an effect does to the sound, with beads to turn it by | a `Drawing` in `src/components/Nodes/drawn/` (`note.ts`, `effects.ts`), and the inputs its beads turn in `PICTURED_INPUTS` (`src/core/liveFaces.ts`) |
+| something that is played where it stands, as the drum kit is | `pressKey` and `releaseKey` with the node's own id (`src/core/coreKeys.ts`): the engine takes a note straight to an instrument. `useStruck` (`src/core/useStruck.ts`) says what anything else plays on it |
 | one of the older hand-made faces (multiplier, speaker) | a row in `FACE_TABLE`, `src/core/faces.ts` |
 
 `src/engine/registry.ts` holds the node types of the old app. The importer and the older faces read it. A new kind does not go there. `bun run oj doctor --check node-registry` checks that it agrees with the faces.

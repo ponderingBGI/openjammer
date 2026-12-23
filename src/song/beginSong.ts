@@ -36,8 +36,19 @@ function sounding(node: GraphNode, graph: Graph): GraphNode {
     return node;
 }
 
-/** What the keys play on the canvas without a track, one lane for each output of a keyboard, in the order they were joined. */
-export function openLanes(graph: Graph = useGraphStore.getState()): OpenLane[] {
+/** What an instrument on the canvas is played by: the keyboard whose notes come to it, or else the hand on it, which has its name. */
+export function playerOf(instrument: string, graph: Graph = useGraphStore.getState()): string {
+    const wire = [...graph.connections.values()].find(({ sourceNodeId, targetNodeId, targetPortId }) =>
+        targetNodeId === instrument && targetPortId === 'notes' && PLAYED.has(String(graph.nodes.get(sourceNodeId)?.data[CORE_KIND_KEY])));
+    return wire?.sourceNodeId ?? instrument;
+}
+
+/**
+ * What is played on the canvas without a track: one lane for each output of a
+ * keyboard, in the order they were joined, and then one for each instrument in
+ * `byHand` that no keyboard plays.
+ */
+export function openLanes(graph: Graph = useGraphStore.getState(), byHand: readonly string[] = []): OpenLane[] {
     const lanes = new Map<string, OpenLane>();
     for (const wire of graph.connections.values()) {
         const from = graph.nodes.get(wire.sourceNodeId);
@@ -55,6 +66,11 @@ export function openLanes(graph: Graph = useGraphStore.getState()): OpenLane[] {
             if (!lane.name.split(' + ').includes(name)) lane.name += ` + ${name}`;
         }
     }
+    for (const id of byHand) {
+        const node = graph.nodes.get(id);
+        if (!node || node.parentId || PLAYED.has(String(node.data[CORE_KIND_KEY])) || playerOf(id, graph) !== id) continue;
+        lanes.set(id, { keys: id, instrument: id, also: [], name: nodeName(node) });
+    }
     return [...lanes.values()];
 }
 
@@ -70,11 +86,11 @@ export function beginSong(lane: OpenLane | undefined = openLanes()[0]): Arrangem
     return useArrangementStore.getState().arrangement!;
 }
 
-/** Where what is played on `keys` belongs: the track it plays, or the instrument that has none yet. */
+/** Where what is played on `keys`, a keyboard or an instrument itself, belongs: the track it plays, or the instrument that has none yet. */
 export function laneOf(keys: string): string | OpenLane | undefined {
     const tracks = useArrangementStore.getState().arrangement?.tracks ?? [];
-    const track = tracks.find((item) => playsTrack(keys, item.id ?? item.ref));
-    return track ? track.id ?? track.ref : openLanes().find((lane) => lane.keys === keys);
+    const track = tracks.find((item) => playsTrack(keys, item.id ?? item.ref)) ?? tracks.find((item) => item.ref === keys);
+    return track ? track.id ?? track.ref : openLanes(undefined, [keys]).find((lane) => lane.keys === keys);
 }
 
 /** The keyboard that plays an instrument through `track`. One whose instrument is gone is played by nothing. */

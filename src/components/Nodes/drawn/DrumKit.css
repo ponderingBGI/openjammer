@@ -1,0 +1,70 @@
+/* A drum kit from above, played by hitting it. */
+
+.drum-kit {
+    display: block;
+    width: 272px;
+    height: 176px;
+    border-radius: var(--radius-md);
+    background: var(--bg-canvas);
+    touch-action: none;
+    user-select: none;
+}
+.drum-kit.is-near { cursor: pointer; }
+
+.drum-kit__piece { --lit: 0; }
+
+.drum-kit__hoop {
+    fill: var(--bg-node);
+    stroke: var(--border-strong);
+    stroke-width: 1.5;
+}
+.drum-kit__skin { fill: color-mix(in oklab, var(--text-primary) 11%, var(--bg-node)); }
+.drum-kit__metal {
+    fill: color-mix(in oklab, var(--text-primary) 5%, var(--bg-node));
+    stroke: var(--border-strong);
+    stroke-width: 1.2;
+}
+.drum-kit__sheen { fill: color-mix(in oklab, var(--text-primary) 13%, transparent); }
+.drum-kit__under {
+    fill: none;
+    stroke: var(--border-subtle);
+    stroke-width: 1.2;
+}
+.drum-kit__groove,
+.drum-kit__zone {
+    fill: none;
+    stroke: var(--border-subtle);
+    stroke-width: 1;
+}
+.drum-kit__zone { stroke: var(--border-strong); }
+.drum-kit__dome {
+    fill: color-mix(in oklab, var(--text-primary) 16%, var(--bg-node));
+    stroke: var(--border-strong);
+    stroke-width: 1;
+}
+.drum-kit__hand {
+    fill: color-mix(in oklab, var(--audio-connection) calc(var(--lit) * 80%), color-mix(in oklab, var(--text-primary) 11%, var(--bg-node)));
+    stroke: var(--border-strong);
+    stroke-width: 1.2;
+}
+
+/* Lit by its own sound, for as long as it rings. */
+.drum-kit__lit {
+    fill: var(--audio-connection);
+    fill-opacity: calc(var(--lit) * 0.75);
+    pointer-events: none;
+}
+.drum-kit__ripple {
+    fill: none;
+    stroke: var(--text-primary);
+    stroke-width: 2;
+    stroke-opacity: calc(var(--ripple, 0) * 0.7);
+    pointer-events: none;
+}
+
+/* What a hand would strike. */
+.is-near-middle .drum-kit__skin,
+.is-near-middle .drum-kit__dome { fill: color-mix(in oklab, var(--text-primary) 20%, var(--bg-node)); }
+.is-near-middle .drum-kit__zone,
+.is-near-middle .drum-kit__hand,
+.is-near-edge :is(.drum-kit__hoop, .drum-kit__metal) { stroke: var(--text-secondary); }
