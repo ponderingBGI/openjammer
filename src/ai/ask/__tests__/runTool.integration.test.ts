@@ -303,6 +303,21 @@ describe.skipIf(!OJ)('the agent\'s tools on a served patch', () => {
         await binding.idle();
     }, 30_000);
 
+    it('loops from the first edit, on the transport that edit brings, and again on a new one', async () => {
+        const clocks = () => [...patchNow().nodes].filter(([, node]) => node.kind === 'ctl.transport').map(([id]) => id);
+        const loopOf = (id: string) => ['loop', 'loop_from', 'loop_to'].map((port) => patchNow().nodes.get(id)?.sets.get(port)).join(' ');
+        for (const round of [1, 2]) {
+            await binding.applyEdit(() => clocks().map((id) => `del ${id}`), 'No clock', { record: false });
+            await until('no transport', () => !clocks().length);
+            expect((await edit(`node kit${round} audio.drums`, `node amp${round} audio.out`, `wire kit${round}.audio -> amp${round}.audio`, `track groove${round} -> kit${round}`, `notes groove${round} 1 kick`, 'loop 1 2')).ok).toBe(true);
+            const [clock] = await until('a transport', () => clocks().length === 1 && clocks());
+            await until(`the loop of round ${round}`, () => loopOf(clock!) === '1 0 8', 3000);
+            expect((await edit(`del groove${round}`, `del kit${round}`, `del amp${round}`)).ok).toBe(true);
+        }
+        await binding.applyEdit(() => [...clocks().map((id) => `del ${id}`), 'node clock ctl.transport bpm=100 autoplay=0'], 'The clock', { record: false });
+        history().clear();
+    }, 30_000);
+
     it('records what is played on an instrument, and leaves nothing on the canvas once the track goes', async () => {
         expect((await edit('click on')).text).toContain('the click needs a song');
         const made = await edit('node rec_keys keys.in', 'node pluck audio.pluck', 'node box audio.out', 'wire rec_keys.notes -> pluck.notes', 'wire pluck.audio -> box.audio', 'track take -> pluck', 'click on', 'record take');

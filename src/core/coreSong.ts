@@ -1598,6 +1598,8 @@ export function attachCoreSong(session: CoreSession): () => void {
         }),
         session.on('op', (op, _line, echoOfEdit) => {
             if (op.op === 'node' || op.op === 'del' || op.op === 'kind') positionDue = true;
+            // The next transport was told no loop yet.
+            if (op.op === 'del' && !transportNode()) loopSent = null;
             if (op.op === 'wire' || op.op === 'unwire' || op.op === 'del' || op.op === 'node' || op.op === 'kind') wiringDue = true;
             patchOps.op(echoOfEdit);
         }),
