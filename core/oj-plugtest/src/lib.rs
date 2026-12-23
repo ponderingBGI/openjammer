@@ -396,7 +396,10 @@ impl<'a> PluginAudioProcessor<'a, Shared, Main<'a>> for Voice<'a> {
         let which = self.shared.which;
         self.blocks += 1;
         self.thread = Some(std::thread::current().id());
-        if which == Which::Crash && self.blocks as f64 >= self.shared.value() {
+        let ends = which == Which::Crash && self.blocks as f64 >= self.shared.value();
+        // Its sound breaks instead when a test asks for that.
+        let breaks = ends && std::env::var_os("OJ_TEST_BREAKS").is_some();
+        if ends && !breaks {
             std::process::abort();
         }
         if which == Which::Hang && self.blocks as f64 >= self.shared.value() {
@@ -505,6 +508,7 @@ impl<'a> PluginAudioProcessor<'a, Shared, Main<'a>> for Voice<'a> {
                 let gain = match which {
                     Which::Gain | Which::Preset => value as f32,
                     Which::Many => (value * other) as f32,
+                    _ if breaks => f32::NAN,
                     _ => 1.0,
                 };
                 for channel in channels.iter_mut() {

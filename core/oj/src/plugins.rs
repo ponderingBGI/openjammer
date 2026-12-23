@@ -3176,6 +3176,10 @@ impl Hosts {
                 *to = if from.is_finite() { *from } else { 0.0 };
             }
         }
+        if region.status() == oj_wire::LOST {
+            let file = n.plugin.file.clone().expect("running");
+            self.stop_file(&file, "its sound broke: it gave no numbers any more");
+        }
     }
 }
 

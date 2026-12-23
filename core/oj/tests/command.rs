@@ -5541,3 +5541,34 @@ fn a_node_that_fails_in_a_served_patch_is_started_again() {
     }
     runs(before);
 }
+
+#[test]
+fn a_node_whose_sound_breaks_for_good_is_started_again() {
+    let scratch = Scratch::new("breaks");
+    // An echo of its own that keeps what it is given: one bad number stays.
+    scratch.kind(
+        "test.echo",
+        "kind test.echo\nin audio stream\nin bad value default=0\nout audio stream\nout broken value\n",
+        "pub struct State { last: f32 }\n\
+         pub fn process(s: &mut State, p: &Ports) {\n    \
+             if p.value(IN_BAD) == 1.0 { s.last = f32::NAN; }\n    \
+             for (out, x) in p.output(OUT_AUDIO).iter_mut().zip(p.input(IN_AUDIO)) {\n        \
+                 s.last = x + s.last * 0.5;\n        *out = s.last;\n    }\n    \
+             p.set(OUT_BROKEN, s.last.is_nan() as u32 as f32);\n}\n",
+    );
+    let patch = scratch.write(
+        "echo.oj",
+        "node osc audio.sine\nnode echo test.echo\nnode out audio.out\n\
+         wire osc.audio -> echo.audio\nwire echo.audio -> out.audio\n",
+    );
+    let _serving = Serving::start(&patch, &[]);
+    watched(&patch, "echo.broken");
+    let ran = oj(&["tell", &patch, "set echo.bad 1", "--listen", "0.3"]);
+    let why = "node 'echo' is started again: its sound broke";
+    assert!(ran.out.contains(why), "{}", ran.out);
+    oj(&["tell", &patch, "set echo.bad 0"]);
+    let until = Instant::now() + Duration::from_secs(20);
+    while watched(&patch, "echo.broken") != 0.0 {
+        assert!(Instant::now() < until, "it stays broken");
+    }
+}
