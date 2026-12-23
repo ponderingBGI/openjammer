@@ -330,12 +330,13 @@ const hintOf = (name: string) => PICTURE_INPUT_HINTS[name];
 /** Under More: everything the kind takes that the card does not draw. */
 export function MoreSettings({ node, manifest, kind, generator, driven }: { node: GraphNode; manifest: PluginManifest; kind: Kind; generator: Generator; driven: Record<string, string> }) {
     const ports = moreInputs(kind, generator, node.data as Record<string, unknown>).filter((port) => !(port.name in driven));
-    const names = new Set(ports.map((port) => port.name));
-    const inside = useMemo<PluginManifest>(
-        () => ({ ...manifest, params: manifest.params.map((param) => (names.has(param.name) ? param : { ...param, hidden: true })) }),
-        // eslint-disable-next-line react-hooks/exhaustive-deps -- the names are the content of `ports`
-        [manifest, [...names].join(',')],
-    );
+    // The names as one string, so that a list made anew with the same content keeps the manifest.
+    // (A template string, because the React rules take what `join` returns for something that can change.)
+    const names = `${ports.map((port) => port.name).join(',')}`;
+    const inside = useMemo<PluginManifest>(() => {
+        const shown = new Set(names.split(','));
+        return { ...manifest, params: manifest.params.map((param) => (shown.has(param.name) ? param : { ...param, hidden: true })) };
+    }, [manifest, names]);
     const data = node.data as Record<string, unknown>;
     const texts = ports.filter(isTextInput);
     return <div className="core-picture-card__more-panel" data-picture-more>

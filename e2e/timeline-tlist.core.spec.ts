@@ -1103,7 +1103,7 @@ test.describe('W6-E2E §9 — piano roll (core)', () => {
 test.describe('W6-E2E §10/§2 — gates owned elsewhere (core)', () => {
     test.skip('T37 — Agent parity', async () => {
         // Owner: src/ai/__tests__/piToolParity.test.ts — asserts every advertised
-        // gesture has a matching EDIT_OPS / verb payload. Run with `bun run test:run`.
+        // gesture has a matching EDIT_OPS / verb payload. Run with `bun run test`.
     });
 
     test.skip('T38 — Verb replay convergence', async () => {

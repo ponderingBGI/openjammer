@@ -28,7 +28,7 @@ import { beginConnectionFrom, completeConnectionAt } from '../../components/Node
 
 const SKIP = skipWithoutOj();
 
-// Vitest runs from the repository root (see vitest.config.ts).
+// The tests run from the repository root (`bun run test`).
 
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 

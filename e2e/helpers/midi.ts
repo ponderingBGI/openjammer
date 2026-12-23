@@ -28,7 +28,11 @@ export async function installWebMidiShim(page: Page): Promise<void> {
 }
 
 export class VirtualMidiInput {
-    constructor(private readonly page: Page) {}
+    private readonly page: Page;
+
+    constructor(page: Page) {
+        this.page = page;
+    }
 
     private async send(bytes: MidiBytes, tick?: number): Promise<void> {
         await this.page.evaluate(({ message, musicalTick }) => {
