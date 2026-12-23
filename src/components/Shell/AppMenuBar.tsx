@@ -16,7 +16,6 @@ import { DropdownMenu, type MenuItemOrSeparator } from '../Toolbar/DropdownMenu'
 import { keyComboToString, useKeybindingsStore } from '../../store/keybindingsStore';
 import { Button, Callout } from '@openjammer/oj-ui';
 import { useConfirmFocus } from './confirmFocus';
-import { saveProjectNow } from './saveProjectNow';
 import { inDesktopCore, inWebCore } from '../../core/coreSwitch';
 import { useWebProject } from '../../core/web/webProjectStore';
 import { oneAtATime } from '../../core/oneAtATime';
@@ -142,16 +141,16 @@ export function AppMenuBar() {
     // Export the served patch as a core project folder.
     const exportCore = useCallback(async () => {
         try {
-            // What a plugin holds beyond its parameters is in the patch only once
-            // it is asked for (as Save does): ask before anything is copied, and
-            // say which plugins did not answer, so an export never reads as
-            // whole when it is not.
+            // What a plugin holds beyond its parameters is in the patch a moment
+            // after it changed: ask before anything is copied, and say which
+            // plugins did not answer, so an export never reads as whole when it
+            // is not.
             const keepPlugins = async (): Promise<string> => {
                 const { savePluginStates } = await import('../../core/corePlugins');
                 const { failed, unreachable } = await savePluginStates();
-                if (unreachable) return ' The engine is not connected, so plugin settings changed since the last save are not in it.';
+                if (unreachable) return ' The engine is not connected, so the newest plugin settings may not be in it.';
                 return failed.length
-                    ? ` The settings of ${failed.map((f) => f.node).join(', ')} could not be saved first, so the export holds their last saved ones.`
+                    ? ` The settings of ${failed.map((f) => f.node).join(', ')} did not come, so the export holds their earlier ones.`
                     : '';
             };
             if (desktopCore) {
@@ -365,22 +364,8 @@ export function AppMenuBar() {
                 label: 'Import Old Song',
                 onClick: handleImportDesktopOldSong,
             }] : []),
+            { type: 'separator' as const },
         ] as MenuItemOrSeparator[] : []),
-        /*
-         * Save is ALWAYS here. It used to render only once a project folder was
-         * already open, so the first-run File menu had no Save in it at all and
-         * a stranger concluded — correctly, from what they could see — that the
-         * app had no save (FH-1 F12). Without a project it opens the dialog that
-         * makes one and writes this song into it; the affordance is discoverable
-         * before it is usable, which is the point.
-         */
-        {
-            id: 'save-project',
-            label: 'Save Project',
-            shortcut: `${cmdKey}+S`,
-            onClick: saveProjectNow,
-        },
-        { type: 'separator' as const },
         // File-based workflow (project-less): new canvas, import/export workflow JSON
         {
             id: 'new',
@@ -393,9 +378,6 @@ export function AppMenuBar() {
             onClick: handleImport,
         },
         {
-            // NOT Ctrl+S. It used to claim the shortcut in a non-Chromium
-            // browser, which was already false — `file.save` never reached the
-            // exporter — and is now doubly so: Ctrl+S has its own honest answer.
             id: 'export',
             label: 'Export Patch Folder...',
             onClick: handleExportCore,

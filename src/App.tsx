@@ -7,7 +7,6 @@ import { Toaster } from 'sonner';
 import { NodeCanvas } from './components/Canvas/NodeCanvas';
 import { LiveAnnouncer } from './a11y/LiveAnnouncer';
 import { Topbar } from './components/Shell/Topbar';
-import { saveProjectNow } from './components/Shell/saveProjectNow';
 import { TransportPillHost } from './components/Shell/TransportPillHost';
 import { HelpPanel } from './components/Toolbar/HelpPanel';
 import { HintLayer } from '@openjammer/oj-ui';
@@ -196,17 +195,20 @@ function App() {
     return () => window.removeEventListener('openjammer:toggle-settings', handleToggleSettings);
   }, []);
 
+  // Everything is kept as it is made, so Ctrl/Cmd+S has nothing to do. Hands
+  // press it all the same: the browser's own "save this page" stays shut.
+  useEffect(() => {
+    const swallowSave = (event: KeyboardEvent) => {
+      if ((event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === 's') event.preventDefault();
+    };
+    window.addEventListener('keydown', swallowSave, true);
+    return () => window.removeEventListener('keydown', swallowSave, true);
+  }, []);
+
   useBindingSet(useMemo(() => ({
     id: 'app-global',
     scope: 'global' as const,
     entries: [
-      {
-        actionId: 'file.save',
-        run: () => {
-          saveProjectNow();
-          return true;
-        },
-      },
       {
         actionId: 'window.focusHost',
         run: () => { void getInvoke()?.('plugin_window_focus_host'); return true; },
