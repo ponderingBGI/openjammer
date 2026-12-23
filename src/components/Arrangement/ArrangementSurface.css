@@ -536,15 +536,21 @@ input.arrangement-section-chip { min-width: 60px; background: var(--bg-node); co
 .arrangement-surface[data-tool="knife"] .arrangement-clip__edge { display: none; }
 /* The rounds of a clip that repeats hang together like tickets on a strip: a perforated line and two notches between them. */
 .clip-seams { position: absolute; z-index: 1; inset: 0; pointer-events: none; }
+/* On the lines of the bars, not a border's width beside them. */
+.arrangement-clip > .clip-seams { left: -2px; }
 .clip-seams > i { position: absolute; top: 0; bottom: 0; }
 .clip-seams__again { right: 0; left: var(--first); background: color-mix(in oklab, var(--timeline-clip-bg) 42%, transparent); }
-.clip-seams__line {
-    right: 0;
-    left: calc(var(--first) - var(--round) / 2);
+.clip-seams__line { right: 0; left: calc(var(--first) - var(--round) / 2); }
+.clip-seams__line::before,
+.clip-seams__line::after { position: absolute; inset: 0; content: ''; }
+.clip-seams__line::before {
+    background: linear-gradient(90deg, transparent calc(50% - .5px), color-mix(in oklab, var(--track-tint) 55%, var(--text-secondary)) 0 calc(50% + .5px), transparent 0) 0 0 / var(--round) 100%;
+    mask: repeating-linear-gradient(#000 0 3px, transparent 0 6px);
+}
+.clip-seams__line::after {
     background:
-        radial-gradient(circle at 50% 0, var(--timeline-lane-bg) 0 3px, transparent 3.6px) 0 0 / var(--round) 50% repeat-x,
-        radial-gradient(circle at 50% 100%, var(--timeline-lane-bg) 0 3px, transparent 3.6px) 0 100% / var(--round) 50% repeat-x,
-        conic-gradient(from 90deg at 1px 3px, transparent 270deg, color-mix(in oklab, var(--track-tint) 60%, var(--text-secondary)) 0) calc(var(--round) / 2 - .5px) 0 / var(--round) 6px;
+        radial-gradient(circle at 50% 0, var(--timeline-lane-bg) 0 3.5px, transparent 4px) 0 0 / var(--round) 50% repeat-x,
+        radial-gradient(circle at 50% 100%, var(--timeline-lane-bg) 0 3.5px, transparent 4px) 0 100% / var(--round) 50% repeat-x;
 }
 .clip-seams__newest { width: 3px; margin-left: -1.5px; border-radius: 2px; background: var(--track-tint); animation: clip-seam-pop .42s cubic-bezier(.2, 1.6, .4, 1) forwards; }
 @keyframes clip-seam-pop { 0% { opacity: 1; scale: 1 0; } 45% { opacity: 1; scale: 1.6 1.04; } 100% { opacity: 0; scale: 1 1; } }
