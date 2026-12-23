@@ -1249,8 +1249,12 @@ export function attachCoreSong(session: CoreSession, passOver?: (line: string, u
     let madeHere = false;
     let meterSent: string | null = null;
     let loopSent: string | null = null;
-    /** Whether the loop switch was set as the transport was found. */
-    let loopRead = false;
+    /** Words of the loop said here and not answered yet. */
+    let loopInflight = 0;
+    /** Whether the transport looped when it last said so, `null` before it did. */
+    let loopHeard: boolean | null = null;
+    /** The song was just read: whether it loops is what the transport says next. */
+    let loopDue = false;
     let queue: Promise<void> = Promise.resolve();
     /** The edits queued, answered and refused, for an export that waits for them. */
     const edits = new EditLog();
@@ -1523,10 +1527,33 @@ export function attachCoreSong(session: CoreSession, passOver?: (line: string, u
     const loopTo = (arr: Arrangement, node: string) => {
         const loop = (arr.locations ?? []).find((location) => location.kind === 'loop' && location.endTick !== undefined);
         const ppq = arr.ppq ?? PPQ;
-        const words = loop ? `loop ${formatNumber(loop.startTick / ppq)} ${formatNumber(loop.endTick! / ppq)}` : 'loop off';
+        sayLoop(loop ? `loop ${formatNumber(loop.startTick / ppq)} ${formatNumber(loop.endTick! / ppq)}` : 'loop off', node);
+    };
+
+    const sayLoop = (words: string, node: string) => {
         if (words === loopSent) return;
         loopSent = words;
-        void session.transport(words, node);
+        loopInflight += 1;
+        void session.transport(words, node).finally(() => { loopInflight -= 1; });
+    };
+
+    /**
+     * The loop's switch from the transport: as it is when the song is read
+     * (by a page that came back while the engine looped on), and then when
+     * someone else turns it. What was turned here is on its way, not news.
+     */
+    const followLoop = () => {
+        if (!status || !loaded) return;
+        const news = loopDue || (loopHeard !== null && loopHeard !== status.loop);
+        loopHeard = status.loop;
+        loopDue = false;
+        const { arrangement, loopEnabled } = store.getState();
+        if (!news || loopInflight > 0 || loopEnabled === status.loop) return;
+        // Without a stretch in the song there is no switch to show.
+        if (status.loop && !arrangement?.locations?.some((location) => location.kind === 'loop' && location.endTick !== undefined)) return;
+        // The next stretch or switch set here is said, whatever was said before.
+        loopSent = null;
+        store.setState({ loopEnabled: status.loop, loopOn: status.loop, ...(status.loop && { punchEnabled: false }) });
     };
 
     /**
@@ -1652,14 +1679,6 @@ export function attachCoreSong(session: CoreSession, passOver?: (line: string, u
         });
     };
 
-    /** A song opened on a transport that goes round its loop shows the loop on. */
-    const readLoop = () => {
-        const arr = store.getState().arrangement;
-        if (loopRead || !loaded || !status || !arr) return;
-        loopRead = true;
-        if (status.loop && arr.locations?.some((location) => location.kind === 'loop')) store.setState({ loopEnabled: true, loopOn: true });
-    };
-
     const read = async () => {
         if (disposed || session.status !== 'live') return;
         const song = await session.loadSong();
@@ -1677,9 +1696,10 @@ export function attachCoreSong(session: CoreSession, passOver?: (line: string, u
         // Whether the engine records already (another client started it
         // before this page came): its answer is told as any `record` line.
         void session.request('record');
-        // Where the transport is, now that there is a song to show it on.
+        // Where the transport is, and whether it loops, now that there is a song to show it on.
+        loopDue = transportNode() !== null;
+        followLoop();
         if (status) frame(status.position, status.state);
-        readLoop();
     };
 
     /** Takes being ended: a jump of the playhead before one has ended would begin another pass of it, so it waits. */
@@ -1736,8 +1756,8 @@ export function attachCoreSong(session: CoreSession, passOver?: (line: string, u
             if (!node) return;
             if (on) loopTo(arr, node);
             else {
-                loopSent = 'loop off';
-                void session.transport('loop off', node);
+                loopSent = null;
+                sayLoop('loop off', node);
             }
         },
         lacks: (feature) => CORE_SONG_LACKS[feature],
@@ -1929,7 +1949,7 @@ export function attachCoreSong(session: CoreSession, passOver?: (line: string, u
             if (op.op === 'node' || op.op === 'del' || op.op === 'kind') positionDue = true;
             // The next transport was told nothing yet, and said nothing.
             if (op.op === 'del' && !transportNode()) {
-                loopSent = tempoSent = meterSent = status = null;
+                loopSent = loopHeard = tempoSent = meterSent = status = null;
                 madeHere = false;
             }
             if (op.op === 'wire' || op.op === 'unwire' || op.op === 'del' || op.op === 'node' || op.op === 'kind') wiringDue = true;
@@ -1967,8 +1987,8 @@ export function attachCoreSong(session: CoreSession, passOver?: (line: string, u
                     }
                 }
             }
+            followLoop();
             frame(next.position, next.state);
-            readLoop();
         }),
         store.subscribe((state, before) => {
             if (adopting || !loaded) return;
