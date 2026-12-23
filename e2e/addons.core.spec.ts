@@ -13,7 +13,7 @@ const BYTES = 'core/examples/soundfont.oj.blobs';
 const piano = readFileSync(`${BYTES}/${readdirSync(BYTES)[0]}`).toString('base64');
 
 /** The page's own connection to its engine (`coreGraph.ts`). */
-type Core = { session: { status: string; patch: { nodes: { size: number } }; request(line: string): Promise<unknown> } };
+type Core = { session: { status: string; patch: { nodes: Map<string, { kind: string }>; wires: Map<string, string> }; request(line: string): Promise<unknown> } };
 declare global {
     interface Window { __ojCore?: Core }
 }
