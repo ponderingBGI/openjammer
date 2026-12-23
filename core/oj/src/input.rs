@@ -42,7 +42,7 @@
 //! is back, a stand-in gives silence on the same clock, so the patch and its
 //! time go on, as on the output side.
 
-use crate::sound::{ask, patience, Asked, Format, MIN_RATE, NULL};
+use crate::sound::{ask, patience, Asked, Format, Sound, MIN_RATE, NULL};
 use crate::BLOCK;
 use oj_wire::first;
 use std::path::PathBuf;
@@ -155,6 +155,27 @@ pub trait Source: Send {
     /// the null input does, rather than a card's.
     fn steady(&self) -> bool {
         false
+    }
+}
+
+/// What the card the patch plays on hears: there is no ring to it.
+struct OfCard(String, Format);
+
+impl Source for OfCard {
+    fn name(&self) -> String {
+        self.0.clone()
+    }
+
+    fn format(&self) -> Format {
+        self.1
+    }
+
+    fn start(&mut self, _: Catch) -> Result<(), String> {
+        Ok(())
+    }
+
+    fn stop(&mut self) -> Result<(), String> {
+        Ok(())
     }
 }
 
@@ -345,6 +366,8 @@ pub struct Input {
     /// The device changed without a client asking: it was lost, opened
     /// again or stood in for. Taken by [`Input::take_changed`].
     changed: bool,
+    /// Whether the card the patch plays on is heard, with no ring.
+    of_card: bool,
 }
 
 impl Input {
@@ -356,6 +379,33 @@ impl Input {
         let mut input = Input::new(open(settings, rate)?, rate, out);
         input.settings = settings.clone();
         Ok(input)
+    }
+
+    /// What the card the patch plays on hears itself, called `name`.
+    pub fn of(name: String, format: Format, settings: &Settings) -> Input {
+        let mut input = Input::new(Box::new(OfCard(name, format)), format.rate, format.period);
+        input.settings = settings.clone();
+        input.smooth = format.period as f64;
+        input.of_card = true;
+        input
+    }
+
+    /// Whether it is the card the patch plays on.
+    pub fn of_card(&self) -> bool {
+        self.of_card
+    }
+
+    /// Hear one turn of the card the patch plays on, or silence while it
+    /// is away.
+    pub fn hear(&self, sound: Option<&mut Sound>, frames: usize, block: &mut Block) {
+        if sound.is_some_and(|sound| sound.take_heard(block)) {
+            let taken = &self.stats.taken;
+            taken.fetch_add(frames as u64, Ordering::Relaxed);
+            return;
+        }
+        block.channels = self.format.channels;
+        block.samples.clear();
+        block.samples.resize(frames * block.channels, 0.0);
     }
 
     /// A ring for what `source` takes.
@@ -399,6 +449,7 @@ impl Input {
             look: None,
             unanswered: 0,
             changed: false,
+            of_card: false,
         }
     }
 

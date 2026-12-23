@@ -2008,6 +2008,9 @@ pub struct Hosts {
     pub live: bool,
     /// How long a live block may take in the host.
     pub deadline: Duration,
+    /// Until when the block that is made now must be done, when the card
+    /// says: no plugin is waited for past it.
+    pub until: Option<Instant>,
     /// How long a block may be in the host, live or not, before its plugin
     /// is taken to hang and its host is ended.
     pub stall: Duration,
@@ -2058,6 +2061,7 @@ impl Hosts {
         Hosts {
             live: false,
             deadline,
+            until: None,
             stall,
             processes: HashMap::new(),
             ahead: HashMap::new(),
@@ -3065,7 +3069,7 @@ impl Hosts {
             }
         }
         let live = self.live;
-        let deadline = self.deadline;
+        let (deadline, until) = (self.deadline, self.until);
         let n = self.nodes.get_mut(node).expect("known");
         let Some(region) = &n.region else {
             return silence(step, io);
@@ -3235,7 +3239,10 @@ impl Hosts {
         n.posted = Instant::now();
         region.post(seq);
         let done = match live {
-            true => region.wait_done(seq, Instant::now() + deadline),
+            true => {
+                let patient = Instant::now() + deadline;
+                region.wait_done(seq, until.map_or(patient, |until| until.min(patient)))
+            }
             false => loop {
                 let slice = Instant::now() + Duration::from_millis(50);
                 let region = self.nodes[node].region.as_ref();

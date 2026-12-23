@@ -362,10 +362,10 @@ enum Heard {
 /// Open a side device by the name the engine listed, whole: at the patch's
 /// rate when it plays at it, else at its own.
 fn open_side(name: &str, latency_ms: f32, rate: u32) -> Result<Box<dyn Sink>, String> {
-    open_side_by(sound::open, name, latency_ms, rate)
+    open_side_by(sound::open_beside, name, latency_ms, rate)
 }
 
-/// [`open_side`] with `open` for [`sound::open`].
+/// [`open_side`] with `open` for [`sound::open_beside`].
 fn open_side_by(
     open: impl Fn(&sound::Settings, u32) -> Result<Box<dyn Sink>, String>,
     name: &str,
@@ -872,7 +872,7 @@ mod tests {
                 next_main += main_each;
             } else {
                 if let Some(feed) = feed.as_mut() {
-                    feed.fill(&mut buffer, |s| s, 0.0);
+                    feed.fill(&mut buffer, |s| s);
                     heard.extend(buffer.chunks(2).map(|f| f[0]));
                     called = Some(next_side);
                 }
@@ -977,7 +977,7 @@ mod tests {
         lane.push(&loud, 2, BLOCK, true, None);
         let mut feed = lane.feed.take().unwrap();
         let mut out = vec![0.0f32; BLOCK * 6];
-        feed.fill(&mut out, |s| s, 0.0);
+        feed.fill(&mut out, |s| s);
         let left: Vec<f32> = out.chunks(2).map(|f| f[0]).collect();
         // Full, then a ramp down over a block with no jump, then silence.
         assert!(left[10..60].iter().all(|s| (*s - 0.5).abs() < 1e-6));

@@ -1,0 +1,794 @@
+//! A sound card opened directly, with no sound server in between, and played
+//! by the thread that makes the sound: the shortest way from what the card
+//! takes to what it plays.
+//!
+//! Any other device asks for sound on a thread of its own, and between that
+//! and the engine lies a ring, one for what is played and one for what is
+//! heard. Here there is neither. The card's own buffer holds a few turns of
+//! 16 to 64 frames, and once a turn the engine wakes, takes what the card
+//! heard, makes the patch for just that many frames and gives them back
+//! before the rest has played. What goes in comes out one buffer later, and
+//! every turn the same, since both sides start together and run on the one
+//! clock of the card.
+//!
+//! When the engine is late the card stops. It is started again with a full
+//! buffer of what covers the gap ([`Feed`]), so the delay never grows.
+
+use crate::input::Block;
+use crate::sound::{Bell, ByHand, Feed, Format, Sink};
+use crate::BLOCK;
+use std::time::{Duration, Instant};
+
+/// How often the card may be started again without one turn in between
+/// before it counts as gone.
+const TRIES: u32 = 100;
+
+/// What went wrong at the card.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Fault {
+    /// The engine was late, and the card stopped.
+    Late,
+    /// It does not play any more.
+    Gone(String),
+}
+
+/// How a card is opened.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Plan {
+    pub rate: u32,
+    pub channels: usize,
+    /// The channels that are heard, when any are.
+    pub hears: Option<usize>,
+    /// The frames the card counts by, and those made each turn.
+    pub period: usize,
+    pub turn: usize,
+    /// The frames its buffer is filled to.
+    pub ahead: usize,
+}
+
+/// Both sides of an open card.
+pub(crate) trait Lines: Send {
+    /// How many frames it takes now, up to [`Plan::ahead`] in all.
+    fn room(&mut self) -> Result<usize, Fault>;
+    /// How many frames it heard that were not read yet.
+    fn waiting(&mut self) -> Result<usize, Fault>;
+    fn write(&mut self, frames: &[i32]) -> Result<(), Fault>;
+    fn read(&mut self, frames: &mut [i32]) -> Result<(), Fault>;
+    /// Start both sides from the beginning, with `frames` to play first.
+    fn start(&mut self, frames: &[i32]) -> Result<(), Fault>;
+    fn bell(&self) -> Bell;
+}
+
+type Opens = Box<dyn Fn(&Plan) -> Result<Box<dyn Lines>, String> + Send>;
+
+/// Frames of a turn, of the card's period and of its buffer for a latency,
+/// on a card with periods of `least` to `most` frames.
+fn sizes(rate: u32, latency_ms: f32, (least, most): (usize, usize)) -> (usize, usize, usize) {
+    let latency = (f64::from(latency_ms) * f64::from(rate) / 1000.0).max(1.0);
+    // A third of it, but no less than 16 frames at 48 kHz: with two turns
+    // still to play the engine has twice the time a turn takes.
+    let shortest = (rate as usize * 16 / 48_000).max(16).next_power_of_two();
+    let third = (latency / 3.0) as usize;
+    let turn = (shortest..=BLOCK)
+        .rev()
+        .find(|turn| turn.is_power_of_two() && *turn <= third)
+        .unwrap_or(shortest.min(BLOCK));
+    let period = turn.clamp(least.max(1), most.max(1));
+    let turns = (latency / turn as f64).round() as usize;
+    // Past a whole period of the card there is always a turn to spare.
+    let ahead = (turns * turn).max((period + turn).next_multiple_of(turn));
+    (turn, period, ahead)
+}
+
+/// A card that is played directly.
+pub(crate) struct Direct {
+    name: String,
+    /// The name and the channels of what the card hears, if it hears.
+    input: Option<(String, usize)>,
+    plan: Plan,
+    opens: Opens,
+    lines: Option<Box<dyn Lines>>,
+    feed: Option<Feed>,
+    /// A full buffer of what is played, and a turn of what is heard.
+    out: Vec<i32>,
+    heard: Vec<i32>,
+    /// When sound was last given to the card, and how often it was started
+    /// since.
+    given: Instant,
+    tries: u32,
+    gone: bool,
+    problem: Option<String>,
+}
+
+impl Direct {
+    pub(crate) fn new(
+        name: String,
+        input: Option<(String, usize)>,
+        plan: Plan,
+        opens: Opens,
+    ) -> Direct {
+        let heard = input.as_ref().map_or(0, |(_, channels)| *channels);
+        Direct {
+            out: vec![0; plan.ahead * plan.channels],
+            heard: vec![0; plan.turn * heard],
+            name,
+            input,
+            plan,
+            opens,
+            lines: None,
+            feed: None,
+            given: Instant::now(),
+            tries: 0,
+            gone: false,
+            problem: None,
+        }
+    }
+
+    /// Start the card with what the feed holds, and what covers for the rest.
+    fn begin(&mut self) -> Result<(), Fault> {
+        let (Some(lines), Some(feed)) = (&mut self.lines, &mut self.feed) else {
+            return Ok(());
+        };
+        feed.fill(&mut self.out, whole);
+        let started = lines.start(&self.out);
+        self.given = Instant::now();
+        started
+    }
+
+    fn fault(&mut self, fault: Fault) {
+        let mut fault = fault;
+        while fault == Fault::Late && self.tries < TRIES {
+            self.tries += 1;
+            // It was silent from when its buffer had run out.
+            let silent = self.given.elapsed().as_secs_f64() * f64::from(self.plan.rate);
+            let silent = (silent as u64).saturating_sub(self.plan.ahead as u64);
+            if let Some(feed) = &mut self.feed {
+                feed.was_silent(silent);
+            }
+            match self.begin() {
+                Ok(()) => return,
+                Err(again) => fault = again,
+            }
+        }
+        self.gone = true;
+        self.problem = Some(match fault {
+            Fault::Late => format!("{} does not go on playing", self.name),
+            Fault::Gone(why) => format!("{}: {why}", self.name),
+        });
+    }
+
+    fn open(&mut self) -> Result<(), String> {
+        self.lines = None;
+        self.lines = Some((self.opens)(&self.plan).map_err(|e| format!("{}: {e}", self.name))?);
+        (self.gone, self.tries) = (false, 0);
+        self.begin().map_err(|fault| {
+            self.lines = None;
+            match fault {
+                Fault::Late => format!("{} did not start", self.name),
+                Fault::Gone(why) => format!("{} did not start: {why}", self.name),
+            }
+        })
+    }
+}
+
+/// A sample as the card takes it, and as the engine does.
+fn whole(sample: f32) -> i32 {
+    (sample * 2_147_483_648.0) as i32
+}
+
+fn part(sample: i32) -> f32 {
+    sample as f32 / 2_147_483_648.0
+}
+
+impl Sink for Direct {
+    fn name(&self) -> &str {
+        &self.name
+    }
+
+    fn format(&self) -> Format {
+        Format {
+            rate: self.plan.rate,
+            channels: self.plan.channels,
+            period: self.plan.turn,
+            ahead: self.plan.ahead,
+        }
+    }
+
+    fn start(&mut self, feed: Feed) -> Result<(), String> {
+        self.feed = Some(feed);
+        self.open()
+    }
+
+    fn stop(&mut self) -> Result<(), String> {
+        (self.lines, self.feed) = (None, None);
+        Ok(())
+    }
+
+    fn problems(&mut self) -> Vec<String> {
+        self.problem.take().into_iter().collect()
+    }
+
+    fn lost(&mut self) -> bool {
+        self.gone
+    }
+
+    fn by_hand(&mut self) -> Option<&mut dyn ByHand> {
+        Some(self)
+    }
+}
+
+impl ByHand for Direct {
+    fn turn(&self) -> usize {
+        self.plan.turn
+    }
+
+    fn bell(&self) -> Option<Bell> {
+        self.lines.as_ref().map(|lines| lines.bell())
+    }
+
+    fn ready(&mut self) -> Option<Instant> {
+        if self.gone {
+            return None;
+        }
+        let lines = self.lines.as_mut()?;
+        let heard = match self.plan.hears {
+            Some(_) => lines.waiting(),
+            None => Ok(self.plan.turn),
+        };
+        match (lines.room(), heard) {
+            (Err(fault), _) | (_, Err(fault)) => {
+                self.fault(fault);
+                None
+            }
+            (Ok(room), Ok(heard)) if room >= self.plan.turn && heard >= self.plan.turn => {
+                let left = self.plan.ahead.saturating_sub(room) as f64;
+                let left = left / f64::from(self.plan.rate);
+                // A fifth of it is for handing the sound over.
+                Some(Instant::now() + Duration::from_secs_f64(left * 0.8))
+            }
+            _ => None,
+        }
+    }
+
+    fn take(&mut self, block: &mut Block) {
+        let Some(channels) = self.plan.hears else {
+            return;
+        };
+        block.channels = channels;
+        block.samples.clear();
+        let Some(lines) = &mut self.lines else {
+            block.samples.resize(self.plan.turn * channels, 0.0);
+            return;
+        };
+        match lines.read(&mut self.heard) {
+            Ok(()) => block.samples.extend(self.heard.iter().map(|s| part(*s))),
+            Err(fault) => {
+                block.samples.resize(self.plan.turn * channels, 0.0);
+                self.fault(fault);
+            }
+        }
+    }
+
+    fn give(&mut self) {
+        let (Some(lines), Some(feed)) = (&mut self.lines, &mut self.feed) else {
+            return;
+        };
+        let turn = &mut self.out[..self.plan.turn * self.plan.channels];
+        feed.fill(turn, whole);
+        match lines.write(turn) {
+            Ok(()) => (self.given, self.tries) = (Instant::now(), 0),
+            Err(fault) => self.fault(fault),
+        }
+    }
+
+    fn input(&self) -> Option<(&str, Format)> {
+        let (name, channels) = self.input.as_ref()?;
+        let format = Format {
+            channels: *channels,
+            ..self.format()
+        };
+        Some((name, format))
+    }
+
+    fn hear(&mut self, on: bool) -> Result<(), String> {
+        let hears = match (&self.input, on) {
+            (Some((_, channels)), true) => Some(*channels),
+            (None, true) => return Err(format!("{} has no input", self.name)),
+            (_, false) => None,
+        };
+        if hears == self.plan.hears {
+            return Ok(());
+        }
+        let was = std::mem::replace(&mut self.plan.hears, hears);
+        if self.lines.is_none() {
+            return Ok(());
+        }
+        self.open().inspect_err(|_| {
+            self.plan.hears = was;
+            if let Err(why) = self.open() {
+                (self.gone, self.problem) = (true, Some(why));
+            }
+        })
+    }
+}
+
+/// The card as ALSA gives it, through its converting entry (`plughw`): that
+/// one lays the samples out as the card wants them and changes nothing else.
+#[cfg(all(feature = "cpal", target_os = "linux"))]
+pub(crate) mod alsa_card {
+    use super::{sizes, Direct, Fault, Lines, Plan};
+    use crate::sound::{Bell, Sink};
+    use alsa::pcm::{Access, Format, Frames, HwParams, PCM};
+    use alsa::poll::{pollfd, Descriptors, Flags};
+    use alsa::{Direction, ValueOr};
+    use std::collections::HashMap;
+    use std::sync::Mutex;
+    use std::time::{Duration, Instant};
+
+    const EAGAIN: i32 = 11;
+    const EBUSY: i32 = 16;
+    const EPIPE: i32 = 32;
+    const EBADFD: i32 = 77;
+    const ESTRPIPE: i32 = 86;
+
+    /// What one side of a card can do at a rate.
+    #[derive(Clone, Copy)]
+    struct Can {
+        channels: (usize, usize),
+        periods: (usize, usize),
+    }
+
+    enum Not {
+        Busy,
+        /// It is not one that can be played directly at this rate.
+        Fit,
+    }
+
+    /// What a side of a card can do. A card that plays cannot be asked, so
+    /// what it once said is kept.
+    fn can(id: &str, side: Direction, rate: u32) -> Result<Can, Not> {
+        type Side = (String, bool, u32);
+        static SAID: Mutex<Option<HashMap<Side, Can>>> = Mutex::new(None);
+        let key = (id.to_string(), side == Direction::Capture, rate);
+        let mut said = SAID.lock().unwrap_or_else(|e| e.into_inner());
+        let said = said.get_or_insert_default();
+        match ask(id, side, rate) {
+            Ok(can) => {
+                said.insert(key, can);
+                Ok(can)
+            }
+            Err(e) if e.errno() == EBUSY => said.get(&key).copied().ok_or(Not::Busy),
+            Err(_) => Err(Not::Fit),
+        }
+    }
+
+    fn ask(id: &str, side: Direction, rate: u32) -> alsa::Result<Can> {
+        let pcm = PCM::new(id, side, true)?;
+        let hw = fitting(&pcm, rate)?;
+        // The converting entry takes any number of channels: the card itself
+        // is asked how many it has.
+        let bare = id.replacen("plughw:", "hw:", 1);
+        drop(hw);
+        drop(pcm);
+        let card = PCM::new(&bare, side, true)?;
+        let hw = HwParams::any(&card)?;
+        hw.set_rate(rate, ValueOr::Nearest)?;
+        let channels = (
+            hw.get_channels_min()? as usize,
+            hw.get_channels_max()? as usize,
+        );
+        let periods = (
+            usize::try_from(hw.get_period_size_min()?).unwrap_or(1),
+            usize::try_from(hw.get_period_size_max()?).unwrap_or(usize::MAX),
+        );
+        Ok(Can { channels, periods })
+    }
+
+    /// What a side can be opened with at a rate: whole numbers of 32 bits,
+    /// and never at another rate than the card's.
+    fn fitting(pcm: &PCM, rate: u32) -> alsa::Result<HwParams<'_>> {
+        let hw = HwParams::any(pcm)?;
+        hw.set_rate_resample(false)?;
+        hw.set_access(Access::RWInterleaved)?;
+        hw.set_format(Format::s32())?;
+        hw.set_rate(rate, ValueOr::Nearest)?;
+        Ok(hw)
+    }
+
+    /// Stereo where the card has it, else as many channels as it wants.
+    fn channels(can: &Can) -> usize {
+        2.clamp(can.channels.0, can.channels.1.max(can.channels.0))
+    }
+
+    /// The card `id` (`plughw:CARD=2,DEV=0`) played directly, or `None` for
+    /// one that has to be opened another way. `input` is what its other side
+    /// is called, when it has one.
+    pub(crate) fn open(
+        id: &str,
+        name: &str,
+        input: Option<String>,
+        rate: Option<u32>,
+        latency_ms: f32,
+    ) -> Option<Result<Box<dyn Sink>, String>> {
+        if !id.starts_with("plughw:") {
+            return None;
+        }
+        let rates = rate.map_or(vec![48_000, 44_100, 96_000], |rate| vec![rate]);
+        let mut found = None;
+        for rate in rates {
+            match can(id, Direction::Playback, rate) {
+                Ok(can) => {
+                    found = Some((rate, can));
+                    break;
+                }
+                Err(Not::Busy) => return Some(Err(format!("{name} is in use by another program"))),
+                Err(Not::Fit) => {}
+            }
+        }
+        let (rate, plays) = found?;
+        let input = input.and_then(|name| {
+            let can = can(id, Direction::Capture, rate).ok()?;
+            Some((name, channels(&can).min(crate::input::MOST_CHANNELS)))
+        });
+        let (turn, period, ahead) = sizes(rate, latency_ms, plays.periods);
+        let plan = Plan {
+            rate,
+            channels: channels(&plays),
+            hears: None,
+            period,
+            turn,
+            ahead,
+        };
+        let id = id.to_string();
+        let opens = Box::new(move |plan: &Plan| {
+            Card::open(&id, plan)
+                .map(|card| Box::new(card) as Box<dyn Lines>)
+                .map_err(|e| match e.errno() {
+                    EBUSY => "it is in use by another program".to_string(),
+                    _ => e.to_string(),
+                })
+        });
+        let direct = Direct::new(name.to_string(), input, plan, opens);
+        Some(Ok(Box::new(direct)))
+    }
+
+    struct Card {
+        plays: PCM,
+        hears: Option<PCM>,
+        /// Whether one start starts both sides.
+        linked: bool,
+        /// Frames the card's buffer has past what is filled.
+        spare: usize,
+    }
+
+    impl Card {
+        fn open(id: &str, plan: &Plan) -> alsa::Result<Card> {
+            let plays = PCM::new(id, Direction::Playback, true)?;
+            let buffer = set(&plays, plan.channels, plan)?;
+            let spare = buffer.saturating_sub(plan.ahead);
+            wakes(&plays, plan.turn + spare)?;
+            let hears = match plan.hears {
+                Some(channels) => {
+                    let hears = PCM::new(id, Direction::Capture, true)?;
+                    set(&hears, channels, plan)?;
+                    wakes(&hears, plan.turn)?;
+                    Some(hears)
+                }
+                None => None,
+            };
+            let linked = hears.as_ref().is_some_and(|h| plays.link(h).is_ok());
+            Ok(Card {
+                plays,
+                hears,
+                linked,
+                spare,
+            })
+        }
+    }
+
+    fn set(pcm: &PCM, channels: usize, plan: &Plan) -> alsa::Result<usize> {
+        let hw = fitting(pcm, plan.rate)?;
+        hw.set_channels(channels as u32)?;
+        hw.set_period_size_near(plan.period as Frames, ValueOr::Nearest)?;
+        hw.set_buffer_size_min(plan.ahead as Frames)?;
+        hw.set_buffer_size_near(plan.ahead as Frames)?;
+        pcm.hw_params(&hw)?;
+        Ok(usize::try_from(hw.get_buffer_size()?).unwrap_or(plan.ahead))
+    }
+
+    /// When the thread that plays it is woken. It is started by hand.
+    fn wakes(pcm: &PCM, frames: usize) -> alsa::Result<()> {
+        let sw = pcm.sw_params_current()?;
+        sw.set_start_threshold(sw.get_boundary()?)?;
+        sw.set_avail_min(frames as Frames)?;
+        pcm.sw_params(&sw)
+    }
+
+    fn fault(e: alsa::Error) -> Fault {
+        match e.errno() {
+            EPIPE | ESTRPIPE | EBADFD | EAGAIN => Fault::Late,
+            _ => Fault::Gone(e.to_string()),
+        }
+    }
+
+    fn avail(pcm: &PCM) -> Result<usize, Fault> {
+        pcm.avail_update()
+            .map(|frames| usize::try_from(frames).unwrap_or(0))
+            .map_err(fault)
+    }
+
+    impl Lines for Card {
+        fn room(&mut self) -> Result<usize, Fault> {
+            Ok(avail(&self.plays)?.saturating_sub(self.spare))
+        }
+
+        fn waiting(&mut self) -> Result<usize, Fault> {
+            self.hears.as_ref().map_or(Ok(0), avail)
+        }
+
+        fn write(&mut self, mut frames: &[i32]) -> Result<(), Fault> {
+            let io = self.plays.io_i32().map_err(fault)?;
+            let samples = |n: usize| self.plays.frames_to_bytes(n as Frames) as usize / 4;
+            while !frames.is_empty() {
+                let done = io.writei(frames).map_err(fault)?;
+                frames = &frames[samples(done).min(frames.len())..];
+            }
+            Ok(())
+        }
+
+        fn read(&mut self, frames: &mut [i32]) -> Result<(), Fault> {
+            let Some(hears) = &self.hears else {
+                frames.fill(0);
+                return Ok(());
+            };
+            let io = hears.io_i32().map_err(fault)?;
+            let mut at = 0;
+            while at < frames.len() {
+                let done = io.readi(&mut frames[at..]).map_err(fault)?;
+                at += hears.frames_to_bytes(done as Frames) as usize / 4;
+            }
+            Ok(())
+        }
+
+        fn start(&mut self, frames: &[i32]) -> Result<(), Fault> {
+            // Stopped already, or not started yet: both are fine.
+            let _ = self.plays.drop();
+            if let Some(hears) = &self.hears {
+                let _ = hears.drop();
+                hears.prepare().map_err(fault)?;
+            }
+            self.plays.prepare().map_err(fault)?;
+            self.write(frames)?;
+            if let Some(hears) = self.hears.as_ref().filter(|_| !self.linked) {
+                hears.start().map_err(fault)?;
+            }
+            self.plays.start().map_err(fault)
+        }
+
+        fn bell(&self) -> Bell {
+            let of = |pcm: &PCM| pcm.get().unwrap_or_default();
+            let mut sides: Vec<Vec<pollfd>> = vec![of(&self.plays)];
+            sides.extend(self.hears.as_ref().map(of));
+            let mut rang = Instant::now();
+            Box::new(move |most| {
+                // Rung over and over by a card that wants nothing, it would
+                // keep everything else from running.
+                if rang.elapsed() < Duration::from_micros(20) {
+                    std::thread::sleep(Duration::from_micros(100));
+                }
+                let most = most.as_millis().max(1) as i32;
+                let gone = Flags::ERR | Flags::HUP | Flags::NVAL;
+                for side in &mut sides {
+                    let _ = alsa::poll::poll(side, most);
+                    let says = side.iter().map(|fd| Flags::from_bits_truncate(fd.revents));
+                    if says.fold(Flags::empty(), |a, b| a | b).intersects(gone) {
+                        // Seen to at once, but not over and over.
+                        std::thread::sleep(Duration::from_micros(200));
+                        break;
+                    }
+                }
+                rang = Instant::now();
+            })
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::sound::Sound;
+    use std::collections::VecDeque;
+    use std::sync::{Arc, Mutex};
+
+    /// A card on a clock that the test moves.
+    #[derive(Default)]
+    struct Clock {
+        buffer: VecDeque<i32>,
+        heard: VecDeque<i32>,
+        /// Everything it played.
+        played: Vec<f32>,
+        stopped: bool,
+        starts: usize,
+        unplugged: bool,
+    }
+
+    impl Clock {
+        /// Play and hear `sounds`, one sample a frame.
+        fn pass(&mut self, sounds: &[f32]) {
+            for sound in sounds {
+                let Some(frame) = self.buffer.pop_front().filter(|_| !self.stopped) else {
+                    self.stopped = true;
+                    self.played.push(0.0);
+                    continue;
+                };
+                self.played.push(part(frame));
+                self.heard.push_back(whole(*sound));
+            }
+        }
+    }
+
+    struct Fake(Arc<Mutex<Clock>>, usize);
+
+    impl Fake {
+        fn asked<T>(&self, tell: impl Fn(&mut Clock) -> T) -> Result<T, Fault> {
+            let mut clock = self.0.lock().unwrap();
+            match (clock.unplugged, clock.stopped) {
+                (true, _) => Err(Fault::Gone("unplugged".into())),
+                (_, true) => Err(Fault::Late),
+                _ => Ok(tell(&mut clock)),
+            }
+        }
+    }
+
+    impl Lines for Fake {
+        fn room(&mut self) -> Result<usize, Fault> {
+            self.asked(|clock| self.1 - clock.buffer.len())
+        }
+        fn waiting(&mut self) -> Result<usize, Fault> {
+            self.asked(|clock| clock.heard.len())
+        }
+        fn write(&mut self, frames: &[i32]) -> Result<(), Fault> {
+            self.asked(|clock| clock.buffer.extend(frames))
+        }
+        fn read(&mut self, frames: &mut [i32]) -> Result<(), Fault> {
+            let mut clock = self.0.lock().unwrap();
+            frames.fill_with(|| clock.heard.pop_front().expect("only what is waiting"));
+            Ok(())
+        }
+        fn start(&mut self, frames: &[i32]) -> Result<(), Fault> {
+            let mut clock = self.0.lock().unwrap();
+            if clock.unplugged {
+                return Err(Fault::Gone("unplugged".into()));
+            }
+            clock.buffer = frames.iter().copied().collect();
+            clock.heard.clear();
+            (clock.stopped, clock.starts) = (false, clock.starts + 1);
+            Ok(())
+        }
+        fn bell(&self) -> Bell {
+            Box::new(|_| {})
+        }
+    }
+
+    fn card(latency_ms: f32) -> (Sound, Arc<Mutex<Clock>>, usize) {
+        let clock = Arc::new(Mutex::new(Clock::default()));
+        let (turn, period, ahead) = sizes(48_000, latency_ms, (16, 1024));
+        let plan = Plan {
+            rate: 48_000,
+            channels: 1,
+            hears: None,
+            period,
+            turn,
+            ahead,
+        };
+        let given = clock.clone();
+        let opens = Box::new(move |plan: &Plan| {
+            Ok(Box::new(Fake(given.clone(), plan.ahead)) as Box<dyn Lines>)
+        });
+        let direct = Direct::new("card".into(), Some(("card".into(), 1)), plan, opens);
+        (Sound::new(Box::new(direct)), clock, ahead)
+    }
+
+    /// Give back what is heard, as a patch from `audio.in` to `audio.out`
+    /// does, for as many turns as the card wants.
+    fn through(sound: &mut Sound) -> usize {
+        let mut turns = 0;
+        while let Some((frames, _)) = sound.wants() {
+            let mut heard = Block::default();
+            if !sound.take_heard(&mut heard) {
+                heard.samples = vec![0.0; frames];
+            }
+            sound.push(&heard.samples, 1, frames);
+            sound.give();
+            turns += 1;
+        }
+        turns
+    }
+
+    fn click(at: usize, frames: usize) -> Vec<f32> {
+        let mut sounds = vec![0.0; frames];
+        sounds[at] = 0.5;
+        sounds
+    }
+
+    #[test]
+    fn what_a_card_hears_is_played_one_buffer_later() {
+        for (latency, turn, frames) in
+            [(1.0, 16, 48), (1.34, 16, 64), (2.0, 32, 96), (5.0, 64, 256)]
+        {
+            let (mut sound, clock, ahead) = card(latency);
+            assert_eq!((sound.turn(), ahead), (turn, frames), "{latency} ms");
+            sound.hear(true).unwrap();
+            through(&mut sound);
+            sound.start().unwrap();
+            let sounds = click(3 * turn + 5, 20 * turn);
+            for turn in sounds.chunks(turn) {
+                clock.lock().unwrap().pass(turn);
+                assert_eq!(through(&mut sound), 1);
+            }
+            let played = &clock.lock().unwrap().played;
+            let heard = played.iter().position(|s| *s > 0.4).unwrap();
+            assert_eq!(heard, 3 * turn + 5 + ahead);
+            assert_eq!(sound.counts()[1..], [0, 0, 0]);
+        }
+    }
+
+    #[test]
+    fn a_turn_or_two_late_is_made_up_for_and_one_too_late_is_a_gap_that_adds_no_delay() {
+        let (mut sound, clock, ahead) = card(2.0);
+        sound.hear(true).unwrap();
+        through(&mut sound);
+        sound.start().unwrap();
+        clock.lock().unwrap().pass(&[0.0; 70]);
+        assert_eq!(through(&mut sound), 2);
+        assert_eq!(sound.counts()[1], 0);
+        // Its buffer runs out: it is started again, once, and is as near as
+        // before.
+        clock.lock().unwrap().pass(&[0.0; 200]);
+        assert_eq!(through(&mut sound), 0);
+        assert_eq!(sound.counts()[1], 1);
+        assert_eq!(clock.lock().unwrap().starts, 2);
+        clock.lock().unwrap().played.clear();
+        for turn in click(40, 320).chunks(32) {
+            clock.lock().unwrap().pass(turn);
+            through(&mut sound);
+        }
+        let heard = |clock: &Clock| clock.played.iter().position(|s| *s > 0.4);
+        assert_eq!(heard(&clock.lock().unwrap()), Some(40 + ahead));
+        assert_eq!(sound.counts()[1], 1);
+    }
+
+    #[test]
+    fn a_card_that_is_unplugged_is_said_and_wants_nothing_more() {
+        let (mut sound, clock, _) = card(2.0);
+        through(&mut sound);
+        sound.start().unwrap();
+        clock.lock().unwrap().unplugged = true;
+        clock.lock().unwrap().pass(&[0.0; 32]);
+        assert!(sound.wants().is_none());
+        assert_eq!(sound.news()[0], "problem the sound device: card: unplugged");
+    }
+
+    #[test]
+    fn a_card_let_go_fades_out_by_itself() {
+        let (mut sound, clock, _) = card(5.0);
+        while let Some((frames, _)) = sound.wants() {
+            sound.push(&[0.5; 64], 1, frames);
+        }
+        sound.start().unwrap();
+        let ended = std::sync::atomic::AtomicBool::new(false);
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                while !ended.load(std::sync::atomic::Ordering::Relaxed) {
+                    clock.lock().unwrap().pass(&[0.0; 64]);
+                    std::thread::sleep(Duration::from_micros(1333));
+                }
+            });
+            sound.halt().unwrap();
+            ended.store(true, std::sync::atomic::Ordering::Relaxed);
+        });
+        let played = clock.lock().unwrap().played.clone();
+        let steps = played.windows(2).map(|w| (w[1] - w[0]).abs());
+        assert!(steps.fold(0.0, f32::max) < 0.05, "it clicked");
+    }
+}
