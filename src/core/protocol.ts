@@ -445,6 +445,7 @@ export function printOp(op: CoreOp): string {
 
 /** Take one op into a patch or a layout, as the engine did (`apply` in `canvas.js`). */
 export function applyOp(doc: CoreDoc, op: CoreOp): void {
+    if (op.op === 'wire' || op.op === 'unwire' || op.op === 'del') readers.delete(doc);
     switch (op.op) {
         case 'node':
             doc.nodes.set(op.id, { kind: op.kind, sets: new Map(op.sets) });
@@ -478,6 +479,30 @@ export function applyOp(doc: CoreDoc, op: CoreOp): void {
             break;
         }
     }
+}
+
+const readers = new WeakMap<CoreDoc, Map<string, Map<string, string[]>>>();
+
+/**
+ * Who reads each node's outputs: by node, then by output (`node.port`), the
+ * nodes wired from it. Kept until an op changes the wires, because every card
+ * asks at every change of the canvas. For a document that only {@link applyOp}
+ * changes, as a session's do.
+ */
+export function readersOf(doc: CoreDoc): ReadonlyMap<string, ReadonlyMap<string, readonly string[]>> {
+    let all = readers.get(doc);
+    if (all) return all;
+    readers.set(doc, (all = new Map()));
+    // A wire is keyed by the input it leads to.
+    for (const [to, from] of doc.wires) {
+        const [node] = splitRef(from);
+        let outputs = all.get(node);
+        if (!outputs) all.set(node, (outputs = new Map()));
+        const list = outputs.get(from);
+        if (list) list.push(splitRef(to)[0]);
+        else outputs.set(from, [splitRef(to)[0]]);
+    }
+    return all;
 }
 
 /** Build a document from op lines (a patch file, or the `is`/`at` lines of an answer). */

@@ -3,6 +3,7 @@
  */
 
 import { useCallback, useRef, useState, useMemo, useEffect, memo, type ReactNode } from 'react';
+import { useShallow } from 'zustand/react/shallow';
 import { HINTS } from '../../hints';
 import type { GraphNode, Position } from '../../engine/types';
 import { useGraphStore } from '../../store/graphStore';
@@ -102,23 +103,22 @@ export const NodeWrapper = memo(function NodeWrapper({ node }: NodeWrapperProps)
         };
     }, []);
 
-    const selectedNodeIds = useGraphStore((s) => s.selectedNodeIds);
+    // What a card reads of the canvas is only what is its own: a zoom, or a cable plugged in elsewhere, must not draw every card again.
+    const isSelected = useGraphStore((s) => s.selectedNodeIds.has(node.id));
     // A written node's source, shown in place of its face (`CoreWritten.tsx`).
     const sourceOpen = useCoreWritten((state) => state.source === node.id);
     const selectNode = useGraphStore((s) => s.selectNode);
     const moveNodes = useGraphStore((s) => s.moveNodes);
     const beginGesture = useGraphStore((s) => s.beginGesture);
     const endGesture = useGraphStore((s) => s.endGesture);
-    const connections = useGraphStore((s) => s.connections);
+    const connections = useGraphStore(useShallow((s) => s.getConnectionsForNode(node.id)));
 
-    const zoom = useCanvasStore((s) => s.zoom);
     const isConnecting = useCanvasStore((s) => s.isConnecting);
     const connectingFrom = useCanvasStore((s) => s.connectingFrom);
-    const hoverTarget = useCanvasStore((s) => s.hoverTarget);
+    const isHoveredWithConnections = useCanvasStore((s) => s.isConnecting && s.hoverTarget?.nodeId === node.id);
     const setHoverTarget = useCanvasStore((s) => s.setHoverTarget);
     const setCanvasDragging = useCanvasStore((s) => s.setDragging);
 
-    const isSelected = selectedNodeIds.has(node.id);
     const openedByHand = useCanvasStore((s) => s.openNodeId === node.id);
     // A cable held over a card opens it, so it can be put exactly where it should go.
     const [cableOver, setCableOver] = useState(false);
@@ -152,9 +152,6 @@ export const NodeWrapper = memo(function NodeWrapper({ node }: NodeWrapperProps)
     const drawnOutputs = useMemo(() => new Set(device ? outputsOf(device.controls, new Map()).flat() : []), [device]);
     // Inputs a kind shows only while they are of use (a looper's mute of a layer it has), or wired where its card sets them.
     const inputOfUse = useInputShown(coreKind?.id, node.id, coreKind);
-
-    // Check if this node is being hovered while connections are active
-    const isHoveredWithConnections = isConnecting && hoverTarget?.nodeId === node.id;
 
     // Count incoming connections (for dynamic port display)
     const incomingConnectionCount = useMemo(() => {
@@ -245,6 +242,7 @@ export const NodeWrapper = memo(function NodeWrapper({ node }: NodeWrapperProps)
                 return selectedNode ? [[id, { ...selectedNode.position }] as const] : [];
             }),
         );
+        const { zoom } = useCanvasStore.getState();
         let gestureStarted = false;
 
         const handleMouseMove = (e: MouseEvent) => {
@@ -291,7 +289,7 @@ export const NodeWrapper = memo(function NodeWrapper({ node }: NodeWrapperProps)
         window.addEventListener('mousemove', handleMouseMove);
         window.addEventListener('mouseup', handleMouseUp);
         window.addEventListener('blur', cleanup);
-    }, [beginGesture, endGesture, moveNodes, node.id, zoom, selectNode, setCanvasDragging]);
+    }, [beginGesture, endGesture, moveNodes, node.id, selectNode, setCanvasDragging]);
 
     /*
      * The port handlers are now two lines of EVENT PLUMBING over the shared
