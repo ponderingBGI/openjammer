@@ -109,11 +109,33 @@ describe('a file whose add-on is on', () => {
         const { edits } = engine();
         const { binding } = useCoreRuntime.getState();
         for (const line of ['node synth audio.poly', 'node out audio.out', 'wire synth.audio -> out.audio']) applyOp(binding!.model().patch, parseOp(line)!);
-        await dropFiles([wav(), wav()], AT, null);
+        const long = () => file('song.wav', writeWav([new Float32Array(7 * 8000)], 8000).slice());
+        await dropFiles([long(), long()], AT, null);
         expect(edits[0]!.lines.filter((line) => /^(un)?wire |^node mix/.test(line))).toEqual([
             'unwire out.audio', 'node mix audio.mix', 'wire synth.audio -> mix.a', 'wire sample.audio -> mix.b', 'wire mix.audio -> out.audio',
             'unwire out.audio', 'node mix2 audio.mix', 'wire mix.audio -> mix2.a', 'wire sample2.audio -> mix2.b', 'wire mix2.audio -> out.audio',
         ]);
+    });
+
+    it('is a pad beside the others when it is short, and leaves the keyboard to what it plays', async () => {
+        const { edits } = engine();
+        const { binding } = useCoreRuntime.getState();
+        for (const line of ['node keys keys.in', 'node synth audio.poly', 'node out audio.out', 'wire keys.notes -> synth.notes', 'wire synth.audio -> out.audio']) applyOp(binding!.model().patch, parseOp(line)!);
+        await dropFiles([wav(), wav()], AT, null);
+        expect(edits).toHaveLength(1);
+        expect(edits[0]!.lines.filter((line) => /^(un)?wire |^node /.test(line))).toEqual([
+            expect.stringMatching(/^node sampler audio\.sampler zone1=blob:.*root2=62/), 'unwire out.audio', 'node mix audio.mix', 'wire synth.audio -> mix.a', 'wire sampler.audio -> mix.b', 'wire mix.audio -> out.audio',
+        ]);
+    });
+
+    it('is played by the keyboard when that plays nothing yet, and still heard to its end', async () => {
+        const { edits } = engine();
+        const { binding } = useCoreRuntime.getState();
+        for (const line of ['node keys keys.in', 'node out audio.out']) applyOp(binding!.model().patch, parseOp(line)!);
+        await dropFiles([wav(), wav()], AT, null);
+        const wires = edits[0]!.lines.filter((line) => line.startsWith('wire '));
+        expect(wires).toContain('wire keys.notes -> sampler.notes');
+        expect(wires.join()).not.toContain('sampler.pedal');
     });
 });
 
@@ -470,7 +492,7 @@ describe('a zip', () => {
         const kick = new Uint8Array(writeWav([new Float32Array([0, 0.5])], 48000));
         await dropFiles([file('Drums.zip', zipSync({ 'Drums/': new Uint8Array(), 'Drums/kick.wav': kick, 'Drums/hat.wav': kick, 'Drums/Licence.txt': strToU8('free') }).slice())], AT, null);
         expect(edits).toHaveLength(1);
-        expect(edits[0]!.lines.filter((line) => line.startsWith('node ')).map((line) => line.split(':').at(-1))).toEqual(['kick.wav', 'hat.wav']);
+        expect(edits[0]!.lines.filter((line) => line.startsWith('node ')).map((line) => line.match(/\w+\.wav/g))).toEqual([['kick.wav', 'hat.wav']]);
         expect(asks()).toEqual([]);
     });
 

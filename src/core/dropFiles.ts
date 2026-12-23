@@ -8,7 +8,8 @@
  * WAV the kinds read, a picture as a PNG or JPEG) and the node's input names
  * them; a ComfyUI workflow is a node of its own, and a picture ComfyUI made is
  * its workflow with that picture made already, or just a picture when ComfyUI is
- * closed. Files dropped together are one step of undo per add-on. A zip is the
+ * closed. Sounds dropped together may be one sampler (`dropSounds.ts`). Files
+ * dropped together are one step of undo per add-on. A zip is the
  * folder it holds (`unzipped.ts`). Notes go into the song (`dropSong.ts`). A
  * patch (`dropPatch.ts`) asks once for all it needs. Plugins (`dropPlugin.ts`)
  * are installed by the desktop app, which asks in the system's own dialog.
@@ -29,6 +30,7 @@ import type { CoreGraphBinding } from './coreGraph';
 import { BLOB_MAX, blobName, sha256Hex } from './coreLive';
 import { askPromptFocus } from './corePictures';
 import { useCoreRuntime } from './coreRuntime';
+import { wavRoot } from './coreSampler';
 import { asWav, WAV_KINDS } from './coreSamples';
 import { asStill } from './coreStills';
 import { inWebCore } from './coreSwitch';
@@ -39,6 +41,7 @@ import { findPlugins } from './corePlugins';
 import { tauriBridge } from './desktopBridge';
 import { needsOf, patchesIn, placePatch, type DroppedPatch } from './dropPatch';
 import { dropInSong, OPENS_SONG } from './dropSong';
+import { nodesOfSounds, type KeptSound } from './dropSounds';
 import { cameIn, installPlugins, pluginsIn, wordsFor, type DroppedPlugin } from './dropPlugin';
 import { patchAfter } from './joins';
 import { PHOTO_KIND } from './pictureRefs';
@@ -86,6 +89,8 @@ export const dismissAsk = (id: string) => useAddonAsks.setState(({ asks }) => ({
 /** How far apart nodes made by one drop stand, top to top. */
 const STEP = 280;
 
+const SAMPLE = 'audio.sample';
+
 /** A page's engine runs nothing of the computer. */
 const opensOnDesktop = ({ addon }: Opener) => inWebCore() && addon.desktop;
 
@@ -93,6 +98,8 @@ const opensOnDesktop = ({ addon }: Opener) => inWebCore() && addon.desktop;
 interface Becomes {
     kind: string;
     set: string;
+    /** What is known of a sound, which may share a node with others ({@link nodesOfSounds}). */
+    sound?: KeptSound;
 }
 
 /** Keep a file's bytes for the input its opener names, or say why not. */
@@ -105,11 +112,13 @@ async function becomes(binding: CoreGraphBinding, file: File, into: string): Pro
     if (file.size > BLOB_MAX) return { why: 'larger than 256 MiB' };
     const raw = await file.arrayBuffer().then((buffer) => new Uint8Array(buffer), () => null);
     if (!raw) return { why: 'the file could not be read' };
-    const made = WAV_KINDS.has(kind) ? await asWav(raw, file.name) : kind === PHOTO_KIND ? await asStill(raw, file.name) : { bytes: raw, name: blobName(file.name) };
+    const made: { bytes: Uint8Array; name: string; wav?: { frames: number; rate: number } } | string = WAV_KINDS.has(kind) ? await asWav(raw, file.name) : kind === PHOTO_KIND ? await asStill(raw, file.name) : { bytes: raw, name: blobName(file.name) };
     if (typeof made === 'string') return { why: made };
     const hash = await sha256Hex(made.bytes);
     const kept = await binding.session.keepBlob(hash, made.bytes);
-    return kept.ok ? { kind, set: `${port}=blob:${hash}:${made.name}` } : { why: kept.reasons[0] ?? 'the engine did not keep it' };
+    const constant = `blob:${hash}:${made.name}`;
+    const sound = kind === SAMPLE && made.wav ? { name: file.name, constant, seconds: made.wav.frames / made.wav.rate, root: wavRoot(made.bytes) } : undefined;
+    return kept.ok ? { kind, set: `${port}=${constant}`, sound } : { why: kept.reasons[0] ?? 'the engine did not keep it' };
 }
 
 /** What opens a file here. A picture's workflow is taken in at once: only then is it known whether the picture is that or just a picture. */
@@ -127,19 +136,19 @@ function choose(ids: readonly string[], holder: string | null) {
 }
 
 /** Put nodes under one another on the canvas, joined to what plays there ({@link joinLines}), as one step of undo, and choose them. */
-async function nodes(binding: CoreGraphBinding, wanted: ReadonlyArray<{ kind: string; set?: string }>, label: string, at: Position, holder: string | null): Promise<{ ids: string[] } | { why: string }> {
+async function nodes(binding: CoreGraphBinding, wanted: ReadonlyArray<{ kind: string; set?: string; byHand?: boolean }>, label: string, at: Position, holder: string | null): Promise<{ ids: string[] } | { why: string }> {
     let ids: string[] = [];
     const result = await binding.applyEdit((model, claimed) => {
         const reserved = new Set(claimed);
         ids = [];
         let patch = model.patch;
-        return wanted.flatMap(({ kind, set }, n) => {
+        return wanted.flatMap(({ kind, set, byHand }, n) => {
             const { id, lines } = addNodeLines({ ...model, patch }, kind, { x: at.x, y: at.y + n * STEP }, new Map(), reserved);
             if (set) lines[0] += ` ${set}`;
             reserved.add(id);
             ids.push(holder ? `${holder}/${id}` : id);
             patch = patchAfter(patch, lines);
-            const joined = joinLines({ ...model, patch }, reserved, id);
+            const joined = joinLines({ ...model, patch }, reserved, id, byHand);
             patch = patchAfter(patch, joined);
             return [...lines, ...joined];
         });
@@ -151,7 +160,7 @@ async function nodes(binding: CoreGraphBinding, wanted: ReadonlyArray<{ kind: st
     return { ids };
 }
 
-/** Make a node for each file, as one step of undo, and choose them. `kinds` has the files taken in already. Returns the files not taken, with why. */
+/** Make a node for each file, or of sounds what they are together, as one step of undo, and choose them. `kinds` has the files taken in already. Returns the files not taken, with why. */
 async function place(binding: CoreGraphBinding, files: readonly File[], opener: Opener, at: Position, holder: string | null, kinds: ReadonlyMap<File, string>): Promise<NotTaken[]> {
     const failed: NotTaken[] = [];
     const taken: Array<Becomes & { file: File }> = [];
@@ -162,7 +171,8 @@ async function place(binding: CoreGraphBinding, files: readonly File[], opener: 
         else failed.push({ file, why: one.why });
     }
     if (!taken.length) return failed;
-    const made = await nodes(binding, taken, taken.length === 1 ? `Add ${taken[0]!.file.name}` : `Add ${taken.length} files`, at, holder);
+    const sounds = taken.flatMap(({ sound }) => sound ?? []);
+    const made = await nodes(binding, sounds.length === taken.length ? nodesOfSounds(sounds) : taken, taken.length === 1 ? `Add ${taken[0]!.file.name}` : `Add ${taken.length} files`, at, holder);
     if ('why' in made) return [...failed, ...taken.map(({ file }) => ({ file, why: made.why }))];
     if (opener.opens.into === OPENS_WORKFLOW) askPromptFocus(made.ids[0]!);
     return failed;
@@ -299,6 +309,9 @@ export async function dropFiles(source: DataTransfer | readonly File[], at: Posi
         group.files.push(file);
         group.rows = group.not ? 1 : key === OPENS_SONG ? 0 : group.files.length;
     }
+    // How many cards sounds become is known once they are read: they stand below the rest.
+    const sounds = byInput.get(`${SAMPLE}.sample`);
+    if (sounds) groups.push(...groups.splice(groups.indexOf(sounds), 1));
     let row = 0;
     for (const { files, rows, needs, not, place: placeAt } of groups) {
         const here = { x: at.x, y: at.y + row * STEP };

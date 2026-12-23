@@ -1,7 +1,8 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { expect, test, type Page } from '@playwright/test';
+import { writeWav } from '../src/core/coreSamples';
 import { midiBytes, track } from '../src/song/__tests__/midiBytes';
-import { activateCore, needsPageCore } from './journeys/coreSupport';
+import { activateCore, loudness, needsPageCore } from './journeys/coreSupport';
 
 /**
  * Add-ons in a page: a dropped file waits as an outline until its add-on is
@@ -26,13 +27,16 @@ const nodes = (page: Page) => page.evaluate(() => window.__ojCore!.session.patch
 const tell = (page: Page, line: string) => page.evaluate(async (said) => { await window.__ojCore!.session.request(said); }, line);
 
 /** Let a file go at a point of the canvas, or in the middle of what `on` finds. */
-async function drop(page: Page, name: string, at: { x: number; y: number }, bytes = piano, on = '.node-canvas') {
-    await page.evaluate(({ name, bytes, at, on }) => {
+const drop = (page: Page, name: string, at: { x: number; y: number }, bytes = piano, on = '.node-canvas') => dropAll(page, { [name]: bytes }, at, on);
+
+/** Let several go together, by name. */
+async function dropAll(page: Page, files: Record<string, string>, at: { x: number; y: number }, on = '.node-canvas') {
+    await page.evaluate(({ files, at, on }) => {
         const dataTransfer = new DataTransfer();
-        dataTransfer.items.add(new File([Uint8Array.from(atob(bytes), (c) => c.charCodeAt(0))], name));
+        for (const [name, bytes] of Object.entries(files)) dataTransfer.items.add(new File([Uint8Array.from(atob(bytes), (c) => c.charCodeAt(0))], name));
         const target = document.querySelector(on)!;
         for (const type of ['dragover', 'drop']) target.dispatchEvent(new DragEvent(type, { bubbles: true, cancelable: true, dataTransfer, clientX: at.x, clientY: at.y }));
-    }, { name, bytes, at, on });
+    }, { files, at, on });
 }
 
 test('a dropped file asks for its add-on once, and never again after Always', async ({ page }) => {
@@ -189,4 +193,40 @@ test('a WebP is a picture like any other, and one the browser cannot read says s
     await drop(page, 'IMG_1.HEIC', { x: 760, y: 200 }, Buffer.from('not a picture').toString('base64'));
     await expect(page.locator('.addon-ask')).toContainText('save it as a PNG or JPEG');
     expect(await nodes(page)).toBe(before);
+});
+
+/** A sound of `seconds` that dies away, from a tone and noise. */
+const hit = (seconds: number, hz: number, noise: number) =>
+    Buffer.from(writeWav([Float32Array.from({ length: seconds * 24_000 }, (_, i) => Math.exp((-6 * i) / (seconds * 24_000)) * ((1 - noise) * Math.sin((2 * Math.PI * hz * i) / 24_000) + noise * Math.sin(i * i * 12.9898)))], 24_000)).toString('base64');
+
+test('short sounds dropped together are pads to hit, and the keyboard goes on playing what it played', async ({ page }) => {
+    await activateCore(page);
+    await page.evaluate(async () => { await window.__ojCore!.session.edit(['node hands keys.in', 'node tune audio.poly', 'wire hands.notes -> tune.notes', 'node out audio.out', 'wire tune.audio -> out.audio']); });
+    await dropAll(page, { 'hat.wav': hit(0.15, 6000, 0.9), 'snare.wav': hit(0.35, 190, 0.6), 'kick.wav': hit(0.6, 55, 0.02), 'clap.wav': hit(0.3, 900, 0.8), 'bell.wav': hit(3, 880, 0) }, { x: 800, y: 160 });
+    const ask = page.locator('.addon-ask');
+    const pads = page.locator('[data-pad]');
+    await expect(ask.or(pads.first()).first()).toBeVisible();
+    if (await ask.count()) await ask.getByRole('button', { name: 'Always' }).click();
+    await expect(pads).toHaveCount(5);
+    expect(await pads.evaluateAll((all) => all.map((pad) => pad.getAttribute('aria-label')))).toEqual(['kick', 'snare', 'clap', 'hat', 'bell']);
+    expect(await page.evaluate(() => [...window.__ojCore!.session.patch.wires.keys()].filter((to) => to.startsWith('sampler')))).toEqual([]);
+
+    // Hit, it sounds, is lit and rings on after the hand is gone.
+    const card = page.locator('[data-canvas-node-root="sampler"]');
+    let last = NaN;
+    await expect.poll(async () => { const { x } = (await card.boundingBox())!; const still = x === last; last = x; return still; }, { intervals: [200] }).toBe(true);
+    const lit = () => pads.nth(4).evaluate((pad) => Number(getComputedStyle(pad).getPropertyValue('--lit')));
+    const box = (await pads.nth(4).boundingBox())!;
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await page.mouse.down();
+    await page.mouse.up();
+    expect(await lit()).toBeGreaterThan(0.2);
+    await expect.poll(() => loudness(page)).toBeGreaterThan(0.005);
+    if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT });
+    await expect.poll(lit, { timeout: 8000 }).toBe(0);
+
+    // A sound let go on a pad takes its place.
+    await drop(page, 'gong.wav', { x: box.x + box.width / 2, y: box.y + box.height / 2 }, hit(1, 220, 0), '.pads');
+    await expect(pads.nth(4)).toHaveAttribute('aria-label', 'gong');
+    await expect(pads).toHaveCount(5);
 });

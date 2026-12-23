@@ -24,6 +24,15 @@ export const rootPort = (n: number) => `root${n}`;
 /** Zone numbers, 1 to 8. */
 const ZONE_NUMBERS: readonly number[] = Array.from({ length: SAMPLER_ZONES }, (_, i) => i + 1);
 
+/** The keys of a sampler's pads: the white ones from middle C, which the top row of letters plays. */
+export const PAD_ROOTS: readonly number[] = [60, 62, 64, 65, 67, 69, 71, 72];
+
+/** The zones that are pads to hit, in the order they lie: two sounds or more, each on the key next to the last. A few samples spread over the keyboard are one instrument, and no pads. */
+export function padsOf(zones: readonly Zone[]): Zone[] {
+    const loaded = zones.filter((zone) => zone.constant).sort((a, b) => a.root - b.root || a.n - b.n);
+    return loaded.length > 1 && loaded.every((zone, i) => i === 0 || (zone.root > loaded[i - 1]!.root && zone.root - loaded[i - 1]!.root <= 2)) ? loaded : [];
+}
+
 /** The root a zone plays from when neither its input nor its file says one: middle C. */
 const DEFAULT_ROOT = 60;
 

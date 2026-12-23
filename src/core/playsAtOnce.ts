@@ -41,21 +41,21 @@ export function playsAtOnce(model: CoreModel, claimed: ReadonlySet<string>, kind
     return [[`node ${id} ${kind}`, ...[...sets].map(([port, value]) => `${port}=${value}`)].join(' '), ...cables.map(([from, to]) => `wire ${from} -> ${to}`)];
 }
 
-/** The lines that join a node of the patch, which nothing is wired to yet, to what plays there. None when nobody can say where. */
-export function joinLines(model: CoreModel, claimed: ReadonlySet<string>, id: string): string[] {
+/** The lines that join a node of the patch, which nothing is wired to yet, to what plays there; `byHand` when it is hit on its card. None when nobody can say where. */
+export function joinLines(model: CoreModel, claimed: ReadonlySet<string>, id: string, byHand?: boolean): string[] {
     let patch = model.patch;
-    return cablesFor(model, id, patch.nodes.get(id)?.kind ?? '').flatMap(([from, to]) => {
+    return cablesFor(model, id, patch.nodes.get(id)?.kind ?? '', undefined, byHand).flatMap(([from, to]) => {
         const lines = connectLines({ ...model, patch }, from, to, claimed);
         patch = patchAfter(patch, lines);
         return lines;
     });
 }
 
-function cablesFor(model: CoreModel, id: string, kind: string, beside?: string): Cable[] {
+function cablesFor(model: CoreModel, id: string, kind: string, beside?: string, byHand = PLAYED_BY_HAND.has(kind)): Cable[] {
     const spec = model.kinds.get(kind);
     if (!spec) return [];
     if (isEffect(spec)) return effectCables(model, id, spec, beside);
-    if (isInstrument(spec)) return instrumentCables(model, id, spec, beside);
+    if (isInstrument(spec)) return instrumentCables(model, id, spec, beside, byHand);
     return waits(spec) ? toSpeaker(model, id, spec) : [];
 }
 
@@ -88,12 +88,13 @@ function soundAt(model: CoreModel, beside: string | undefined): { from?: string;
     return from ? { from, to: [speaker] } : { to: [] };
 }
 
-function instrumentCables(model: CoreModel, id: string, spec: Kind, beside: string | undefined): Cable[] {
+function instrumentCables(model: CoreModel, id: string, spec: Kind, beside: string | undefined, byHand: boolean): Cable[] {
     const chosen = beside !== undefined && kindOf(model, beside)?.out.some(isNotes) ? beside : undefined;
     const keyboard = chosen ?? playerOf(model);
-    const byHand = PLAYED_BY_HAND.has(spec.id);
     const player = byHand && !chosen && keyboard !== undefined && plays(model, keyboard) ? undefined : keyboard;
-    const notes = player === undefined ? [] : joinOf(kindOf(model, player), spec, () => true).map(([output, input]): Cable => [`${player}.${output}`, `${id}.${input}`]);
+    // What is set on it already, no cable takes away: the pedal of pads is down.
+    const sets = model.patch.nodes.get(id)?.sets;
+    const notes = player === undefined ? [] : joinOf(kindOf(model, player), spec, () => true).filter(([, input]) => !sets?.has(input)).map(([output, input]): Cable => [`${player}.${output}`, `${id}.${input}`]);
     // Played by nobody, it would only seem to work.
     return notes.length || byHand ? [...notes, ...toSpeaker(model, id, spec)] : [];
 }

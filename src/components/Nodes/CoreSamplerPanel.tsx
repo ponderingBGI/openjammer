@@ -17,13 +17,15 @@
  * - **The key map** is what the old Sampler Visual answered, "which key does
  *   what": the keyboard, each key shaded by the zone it plays and each root
  *   marked by its zone's number, the keys sounding lit.
+ * - **The pads** (`drawn/SamplePads.tsx`): sounds on keys that lie side by side are hit
+ *   on the card. All else of the card is then in its fold.
  * - **The dials** are gain (`level`) and the envelope, as the old card's.
  *
  * Every change is an edit of the patch, one step of undo, as on any face.
  */
 
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type ReactNode } from 'react';
-import { Button, Callout, Hint, IconButton, IconClose, Input, Knob, List, ListRow, Menu, MenuItem, ValueScrubber, WaveformView } from '@openjammer/oj-ui';
+import { Button, Callout, Hint, IconButton, IconClose, Input, Knob, List, ListRow, Menu, MenuItem, NodeFold, ValueScrubber, WaveformView } from '@openjammer/oj-ui';
 import { HINTS } from '../../hints';
 import type { GraphNode, NodeData } from '../../engine/types';
 import { parseBlobRef } from '../../core/coreLive';
@@ -32,7 +34,7 @@ import { useCoreRuntime } from '../../core/coreRuntime';
 import { loadBlob, sampleInfoOf, sampleProblem, SOUND_ACCEPT, type SampleInfo, type SampleLoad } from '../../core/coreSamples';
 import { constantOf as libraryConstant, libraryRows, loadOnNode, syncCoreLibrary, type CoreLibraryRow } from '../../core/coreLibrary';
 import { BLOB_DRAG_TYPE, isBlobConstant } from '../../core/nodeKeys';
-import { freeZone, listedZones, rootPort, zoneForKey, zonePort, zonesOf, type Zone } from '../../core/coreSampler';
+import { freeZone, listedZones, padsOf, rootPort, zoneForKey, zonePort, zonesOf, type Zone } from '../../core/coreSampler';
 import { useHeld, notesSourceOf } from '../../core/useHeldKeys';
 import { useLibraryStore } from '../../store/libraryStore';
 import { useGraphStore } from '../../store/graphStore';
@@ -41,6 +43,7 @@ import { useCoreRelink } from '../Dialogs/coreRelinkStore';
 import { isBlackKey, noteLabel } from '../controls/noteNames';
 import { useGestureBracket } from './nodeControls';
 import { PortDial } from './PortDial';
+import { SamplePads } from './drawn/SamplePads';
 import './SamplerNode.css';
 import './CoreSamplerPanel.css';
 
@@ -441,9 +444,11 @@ export function SamplerPanel({ node, children }: { node: GraphNode; children?: R
     const freeLoad = free === null ? null : loader.loads[free];
     const addRef = useRef<HTMLInputElement>(null);
     const firstInfo = infos.get(parseBlobRef(first.constant)?.hash ?? '');
-    return <div className="core-sampler sampler-body" data-core-live-panel="audio.sampler" onMouseDown={(event) => event.stopPropagation()} onKeyDown={(event) => {
-        if (event.target instanceof HTMLButtonElement && (event.key === ' ' || event.key === 'Enter')) event.stopPropagation();
-    }}>
+    const pads = useMemo(() => padsOf(zones), [zones]);
+    const zoneOf = useCallback((key: number) => zoneForKey(zones, key, transpose), [zones, transpose]);
+    /** A cable into what is folded is seen where it ends; a sample that is missing is asked for. */
+    const inUse = Object.keys(driven).some((port) => port !== 'notes') || zones.some((zone) => missing.has(parseBlobRef(zone.constant)?.hash ?? ''));
+    const rest = <>
         <MainSlot node={node} zone={first} info={firstInfo} loader={loader} from={driven[zonePort(1)]} />
         {(first.constant || shownMore.length > 0) && <section className="core-sampler__zones" aria-label={`${node.id} zones`}>
             {shownMore.length > 0 && <List className="core-sampler__zone-list" aria-label={`${node.id} more zones`}>
@@ -490,5 +495,11 @@ export function SamplerPanel({ node, children }: { node: GraphNode; children?: R
             {DIALS.map((dial) => <Dial key={dial.port} node={node.id} dial={dial} value={typeof data[dial.port] === 'number' ? (data[dial.port] as number) : dial.fallback} from={driven[dial.port]} />)}
         </div>
         {children}
+    </>;
+    return <div className="core-sampler sampler-body" data-core-live-panel="audio.sampler" onMouseDown={(event) => event.stopPropagation()} onKeyDown={(event) => {
+        if (event.target instanceof HTMLButtonElement && (event.key === ' ' || event.key === 'Enter')) event.stopPropagation();
+    }}>
+        {pads.length > 0 && <SamplePads node={node.id} zones={pads} infos={infos} transpose={transpose} from={driven.notes} zoneOf={zoneOf} carries={carries} onSound={(n, event) => loader.take(n, dropped(event))} />}
+        {pads.length > 0 ? <NodeFold shown={inUse}><div className="sampler-body">{rest}</div></NodeFold> : rest}
     </div>;
 }
