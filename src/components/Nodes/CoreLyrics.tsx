@@ -9,7 +9,6 @@ import { Hint, Textarea } from '@openjammer/oj-ui';
 import type { GraphNode, NodeData } from '../../engine/types';
 import { CORE_DRIVEN_KEY } from '../../core/nodeKeys';
 import { unquoteText } from '../../core/protocol';
-import { sungLine } from '../../core/sungLine';
 import { useCoreValue } from '../../core/useCoreValue';
 import { HINTS } from '../../hints';
 import { useScrollCapture } from '../../hooks/useScrollCapture';
@@ -30,19 +29,18 @@ export function LyricsPanel({ node }: { node: GraphNode }) {
         setHeld(value);
         setDraft(value);
     }
-    const words = unquoteText(useCoreValue(`${node.id}.line`) ?? '');
-    const [sung, setSung] = useState({ words: '', lyrics: '', line: -1 });
-    if (sung.words !== words || sung.lyrics !== value) setSung({ words, lyrics: value, line: sungLine(value, words, sung.lyrics === value ? sung.line : -1) });
+    /** The line that is sung, counted from 0; -1 while none is. */
+    const sung = Number(useCoreValue(`${node.id}.row`) ?? 0) - 1;
 
     const field = useRef<HTMLTextAreaElement>(null);
     const under = useRef<HTMLDivElement>(null);
     const writes = useRef(false);
     useEffect(() => {
-        const line = under.current?.children[sung.line] as HTMLElement | undefined;
+        const line = under.current?.children[sung] as HTMLElement | undefined;
         if (!line || !field.current || writes.current) return;
         const still = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
         field.current.scrollTo({ top: line.offsetTop - (field.current.clientHeight - line.offsetHeight) / 2, behavior: still ? 'auto' : 'smooth' });
-    }, [sung.line]);
+    }, [sung]);
     // The wheel moves the sheet, not the canvas under it.
     const { ref: wheel } = useScrollCapture<HTMLDivElement>({ capture: false });
     const socket = useSocket('lyrics');
@@ -51,7 +49,7 @@ export function LyricsPanel({ node }: { node: GraphNode }) {
         {socket}
         <div ref={wheel} className="core-lyrics__sheet">
             <div ref={under} className="core-lyrics__under" aria-hidden="true">
-                {draft.split('\n').map((line, n) => <div key={n} data-sung={(n === sung.line && draft === value) || undefined}>{line || ' '}</div>)}
+                {draft.split('\n').map((line, n) => <div key={n} data-sung={(n === sung && draft === value) || undefined}>{line || ' '}</div>)}
             </div>
             <Hint {...HINTS.lyrics}>
                 <Textarea

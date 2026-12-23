@@ -397,9 +397,12 @@ fn a_page_keeps_running_through_a_kind_that_fails_and_through_edits() {
     assert!(loud(&first) > 0.01, "{first:?}");
     assert_eq!(page.say("told"), "ok");
 
-    // An edit is taken in at the next block.
+    // An edit is taken in at the next block, where the sound goes on from the
+    // last sample without a step and is the new one 10 ms later.
     assert_eq!(page.say("set amp.gain 0"), "undo set amp.gain 0.5\nok");
-    assert_eq!(loud(&page.run(64)), 0.0);
+    let faded: Vec<f32> = (0..9).flat_map(|_| page.run(64)).collect();
+    assert!((faded[0] - first[63]).abs() < 0.05, "{faded:?}");
+    assert_eq!(loud(&faded[481..]), 0.0);
     assert_eq!(page.say("set amp.gain 0.5"), "undo set amp.gain 0\nok");
     assert!(loud(&page.run(64)) > 0.01);
 
@@ -424,7 +427,8 @@ fn a_page_keeps_running_through_a_kind_that_fails_and_through_edits() {
     assert!(loud(&filtered) < 0.05, "{filtered:?}");
     assert_eq!(page.say("told"), "ok");
     assert_eq!(page.say("unset lp.cutoff"), "undo set lp.cutoff 20\nok");
-    page.run(64);
+    // Until the sound from before the edit has died away.
+    (0..9).for_each(|_| drop(page.run(64)));
 
     // A kind that fails while it runs is silenced for good, and said so.
     page.breaks = Some(1);
@@ -444,6 +448,41 @@ fn a_page_keeps_running_through_a_kind_that_fails_and_through_edits() {
     page.run(64);
     assert!(loud(&page.run(64)) > 0.01);
     assert_eq!(page.say("told"), "ok");
+}
+
+#[test]
+fn what_a_page_plays_goes_on_when_it_is_put_into_a_group_and_taken_out_of_it() {
+    let library = oj::kinds::Library::discover(&oj::kinds::roots(None, &[]));
+    let patch =
+        "node osc audio.saw freq=110\nnode lp audio.lowpass cutoff=500\nnode out audio.out\n\
+                 wire osc.audio -> lp.audio\nwire lp.audio -> out.audio";
+    let mut pages = [(); 2].map(|()| page_with_kinds(&library));
+    for page in &mut pages {
+        assert_eq!(page.say(&format!("load\n{patch}")), "ok");
+        assert_eq!(page.say("run 48000"), "ok");
+    }
+    let [left, changed] = &mut pages;
+    let mut same = |changed: &mut Page, what: &str| {
+        for block in 0..40 {
+            let (want, got) = (left.run(oj::BLOCK), changed.run(oj::BLOCK));
+            assert_eq!(got, want, "block {block} after {what}");
+        }
+    };
+    same(changed, "the start");
+    let undo = changed.say("group group.1 g osc lp");
+    same(changed, "the group");
+    // Taken back as the app does it: its lines as one edit.
+    assert_eq!(changed.say("hold"), "ok");
+    for line in undo.lines().filter_map(|line| line.strip_prefix("undo ")) {
+        let said = changed.say(line);
+        assert!(said.ends_with("ok"), "{line}: {said}");
+    }
+    assert_eq!(changed.say("go"), "ok");
+    same(changed, "undo");
+    assert!(changed.say("group group.1 g osc lp").ends_with("ok"));
+    same(changed, "redo");
+    assert!(changed.say("ungroup g").ends_with("ok"));
+    same(changed, "taking the group apart");
 }
 
 #[test]
