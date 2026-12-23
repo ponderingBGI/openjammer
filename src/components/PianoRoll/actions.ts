@@ -1,7 +1,7 @@
 import { announce } from '../../a11y/announce';
 import { InstrumentLoader } from '../../audio/instrumentCatalog';
 import { chosenClips, stepBehind } from '../../song/editingActions';
-import { copyNotes, eraseNotes, noteDragFloor, quantizeNotes, splitNotes } from '../../song/ops';
+import { copyNotes, drawNotes, eraseNotes, noteDragFloor, placeNotes, quantizeNotes, splitNotes } from '../../song/ops';
 import { heardOf, roundsOf, tickInSource } from '../../song/rounds';
 import { timebase } from '../../song/time';
 import type { Arrangement, ArrangementClip, ArrangementNote, ArrangementTrack } from '../../song/types';
@@ -9,6 +9,7 @@ import type { OpResult } from '../../song/ops';
 import { songTransportAudition, useArrangementStore } from '../../store/arrangementStore';
 import { gridTicks, useEditingContextStore } from '../../store/editingContextStore';
 import { useTrackLaneViewStore } from '../../store/trackLaneViewStore';
+import { findKey, invertChord, nextChord, readKey, type Key } from '../../music/key';
 import { shouldAutoDetectDrums } from './geometry';
 
 /** Whether a clip's rows are those of a kit: its instrument, its names and its notes tell. */
@@ -21,6 +22,22 @@ export function playsDrums(arrangement: Arrangement, track: ArrangementTrack, no
         instrumentId,
         ppq: arrangement.ppq,
     });
+}
+
+let found: { sources: Arrangement['sources']; key: Key | null } | null = null;
+
+/** The key the song is set to, else the one its notes are in. `null` while there are too few of them to say. */
+export function songKey(arrangement: Arrangement): Key | null {
+    const set = readKey(arrangement.key);
+    if (set) return set;
+    if (!found || found.sources !== arrangement.sources) {
+        const heard = new Set(arrangement.tracks.flatMap((track) => track.clips.flatMap((clip) => {
+            const source = arrangement.sources?.[clip.sourceId];
+            return source?.kind === 'midi' && !playsDrums(arrangement, track, source.notes) ? [source] : [];
+        })));
+        found = { sources: arrangement.sources, key: findKey([...heard].flatMap((source) => source.notes), found?.key) };
+    }
+    return found.key;
 }
 
 /** The clip one is inside of, with what it is made of. */
@@ -68,6 +85,7 @@ export function notesInHand() {
         ...here,
         notes,
         noteIds: notes.map((note) => note.id),
+        drums: here.look?.drums ?? playsDrums(here.arrangement, here.track, here.source.notes),
         ...gridOf(here.arrangement, here.clip),
     };
 }
@@ -104,6 +122,56 @@ export function removeNotes(noteIds: readonly string[]): void {
     apply(eraseNotes(arrangement, { noteIds }).verbs);
     useEditingContextStore.getState().setSelection('arrangement', { noteIds: [] });
     announce(noteIds.length === 1 ? 'Note erased.' : `${noteIds.length} notes erased.`);
+}
+
+/** What a song too young to have a key takes its chords from. */
+const NO_KEY: Key = { root: 0, mode: 'major' };
+
+/** The chosen notes that are struck together, the earliest first. Played by hand, they are a little apart. */
+function struckTogether({ notes, arrangement }: NotesInHand): (ArrangementNote & { id: string })[][] {
+    const near = (arrangement.ppq ?? 960) / 16;
+    const chords: (ArrangementNote & { id: string })[][] = [];
+    for (const note of [...notes].sort((a, b) => a.tick - b.tick)) {
+        const last = chords.at(-1);
+        if (last && note.tick - last[0]!.tick <= near) last.push(note);
+        else chords.push([note]);
+    }
+    return chords;
+}
+
+/** On each chosen note a chord of the song's key: a triad, then the seventh, the ninth, and the one note again. */
+export function buildChords(): void {
+    const hand = notesInHand();
+    if (!hand?.notes.length || hand.drums) return;
+    const key = songKey(hand.arrangement) ?? NO_KEY;
+    const { mintId, apply } = useArrangementStore.getState();
+    const gone: string[] = [];
+    const more: { tick: number; durTick: number; pitch: number; vel?: number }[] = [];
+    for (const held of struckTogether(hand)) {
+        const next = nextChord(held.map((note) => note.pitch), key);
+        if (!next) continue;
+        const [root] = [...held].sort((a, b) => a.pitch - b.pitch);
+        gone.push(...held.filter((note) => !next.includes(note.pitch)).map((note) => note.id));
+        for (const pitch of next) if (!held.some((note) => note.pitch === pitch)) more.push({ tick: root!.tick, durTick: root!.durTick, pitch, vel: root!.vel });
+    }
+    const drawn = drawNotes(hand.arrangement, hand.clip.id!, more, mintId);
+    const verbs = [...eraseNotes(hand.arrangement, { noteIds: gone }).verbs, ...drawn.verbs];
+    if (!verbs.length) return;
+    apply(verbs);
+    useEditingContextStore.getState().setSelection('arrangement', { noteIds: [...hand.noteIds.filter((id) => !gone.includes(id)), ...(drawn.selectedNoteIds ?? [])] });
+    announce('Chord changed.');
+}
+
+/** The lowest note of each chosen chord goes on top; once round, the chord is where it was. */
+export function invertChords(): void {
+    const hand = notesInHand();
+    if (!hand || hand.drums) return;
+    const key = songKey(hand.arrangement) ?? NO_KEY;
+    const to = new Map(struckTogether(hand).flatMap((held) => {
+        const pitches = invertChord(held.map((note) => note.pitch), key);
+        return held.flatMap((note) => (pitches.has(note.pitch) ? [[note.id, pitches.get(note.pitch)!] as const] : []));
+    }));
+    if (to.size) useArrangementStore.getState().apply(placeNotes(hand.arrangement, to).verbs);
 }
 
 /** Whether a cut at a tick of the song leaves something of a note on both sides that a hand can take. */

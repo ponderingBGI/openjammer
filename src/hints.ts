@@ -68,6 +68,10 @@ export const HINTS = {
     laneDisarm: { hint: 'No longer record into it' },
     laneAutomation: { hint: 'Automation', explain: 'A line below the track, for its level or another dial to follow through the song.' },
     notesOnGrid: { hint: 'Onto the grid' },
+    notesChord: { hint: 'A chord on it', explain: 'Again for a seventh, a ninth, and the one note. Shift turns it over.' },
+    songKey: { hint: 'The song’s key', explain: 'Found from its notes until you set it.' },
+    stayInKey: { hint: 'Only notes of the key' },
+    findKey: { hint: 'Find it from the notes' },
 
     // ── Nodes and library ───────────────────────────────────────────────────
     bundleHandle: { hint: 'Wire them all', explain: 'Drag onto a node: each goes to the input of its name, or to the next free one that takes it.' },

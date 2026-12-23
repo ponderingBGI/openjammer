@@ -1,13 +1,13 @@
 /** What a hand can do to the notes that are chosen, in the ring of tools: the ways are those of a clip (`Arrangement/clipTools.tsx`). */
 
-import { IconBin, IconDuplicate, IconOnGrid, IconScissors } from '@openjammer/oj-ui';
+import { IconBin, IconChord, IconDuplicate, IconOnGrid, IconScissors } from '@openjammer/oj-ui';
 import { HINTS } from '../../hints';
 import { tickInSource } from '../../song/rounds';
 import { useEditingContextStore } from '../../store/editingContextStore';
 import { keysOf } from '../../store/keybindingsStore';
 import type { RingTool } from '../Ring/ToolRing';
 import { wouldBe } from '../Ring/wouldBe';
-import { cutsNote, duplicateNotes, noteDuplicateStep, notesInHand, quantizeChosenNotes, quantizedNotes, removeNotes, splitChosenNotes } from './actions';
+import { buildChords, cutsNote, duplicateNotes, noteDuplicateStep, notesInHand, quantizeChosenNotes, quantizedNotes, removeNotes, splitChosenNotes } from './actions';
 
 /** The tools for the chosen notes. `ticks`: where in the song the hand is, the best place for a cut first. */
 export function noteTools(ticks: readonly number[]): RingTool[] {
@@ -23,6 +23,7 @@ export function noteTools(ticks: readonly number[]): RingTool[] {
     const off = new Map(quantizedNotes(hand).verbs.flatMap((verb) => (verb.kind === 'editNote' && verb.patch.tick !== undefined && start.has(verb.noteId) ? [[verb.noteId, verb.patch.tick - start.get(verb.noteId)!]] : [])));
 
     const tools: (RingTool | false)[] = [
+        !hand.drums && { id: 'chord', way: 45, icon: <IconChord />, hint: { ...HINTS.notesChord, keys: keysOf('pianoroll.chord') }, run: buildChords },
         { id: 'duplicate', way: 90, icon: <IconDuplicate />, hint: { ...HINTS.cardDuplicate, keys: keysOf('pianoroll.duplicate') }, run: duplicateNotes, show: () => wouldBe('duplicate', elements(hand.noteIds), () => noteDuplicateStep(hand) * pxPerTick) },
         off.size > 0 && { id: 'grid', way: 135, icon: <IconOnGrid />, hint: { ...HINTS.notesOnGrid, keys: keysOf('pianoroll.quantize') }, run: quantizeChosenNotes, show: () => wouldBe('grid', elements([...off.keys()]), (element) => off.get(element.dataset.noteId!)! * pxPerTick) },
         { id: 'remove', way: 180, icon: <IconBin />, hint: { ...HINTS.cardRemove, keys: keysOf('pianoroll.delete') }, run: () => removeNotes(hand.noteIds), show: () => wouldBe('remove', elements(hand.noteIds)) },

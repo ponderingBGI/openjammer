@@ -41,8 +41,11 @@
 /* ── The notes ─────────────────────────────────────────────────────────── */
 .piano-roll__field { position: absolute; right: 0; left: 0; overflow: hidden; touch-action: none; }
 .piano-roll__row { position: absolute; right: 0; left: 0; opacity: var(--open); pointer-events: none; }
-.piano-roll__row.is-black { background: color-mix(in oklab, var(--timeline-lane-alt-bg) 70%, transparent); }
-.piano-roll__row.is-c { border-bottom: 1px solid var(--border-subtle); }
+.piano-roll__row.is-out { background: color-mix(in oklab, var(--timeline-lane-alt-bg) 70%, transparent); }
+.piano-roll__row.is-root { border-bottom: 1px solid var(--border-subtle); }
+
+/* What the other tracks play, behind the notes of this one. */
+.piano-roll__ghosts { position: absolute; z-index: 1; inset: 0; width: 100%; height: 100%; opacity: calc(var(--open) * .26); pointer-events: none; }
 
 .piano-roll-note {
     position: absolute;
@@ -114,3 +117,26 @@
 @media (prefers-reduced-motion: reduce) {
     .piano-roll-note { transition: none; }
 }
+
+/* ── The song's key, beside the clip's name ────────────────────────────── */
+.piano-roll__name .piano-roll__key { width: auto; padding: 0 6px; border-radius: var(--radius-pill); font: 500 var(--text-xs)/16px var(--font-sans); }
+.piano-roll__name .piano-roll__key.is-set { color: var(--text-primary); }
+.piano-roll__name .piano-roll__key.is-kept { background: color-mix(in oklab, var(--track-tint) 38%, transparent); color: var(--text-primary); }
+.key-panel { position: fixed; z-index: var(--z-popover); }
+.key-panel__body { display: grid; gap: 10px; width: 264px; padding: 10px; }
+.key-panel__keys { position: relative; height: 64px; }
+.key-panel__keys > button { position: absolute; box-sizing: border-box; padding: 0; border: 1px solid var(--oj-piano-black); cursor: pointer; }
+.key-panel__keys > .is-white { top: 0; bottom: 0; width: calc(100% / 7); border-radius: 0 0 4px 4px; background: var(--oj-piano-white); }
+.key-panel__keys > .is-black { z-index: 1; top: 0; width: 9%; height: 60%; border-radius: 0 0 3px 3px; background: var(--oj-piano-black); transform: translateX(-50%); }
+/* The keys of the scale are tinted, and its root is chosen. */
+.key-panel__keys > .is-in { background: color-mix(in oklab, var(--accent-primary) 38%, var(--oj-piano-white)); }
+.key-panel__keys > .is-black.is-in { background: color-mix(in oklab, var(--accent-primary) 45%, var(--oj-piano-black)); }
+.key-panel__keys > button[aria-checked="true"] { background: var(--accent-primary); }
+.key-panel__modes { display: grid; grid-template-columns: 1fr 1fr; gap: 2px; }
+.key-panel__modes > button,
+.key-panel__foot > button { padding: 0 8px; border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--text-secondary); font: 500 var(--text-sm)/26px var(--font-sans); text-align: left; white-space: nowrap; cursor: pointer; }
+.key-panel__modes > button:hover,
+.key-panel__foot > button:hover { background: var(--bg-tertiary); color: var(--text-primary); }
+.key-panel__modes > button[aria-checked="true"] { background: color-mix(in oklab, var(--accent-primary) 18%, transparent); color: var(--text-primary); }
+.key-panel__foot { display: flex; align-items: center; justify-content: space-between; }
+.key-panel button:focus-visible { z-index: 2; outline: none; box-shadow: var(--focus-ring); }

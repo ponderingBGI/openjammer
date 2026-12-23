@@ -70,7 +70,8 @@ pub const MAX_TICK: f64 = 16_777_216.0;
 pub const SONG_KINDS: [&str; 8] = [
     "kind song
 in ppq value default=960 min=1 max=100000
-in name value text",
+in name value text
+in key value text",
     "kind track
 in name value text
 in colour value colour default=0,0,0,0

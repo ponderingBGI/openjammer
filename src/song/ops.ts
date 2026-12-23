@@ -587,8 +587,25 @@ function placeInLoop(arrangement: Arrangement, sourceId: string): ((tick: number
     return (tick) => start + wrap(tick - start, loop.round!);
 }
 
+/** How far notes go up or down: all by as much, or each to where a rule puts it (a step of the key). */
+type PitchMove = number | ((pitch: number) => number);
+
+/** The move for each of these notes. By a number they keep their distances, so none leaves what a note can be. */
+function pitchMove(found: readonly LocatedNote[], by: PitchMove): (pitch: number) => number {
+    if (typeof by === 'function') return by;
+    const pitches = found.map(({ note }) => note.pitch);
+    const delta = Math.max(-Math.min(...pitches), Math.min(by, 127 - Math.max(...pitches)));
+    return (pitch) => pitch + delta;
+}
+
+/** Each of these notes on a pitch of its own. */
+export function placeNotes(arrangement: Arrangement, pitches: ReadonlyMap<string, number>): OpResult {
+    const verbs = [...pitches].flatMap(([noteId, pitch]): Verb[] => (findNote(arrangement, noteId) ? [{ kind: 'editNote', noteId, patch: { pitch } }] : []));
+    return { verbs: takePlace(arrangement, verbs) };
+}
+
 /** BC-31. A shared clamped delta preserves the selection's relative geometry. */
-export function moveNotes(arrangement: Arrangement, noteIds: readonly string[], deltaTick = 0, deltaPitch = 0): OpResult {
+export function moveNotes(arrangement: Arrangement, noteIds: readonly string[], deltaTick = 0, deltaPitch: PitchMove = 0): OpResult {
     const found = noteIds.map((id) => findNote(arrangement, id)).filter((item): item is LocatedNote => Boolean(item));
     if (!found.length) return { verbs: [], skipped: [...noteIds] };
     const places = new Map(found.map(({ sourceId }) => [sourceId, placeInLoop(arrangement, sourceId)]));
@@ -598,10 +615,10 @@ export function moveNotes(arrangement: Arrangement, noteIds: readonly string[], 
         return starts.length ? Math.min(...starts) : 0;
     });
     const tickDelta = Math.max(deltaTick, ...found.map(({ note }, index) => sourceStarts[index]! - note.tick));
-    const pitchDelta = Math.max(-Math.min(...found.map(({ note }) => note.pitch)), Math.min(deltaPitch, 127 - Math.max(...found.map(({ note }) => note.pitch))));
+    const pitchOf = pitchMove(found, deltaPitch);
     const verbs: Verb[] = found.map(({ sourceId, note }) => {
         const tick = note.tick + tickDelta;
-        return { kind: 'editNote', noteId: note.id!, patch: { tick: places.get(sourceId)?.(tick) ?? tick, pitch: note.pitch + pitchDelta } };
+        return { kind: 'editNote', noteId: note.id!, patch: { tick: places.get(sourceId)?.(tick) ?? tick, pitch: pitchOf(note.pitch) } };
     });
     for (const sourceId of new Set(found.map((item) => item.sourceId))) {
         const sourceNotes = found.filter((item) => item.sourceId === sourceId);
@@ -619,19 +636,19 @@ export function copyNotes(
     arrangement: Arrangement,
     noteIds: readonly string[],
     deltaTick: number,
-    deltaPitch: number,
+    deltaPitch: PitchMove,
     mintId: (prefix: string) => string,
 ): OpResult {
     const found = noteIds.map((id) => findNote(arrangement, id)).filter((item): item is LocatedNote => Boolean(item));
     if (!found.length) return { verbs: [], skipped: [...noteIds] };
     const places = new Map(found.map(({ sourceId }) => [sourceId, placeInLoop(arrangement, sourceId)]));
     const tickDelta = Math.max(deltaTick, ...found.map(({ sourceId, note }) => (places.get(sourceId) ? Number.NEGATIVE_INFINITY : -note.tick)));
-    const pitchDelta = Math.max(-Math.min(...found.map(({ note }) => note.pitch)), Math.min(deltaPitch, 127 - Math.max(...found.map(({ note }) => note.pitch))));
+    const pitchOf = pitchMove(found, deltaPitch);
     const selectedNoteIds: string[] = [];
     const perSourceCount = new Map<string, number>();
     const verbs = found.map(({ sourceId, source, note }): Verb => {
         const tick = note.tick + tickDelta;
-        const copy = { ...note, id: mintId('note'), tick: places.get(sourceId)?.(tick) ?? tick, pitch: note.pitch + pitchDelta };
+        const copy = { ...note, id: mintId('note'), tick: places.get(sourceId)?.(tick) ?? tick, pitch: pitchOf(note.pitch) };
         selectedNoteIds.push(copy.id!);
         const index = source.notes.length + (perSourceCount.get(sourceId) ?? 0);
         perSourceCount.set(sourceId, (perSourceCount.get(sourceId) ?? 0) + 1);

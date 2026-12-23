@@ -344,6 +344,16 @@ describe('the song on the core', () => {
         expect(songOps(had, want)).toEqual(['set bass_1.name "B"']);
     });
 
+    it('keeps the key a song is set to, and says nothing of one that is not', () => {
+        const plain = songFromArrangement(SONG);
+        expect(plain.nodes.get('song')!.sets.has('key')).toBe(false);
+        expect(arrangementFromSong(plain, { patch: PATCH }).key).toBeUndefined();
+        const set = songFromArrangement({ ...SONG, key: 'E♭ minor' });
+        expect(songOps(plain, set)).toEqual(['set song.key "E♭ minor"']);
+        expect(songOps(set, plain)).toEqual(['unset song.key']);
+        expect(arrangementFromSong(set, { patch: PATCH }).key).toBe('E♭ minor');
+    });
+
     it('keeps the song node apart from a node of the arrangement called song', () => {
         const named: Arrangement = { ...SONG, tracks: [{ id: 'song', ref: 'song', clips: [] }] };
         const song = songFromArrangement(named);

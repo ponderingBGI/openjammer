@@ -216,6 +216,16 @@ export function IconAsk(props: IconProps) {
 }
 
 /** Onto the grid: to the line. */
+/** One note becomes a chord: three, one over the other. */
+export function IconChord(props: IconProps) {
+    return (
+        <Icon {...props}>
+            <path d="M5 6h14" />
+            <path d="M5 12h14" />
+            <path d="M5 18h14" />
+        </Icon>
+    );
+}
 export function IconOnGrid(props: IconProps) {
     return (
         <Icon {...props}>

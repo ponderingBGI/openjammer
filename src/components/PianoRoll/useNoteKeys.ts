@@ -17,6 +17,9 @@ export interface NoteEdits {
     velocity: (by: number) => void;
     lengthen: (by: number) => void;
     quantize: () => void;
+    chord: () => void;
+    invert: () => void;
+    ghosts: () => void;
     /** Step entry: a note `semitone` above the octave's C, nothing for a square, or a square back. */
     step: (semitone: number) => void;
     rest: (by: number) => void;
@@ -44,6 +47,9 @@ const EDITS: Record<string, (edits: NoteEdits) => void> = {
     resizeShorter: (edits) => edits.lengthen(-1),
     resizeLonger: (edits) => edits.lengthen(1),
     quantize: (edits) => edits.quantize(),
+    chord: (edits) => edits.chord(),
+    invert: (edits) => edits.invert(),
+    ghosts: (edits) => edits.ghosts(),
     escape: (edits) => edits.escape(),
 };
 

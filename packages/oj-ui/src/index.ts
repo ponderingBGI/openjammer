@@ -126,6 +126,7 @@ export {
     IconRecord,
     IconEraser,
     IconMagnetOff,
+    IconChord,
     IconOnGrid,
     IconPencil,
     IconRipple,
