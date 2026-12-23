@@ -123,8 +123,6 @@ const NOT_TEXT: ReadonlyMap<string, string> = new Map([
 const KNOWN_FLOOR_DEBT: ReadonlyMap<string, readonly string[]> = new Map([
     ['src/components/AppErrorBoundary.css', ['.app-error-msg']],
     ['src/components/BundlePortGroup.css', ['.bundle-expand-button', '.bundle-channel-row']],
-    ['src/components/Clips/AudioClipVisual.css', ['.audio-clip-name']],
-    ['src/components/Clips/ClipDragLayer.css', ['.clip-drag-hint']],
     ['src/components/CommandBar/CommandBar.css', [
         '.command-bar-item__hint', '.command-bar-footer', '.command-bar-ask', '.command-bar-md table',
         '.command-bar-chip', '.command-bar-ai-runtime, .command-bar-ai-notice', '.command-bar-ai-slash-desc',

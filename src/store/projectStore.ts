@@ -18,9 +18,7 @@ import {
   verifyPermission,
   isFileSystemAccessSupported,
 } from '../utils/fileSystemAccess';
-import { useLibraryStore } from './libraryStore';
 import { useGraphStore } from './graphStore';
-import { useAudioClipStore, clearClipBufferCache } from './audioClipStore';
 import { useArrangementStore } from './arrangementStore';
 import { arrangementForExport } from '../song/project';
 import type { Arrangement } from '../song/types';
@@ -580,10 +578,6 @@ export const useProjectStore = create<ProjectState>()(
             recentProjects: updated,
           });
 
-          // Auto-connect library (non-blocking, errors don't affect project creation)
-          useLibraryStore.getState().addProjectLibrary(handle, projectName)
-            .catch(err => console.warn('[Project] Failed to connect library:', err));
-
           return handle;
         } catch (err) {
           const message = err instanceof Error ? err.message : 'Failed to create project';
@@ -641,10 +635,6 @@ export const useProjectStore = create<ProjectState>()(
             isLoading: false,
             recentProjects: updated,
           });
-
-          // Auto-connect sample library (non-blocking, errors don't affect project opening)
-          useLibraryStore.getState().addProjectLibrary(handle, manifest.name)
-            .catch(err => console.warn('[Project] Failed to connect sample library:', err));
 
           return { handle, manifest };
         } catch (err) {
@@ -706,10 +696,6 @@ export const useProjectStore = create<ProjectState>()(
             isLoading: false,
             recentProjects: updated,
           });
-
-          // Auto-connect sample library (non-blocking, errors don't affect project opening)
-          useLibraryStore.getState().addProjectLibrary(handle, manifest.name)
-            .catch(err => console.warn('[Project] Failed to connect sample library:', err));
 
           return { handle, manifest };
         } catch (err) {
@@ -785,26 +771,13 @@ export const useProjectStore = create<ProjectState>()(
       // Close Project
       // ========================================
       closeProject: () => {
-        const { name } = get();
-
-        // Disconnect library
-        if (name) {
-          useLibraryStore.getState().removeProjectLibrary(name);
-        }
-
         // Clear graph state to prevent stale data in the next project
         const graphStore = useGraphStore.getState();
         graphStore.clearGraph();
         graphStore.clearSelection();
 
-        // Clear audio clip state
-        useAudioClipStore.getState().clearAllClips();
-
         // Clear the timeline so a closed project never leaks its song into the next.
         useArrangementStore.getState().setArrangement(null);
-
-        // Clear clip buffer cache to free memory
-        clearClipBufferCache();
 
         set({
           name: null,
@@ -910,23 +883,6 @@ export async function ensureProjectStoreInitialized(): Promise<void> {
 
     // Load recent projects
     await state.loadRecentProjects();
-
-    // If a project was open, reconnect the sample library
-    if (state.name && state.handleKey) {
-      try {
-        const handle = await restoreHandle(state.handleKey);
-        if (handle) {
-          const hasPermission = await verifyPermission(handle, false);
-          if (hasPermission) {
-            // Reconnect library silently (non-blocking)
-            useLibraryStore.getState().addProjectLibrary(handle, state.name)
-              .catch(err => console.warn('[Project] Failed to reconnect library:', err));
-          }
-        }
-      } catch (err) {
-        console.warn('Failed to reconnect project sample library:', err);
-      }
-    }
   })();
 
   return initializationPromise;

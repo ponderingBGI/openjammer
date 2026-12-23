@@ -5,7 +5,7 @@ import { useArrangementStore } from '../../store/arrangementStore';
 import { useEditingContextStore } from '../../store/editingContextStore';
 import { timebase } from '../../song/time';
 import { useTrackLaneViewStore } from '../../store/trackLaneViewStore';
-import { usePluginFaultCards } from '../../store/pluginFaultStore';
+import { useCoreLive } from '../../core/coreLiveStore';
 
 /**
  * A failure in the utility cluster.
@@ -71,7 +71,7 @@ export function SkyBand({ fieldWidth }: { fieldWidth: number }) {
     const pxPerTick = useEditingContextStore((state) => state.viewports.arrangement.pxPerTick);
     const editMode = useEditingContextStore((state) => state.editMode);
     const mixerOpen = useTrackLaneViewStore((state) => state.mixerOpen);
-    const faults = usePluginFaultCards();
+    const stopped = useCoreLive((state) => Object.values(state.plugins).filter((plugin) => plugin.state === 'stopped').length);
     /*
      * THE RECORDING LIVE REGION — empty at rest (HA-20).
      *
@@ -121,7 +121,7 @@ export function SkyBand({ fieldWidth }: { fieldWidth: number }) {
             </div>
             <div className="arrangement-sky__gap" aria-hidden="true" />
             <div className="arrangement-sky__utility">
-                {faults.length > 0 && <Alert tone="warning">{`${faults.length} plugin benched`}</Alert>}
+                {stopped > 0 && <Alert tone="warning">{`${stopped} ${stopped === 1 ? 'plugin' : 'plugins'} stopped`}</Alert>}
                 {transportError && <Alert tone="warning">{transportError}</Alert>}
                 {recordError && <Alert tone="danger">{recordError}</Alert>}
                 <div className="arrangement-edit-mode" role="group" aria-label="Edit mode">
