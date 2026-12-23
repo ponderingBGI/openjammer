@@ -161,7 +161,8 @@ describe('CoreFace', () => {
     it('edits a colour input with a colour well, keeping its alpha', () => {
         face('plasma');
         const low = screen.getByLabelText('plasma low') as HTMLInputElement;
-        expect(low.value).toBe('#000033');
+        // 0.2 of full light, as a screen shows it.
+        expect(low.value).toBe('#00007c');
         fireEvent.change(low, { target: { value: '#ff0000' } });
         expect(updateNodeData).toHaveBeenCalledWith('plasma', { low: [1, 0, 0, 1] });
     });

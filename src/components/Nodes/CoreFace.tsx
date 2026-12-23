@@ -30,6 +30,7 @@ import { CORE_DRIVEN_KEY, isBytesInput, isColourInput, isNumberInput, isTextInpu
 import { parseBlobRef } from '../../core/coreLive';
 import { useCoreLive } from '../../core/coreLiveStore';
 import { loadBlob, WAV_KINDS, type SampleLoad } from '../../core/coreSamples';
+import { colourOfHex, cssOfColour, hexOfColour } from '../../core/colourLight';
 import { portWords, splitRef, type Kind, type KindPort } from '../../core/protocol';
 import { useCoreRuntime } from '../../core/coreRuntime';
 import { readout } from '../../core/readout';
@@ -63,7 +64,11 @@ const FedRow = memo(function FedRow({ nodeId, port, from }: { nodeId: string; po
     return <div className="core-face__row" data-driven-input={port.name}>
         {socket}
         <span className="core-face__name">{port.name}</span>
-        <Hint hint={shown || `From ${from}`}><output className="core-face__file" aria-label={`${nodeId} ${port.name} now`}>{shown}</output></Hint>
+        <Hint hint={shown || `From ${from}`}>
+            {port.type === 'colour'
+                ? <output className="core-face__colour core-face__colour--fed" style={{ background: cssOfColour(value) }} aria-label={`${nodeId} ${port.name} now ${shown}`} />
+                : <output className="core-face__file" aria-label={`${nodeId} ${port.name} now`}>{shown}</output>}
+        </Hint>
     </div>;
 });
 
@@ -123,12 +128,9 @@ export function ChoiceRow({ node, port, value, words }: { node: GraphNode; port:
     </label>;
 }
 
-const hex = (n: number) => Math.round(Math.min(1, Math.max(0, n)) * 255).toString(16).padStart(2, '0');
-
 function ColourRow({ node, port, value }: { node: GraphNode; port: KindPort; value: [number, number, number, number] }) {
     const updateNodeData = useGraphStore((state) => state.updateNodeData);
     const socket = useSocket(port.name);
-    const [r, g, b, a] = value;
     return <label className="core-face__row">
         {socket}
         <span className="core-face__name">{port.name}</span>
@@ -136,14 +138,10 @@ function ColourRow({ node, port, value }: { node: GraphNode; port: KindPort; val
             type="color"
             className="core-face__colour"
             aria-label={`${node.id} ${port.name}`}
-            value={`#${hex(r)}${hex(g)}${hex(b)}`}
+            value={hexOfColour(value)}
             onMouseDown={(event) => event.stopPropagation()}
-            onChange={(event) => {
-                const text = event.target.value;
-                const channel = (at: number) => parseInt(text.slice(at, at + 2), 16) / 255;
-                // The well has no alpha: the alpha the input holds is kept.
-                updateNodeData<NodeData>(node.id, { [port.name]: [channel(1), channel(3), channel(5), a] });
-            }}
+            // The well has no alpha: the alpha the input holds is kept.
+            onChange={(event) => updateNodeData<NodeData>(node.id, { [port.name]: colourOfHex(event.target.value, value[3]) })}
         />
     </label>;
 }

@@ -7,6 +7,7 @@ kind  picture.crop
 kind  picture.resize
 kind  picture.mask
 kind  picture.blend
+kind  picture.shape
 kind  picture.fill
 kind  picture.plasma
 kind  picture.average
