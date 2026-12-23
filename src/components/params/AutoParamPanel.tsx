@@ -17,6 +17,7 @@ import { formatParam, KNOB_LIMIT, LONG_TABLE, seededParamIds, stepFor, togglePin
  */
 
 function displayName(param: ParamDecl): string {
+    if (param.shownAs) return param.shownAs;
     const parts = param.module?.split('/').filter(Boolean) ?? [];
     return parts.length > 1 ? `${parts.slice(1).join(' › ')} › ${param.name}` : param.name || `Parameter ${param.id + 1}`;
 }

@@ -501,5 +501,7 @@ fn a_patch_keeps_the_workflows_it_uses() {
     let kinds: Value = serde_json::from_slice(&away.stdout).unwrap();
     assert_eq!(found(&kinds)["in"][0]["default"], "a fox");
     assert_eq!(found(&kinds)["allowed"], false);
-    assert_eq!(found(&kinds)["comfyui"], json!({ "title": "Fox" }));
+    assert_eq!(found(&kinds)["comfyui"]["title"], "Fox");
+    assert_eq!(found(&kinds)["comfyui"]["sockets"]["words"], "prompt");
+    assert_eq!(found(&kinds)["comfyui"]["file"], Value::Null);
 }

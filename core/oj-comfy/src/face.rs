@@ -59,9 +59,7 @@ impl Data {
     pub fn port_type(&self) -> &'static str {
         match self {
             Data::Picture => "picture",
-            Data::Sound => "bytes",
-            Data::Video => "video.file",
-            Data::File => "comfy.file",
+            Data::Sound | Data::Video | Data::File => "bytes",
             Data::Text | Data::Choice => "text",
             Data::Number { .. } | Data::Switch => "number",
         }
@@ -117,6 +115,8 @@ pub struct Face {
     pub costs: bool,
     /// The node classes and model files it uses that the server lacks.
     pub missing: BTreeSet<String>,
+    /// The input that says what to make.
+    pub words: Option<String>,
 }
 
 /// The most sockets a node gets.
@@ -145,6 +145,9 @@ const TURNED: [&str; 16] = [
 /// A port's number is a 32-bit float, which holds every whole number up to
 /// this one.
 const EXACT: f64 = 16_777_215.0;
+
+/// The port for what is not wanted.
+const NEGATIVE: &str = "negative";
 
 /// The port that moves every seed on.
 pub const TAKE: &str = "take";
@@ -202,6 +205,11 @@ pub fn face(workflow: &Value, graph: &Graph, classes: &Classes) -> Face {
         Data::Picture | Data::Sound | Data::Video | Data::File => 1,
         _ => 2,
     });
+    let says = |i: &&In| {
+        let spec = picker.place(&i.control).map(|(.., spec)| spec);
+        i.data == Data::Text && i.port != NEGATIVE && spec.is_some_and(|s| flag(s, "multiline"))
+    };
+    face.words = face.ins.iter().find(says).map(|i| i.port.clone());
     face
 }
 
@@ -614,9 +622,9 @@ impl<'a> Picker<'a> {
         };
         let is_prompt = *data == Data::Text && flag(spec, "multiline");
         let name = match data {
-            _ if is_prompt && self.texts.get(&place.0) == Some(&true) => Some("negative".into()),
+            _ if is_prompt && self.texts.get(&place.0) == Some(&true) => Some(NEGATIVE.into()),
             _ if is_prompt && (own.is_none() || lifted && plain == "text") => Some("prompt".into()),
-            _ if is_prompt => own.map(|name| match name.contains("prompt") {
+            _ if is_prompt => own.map(|name| match name.contains("prompt") || name == "positive" {
                 true => "prompt".into(),
                 false => name,
             }),
@@ -881,8 +889,21 @@ pub fn recipe(
         "outs": outs,
         "seeds": face.seeds,
         "dynamic": face.dynamic,
+        "words": face.words,
         "graph": api,
     })
+}
+
+/// What a page has to know of the sockets to draw them, from the recipe:
+/// the input that says what to make, and what each input and output holds.
+pub fn sockets(recipe: &Value) -> Value {
+    let held = |side: &str| -> Value {
+        let ports = recipe.get(side).and_then(Value::as_array);
+        let ports = ports.into_iter().flatten();
+        let word = |p: &Value| Some((p.get("port")?.as_str()?.to_string(), p.get("data")?.clone()));
+        Value::Object(ports.filter_map(word).collect())
+    };
+    json!({ "words": recipe.get("words"), "in": held("ins"), "out": held("outs") })
 }
 
 /// Where the saved workflow itself holds an input's value: the node, and the

@@ -324,10 +324,13 @@ const ANSWER_HEADS = new Set([
     'sound',
     // `render` answers with the render's number, `render cancel` with the one it stops.
     'rendering', 'cancelling',
-    // `results <node>` answers a `result` line a kept result, `jobs` a `running` or `waiting` line a job.
-    'result', 'running', 'waiting',
+    // `results <node>` answers a `result` line a kept result, `jobs` a `running` or `waiting` line a job
+    // and a `preview` line for what one that runs has shown.
+    'result', 'running', 'waiting', 'preview',
     // `make <node>` answers what the press came to.
     'making',
+    // `hash <node.port>` answers which bytes an output holds.
+    'hash',
 ]);
 
 interface Waiting {

@@ -115,6 +115,28 @@ export interface Kind {
     addon?: string;
     /** Of a kind with a `workflows/` folder: each workflow by its name, with the `$` names it says, sorted. */
     workflows?: Record<string, string[]>;
+    /** Of a kind that is a ComfyUI workflow: what this computer's ComfyUI says of it. */
+    comfyui?: KindWorkflow;
+}
+
+/** What a socket of a ComfyUI workflow holds, where its type alone does not say. */
+export type WorkflowHolds = 'picture' | 'sound' | 'video' | 'file' | 'text' | 'choice' | 'number' | 'whole' | 'switch';
+
+/** A ComfyUI workflow that is a kind (`core/README.md`, "Your ComfyUI workflows as nodes"). */
+/** A port's name as words: `first_frame` is "First frame". */
+export const portWords = (name: string): string => name.charAt(0).toUpperCase() + name.slice(1).replaceAll('_', ' ');
+
+export interface KindWorkflow {
+    /** Its name in ComfyUI. */
+    title: string;
+    /** The file it is there; none for a blueprint, or a copy a patch brought along. */
+    file?: string | null;
+    /** The nodes and models it needs that ComfyUI does not have. */
+    missing?: string[];
+    /** The words each choice has, by input. */
+    choices?: Record<string, string[]>;
+    /** The input that says what to make, and what each socket holds. */
+    sockets?: { words?: string | null; in?: Record<string, WorkflowHolds>; out?: Record<string, WorkflowHolds> };
 }
 
 /** What `kinds` says of a plugin kind. */

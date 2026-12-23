@@ -40,6 +40,8 @@ pub struct Shelved {
     pub file: Option<String>,
     /// The nodes and models it needs that the server lacks.
     pub missing: Vec<String>,
+    /// Its sockets, as [`oj_comfy::face::sockets`] says them.
+    pub sockets: Value,
     /// The words the server has for each choice, by port.
     pub choices: BTreeMap<String, Vec<String>>,
 }
@@ -77,6 +79,7 @@ impl Shelf {
             let shelved = Shelved {
                 title: word(on, "title").unwrap_or_default(),
                 file: word(on, "file"),
+                sockets: on.get("sockets").cloned().unwrap_or_default(),
                 missing: words(on.get("missing")),
                 choices: choices
                     .map(|(port, all)| (port.clone(), words(Some(all))))
@@ -93,7 +96,8 @@ impl Shelf {
     fn json(&self) -> Value {
         let kinds = self.kinds.iter().map(|(id, on)| {
             let said = json!({
-                "title": on.title, "file": on.file, "missing": on.missing, "choices": on.choices,
+                "title": on.title, "file": on.file, "missing": on.missing,
+                "sockets": on.sockets, "choices": on.choices,
             });
             (id.clone(), said)
         });
@@ -218,6 +222,7 @@ impl Scanner {
                 file: source.own.then_some(source.from),
                 title: source.title,
                 missing: face.missing.iter().cloned().collect(),
+                sockets: face::sockets(&recipe),
                 choices: face::offered(&graph, &face, classes),
             };
             shelf.kinds.insert(id, shelved);
@@ -427,6 +432,7 @@ mod tests {
             title: "Fox".into(),
             file: Some("workflows/Fox.json".into()),
             missing: vec!["a.safetensors".into()],
+            sockets: json!({ "words": "prompt", "in": { "prompt": "text" }, "out": {} }),
             choices: BTreeMap::from([("sampler".into(), vec!["euler".into()])]),
         };
         let shelf = Shelf {

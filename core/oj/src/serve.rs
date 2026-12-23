@@ -924,6 +924,8 @@ enum Fetched {
     Read(oj_core::Blob),
     /// In a file, to be read and checked against the hash.
     File(PathBuf),
+    /// In the history of results in this folder.
+    Result(PathBuf),
 }
 
 struct Client {
@@ -5101,8 +5103,8 @@ impl Service {
         Ok(lines)
     }
 
-    /// The bytes of a blob the patch names, or of a render this engine
-    /// made, as `blob` lines. A file beside the patch that it does not name
+    /// The bytes of a blob the patch names, of a render this engine made or
+    /// of a result of the patch, as `blob` lines. A file beside the patch that it does not name
     /// is listed by `blobs` but not given: a page sees the bytes of what the
     /// patch uses, and no more.
     ///
@@ -5120,6 +5122,17 @@ impl Service {
         let named = crate::blobs::named(&self.patch).contains_key(&hash)
             || self.player.engine().stored().contains_key(&hash);
         let render = self.rendered.contains(&hash);
+        if !named && !render && self.history.names(&hash) {
+            let dir = crate::history::dir(&self.path);
+            let cost = std::fs::metadata(dir.join(hex)).map_or(0, |m| m.len() as usize);
+            if cost > FETCH_BYTES {
+                return Err(vec![format!(
+                    "the result {hex} is {cost} bytes, more than is fetched ({FETCH_BYTES} bytes)"
+                )]);
+            }
+            let bytes = Fetched::Result(dir);
+            return self.wait_for_bytes(client, hex, hash, bytes, cost, Asked::Bytes);
+        }
         if !named && !render {
             return Err(vec![format!("the patch names no blob {hex}")]);
         }
@@ -7880,7 +7893,7 @@ fn hashed(fetch: &Fetch) -> Result<[u8; 32], Vec<String>> {
     }
     match &fetch.bytes {
         Fetched::Read(blob) => Ok(crate::hash::of(blob)),
-        Fetched::File(_) => Err(vec!["only bytes an output holds are hashed".to_string()]),
+        _ => Err(vec!["only bytes an output holds are hashed".to_string()]),
     }
 }
 
@@ -7914,6 +7927,12 @@ fn fetched(fetch: &Fetch) -> Result<Vec<String>, Vec<String>> {
             if crate::hash::of(&read) != fetch.hash {
                 return Err(lacking());
             }
+            &read
+        }
+        Fetched::Result(dir) => {
+            read = crate::history::file_in(dir, &fetch.hash)
+                .map_err(|e| vec![e])?
+                .to_vec();
             &read
         }
     };
@@ -7952,6 +7971,7 @@ fn sound_of(fetch: &Fetch) -> Result<Vec<String>, Vec<String>> {
             }
             &read
         }
+        Fetched::Result(_) => return Err(vec!["a result is no sound of the song".to_string()]),
     };
     let kept = crate::timeline::kept(fetch.hash, "", bytes)
         .map_err(|why| vec![format!("blob {hex} is no sound the song plays: {why}")])?;

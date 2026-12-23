@@ -983,7 +983,12 @@ fn until(what: &str, mut done: impl FnMut() -> bool) {
 fn a_workflow_dropped_on_a_served_patch_runs_only_once_allowed_and_pressed() {
     let scratch = Scratch::new("dropped");
     let grants = scratch.path("grants");
-    let env = [("OJ_GRANTS", grants.as_str())];
+    // The workflows of a ComfyUI on this computer are allowed: not among them.
+    let workflows = scratch.path("workflows");
+    let env = [
+        ("OJ_GRANTS", grants.as_str()),
+        ("OJ_COMFY_KINDS", workflows.as_str()),
+    ];
     let rgb = samples(4, 4, 3, 5);
     let server = fake_comfyui(png(4, 4, 2, 3, &rgb));
     let patch = scratch.write("w.oj", "node show picture.out\n");

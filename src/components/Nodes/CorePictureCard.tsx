@@ -56,28 +56,43 @@ import { Hint, IconButton } from '@openjammer/oj-ui';
 import type { GraphNode } from '../../engine/types';
 import type { PluginManifest } from '../../engine/manifest';
 import { useOnScreen } from '../../core/useCorePicture';
-import type { Generator } from '../../core/corePictures';
+import { generatorKinds, type Generator } from '../../core/corePictures';
 import { splitStoreId } from '../../core/coreGroups';
 import { photoFiles } from '../../core/pictureRefs';
-import type { Kind } from '../../core/protocol';
+import { portWords, type Kind, type WorkflowHolds } from '../../core/protocol';
 import { useUiViewStore } from '../../store/uiViewStore';
 import { HINTS } from '../../hints';
 import { ReferenceSlots, TakesStrip, type SocketProps } from './CorePictureRefs';
 import { GeneratorMark, MakeButton, MoreSettings, MoreToggle, PictureStatus, ShapeIcons } from './CorePictureParts';
-import { EMPTY_GLYPH, hasMore, LINK_GLYPH, STUDIO_GLYPH } from './corePictureGlyphs';
+import { EMPTY_GLYPH, FILE_GLYPH, hasMore, LINK_GLYPH, SOUND_GLYPH, STUDIO_GLYPH, TEXT_GLYPH, VIDEO_GLYPH } from './corePictureGlyphs';
 import { usePictureMaker, type PictureMaker } from './usePictureMaker';
 import { EmptyCue } from './EmptyCue';
 import { PictureCanvas } from './CorePicture';
+import { BlobRow } from './CoreFace';
+import { CoreMade, FLAT } from './CoreMade';
 import './CorePictureCard.css';
+
+/** What a frame shows before a workflow made anything, by what it makes. */
+const MADE_GLYPHS: Readonly<Partial<Record<WorkflowHolds, ReactNode>>> = { video: VIDEO_GLYPH, sound: SOUND_GLYPH, text: TEXT_GLYPH };
+
+/** What a file input offers to choose from. */
+const ACCEPTS: Readonly<Partial<Record<WorkflowHolds, string>>> = { video: 'video/*', sound: 'audio/*' };
+
+/** A file input that a wire feeds: its name, and where from on hover. */
+function WiredFile({ name, from }: { name: string; from: string }) {
+    return <Hint hint={`From ${from}`}><span className="core-face__row core-picture-card__wired-file" tabIndex={0}><span className="core-face__name">{name}</span>{LINK_GLYPH}</span></Hint>;
+}
 
 // ---- the card ---------------------------------------------------------------------------
 
-export const CorePictureCard = memo(function CorePictureCard({ node, kind, generator, manifest, sockets, promptSocket, socket }: {
+export const CorePictureCard = memo(function CorePictureCard({ node, kind, generator, manifest, sockets, promptSocket, fileSockets, socket }: {
     node: GraphNode; kind: Kind; generator: Generator; manifest: PluginManifest;
     /** The output sockets (the picture, `said`), drawn on the picture's own row at the frame's right edge. */
     sockets?: ReactNode;
     /** The words' input socket, drawn at the field's left edge, at the field's height. */
     promptSocket?: ReactNode;
+    /** The sockets of the inputs that take a file, each drawn at its row's left edge. */
+    fileSockets?: ReadonlyMap<string, ReactNode>;
     /** What makes a reference slot the socket of its input, for wires (`NodeWrapper`). */
     socket?: SocketProps;
 }) {
@@ -85,9 +100,13 @@ export const CorePictureCard = memo(function CorePictureCard({ node, kind, gener
     const onScreen = useOnScreen(root);
     const maker = usePictureMaker({ node, kind, generator, visible: onScreen });
     const { picture, ratio, busy, showSaid, prompt, promptFrom, draft, field } = maker;
-    const frameRatio = Math.max(0.5, Math.min(2, ratio));
+    const { made, holds } = generator;
+    const [madeRatio, setMadeRatio] = useState(holds === 'video' ? 16 / 9 : FLAT);
+    const isPicture = holds === 'picture';
+    const frameRatio = Math.max(0.5, Math.min(2, isPicture || maker.preview ? ratio : madeRatio));
+    const empty = <div className="core-picture-card__empty"><EmptyCue glyph={isPicture ? EMPTY_GLYPH : MADE_GLYPHS[holds] ?? FILE_GLYPH} words={kind.comfyui ? HINTS.workflowEmpty : HINTS.pictureEmpty}>{null}</EmptyCue></div>;
     // Studio shows the generators at the top of the patch: one inside a group opens nowhere.
-    const studio = splitStoreId(node.id).holder === null;
+    const studio = splitStoreId(node.id).holder === null && isPicture;
 
     return <div
         ref={root}
@@ -104,10 +123,10 @@ export const CorePictureCard = memo(function CorePictureCard({ node, kind, gener
         <div className="core-picture-card__frame" style={{ aspectRatio: `${frameRatio}`, '--picture-ratio': frameRatio } as CSSProperties} data-busy={busy || undefined} data-behind={maker.behind && picture ? true : undefined}>
             {picture
                 ? <Hint hint={showSaid}><span className="core-picture-card__picture" tabIndex={showSaid ? 0 : undefined}><PictureCanvas picture={picture} label={showSaid ?? (prompt || 'Picture')} /></span></Hint>
-                : <div className="core-picture-card__empty"><EmptyCue glyph={EMPTY_GLYPH} words={HINTS.pictureEmpty}>{null}</EmptyCue></div>}
+                : isPicture ? empty : <CoreMade node={node.id} port={made.name} holds={holds} label={`${node.id}: ${made.name}`} empty={empty} onRatio={setMadeRatio} />}
             {busy && <div className="core-picture-card__wash" aria-hidden="true" />}
-            {maker.generators.length > 0 && <GeneratorMark kind={kind} kinds={maker.generators} onChoose={maker.swap} />}
-            <PictureStatus maker={maker} label={node.id} />
+            {generatorKinds([kind]).length > 0 && <GeneratorMark kind={kind} kinds={maker.generators} onChoose={maker.swap} />}
+            <PictureStatus maker={maker} label={node.id} missing={kind.comfyui?.missing} />
             {studio && <IconButton
                 className="core-picture-card__studio"
                 label="Open in Studio"
@@ -139,9 +158,15 @@ export const CorePictureCard = memo(function CorePictureCard({ node, kind, gener
             />
             <PhotoPicker maker={maker} id={node.id} />
         </>}
+        {generator.files.map((port) => <div key={port.name} className="core-picture-card__field">
+            <div className="core-picture-card__in-socket">{fileSockets?.get(port.name)}</div>
+            {maker.driven[port.name]
+                ? <WiredFile name={portWords(port.name)} from={maker.driven[port.name]!} />
+                : <BlobRow node={node} kind={kind.id} port={port} value={typeof maker.data[port.name] === 'string' ? maker.data[port.name] as string : ''} name={portWords(port.name)} accept={ACCEPTS[kind.comfyui?.sockets?.in?.[port.name] ?? 'file']} />}
+        </div>)}
         <div className="core-picture-card__ask">
             {/* One field, the input's own socket at its left edge: wired, it reads what the wire brings, quietly, and Enter in it still makes. */}
-            <div className="core-picture-card__field" data-picture-wired={promptFrom || undefined}>
+            {generator.prompt && <div className="core-picture-card__field" data-picture-wired={promptFrom || undefined}>
                 {promptSocket && <div className="core-picture-card__in-socket" data-picture-in-socket>{promptSocket}</div>}
                 <Hint {...HINTS.picturePrompt}>
                     <textarea
@@ -150,7 +175,7 @@ export const CorePictureCard = memo(function CorePictureCard({ node, kind, gener
                         rows={1}
                         aria-label={`${node.id} prompt`}
                         aria-description={promptFrom ? HINTS.pictureWired.hint.replace('{from}', promptFrom) : undefined}
-                        placeholder={promptFrom ? '' : 'Describe a picture'}
+                        placeholder={promptFrom ? '' : kind.comfyui ? portWords(generator.prompt.name) : 'Describe a picture'}
                         value={promptFrom ? maker.wiredWords : draft}
                         readOnly={Boolean(promptFrom)}
                         onChange={(event) => {
@@ -162,7 +187,7 @@ export const CorePictureCard = memo(function CorePictureCard({ node, kind, gener
                 {promptFrom && <Hint hint={HINTS.pictureWired.hint.replace('{from}', promptFrom)} explain={HINTS.pictureWired.explain}>
                     <span className="core-picture-card__link" role="img" aria-label={HINTS.pictureWired.hint.replace('{from}', promptFrom)} tabIndex={0} data-picture-link={promptFrom}>{LINK_GLYPH}</span>
                 </Hint>}
-            </div>
+            </div>}
             <MakeButton maker={maker} kind={kind} onMake={() => void maker.make()} onStop={maker.stop} />
         </div>
         <PictureTools node={node} manifest={manifest} kind={kind} generator={generator} maker={maker} />

@@ -10,7 +10,6 @@ import {
     addNodeLines,
     againLines,
     connectLines,
-    corePortName,
     CORE_KIND_KEY,
     dataLines,
     deleteLines,
@@ -29,6 +28,7 @@ import {
     typeSwapLines,
     type CoreModel,
 } from '../projection';
+import { corePortName } from '../nodeKeys';
 import { docFromLines, emptyDoc, type Kind } from '../protocol';
 import shipped from './fixtures/kinds.json';
 

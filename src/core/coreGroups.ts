@@ -27,7 +27,8 @@ import type { Connection, GraphNode, PortDefinition, Position } from '../engine/
 import { getNodeDefinition } from '../engine/registry';
 import type { CoreInside } from './CoreSession';
 import { formatNumber, parseConst, printConst, splitRef, type CoreDoc, type Kind, type KindPort } from './protocol';
-import { categoryOf, connectionTypeOf, corePortName, kindTitle, projectGraph, type CoreModel, type CoreOverlay, type GraphSlice } from './projection';
+import { categoryOf, connectionTypeOf, kindTitle, projectGraph, type CoreModel, type CoreOverlay, type GraphSlice } from './projection';
+import { corePortName } from './nodeKeys';
 
 /** The Inputs panel's name inside a holder. */
 export const PANEL_IN = ':inputs';

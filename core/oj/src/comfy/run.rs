@@ -796,8 +796,7 @@ fn collect(server: &Server, recipe: &Value, outputs: &Value) -> Fallible<Vec<Mad
         let (kind, bytes) = match data {
             "picture" => ("picture", crate::picture_file::read(&bytes)?.picture),
             "sound" => ("bytes", wav(bytes)?),
-            "video" => ("video.file", bytes),
-            _ => ("comfy.file", bytes),
+            _ => ("bytes", bytes),
         };
         made.push((port.to_string(), kind, bytes));
     }

@@ -135,16 +135,19 @@ fn copy(from: &Path, to: &Path, id: &str, library: &crate::kinds::Library) -> Re
 /// the file it is in ComfyUI, what the server lacks for it, and the words
 /// each choice has there. A kind that came with a patch has its name alone.
 pub(crate) fn json(dir: Option<&Path>, on: Option<&scan::Shelved>) -> String {
-    let title = || {
-        let recipe = std::fs::read(dir?.join(RECIPE)).ok()?;
-        let recipe: serde_json::Value = serde_json::from_slice(&recipe).ok()?;
-        Some(recipe.get("title")?.as_str()?.to_string())
+    let recipe = || -> Option<serde_json::Value> {
+        serde_json::from_slice(&std::fs::read(dir?.join(RECIPE)).ok()?).ok()
     };
     let said = match on {
         Some(on) => serde_json::json!({
             "title": on.title, "file": on.file, "missing": on.missing, "choices": on.choices,
+            "sockets": on.sockets,
         }),
-        None => serde_json::json!({ "title": title() }),
+        None => {
+            let recipe = recipe().unwrap_or_default();
+            let sockets = oj_comfy::face::sockets(&recipe);
+            serde_json::json!({ "title": recipe.get("title"), "sockets": sockets })
+        }
     };
     said.to_string()
 }
