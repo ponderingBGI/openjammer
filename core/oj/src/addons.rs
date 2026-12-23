@@ -462,7 +462,8 @@ mod tests {
         let library = Library::discover(&[kinds::shipped_root()]);
         let all = shipped().unwrap();
         let mut of: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
-        let mut endings: BTreeMap<&str, &str> = BTreeMap::new();
+        // By its ending, or by its ending and what is in it, which goes first.
+        let mut endings: BTreeMap<(&str, Option<&str>), &str> = BTreeMap::new();
         for addon in all {
             for kind in &addon.kinds {
                 assert!(
@@ -473,7 +474,8 @@ mod tests {
                 of.entry(kind).or_default().push(&addon.id);
             }
             for opens in &addon.opens {
-                if let Some(other) = endings.insert(&opens.ending, &addon.id) {
+                let looks = (opens.ending.as_str(), opens.like.as_deref());
+                if let Some(other) = endings.insert(looks, &addon.id) {
                     panic!("{other} and {} both open {}", addon.id, opens.ending);
                 }
                 if opens.into == "plugin" {
