@@ -1,7 +1,9 @@
 import {
     cloneElement,
     isValidElement,
+    useEffect,
     useId,
+    useRef,
     type FocusEvent,
     type PointerEvent,
     type ReactElement,
@@ -55,6 +57,9 @@ interface ChildProps {
  */
 export function Hint({ hint, explain, keys, children, describe: describeProp = true }: HintProps) {
     const id = useId();
+    const reached = useRef<HTMLElement | null>(null);
+    // A control that is taken away under the pointer gets no leave: its words go with it.
+    useEffect(() => () => { if (reached.current) leaveHint(reached.current); }, []);
     trackInputModality();
     if (!hint || !isValidElement<ChildProps>(children)) return children;
     const props = children.props;
@@ -69,7 +74,9 @@ export function Hint({ hint, explain, keys, children, describe: describeProp = t
             : props['aria-describedby'],
         onPointerEnter: (event: PointerEvent<HTMLElement>) => {
             props.onPointerEnter?.(event);
-            if (event.pointerType !== 'touch') enterHint({ ...entry, element: event.currentTarget, via: 'pointer' });
+            if (event.pointerType === 'touch') return;
+            reached.current = event.currentTarget;
+            enterHint({ ...entry, element: event.currentTarget, via: 'pointer' });
         },
         onPointerLeave: (event: PointerEvent<HTMLElement>) => {
             props.onPointerLeave?.(event);
@@ -81,7 +88,9 @@ export function Hint({ hint, explain, keys, children, describe: describeProp = t
         },
         onFocus: (event: FocusEvent<HTMLElement>) => {
             props.onFocus?.(event);
-            if (focusFromKeyboard()) enterHint({ ...entry, element: event.currentTarget, via: 'focus' });
+            if (!focusFromKeyboard()) return;
+            reached.current = event.currentTarget;
+            enterHint({ ...entry, element: event.currentTarget, via: 'focus' });
         },
         onBlur: (event: FocusEvent<HTMLElement>) => {
             props.onBlur?.(event);

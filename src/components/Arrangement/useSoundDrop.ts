@@ -14,7 +14,7 @@
  */
 
 import { useRef, useState, type DragEvent } from 'react';
-import { SOUND_FILE } from '../../core/coreSamples';
+import { isSoundFile } from '../../core/coreSamples';
 import { BLOB_DRAG_TYPE } from '../../core/nodeKeys';
 import { holdsSound, openLanes, soundTracks } from '../../song/beginSong';
 import { dropNotes, isMidiFile } from '../../song/dropNotes';
@@ -65,9 +65,6 @@ function carriesNotes({ dataTransfer }: DragEvent): boolean {
     const files = [...dataTransfer.items ?? []].filter((item) => item.kind === 'file');
     return files.length > 0 && files.every(({ type }) => /^audio\/(x-)?midi?$/.test(type));
 }
-
-/** What a file is shows once it is let go: its name comes with it. */
-const isSound = (file: File): boolean => /^(audio|video)\//.test(file.type) || SOUND_FILE.test(file.name);
 
 /** Whether a lane is a track of the song: one drawn on an empty timeline is not yet. */
 const inSong = (id: string | undefined): boolean => Boolean(useArrangementStore.getState().arrangement?.tracks.some((track) => (track.id ?? track.ref) === id));
@@ -166,9 +163,9 @@ export function useSoundDrop({ arrangement, offsets, pxPerTick, headerWidth, rul
             const blob = event.dataTransfer.getData(BLOB_DRAG_TYPE);
             const files = [...event.dataTransfer.files];
             const notes = blob ? [] : files.filter(isMidiFile);
-            const sounds: SoundDrop[] = blob ? [{ blob }] : files.filter((file) => isSound(file) && !isMidiFile(file)).map((file) => ({ file }));
+            const sounds: SoundDrop[] = blob ? [{ blob }] : files.filter(isSoundFile).map((file) => ({ file }));
             letGo();
-            if (!blob && sounds.length + notes.length < files.length) filesToCanvas(files.filter((file) => !isSound(file) && !isMidiFile(file)));
+            if (!blob && sounds.length + notes.length < files.length) filesToCanvas(files.filter((file) => !isSoundFile(file) && !isMidiFile(file)));
             if (notes.length) {
                 const { tick, on, under } = placeAt(event, notes.length, true);
                 // The lane of an instrument that is in no track yet.

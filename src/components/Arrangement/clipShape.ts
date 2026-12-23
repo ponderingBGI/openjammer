@@ -5,6 +5,7 @@
  */
 
 import type { ClipFade, FadeShape } from '../../song/types';
+import { placeOfGain } from './laneLevel';
 
 /** The curves in the order a double-click on a fade handle goes through them. */
 export const FADE_SHAPES: readonly FadeShape[] = ['linear', 'constantPower', 'fast', 'slow', 'symmetric'];
@@ -57,25 +58,16 @@ export function dbToGain(db: number): number {
     return Math.pow(10, tenth / 20);
 }
 
-/** Where the gain line stands in a clip's sound, 0 at its bottom to 1 at its top. Unity is five sixths up. */
-export function gainHeight(gain: number | undefined): number {
-    const db = gainToDb(gain);
-    if (!(db > GAIN_FLOOR_DB)) return 0;
-    return Math.min(1, (db - GAIN_FLOOR_DB) / (GAIN_CEILING_DB - GAIN_FLOOR_DB));
-}
+/** Where the gain line stands in a clip, 0 at its bottom to 1 at its top: by the law of a lane's level, so 0 dB is a little above the middle. */
+export const gainHeight = (gain: number | undefined): number => placeOfGain(gain ?? 1);
 
-/**
- * The gain a drag of the gain line by `dy` pixels (down is positive) makes of
- * `from`, in a sound `height` pixels tall: the whole range from the floor to
- * the ceiling is the height, a tenth of that with `fine`. Unity holds the
- * line within half a dB, so it is easy to come back to.
- */
-export function draggedGain(from: number | undefined, dy: number, height: number, fine = false): number {
-    const start = Math.max(GAIN_FLOOR_DB, gainToDb(from));
-    const perPixel = (GAIN_CEILING_DB - GAIN_FLOOR_DB) / Math.max(1, height) / (fine ? 10 : 1);
-    const db = Math.min(GAIN_CEILING_DB, start - dy * perPixel);
-    if (Math.abs(db) < 0.5 && !fine) return 1;
-    return dbToGain(db);
+/** A hand this near to 0 dB is on it. */
+const HOLDS_PX = 3;
+
+/** The gain of a line that stands at `place`, in a clip `height` pixels tall. 0 dB holds it, but for a `fine` hand. */
+export function gainAt(place: number, height: number, fine = false): number {
+    if (!fine && Math.abs(place - gainHeight(1)) * height < HOLDS_PX) return 1;
+    return dbToGain(gainToDb(dbToGain(GAIN_CEILING_DB) * Math.max(0, Math.min(1, place)) ** 3));
 }
 
 /** A gain in words: `0.0 dB`, `-6.0 dB`, `+3.5 dB`, or `-inf dB`. */

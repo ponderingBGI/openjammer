@@ -390,6 +390,10 @@ export class CoreSession {
     private readonly editing = new Map<string, number>();
     /** How many {@link edit} calls are under way. */
     private edits = 0;
+    /** How many of them are of several lines, which are heard at once. */
+    private holds = 0;
+    /** What the engine said to the `hold` they began with. */
+    private held: Promise<CoreAnswer> | null = null;
     /** The work that has its turn, and all that waits for one ({@link inTurn}). */
     private turn: Promise<void> | null = null;
     /** `left-out` lines heard since the last `scanned`. */
@@ -971,9 +975,11 @@ export class CoreSession {
      */
     async edit(lines: readonly string[], taken?: (line: string, undo: string[]) => void, options: EditOptions = {}): Promise<CoreEditResult> {
         this.edits++;
+        const go = lines.length > 1 ? this.hold() : async () => [];
         try {
-            return await this.editLines(lines, taken, options);
+            return await this.editLines(lines, taken, options, go);
         } finally {
+            void go();
             if (--this.edits === 0) this.emit('settled');
         }
     }
@@ -993,7 +999,26 @@ export class CoreSession {
         return done;
     }
 
-    private async editLines(lines: readonly string[], taken: ((line: string, undo: string[]) => void) | undefined, options: EditOptions): Promise<CoreEditResult> {
+    /**
+     * Until every edit that holds goes on, the engine plays what it played
+     * before the first of them, so an edit is heard whole. What it gives back
+     * lets go, once, and answers why the patch cannot be played as it is now:
+     * nothing when it can, or when an engine knows no `hold`.
+     */
+    private hold(): () => Promise<string[]> {
+        if (this.holds++ === 0) this.held = this.ask('hold');
+        let holding = true;
+        return async () => {
+            if (!holding) return [];
+            holding = false;
+            if (--this.holds > 0) return [];
+            const { held } = this;
+            const went = await this.ask('go');
+            return went.ok || went.gone || !(await held)?.ok ? [] : went.reasons.length ? went.reasons : ['the engine cannot play the edit'];
+        };
+    }
+
+    private async editLines(lines: readonly string[], taken: ((line: string, undo: string[]) => void) | undefined, options: EditOptions, go: () => Promise<string[]>): Promise<CoreEditResult> {
         // What the engine took, first to last, each with the lines that take it back.
         const steps: { line: string; undo: string[] }[] = [];
         const undoOf = (of: readonly { undo: string[] }[]) => of.slice().reverse().flatMap((step) => step.undo);
@@ -1065,7 +1090,8 @@ export class CoreSession {
             steps.push({ line, undo: undoOfLine(line, answer) });
             askUpTo(at + 1 + ahead);
         }
-        return { ok: true, undo: back(), reasons: [] };
+        const why = await go();
+        return why.length ? refused(why) : { ok: true, undo: back(), reasons: [] };
     }
 
     /**

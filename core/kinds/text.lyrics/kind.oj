@@ -6,3 +6,4 @@ in  per_bar  value default=4 min=1 max=64 step=1
 in  bpm      value default=120 min=10 max=999 unit=BPM from=ctl.transport.bpm
 out line     value text
 out along    value
+out row      value

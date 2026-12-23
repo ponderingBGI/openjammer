@@ -60,7 +60,7 @@ function fly(curve: SVGSVGElement, laneId: string, dial: Dial, [from, to]: Move[
         flying.classList.add('move-tag__flying');
         document.body.append(flying);
         const options = { duration: FLIGHT_MS, easing: 'cubic-bezier(0.3, 0, 0.15, 1)' };
-        flying.animate([
+        void flying.animate([
             box(start.left, start.top, start.width, start.height),
             box(left + from * pxPerTick, top + yOnLine(floor + spread), Math.max(2, (to - from) * pxPerTick), yOnLine(floor) - yOnLine(floor + spread)),
         ], options).finished.finally(() => flying.remove());

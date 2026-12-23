@@ -90,7 +90,7 @@ import {
 } from './projection';
 import { afterStrip, throughTrack } from './backstage';
 import { cardsOn, leftToDo, patchAfter, tidyLines, withJoints } from './joins';
-import { isOpLine, parseOp, quoteText, songOpGroups, splitRef } from './protocol';
+import { isOpLine, linesAhead, parseOp, quoteText, songOpGroups, splitRef } from './protocol';
 import { changedSince, describeThing, keepOnly, noteHolds, notePassed, noteTaken, settle, touchedBy, unreadSince, unsettled, type GuardModel } from './coreUndoGuard';
 import {
     dropLeadLines,
@@ -584,6 +584,7 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
      * where that is plain ({@link playsAtOnce}).
      */
     const addAndChoose = async (kind: string, ctx?: ActionCtx, sets?: ReadonlyMap<string, number>) => {
+        const holder = viewed();
         inputFor(kind, session);
         const wire = chosenWire(kind);
         if (wire) {
@@ -591,17 +592,16 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
             const on = await binding.insertKind(kind, wire);
             if (!on || detached) return;
             store.setState({ selectedNodeIds: new Set([on]), selectedConnectionIds: new Set() });
-            // What moved on to make room stays in sight.
-            stepBackForCards([on, into]);
+            // What moved on to make room stays in sight, unless they went elsewhere meanwhile.
+            if (viewed() === holder) stepBackForCards([on, into]);
             return;
         }
-        const holder = viewed();
         const joined = await addJoined(kind, holder, ctx, sets);
         const level = joined ? null : scope(holder);
         const size = level && nodeSize(level.model, kind);
         const place = size ? placeInSight(size, holder, ctx?.point) : ctx?.point;
         const id = joined ?? await binding.addKind(kind, place, sets ?? firstSets(kind));
-        if (!joined && id && size && place) stepBackFor({ ...place, ...size });
+        if (!joined && id && size && place && viewed() === holder) stepBackFor({ ...place, ...size });
         if (id && !detached) store.setState({ selectedNodeIds: new Set([id]), selectedConnectionIds: new Set() });
     };
     /** Add it with its cables in one step; null when it has none to be given. */
@@ -617,7 +617,7 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
         }, `Add ${kind}`, { holder });
         if (!planned || !answer.ok) return null;
         bring(kind);
-        if (planned.room) stepBackFor(planned.room);
+        if (planned.room && viewed() === holder) stepBackFor(planned.room);
         return holder ? `${holder}/${planned.added[0]}` : planned.added[0]!;
     };
 
@@ -774,7 +774,7 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
                     asked = item.each || item.history ? item.build() : tidied(item.build());
                     item.lines = asked;
                     if (item.each) return editEach(item, asked, item.each);
-                    if (asked.length) return session.edit(asked, (line, undo) => taken(item, line, undo), { together: item.together });
+                    if (asked.length) return session.edit(asked, (line, undo) => taken(item, line, undo), { together: item.together, ahead: linesAhead(asked) });
                     const nowhere = item.nowhere?.();
                     return nowhere ? { ok: false, undo: [], reasons: [nowhere] } : { ok: true, undo: [], reasons: [] };
                 });
