@@ -20,7 +20,7 @@
  *  3. `dynamicRegistry.ts` — hosted VST3/AU/CLAP and AI-authored nodes;
  *  4. `graphStore.migrateNodePorts` — what a SAVED project comes back as.
  *
- * So this file no longer reads the definition table. It ADDS every user-facing
+ * So this file no longer reads the definition table. It ADDS every registered
  * node type through the real `useGraphStore.addNode` — which runs the internals
  * builder and the port sync — and asserts on the ports the card actually carries,
  * plus the labels the real component actually renders. And it asserts (4)
@@ -32,7 +32,7 @@ import { cleanup, render } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { menuCategories, nodeDefinitions } from '../../../engine/registry';
+import { nodeDefinitions } from '../../../engine/registry';
 import { makeHostedPluginDefinition } from '../../../engine/dynamicRegistry';
 import { migrateNodePorts, useGraphStore } from '../../../store/graphStore';
 import { useHistoryStore } from '../../../store/historyStore';
@@ -67,12 +67,11 @@ function resetGraph(): void {
 beforeEach(resetGraph);
 afterEach(cleanup);
 
-/** Every node type the palette and the right-click menu actually offer. */
-const USER_FACING: NodeType[] = [...new Set(menuCategories.flatMap((category) => category.items))]
-    .filter((type) => nodeDefinitions[type]);
+/** Every registered node type. */
+const TYPES = Object.keys(nodeDefinitions) as NodeType[];
 
 describe('a node ADDED through the real store carries the unified vocabulary', () => {
-    it.each(USER_FACING)('%s', (type) => {
+    it.each(TYPES)('%s', (type) => {
         const id = useGraphStore.getState().addNode(type, { x: 0, y: 0 });
         // Every node the add produced, not just the root: a container's internal
         // children and its derived parent ports are exactly what the first gate
@@ -88,7 +87,7 @@ describe('a node ADDED through the real store carries the unified vocabulary', (
 });
 
 describe('the labels the card RENDERS', () => {
-    it.each(USER_FACING)('%s renders no retired port label', (type) => {
+    it.each(TYPES)('%s renders no retired port label', (type) => {
         const id = useGraphStore.getState().addNode(type, { x: 0, y: 0 });
         const node = useGraphStore.getState().nodes.get(id)!;
         const { container } = render(<NodeWrapper node={node} />);

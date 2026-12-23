@@ -160,7 +160,7 @@ export function shownPhrase(state: Pick<InkState, 'phrases' | 'looked'>, nodes: 
 }
 
 /** How long a phrase is, its held notes as long as they are held now. */
-export function phraseTicks(phrase: Phrase, at: number): number {
+function phraseTicks(phrase: Phrase, at: number): number {
     return Math.max(endOf(phrase), isDown(phrase) ? ticksAt(phrase, at) : 0, 1);
 }
 

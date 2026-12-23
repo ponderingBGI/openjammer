@@ -27,12 +27,12 @@ const STATUS_GLYPH: Record<CheckStatus, string> = {
 };
 
 /** True when any result is a hard failure (the only thing that fails the run). */
-export function hasFailure(results: CheckResult[]): boolean {
+function hasFailure(results: CheckResult[]): boolean {
   return results.some((r) => r.status === 'fail');
 }
 
 /** Process exit code derived from the result set. */
-export function exitCodeFor(results: CheckResult[]): number {
+function exitCodeFor(results: CheckResult[]): number {
   return hasFailure(results) ? 1 : 0;
 }
 
@@ -75,7 +75,7 @@ export function renderReport(results: CheckResult[], json: boolean): number {
   return exitCodeFor(results);
 }
 
-export interface Summary {
+interface Summary {
   pass: number;
   warn: number;
   fail: number;
@@ -83,7 +83,7 @@ export interface Summary {
   total: number;
 }
 
-export function summarize(results: CheckResult[]): Summary {
+function summarize(results: CheckResult[]): Summary {
   const s: Summary = { pass: 0, warn: 0, fail: 0, skip: 0, total: results.length };
   for (const r of results) s[r.status] += 1;
   return s;

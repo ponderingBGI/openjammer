@@ -11,7 +11,6 @@ import {
   parseRegistryTypes,
   parseReactTypes,
   parseKindByType,
-  parseStringSet,
   parseBespokeRendered,
   parsePrimitiveKinds,
   run,
@@ -147,11 +146,6 @@ test('parseKindByType reads NodeType -> PrimitiveKind with line', () => {
   const entries = parseKindByType(src);
   expect(entries).toContainEqual({ type: 'amplifier', value: 'Gain', line: 2 });
   expect(entries).toContainEqual({ type: 'looper', value: 'Looper', line: 3 });
-});
-
-test('parseStringSet reads a named Set of literals', () => {
-  const src = `const PURELY_VISUAL = new Set<NodeType>(['looper', 'effect']);`;
-  expect(parseStringSet(src, 'PURELY_VISUAL')).toEqual(new Set(['looper', 'effect']));
 });
 
 test("parseReactTypes reads each entry's ui:'react' from nodeDefinitions (the single source)", () => {

@@ -42,7 +42,7 @@ import { resolveNodeDefinition } from '../../engine/registry';
 import { getDynamicPlugin, HOSTED_PLUGIN_DESCRIPTOR_KEY, type HostedPluginDescriptor } from '../../engine/dynamicRegistry';
 import { getInvoke, isTauri } from '../../ai/tauri';
 import { Jack, NodeFrame, NodeShell, PortRow, Hint, StatusPill, NodeRestContext } from '@openjammer/oj-ui';
-import { CORE_DRIVEN_KEY, CORE_KIND_KEY, CORE_PLUGIN_PREFIX } from '../../core/nodeKeys';
+import { CORE_DRIVEN_KEY, CORE_KIND_KEY, CORE_PLUGIN_PREFIX, corePortName } from '../../core/nodeKeys';
 import { outputShownAtRest } from '../../core/shownOutputs';
 import { isMappedOutput, outputsOf } from '../../midi/controls';
 import { useFace } from '../../midi/deviceStore';
@@ -502,9 +502,9 @@ export const NodeWrapper = memo(function NodeWrapper({ node }: NodeWrapperProps)
     const photo = onCoreCard && coreKind.id === PHOTO_KIND;
     const isSlot = (portId: string) => pictureGenerator !== null && pictureGenerator.images.some((port) => port.name === portId);
     // The words' socket sits at the field's left edge: the field says the input, wired or typed, once.
-    const onField = (portId: string) => pictureGenerator !== null && portId === pictureGenerator.prompt.name;
+    const onField = (portId: string) => pictureGenerator !== null && (portId === pictureGenerator.prompt?.name || pictureGenerator.files.some((port) => port.name === portId));
     const inputPorts = node.ports.filter(p => p.direction === 'input' && !drawn.has(p.id) && onFace(p.id) && !isSlot(p.id) && !onField(p.id));
-    const onPictureRow = (portId: string) => (pictureGenerator !== null && (portId === pictureGenerator.picture.name || portId === pictureGenerator.said?.name)) || Boolean(photo);
+    const onPictureRow = (portId: string) => (pictureGenerator !== null && [pictureGenerator.made.name, pictureGenerator.said?.name].includes(corePortName(portId))) || Boolean(photo);
     // An output a kind shows only once wired (a `keys.in`'s rows) shows too while a wire from an input is in
     // hand, since it could end there; a wire from an output could not, so it does not grow the card.
     const wireFromInput = isConnecting && Boolean(connectingFrom?.length) && connectingFrom!.every((from) =>
@@ -586,13 +586,16 @@ export const NodeWrapper = memo(function NodeWrapper({ node }: NodeWrapperProps)
         // A kind that makes pictures from words: the Picture card, with the inputs a wire drives under it.
         const generator = generatorOf(coreKind);
         if (dynamic && node.pluginId && generator) {
-            const shownOutputs = outputs.filter((port) => port.name !== generator.picture.name && port.name !== generator.said?.name && !JOB_OUTPUTS.has(port.name));
+            const shownOutputs = outputs.filter((port) => port.name !== generator.made.name && port.name !== generator.said?.name && !JOB_OUTPUTS.has(port.name));
             const sockets = node.ports.filter((port) => port.direction === 'output' && onPictureRow(port.id)).map((port) => renderPort({ ...port, hideExternalLabel: true }, 'output'));
-            const promptPort = node.ports.find((port) => port.direction === 'input' && port.id === generator.prompt.name && onFace(port.id));
-            const promptSocket = promptPort ? renderPort({ ...promptPort, hideExternalLabel: true }, 'input') : undefined;
+            const fieldSocket = (name: string | undefined) => {
+                const port = node.ports.find((each) => each.direction === 'input' && each.id === name && onFace(each.id));
+                return port ? renderPort({ ...port, hideExternalLabel: true }, 'input') : undefined;
+            };
+            const fileSockets = new Map(generator.files.map((port) => [port.name, fieldSocket(port.name)]));
             // What the card shows itself is not listed again: its references, as slots, and its words, in the field.
-            const own = new Set([...generator.images.map((port) => port.name), generator.prompt.name]);
-            return <><CorePictureCard node={node} kind={coreKind} generator={generator} manifest={manifestForDynamic(node.pluginId, dynamic)} sockets={sockets} promptSocket={promptSocket} socket={slotSocket} /><CoreDrivenList node={node} kind={coreKind} skip={own} /><CoreOutputs nodeId={node.id} outputs={shownOutputs} /></>;
+            const own = new Set([...[...generator.images, ...generator.files].map((port) => port.name), generator.prompt?.name ?? '']);
+            return <><CorePictureCard node={node} kind={coreKind} generator={generator} manifest={manifestForDynamic(node.pluginId, dynamic)} sockets={sockets} promptSocket={fieldSocket(generator.prompt?.name)} fileSockets={fileSockets} socket={slotSocket} /><CoreDrivenList node={node} kind={coreKind} skip={own} /><CoreOutputs nodeId={node.id} outputs={shownOutputs} /></>;
         }
         // A Photo: the picture alone, its sockets on the frame's edge.
         if (dynamic && photo) {

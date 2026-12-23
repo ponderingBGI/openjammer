@@ -3,8 +3,8 @@ import type { NodeType } from '../engine/types';
 import { HOSTED_PLUGIN_DESCRIPTOR_KEY, type HostedPluginDescriptor } from '../engine/dynamicRegistry';
 import type { Arrangement, ArrangementTrack, AutomationLane, AutomationPoint } from './types';
 
-export const TRACK_GAIN_PARAM = 0;
-export const TRACK_PAN_PARAM = 0;
+const TRACK_GAIN_PARAM = 0;
+const TRACK_PAN_PARAM = 0;
 export const TRACK_GAIN_MIN_DB = -60;
 export const TRACK_GAIN_MAX_DB = 12;
 
@@ -18,7 +18,7 @@ export interface AddressableParam extends ParamDecl {
 }
 
 /** Where the parameters a track's lanes can move come from, when not from the old engine's graph (the core sets one). */
-export type TrackParamSource = (arrangement: Arrangement, track: ArrangementTrack) => AddressableParam[];
+type TrackParamSource = (arrangement: Arrangement, track: ArrangementTrack) => AddressableParam[];
 
 let paramSource: TrackParamSource | null = null;
 let paramRevision = 0;
@@ -52,10 +52,6 @@ export function outputStageRefs(track: Pick<ArrangementTrack, 'id' | 'ref'>) {
     // when legacy documents receive normalized entity ids.
     const root = track.ref;
     return { gain: `${root}:output:gain`, pan: `${root}:output:pan` } as const;
-}
-
-export function dbToGain(db: number): number {
-    return db <= TRACK_GAIN_MIN_DB ? 0 : 10 ** (db / 20);
 }
 
 export function mapAutomationStates(arrangement: Arrangement): Arrangement {

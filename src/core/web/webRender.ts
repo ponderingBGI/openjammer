@@ -20,7 +20,7 @@ import type { WebKind } from './webEngine';
 import type { RenderJob, RenderNews } from './webRenderJob';
 
 /** What a render in this page is made of: given by `webCore.ts` once its engine is up. */
-export interface RenderSource {
+interface RenderSource {
     /** The engine's module: kept here, each worker gets a copy. */
     engine: ArrayBuffer;
     kinds: WebKind[];
@@ -44,13 +44,13 @@ export type PageOutcome =
     | { status: 'cancelled'; notes: string[] };
 
 /** A render under way: its end, and a way to stop it. */
-export interface PageRender {
+interface PageRender {
     done: Promise<PageOutcome>;
     cancel(): void;
 }
 
 /** The request for a render in a page: as the desktop's, without a name, since the file is a download. */
-export function pageRenderLine(ask: RenderAsk): string {
+function pageRenderLine(ask: RenderAsk): string {
     return renderLine({ ...ask, name: undefined });
 }
 

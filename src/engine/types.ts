@@ -196,7 +196,7 @@ export type NodeType =
  * registry) carry that proof in the type system. Plain `NodeType` usages keep
  * compiling unchanged — `PluginId` is a structural subtype of `NodeType`.
  */
-export type PluginId = NodeType & { readonly __brand: 'PluginId' };
+type PluginId = NodeType & { readonly __brand: 'PluginId' };
 
 /**
  * Canonical const-set of every known node/plugin id.

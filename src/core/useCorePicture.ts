@@ -10,7 +10,7 @@ import { forgetPictures, PictureFeed, type FeedState } from './corePictureFeed';
 import { jobsOf, type CoreJobs, type Job } from './coreJobs';
 import { insideReaches, opReaches, pictureLevels, type PictureLevel } from './corePictures';
 
-export interface PictureOptions {
+interface PictureOptions {
     /** The longest side to ask for. */
     side: number;
     /** The node whose inputs make the picture: ops on it or upstream of it ask again. */

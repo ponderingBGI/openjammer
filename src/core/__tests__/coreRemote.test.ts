@@ -8,7 +8,8 @@
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { attachCoreRemote, BLOB_ASKS, EDIT_BURST, RemoteLink, type RemoteLinkOptions } from '../coreRemote';
-import { channelOf, channelPair, decodeCode, encodeCode, RtcLink, type PeerChannel } from '../coreRemoteChannel';
+import { channelPair } from './channelPair';
+import { channelOf, decodeCode, encodeCode, RtcLink, type PeerChannel } from '../coreRemoteChannel';
 import { createCoreRemoteStore, droppedCount, readRemoteSettings, REMOTE_SETTINGS_KEY } from '../coreRemoteStore';
 import { createCorePresenceStore } from '../corePresenceStore';
 import { CoreSession } from '../CoreSession';

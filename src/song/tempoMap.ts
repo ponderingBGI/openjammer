@@ -6,7 +6,7 @@ import type { Arrangement } from './types';
 const DEFAULT_SAMPLE_RATE = 48_000;
 const DEFAULT_TIME_SIGNATURE: readonly [number, number] = [4, 4];
 
-export type TempoMapArrangement = Pick<
+type TempoMapArrangement = Pick<
     Arrangement,
     'ppq' | 'sampleRate' | 'tempoBpm' | 'timeSignature'
 >;
@@ -42,7 +42,7 @@ export function buildTempoMap(arrangement: TempoMapArrangement): TempoMap {
 }
 
 /** Validate and defensively clone a complete authored map before publication. */
-export function normalizeTempoMap(map: TempoMap): TempoMap {
+function normalizeTempoMap(map: TempoMap): TempoMap {
     requirePositiveInteger(map.ppq, 'ppq');
     requirePositiveInteger(map.sample_rate, 'sample_rate');
     if (map.tempos.length === 0) throw new Error('tempo map needs a tempo point');

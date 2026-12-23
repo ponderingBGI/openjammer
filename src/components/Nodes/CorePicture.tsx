@@ -50,7 +50,7 @@ function useIsJob(node: string | undefined): boolean {
 }
 
 /** How often a picture that nothing says changed is asked for again, while on screen. */
-export const PICTURE_POLL_MS = 500;
+const PICTURE_POLL_MS = 500;
 
 /** A thumbnail of what a picture output holds (`node.port`), for the outputs under a generic face. */
 export const PictureThumb = memo(function PictureThumb({ refName }: { refName: string }) {

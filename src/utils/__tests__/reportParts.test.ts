@@ -13,7 +13,7 @@ const log = (id: number, level: LogEntry['level'], message: string): LogEntry =>
 
 function facts(more: Partial<ReportFacts> = {}): ReportFacts {
     return {
-        app: { version: '1.2.3', build: 'abc1234', channel: 'canary', desktop: true, core: true, executor: '(auto)', installKind: 'nsis', updateChannel: 'canary' },
+        app: { version: '1.2.3', build: 'abc1234', channel: 'canary', desktop: true, core: true, installKind: 'nsis', updateChannel: 'canary' },
         system: { os: 'windows', arch: 'x86_64', userAgent: 'Mozilla/5.0 Test', crossOriginIsolated: true, cores: 8, memoryGb: 16, language: 'de-CH' },
         engine: { status: 'live', protocol: 1, desktop: { state: 'running', patch: '/home/alice/Secret Song.oj', door: { url: 'ws://x', word: 'w' }, pid: 1, restarts: 2, safe: true } },
         heard: {
@@ -53,14 +53,14 @@ describe('report parts', () => {
         const t = text(facts(), 'app');
         expect(t).toContain('- OpenJammer: 1.2.3 (canary), build abc1234');
         expect(t).toContain('- Runs as: desktop app (nsis)');
-        expect(t).toContain('- Engine: the core; executor (auto)');
+        expect(t).toContain('- Engine: the core');
     });
 
     it('App: the core in a browser page says so, and nothing of the patch', () => {
         const page = facts({ app: { ...facts().app, desktop: false, installKind: null, updateChannel: null, inPage: true } });
         const t = text(page, 'app');
         expect(t).toContain('- Runs as: browser page');
-        expect(t).toContain('- Engine: the core, in this browser page; executor (auto)');
+        expect(t).toContain('- Engine: the core, in this browser page');
         expect(t).not.toContain('Secret Song');
     });
 

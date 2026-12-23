@@ -4,10 +4,8 @@ import {
     SONG_OPS_MOST,
     applyOp,
     docFromLines,
-    emptyDoc,
     formatNumber,
     isOpLine,
-    missingKinds,
     parseConst,
     parseKind,
     parseOp,
@@ -22,7 +20,6 @@ import {
     splitRef,
     unquoteText,
     words,
-    type Kind,
 } from '../protocol';
 
 // The example the core's README opens with (core/examples/wobble.oj).
@@ -158,17 +155,12 @@ describe('what the engine says', () => {
         expect(parseValueLine('label.text "a b"')).toEqual({ ref: 'label.text', value: '"a b"' });
     });
 
-    it('reads a kind line, and tells which kinds a patch uses that the engine does not know', () => {
+    it('reads a kind line', () => {
         const line = '{"id":"ctl.lfo","dir":"/k/ctl.lfo","in":[{"name":"rate","flow":"value","type":"number","default":1,"min":0.001,"max":100,"unit":"Hz"}],"out":[{"name":"value","flow":"value","type":"number","default":0,"fail":"hold"}]}';
         const kind = parseKind(line)!;
         expect(kind.in[0]).toMatchObject({ name: 'rate', min: 0.001, max: 100, unit: 'Hz' });
         expect(parseKind('not json')).toBeNull();
         expect(parseKind('{"id":1}')).toBeNull();
-
-        const kinds = new Map<string, Kind>([[kind.id, kind]]);
-        const doc = docFromLines(['node a ctl.lfo', 'node b my.reverb', 'node c my.reverb', 'node d audio.out']);
-        expect(missingKinds(doc, kinds)).toEqual(['audio.out', 'my.reverb']);
-        expect(missingKinds(emptyDoc(), kinds)).toEqual([]);
     });
 });
 

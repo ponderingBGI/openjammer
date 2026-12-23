@@ -2,12 +2,12 @@ import { create } from 'zustand';
 import type { EditingSurfaceId as SurfaceId } from './uiViewStore';
 
 export type GridUnit = 'none' | 'adaptive' | 'bar' | 'beat' | '1/2' | '1/3' | '1/4' | '1/5' | '1/6' | '1/7' | '1/8' | '1/10' | '1/12' | '1/14' | '1/16' | '1/20' | '1/24' | '1/28' | '1/32' | '1/8t';
-export type SnapMode = 'off' | 'magnetic';
-export type SnapTarget = 'grid' | 'other' | 'both';
-export type EditMode = 'slide' | 'ripple' | 'lock';
-export type ZoomFocus = 'mouse' | 'playhead' | 'center';
+type SnapMode = 'off' | 'magnetic';
+type SnapTarget = 'grid' | 'other' | 'both';
+type EditMode = 'slide' | 'ripple' | 'lock';
+type ZoomFocus = 'mouse' | 'playhead' | 'center';
 
-export interface StepEntryState {
+interface StepEntryState {
     trackId: string | null;
     positionTick: number;
     length: GridUnit;
@@ -32,7 +32,7 @@ export interface TimeRangeSelection {
     trackIds: string[];
 }
 
-export type SelectionSnapshot = ObjectSelection;
+type SelectionSnapshot = ObjectSelection;
 
 interface SurfaceSelectionHistory {
     entries: SelectionSnapshot[];
@@ -41,7 +41,7 @@ interface SurfaceSelectionHistory {
     before: SelectionSnapshot | null;
 }
 
-export interface ClipDragPreview {
+interface ClipDragPreview {
     clipId: string;
     sourceTrackId: string;
     hoveredTrackId: string;
@@ -66,7 +66,7 @@ export interface ClipDragPreview {
     locked: boolean;
 }
 
-export interface SurfaceViewport {
+interface SurfaceViewport {
     pxPerTick: number;
     leftTick: number;
     yOrigin: number;
@@ -124,7 +124,7 @@ export function gridTicks(unit: GridUnit, ticksPerBeat: number, ticksPerBar: num
     return ticks;
 }
 
-export interface TimelineSnapResult { tick: number; indicatorTick: number | null; target: 'grid' | 'anchor' | null }
+interface TimelineSnapResult { tick: number; indicatorTick: number | null; target: 'grid' | 'anchor' | null }
 
 /** Magnetic timeline snap. Meaningful anchors win equal-distance ties. */
 export function snapTimeline(options: {

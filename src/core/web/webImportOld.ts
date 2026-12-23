@@ -30,10 +30,10 @@ const GRAPH = 'openjammer-graph-v2';
 const EMERGENCY = 'openjammer-emergency-backup';
 
 /** What an import could not bring, kept in the tab across the reload that opens the new project. */
-export const IMPORT_REPORT = 'openjammer:core-web-import-report';
+const IMPORT_REPORT = 'openjammer:core-web-import-report';
 
 /** A tab's own storage, as `sessionStorage` is. */
-export type TabStore = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
+type TabStore = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
 
 function tabStore(): TabStore | null {
     try {
@@ -93,7 +93,7 @@ export function oldSongWaiting(get: (key: string) => string | null = read): bool
 }
 
 /** Where the old song and its samples are read from: this browser's, unless a test says otherwise. */
-export interface OldSongSource {
+interface OldSongSource {
     /** Reads a key of the old local storage. */
     get?: (key: string) => string | null;
     /** The bytes of a sample of the old library, by its id. */
@@ -165,7 +165,7 @@ export const pageLock: OneAtATime = async (name, then, wait = false) => {
  * themselves: its `start.json` says so, and is written before the project is
  * listed, so the two never disagree, and it holds where local storage is full.
  */
-export async function broughtProject(storage: ProjectStorage): Promise<ProjectMeta | null> {
+async function broughtProject(storage: ProjectStorage): Promise<ProjectMeta | null> {
     for (const meta of await storage.list()) if (readStart(await storage.readNote(meta.id, 'start.json'))?.oldSong) return meta;
     return null;
 }
@@ -185,7 +185,7 @@ export async function oldSongIn(storage: ProjectStorage, waiting: () => boolean 
 }
 
 /** How one import of the old song is asked for. */
-export interface BringAsk {
+interface BringAsk {
     lock?: OneAtATime;
     /** Wait for another tab's import (the chip, the menu), or stand back (the one that comes by itself). */
     wait?: boolean;
@@ -253,7 +253,7 @@ export function keepCarried(id: string): void {
 }
 
 /** The project the old song was made into and not opened, if any. */
-export function carriedProject(get: (key: string) => string | null = read): string | null {
+function carriedProject(get: (key: string) => string | null = read): string | null {
     return get(CARRIED);
 }
 

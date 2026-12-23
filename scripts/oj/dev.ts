@@ -33,7 +33,7 @@ const ROOT = resolve(import.meta.dir, '..', '..');
 const BUN = process.execPath;
 
 
-export interface NativeDevOptions {
+interface NativeDevOptions {
   /** What goes on to `tauri dev`. */
   passthrough: string[];
   /** Build the core's plugin host with JUCE (VST3, and AU on macOS). */

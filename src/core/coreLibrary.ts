@@ -29,8 +29,6 @@ import { isBlobConstant } from './nodeKeys';
 /** The library the core's blobs are items of, in `libraryStore`. */
 export const CORE_LIBRARY_ID = 'core-blobs';
 
-export { BLOB_DRAG_TYPE } from './nodeKeys';
-
 /** The id of the item that stands for a hash. */
 export const itemIdOf = (hash: string) => `core:${hash}`;
 
@@ -46,7 +44,7 @@ export interface CoreLibraryRow {
 }
 
 /** A name for a blob nothing names: its hash, cut short. */
-export const unnamed = (hash: string) => `blob ${hash.slice(0, 12)}…`;
+const unnamed = (hash: string) => `blob ${hash.slice(0, 12)}…`;
 
 /**
  * Bring the library's items up to what the engine listed: an item for each
@@ -106,7 +104,7 @@ export function renameCoreItem(id: string, name: string): void {
 }
 
 /** Whether a row matches a search: its name or any of its tags holds the words, case aside. */
-export function matchesSearch(row: CoreLibraryRow, query: string): boolean {
+function matchesSearch(row: CoreLibraryRow, query: string): boolean {
     const words = query.toLowerCase().split(/\s+/).filter(Boolean);
     if (!words.length) return true;
     const hay = [row.item.fileName, row.blob.name, ...row.item.tags].join(' ').toLowerCase();
@@ -151,7 +149,7 @@ const addedShapes = new Map<string, Shape>();
 export const addedShape = (hash: string): Shape | undefined => addedShapes.get(hash);
 
 /** What became of one file added to the library. */
-export type AddResult = { file: string; hash: string } | { file: string; why: string };
+type AddResult = { file: string; hash: string } | { file: string; why: string };
 
 /** The endings of the sound files a page can make a WAV of. */
 const SOUND_FILE = /\.(wav|mp3|ogg|flac|aiff?|m4a)$/i;

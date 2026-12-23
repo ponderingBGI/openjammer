@@ -17,10 +17,10 @@ import { PEER_COLORS, type PeerPresence } from './peerPresence';
 import type { Position } from '../engine/types';
 
 /** Where the name and colour a person picked are kept in this browser. */
-export const PRESENCE_SETTINGS_KEY = 'openjammer:core-presence';
+const PRESENCE_SETTINGS_KEY = 'openjammer:core-presence';
 
 /** The longest name shown, in characters. */
-export const NAME_LIMIT = 40;
+const NAME_LIMIT = 40;
 
 /** How another page joins this engine. */
 export interface PresenceLink {
