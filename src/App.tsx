@@ -40,11 +40,6 @@ import { AudioHealthPanel } from './components/AudioHealth/AudioHealthPanel';
 import { PwaUpdatePrompt } from './components/PwaUpdatePrompt';
 import { NativeUpdaterRunner } from './components/NativeUpdaterRunner';
 import { Bench } from './components/Bench/Bench';
-const PluginsPanel = lazy(() =>
-    import('./components/Plugins/PluginsPanel').then((module) => ({
-      default: module.PluginsPanel,
-    })),
-);
 import { useCoreUsbLowLatencyDefault } from './hooks/useCoreUsbLowLatencyDefault';
 import { useAudioStore } from './store/audioStore';
 import { getSavedThemeId } from '@openjammer/oj-tokens';
@@ -58,53 +53,6 @@ import { coreParts } from './core/coreParts';
 import { isAddonOn } from './core/addons';
 import { getInvoke } from './ai/tauri';
 import './styles/global.css';
-
-/**
- * Keep native plugin discovery out of the browser's first-paint bundle. The host
- * catches the first shortcut/command, then hands all later toggles to the mounted
- * panel's existing listeners. Once requested, the panel remains mounted so its
- * scan results and open/closed state survive subsequent toggles.
- */
-function PluginsPanelHost() {
-  const [requested, setRequested] = useState(false);
-  /* The FIRST open happens before the panel exists, so this host is the only thing that hears that event. */
-  const [context, setContext] = useState<'browse' | 'pick' | 'insert'>('browse');
-
-  useBindingSet(useMemo(() => ({
-    id: 'plugins-panel-toggle',
-    scope: 'global' as const,
-    entries: [{
-      actionId: 'panel.plugins',
-      run: () => {
-        if (requested) window.dispatchEvent(new CustomEvent('openjammer:toggle-plugins'));
-        else setRequested(true);
-        return true;
-      },
-    }],
-  }), [requested]));
-
-  useEffect(() => {
-    if (requested) return;
-    const request = (event: Event) => {
-      const detail = (event as CustomEvent<{ context?: 'browse' | 'pick' | 'insert' }>).detail;
-      if (detail?.context) setContext(detail.context);
-      setRequested(true);
-    };
-    window.addEventListener('openjammer:toggle-plugins', request);
-    window.addEventListener('openjammer:open-browser', request);
-    return () => {
-      window.removeEventListener('openjammer:toggle-plugins', request);
-      window.removeEventListener('openjammer:open-browser', request);
-    };
-  }, [requested]);
-
-  if (!requested) return null;
-  return (
-    <Suspense fallback={null}>
-      <PluginsPanel initiallyOpen context={context} />
-    </Suspense>
-  );
-}
 
 /** The hands go where they press or where focus lands, so the keys there answer. */
 function useHands(): void {
@@ -304,8 +252,6 @@ function App() {
           install-after-close, with no self-reopen. Renders nothing; steals no focus. */}
       <NativeUpdaterRunner />
 
-      {/* Plugins (§3) — discover your installed CLAP/VST3 plugins (desktop host). */}
-      <PluginsPanelHost />
 
       {surface !== 'studio' && <HelpPanel />}
 

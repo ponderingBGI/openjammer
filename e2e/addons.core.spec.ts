@@ -13,7 +13,7 @@ const BYTES = 'core/examples/soundfont.oj.blobs';
 const piano = readFileSync(`${BYTES}/${readdirSync(BYTES)[0]}`).toString('base64');
 
 /** The page's own connection to its engine (`coreGraph.ts`). */
-type Core = { session: { status: string; patch: { nodes: Map<string, { kind: string }>; wires: Map<string, string> }; request(line: string): Promise<unknown> } };
+type Core = { session: { status: string; patch: { nodes: Map<string, { kind: string }>; wires: Map<string, string> }; request(line: string): Promise<unknown>; edit(lines: string[]): Promise<unknown> } };
 declare global {
     interface Window { __ojCore?: Core }
 }
@@ -92,4 +92,33 @@ test('the timeline taken out leaves with its key, also after a reload, and comes
     await expect(edge).toHaveCount(0);
     await tell(page, 'addon add timeline');
     await expect(edge).toHaveCount(1);
+});
+
+test('a right-click finds a node by its name and brings its add-on, and on a chosen cable it goes in between', async ({ page }) => {
+    await activateCore(page);
+    const wiring = () => page.evaluate(() => {
+        const { nodes, wires } = window.__ojCore!.session.patch;
+        const reverb = [...nodes].find(([, node]) => node.kind === 'audio.reverb')?.[0];
+        return { reverb, fed: [...wires.keys()].some((to) => to.startsWith(`${reverb}.`)), feeds: [...wires.values()].some((from) => from.startsWith(`${reverb}.`)) };
+    });
+    const before = await nodes(page);
+    const canvas = page.locator('.node-canvas');
+    const words = page.locator('.ask-field__words textarea');
+
+    await canvas.click({ button: 'right', position: { x: 120, y: 120 } });
+    await expect(page.getByRole('menu')).toHaveCount(0);
+    await words.fill('reverb');
+    await words.press('Enter');
+    await expect.poll(wiring).toEqual({ reverb: expect.any(String), fed: false, feeds: false });
+    await page.keyboard.press('Control+z');
+    await expect.poll(() => nodes(page)).toBe(before);
+
+    await page.evaluate(async () => { await window.__ojCore!.session.edit(['node hum audio.sine', 'node end audio.out', 'wire hum.audio -> end.audio']); });
+    const cable = page.locator('.oj-cable-group:has(.oj-cable--audio) .oj-cable__hit').last();
+    await expect(cable).toBeAttached();
+    await cable.dispatchEvent('click');
+    await page.keyboard.press('Control+k');
+    await words.fill('reverb');
+    await words.press('Enter');
+    await expect.poll(wiring).toEqual({ reverb: expect.any(String), fed: true, feeds: true });
 });

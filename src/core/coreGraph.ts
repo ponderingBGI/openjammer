@@ -40,7 +40,7 @@ import { attachCoreInk } from './coreInk';
 import { attachCoreLive } from './coreLiveStore';
 import { addAddon, attachAddons, isAddonOn, useAddons } from './addons';
 import { addonActions } from './addonActions';
-import { attachCorePlugins } from './corePlugins';
+import { attachCorePlugins, useCorePlugins } from './corePlugins';
 import { attachCoreWritten } from './coreWritten';
 import { attachCoreTransport } from './coreTransport';
 import { attachCoreSong, TRACK_KIND } from './coreSong';
@@ -52,7 +52,7 @@ import { attachCorePresence, pageLink } from './corePresence';
 import { attachCoreRemote } from './coreRemote';
 import { OLD_TYPES_AS_PANEL, OLD_TYPES_WITHOUT_KIND } from './faces';
 import { useCoreLibraryPanel } from './coreLibraryPanel';
-import { kindActions } from './kindActions';
+import { goesOnAWire, kindActions } from './kindActions';
 import {
     addNodeLines,
     againLines,
@@ -474,7 +474,7 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
         // One action per kind, offered on the canvas and found by name.
         registered.push(registerAll(kindActions(session.kinds.values(), (kind, ctx) => void addAndChoose(kind, ctx?.point), isOn)));
         registered.push(registerAll(groupActions()));
-        registered.push(registerAll(addonActions(useAddons.getState(), inWebCore())));
+        registered.push(registerAll(addonActions(useAddons.getState(), inWebCore(), useCorePlugins.getState().scan.result?.leftOut)));
     };
     /** An empty node, and grouping what is chosen and taking it apart. */
     const groupActions = () => [
@@ -551,7 +551,20 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
             if (!kind || !(await readInside(kind))) return;
         }
     };
+    /** The one sound wire that is chosen, when a kind can go on it. */
+    const chosenWire = (kind: string): string | null => {
+        const { selectedConnectionIds, connections } = store.getState();
+        const [id, ...others] = selectedConnectionIds;
+        const spec = session.kinds.get(kind);
+        return id && !others.length && spec && connections.get(id)?.type === 'audio' && goesOnAWire(spec) ? id : null;
+    };
     const addAndChoose = async (kind: string, position?: Position) => {
+        const wire = chosenWire(kind);
+        if (wire) {
+            const on = await binding.insertKind(kind, wire);
+            if (on && !detached) store.setState({ selectedNodeIds: new Set([on]), selectedConnectionIds: new Set() });
+            return;
+        }
         const level = scope(viewed());
         const size = level && nodeSize(level.model, kind);
         const place = size ? placeInSight(size, viewed(), position) : position;
@@ -566,6 +579,10 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
         attachAddons(session),
         // An add-on added or removed: its kinds come into the menus, or leave them.
         useAddons.subscribe(() => registerKinds()),
+        // What a look for plugins left out can be tried again.
+        useCorePlugins.subscribe((now, before) => {
+            if (now.scan.result !== before.scan.result) registerKinds();
+        }),
         attachCorePlugins(session),
         attachCoreWritten(session),
         attachCoreTransport(session),

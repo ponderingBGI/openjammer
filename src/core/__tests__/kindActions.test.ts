@@ -1,33 +1,20 @@
-/**
- * Adding on the core: the engine's kinds as Actions, grouped by the kind id's
- * prefix, offered where a hand points and found by name in the same field.
- */
+/** One action per kind the engine has, grouped by the id's prefix, in the registry the ask field searches. */
 
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { Position } from '../../engine/types';
-
-vi.mock('../../store/canvasStore', () => ({
-    useCanvasStore: Object.assign(
-        (selector: (s: { screenToCanvas: (p: Position) => Position }) => unknown) => selector({ screenToCanvas: (p: Position) => p }),
-        { getState: () => ({ screenToCanvas: (p: Position) => p }) },
-    ),
-}));
 
 import { firstCommands } from '../../components/Ask/commands';
 import { buildMenuCtx } from '../../store/actionContext';
 import { _resetForTests, registerAll, searchCommands } from '../../store/commandRegistry';
-import { kindActionId, kindActions, kindGroup } from '../kindActions';
+import { goesOnAWire, kindActionId, kindActions, kindGroup } from '../kindActions';
 import { parseKind, type Kind } from '../protocol';
 
 const kinds: Kind[] = (JSON.parse(readFileSync(join(__dirname, 'fixtures/kinds.json'), 'utf8')) as unknown[])
     .map((raw) => parseKind(JSON.stringify(raw)))
     .filter((kind): kind is Kind => kind !== null);
 
-afterEach(() => {
-    _resetForTests();
-});
+afterEach(_resetForTests);
 
 describe('kind actions', () => {
     it('groups by the id prefix, in a fixed order, sorted by name within a group', () => {
@@ -39,23 +26,28 @@ describe('kind actions', () => {
         expect(actions.filter((a) => a.group === 'Play').map((a) => a.title)).toEqual(['Add Keys', 'Add MIDI in']);
         const sound = actions.filter((a) => a.group === 'Sound').map((a) => a.title);
         expect(sound).toEqual([...sound].sort());
-        expect(actions.find((a) => a.id === kindActionId('audio.filter'))).toMatchObject({ title: 'Add Filter', group: 'Sound', surfaces: ['palette', 'menu'] });
+        expect(actions.find((a) => a.id === kindActionId('audio.filter'))).toMatchObject({ title: 'Add Filter', surfaces: ['palette', 'menu'] });
         expect(kindGroup('synth.fm')).toBe('Synth');
     });
 
-    it('lists the plugins of every format in one group, sorted by name', () => {
-        const plugin = (id: string, format: string, name: string): Kind => ({
+    it('groups plugins by their format, and finds one by its maker and by what it is', () => {
+        const plugin = (id: string, format: string, name: string, features: string[]): Kind => ({
             id, dir: null, in: [], out: [],
-            plugin: { format, id: id.slice(format.length + 1), name, vendor: 'Acme', instrument: false, installed: true },
+            plugin: { format, id: id.slice(format.length + 1), name, vendor: 'Acme', instrument: false, installed: true, features },
         });
-        const actions = kindActions([plugin('vst3.acme.zed', 'vst3', 'Zed'), plugin('clap.com.acme.mid', 'clap', 'Mid'), plugin('au.acme.alpha', 'au', 'Alpha'), ...kinds], () => {});
-        const plugins = actions.filter((a) => a.group === 'Plugins');
-        expect(plugins.map((a) => a.title)).toEqual(['Add Alpha', 'Add Mid', 'Add Zed']);
-        // After every group the table knows; only a family it does not know comes later.
-        expect(actions.filter((a) => a.group !== 'Timeline').at(-1)!.group).toBe('Plugins');
-        expect(actions.at(-1)!.group).toBe('Timeline');
-        expect(kindGroup('vst3.acme.zed')).toBe('Plugins');
-        expect(kindGroup('au.acme.alpha')).toBe('Plugins');
+        const actions = kindActions([plugin('vst3.acme.mid', 'vst3', 'Mid', []), plugin('clap.com.acme.mid', 'clap', 'Mid', ['reverb']), ...kinds], () => {});
+        // One name in two formats: the group tells them apart.
+        expect(actions.filter((a) => a.title === 'Add Mid').map((a) => a.group)).toEqual(['CLAP', 'VST3']);
+        registerAll(actions);
+        expect(searchCommands('acme').map((a) => a.title)).toEqual(['Add Mid', 'Add Mid']);
+        expect(searchCommands('reverb').map((a) => a.id)).toContain(kindActionId('clap.com.acme.mid'));
+    });
+
+    it('says which kinds go on a sound wire', () => {
+        const goes = (id: string) => goesOnAWire(kinds.find((kind) => kind.id === id)!);
+        expect(goes('audio.filter')).toBe(true);
+        expect(goes('keys.in')).toBe(false);
+        expect(goes('audio.out')).toBe(false);
     });
 
     it('is found by the kind id and its ports, like the palette searches', () => {

@@ -41,7 +41,7 @@ import { leaveInside, nodeKeys } from '../Nodes/selectedNodeKeys';
 /** A take dragged out of a Picture card (`core/corePhotos.ts`, where it is made). */
 const TAKE_DRAG_TYPE = 'application/x-oj-take';
 import { useCoreRuntime } from '../../core/coreRuntime';
-import { BLOB_DRAG_TYPE, KIND_DRAG_TYPE } from '../../core/nodeKeys';
+import { BLOB_DRAG_TYPE } from '../../core/nodeKeys';
 
 /**
  * Editing commands that must reach the canvas in EVERY mode, not just config
@@ -377,13 +377,17 @@ export function NodeCanvas() {
     }, [isPanning, panBy, setDragging, selectionBox, screenToCanvas, rightClickStart, selectNodesInRect, isConnecting, collabActive, publishCursor, zoom]);
 
     // Handle mouse up
-    const handleMouseUp = useCallback(() => {
+    const handleMouseUp = useCallback((e?: React.MouseEvent) => {
         setPanning(false);
         setDragging(false);
 
         // Let go where it was pressed: ask there.
         if (rightClickStart) {
-            if (!rightClickMoved.current) openAsk({ at: screenToCanvas(rightClickStart) });
+            if (!rightClickMoved.current) {
+                // What is picked goes on the chosen cable, unless this is about another place.
+                if (!(e?.target as Element | undefined)?.closest('.oj-cable-group.is-selected')) useGraphStore.setState({ selectedConnectionIds: new Set() });
+                openAsk({ at: screenToCanvas(rightClickStart) });
+            }
             setRightClickStart(null);
             rightClickMoved.current = false;
         }
@@ -458,8 +462,8 @@ export function NodeCanvas() {
 
     // Handle what is dragged over the canvas
     const handleDragOver = useCallback((e: React.DragEvent) => {
-        // A kind from the Browser, a sample, photos (a Photo node each) or a take dragged out of a Picture card.
-        if (e.dataTransfer.types.includes(KIND_DRAG_TYPE) || e.dataTransfer.types.includes(BLOB_DRAG_TYPE) || e.dataTransfer.types.includes(TAKE_DRAG_TYPE) || e.dataTransfer.types.includes('Files')) {
+        // A sample, a take dragged out of a Picture card, or files.
+        if (e.dataTransfer.types.includes(BLOB_DRAG_TYPE) || e.dataTransfer.types.includes(TAKE_DRAG_TYPE) || e.dataTransfer.types.includes('Files')) {
             e.preventDefault();
             e.dataTransfer.dropEffect = 'copy';
         }
@@ -467,16 +471,6 @@ export function NodeCanvas() {
 
     // Handle what is dropped on the canvas
     const handleDrop = useCallback(async (e: React.DragEvent) => {
-        // A kind dragged out of the Browser lands where it is let go.
-        const kind = e.dataTransfer.getData(KIND_DRAG_TYPE);
-        if (kind) {
-            e.preventDefault();
-            const binding = useCoreRuntime.getState().binding;
-            const at = useCanvasStore.getState().screenToCanvas({ x: e.clientX - 100, y: e.clientY - 20 });
-            const id = await binding?.addKind(kind, at);
-            if (id) useGraphStore.setState({ selectedNodeIds: new Set([id]), selectedConnectionIds: new Set() });
-            return;
-        }
         // A sample from the library becomes an `audio.sample` that plays it.
         const blob = e.dataTransfer.getData(BLOB_DRAG_TYPE);
         if (blob) {

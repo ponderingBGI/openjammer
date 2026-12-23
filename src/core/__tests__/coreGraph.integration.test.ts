@@ -276,15 +276,15 @@ describe.skipIf(SKIP)('the graph store on a served patch', () => {
         expect(store().nodes.get('lp')!.data.coreDriven).toMatchObject({ cutoff: 'sweep.value' });
     });
 
-    it('offers every kind the engine has in the add-node menu, and a row adds and chooses it', async () => {
+    it('offers every kind the engine has by its name, and picking one adds and chooses it', async () => {
         const add = getCommand(kindActionId('ctl.lfo'))!;
         expect(add).toMatchObject({ title: 'Add Lfo', group: 'Control' });
         add.run({ point: { x: 9000, y: 700 } } as ActionCtx);
-        await until('the lfo from the menu', () => (store().nodes.has('lfo2') ? true : undefined), 5000);
+        await until('the lfo that was picked', () => (store().nodes.has('lfo2') ? true : undefined), 5000);
         await settle();
         expect(patch().nodes.get('lfo2')!.kind).toBe('ctl.lfo');
         expect(layout().nodes.get('lfo2')!.sets.get('y')).toBe('700');
-        // The menu row chooses the node when its own add answers, which is a few
+        // Picking chooses the node when its own add answers, which is a few
         // ticks after the binding goes idle (both wait on the same idle, the add
         // first, then its caller): wait for the choice itself, not for idle.
         await until('the lfo chosen', () => (store().selectedNodeIds.has('lfo2') ? true : undefined), 5000);
