@@ -1,5 +1,5 @@
 addon comfyui
 title ComfyUI
-says  Make pictures with a ComfyUI server
+says  Use your ComfyUI workflows as nodes
 kind  picture.comfyui
 opens .json picture.comfyui.workflow like=comfyui-workflow

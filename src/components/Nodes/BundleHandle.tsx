@@ -12,7 +12,7 @@ import { HINTS } from '../../hints';
 import { useBundleDrag } from '../Canvas/bundleDrag';
 import './BundleHandle.css';
 
-export interface BundleHandleProps {
+interface BundleHandleProps {
     /** The store id of the node. */
     nodeId: string;
     /** The outputs it carries, by their core names, in order. */

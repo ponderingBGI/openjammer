@@ -22,7 +22,7 @@ export * from './support';
 export const CORE_PAGE = '/';
 
 /** Whether this build holds the engine for a page. CI stages it (`journeys.yml`, `ci.yml`). */
-export const CORE_STAGED = existsSync(join(import.meta.dirname, '..', '..', 'public', 'core-web', 'index.json'));
+const CORE_STAGED = existsSync(join(import.meta.dirname, '..', '..', 'public', 'core-web', 'index.json'));
 
 /** Skip a core spec when the engine is not staged, as `e2e/core-web.spec.ts` does. */
 export function needsPageCore(): void {
@@ -37,14 +37,14 @@ interface PageSession {
 }
 
 /** Whether the page runs the engine in the page (its audio node is there for a browser test, `webCore.ts`). */
-export const onPageCore = (page: Page) => page.evaluate(() => '__ojWebCore' in window).catch(() => false);
+const onPageCore = (page: Page) => page.evaluate(() => '__ojWebCore' in window).catch(() => false);
 
 /**
  * The engine in a page plays in an AudioWorklet. A browser build with no Web
  * Audio (some Playwright WebKit builds) cannot run it at all; the old
  * engine's specs skip there too.
  */
-export async function skipWithoutWebAudio(page: Page): Promise<void> {
+async function skipWithoutWebAudio(page: Page): Promise<void> {
     const has = await page.evaluate(() => typeof AudioContext !== 'undefined' && typeof AudioWorkletNode !== 'undefined');
     test.skip(!has, 'this browser build has no Web Audio API, which the engine in a page plays through');
 }
@@ -65,7 +65,7 @@ export async function pageCoreReady(page: Page): Promise<void> {
  * through `createWritable` (`webStorage.ts`). Without it the page plays the
  * example unsaved, with the `Not saved` pill, and has no projects to make.
  */
-export const pageKeepsFiles = (page: Page) =>
+const pageKeepsFiles = (page: Page) =>
     page.evaluate(() =>
         typeof navigator.storage?.getDirectory === 'function'
         && typeof FileSystemFileHandle !== 'undefined'
@@ -118,7 +118,7 @@ export async function skipWithoutPageFiles(page: Page): Promise<void> {
     test.skip(!(await pageKeepsFiles(page)), 'this browser cannot write a page\'s files (no createWritable): the page plays unsaved, and this journey is about what it keeps');
 }
 
-export interface CoreBootOptions {
+interface CoreBootOptions {
     /** Click the page once, so its sound may start. Default `true`. */
     touch?: boolean;
     /**
@@ -280,9 +280,9 @@ export const showCanvas = hideTimeline;
  * is asked of the engine (which reads out the whole song) only once every
  * track is bound, or when `ask` is set; otherwise it is `null`.
  */
-export interface SongProgress { shown: number; bound: number; held: number | null }
+interface SongProgress { shown: number; bound: number; held: number | null }
 
-export async function songProgress(page: Page, options: { ask?: boolean } = {}): Promise<SongProgress> {
+async function songProgress(page: Page, options: { ask?: boolean } = {}): Promise<SongProgress> {
     const { shown, bound } = await page.evaluate(() => {
         const api = (window as unknown as { __openjammerE2E: { snapshot(): { tracks: Array<{ ref: string }> } | null } }).__openjammerE2E;
         const nodes = (window as unknown as { __ojCore?: { session: PageSession } }).__ojCore?.session.patch.nodes;

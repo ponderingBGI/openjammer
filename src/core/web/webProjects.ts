@@ -117,7 +117,7 @@ export async function chooseProject(options: ChooseOptions): Promise<ProjectChoi
 }
 
 /** What a project made from an old one starts from (`start.json`). */
-export interface StartNote {
+interface StartNote {
     patch: string;
     layout: string;
     summary: string;
@@ -274,7 +274,7 @@ export function rememberProject(id: string): void {
 }
 
 /** What a project writes: its log, its sounds, its versions. */
-export type SavePart = 'log' | 'blobs' | 'versions';
+type SavePart = 'log' | 'blobs' | 'versions';
 
 /**
  * The project's one save state, from the state of each part it writes. A

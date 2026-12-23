@@ -448,6 +448,31 @@ test('in a browser that cannot move a file, a sample is still kept whole', async
     await expect(node(page, 'smp').locator('[data-sample-state]')).toHaveAttribute('data-sample-state', 'loaded');
 });
 
+test('a controller plugged in where another was takes its place, and one undo gives it back', async ({ page }) => {
+    await page.addInitScript(() => {
+        const inputs = new Map<string, { name: string; state: string; onmidimessage: null }>();
+        const access = { inputs, onstatechange: null as null | (() => void) };
+        Object.defineProperty(navigator, 'requestMIDIAccess', { value: async () => access });
+        const query = navigator.permissions.query.bind(navigator.permissions);
+        navigator.permissions.query = async (asked) => ((asked.name as string) === 'midi' ? { state: 'granted' } as PermissionStatus : query(asked));
+        (window as unknown as { __plug: (names: string[]) => void }).__plug = (names) => {
+            inputs.clear();
+            for (const name of names) inputs.set(name, { name, state: 'connected', onmidimessage: null });
+            access.onstatechange?.();
+        };
+    });
+    await page.goto('/?core=web');
+    await opened(page);
+    const plug = (...names: string[]) => page.evaluate((all) => (window as unknown as { __plug: (names: string[]) => void }).__plug(all), names);
+    await plug('Minilab3 MIDI');
+    await expect(node(page, 'keys').getByText('Arturia MiniLab 3')).toBeVisible();
+    await plug();
+    await plug('Launchkey Mini MK3 MIDI Port');
+    await expect(node(page, 'keys').getByText('Novation Launchkey Mini MK3')).toBeVisible();
+    await page.keyboard.press('Control+z');
+    await expect(node(page, 'keys').getByText('Arturia MiniLab 3')).toBeVisible();
+});
+
 test('the page asks for MIDI only on a click, and then the device takes the midi.in and plays', async ({ page }) => {
     // A browser with one MIDI device; every ask is counted.
     await page.addInitScript(() => {

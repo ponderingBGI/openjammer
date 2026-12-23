@@ -45,6 +45,12 @@ runs:
       with:
         toolchain: stable
         components: rustfmt, clippy
-    - uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32 # v2
+    - uses: Swatinem/rust-cache@df37377b3192c40600c03a34012e0a8131f55926 # v2.9.3
       with:
+        # v1: the caches of v0 were saved without most of what was built
+        # (rust-cache before 2.9.2 does not know the build folder of Rust 1.100).
+        prefix-key: v1-rust
+        # A pull request takes what canari saved and saves nothing itself: no
+        # other one could read it, and all caches share 10 GB.
+        save-if: ${{ github.event_name != 'pull_request' }}
         workspaces: ${{ inputs.cache-workspaces }}

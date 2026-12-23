@@ -1,7 +1,7 @@
 import type { GridUnit } from '../store/editingContextStore';
 
 /** Which bars get a line and a number, and whether the beats do. What lies between the beats is one cell of the grid (`gridTicks`). */
-export interface GridLadder {
+interface GridLadder {
     barStride: number;
     labelStride: number;
     drawBeats: boolean;

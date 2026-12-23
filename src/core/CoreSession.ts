@@ -86,7 +86,7 @@ export interface CoreAnswer {
 }
 
 /** How the lines of an edit are asked for (see {@link CoreSession.edit}). */
-export interface EditOptions {
+interface EditOptions {
     /** Every line at once, so they land between the same two blocks. */
     together?: boolean;
     /** At most this many lines asked for and not yet answered (1: each waits for the one before). */
@@ -246,7 +246,7 @@ export interface CoreInside {
 }
 
 /** Whether a line is a request the edit path asks for whose undo lines come whole (`inside`, `group`, `ungroup`). */
-export function isWholeEditLine(line: string): boolean {
+function isWholeEditLine(line: string): boolean {
     return /^(inside \S+ |group \S+ \S+|ungroup \S+$)/.test(line);
 }
 
@@ -287,7 +287,7 @@ export interface SocketLike {
 
 export type SocketFactory = (url: string) => SocketLike;
 
-export interface CoreSessionOptions {
+interface CoreSessionOptions {
     /** The door, such as `ws://127.0.0.1:41234`. */
     url: string;
     /** The secret word written beside the address in `<patch>.ws`. */
@@ -323,10 +323,13 @@ const ANSWER_HEADS = new Set([
     'sound',
     // `render` answers with the render's number, `render cancel` with the one it stops.
     'rendering', 'cancelling',
-    // `results <node>` answers a `result` line a kept result, `jobs` a `running` or `waiting` line a job.
-    'result', 'running', 'waiting',
+    // `results <node>` answers a `result` line a kept result, `jobs` a `running` or `waiting` line a job
+    // and a `preview` line for what one that runs has shown.
+    'result', 'running', 'waiting', 'preview',
     // `make <node>` answers what the press came to.
     'making',
+    // `hash <node.port>` answers which bytes an output holds.
+    'hash',
 ]);
 
 interface Waiting {
@@ -340,7 +343,7 @@ interface Waiting {
 }
 
 /** How much was told of a kind's inside or ports: all of it, and how much of that was not this session's own asking. */
-export interface Told {
+interface Told {
     total: number;
     others: number;
 }

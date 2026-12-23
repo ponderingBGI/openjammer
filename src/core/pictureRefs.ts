@@ -74,7 +74,7 @@ export function freeImageInput(model: CoreModel, gen: string, generator: Pick<Ge
 }
 
 /** The base of the names of the photo nodes a card makes for a generator. */
-export const refBase = (gen: string) => `${gen}_ref`;
+const refBase = (gen: string) => `${gen}_ref`;
 
 /** Whether a node is a photo the card of `gen` made (`gen_ref`, `gen_ref2`, ...). */
 export function madeByCard(model: CoreModel, gen: string, id: string): boolean {
@@ -206,13 +206,15 @@ export interface Take {
     via: Map<string, Via>;
     /** The hash of the picture it made, for `pixels <hash>` and `results keep`; null when it made none. */
     picture: string | null;
+    /** The hash of the first video, sound or other file it made; null when it made none. */
+    file: string | null;
 }
 
 /** Read the rest of a `result` line (after `result `); null when it does not add up. */
 export function parseTake(rest: string): Take | null {
     const [node, key, ...more] = words(rest.trim());
     if (!node || !key) return null;
-    const take: Take = { node, key, at: 0, kind: '', inputs: new Map(), outputs: new Map(), via: new Map(), picture: null };
+    const take: Take = { node, key, at: 0, kind: '', inputs: new Map(), outputs: new Map(), via: new Map(), picture: null, file: null };
     for (const word of more) {
         const eq = word.indexOf('=');
         if (eq <= 0) continue;
@@ -227,14 +229,15 @@ export function parseTake(rest: string): Take | null {
             if (found) take.via.set(name.slice(4), { node: found[1]!, hash: found[2]! });
         }
     }
-    const made = /^picture:([0-9a-f]{64}):\d+x\d+$/.exec(take.outputs.get('picture') ?? '');
-    take.picture = made ? made[1]! : null;
+    const first = (what: RegExp) => [take.outputs.get('picture') ?? '', ...take.outputs.values()].flatMap((value) => what.exec(value)?.[1] ?? [])[0] ?? null;
+    take.picture = first(/^picture:([0-9a-f]{64}):\d+x\d+$/);
+    take.file = first(/^bytes:([0-9a-f]{64}):\d+$/);
     return take;
 }
 
-/** The takes of a `results` answer, newest first (the engine's order), that made a picture. */
+/** The takes of a `results` answer, newest first (the engine's order), that made a picture or a file. */
 export function takesOf(lines: ReadonlyArray<{ head: string; rest: string }>): Take[] {
-    return lines.filter((line) => line.head === 'result').map((line) => parseTake(line.rest)).filter((take): take is Take => take !== null && take.picture !== null);
+    return lines.filter((line) => line.head === 'result').map((line) => parseTake(line.rest)).filter((take): take is Take => take !== null && (take.picture !== null || take.file !== null));
 }
 
 /**
@@ -345,10 +348,10 @@ export interface NowRead {
 }
 
 /** Where an input going back cannot set gets what it holds now. */
-export type FixedSource = { out: NowRead } | { value: string } | { empty: true } | { unknown: true };
+type FixedSource = { out: NowRead } | { value: string } | { empty: true } | { unknown: true };
 
 /** An input of a take that going back cannot set, what the take was made from (`was`, as the line writes it), and where it gets its value now. */
-export interface FixedInput {
+interface FixedInput {
     port: string;
     type: string;
     was: string;

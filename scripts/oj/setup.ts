@@ -20,7 +20,7 @@ import { nativePrereqs, linuxPackageManager, glyph } from './lib/prereqs';
 // doesn't declare it, so declare the shape we use.
 declare const prompt: (message?: string) => string | null;
 
-export interface SetupArgs {
+interface SetupArgs {
   install: boolean; // --install (non-interactive yes)
   yes: boolean; // --yes (alias)
   dryRun: boolean; // --dry-run

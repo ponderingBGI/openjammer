@@ -78,16 +78,16 @@ import { settledOps } from './settledOps';
 export { TRACK_KIND };
 
 /** The voice and the output a track added on the core gets. */
-export const TRACK_VOICE_KIND = 'audio.poly';
-export const TRACK_OUT_KIND = 'audio.out';
+const TRACK_VOICE_KIND = 'audio.poly';
+const TRACK_OUT_KIND = 'audio.out';
 /** The filter a lane of a track's own strip may ask for (see `trackPatchLines`). */
-export const STRIP_FILTER_KIND = 'audio.filter';
+const STRIP_FILTER_KIND = 'audio.filter';
 /** What records a track's sound. */
-export const RECORDER_KIND = 'audio.recorder';
+const RECORDER_KIND = 'audio.recorder';
 /** What a recorder hears: the sound card's input. */
-export const AUDIO_IN_KIND = 'audio.in';
+const AUDIO_IN_KIND = 'audio.in';
 
-export { CORE_SONG_LACKS, songId, arrangementId, songNames };
+export { songId, arrangementId, songNames };
 
 // ---- the song as nodes --------------------------------------------------------
 
@@ -270,7 +270,7 @@ function text(n: CoreNode, port: string): string {
 }
 
 /** What the arrangement needs from the patch and the transport, beside the song. */
-export interface SongContext {
+interface SongContext {
     patch: CoreDoc;
     tempoBpm?: number;
     timeSignature?: [number, number];
@@ -934,7 +934,7 @@ export function trackInputNode(patch: CoreDoc, node: string): string | null {
 }
 
 /** The click's nodes, as the page makes them: a click that follows the transport, and one heard only while counting in. */
-export interface ClickNodes {
+interface ClickNodes {
     click?: string;
     clickOut?: string;
     count?: string;
@@ -1007,7 +1007,7 @@ export function clickLines(patch: CoreDoc, transport: string, on: boolean): stri
 // ---- sound files brought into the song -------------------------------------------------
 
 /** What `song sound <hash>` says of a sound kept beside the patch. */
-export interface SoundFacts {
+interface SoundFacts {
     hash: string;
     frames: number;
     rate: number;

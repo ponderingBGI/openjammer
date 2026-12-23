@@ -20,7 +20,7 @@ export interface Timebase {
 }
 
 export { PPQ as DEFAULT_PPQ };
-export const DEFAULT_TIME_SIGNATURE: [number, number] = [4, 4];
+const DEFAULT_TIME_SIGNATURE: [number, number] = [4, 4];
 
 /** Resolve an arrangement's timebase (PPQ + time signature → ticks per beat/bar). */
 export function timebase(arr: Pick<Arrangement, 'ppq' | 'timeSignature' | 'tempoBpm'>): Timebase {
@@ -37,7 +37,7 @@ export function tickToSeconds(arr: Pick<Arrangement, 'ppq' | 'tempoBpm'>, tick: 
 }
 
 /** A musical position: 1-based bar and beat plus the leftover ticks inside the beat. */
-export interface BarBeat {
+interface BarBeat {
     bar: number;
     beat: number;
     tickInBeat: number;

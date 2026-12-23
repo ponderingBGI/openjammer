@@ -30,3 +30,17 @@ export const BLOB_DRAG_TYPE = 'application/x-openjammer-blob';
  * set, so nothing else is put in an op line.
  */
 export const isBlobConstant = (text: string): boolean => /^blob:[0-9a-f]{64}(:[A-Za-z0-9._-]+)?$/.test(text);
+
+/**
+ * What the canvas adds to an output's socket id when the kind has an input of
+ * the same name (`audio.gain` hears `audio` and makes `audio`). The canvas
+ * finds a socket by node and id alone, so two sockets with one id would be one
+ * socket to it: a drag from the output would pick up the input's cable. A core
+ * name never holds `:`, so the core's own name comes back by {@link corePortName}.
+ */
+export const OUTPUT_SOCKET_SUFFIX = ':out';
+
+/** The core port name a canvas socket id stands for. */
+export function corePortName(socketId: string): string {
+    return socketId.endsWith(OUTPUT_SOCKET_SUFFIX) ? socketId.slice(0, -OUTPUT_SOCKET_SUFFIX.length) : socketId;
+}

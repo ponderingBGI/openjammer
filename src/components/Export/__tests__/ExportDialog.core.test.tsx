@@ -12,7 +12,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 let native = false;
 const toast = vi.hoisted(() => Object.assign(vi.fn(), { error: vi.fn(), success: vi.fn() }));
 vi.mock('sonner', () => ({ toast }));
-vi.mock('../../../ai/tauri', () => ({ isTauri: () => native, openExternal: vi.fn(), getInvoke: () => null, listen: vi.fn() }));
+vi.mock('../../../ai/tauri', () => ({ isTauri: () => native, openExternal: vi.fn(), getInvoke: () => null }));
 vi.mock('../../../keymap/useKeymap', () => ({ useModalKeymap: vi.fn(), useBindingSet: vi.fn() }));
 
 import { CoreSession } from '../../../core/CoreSession';

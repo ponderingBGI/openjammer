@@ -23,14 +23,14 @@
  */
 
 import { memo, useCallback, useContext, useMemo, useRef, useState, type DragEvent, type KeyboardEvent } from 'react';
-import { Button, IconButton, Input, Hint, NodeFold, useNodeRest, type HintEntry } from '@openjammer/oj-ui';
+import { Button, IconButton, Input, Hint, NodeFold, Select, useNodeRest, type HintEntry } from '@openjammer/oj-ui';
 import type { GraphNode, NodeData } from '../../engine/types';
 import type { PluginManifest } from '../../engine/manifest';
 import { CORE_DRIVEN_KEY, isBytesInput, isColourInput, isNumberInput, isTextInput } from '../../core/projection';
 import { parseBlobRef } from '../../core/coreLive';
 import { useCoreLive } from '../../core/coreLiveStore';
 import { loadBlob, WAV_KINDS, type SampleLoad } from '../../core/coreSamples';
-import { splitRef, type Kind, type KindPort } from '../../core/protocol';
+import { portWords, splitRef, type Kind, type KindPort } from '../../core/protocol';
 import { useCoreRuntime } from '../../core/coreRuntime';
 import { readout } from '../../core/readout';
 import { triggerInputs, triggerValue } from '../../core/projection';
@@ -67,7 +67,7 @@ const FedRow = memo(function FedRow({ nodeId, port, from }: { nodeId: string; po
     </div>;
 });
 
-export function TextRow({ node, port, value, hint }: { node: GraphNode; port: KindPort; value: string; hint?: HintEntry }) {
+export function TextRow({ node, port, value, hint, name = port.name }: { node: GraphNode; port: KindPort; value: string; hint?: HintEntry; name?: string }) {
     const socket = useSocket(port.name);
     const updateNodeData = useGraphStore((state) => state.updateNodeData);
     const binding = useCoreRuntime((state) => state.binding);
@@ -100,8 +100,26 @@ export function TextRow({ node, port, value, hint }: { node: GraphNode; port: Ki
     />;
     return <label className="core-face__row">
         {socket}
-        <span className="core-face__name">{port.name}</span>
+        <span className="core-face__name">{name}</span>
         {hint ? <Hint {...hint}>{field}</Hint> : field}
+    </label>;
+}
+
+/** A text input with a word for each choice: a menu of them. A word the list lacks (a model that is gone) stays chosen. */
+export function ChoiceRow({ node, port, value, words }: { node: GraphNode; port: KindPort; value: string; words: readonly string[] }) {
+    const updateNodeData = useGraphStore((state) => state.updateNodeData);
+    const socket = useSocket(port.name);
+    return <label className="core-face__row" onMouseDown={(event) => event.stopPropagation()}>
+        {socket}
+        <span className="core-face__name">{portWords(port.name)}</span>
+        <Select
+            aria-label={`${node.id} ${port.name}`}
+            value={value}
+            onChange={(event) => updateNodeData<NodeData>(node.id, { [port.name]: event.target.value })}
+            onKeyDown={(event) => event.stopPropagation()}
+        >
+            {[...new Set([value, ...words])].map((word) => <option key={word} value={word}>{word}</option>)}
+        </Select>
     </label>;
 }
 
@@ -138,7 +156,7 @@ function acceptFor(kind: string): string | undefined {
 }
 
 /** A `bytes` input: what it names, and a well to drop or choose a file for it. */
-function BlobRow({ node, kind, port, value }: { node: GraphNode; kind: string; port: KindPort; value: string }) {
+export function BlobRow({ node, kind, port, value, accept = acceptFor(kind), name = port.name }: { node: GraphNode; kind: string; port: KindPort; value: string; accept?: string; name?: string }) {
     const binding = useCoreRuntime((state) => state.binding);
     const socket = useSocket(port.name);
     const ref = parseBlobRef(value);
@@ -181,7 +199,7 @@ function BlobRow({ node, kind, port, value }: { node: GraphNode; kind: string; p
         onMouseDown={(event) => event.stopPropagation()}
     >
         {socket}
-        <span className="core-face__name">{port.name}</span>
+        <span className="core-face__name">{name}</span>
         <Hint hint={load?.stage === 'refused' ? load.reason : value || 'Drop a file here or choose one'}><span className={`core-face__file${missing ? ' core-face__file--missing' : ''}`}>{shown}</span></Hint>
         <Button variant="secondary" className="core-face__load" aria-label={`${node.id} ${port.name}: ${missing ? 'supply' : ref ? 'replace' : 'load'}`} onClick={() => fileRef.current?.click()}>
             {missing ? 'Supply…' : ref ? 'Replace…' : 'Load…'}
@@ -189,7 +207,7 @@ function BlobRow({ node, kind, port, value }: { node: GraphNode; kind: string; p
         <input
             ref={fileRef}
             type="file"
-            accept={acceptFor(kind)}
+            accept={accept}
             hidden
             data-core-blob-input={`${node.id}.${port.name}`}
             onChange={(event) => {

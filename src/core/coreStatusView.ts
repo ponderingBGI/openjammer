@@ -10,7 +10,7 @@ import { readCoreTarget } from './coreSwitch';
 import type { DesktopEngineStatus } from './desktopEngine';
 
 /** The banner for a state that is not "talking to the engine". */
-export interface CoreStatusView {
+interface CoreStatusView {
     tone: 'warning' | 'danger' | 'info';
     title: string;
     message: string;
@@ -70,7 +70,7 @@ export function statusView(status: CoreStatus, detail?: string, desktop = false)
 }
 
 /** The banner for the desktop app's engine process, when it is not serving. */
-export interface DesktopEngineView {
+interface DesktopEngineView {
     tone: 'warning' | 'danger' | 'info';
     title: string;
     message: string;

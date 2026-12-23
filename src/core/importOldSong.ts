@@ -45,7 +45,7 @@ import { OLD_EFFECTS } from './oldEffects';
 import { emptyDoc, formatNumber, parseConst, quoteText, type CoreDoc, type Kind, type KindPort } from './protocol';
 
 /** One node of an old project, as `importOld.ts` reads it. */
-export interface SongOldNode {
+interface SongOldNode {
     id: string;
     type: string;
     position: Position;
@@ -54,7 +54,7 @@ export interface SongOldNode {
 }
 
 /** One wire of an old project, as `importOld.ts` reads it. */
-export interface SongOldWire {
+interface SongOldWire {
     sourceNodeId: string;
     sourcePortId: string;
     targetNodeId: string;
@@ -120,7 +120,7 @@ export interface OldSong {
 }
 
 /** The old ids of the song graph's nodes, as the patch import knows them. */
-export const SONG_NODE_PREFIX = 'song:';
+const SONG_NODE_PREFIX = 'song:';
 
 const PPQ = 960;
 /** A number of the core holds a whole number exactly only up to 2^24 (`core/README.md`, "The timeline"). */
@@ -294,7 +294,7 @@ export interface SongContext {
 }
 
 /** What the song became. */
-export interface SongMade {
+interface SongMade {
     /** The song's ops, as `<patch>.song` holds them and `song <op>` asks for them. */
     lines: string[];
     carried: SongCarried;

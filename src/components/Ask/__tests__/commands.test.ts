@@ -52,6 +52,12 @@ describe('the commands that fit', () => {
         expect(open).toHaveBeenCalledOnce();
     });
 
+    it('are not named by an add-on that would be taken out', () => {
+        add('out', 'Take out ComfyUI', { keywords: ['comfyui'] });
+        expect(fitting('comfyui')).toEqual([['Take out ComfyUI', false]]);
+        expect(fitting('take out')).toEqual([['Take out ComfyUI', true]]);
+    });
+
     it('are none for a sentence', () => {
         expect(fitting('put a reverb after this')).toEqual([]);
         expect(fitting(' ')).toEqual([]);

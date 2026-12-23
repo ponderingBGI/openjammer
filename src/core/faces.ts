@@ -98,7 +98,7 @@ export const OLD_TYPES_AS_LIVE_KIND: Readonly<Partial<Record<NodeType, LiveKind>
 };
 
 /** What an old node type makes on the core. */
-export interface LiveKind {
+interface LiveKind {
     kind: string;
     /** Constants the new node starts with (the old `strings` is a voice an octave down). */
     sets?: Readonly<Record<string, number>>;

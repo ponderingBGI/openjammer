@@ -7,7 +7,7 @@
 
 import { afterEach, describe, expect, it } from 'vitest';
 import type { Arrangement } from '../../song/types';
-import { dbFromGain, gainFromDb, meterOutputs, mixChanged, onlyLevelsMoved, sharedOut, soundOut, stripLines, stripOutputs, trackStrip } from '../coreMixer';
+import { dbFromGain, gainFromDb, meterOutputs, mixChanged, onlyLevelsMoved, sharedOut, stripLines } from '../coreMixer';
 import { applyOp, cloneDoc, docFromLines, parseOp, splitRef, type CoreDoc, type Kind, type KindPort } from '../protocol';
 import { trackPatchLines } from '../coreSong';
 import { setSongNames } from '../coreSongNotes';
@@ -58,8 +58,6 @@ describe('the mixer on the core', () => {
     });
 
     it('gives a track made before the mixer its strip, keeping its sound path and carrying its output\'s volume', () => {
-        expect(trackStrip(OLD, 'lead')).toEqual({ out: null, pan: null, stage: null });
-        expect(soundOut(OLD, 'lead')).toBe('lead-out');
         const edit = stripLines(OLD, 'lead');
         expect(edit).toEqual({
             lines: [
@@ -75,7 +73,8 @@ describe('the mixer on the core', () => {
             carried: 0.5,
         });
         const made = apply(OLD, edit.lines);
-        expect(trackStrip(made, 'lead')).toEqual({ out: 'lead-out', pan: 'lead-pan', stage: null });
+        expect(made.wires.get('lead-out.volume')).toBe('lead.gain');
+        expect(made.wires.get('lead-pan.pan')).toBe('lead.pan');
         // Made once: asked again, nothing.
         expect(stripLines(made, 'lead')).toEqual({ lines: [] });
     });
@@ -147,7 +146,7 @@ describe('the mixer on the core', () => {
             expect(patch.nodes.get(pan)!.kind).toBe('audio.pan');
             expect(patch.wires.get(`${pan}.pan`)).toBe('lead.pan');
         }
-        expect(stripOutputs(patch, 'lead').sort()).toEqual(['lead-out', 'lead-sound']);
+        expect([...patch.wires].filter(([, from]) => from === 'lead.gain').map(([to]) => to).sort()).toEqual(['lead-out.volume', 'lead-sound.volume']);
         // Both done: nothing more to make.
         expect(stripLines(patch, 'lead')).toEqual({ lines: [] });
         // A strip on one path already: only the other is made.
@@ -192,7 +191,6 @@ describe('the mixer on the core', () => {
             kind('audio.mix', [port('a', 'stream'), port('b', 'stream')], [port('audio', 'stream')]),
             kind('ctl.lfo', [], [port('value', 'value')]),
         ]);
-        expect(soundOut(BUS, 'lead', kinds)).toBe('out');
         expect(sharedOut(BUS, 'lead', 'out', kinds)).toBe(true);
         const edit = stripLines(BUS, 'lead', new Set(), kinds);
         expect(edit).toEqual({ lines: [
@@ -209,7 +207,9 @@ describe('the mixer on the core', () => {
         expect(patch.wires.has('out.mute')).toBe(false);
         expect(patch.wires.get('out.audio')).toBe('bus.audio');
         expect(patch.wires.get('bus.b')).toBe('bass-voice.audio');
-        expect(trackStrip(patch, 'lead')).toEqual({ out: null, pan: 'lead-pan', stage: 'lead-gain' });
+        expect(patch.wires.get('lead-pan.pan')).toBe('lead.pan');
+        expect(patch.wires.get('lead-gain.gain')).toBe('lead.level');
+        expect([...patch.wires.values()]).not.toContain('lead.gain');
         // Made once: asked again, it has its strip.
         expect(stripLines(patch, 'lead', new Set(), kinds)).toEqual({ lines: [] });
         // The other track gets its own, beside it.
@@ -241,7 +241,6 @@ describe('the mixer on the core', () => {
             'wire lead.notes -> both.a', 'wire bass.notes -> both.b', 'wire both.notes -> voice.notes',
             'wire voice.audio -> out.audio',
         ]);
-        expect(soundOut(merged, 'lead')).toBe('out');
         expect(sharedOut(merged, 'lead', 'out')).toBe(true);
         expect(stripLines(merged, 'lead')).toEqual({ lines: [] });
         expect(stripLines(merged, 'bass')).toEqual({ lines: [] });
@@ -323,7 +322,7 @@ describe('the mixer on the core', () => {
     it('meters each track from its strips\' outputs, by its ref and its id', () => {
         const made = trackPatchLines(ARR, docFromLines([]), new Set());
         let patch = apply(docFromLines([]), made.lines);
-        expect(stripOutputs(patch, 'lead')).toEqual(['lead-out']);
+        expect(patch.wires.get('lead-out.volume')).toBe('lead.gain');
         expect(meterOutputs(patch, ARR)).toEqual(new Map([
             ['lead-voice', ['lead-out']], ['lead', ['lead-out']],
             ['drums', ['drums-out']],
@@ -342,13 +341,12 @@ describe('the mixer on the core', () => {
         const outs = meterOutputs(patch, arr);
         expect(outs.size).toBe(100);
         for (const track of arr.tracks) {
-            expect(outs.get(track.id!)).toEqual(stripOutputs(patch, track.id!));
             expect(outs.get(track.id!)).toEqual([`${track.id}-out`]);
         }
-        // Before the strips: the output each track's sound reaches, the same as asked one by one.
+        // Before the strips: the output each track's sound reaches.
         const bare = apply(patch, arr.tracks.flatMap((track) => [`unwire ${track.id}-out.volume`]));
         const read = meterOutputs(bare, arr);
-        for (const track of arr.tracks) expect(read.get(track.id!)).toEqual([soundOut(bare, track.id!)]);
+        for (const track of arr.tracks) expect(read.get(track.id!)).toEqual([`${track.id}-out`]);
     });
 
     it('follows the sound to the output the patch wires first, as it did reading every wire', () => {
@@ -360,7 +358,6 @@ describe('the mixer on the core', () => {
             'wire voice.audio -> second.audio',
             'wire voice.audio -> first.audio',
         ]);
-        expect(soundOut(two, 'lead')).toBe('second');
         expect(meterOutputs(two, { ...ARR, tracks: [{ id: 'lead', ref: 'voice', name: 'Lead', clips: [] }] }).get('lead')).toEqual(['second']);
     });
 });

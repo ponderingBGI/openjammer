@@ -19,7 +19,7 @@ import { wouldBe } from '../Ring/wouldBe';
 import { goInside, hasInside } from './goInside';
 
 /** What the canvas itself does to the cards that are chosen. */
-export interface CardVerbs {
+interface CardVerbs {
     ask: () => void;
     duplicate: () => void;
     unplug: () => void;

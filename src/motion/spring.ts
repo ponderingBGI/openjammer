@@ -8,7 +8,7 @@
  * that were thrown and never for things that were only asked to open.
  */
 
-export interface SpringOptions {
+interface SpringOptions {
     response?: number;
     damping?: number;
     /** How close, in the value's own unit, counts as arrived. */

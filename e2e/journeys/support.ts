@@ -80,7 +80,7 @@ export async function pointerDrag(page: Page, locator: Locator, deltaX: number, 
     for (const modifier of [...modifiers].reverse()) await page.keyboard.up(modifier);
 }
 
-export async function downloadBytes(download: Download): Promise<ArrayBuffer> {
+async function downloadBytes(download: Download): Promise<ArrayBuffer> {
     const stream = await download.createReadStream();
     const chunks: Uint8Array[] = [];
     for await (const chunk of stream) chunks.push(Uint8Array.from(chunk));
@@ -119,8 +119,8 @@ export async function snapshot(page: Page): Promise<unknown> {
  * ──────────────────────────────────────────────────────────────────────────── */
 
 /** The three shapes the arrangement's automation boundary hands back. */
-export interface HistorySummary { cursor: number; entries: number; scopes: string[] }
-export interface SelectionSummary {
+interface HistorySummary { cursor: number; entries: number; scopes: string[] }
+interface SelectionSummary {
     clipIds: string[];
     noteIds: string[];
     trackIds: string[];
@@ -128,7 +128,7 @@ export interface SelectionSummary {
     automationPointIds: string[];
     timeRange: { fromTick: number; toTick: number; trackIds: string[] } | null;
 }
-export interface LoggedVerb { domain: string; verb: { kind: string; [key: string]: unknown } }
+interface LoggedVerb { domain: string; verb: { kind: string; [key: string]: unknown } }
 
 type BridgeMethod = 'snapshot' | 'history' | 'selection' | 'verbLog' | 'setFixture' | 'ask';
 
@@ -141,7 +141,7 @@ export async function bridge<T>(page: Page, method: BridgeMethod, arg?: unknown)
     }, { method, arg }) as Promise<T>;
 }
 
-export const historyOf = (page: Page) => bridge<HistorySummary>(page, 'history');
+const historyOf = (page: Page) => bridge<HistorySummary>(page, 'history');
 export const selectionOf = (page: Page) => bridge<SelectionSummary>(page, 'selection');
 export const verbLogOf = (page: Page) => bridge<LoggedVerb[]>(page, 'verbLog');
 
@@ -214,12 +214,6 @@ export async function settleField(page: Page): Promise<void> {
         requestAnimationFrame(look);
     }));
     if (!settled) throw new Error('The field never stopped moving');
-}
-
-/** The last tick any clip in the document reaches — the song's end. */
-export async function songEndTick(page: Page): Promise<number> {
-    const clips = await flatClips(page);
-    return clips.reduce((end, clip) => Math.max(end, clip.startTick + clip.lengthTick), 0);
 }
 
 /** Put the keyboard on the arrangement surface, where its binding set lives. */
@@ -347,11 +341,11 @@ export async function fieldMetrics(page: Page): Promise<FieldMetrics> {
     });
 }
 
-export const pxPerBar = async (page: Page): Promise<number> => (await fieldMetrics(page)).pxPerBar;
+const pxPerBar = async (page: Page): Promise<number> => (await fieldMetrics(page)).pxPerBar;
 
-export type Modifier = 'Alt' | 'Control' | 'Shift' | 'Meta';
+type Modifier = 'Alt' | 'Control' | 'Shift' | 'Meta';
 
-export interface DragOptions {
+interface DragOptions {
     /** Held down before the press and released after the release. */
     modifiers?: readonly Modifier[];
     /** Pressed only once the pointer is already moving (snap override). */
@@ -423,7 +417,7 @@ export async function dragClipEdge(page: Page, clip: Locator, edge: 'start' | 'e
 }
 
 /** Every clip in the document, flattened, with the track it sits on. */
-export interface FlatClip { id: string; trackId: string; startTick: number; lengthTick: number; sourceId: string; sourceStart?: number; mute?: boolean }
+interface FlatClip { id: string; trackId: string; startTick: number; lengthTick: number; sourceId: string; sourceStart?: number; mute?: boolean }
 
 export async function flatClips(page: Page): Promise<FlatClip[]> {
     const document_ = await snapshot(page) as { tracks: Array<{ id?: string; ref: string; clips: Array<Record<string, unknown>> }> };
@@ -440,11 +434,7 @@ export async function locationsOf(page: Page): Promise<Array<{ id?: string; name
 
 /** What the shipped transport says about itself, read the way a player reads it. */
 export const playButton = (page: Page) => page.locator('.oj-transport__play');
-export const positionReadout = (page: Page) => page.locator('.oj-transport__position');
-
-export async function isPlaying(page: Page): Promise<boolean> {
-    return (await playButton(page).getAttribute('aria-label')) === 'Stop';
-}
+const positionReadout = (page: Page) => page.locator('.oj-transport__position');
 
 /** `Playhead at 4.1` reads back as `4.1`. */
 export async function playheadDisplay(page: Page): Promise<string> {

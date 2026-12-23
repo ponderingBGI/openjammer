@@ -35,7 +35,7 @@ export const WORKFLOW_MAX = 4 << 20;
 const NAME = /^[a-z0-9][a-z0-9-]{0,99}$/;
 
 /** What became of one workflow file. */
-export type WorkflowOutcome = { ok: true; name: string; bound: string[]; notes: string[] } | { ok: false; why: string };
+type WorkflowOutcome = { ok: true; name: string; bound: string[]; notes: string[] } | { ok: false; why: string };
 
 /** Read the engine's answer to `workflow add`. */
 export function readWorkflowAnswer(answer: CoreAnswer): WorkflowOutcome {

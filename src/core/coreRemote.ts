@@ -70,21 +70,21 @@ import {
 import { useCoreRemote, writeRemoteSettings, type CoreRemoteStore, type RemoteStatus } from './coreRemoteStore';
 
 /** The most edits of their history the link takes before `synced`. */
-export const HISTORY_LIMIT = 100_000;
+const HISTORY_LIMIT = 100_000;
 /** Their live edits a second, and the burst. */
-export const EDITS_PER_SECOND = 200;
+const EDITS_PER_SECOND = 200;
 export const EDIT_BURST = 2000;
 /** The least time between two presence lines said on, either way. */
-export const PRESENCE_EVERY_MS = 60;
+const PRESENCE_EVERY_MS = 60;
 /** Bytes of blobs taken from them, in all. */
-export const BLOB_BYTES_IN = LIMITS.blob;
+const BLOB_BYTES_IN = LIMITS.blob;
 /** Bytes of blobs sent to them, in all, and how often one blob is sent. */
-export const BLOB_BYTES_OUT = 1024 * 1024 * 1024;
-export const BLOB_SENDS = 3;
+const BLOB_BYTES_OUT = 1024 * 1024 * 1024;
+const BLOB_SENDS = 3;
 /** How old the kinds may be before a held edit asks for them again (a pin made meanwhile). */
 const KINDS_FRESH_MS = 2000;
 /** The most blobs they may ask for before the link is made; each is served once it is. */
-export const EARLY_ASKS = 1024;
+const EARLY_ASKS = 1024;
 /** How often this side asks for one blob, and how long it waits for a first piece before it asks again. */
 export const BLOB_ASKS = 3;
 const ASK_AGAIN_MS = 30_000;
@@ -659,7 +659,7 @@ function engineBlob(rest: string): Extract<PeerMessage, { type: 'blob' }> | null
     }
 }
 
-export interface AttachRemoteOptions {
+interface AttachRemoteOptions {
     store?: CoreRemoteStore;
     presence?: CorePresenceStore;
     socket?: SocketFactory;

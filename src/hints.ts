@@ -99,7 +99,6 @@ export const HINTS = {
     // ── Settings rows (their warnings stay on the row) ──────────────────────
     setOutput: { hint: 'Output', explain: 'Where the engine sends sound.' },
     setInput: { hint: 'Input', explain: 'What Audio In nodes hear.' },
-    setClick: { hint: 'Click level', explain: 'How loud the metronome and count-in are.' },
     setVelocity: { hint: 'Key velocity', explain: 'How hard the keys of the computer play.' },
     setInstaller: { hint: 'Download installer', explain: 'For a clean reinstall, another platform, or a stale shortcut.' },
     setReport: { hint: 'Local log only', explain: 'Copy or save a local log. Nothing is uploaded.' },
@@ -116,6 +115,8 @@ export const HINTS = {
 
     // ── The Picture card (generator kinds) ──────────────────────────────────
     pictureEmpty: { hint: 'No picture yet', explain: 'Describe a picture below and press Make.' },
+    workflowEmpty: { hint: 'Nothing made yet', explain: 'Press Make. It runs in your ComfyUI.' },
+    workflowMissing: { hint: 'Missing in ComfyUI', explain: 'Open this workflow in ComfyUI, which offers to get them.' },
     picturePrompt: { hint: 'What to make', keys: 'Enter', explain: 'Enter makes the picture. Shift+Enter starts a new line.' },
     // A wired prompt's link mark: `{from}` is the output the words come from.
     pictureWired: { hint: 'Words from {from}', explain: 'A wire brings these words. Change them where they come from; Enter here makes the picture.' },
