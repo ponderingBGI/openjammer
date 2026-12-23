@@ -2,6 +2,7 @@
 
 import { describe, expect, it } from 'vitest';
 import shipped from '../../../core/__tests__/fixtures/kinds.json';
+import { wiresInto } from '../../../core/joins';
 import type { CoreModel } from '../../../core/projection';
 import { docFromLines, type Kind } from '../../../core/protocol';
 import { planAll, printLevels } from '../levels';
@@ -96,9 +97,8 @@ describe('an edit of groups, line after line', () => {
         if ('refused' in made) throw new Error(made.refused);
         expect(made.lines.slice(-2)).toEqual(['ungroup synth', 'group group.2 both lp out']);
         expect([...made.after.nodes.keys()].sort()).toEqual(['both', 'osc', 'synth_osc', 'wob']);
-        expect(made.after.wires.get('lp.audio')).toBe('synth_osc.audio');
-        expect(made.after.wires.get('lp.cutoff')).toBe('wob.value');
-        expect(made.after.wires.get('out.audio')).toBe('lp.audio');
+        expect(made.after.wires.get('both.audio')).toBe('synth_osc.audio');
+        expect(made.after.wires.get('both.cutoff')).toBe('wob.value');
     });
 });
 
@@ -106,6 +106,32 @@ describe('nodes put together', () => {
     it('become one after the rest of the edit is done, named as asked, and a track stays outside', () => {
         const made = ops('group space echo song room', 'name space Big space', 'node room audio.gain', 'wire echo.audio -> room.audio', 'wire room.audio -> out.audio');
         expect(made.slice(-2)).toEqual(['group group.2 space echo room', 'layout set space.text "Big space"']);
+    });
+
+    it('can be gone into and wired by the same edit, in lines of any order, by the names they got', () => {
+        const made = plan(
+            'wire wob.value -> box/:inputs.time', 'wire box.wet -> out.audio', 'set box/echo.feedback 0.5', 'wire box/tone.audio -> box/:outputs.wet',
+            'node tone audio.lowpass', 'node box/room audio.gain', 'wire echo.audio -> tone.audio', 'group box echo tone',
+        );
+        // A wire from outside straight to a side of the group is no wire.
+        expect(made).toHaveProperty('refused');
+        const good = plan(
+            'wire wob.value -> box.time', 'wire box.wet -> out.audio', 'wire box/:inputs.time -> box/echo.time', 'wire box/room.audio -> box/:outputs.wet', 'wire box/tone.audio -> box/room.audio',
+            'node tone audio.lowpass', 'node box/room audio.gain', 'wire echo.audio -> tone.audio', 'group box echo tone', 'name box Space',
+        );
+        if ('refused' in good) throw new Error(good.refused);
+        const lines = good.lines.filter((line) => !/layout (?:node|set \S+\.[xy])/.test(line));
+        const at = (part: string | RegExp) => lines.findIndex((line) => (typeof part === 'string' ? line === part : part.test(line)));
+        expect(at('group group.2 box echo tone')).toBeGreaterThan(at('wire echo.audio -> tone.audio'));
+        expect(at('inside group.2 node room audio.gain')).toBeGreaterThan(at('group group.2 box echo tone'));
+        expect(at('wire wob.value -> box.time')).toBeGreaterThan(at(/^inside group\.2 in time .*-> echo\.time$/));
+        expect(at(/^wire box\.wet -> /)).toBeGreaterThan(at(/^inside group\.2 out wet .*<- room\.audio$/));
+        // The echo was heard before it went in, and still is.
+        expect(wiresInto(good.after, 'out.audio').map(({ from }) => from).sort()).toEqual(['box.audio', 'box.wet']);
+        expect(good.after.wires.get('box.audio')).toBe('synth.audio');
+        expect(good.touched).toEqual(expect.arrayContaining(['box', 'box/room']));
+        // What is new in there lies on nothing that was put in.
+        expect(good.lines.find((line) => line.startsWith('inside group.2 layout node room'))).not.toMatch(/x=0 y=0$/);
     });
 
     it('are refused when there is nothing to put together', () => {

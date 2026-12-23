@@ -8,7 +8,7 @@
  */
 
 import type { CoreInside } from '../../core/CoreSession';
-import { dropLeadLines, freeGroupKind, isGroupKind, kindAfter, leadInLines, leadOutLines, PANEL_IN, PANEL_OUT, scopedLines, scopeOf, splitStoreId, type Scope } from '../../core/coreGroups';
+import { dropLeadLines, freeGroupKind, freePortName, isGroupKind, kindAfter, leadInLines, leadOutLines, PANEL_IN, PANEL_OUT, portLine, scopedLines, scopeOf, splitStoreId, type Scope } from '../../core/coreGroups';
 import { patchAfter, withJoints } from '../../core/joins';
 import { freeName, type CoreModel } from '../../core/projection';
 import { quoteText, splitRef, type CoreDoc, type CoreNode, type Kind } from '../../core/protocol';
@@ -74,11 +74,24 @@ class Planned {
         }
         if (top.length) this.root = { ...this.root, patch: patchAfter(this.root.patch, top) };
     }
+
+    /** Takes in a kind made of a patch, and what is inside it. */
+    hold(kind: Kind, inside: CoreInside) {
+        (this.root.kinds as Map<string, Kind>).set(kind.id, kind);
+        this.insides.set(kind.id, inside);
+        this.groups.set(kind.id, { kind, patch: inside.patch });
+    }
 }
+
+/** What a line is about: the ids it starts with, a port still on them. */
+const idsOf = (line: string): string[] => /^(?:node|kind|del|name|set|unset) (\S+)/.exec(line)?.slice(1) ?? /^(?:un)?wire (\S+)(?: -> (\S+))?$/.exec(line)?.slice(1).filter(Boolean) ?? [];
+
+/** The node at the top of the patch that an id, or a port of it, belongs to. */
+const topOf = (id: string) => id.split(/[/.]/, 1)[0]!;
 
 /** Which group a line is about (null: none, the top), and the line as it reads in there. */
 function placed(line: string): { holder: string | null; line: string } | Refused {
-    const ids = /^(?:node|kind|del|name|set|unset) (\S+)/.exec(line)?.slice(1) ?? /^(?:un)?wire (\S+)(?: -> (\S+))?$/.exec(line)?.slice(1).filter(Boolean) ?? [];
+    const ids = idsOf(line);
     const [holder = null, other = holder] = ids.map((id) => splitStoreId(id).holder);
     if (holder !== other) {
         const [from, to] = ids;
@@ -91,114 +104,196 @@ function placed(line: string): { holder: string | null; line: string } | Refused
     return { holder, line: holder === null ? line : ids.reduce((text, id) => text.replace(id, splitStoreId(id).local), line) };
 }
 
-/** The lines for an edit of the patch and of what is inside its groups, or why it is none. */
-export function planAll(root: CoreModel, insides: Insides, claimed: ReadonlySet<string>, text: string, placeAt: (holder: string | null) => EditPlace): PlannedEdit | Refused {
-    const levels = new Map<string, { level: Scope; lines: string[] }>();
+/** Lines about the inside of groups, by the kind they change. */
+type Levels = Map<string, { level: Scope; lines: string[] }>;
+
+/** Sorts lines into those about the top and those about the inside of a group that `now` holds. */
+function sorted(now: Planned, lines: readonly string[]): { top: string[]; levels: Levels } | Refused {
+    const levels: Levels = new Map();
     const top: string[] = [];
-    const together: string[][] = [];
-    const apart: string[] = [];
-    for (const raw of text.split('\n')) {
-        const line = raw.trim();
-        if (!line) continue;
-        const [op, id, ...rest] = line.split(/\s+/);
-        if (op === 'group' || op === 'ungroup') {
-            if (!id || (op === 'group') !== rest.length > 0) return { refused: `group <id> <node> <node> ..., or ungroup <id>: ${line}` };
-            if ([id, ...rest].some((one) => one.includes('/'))) return { refused: `groups are made and taken apart at the top of the patch only: ${line}` };
-            if (op === 'group') together.push([id, ...rest]);
-            else apart.push(id);
-            continue;
-        }
+    for (const line of lines) {
         const one = placed(line);
         if ('refused' in one) return one;
         if (one.holder === null) {
             top.push(one.line);
             continue;
         }
-        const level = scopeOf(root, insides, one.holder);
-        if (!level) return { refused: `there is no group ${one.holder} to go into${together.some(([made]) => made === one.holder) ? ' yet: send what is about its inside as an edit of its own, after the one that makes it' : ''}` };
+        const level = scopeOf(now.root, now.insides, one.holder);
+        if (!level) return { refused: `there is no group ${one.holder} to go into` };
         const known = levels.get(level.kind!);
         if (known) known.lines.push(one.line);
         else levels.set(level.kind!, { level, lines: [one.line] });
     }
+    return { top, levels };
+}
 
-    const now = new Planned(root, insides);
-    const plan: PlannedEdit = { lines: now.lines, added: [], touched: [], renamed: new Map(), after: root.patch, groups: now.groups };
+/** Plans what is asked inside groups, and tells `plan` of it; what refuses it otherwise. */
+function planLevels(now: Planned, levels: Levels, placeAt: (holder: string) => EditPlace, plan: PlannedEdit): Refused | null {
     // The deepest first: a port made in a group is there for the group around it.
     for (const { level, lines } of [...levels.values()].sort((a, b) => b.level.prefix.split('/').length - a.level.prefix.split('/').length)) {
-        const made = planInside(now, level.holder!, lines, placeAt(level.holder));
+        const made = planInside(now, level.holder!, lines, placeAt(level.holder!));
         if ('refused' in made) return { refused: `inside ${level.holder}: ${made.refused}` };
         plan.added.push(...made.added.map((id) => level.prefix + id));
         plan.touched.push(...made.touched.map((id) => level.prefix + id));
         for (const [asked, given] of made.renamed) plan.renamed.set(level.prefix + asked, level.prefix + given);
         if (made.room) plan.room = made.room;
     }
-    if (!top.length && !together.length && !apart.length) return levels.size ? { ...plan, after: now.root.patch } : { refused: 'the edit holds no line' };
-    // What letting go of a port did at the top is done before what is asked there.
-    return planTop(now, claimed, top, together, apart, plan, placeAt(null));
+    return null;
 }
 
-function planTop({ root: model, insides }: Planned, claimed: ReadonlySet<string>, top: string[], together: string[][], apart: string[], plan: PlannedEdit, place: EditPlace): PlannedEdit | Refused {
-    const groups = new Set(together.map(([id]) => id));
-    // A group's name is given once it is there.
-    const names = top.flatMap((line) => {
-        const [, id, name] = NAME_LINE.exec(line) ?? [];
-        return id && groups.has(id) ? [[id, name!] as const] : [];
-    });
-    const lines = top.filter((line) => !groups.has(NAME_LINE.exec(line)?.[1] ?? ''));
-    let made: PlannedEdit = { lines: [], added: [], touched: [], renamed: new Map(), after: model.patch };
-    if (lines.length) {
-        const planned = planEdit(model, claimed, lines.join('\n'), place, together.length > 0);
-        if ('refused' in planned) return planned;
-        made = planned;
-    } else if (together.length) made.lines.push(...placesOf(model, place));
+/** The lines for an edit of the patch and of what is inside its groups, or why it is none. */
+export function planAll(root: CoreModel, insides: Insides, claimed: ReadonlySet<string>, text: string, placeAt: (holder: string | null) => EditPlace): PlannedEdit | Refused {
+    const asked: string[] = [];
+    const together: string[][] = [];
+    const apart: string[] = [];
+    for (const raw of text.split('\n')) {
+        const line = raw.trim();
+        if (!line) continue;
+        const [op, id, ...rest] = line.split(/\s+/);
+        if (op !== 'group' && op !== 'ungroup') {
+            asked.push(line);
+            continue;
+        }
+        if (!id || (op === 'group') !== rest.length > 0) return { refused: `group <id> <node> <node> ..., or ungroup <id>: ${line}` };
+        if ([id, ...rest].some((one) => one.includes('/'))) return { refused: `groups are made and taken apart at the top of the patch only: ${line}` };
+        if (op === 'group') together.push([id, ...rest]);
+        else apart.push(id);
+    }
+    if (!asked.length && !together.length && !apart.length) return { refused: 'the edit holds no line' };
+    // What is about a group the edit makes waits until it is made. One that takes the name of a
+    // node put into it leaves that name to the node, but for what it is called.
+    const groups = new Set(together.map(([id]) => id!));
+    const fresh = new Set(together.flatMap(([id, ...members]) => (members.includes(id!) ? [] : [id!])));
+    const waits = (line: string) => idsOf(line).some((id) => (NAME_LINE.test(line) && groups.has(id)) || fresh.has(topOf(id)));
 
-    const more: string[] = [];
-    const taken = new Set([...claimed, ...made.after.nodes.keys()]);
-    const after = { ...made.after, nodes: new Map(made.after.nodes), wires: new Map(made.after.wires) };
-    const kinds = new Map(model.kinds);
-    const renamed = new Map([...plan.renamed, ...made.renamed]);
+    const now = new Planned(root, insides);
+    const plan: PlannedEdit = { lines: now.lines, added: [], touched: [], renamed: new Map(), after: root.patch, groups: now.groups };
+    const first = sorted(now, asked.filter((line) => !waits(line)));
+    if ('refused' in first) return first;
+    const refused = planLevels(now, first.levels, placeAt, plan)
+        // What letting go of a port did at the top is done before what is asked there.
+        ?? planTop(now, claimed, first.top, placeAt(null), together.length > 0, plan)
+        ?? planGroups(now, claimed, together, apart, plan)
+        ?? planFresh(now, asked.filter(waits), fresh, placeAt, plan);
+    return refused ?? { ...plan, after: now.root.patch };
+}
+
+/** What an edit asks at the top of the patch, the groups it makes or takes apart left out. */
+function planTop(now: Planned, claimed: ReadonlySet<string>, lines: readonly string[], place: EditPlace, keepPlaces: boolean, plan: PlannedEdit): Refused | null {
+    if (!lines.length && !keepPlaces) return null;
+    const made = planEdit(now.root, claimed, lines.join('\n'), place, keepPlaces);
+    if ('refused' in made) return made;
+    now.lines.push(...made.lines);
+    const places = made.lines.flatMap((line) => (line.startsWith('layout ') ? [line.slice('layout '.length)] : []));
+    now.root = { ...now.root, patch: made.after, layout: patchAfter(now.root.layout, places) };
+    plan.added.push(...made.added);
+    plan.touched.push(...made.touched);
+    for (const [asked, given] of made.renamed) plan.renamed.set(asked, given);
+    plan.room = made.room ?? plan.room;
+    return null;
+}
+
+/** Takes groups apart, and puts nodes together into new ones. */
+function planGroups(now: Planned, claimed: ReadonlySet<string>, together: string[][], apart: string[], plan: PlannedEdit): Refused | null {
+    if (!together.length && !apart.length) return null;
+    const taken = new Set([...claimed, ...now.root.patch.nodes.keys()]);
+    const after = { ...now.root.patch, nodes: new Map(now.root.patch.nodes), wires: new Map(now.root.patch.wires) };
+    now.root = { ...now.root, patch: after };
     const gone = new Set<string>();
-    const back: string[] = [];
     for (const id of apart) {
-        const kind = model.kinds.get(after.nodes.get(id)?.kind ?? '');
+        const kind = now.root.kinds.get(after.nodes.get(id)?.kind ?? '');
         if (!isGroupKind(kind)) return { refused: `${id} is no group` };
-        more.push(`ungroup ${id}`);
-        back.push(...takeApart(after, model.layout, id, kind!, insides.get(kind!.id)?.patch));
+        now.lines.push(`ungroup ${id}`);
+        plan.touched.push(...takeApart(after, now.root.layout, id, kind!, now.insides.get(kind!.id)?.patch));
         gone.add(id);
     }
     const stands: string[] = [];
     for (const [asked, ...members] of together) {
-        const ids = members.map((id) => made.renamed.get(id) ?? id);
+        const ids = members.map((id) => plan.renamed.get(id) ?? id);
         const lost = ids.find((id) => !after.nodes.has(id));
         if (lost) return { refused: `there is no node ${lost} to group` };
         // A track is played by the node of its name at the top of the patch: it stays there, wired to the group.
         const inside = ids.filter((id) => after.nodes.get(id)!.kind !== TRACK_KIND);
         if (!inside.length) return { refused: 'a track stays outside a group: name what it plays' };
-        const id = freeName({ ...model, patch: after }, asked!, taken);
-        const kind = freeGroupKind(kinds);
-        kinds.set(kind, { id: kind, in: [], out: [] } as unknown as Kind);
+        const id = freeName(now.root, asked!, taken);
+        const kind = freeGroupKind(now.root.kinds);
         taken.add(id);
-        if (id !== asked) renamed.set(asked!, id);
+        if (id !== asked) plan.renamed.set(asked!, id);
         const all = withJoints(after, inside);
-        more.push(`group ${kind} ${id} ${all.join(' ')}`);
-        for (const one of all) {
-            after.nodes.delete(one);
-            gone.add(one);
-        }
-        after.nodes.set(id, { kind, sets: new Map() });
+        now.lines.push(`group ${kind} ${id} ${all.join(' ')}`);
+        putTogether(now, after, kind, id, all);
+        for (const one of all) gone.add(one);
         stands.push(id);
     }
-    for (const [id, name] of names) more.push(`layout set ${renamed.get(id) ?? id}.text ${quoteText(name)}`);
     const there = (id: string) => !gone.has(id);
-    return {
-        lines: [...plan.lines, ...made.lines, ...more],
-        added: [...plan.added, ...made.added.filter(there), ...stands],
-        touched: [...plan.touched, ...[...made.touched, ...back].filter(there), ...stands],
-        room: made.room ?? plan.room,
-        renamed,
-        after,
-        groups: plan.groups,
+    plan.added = [...plan.added.filter(there), ...stands];
+    plan.touched = [...plan.touched.filter(there), ...stands];
+    return null;
+}
+
+/** What an edit asks of the groups it makes: their names, what is inside them, and the wires to their ports. */
+function planFresh(now: Planned, lines: readonly string[], fresh: ReadonlySet<string>, placeAt: (holder: string | null) => EditPlace, plan: PlannedEdit): Refused | null {
+    const given = (id: string) => plan.renamed.get(id) ?? id;
+    /** An id by the names its parts got: the group, and a node that was put in it. */
+    const named = (ref: string) => {
+        const [, group, node, rest] = /^([^/.]+)(?:\/([^/.]+))?(.*)$/.exec(ref) ?? [];
+        if (!group) return ref;
+        const holder = given(group);
+        if (!node) return holder + rest;
+        const member = fresh.has(group) && now.insides.get(now.root.patch.nodes.get(holder)?.kind ?? '')?.patch.nodes.has(given(node));
+        return `${holder}/${member ? given(node) : node}${rest}`;
     };
+    const names: string[] = [];
+    const others: string[] = [];
+    for (const line of lines) {
+        const [, id, name] = NAME_LINE.exec(line) ?? [];
+        if (id && !id.includes('/')) names.push(`layout set ${given(id)}.text ${quoteText(name!)}`);
+        else others.push(line.split(' ').map((word, i) => (i > 0 && idsOf(line).includes(word) ? named(word) : word)).join(' '));
+    }
+    now.lines.push(...names);
+    const next = sorted(now, others);
+    if ('refused' in next) return next;
+    // A group just made is not on the canvas yet: what is in it lies where it lay.
+    const inFresh = (holder: string): EditPlace => ({
+        placeOf: (id) => {
+            const sets = scopeOf(now.root, now.insides, holder)?.model.layout.nodes.get(id)?.sets;
+            return sets?.has('x') ? { x: Number(sets.get('x')), y: Number(sets.get('y')) } : undefined;
+        },
+    });
+    const refused = planLevels(now, next.levels, inFresh, plan);
+    if (refused || !next.top.length) return refused;
+    return planTop(now, new Set(), next.top, placeAt(null), false, plan);
+}
+
+/**
+ * Puts nodes of `patch` into the group `id` of the kind `kindId`, as the
+ * engine does (`group` in `core/oj-group`): each wire that crosses its side
+ * becomes a port, named after the input or output it leads to.
+ */
+function putTogether(now: Planned, patch: { nodes: Map<string, CoreNode>; wires: Map<string, string> }, kindId: string, id: string, members: readonly string[]): void {
+    const isIn = (ref: string) => members.includes(splitRef(ref)[0]);
+    const inside = { nodes: new Map(members.map((one) => [one, patch.nodes.get(one)!])), wires: new Map([...patch.wires].filter(([to, from]) => isIn(to) && isIn(from))) };
+    let kind: Kind = { id: kindId, dir: null, in: [], out: [], patch: true };
+    const port = (side: 'in' | 'out', ref: string) => {
+        const [node, name] = splitRef(ref);
+        const spec = now.root.kinds.get(inside.nodes.get(node)!.kind)?.[side].find((one) => one.name === name);
+        const free = freePortName(kind, side, name) === name ? name : freePortName(kind, side, `${node}_${name}`);
+        if (spec) kind = kindAfter(kind, portLine(side, free, spec, [ref], inside.nodes.get(node)!.sets.get(name)));
+        return `${id}.${free}`;
+    };
+    const wires = [...patch.wires];
+    const crossing = (into: boolean) => wires.filter(([to, from]) => isIn(to) === into && isIn(from) !== into).sort();
+    for (const [to, from] of wires) if (isIn(to) || isIn(from)) patch.wires.delete(to);
+    for (const [to, from] of crossing(true)) patch.wires.set(port('in', to), from);
+    const outs = new Map<string, string>();
+    for (const [to, from] of crossing(false).sort(([, a], [, b]) => (a < b ? -1 : Number(a > b)))) {
+        if (!outs.has(from)) outs.set(from, port('out', from));
+        patch.wires.set(to, outs.get(from)!);
+    }
+    for (const one of members) patch.nodes.delete(one);
+    patch.nodes.set(id, { kind: kindId, sets: new Map() });
+    const layout = { nodes: new Map([...now.root.layout.nodes].filter(([one]) => members.includes(one))), wires: new Map<string, string>() };
+    now.hold(kind, { patch: inside, layout });
 }
 
 /**
@@ -238,12 +333,6 @@ function takeApart(patch: { nodes: Map<string, CoreNode>; wires: Map<string, str
         if (by) for (const one of heard) patch.wires.set(one, by);
     }
     return [...names.values()];
-}
-
-/** Where every node is seen now, written down: a group's places come from its members'. */
-function placesOf(model: CoreModel, place: EditPlace): string[] {
-    const planned = planEdit(model, new Set(), '', place, true);
-    return 'refused' in planned ? [] : planned.lines;
 }
 
 /** What an edit does inside one group: to its nodes, and to the ports it has on the outside. */

@@ -40,7 +40,7 @@ export const ASK_TOOLS: readonly AskTool[] = [
             'kind <id> <kind>   (another kind in the same place)',
             'del <id>',
             'name <id> <Words>   (what its card or track is called, written like a title; the id stays)',
-            'group <id> <node> <node> ...   (puts nodes into one node with a patch of its own, a card to go into; the wires that cross its side become its ports. A track stays outside. Its ports, and all that is in it, wait for the next edit)',
+            'group <id> <node> <node> ...   (puts nodes into one node with a patch of its own, a card to go into; the wires that cross its side become its ports, named after the input or output they lead to. A track stays outside)',
             'ungroup <id>',
             'What is inside a group is written as <group>/<id> in every line above: set synth/lp.cutoff 400. To give it a port: wire synth/:inputs.dark -> synth/lp.cutoff, or wire synth/lp.audio -> synth/:outputs.wet; then outside it is synth.dark and synth.wet.',
             'tidy   (lays the cards out anew, sound from left to right; only when they ask for it)',

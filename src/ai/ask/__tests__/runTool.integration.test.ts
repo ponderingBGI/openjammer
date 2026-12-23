@@ -15,6 +15,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { useArrangementStore } from '../../../store/arrangementStore';
 import { useGraphStore } from '../../../store/graphStore';
 import { useHistoryStore } from '../../../store/historyStore';
+import { wiresInto } from '../../../core/joins';
 import { attachCoreGraph, type CoreGraphBinding } from '../../../core/coreGraph';
 import { CoreSession } from '../../../core/CoreSession';
 import { attachCoreTransport, useCoreTransport } from '../../../core/coreTransport';
@@ -229,6 +230,30 @@ describe.skipIf(!OJ)('the agent\'s tools on a served patch', () => {
         }
         await until('all of it taken back', () => patchNow().nodes.get('osc')?.sets.get('freq') === '220' && !patchNow().nodes.has('tone'));
         await edit('del lp', 'wire osc.audio -> out.audio');
+    }, 60_000);
+
+    it('makes a group with a port and a node of its own in one edit and one step of undo, as the engine names them', async () => {
+        expect(await edit('node lp audio.lowpass cutoff=700', 'node hp audio.gain', 'wire osc.audio -> lp.audio', 'wire lp.audio -> hp.audio', 'wire hp.audio -> out.audio')).toMatchObject({ ok: true });
+        await binding.idle();
+        history().clear();
+        const made = await edit(
+            'group tone lp hp', 'name tone Warm tone', 'node tone/echo audio.delay time=0.2', 'wire tone/hp.audio -> tone/echo.audio', 'wire tone/echo.audio -> tone/:outputs.wet',
+            'wire tone/:inputs.dark -> tone/lp.cutoff', 'node wob ctl.lfo rate=2', 'wire wob.value -> tone.dark', 'wire tone.wet -> out.audio',
+        );
+        expect(made).toMatchObject({ ok: true, text: 'Done.', touched: expect.arrayContaining(['tone', 'tone/echo', 'wob']) });
+        await binding.idle();
+        expect(history().entries).toHaveLength(1);
+        expect(patchNow().wires.get('tone.audio')).toBe('osc.audio');
+        expect(patchNow().wires.get('tone.dark')).toBe('wob.value');
+        expect(wiresInto(patchNow(), 'out.audio').map(({ from }) => from).sort()).toEqual(['tone.audio', 'tone.wet']);
+        await until('the inside read', () => useGraphStore.getState().nodes.has('tone/echo') || undefined);
+        const [echo, hp] = ['tone/echo', 'tone/hp'].map((id) => useGraphStore.getState().nodes.get(id)!.position);
+        expect(echo).not.toEqual(hp);
+        history().undo();
+        await binding.idle();
+        expect(patchNow().nodes.has('tone')).toBe(false);
+        expect(patchNow().wires.get('out.audio')).toBe('hp.audio');
+        await edit('del lp', 'del hp', 'wire osc.audio -> out.audio');
     }, 60_000);
 
     it('says how a node is wired and how loud it is', async () => {
