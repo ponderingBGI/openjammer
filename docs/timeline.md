@@ -542,7 +542,9 @@ scale, the same height, the clip chosen. All of it can be turned round at any mo
 The hand on the notes: a drag takes a note, by its ends it gets longer or shorter, `Alt` leaves
 the note and takes a copy, `Ctrl` is free of the grid, `Shift` adds to what is chosen. **A press on
 empty ground puts a note there**, as long and as loud as the note that was touched last, and never
-over the next one on its key; before that a faint one shows where it would go. A pull over empty
+over the next one on its key; before that a faint one shows where it would go. **Held a moment, it
+stays in the hand**: it is heard and goes up and down with it until it fits, and sideways it gets
+longer or shorter. A quick pull over empty
 ground is a frame that chooses, and with several notes chosen a press only lets go of them. A double
 click on a note takes it away. `Ctrl` and a pull, or the pencil (`B`), draws a note as long as the
 hand goes; on a kit it paints hits along the grid, and with `Shift` it paints notes one behind the

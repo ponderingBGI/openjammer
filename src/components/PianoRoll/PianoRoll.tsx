@@ -50,6 +50,9 @@ interface Drawn {
     again: boolean;
 }
 
+/** A press that stays this long is no longer the start of a frame: the note is in the hand. */
+const HOLD_MS = 200;
+
 const keyOf = ({ note, shift }: Drawn): string => `${note.id}@${shift}`;
 
 interface PianoRollProps {
@@ -160,7 +163,7 @@ export function PianoRoll({ arrangement, track, clip, source, pxPerTick, height,
     };
     const soundBriefly = (pitch: number, velocity?: number) => { sound(pitch, velocity); window.setTimeout(quiet, 140); };
 
-    const draw = ({ tick, endTick, pitch }: { tick: number; endTick: number; pitch: number }) => {
+    const draw = ({ tick, endTick, pitch }: { tick: number; endTick: number; pitch: number }, heard = false) => {
         const song = store().arrangement;
         if (!song || endTick <= tick) return;
         const start = tickInSource(clip, tick);
@@ -174,7 +177,7 @@ export function PianoRoll({ arrangement, track, clip, source, pxPerTick, height,
         const result = drawNotes(song, clip.id, [{ tick: start, durTick: Math.max(1, Math.round(durTick)), pitch, vel: drawVelocity }], store().mintId);
         store().apply(result.verbs);
         choose(result.selectedNoteIds ?? []);
-        soundBriefly(pitch, drawVelocity);
+        if (!heard) soundBriefly(pitch, drawVelocity);
     };
     /** Rub notes out: everything the stroke goes over, in one step of undo. */
     const rub = (event: ReactPointerEvent) => {
@@ -305,29 +308,36 @@ export function PianoRoll({ arrangement, track, clip, source, pxPerTick, height,
         });
     };
 
-    /** Draw a note as long as the hand goes. */
-    const pencil = (event: ReactPointerEvent) => {
-        const start = cellOf(placeOf(event), cell);
+    /** Draw a note that stays in the hand: it goes up and down with it, heard all the while, and is as long as the hand goes. */
+    const pencil = (event: ReactPointerEvent, long: number | undefined = cell) => {
+        const at = placeOf(event);
+        const start = cellOf(at, long);
+        const { drawVelocity } = useEditingContextStore.getState();
         let note = start;
         const release = ownPointerGesture(event.pointerId, {
             move: (native) => {
-                const tick = snap(tickOf(placeOf(native).x));
-                const end = Math.abs(native.clientX - event.clientX) < 3 ? start.endTick : tick;
-                note = end < start.tick ? { ...start, tick: end } : { ...start, endTick: Math.max(start.tick + noteDragFloor(ppq), end) };
+                const to = placeOf(native);
+                const here = cellOf({ x: at.x, y: to.y }, long);
+                const end = Math.abs(to.x - at.x) < 3 ? here.endTick : snap(tickOf(to.x));
+                note = end < here.tick ? { ...here, tick: end } : { ...here, endTick: Math.max(here.tick + noteDragFloor(ppq), end) };
+                sound(note.pitch, drawVelocity);
                 setGhost(note);
             },
-            commit: () => { finish(); draw(note); },
+            commit: () => { finish(); draw(note, true); },
             abort: () => finish(),
         }, 'pianoroll', scrollAtEdge(event, 'x'));
         const finish = () => { release(); quiet(); setGhost(null); useEditingContextStore.getState().setSnapIndicatorTick(null); };
         capture(event);
         setGhost(note);
-        sound(start.pitch);
+        sound(start.pitch, drawVelocity);
     };
 
     /** The note the last press put there, and how many presses there were since: a double click is not meant to take it away again. */
     const fresh = useRef<{ id: string | undefined; presses: number }>({ id: undefined, presses: 0 });
-    /** A pull chooses the notes under a frame, seen while it is drawn. A press alone puts a note there, or lets go of the several that are chosen. */
+    /**
+     * A pull chooses the notes under a frame, seen while it is drawn. A press alone puts a note there, or lets go
+     * of the several that are chosen. Held still a moment, the note is in the hand: up and down it is searched for.
+     */
     const frame = (event: ReactPointerEvent) => {
         const from = placeOf(event);
         const put = tool === 'select' && !event.shiftKey && selectedIds.length < 2 ? cellOf(from) : null;
@@ -336,7 +346,13 @@ export function PianoRoll({ arrangement, track, clip, source, pxPerTick, height,
         const context = useEditingContextStore.getState();
         context.beginSelectionOp('arrangement');
         choose(before);
-        const release = ownPointerGesture(event.pointerId, {
+        const hold = window.setTimeout(() => {
+            if (!put || pulled) return;
+            release();
+            context.commitSelectionOp('arrangement');
+            pencil(event, drawLength ?? cell);
+        }, HOLD_MS);
+        const letGo = ownPointerGesture(event.pointerId, {
             move: (native) => {
                 const box = boxBetween(from, placeOf(native));
                 if (!pulled && Math.hypot(box.width, box.height) < 3) return;
@@ -357,6 +373,7 @@ export function PianoRoll({ arrangement, track, clip, source, pxPerTick, height,
             },
             abort: () => { release(); setMarquee(null); context.abortSelectionOp('arrangement'); },
         }, 'pianoroll', scrollAtEdge(event, 'x'));
+        const release = () => { window.clearTimeout(hold); letGo(); };
         capture(event);
     };
 

@@ -116,6 +116,21 @@ describe('the ground between the notes', () => {
         expect(undoSteps()).toBe(1);
     });
 
+    it('holds a new note that is pressed a moment: up and down it is searched for, heard all the while', () => {
+        vi.useFakeTimers();
+        const heard = vi.fn();
+        setSongTransportDriver({ audition: heard } as never);
+        const at = place(5800, 50);
+        drag(field(), at, [], {}, 'held');
+        act(() => { vi.advanceTimersByTime(250); });
+        for (const rows of [2, 5]) act(() => { fireEvent.pointerMove(window, { pointerId: 7, buttons: 1, ...by(at, 1, -rows * rowHeight()) }); });
+        act(() => { fireEvent.pointerUp(window, { pointerId: 7, ...by(at, 1, -5 * rowHeight()) }); });
+        setSongTransportDriver(null);
+        expect(heard.mock.calls.filter((call) => call[3]).map((call) => call[1])).toEqual([50, 52, 55]);
+        expect(noteOf(chosen().noteIds[0]!)).toMatchObject({ tick: 5760, pitch: 55 });
+        expect(undoSteps()).toBe(1);
+    });
+
     it('keeps what a double click put there, and a double click on a note takes it away', () => {
         const at = place(1000, 50);
         twice(field, at, () => noteElement(chosen().noteIds[0]!));
