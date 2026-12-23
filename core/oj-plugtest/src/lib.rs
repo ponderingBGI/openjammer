@@ -698,6 +698,7 @@ impl PluginStateImpl for Main<'_> {
         let mut text = String::new();
         input.read_to_string(&mut text)?;
         self.shared.given.fetch_add(1, Ordering::Relaxed);
+        self.take_long();
         let mut words = text.split_whitespace();
         if words.next() != Some("ojtest1") {
             return Err(PluginError::Message("not a state of this plugin"));
@@ -743,8 +744,8 @@ impl Main<'_> {
 }
 
 impl Main<'_> {
-    /// The preset plugin's editor is a large one: 600 ms to make, and to
-    /// let go of.
+    /// The preset plugin is a large one: 600 ms to take a state, to make its
+    /// editor, and to let go of it.
     fn take_long(&self) {
         if self.shared.which == Which::Preset {
             std::thread::sleep(std::time::Duration::from_millis(600));
