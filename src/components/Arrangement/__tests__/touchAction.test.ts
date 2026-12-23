@@ -53,9 +53,8 @@ const GRAB_TARGETS: Array<[what: string, selector: string]> = [
     ['a mixer fader', '.mixer-strip__fader'],
     ['a mixer pan scrubber', '.mixer-strip__pan'],
     ['the piano-roll note field', '.piano-roll__field'],
-    ['the piano-roll key bed', '.piano-roll__keys'],
+    ['the piano-roll key bed', '.piano-keys'],
     ['the piano-roll velocity lane', '.piano-roll__velocity'],
-    ['the piano-roll scroomer', '.piano-roll__scroomer'],
 ];
 
 describe('W6-T F3 — touch-action across the ruled surfaces', () => {

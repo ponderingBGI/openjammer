@@ -354,7 +354,8 @@ export function splitAt(arrangement: Arrangement, clipIds: readonly string[], at
         const left: ArrangementClip = { ...clip, id: mintId('clip') };
         const right: ArrangementClip = { ...clip, id: mintId('clip') };
         verbs.push({ kind: 'splitClip', clipId: id, atTick, left, right });
-        selectedClipIds.push(left.id!, right.id!);
+        // Behind the cut alone: what is done next is for one of the halves, not for both again.
+        selectedClipIds.push(right.id!);
     }
     return { verbs, selectedClipIds };
 }
@@ -417,6 +418,59 @@ function automaticVelocity(notes: readonly ArrangementNote[], tick: number): num
     return Math.round((before.vel ?? 64) + ((after.vel ?? 64) - (before.vel ?? 64)) * mix);
 }
 
+/** What is left of a note where another is put on its key: what comes before that one, else what comes after it, else nothing. */
+function giveWay(note: ArrangementNote, to: ArrangementNote): { tick?: number; durTick: number } | null {
+    if (note.tick < to.tick) return { durTick: to.tick - note.tick };
+    const left = note.tick + note.durTick - (to.tick + to.durTick);
+    return left > 0 ? { tick: to.tick + to.durTick, durTick: left } : null;
+}
+
+/**
+ * A key sounds once at a time. A note that is moved, copied or made longer onto
+ * a key another note holds takes the place there, as a drawn one does. Worked
+ * out from the song as it was, so what a drag only passes over is whole again.
+ */
+function takePlace(arrangement: Arrangement, verbs: Verb[]): Verb[] {
+    const placed = new Map<string, { note: ArrangementNote; was?: ArrangementNote }[]>();
+    const place = (sourceId: string, note: ArrangementNote, was?: ArrangementNote) => placed.set(sourceId, [...(placed.get(sourceId) ?? []), { note, was }]);
+    for (const verb of verbs) {
+        if (verb.kind === 'addNote') place(verb.sourceId, verb.note);
+        if (verb.kind !== 'editNote') continue;
+        const { sourceId, note: was } = findNote(arrangement, verb.noteId)!;
+        const note = { ...was, ...verb.patch } as ArrangementNote;
+        if (note.tick !== was.tick || note.durTick !== was.durTick || note.pitch !== was.pitch) place(sourceId, note, was);
+    }
+    const room: Verb[] = [];
+    for (const [sourceId, notes] of placed) {
+        const source = arrangement.sources![sourceId]!;
+        if (source.kind !== 'midi') continue;
+        const moved = new Set(notes.map(({ note }) => note.id));
+        const onKey = new Map<number, typeof notes>();
+        for (const item of notes) onKey.set(item.note.pitch, [...(onKey.get(item.note.pitch) ?? []), item]);
+        for (const still of source.notes) {
+            if (moved.has(still.id)) continue;
+            let left: ArrangementNote | null = still;
+            for (const { note } of onKey.get(still.pitch) ?? []) {
+                if (!left || !overlaps(left, note)) continue;
+                const rest = giveWay(left, note);
+                left = rest && { ...left, ...rest };
+            }
+            if (!left) room.push({ kind: 'removeNote', noteId: still.id! });
+            else if (left !== still) room.push({ kind: 'editNote', noteId: still.id!, patch: { tick: left.tick, durTick: left.durTick } });
+        }
+        // Two that were apart and now meet, as when they are put on the grid: the first ends where the second begins.
+        for (const items of onKey.values()) {
+            items.sort((a, b) => a.note.tick - b.note.tick);
+            items.forEach((item, index) => {
+                const next = items[index + 1];
+                if (!next?.was || !item.was || item.note.tick === next.note.tick || !overlaps(item.note, next.note) || (item.was.pitch === next.was.pitch && overlaps(item.was, next.was))) return;
+                room.push({ kind: 'editNote', noteId: item.note.id!, patch: { durTick: next.note.tick - item.note.tick } });
+            });
+        }
+    }
+    return [...verbs, ...room];
+}
+
 /** BC-30/34. Draw is one atomic batch, including overlap side effects. */
 export function drawNotes(
     arrangement: Arrangement,
@@ -470,14 +524,8 @@ export function drawNotes(
             }
         } else if (overlapPolicy === 'truncate-existing') {
             for (const conflict of conflicts) {
-                const conflictEnd = conflict.tick + conflict.durTick;
-                const additionEnd = addition.tick + addition.durTick;
-                if (conflict.tick < addition.tick) {
-                    const durTick = addition.tick - conflict.tick;
-                    verbs.push({ kind: 'editNote', noteId: conflict.id!, patch: { durTick } });
-                    conflict.durTick = durTick;
-                } else if (conflictEnd > additionEnd) {
-                    const patch = { tick: additionEnd, durTick: conflictEnd - additionEnd };
+                const patch = giveWay(conflict, addition);
+                if (patch) {
                     verbs.push({ kind: 'editNote', noteId: conflict.id!, patch });
                     Object.assign(conflict, patch);
                 } else {
@@ -517,7 +565,7 @@ export function moveNotes(arrangement: Arrangement, noteIds: readonly string[], 
             if (needed > clip.lengthTick) verbs.push({ kind: 'setClipWindow', clipId: clip.id!, lengthTick: needed });
         }
     }
-    return { verbs, skipped: noteIds.filter((id) => !found.some(({ note }) => note.id === id)) };
+    return { verbs: takePlace(arrangement, verbs), skipped: noteIds.filter((id) => !found.some(({ note }) => note.id === id)) };
 }
 
 export function copyNotes(
@@ -540,7 +588,7 @@ export function copyNotes(
         perSourceCount.set(sourceId, (perSourceCount.get(sourceId) ?? 0) + 1);
         return { kind: 'addNote', sourceId, index, note: copy };
     });
-    return { verbs, selectedNoteIds, skipped: noteIds.filter((id) => !found.some(({ note }) => note.id === id)) };
+    return { verbs: takePlace(arrangement, verbs), selectedNoteIds, skipped: noteIds.filter((id) => !found.some(({ note }) => note.id === id)) };
 }
 
 /** BC-32. Hit-zone choice is UI geometry; this function implements its atomic resize. */
@@ -568,7 +616,7 @@ export function resizeNotes(
             verbs.push({ kind: 'editNote', noteId: note.id!, patch: { durTick: end - note.tick } });
         }
     }
-    return { verbs };
+    return { verbs: takePlace(arrangement, verbs) };
 }
 
 /*
@@ -637,7 +685,7 @@ export function splitNotes(
         const index = source.notes.length + (appended.get(sourceId) ?? 0);
         appended.set(sourceId, (appended.get(sourceId) ?? 0) + 1);
         verbs.push({ kind: 'addNote', sourceId, index, note: right });
-        selectedNoteIds.push(note.id!, right.id!);
+        selectedNoteIds.push(right.id!);
     }
     return { verbs, selectedNoteIds, skipped };
 }
@@ -669,7 +717,7 @@ export function setVelocity(
 export function transposeNotes(arrangement: Arrangement, noteIds: readonly string[], semitones: number): OpResult {
     const found = noteIds.map((id) => findNote(arrangement, id)).filter((item): item is LocatedNote => Boolean(item));
     if (found.some(({ note }) => note.pitch + semitones < 0 || note.pitch + semitones > 127)) return { verbs: [], rejected: 'transpose would leave the 0–127 pitch range' };
-    return { verbs: found.map(({ note }) => ({ kind: 'editNote', noteId: note.id!, patch: { pitch: note.pitch + semitones } })) };
+    return { verbs: takePlace(arrangement, found.map(({ note }) => ({ kind: 'editNote', noteId: note.id!, patch: { pitch: note.pitch + semitones } }))) };
 }
 
 function quantizeCandidate(tick: number, grid: number, offset: number, swing: number): number {
@@ -722,7 +770,7 @@ export function quantizeNotes(
         }
         if (Object.keys(patch).length) verbs.push({ kind: 'editNote', noteId: note.id!, patch });
     }
-    return { verbs };
+    return { verbs: takePlace(arrangement, verbs) };
 }
 
 function locateAutomationLane(arrangement: Arrangement, laneId: string) {

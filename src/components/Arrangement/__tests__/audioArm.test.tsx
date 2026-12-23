@@ -34,7 +34,7 @@ function lane(type: string) {
         graph: { nodes: [{ ref: 'voice', type, data: type === 'instrument' ? { instrumentId: 'karplus-nylon' } : {} }], connections: [] },
         tracks: [{ id: 'track-1', name: 'Vox', ref: 'voice', clips: [] }],
     };
-    return render(<TrackLaneView track={arrangement.tracks[0]!} arrangement={arrangement} pxPerTick={1} visibleStartTick={0} visibleEndTick={10_000} />);
+    return render(<TrackLaneView track={arrangement.tracks[0]!} arrangement={arrangement} pxPerTick={1} visibleStartTick={0} visibleEndTick={10_000} laneHeight={72} openHeight={300} />);
 }
 
 describe('the arm of a track', () => {

@@ -1,12 +1,11 @@
 /* A ring around the hand: a tool lies on it in each direction, and a bead rolls to the one that is meant. */
 
-.card-ring {
+.tool-ring {
     --grown: 0;
     --band: 46px;
 
-    position: absolute;
-    /* Over the cards and what floats among them. */
-    z-index: 3;
+    position: fixed;
+    z-index: var(--z-popover);
     box-sizing: border-box;
     width: 170px;
     height: 170px;
@@ -20,8 +19,8 @@
     cursor: pointer;
 }
 
-.card-ring__bead,
-.card-ring__tool {
+.tool-ring__bead,
+.tool-ring__tool {
     position: absolute;
     top: 50%;
     left: 50%;
@@ -31,17 +30,17 @@
     border-radius: 50%;
 }
 
-.card-ring__bead {
+.tool-ring__bead {
     background: var(--accent-primary);
     opacity: 0;
     transition: opacity var(--motion-fast), background-color var(--motion-fast);
 }
 
-.card-ring[data-aimed] .card-ring__bead {
+.tool-ring[data-aimed] .tool-ring__bead {
     opacity: 1;
 }
 
-.card-ring__tool {
+.tool-ring__tool {
     display: grid;
     place-items: center;
     padding: 0;
@@ -53,28 +52,17 @@
 }
 
 /* The bead is where the focus is. */
-.card-ring:focus-visible,
-.card-ring__tool:focus-visible {
+.tool-ring:focus-visible,
+.tool-ring__tool:focus-visible {
     outline: none;
     box-shadow: none;
 }
 
-.card-ring:focus-visible {
+.tool-ring:focus-visible {
     box-shadow: var(--shadow-overlay);
 }
 
-.card-ring__tool > * {
+.tool-ring__tool > * {
     width: 21px;
     height: 21px;
-}
-
-/* What the tool under the hand would do, shown by the card itself. */
-[data-canvas-node-root][data-would-be='remove'] > * {
-    scale: 0.93;
-    opacity: 0.4;
-}
-
-[data-canvas-node-root][data-would-be='duplicate'] > * {
-    /* Where the second one will lie. */
-    box-shadow: 24px 24px 0 -1px var(--bg-node), 24px 24px 0 0 var(--border-strong), var(--shadow-overlay);
 }

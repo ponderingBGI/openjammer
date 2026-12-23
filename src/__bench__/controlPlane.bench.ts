@@ -109,7 +109,7 @@ test('arrangement viewport math', async ({ bench }) => {
     await bench('grid ladder across 20 zoom levels', () => {
         const results = ZOOM_LEVELS.map((pxPerTick) => getGridLadder(pxPerTick * 3_840, 4, 'adaptive'));
         assertBench(results.length === 20, 'grid ladder skipped a zoom level');
-        assertBench(results[0]!.barStride === 4 && results.at(-1)!.drawSubdivisions, 'grid ladder did not span coarse-to-fine detail');
+        assertBench(results[0]!.barStride === 4 && results.at(-1)!.drawBeats, 'grid ladder did not span coarse-to-fine detail');
     }).run();
 
     await bench('virtualization window across scroll sweep', () => {
