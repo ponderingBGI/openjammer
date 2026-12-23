@@ -29,7 +29,7 @@ import type { PluginManifest } from '../../engine/manifest';
 import { CORE_DRIVEN_KEY, isBytesInput, isColourInput, isNumberInput, isTextInput } from '../../core/projection';
 import { parseBlobRef } from '../../core/coreLive';
 import { useCoreLive } from '../../core/coreLiveStore';
-import { loadBlob, WAV_KINDS, type SampleLoad } from '../../core/coreSamples';
+import { loadBlob, SOUND_ACCEPT, WAV_KINDS, type SampleLoad } from '../../core/coreSamples';
 import { colourOfHex, cssOfColour, hexOfColour } from '../../core/colourLight';
 import { portWords, splitRef, type Kind, type KindPort } from '../../core/protocol';
 import { useCoreRuntime } from '../../core/coreRuntime';
@@ -148,7 +148,7 @@ function ColourRow({ node, port, value }: { node: GraphNode; port: KindPort; val
 
 /** What a file input offers for a kind's bytes. */
 function acceptFor(kind: string): string | undefined {
-    if (WAV_KINDS.has(kind)) return 'audio/*,.wav,.mp3,.ogg,.flac,.aiff,.m4a';
+    if (WAV_KINDS.has(kind)) return SOUND_ACCEPT;
     if (kind === 'audio.soundfont') return '.sf2';
     return undefined;
 }

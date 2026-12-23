@@ -34,7 +34,7 @@ import { useCoreLive } from '../../core/coreLiveStore';
 import { useCoreLibraryPanel } from '../../core/coreLibraryPanel';
 import { BLOB_DRAG_TYPE } from '../../core/nodeKeys';
 import type { StoredBlob } from '../../core/coreLive';
-import { peaksOf, type Shape } from '../../core/coreSamples';
+import { peaksOf, SOUND_ACCEPT, type Shape } from '../../core/coreSamples';
 import {
     addedShape,
     addToLibrary,
@@ -51,8 +51,6 @@ import { ScrollContainer } from '../common/ScrollContainer';
 import { formatSampleDuration } from '../../utils/audioMetadata';
 import '../Nodes/LibraryNode.css';
 import './CoreLibraryPanel.css';
-
-const AUDIO = 'audio/*,.wav,.mp3,.ogg,.flac,.aiff,.aif,.m4a';
 
 function sizeLabel(bytes: number): string {
     if (bytes >= 1 << 20) return `${(bytes / (1 << 20)).toFixed(1)} MB`;
@@ -417,7 +415,7 @@ function CoreLibraryPanel() {
                     </ScrollContainer>
                 </div>
             </div>
-            <input ref={filesRef} type="file" multiple accept={AUDIO} className="core-library__input" data-core-library-files="" onChange={(event) => {
+            <input ref={filesRef} type="file" multiple accept={SOUND_ACCEPT} className="core-library__input" data-core-library-files="" onChange={(event) => {
                 void add([...(event.target.files ?? [])]);
                 event.target.value = '';
             }} />

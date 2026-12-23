@@ -5,13 +5,13 @@
  * person said always: then the add-on is added and the node is just there.
  *
  * One way in for every file: its bytes are kept beside the patch (a sound as a
- * WAV the kinds read) and the node's input names them; a ComfyUI workflow is a
- * node of its own, and a picture ComfyUI made is its workflow with that picture
- * made already, or just a picture when ComfyUI is closed. Files dropped together
- * are one step of undo per add-on. A zip is the folder it holds (`unzipped.ts`).
- * Notes go into the song (`dropSong.ts`). A patch (`dropPatch.ts`) asks once for
- * all it needs. Plugins (`dropPlugin.ts`) are installed by the desktop app, which
- * asks in the system's own dialog.
+ * WAV the kinds read, a picture as a PNG or JPEG) and the node's input names
+ * them; a ComfyUI workflow is a node of its own, and a picture ComfyUI made is
+ * its workflow with that picture made already, or just a picture when ComfyUI is
+ * closed. Files dropped together are one step of undo per add-on. A zip is the
+ * folder it holds (`unzipped.ts`). Notes go into the song (`dropSong.ts`). A
+ * patch (`dropPatch.ts`) asks once for all it needs. Plugins (`dropPlugin.ts`)
+ * are installed by the desktop app, which asks in the system's own dialog.
  */
 
 import { toast } from 'sonner';
@@ -30,6 +30,7 @@ import { BLOB_MAX, blobName, sha256Hex } from './coreLive';
 import { askPromptFocus } from './corePictures';
 import { useCoreRuntime } from './coreRuntime';
 import { asWav, WAV_KINDS } from './coreSamples';
+import { asStill } from './coreStills';
 import { inWebCore } from './coreSwitch';
 import { importWorkflow, OPENS_WORKFLOW } from './coreWorkflows';
 import { GROUP_PREFIX, parseLeadConnection } from './coreGroups';
@@ -39,6 +40,9 @@ import { tauriBridge } from './desktopBridge';
 import { needsOf, patchesIn, placePatch, type DroppedPatch } from './dropPatch';
 import { dropInSong, OPENS_SONG } from './dropSong';
 import { cameIn, installPlugins, pluginsIn, wordsFor, type DroppedPlugin } from './dropPlugin';
+import { patchAfter } from './joins';
+import { PHOTO_KIND } from './pictureRefs';
+import { joinLines } from './playsAtOnce';
 import { addNodeLines } from './projection';
 import { splitRef, type Addon } from './protocol';
 
@@ -101,7 +105,7 @@ async function becomes(binding: CoreGraphBinding, file: File, into: string): Pro
     if (file.size > BLOB_MAX) return { why: 'larger than 256 MiB' };
     const raw = await file.arrayBuffer().then((buffer) => new Uint8Array(buffer), () => null);
     if (!raw) return { why: 'the file could not be read' };
-    const made = WAV_KINDS.has(kind) ? await asWav(raw, file.name) : { bytes: raw, name: blobName(file.name) };
+    const made = WAV_KINDS.has(kind) ? await asWav(raw, file.name) : kind === PHOTO_KIND ? await asStill(raw, file.name) : { bytes: raw, name: blobName(file.name) };
     if (typeof made === 'string') return { why: made };
     const hash = await sha256Hex(made.bytes);
     const kept = await binding.session.keepBlob(hash, made.bytes);
@@ -122,18 +126,22 @@ function choose(ids: readonly string[], holder: string | null) {
     useGraphStore.setState({ selectedNodeIds: new Set(ids), selectedConnectionIds: new Set() });
 }
 
-/** Put nodes under one another on the canvas, as one step of undo, and choose them. */
+/** Put nodes under one another on the canvas, joined to what plays there ({@link joinLines}), as one step of undo, and choose them. */
 async function nodes(binding: CoreGraphBinding, wanted: ReadonlyArray<{ kind: string; set?: string }>, label: string, at: Position, holder: string | null): Promise<{ ids: string[] } | { why: string }> {
     let ids: string[] = [];
     const result = await binding.applyEdit((model, claimed) => {
         const reserved = new Set(claimed);
         ids = [];
+        let patch = model.patch;
         return wanted.flatMap(({ kind, set }, n) => {
-            const { id, lines } = addNodeLines(model, kind, { x: at.x, y: at.y + n * STEP }, new Map(), reserved);
+            const { id, lines } = addNodeLines({ ...model, patch }, kind, { x: at.x, y: at.y + n * STEP }, new Map(), reserved);
             if (set) lines[0] += ` ${set}`;
             reserved.add(id);
             ids.push(holder ? `${holder}/${id}` : id);
-            return lines;
+            patch = patchAfter(patch, lines);
+            const joined = joinLines({ ...model, patch }, reserved, id);
+            patch = patchAfter(patch, joined);
+            return [...lines, ...joined];
         });
     }, label, { holder });
     if (!result.ok) return { why: result.reasons[0] ?? 'the engine refused it' };

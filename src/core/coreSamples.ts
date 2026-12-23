@@ -16,6 +16,7 @@ import type { CoreSession } from './CoreSession';
 import { BLOB_MAX, blobName, parseBlobRef, sha256Hex, type MissingBlob } from './coreLive';
 import { refreshMissing, useCoreLive } from './coreLiveStore';
 import { wavRoot } from './coreSampler';
+import { asStill } from './coreStills';
 
 /** Where a load stands, for the face. */
 export type SampleLoad =
@@ -119,6 +120,12 @@ export function shapeOf(wav: Wav, bars = 64): Shape {
     return { peaks, seconds: wav.rate > 0 ? wav.frames / wav.rate : 0 };
 }
 
+/** The endings of the sound files a page can make a WAV of, for every place that takes one. */
+export const SOUND_FILE = /\.(wav|mp3|flac|og[ga]|opus|m4a|aac|aiff?|caf)$/i;
+
+/** The same for a file picker. */
+export const SOUND_ACCEPT = 'audio/*,.wav,.mp3,.flac,.ogg,.oga,.opus,.m4a,.aac,.aif,.aiff,.caf';
+
 /** Kinds whose bytes inputs are WAV files: a file that is not one is converted first. */
 export const WAV_KINDS: ReadonlySet<string> = new Set(['audio.sample', 'audio.sampler', 'audio.convolution']);
 
@@ -214,12 +221,13 @@ export function loadSample(binding: CoreGraphBinding, nodeId: string, file: File
 
 /**
  * Load a file into any `bytes` input: `wav` converts what is not a WAV the
- * kinds read (a sampler's zone, an impulse response), `raw` keeps the file's
+ * kinds read (a sampler's zone, an impulse response), `picture` what the
+ * engine reads no picture of ({@link asStill}), `raw` keeps the file's
  * bytes as they are (a SoundFont). Then as {@link loadSample}. `still` says
  * whether the load is still wanted: once a later choice for the input has
  * come, the file read meanwhile does not set it.
  */
-export async function loadBlob(binding: CoreGraphBinding, nodeId: string, port: string, file: File, report: (load: SampleLoad) => void, as: 'wav' | 'raw', still: () => boolean = () => true): Promise<void> {
+export async function loadBlob(binding: CoreGraphBinding, nodeId: string, port: string, file: File, report: (load: SampleLoad) => void, as: 'wav' | 'picture' | 'raw', still: () => boolean = () => true): Promise<void> {
     const refuse = (reason: string) => report({ stage: 'refused', name: file.name, reason });
     if (file.size > BLOB_MAX) return refuse(`${file.name} is larger than a blob may be (256 MiB)`);
     const raw = new Uint8Array(await file.arrayBuffer());
@@ -231,6 +239,10 @@ export async function loadBlob(binding: CoreGraphBinding, nodeId: string, port: 
         const made = await asWav(raw, file.name);
         if (typeof made === 'string') return refuse(made);
         ({ bytes, name, wav } = made);
+    } else if (as === 'picture') {
+        const made = await asStill(raw, file.name);
+        if (typeof made === 'string') return refuse(`${file.name}: ${made}`);
+        ({ bytes, name } = made);
     }
     if (bytes.length > BLOB_MAX) return refuse(`${file.name} is larger than a blob may be (256 MiB) once written as WAV`);
     const hash = await sha256Hex(bytes);
