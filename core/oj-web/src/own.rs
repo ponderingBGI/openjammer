@@ -44,7 +44,7 @@ impl OwnKind {
     }
 
     /// Whether two kinds are one: the same ports, nodes, wires and places,
-    /// whatever order the nodes and wires are in.
+    /// whatever order they are in.
     fn same(&self, other: &OwnKind) -> bool {
         let inside = |kind: &OwnKind| {
             (
@@ -52,7 +52,9 @@ impl OwnKind {
                 oj_group::same_nodes(kind.layout.clone()),
             )
         };
-        self.manifest == other.manifest && inside(self) == inside(other)
+        let ports = |kind: &OwnKind| parse_kind(&kind.manifest);
+        matches!((ports(self), ports(other)), (Ok(a), Ok(b)) if oj_group::same_ports(&a, &b))
+            && inside(self) == inside(other)
     }
 
     /// Every line that makes this kind from nothing, `own` ones.
@@ -461,6 +463,34 @@ mod tests {
             let answer = s.say(&format!("group {kind} h lfo"), 3);
             assert!(answer.contains(&format!("there is a kind '{kind}' already")));
         }
+    }
+
+    #[test]
+    fn a_group_made_again_finds_its_kind_with_its_ports_in_another_order() {
+        let mut s = session();
+        let made = taken(&mut s, "group group.1 g lp");
+        // A port taken away and put back comes after the other.
+        let away = taken(&mut s, "ungroup g");
+        assert!(!said(&away, "undo").is_empty());
+        for undo in said(&taken(&mut s, "inside group.1 remove in audio"), "undo") {
+            taken(&mut s, &undo);
+        }
+        let ports = said(&taken(&mut s, "own"), "own");
+        let at = |name: &str| {
+            ports
+                .iter()
+                .position(|l| l.contains(&format!(" in {name} ")))
+        };
+        assert!(at("cutoff") < at("audio"), "{ports:?}");
+        let again = taken(&mut s, "group group.1 g lp");
+        assert_eq!(said(&again, "own"), Vec::<String>::new());
+        assert_eq!(said(&again, "op"), said(&made, "op"));
+        // A port that is not as it was is another kind.
+        taken(&mut s, "ungroup g");
+        let port = "in cutoff value number default=50 min=20 max=20000 -> lp.cutoff";
+        taken(&mut s, &format!("inside group.1 {port}"));
+        let answer = s.say("group group.1 g lp", 3);
+        assert!(answer.contains("there is a kind 'group.1' already"));
     }
 
     #[test]

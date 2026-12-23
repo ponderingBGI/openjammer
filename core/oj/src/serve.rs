@@ -63,7 +63,7 @@
 //! device: the engine runs ahead of it by the latency asked for. Without
 //! one, it keeps time with the computer's clock and its sound is let go.
 
-use crate::group::{layout_after, same_nodes};
+use crate::group::{layout_after, same_nodes, same_ports};
 use crate::kinds::{self, Library};
 use crate::midi::{self, Midi, Seen};
 use crate::notes::{Play, To, When};
@@ -6711,7 +6711,7 @@ impl Service {
                 _ => Some(same_nodes(Patch::default())),
             };
             found.dir.as_deref().map(real) == Some(folder.clone())
-                && spec.is_some_and(|s| s.ins == found.spec.ins && s.outs == found.spec.outs)
+                && spec.is_some_and(|s| same_ports(&s, &found.spec))
                 && inner.is_some()
                 && inner.map(same_nodes)
                     == found

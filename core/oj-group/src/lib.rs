@@ -153,6 +153,12 @@ pub fn port_line(
 /// The kind whose nodes play the song's track of their own name.
 const TRACK_KIND: &str = "timeline.track";
 
+fn stays_outside(node: &str) -> String {
+    format!(
+        "node '{node}' plays the song's track of its name, so it stays outside a group, wired to it"
+    )
+}
+
 /// Make `members` of `patch` into the kind `kind`, with one node `id` of it
 /// in their place. `layout` is the patch's layout and `kinds` the kinds the
 /// patch is checked with. No member is a group with none: an empty kind
@@ -187,9 +193,7 @@ pub fn group(
                 node.kind
             )),
             // Inside a group it would be `g/<track>`, which is no track of the song: silent.
-            Some(node) if node.kind == TRACK_KIND => problems.push(format!(
-                "node '{member}' plays the song's track of its name, so it stays outside a group: leave it out, and its wires come to the group"
-            )),
+            Some(node) if node.kind == TRACK_KIND => problems.push(stays_outside(member)),
             Some(_) => {}
         }
     }
@@ -576,6 +580,17 @@ pub fn same_nodes(mut patch: Patch) -> Patch {
     patch
 }
 
+/// Whether two kinds have the same ports, whatever order each side is in: a
+/// port taken away and put back comes after the others of its side.
+pub fn same_ports(a: &KindSpec, b: &KindSpec) -> bool {
+    let sorted = |ports: &[PortSpec]| {
+        let mut ports = ports.to_vec();
+        ports.sort_by(|a, b| a.name.cmp(&b.name));
+        ports
+    };
+    sorted(&a.ins) == sorted(&b.ins) && sorted(&a.outs) == sorted(&b.outs)
+}
+
 /// What ops make of a layout: the layout after them, the ops that undo
 /// them, and what is still wrong with it when it was wrong before. Refused
 /// when it was right and they make it wrong.
@@ -711,6 +726,11 @@ pub fn change(
             let op = Op::parse(rest)
                 .map_err(|e| vec![e.to_string()])?
                 .ok_or_else(|| vec!["empty op".to_string()])?;
+            if let Op::Node { id, kind, .. } | Op::Kind { id, kind } = &op {
+                if kind == TRACK_KIND {
+                    return Err(vec![stays_outside(id)]);
+                }
+            }
             let (dropped, undo) = patch
                 .apply_with(&op, kinds)
                 .map_err(|e| vec![e.to_string()])?;
@@ -904,6 +924,12 @@ wire lp.audio -> out.audio
         assert!(why[0].contains("'bass' plays the song's track"), "{why:?}");
         let voice = made(&["voice"]).unwrap();
         assert!(voice.manifest.contains("-> voice.notes"));
+        // Nor is one made inside.
+        let mut inner = Patch::parse(&voice.inner).unwrap();
+        for op in ["node lead timeline.track", "kind voice timeline.track"] {
+            let why = change("group.1", &voice.manifest, &mut inner, op, &kinds).unwrap_err();
+            assert!(why[0].contains("stays outside a group"), "{why:?}");
+        }
     }
 
     #[test]
