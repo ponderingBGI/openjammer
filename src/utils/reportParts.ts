@@ -244,8 +244,8 @@ const yes = (value: boolean) => (value ? 'yes' : 'no');
 const quoted = (name: string) => `“${name}”`;
 
 /**
- * Messages that name one of the person's files (logged through the console:
- * `libraryStore.ts`, `audioMetadata.ts`, `projectStore.ts`), the file's name
+ * Messages that name one of the person's files (`projectStore.ts` logs one;
+ * the others were the old library's scan, kept out all the same), the file's name
  * between the given text and the end. The name becomes `<a file>`, whatever
  * its extension or spaces.
  */
@@ -255,7 +255,7 @@ const FILE_MESSAGES: readonly RegExp[] = [
     /^(\[ProjectStore\] Blocked potentially unsafe audio file path: )([\s\S]+)()$/,
 ];
 
-/** The library's summary of a scan (`libraryStore.ts`): its count is kept, the files it lists are not. */
+/** The library's summary of a scan of the old app: its count is kept, the files it lists are not. */
 const FILE_SUMMARY = /^(\[Library\] \d+ files? failed to process:)[\s\S]*$/;
 
 /** A message with the person's file names out; `listed` when it listed files, so its fields go too. */

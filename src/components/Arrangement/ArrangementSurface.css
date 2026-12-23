@@ -1031,8 +1031,7 @@ input.arrangement-section-chip { min-width: 60px; background: var(--bg-node); co
  * NO arrangement-level loading skeleton. The document is synchronous — there is
  * nothing to wait for at this scale, and an 800ms fake skeleton would be a lie
  * about work that is not happening. The honest granularity is the CLIP: one
- * without peaks yet shows its name bar over an empty tinted body while
- * `getWaveform()` resolves, which is exactly what spec 8.3 asks for.
+ * whose sound has no picture shows its name bar over an empty tinted body.
  */
 
 /*

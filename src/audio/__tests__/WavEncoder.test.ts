@@ -5,7 +5,7 @@
  */
 
 import { describe, it, expect } from 'vitest';
-import { encodeWAV, WavEncoderError, audioBufferToWAV } from '../wav';
+import { encodeWAV, WavEncoderError } from '../wav';
 
 // Create a mock AudioBuffer for testing
 function createMockAudioBuffer(
@@ -192,24 +192,6 @@ describe('WavEncoder', () => {
 
       expect(error.cause).toBe(cause);
       expect(error.name).toBe('WavEncoderError');
-    });
-  });
-
-  describe('audioBufferToWAV', () => {
-    it('should return a WAV Blob', () => {
-      const buffer = createMockAudioBuffer(1000, 2, 44100);
-      const blob = audioBufferToWAV(buffer);
-
-      expect(blob).toBeInstanceOf(Blob);
-      expect(blob.type).toBe('audio/wav');
-      expect(blob.size).toBe(44 + 1000 * 2 * 2);
-    });
-
-    it('should pass options to encodeWAV', () => {
-      const buffer = createMockAudioBuffer(100, 1, 44100);
-      const blob = audioBufferToWAV(buffer, { bitDepth: 24 });
-
-      expect(blob.size).toBe(44 + 100 * 3);
     });
   });
 
