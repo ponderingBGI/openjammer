@@ -179,7 +179,8 @@ export function groupsFlow(home: GroupsHome): void {
 
     it('refuses to take a panel away', () => {
         const before = notices.length;
-        store().removeNode('group/:inputs');
+        store().selectNodes(['group/:inputs']);
+        store().deleteSelected();
         expect(notices.slice(before).map((n) => n.text)).toEqual(['This inputs panel cannot be removed.']);
         notices.length = before;
     });
@@ -216,7 +217,7 @@ export function groupsFlow(home: GroupsHome): void {
     });
 
     it('adds an empty group, the old Empty Node', async () => {
-        const id = store().addNode('container', { x: 700, y: 300 }, null, {});
+        const id = store().addNode('container', { x: 700, y: 300 });
         await settle();
         expect(id).toBe('group');
         expect(patch().nodes.get('group')?.kind).toBe('group.2');

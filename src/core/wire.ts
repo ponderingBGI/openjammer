@@ -1,7 +1,7 @@
 /**
  * The few shapes of the old engine's messages that the interface still uses:
- * the song's tempo map, a recorded take's notes, the log's severity and
- * source, and the primitive kinds an old node manifest names.
+ * the song's tempo map, a recorded take's notes, and the log's severity and
+ * source.
  */
 
 /** Musical timeline resolution in quarter-note ticks. */
@@ -35,38 +35,6 @@ export interface TempoMap {
     tempos: TempoPoint[];
     meters: MeterPoint[];
 }
-
-/**
- * The primitive kinds an old node manifest can name (`src/engine/manifest.ts`).
- */
-export const PRIMITIVE_KINDS = [
-    'Osc',
-    'Sampler',
-    'Sf2',
-    'KarplusString',
-    'Gain',
-    'Biquad',
-    'Waveshaper',
-    'Delay',
-    'Convolution',
-    'Pan',
-    'Width',
-    'FaustHost',
-    'WasmHost',
-    'PluginHost',
-    'Add',
-    'Subtract',
-    'Multiply',
-    'MicIn',
-    'SpeakerOut',
-    'GraphIn',
-    'GraphOut',
-    'Passthrough',
-    'Looper',
-] as const;
-
-/** One of {@link PRIMITIVE_KINDS}. */
-export type PrimitiveKind = (typeof PRIMITIVE_KINDS)[number];
 
 /** A key pressed or let go while recording, at its tick. */
 export interface CapturedNote { node: NodeIdx; note: number; velocity: number; on: boolean; tick: number }

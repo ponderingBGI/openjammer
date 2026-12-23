@@ -1,0 +1,7 @@
+kind note.number
+in  notes event note
+in  low   value default=0
+in  high  value default=1
+in  first value default=0
+in  whole value default=0 min=0 max=1
+out value value

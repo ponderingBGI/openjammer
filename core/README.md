@@ -347,8 +347,10 @@ out audio  stream formats=as:audio   # gives what it was given
 | `audio.click` | a metronome: a click on each beat of the transport, louder and higher on the first of a bar, with no wire needed |
 | `ctl.scale`, `ctl.add`, `ctl.subtract`, `ctl.multiply` | maths on values: 0..1 onto a range, `a + b`, `a - b`, `a * b` |
 | `colour.hsv`, `colour.mix`, `colour.split`, `note.colour` | colours, described above; a colour for each chord |
+| `note.number` | a number from the last key that went down: by how high it is, or counted along the white keys to choose with |
 | `text.join`, `text.number` | texts, described above |
 | `picture.fill`, `picture.plasma`, `picture.average`, `picture.blend` | pictures, described above |
+| `picture.pick` | one of up to six pictures, chosen by a number or by the white keys, with a fade between them |
 | `picture.shape` | a circle, or a shape of 3 to 12 sides, over a picture or a colour, with a size a sound can move |
 | `picture.sheet`, `picture.same` | put references side by side, check a picture for a pixel copy |
 | `picture.crop`, `picture.resize`, `picture.mask` | keep a rectangle, change the size, draw a box or ellipse as a greyscale mask |
