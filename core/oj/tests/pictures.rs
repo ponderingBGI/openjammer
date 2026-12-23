@@ -5237,6 +5237,87 @@ fn picture_shape_draws_over_a_colour_or_a_picture_and_grows_with_its_size() {
 }
 
 #[test]
+fn picture_text_writes_words_as_large_as_they_fit_and_makes_them_glow() {
+    let scratch = Scratch::new("text");
+    let draw = |text: &str, set: &str, more: &str| {
+        let patch = scratch.write(
+            "text.oj",
+            &format!("node words picture.text text=\"{text}\" {set}\nnode show picture.out\nwire words.picture -> show.picture\n{more}"),
+        );
+        let out = scratch.path("text");
+        let ran = oj_with(
+            &[],
+            &["render", &patch, "--seconds", "0.1", "--pictures", &out],
+        );
+        assert!(ran.ok, "{}", ran.err);
+        assert!(!ran.err.contains("silenced"), "{}", ran.err);
+        read_written(&scratch.path("text/show.png"))
+    };
+    let on = "colour=1,0,0 back=0,0,1 width=160 height=90";
+    // The first and last row and column with a pixel that is not the plain blue.
+    let bounds = |picture: &(u32, u32, Vec<u8>)| {
+        let wide = picture.0 as usize;
+        let mut lit = picture
+            .2
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .enumerate()
+            .filter(|(_, p)| **p != [0, 0, 255, 255])
+            .map(|(i, _)| (i % wide, i / wide))
+            .peekable();
+        lit.peek()?;
+        let all: Vec<_> = lit.collect();
+        let (xs, ys) = (all.iter().map(|at| at.0), all.iter().map(|at| at.1));
+        Some((xs.clone().min()?, xs.max()?, ys.clone().min()?, ys.max()?))
+    };
+    // An I is a bar in the middle, plain red inside.
+    let bar = draw("I", &format!("{on} size=1"), "");
+    let (left, right, top, bottom) = bounds(&bar).unwrap();
+    assert!(
+        (78..=81).contains(&((left + right) / 2)) && right - left < 16,
+        "{left} {right}"
+    );
+    assert!(
+        (43..=46).contains(&((top + bottom) / 2)) && bottom - top > 50,
+        "{top} {bottom}"
+    );
+    let middle = (45 * 160 + 80) * 4;
+    assert_eq!(bar.2[middle..middle + 4], [255, 0, 0, 255]);
+
+    // Nothing of a long text is cut off, whatever the shape of the picture; and smaller is smaller.
+    for shape in [
+        "width=160 height=90",
+        "width=60 height=200",
+        "width=400 height=40",
+    ] {
+        let set = |size: &str| format!("colour=1,0,0 back=0,0,1 {shape} size={size}");
+        let text = "Éach of the quick grey foxes jumps";
+        let full = draw(text, &set("0.95"), "");
+        let (left, right, top, bottom) = bounds(&full).unwrap();
+        assert!(
+            left > 0 && top > 0 && right + 1 < full.0 as usize && bottom + 1 < full.1 as usize,
+            "{shape}: {left} {right} {top} {bottom}"
+        );
+        let half = bounds(&draw(text, &set("0.5"), "")).unwrap();
+        assert!(half.1 - half.0 < (right - left) * 6 / 10, "{shape}");
+    }
+
+    // Its light reaches further than the letter, and the letter turns white hot.
+    let lit = draw("I", &format!("{on} size=0.5 glow=1"), "");
+    let dark = bounds(&draw("I", &format!("{on} size=0.5"), "")).unwrap();
+    assert!(bounds(&lit).unwrap().0 + 5 < dark.0);
+    assert!(lit.2[middle + 1] > 100);
+
+    // No words, or none it has letters for, leave the picture as it was; and it is as large as the one behind.
+    assert!(bounds(&draw("", on, "")).is_none());
+    assert!(bounds(&draw("日本", on, "")).is_none());
+    let over = draw("Hi", on, "node behind picture.fill colour=0,1,0 width=64 height=32\nwire behind.picture -> words.behind\n");
+    assert_eq!((over.0, over.1), (64, 32));
+    assert_eq!(over.2[..4], [0, 255, 0, 255]);
+}
+
+#[test]
 fn picture_pick_shows_one_of_the_pictures_it_has_and_fades_to_the_next() {
     let scratch = Scratch::new("pick");
     // Red in `a`, blue in `c`, green in `f`: the gaps between do not count.

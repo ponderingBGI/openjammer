@@ -8,6 +8,7 @@ A room around the sound: the Freeverb algorithm, eight echoing combs and four al
 - It takes mono or stereo. The room is fed from both sides together, and the two sides of the room differ a little, so even a mono sound comes out wide. The dry sound keeps its side.
 - The tail always dies away, at any setting.
 - The old app's reverb played back a recorded room and had only `mix`. This one is made by arithmetic, so it sounds different.
+- Once its tail has died away and nothing comes in, it rests and costs next to nothing.
 - A node holds 640 KiB.
 
 ```

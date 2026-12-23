@@ -129,7 +129,7 @@ const triple = target ?? host;
 const exe = triple.includes('windows') ? '.exe' : '';
 
 // Headless: `oj` alone, with its default features (no sound card, no MIDI).
-// Live video is PipeWire's on Linux; `oj-video` says that it has none elsewhere.
+// Live video on Linux is behind a feature, since it needs PipeWire's headers.
 const features = ['oj/cpal', 'oj/midir', ...(triple.includes('linux') ? ['oj-video/pipewire'] : []), ...(juce ? ['oj-plughost/juce'] : [])];
 const args = headless
   ? ['build', '-p', 'oj']

@@ -137,6 +137,27 @@ fn a_short_impulse_gives_the_direct_convolution_to_within_1e_5() {
 }
 
 #[test]
+fn silence_between_two_sounds_leaves_the_convolution_exact() {
+    let scratch = Scratch::new("gap");
+    let frames = RATE as usize;
+    let h = impulse(3_000, 1, 5);
+    // Two bursts, the second long after the first one's tail has ended.
+    let mut x = vec![0.0; frames];
+    x[300..1_500].copy_from_slice(&noise(1_200, 2));
+    x[30_100..31_000].copy_from_slice(&noise(900, 3));
+    let rendered = scratch.render(&patch("audio", ""), Some((&h, 1)), (&x, 1), 1.0);
+    let want = direct(&channel(&x, 1, 0), &channel(&h, 1, 0), frames);
+    let got = channel(&rendered.samples, rendered.channels, 0);
+    let error = worst(&got, &want);
+    assert!(error < 1e-5, "off by {error}");
+    // Up to the block of 256 frames that the second burst starts in.
+    assert!(
+        got[8_000..29_952].iter().all(|s| *s == 0.0),
+        "silence in between is silence"
+    );
+}
+
+#[test]
 fn stereo_takes_each_side_of_the_impulse_and_mono_hears_both() {
     let scratch = Scratch::new("stereo");
     let frames = RATE as usize / 4;
