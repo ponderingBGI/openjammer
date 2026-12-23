@@ -194,6 +194,9 @@ describe('two cards joined without saying which socket', () => {
             expect(pairs, id).toContainEqual(['sustain', 'pedal']);
             expect(pairs.map(([, input]) => input), id).not.toContain('sustain');
         }
+        const voice = kind('audio.voice')!;
+        const written: Kind = { ...voice, id: 'my.voice', in: voice.in.filter((port) => port.name !== 'pedal') };
+        expect(joinOf(kind('keys.in'), written, any).map(([output]) => output)).not.toContain('sustain');
         const taken = joinOf(kind('keys.in'), kind('audio.voice'), (input) => input !== 'pedal');
         expect(taken.map(([output]) => output)).not.toContain('sustain');
         const keys = kind('keys.in')!;

@@ -83,11 +83,14 @@ export function carries(output: KindPort, input: KindPort): boolean {
 
 /**
  * The name of the input an output goes to when nobody says which: its own. But
- * a keyboard's `sustain` is its pedal, and where a node has a `pedal`, its
- * `sustain` is the level of its envelope: at 0 every held note goes silent.
+ * a keyboard's `sustain` is its pedal, and a `sustain` that rests above 0 is
+ * the level of an envelope: with the pedal up every held note would go silent.
  */
-const inputNameFor = (output: string, inputs: readonly KindPort[]): string =>
-    output === 'sustain' && inputs.some((input) => input.name === 'pedal') ? 'pedal' : output;
+function inputNameFor(output: string, inputs: readonly KindPort[]): string | null {
+    if (output !== 'sustain') return output;
+    if (inputs.some((input) => input.name === 'pedal')) return 'pedal';
+    return inputs.some((input) => input.name === 'sustain' && !input.default) ? 'sustain' : null;
+}
 
 /**
  * Where a bundle's outputs go on a node, as `[output, input]` pairs.
