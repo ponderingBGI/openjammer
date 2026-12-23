@@ -70,12 +70,21 @@ function buildAppCommands(): Array<Command | Action> {
     },
     {
       id: "arrangement.export-song",
-      title: "Export song…",
+      title: "Export song",
       group: "Arrangement",
       keywords: ["bounce", "render", "master", "wav", "flac", "export"],
       targets: ["global"],
       surfaces: ["palette"],
       run: () => window.dispatchEvent(new CustomEvent("openjammer:export-song")),
+    },
+    {
+      id: "arrangement.export-as",
+      title: "Export song as…",
+      group: "Arrangement",
+      keywords: ["bounce", "render", "flac", "bit depth", "sample rate", "tail", "format"],
+      targets: ["global"],
+      surfaces: ["palette"],
+      run: () => window.dispatchEvent(new CustomEvent("openjammer:export-as")),
     },
     {
       id: "app.settings.toggle",

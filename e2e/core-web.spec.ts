@@ -596,8 +596,8 @@ test('a song in a page is exported as sound in a worker of its own, and download
         if (new URL(request.url()).origin !== new URL(page.url()).origin && !request.url().startsWith('blob:') && !request.url().startsWith('data:')) away.push(request.url());
     });
 
-    await page.evaluate(() => window.dispatchEvent(new Event('openjammer:export-song')));
-    const dialog = page.getByRole('dialog', { name: 'Export song' });
+    await page.evaluate(() => window.dispatchEvent(new Event('openjammer:export-as')));
+    const dialog = page.getByRole('dialog', { name: 'Export song as' });
     await expect(dialog).toBeVisible();
     await dialog.getByRole('tablist', { name: 'Export format' }).getByRole('tab', { name: 'FLAC' }).click();
     await dialog.getByRole('tablist', { name: 'Bit depth' }).getByRole('tab', { name: '16-bit' }).click();
