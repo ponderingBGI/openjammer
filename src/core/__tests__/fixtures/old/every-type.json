@@ -1,0 +1,277 @@
+{
+    "keyboard": {
+        "data": {"activeRow":null,"rowOctaves":[4,4,4]},
+        "params": [],
+        "ports": []
+    },
+    "keyboard-visual": {
+        "data": {"activeRow":null,"rowOctaves":[5,4,3]},
+        "params": [],
+        "ports": [
+            ["output", "control", "row-1", "Row 1"],
+            ["output", "control", "row-2", "Row 2"],
+            ["output", "control", "row-3", "Row 3"],
+            ["output", "control", "pedal", "Pedal"]
+        ]
+    },
+    "instrument-visual": {
+        "data": {},
+        "params": [],
+        "ports": [
+            ["input", "control", "row-in", "Rows"],
+            ["output", "audio", "audio-out", "Out"]
+        ]
+    },
+    "microphone": {
+        "data": {"isMuted":false,"isActive":true},
+        "params": [],
+        "ports": [
+            ["output", "audio", "audio-out", "Out"]
+        ]
+    },
+    "midi": {
+        "data": {},
+        "params": [],
+        "ports": [
+            ["output", "control", "keys", "Keys"],
+            ["output", "control", "pads", "Pads"],
+            ["output", "control", "knobs", "Knobs"],
+            ["output", "control", "faders", "Faders"],
+            ["output", "control", "pitch-bend", "Pitch"],
+            ["output", "control", "mod-wheel", "Mod"]
+        ]
+    },
+    "midi-visual": {
+        "data": {},
+        "params": [],
+        "ports": [
+            ["output", "control", "pitch-bend", "Pitch"],
+            ["output", "control", "mod-wheel", "Mod"],
+            ["output", "control", "knob-1", "K1"],
+            ["output", "control", "knob-2", "K2"],
+            ["output", "control", "knob-3", "K3"],
+            ["output", "control", "knob-4", "K4"],
+            ["output", "control", "knob-5", "K5"],
+            ["output", "control", "knob-6", "K6"],
+            ["output", "control", "knob-7", "K7"],
+            ["output", "control", "knob-8", "K8"],
+            ["output", "control", "fader-1", "F1"],
+            ["output", "control", "fader-2", "F2"],
+            ["output", "control", "fader-3", "F3"],
+            ["output", "control", "fader-4", "F4"],
+            ["output", "control", "pad-1", "P1"],
+            ["output", "control", "pad-2", "P2"],
+            ["output", "control", "pad-3", "P3"],
+            ["output", "control", "pad-4", "P4"],
+            ["output", "control", "pad-5", "P5"],
+            ["output", "control", "pad-6", "P6"],
+            ["output", "control", "pad-7", "P7"],
+            ["output", "control", "pad-8", "P8"],
+            ["output", "control", "key-48", "C3"],
+            ["output", "control", "key-49", "C#3"],
+            ["output", "control", "key-50", "D3"],
+            ["output", "control", "key-51", "D#3"],
+            ["output", "control", "key-52", "E3"],
+            ["output", "control", "key-53", "F3"],
+            ["output", "control", "key-54", "F#3"],
+            ["output", "control", "key-55", "G3"],
+            ["output", "control", "key-56", "G#3"],
+            ["output", "control", "key-57", "A3"],
+            ["output", "control", "key-58", "A#3"],
+            ["output", "control", "key-59", "B3"],
+            ["output", "control", "key-60", "C4"],
+            ["output", "control", "key-61", "C#4"],
+            ["output", "control", "key-62", "D4"],
+            ["output", "control", "key-63", "D#4"],
+            ["output", "control", "key-64", "E4"],
+            ["output", "control", "key-65", "F4"],
+            ["output", "control", "key-66", "F#4"],
+            ["output", "control", "key-67", "G4"],
+            ["output", "control", "key-68", "G#4"],
+            ["output", "control", "key-69", "A4"],
+            ["output", "control", "key-70", "A#4"],
+            ["output", "control", "key-71", "B4"],
+            ["output", "control", "key-72", "C5"]
+        ]
+    },
+    "minilab-3": {
+        "data": {},
+        "params": [],
+        "ports": []
+    },
+    "minilab3-visual": {
+        "data": {},
+        "params": [],
+        "ports": []
+    },
+    "strings": {
+        "data": {"offsets":{"input-1":-12},"activeInputs":["input-1"]},
+        "params": [],
+        "ports": [
+            ["input", "control", "bundle-in", "Bundle"],
+            ["input", "control", "pedal", "Pedal"],
+            ["output", "audio", "audio-out", "Out"]
+        ]
+    },
+    "keys": {
+        "data": {"offsets":{"input-1":0},"activeInputs":["input-1"]},
+        "params": [],
+        "ports": [
+            ["input", "control", "bundle-in", "Bundle"],
+            ["input", "control", "pedal", "Pedal"],
+            ["output", "audio", "audio-out", "Out"]
+        ]
+    },
+    "winds": {
+        "data": {"offsets":{"input-1":0},"activeInputs":["input-1"]},
+        "params": [],
+        "ports": [
+            ["input", "control", "bundle-in", "Bundle"],
+            ["input", "control", "pedal", "Pedal"],
+            ["output", "audio", "audio-out", "Out"]
+        ]
+    },
+    "instrument": {
+        "data": {"offsets":{"input-1":0},"activeInputs":["input-1"],"instrumentId":"salamander-piano"},
+        "params": [],
+        "ports": [
+            ["input", "control", "bundle-in", "Bundle"],
+            ["input", "control", "pedal", "Pedal"],
+            ["output", "audio", "audio-out", "Out"]
+        ]
+    },
+    "looper": {
+        "data": {"duration":10,"isRecording":false,"loops":[],"currentTime":0},
+        "params": ["duration", "wet", "dry"],
+        "ports": [
+            ["input", "audio", "audio-in", "In"],
+            ["output", "audio", "audio-out", "Out"]
+        ]
+    },
+    "effect": {
+        "data": {"effectType":"distortion","params":{"amount":0.5}},
+        "params": [],
+        "ports": [
+            ["input", "audio", "audio-in", "In"],
+            ["output", "audio", "audio-out", "Out"]
+        ]
+    },
+    "pan": {
+        "data": {"pan":0},
+        "params": ["pan"],
+        "ports": [
+            ["input", "audio", "audio-in", "In"],
+            ["output", "audio", "audio-out", "Out"]
+        ]
+    },
+    "width": {
+        "data": {"width":1},
+        "params": ["width"],
+        "ports": [
+            ["input", "audio", "audio-in", "In"],
+            ["output", "audio", "audio-out", "Out"]
+        ]
+    },
+    "multiplier": {
+        "data": {"factor":1,"resolvedType":null},
+        "params": ["factor"],
+        "ports": [
+            ["input", "universal", "in-1", "In 1"],
+            ["input", "universal", "in-2", "In 2"],
+            ["output", "universal", "out", "Out"]
+        ]
+    },
+    "speaker": {
+        "data": {"volume":1,"isMuted":false,"deviceId":"default"},
+        "params": ["volume", "isMuted"],
+        "ports": [
+            ["input", "audio", "audio-in", "In"]
+        ]
+    },
+    "recorder": {
+        "data": {"isRecording":false,"recordings":[]},
+        "params": [],
+        "ports": [
+            ["input", "audio", "audio-in", "In"]
+        ]
+    },
+    "canvas-input": {
+        "data": {"portName":""},
+        "params": [],
+        "ports": [
+            ["output", "control", "out", "Out"]
+        ]
+    },
+    "canvas-output": {
+        "data": {"portName":""},
+        "params": [],
+        "ports": [
+            ["input", "control", "in", "In"]
+        ]
+    },
+    "output-panel": {
+        "data": {"portLabels":{"port-1":"Row 1 (Q-P)","port-2":"Row 2 (A-L)","port-3":"Row 3 (Z-/)","port-4":"Pedal"}},
+        "params": [],
+        "ports": [
+            ["input", "control", "port-1", "Row 1 (Q-P)"],
+            ["input", "control", "port-2", "Row 2 (A-L)"],
+            ["input", "control", "port-3", "Row 3 (Z-/)"],
+            ["input", "control", "port-4", "Pedal"]
+        ]
+    },
+    "input-panel": {
+        "data": {"portLabels":{}},
+        "params": [],
+        "ports": []
+    },
+    "container": {
+        "data": {"displayName":"Untitled"},
+        "params": [],
+        "ports": []
+    },
+    "add": {
+        "data": {"resolvedType":null},
+        "params": [],
+        "ports": [
+            ["input", "universal", "in-1", "In 1"],
+            ["input", "universal", "in-2", "In 2"],
+            ["output", "universal", "out", "Out"]
+        ]
+    },
+    "subtract": {
+        "data": {"resolvedType":null},
+        "params": [],
+        "ports": [
+            ["input", "universal", "in-1", "In 1"],
+            ["input", "universal", "in-2", "In 2"],
+            ["output", "universal", "out", "Out"]
+        ]
+    },
+    "library": {
+        "data": {"itemRefs":[],"playbackMode":"oneshot","volume":1,"separatorPosition":0.5,"width":500,"height":400},
+        "params": ["volume", "separatorPosition", "width", "height"],
+        "ports": [
+            ["output", "audio", "sample-out", "Sample"]
+        ]
+    },
+    "sampler": {
+        "data": {"sampleId":null,"sampleName":null,"waveformData":null,"duration":null,"rows":[],"rootNote":60,"gain":1,"spread":1,"attack":0.01,"release":0.1},
+        "params": ["rootNote", "gain", "spread", "attack", "release"],
+        "ports": [
+            ["input", "control", "bundle-in", "Keys"],
+            ["output", "audio", "audio-out", "Out"]
+        ]
+    },
+    "sampler-visual": {
+        "data": {},
+        "params": [],
+        "ports": [
+            ["input", "control", "placeholder-in", ""]
+        ]
+    },
+    "song": {
+        "data": {},
+        "params": [],
+        "ports": []
+    }
+}
