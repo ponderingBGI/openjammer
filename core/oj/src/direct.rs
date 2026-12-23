@@ -42,8 +42,9 @@ pub(crate) struct Plan {
     /// The frames the card counts by, and those made each turn.
     pub period: usize,
     pub turn: usize,
-    /// The frames its buffer is filled to.
+    /// The frames its buffer is filled to, and those it can hold at least.
     pub ahead: usize,
+    pub buffer: usize,
 }
 
 /// Both sides of an open card.
@@ -56,12 +57,18 @@ pub(crate) trait Lines: Send {
     fn read(&mut self, frames: &mut [i32]) -> Result<(), Fault>;
     /// Start both sides from the beginning, with `frames` to play first.
     fn start(&mut self, frames: &[i32]) -> Result<(), Fault>;
+    /// Its buffer is filled to `ahead` frames from now on.
+    fn hold(&mut self, ahead: usize) -> Result<(), Fault>;
     fn bell(&self) -> Bell;
     /// For how long from now what it hears is not to be listened to.
     fn settles(&self) -> Duration {
         Duration::ZERO
     }
 }
+
+/// The periods a card's buffer can hold at least, so that a longer latency is
+/// a turn more in it, and the card plays on.
+const PERIODS: usize = 8;
 
 type Opens = Box<dyn Fn(&Plan) -> Result<Box<dyn Lines>, String> + Send>;
 
@@ -271,6 +278,8 @@ pub(crate) struct Direct {
     /// A full buffer of what is played, and a turn of what is heard.
     out: Vec<i32>,
     heard: Vec<i32>,
+    /// Frames it still hears for a longer latency than it has now.
+    skip: usize,
     /// When sound was last given to the card, and how often it was started
     /// since.
     given: Instant,
@@ -291,8 +300,9 @@ impl Direct {
     ) -> Direct {
         let heard = input.as_ref().map_or(0, |(_, channels)| *channels);
         Direct {
-            out: vec![0; plan.ahead * plan.channels],
+            out: vec![0; plan.buffer * plan.channels],
             heard: vec![0; plan.turn * heard],
+            skip: 0,
             name: name_of_pair(card, first),
             first,
             input,
@@ -315,8 +325,10 @@ impl Direct {
         let (Some(lines), Some(feed)) = (&mut self.lines, &mut self.feed) else {
             return Ok(());
         };
-        feed.fill(&mut self.out, whole);
-        let started = lines.start(&self.out);
+        let out = &mut self.out[..self.plan.ahead * self.plan.channels];
+        feed.fill(out, whole);
+        let started = lines.start(out);
+        self.skip = 0;
         self.sane.again();
         self.given = Instant::now();
         started
@@ -444,6 +456,13 @@ impl ByHand for Direct {
             return None;
         }
         let lines = self.lines.as_mut()?;
+        while self.skip > 0 && lines.waiting().is_ok_and(|heard| heard >= self.plan.turn) {
+            if lines.read(&mut self.heard).is_err() {
+                break;
+            }
+            self.skip = self.skip.saturating_sub(self.plan.turn);
+            self.sane.again();
+        }
         let heard = match self.plan.hears {
             Some(_) => lines.waiting(),
             None => Ok(self.plan.turn),
@@ -519,6 +538,35 @@ impl ByHand for Direct {
         self.slow.waits = waited;
     }
 
+    fn hold(&mut self, latency_ms: f32) -> bool {
+        let turn = self.plan.turn;
+        let frames = f64::from(latency_ms) * f64::from(self.plan.rate) / 1000.0;
+        let ahead = (frames / turn as f64).round() as usize * turn;
+        let ahead = ahead.max((self.plan.period + turn).next_multiple_of(turn));
+        let (Some(lines), Some(feed)) = (&mut self.lines, &mut self.feed) else {
+            return false;
+        };
+        if self.gone || ahead > self.plan.buffer {
+            return false;
+        }
+        let was = std::mem::replace(&mut self.plan.ahead, ahead);
+        let mut held = lines.hold(ahead);
+        if ahead > was && held.is_ok() {
+            // What is made next comes that much later: the gap is covered.
+            let more = &mut self.out[..(ahead - was) * self.plan.channels];
+            feed.fill(more, whole);
+            held = lines.write(more);
+        }
+        if self.plan.hears.is_some() {
+            // What it has heard since is played that much sooner.
+            self.skip += was.saturating_sub(ahead);
+        }
+        if let Err(fault) = held {
+            self.fault(fault);
+        }
+        !self.gone
+    }
+
     fn input(&self) -> Option<(&str, Format)> {
         let (name, channels) = self.input.as_ref()?;
         let format = Format {
@@ -565,7 +613,7 @@ fn usb_outputs(said: &str) -> Option<u16> {
 /// one lays the samples out as the card wants them and changes nothing else.
 #[cfg(all(feature = "cpal", target_os = "linux"))]
 pub(crate) mod alsa_card {
-    use super::{sizes, Direct, Fault, Lines, Plan};
+    use super::{sizes, Direct, Fault, Lines, Plan, PERIODS};
     use crate::sound::{Bell, Sink};
     use alsa::pcm::{Access, Format, Frames, HwParams, PCM};
     use alsa::poll::{pollfd, Descriptors, Flags};
@@ -746,6 +794,7 @@ pub(crate) mod alsa_card {
             period,
             turn,
             ahead,
+            buffer: ahead.max(PERIODS * period),
         };
         let id = id.to_string();
         let opens = Box::new(move |plan: &Plan| {
@@ -958,8 +1007,10 @@ pub(crate) mod alsa_card {
         hears: Option<PCM>,
         /// Whether one start starts both sides.
         linked: bool,
-        /// Frames the card's buffer has past what is filled.
+        /// The frames its buffer has, and those past what is filled.
+        buffer: usize,
         spare: usize,
+        turn: usize,
         settles: Duration,
     }
 
@@ -983,7 +1034,9 @@ pub(crate) mod alsa_card {
                 plays,
                 hears,
                 linked,
+                buffer,
                 spare,
+                turn: plan.turn,
                 settles: Duration::ZERO,
             })
         }
@@ -993,10 +1046,10 @@ pub(crate) mod alsa_card {
         let hw = fitting(pcm, plan.rate)?;
         hw.set_channels(channels as u32)?;
         hw.set_period_size_near(plan.period as Frames, ValueOr::Nearest)?;
-        hw.set_buffer_size_min(plan.ahead as Frames)?;
-        hw.set_buffer_size_near(plan.ahead as Frames)?;
+        hw.set_buffer_size_min(plan.buffer as Frames)?;
+        hw.set_buffer_size_near(plan.buffer as Frames)?;
         pcm.hw_params(&hw)?;
-        Ok(usize::try_from(hw.get_buffer_size()?).unwrap_or(plan.ahead))
+        Ok(usize::try_from(hw.get_buffer_size()?).unwrap_or(plan.buffer))
     }
 
     /// When the thread that plays it is woken. It is started by hand.
@@ -1023,6 +1076,11 @@ pub(crate) mod alsa_card {
     impl Lines for Card {
         fn settles(&self) -> Duration {
             self.settles
+        }
+
+        fn hold(&mut self, ahead: usize) -> Result<(), Fault> {
+            self.spare = self.buffer.saturating_sub(ahead);
+            wakes(&self.plays, self.turn + self.spare).map_err(fault)
         }
 
         fn room(&mut self) -> Result<usize, Fault> {
@@ -1225,7 +1283,7 @@ mod tests {
 
     impl Lines for Fake {
         fn room(&mut self) -> Result<usize, Fault> {
-            self.asked(|clock| self.1 - clock.buffer.len())
+            self.asked(|clock| self.1.saturating_sub(clock.buffer.len()))
         }
         fn waiting(&mut self) -> Result<usize, Fault> {
             self.asked(|clock| clock.heard.len())
@@ -1248,6 +1306,10 @@ mod tests {
             (clock.stopped, clock.starts) = (false, clock.starts + 1);
             Ok(())
         }
+        fn hold(&mut self, ahead: usize) -> Result<(), Fault> {
+            self.1 = ahead;
+            Ok(())
+        }
         fn bell(&self) -> Bell {
             Box::new(|_| {})
         }
@@ -1263,6 +1325,7 @@ mod tests {
             period,
             turn,
             ahead,
+            buffer: ahead.max(PERIODS * period),
         };
         let given = clock.clone();
         let opens = Box::new(move |plan: &Plan| {
@@ -1339,6 +1402,35 @@ mod tests {
         let heard = |clock: &Clock| clock.played.iter().position(|s| *s > 0.4);
         assert_eq!(heard(&clock.lock().unwrap()), Some(40 + ahead));
         assert_eq!(sound.counts()[1], 1);
+    }
+
+    #[test]
+    fn another_latency_is_a_turn_more_or_less_and_the_card_plays_on() {
+        let (mut sound, clock, ahead) = card(1.34);
+        assert_eq!(ahead, 64);
+        sound.hear(true).unwrap();
+        through(&mut sound);
+        sound.start().unwrap();
+        let later = |sound: &mut Sound| {
+            clock.lock().unwrap().played.clear();
+            for turn in click(10 * 32 + 5, 24 * 32).chunks(32) {
+                clock.lock().unwrap().pass(turn);
+                through(sound);
+            }
+            let clock = clock.lock().unwrap();
+            clock.played.iter().position(|s| *s > 0.4).unwrap() - (10 * 32 + 5)
+        };
+        assert_eq!(later(&mut sound), 64);
+        for (latency, frames) in [(2.0, 96), (5.0, 256), (3.4, 160), (1.34, 64)] {
+            assert!(sound.hold(latency), "{latency} ms");
+            assert_eq!((sound.format().ahead, later(&mut sound)), (frames, frames));
+        }
+        assert_eq!(clock.lock().unwrap().starts, 1);
+        // One gap for each time it became longer, and none past those.
+        assert_eq!(sound.counts()[1..3], [2, 32 + 160]);
+        // More than its buffer holds: it has to be opened anew.
+        assert!(!sound.hold(10.0));
+        assert_eq!(sound.format().ahead, 64);
     }
 
     #[test]
