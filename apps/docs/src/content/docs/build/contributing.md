@@ -23,7 +23,8 @@ bun native               # builds the engine and opens the app
 
 ```sh
 bun run lint
-bun run test:run                    # the interface
+bun run typecheck
+bun run test                        # the interface
 cd core && cargo test --workspace   # the engine
 ```
 

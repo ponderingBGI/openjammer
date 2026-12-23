@@ -35,9 +35,9 @@ licenses:
 # Mirrors the verified ci.yml `web` job: frozen install, typecheck, lint, test, build.
 web:
     bun install --frozen-lockfile
-    bunx tsc --noEmit -p tsconfig.app.json
+    bun run typecheck
     bun run lint
-    bun run test:run
+    bun run test
     bun run build
 
 # ── The engine (core/, its own Cargo workspace) ──────────────────────────────────

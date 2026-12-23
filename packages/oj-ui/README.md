@@ -46,7 +46,7 @@ import { Button, Knob, Meter } from '@openjammer/oj-ui';
 
 Co-located CSS is imported by each component for its side effect; the bundler
 (and Ladle) injects it. Resolved via the `@openjammer/oj-ui` alias in
-`vite.config.ts`, `tsconfig.app.json`, and `vitest.config.ts` — raw source, no
+`vite.config.ts` and `tsconfig.json` — raw source, no
 build step (same pattern as `@openjammer/oj-tokens`).
 
 ## The catalog
