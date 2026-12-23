@@ -14,8 +14,7 @@
  *   player's command, since each reopens the card for a moment (about the
  *   latency of silence), and the rate waits while a take records or the
  *   transport plays.
- * - Low latency defaults ON (staged, never applied by itself) when the output
- *   is a USB interface, as before (A4).
+ * - Until the player chooses here, the latency finds itself (`useCoreLatency`).
  * - In the desktop app every change is remembered, and the next engine starts
  *   on it; a remembered device that is gone gives way to the default, said here.
  */
@@ -116,7 +115,6 @@ export function CoreAudioSettings() {
     const input = useCoreLive((s) => s.input);
     const audioKnown = useCoreLive((s) => s.audioKnown);
     const { outputs, inputs, listed, changing, refused, remembered } = useCoreAudioSettings();
-    const lowLatencyUserSet = useAudioStore((s) => s.lowLatencyUserSet);
     const setLowLatencyUserSet = useAudioStore((s) => s.setLowLatencyUserSet);
     const velocity = useAudioStore((s) => s.defaultVelocity);
     const setVelocity = useAudioStore((s) => s.setDefaultVelocity);
@@ -127,19 +125,12 @@ export function CoreAudioSettings() {
     const live = status === 'live' && session !== null;
     const isUsb = audio ? detectLowLatencyDevice(audio.device) : false;
     const playing: Staged | null = audio ? stagedFrom(audio) : null;
-    // A USB interface defaults to Low latency, staged until Apply (A4): the
-    // player chooses the moment the card reopens, and an explicit choice wins.
-    const proposed: Staged | null = playing && isUsb && !lowLatencyUserSet && !playing.lowLatency
-        ? { ...playing, lowLatency: true }
-        : playing;
-    const [staged, setStaged] = useState<Staged | null>(proposed);
-    const playingKey = playing ? `${playing.rate}:${playing.lowLatency}:${playing.buffer}:${isUsb}:${audio?.device}` : '';
+    const [staged, setStaged] = useState<Staged | null>(playing);
+    const playingKey = playing ? `${playing.rate}:${playing.lowLatency}:${playing.buffer}:${audio?.device}` : '';
     const playedBefore = useRef(playing);
     const deviceBefore = useRef(audio?.device);
     useEffect(() => {
-        // `proposed` follows from what plays: take it whenever that changes,
-        // and not when the toggle marks the choice as the player's own, which
-        // would throw away what was just staged. What the player staged and
+        // Take what plays whenever that changes. What the player staged and
         // the engine has not taken yet (a rate refused while a transport
         // rolls, after the latency was taken) stays, so Apply can try again.
         const before = playedBefore.current;
@@ -149,11 +140,11 @@ export function CoreAudioSettings() {
         const sameOutput = deviceBefore.current === audio?.device;
         deviceBefore.current = audio?.device;
         setStaged((was) => {
-            if (!was || !before || !proposed) return proposed;
+            if (!was || !before || !playing) return playing;
             return {
-                rate: was.rate === before.rate || !sameOutput ? proposed.rate : was.rate,
-                lowLatency: was.lowLatency === before.lowLatency ? proposed.lowLatency : was.lowLatency,
-                buffer: was.buffer === before.buffer ? proposed.buffer : was.buffer,
+                rate: was.rate === before.rate || !sameOutput ? playing.rate : was.rate,
+                lowLatency: was.lowLatency === before.lowLatency ? playing.lowLatency : was.lowLatency,
+                buffer: was.buffer === before.buffer ? playing.buffer : was.buffer,
             };
         });
         // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -170,7 +161,7 @@ export function CoreAudioSettings() {
         void loadRemembered();
     }, []);
 
-    const pending = staged ?? proposed;
+    const pending = staged ?? playing;
     const latencyFor = (s: Staged) => (s.lowLatency ? LOW_LATENCY_MS : BUFFER_MS[s.buffer]);
     const latencyChanged = Boolean(
         pending && playing && (pending.lowLatency !== playing.lowLatency || (!pending.lowLatency && pending.buffer !== playing.buffer)),
@@ -180,6 +171,7 @@ export function CoreAudioSettings() {
 
     const apply = async () => {
         if (!pending) return;
+        if (latencyChanged) setLowLatencyUserSet(true);
         if (latencyChanged && !(await changeAudio(session, 'latency', latencyFor(pending)))) return;
         if (rateChanged) await changeAudio(session, 'rate', pending.rate);
     };
@@ -406,11 +398,7 @@ export function CoreAudioSettings() {
 
                 <Toggle
                     label="Low latency"
-                    description={
-                        isUsb
-                            ? `On by default for your USB interface: the engine runs ${LOW_LATENCY_MS} ms ahead of the card.`
-                            : `Runs the engine ${LOW_LATENCY_MS} ms ahead of the card for the tightest timing. Best with a USB interface; turn it off if you hear dropouts.`
-                    }
+                    description={`Runs the engine ${LOW_LATENCY_MS} ms ahead of the card. Until you choose, it is on, and goes longer by itself when the sound drops out.`}
                     checked={pending?.lowLatency ?? false}
                     disabled={!audio}
                     onChange={(checked) => {

@@ -17,7 +17,7 @@ use oj_core::{Blob, Io, KindSpec, Program, Runner, Slot, Step};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use wasmtime::{Config, Engine, Instance, Memory, Module, Store, TypedFunc};
 
@@ -878,6 +878,9 @@ pub struct Sandbox {
     engine: Engine,
     store: Store<Limits>,
     max_block: usize,
+    /// Modules compiled before a node asked for them, by the hash of what
+    /// they were compiled from ([`Sandbox::compile_ahead`]).
+    compiled: Arc<Mutex<HashMap<[u8; 32], Module>>>,
     loaded: Vec<Loaded>,
     by_kind: HashMap<String, usize>,
     states: HashMap<String, (usize, usize)>,
@@ -1096,6 +1099,7 @@ impl Sandbox {
             store,
             engine,
             max_block,
+            compiled: Arc::default(),
             loaded: Vec::new(),
             by_kind: HashMap::new(),
             states: HashMap::new(),
@@ -1683,8 +1687,54 @@ impl Sandbox {
         }
     }
 
+    /// Compile the shipped kinds that were built ahead of time, beside the
+    /// engine and one after another, so that the first node of a kind put
+    /// into a patch that plays does not wait for it: compiling one takes
+    /// longer than the card can wait. What this could not compile, or not
+    /// yet, is compiled when a node asks for it.
+    pub fn compile_ahead(&self, library: Library) {
+        let (engine, compiled) = (self.engine.clone(), self.compiled.clone());
+        let stop = self.watchdog_stop.clone();
+        // Without the thread each kind is compiled when it is asked for.
+        let _ = std::thread::Builder::new()
+            .name("oj kinds ahead".into())
+            .spawn(move || {
+                for (id, found) in &library.kinds {
+                    if stop.load(Ordering::Relaxed) {
+                        return;
+                    }
+                    let Ok(Some(key)) = crate::kinds::key_now(found) else {
+                        continue;
+                    };
+                    let crate::kinds::Ahead::Module(wasm) = library.ahead(id, found, &key) else {
+                        continue;
+                    };
+                    let hash = crate::hash::of(&wasm);
+                    if compiled.lock().is_ok_and(|all| all.contains_key(&hash)) {
+                        continue;
+                    }
+                    if let (Ok(module), Ok(mut all)) =
+                        (Module::new(&engine, &wasm), compiled.lock())
+                    {
+                        all.insert(hash, module);
+                    }
+                }
+            });
+    }
+
+    /// The module of `wasm`: the one compiled ahead, or compiled now.
+    fn module(&self, id: &str, wasm: &[u8]) -> Result<Module, String> {
+        let hash = crate::hash::of(wasm);
+        // The lock is held to look or to put one in, never while compiling.
+        let ahead = (self.compiled.lock().ok()).and_then(|all| all.get(&hash).cloned());
+        match ahead {
+            Some(module) => Ok(module),
+            None => Module::new(&self.engine, wasm).map_err(|e| format!("kind '{id}': {e}")),
+        }
+    }
+
     fn load(&mut self, id: &str, wasm: &[u8], spec: &KindSpec) -> Result<Loaded, String> {
-        let module = Module::new(&self.engine, wasm).map_err(|e| format!("kind '{id}': {e}"))?;
+        let module = self.module(id, wasm)?;
         if let Some(import) = module.imports().next() {
             return Err(format!(
                 "kind '{id}' imports '{}.{}': a kind may not import anything",
@@ -1786,7 +1836,9 @@ impl Sandbox {
             })?;
         }
         // Every node starts with a zeroed state. The memory past the last
-        // state may have held the texts of an earlier run.
+        // state may have held the texts of an earlier run; what was added
+        // just now is zero as it comes, and writing a looper's megabytes
+        // again would hold the engine longer than the card waits.
         let state = &mut loaded.memory.data_mut(&mut self.store)[at..end];
         let told = match kept {
             Some(bytes) => {
@@ -1794,7 +1846,7 @@ impl Sandbox {
                 loaded.kept.clone()
             }
             None => {
-                state.fill(0);
+                state[..have.clamp(at, end) - at].fill(0);
                 None
             }
         };
@@ -3946,6 +3998,65 @@ fn kept_of(slot: Slot, io: &Io<'_>) -> Kept {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_shipped_kind_is_compiled_before_a_node_asks_for_it() {
+        let root = crate::kinds::shipped_root();
+        let mut library = Library::discover(std::slice::from_ref(&root));
+        library.kinds.retain(|id, _| id == "audio.delay");
+        let dir = std::env::temp_dir().join(format!("oj-ahead-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        crate::prebuilt::build(library.clone(), &root, &dir).unwrap();
+        library.prebuilt = Some(crate::kinds::Prebuilt {
+            dir: dir.clone(),
+            serves: root,
+        });
+        let sandbox = Sandbox::new(64).unwrap();
+        sandbox.compile_ahead(library.clone());
+        let (wasm, _) = library.wasm("audio.delay").unwrap();
+        let hash = crate::hash::of(&wasm);
+        let until = Instant::now() + Duration::from_secs(60);
+        while !sandbox.compiled.lock().unwrap().contains_key(&hash) {
+            assert!(Instant::now() < until, "it was not compiled ahead");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+        // The one compiled ahead is the one a node gets: with it kept under
+        // the hash of bytes that are no module, those bytes give it.
+        let module = sandbox.compiled.lock().unwrap()[&hash].clone();
+        assert!(sandbox.module("k", b"no module").is_err());
+        let other = crate::hash::of(b"no module");
+        sandbox.compiled.lock().unwrap().insert(other, module);
+        assert!(sandbox.module("k", b"no module").is_ok());
+    }
+
+    #[test]
+    fn a_node_starts_from_nothing_where_another_was() {
+        let library = Library::discover(&[crate::kinds::shipped_root()]);
+        let mut sandbox = Sandbox::new(64).unwrap();
+        let (wasm, _) = library.wasm("audio.delay").unwrap();
+        let spec = library.kinds["audio.delay"].spec.clone();
+        let loaded = sandbox.load("audio.delay", &wasm, &spec).unwrap();
+        let bytes = loaded.state_bytes;
+        sandbox.loaded.push(loaded);
+        let held = |sandbox: &Sandbox, at: usize| {
+            let data = sandbox.loaded[0].memory.data(&sandbox.store);
+            data[at..at + bytes].iter().any(|b| *b != 0)
+        };
+        let first = sandbox.state_for("a", 0).unwrap();
+        assert!(!held(&sandbox, first));
+        // All of its memory is used: the state, and texts past it.
+        let memory = sandbox.loaded[0].memory;
+        memory.data_mut(&mut sandbox.store)[first..].fill(7);
+        // One past it, partly in memory that was there, starts from nothing.
+        let second = sandbox.state_for("b", 0).unwrap();
+        assert!(second >= first + bytes);
+        assert!(!held(&sandbox, second));
+        // And one in the place of a node that is gone.
+        sandbox.loaded[0].free.push(first);
+        assert_eq!(sandbox.state_for("c", 0).unwrap(), first);
+        assert!(!held(&sandbox, first));
+    }
 
     #[test]
     fn a_workers_time_limit_overrides_the_ten_minute_default() {
