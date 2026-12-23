@@ -190,20 +190,18 @@ export function isOpLine(line: string): boolean {
 }
 
 /**
- * The most ops one `song ops` request holds, and the most bytes (UTF-8) they
- * take: as the engine bounds them (`MOST_OPS` and `MOST_BYTES` in
- * `core/oj-timeline/src/host.rs`). More is sent in several requests.
+ * The most ops one `ops` or `song ops` request holds, and the most bytes
+ * (UTF-8) they take: as the engine bounds them (`MOST_OPS` and `MOST_BYTES`
+ * in `core/oj-timeline/src/host.rs`). More is sent in several requests.
  */
 export const SONG_OPS_MOST = 4096;
 export const SONG_OPS_BYTES = 512 * 1024;
 
 /**
- * How many lines of a long edit are asked for ahead of their answers. A page
- * makes each on the audio thread, between two blocks, at a cost that grows
- * with the patch: about 0.3 to 0.7 ms each in a debug build with a hundred
- * tracks (`build:core-web --debug`). Measured binding a hundred tracks' 1,101
- * lines in Chromium: four ahead take 1.7 s where one took 2.1 s, with as
- * many dropped blocks as one; sixteen take 1.0 s and drop twice as many.
+ * How many lines of a long edit are asked for ahead of their answers, where
+ * each goes by itself (places, and a song's; ops of the patch go many in one
+ * request, see {@link PATCH_OPS_MOST}). A page makes each on the audio thread,
+ * between two blocks: few ahead keeps few between two of them.
  */
 export const EDIT_LINES_AHEAD = 4;
 
@@ -231,17 +229,17 @@ function utf8Length(text: string): number {
 
 /**
  * Song ops (without `song ` in front) in the groups `song ops` requests carry:
- * in order, each group within {@link SONG_OPS_MOST} ops and
+ * in order, each group within `most` ops and
  * {@link SONG_OPS_BYTES} bytes as `a; b; c`. An op too long for a request
  * of its own is a group of its own, for the engine to refuse.
  */
-export function songOpGroups(ops: readonly string[]): string[][] {
+export function songOpGroups(ops: readonly string[], most = SONG_OPS_MOST): string[][] {
     const groups: string[][] = [];
     let group: string[] = [];
     let bytes = 0;
     for (const op of ops) {
         const size = utf8Length(op);
-        if (group.length && (group.length >= SONG_OPS_MOST || bytes + 2 + size > SONG_OPS_BYTES)) {
+        if (group.length && (group.length >= most || bytes + 2 + size > SONG_OPS_BYTES)) {
             groups.push(group);
             group = [];
             bytes = 0;
@@ -258,8 +256,32 @@ export function songOpsRequest(ops: readonly string[]): string {
     return ops.length === 1 ? `song ${ops[0]}` : `song ops ${ops.join('; ')}`;
 }
 
-/** The ops of a `song ops` request (what follows `song ops`), split at each `;` outside a text in quotes, as the engine splits them. */
-export function splitSongOps(text: string): string[] {
+/**
+ * How many ops of the patch one `ops` request of a page holds. A page makes
+ * them on the audio thread, between two blocks, and checks the patch once for
+ * them all: measured in Node with a hundred tracks (2,012 ops, up to 700
+ * nodes), a request took at most 3.5 ms with 128, and 14 ms with all in one.
+ */
+export const PATCH_OPS_MOST = 128;
+
+/**
+ * The lines of an edit in the requests that ask for them, in order: ops of the
+ * patch that follow each other together, and every other line by itself.
+ */
+export function editRequests(lines: readonly string[]): string[][] {
+    const requests: string[][] = [];
+    for (let at = 0; at < lines.length; ) {
+        let end = at;
+        while (end < lines.length && isOpLine(lines[end]!)) end++;
+        if (end === at) requests.push([lines[end++]!]);
+        else requests.push(...songOpGroups(lines.slice(at, end), PATCH_OPS_MOST));
+        at = end;
+    }
+    return requests;
+}
+
+/** The ops of an `ops` or a `song ops` request (what follows that word), split at each `;` outside a text in quotes, as the engine splits them. */
+export function splitOps(text: string): string[] {
     const ops: string[] = [];
     let quoted = false;
     let escaped = false;

@@ -6,6 +6,9 @@
 //! - an op (`node`, `del`, `wire`, `unwire`, `set`, `unset`). The answer is
 //!   the ops that undo it, one `undo <op>` line each, then `ok`; or the
 //!   reasons it was refused, one `why <reason>` line each, then `refused`.
+//! - `ops <op>; <op>; ...`: many ops as one edit, all or none, checked and
+//!   written once. After its `undo` lines, those of the last op first, comes
+//!   `undos <n> <n> ...`: how many of them each op has, in the ops' order.
 //! - `watch <node.port>` and `unwatch <node.port>` for an output. The engine
 //!   then says `value <node.port> <value>` whenever it changes, at most
 //!   [`WATCH_RATE`] times a second: what a value is, the wave of a stream,
@@ -74,6 +77,7 @@ use crate::play::Player;
 use crate::sound::{self, Sound};
 use crate::stage::{Playing, Stage};
 use oj_core::{compile, diff, Clock, Const, Doc, Kinds, Op, Patch, Slot, Stamped};
+use oj_timeline::host::undos_line;
 use oj_wire::first;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::io::{BufRead, BufReader, Read, Write};
@@ -2506,6 +2510,16 @@ fn change_layout_in_turn(file: &Path, ops: &[Op]) -> Result<ChangedInTurn, Vec<S
     }
     crate::replace(file, &text).map_err(|e| vec![format!("{}: {e}", file.display())])?;
     Ok((text, layout, undo, still))
+}
+
+/// The ops these lines are.
+fn parsed(lines: &[String]) -> Result<Vec<Op>, Vec<String>> {
+    let parse = |line: &String| {
+        Op::parse(line)
+            .map_err(|e| vec![e.to_string()])?
+            .ok_or_else(|| vec!["empty op".to_string()])
+    };
+    lines.iter().map(parse).collect()
 }
 
 /// Each problem said as part of `what`.
@@ -6296,6 +6310,7 @@ impl Service {
                     | "group"
                     | "ungroup"
                     | "inside"
+                    | "ops"
             )
         );
         let latched = edit.then(|| self.stage.player.sandbox.latched.clone());
@@ -6648,6 +6663,10 @@ impl Service {
                 let op = line.trim_start().trim_start_matches("song");
                 self.song_op(client, op)
             }
+            ["ops", ..] => {
+                let ops = line.trim_start().trim_start_matches("ops");
+                (oj_timeline::host::parse_ops(ops)).and_then(|ops| self.edit(&ops))
+            }
             ["group", kind, id, members @ ..] => self.group(kind, id, members),
             ["group", ..] => Err(vec![
                 "expected: group <kind> <node> [<node> ...]".to_string(),
@@ -6670,7 +6689,7 @@ impl Service {
                 self.op(line)
             }
             [word, ..] => Err(vec![format!(
-                "unknown request '{word}' (an op, group, ungroup, inside, note, transport, record, render, watch, unwatch, pixels, patch, kinds, check, audio, devices, time, notes, layout, song, sync, merge, hold, go, here, who, missing, fetch, blob, workflow, plugins, restart, save, editor-open, editor-close, learn, unlearn, expose, hide, params, scan, jobs, make, live, cancel, results, stop or bye)"
+                "unknown request '{word}' (an op, ops, group, ungroup, inside, note, transport, record, render, watch, unwatch, pixels, patch, kinds, check, audio, devices, time, notes, layout, song, sync, merge, hold, go, here, who, missing, fetch, blob, workflow, plugins, restart, save, editor-open, editor-close, learn, unlearn, expose, hide, params, scan, jobs, make, live, cancel, results, stop or bye)"
             )]),
         };
         if let Some(found) = self.clients.get_mut(&client).filter(|_| edit) {
@@ -7218,50 +7237,36 @@ impl Service {
         self.ops(&[line.to_string()])
     }
 
+    /// [`Service::edit`], of ops as lines.
+    fn ops(&mut self, lines: &[String]) -> Result<Vec<String>, Vec<String>> {
+        self.edit(&parsed(lines)?)
+    }
+
+    /// [`Service::ops`], with the patch's turn already held.
+    fn ops_in_turn(&mut self, lines: &[String]) -> Result<Vec<String>, Vec<String>> {
+        self.edit_in_turn(&parsed(lines)?)
+    }
+
     /// Make several ops as one edit: the patch is rebuilt and written once,
     /// and every op is told. When one does not apply, none is made.
-    fn ops(&mut self, lines: &[String]) -> Result<Vec<String>, Vec<String>> {
+    fn edit(&mut self, ops: &[Op]) -> Result<Vec<String>, Vec<String>> {
         let _turn = match crate::turn(&self.path) {
             Ok(turn) => Some(turn),
             // Nobody else can change the file while the disk is full either.
             Err(e) if no_room(&e) => None,
             Err(e) => return Err(vec![format!("{}: {e}", self.path.display())]),
         };
-        self.ops_in_turn(lines)
+        self.edit_in_turn(ops)
     }
 
-    /// [`Service::ops`], with the patch's turn already held.
-    fn ops_in_turn(&mut self, lines: &[String]) -> Result<Vec<String>, Vec<String>> {
-        let mut parsed = Vec::with_capacity(lines.len());
-        for line in lines {
-            parsed.push(
-                Op::parse(line)
-                    .map_err(|e| vec![e.to_string()])?
-                    .ok_or_else(|| vec!["empty op".to_string()])?,
-            );
-        }
+    /// [`Service::edit`], with the patch's turn already held.
+    fn edit_in_turn(&mut self, ops: &[Op]) -> Result<Vec<String>, Vec<String>> {
         self.catch_up("the op was not made")?;
         // Taken back exactly, wires in their order, when the edit is not
         // made: undoing a dropped wire would add it at the end.
         let before = self.patch.clone();
-        let mut undo: Vec<Op> = Vec::new();
-        // What a `kind` op dropped, after the op: told, and not written.
-        let mut told: Vec<Op> = Vec::new();
-        for op in &parsed {
-            match self.patch.apply_with(op, &self.specs) {
-                Ok((dropped, back)) => {
-                    // Undone last first: each op's undo goes before those
-                    // of the ops made before it.
-                    undo.splice(0..0, back);
-                    told.push(op.clone());
-                    told.extend(dropped);
-                }
-                Err(e) => {
-                    self.patch = before;
-                    return Err(vec![e.to_string()]);
-                }
-            }
-        }
+        let made =
+            (self.patch.apply_all_with(ops, &self.specs)).map_err(|(_, e)| vec![e.to_string()])?;
         let take_back = |service: &mut Service| service.patch = before.clone();
         // A patch that a merge left not compiling takes any op that applies,
         // so that it can be mended one op at a time.
@@ -7278,9 +7283,7 @@ impl Service {
         self.stage.leave();
         let mut known = self.text.lock().unwrap_or_else(|e| e.into_inner());
         let mut text = self.unsaved.clone().unwrap_or_else(|| known.clone());
-        for op in &parsed {
-            crate::add_op(&mut text, op);
-        }
+        crate::add_ops(&mut text, ops);
         match crate::replace(&self.path, &text) {
             Ok(()) => {
                 *known = text;
@@ -7303,14 +7306,21 @@ impl Service {
                 return Err(vec![format!("{}: {e}", self.path.display())]);
             }
         }
-        for op in &told {
-            self.tell_all(&format!("op {op}"));
-        }
+        // One message, however many ops there are. What a `kind` op dropped is
+        // told after it, and not written.
+        let told = (ops.iter().zip(&made))
+            .flat_map(|(op, (dropped, _))| std::iter::once(op).chain(dropped));
+        let told: Vec<String> = told.map(|op| format!("op {op}")).collect();
+        self.tell_all_but(None, &Message::all(&told));
         for problem in still {
             self.tell_all(&format!("problem {problem}"));
         }
         self.stamp_edits();
-        Ok(undo.iter().map(|op| format!("undo {op}")).collect())
+        // Undone last first.
+        let undo = made.iter().rev().flat_map(|(_, undo)| undo);
+        let mut answer: Vec<String> = undo.map(|op| format!("undo {op}")).collect();
+        answer.extend(undos_line(made.iter().map(|(_, undo)| undo.len())));
+        Ok(answer)
     }
 
     /// The folder of this project's own kinds: `kinds` beside the patch, in

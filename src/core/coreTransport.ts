@@ -27,6 +27,7 @@ import { PLAYABLE_KINDS } from './coreKeys';
 import { formatNumber, splitRef, type CoreDoc, type Kind } from './protocol';
 import { silentAlone, waitsForSong } from './playsAtOnce';
 import { TRANSPORT_KIND } from './backstage';
+import { settledOps } from './settledOps';
 import { songTransportDriven, transportAwaitingEngine, useArrangementStore } from '../store/arrangementStore';
 import { useEditingContextStore } from '../store/editingContextStore';
 import { playSong, showsInk } from '../song/playInk';
@@ -192,6 +193,8 @@ export function attachCoreTransport(session: CoreSession): () => void {
         if (node) void read(node);
     };
     const listen = () => useCoreTransport.setState({ alone: soundsByItself(session.patch, session.kinds) });
+    // Every wire is read for it, so once for the ops of an edit.
+    const alone = settledOps(session, listen);
     const offs = [
         session.on('loaded', () => {
             listen();
@@ -199,10 +202,11 @@ export function attachCoreTransport(session: CoreSession): () => void {
             useCoreTransport.setState({ node, asked: null, ...(node === useCoreTransport.getState().node ? {} : { status: null }) });
             if (node) void read(node);
         }),
-        session.on('op', (op) => {
+        session.on('op', (op, _line, echoOfEdit) => {
             if (op.op === 'node' || op.op === 'del' || op.op === 'kind') choose();
-            if (op.op === 'wire' || op.op === 'unwire' || op.op === 'del' || op.op === 'kind') listen();
+            if (op.op === 'wire' || op.op === 'unwire' || op.op === 'del' || op.op === 'kind') alone.op(echoOfEdit);
         }),
+        alone.stop,
         session.on('kinds', listen),
         session.on('transport', (node, rest) => {
             const view = useCoreTransport.getState();
