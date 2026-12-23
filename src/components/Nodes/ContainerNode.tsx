@@ -22,6 +22,7 @@ import { coreParts } from '../../core/coreParts';
 import { CORE_KIND_KEY, CORE_PLUGIN_PREFIX } from '../../core/nodeKeys';
 import { getDynamicPlugin } from '../../engine/dynamicRegistry';
 import { manifestForDynamic } from '../../engine/manifest';
+import { groupDialName } from '../../core/faceInputs';
 import { AutoParamPanel } from '../params/AutoParamPanel';
 import './ContainerNode.css';
 
@@ -97,7 +98,7 @@ export function ContainerNode({
         const definition = dials?.size && coreKind ? getDynamicPlugin(id) : undefined;
         if (!definition) return null;
         const manifest = manifestForDynamic(id, definition);
-        return { ...manifest, params: manifest.params.filter((param) => dials!.has(param.name)) };
+        return { ...manifest, params: manifest.params.filter((param) => dials!.has(param.name)).map((param) => ({ ...param, shownAs: groupDialName(coreKind!.in.find((port) => port.name === param.name)!) })) };
     }, [coreKind, coreKindId, dials]);
     const inputPorts = node.ports.filter((p) => p.direction === 'input' && !(face && dials?.has(p.id)));
     const outputPorts = node.ports.filter((p) => p.direction === 'output');
