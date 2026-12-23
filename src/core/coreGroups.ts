@@ -24,10 +24,9 @@
  */
 
 import type { Connection, GraphNode, PortDefinition, Position } from '../engine/types';
-import { getNodeDefinition } from '../engine/registry';
 import type { CoreInside } from './CoreSession';
 import { formatNumber, parseConst, printConst, splitRef, words, type CoreDoc, type Kind, type KindPort } from './protocol';
-import { categoryOf, connectionTypeOf, givenName, kindTitle, projectGraph, type CoreModel, type CoreOverlay, type GraphSlice } from './projection';
+import { categoryOf, connectionTypeOf, drivenByNode, givenName, kindTitle, nodeSize, projectGraph, type CoreModel, type CoreOverlay, type GraphSlice } from './projection';
 import { corePortName } from './nodeKeys';
 
 /** The Inputs panel's name inside a holder. */
@@ -457,7 +456,8 @@ function dressHolders(level: CoreModel, slice: GraphSlice, prefix: string, view:
             slice.connections.set(`${innerPrefix}${to}`, { ...wire, id: `${innerPrefix}${to}`, sourceNodeId: `${innerPrefix}${wire.sourceNodeId}`, targetNodeId: `${innerPrefix}${wire.targetNodeId}` });
         }
         // The panels: left and right of what is inside, unless moved on this screen.
-        const at = [...inner.nodes.values()].map((n) => ({ ...n.position, width: getNodeDefinition(n.type)?.dimensions?.width ?? 200 }));
+        const driven = drivenByNode(model);
+        const at = [...inner.nodes].map(([id, n]) => ({ ...n.position, width: nodeSize(model, model.patch.nodes.get(id)!.kind, id, driven).width }));
         const left = at.length ? Math.min(...at.map((p) => p.x)) - 240 : 150;
         const right = at.length ? Math.max(...at.map((p) => p.x + p.width)) + 80 : 650;
         const top = at.length ? Math.min(...at.map((p) => p.y)) : 200;

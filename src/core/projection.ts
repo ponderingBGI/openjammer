@@ -38,7 +38,7 @@ import { CORE_DRIVEN_KEY, CORE_KIND_KEY, CORE_PLUGIN_PREFIX, corePortName, OUTPU
 export { CORE_DRIVEN_KEY, CORE_KIND_KEY, CORE_PLUGIN_PREFIX, corePortName };
 
 /** Which inputs a wire feeds, and from where, for every node at once: one pass over the wires. */
-function drivenByNode(model: CoreModel): Map<string, Record<string, string>> {
+export function drivenByNode(model: CoreModel): Map<string, Record<string, string>> {
     const all = new Map<string, Record<string, string>>();
     for (const [to, from] of model.patch.wires) {
         const [node, port] = splitRef(to);

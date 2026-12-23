@@ -29,6 +29,7 @@ import { beginConnectionFrom, completeConnectionAt } from '../Nodes/connectionVe
 import { Hint, type CableBundleWire } from '@openjammer/oj-ui';
 import { dropTargetAt, isPaper, useBundleDrag } from './bundleDrag';
 import { nearestCable } from './nearestCable';
+import { drawnSize } from './levelBounds';
 import { endIn, nearestIn, shareSockets } from './sharedSocket';
 import { LiveBundle, LiveCable, LooseCable } from './LiveCable';
 import type { CableFeed } from './cableSignal';
@@ -399,7 +400,7 @@ export function NodeCanvas() {
                     y: Math.min(newBox.startY, newBox.currentY),
                     width: Math.abs(width),
                     height: Math.abs(height)
-                });
+                }, drawnSize);
             }
         }
     }, [isPanning, panBy, setDragging, selectionBox, screenToCanvas, rightClickStart, selectNodesInRect, isConnecting, connectingFrom, collabActive, publishCursor, zoom]);
@@ -478,7 +479,7 @@ export function NodeCanvas() {
                     y: rect.minY,
                     width: Math.abs(width),
                     height: Math.abs(height)
-                });
+                }, drawnSize);
             }
 
             setSelectionBox(null);
