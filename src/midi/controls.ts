@@ -98,6 +98,24 @@ export function outputsOf(controls: readonly Control[], map: ReadonlyMap<string,
     return outputs;
 }
 
+/**
+ * A map whose controls are heard by every number they send, or null when it
+ * is so: one written before the device was known knows a control by the number
+ * of the mode it was in. A control two entries tell apart by its numbers stays
+ * two.
+ */
+export function widened(map: ReadonlyMap<string, Entry>, controls: readonly Control[]): Map<string, Entry> | null {
+    const next = new Map(map);
+    let changed = false;
+    for (const [, , source] of controls) {
+        const own = [...map].filter(([, entry]) => sameSource(entry.source, source));
+        if (!own.length || own[0]![1].source === source || !source.includes('|') || own.some(([, entry]) => entry.source !== own[0]![1].source)) continue;
+        for (const [output, entry] of own) next.set(output, { ...entry, source });
+        changed = true;
+    }
+    return changed ? next : null;
+}
+
 /** What a control turns: the range of an input and what it holds now. */
 export interface Turned {
     min?: number;

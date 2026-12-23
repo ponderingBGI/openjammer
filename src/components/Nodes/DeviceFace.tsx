@@ -16,6 +16,7 @@ import { controlFor, controlName, nameMatches, readSource } from '../../midi/dev
 import { onHeard, useDevices } from '../../midi/deviceStore';
 import { drawnSize, type Face } from '../../midi/learn';
 import { Spring } from '../../motion/spring';
+import { MiniLab3 } from './looks/MiniLab3';
 import { Piano } from './Piano';
 import { heardName } from './useDeviceFace';
 import './DeviceFace.css';
@@ -25,6 +26,9 @@ export type Socket = (portId: string) => HTMLAttributes<HTMLElement> & { 'data-p
 
 /** What stands in its middle until it is moved: a pitch wheel. */
 const middle = (source: string) => source === 'bend';
+
+/** The devices with a picture of their own: what is printed and drawn around their controls. */
+const LOOKS = { minilab3: MiniLab3 } as const;
 
 /** How far one step of an endless knob turns it on screen. */
 const STEP = 1 / 40;
@@ -43,7 +47,10 @@ export const DeviceFace = memo(function DeviceFace({ node, device, socket }: { n
     const map = (node.data as Record<string, unknown>).map;
     const entries = useMemo(() => readMap(typeof map === 'string' ? map : ''), [map]);
     const outputs = useMemo(() => outputsOf(device.controls, entries, first), [device.controls, entries, first]);
-    const pads = useMemo(() => new Set(device.controls.filter(([type]) => type === 'pad').map((control) => readSource(control[2])!.number)), [device.controls]);
+    const pads = useMemo(() => new Set(device.controls.filter(([type]) => type === 'pad').flatMap((control) => {
+        const { number, or } = readSource(control[2])!;
+        return [number, or];
+    })), [device.controls]);
     // A stick is as wide as its way across and as high as its way up.
     const sticks = useMemo(() => (device.sticks ?? []).flatMap(([across, up]) => {
         const [x, y] = [across, up].map((source) => device.controls.find((control) => control[2] === source));
@@ -51,12 +58,14 @@ export const DeviceFace = memo(function DeviceFace({ node, device, socket }: { n
     }), [device]);
     const face = useRef<HTMLDivElement>(null);
     const { width, height } = drawnSize(device);
+    const Look = device.look && LOOKS[device.look];
 
     // Where the controls are, as far as anyone knows: what the map says until a hand moves one.
     const at = useRef(new Map<string, number>());
     const paint = useCallback((index: number, value: number) => {
         const element = face.current?.querySelector<HTMLElement>(`[data-control="${index}"]`);
         element?.style.setProperty('--at', String(value));
+        element?.style.setProperty('--known', '1');
         const source = device.controls[index]?.[2] ?? '';
         face.current?.querySelector<HTMLElement>(`[data-across="${source}"]`)?.style.setProperty('--across', String(value));
         face.current?.querySelector<HTMLElement>(`[data-up="${source}"]`)?.style.setProperty('--up', String(value));
@@ -118,13 +127,14 @@ export const DeviceFace = memo(function DeviceFace({ node, device, socket }: { n
 
     return <div
         ref={face}
-        className={`device${here ? '' : ' is-away'}`}
+        className={`device${device.look ? ` device--${device.look}` : ''}${here ? '' : ' is-away'}`}
         style={{ width } as CSSProperties}
         role="group"
         aria-label={here ? device.name : `${device.name}, not plugged in`}
         data-device={device.name}
     >
         <div className="device__body" style={{ height }}>
+            {Look && <Look name={name} controls={device.controls} />}
             {device.screen && <span className="device__screen" aria-hidden="true" style={place(device.screen, device.height)} />}
             {device.outline && <svg className="device__outline" viewBox={`0 0 100 ${device.height}`} aria-hidden="true"><path d={device.outline} /></svg>}
             {sticks.map(([across, up, box]) => <span key={across} className="device__stick" data-across={across} data-up={up} style={place(box, device.height)} aria-hidden="true" />)}

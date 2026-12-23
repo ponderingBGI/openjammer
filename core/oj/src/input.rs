@@ -11,18 +11,29 @@
 //! the output device's (or, with no output, on the computer's). Two cards
 //! never run at exactly the same rate: a hundred parts in a million apart
 //! is common, which is five frames a second at 48 kHz. Left alone the ring
-//! would fill up or run dry within minutes. The engine therefore keeps the
-//! ring at the level it held during the first quarter second after it started
-//! reading, and reads a little faster or slower when the level drifts away
-//! from it, taking the difference back in about half a second: by at most
-//! half a percent, by linear interpolation between
-//! frames, until the level is back. Within a dead band around the level it
-//! reads frame for frame and nothing is interpolated, so an input and an
-//! output that share a clock (one card used both ways, or the null devices
-//! of a test) pass every sample through untouched. A level that jumps far
-//! above what it should be, because the engine was held up (a job, a
-//! compile), is brought back at once by leaving the extra frames out:
-//! better a gap than a delay that stays.
+//! would fill up or run dry within minutes. And whatever piles up while a
+//! device opens or the engine is held up is a delay that a drummer who
+//! plays through the patch hears on every stroke.
+//!
+//! The engine therefore keeps the ring at a level, and reads a little
+//! faster or slower when it drifts away from it, taking the difference back
+//! in about half a second: by at most half a percent, by linear
+//! interpolation between frames, until the level is back. Within a dead
+//! band around the level it reads frame for frame and nothing is
+//! interpolated, so an input and an output that share a clock (one card used
+//! both ways) pass every sample through untouched.
+//!
+//! How high that level is, the ring itself says: what is still left on it
+//! at its lowest, after a block was taken, is delay that nothing needs, but
+//! for a small spare. A second after the start the engine leaves out what is
+//! too much, one block fading into the other, and it does so again when it
+//! was held up (a job, a compile) and far too much came meanwhile: better a
+//! blend than a delay that stays. In between it lowers the level when it was
+//! too high for a while, and raises it before the ring runs dry. When that
+//! happens all the same the spare grows: a little later beats another gap.
+//!
+//! A file and the null input take their time from the computer's clock.
+//! With an engine on that clock too, every frame of them is heard.
 //!
 //! A [`Source`] is where the sound comes from: a sound card through `cpal`
 //! (behind the `cpal` feature), the null input, which takes silence at the
@@ -33,6 +44,7 @@
 
 use crate::sound::{Format, MIN_RATE, NULL};
 use crate::BLOCK;
+use oj_wire::first;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
@@ -43,13 +55,23 @@ use std::time::{Duration, Instant};
 /// while it lasts and which covers clocks that differ fifty times more
 /// than sound cards do.
 pub const MOST_DRIFT: f64 = 0.005;
-/// How long the engine measures the ring after it starts reading, to know
-/// the level it keeps, in seconds.
-const LEARN_SECONDS: f64 = 0.25;
+/// How often the engine looks at what was left on the ring at its lowest, in
+/// seconds; how many looks it takes until the level is known at the start
+/// or far too much is left out, and until a level a little too high is
+/// lowered.
+const LOOK_SECONDS: f64 = 0.25;
+const SOON: usize = 4;
+const LATER: usize = 16;
 /// How quickly the measured level follows the ring, in seconds.
 const SMOOTHING_SECONDS: f64 = 0.25;
 /// How quickly the engine takes back a difference of level, in seconds.
 const FOLLOW_SECONDS: f64 = 0.5;
+/// The most the spare grows to, in seconds.
+const MOST_SPARE: f64 = 0.02;
+/// How much too much is far too much, in seconds: on two cards, and where
+/// every frame is wanted (see [`Input::exact`]).
+const FAR: f64 = 0.02;
+const FAR_EXACT: f64 = 0.1;
 /// How much faster or slower the engine reads at least while it comes back
 /// to reading frame for frame.
 const LANDING: f64 = 0.001;
@@ -284,11 +306,20 @@ pub struct Input {
     /// once the reading falls on a frame.
     landing: bool,
     /// The level of the ring the engine keeps, in frames, once known, and
-    /// what it has measured towards it so far.
+    /// the measured one, smoothed.
     level: Option<f64>,
-    learning: (f64, u64),
-    /// The measured level of the ring, smoothed.
     smooth: f64,
+    /// The frames that are to be left on the ring at its lowest.
+    spare: f64,
+    /// The least that was left since the last look, how many frames were
+    /// taken since then, and what the looks since the level was last
+    /// changed found, the latest last.
+    low: f64,
+    taken: usize,
+    lows: std::collections::VecDeque<f64>,
+    /// What is heard of the place the engine leaves when it leaves frames
+    /// out: it fades into the block at the new one.
+    leaving: Vec<f32>,
     /// Times the engine found too little on the ring, and frames it left
     /// out because it had been held up.
     short: u64,
@@ -341,8 +372,12 @@ impl Input {
             ratio: 1.0,
             landing: false,
             level: None,
-            learning: (0.0, 0),
-            smooth: 0.0,
+            smooth: prime as f64,
+            spare: BLOCK as f64,
+            low: f64::INFINITY,
+            taken: 0,
+            lows: std::collections::VecDeque::with_capacity(LATER + 1),
+            leaving: Vec::with_capacity(BLOCK * format.channels),
             short: 0,
             skipped: 0,
             said_dropped: 0,
@@ -364,15 +399,14 @@ impl Input {
     /// rate: `out` is its period, `steady` whether it is the null device,
     /// and `latency_ms` the latency it was opened with, which the input is
     /// opened with too when it is lost and comes back. The device and what
-    /// it has read are kept, a file's place in it too; the level the
-    /// engine keeps on the ring is learnt again for the new bursts.
+    /// it has read are kept, a file's place in it too; how much must be on
+    /// the ring is found again for the new bursts.
     pub fn follow_output(&mut self, out: usize, steady: bool, latency_ms: f32) {
         let room = self.ring.buffer().capacity() / self.format.channels;
         self.prime = (self.format.period + out.max(BLOCK) + BLOCK).min(room / 2);
         self.steady_out = steady;
         self.settings.latency_ms = latency_ms;
-        self.level = None;
-        self.learning = (0.0, 0);
+        self.look_anew();
         // Read frame for frame from now on, once the reading falls on a
         // frame: from one between two frames it lands first, as when it
         // stops following a clock, else it would read between two frames
@@ -441,6 +475,26 @@ impl Input {
         }
     }
 
+    /// Whether every frame is heard as it was taken: the device and the
+    /// engine are both on the computer's clock, so there is nothing to
+    /// follow, only hold-ups.
+    fn exact(&self) -> bool {
+        self.steady_out && self.source.steady()
+    }
+
+    /// Find out from the start how much must be on the ring.
+    fn look_anew(&mut self) {
+        self.level = None;
+        self.smooth = self.prime as f64;
+        self.spare = BLOCK as f64;
+        self.look_again();
+    }
+
+    fn look_again(&mut self) {
+        (self.low, self.taken) = (f64::INFINITY, 0);
+        self.lows.clear();
+    }
+
     /// Take one block of `frames` frames off the ring into `block`, as the
     /// patch hears it. Before the ring holds enough to start, and when the
     /// engine finds too little on it, the block is silent.
@@ -451,37 +505,60 @@ impl Input {
         block.samples.resize(frames * channels, 0.0);
         let held = self.held();
         if !self.primed {
-            if held < self.prime {
+            // Once it ran dry it starts again at the level that is kept now.
+            let start = (self.level.unwrap_or(0.0) as usize).max(self.prime);
+            if held < start {
                 return;
             }
             self.primed = true;
             self.between = 0.0;
-            self.pop();
-            self.pop();
-        }
-        let held = self.held();
-        // Held up: what came meanwhile is left out, down to the level kept.
-        if let Some(level) = self.level {
-            let far = (self.rate as f64 / 10.0).max(2.0 * self.prime as f64);
-            if held as f64 > level + far {
-                let extra = held - level as usize;
-                if let Ok(chunk) = self.ring.read_chunk(extra * channels) {
-                    chunk.commit_all();
-                }
-                self.skipped += extra as u64;
-                self.smooth = level;
+            if !self.exact() {
+                // What came while the output was opening.
+                self.leave_out(held - start);
             }
+            self.pop();
+            self.pop();
         }
         let held = self.held();
         let needed = (frames as f64 * self.ratio + self.between).ceil() as usize;
         if held < needed {
             // Too little: silence, and wait until the ring holds enough.
+            // From now on more is kept on it.
             self.short += 1;
             self.primed = false;
+            let most = MOST_SPARE * self.rate as f64;
+            let more = (BLOCK as f64 / 2.0).min(most - self.spare);
+            self.spare += more;
+            // Dry before the level was known: it is known now, from below.
+            self.level = Some(self.level.unwrap_or(self.prime as f64) + more);
+            self.look_again();
             return;
         }
+        let extra = self.too_much(held - needed, frames);
         self.follow(held);
-        for frame in block.samples.chunks_exact_mut(channels) {
+        if extra < frames {
+            self.read(&mut block.samples);
+            return;
+        }
+        // The block at the place it leaves fades into the one further on.
+        let mut leaving = std::mem::take(&mut self.leaving);
+        leaving.clear();
+        leaving.resize(frames * channels, 0.0);
+        self.read(&mut leaving);
+        self.leave_out(extra - frames);
+        self.skipped += extra as u64;
+        self.read(&mut block.samples);
+        let fading = block.samples.iter_mut().zip(&leaving).enumerate();
+        for (n, (to, from)) in fading {
+            let t = (n / channels) as f32 / frames as f32;
+            *to = from + (*to - from) * t;
+        }
+        self.leaving = leaving;
+    }
+
+    /// Read on into `samples`, whole frames, at the speed the engine reads.
+    fn read(&mut self, samples: &mut [f32]) {
+        for frame in samples.chunks_exact_mut(self.format.channels) {
             if self.between == 0.0 {
                 frame.copy_from_slice(&self.here);
             } else {
@@ -503,33 +580,89 @@ impl Input {
         }
     }
 
+    /// Take `frames` frames off the ring that nobody hears.
+    fn leave_out(&mut self, frames: usize) {
+        if let Ok(chunk) = self.ring.read_chunk(frames * self.format.channels) {
+            chunk.commit_all();
+        }
+    }
+
+    /// Look at what is `left` on the ring once a block of `frames` is taken,
+    /// and decide which level to keep. Gives how many frames to leave out
+    /// now: mostly none.
+    fn too_much(&mut self, left: usize, frames: usize) -> usize {
+        let rate = self.rate as f64;
+        self.low = self.low.min(left as f64);
+        self.taken += frames;
+        if (self.taken as f64) < LOOK_SECONDS * rate {
+            return 0;
+        }
+        let low = std::mem::replace(&mut self.low, f64::INFINITY);
+        self.taken = 0;
+        if self.lows.len() == LATER {
+            self.lows.pop_front();
+        }
+        self.lows.push_back(low);
+        let least = |looks: usize| match self.lows.len() >= looks {
+            true => (self.lows.iter().rev().take(looks)).fold(f64::INFINITY, |a, b| a.min(*b)),
+            false => 0.0,
+        };
+        let (soon, later) = (least(SOON) - self.spare, least(LATER) - self.spare);
+        let Some(level) = self.level else {
+            if self.lows.len() == SOON {
+                let soon = if self.exact() { 0.0 } else { soon };
+                self.level = Some(self.smooth - soon);
+                self.look_again();
+                return self.leave(soon);
+            }
+            return 0;
+        };
+        if self.exact() {
+            let far = soon + self.spare > FAR_EXACT * rate;
+            return if far { self.leave(soon) } else { 0 };
+        }
+        if soon > FAR * rate {
+            self.look_again();
+            return self.leave(soon);
+        }
+        // Raised before the ring runs dry, a second apart: raising it takes
+        // that long.
+        if low < self.spare / 2.0 && self.lows.len() >= SOON {
+            self.level = Some(level + self.spare - low);
+            self.look_again();
+        } else if later > BLOCK as f64 {
+            self.level = Some(level - later);
+            self.look_again();
+        }
+        0
+    }
+
+    /// Leave out `frames` frames now, when they are a block at least.
+    fn leave(&mut self, frames: f64) -> usize {
+        if frames < BLOCK as f64 {
+            return 0;
+        }
+        self.smooth -= frames.floor();
+        frames as usize
+    }
+
     /// Measure the ring and decide how fast to read it: frame for frame
     /// while its level is near the one kept, a little faster or slower
     /// while it is not.
     fn follow(&mut self, held: usize) {
-        let held = held as f64;
         let rate = self.rate as f64;
-        let Some(level) = self.level else {
-            let (sum, n) = self.learning;
-            self.learning = (sum + held, n + 1);
-            if (n + 1) as f64 * BLOCK as f64 >= LEARN_SECONDS * rate {
-                let level = (sum + held) / (n + 1) as f64;
-                self.level = Some(level);
-                self.smooth = level;
-            }
+        let alpha = BLOCK as f64 / (SMOOTHING_SECONDS * rate);
+        self.smooth += (held as f64 - self.smooth) * alpha;
+        let Some(level) = self.level.filter(|_| !self.exact()) else {
             return;
         };
-        if self.steady_out && self.source.steady() {
-            return;
-        }
-        let alpha = BLOCK as f64 / (SMOOTHING_SECONDS * rate);
-        self.smooth += (held - self.smooth) * alpha;
         let off = self.smooth - level;
         // The level wanders by a period as the two clocks' periods meet:
         // that is no drift.
         let band = (self.format.period.max(BLOCK) as f64) / 2.0;
+        // Too little is worse than too much: it is made up for sooner.
         let following = self.ratio != 1.0;
-        if !following && off.abs() <= band {
+        if !following && (-band / 2.0..=band).contains(&off) {
             return;
         }
         if self.landing {
@@ -548,11 +681,9 @@ impl Input {
         self.ratio = 1.0 + (off / (FOLLOW_SECONDS * rate)).clamp(-MOST_DRIFT, MOST_DRIFT);
     }
 
-    /// How far behind the device the patch hears it, in frames: the level
-    /// the ring is kept at, or what it must hold to start while that is not
-    /// known yet.
+    /// How far behind the device the patch hears it, in frames.
     pub fn behind(&self) -> f64 {
-        self.level.unwrap_or(self.prime as f64)
+        self.smooth
     }
 
     /// The lines to say to every client: problems of the device, frames it
@@ -619,7 +750,7 @@ impl Input {
         self.next = vec![0.0; self.format.channels];
         (self.primed, self.between, self.ratio) = (false, 0.0, 1.0);
         self.landing = false;
-        (self.level, self.learning) = (None, (0.0, 0));
+        self.look_anew();
         let started = self.source.start(catch);
         self.running = started.is_ok();
         started
@@ -738,6 +869,7 @@ impl Source for Clocked {
         let thread = std::thread::Builder::new()
             .name("oj input".into())
             .spawn(move || {
+                first::come_first(first::Carries::Card);
                 let width = format.period * format.channels;
                 let silence = vec![0.0f32; width];
                 let each = Duration::from_secs_f64(format.period as f64 / format.rate as f64);
@@ -784,6 +916,7 @@ mod card {
     use crate::sound::card::{find, is_device_absent, name_of, named, periods, usable};
     use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
     use cpal::{BufferSize, SampleFormat, StreamConfig};
+    use oj_wire::first;
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::mpsc::{self, Receiver, Sender};
     use std::sync::Arc;
@@ -912,6 +1045,7 @@ mod card {
             .build_input_stream::<T, _, _>(
                 config,
                 move |data: &[T], _: &cpal::InputCallbackInfo| {
+                    first::come_first(first::Carries::Card);
                     catch.put(data, <T as cpal::Sample>::to_sample::<f32>)
                 },
                 // On cpal's error thread, not the device's clock.
@@ -1106,38 +1240,32 @@ mod tests {
 
     #[test]
     fn a_device_on_the_engines_own_clock_is_heard_frame_for_frame_through_a_hold_up() {
-        for steady in [true, false] {
-            let (mut input, catch) = hand_on(1, 0, steady);
-            let period = input.format().period;
-            let (mut made, mut taken) = (0u64, 0u64);
-            let mut heard = Vec::new();
-            let mut block = Block::default();
-            // Every frame is a frame of time; the device is held up for 40
-            // ms once a second, and then takes what it missed at once, as
-            // a thread on the computer's clock does.
-            for frame in (0..20 * RATE as u64).step_by(64) {
-                let held = frame % RATE as u64 >= 6_000 && frame % RATE as u64 <= 7_920;
-                while !held && made + period as u64 <= frame {
-                    let mut from = made;
-                    put(&catch, &mut from, period);
-                    made = from;
-                }
-                while taken + 256 <= frame {
-                    for _ in 0..4 {
-                        input.take(BLOCK, &mut block);
-                        heard.extend_from_slice(&block.samples);
-                    }
-                    taken += 256;
-                }
+        let (mut input, catch) = hand_on(1, 0, true);
+        let period = input.format().period;
+        let (mut made, mut taken) = (0u64, 0u64);
+        let mut heard = Vec::new();
+        let mut block = Block::default();
+        // Every frame is a frame of time; the device is held up for 40 ms
+        // once a second, and then takes what it missed at once, as a thread
+        // on the computer's clock does.
+        for frame in (0..20 * RATE as u64).step_by(64) {
+            let held = frame % RATE as u64 >= 6_000 && frame % RATE as u64 <= 7_920;
+            while !held && made + period as u64 <= frame {
+                let mut from = made;
+                put(&catch, &mut from, period);
+                made = from;
             }
-            let whole = heard.iter().all(|s| s.fract() == 0.0);
-            match steady {
-                // Nothing between two frames is ever made.
-                true => assert!(whole && input.ratio == 1.0, "ratio {}", input.ratio),
-                // A card on its own clock is followed, which is the point.
-                false => assert!(!whole, "a card's drift was not followed"),
+            while taken + 256 <= frame {
+                for _ in 0..4 {
+                    input.take(BLOCK, &mut block);
+                    heard.extend_from_slice(&block.samples);
+                }
+                taken += 256;
             }
         }
+        // Nothing between two frames is ever made.
+        let whole = heard.iter().all(|s| s.fract() == 0.0);
+        assert!(whole && input.ratio == 1.0, "ratio {}", input.ratio);
     }
 
     #[test]
@@ -1171,40 +1299,82 @@ mod tests {
         let (input, heard) = run(20.0, 0.0, |n| n as f32);
         // Silence until the ring held enough to start, then the ramp, frame
         // for frame and untouched.
-        let first = heard.iter().position(|s| *s != 0.0).unwrap();
-        let start = heard[first] as u64 - 1;
-        for (n, s) in heard[first - 1..].iter().enumerate() {
-            assert_eq!(*s as u64, start + n as u64, "frame {n}");
+        // Once it is known how much must be on the ring.
+        let heard = &heard[8 * RATE as usize..];
+        for (n, s) in heard.iter().enumerate() {
+            assert_eq!(*s as u64, heard[0] as u64 + n as u64, "frame {n}");
         }
-        assert_eq!((input.short, input.skipped, input.ratio), (0, 0, 1.0));
-        assert!(input.behind() < 1000.0, "{}", input.behind());
+        assert_eq!((input.short, input.ratio), (0, 1.0));
     }
 
     #[test]
     // The tone is made with the standard sine: a test, not sound a patch makes.
     #[allow(clippy::disallowed_methods)]
     fn a_device_on_a_faster_or_slower_clock_is_followed_without_a_gap() {
-        for faster in [0.001, -0.001, 0.004, -0.004] {
+        for faster in [0.0002, -0.0002, 0.001, -0.001, 0.004, -0.004] {
             // A tone of 50 Hz, which a frame left out or heard twice would
             // bend by a hundred times more than its own curve does.
             let tone =
                 |n: u64| (n as f64 * 50.0 / RATE as f64 * std::f64::consts::TAU).sin() as f32;
             let (input, heard) = run(60.0, faster, tone);
-            assert_eq!((input.short, input.skipped), (0, 0), "{faster}");
-            let first = heard.iter().position(|s| *s != 0.0).unwrap();
-            let bend = heard[first..]
+            // Two cards differ by a fifth of a thousandth at the very most.
+            let most = if faster.abs() > 0.0002 { 2 } else { 0 };
+            assert!(input.short <= most, "{faster}: {} gaps", input.short);
+            // Once it is known how much must be on the ring.
+            let from = if most == 0 { 2 } else { 40 };
+            let bend = heard[from * RATE as usize..]
                 .windows(3)
                 .map(|w| (w[2] - 2.0 * w[1] + w[0]).abs())
                 .fold(0.0, f32::max);
             assert!(bend < 2e-4, "{faster}: bent by {bend}");
-            // The level of the ring stays where it was found.
-            let level = input.level.unwrap();
+            // No more is kept on the ring than the bursts of both need.
             assert!(
-                (input.held() as f64 - level).abs() < 2.0 * input.prime as f64,
-                "{faster}: {} held, {level} kept",
-                input.held()
+                input.behind() < 1.5 * input.prime as f64,
+                "{faster}: {} behind",
+                input.behind()
             );
         }
+    }
+
+    #[test]
+    fn what_came_while_the_output_opened_is_no_delay() {
+        for (late, burst) in [(1_300, 1), (1_300, 4), (4_000, 4)] {
+            let (mut input, catch) = hand(1, 0);
+            let mut from = 0;
+            let mut block = Block::default();
+            put(&catch, &mut from, late);
+            for _ in 0..(2 * RATE as usize / (burst * BLOCK)) {
+                for _ in 0..burst {
+                    input.take(BLOCK, &mut block);
+                }
+                put(&catch, &mut from, burst * BLOCK);
+            }
+            // What it hears now was taken as long ago as the burst and the
+            // spare are.
+            let behind = from - block.samples[BLOCK - 1] as u64;
+            let needed = ((2 * burst + 2) * BLOCK) as u64;
+            assert!(behind <= needed, "{late}, {burst}: {behind} behind");
+            assert_eq!(input.short, 0);
+        }
+    }
+
+    #[test]
+    fn a_ring_that_runs_dry_is_kept_fuller_from_then_on() {
+        let (mut input, catch) = hand(1, 0);
+        let mut from = 0;
+        let mut block = Block::default();
+        // From the third second on the device is late by 4 ms, twice a
+        // second.
+        let mut late = 0;
+        for n in 0..(60 * RATE as usize / BLOCK) {
+            match n > 2_250 && n % 375 < 3 {
+                true => late += BLOCK,
+                false => put(&catch, &mut from, BLOCK + std::mem::take(&mut late)),
+            }
+            input.take(BLOCK, &mut block);
+        }
+        assert!((1..=5).contains(&input.short), "{} times dry", input.short);
+        assert!(input.behind() < 600.0, "{} behind", input.behind());
     }
 
     #[test]
@@ -1217,18 +1387,27 @@ mod tests {
             put(&catch, &mut from, BLOCK);
             input.take(BLOCK, &mut block);
         }
-        assert!(input.level.is_some());
         let before = input.held();
+        let skipped = input.skipped;
         // Held up for a fifth of a second.
         put(&catch, &mut from, RATE as usize / 5);
-        input.take(BLOCK, &mut block);
+        // Within the next few looks at the ring.
+        for _ in 0..(2 * RATE as usize / BLOCK) {
+            put(&catch, &mut from, BLOCK);
+            input.take(BLOCK, &mut block);
+        }
         let fifth = RATE as usize / 5;
         assert!(
-            (fifth - BLOCK..=fifth + BLOCK).contains(&(input.skipped as usize)),
+            // Some was read faster before.
+            (fifth - 6 * BLOCK..=fifth + BLOCK).contains(&((input.skipped - skipped) as usize)),
             "{} left out",
-            input.skipped
+            input.skipped - skipped
         );
-        assert!(input.held() <= before, "{} > {before}", input.held());
+        assert!(
+            input.held() <= before + BLOCK,
+            "{} > {before}",
+            input.held()
+        );
         // And the ring had room for it all: nothing was dropped.
         assert_eq!(input.stats.dropped.load(Ordering::Relaxed), 0);
     }

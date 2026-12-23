@@ -6,6 +6,7 @@
  */
 
 import type { ChosenInSong } from '../../song/chosen';
+import { heardOf, roundsOf, tickInSource } from '../../song/rounds';
 import { barStart, barToTick, type Timebase } from '../../song/time';
 import type { Arrangement, ArrangementClip, ArrangementNote, ArrangementTrack } from '../../song/types';
 import type { Verb } from '../../song/verbs';
@@ -33,8 +34,8 @@ export interface Held {
 
 export const CHOSEN_LINE = 'chosen [copy <bar>] [move <bar>] [del] [+<semitones>] [!<how hard>] [snap <beats>]';
 
-/** The clips of the song that hold what is chosen. */
-export function heldOf(song: Arrangement, chosen: ChosenInSong): Held[] {
+/** The clips of the song that hold what is chosen. A note of a loop is there once, where it is heard first; with `every`, and for a stretch of time, each time it is heard. */
+export function heldOf(song: Arrangement, chosen: ChosenInSong, every = 'range' in chosen): Held[] {
     const held: Held[] = [];
     const seen = new Set<string>();
     const ids = new Set('noteIds' in chosen ? chosen.noteIds : 'clipIds' in chosen ? chosen.clipIds : chosen.range.trackIds);
@@ -43,10 +44,13 @@ export function heldOf(song: Arrangement, chosen: ChosenInSong): Held[] {
             const end = clip.startTick + clip.lengthTick;
             const whole = 'clipIds' in chosen ? ids.has(clip.id!) : 'range' in chosen && ids.has(track.id ?? track.ref) && clip.startTick >= chosen.range.fromTick && end <= chosen.range.toTick;
             const source = song.sources?.[clip.sourceId];
+            const rounds = roundsOf(clip);
             const notes = (source?.kind === 'midi' ? source.notes : [])
-                .map((note) => ({ note, at: note.tick + clip.startTick - (clip.sourceStart ?? 0) }))
+                .flatMap((note) => heardOf(note, clip, rounds)
+                    .filter(({ tick, shift }) => tick === note.tick + shift)
+                    .slice(0, every ? undefined : 1)
+                    .map(({ tick }) => ({ note, at: tick })))
                 .filter(({ note, at }) => {
-                    if (at < clip.startTick || at >= end) return false;
                     if ('range' in chosen) return ids.has(track.id ?? track.ref) && at >= chosen.range.fromTick && at < chosen.range.toTick;
                     // Two clips may play one note: it is chosen once.
                     return whole || ('noteIds' in chosen && ids.has(note.id!) && !seen.has(note.id!) && seen.add(note.id!));
@@ -110,7 +114,7 @@ export function planChosen(song: Arrangement, chosen: ChosenInSong | undefined, 
                 kind: 'compound',
                 verbs: [
                     { kind: 'addSource', source: { ...source, id: sourceId, notes: own, lengthTick: clip.lengthTick } },
-                    { kind: 'addClip', trackId: track.id ?? track.ref, clip: { ...structuredClone(clip), id: mint('clip'), sourceId, sourceStart: 0, startTick } },
+                    { kind: 'addClip', trackId: track.id ?? track.ref, clip: { ...structuredClone(clip), id: mint('clip'), sourceId, sourceStart: 0, into: undefined, startTick } },
                 ],
             });
             continue;
@@ -120,8 +124,8 @@ export function planChosen(song: Arrangement, chosen: ChosenInSong | undefined, 
             continue;
         }
         if (played) {
-            const shift = startTick - (clip.sourceStart ?? 0);
-            plan.verbs.push(...after.map(({ note, at, pitch, vel: hard }): Verb => ({ kind: 'editNote', noteId: note.id!, patch: { tick: Math.max(0, at - shift), pitch, ...(hard === undefined ? {} : { vel: hard }) } })));
+            const moved = { ...clip, startTick };
+            plan.verbs.push(...after.map(({ note, at, pitch, vel: hard }): Verb => ({ kind: 'editNote', noteId: note.id!, patch: { tick: Math.max(0, tickInSource(moved, at)), pitch, ...(hard === undefined ? {} : { vel: hard }) } })));
         }
         if (whole && by) plan.verbs.push({ kind: 'moveClip', clipId: clip.id!, startTick });
     }

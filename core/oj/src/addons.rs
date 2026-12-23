@@ -497,8 +497,8 @@ mod tests {
                 let ins = &library.kinds[kind].spec.ins;
                 let port = ins.iter().find(|p| p.name == input);
                 assert!(
-                    port.is_some_and(|p| p.ty == "bytes"),
-                    "{} takes no bytes",
+                    port.is_some_and(|p| matches!(p.ty.as_str(), "bytes" | "text")),
+                    "{} takes no file",
                     opens.into
                 );
             }

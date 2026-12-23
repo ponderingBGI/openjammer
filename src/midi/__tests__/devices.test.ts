@@ -1,10 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import library from '../library.json';
-import { entryFor, joined, messageFor, outputsOf, readMap, valueOf, writeMap } from '../controls';
+import { entryFor, joined, messageFor, outputsOf, readMap, valueOf, widened, writeMap } from '../controls';
 import { controlFor, deviceOf, keptName, nameMatches, playedPorts, readMessage, readSource, shownName, type Control, type Device, type Drawing } from '../devices';
+import { MINILAB_3 } from '../minilab3';
 import { drawnSize, faceOf, learn, touched, type Sent } from '../learn';
 
-const DEVICES = library as unknown as Device[];
+const DEVICES = [MINILAB_3, ...(library as unknown as Device[])];
 const cc = (number: number, raw: number, channel = 1) => readMessage([0xb0 + channel - 1, number, raw])!;
 const note = (number: number, raw = 100, channel = 1) => readMessage([0x90 + channel - 1, number, raw])!;
 
@@ -25,6 +26,16 @@ describe('the library', () => {
         for (const port of ['Minilab3 MIDI', 'Arturia MiniLab 3', linux[0]!, '2- Minilab3 MIDI']) expect(deviceOf(DEVICES, port)?.name, port).toBe('Arturia MiniLab 3');
         expect(playedPorts(DEVICES, linux)).toEqual([linux[0]]);
         expect(playedPorts(DEVICES, ['Midi Through:Midi Through Port-0 14:0', 'Weird Box'])).toEqual(['Weird Box']);
+    });
+
+    it('hears every knob, fader and pad of a MiniLab 3 in both of its modes and both banks', () => {
+        const named = (heard: ReturnType<typeof cc>) => { const [type, label] = MINILAB_3.controls[controlFor(MINILAB_3.controls, heard)] ?? []; return `${type} ${label}`; };
+        for (const knobs of [[74, 71, 76, 77, 93, 18, 19, 16], [86, 87, 89, 90, 110, 111, 116, 117]]) expect(knobs.map((n) => named(cc(n, 64)))).toEqual([1, 2, 3, 4, 5, 6, 7, 8].map((n) => `knob ${n}`));
+        for (const faders of [[82, 83, 85, 17], [14, 15, 30, 31]]) expect(faders.map((n) => named(cc(n, 64)))).toEqual([1, 2, 3, 4].map((n) => `fader ${n}`));
+        for (const bank of [36, 44]) expect(Array.from({ length: 8 }, (_, i) => named(note(bank + i, 100, 10)))).toEqual([1, 2, 3, 4, 5, 6, 7, 8].map((n) => `pad ${n}`));
+        // The same key played on the keyboard is a key, and the second job of a pad is no new control.
+        expect(named(note(48))).toBe('keys Keys');
+        expect(touched(MINILAB_3, 'Minilab3 MIDI', [], new Map(), cc(107, 127))).toEqual([]);
     });
 
     it('keeps a name that hears the device on another computer and at another number', () => {
@@ -59,6 +70,14 @@ describe('the map', () => {
         const second = joined({ controls, map, output: 'k1', first: -1, input: { name: 'cutoff', min: 20, max: 20000, now: 1000 }, read: (output) => output === 'k1' })!;
         expect(second.output).toBe('k2');
         expect(writeMap(second.map)).toBe('k1=74~0.5 k2=74:20..20000x~1000');
+    });
+
+    it('joins the two numbers of one control in a map that knew only one', () => {
+        const controls: Control[] = [['knob', '1', '74|86'], ['fader', '1', '82|14'], ['knob', '2', '71']];
+        expect(writeMap(widened(readMap('k1=86:20..20000x~440 k2=71 f1=82~0.5 k9=50'), controls)!)).toBe('k1=74|86:20..20000x~440 k2=71 k9=50 f1=82|14~0.5');
+        expect(widened(readMap('k1=74|86 f1=82|14'), controls)).toBeNull();
+        // Two things someone gave the two numbers stay two.
+        expect(widened(readMap('k1=74 k2=86'), controls)).toBeNull();
     });
 
     it('has an output for the control under the hand, however many the device has', () => {
@@ -112,6 +131,8 @@ describe('learning a device by the hands on it', () => {
         const face = faceOf(minilab, 'Minilab3 MIDI', learned);
         expect(face.height).toBeGreaterThan(minilab.height!);
         expect(controlFor(face.controls, cc(50, 9))).toBe(face.controls.length - 1);
-        expect(drawnSize(face).width).toBeGreaterThanOrEqual(272);
+        expect(drawnSize(face).width).toBe(650);
+        // What was learned before the drawing knew the other mode goes, and leaves no room behind.
+        expect(faceOf(minilab, 'Minilab3 MIDI', [['knob', '', '14'], ['knob', '', '116'], ['button', '', '118']])).toEqual(faceOf(minilab, 'Minilab3 MIDI', []));
     });
 });

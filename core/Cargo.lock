@@ -1482,6 +1482,7 @@ version = "0.0.0"
 dependencies = [
  "libc",
  "memmap2",
+ "signal-hook",
 ]
 
 [[package]]

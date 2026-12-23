@@ -1,6 +1,6 @@
 import type { scrollAtEdge } from './edgeScroll';
 
-type GestureSurface = 'arrangement' | 'pianoroll';
+export type GestureSurface = 'arrangement' | 'pianoroll';
 
 interface PointerGestureLifetime {
     move?: (event: PointerEvent) => void;

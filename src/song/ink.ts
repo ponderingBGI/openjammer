@@ -11,10 +11,11 @@
 import { create } from 'zustand';
 import { useArrangementStore } from '../store/arrangementStore';
 import { laneOf, laneTrack, type OpenLane } from './beginSong';
-import type { OpResult } from './ops';
+import { drawNotes, ownNotes, type OpResult } from './ops';
+import { lengthOfRound, roundAt, tickInSource } from './rounds';
 import { timebase } from './time';
-import type { Arrangement, ArrangementClip, ArrangementTrack, MidiSource } from './types';
-import type { Verb } from './verbs';
+import type { Arrangement, ArrangementClip, ArrangementTrack } from './types';
+import { applyVerbs, type Verb } from './verbs';
 
 export interface InkNote {
     /** From the phrase's start. */
@@ -176,7 +177,7 @@ const clipEnd = (clip: ArrangementClip): number => clip.startTick + clip.lengthT
 /** Whether two clips of one source show other parts of it, as the halves of one that was split do. */
 const apart = (a: ArrangementClip, b: ArrangementClip): boolean => {
     const [from, to] = [a.sourceStart ?? 0, b.sourceStart ?? 0];
-    return from + a.lengthTick <= to || to + b.lengthTick <= from;
+    return from + lengthOfRound(a) <= to || to + lengthOfRound(b) <= from;
 };
 
 /** The highest layer there is there: clips on one layer are all heard, and those under it are not. */
@@ -244,38 +245,35 @@ export function phraseEdit(arrangement: Arrangement, trackId: string, phrase: Ph
     const track = arrangement.tracks.find((item) => (item.id ?? item.ref) === trackId);
     if (!track) return { verbs: [], rejected: `no track "${trackId}"` };
     const verbs: Verb[] = [];
+    let now = arrangement;
+    const put = (more: Verb[]) => { verbs.push(...more); now = applyVerbs(now, more).next; };
     const selectedClipIds: string[] = [];
     const selectedNoteIds: string[] = [];
-    /** The notes there are in each source now, for where the next one goes. */
-    const counts = new Map<string, number>();
-    const write = (source: MidiSource, notes: MidiSource['notes']) => {
-        const there = counts.get(source.id) ?? source.notes.length;
-        counts.set(source.id, there + notes.length);
-        verbs.push(...notes.map((note, index): Verb => ({ kind: 'addNote', sourceId: source.id, index: there + index, note })));
-    };
     for (const { clip, from, to, notes } of landings(phrase, track.clips, ticksPerBar, at)) {
-        const start = from - (clip?.sourceStart ?? 0);
-        const written = notes.map((note) => ({ id: mintId('note'), tick: note.tick - start, durTick: clip ? Math.min(note.durTick, to - note.tick) : note.durTick, pitch: note.pitch, vel: note.vel }));
-        selectedNoteIds.push(...written.map((note) => note.id));
-        const source = clip && arrangement.sources?.[clip.sourceId];
+        const source = clip && now.sources?.[clip.sourceId];
         if (clip && source?.kind === 'midi') {
             // A copy that shares its notes with others gets its own: each note is heard where it was played.
-            const shared = arrangement.tracks.some((item) => item.clips.some((other) => other !== clip && other.sourceId === source.id && !apart(clip, other)));
-            if (shared) {
-                const own: MidiSource = { ...source, id: mintId('src:midi'), notes: [...source.notes.map((note) => ({ ...note, id: mintId('note') })), ...written] };
-                verbs.push({ kind: 'addSource', source: own }, { kind: 'setClipSource', clipId: clip.id!, sourceId: own.id, sourceStart: clip.sourceStart });
-            } else write(source, written);
+            const shared = now.tracks.some((item) => item.clips.some((other) => other.id !== clip.id && other.sourceId === source.id && !apart(clip, other)));
+            if (shared) put(ownNotes(source, clip, mintId));
+            // Played over a loop it is part of the round, and comes again with it.
+            const drawn = drawNotes(now, clip.id!, notes.map((note) => ({
+                tick: tickInSource(clip, note.tick), durTick: Math.min(note.durTick, roundAt(clip, note.tick).to - note.tick), pitch: note.pitch, vel: note.vel,
+            })), mintId);
+            put(drawn.verbs);
+            selectedNoteIds.push(...drawn.selectedNoteIds ?? []);
             selectedClipIds.push(clip.id!);
             continue;
         }
+        const written = notes.map((note) => ({ id: mintId('note'), tick: note.tick - from, durTick: note.durTick, pitch: note.pitch, vel: note.vel }));
+        selectedNoteIds.push(...written.map((note) => note.id));
         const sourceId = mintId('src:midi');
         const clipId = mintId('clip');
         const name = track.name ?? 'Clip';
         const layer = heardLayer(track, from, to);
-        verbs.push(
+        put([
             { kind: 'addSource', source: { id: sourceId, kind: 'midi', name, notes: written, lengthTick: to - from } },
             { kind: 'addClip', trackId, clip: { id: clipId, sourceId, startTick: from, lengthTick: to - from, ...(layer ? { layerIndex: layer } : {}) } },
-        );
+        ]);
         selectedClipIds.push(clipId);
     }
     return { verbs: [{ kind: 'compound', verbs }], selectedClipIds, selectedNoteIds };

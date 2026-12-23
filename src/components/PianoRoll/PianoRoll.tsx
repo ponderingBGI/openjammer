@@ -5,7 +5,8 @@
  * to be played with, so going in is that picture growing under the hand.
  *
  * Every place in here is a tick of the song. A note's own tick counts from the
- * start of its source; `shift` is what lies between.
+ * start of its source; `shift` is what lies between. In a clip that repeats a
+ * note is there each time it is heard, and any of them is the note.
  */
 
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from 'react';
@@ -15,17 +16,19 @@ import { HINTS } from '../../hints';
 import type { Arrangement, ArrangementClip, ArrangementNote, ArrangementTrack, MidiSource } from '../../song/types';
 import { copyNotes, drawNotes, eraseNotes, moveNotes, noteDragFloor, resizeNotes, setVelocity, splitNotes, transposeNotes } from '../../song/ops';
 import { clipName } from '../../song/clipName';
+import { heardOf, roundAt, roundsOf, tickInSource } from '../../song/rounds';
 import { copySelection, cutSelection, paste } from '../../song/editingActions';
 import { gridTicks, snapTimeline, useEditingContextStore } from '../../store/editingContextStore';
 import { useArrangementStore } from '../../store/arrangementStore';
 import { useTrackLaneViewStore, type PitchRange } from '../../store/trackLaneViewStore';
 import { registerTimelineFrameWriter } from '../Arrangement/sharedAnimationFrame';
 import { scrollAtEdge } from '../Arrangement/edgeScroll';
+import { ClipSeams } from '../Arrangement/ClipSeams';
 import { abortOwnedPointerGestures, ownPointerGesture } from '../Arrangement/pointerGestureLifetime';
 import { CLIP_NAME_HEIGHT } from '../Arrangement/geometry';
 import { auditionPianoRollNote, cancelPianoRollAuditions, duplicateNotes, quantizeChosenNotes, removeNotes, toggleStepEntry } from './actions';
 import { capture, dragEdit } from './dragEdit';
-import { boxBetween, isBlackPitch, noteForce, noteInSong, pitchesShown, pitchName, resizeEdge, showPitches, type Box } from './geometry';
+import { boxBetween, isBlackPitch, noteForce, pitchesShown, pitchName, resizeEdge, showPitches, type Box } from './geometry';
 import { useNoteKeys, type NoteEdits } from './useNoteKeys';
 import { useWheel, wheelPitches } from './useWheel';
 import { VelocityStrip } from './VelocityStrip';
@@ -38,9 +41,12 @@ interface Drawn {
     left: number;
     top: number;
     width: number;
+    shift: number;
+    /** It was heard before, in an earlier round. */
+    again: boolean;
 }
 
-
+const keyOf = ({ note, shift }: Drawn): string => `${note.id}@${shift}`;
 
 interface PianoRollProps {
     arrangement: Arrangement;
@@ -81,18 +87,20 @@ export function PianoRoll({ arrangement, track, clip, source, pxPerTick, height,
 
     const ppq = arrangement.ppq ?? 960;
     const ticksPerBar = ppq * (arrangement.timeSignature?.[0] ?? 4);
-    const shift = clip.startTick - (clip.sourceStart ?? 0);
+    const rounds = useMemo(() => roundsOf(clip), [clip]);
     const clipEnd = clip.startTick + clip.lengthTick;
     const strip = Math.max(0, height - top - row * (pitches.hi - pitches.lo + 1));
     const thick = Math.max(2, row - 1);
     const selected = useMemo(() => new Set(selectedIds), [selectedIds]);
 
-    const drawn = useMemo(() => source.notes.flatMap((note): Drawn[] => {
-        const seen = note.id ? noteInSong(note, clip) : null;
-        if (!seen) return [];
-        const width = Math.max(2, (seen.endTick - seen.tick) * pxPerTick);
-        return [{ note: note as Drawn['note'], ...seen, left: (seen.tick - clip.startTick) * pxPerTick, top: (pitches.hi - note.pitch) * row + (row - thick) / 2, width }];
-    }), [source.notes, clip, pxPerTick, pitches.hi, row, thick]);
+    const drawn = useMemo(() => source.notes.flatMap((note): Drawn[] => (note.id ? heardOf(note, clip, rounds) : []).map((heard, index) => ({
+        note: note as Drawn['note'],
+        ...heard,
+        again: index > 0,
+        left: (heard.tick - clip.startTick) * pxPerTick,
+        top: (pitches.hi - note.pitch) * row + (row - thick) / 2,
+        width: Math.max(2, (heard.endTick - heard.tick) * pxPerTick),
+    }))), [source.notes, clip, rounds, pxPerTick, pitches.hi, row, thick]);
     const shown = drawn.filter((item) => item.tick < visibleEndTick && item.endTick > visibleStartTick && item.note.pitch > pitches.lo - 1 && item.note.pitch < pitches.hi + 1);
 
     // ── Where a hand is ─────────────────────────────────────────────────────
@@ -113,8 +121,9 @@ export function PianoRoll({ arrangement, track, clip, source, pxPerTick, height,
     /** The square of the grid under the hand. */
     const cellOf = ({ x, y }: { x: number; y: number }) => {
         const tick = tickOf(x);
-        const from = snapMode === 'magnetic' && grid ? Math.max(clip.startTick, Math.round(Math.floor(tick / grid) * grid)) : Math.round(tick);
-        return { tick: from, endTick: Math.min(clipEnd, Math.round(from + cell)), pitch: pitchOf(y) };
+        const round = roundAt(clip, Math.min(tick, clipEnd - 1));
+        const from = snapMode === 'magnetic' && grid ? Math.max(round.from, Math.round(Math.floor(tick / grid) * grid)) : Math.round(tick);
+        return { tick: from, endTick: Math.min(round.to, Math.round(from + cell)), pitch: pitchOf(y) };
     };
 
     // ── What it does ────────────────────────────────────────────────────────
@@ -136,12 +145,14 @@ export function PianoRoll({ arrangement, track, clip, source, pxPerTick, height,
     const draw = ({ tick, endTick, pitch }: { tick: number; endTick: number; pitch: number }) => {
         const song = store().arrangement;
         if (!song || endTick <= tick) return;
-        const there = source.notes.find((note) => note.pitch === pitch && note.tick === tick - shift);
+        const start = tickInSource(clip, tick);
+        const there = source.notes.find((note) => note.pitch === pitch && note.tick === start);
         if (there?.id) return choose([there.id]);
+        const end = Math.min(endTick, roundAt(clip, tick).to);
         // On a kit a note is a hit, however long the square is.
-        const durTick = drums ? Math.min(endTick - tick, ppq / 4) : endTick - tick;
+        const durTick = drums ? Math.min(end - tick, ppq / 4) : end - tick;
         const { drawVelocity } = useEditingContextStore.getState();
-        const result = drawNotes(song, clip.id, [{ tick: tick - shift, durTick: Math.max(1, Math.round(durTick)), pitch, vel: drawVelocity }], store().mintId);
+        const result = drawNotes(song, clip.id, [{ tick: start, durTick: Math.max(1, Math.round(durTick)), pitch, vel: drawVelocity }], store().mintId);
         store().apply(result.verbs);
         choose(result.selectedNoteIds ?? []);
         soundBriefly(pitch, drawVelocity);
@@ -183,7 +194,7 @@ export function PianoRoll({ arrangement, track, clip, source, pxPerTick, height,
         const least = Math.max(1, Math.round(ppq / 8));
         const free = event.ctrlKey || event.metaKey;
         for (const tick of free ? [raw] : [snap(raw, new Set([item.note.id])), raw]) {
-            const result = splitNotes(song, [item.note.id], Math.round(tick - shift), store().mintId, least);
+            const result = splitNotes(song, [item.note.id], Math.round(tick - item.shift), store().mintId, least);
             if (!result.verbs.length) continue;
             store().apply(result.verbs);
             choose(result.selectedNoteIds ?? []);
@@ -318,11 +329,12 @@ export function PianoRoll({ arrangement, track, clip, source, pxPerTick, height,
     });
 
     // ── The keys ────────────────────────────────────────────────────────────
-    const inOrder = [...drawn].sort((a, b) => a.tick - b.tick || b.note.pitch - a.note.pitch);
-    const tabStop = [walkedTo, selectedIds[0]].find((id) => shown.some((item) => item.note.id === id)) ?? shown[0]?.note.id;
+    const once = drawn.filter((item) => !item.again);
+    const inOrder = [...once].sort((a, b) => a.tick - b.tick || b.note.pitch - a.note.pitch);
+    const tabStop = [walkedTo, selectedIds[0]].flatMap((id) => shown.find((item) => item.note.id === id) ?? [])[0] ?? shown[0];
     /** With nothing chosen the arrows go from note to note. */
     const walk = (by: number) => {
-        const from = inOrder.findIndex((item) => item.note.id === tabStop);
+        const from = inOrder.findIndex((item) => item.note.id === tabStop?.note.id);
         const next = inOrder[Math.max(0, Math.min(inOrder.length - 1, from + by))];
         if (!next) return;
         const view = useEditingContextStore.getState();
@@ -331,7 +343,7 @@ export function PianoRoll({ arrangement, track, clip, source, pxPerTick, height,
         setWalkedTo(next.note.id);
         requestAnimationFrame(() => rootRef.current?.querySelector<HTMLElement>(`[data-note-id="${CSS.escape(next.note.id)}"]`)?.focus({ preventScroll: true }));
     };
-    const chosen = drawn.filter((item) => selected.has(item.note.id));
+    const chosen = once.filter((item) => selected.has(item.note.id));
     const edits: NoteEdits = {
         selectAll: () => choose(source.notes.flatMap((note) => (note.id ? [note.id] : []))),
         cut: () => cutSelection(),
@@ -357,7 +369,7 @@ export function PianoRoll({ arrangement, track, clip, source, pxPerTick, height,
             const pitch = Math.max(0, Math.min(127, (octave + 1) * 12 + semitone));
             if (positionTick >= clipEnd) return;
             const song = store().arrangement!;
-            const result = drawNotes(song, clip.id, [{ tick: Math.round(positionTick - shift), durTick: Math.round(Math.min(cell, clipEnd - positionTick)), pitch, vel: velocity }], store().mintId);
+            const result = drawNotes(song, clip.id, [{ tick: Math.round(tickInSource(clip, positionTick)), durTick: Math.round(Math.min(cell, roundAt(clip, positionTick).to - positionTick)), pitch, vel: velocity }], store().mintId);
             store().apply(result.verbs);
             choose(result.selectedNoteIds ?? []);
             useEditingContextStore.getState().setStepEntry({ positionTick: positionTick + cell, pitch });
@@ -401,9 +413,9 @@ export function PianoRoll({ arrangement, track, clip, source, pxPerTick, height,
         const lane = root?.closest('[data-track-id]');
         const mark = (tick: number) => {
             const now = sounding.current.filter((item) => item.tick <= tick && item.endTick > tick);
-            const notes = new Set(now.map((item) => item.note.id));
+            const notes = new Set(now.map(keyOf));
             const keys = new Set(now.map((item) => String(item.note.pitch)));
-            for (const element of root?.querySelectorAll<HTMLElement>('[data-note-id]') ?? []) element.classList.toggle('is-sounding', notes.has(element.dataset.noteId!));
+            for (const element of root?.querySelectorAll<HTMLElement>('[data-heard]') ?? []) element.classList.toggle('is-sounding', notes.has(element.dataset.heard!));
             for (const element of lane?.querySelectorAll<HTMLElement>('[data-key]') ?? []) element.classList.toggle('is-sounding', keys.has(element.dataset.key!));
         };
         const stop = registerTimelineFrameWriter(() => mark(useArrangementStore.getState().currentTick()));
@@ -445,17 +457,19 @@ export function PianoRoll({ arrangement, track, clip, source, pxPerTick, height,
                 }}
             >
                 {pitchesShown(pitches).map((pitch) => (isBlackPitch(pitch) || pitch % 12 === 0) && <i key={pitch} className={`piano-roll__row${isBlackPitch(pitch) ? ' is-black' : ' is-c'}`} style={{ top: (pitches.hi - pitch) * row, height: row }} />)}
+                <ClipSeams clip={clip} pxPerTick={pxPerTick} />
                 {ghost && <i className={`piano-roll-note piano-roll-note--draw${tool === 'draw' ? ' is-sure' : ''}`} style={{ left: (ghost.tick - clip.startTick) * pxPerTick, width: Math.max(2, (ghost.endTick - ghost.tick) * pxPerTick), top: (pitches.hi - ghost.pitch) * row + (row - thick) / 2, height: thick }} />}
                 {shown.map((item) => (
                     <button
-                        key={item.note.id}
+                        key={keyOf(item)}
                         type="button"
                         data-note-id={item.note.id}
-                        className={`piano-roll-note${selected.has(item.note.id) ? ' is-selected' : ''}`}
+                        data-heard={keyOf(item)}
+                        className={`piano-roll-note${selected.has(item.note.id) ? ' is-selected' : ''}${item.again ? ' is-again' : ''}`}
                         style={{ left: item.left, top: item.top, width: item.width, height: thick, '--note-force': `${noteForce(item.note.vel) * 100}%` } as CSSProperties}
                         aria-label={pitchName(item.note.pitch)}
                         aria-pressed={selected.has(item.note.id)}
-                        tabIndex={item.note.id === tabStop ? 0 : -1}
+                        tabIndex={item === tabStop ? 0 : -1}
                         onFocus={() => setWalkedTo(item.note.id)}
                         onClick={(event) => { if (event.detail === 0) choose([item.note.id]); }}
                         onPointerDown={(event) => pressNote(event, item)}
@@ -465,7 +479,7 @@ export function PianoRoll({ arrangement, track, clip, source, pxPerTick, height,
                 {stepping && <i className="piano-roll__step" style={{ left: (stepEntry.positionTick - clip.startTick) * pxPerTick, top: (pitches.hi - stepEntry.pitch) * row, width: cell * pxPerTick, height: row }} />}
                 {marquee && <i className="piano-roll__marquee" style={{ left: marquee.x, top: marquee.y, width: marquee.width, height: marquee.height }} />}
             </div>
-            <VelocityStrip notes={shown.map((item) => ({ id: item.note.id, left: item.left, velocity: item.note.vel ?? 96 }))} selected={selected} height={strip} />
+            <VelocityStrip notes={shown.map((item) => ({ key: keyOf(item), id: item.note.id, left: item.left, velocity: item.note.vel ?? 96 }))} selected={selected} height={strip} />
         </section>
     );
 }

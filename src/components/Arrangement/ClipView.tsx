@@ -1,15 +1,18 @@
-import { useEffect, useMemo, useRef } from 'react';
+import { useState } from 'react';
 import type { ArrangementClip, Source } from '../../song/types';
-import { hexPeaksWindow } from '../../utils/audioMetadata';
 import type { PitchRange } from '../../store/trackLaneViewStore';
-import { clipBarSpan, clipGeometry, NAMED_LANE } from './geometry';
-import { paintClipCanvas } from './clipPaint';
-import { WaveformCanvas } from '@openjammer/oj-ui';
+import { clipBarSpan, clipGeometry, NAMED_LANE, partInSight, type Part } from './geometry';
+import { ClipPicture } from './ClipPicture';
 import { useClipGesture } from './useClipGesture';
 import { clipEdgeZone } from './pointerGestureLifetime';
 import type { Timebase } from '../../song/time';
 import { clipName } from '../../song/clipName';
+import { ClipRoll } from './ClipRoll';
+import { ClipSeams } from './ClipSeams';
 import { ClipShapeView } from './ClipShapeView';
+
+/** The roll at the end of a clip shows only where there is room to pull it out. */
+const ROLL_ROOM_PX = 20;
 
 export function ClipView({
     clip,
@@ -28,6 +31,8 @@ export function ClipView({
     above,
     below,
     timebase,
+    sight,
+    until,
 }: {
     clip: ArrangementClip;
     source: Source;
@@ -49,21 +54,15 @@ export function ClipView({
     above: number;
     below?: number;
     timebase: Timebase;
+    /** What of the lane is in sight, in pixels from its start. */
+    sight: Part;
+    /** Where the next clip of the lane begins, in ticks: as far as this one can be pulled out. */
+    until: number;
 }) {
-    const canvasRef = useRef<HTMLCanvasElement>(null);
     const geometry = clipGeometry(clip.startTick, clip.lengthTick, 0, pxPerTick);
     const height = laneHeight - 8;
     const gesture = useClipGesture(clip, trackId, pxPerTick, geometry.width, height, onSelect);
-    // A sound carries its own picture in the song.
-    const peaks = useMemo(() => {
-        if (source.kind !== 'audio' || !source.peaks) return null;
-        const seconds = (clip.lengthTick / (timebase.ppq || 960)) * (60 / (timebase.tempoBpm || 120));
-        return hexPeaksWindow(source.peaks, source.frames, clip.sourceStart ?? 0, seconds * source.sampleRate);
-    }, [source, clip.lengthTick, clip.sourceStart, timebase.ppq, timebase.tempoBpm]);
-    useEffect(() => {
-        const canvas = canvasRef.current;
-        if (canvas && source.kind === 'midi') paintClipCanvas(canvas, source, clip, geometry.width, height, range, { above, below });
-    }, [source, clip, geometry.width, height, range, above, below]);
+    const [pulling, setPulling] = useState(false);
     const noteCount = source.kind === 'midi' ? source.notes.length : 0;
     const { startBar, endBar } = clipBarSpan(timebase, clip.startTick, clip.lengthTick);
     // A stopped plugin is said in the strip of the name.
@@ -73,6 +72,7 @@ export function ClipView({
     const enter = (event: React.MouseEvent) => onEnter?.(clip.startTick + (event.clientX - event.currentTarget.getBoundingClientRect().left) / pxPerTick);
     // A clip of sound is played at its gain, through its fades: they are drawn and edited over it.
     const shaped = source.kind === 'audio';
+    const rolls = !clip.locked && !beside && !gesture.dragging && (pulling || (until - clip.startTick - clip.lengthTick) * pxPerTick >= ROLL_ROOM_PX);
     return (
         <>
         <button
@@ -89,10 +89,12 @@ export function ClipView({
         >
             {named && <span className="arrangement-clip__name">{faulted && <i className="arrangement-clip__fault" aria-hidden="true">⚠</i>}<span>{name}</span></span>}
             {takeCount > 1 && <span className="arrangement-clip__take" aria-label={`${takeCount} stacked takes`}>×{takeCount}</span>}
-            {source.kind === 'midi' ? <canvas ref={canvasRef} className="arrangement-clip__canvas" role="img" aria-label={`midi content for ${name ?? trackName}`} /> : <WaveformCanvas peaks={peaks} width={geometry.width} height={Math.max(1, height - (named ? 18 : 0))} gain={clip.gain} className="arrangement-clip__waveform" label={`audio content for ${clip.name ?? source.name}`} />}
+            <ClipPicture clip={clip} source={source} width={geometry.width} height={height} part={partInSight(geometry, sight)} range={range} above={above} below={below} named={named} timebase={timebase} name={name ?? trackName} />
+            <ClipSeams clip={clip} pxPerTick={pxPerTick} pulling={pulling} />
             {!clip.locked && !beside && <><span className="arrangement-clip__edge is-left" style={{ width: zone }} /><span className="arrangement-clip__edge is-right" style={{ width: zone }} /></>}
         </button>
         {shaped && gesture.dragging !== 'move' && <ClipShapeView clip={clip} left={geometry.left} width={geometry.width} height={height} top={named ? 18 : 0} pxPerTick={pxPerTick} ppq={timebase.ppq || 960} bpm={timebase.tempoBpm || 120} selected={selected} name={name ?? trackName} />}
+        {rolls && <ClipRoll clip={clip} left={geometry.left + geometry.width} height={height} until={until} pxPerTick={pxPerTick} selected={selected} name={name ?? trackName} onPull={setPulling} />}
         </>
     );
 }

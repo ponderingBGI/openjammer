@@ -32,6 +32,7 @@ export const LIVE_FACES: Readonly<Record<string, LiveFace>> = {
     'picture.out': { extraHeight: 130, width: 224 },
     'video.in': { extraHeight: 190, width: 256 },
     'video.out': { extraHeight: 150, width: 256 },
+    'text.lyrics': { extraHeight: 190, width: 300 },
     'audio.filter': { extraHeight: 160, width: 258 },
     'audio.distortion': { extraHeight: 116, width: 258 },
     'audio.delay': { extraHeight: 116, width: 258 },
@@ -77,6 +78,7 @@ const SAMPLER_PORTS = Array.from({ length: 8 }, (_, i) => [`zone${i + 1}`, `root
 export const PANEL_DIALS: Readonly<Record<string, readonly string[]>> = {
     'audio.sampler': ['level', 'attack', 'decay', 'sustain', 'release'],
     'audio.filter': ['mode'],
+    'text.lyrics': ['lyrics'],
     'video.in': ['from', 'live'],
     'video.out': ['picture', 'name'],
 };
@@ -98,6 +100,7 @@ const PANEL_INPUTS: Readonly<Record<string, ReadonlySet<string>>> = {
     'audio.looper': new Set(Array.from({ length: LOOPER_LAYERS }, (_, i) => looperMute(i + 1))),
     'audio.sample': new Set(['sample', 'start', 'end']),
     'audio.filter': new Set(['mode']),
+    'text.lyrics': new Set(['lyrics']),
     'video.in': new Set(['from', 'live']),
     'video.out': new Set(['picture', 'name']),
 };
@@ -120,6 +123,7 @@ const PANEL_OUTPUTS: Readonly<Record<string, ReadonlySet<string>>> = {
     'audio.in': new Set(['peak']),
     'keys.in': new Set(['bend', 'wheel', 'sustain', 'control']),
     'midi.in': new Set(['bend', 'wheel', 'sustain', 'control']),
+    'text.lyrics': new Set(['line', 'along']),
     'video.in': new Set(['picture', 'said']),
     'video.out': new Set(['seen', 'said']),
 };
@@ -141,6 +145,7 @@ const FOLDED_INPUTS: Readonly<Record<string, ReadonlySet<string>>> = {
     'audio.click': new Set(['pitch', 'length']),
     // Position and tempo follow the song with no wire.
     'ctl.cycle': new Set(['position', 'bpm']),
+    'text.lyrics': new Set(['position', 'per_bar', 'bpm']),
     'note.arp': new Set(['gate', 'hold', 'position', 'bpm']),
     'audio.poly': new Set(['bend', 'range', 'sustain']),
     'audio.voice': new Set(['transpose', 'pedal', 'bend', 'range']),
@@ -166,7 +171,7 @@ const PICTURED_INPUTS: Readonly<Record<string, ReadonlySet<string>>> = {
     'video.in': new Set(['side']),
     'audio.reverb': new Set(['size', 'damping', 'mix']),
     'picture.shape': new Set(['x', 'y', 'turn', 'soft', 'width', 'height', 'back']),
-    'picture.text': new Set(['x', 'y', 'width', 'height', 'back']),
+    'picture.text': new Set(['opacity', 'x', 'y', 'width', 'height', 'back']),
 };
 
 /** Whether an input is seen in a kind's picture. */
