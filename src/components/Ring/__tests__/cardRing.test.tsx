@@ -10,8 +10,8 @@ import { _resetForTests, searchCommands } from '../../../store/commandRegistry';
 import { useGraphStore } from '../../../store/graphStore';
 import { useHistoryStore } from '../../../store/historyStore';
 import type { OpenAsk } from '../../Ask/openAsk';
-import { NodeCanvas } from '../NodeCanvas';
-import { PASTE } from '../canvasVerbs';
+import { NodeCanvas } from '../../Canvas/NodeCanvas';
+import { PASTE } from '../../Canvas/canvasVerbs';
 
 class ResizeObserverStub {
     observe() {}

@@ -40,9 +40,10 @@ let shown = false;
 let held = false;
 const watchers = new Set<() => void>();
 
-/** How far the patch would slide up for an open dock, and how far it has. */
-let room = 0;
+/** How far the patch has slid up for the dock. */
 let given = 0;
+/** The way it slides: from what it had given at one height of the dock to what it gives at another. */
+let slide = { from: 0, had: 0, to: 0, gives: 0 };
 
 function show(next: boolean): void {
     if (next === shown) return;
@@ -56,8 +57,9 @@ function write(element: HTMLElement, rise: number): void {
 }
 
 function makeRoom(rise: number): void {
-    const full = restingRise() || panel || 1;
-    const wanted = room * Math.max(0, Math.min(1, rise / full));
+    const { from, had, to, gives } = slide;
+    const along = to === from ? 0 : Math.max(0, Math.min(1, (rise - from) / (to - from)));
+    const wanted = had + (gives - had) * along;
     if (Math.abs(wanted - given) < 0.01) return;
     useCanvasStore.getState().panBy({ x: 0, y: given - wanted });
     given = wanted;
@@ -73,7 +75,7 @@ const spring = new Spring(0, {
     },
     onRest: (rise) => {
         if (rise <= 0) {
-            room = 0;
+            slide = { from: 0, had: 0, to: 0, gives: 0 };
             show(false);
             return;
         }
@@ -82,15 +84,15 @@ const spring = new Spring(0, {
     },
 });
 
-/** What of the patch an open dock of this height would hide, as far as it can move up and stay whole. */
+/** What a dock of this height would hide of the cards now in sight, as far as they can move up and stay whole. */
 function measureRoom(rise: number): number {
     const { pan, zoom } = useCanvasStore.getState();
-    const bounds = levelBounds();
+    const end = viewportHeight() - (spring.value > 0 ? spring.value + PILL : 0);
+    // Only for what is in sight: cards panned away, or under the dock already, stay where they were put.
+    const bounds = levelBounds((y, height) => y * zoom + pan.y < end && (y + height) * zoom + pan.y > 0);
     if (!bounds) return 0;
     const top = bounds.y * zoom + pan.y + given;
     const bottom = top + bounds.height * zoom;
-    // Only for what is on screen: a patch panned away stays where it was put.
-    if (top > viewportHeight() || bottom < 0) return 0;
     return Math.max(0, Math.min(bottom - (viewportHeight() - rise - PILL), top - TOP - 16));
 }
 
@@ -114,13 +116,14 @@ function connect(): void {
     // A level is entered with its own view: the room made on the old one is not taken back from it.
     useCanvasNavigationStore.subscribe((state, before) => {
         if (state.currentViewNodeId === before.currentViewNodeId) return;
-        room = 0;
         given = 0;
+        slide = { from: 0, had: 0, to: 0, gives: 0 };
     });
     window.addEventListener('resize', () => {
         if (!held) {
             cover(restingRise());
             panel = restingRise() || panel;
+            slide = { from: 0, had: 0, to: restingRise(), gives: given };
             spring.jump(restingRise());
         }
     });
@@ -132,7 +135,7 @@ const cover = (rise: number): void => setCanvasCovered(Math.max(rise, 20) + PILL
 function head(options?: { velocity?: number; damping?: number }): void {
     const rise = restingRise();
     cover(rise);
-    if (rise > 0) room = measureRoom(rise);
+    slide = { from: spring.value, had: given, to: rise, gives: rise > 0 ? measureRoom(rise) : 0 };
     panel = Math.max(panel, rise);
     spring.to(rise, options);
 }
@@ -142,7 +145,9 @@ export function holdDock(): { move: (rise: number) => void; release: (velocity: 
     held = true;
     spring.stop();
     const from = spring.value;
-    if (!useUiViewStore.getState().dockOpen) room = measureRoom(DOCK_SIZE * viewportHeight());
+    const open = useUiViewStore.getState().dockOpen;
+    const to = open ? from : DOCK_SIZE * viewportHeight();
+    slide = { from: 0, had: 0, to, gives: open ? given : measureRoom(to) };
     return {
         from,
         move: (rise) => spring.jump(rubberBand(rise, 0, tallest())),

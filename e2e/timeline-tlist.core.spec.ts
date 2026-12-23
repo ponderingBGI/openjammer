@@ -29,15 +29,13 @@
  *    `settleField` — `surface-transition-in` scales the whole surface from
  *    1.015, so an early `getBoundingClientRect` is 1.5% short of the truth.
  *
- * 3. FOUR ITEMS WERE `test.fixme` OVER A REAL PRODUCT GAP, never over a flaky
+ * 3. THREE ITEMS WERE `test.fixme` OVER A REAL PRODUCT GAP, never over a flaky
  *    harness: T19b (canvas `E` eaten by the note row), T27 (no shipped path
- *    calls `stop()` twice), T39 (no `touch-action`, so Chromium cancels every
- *    touch drag) and X5b (a pointer gesture on a note clears the inline roll's
- *    note selection). All four are FIXED and live,
- *    each pinned by a unit test.
+ *    calls `stop()` twice) and T39 (no `touch-action`, so Chromium cancels every
+ *    touch drag). All are FIXED and live, each pinned by a unit test.
  */
 
-import { expect, test, type Locator, type Page } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 import {
     askEngine,
     bootCore,
@@ -48,13 +46,17 @@ import {
     dragBy,
     dragClip,
     dragClipEdge,
+    emptySquare,
     fieldMetrics,
     flatClips,
     focusArrangement,
+    goInsideClip,
     historyLength,
+    insideClip,
     isRolling,
     loadCoreFixture,
     locationsOf,
+    lowerTimeline,
     needsPageCore,
     showCanvas,
     openCorePaperSketch,
@@ -129,46 +131,8 @@ async function notesOfClip(page: Page, clipId: string): Promise<Array<{ id?: str
     return source?.kind === 'midi' ? (source.notes ?? []) : [];
 }
 
-/** Put the keyboard on the roll itself, where its `surface: 'pianoroll'` set lives. */
-async function focusRoll(page: Page): Promise<void> {
-    await page.locator('[data-keymap-surface="pianoroll"]').last().focus();
-}
-
-/** Open the inline roll on a clip and wait for its notes to paint. */
-async function openInlineRoll(page: Page, clip: Locator): Promise<void> {
-    await clip.dblclick({ position: { x: 40, y: 34 } });
-    await expect(page.locator('.piano-roll--inline')).toBeVisible();
-    await expect(page.locator('.piano-roll--inline .piano-roll-note').first()).toBeVisible();
-}
-
-/**
- * Open the FULL piano-roll surface on the selected MIDI clip, the `E` way.
- *
- * The settle is H1 applied here too, and it is load-bearing rather than
- * defensive. `.surface-transition-in` scales the surface `1.015 → 1` over 180ms
- * after a 60ms delay, so until it finishes every `getBoundingClientRect` on this
- * surface is a moving target: measured across 32 runs, the note field's left edge
- * slides over a **6.84px** range (67.54 → 74.38) before settling on its true 76px
- * (`SCROOMER_WIDTH` 12 + `SURFACE_KEY_WIDTH` 64). `T33` aims ~5px from that edge,
- * where 2.4px of drift is enough to move the snapped tick from the first note's
- * END anchor to its START — and drawing on an existing note's own tick and pitch
- * is refused by BC-30 with zero verbs, so `history().cursor` never moves and the
- * test fails having proved nothing. That was ~1 run in 5 (W6-T report §9).
- *
- * Settled, the same 16 runs put the edge on 76.000 every time. It hardens every
- * T-item that comes through this helper — T18, T19, T33–T36 — not just T33.
- */
-async function openRollSurface(page: Page, clip: Locator): Promise<void> {
-    await clip.click({ position: { x: 40, y: 34 } });
-    await focusArrangement(page);
-    await page.keyboard.press('e');
-    const surface = page.locator('[data-surface-root="pianoroll"]');
-    await expect(surface).toBeVisible();
-    await expect(surface.locator('.piano-roll-note').first()).toBeVisible();
-    await surface.evaluate(async (element) => {
-        await Promise.all(element.getAnimations({ subtree: true }).map((animation) => animation.finished.catch(() => undefined)));
-    });
-}
+/** The hands on the notes of the clip one is inside of, where the note keys live. */
+const focusNotes = (page: Page) => insideClip(page).focus();
 
 // ─────────────────────────────────────────────────────────────────────────────
 // §1 / §3 — the gesture laws
@@ -544,11 +508,10 @@ test.describe('W6-E2E §5 — selection (core)', () => {
 // ─────────────────────────────────────────────────────────────────────────────
 
 test.describe('W6-E2E §4 — keyboard (core)', () => {
-    test('T18 — Space plays from the piano-roll surface', async ({ page }) => {
+    test('T18 — Space plays from inside a clip', async ({ page }) => {
         await openCorePaperSketch(page);
-        await openRollSurface(page, clips(page).first());
-
-        await focusRoll(page);
+        await goInsideClip(page, clips(page).first());
+        await focusNotes(page);
         await page.keyboard.press('Space');
 
         await expect.poll(() => isRolling(page), { timeout: 10_000 }).toBe(true);
@@ -558,16 +521,20 @@ test.describe('W6-E2E §4 — keyboard (core)', () => {
         await openCorePaperSketch(page);
         expect(await visibleSurface(page)).toBe('arrangement');
 
-        // arrangement `E` → the selected MIDI clip's piano roll
-        await clips(page).first().click({ position: { x: 40, y: 34 } });
+        // `E` goes into the chosen clip. It is still the timeline: the notes are where the clip was.
+        const clip = clips(page).first();
+        await clip.click({ position: { x: 40, y: 34 } });
         await focusArrangement(page);
-        await page.keyboard.press('e');
-        await expect.poll(() => visibleSurface(page)).toBe('pianoroll');
+        const before = await fieldMetrics(page);
+        await goInsideClip(page, clip, () => page.keyboard.press('e'));
+        expect(await visibleSurface(page)).toBe('arrangement');
 
-        // `Q` → back out one level, then out again to the canvas
-        await focusRoll(page);
+        // `Q` goes out one level, to the very view one came from, and once more to the canvas.
+        await focusNotes(page);
         await page.keyboard.press('q');
-        await expect.poll(() => visibleSurface(page)).toBe('arrangement');
+        await expect(page.locator('.piano-roll')).toHaveCount(0);
+        await settleField(page);
+        expect(await fieldMetrics(page)).toEqual(before);
         await focusArrangement(page);
         await page.keyboard.press('q');
         await expect.poll(() => visibleSurface(page)).toBe('canvas');
@@ -641,27 +608,21 @@ test.describe('W6-E2E §6 — navigation (core)', () => {
         expect(Math.abs(after - before) * metrics.pxPerTick, 'the tick under the pointer stays put').toBeLessThanOrEqual(1);
     });
 
-    test('T22 — Wheel scrolls the piano roll', async ({ page }) => {
+    test('T22 — the wheel goes up and down the keys inside a clip, and changes no note', async ({ page }) => {
         await openCorePaperSketch(page);
-        await openInlineRoll(page, clips(page).first());
-        const roll = page.locator('.piano-roll--inline');
-        await page.locator('[data-surface-root="arrangement"] .piano-roll--inline').click({ position: { x: 200, y: 60 } });
-        await focusArrangement(page);
-
-        // Select every note in the clip, then scroll with a plain wheel.
-        await roll.click({ position: { x: 8, y: 8 } });
+        const inside = await goInsideClip(page, clips(page).first());
+        await focusNotes(page);
         await page.keyboard.press('Control+a');
-        const velocitiesBefore = (await notesOfClip(page, 't0.c0')).map((note) => note.vel ?? 96);
-        const scrollTop = () => page.evaluate(() => document.querySelector('.arrangement-scroll')!.scrollTop);
-        const beforeScroll = await scrollTop();
+        const before = await notesOfClip(page, 't0.c0');
+        const highest = () => page.locator('.piano-key').first().getAttribute('data-key').then(Number);
+        const from = await highest();
 
-        // Its box is as long as the song; the pointer goes on the part that is in view.
-        const box = (await roll.boundingBox())!;
-        await page.mouse.move(box.x + 400, box.y + box.height / 2);
-        await page.mouse.wheel(0, 240);
+        const at = await emptySquare(inside);
+        await page.mouse.move(at.x, at.y);
+        await page.mouse.wheel(0, -120);
 
-        await expect.poll(scrollTop).not.toBe(beforeScroll);
-        expect((await notesOfClip(page, 't0.c0')).map((note) => note.vel ?? 96)).toEqual(velocitiesBefore);
+        await expect.poll(highest).toBeGreaterThan(from);
+        expect(await notesOfClip(page, 't0.c0')).toEqual(before);
     });
 
     test('T23 — Follow-playhead disarms on touch', async ({ page }) => {
@@ -939,54 +900,31 @@ test.describe('W6-E2E §8 — feedback (core)', () => {
 });
 
 // ─────────────────────────────────────────────────────────────────────────────
-// §9 — the piano roll
+// §9 — inside a clip
 // ─────────────────────────────────────────────────────────────────────────────
 
-test.describe('W6-E2E §9 — piano roll (core)', () => {
-    test('T33 — Draw + overlap is one batch (BC-30 / BC-34)', async ({ page }) => {
+test.describe('W6-E2E §9 — inside a clip (core)', () => {
+    test('T33 — a note copied onto itself ends where its copy begins, in one step (BC-30 / BC-34)', async ({ page }) => {
         await openCorePaperSketch(page);
-        await openRollSurface(page, clips(page).first());
-        const roll = page.locator('[data-surface-root="pianoroll"]');
+        const inside = await goInsideClip(page, clips(page).first());
         const before = await notesOfClip(page, 't0.c0');
         const cursor = await historyLength(page);
+        const first = before[0]!;
+        const at = (await inside.locator(`.piano-roll-note[data-note-id="${first.id}"]`).boundingBox())!;
 
-        /*
-         * Widen first, through the roll's own zoom (HA-18's `− +` pair).
-         *
-         * This test draws at the MIDDLE of an existing note, and `snapTimeline`
-         * pulls to a note anchor within 18px. So the gesture only means "draw on
-         * top of a note" while the note is wider than ~36px — below that the
-         * midpoint is inside the start anchor's radius, the snapped tick lands on
-         * the note's own tick, and BC-30 correctly refuses an exact duplicate
-         * with zero verbs. It used to pass on a 4.8px note by aiming 6px in,
-         * which is PAST the note: the end anchor, not the middle. Now that the
-         * surface opens fitted (F4) that accident is gone, so the test asks for
-         * the width it actually needs instead of inheriting one.
-         */
-        const zoomIn = roll.getByRole('group', { name: 'Zoom the piano roll' }).getByRole('button', { name: 'Zoom the piano roll in' });
-        const target = roll.locator(`.piano-roll-note[data-note-id="${before[0]!.id}"]`);
-        for (let attempt = 0; attempt < 8 && ((await target.boundingBox())?.width ?? 0) < 40; attempt += 1) await zoomIn.click();
-        const box = (await target.boundingBox())!;
-        expect(box.width, 'the note is wide enough for its middle to be its middle').toBeGreaterThan(36);
-        await roll.locator('.piano-roll__field').first().dispatchEvent('dblclick', {
-            bubbles: true,
-            clientX: box.x + Math.max(6, box.width / 2),
-            clientY: box.y + box.height / 2,
-        });
+        // `Alt` copies, `Ctrl` is free of the grid.
+        await dragBy(page, { x: at.x + at.width / 2, y: at.y + at.height / 2 }, at.width / 2, 0, { modifiers: ['Alt', 'Control'] });
 
         await expect.poll(() => historyLength(page)).toBe(cursor + 1);
         const after = await notesOfClip(page, 't0.c0');
-        expect(after.length, 'the overlap resolves in the same batch that drew the note').toBeGreaterThan(before.length);
-        const survivor = after.find((note) => note.id === before[0]!.id);
-        expect(survivor, 'the existing note is kept, not duplicated or deleted').toBeTruthy();
         const drawn = after.filter((note) => !before.some((old) => old.id === note.id));
-        expect(drawn, 'one note is drawn').toHaveLength(1);
-        expect(drawn[0]!.tick, 'it is drawn inside the existing note').toBeGreaterThan(before[0]!.tick);
-        expect(drawn[0]!.tick).toBeLessThan(before[0]!.tick + before[0]!.durTick);
-        expect(survivor!.tick, 'the existing note keeps its onset').toBe(before[0]!.tick);
-        expect(survivor!.tick + survivor!.durTick, 'the existing note now ends where the new one starts').toBe(drawn[0]!.tick);
+        expect(drawn, 'there is one more note').toHaveLength(1);
+        expect(drawn[0]!.tick, 'it begins inside the first one').toBeGreaterThan(first.tick);
+        expect(drawn[0]!.tick).toBeLessThan(first.tick + first.durTick);
+        const kept = after.find((note) => note.id === first.id)!;
+        expect(kept.tick, 'the first one begins where it did').toBe(first.tick);
+        expect(kept.tick + kept.durTick, 'and ends where the copy starts').toBe(drawn[0]!.tick);
 
-        await focusRoll(page);
         await page.keyboard.press('Control+z');
         await expect.poll(async () => JSON.stringify(await notesOfClip(page, 't0.c0'))).toBe(JSON.stringify(before));
     });
@@ -1001,18 +939,17 @@ test.describe('W6-E2E §9 — piano roll (core)', () => {
          */
         await page.setViewportSize({ width: 1280, height: 2400 });
         await openCorePaperSketch(page);
-        await openRollSurface(page, clips(page).first());
-        const roll = page.locator('[data-surface-root="pianoroll"]');
-        await focusRoll(page);
+        const inside = await goInsideClip(page, clips(page).first());
+        await focusNotes(page);
         await page.keyboard.press('Control+a');
         const before = await notesOfClip(page, 't0.c0');
         const intervals = before.map((note) => note.pitch - before[0]!.pitch);
 
         // Drag the whole selection a full octave below the bottom of the pitch range, in rows of the roll.
         const lowest = [...before].sort((a, b) => a.pitch - b.pitch)[0]!;
-        const handle = roll.locator(`.piano-roll-note[data-note-id="${lowest.id}"]`);
+        const handle = inside.locator(`.piano-roll-note[data-note-id="${lowest.id}"]`);
         const box = (await handle.boundingBox())!;
-        const rowHeight = (await roll.locator('.piano-roll__row').first().boundingBox())!.height;
+        const rowHeight = (await inside.locator('.piano-roll__row').first().boundingBox())!.height;
         expect(rowHeight).toBeGreaterThan(0);
         const stroke = (lowest.pitch - PITCH_FLOOR + 12) * rowHeight;
         expect(box.y + box.height / 2 + stroke, 'the whole stroke stays on the page').toBeLessThan(page.viewportSize()!.height);
@@ -1031,8 +968,8 @@ test.describe('W6-E2E §9 — piano roll (core)', () => {
 
     test('T35 — Velocity / transpose reject wholly (BC-33 / BC-35)', async ({ page }) => {
         await openCorePaperSketch(page);
-        await openRollSurface(page, clips(page).first());
-        await focusRoll(page);
+        await goInsideClip(page, clips(page).first());
+        await focusNotes(page);
         await page.keyboard.press('Control+a');
 
         /*
@@ -1063,19 +1000,17 @@ test.describe('W6-E2E §9 — piano roll (core)', () => {
 
     test('T36 — Quantize (BC-37)', async ({ page }) => {
         await openCorePaperSketch(page);
-        await openRollSurface(page, clips(page).first());
-        const roll = page.locator('[data-surface-root="pianoroll"]');
+        const inside = await goInsideClip(page, clips(page).first());
 
-        // Turn the magnet off and draw a deliberately off-grid note.
-        await focusRoll(page);
+        // The magnet off, and a note drawn beside the grid.
+        await focusNotes(page);
         await page.keyboard.press('Alt+g');
-        await expect(roll.locator('[data-mark="snap"]')).toBeVisible();
-        const field = roll.locator('.piano-roll__field').first();
-        const box = (await field.boundingBox())!;
-        await field.dispatchEvent('dblclick', { bubbles: true, clientX: box.x + 137, clientY: box.y + 41 });
-        await expect.poll(async () => (await notesOfClip(page, 't0.c0')).length).toBeGreaterThan(0);
+        await expect(page.locator('.arrangement-corner [data-mark="snap"]')).toBeVisible();
+        const count = (await notesOfClip(page, 't0.c0')).length;
+        const at = await emptySquare(inside);
+        await page.mouse.dblclick(at.x, at.y);
+        await expect.poll(async () => (await notesOfClip(page, 't0.c0')).length).toBe(count + 1);
 
-        await focusRoll(page);
         await page.keyboard.press('Control+a');
         const before = await notesOfClip(page, 't0.c0');
         const cursor = await historyLength(page);
@@ -1084,7 +1019,7 @@ test.describe('W6-E2E §9 — piano roll (core)', () => {
         await expect.poll(() => historyLength(page)).toBe(cursor + 1);
         const after = await notesOfClip(page, 't0.c0');
         expect(after.length).toBe(before.length);
-        const grid = 240; // the roll's own quantize grid chip default
+        const grid = 240; // what notes are put on when the grid follows the zoom
         expect(after.every((note) => note.tick % grid === 0), 'every onset lands on the grid').toBe(true);
 
         await page.keyboard.press('Control+z');
@@ -1223,12 +1158,12 @@ test.describe('W6-E2E §1/§2 — teardown and transactions (core)', () => {
 // ─────────────────────────────────────────────────────────────────────────────
 // W6 extras — the redesign behaviours the orchestrator named that §11's table
 // does not number: the overlay pane, edge auto-scroll, the two view-state
-// handles, the inline roll, and the agent queue.
+// handles, inside a clip, and the agent queue.
 // ─────────────────────────────────────────────────────────────────────────────
 
 /*
- * Erase and Knife. On the timeline they are keys, on the piano roll buttons
- * too. Each obeys the §1 law: one gesture, one Ctrl+Z.
+ * Erase and Knife: the same keys for clips and for notes. Each obeys the §1
+ * law: one gesture, one Ctrl+Z.
  */
 test.describe('W6-E2E §3 — Erase and Knife (U11) (core)', () => {
     /** The timeline's tools are keys: X erases, K cuts, V is the hand again. */
@@ -1291,192 +1226,95 @@ test.describe('W6-E2E §3 — Erase and Knife (U11) (core)', () => {
 
     test('T47 — Erase deletes the note it is clicked on, in one undo', async ({ page }) => {
         await openCorePaperSketch(page);
-        await zoomIn(page, 4);
-        await openRollSurface(page, clips(page).first());
+        const inside = await goInsideClip(page, clips(page).first());
         const clipId = (await flatClips(page))[0]!.id!;
         const before = await documentJson(page);
         const count = (await notesOfClip(page, clipId)).length;
         const cursor = await historyLength(page);
 
-        await page.getByRole('group', { name: 'Tool — piano roll' }).getByRole('button', { name: 'Erase tool' }).click();
-        const note = page.locator('[data-surface-root="pianoroll"] .piano-roll-note[data-note-id]').first();
-        await note.click({ position: { x: 2, y: 2 } });
+        await focusNotes(page);
+        await page.keyboard.press('x');
+        await expect(inside).toHaveAttribute('data-tool', 'erase');
+        await inside.locator('.piano-roll-note[data-note-id]').first().click({ position: { x: 2, y: 2 } });
 
         await expect.poll(() => notesOfClip(page, clipId).then((notes) => notes.length)).toBe(count - 1);
         await expect.poll(() => historyLength(page)).toBe(cursor + 1);
 
-        await focusRoll(page);
         await page.keyboard.press('Control+z');
         await expect.poll(() => documentJson(page)).toBe(before);
     });
 
     test('T48 — Knife splits the note at the pointer, in one undo', async ({ page }) => {
         await openCorePaperSketch(page);
-        await zoomIn(page, 4);
-        await openRollSurface(page, clips(page).first());
+        const inside = await goInsideClip(page, clips(page).first());
         const clipId = (await flatClips(page))[0]!.id!;
         const before = await notesOfClip(page, clipId);
-        const count = before.length;
         const cursor = await historyLength(page);
 
-        await page.getByRole('group', { name: 'Tool — piano roll' }).getByRole('button', { name: 'Knife tool' }).click();
-        // Widen the note first: a cut needs somewhere to land that is not an
-        // edge, and the roll's own zoom is the affordance that makes it possible
-        // (HA-18).
-        const zoom = page.getByRole('group', { name: 'Zoom the piano roll' }).getByRole('button', { name: 'Zoom the piano roll in' });
-        await zoom.click();
-        await zoom.click();
-        const note = page.locator('[data-surface-root="pianoroll"] .piano-roll-note[data-note-id]').first();
-        const box = (await note.boundingBox())!;
-        // `Ctrl` suspends the snap, exactly as it does for every other gesture on
-        // these surfaces. Without it a note that is EXACTLY one grid unit long
-        // can only be cut on its own edges, and the roll says so rather than
-        // pretending — see the status line this same tool writes.
-        //
-        // Held on the KEYBOARD rather than passed as `mouse.click({ modifiers })`:
-        // the option sets the modifier on the synthesized click, but the tool
-        // presses on `pointerdown`, which arrives without it (verified in the
-        // browser — the cut is refused and the roll reports the grid).
+        await focusNotes(page);
+        await page.keyboard.press('k');
+        await expect(inside).toHaveAttribute('data-tool', 'knife');
+        const box = (await inside.locator('.piano-roll-note[data-note-id]').first().boundingBox())!;
+        // `Ctrl` is held on the keyboard: the tool cuts on the press, which a click's own `modifiers` do not reach.
         await page.keyboard.down('Control');
         await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
         await page.keyboard.up('Control');
 
-        await expect.poll(() => notesOfClip(page, clipId).then((notes) => notes.length)).toBe(count + 1);
+        await expect.poll(() => notesOfClip(page, clipId).then((notes) => notes.length)).toBe(before.length + 1);
         await expect.poll(() => historyLength(page)).toBe(cursor + 1);
 
-        await focusRoll(page);
         await page.keyboard.press('Control+z');
         await expect.poll(() => notesOfClip(page, clipId)).toEqual(before);
     });
 
-    /*
-     * F1 — the lane is a real second viewport, measured with real layout.
-     *
-     * The unit test pins that the two playheads mark the same TICK; only a
-     * browser can say whether the lane's scroller actually reaches the notes.
-     * Before this, the lane drew 3 264px of content inside a 1 184px box with
-     * `overflow: hidden` — 51 of 128 notes with no way to reach them.
-     */
-    test('T50 — the inline lane scrolls its own axis, and reaches every note', async ({ page }) => {
+    test('T50 — inside a clip every key it uses is in sight, and its notes stand on the song\'s own ruler', async ({ page }) => {
         await openCorePaperSketch(page);
         await zoomIn(page, 4);
-        await openInlineRoll(page, clips(page).first());
+        const inside = await goInsideClip(page, clips(page).first());
+        const clip = (await flatClips(page))[0]!;
 
-        const lane = await page.evaluate(() => {
-            const field = document.querySelector<HTMLElement>('.piano-roll--inline .piano-roll__field')!;
-            const content = document.querySelector<HTMLElement>('.piano-roll--inline .piano-roll__content')!;
-            return {
-                scrollWidth: field.scrollWidth,
-                clientWidth: field.clientWidth,
-                contentWidth: Math.round(Number.parseFloat(content.style.width)),
-                overflowX: getComputedStyle(field).overflowX,
-                barMarks: document.querySelectorAll('.piano-roll--inline .piano-roll__lane-ruler i').length,
-                notes: document.querySelectorAll('.piano-roll--inline .piano-roll-note[data-note-id]').length,
-            };
+        const hidden = await inside.evaluate((root) => {
+            const view = root.closest('.arrangement-scroll')!.getBoundingClientRect();
+            return [...root.querySelectorAll('.piano-roll-note[data-note-id]')].map((note) => note.getBoundingClientRect()).filter((note) => note.top < view.top || note.bottom > view.bottom).length;
         });
+        expect(hidden, 'no note is above or below what one sees').toBe(0);
 
-        // The scroller IS the content: nothing is clipped away with no way out.
-        // Within a pixel, because the closing bar line is 1px wide and sits ON
-        // the content's right edge; before the grid was clamped it overshot by
-        // 181px, a full bar of empty ruled space to scroll into.
-        expect(lane.overflowX).toBe('auto');
-        expect(Math.abs(lane.scrollWidth - lane.contentWidth)).toBeLessThanOrEqual(1);
-        expect(lane.scrollWidth).toBeGreaterThan(lane.clientWidth);
-        expect(lane.barMarks, 'the lane carries its own bar strip').toBeGreaterThan(1);
-
-        // And scrolling to the end really does bring the last note on screen.
-        await page.evaluate(() => {
-            const field = document.querySelector<HTMLElement>('.piano-roll--inline .piano-roll__field')!;
-            field.scrollLeft = field.scrollWidth;
-        });
-        await page.waitForTimeout(120);
-        const visible = await page.evaluate(() => {
-            const field = document.querySelector<HTMLElement>('.piano-roll--inline .piano-roll__field')!;
-            const box = field.getBoundingClientRect();
-            const notes = [...document.querySelectorAll<HTMLElement>('.piano-roll--inline .piano-roll-note[data-note-id]')];
-            const onScreen = notes.filter((note) => {
-                const rect = note.getBoundingClientRect();
-                return rect.right > box.left && rect.left < box.right;
-            });
-            const last = notes.at(-1)!.getBoundingClientRect();
-            return { onScreen: onScreen.length, lastVisible: last.right > box.left && last.left < box.right };
-        });
-        expect(visible.onScreen).toBeGreaterThan(0);
-        expect(visible.lastVisible, 'the end of the clip is reachable').toBe(true);
-    });
-
-    /*
-     * Two viewports are honest when they disagree about PIXELS and agree about
-     * TIME. Both axes below are read out of the DOM — the clip's own width for
-     * the Song, the lane strip's bar spacing for the lane — so nothing here
-     * trusts a number the app also computed for itself.
-     */
-    test('T51 — both playheads mark the same tick, on axes that differ', async ({ page }) => {
-        await openCorePaperSketch(page);
-        await zoomIn(page, 2);
-        await openInlineRoll(page, clips(page).first());
+        // One ruler, one playhead: a bar pressed there is where the playhead crosses the notes.
+        const metrics = await fieldMetrics(page);
         const ruler = page.locator('.arrangement-ruler-viewport');
         const rulerBox = (await ruler.boundingBox())!;
-
-        const axes = await page.evaluate(() => {
-            const marks = [...document.querySelectorAll<HTMLElement>('.piano-roll--inline .piano-roll__lane-ruler i')];
-            return {
-                markStride: Number(marks[1]!.textContent) - Number(marks[0]!.textContent),
-                markGap: Number.parseFloat(marks[1]!.style.left) - Number.parseFloat(marks[0]!.style.left),
-            };
-        });
-        // The Song's axis through the shipped helper — it matches the rendered
-        // clip by id, which matters here because the lane the roll is open in
-        // renders no clips at all.
-        const songMetrics = await fieldMetrics(page);
-        const songPxPerTick = songMetrics.pxPerTick;
-        const lanePxPerTick = axes.markGap / (axes.markStride * songMetrics.ticksPerBar);
-        // The premise: the axes really do differ, or this asserts nothing.
-        expect(lanePxPerTick / songPxPerTick).toBeGreaterThan(1.5);
-
-        const readTicks = () => page.evaluate(() => {
-            const px = (element: Element | null) => Number.parseFloat(/translate(?:X|3d)?\(([-\d.]+)px/.exec((element as HTMLElement | null)?.style.transform ?? '')?.[1] ?? 'NaN');
-            return {
-                song: px(document.querySelector('.arrangement-playhead')),
-                lane: px(document.querySelector('.piano-roll--inline .piano-roll__playhead')),
-            };
-        });
-
-        for (const bar of [0, 4, 9]) {
-            const metrics = await fieldMetrics(page);
-            await ruler.click({ position: { x: tickToX(metrics, bar * metrics.ticksPerBar) - rulerBox.x, y: rulerBox.height - 4 } });
-            await page.waitForTimeout(150);
-            const pixels = await readTicks();
-            expect(Number.isNaN(pixels.song), `bar ${bar}: the Song draws a playhead`).toBe(false);
-            expect(Number.isNaN(pixels.lane), `bar ${bar}: the lane draws its own`).toBe(false);
-            expect(pixels.lane / lanePxPerTick, `bar ${bar}: same tick, different pixels`)
-                .toBeCloseTo(pixels.song / songPxPerTick, 0);
-        }
+        const bar = clip.startTick + 2 * metrics.ticksPerBar;
+        await ruler.click({ position: { x: tickToX(metrics, bar) - rulerBox.x, y: rulerBox.height - 4 } });
+        await expect.poll(async () => Math.abs((await page.locator('.arrangement-playhead').boundingBox())!.x - tickToX(metrics, bar))).toBeLessThanOrEqual(8);
+        const box = (await inside.boundingBox())!;
+        expect(Math.abs(box.x - tickToX(metrics, clip.startTick)), 'the notes are on the axis of the song').toBeLessThanOrEqual(1);
+        expect(Math.abs(box.width - clip.lengthTick * metrics.pxPerTick)).toBeLessThanOrEqual(1);
     });
 
-    test('T49 — one tool strip at a time (HA-22)', async ({ page }) => {
+    test('T51 — out of a clip the song is as it was: the same stretch, the same height', async ({ page }) => {
         await openCorePaperSketch(page);
-        await zoomIn(page, 4);
-        /*
-         * The shell keeps every surface MOUNTED and hides the inactive ones
-         * (`hidden` + `inert` + `aria-hidden`), so "on screen" has to mean
-         * inside the surface that is showing — a `document.querySelectorAll`
-         * over the whole page counts chrome the player cannot see or reach.
-         */
-        const strips = () => page.evaluate(() => {
-            const shown = document.querySelector('[data-surface-root]:not([data-surface-root="canvas"]):not([hidden])');
-            return [...(shown?.querySelectorAll('[role="group"]') ?? [])]
-                .map((element) => element.getAttribute('aria-label') ?? '')
-                .filter((label) => label.startsWith('Tool'));
-        });
+        await zoomIn(page, 3);
+        await lowerTimeline(page);
+        const before = await fieldMetrics(page);
+        const dock = () => page.locator('.arrangement-surface').boundingBox().then((box) => Math.round(box!.height));
+        const height = await dock();
+        await goInsideClip(page, clips(page).first());
+        expect(await dock(), 'the notes get more room').toBeGreaterThan(height);
 
-        expect(await strips(), 'the timeline has its tools on keys').toEqual([]);
+        await page.keyboard.press('Escape');
+        await expect(page.locator('.piano-roll')).toHaveCount(0);
+        await expect.poll(dock).toBe(height);
+        await settleField(page);
+        expect(await fieldMetrics(page)).toEqual(before);
+        expect((await selectionOf(page)).clipIds, 'and the clip is the chosen one').toEqual([(await flatClips(page))[0]!.id]);
+    });
 
-        await openInlineRoll(page, clips(page).first());
-        expect(await strips(), 'the inline lane adds no strip').toEqual([]);
-
-        await openRollSurface(page, clips(page).first());
-        expect(await strips()).toEqual(['Tool — piano roll']);
+    test('T49 — the tools have no strip, inside a clip or out of it (HA-22)', async ({ page }) => {
+        await openCorePaperSketch(page);
+        const strips = () => page.locator('.arrangement-surface [role="group"][aria-label^="Tool"]').count();
+        expect(await strips()).toBe(0);
+        await goInsideClip(page, clips(page).first());
+        expect(await strips()).toBe(0);
     });
 });
 
@@ -1600,82 +1438,37 @@ test.describe('W6-E2E extras — redesign behaviours (core)', () => {
         }
     });
 
-    /**
-     * Draw, TRANSPOSE, then move. The order used to be load-bearing: a pointer
-     * gesture on a note inside the INLINE roll destroyed the note selection
-     * (finding F4, fixed by W6-T and asserted by `X5b` below), so only a freshly
-     * drawn note was still selected when the transpose arrived. It is kept as
-     * written — three edits, three undo steps, byte-identical restore.
-     */
-    test('X5 — the inline roll draws, transposes and moves, and Ctrl+Z reaches from inside it', async ({ page }) => {
+    test('X5 — inside a clip notes are drawn, transposed and moved, stay chosen, and Ctrl+Z reaches each step', async ({ page }) => {
         await openCorePaperSketch(page);
-        await openInlineRoll(page, clips(page).first());
-        const roll = page.locator('.piano-roll--inline');
+        const inside = await goInsideClip(page, clips(page).first());
         const cursor = await historyLength(page);
         const before = await notesOfClip(page, 't0.c0');
 
-        // DRAW. The new note is the selection the next step needs.
-        const field = roll.locator('.piano-roll__field').first();
-        const box = (await field.boundingBox())!;
-        await field.dispatchEvent('dblclick', { bubbles: true, clientX: box.x + 137, clientY: box.y + 9 });
+        // DRAW. The new note is the chosen one.
+        const at = await emptySquare(inside, 160);
+        await page.mouse.dblclick(at.x, at.y);
         await expect.poll(async () => (await notesOfClip(page, 't0.c0')).length).toBe(before.length + 1);
         const drawn = (await notesOfClip(page, 't0.c0')).find((note) => !before.some((item) => item.id === note.id))!;
-        expect((await selectionOf(page)).noteIds, 'drawing a note selects it').toEqual([drawn.id]);
+        const now = async () => (await notesOfClip(page, 't0.c0')).find((item) => item.id === drawn.id)!;
+        expect((await selectionOf(page)).noteIds, 'drawing a note chooses it').toEqual([drawn.id]);
 
-        // TRANSPOSE it with the roll's own binding set.
-        await focusRoll(page);
+        // TRANSPOSE it with the arrows.
+        await focusNotes(page);
         await page.keyboard.press('ArrowUp');
-        await expect.poll(async () => (await notesOfClip(page, 't0.c0')).find((item) => item.id === drawn.id)!.pitch).toBe(drawn.pitch + 1);
+        await expect.poll(async () => (await now()).pitch).toBe(drawn.pitch + 1);
 
-        // MOVE it with the pointer.
-        const note = roll.locator(`.piano-roll-note[data-note-id="${drawn.id}"]`);
-        const noteBox = (await note.boundingBox())!;
-        await dragBy(page, { x: noteBox.x + noteBox.width / 2, y: noteBox.y + noteBox.height / 2 }, 60, 0, { steps: 10 });
-        await expect.poll(async () => (await notesOfClip(page, 't0.c0')).find((item) => item.id === drawn.id)!.tick).not.toBe(drawn.tick);
+        // MOVE it by hand.
+        const box = (await inside.locator(`.piano-roll-note[data-note-id="${drawn.id}"]`).boundingBox())!;
+        await dragBy(page, { x: box.x + box.width / 2, y: box.y + box.height / 2 }, 60, 0, { steps: 10 });
+        await expect.poll(async () => (await now()).tick).not.toBe(drawn.tick);
+        expect((await selectionOf(page)).noteIds, 'a moved note stays chosen').toEqual([drawn.id]);
+        expect((await selectionOf(page)).timeRange, 'and nothing of the song is chosen instead').toBeNull();
 
-        // UNDO, three times, without ever leaving the roll.
+        // UNDO, three times, without leaving the clip.
         expect(await historyLength(page), 'draw, transpose and move are three steps').toBe(cursor + 3);
-        await focusRoll(page);
-        await page.keyboard.press('Control+z');
-        await page.keyboard.press('Control+z');
-        await page.keyboard.press('Control+z');
+        for (let step = 0; step < 3; step++) await page.keyboard.press('Control+z');
         await expect.poll(async () => JSON.stringify(await notesOfClip(page, 't0.c0'))).toBe(JSON.stringify(before));
-    });
-
-    /**
-     * Inside the INLINE roll, a pointer on a note leaves it selected — and with
-     * it every keyboard note action alive.
-     *
-     * The roll renders inside `.arrangement-lane`, and the lane's empty-ground
-     * gesture excluded `.arrangement-clip` but not the roll, so every press on a
-     * note ALSO started the arrangement's range-select: the roll wrote `noteIds`
-     * first and the lane overwrote the surface selection last (finding F4). The
-     * FULL roll surface was never affected, which was the tell. W6-T gave the
-     * lane's guard the roll as well, per §9's "the inline lane and the surface
-     * are the same component … it never gets a second interaction model". Pinned
-     * in `src/components/Arrangement/__tests__/inlineRollSelection.test.tsx`.
-     */
-    test('X5b — a pointer gesture on a note keeps it selected in the inline roll', async ({ page }) => {
-        await openCorePaperSketch(page);
-        await openInlineRoll(page, clips(page).first());
-        const roll = page.locator('.piano-roll--inline');
-        const before = await notesOfClip(page, 't0.c0');
-        const field = roll.locator('.piano-roll__field').first();
-        const box = (await field.boundingBox())!;
-        await field.dispatchEvent('dblclick', { bubbles: true, clientX: box.x + 137, clientY: box.y + 9 });
-        await expect.poll(async () => (await notesOfClip(page, 't0.c0')).length).toBe(before.length + 1);
-        const drawn = (await notesOfClip(page, 't0.c0')).find((note) => !before.some((item) => item.id === note.id))!;
-
-        await roll.locator(`.piano-roll-note[data-note-id="${drawn.id}"]`).click();
-        expect((await selectionOf(page)).noteIds, 'clicking a note selects it').toEqual([drawn.id]);
-        await focusRoll(page);
-        await page.keyboard.press('ArrowUp');
-        await expect.poll(async () => (await notesOfClip(page, 't0.c0')).find((item) => item.id === drawn.id)!.pitch).toBe(drawn.pitch + 1);
-
-        const noteBox = (await roll.locator(`.piano-roll-note[data-note-id="${drawn.id}"]`).boundingBox())!;
-        await dragBy(page, { x: noteBox.x + noteBox.width / 2, y: noteBox.y + noteBox.height / 2 }, 60, 0, { steps: 10 });
-        expect((await selectionOf(page)).noteIds, 'dragging a note leaves it selected').toEqual([drawn.id]);
-        expect((await selectionOf(page)).timeRange, 'and does not hand the selection to the lane').toBeNull();
+        await expect(inside).toBeVisible();
     });
 
     test('X6 — an agent edit that arrives mid-gesture queues, then lands as its own undo', async ({ page }) => {

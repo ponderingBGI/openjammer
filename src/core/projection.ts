@@ -18,11 +18,12 @@
  */
 
 import { KEYS_KIND, keysModes, newKeysMode, unkeptMode } from './keysModes';
-import { liveFaceOf, panelDraws, panelShows } from './liveFaces';
+import { faceInputs, onGenericFace } from './faceInputs';
+import { folded, liveFaceOf, panelShows } from './liveFaces';
 import { hiddenOutputCount } from './shownOutputs';
 import { hiddenInputCount } from './shownInputs';
 import { familyOf, generatorOf, JOB_OUTPUTS, shapeRatio } from './corePictures';
-import { isPluginParam, PLUGIN_OWN, pluginFaceParams } from './corePlugins';
+import { pluginFaceParams } from './corePlugins';
 import type { Connection, ConnectionType, GraphNode, NodeCategory, NodeDefinition, NodeType, PortDefinition, Position } from '../engine/types';
 import { KNOB_LIMIT, LONG_TABLE } from '../components/params/paramModel';
 import type { ParamDecl } from '../engine/manifest';
@@ -264,6 +265,8 @@ const KIND_NAMES: Readonly<Record<string, string>> = {
     'audio.out': 'Sound out',
     'keys.in': 'Keys',
     'audio.poly': 'Synth',
+    'colour.hsv': 'HSV',
+    'ctl.lfo': 'LFO',
     'midi.in': 'MIDI in',
     'picture.out': 'Picture out',
     'picture.file': 'Photo',
@@ -334,24 +337,24 @@ function outputsHeight(kind: Kind | undefined): number {
 }
 
 /**
- * About how tall the generic face draws a kind: the header, a row per port,
- * its parameters as the panel lays them out, the outputs, the padding. Only the page's own layout uses
- * it (`settle`), to keep cards it places from covering each other.
+ * About how tall the generic face draws a kind once it is opened, so it covers
+ * no other then either: the header, a row for each socket the face has no
+ * control for, its controls as the panel lays them out, the outputs, the
+ * padding. Only the page's own layout uses it (`settle`), to keep cards it
+ * places from covering each other.
  */
 function genericHeight(kind: Kind, wired: Iterable<string> = []): number {
-    // A fresh node hides the inputs its kind shows only once they are of use (`shownInputs.ts`); a wired one shows.
-    const hidden = hiddenInputCount(kind.id, wired, kind);
-    // What the live panel draws itself has no dial or row below it (`PANEL_INPUTS`).
-    const own = kind.in.filter((port) => !panelDraws(kind.id, port.name));
-    // The card as it is once opened, so it covers no other then either.
     // A plugin shows its first few parameters, the rest are in More (`pluginFaceParams`).
-    const face = kind.plugin ? pluginFaceParams(kind, [], {}) : null;
-    const onFace = (port: KindPort) => !face || (!PLUGIN_OWN.has(port.name) && (!isPluginParam(port) || face.has(port.name)));
-    const dials = own.filter((port) => isNumberInput(port) && onFace(port)).length;
-    const rows = own.filter((port) => isTextInput(port) || isColourInput(port) || isBytesInput(port)).length;
-    // Trigger buttons wrap, about four to a row of a 200 px card.
-    const triggers = Math.ceil(triggerInputs(kind).length / 4);
-    return 40 + 32 * Math.max(1, kind.in.length - hidden, kind.out.length - hiddenOutputCount(kind)) + paramsHeight(dials) + 36 * rows + 32 * triggers + outputsHeight(kind) + 24;
+    const params = kind.plugin ? pluginFaceParams(kind, [], {}) : null;
+    const drawn = faceInputs(kind, params);
+    // Of the others a fresh node hides those its kind shows only once they are of use (`shownInputs.ts`); a wired one shows.
+    const sockets = kind.in.length - drawn.size - hiddenInputCount(kind.id, wired, kind);
+    const face = kind.in.filter((port) => onGenericFace(kind, port, params));
+    const dials = (inFold: boolean) => paramsHeight(face.filter((port) => isNumberInput(port) && folded(kind.id, port.name) === inFold).length);
+    const triggers = face.filter((port) => port.flow === 'event').length;
+    const rows = face.filter((port) => !isNumberInput(port)).length - triggers;
+    // Trigger buttons wrap, about three to a row of a 200 px card.
+    return 40 + 32 * Math.max(1, sockets, kind.out.length - hiddenOutputCount(kind)) + dials(false) + dials(true) + 36 * rows + 32 * Math.ceil(triggers / 3) + outputsHeight(kind) + 24;
 }
 
 /**

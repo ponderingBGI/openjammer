@@ -4,7 +4,8 @@
  * a press puts it into the song. Nothing here is in it until then.
  *
  * With the transport held a phrase stands where the playhead does, its first
- * note first; while it rolls, where it was heard.
+ * note first; while it rolls, where it was heard. Inside a clip it goes into
+ * that clip either way.
  */
 
 import { create } from 'zustand';
@@ -33,6 +34,8 @@ export interface Phrase {
     startTick: number;
     /** Played along with the rolling song, so its place in time is meant. */
     along: boolean;
+    /** Played from inside a clip, with the playhead in it and at rest. */
+    inside?: boolean;
     startedAt: number;
     ticksPerMs: number;
     notes: InkNote[];
@@ -48,6 +51,7 @@ export interface Phrase {
 export interface InkPlace {
     tick: number;
     rolling: boolean;
+    inside?: boolean;
     ticksPerMs: number;
 }
 
@@ -79,7 +83,7 @@ const isDown = (phrase: Phrase): boolean => phrase.notes.some((note) => note.dow
 /** Whether a note at `at` goes on with `phrase`, or begins another. */
 function goesOn(phrase: Phrase, at: number, place: InkPlace): boolean {
     // One that was in the song is what redo puts back: what comes after undo is its own.
-    if (phrase.kept || phrase.made || phrase.wiped || phrase.along !== place.rolling || phrase.ticksPerMs !== place.ticksPerMs) return false;
+    if (phrase.kept || phrase.made || phrase.wiped || phrase.along !== place.rolling || phrase.inside !== place.inside || phrase.ticksPerMs !== place.ticksPerMs) return false;
     if (place.rolling) {
         if (Math.abs(phrase.startTick + ticksAt(phrase, at) - place.tick) > LOST_MS * place.ticksPerMs) return false;
     } else if (Math.round(place.tick) !== phrase.startTick) return false;
@@ -117,7 +121,7 @@ export const useInk = create<InkState>((set) => ({
             const note: InkNote = { tick: ticksAt(phrase, at), durTick: 1, pitch, vel, down: 'key' };
             return { looked, phrases: phrases.map((item) => (item === phrase ? { ...item, notes: [...item.notes, note] } : item)) };
         }
-        const fresh: Phrase = { id: ++lastId, node, startTick: Math.round(place.tick), along: place.rolling, startedAt: at, ticksPerMs: place.ticksPerMs, notes: [{ tick: 0, durTick: 1, pitch, vel, down: 'key' }] };
+        const fresh: Phrase = { id: ++lastId, node, startTick: Math.round(place.tick), along: place.rolling, inside: place.inside, startedAt: at, ticksPerMs: place.ticksPerMs, notes: [{ tick: 0, durTick: 1, pitch, vel, down: 'key' }] };
         return { looked, phrases: [...phrases, fresh].slice(-PHRASES_KEPT) };
     }),
     release: (node, pitch, at) => set((state) => {
@@ -190,7 +194,7 @@ function clipToJoin(clips: readonly ArrangementClip[], tick: number): Arrangemen
 }
 
 /**
- * What was played along goes into the clips it was played over, so that all
+ * What was played along, or inside a clip, goes into the clips it was played over, so that all
  * that was heard together stays, and into new ones of whole bars between them.
  * The rest becomes one clip from the playhead on. What a count-in at the
  * song's start let sound early is on its first beat.
@@ -201,7 +205,7 @@ function landings(phrase: Phrase, clips: readonly ArrangementClip[], ticksPerBar
         const end = from + note.tick + (note.down ? ticksAt(phrase, at) - note.tick : note.durTick);
         return { ...ended(note), tick, durTick: Math.max(1, end - tick) };
     });
-    if (!phrase.along) {
+    if (!phrase.along && !phrase.inside) {
         // Its place is only where the playhead stood: with no room there, it goes on after what is.
         let from = phrase.startTick;
         const size = Math.ceil(phraseTicks(phrase, at) / ticksPerBar) * ticksPerBar;
@@ -232,7 +236,7 @@ function landings(phrase: Phrase, clips: readonly ArrangementClip[], ticksPerBar
 export function phraseWindow(phrase: Phrase, track: Pick<ArrangementTrack, 'clips'> | undefined, ticksPerBar: number, at = phrase.startedAt): { from: number; to: number; notesAt: number } {
     const found = landings(phrase, track?.clips ?? [], ticksPerBar, at);
     const from = Math.min(...found.map((landing) => landing.from));
-    return { from, to: Math.max(...found.map((landing) => landing.to)), notesAt: phrase.along ? phrase.startTick : from };
+    return { from, to: Math.max(...found.map((landing) => landing.to)), notesAt: phrase.along || phrase.inside ? phrase.startTick : from };
 }
 
 /** The phrase in the song on `trackId`, one step of undo. */

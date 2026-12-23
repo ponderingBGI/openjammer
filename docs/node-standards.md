@@ -13,7 +13,10 @@ Put a kind's folder in `core/kinds/`, or in `kinds/` beside a patch, and the ask
 | a colour | a colour well |
 | bytes (a sample, a font) | a well to drop a file on |
 | a trigger | a button |
-| anything a wire feeds | no control: its name, where it comes from and its value |
+| a number a cable feeds | the same dial, moving with what the cable brings |
+| text, a colour or bytes a cable feeds | its name and what came |
+
+Each control has its input's socket beside it. An input with no control, such as notes or sound, has its socket at the top of the card.
 
 So good ports make a good card. Give each input a range, a unit and a default that sounds right, and name it in one plain word.
 

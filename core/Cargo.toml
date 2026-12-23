@@ -20,6 +20,13 @@ debug = "line-tables-only"
 opt-level = 2
 debug = false
 
+# Small crates that every test leans on: hashing, compiling a patch, running it.
+[profile.dev.package.oj-core]
+opt-level = 2
+
+[profile.dev.package.oj-web]
+opt-level = 2
+
 [profile.release]
 opt-level = 3
 lto = "thin"

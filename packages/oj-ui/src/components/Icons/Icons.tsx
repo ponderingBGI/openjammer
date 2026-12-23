@@ -209,6 +209,17 @@ export function IconAsk(props: IconProps) {
     );
 }
 
+/** Onto the grid: to the line. */
+export function IconOnGrid(props: IconProps) {
+    return (
+        <Icon {...props}>
+            <path d="M4 4v16" />
+            <path d="M20 12H9" />
+            <path d="M13 8l-4 4 4 4" />
+        </Icon>
+    );
+}
+
 /** Duplicate: a second one behind the first. */
 export function IconDuplicate(props: IconProps) {
     return (

@@ -123,10 +123,11 @@ fn an_edit_of_a_hundred_tracks_costs_about_one_compile_and_grows_with_the_patch_
     );
     // The check of the op compiles once, and the block after it runs that
     // program: with what else the edit does (stamping, planning the
-    // program, the block) it costs three or four compiles. When an op
-    // compiled three times it cost six or seven.
+    // program, the block) it costs three to four and a half compiles, built
+    // optimised as it is for the tests. An op that compiled three times
+    // would cost two more, so above six on a quiet machine.
     assert!(
-        per_compile < 5.0,
+        per_compile < 5.8,
         "an edit of {LARGE} tracks costs {per_compile:.1} compiles of the patch"
     );
     // Ten times the patch: linear work costs about ten times as much.

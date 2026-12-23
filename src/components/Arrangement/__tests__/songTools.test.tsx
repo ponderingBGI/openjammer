@@ -120,7 +120,7 @@ describe('Knife tool (K) on the Song', () => {
         const halves = after.filter((clip) => clip.startTick === 1_000 || clip.startTick === 1_240);
         expect(halves).toHaveLength(2);
         expect(halves.map((clip) => clip.lengthTick).sort((a, b) => a - b)).toEqual([240, 240]);
-        expect(useEditingContextStore.getState().viewports.arrangement.selection.clipIds).toHaveLength(2);
+        expect(useEditingContextStore.getState().viewports.arrangement.selection.clipIds).toEqual([halves.find((clip) => clip.startTick === 1_240)!.id!]);
         expect(useHistoryStore.getState().cursor).toBe(1);
 
         act(() => useArrangementStore.getState().undo());

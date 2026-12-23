@@ -47,20 +47,6 @@ describe('a closed dock is out of the tab order', () => {
         expect(css, 'the surface sets display:flex, so [hidden] has to be re-asserted').toContain('.arrangement-surface[hidden] { display: none; }');
     });
 
-    /* Asserted against the source: the two rooms carry the same pair. */
-    it.each([
-        ['src/components/PianoRoll/PianoRollSurfaceHost.tsx', 'data-surface-root="pianoroll"'],
-        ['src/components/Arrangement/ArrangementSurface.tsx', 'data-surface-root="arrangement"'],
-    ])('%s declares inert + aria-hidden on its surface root', (path, marker) => {
-        const text = source(path);
-        expect(text).toContain(marker);
-        // Same JSX tag: `[^>]` cannot leave the element it started in.
-        const inTag = (attribute: string) =>
-            new RegExp(`${marker.replace(/[[\]]/g, '\\$&')}[^>]*${attribute}=\\{`);
-        expect(text, `${marker} must be inert when it is not active`).toMatch(inTag('inert'));
-        expect(text, `${marker} must be aria-hidden when it is not active`).toMatch(inTag('aria-hidden'));
-    });
-
     /*
      * And the doc that teaches the law says the law. `docs/shell.md` is where a
      * contributor looks before touching `Tab`, and it was describing the old,

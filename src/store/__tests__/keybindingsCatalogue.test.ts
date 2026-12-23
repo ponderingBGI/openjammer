@@ -27,7 +27,7 @@ import { keybindingActions } from '../keybindingsStore';
 const SOURCES = [
     'src/App.tsx',
     'src/components/Arrangement/ArrangementSurface.tsx',
-    'src/components/PianoRoll/PianoRoll.tsx',
+    'src/components/PianoRoll/useNoteKeys.ts',
     'src/components/DevLog/DevLogPanel.tsx',
     'src/components/AudioHealth/AudioHealthPanel.tsx',
 ];
@@ -38,14 +38,8 @@ const SOURCES = [
  * it so the mapping stays auditable.
  */
 const GENERATED: Record<string, string[]> = {
-    // PianoRoll.tsx — `pianoroll.step.${key}` over the twelve keybed letters.
-    'pianoroll.step.<key>': ['a', 'w', 's', 'e', 'd', 'f', 't', 'g', 'y', 'h', 'u', 'j'].map(
-        (key) => `pianoroll.step.${key}`,
-    ),
-    // PianoRoll.tsx — `pianoroll.tool.${nextTool}` over the four tool letters.
-    'pianoroll.tool.<tool>': ['select', 'draw', 'erase', 'knife'].map(
-        (tool) => `pianoroll.tool.${tool}`,
-    ),
+    // useNoteKeys.ts — `pianoroll.step.${letter}` over the twelve letters of step entry.
+    'pianoroll.step.<letter>': [...'awsedftgyhuj'].map((letter) => `pianoroll.step.${letter}`),
     // App.tsx — `mode.${index + 1}` for the nine mode slots.
     'mode.<n>': Array.from({ length: 9 }, (_, index) => `mode.${index + 1}`),
 };
@@ -59,7 +53,8 @@ function read(relative: string): string {
  *   1. `actionId: 'x'`                       — a plain entry
  *   2. `[['x', …], ['y', …]] as const).map(` — a tuple-map whose FIRST element
  *      is the id (the shape every timeline entry group uses)
- *   3. `'x': { key: … }`                     — the piano roll's `canonical` map
+ *   3. `entry('x', …)` and `x: (edits) => …` — the keys inside a clip, which are
+ *      written without their `pianoroll.`
  */
 function idsIn(source: string): string[] {
     const found = new Set<string>();
@@ -67,8 +62,8 @@ function idsIn(source: string): string[] {
     for (const match of source.matchAll(/\[\s*'((?:arrangement|pianoroll)\.[a-zA-Z0-9.]+)'\s*,/g)) {
         found.add(match[1]!);
     }
-    for (const match of source.matchAll(/'((?:arrangement|pianoroll)\.[a-zA-Z0-9.]+)':\s*\{\s*key:/g)) {
-        found.add(match[1]!);
+    for (const match of source.matchAll(/(?:\bentry\('([a-zA-Z.]+)'|^\s*(\w+): \(edits\) =>)/gm)) {
+        found.add(`pianoroll.${match[1] ?? match[2]}`);
     }
     return [...found];
 }
