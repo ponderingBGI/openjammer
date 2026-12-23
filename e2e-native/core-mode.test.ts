@@ -1,7 +1,7 @@
 import { afterAll, describe, expect, test } from 'bun:test';
 import { copyFileSync, existsSync, readdirSync, readFileSync } from 'node:fs';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { skipWithoutOj } from '../src/core/__tests__/ojBinary';
 import { TauriWebDriver, waitForDriver } from './webdriver';
@@ -168,6 +168,9 @@ describe.skipIf(!enabled || process.platform !== 'linux' || skipWithoutOj())('th
                 OPENJAMMER_CORE_DEVICE: 'null',
                 // A new person: their own home, so Documents is theirs.
                 HOME: home,
+                // The compiler that builds the shipped kinds stays this computer's own: rustup
+                // looks for it in the home folder unless told.
+                RUSTUP_HOME: process.env.RUSTUP_HOME ?? join(homedir(), '.rustup'),
                 XDG_DATA_HOME: join(home, 'data'),
                 XDG_CONFIG_HOME: join(home, 'config'),
             },
