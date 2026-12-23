@@ -52,13 +52,6 @@ export const keybindingActions: KeybindingAction[] = [
     // New/import remain menu-driven until their destructive/file-picker flows have
     // real keymap consumers. Do not advertise shortcuts that silently do nothing.
     {
-        id: 'file.save',
-        label: 'Save Project',
-        category: 'File',
-        defaultBinding: { key: 's', ctrl: true },
-        scope: 'global',
-    },
-    {
         id: 'file.export',
         label: 'Export Song',
         category: 'File',

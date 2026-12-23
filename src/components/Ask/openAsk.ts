@@ -3,6 +3,8 @@ import type { Position } from '../../engine/types';
 export interface OpenAsk {
     /** Where on the canvas it is about: it opens there with a handful to add. With none it opens in the middle, empty. */
     at?: Position;
+    /** A place on the screen that lies over the dock: it opens just above the dock there, about what is chosen on it. */
+    over?: { x: number; y: number };
     /** What stands in it already. */
     words?: string;
     /** Show who does the asking, not the words. */

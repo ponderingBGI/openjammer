@@ -1,18 +1,19 @@
 /**
  * Hosted plugins on the core, as the interface uses them: a plugin node's own
- * editor, learning a control, its parameters beyond its ports ("more"), its
- * state saved, a restart after a crash, and scanning for plugins.
+ * editor, learning a control, its parameters beyond its ports ("more"), a
+ * restart after a crash, and scanning for plugins. What a plugin holds of its
+ * own (a preset, its samples) the engine keeps by itself.
  *
  * The engine is the truth (`core/README.md`, "Plugins"): every action here is
  * one request of the served patch, and what the page shows follows what the
  * engine then says to every client (`editor`, `learned`, `unlearned`,
  * `exposed`, `hidden`, `stopped`, `scanned`). The store keeps only what the
  * engine does not say back on its own: which nodes this page is learning for,
- * which may hold settings that were not saved, the parameters last listed,
- * the last scan, and the ports put on or taken off a face by hand.
+ * the parameters last listed, the last scan, and the ports put on or taken
+ * off a face by hand.
  *
  * Imports no session at run time (types only), so the always-loaded app (the
- * Bench, the ring of a card, Ctrl+S) can use it without the core's chunk.
+ * Bench, the ring of a card) can use it without the core's chunk.
  */
 
 import { toast } from 'sonner';
@@ -22,18 +23,11 @@ import { useAddons, type AddonsState } from './addons';
 import { useCoreLive } from './coreLiveStore';
 import { useCoreRuntime } from './coreRuntime';
 import { inWebCore } from './coreSwitch';
-import { splitRef, type Kind, type KindPort } from './protocol';
+import type { Kind, KindPort } from './protocol';
 
 interface CorePluginsState {
     /** Nodes whose next touched control in the editor gets a port (`learn`). */
     learning: Readonly<Record<string, boolean>>;
-    /**
-     * Nodes whose plugin may hold settings that are not saved: its editor was
-     * opened, or a control turned in it, since its state was last set. Only
-     * the plugin knows what its editor changed, so this errs on the side of
-     * saving.
-     */
-    unsaved: Readonly<Record<string, boolean>>;
     /** The parameters of each plugin node, as `params` last listed them. */
     params: Readonly<Record<string, readonly CoreParam[]>>;
     /** A scan running, and what the last one found. */
@@ -52,7 +46,7 @@ interface CorePluginsState {
     dropped: Readonly<Record<string, readonly string[]>>;
 }
 
-const EMPTY: CorePluginsState = { learning: {}, unsaved: {}, params: {}, scan: { running: false, result: null }, pinned: {}, dropped: {} };
+const EMPTY: CorePluginsState = { learning: {}, params: {}, scan: { running: false, result: null }, pinned: {}, dropped: {} };
 
 export const useCorePlugins = create<CorePluginsState>(() => EMPTY);
 
@@ -99,17 +93,10 @@ export function attachCorePlugins(session: CoreSession): () => void {
     };
     const offs = [
         useAddons.subscribe(look),
-        session.on('editor', (node, open) => {
-            if (open) set({ unsaved: { ...useCorePlugins.getState().unsaved, [node]: true } });
-        }),
-        session.on('edited', (node) => set({ unsaved: { ...useCorePlugins.getState().unsaved, [node]: true } })),
         session.on('op', (op) => {
-            const state = useCorePlugins.getState();
-            if (op.op === 'set' || op.op === 'unset') {
-                const [node, port] = splitRef(op.ref);
-                if (port === 'state') set({ unsaved: without(state.unsaved, node) });
-            } else if (op.op === 'del') {
-                set({ unsaved: without(state.unsaved, op.id), learning: without(state.learning, op.id), params: without(state.params, op.id), pinned: without(state.pinned, op.id), dropped: without(state.dropped, op.id) });
+            if (op.op === 'del') {
+                const state = useCorePlugins.getState();
+                set({ learning: without(state.learning, op.id), params: without(state.params, op.id), pinned: without(state.pinned, op.id), dropped: without(state.dropped, op.id) });
             }
         }),
         session.on('ports', (what, ref) => {
@@ -214,8 +201,8 @@ interface PluginSaveResult {
 }
 
 /**
- * Save the state of every plugin node that runs, before a project save:
- * Ctrl+S on the core. A plugin that is stopped or missing has nothing to
+ * Save the state of every plugin node that runs, before the project is
+ * exported: a copy made now holds what they hold now. A plugin that is stopped or missing has nothing to
  * give, and keeps the state it has. Resolves to what was saved and what
  * was not: a refusal, an answer that did not come in time, and every node
  * left when the connection ended are said as failed, so a save cut short
@@ -242,7 +229,6 @@ export async function savePluginStates(patience = SAVE_PATIENCE_MS): Promise<Plu
             failed.push({ node, why: `the engine did not answer in ${Math.ceil(patience / 1000)} s` });
         } else if (answer.ok) {
             saved.push(node);
-            useCorePlugins.setState({ unsaved: without(useCorePlugins.getState().unsaved, node) });
         } else if (answer.gone) {
             const why = 'the connection to the engine ended before it was saved';
             for (const left of nodes.slice(at)) failed.push({ node: left, why });

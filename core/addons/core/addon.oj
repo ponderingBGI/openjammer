@@ -10,6 +10,7 @@ kind  ctl.transport
 kind  audio.poly
 kind  audio.gain
 kind  audio.mix
+kind  note.mix
 kind  ctl.probe
 kind  ctl.print
 # Put on wires by the compiler.

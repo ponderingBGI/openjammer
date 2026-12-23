@@ -165,7 +165,7 @@ describe.skipIf(SKIP)('the library and the controls on a served patch', () => {
         expect(answer.reasons).toEqual([]);
         expect(text()).toContain('set m.name "Minilab3 MIDI"');
         expect(useHistoryStore.getState().cursor).toBe(before + 1);
-        const id = useGraphStore.getState().addNode('effect', { x: 0, y: 0 });
+        const id = (await binding.addKind('audio.distortion', { x: 0, y: 0 }))!;
         await binding.idle();
         useGraphStore.getState().addConnection('m', 'k1', id, 'level');
         await binding.idle();

@@ -2,7 +2,8 @@
 
 import { describe, expect, it } from 'vitest';
 import shipped from '../../../core/__tests__/fixtures/kinds.json';
-import { docFromLines, type Kind } from '../../../core/protocol';
+import workflows from '../../../core/__tests__/fixtures/comfyKinds.json';
+import { docFromLines, type CoreDoc, type Kind } from '../../../core/protocol';
 import type { CoreModel } from '../../../core/projection';
 import { planEdit, printKinds, printPatch, type EditPlace, type PlannedEdit } from '../patchText';
 
@@ -19,6 +20,7 @@ const planned = (...args: Parameters<typeof plan>): PlannedEdit => {
     if ('refused' in made) throw new Error(made.refused);
     return made;
 };
+const docLines = (doc: CoreDoc) => [...[...doc.nodes].map(([id, node]) => `node ${id} ${node.kind}`), ...[...doc.wires].map(([to, from]) => `wire ${from} -> ${to}`)];
 const ops = (made: PlannedEdit) => made.lines.filter((line) => !line.startsWith('layout '));
 const placeOf = (made: PlannedEdit, id: string) => {
     const found = made.lines.map((line) => new RegExp(`^layout node ${id} place x=(-?\\d+) y=(-?\\d+)$`).exec(line)).find(Boolean)!;
@@ -46,7 +48,16 @@ describe('what an agent reads', () => {
         expect(choices('audio.voice', 'family')[0]).toBe('0 Keys');
         // One name for each number the engine takes.
         expect(choices('audio.voice', 'family')).toHaveLength(span('audio.voice', 'family'));
-        expect(choices('audio.filter', 'mode')).toHaveLength(span('audio.filter', 'mode'));
+        for (const [kind, port] of [['audio.filter', 'mode'], ['note.arp', 'order'], ['ctl.cycle', 'shape']] as const) expect(choices(kind, port), kind).toHaveLength(span(kind, port));
+    });
+
+    it('says whose a ComfyUI workflow is, what its choices are, and when it cannot run', () => {
+        const lines = printKinds(new Map((workflows as unknown as Kind[]).map((kind) => [kind.id, kind]))).split('\n');
+        const line = (id: string) => lines.find((one) => one.startsWith(`${id} `))!;
+        expect(line('comfy.snow-fox')).toMatch(/"Snow fox", a workflow of their own in ComfyUI$/);
+        expect(line('comfy.portrait')).toMatch(/cannot run, their ComfyUI lacks dreamshaper_8\.safetensors$/);
+        expect(line('comfy.video-stitch')).toContain('direction:text[one of right, down, left, up]');
+        expect(line('comfy.video-stitch')).toContain('a blueprint');
     });
 });
 
@@ -60,8 +71,39 @@ describe('an edit an agent writes', () => {
 
     it('gives a new node another name when its own is taken or on its way, and follows it through', () => {
         const made = planned('node osc audio.saw\nwire osc.audio -> out.audio\nset osc.freq 110', { claimed: ['osc2'] });
-        expect(ops(made)).toEqual(['node osc3 audio.saw', 'unwire out.audio', 'wire osc3.audio -> out.audio', 'set osc3.freq 110']);
-        expect(made.renamed).toEqual(['osc -> osc3']);
+        expect(ops(made)).toEqual(['node osc3 audio.saw', 'unwire out.audio', 'node mix audio.mix', 'wire osc.audio -> mix.a', 'wire osc3.audio -> mix.b', 'wire mix.audio -> out.audio', 'set osc3.freq 110']);
+        expect(made.renamed).toEqual(new Map([['osc', 'osc3']]));
+    });
+
+    it('adds a sound to those that are there, tells each wire of its own, and pulls out one of them or all', () => {
+        const patch = docLines(planned('node saw audio.saw\nwire saw.audio -> out.audio\nnode bell audio.pluck\nwire bell.audio -> out.audio').after);
+        const wires = (after: CoreDoc) => printPatch({ patch: after }).split('\n').filter((line) => line.startsWith('wire '));
+        expect(wires(docFromLines(patch))).toEqual(['wire osc.audio -> out.audio', 'wire saw.audio -> out.audio', 'wire bell.audio -> out.audio']);
+        expect(printPatch({ patch: docFromLines(patch) })).not.toContain('mix');
+
+        const pulled = planned('unwire saw.audio -> out.audio', { patch });
+        expect(wires(pulled.after)).toEqual(['wire osc.audio -> out.audio', 'wire bell.audio -> out.audio']);
+        expect(pulled.touched).toEqual(['out']);
+        const none = planned('unwire out.audio\nwire bell.audio -> out.audio', { patch }).after;
+        expect([...none.wires]).toEqual([['out.audio', 'bell.audio']]);
+        expect(none.nodes.size).toBe(4);
+        expect(wires(planned('del osc', { patch }).after)).toHaveLength(2);
+    });
+
+    it('puts an effect in the place of the sound it hears, unless the edit keeps that sound too', () => {
+        const echo = 'node echo audio.delay\nwire osc.audio -> echo.audio\nwire echo.audio -> out.audio';
+        expect(printPatch({ patch: planned(echo).after })).not.toContain('wire osc.audio -> out.audio');
+        for (const both of [`${echo}\nwire osc.audio -> out.audio`, `wire osc.audio -> out.audio\n${echo}`]) {
+            const told = printPatch({ patch: planned(both).after });
+            expect(told).toContain('wire osc.audio -> out.audio');
+            expect(told).toContain('wire echo.audio -> out.audio');
+        }
+    });
+
+    it('gives a mixer the agent wrote itself no place and no name: it is two wires', () => {
+        const made = planned('node saw audio.saw\nnode m audio.mix\nunwire out.audio\nwire osc.audio -> m.a\nwire saw.audio -> m.b\nwire m.audio -> out.audio');
+        expect(made.added).toEqual(['saw']);
+        expect(made.lines.some((line) => line.startsWith('layout node m '))).toBe(false);
     });
 
     it('names a stored file whole again', () => {
@@ -98,7 +140,37 @@ describe('an edit an agent writes', () => {
     });
 });
 
+describe('what the timeline keeps backstage', () => {
+    const PLAYED = [
+        'node keys keys.in', 'node synth audio.voice', 'node out audio.out', 'node clock ctl.transport', 'node t1 timeline.track', 'node p audio.pan', 'node g audio.gain',
+        'wire keys.notes -> t1.input', 'wire clock.beat -> t1.clock', 'wire t1.notes -> synth.notes',
+        'wire synth.audio -> p.audio', 'wire t1.pan -> p.pan', 'wire p.audio -> g.audio', 'wire t1.gain -> g.gain', 'wire g.audio -> out.audio',
+    ];
+
+    it('is not told, only the wires the person sees', () => {
+        expect(printPatch(model(PLAYED)).split('\n')).toEqual([
+            'node keys keys.in', 'node synth audio.voice', 'node out audio.out', 'wire keys.notes -> synth.notes', 'wire synth.audio -> out.audio',
+        ]);
+    });
+
+    it('stays between what is wired: an effect goes after the track\'s mix, another keyboard before the track', () => {
+        expect(ops(planned('node echo audio.delay\nwire synth.audio -> echo.audio\nwire echo.audio -> out.audio', { patch: PLAYED }))).toEqual([
+            'node echo audio.delay', 'wire g.audio -> echo.audio', 'unwire out.audio', 'wire echo.audio -> out.audio',
+        ]);
+        expect(ops(planned('node pads midi.in\nwire pads.notes -> synth.notes', { patch: PLAYED }))).toEqual(['node pads midi.in', 'unwire t1.input', 'node mix note.mix', 'wire keys.notes -> mix.a', 'wire pads.notes -> mix.b', 'wire mix.notes -> t1.input']);
+        expect(ops(planned('unwire synth.notes', { patch: PLAYED }))).toEqual(['unwire t1.input']);
+    });
+});
+
 describe('where new nodes go', () => {
+    it('a node that grew with its kind pushes away what it would lie on', () => {
+        const places = { osc: { x: 0, y: 0 }, out: { x: 600, y: 0 }, under: { x: 0, y: 170 } } as Record<string, { x: number; y: number }>;
+        const made = planEdit(model([...PATCH, 'node under audio.out']), new Set(), 'kind osc audio.drums', { placeOf: (id) => places[id], sizeOf: () => ({ width: 200, height: 150 }) });
+        if ('refused' in made) throw new Error(made.refused);
+        expect(placeOf(made, 'under').y).toBeGreaterThan(170);
+        expect(placeOf(made, 'out')).toEqual({ x: 600, y: 0 });
+    });
+
     it('right of what feeds them, covering nothing', () => {
         const made = planned('node lp audio.lowpass\nwire osc.audio -> lp.audio');
         expect(placeOf(made, 'lp').x).toBeGreaterThan(100);
@@ -152,6 +224,23 @@ describe('where new nodes go', () => {
         for (const [i, spot] of spots.slice(1).entries()) expect(spot.x).toBeGreaterThan(spots[i]!.x);
         expect(new Set(spots.map(({ y }) => y)).size).toBe(1);
         for (const { x, y } of spots) expect(x > kept.x + kept.width || y > kept.y + kept.height || y + 60 < kept.y).toBe(true);
+    });
+
+    it('all of them anew when the canvas is tidied: each from left to right, apart, what hears nothing below', () => {
+        const patch = ['node out audio.out', 'node low audio.lowpass', 'node osc audio.sine', 'node lone audio.sine', 'node b audio.sine', 'node b2 audio.lowpass', 'wire osc.audio -> low.audio', 'wire low.audio -> out.audio', 'wire b.audio -> b2.audio'];
+        const messy: Record<string, { x: number; y: number }> = { out: { x: 10, y: 20 }, low: { x: 400, y: 30 }, osc: { x: 380, y: 60 }, lone: { x: 30, y: 25 }, b: { x: 500, y: 300 }, b2: { x: 480, y: 310 } };
+        const size = { width: 200, height: 150 };
+        const made = planEdit(model(patch), new Set(), 'tidy', { placeOf: (id) => messy[id], sizeOf: () => size });
+        if ('refused' in made) throw new Error(made.refused);
+        expect(ops(made)).toEqual([]);
+        expect(made.lines).toHaveLength(6);
+        const at = Object.fromEntries(Object.keys(messy).map((id) => [id, placeOf(made, id)]));
+        expect([at.osc, at.low!.y, at.out!.y]).toEqual([{ x: 10, y: 20 }, 20, 20]);
+        expect(at.low!.x).toBeGreaterThan(at.osc!.x + size.width);
+        expect(at.out!.x).toBeGreaterThan(at.low!.x + size.width);
+        expect(at.b!.y).toBeGreaterThan(at.osc!.y + size.height);
+        expect(at.b2!.x).toBeGreaterThan(at.b!.x + size.width);
+        expect(at.lone!.y).toBeGreaterThan(at.b!.y + size.height);
     });
 
     it('where the person pointed, when it is wired to nothing there', () => {

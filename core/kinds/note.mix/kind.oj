@@ -1,0 +1,4 @@
+kind note.mix
+in  a     event note
+in  b     event note
+out notes event note

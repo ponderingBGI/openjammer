@@ -1,0 +1,8 @@
+kind ctl.cycle
+in  beats    value default=4 min=0.0625 max=64 unit=beats
+in  low      value default=0
+in  high     value default=1
+in  shape    value default=0 min=0 max=3
+in  position value unit=beats from=ctl.transport.position
+in  bpm      value default=120 min=10 max=999 unit=BPM from=ctl.transport.bpm
+out value    value

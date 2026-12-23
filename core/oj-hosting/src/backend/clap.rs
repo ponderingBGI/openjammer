@@ -49,7 +49,7 @@ use std::sync::Arc;
 
 use clack_host::prelude::*;
 
-use super::{EditorBackend, HostedBackend, HostedEvent, MainThreadWaits, ParamGesture};
+use super::{EditorBackend, HostedBackend, HostedEvent, MainSide, MainThreadWaits, ParamGesture};
 use crate::descriptor::{
     HostedAudioPort, HostedParam, HostedPortConfig, PluginDescriptor, PluginFormat, PortCounts,
 };
@@ -69,6 +69,10 @@ struct HostSignals {
     tail_changed: AtomicBool,
     /// The plugin said its floating editor window was closed.
     gui_closed: AtomicBool,
+    /// The plugin said its state changed, beyond its parameters' events.
+    state_changed: AtomicBool,
+    /// The plugin said its parameters have new values, and not which.
+    values_changed: AtomicBool,
     /// The descriptors and timers the plugin asked its host's main loop to
     /// wait on. Only the main thread touches them; the lock is never
     /// contended.
@@ -121,12 +125,23 @@ impl clack_extensions::params::HostParamsImplShared for OjShared {
 impl clack_extensions::params::HostParamsImplMainThread for OjMainThread {
     fn rescan(&self, flags: clack_extensions::params::ParamRescanFlags) {
         self.0.param_rescan.fetch_or(flags.bits(), Ordering::AcqRel);
+        if flags.contains(clack_extensions::params::ParamRescanFlags::VALUES) {
+            // A preset: the plugin set its own parameters, with no event.
+            self.0.values_changed.store(true, Ordering::Release);
+            self.0.state_changed.store(true, Ordering::Release);
+        }
     }
     fn clear(
         &self,
         _param_id: clack_host::utils::ClapId,
         _flags: clack_extensions::params::ParamClearFlags,
     ) {
+    }
+}
+
+impl clack_extensions::state::HostStateImpl for OjMainThread {
+    fn mark_dirty(&self) {
+        self.0.state_changed.store(true, Ordering::Release);
     }
 }
 
@@ -272,6 +287,7 @@ impl HostHandlers for OjClapHost {
         builder.register::<clack_extensions::note_ports::HostNotePorts>();
         builder.register::<clack_extensions::tail::HostTail>();
         builder.register::<clack_extensions::gui::HostGui>();
+        builder.register::<clack_extensions::state::HostState>();
         builder.register::<clack_extensions::timer::HostTimer>();
         #[cfg(unix)]
         builder.register::<clack_extensions::posix_fd::HostPosixFd>();
@@ -622,6 +638,17 @@ fn open_from_entry(
         .iter()
         .filter_map(|p| clack_host::utils::ClapId::from_raw(p.id))
         .collect();
+    // Only the main thread touches what is in here, as `ClapBackend`'s own
+    // `unsafe impl Send` says; the `Arc` is for the count.
+    #[allow(clippy::arc_with_non_send_sync)]
+    let instance = Arc::new(MainThread {
+        instance: std::cell::RefCell::new(Some(instance)),
+        signals: Arc::clone(&signals),
+        editor: std::cell::Cell::new(false),
+        param_ids: param_ids.clone(),
+        last: std::cell::RefCell::default(),
+    });
+    instance.last.replace(instance.values_now());
     Ok(Box::new(ClapBackend {
         processor: None,
         stopped: None,
@@ -629,7 +656,7 @@ fn open_from_entry(
         // the `unsafe impl Send` contract). `RefCell` because `save_state(&self)`
         // needs `&mut` for `plugin_handle()`; `Option` so `deactivate` can release
         // it. Touched only on the control thread.
-        instance: std::cell::RefCell::new(Some(instance)),
+        instance,
         in_ports: AudioPorts::with_capacity(channels, in_layout.len()),
         out_ports: AudioPorts::with_capacity(channels, out_layout.len()),
         in_scratch: vec![vec![0.0f32; max_block]; channels],
@@ -654,7 +681,6 @@ fn open_from_entry(
         sends_clap_notes,
         in_layout,
         out_layout,
-        editor: false,
     }))
 }
 
@@ -673,7 +699,10 @@ struct ClapBackend {
     /// save/restore pre-publish, and drop via the swap reclaim) — never during the
     /// audio-thread `process`. This is what makes the struct `!Send`; see the
     /// `unsafe impl Send` below.
-    instance: std::cell::RefCell<Option<PluginInstance<OjClapHost>>>,
+    ///
+    /// Shared with the [`MainSide`] this backend hands out, which is used
+    /// while another thread runs blocks through this struct.
+    instance: Arc<MainThread>,
     /// Pre-sized input/output port wrappers (reused every block).
     in_ports: AudioPorts,
     out_ports: AudioPorts,
@@ -697,8 +726,223 @@ struct ClapBackend {
     sends_clap_notes: bool,
     in_layout: Vec<usize>,
     out_layout: Vec<usize>,
+}
+
+/// A plugin's main-thread half: used and let go of on the main thread only.
+struct MainThread {
+    instance: std::cell::RefCell<Option<PluginInstance<OjClapHost>>>,
+    signals: Arc<HostSignals>,
     /// The plugin's editor is open in a floating window.
-    editor: bool,
+    editor: std::cell::Cell<bool>,
+    param_ids: Vec<clack_host::utils::ClapId>,
+    /// Each parameter's value when they were last looked at: what a rescan
+    /// of the values is compared with.
+    last: std::cell::RefCell<Vec<Option<f64>>>,
+}
+
+impl MainThread {
+    fn borrow_mut(&self) -> std::cell::RefMut<'_, Option<PluginInstance<OjClapHost>>> {
+        self.instance.borrow_mut()
+    }
+
+    /// Run the callback the plugin asked for, if it did.
+    fn callback(&self) {
+        if self.signals.callback.swap(false, Ordering::AcqRel) {
+            if let Some(instance) = self.borrow_mut().as_mut() {
+                // CLAP [main-thread]: callbacks requested from arbitrary/plugin
+                // threads are serviced only from an explicit off-RT bridge call.
+                instance.call_on_main_thread_callback();
+            }
+        }
+    }
+
+    /// The plugin's state, by the `[main-thread]` save of CLAP's state
+    /// extension, which a plugin allows while its blocks run. Empty when it
+    /// has none to give.
+    fn state(&self) -> Result<Vec<u8>, String> {
+        use clack_extensions::state::PluginState;
+        let mut guard = self.borrow_mut();
+        let Some(inst) = guard.as_mut() else {
+            return Ok(Vec::new());
+        };
+        let Some(state) = inst.plugin_shared_handle().get_extension::<PluginState>() else {
+            return Ok(Vec::new());
+        };
+        let mut buf = Vec::new();
+        match state.save(&inst.plugin_handle(), &mut buf) {
+            Ok(()) => Ok(buf),
+            Err(_) => Err("the plugin could not say its state".to_string()),
+        }
+    }
+
+    /// The value the plugin has now for each of its parameters.
+    fn values_now(&self) -> Vec<Option<f64>> {
+        use clack_extensions::params::PluginParams;
+        let mut guard = self.borrow_mut();
+        let Some(inst) = guard.as_mut() else {
+            return Vec::new();
+        };
+        let Some(params) = inst.plugin_shared_handle().get_extension::<PluginParams>() else {
+            return Vec::new();
+        };
+        let handle = inst.plugin_handle();
+        self.param_ids
+            .iter()
+            .map(|id| params.get_value(&handle, *id))
+            .collect()
+    }
+}
+
+impl MainSide for Arc<MainThread> {
+    fn editor_open(&self, title: &str) -> Result<(), String> {
+        use clack_extensions::gui::{GuiApiType, GuiConfiguration, PluginGui};
+        // A close the plugin said that the main loop has not acted on yet
+        // is acted on now, so that it cannot destroy the editor this
+        // request shows: it is made again below.
+        if self.editor.get() && self.signals.gui_closed.swap(false, Ordering::AcqRel) {
+            self.editor_close();
+        }
+        if self.editor.get() {
+            // Open already: shown again, which brings a floating window
+            // forward where the plugin and the window system let it.
+            let mut guard = self.borrow_mut();
+            let instance = guard.as_mut().ok_or("the plugin is closed")?;
+            if let Some(gui) = instance.plugin_shared_handle().get_extension::<PluginGui>() {
+                let handle = instance.plugin_handle();
+                gui.show(&handle)
+                    .map_err(|e| format!("the plugin could not show its editor: {e:?}"))?;
+            }
+            return Ok(());
+        }
+        self.callback();
+        let mut guard = self.borrow_mut();
+        let instance = guard.as_mut().ok_or("the plugin is closed")?;
+        let gui = instance
+            .plugin_shared_handle()
+            .get_extension::<PluginGui>()
+            .ok_or("the plugin has no editor")?;
+        let api = GuiApiType::default_for_current_platform()
+            .ok_or("this platform has no window system a plugin editor can use")?;
+        let floating = GuiConfiguration {
+            api_type: api,
+            is_floating: true,
+        };
+        let handle = instance.plugin_handle();
+        // CLAP [main-thread]: floating first; embedding comes later.
+        if !gui.is_api_supported(&handle, floating) {
+            return Err(format!(
+                "the plugin's editor does not float on {}",
+                api.0.to_string_lossy()
+            ));
+        }
+        // A close the plugin says from here on is for this editor.
+        self.signals.gui_closed.store(false, Ordering::Release);
+        gui.create(&handle, floating)
+            .map_err(|e| format!("the plugin could not make its editor: {e:?}"))?;
+        if let Ok(title) = std::ffi::CString::new(title) {
+            gui.suggest_title(&handle, &title);
+        }
+        if let Err(e) = gui.show(&handle) {
+            gui.destroy(&handle);
+            return Err(format!("the plugin could not show its editor: {e:?}"));
+        }
+        self.editor.set(true);
+        Ok(())
+    }
+
+    fn editor_close(&self) {
+        use clack_extensions::gui::PluginGui;
+        if !self.editor.take() {
+            return;
+        }
+        let mut guard = self.borrow_mut();
+        let Some(instance) = guard.as_mut() else {
+            return;
+        };
+        if let Some(gui) = instance.plugin_shared_handle().get_extension::<PluginGui>() {
+            // CLAP [main-thread]
+            gui.destroy(&instance.plugin_handle());
+        }
+    }
+
+    fn editor_was_closed(&self) -> bool {
+        if self.signals.gui_closed.swap(false, Ordering::AcqRel) && self.editor.get() {
+            self.editor_close();
+            return true;
+        }
+        false
+    }
+
+    fn waits(&self) -> MainThreadWaits {
+        let waits = self.signals.waits();
+        (waits.fds.clone(), waits.timers.clone())
+    }
+
+    #[cfg(not(unix))]
+    fn on_fd(&self, _fd: i32, _flags: u32) {}
+
+    #[cfg(unix)]
+    fn on_fd(&self, fd: i32, flags: u32) {
+        use clack_extensions::posix_fd::{FdFlags, PluginPosixFd};
+        let mut guard = self.borrow_mut();
+        let Some(instance) = guard.as_mut() else {
+            return;
+        };
+        if let Some(ext) = instance
+            .plugin_shared_handle()
+            .get_extension::<PluginPosixFd>()
+        {
+            // CLAP [main-thread]
+            ext.on_fd(
+                &instance.plugin_handle(),
+                fd,
+                FdFlags::from_bits_truncate(flags),
+            );
+        }
+    }
+
+    fn on_timer(&self, id: u32) {
+        use clack_extensions::timer::{PluginTimer, TimerId};
+        let mut guard = self.borrow_mut();
+        let Some(instance) = guard.as_mut() else {
+            return;
+        };
+        if let Some(ext) = instance
+            .plugin_shared_handle()
+            .get_extension::<PluginTimer>()
+        {
+            // CLAP [main-thread]
+            ext.on_timer(&instance.plugin_handle(), TimerId(id));
+        }
+    }
+
+    fn take_state_changed(&self) -> bool {
+        self.signals.state_changed.swap(false, Ordering::AcqRel)
+    }
+
+    fn take_values_changed(&self) -> bool {
+        self.signals.values_changed.swap(false, Ordering::AcqRel)
+    }
+
+    fn values(&self) -> Vec<(u32, f64, bool)> {
+        let was = self.last.replace(self.values_now());
+        let last = self.last.borrow();
+        (self.param_ids.iter().zip(last.iter()).enumerate())
+            .filter_map(|(k, (id, now))| {
+                let now = (*now)?;
+                Some((id.get(), now, was.get(k) != Some(&Some(now))))
+            })
+            .collect()
+    }
+
+    fn idle(&self) -> bool {
+        self.callback();
+        self.signals.flush.swap(false, Ordering::AcqRel)
+    }
+
+    fn save_state(&self) -> Result<Vec<u8>, String> {
+        self.state()
+    }
 }
 
 fn port_layout(desc: &PluginDescriptor, input: bool) -> Vec<usize> {
@@ -1149,130 +1393,12 @@ impl HostedBackend for ClapBackend {
         into.extend(self.pending_gestures.drain(..n));
     }
 
-    fn editor_open(&mut self, title: &str) -> Result<(), String> {
-        use clack_extensions::gui::{GuiApiType, GuiConfiguration, PluginGui};
-        // A close the plugin said that the main loop has not acted on yet
-        // is acted on now, so that it cannot destroy the editor this
-        // request shows: it is made again below.
-        if self.editor && self.signals.gui_closed.swap(false, Ordering::AcqRel) {
-            self.editor_close();
-        }
-        if self.editor {
-            // Open already: shown again, which brings a floating window
-            // forward where the plugin and the window system let it.
-            let mut guard = self.instance.borrow_mut();
-            let instance = guard.as_mut().ok_or("the plugin is closed")?;
-            if let Some(gui) = instance.plugin_shared_handle().get_extension::<PluginGui>() {
-                let handle = instance.plugin_handle();
-                gui.show(&handle)
-                    .map_err(|e| format!("the plugin could not show its editor: {e:?}"))?;
-            }
-            return Ok(());
-        }
-        self.service_main_thread_callback();
-        let mut guard = self.instance.borrow_mut();
-        let instance = guard.as_mut().ok_or("the plugin is closed")?;
-        let gui = instance
-            .plugin_shared_handle()
-            .get_extension::<PluginGui>()
-            .ok_or("the plugin has no editor")?;
-        let api = GuiApiType::default_for_current_platform()
-            .ok_or("this platform has no window system a plugin editor can use")?;
-        let floating = GuiConfiguration {
-            api_type: api,
-            is_floating: true,
-        };
-        let handle = instance.plugin_handle();
-        // CLAP [main-thread]: floating first; embedding comes later.
-        if !gui.is_api_supported(&handle, floating) {
-            return Err(format!(
-                "the plugin's editor does not float on {}",
-                api.0.to_string_lossy()
-            ));
-        }
-        // A close the plugin says from here on is for this editor.
-        self.signals.gui_closed.store(false, Ordering::Release);
-        gui.create(&handle, floating)
-            .map_err(|e| format!("the plugin could not make its editor: {e:?}"))?;
-        if let Ok(title) = std::ffi::CString::new(title) {
-            gui.suggest_title(&handle, &title);
-        }
-        if let Err(e) = gui.show(&handle) {
-            gui.destroy(&handle);
-            return Err(format!("the plugin could not show its editor: {e:?}"));
-        }
-        self.editor = true;
-        Ok(())
+    fn main_side(&self) -> Box<dyn MainSide> {
+        Box::new(Arc::clone(&self.instance))
     }
 
-    fn editor_close(&mut self) {
-        use clack_extensions::gui::PluginGui;
-        if !std::mem::take(&mut self.editor) {
-            return;
-        }
-        let mut guard = self.instance.borrow_mut();
-        let Some(instance) = guard.as_mut() else {
-            return;
-        };
-        if let Some(gui) = instance.plugin_shared_handle().get_extension::<PluginGui>() {
-            // CLAP [main-thread]
-            gui.destroy(&instance.plugin_handle());
-        }
-    }
-
-    fn editor_was_closed(&mut self) -> bool {
-        if self.signals.gui_closed.swap(false, Ordering::AcqRel) && self.editor {
-            self.editor_close();
-            return true;
-        }
-        false
-    }
-
-    fn main_thread_waits(&self) -> MainThreadWaits {
-        let waits = self.signals.waits();
-        (waits.fds.clone(), waits.timers.clone())
-    }
-
-    #[cfg(not(unix))]
-    fn on_fd(&mut self, _fd: i32, _flags: u32) {}
-
-    #[cfg(unix)]
-    fn on_fd(&mut self, fd: i32, flags: u32) {
-        use clack_extensions::posix_fd::{FdFlags, PluginPosixFd};
-        let mut guard = self.instance.borrow_mut();
-        let Some(instance) = guard.as_mut() else {
-            return;
-        };
-        if let Some(ext) = instance
-            .plugin_shared_handle()
-            .get_extension::<PluginPosixFd>()
-        {
-            // CLAP [main-thread]
-            ext.on_fd(
-                &instance.plugin_handle(),
-                fd,
-                FdFlags::from_bits_truncate(flags),
-            );
-        }
-    }
-
-    fn on_timer(&mut self, id: u32) {
-        use clack_extensions::timer::{PluginTimer, TimerId};
-        let mut guard = self.instance.borrow_mut();
-        let Some(instance) = guard.as_mut() else {
-            return;
-        };
-        if let Some(ext) = instance
-            .plugin_shared_handle()
-            .get_extension::<PluginTimer>()
-        {
-            // CLAP [main-thread]
-            ext.on_timer(&instance.plugin_handle(), TimerId(id));
-        }
-    }
-
-    fn main_thread_idle(&mut self) {
-        self.service_main_thread_callback();
+    fn flush_params(&mut self) {
+        self.flush_inactive_params();
     }
 
     fn take_descriptor_rescan_request(&self) -> bool {
@@ -1281,25 +1407,7 @@ impl HostedBackend for ClapBackend {
     }
 
     fn save_state(&self) -> Vec<u8> {
-        // oj.state SAVE: serialize the plugin's opaque state via the CLAP
-        // `clap_plugin_state` extension's `[main-thread]` save. Off-RT, control
-        // thread, pre-publish (see the `unsafe impl Send` contract). A plugin with
-        // no state extension, or a save that fails, yields an empty blob (the node
-        // simply has nothing to persist) — never an error. `RefCell` gives the
-        // `&mut` `plugin_handle()` needs from this `&self` method.
-        use clack_extensions::state::PluginState;
-        let mut guard = self.instance.borrow_mut();
-        let Some(inst) = guard.as_mut() else {
-            return Vec::new();
-        };
-        let Some(state) = inst.plugin_shared_handle().get_extension::<PluginState>() else {
-            return Vec::new();
-        };
-        let mut buf = Vec::new();
-        match state.save(&inst.plugin_handle(), &mut buf) {
-            Ok(()) => buf,
-            Err(_) => Vec::new(),
-        }
+        self.instance.state().unwrap_or_default()
     }
 
     fn restore_state(&mut self, blob: &[u8]) {
@@ -1324,7 +1432,13 @@ impl HostedBackend for ClapBackend {
             return false;
         };
         let mut reader = std::io::Cursor::new(blob);
-        state.load(&inst.plugin_handle(), &mut reader).is_ok()
+        let taken = state.load(&inst.plugin_handle(), &mut reader).is_ok();
+        drop(guard);
+        // What the plugin says of the state it was given is not news.
+        self.instance.last.replace(self.instance.values_now());
+        self.signals.values_changed.store(false, Ordering::Release);
+        self.signals.state_changed.store(false, Ordering::Release);
+        taken
     }
 
     fn deactivate(&mut self) {
@@ -1344,24 +1458,18 @@ impl HostedBackend for ClapBackend {
 impl Drop for ClapBackend {
     fn drop(&mut self) {
         // CLAP: the editor goes before the plugin is deactivated.
-        self.editor_close();
+        self.instance.editor_close();
         self.deactivate();
         // CLAP [main-thread]: final instance destruction happens on the control
         // thread after deactivation; the audio processor Arc is already gone.
+        // A main side that is still there finds nothing from here on.
         *self.instance.borrow_mut() = None;
     }
 }
 
 impl ClapBackend {
     fn service_main_thread_callback(&mut self) {
-        if self.signals.callback.swap(false, Ordering::AcqRel) {
-            let mut guard = self.instance.borrow_mut();
-            if let Some(instance) = guard.as_mut() {
-                // CLAP [main-thread]: callbacks requested from arbitrary/plugin
-                // threads are serviced only from an explicit off-RT bridge call.
-                instance.call_on_main_thread_callback();
-            }
-        }
+        self.instance.callback();
         if self.signals.flush.swap(false, Ordering::AcqRel) {
             self.flush_inactive_params();
         }

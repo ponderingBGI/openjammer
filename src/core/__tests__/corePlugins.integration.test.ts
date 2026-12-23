@@ -79,11 +79,16 @@ describe.skipIf(SKIP)('hosted plugins from the page, on a real engine', () => {
         offs.push(attachCoreLive(session), attachAddons(session), attachCorePlugins(session));
     }, 60_000);
 
-    afterAll(() => {
+    afterAll(async () => {
         for (const off of offs) off();
         useCoreRuntime.setState({ binding: null, status: 'idle' });
         session?.close();
-        engine?.kill();
+        // As it ends it keeps what the plugins hold, beside the patch.
+        if (engine && engine.exitCode === null && engine.signalCode === null) {
+            const ended = new Promise((resolve) => engine!.once('exit', resolve));
+            engine.kill();
+            await ended;
+        }
         if (dir) rmSync(dir, { recursive: true, force: true });
     });
 
@@ -94,7 +99,7 @@ describe.skipIf(SKIP)('hosted plugins from the page, on a real engine', () => {
         useCorePlugins.setState({ scan: { running: false, result: null } });
         expect((await session.request('addon add clap')).ok).toBe(true);
         const result = await until('the scan', () => !useCorePlugins.getState().scan.running && useCorePlugins.getState().scan.result, 60_000);
-        expect(result).toMatchObject({ ok: true, kinds: 8, probed: 1, known: 0, leftOut: [] });
+        expect(result).toMatchObject({ ok: true, kinds: 9, probed: 1, known: 0, leftOut: [] });
         // The kinds were read again before the page heard the scan was done.
         const tone = kindActions(session.kinds.values(), () => {}).find((action) => action.title === 'Add Test Tone');
         expect(tone).toMatchObject({ group: 'CLAP' });
@@ -154,15 +159,17 @@ describe.skipIf(SKIP)('hosted plugins from the page, on a real engine', () => {
         await until('the control is learned', () => !useCorePlugins.getState().learning.m, 20_000);
         await until('it has a port', () => session.kinds.get(MANY)?.in.some((port) => port.name === 'level_150'));
         await until('the editor is open', () => useCoreLive.getState().plugins.m?.editor);
-        expect(useCorePlugins.getState().unsaved.m).toBe(true);
     }, 90_000);
 
-    it('saves what each plugin holds before a project save', async () => {
+    it('has what a plugin holds in the patch without anyone asking', async () => {
+        await until('the state is kept', () => /^blob:[0-9a-f]{64}:m\.state$/.test(session.patch.nodes.get('m')?.sets.get('state') ?? ''));
+    });
+
+    it('saves what each plugin holds before an export', async () => {
         const { saved, failed } = await savePluginStates();
         expect(failed).toEqual([]);
         expect(saved).toEqual(['m']);
         expect(session.patch.nodes.get('m')?.sets.get('state')).toMatch(/^blob:[0-9a-f]{64}:m\.state$/);
-        expect(useCorePlugins.getState().unsaved.m).toBeUndefined();
     });
 
     it('puts a plugin that crashed on the Bench, and restart brings it back', async () => {

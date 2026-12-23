@@ -1,0 +1,250 @@
+/**
+ * What an effect does to a sound, drawn: a filter as its curve, a distortion
+ * as a wave bent out of shape, a delay as its echoes, a reverb as its tail.
+ * Each has beads, and a bead is where a hand takes hold of it.
+ *
+ * A drawing is worked out from its pose, a few numbers in the drawing's own
+ * units, so that it can move from one to another and be true at every moment
+ * in between (`Pose` in `motion/spring.ts`).
+ */
+
+export const WIDTH = 232;
+export const HEIGHT = 104;
+const MIDDLE = HEIGHT / 2;
+/** What a bead keeps from the edges, so all of it shows. */
+const EDGE = 9;
+const RIGHT = WIDTH - EDGE;
+
+export type Values = Readonly<Record<string, number>>;
+export type Point = readonly [x: number, y: number];
+
+/** One way a bead goes, and the input that is turned by it. */
+export interface Way {
+    port: string;
+    /** What the input holds with the bead at this place of the way. */
+    value: (at: number, values: Values) => number;
+}
+
+export interface Bead {
+    at: (pose: readonly number[]) => Point;
+    x?: Way;
+    y?: Way;
+    /** The numbers it turns, as they are read. */
+    reads: (values: Values) => string;
+}
+
+export interface Paths {
+    /** What came in. */
+    before: string;
+    /** What comes out, as a line and as the room it takes. */
+    line: string;
+    body: string;
+}
+
+/** The sound that comes out now: how loud, and about 21 ms of its wave as parts of that. */
+export interface Sound {
+    peak: number;
+    wave: readonly number[];
+}
+
+export interface Drawing {
+    /** The number inputs it shows, at most three. */
+    ports: readonly string[];
+    pose: (values: Values) => number[];
+    paths: (pose: readonly number[], sound?: Sound) => Paths;
+    beads: readonly Bead[];
+}
+
+const clamp = (value: number, low: number, high: number) => Math.min(high, Math.max(low, value));
+const percent = (value: number) => `${Math.round(value * 100)}%`;
+const round = (value: number) => Math.round(value * 100) / 100;
+
+/** A line through points. */
+const through = (points: readonly Point[]) => `M${points.map(([x, y]) => `${round(x)} ${round(y)}`).join('L')}`;
+/** `count` places from 0 to 1. */
+const steps = (count: number) => Array.from({ length: count }, (_, i) => i / (count - 1));
+
+// ── Filter ──────────────────────────────────────────────────────────────────
+
+/** 20 Hz to 20 kHz, every octave as wide as the next. */
+const OCTAVES = Math.log(1000);
+const hertzAt = (x: number) => 20 * Math.exp(((x - EDGE) / (RIGHT - EDGE)) * OCTAVES);
+const xOfHertz = (hertz: number) => EDGE + (Math.log(hertz / 20) / OCTAVES) * (RIGHT - EDGE);
+/** The loudest it draws, a little over what the highest resonance gives, and how much of a decibel a pixel is. */
+const LOUDEST = 32;
+const DECIBELS = 68 / HEIGHT;
+const yOfDecibels = (decibels: number) => (LOUDEST - decibels) / DECIBELS;
+const decibelsAt = (y: number) => LOUDEST - y * DECIBELS;
+/** Below the drawing. */
+const SILENT = -60;
+/** How much of each of the four modes there is, in the pose: as big as the other numbers, which are pixels. */
+const WHOLE = 40;
+
+/** What the engine's filter (`kinds/audio.filter`) does at each of its modes to a frequency, in decibels. */
+function response(hertz: number, cutoff: number, q: number): [low: number, high: number, band: number, notch: number] {
+    // The engine's filter bends the top of the range as every digital one does; drawn at 48 kHz.
+    const bend = (f: number) => Math.tan((Math.PI * Math.min(f, 23_900)) / 48_000);
+    const w = bend(hertz) / bend(cutoff);
+    const below = (1 - w * w) ** 2 + (w / q) ** 2;
+    const loud = (power: number) => Math.max(SILENT, 10 * Math.log10(Math.max(1e-9, power / below)));
+    return [loud(1), loud(w ** 4), loud((w / q) ** 2), loud((1 - w * w) ** 2)];
+}
+
+/** From one side to the other through the cutoff, closest together there, where the curve is sharpest. */
+const HALF = steps(48).map((t) => 1 - (1 - t) ** 2);
+
+const hertz = (value: number) => (value >= 1000 ? `${(value / 1000).toFixed(value >= 10_000 ? 1 : 2)} kHz` : `${Math.round(value)} Hz`);
+
+const filter: Drawing = {
+    ports: ['cutoff', 'resonance', 'mode'],
+    pose: ({ cutoff, resonance, mode }) => [
+        xOfHertz(cutoff!), yOfDecibels(20 * Math.log10(resonance!)),
+        ...[0, 1, 2, 3].map((one) => (one === clamp(Math.round(mode!), 0, 3) ? WHOLE : 0)),
+    ],
+    paths: ([x = 0, y = 0, ...modes]) => {
+        const at = clamp(x, 0, WIDTH);
+        const [cutoff, q] = [hertzAt(at), 10 ** (decibelsAt(y) / 20)];
+        const all = modes.reduce((sum, part) => sum + part, 0) || 1;
+        const height = (place: number) => {
+            const each = response(hertzAt(place), cutoff, q);
+            return yOfDecibels(each.reduce((sum, decibels, i) => sum + (decibels * modes[i]!) / all, 0));
+        };
+        const places = [...HALF.map((t) => t * at), ...HALF.map((t) => WIDTH - t * (WIDTH - at)).reverse().slice(1)];
+        const curve = through(places.map((place): Point => [place, height(place)]));
+        // A sharper band or notch is no louder: a stem joins the bead to its curve there.
+        return { before: `M0 ${round(yOfDecibels(0))}H${WIDTH}M${round(at)} ${round(y)}V${round(height(at))}`, line: curve, body: `${curve}V${HEIGHT}H0Z` };
+    },
+    beads: [{
+        at: ([x = 0, y = 0]) => [x, y],
+        x: { port: 'cutoff', value: hertzAt },
+        y: { port: 'resonance', value: (y) => 10 ** (decibelsAt(y) / 20) },
+        reads: ({ cutoff, resonance }) => `${hertz(cutoff!)}  Q ${resonance!.toFixed(resonance! >= 10 ? 1 : 2)}`,
+    }],
+};
+
+// ── Distortion ──────────────────────────────────────────────────────────────
+
+/** How high a wave at a level of 1 is: twice as loud still fits. */
+const ONE = (MIDDLE - EDGE) / 2;
+/** Two turns of a wave. */
+const WAVE = steps(121).map((t): Point => [t * WIDTH, Math.sin(t * 4 * Math.PI)]);
+const DRIVEN = RIGHT - EDGE;
+
+const distortion: Drawing = {
+    ports: ['drive', 'level'],
+    pose: ({ drive, level }) => [EDGE + drive! * DRIVEN, MIDDLE - level! * ONE],
+    paths: ([x = 0, y = 0], sound) => {
+        // While a sound goes through it is that sound, not the one drawn to show what would happen.
+        if (sound && sound.peak > 0) {
+            const last = sound.wave.length - 1;
+            const heard = through(sound.wave.map((part, i): Point => [(i / last) * WIDTH, MIDDLE - part * sound.peak * ONE]));
+            return { before: `M0 ${round(y)}H${WIDTH}`, line: heard, body: `${heard}V${MIDDLE}H0Z` };
+        }
+        // The engine's curve (`kinds/audio.distortion`), which leaves the loudest of a full wave where it was.
+        const push = Math.max(0, (x - EDGE) / DRIVEN) * 31.83;
+        const wave = through(WAVE.map(([at, sound]) => [at, MIDDLE - (((1 + push) * sound) / (1 + push * Math.abs(sound))) * (MIDDLE - y)]));
+        return {
+            before: `${through(WAVE.map(([at, sound]) => [at, MIDDLE - sound * ONE]))}M0 ${round(y)}H${WIDTH}`,
+            line: wave,
+            body: `${wave}V${MIDDLE}H0Z`,
+        };
+    },
+    beads: [{
+        at: ([x = 0, y = 0]) => [x, y],
+        x: { port: 'drive', value: (x) => (x - EDGE) / DRIVEN },
+        y: { port: 'level', value: (y) => (MIDDLE - y) / ONE },
+        reads: ({ drive, level }) => `${percent(drive!)}  ×${level!.toFixed(2)}`,
+    }],
+};
+
+// ── Echoes, for the delay and the reverb ────────────────────────────────────
+
+/** How high a sound this loud stands over the middle: quiet ones are seen too, as they are heard. */
+const heightOf = (loud: number) => Math.sqrt(Math.max(0, loud)) * (MIDDLE - EDGE);
+const loudAt = (y: number) => (Math.max(0, MIDDLE - y) / (MIDDLE - EDGE)) ** 2;
+
+/** One short sound: it is there at once and dies away. */
+function burst(x: number, height: number, width: number): string {
+    const half: Point[] = [[0, 1], [0.22, 0.5], [0.55, 0.16], [1, 0]];
+    const edge = half.map(([along, up]): Point => [x + along * width, up * height]);
+    return `${through([...edge.map(([at, up]): Point => [at, MIDDLE - up]), ...edge.reverse().map(([at, up]): Point => [at, MIDDLE + up])])}Z`;
+}
+
+// ── Delay ───────────────────────────────────────────────────────────────────
+
+/** Four seconds, those far away closer together. */
+const FAR = 4;
+const xOfSeconds = (seconds: number) => EDGE + Math.sqrt(seconds / FAR) * (RIGHT - EDGE);
+const secondsAt = (x: number) => FAR * (Math.max(0, x - EDGE) / (RIGHT - EDGE)) ** 2;
+const ECHOES = 12;
+
+const seconds = (value: number) => (value < 1 ? `${Math.round(value * 1000)} ms` : `${value.toFixed(2)} s`);
+
+const delay: Drawing = {
+    ports: ['time', 'feedback', 'mix'],
+    // The first echo and the second say all the others.
+    pose: ({ time, feedback, mix }) => [xOfSeconds(time!), MIDDLE - heightOf(mix!), MIDDLE - heightOf(mix! * feedback!), heightOf(1 - mix!)],
+    paths: ([x = 0, first = 0, second = 0, dry = 0]) => {
+        const time = secondsAt(x);
+        const [mix, next] = [loudAt(first), loudAt(second)];
+        const kept = mix > 0 ? Math.min(0.9, next / mix) : 0;
+        const echoes = Array.from({ length: ECHOES }, (_, n) => {
+            const at = xOfSeconds(time * (n + 1));
+            return at > WIDTH ? '' : burst(at, heightOf(mix * kept ** n), 16 - 8 * (at / WIDTH));
+        }).join('');
+        return { before: burst(EDGE, dry, 16), line: `M0 ${MIDDLE}H${WIDTH}`, body: echoes };
+    },
+    beads: [
+        {
+            at: ([x = 0, y = 0]) => [x, y],
+            x: { port: 'time', value: secondsAt },
+            y: { port: 'mix', value: loudAt },
+            reads: ({ time, mix }) => `${seconds(time!)}  ${percent(mix!)}`,
+        },
+        {
+            at: ([x = 0, , y = 0]) => [xOfSeconds(secondsAt(x) * 2), y],
+            x: { port: 'time', value: (x) => secondsAt(x) / 2 },
+            y: { port: 'feedback', value: (y, { mix }) => loudAt(y) / Math.max(0.02, mix!) },
+            reads: ({ time, feedback }) => `${seconds(time!)}  ${percent(feedback!)}`,
+        },
+    ],
+};
+
+// ── Reverb ──────────────────────────────────────────────────────────────────
+
+/** Where the tail begins, and how short the shortest is. */
+const TAIL = EDGE + 16;
+const SHORTEST = 36;
+const LONGER = RIGHT - TAIL - SHORTEST;
+/** How the tail falls to nothing. */
+const fall = (t: number) => Math.max(0, 1 - t) ** 1.4;
+/** Echoes too many to count, no two alike, and the same ones every time it is drawn. */
+const RAYS = steps(58).map((t, i): Point => [t, 0.45 + 0.55 * ((Math.sin(i * 127.1 + 3) * 43_758.5453) % 1 + 1) % 1]);
+
+const reverb: Drawing = {
+    ports: ['size', 'damping', 'mix'],
+    pose: ({ size, damping, mix }) => [TAIL + SHORTEST + size! * LONGER, MIDDLE - heightOf(mix!), damping! * WHOLE, heightOf(1 - mix!)],
+    paths: ([end = 0, top = 0, soft = 0, dry = 0]) => {
+        const [long, high] = [end - TAIL, MIDDLE - top];
+        const edge = steps(24).map((t): Point => [TAIL + t * long, high * fall(t)]);
+        // The high notes die sooner than the low ones, and the softer the walls the sooner.
+        const sooner = 1 + (soft / WHOLE) * 2.4;
+        const rays = RAYS.map(([t, loud]) => [round(TAIL + t * long), round(high * loud * fall(t * sooner))] as const).filter(([, up]) => up > 0.4);
+        return {
+            before: burst(EDGE, dry, 16),
+            line: rays.map(([x, up]) => `M${x} ${round(MIDDLE - up)}V${round(MIDDLE + up)}`).join(''),
+            body: `${through([...edge.map(([x, up]): Point => [x, MIDDLE - up]), ...edge.reverse().map(([x, up]): Point => [x, MIDDLE + up])])}Z`,
+        };
+    },
+    beads: [
+        { at: ([, y = 0]) => [TAIL, y], y: { port: 'mix', value: loudAt }, reads: ({ mix }) => percent(mix!) },
+        { at: ([x = 0]) => [x, MIDDLE], x: { port: 'size', value: (x) => (x - TAIL - SHORTEST) / LONGER }, reads: ({ size }) => percent(size!) },
+    ],
+};
+
+export const EFFECT_DRAWINGS: Readonly<Record<string, Drawing>> = {
+    'audio.filter': filter,
+    'audio.distortion': distortion,
+    'audio.delay': delay,
+    'audio.reverb': reverb,
+};

@@ -89,6 +89,14 @@ impl Drop for Place {
     }
 }
 
+/// Write the file in one go: written in place it is empty for a moment, and an
+/// engine that looks then tells of one change more.
+fn put(file: &Path, text: &str) {
+    let new = file.with_extension("new");
+    std::fs::write(&new, text).unwrap();
+    std::fs::rename(new, file).unwrap();
+}
+
 struct Client {
     heard: Receiver<String>,
     write: Box<dyn Write>,
@@ -160,7 +168,7 @@ fn every_client_hears_an_addon_added_wherever_it_was_added() {
     let file = place.file();
     let text = std::fs::read_to_string(&file).unwrap();
     assert_eq!(text, "add soundfonts\nalways\n");
-    std::fs::write(&file, format!("{text}add from-a-newer-oj\n")).unwrap();
+    put(&file, &format!("{text}add from-a-newer-oj\n"));
     assert_eq!(b.next().as_deref(), Some("addons changed"));
     assert!(place.oj(&["addon", "remove", "timeline"]).0);
     assert_eq!(b.next().as_deref(), Some("addons changed"));
@@ -168,7 +176,7 @@ fn every_client_hears_an_addon_added_wherever_it_was_added() {
     assert!(text.contains("add from-a-newer-oj\nremove timeline\n"));
 
     // A file that does not read is said, and never taken for an empty one.
-    std::fs::write(&file, "add\n").unwrap();
+    put(&file, "add\n");
     let why = b.next().unwrap();
     assert!(
         why.starts_with("problem ") && why.contains("line 1"),
@@ -187,7 +195,7 @@ fn a_change_made_right_after_another_is_heard_too() {
     let mut a = place.join();
     a.ask("addons");
     assert_eq!(a.ask("addon add clap"), ["ok"]);
-    std::fs::write(place.file(), "").unwrap();
+    put(&place.file(), "");
     assert_eq!(a.next().as_deref(), Some("addons changed"));
     assert_eq!(a.next().as_deref(), Some("addons changed"));
     let list = a.ask("addons");

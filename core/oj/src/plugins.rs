@@ -31,11 +31,11 @@
 
 use oj_core::{abi::silence, Blob, Step};
 use oj_wire::{kind as wire, Event as WireEvent, Region, Shape};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
-use std::sync::mpsc::{Receiver, RecvTimeoutError};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, TryRecvError};
 use std::time::{Duration, Instant};
 
 /// The plugin formats a kind can stand for, by the slug that starts its id.
@@ -1462,9 +1462,22 @@ enum Answer {
     Bytes(Vec<u8>),
 }
 
+/// What a host was asked and has not answered yet, while the engine goes on.
+enum Asked {
+    /// The state of this instance.
+    State(u32),
+    /// Something whose answer says nothing the engine waits for.
+    Told,
+}
+
 /// One `oj-plughost serve` process, for the plugins of one file.
 struct Process {
     child: Child,
+    /// What was asked without waiting, the oldest first: a host answers in
+    /// the order it was asked.
+    asked: VecDeque<Asked>,
+    /// The states that came, by instance, or why there is none.
+    states: Vec<(u32, Result<Vec<u8>, String>)>,
     /// The folder of its regions, the one folder it may write when it is
     /// confined. It goes when the process does.
     dir: PathBuf,
@@ -1549,7 +1562,7 @@ impl Process {
                         bytes.pop();
                         Answer::Bytes(bytes)
                     }
-                    Some("param" | "gesture" | "editor") => {
+                    Some("param" | "gesture" | "editor" | "value" | "changed") => {
                         if tell.send(fields).is_err() {
                             return;
                         }
@@ -1564,6 +1577,8 @@ impl Process {
         });
         Ok(Process {
             child,
+            asked: VecDeque::new(),
+            states: Vec::new(),
             dir,
             stdin,
             answers,
@@ -1571,14 +1586,64 @@ impl Process {
         })
     }
 
-    /// Say something and wait for the answer to it.
-    fn ask(&mut self, said: &[u8], patience: Duration) -> Result<Answer, String> {
+    /// Say something to the host.
+    fn say(&mut self, said: &[u8]) -> Result<(), String> {
         let stdin = self.stdin.as_mut().ok_or("the plugin host has ended")?;
         stdin
             .write_all(said)
             .and_then(|()| stdin.flush())
-            .map_err(|_| self.why_gone())?;
-        match self.answers.recv_timeout(patience) {
+            .map_err(|_| self.why_gone())
+    }
+
+    /// Ask something and go on: its answer is taken by [`Process::hear`].
+    fn ask_later(&mut self, said: &[u8], what: Asked) -> Result<(), String> {
+        self.say(said)?;
+        self.asked.push_back(what);
+        Ok(())
+    }
+
+    /// Take the answers that have come to what was asked without waiting.
+    fn hear(&mut self) {
+        while !self.asked.is_empty() {
+            match self.answers.try_recv() {
+                Ok(answer) => self.take(answer),
+                Err(TryRecvError::Empty) => return,
+                Err(TryRecvError::Disconnected) => {
+                    for asked in std::mem::take(&mut self.asked) {
+                        if let Asked::State(instance) = asked {
+                            let why = "its plugin host ended".to_string();
+                            self.states.push((instance, Err(why)));
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// An answer to the oldest thing asked without waiting.
+    fn take(&mut self, answer: Answer) {
+        if let Some(Asked::State(instance)) = self.asked.pop_front() {
+            let state = match answer {
+                Answer::Bytes(bytes) => Ok(bytes),
+                Answer::Line(f) => Err(f.get(2).cloned().unwrap_or_default()),
+            };
+            self.states.push((instance, state));
+        }
+    }
+
+    /// Say something and wait for the answer to it. What was asked before
+    /// without waiting is answered first, and those answers are kept.
+    fn ask(&mut self, said: &[u8], patience: Duration) -> Result<Answer, String> {
+        self.say(said)?;
+        let by = Instant::now() + patience;
+        let answer = loop {
+            let left = by.saturating_duration_since(Instant::now());
+            match self.answers.recv_timeout(left) {
+                Ok(answer) if !self.asked.is_empty() => self.take(answer),
+                other => break other,
+            }
+        };
+        match answer {
             Ok(answer) => Ok(answer),
             Err(RecvTimeoutError::Timeout) => {
                 // Its answer may still come, and would be taken for the
@@ -1664,8 +1729,17 @@ pub enum Edited {
     Value(Param, f64),
     /// The person let go.
     End(Param),
-    /// The person closed the editor's window.
+    /// The editor's window is open, as asked for.
+    Opened,
+    /// The editor did not open, and why.
+    NotOpened(String),
+    /// The editor's window is closed: the person closed it, or a client did.
     Closed,
+    /// The plugin said its state changed, beyond its parameters: a preset, a
+    /// sample.
+    State,
+    /// The patch took a value back that the state it names has.
+    Owed,
 }
 
 /// A parameter of a plugin, by the port it has, or by its index among the
@@ -1682,6 +1756,15 @@ pub enum Param {
 /// for the op that makes it the patch's to land, and no longer, so that a
 /// wired parameter, which the editor cannot change, goes back to its wire.
 const HELD: Duration = Duration::from_secs(1);
+
+/// How long after a plugin was given a state what it says of its state is
+/// taken to be about that one: some load it on a thread of their own and say
+/// so late. Two engines that play one patch would else each keep what the
+/// other's state made of theirs, back and forth.
+const GIVEN: Duration = Duration::from_secs(2);
+
+/// How long a host that no node plays in is given to let its plugins go.
+const LEAVES: Duration = Duration::from_secs(2);
 
 /// Where a plugin kind's ports are among a step's inputs.
 #[derive(Debug, Clone, Copy, Default)]
@@ -1710,8 +1793,21 @@ struct Node {
     waiting: bool,
     /// The value each parameter was last given, so that only a change is sent.
     sent: Vec<f32>,
+    /// The parameters with a port whose value is the plugin's own, from the
+    /// state it was given: the patch says nothing of them.
+    loose: Vec<bool>,
     /// The state it was last given.
     state: Option<Blob>,
+    /// The state it gave itself, which the patch is about to name: the
+    /// plugin holds it already, and is not given it back ([`Hosts::holds`]).
+    own: Option<Blob>,
+    /// When it was last given a state.
+    given: Option<Instant>,
+    /// How often it was given one.
+    gives: u64,
+    /// The patch let go of a value, so that the default went over what the
+    /// state says: the state is to be kept again.
+    owes: bool,
     events: Vec<WireEvent>,
     scratch: Vec<f32>,
     /// Blocks run, and blocks that were late.
@@ -1750,6 +1846,9 @@ pub struct Hosts {
     /// is taken to hang and its host is ended.
     pub stall: Duration,
     processes: HashMap<PathBuf, Process>,
+    /// The hosts no node plays in any more, whose last plugins are going, and
+    /// since when.
+    leaving: Vec<(Process, Instant)>,
     nodes: HashMap<String, Node>,
     next: u32,
     max_block: usize,
@@ -1775,6 +1874,7 @@ impl Hosts {
             deadline,
             stall,
             processes: HashMap::new(),
+            leaving: Vec::new(),
             nodes: HashMap::new(),
             next: 1,
             max_block,
@@ -1836,6 +1936,14 @@ impl Hosts {
                         .iter()
                         .map(|(_, i)| was.get(i).copied().unwrap_or(f32::NAN))
                         .collect();
+                    // So does one the patch says nothing of, new or not: it
+                    // is as the plugin's state has it.
+                    let has_state = old.state.as_ref().is_some_and(|s| !s.is_empty());
+                    let loose = |i: &u32| match old.plugin.params.iter().position(|p| p.1 == *i) {
+                        Some(k) => old.loose[k],
+                        None => has_state && !was.contains_key(i),
+                    };
+                    old.loose = plugin.params.iter().map(|(_, i)| loose(i)).collect();
                     // A port is sent as a port from now on.
                     was.retain(|i, _| !plugin.params.iter().any(|(_, p)| p == i));
                     old.more_sent = was;
@@ -1882,6 +1990,11 @@ impl Hosts {
                     waiting: false,
                     sent: vec![f32::NAN; plugin.params.len()],
                     state: None,
+                    own: None,
+                    given: None,
+                    gives: 0,
+                    owes: false,
+                    loose: vec![false; plugin.params.len()],
                     events: Vec::with_capacity(oj_wire::MAX_EVENTS),
                     scratch: vec![0.0; self.max_block],
                     blocks: 0,
@@ -1911,8 +2024,21 @@ impl Hosts {
         }
         // A host no node plays in any more ends.
         let nodes = &self.nodes;
-        self.processes
-            .retain(|file, _| nodes.values().any(|n| n.plugin.file.as_ref() == Some(file)));
+        let idle: Vec<PathBuf> = (self.processes.keys())
+            .filter(|file| {
+                !nodes
+                    .values()
+                    .any(|n| n.plugin.file.as_ref() == Some(*file))
+            })
+            .cloned()
+            .collect();
+        for file in idle {
+            // It ends once its last plugins have gone.
+            let process = self.processes.remove(&file).expect("listed");
+            if !process.asked.is_empty() {
+                self.leaving.push((process, Instant::now()));
+            }
+        }
     }
 
     /// Close a node's instance in its host, if it has one.
@@ -1927,10 +2053,9 @@ impl Hosts {
         n.status = Status::Fresh;
         let instance = n.instance;
         if let Some(process) = self.processes.get_mut(&file) {
-            let _ = process.ask(
-                format!("close\t{instance}\n").as_bytes(),
-                Duration::from_secs(2),
-            );
+            // Not waited for: a plugin may take long to go, or be in the
+            // middle of saying its state.
+            let _ = process.ask_later(format!("close\t{instance}\n").as_bytes(), Asked::Told);
         }
     }
 
@@ -2006,6 +2131,10 @@ impl Hosts {
         n.waiting = false;
         n.sent.fill(f32::NAN);
         n.state = None;
+        n.own = None;
+        n.given = None;
+        n.owes = false;
+        n.loose.fill(false);
         n.status = Status::Running;
         n.beat = (0, Instant::now());
         n.held.fill(None);
@@ -2015,42 +2144,41 @@ impl Hosts {
         Ok(())
     }
 
-    /// Open a running node's plugin editor, in a window of its own.
-    pub fn editor_open(&mut self, node: &str) -> Result<(), String> {
-        let (process, instance) = self.running(node)?;
-        let title = format!("{node} - {}", self.nodes[node].plugin.title());
-        let said = format!(
-            "editor-open\t{instance}\t{}\n",
-            title.replace(['\t', '\n'], " ")
-        );
-        let process = self.processes.get_mut(&process).ok_or("no host")?;
-        match process.ask(said.as_bytes(), OPEN_PATIENCE)? {
-            Answer::Line(f) if f.first().map(String::as_str) == Some("ok") => {
-                if let Some(n) = self.nodes.get_mut(node) {
-                    n.editor = true;
-                }
-                Ok(())
+    /// Ask for a running node's plugin editor to open, in a window of its
+    /// own, or to close, and go on: a large editor takes half a second to
+    /// open, and the sound cannot wait for it. What came of it is said by
+    /// [`Hosts::take_edits`]. Returns the instance asked.
+    pub fn ask_editor(&mut self, node: &str, open: bool) -> Result<u32, String> {
+        let (file, instance) = self.running(node)?;
+        let said = match open {
+            true => {
+                let title = format!("{node} - {}", self.nodes[node].plugin.title());
+                format!(
+                    "editor-open\t{instance}\t{}\n",
+                    title.replace(['\t', '\n'], " ")
+                )
             }
-            Answer::Line(f) => Err(format!(
-                "node '{node}': {}",
-                f.get(2).cloned().unwrap_or_default()
-            )),
-            Answer::Bytes(..) => Err("the plugin host said something it should not".to_string()),
-        }
+            false => format!("editor-close\t{instance}\n"),
+        };
+        let process = self.processes.get_mut(&file).ok_or("no host")?;
+        process.say(said.as_bytes())?;
+        Ok(instance)
     }
 
-    /// Close a node's plugin editor.
-    pub fn editor_close(&mut self, node: &str) -> Result<(), String> {
-        let (process, instance) = self.running(node)?;
-        let process = self.processes.get_mut(&process).ok_or("no host")?;
-        process.ask(
-            format!("editor-close\t{instance}\n").as_bytes(),
-            OPEN_PATIENCE,
-        )?;
-        if let Some(n) = self.nodes.get_mut(node) {
-            n.editor = false;
-        }
-        Ok(())
+    /// How often a node's plugin was given a state: one it said before the
+    /// last of them is not what it holds.
+    pub fn gives(&self, node: &str) -> u64 {
+        self.nodes.get(node).map_or(0, |n| n.gives)
+    }
+
+    /// When a node's plugin was last given a state.
+    pub fn given_at(&self, node: &str) -> Option<Instant> {
+        self.nodes.get(node)?.given
+    }
+
+    /// Whether a plugin still runs as this instance.
+    pub fn runs(&self, instance: u32) -> bool {
+        (self.nodes.values()).any(|n| n.instance == instance && n.status == Status::Running)
     }
 
     /// The plugin file and instance of a node that is running.
@@ -2066,6 +2194,11 @@ impl Hosts {
             ));
         }
         Ok((n.plugin.file.clone().ok_or("missing")?, n.instance))
+    }
+
+    /// The instance a node's plugin runs as, while it does.
+    pub fn instance(&self, node: &str) -> Option<u32> {
+        self.running(node).ok().map(|(_, instance)| instance)
     }
 
     /// What the plugins' editors did since this was last asked. A value
@@ -2121,15 +2254,61 @@ impl Hosts {
                         Some((param, _)) => Edited::End(param),
                         None => continue,
                     },
+                    ["editor", _, "open"] => {
+                        n.editor = true;
+                        Edited::Opened
+                    }
+                    ["editor", _, "failed", why] => {
+                        Edited::NotOpened(format!("node '{node}': {why}"))
+                    }
                     ["editor", _, "closed"] => {
                         n.editor = false;
                         Edited::Closed
+                    }
+                    ["changed", _] => match n.given {
+                        Some(given) if given.elapsed() < GIVEN => continue,
+                        _ => Edited::State,
+                    },
+                    // What the plugin has now, which is news only where the
+                    // patch has the last word on it with another value: a
+                    // parameter it reaches by none of its inputs is in the
+                    // plugin's state.
+                    ["value", _, index, value, new] => {
+                        let (Some((param, port)), Ok(value)) = (param(index), value.parse::<f64>())
+                        else {
+                            continue;
+                        };
+                        let now = value as f32;
+                        let sent = match (port, &param) {
+                            (Some(k), _) => Some(&mut n.sent[k]),
+                            (None, Param::Index(i)) => n.more_sent.get_mut(i),
+                            _ => None,
+                        };
+                        match sent {
+                            // Never sent: the state had the last word on it,
+                            // and still has unless the value is a new one.
+                            Some(sent) if sent.is_nan() && *new != "new" => continue,
+                            Some(sent) if sent.to_bits() != now.to_bits() => *sent = now,
+                            _ => continue,
+                        }
+                        if let Some(k) = port {
+                            n.held[k] = Some((now, Instant::now()));
+                        }
+                        Edited::Value(param, value)
                     }
                     _ => continue,
                 };
                 edits.push(Edit {
                     node: node.clone(),
                     what,
+                });
+            }
+        }
+        for (node, n) in &mut self.nodes {
+            if std::mem::take(&mut n.owes) {
+                edits.push(Edit {
+                    node: node.clone(),
+                    what: Edited::Owed,
                 });
             }
         }
@@ -2151,10 +2330,15 @@ impl Hosts {
         said.push(b'\n');
         match process.ask(&said, OPEN_PATIENCE)? {
             Answer::Line(f) if f.first().map(String::as_str) == Some("ok") => {
-                // The state set the parameters too: the patch's values go
-                // again over it, as when the node opened.
+                // The state set the parameters too: the values the patch
+                // gives go again over it, as when the node opened. A port
+                // it gives none keeps the state's: its default would undo
+                // a part of the preset.
                 n.sent.fill(f32::NAN);
+                n.loose.fill(!bytes.is_empty());
                 n.more_sent.clear();
+                n.given = Some(Instant::now());
+                n.gives += 1;
                 Ok(())
             }
             Answer::Line(f) => Err(f.get(2).cloned().unwrap_or_default()),
@@ -2164,22 +2348,48 @@ impl Hosts {
 
     /// The state a running node's plugin has now, as its own bytes.
     pub fn save(&mut self, node: &str) -> Result<Vec<u8>, String> {
-        let n = self
-            .nodes
-            .get_mut(node)
-            .ok_or_else(|| format!("node '{node}' is not a plugin"))?;
-        if n.status != Status::Running {
-            return Err(format!(
-                "node '{node}' is not running: {}",
-                describe(&n.status)
-            ));
-        }
-        let file = n.plugin.file.clone().ok_or("missing")?;
-        let instance = n.instance;
+        let (file, instance) = self.running(node)?;
         let process = self.processes.get_mut(&file).ok_or("no host")?;
         match process.ask(format!("state-get\t{instance}\n").as_bytes(), OPEN_PATIENCE)? {
             Answer::Bytes(bytes) => Ok(bytes),
             Answer::Line(f) => Err(f.get(2).cloned().unwrap_or_default()),
+        }
+    }
+
+    /// Ask a running node's plugin for the state it has now and go on: it
+    /// comes with [`Hosts::take_states`]. Returns the instance asked.
+    pub fn ask_state(&mut self, node: &str) -> Result<u32, String> {
+        let (file, instance) = self.running(node)?;
+        let process = self.processes.get_mut(&file).ok_or("no host")?;
+        process.ask_later(
+            format!("state-get\t{instance}\n").as_bytes(),
+            Asked::State(instance),
+        )?;
+        Ok(instance)
+    }
+
+    /// The states that have come since they were asked for, by the instance
+    /// asked. Hosts that have let their last plugins go end here.
+    pub fn take_states(&mut self) -> Vec<(u32, Result<Vec<u8>, String>)> {
+        let mut states = Vec::new();
+        for process in self.processes.values_mut() {
+            process.hear();
+            states.append(&mut process.states);
+        }
+        self.leaving.retain_mut(|(process, since)| {
+            process.hear();
+            !process.asked.is_empty() && since.elapsed() < LEAVES
+        });
+        states
+    }
+
+    /// The patch is about to name `state`, which this instance gave of its
+    /// own: it is not given it back, which would cut the sound it makes.
+    pub fn holds(&mut self, node: &str, instance: u32, state: Blob) {
+        if let Some(n) = self.nodes.get_mut(node) {
+            if n.instance == instance && n.status == Status::Running {
+                n.own = Some(state);
+            }
         }
     }
 
@@ -2395,13 +2605,16 @@ impl Hosts {
         // The state the patch gives the plugin, when it changed.
         let n = &self.nodes[node];
         let given = io.blob(&step.ins[n.ports.state]);
-        let same = n
-            .state
-            .as_ref()
-            .is_some_and(|had| Blob::ptr_eq(had, given) || had[..] == given[..]);
+        let same = n.state.as_ref().is_some_and(|had| Blob::ptr_eq(had, given));
         if !same {
             let given = given.clone();
-            if !given.is_empty() {
+            // The same bytes read again, or those the plugin gave itself. A
+            // state may be many megabytes: they are compared once, here.
+            let is = |had: &Option<Blob>| {
+                (had.as_ref()).is_some_and(|had| Blob::ptr_eq(had, &given) || had[..] == given[..])
+            };
+            let has = is(&n.state) || is(&n.own);
+            if !given.is_empty() && !has {
                 if let Err(why) = self.give_state(node, &given) {
                     match self.alive(node) {
                         Err(gone) => {
@@ -2417,6 +2630,7 @@ impl Hosts {
             }
             if let Some(n) = self.nodes.get_mut(node) {
                 n.state = Some(given);
+                n.own = None;
             }
         }
         let live = self.live;
@@ -2454,6 +2668,11 @@ impl Hosts {
                 break;
             };
             let value = io.value(input);
+            let gives = step.given.get(n.ports.params + k) == Some(&true);
+            n.loose[k] &= !gives;
+            if n.loose[k] {
+                continue;
+            }
             if let Some((given, when)) = n.held[k] {
                 // The editor gave this value: the patch's is not sent over
                 // it until it is the same, or for a moment at most.
@@ -2466,6 +2685,7 @@ impl Hosts {
             if value.to_bits() != n.sent[k].to_bits() {
                 n.changes.push((*index, n.sent[k], value));
                 n.sent[k] = value;
+                n.owes |= !gives && n.state.as_ref().is_some_and(|s| !s.is_empty());
             }
         }
         if let Some(input) = n.ports.more.and_then(|at| step.ins.get(at)) {

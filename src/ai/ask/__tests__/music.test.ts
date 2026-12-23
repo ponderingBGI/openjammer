@@ -1,0 +1,193 @@
+/** Music as text: what the lines write on the timeline, and that what is read back is what writes it. */
+
+import { describe, expect, it } from 'vitest';
+import { applyVerbs } from '../../../song/verbs';
+import type { Arrangement } from '../../../song/types';
+import type { ChosenInSong } from '../../../song/chosen';
+import { parseMusic, planMusic, printChosen, printMusic, splitMusic, type Players } from '../music';
+
+const EMPTY: Arrangement = { name: 'Song', tempoBpm: 120, ppq: 960, timeSignature: [4, 4], graph: { nodes: [], connections: [] }, tracks: [] };
+const players: Players = { whyNot: (node) => (['drums', 'piano', 'bass'].includes(node) ? null : `there is no node ${node}`), taken: (id) => id === 'piano' };
+const kindOf = (node: string) => (node === 'drums' ? 'audio.drums' : 'audio.voice');
+
+let ids = 0;
+const plan = (text: string, song = EMPTY) => {
+    const split = splitMusic(text, song);
+    if ('refused' in split) return split;
+    return planMusic(song, split.ops, players, (prefix) => `${prefix}-${++ids}`);
+};
+const write = (text: string, song = EMPTY) => {
+    const made = plan(text, song);
+    if ('refused' in made) throw new Error(made.refused);
+    return { song: applyVerbs(song, made.verbs).next, ...made };
+};
+const print = (song: Arrangement, looping = false) => printMusic(song, looping, kindOf).split('\n');
+const notesOf = (song: Arrangement) => Object.values(song.sources ?? {}).flatMap((source) => (source.kind === 'midi' ? source.notes.map(({ tick, durTick, pitch, vel }) => [tick, durTick, pitch, vel]) : []));
+
+describe('music lines', () => {
+    it('write a track with its notes one after another, chords, rests, lengths and loudness', () => {
+        const { song } = write('track keys -> piano\nnotes keys 2.3 A2+C4:2 -:1 F#3:1/2!120 Bb3');
+        expect(song.tracks).toMatchObject([{ id: 'keys', name: 'Keys', ref: 'piano' }]);
+        const [clip] = song.tracks[0]!.clips;
+        // One clip over whole bars, and the notes counted from its start.
+        expect(clip).toMatchObject({ startTick: 3840, lengthTick: 7680 });
+        expect(notesOf(song)).toEqual([[1920, 1920, 45, 96], [1920, 1920, 60, 96], [4800, 480, 54, 120], [5280, 480, 58, 96]]);
+    });
+
+    it('repeat a bar, name drums, and set tempo, meter and loop', () => {
+        const { song, loop, then } = write('tempo 92\nmeter 3/4\ntrack beat -> drums\nnotes beat 1 x2 kick+hat hat:0.5 hat snare:1\nloop 1 2\nplay');
+        expect(song).toMatchObject({ tempoBpm: 92, timeSignature: [3, 4], locations: [{ kind: 'loop', startTick: 0, endTick: 5760 }] });
+        expect(notesOf(song).filter(([, , pitch]) => pitch === 36).map(([tick]) => tick)).toEqual([0, 2880]);
+        expect([loop, then]).toEqual([true, { play: true }]);
+    });
+
+    it('are read back as the lines that write the same notes', () => {
+        const { song } = write('track beat -> drums\nnotes beat 1 x2 kick snare kick snare\nnotes beat 1 x4 hat:0.5!70 hat!50\ntrack lead -> bass\nnotes lead 3.2 E2:1.5 -:0.5 G2+B2:4\nloop 1 4');
+        const lines = print(song, true);
+        expect(lines).toContain('loop 1 4');
+        expect(lines).toContain('track beat -> drums');
+        expect(lines).toContain('notes lead 3.2 E2:1.5 -:0.5 G2+B2:4');
+        const again = write(lines.join('\n'));
+        const sorted = (one: Arrangement) => notesOf(one).map(String).sort();
+        expect(sorted(again.song)).toEqual(sorted(song));
+        expect(print(again.song, true)).toEqual(lines);
+    });
+
+    it('tell bars that come again once, and each drum in a line of its own', () => {
+        const { song } = write('track beat -> drums\nnotes beat 1 x7 kick+hat:0.5 hat snare+hat hat kick+hat hat snare+hat openhat\nnotes beat 8 kick:1 snare snare:0.5 snare\ntrack low -> bass\nnotes low 1 x3 A1:3 C2:5 G1:4 G1');
+        expect(print(song)).toEqual([
+            'tempo 120',
+            'track beat -> drums',
+            'notes beat 1 x7 kick:0.5 -:1.5 kick:0.5 -:1.5',
+            'notes beat 8 kick',
+            'notes beat 1 x7 hat:0.5 hat hat hat hat hat hat -',
+            'notes beat 1 x7 - snare:0.5 -:1.5 snare:0.5 -',
+            'notes beat 8.2 snare snare:0.5 snare',
+            'notes beat 1 x7 -:3.5 openhat:0.5',
+            'track low -> bass',
+            'notes low 1 x3 A1:3 C2:5 G1:4 G1',
+        ]);
+    });
+
+    it('read a loudness or a length that stands apart from its note', () => {
+        expect(parseMusic('notes a 1 x2 C4+E4:2 !80 D4 :1')).toMatchObject({ times: 2, struck: [{ keys: [60, 64], beats: 2, vel: 80 }, { keys: [62], beats: 1 }] });
+    });
+
+    it('go into the clip that is there, and make one only for the bars that have none', () => {
+        const first = write('track beat -> drums\nnotes beat 1 kick kick kick kick');
+        const { song } = write('notes beat 1 -:3 snare\nnotes beat 2 crash:4', first.song);
+        expect(song.tracks[0]!.clips.map(({ startTick, lengthTick }) => [startTick, lengthTick])).toEqual([[0, 3840], [3840, 3840]]);
+    });
+
+    it('clear bars of a track, or all of it, and take a track away', () => {
+        const { song } = write('track beat -> drums\nnotes beat 1 x4 kick:2 snare');
+        expect(notesOf(write('clear beat 2 3', song).song).map(([tick]) => tick)).toEqual([0, 1920, 11520, 13440]);
+        expect(write('clear beat', song).song.tracks[0]!.clips).toEqual([]);
+        expect(write('del beat', song).song.tracks).toEqual([]);
+    });
+
+    it('give a track another name when its own is taken, and go on under the one said', () => {
+        const { song, said } = write('track piano -> piano\nnotes piano 1 C4');
+        expect(song.tracks.map(({ id }) => id)).toEqual(['piano-2']);
+        expect(notesOf(song)).toHaveLength(1);
+        expect(said.join(' ')).toContain('piano-2');
+    });
+
+    it('keep thirds of a beat in time over many bars', () => {
+        const { song } = write('track beat -> drums\nnotes beat 1 x16 hat:1/3 hat hat');
+        const ticks = notesOf(song).map(([tick]) => tick!);
+        expect(ticks.filter((tick) => tick % 960 === 0)).toHaveLength(16);
+    });
+
+    it('say what the song does then', () => {
+        const { song, then, click } = write('track take -> bass\nclick on\nrecord take 2');
+        expect([then, click]).toEqual([{ record: 'take', countIn: 2 }, true]);
+        expect(write('play 3', song).then).toEqual({ play: true, from: 7680 });
+        expect(write('stop\nclick off', song)).toMatchObject({ then: { play: false }, click: false });
+    });
+
+    it('leave the patch its lines, but take away a track of the song', () => {
+        const { song } = write('track beat -> drums');
+        expect(splitMusic('# a comment\nnode drums audio.drums\ndel beat\ndel osc\nset osc.freq 3', song)).toEqual({ ops: [{ op: 'del', track: 'beat' }], rest: 'node drums audio.drums\ndel osc\nset osc.freq 3' });
+    });
+
+    it.each([
+        ['notes beat 1 kick', 'there is no track beat'],
+        ['track lead -> osc', 'there is no node osc'],
+        ['track a -> drums\ntrack b -> drums', 'plays drums already'],
+        ['track a -> drums\nnotes a 1 kik', 'kik is not a key'],
+        ['track a -> drums\nnotes a 0 kick', 'a line is one of'],
+        ['track a -> drums\nnotes a 1 C4:0', 'its length in beats is over 0'],
+        ['track a -> drums\nnotes a 1 C4!200', '1 to 127'],
+        ['click on', 'the click needs a song'],
+        ['record take', 'there is no track take'],
+        ['tempo fast', 'beats a minute'],
+        ['loop 4 2', 'a line is one of'],
+        ['track a -> drums\nnotes a 1 x9999 kick kick kick kick', 'more than 4000 notes'],
+    ])('are refused with the reason: %s', (text, why) => {
+        const made = plan(text);
+        expect('refused' in made && made.refused).toContain(why);
+    });
+
+    it('take a drum by any of its names, and a key by its number', () => {
+        expect(parseMusic('notes a 1 Kick 36 C2')).toMatchObject({ struck: [{ keys: [36] }, { keys: [36] }, { keys: [36] }] });
+    });
+});
+
+describe('chosen on the timeline', () => {
+    const { song } = write('track lead -> piano\nnotes lead 1 C4:0.5 E4 G4!80 C5:2.5\nnotes lead 2 D4:4\ntrack low -> bass\nnotes low 1 x2 A1:4');
+    const [lead, low] = song.tracks.map((track) => track.clips[0]!);
+    const source = song.sources![lead!.sourceId]!;
+    const riff = { noteIds: source.kind === 'midi' ? source.notes.filter(({ tick }) => tick < 3840).map(({ id }) => id!) : [] };
+    const change = (line: string, chosen: ChosenInSong, on = song) => {
+        const split = splitMusic(line, on);
+        if ('refused' in split) throw new Error(split.refused);
+        const made = planMusic(on, split.ops, { ...players, chosen }, (prefix) => `${prefix}-${++ids}`);
+        if ('refused' in made) throw new Error(made.refused);
+        return applyVerbs(on, made.verbs).next;
+    };
+    const tracks = (line: string, chosen: ChosenInSong) => print(change(line, chosen)).slice(1);
+
+    it('notes go up, get louder or go, and what was not chosen stays', () => {
+        expect(tracks('chosen +12 !+10', riff)).toEqual(['track lead -> piano', 'notes lead 1 C5:0.5!106 E5!106 G5!90 C6:2.5!106 D4:4', 'track low -> bass', 'notes low 1 x2 A1:4']);
+        expect(tracks('chosen del', riff)).toContain('notes lead 2 D4:4');
+    });
+
+    it('notes are copied and moved to another bar, at the place in the bar they had', () => {
+        expect(tracks('chosen copy 5 -12', riff)).toEqual(['track lead -> piano', 'notes lead 1 C4:0.5 E4 G4!80 C5:2.5 D4:4 -:8 C3:0.5 E3 G3!80 C4:2.5', 'track low -> bass', 'notes low 1 x2 A1:4']);
+        const late = { noteIds: riff.noteIds.slice(1, 2) };
+        expect(tracks('chosen move 4', late)).toContain('notes lead 1 C4:0.5 - G4!80 C5:2.5 D4:4 -:4.5 E4:0.5');
+        expect(tracks('chosen move 4.3', late)).toContain('notes lead 1 C4:0.5 - G4!80 C5:2.5 D4:4 -:6 E4:0.5');
+    });
+
+    it('a clip that is copied has notes of its own, so a second verse can change and the first does not', () => {
+        const verse = change('chosen copy 3\nnotes lead 4 F4:4', { clipIds: [lead!.id!, low!.id!] });
+        expect(print(verse).slice(1)).toEqual(['track lead -> piano', 'notes lead 1 C4:0.5 E4 G4!80 C5:2.5 D4:4 C4:0.5 E4 G4!80 C5:2.5 D4+F4:4', 'track low -> bass', 'notes low 1 x4 A1:4']);
+        expect(new Set(verse.tracks[0]!.clips.map(({ sourceId }) => sourceId)).size).toBe(2);
+    });
+
+    it('a clip that shares its notes with another is changed alone', () => {
+        const twice = applyVerbs(song, [{ kind: 'addClip', trackId: 'low', clip: { ...low!, id: 'ghost', startTick: 7680 } }]).next;
+        expect(print(change('chosen +12', { clipIds: ['ghost'] }, twice))).toEqual(expect.arrayContaining(['notes low 1 x2 A1:4', 'notes low 3 x2 A2:4']));
+    });
+
+    it('a stretch of time is what lies in it', () => {
+        const range = { fromTick: 3840, toTick: 7680, trackIds: ['lead', 'low'] };
+        expect(tracks('chosen +2', { range })).toEqual(['track lead -> piano', 'notes lead 1 C4:0.5 E4 G4!80 C5:2.5 E4:4', 'track low -> bass', 'notes low 1 A1:4 B1']);
+    });
+
+    it('loose notes go onto the grid', () => {
+        const loose = write('track lead -> piano\nnotes lead 1.1.04 C4:0.5 -:0.49 E4').song;
+        const all = { clipIds: [loose.tracks[0]!.clips[0]!.id!] };
+        expect(notesOf(change('chosen snap 1/2', all, loose)).map(([tick]) => tick)).toEqual([0, 960]);
+    });
+
+    it('is told in words, and refused when there is nothing to do it to', () => {
+        expect(printChosen(song, { clipIds: [lead!.id!] }, kindOf)).toBe('lead, bars 1 to 2: the clip Lead');
+        expect(printChosen(song, riff, kindOf)).toBe('notes lead 1 C4:0.5 E4 G4!80 C5:2.5');
+        expect(() => change('chosen +12', { noteIds: ['gone'] })).toThrow('not there any more');
+        expect(() => change('chosen +70', riff)).toThrow('past the last key');
+        expect(plan('chosen +12', song)).toEqual({ refused: expect.stringContaining('nothing is chosen') });
+        for (const line of ['chosen', 'chosen del +12', 'chosen copy', 'chosen up', 'chosen snap 0', 'chosen !0']) expect(typeof parseMusic(line), line).toBe('string');
+    });
+});

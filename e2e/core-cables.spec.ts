@@ -129,7 +129,14 @@ test('a keyboard\'s rows are one cable: wired, fanned, deleted, undone, moved an
     const putMix = async (at: { x: number; y: number }) => {
         const was = JSON.stringify(await mixIn.boundingBox());
         await page.evaluate((lines) => { for (const line of lines) (window as unknown as { __other: WebSocket }).__other.send(line); }, [`layout set mix.x ${at.x}`, `layout set mix.y ${at.y}`]);
-        await expect.poll(async () => JSON.stringify(await mixIn.boundingBox())).not.toBe(was);
+        // Moved by someone else, a card glides: it is there once it has left and stands still.
+        let seen = was;
+        await expect.poll(async () => {
+            const now = JSON.stringify(await mixIn.boundingBox());
+            const there = now !== was && now === seen;
+            seen = now;
+            return there;
+        }, { intervals: [120] }).toBe(true);
     };
     // The paper may be drawn smaller than it is, so a step can fall short; the next goes on from there.
     for (let step = 0; step < 12; step++) {

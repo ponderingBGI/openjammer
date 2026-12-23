@@ -82,6 +82,7 @@ import {
     type CoreOverlay,
 } from './projection';
 import { afterStrip, throughTrack } from './backstage';
+import { cardsOn, patchAfter, tidyLines, withJoints } from './joins';
 import { isOpLine, parseOp, quoteText, songOpGroups, splitRef } from './protocol';
 import { changedSince, describeThing, keepOnly, noteHolds, noteTaken, settle, touchedBy, unreadSince, unsettled, type GuardModel } from './coreUndoGuard';
 import {
@@ -559,12 +560,13 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
     const addAndChoose = async (kind: string, position?: Position) => {
         const wire = chosenWire(kind);
         if (wire) {
+            const into = store.getState().connections.get(wire)?.targetNodeId ?? '';
             const on = await binding.insertKind(kind, wire);
             if (!on || detached) return;
             store.setState({ selectedNodeIds: new Set([on]), selectedConnectionIds: new Set() });
             // What moved on to make room stays in sight.
             const cards = cardsAt(viewed());
-            const [one, next] = [cards.get(on), cards.get(splitRef(wire)[0])];
+            const [one, next] = [cards.get(on), cards.get(into)];
             if (one && next) stepBackFor({ x: Math.min(one.x, next.x), y: Math.min(one.y, next.y), width: Math.max(one.x + one.width, next.x + next.width) - Math.min(one.x, next.x), height: Math.max(one.y + one.height, next.y + next.height) - Math.min(one.y, next.y) });
             return;
         }
@@ -727,6 +729,20 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
         useHistoryStore.getState().record(verbs, inverse, label, 'graph');
     };
 
+    /** `lines` with what they leave over of two cables in one socket taken away (`joins.ts`), at every level they edit. */
+    const tidied = (lines: string[]): string[] => {
+        const levels = new Map<string | null, string[]>();
+        for (const line of lines) {
+            const [, kind, op] = line.match(/^inside (\S+) (.+)$/) ?? [];
+            const level = kind ?? null;
+            levels.set(level, [...(levels.get(level) ?? []), op ?? line]);
+        }
+        return [...lines, ...[...levels].flatMap(([kind, ops]) => {
+            const patch = kind === null ? session.patch : session.insides.get(kind)?.patch;
+            return patch ? scopedLines(kind, tidyLines(patch, ops)) : [];
+        })];
+    };
+
     const pump = async () => {
         if (running) return;
         running = true;
@@ -734,7 +750,7 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
             while (queue.length) {
                 const item = queue[0]!;
                 item.started = true;
-                const asked = item.build();
+                const asked = item.each || item.history ? item.build() : tidied(item.build());
                 item.lines = asked;
                 const result: CoreEditResult = item.each
                     ? await editEach(item, asked, item.each)
@@ -1169,7 +1185,7 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
     };
 
     const replacement: Replaced = {
-        addNode: (type: NodeType, position: Position, parentId: string | null = null, initialData: Record<string, unknown> = {}) => {
+        addNode: (type: NodeType, position: Position, parentId: string | null = null) => {
             const level = scope(parentId);
             if (!level) {
                 refuse('the inside of this group is not read yet: try again in a moment');
@@ -1193,7 +1209,7 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
                 useCoreLibraryPanel.getState().show();
                 return '';
             }
-            const picked = kindForNewNode(type, initialData);
+            const picked = kindForNewNode(type);
             if ('refused' in picked) {
                 refuse(OLD_TYPES_WITHOUT_KIND[type] ? `${getNodeDefinition(type).name}: ${OLD_TYPES_WITHOUT_KIND[type]}` : picked.refused);
                 return '';
@@ -1322,6 +1338,19 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
                 refuse('the Inputs panel hands signals in, the Outputs panel takes them out: drag from Inputs, or to Outputs');
                 return null;
             }
+            /** The cable's lines, once the one it takes the place of (`moved`) is pulled out. */
+            const cable = (level: Scope, moved?: string): { lines: string[]; end?: string } => {
+                const { patch } = level.model;
+                const pulled = moved && patch.wires.has(moved) ? [`unwire ${moved}`] : [];
+                pulled.push(...tidyLines(patch, pulled));
+                const taken = new Set([...reservedOf(levelOf(level)), ...patch.nodes.keys()]);
+                // A control of a device brings the range of what it now turns along with its cable.
+                const wire = controlWire(level.model, controlsOf(level.model, source.local), useDevices.getState().first[sourceNodeId] ?? -1, from, to);
+                const joined = connectLines({ ...level.model, patch: patchAfter(patch, pulled) }, wire.from, to, taken);
+                // Where the cable's own wire ends: in the socket, or in what adds it to those that are there.
+                const end = joined.map((line) => line.split(' -> ')).find(([start]) => start === `wire ${wire.from}`)?.[1];
+                return { lines: [...pulled, ...wire.lines, ...joined], end };
+            };
             const build = () => {
                 const level = scope(holder);
                 if (!level) return [];
@@ -1353,21 +1382,17 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
                     }
                     return [...before, ...lines, ...after];
                 }
-                // A control of a device brings the range of what it now turns along with its cable.
-                const wire = controlWire(level.model, controlsOf(level.model, source.local), useDevices.getState().first[sourceNodeId] ?? -1, from, to);
-                const lines = [...wire.lines, ...connectLines(level.model, wire.from, to)];
-                if (replacingConnectionId && !replaced) {
-                    const local = holder === null ? replacingConnectionId : replacingConnectionId.slice(prefix.length);
-                    if (local !== to && level.model.patch.wires.has(local)) lines.unshift(`unwire ${local}`);
-                }
+                const { lines } = cable(level, replaced ? undefined : replacingConnectionId?.slice(prefix.length));
                 // An input listens to one thing: a port of the group leading to it lets go of it.
                 if (kind) before.push(...dropLeadLines(model(), session.insides, kind, (side, _port, lead) => side === 'in' && lead === to));
                 return [...before, ...scopedLines(level.kind, lines)];
             };
+            const level = scope(holder);
+            const end = level && cable(level, replacingConnectionId?.slice(prefix.length)).end;
             enqueue({ build, record: true, label: 'Connect' });
             if (source.local === PANEL_IN) return leadConnectionId(prefix, 'in', sourcePortId, to);
             if (target.local === PANEL_OUT) return leadConnectionId(prefix, 'out', targetPortId);
-            return `${prefix}${to}`;
+            return `${prefix}${end ?? to}`;
         },
         reconnectConnection: (connectionId, sourceNodeId, sourcePortId, targetNodeId, targetPortId) => {
             return replacement.addConnection(sourceNodeId, sourcePortId, targetNodeId, targetPortId, connectionId);
@@ -1507,8 +1532,9 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
                         refuse(`there is no wire into ${wire} any more`);
                         return [];
                     }
-                    // Between the wire's two nodes, which make room, unless a place was asked for.
-                    const room = position ? null : roomOnCable(new Map([...cardsAt(holder)].map(([card, box]) => [card.slice(now.prefix.length), box])), splitRef(was)[0], splitRef(local)[0], nodeSize(now.model, kind));
+                    // Between the two cards the wire joins, which make room, unless a place was asked for.
+                    const ends = position ? null : cardsOn(now.model.patch, local);
+                    const room = ends && roomOnCable(new Map([...cardsAt(holder)].map(([card, box]) => [card.slice(now.prefix.length), box])), ...ends, nodeSize(now.model, kind));
                     const places = room ? [...moveLines(now.model, overlayOf(levelOf(now)), room.moved), `layout node ${id} place x=${Math.round(room.at.x)} y=${Math.round(room.at.y)}`] : [];
                     const edit = [...lines, ...places, `unwire ${local}`, `wire ${was} -> ${id}.${input.name}`, `wire ${id}.${output.name} -> ${local}`];
                     return scopedLines(now.kind, room ? edit : keepPlaces(now, edit));
@@ -1615,7 +1641,7 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
             let made = false;
             enqueue({
                 // Each member keeps where it is seen: the group's places come from theirs.
-                build: () => [...moveLines(model(), overlay, new Map()), `group ${kind} ${id} ${chosen.join(' ')}`],
+                build: () => [...moveLines(model(), overlay, new Map()), `group ${kind} ${id} ${withJoints(session.patch, chosen).join(' ')}`],
                 record: true,
                 label: 'Group',
                 after: (ok) => {
