@@ -15,6 +15,7 @@ import processorUrl from './ojWebProcessor.ts?worker&url';
 import { loadBundle, loadExample, type WebBundle } from './webAssets';
 import { portSocketFactory } from './portSocket';
 import type { SocketFactory } from '../CoreSession';
+import type { PictureSource } from '../corePictureFeed';
 import { insidesText, type Stamped } from './webLog';
 import { ProjectSaving, ProjectWriter, chooseProject, lockProject, projectFromExample, rememberProject, rememberedProject, spillProject, spilledProject, unspillProject, type ProjectChoice, type SaveState } from './webProjects';
 import { useWebProject } from './webProjectStore';
@@ -31,6 +32,7 @@ import { songBeingRead } from '../coreSong';
 import { songEditsSent } from '../coreSongQueue';
 import { setRenderSource } from './webRender';
 import { engineKinds, soundDecoder } from './webDecode';
+import { WebPictures } from './webPictures';
 import type { Kind } from '../protocol';
 import { describeHistoryEntry } from '../../a11y/historyPhrase';
 
@@ -55,6 +57,8 @@ export interface WebCore {
     socket: SocketFactory;
     /** The word its door wants, made up here. */
     word: string;
+    /** The pictures its patch makes, as they come. */
+    pictures: PictureSource;
     /** What could not be loaded but did not stop the engine (a kind's module, say). */
     problems: string[];
     /** The project it plays. */
@@ -146,6 +150,8 @@ export async function startWebCore(example = FIRST_EXAMPLE, before?: BeforeOpen)
             if (copy) node.port.postMessage({ type: 'give', hash, bytes: copy }, [copy.buffer]);
         }
     };
+    // The patch's pictures are made in a worker of their own, once it has any.
+    const pictures = new WebPictures(engineBytes, kindsKept, (hash) => desk.bytes(hash));
     // The sounds the song plays go to the engine decoded, off the audio thread.
     const decoding = new Set<string>();
     const decodeFor = async (hashes: Iterable<string>) => {
@@ -223,7 +229,8 @@ export async function startWebCore(example = FIRST_EXAMPLE, before?: BeforeOpen)
                     const moved = [...(bytes ? [bytes.buffer] : []), ...(answer.sound ? [answer.sound.sound.samples.buffer] : [])];
                     node.port.postMessage({ type: 'answered', ask: id, answer: sent }, moved);
                 };
-                desk.answer(said.line, said.context).then(
+                const answer = said.line.startsWith('pixels ') ? pictures.answer(said.line) : desk.answer(said.line, said.context);
+                answer.then(
                     (answer) => answered(answer ?? { text: 'why not a request about blobs\nrefused' }),
                     (error: unknown) => answered({ text: `why ${error instanceof Error ? error.message : String(error)}\nrefused` }),
                 );
@@ -239,6 +246,11 @@ export async function startWebCore(example = FIRST_EXAMPLE, before?: BeforeOpen)
                 void keeper?.before({ patch: said.patch, layout: said.layout, song: said.song ?? '', own: said.own ?? '', at: writer?.accepted ?? 0 }).catch(() => undefined);
             } else if (said.type === 'lacking' && said.hashes) {
                 void give(said.hashes);
+            } else if (said.type === 'pictures') {
+                pictures.start(
+                    (port) => node.port.postMessage({ type: 'pictures', port }, [port]),
+                    (why) => node.port.postMessage({ type: 'pictures', why }),
+                );
             } else if (said.type === 'sounds' && said.hashes) {
                 void decodeFor(said.hashes);
             } else if (said.type === 'addons' && said.chosen !== undefined) {
@@ -308,6 +320,7 @@ export async function startWebCore(example = FIRST_EXAMPLE, before?: BeforeOpen)
     return {
         socket: portSocketFactory((port) => node.port.postMessage({ type: 'connect', port }, [port]), ended),
         word,
+        pictures,
         problems,
         project,
         drained: () => writer?.drained() ?? Promise.resolve(),
@@ -321,6 +334,7 @@ export async function startWebCore(example = FIRST_EXAMPLE, before?: BeforeOpen)
             endEngine('the engine in this page was closed');
             setRenderSource(null);
             decoder.close();
+            pictures.close();
             node.disconnect();
             void context.close();
         },

@@ -29,7 +29,6 @@ import { findPlugins, scanPlugins } from './corePlugins';
 import { needsOf, patchesIn, placePatch, type DroppedPatch } from './dropPatch';
 import { addNodeLines } from './projection';
 import { splitRef, type Addon } from './protocol';
-import { PHOTO_KIND } from './pictureRefs';
 
 /** A file that was not taken, with why. */
 interface NotTaken {
@@ -71,8 +70,8 @@ export const dismissAsk = (id: string) => useAddonAsks.setState(({ asks }) => ({
 /** How far apart nodes made by one drop stand, top to top. */
 const STEP = 280;
 
-/** A page's engine reads no photo and runs nothing of the computer. */
-const opensOnDesktop = ({ addon, opens }: Opener) => inWebCore() && (addon.desktop || opens.into.startsWith(`${PHOTO_KIND}.`));
+/** A page's engine runs nothing of the computer. */
+const opensOnDesktop = ({ addon }: Opener) => inWebCore() && addon.desktop;
 
 /** The node a file becomes once its bytes are kept: its kind, and what is set on it. */
 interface Becomes {

@@ -944,6 +944,27 @@ impl Engine {
         named
     }
 
+    /// Give a number or a colour slot what another engine, that runs part
+    /// of the same program, made of it.
+    pub fn put(&mut self, slot: Slot, given: &[f32]) {
+        let (Slot::Value(at) | Slot::Colour(at)) = slot else {
+            return;
+        };
+        if let Some(cells) = self.values.get_mut(at as usize..at as usize + given.len()) {
+            cells.copy_from_slice(given);
+        }
+    }
+
+    /// Give a blob slot what another engine, that runs part of the same
+    /// program, made of it.
+    pub fn put_blob(&mut self, slot: Slot, blob: Blob) {
+        if let Slot::Blob(at) = slot {
+            if let (true, Some(held)) = (at != NO_BLOB, self.blobs.get_mut(at as usize)) {
+                *held = blob;
+            }
+        }
+    }
+
     /// The program being run.
     pub fn program(&self) -> &Program {
         &self.program
