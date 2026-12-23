@@ -5,7 +5,7 @@
  * `audio.string`: the keys sounding, and a voice's family), `audio.sample`
  * (the sample, dropped or chosen, and a missing one supplied), `audio.in`
  * (what the engine hears), `audio.recorder` (record, and the takes kept),
- * `video.in` and `video.out` (the live picture, and where from or as what),
+ * `text.lyrics` (the words, with the line that is sung), `video.in` and `video.out` (the live picture, and where from or as what),
  * and `audio.looper` (where the loop is, and a mute for each layer). A plugin kind has none: its editor,
  * learn, its other parameters and a restart are part of its face
  * (`CorePluginFace.tsx`) and its header.
@@ -51,6 +51,7 @@ import { playedBy, playedName } from './playedBy';
 import { SampleCrop } from './CoreSampleCrop';
 import { isCropped, type Crop } from '../../core/sampleCrop';
 import { PictureOutPanel } from './CorePicture';
+import { LyricsPanel } from './CoreLyrics';
 import { DrumKit } from './drawn/DrumKit';
 import { SoundPicture, FilterModes } from './drawn/SoundPicture';
 import { VideoInPanel, VideoOutPanel } from './CoreVideo';
@@ -200,9 +201,10 @@ export function PlayPanel({ node, kind, socket }: { node: GraphNode; kind: strin
                 hint={{ ...HINTS.keysMode, keys: String(number ?? '') }}
                 data-core-keys-on
             >{number}</Button>
-            <NodeFold><RowChoice node={node.id} rows={rows} />{ask}</NodeFold>
+            <NodeFold>{ask}</NodeFold>
             <output className="sr-only" aria-live="polite">{state}</output>
         </div>}
+        {keyboard && <NodeFold><div className="core-play__bar"><RowChoice node={node.id} rows={rows} /></div></NodeFold>}
         {!keyboard && (ask || none) && <div className="core-play__bar">{ask || none}</div>}
         {device ? <DeviceFace node={node} device={device} socket={socket} /> : rows ? <RowKeys node={node.id} rows={rows} /> : <Piano node={node.id} live={live} />}
     </div>;
@@ -665,6 +667,8 @@ export function CoreLivePanel({ kind, node, plugin = false, socket, sockets }: {
             return <LooperPanel node={node} />;
         case 'picture.out':
             return <PictureOutPanel node={node} />;
+        case 'text.lyrics':
+            return <LyricsPanel node={node} />;
         case 'video.in':
             return <VideoInPanel node={node} sockets={sockets} />;
         case 'video.out':

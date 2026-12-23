@@ -124,14 +124,20 @@ const sameMap = <V,>(a: ReadonlyMap<string, V>, b: ReadonlyMap<string, V>): bool
     return had.length === b.size && [...b].every(([id, value], i) => had[i]?.[0] === id && had[i]?.[1] === value);
 };
 
+/** How long a keyboard that is on may be out of the patch: grouping it, or an undo, takes it out and puts it back line by line. */
+export const KEYS_GONE_MS = 1000;
+let gone: ReturnType<typeof setTimeout> | undefined;
+
 /**
- * Take the numbers of the `keys.in` nodes as the patch now gives them. With the
- * one that is on gone, the keys are shortcuts again; until `all` of them are
- * known it may only have gone into a group.
+ * Take the numbers of the `keys.in` nodes as the patch now gives them. While
+ * the one that is on is gone the keys are shortcuts, and once it stays gone
+ * nothing is on: the next keyboard with its number is not on by itself.
  */
-export function setKeysModes(modes: ReadonlyMap<string, number>, all = true): void {
-    if (!sameMap(useCoreKeys.getState().modes, modes)) useCoreKeys.setState({ modes });
-    if (all && currentKeysMode() !== 1 && modeNode() === null) setKeysMode(1);
+export function setKeysModes(modes: ReadonlyMap<string, number>): void {
+    if (sameMap(useCoreKeys.getState().modes, modes)) return;
+    useCoreKeys.setState({ modes });
+    clearTimeout(gone);
+    if (currentKeysMode() !== 1 && modeNode() === null) gone = setTimeout(() => setKeysMode(1), KEYS_GONE_MS);
 }
 
 /** Take the rows that sound on each `keys.in`, as the patch now gives them. */

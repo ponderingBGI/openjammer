@@ -149,7 +149,7 @@ test('a keyboard plays each row on an output of its own, only the rows chosen, a
     await plain.locator('[data-core-row-choice="1"]').click();
     await expect(plain.locator('[data-core-row="2"]')).toHaveClass(/is-off/);
     await expect(plain.locator('[data-core-row="1"]')).not.toHaveClass(/is-off/);
-    await expect.poll(() => readFileSync(`${patch}.layout`, 'utf8')).toMatch(/node plain place .*rows=13/);
+    await expect.poll(() => readFileSync(`${patch}.layout`, 'utf8')).toContain('set plain.rows 13');
     await plain.screenshot({ path: testInfo.outputPath('rows-chosen.png') });
     for (const letter of ['a', 'z']) await page.keyboard.press(letter);
     await expect.poll(async () => (await heard()).slice(8)).toEqual([expect.stringMatching(/^played plain on 48 \S+ row=3$/), 'played plain off 48 row=3']);

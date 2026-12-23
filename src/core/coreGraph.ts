@@ -417,7 +417,7 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
             const level = pluginId === `${CORE_PLUGIN_PREFIX}${KEYS_KIND}` ? scope(holder) : null;
             return level ? [{ id, holder, rows: rowsOf(level, local), kept: keptMode(level.model, local) }] : [];
         });
-        setKeysModes(keysModes(model(), keyboards.filter(({ holder }) => holder !== null)), !insidesUnread());
+        setKeysModes(keysModes(model(), keyboards.filter(({ holder }) => holder !== null)));
         setKeysRows(new Map(keyboards.flatMap(({ id, rows }) => (rows ? [[id, rows] as const] : []))));
         const changed = slice.nodes !== state.nodes || slice.connections !== state.connections || slice.rootNodeIds !== state.rootNodeIds;
         if (changed) {
@@ -554,9 +554,6 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
             }
         }
     };
-    /** Whether a group's inside is still to be read: one just made, or a patch just opened. */
-    const insidesUnread = () => [session.patch, ...[...session.insides.values()].map((inside) => inside.patch)]
-        .some((doc) => [...doc.nodes.values()].some(({ kind }) => kind.startsWith('group.') && !session.insides.has(kind)));
     /** Read every level down to a holder (any kind made of a patch, not only groups). */
     const readDownTo = async (holder: string): Promise<void> => {
         const names = holder.split('/');

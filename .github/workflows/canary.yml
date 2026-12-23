@@ -131,7 +131,9 @@ jobs:
           prefix-key: v2-rust
           # Both Mac builds run on the same kind of machine: without the target
           # in the key they had one cache, which held only one of them.
-          key: ${{ matrix.triple }}${{ matrix.glibc && format('-glibc{0}', matrix.glibc) }}
+          key: ${{ matrix.triple }}
+          # Linux by a name of its own, because linux.yml reads it too.
+          shared-key: ${{ matrix.glibc && format('installer-{0}-glibc{1}', matrix.triple, matrix.glibc) || '' }}
           workspaces: |
             . -> target
             core -> target

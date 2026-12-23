@@ -1,0 +1,8 @@
+kind text.lyrics
+in  lyrics   value text
+in  bars     value default=2 min=0.25 max=64 unit=bars
+in  position value unit=beats from=ctl.transport.position
+in  per_bar  value default=4 min=1 max=64
+in  bpm      value default=120 min=10 max=999 unit=BPM from=ctl.transport.bpm
+out line     value text
+out along    value

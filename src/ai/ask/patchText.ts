@@ -20,6 +20,7 @@ import { JOINT_KINDS, patchAfter, tidyLines, wireLines, wiresInto } from '../../
 import { VOICE_FAMILIES } from '../../core/liveFaces';
 import { restSockets } from '../../core/restSockets';
 import { BELOW, freePlace, type CardBox, type CardSize } from '../../utils/spawnPlacement';
+import { colourOfHex } from '../../core/colourLight';
 import { formatNumber, parseOp, printOp, quoteText, splitRef, type CoreDoc, type CoreOp, type Kind, type KindPort } from '../../core/protocol';
 
 const BLOB = /blob:([0-9a-f]{64})/g;
@@ -54,12 +55,15 @@ const REMARKS: Record<string, string> = {
     'note.arp': 'plays the chord that is held one key at a time, in time with the song by itself: put it between the keys and the instrument',
     'note.sing': 'turns a hummed, sung or whistled melody into notes: wire audio.in into it and its notes into an instrument',
     'ctl.cycle': 'keeps time with the song by itself: for a wobble, a swell or a duck on every beat wire its value to the number and set low and high to what that number should reach',
+    'text.lyrics': 'hands on the line that is sung now, in time with the song by itself: write lyrics="[1] first line\\n[3] second line" with the bar each starts in ([3.2] is its second beat, [0:12.5] a time in a recording), and wire line to the text of a picture.text',
+    'picture.out': 'the screen: shows a picture to the person, here on the canvas',
+    'video.out': 'hands a picture on to other programs, such as OBS or Resolume; to show one here use picture.out',
     'picture.pick': 'switches between pictures: wire each into a to f, and the notes of the keys into pick so that C, D, E choose one',
 };
 
 /** How to read a line of {@link printKinds}. */
 export const KINDS_LEGEND =
-    '`kind (inputs) -> outputs`. `name~` is a stream of sound (or of what follows the `~`), `name!note` are events, `name=1000[20..20000 Hz]` a number with its start value and range, `name=0[0 Keys, 1 Piano]` a number that chooses, `name:text` another value. A wire joins an output and an input that carry the same; a number output can go to any number input. A sound wired into a number moves it by how loud the sound is, from what it is set to up to its most, notes wired into a colour give it another for each chord, and notes wired into a number set it by how high the key is, or, where it chooses among a few, by the white key: C the first, D the second. Notes wired into a trigger press it with each that begins, and a number does when it rises past 0.5: `keys.sustain` is the pedal, a `note.range` with one key is that key.';
+    '`kind (inputs) -> outputs`. `name~` is a stream of sound (or of what follows the `~`), `name!note` are events, `name=1000[20..20000 Hz]` a number with its start value and range, `name=0[0 Keys, 1 Piano]` a number that chooses, `name:text` another value, a colour as #2a7bff. A wire joins an output and an input that carry the same; a number output can go to any number input. A sound wired into a number moves it by how loud the sound is, from what it is set to up to its most, notes wired into a colour give it another for each chord, and notes wired into a number set it by how high the key is, or, where it chooses among a few, by the white key: C the first, D the second. Notes wired into a trigger press it with each that begins, and a number does when it rises past 0.5: `keys.sustain` is the pedal, a `note.range` with one key is that key.';
 
 /** The first of a long list: a choice of models can have hundreds. */
 const few = (words: readonly string[]) => words.slice(0, 8).join(', ') + (words.length > 8 ? `, and ${words.length - 8} more` : '');
@@ -139,6 +143,12 @@ export interface EditPlace {
 /** `name <id> <words>`, the words quoted or not. */
 export const NAME_LINE = /^name (\S+) "?(.*?\S)"?$/;
 
+/** A colour as the web writes one, where a value stands: the core would read a comment. */
+const HEX = /(=|^set \S+ )(#(?:[\da-f]{3}){1,2})(?=\s|$)/gi;
+
+/** What an agent says behind a line, outside of its quotes. */
+const REMARK = /^((?:[^"#]|"(?:[^"\\]|\\.)*"|#(?!\s))*?)\s+#\s.*$/;
+
 /** The lines for an edit written as patch text, or why it is none. `keepPlaces`: where every node is seen is written too. */
 export function planEdit(model: CoreModel, claimed: ReadonlySet<string>, text: string, place: EditPlace, keepPlaces = false): PlannedEdit | { refused: string } {
     // `unwire <node.out> -> <node.in>` pulls one of several wires out: the core's own op names only the input.
@@ -159,7 +169,7 @@ export function planEdit(model: CoreModel, claimed: ReadonlySet<string>, text: s
         }
         try {
             const one = line.match(/^unwire (\S+) -> (\S+)$/);
-            const op = parseOp(one ? `unwire ${one[2]}` : line);
+            const op = parseOp(one ? `unwire ${one[2]}` : line.replace(REMARK, '$1').replace(HEX, '$1"$2"'));
             if (op) ops.push(one ? { ...op, from: one[1] } : op);
         } catch {
             return { refused: `line ${i + 1} is not an op: ${line}\nAn op is: node <id> <kind> port=value ... | wire <node.out> -> <node.in> | unwire <node.in> | unwire <node.out> -> <node.in> | set <node.port> <value> | unset <node.port> | kind <id> <kind> | del <id> | name <id> <words> | tidy | group <id> <node> <node> ... | ungroup <id>` };
@@ -282,7 +292,16 @@ export function planEdit(model: CoreModel, claimed: ReadonlySet<string>, text: s
 /** A value as the engine reads it: an agent forgets the quotes around a word. */
 function written(model: CoreModel, kind: string | undefined, port: string, value: string): string {
     const type = model.kinds.get(kind ?? '')?.in.find(({ name }) => name === port)?.type;
+    if (type === 'colour') return lightOf(value);
     return type === 'text' && !/^"|^nothing$/.test(value) ? quoteText(value) : wholeBlobs(model, value);
+}
+
+/** A colour written `"#2a7bff"` or `"#fff"`, in the core's own light. */
+function lightOf(value: string): string {
+    const hex = /^"#([\da-f]{3}|[\da-f]{6})"$/i.exec(value)?.[1];
+    if (!hex) return value;
+    const [r, g, b] = colourOfHex(`#${hex.length === 3 ? hex.replace(/./g, '$&$&') : hex}`, 1);
+    return [r, g, b].map(formatNumber).join(',');
 }
 
 /** A stored file named by the start of its hash, named whole again. */

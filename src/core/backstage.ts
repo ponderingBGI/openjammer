@@ -43,12 +43,12 @@ export function backstage(patch: CoreDoc): Set<string> {
         if (node.kind === TRACK_KIND ? plays.has(id) || (!sounds.has(id) && leadsNowhere(id)) : isStrip(patch, id)) hidden.add(id);
         if (node.kind === 'audio.click' && isMetronome(patch, id)) for (const one of [id, ...(readers.get(id) ?? [])]) hidden.add(one);
     }
-    if (!hidden.size && !sounds.size) return hidden;
     const keepsTime = (reader: string) => hidden.has(reader) || (sounds.has(reader) && patch.nodes.get(reader)?.kind === TRACK_KIND);
     for (const [id, node] of patch.nodes) {
         if (node.kind !== TRANSPORT_KIND) continue;
         const reads = readers.get(id);
-        if (reads?.every(keepsTime)) hidden.add(id);
+        // One the song made for itself, held until played, may have nobody that listens by a cable.
+        if (reads ? reads.every(keepsTime) : node.sets.get('autoplay') === '0') hidden.add(id);
     }
     return hidden;
 }

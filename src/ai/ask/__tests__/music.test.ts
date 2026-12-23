@@ -7,7 +7,11 @@ import type { ChosenInSong } from '../../../song/chosen';
 import { parseMusic, planMusic, printChosen, printMusic, splitMusic, type Players } from '../music';
 
 const EMPTY: Arrangement = { name: 'Song', tempoBpm: 120, ppq: 960, timeSignature: [4, 4], graph: { nodes: [], connections: [] }, tracks: [] };
-const players: Players = { whyNot: (node) => (['drums', 'piano', 'bass'].includes(node) ? null : `there is no node ${node}`), taken: (id) => id === 'piano' };
+const players: Players = {
+    whyNot: (node) => (['drums', 'piano', 'bass'].includes(node) ? null : `there is no node ${node}`), taken: (id) => id === 'piano',
+    whyNoLane: (node, port, values) => (port === 'cutoff' && values.every((value) => value <= 2000) ? null : `${node}.${port} cannot be moved`),
+    reaches: (track, node) => track.ref === 'bass' && node === 'lp',
+};
 const kindOf = (node: string) => (node === 'drums' ? 'audio.drums' : 'audio.voice');
 
 let ids = 0;
@@ -110,6 +114,27 @@ describe('music lines', () => {
         expect([then, click]).toEqual([{ record: 'take', countIn: 2 }, true]);
         expect(write('play 3', song).then).toEqual({ play: true, from: 7680 });
         expect(write('stop\nclick off', song)).toMatchObject({ then: { play: false }, click: false });
+    });
+
+    it('move a number over the bars, on the track it belongs to, and are read back the same', () => {
+        const lines = ['automate lp.cutoff 1=200 5=2000 7.3=400', 'automate beat.gain 1=-60 3=0', 'automate beat.pan 1=-1 2=1 steps'];
+        const { song } = write(`${lines.join('\n')}\ntrack beat -> drums\ntrack low -> bass`);
+        expect(song.tracks.map(({ automation }) => automation?.map(({ ref, interp, points }) => [ref, interp, points.map(({ tick, value }) => [tick, value])]))).toEqual([
+            [['drums:output:gain', 'Linear', [[0, -60], [7680, 0]]], ['drums:output:pan', undefined, [[0, -1], [3840, 1]]]],
+            [['lp.cutoff', 'Linear', [[0, 200], [15360, 2000], [24960, 400]]]],
+        ]);
+        expect(print(song).slice(-3).sort()).toEqual([...lines].sort());
+
+        // Another line takes the place of the first, and off takes it away.
+        const again = write('automate lp.cutoff 1=100 2=300', song).song;
+        expect(again.tracks[1]!.automation).toMatchObject([{ points: [{ value: 100 }, { value: 300 }] }]);
+        expect(write('automate lp.cutoff off', again).song.tracks[1]!.automation).toBeUndefined();
+
+        expect(plan('automate lp.cutoff 1=200')).toEqual({ refused: expect.stringContaining('no track yet') });
+        expect(plan('automate lp.cutoff 1=9000', song)).toEqual({ refused: 'lp.cutoff cannot be moved' });
+        expect(plan('automate beat.gain 1=20', song)).toEqual({ refused: expect.stringContaining('-60 to 12 dB') });
+        expect(plan('automate lp.cutoff 0=200', song)).toEqual({ refused: expect.stringContaining('0=200 is no place and value') });
+        expect(plan('automate lp.q off', song)).toEqual({ refused: 'nothing on the timeline moves lp.q' });
     });
 
     it('leave the patch its lines, but take away a track of the song', () => {

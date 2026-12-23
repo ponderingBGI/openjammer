@@ -1,7 +1,7 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { CoreSession } from '../CoreSession';
 import { registerBindingSet } from '../../keymap/registry';
-import { installCoreKeys, keyForCode, labelForKey, modeNode, pressPedal, releasePedal, rowKeyForCode, setKeysMode, setKeysModes, setKeysRows, toggleKeys, useCoreKeys } from '../coreKeys';
+import { installCoreKeys, KEYS_GONE_MS, keyForCode, labelForKey, modeNode, pressPedal, releasePedal, rowKeyForCode, setKeysMode, setKeysModes, setKeysRows, toggleKeys, useCoreKeys } from '../coreKeys';
 import { useAudioStore } from '../../store/audioStore';
 
 function fakeSession(sent: string[]): CoreSession {
@@ -161,11 +161,24 @@ describe('the keys of the computer', () => {
         expect(useAudioStore.getState().currentMode).toBe(1);
         setKeysMode(3);
         press('KeyZ');
-        // A device takes its seat, or it is deleted.
-        setKeysModes(new Map([['a', 2]]));
-        expect(useAudioStore.getState().currentMode).toBe(1);
-        expect(press('KeyX').defaultPrevented).toBe(false);
-        expect(sent).toEqual(['note b on 48 0.8', 'note b off 48']);
+        // Into a group: out of the patch and back in, and on all the while.
+        vi.useFakeTimers();
+        try {
+            setKeysModes(new Map([['a', 2]]));
+            expect(press('KeyX').defaultPrevented).toBe(false);
+            setKeysModes(new Map([['a', 2], ['g/b', 3]]));
+            vi.advanceTimersByTime(2 * KEYS_GONE_MS);
+            expect(press('KeyX').defaultPrevented).toBe(true);
+            // A device takes its seat, or it is deleted: one that comes later is not on by itself.
+            setKeysModes(new Map([['a', 2]]));
+            vi.advanceTimersByTime(KEYS_GONE_MS);
+            setKeysModes(new Map([['a', 2], ['c', 3]]));
+            expect(useAudioStore.getState().currentMode).toBe(1);
+            expect(press('KeyC').defaultPrevented).toBe(false);
+        } finally {
+            vi.useRealTimers();
+        }
+        expect(sent).toEqual(['note b on 48 0.8', 'note b off 48', 'note g/b on 50 0.8', 'note g/b off 50']);
     });
 
     it('only the rows chosen sound, and the letters of the others are shortcuts', () => {

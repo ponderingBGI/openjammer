@@ -15,6 +15,7 @@ import { buildTempoMap, tickToSample } from '../../song/tempoMap';
 import type { Arrangement, MidiSource } from '../../song/types';
 import { trackParamsRevision } from '../../song/automation';
 import { CoreSession, type CoreAnswer } from '../CoreSession';
+import { backstage } from '../backstage';
 import { attachCoreSong, songBeingRead } from '../coreSong';
 import { EditLog, songEditsSent } from '../coreSongQueue';
 import { EDIT_LINES_AHEAD, SONG_OPS_MOST, applyOp, docFromLines, emptyDoc, parseOp, songOpsRequest, splitSongOps, type CoreDoc, type Kind } from '../protocol';
@@ -291,6 +292,20 @@ describe('the arrangement following a core session', () => {
         await flush();
         expect(useArrangementStore.getState().arrangement?.tracks).toHaveLength(1);
         expect(undoable()).toBe(1);
+    });
+
+    it('plays a song whose patch has no transport yet: it is made then, at its tempo, and is no card', async () => {
+        const session = new HeldSession();
+        session.patch = docFromLines(['node t audio.poly']);
+        attach(session);
+        session.giveSong(SONG);
+        await flush();
+        useArrangementStore.getState().play();
+        await flush();
+        expect(session.edits.flat()).toEqual(['node transport ctl.transport autoplay=0 bpm=120 per_bar=4 unit=4']);
+        expect(session.transports.map((t) => t.words)).toEqual(['seek 0']);
+        expect(useArrangementStore.getState().transportError).toBeNull();
+        expect(backstage(session.patch).has('transport')).toBe(true);
     });
 
     it('does not play when stopped before the seek of a play is answered', async () => {
