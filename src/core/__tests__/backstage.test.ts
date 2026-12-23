@@ -8,6 +8,7 @@ import { describe, expect, it } from 'vitest';
 import type { Arrangement } from '../../song/types';
 import { afterStrip, backstage, throughCables, throughTrack } from '../backstage';
 import { clickLines, idleTransportLines, instrumentLines, soundLines, takenOutLines, trackPatchLines, untrackLines } from '../coreSong';
+import { handedOn } from '../keyboardInHand';
 import { deleteLines, emptyOverlay, projectGraph } from '../projection';
 import { applyOp, docFromLines, parseOp, type CoreDoc, type Kind } from '../protocol';
 import shipped from './fixtures/kinds.json';
@@ -91,6 +92,13 @@ describe('the timeline behind the canvas', () => {
         const patch = docFromLines(['node beat ctl.transport autoplay=0']);
         expect(backstage(patch, docFromLines([])).has('beat')).toBe(true);
         expect(backstage(patch, docFromLines(['node beat place x=10 y=20'])).has('beat')).toBe(false);
+    });
+
+    it('keeps the track of an instrument that was undone off the canvas, until something hears its mix again', () => {
+        const patch = track(docFromLines(PLAYED));
+        const left = change(patch, ['del synth', 'unwire out.audio']);
+        expect([...left.nodes.keys()].filter((id) => !backstage(left).has(id))).toEqual(['keys', 'out']);
+        expect(backstage(change(left, ['wire t1-gain.audio -> out.audio'])).has('t1')).toBe(false);
     });
 
     it('keeps the metronome and its count-in off the canvas, but not a click the hand wired', () => {
@@ -196,6 +204,23 @@ describe('a second instrument the keys play', () => {
         const after = docFromLines(PLAYED);
         expect([...patch.nodes.keys()].sort()).toEqual([...after.nodes.keys()].sort());
         expect([...patch.wires].sort()).toEqual([...after.wires].sort());
+    });
+
+    it('goes with the instrument whose card is taken off, and the keyboard goes on to the one that stays', () => {
+        const patch = docFromLines(PLAYED);
+        const was = cards(patch);
+        const part = { id: 'low', ref: 'low', name: 'Low end', voice: 'audio.voice family=7' };
+        change(patch, trackPatchLines(song(part), patch, new Set(), undefined, KINDS).lines);
+        change(patch, instrumentLines(patch, docFromLines([]), [{ node: 'low', name: part.name, voice: part.voice }], KINDS).filter((line) => !line.startsWith('layout ')));
+        change(patch, ['unwire synth.notes', 'wire keys.notes -> low.input', 'wire keys.bend -> low-end.bend']);
+        const layout = docFromLines(['node low-end place x=1 y=2']);
+        const lines = handedOn({ kinds: KINDS, patch, layout }, takenOutLines(patch, layout, ['low'], [], new Set(['low'])));
+        expect(lines).toContain('layout del low-end');
+        change(patch, lines.filter((line) => !line.startsWith('layout ')));
+        expect([...cards(patch).nodes.keys()].sort()).toEqual([...was.nodes.keys()].sort());
+        expect(patch.nodes.size).toBe(3);
+        expect(patch.wires.get('synth.notes')).toBe('keys.notes');
+        expect(patch.wires.get('out.audio')).toBe('synth.audio');
     });
 
     it('leaves the instrument of a track that a keyboard plays by now', () => {

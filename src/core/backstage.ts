@@ -9,7 +9,8 @@
  * to instrument, instrument to speaker.
  *
  * A track of sound is an instrument of its own: it has a card, to be cabled
- * into effects. So has a track that plays nothing, to be wired to an instrument.
+ * into effects. So has a track that plays nothing, to be wired to an instrument,
+ * unless its mix leads nowhere either.
  */
 
 import { jointsOf, wiresInto } from './joins';
@@ -32,9 +33,14 @@ export function backstage(patch: CoreDoc, layout?: CoreDoc): Set<string> {
         if (port === 'notes') plays.add(source);
         else if (port === 'audio') sounds.add(source);
     }
+    /** Whether the track `id` has a mix that nothing hears: its instrument was undone, and its lane is all that is left. */
+    const leadsNowhere = (id: string) => {
+        const strips = (readers.get(id) ?? []).filter((reader) => isStrip(patch, reader));
+        return strips.length > 0 && strips.every((strip) => (readers.get(strip) ?? []).every((reader) => strips.includes(reader)));
+    };
     const hidden = new Set<string>(jointsOf(patch).keys());
     for (const [id, node] of patch.nodes) {
-        if (node.kind === TRACK_KIND ? plays.has(id) : isStrip(patch, id)) hidden.add(id);
+        if (node.kind === TRACK_KIND ? plays.has(id) || (!sounds.has(id) && leadsNowhere(id)) : isStrip(patch, id)) hidden.add(id);
         if (node.kind === 'audio.click' && isMetronome(patch, id)) for (const one of [id, ...(readers.get(id) ?? [])]) hidden.add(one);
     }
     const keepsTime = (reader: string) => hidden.has(reader) || (sounds.has(reader) && patch.nodes.get(reader)?.kind === TRACK_KIND);

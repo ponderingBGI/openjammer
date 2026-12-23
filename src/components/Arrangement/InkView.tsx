@@ -51,10 +51,10 @@ export function InkView({ phrase, on, track, pxPerTick, ticksPerBar, laneHeight,
     const thick = inside ? Math.max(2, row - 1) : Math.max(3, Math.min(5, row));
     const wet = useInk((state) => state.phrases);
     const { before, after } = useMemo(() => {
-        const all = wetPhrases(wet, phrase.node);
+        const all = wetPhrases(wet, phrase.on);
         const at = all.findIndex((item) => item.id === phrase.id);
         return { before: at > 0, after: at >= 0 && at < all.length - 1 };
-    }, [wet, phrase.node, phrase.id]);
+    }, [wet, phrase.on, phrase.id]);
     const { look, wipe } = useInk.getState();
 
     return (
@@ -78,8 +78,8 @@ export function InkView({ phrase, on, track, pxPerTick, ticksPerBar, laneHeight,
                 ))}
             </div>
             <div className="arrangement-ink__more">
-                {before && <button type="button" aria-label="The phrase before" onClick={() => look(phrase.node, -1)}><IconChevronRight size={12} className="is-back" /></button>}
-                {after && <button type="button" aria-label="The phrase after" onClick={() => look(phrase.node, 1)}><IconChevronRight size={12} /></button>}
+                {before && <button type="button" aria-label="The phrase before" onClick={() => look(phrase.on, -1)}><IconChevronRight size={12} className="is-back" /></button>}
+                {after && <button type="button" aria-label="The phrase after" onClick={() => look(phrase.on, 1)}><IconChevronRight size={12} /></button>}
                 <button type="button" aria-label="Wipe it away" onClick={() => wipe(phrase.id)}><IconClose size={12} /></button>
             </div>
         </div>
