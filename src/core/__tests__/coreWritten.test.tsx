@@ -12,6 +12,7 @@ vi.mock('sonner', () => ({ toast: toasts }));
 
 import { CoreStatusHost } from '../../components/CoreStatus/CoreStatusHost';
 import { CoreNodePill, CoreWrittenSource } from '../../components/Nodes/CoreWritten';
+import { useSoundsComing } from '../web/soundsComing';
 import { leaveInside, nodeKeys } from '../../components/Nodes/selectedNodeKeys';
 import type { GraphNode } from '../../engine/types';
 import type { CoreGraphBinding, CoreNotice } from '../coreGraph';
@@ -366,6 +367,19 @@ describe('the toasts a written node makes unnecessary', () => {
 });
 
 describe('the one pill', () => {
+    it('says, in a page, that the sound of a shipped instrument is on its way or could not be fetched, and goes once it is here', () => {
+        const piano: Kind = { id: 'instrument.piano', dir: null, in: [], out: [], patch: true, shipped: true };
+        const hash = 'a'.repeat(64);
+        useSoundsComing.setState({ coming: { [hash]: 'loading' }, ofKind: { 'instrument.piano': [hash] } });
+        const { container } = render(<CoreNodePill nodeId="p" kind={piano} />);
+        const pill = () => container.querySelector('[data-sound]')!;
+        expect(pill().firstChild!.textContent).toBe('Loading');
+        act(() => useSoundsComing.setState({ coming: { [hash]: 'failed' } }));
+        expect(pill().firstChild!.textContent).toBe('Not loaded');
+        act(() => useSoundsComing.setState({ coming: {} }));
+        expect(container.textContent).toBe('');
+    });
+
     it('is Allow in the desktop app while this version is not allowed: pressing it, or Enter, asks the app, and nothing else', async () => {
         const asked = desktop(() => 'yes');
         render(<CoreNodePill nodeId="w" kind={wob()} />);

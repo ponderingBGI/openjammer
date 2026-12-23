@@ -46,6 +46,7 @@
 //! | `pixels <node>` or `pixels <node>.<port>` | `pixels <what> <width>x<height>` for the picture a `picture.out` node last read or an output holds; its pixels are at [`oj_pixels`]; `pixels <what> elsewhere` when another engine makes it |
 //! | `pixels <what> since <number>` | the same with a number after the size that tells this picture from others, or `pixels <what> same` while it is the one of that number |
 //! | `blob <hash>` with the bytes as its body | the bytes a `blob:` constant names, checked against the hash; `ok`, or `refused` when they are not those bytes |
+//! | `blob <hash> checked` with the bytes as its body | the same, of bytes the page has checked itself: hashing megabytes takes far longer than a block of sound lasts, so a page does it off its audio thread |
 //! | `missing` | `missing blob:<hash>[:name]` for each blob the patch names whose bytes the page has not given |
 //! | `note <node> on <key> [<velocity>]`, `off <key>\|all`, `bend <amount>`, `cc <controller> <value>` or `midi <hex bytes>`, with `channel=` and `at=` as on `oj serve` | the note goes to a `keys.in` or `midi.in` node in the block of sound that holds its frame; nothing is stamped |
 //! | `song` | the song beside the patch as `at <op>` lines |
@@ -183,8 +184,13 @@ impl Session {
 
     /// Take the bytes of a `blob:` constant, said as the request
     /// `blob <hash>` with the bytes as its body. They are checked against
-    /// the hash, and answered like any request.
-    pub fn give(&mut self, hex: &str, bytes: &[u8]) -> String {
+    /// the hash, unless the page says after it that it has (`checked`), and
+    /// answered like any request.
+    pub fn give(&mut self, said: &str, bytes: &[u8]) -> String {
+        let (hex, checked) = match said.trim().strip_suffix(" checked") {
+            Some(hex) => (hex.trim_end(), true),
+            None => (said.trim(), false),
+        };
         let hash = oj_core::hash::parse_hex(hex);
         let refused = |why: String| format!("why {why}\nrefused");
         let Some(hash) = hash else {
@@ -196,7 +202,7 @@ impl Session {
                 bytes.len()
             ));
         }
-        if oj_core::hash::of(bytes) != hash {
+        if !checked && oj_core::hash::of(bytes) != hash {
             return refused(format!("the bytes are not the ones blob {hex} names"));
         }
         self.stage.give(hash, oj_core::Blob::from(bytes));
@@ -1112,9 +1118,8 @@ pub extern "C" fn oj_say(now: f64) -> usize {
         let end = request.iter().position(|b| *b == b'\n')?;
         let head = std::str::from_utf8(&request[..end]).ok()?.trim();
         let body = &request[end + 1..];
-        if let Some(hex) = head.strip_prefix("blob ") {
-            let hex = hex.trim().to_string();
-            return Some(SESSION.with_borrow_mut(|session| session.give(&hex, body)));
+        if let Some(said) = head.strip_prefix("blob ") {
+            return Some(SESSION.with_borrow_mut(|session| session.give(said, body)));
         }
         if let Some(said) = head.strip_prefix("photo ") {
             let took = SESSION.with_borrow_mut(|s| s.stage.photo_read(said.trim(), body));
@@ -1924,6 +1929,17 @@ mod tests {
         assert_eq!(s.say(&format!("inside t.wrap\n{inside}"), 0), "ok");
         assert_eq!(s.say("load\nnode w t.wrap", 0), "ok");
         assert_eq!(s.say("missing", 0), format!("missing blob:{hex}\nok"));
+    }
+
+    #[test]
+    fn bytes_the_page_has_checked_are_not_hashed_again() {
+        let mut s = Session::new();
+        let hex = oj_core::hash::hex(&oj_core::hash::of(b"these"));
+        assert!(s.give(&hex, b"others").ends_with("refused"));
+        assert_eq!(s.give(&hex, b"these"), "ok");
+        // Taken at the page's word, which is why only it may say so.
+        assert_eq!(s.give(&format!("{hex} checked"), b"others"), "ok");
+        assert!(s.give("ab checked", b"others").contains("is not a hash"));
     }
 
     #[test]

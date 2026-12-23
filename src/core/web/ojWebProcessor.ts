@@ -12,7 +12,7 @@
  * worklet when the page is cross-origin isolated, without a word.
  *
  * Messages on the node's port, from the main thread:
- *   { type: 'boot', engine, addons, chosen, kinds, start, peer, readOnly, word, latencyMs }
+ *   { type: 'boot', engine, addons, chosen, shipped, kinds, start, peer, readOnly, word, latencyMs }
  *   { type: 'addons', chosen }    another tab changed which add-ons are on
  *   { type: 'connect', port }    a client's port; its lines go through a door
  *   { type: 'sound', running, latencyMs }
@@ -64,6 +64,8 @@ interface Boot {
     engine: ArrayBuffer;
     addons: Addon[];
     chosen: string;
+    /** The hashes of the sounds that ship with Openjammer. */
+    shipped: string[];
     kinds: WebKind[];
     start: ProjectStart;
     peer: string;
@@ -218,6 +220,7 @@ class OjWebProcessor extends scope.AudioWorkletProcessor {
                             this.port.postMessage({ type: 'addons', chosen });
                         },
                     },
+                    shipped: new Set(boot.shipped),
                     lacking: (hashes) => this.port.postMessage({ type: 'lacking', hashes }),
                     sounds: (hashes) => this.port.postMessage({ type: 'sounds', hashes }),
                     before: () => {

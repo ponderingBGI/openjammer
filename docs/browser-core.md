@@ -37,7 +37,7 @@ What a served engine does and `oj-web` does not: write files (patch, layout, log
 
 **Out of reach in a page, and how the interface says so.** Native plugins; sound and MIDI devices by name (the page plays on the browser's output, and the audio chip says `This browser`; Web MIDI feeds `note`, see the fifth step); `oj render` to a file path (a render comes back as a download instead, step 7); kinds run by a worker program; building or editing a kind's source; linking with an engine on another computer. Each is a request the door refuses with a reason, which the existing toasts and panels show.
 
-**Offline.** See step 4: the service worker precaches all of `core-web/` with the page it was built with.
+**Offline.** See step 4: the service worker precaches all of `core-web/` with the page it was built with, but the sounds of the shipped instruments (`core-web/sounds/`, megabytes each): the page fetches one once a patch needs it and keeps it in a cache of its own ([Shipped sounds](../core/README.md#shipped-sounds)).
 
 **Security.** The engine on the audio thread has no `fetch`, no sockets and no `importScripts`; it runs only bytes the main thread checked against the index. A patch never names a URL or a file: kinds are looked up by id in the index, and blobs come only as bytes the page was given, checked against their hash. No node authoring in a page: there is no compiler, and none is added. No kind that runs a worker program or reaches outside itself (`worker`, `needs net` and any other `needs`): the staging leaves them out, `bun run check:core-web` refuses a folder that holds one, and the page refuses an index that lists one.
 

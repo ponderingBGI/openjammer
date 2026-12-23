@@ -5398,9 +5398,9 @@ impl Service {
         all.extend(crate::blobs::listed(&self.store.own));
         let lines = all.into_iter().map(|hash| {
             let (size, lies) = match self.store.locate(&hash) {
-                Some((file, shared)) => {
+                Some((file, lies)) => {
                     let size = std::fs::metadata(&file).map_or(0, |m| m.len());
-                    (size, if shared { "shared" } else { "here" })
+                    (size, lies.word())
                 }
                 None => (0, "missing"),
             };

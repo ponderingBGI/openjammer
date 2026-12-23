@@ -205,7 +205,7 @@ function CoreLibraryPanel() {
         const isEditing = editing?.id === item.id;
         const shownTags = item.tags.filter((t) => t !== 'trash');
         const classes = ['library-file-row', isMissing && 'is-missing', trashed && 'is-trashed', isEditing && 'is-editing'].filter(Boolean).join(' ');
-        const where = blob.where === 'shared' ? 'in the shared folder' : isMissing ? 'missing' : 'beside the patch';
+        const where = { here: 'beside the patch', shared: 'in the shared folder', shipped: 'comes with Openjammer', missing: 'missing' }[blob.where];
         const readers = blob.readers.length ? `played by ${blob.readers.join(', ')}` : 'nothing plays it yet';
         return <ListRow
             key={item.id}
