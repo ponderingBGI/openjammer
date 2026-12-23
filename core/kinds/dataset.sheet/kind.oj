@@ -2,7 +2,7 @@ kind dataset.sheet
 clock job
 limit memory 640
 in  dataset value dataset.images
-in  columns value default=6 min=1 max=12
-in  side    value default=192 min=64 max=512 unit=px
+in  columns value default=6 min=1 max=12 step=1
+in  side    value default=192 min=64 max=512 unit=px step=1
 out picture value picture
 out said    value text

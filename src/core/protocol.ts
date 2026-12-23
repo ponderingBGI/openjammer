@@ -63,6 +63,10 @@ export interface KindPort {
     min?: number;
     max?: number;
     unit?: string;
+    /** What it chooses among: of a number the place in the list is the value, of a text the word is. `['off', 'on']` is a switch. */
+    choices?: string[];
+    /** How far apart the values of a number are that mean something: 1 for one that counts. */
+    step?: number;
     formats?: string[];
     as?: string;
     /**
@@ -121,9 +125,6 @@ export interface Kind {
 export type WorkflowHolds = 'picture' | 'sound' | 'video' | 'file' | 'text' | 'choice' | 'number' | 'whole' | 'switch';
 
 /** A ComfyUI workflow that is a kind (`core/README.md`, "Your ComfyUI workflows as nodes"). */
-/** A port's name as words: `first_frame` is "First frame". */
-export const portWords = (name: string): string => name.charAt(0).toUpperCase() + name.slice(1).replaceAll('_', ' ');
-
 export interface KindWorkflow {
     /** Its name in ComfyUI. */
     title: string;

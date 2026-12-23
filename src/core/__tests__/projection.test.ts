@@ -21,7 +21,6 @@ import {
     moveLines,
     projectGraph,
     triggerInputs,
-    triggerValue,
     swapLines,
     takeCopy,
     typeSwapLines,
@@ -171,22 +170,23 @@ describe('the face table', () => {
         const nodes = ['bass audio.voice', 'bell-2 audio.voice', 'voice2 audio.voice', 'poly audio.voice', 'lp audio.lowpass', 'gen_ref picture.file', 'track-1-voice audio.voice', 'slow-wobble ctl.lfo', 'out audio.out'];
         const { nodes: cards } = projectGraph(model(nodes.map((node) => `node ${node}`)), emptyOverlay());
         expect(Object.fromEntries([...cards].map(([id, card]) => [id, card.name]))).toEqual({
-            bass: 'Bass', 'bell-2': 'Bell 2', voice2: 'Keys', poly: 'Keys', lp: undefined, gen_ref: undefined, 'track-1-voice': 'Keys', 'slow-wobble': 'Slow wobble', out: undefined,
+            bass: 'Bass', 'bell-2': 'Bell 2', voice2: 'Synth keys', poly: 'Synth keys', lp: 'Lowpass', gen_ref: 'Photo', 'track-1-voice': 'Synth keys', 'slow-wobble': 'Slow wobble', out: undefined,
         });
         const zed: Kind = { id: 'clap.zed', dir: null, in: [], out: [], plugin: { format: 'clap', id: 'zed', name: 'Zed', vendor: 'Acme', instrument: true, installed: true } };
         const hosted = projectGraph({ ...model(['node bass clap.zed']), kinds: new Map([[zed.id, zed]]) }, emptyOverlay());
-        expect(hosted.nodes.get('bass')!.name).toBeUndefined();
+        expect(hosted.nodes.get('bass')!.name).toBe('Zed');
+        // And one that is not installed by what is known of it.
+        const missing = projectGraph(model(['node bass clap.zed']), emptyOverlay());
+        expect(missing.nodes.get('bass')!.name).toBe('Zed');
     });
 
-    it('offers a button for each trigger input that follows nothing, and sends a transport\'s seek to the start', () => {
-        expect(triggerInputs(KINDS.get('audio.looper')!).map((p) => p.name)).toEqual(['record', 'play', 'stop', 'pause', 'clear', 'undo']);
+    it('offers a button for each trigger input that follows nothing', () => {
+        // A looper's ring draws its own; the same kind under an id with no panel has a button for each.
+        const looper = { ...KINDS.get('audio.looper')!, id: 'test.triggers' };
+        expect(triggerInputs(looper).map((p) => p.name)).toEqual(['press', 'record', 'play', 'stop', 'pause', 'clear', 'undo']);
         expect(triggerInputs(KINDS.get('ctl.transport')!).map((p) => p.name)).toEqual(['play', 'pause', 'stop', 'seek']);
         expect(triggerInputs(KINDS.get('audio.click')!)).toEqual([]);
-        expect(triggerValue('ctl.transport', 'seek')).toBe(0);
-        expect(triggerValue('ctl.transport', 'play')).toBeUndefined();
-        expect(triggerValue('audio.looper', 'record')).toBeUndefined();
         // The card makes room for them.
-        const looper = KINDS.get('audio.looper')!;
         const without = { ...looper, in: looper.in.filter((p) => p.flow !== 'event') };
         expect(genericDefinition(looper).dimensions!.height).toBeGreaterThan(genericDefinition(without).dimensions!.height);
     });
@@ -199,10 +199,9 @@ describe('the face table', () => {
         expect(paramsHeight(10)).toBeGreaterThanOrEqual(10 * 41);
         expect(paramsHeight(24)).toBeGreaterThan(paramsHeight(23));
         expect(paramsHeight(60)).toBe(paramsHeight(25));
-        // The step line's ten values (s1..s8, length, velocity) are a table, and the card holds all of it.
-        const steps = KINDS.get('note.steps')!;
-        const numbers = steps.in.filter((p) => p.flow === 'value' && p.type === 'number').length;
-        expect(numbers).toBeGreaterThan(6);
+        // Ten values are a table, and the card holds all of it.
+        const numbers = 10;
+        const steps: Kind = { id: 'made.ten', dir: null, in: [{ name: 'step', flow: 'event', type: 'trigger' }, ...Array.from({ length: numbers }, (_, i) => ({ name: `v${i}`, flow: 'value' as const, type: 'number', default: 0, min: 0, max: 1 }))], out: [] };
         expect(genericDefinition(steps).dimensions!.height).toBeGreaterThanOrEqual(40 + 32 * (steps.in.length - numbers) + 41 * numbers);
     });
 
@@ -494,8 +493,8 @@ describe('intents become ops', () => {
 
     it('keeps room for every dial a card shows, and none for those it folds', () => {
         const wide = (kind: string) => restingSize(model([]), kind).width;
-        // Four dials of its own, beside the two that follow the song.
-        expect(wide('ctl.cycle')).toBeGreaterThanOrEqual(340);
+        expect(wide('colour.mix')).toBeLessThan(300);
+        expect(wide('picture.plasma')).toBeGreaterThanOrEqual(340);
         expect(wide('note.arp')).toBeLessThan(300);
         // A plugin shows its first six, however many it has.
         const m = model([]);

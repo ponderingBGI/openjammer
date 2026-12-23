@@ -5,7 +5,7 @@ in  image   value picture
 in  image2  value picture
 in  image3  value picture
 in  image4  value picture
-in  height  value default=512 min=1 max=1024 unit=px
-in  gap     value default=16 min=0 max=128 unit=px
+in  height  value default=512 min=1 max=1024 unit=px step=1
+in  gap     value default=16 min=0 max=128 unit=px step=1
 out picture value picture
 out count   value fail=zero

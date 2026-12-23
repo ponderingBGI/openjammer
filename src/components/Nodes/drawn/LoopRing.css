@@ -1,0 +1,151 @@
+/* A loop as a ring, with the one pedal in the middle. */
+
+.loop-ring {
+    display: grid;
+    grid-template-columns: 208px auto;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-sm);
+}
+
+.loop-ring__round {
+    position: relative;
+    width: 208px;
+    height: 208px;
+}
+
+.loop-ring__rings {
+    display: block;
+    width: 100%;
+    height: 100%;
+    touch-action: none;
+    user-select: none;
+}
+
+.loop-ring__bed {
+    fill: none;
+    stroke: var(--bg-canvas);
+}
+
+.loop-ring__start {
+    fill: none;
+    stroke: var(--border-strong);
+    stroke-width: 1;
+}
+
+.loop-ring__layer {
+    cursor: pointer;
+    outline: none;
+}
+.loop-ring__layer path { fill: var(--audio-connection); }
+.loop-ring__layer.is-muted path { fill: var(--border-strong); }
+.loop-ring__layer.is-wired { cursor: default; }
+.loop-ring__reach {
+    fill: none;
+    stroke: transparent;
+}
+.loop-ring__layer:not(.is-wired):hover .loop-ring__reach { stroke: color-mix(in oklab, var(--text-primary) 6%, transparent); }
+.loop-ring__layer:focus-visible .loop-ring__reach { stroke: color-mix(in oklab, var(--accent-primary) 30%, transparent); }
+
+.loop-ring__next {
+    fill: none;
+    stroke: var(--border-strong);
+    stroke-width: 1.5;
+    stroke-dasharray: 3 4;
+}
+
+.loop-ring__take { fill: var(--accent-danger); }
+
+.loop-ring__awaits {
+    fill: none;
+    stroke: var(--accent-danger);
+    animation: loop-ring-awaits 0.5s ease-in-out infinite alternate;
+}
+@keyframes loop-ring-awaits {
+    from { stroke-opacity: 0.06; }
+    to { stroke-opacity: 0.3; }
+}
+
+.loop-ring__hand path {
+    fill: none;
+    stroke: var(--text-primary);
+    stroke-width: 2;
+    stroke-linecap: round;
+}
+.loop-ring[data-looper-state='0'] .loop-ring__hand,
+.loop-ring[data-looper-state='1'] .loop-ring__hand,
+.loop-ring[data-looper-state='2'] .loop-ring__hand { visibility: hidden; }
+
+/* Held or stopped, nothing of it is heard. */
+.loop-ring[data-looper-state='5'] .loop-ring__layer path,
+.loop-ring[data-looper-state='6'] .loop-ring__layer path { fill-opacity: 0.4; }
+
+.loop-ring__press {
+    position: absolute;
+    inset: 0;
+    display: grid;
+    place-items: center;
+    width: 84px;
+    height: 84px;
+    margin: auto;
+    padding: 0;
+    border: none;
+    border-radius: 50%;
+    background: var(--accent-primary);
+    color: var(--text-on-accent);
+    box-shadow: var(--shadow-sm);
+    cursor: pointer;
+    touch-action: none;
+}
+.loop-ring__press--records {
+    background: var(--accent-danger);
+    color: var(--bg-node);
+}
+.loop-ring__press:hover { filter: brightness(1.06); }
+.loop-ring__press:active { transform: scale(0.95); }
+.loop-ring__press:focus-visible {
+    outline: 2px solid var(--accent-primary);
+    outline-offset: 2px;
+}
+
+.loop-ring__side {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-sm);
+}
+
+/* Clear fills up while it is held (`HOLD` in LoopRing.tsx). */
+.loop-ring__side .loop-ring__clear {
+    background-image: linear-gradient(var(--accent-danger), var(--accent-danger));
+    background-repeat: no-repeat;
+    background-position: bottom;
+    background-size: 100% 0%;
+}
+.loop-ring__side .loop-ring__clear.is-held {
+    background-size: 100% 100%;
+    transition: background-size 0.5s linear;
+}
+
+/* Said to a screen reader; the ring shows it. */
+.loop-ring__says {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+}
+
+.loop-ring__problem {
+    grid-column: 1 / -1;
+    margin: 0;
+    color: var(--danger-ink);
+    font-size: var(--text-sm);
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .loop-ring__awaits {
+        animation: none;
+        stroke-opacity: 0.2;
+    }
+    .loop-ring__press:active { transform: none; }
+}
