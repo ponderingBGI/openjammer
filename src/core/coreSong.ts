@@ -51,8 +51,10 @@ import { setSongTransportDriver, songTransportDriven, useArrangementStore, type 
 import { buildTempoMap, tickToSample } from '../song/tempoMap';
 import type { Arrangement, ArrangementClip, ArrangementTrack, AudioSource, AutomationLane, ClipFade, FadeShape, Location, LocationKind, MidiSource, Source } from '../song/types';
 import type { CoreAnswer, CoreSession } from './CoreSession';
-import { cloneDoc, EDIT_LINES_AHEAD, emptyDoc, formatNumber, parseConst, quoteText, songOpGroups, splitRef, type CoreConst, type CoreDoc, type CoreNode } from './protocol';
-import { firstTransport, isRolling, parseTransportLine, TRANSPORT_KIND, type CoreTransportStatus } from './coreTransport';
+import { cloneDoc, EDIT_LINES_AHEAD, emptyDoc, formatNumber, parseConst, quoteText, songOpGroups, splitRef, type CoreConst, type CoreDoc, type CoreNode, type Kind } from './protocol';
+import { TRACK_KIND } from './backstage';
+import { firstTransport, isRolling, parseTransportLine, TRANSPORT_KIND, type CoreTransportState, type CoreTransportStatus } from './coreTransport';
+import { COUNTING_IN } from '../song/transportFrame';
 import { useCoreRuntime } from './coreRuntime';
 import { EditLog, setSongQueue } from './coreSongQueue';
 import { arrangementId, CORE_SONG_LACKS, followedNames, idOfName, setSongNames, songId, songIds, songNames, type SongNames } from './coreSongNotes';
@@ -60,13 +62,13 @@ import { useHistoryStore } from '../store/historyStore';
 import { trackRecordKind } from '../song/recording';
 import { addToLibrary } from './coreLibrary';
 import { blobName, noteLine, parseBlobRef } from './coreLive';
-import { attachCoreMixerLevels, dbFromGain, gainFromDb, mixChanged, onlyLevelsMoved, stripLines, STRIP_PAN_KIND } from './coreMixer';
+import { attachCoreMixerLevels, busLines, dbFromGain, gainFromDb, mixChanged, onlyLevelsMoved, stripLines, STRIP_PAN_KIND } from './coreMixer';
 import { coreTrackParams, laneRef, laneRefsToFollow, laneSets, mixLanesChanged, readPoints } from './coreAutomation';
 import { setTrackParamSource, trackParamsChanged } from '../song/automation';
 import { settledOps } from './settledOps';
 
 /** The host kind that plays one track of the song. */
-export const TRACK_KIND = 'timeline.track';
+export { TRACK_KIND };
 
 /** The voice and the output a track added on the core gets. */
 export const TRACK_VOICE_KIND = 'audio.poly';
@@ -578,21 +580,19 @@ function freeId(patch: CoreDoc, base: string, taken: Set<string>): string {
 }
 
 /**
- * The instrument the keys play already, for a song's first track: the track
- * goes into that wire, so it records what is played and plays it back on the
- * same instrument. `out` is the output it alone goes to, when nothing drives
- * that output yet. Null when the patch has a track, or no such wire.
+ * The instrument the keys play already, for a new track: the track goes into
+ * that wire, so it records what is played and plays it back on the same
+ * instrument. It is the one `ref` names, or for a patch's first track the
+ * first there is. Null when there is no such wire.
  */
-export function playedInstrument(patch: CoreDoc): { from: string; to: string; out: string | null } | null {
-    if ([...patch.nodes.values()].some((n) => n.kind === TRACK_KIND)) return null;
+export function playedInstrument(patch: CoreDoc, ref?: string): { from: string; to: string } | null {
+    const named = ref !== undefined && patch.nodes.has(ref);
+    if (!named && [...patch.nodes.values()].some((n) => n.kind === TRACK_KIND)) return null;
     for (const [to, from] of patch.wires) {
         const [source, port] = splitRef(from);
-        const [target] = splitRef(to);
+        if (named && splitRef(to)[0] !== ref) continue;
         if (port !== 'notes' || !INPUT_KINDS.some((kind) => patch.nodes.get(source)?.kind === kind)) continue;
-        const outs = [...patch.wires].filter(([, at]) => splitRef(at)[0] === target).map(([at]) => splitRef(at)[0]);
-        const only = outs.length === 1 && patch.nodes.get(outs[0]!)?.kind === TRACK_OUT_KIND ? outs[0]! : null;
-        const free = only && !patch.wires.has(`${only}.volume`) && !patch.wires.has(`${only}.mute`);
-        return { from, to, out: free ? only : null };
+        return { from, to };
     }
     return null;
 }
@@ -607,12 +607,14 @@ export function playedInstrument(patch: CoreDoc): { from: string; to: string; ou
  * patch with several transports still compiles. `asked` are tracks already
  * asked for: they are not asked again. A helper never takes a track's id. The
  * first track of a patch takes the instrument the keys play already instead of
- * a voice of its own ({@link playedInstrument}).
+ * a voice of its own ({@link playedInstrument}); its mix is on that
+ * instrument's own sound, so the speaker's level stays the hand's.
  */
-export function trackPatchLines(arr: Arrangement, patch: CoreDoc, asked: ReadonlySet<string>, names?: SongNames): { lines: string[]; tracks: string[] } {
+export function trackPatchLines(arr: Arrangement, patch: CoreDoc, asked: ReadonlySet<string>, names?: SongNames, kinds?: ReadonlyMap<string, Kind>): { lines: string[]; tracks: string[] } {
     const lines: string[] = [];
     const tracks: string[] = [];
     const taken = new Set(arr.tracks.map((track) => songId(track.id ?? track.ref, names)));
+    const joined = new Set<string>();
     let transport = firstTransport(patch);
     for (const track of arr.tracks) {
         const id = songId(track.id ?? track.ref, names);
@@ -625,15 +627,16 @@ export function trackPatchLines(arr: Arrangement, patch: CoreDoc, asked: Readonl
             const [perBar, unit] = arr.timeSignature ?? [4, 4];
             lines.push(`node ${transport} ${TRANSPORT_KIND} autoplay=0 bpm=${formatNumber(arr.tempoBpm)} per_bar=${int(perBar)} unit=${int(unit)}`);
         }
-        const played = tracks.length === 0 ? playedInstrument(patch) : null;
-        if (played) {
+        const played = tracks.length === 0 || patch.nodes.has(track.ref) ? playedInstrument(patch, track.ref) : null;
+        if (played && !joined.has(played.to)) {
+            joined.add(played.to);
             lines.push(
                 `node ${id} ${TRACK_KIND}`,
                 `wire ${transport}.beat -> ${id}.clock`,
                 `wire ${played.from} -> ${id}.input`,
                 `unwire ${played.to}`,
                 `wire ${id}.notes -> ${played.to}`,
-                ...(played.out ? [`wire ${id}.gain -> ${played.out}.volume`, `wire ${id}.muted -> ${played.out}.mute`] : []),
+                ...busLines(patch, id, splitRef(played.to)[0], taken, kinds),
             );
             tracks.push(id);
             continue;
@@ -665,6 +668,33 @@ export function trackPatchLines(arr: Arrangement, patch: CoreDoc, asked: Readonl
         tracks.push(id);
     }
     return { lines, tracks };
+}
+
+/**
+ * The patch ops that take the track node `id` out as if it had never been put
+ * in: what played into it plays its instrument itself, and a sound that went
+ * through its mix goes on without. Its instrument, and an output of its own,
+ * stay: they are on the canvas.
+ */
+export function untrackLines(patch: CoreDoc, id: string): string[] {
+    if (patch.nodes.get(id)?.kind !== TRACK_KIND) return [];
+    const strips = new Set([...patch.wires].filter(([, from]) => from === `${id}.pan` || from === `${id}.level`).map(([to]) => splitRef(to)[0]));
+    /** What an output of what goes stands for: where its signal comes from. */
+    const source = (from: string): string | undefined => {
+        const [node, port] = splitRef(from);
+        if (node === id) return port === 'notes' ? patch.wires.get(`${id}.input`) : undefined;
+        if (!strips.has(node)) return from;
+        const into = patch.wires.get(`${node}.audio`);
+        return into && source(into);
+    };
+    const lines = [`del ${id}`, ...[...strips].map((strip) => `del ${strip}`)];
+    for (const [to, from] of patch.wires) {
+        const target = splitRef(to)[0];
+        if (target === id || strips.has(target)) continue;
+        const before = source(from);
+        if (before && before !== from) lines.push(`wire ${before} -> ${to}`);
+    }
+    return lines;
 }
 
 // ---- recording ----------------------------------------------------------------------
@@ -1114,7 +1144,14 @@ export function attachCoreSong(session: CoreSession): () => void {
         const lines = songOps(sent, want);
         follow(want, names);
         sayAll(lines);
-        const made = trackPatchLines(arr, session.patch, asked, names);
+        // A track taken out of the song leaves the patch as it was without it.
+        const stay = new Set(arr.tracks.map((track) => track.id ?? track.ref));
+        const gone = (before?.tracks ?? []).map((track) => track.id ?? track.ref).filter((id) => !stay.has(id)).map((id) => songId(id, names));
+        if (gone.length) {
+            for (const id of gone) asked.delete(id);
+            patchEdit(() => gone.flatMap((id) => untrackLines(session.patch, id)));
+        }
+        const made = trackPatchLines(arr, session.patch, asked, names, session.kinds);
         for (const id of made.tracks) asked.add(id);
         // A change of a track's mix, or of a lane of its gain or pan, is heard through its strip.
         const mixed = before ? [...new Set([...mixChanged(before, arr), ...mixLanesChanged(before, arr)])].filter((id) => !made.tracks.includes(songId(id, names))) : [];
@@ -1249,12 +1286,13 @@ export function attachCoreSong(session: CoreSession): () => void {
     };
 
     /** The playhead from the transport: its status, and its position while it rolls. */
-    const frame = (position: number, rolling: boolean) => {
+    const frame = (position: number, motion: CoreTransportState | undefined) => {
+        const rolling = isRolling(motion);
         const state = store.getState();
         const arr = state.arrangement;
         if (!arr) return;
         // Played or paused by someone else (the top pill, another client): the arrangement follows.
-        if (rolling && !state.isPlaying && state.transportPending === null) store.setState({ isPlaying: true, playOriginTick: position * (arr.ppq ?? PPQ), returnToOriginArmed: false });
+        if (rolling && !state.isPlaying && state.transportPending === null) store.setState({ isPlaying: true, playOriginTick: position * (arr.ppq ?? PPQ) });
         // Held where someone else left it (a seek from another client, the place
         // it was in when this page came): the playhead shows it there.
         if (!rolling && !state.isPlaying && state.transportPending === null) {
@@ -1267,7 +1305,7 @@ export function attachCoreSong(session: CoreSession): () => void {
             bar: status?.bar ?? 1,
             beat: status?.beat ?? 1,
             phase: 0,
-            motion: rolling ? 1 : 0,
+            motion: motion === 'counting' ? COUNTING_IN : rolling ? 1 : 0,
             rec: false,
             loop_on: state.loopEnabled,
         });
@@ -1290,17 +1328,34 @@ export function attachCoreSong(session: CoreSession): () => void {
         // before this page came): its answer is told as any `record` line.
         void session.request('record');
         // Where the transport is, now that there is a song to show it on.
-        if (status) frame(status.position, isRolling(status.state));
+        if (status) frame(status.position, status.state);
     };
 
+    /** Takes being ended: a jump of the playhead before one has ended would begin another pass of it, so it waits. */
+    let endingTake = 0;
     const driver: SongTransportDriver = {
+        clock: () => status && { tempoBpm: status.bpm, timeSignature: status.meter },
         play: (arr, tick) => {
-            const node = transportNode();
-            if (!node) throw new Error('the patch has no ctl.transport: add one on the canvas, or add a track here and one is made');
-            const ppq = arr.ppq ?? PPQ;
+            const lacks = 'the patch has no ctl.transport: add one on the canvas, or add a track here and one is made';
+            const beats = formatNumber(Math.round(tick) / (arr.ppq ?? PPQ));
             const generation = ++playGeneration;
-            void session.transport(`seek ${formatNumber(Math.round(tick) / ppq)}`, node).then(() => {
-                if (!disposed && generation === playGeneration) void session.transport('play', node);
+            const cancelled = () => disposed || generation !== playGeneration;
+            const go = async (node: string) => {
+                await session.transport(`seek ${beats}`, node);
+                if (!cancelled()) await session.transport('play', node);
+            };
+            const node = transportNode();
+            if (node && !endingTake) {
+                void go(node);
+                return;
+            }
+            // A first track still on its way to the patch brings its transport.
+            if (!node && !asked.size) throw new Error(lacks);
+            queue = queue.then(async () => {
+                if (cancelled()) return;
+                const made = transportNode();
+                if (made) await go(made);
+                else store.setState({ isPlaying: false, transportPending: null, transportError: `Playback could not start: ${lacks}` });
             });
         },
         pause: () => {
@@ -1312,7 +1367,19 @@ export function attachCoreSong(session: CoreSession): () => void {
             const node = transportNode();
             // Whole ticks, as the song keeps them: a tick that went through
             // samples and back (a play's origin) is a hair off its own.
-            if (node) void session.transport(`seek ${formatNumber(Math.round(tick) / (arr.ppq ?? PPQ))}`, node);
+            const say = (at: number, to: string) => session.transport(`seek ${formatNumber(Math.round(at) / (arr.ppq ?? PPQ))}`, to);
+            if (node && !endingTake) {
+                void say(tick, node);
+                return;
+            }
+            // A first track still on its way brings the transport: the playhead is put where it was asked for last.
+            queue = queue.then(async () => {
+                const state = store.getState();
+                if (disposed || state.transportPending !== 'seek') return;
+                const made = transportNode();
+                if (made) await say(state.playOriginTick, made);
+                else store.setState({ playheadTick: state.playOriginTick, transportPending: null, pendingSeekSample: null });
+            });
         },
         loop: (arr, on) => {
             const node = transportNode();
@@ -1413,10 +1480,11 @@ export function attachCoreSong(session: CoreSession): () => void {
             const node = transportNode();
             // A start still waiting in the queue does not start.
             playGeneration += 1;
+            endingTake += 1;
             queue = queue.then(async () => {
                 await session.request('record off');
                 if (node) await session.transport('pause', node);
-            });
+            }).finally(() => { endingTake -= 1; });
         },
         click: (on) => {
             const node = transportNode();
@@ -1452,7 +1520,7 @@ export function attachCoreSong(session: CoreSession): () => void {
         const ref = `${node}.position`;
         positionOff = hub.subscribe(ref, () => {
             const value = Number(hub.get(ref));
-            if (Number.isFinite(value) && isRolling(status?.state)) frame(value, true);
+            if (Number.isFinite(value) && isRolling(status?.state)) frame(value, status?.state);
         });
     };
 
@@ -1538,7 +1606,7 @@ export function attachCoreSong(session: CoreSession): () => void {
                     }
                 }
             }
-            frame(next.position, isRolling(next.state));
+            frame(next.position, next.state);
         }),
         store.subscribe((state, before) => {
             if (adopting || !loaded) return;

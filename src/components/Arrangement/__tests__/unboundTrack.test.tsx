@@ -8,7 +8,8 @@
  */
 
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
-import { cleanup, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { getHintState } from '@openjammer/oj-ui';
 import { TrackLaneView } from '../TrackLaneView';
 import type { Arrangement } from '../../../song/types';
 
@@ -40,21 +41,21 @@ function lane(bound: boolean) {
 }
 
 describe('an unbound track', () => {
-    it('says so, in words, instead of showing its raw ref', () => {
+    it('asks for one, instead of showing its raw ref', () => {
         lane(false);
-        expect(screen.getByText('No instrument yet')).toBeInTheDocument();
+        expect(screen.getByRole('button', { name: 'Choose an instrument for Track 1' })).toHaveTextContent('Choose instrument');
         expect(screen.queryByText('track-1')).toBeNull();
     });
 
-    it('carries the whole sentence for anything that is not an eye', () => {
+    it('says why, on hover', () => {
         lane(false);
-        expect(screen.getByRole('button', { name: 'No instrument yet on Track 1 — choose one' })).toBeInTheDocument();
+        fireEvent.pointerEnter(screen.getByRole('button', { name: 'Choose an instrument for Track 1' }), { pointerType: 'mouse' });
+        expect(getHintState().target?.hint).toBe('No instrument yet');
     });
 
     /*
      * Mute, Solo and Automation act on a voice. There isn't one. Offering them
-     * is a control for nothing — and hiding them is what gives the sentence room
-     * inside a 200px header at the 13px type floor.
+     * is a control for nothing.
      */
     it('offers no controls for a voice that does not exist', () => {
         lane(false);
@@ -66,27 +67,26 @@ describe('an unbound track', () => {
         expect(screen.getByRole('button', { name: /Arm Track 1/ })).toBeInTheDocument();
     });
 
-    it('shows the track\'s node on the canvas from EITHER half of the chip, where its instrument is wired', async () => {
+    it('goes to its card on the canvas, where an instrument is wired', async () => {
         const { useGraphStore } = await import('../../../store/graphStore');
         const { useUiViewStore } = await import('../../../store/uiViewStore');
         const { songId } = await import('../../../core/coreSongNotes');
         const selectNode = vi.spyOn(useGraphStore.getState(), 'selectNode');
         lane(false);
-
-        screen.getByRole('button', { name: 'No instrument yet on Track 1 — choose one' }).click();
         useUiViewStore.setState({ surface: 'arrangement' });
-        screen.getByRole('button', { name: 'Choose instrument for Track 1 on the canvas' }).click();
 
-        expect(selectNode.mock.calls).toEqual([[songId('track-1')], [songId('track-1')]]);
+        fireEvent.click(screen.getByRole('button', { name: 'Choose an instrument for Track 1' }));
+
+        expect(selectNode.mock.calls).toEqual([[songId('track-1')]]);
         expect(useUiViewStore.getState().surface).toBe('canvas');
     });
 });
 
 describe('a bound track', () => {
-    it('shows its instrument and its full control row', () => {
+    it('shows its name and its full control row', () => {
         lane(true);
-        expect(screen.getByText('karplus-nylon')).toBeInTheDocument();
-        expect(screen.queryByText('No instrument yet')).toBeNull();
+        expect(screen.getByText('Track 1')).toBeInTheDocument();
+        expect(screen.queryByText('Choose instrument')).toBeNull();
         expect(screen.getByRole('button', { name: /^Mute/ })).toBeInTheDocument();
         expect(screen.getByRole('button', { name: /^Solo/ })).toBeInTheDocument();
     });

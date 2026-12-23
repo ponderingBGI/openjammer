@@ -265,10 +265,59 @@ describe('the mixer on the core', () => {
         expect(patch.wires.get('lead.input')).toBe('keys.notes');
         expect(patch.wires.get('synth.notes')).toBe('lead.notes');
         expect(patch.wires.get('synth.bend')).toBe('keys.bend');
-        expect(patch.wires.get('out.volume')).toBe('lead.gain');
+        // Its mix is on the instrument's own sound: the speaker's level stays the hand's.
+        expect(patch.nodes.get('lead-pan')?.kind).toBe('audio.pan');
+        expect(patch.nodes.get('lead-gain')?.kind).toBe('audio.gain');
+        expect(patch.wires.get('lead-pan.audio')).toBe('synth.audio');
+        expect(patch.wires.get('lead-gain.audio')).toBe('lead-pan.audio');
+        expect(patch.wires.get('out.audio')).toBe('lead-gain.audio');
+        expect(patch.wires.get('lead-pan.pan')).toBe('lead.pan');
+        expect(patch.wires.get('lead-gain.gain')).toBe('lead.level');
+        expect(patch.wires.has('out.volume')).toBe(false);
+        expect(patch.wires.has('out.mute')).toBe(false);
         expect(patch.nodes.has('lead-voice')).toBe(false);
         // The second track makes its own.
         expect(patch.wires.get('drums-voice.notes') ?? [...patch.wires].find(([, from]) => from === 'drums.notes')?.[0]).toBeTruthy();
+    });
+
+    it('a track takes the instrument its ref names, also when the patch has tracks already', () => {
+        const start = docFromLines([
+            'node clock ctl.transport autoplay=0',
+            'node keys keys.in', 'node pads midi.in', 'node synth audio.poly', 'node drum audio.poly', 'node out audio.out', 'node side audio.out',
+            'node lead timeline.track',
+            'wire clock.beat -> lead.clock', 'wire keys.notes -> lead.input', 'wire lead.notes -> synth.notes', 'wire synth.audio -> out.audio',
+            'wire pads.notes -> drum.notes', 'wire drum.audio -> side.audio',
+        ]);
+        const arr: Arrangement = { ...ARR, tracks: [{ id: 'lead', ref: 'synth', clips: [] }, { id: 'drums', ref: 'drum', clips: [] }] };
+        const made = trackPatchLines(arr, start, new Set());
+        expect(made.tracks).toEqual(['drums']);
+        const patch = apply(start, made.lines);
+        expect(patch.wires.get('drums.input')).toBe('pads.notes');
+        expect(patch.wires.get('drum.notes')).toBe('drums.notes');
+        expect(patch.wires.get('side.audio')).toBe('drums-gain.audio');
+        expect(patch.wires.get('drums-gain.gain')).toBe('drums.level');
+        expect(patch.wires.has('side.volume')).toBe(false);
+        expect(patch.nodes.has('drums-voice')).toBe(false);
+        // The track there before is as it was.
+        expect(patch.wires.get('lead.input')).toBe('keys.notes');
+        expect(patch.wires.get('synth.notes')).toBe('lead.notes');
+        // One whose ref names nothing in the patch takes no one's instrument: it gets a voice.
+        const own = apply(start, trackPatchLines({ ...arr, tracks: [arr.tracks[0]!, { id: 'drums', ref: 'drums', clips: [] }] }, start, new Set()).lines);
+        expect(own.wires.get('drum.notes')).toBe('pads.notes');
+        expect(own.wires.get('drums-voice.notes')).toBe('drums.notes');
+    });
+
+    it('two tracks made in one go each take the instrument their ref names, and no two take the same', () => {
+        const start = docFromLines([
+            'node keys keys.in', 'node pads midi.in', 'node synth audio.poly', 'node drum audio.poly', 'node out audio.out', 'node side audio.out',
+            'wire keys.notes -> synth.notes', 'wire synth.audio -> out.audio', 'wire pads.notes -> drum.notes', 'wire drum.audio -> side.audio',
+        ]);
+        const track = (id: string, ref: string) => ({ id, ref, clips: [] });
+        const patch = apply(start, trackPatchLines({ ...ARR, tracks: [track('a', 'synth'), track('b', 'drum'), track('c', 'drum')] }, start, new Set()).lines);
+        expect(patch.wires.get('synth.notes')).toBe('a.notes');
+        expect(patch.wires.get('drum.notes')).toBe('b.notes');
+        expect(patch.wires.get('b.input')).toBe('pads.notes');
+        expect(patch.wires.get('c-voice.notes')).toBe('c.notes');
     });
 
     it('meters each track from its strips\' outputs, by its ref and its id', () => {

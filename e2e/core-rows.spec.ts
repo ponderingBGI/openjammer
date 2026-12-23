@@ -130,6 +130,8 @@ test('a keyboard plays each row on an output of its own, and Space is its pedal'
         expect.stringMatching(/^played split on 72 \S+ row=1$/),
         expect.stringMatching(/^played split on 60 \S+ row=2$/),
         expect.stringMatching(/^played split on 48 \S+ row=3$/),
+        'played split cc 64 1',
+        'played split cc 64 0',
         'played split off 72 row=1',
         'played split off 60 row=2',
         'played split off 48 row=3',
@@ -140,6 +142,6 @@ test('a keyboard plays each row on an output of its own, and Space is its pedal'
     await expect(plain.locator('[data-core-keys-mode="3"]')).toHaveClass(/is-on/);
     await page.keyboard.down('q');
     await page.keyboard.up('q');
-    await expect.poll(async () => (await heard()).slice(6)).toEqual([expect.stringMatching(/^played plain on 60 \S+$/), 'played plain off 60']);
+    await expect.poll(async () => (await heard()).slice(8)).toEqual([expect.stringMatching(/^played plain on 60 \S+$/), 'played plain off 60']);
     await page.keyboard.press('Escape');
 });

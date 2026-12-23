@@ -1,0 +1,82 @@
+/**
+ * What was just played, in its instrument's lane: notes still wet, that dry as
+ * you watch. A press keeps them where the outline shows. The phrases
+ * before it are a press back.
+ */
+
+import { useEffect, useMemo, useReducer, useRef } from 'react';
+import { Hint, IconChevronRight, IconClose } from '@openjammer/oj-ui';
+import { HINTS } from '../../hints';
+import { keepPhrase, phraseWindow, useInk, wetPhrases, type Phrase } from '../../song/ink';
+import type { OpenLane } from '../../song/beginSong';
+import type { ArrangementTrack } from '../../song/types';
+import type { PitchRange } from '../../store/trackLaneViewStore';
+import { registerTimelineFrameWriter } from './sharedAnimationFrame';
+
+export function InkView({ phrase, on, track, pxPerTick, ticksPerBar, laneHeight, range }: {
+    phrase: Phrase;
+    /** The track it goes to, or the instrument that gets one with it. */
+    on: string | OpenLane;
+    track: ArrangementTrack;
+    pxPerTick: number;
+    ticksPerBar: number;
+    laneHeight: number;
+    range: PitchRange;
+}) {
+    const heldRef = useRef<HTMLDivElement>(null);
+    const [, redraw] = useReducer((count: number) => count + 1, 0);
+    const held = phrase.notes.some((note) => note.down);
+    const { from, to, notesAt } = phraseWindow(phrase, track, ticksPerBar, held ? performance.now() : phrase.startedAt);
+
+    // What a finger still holds grows with it.
+    useEffect(() => {
+        if (!held) return;
+        return registerTimelineFrameWriter((now) => {
+            const ticks = (now - phrase.startedAt) * phrase.ticksPerMs;
+            for (const note of heldRef.current?.querySelectorAll<HTMLElement>('[data-held]') ?? []) {
+                note.style.width = `${Math.max(2, (ticks - Number(note.dataset.held)) * pxPerTick)}px`;
+            }
+            if (phraseWindow(phrase, track, ticksPerBar, now).to !== to) redraw();
+        });
+    }, [held, phrase, track, ticksPerBar, pxPerTick, to]);
+
+    const height = laneHeight - 8;
+    const span = Math.max(1, range.hi - range.lo);
+    const room = Math.max(2, height - 24);
+    const thick = Math.max(3, Math.min(5, room / span));
+    const wet = useInk((state) => state.phrases);
+    const { before, after } = useMemo(() => {
+        const all = wetPhrases(wet, phrase.node);
+        const at = all.findIndex((item) => item.id === phrase.id);
+        return { before: at > 0, after: at >= 0 && at < all.length - 1 };
+    }, [wet, phrase.node, phrase.id]);
+    const { look, wipe } = useInk.getState();
+
+    return (
+        <div className="arrangement-ink" style={{ left: from * pxPerTick, width: (to - from) * pxPerTick, height }} data-testid="ink" onPointerDown={(event) => event.stopPropagation()} onDoubleClick={(event) => event.stopPropagation()}>
+            <Hint {...HINTS.keepInk}>
+                <button type="button" className="arrangement-ink__keep" aria-label={`Keep the ${phrase.notes.length === 1 ? 'note' : `${phrase.notes.length} notes`} you played`} onClick={() => keepPhrase(phrase, on)} />
+            </Hint>
+            <div ref={heldRef} className="arrangement-ink__notes" aria-hidden="true">
+                {phrase.notes.map((note, index) => (
+                    <i
+                        key={index}
+                        data-held={note.down ? note.tick : undefined}
+                        style={{
+                            left: (notesAt - from + note.tick) * pxPerTick,
+                            top: 20 + ((range.hi - note.pitch) / span) * room - thick / 2,
+                            width: note.down ? undefined : Math.max(2, note.durTick * pxPerTick),
+                            height: thick,
+                            opacity: 0.6 + 0.4 * (note.vel / 127),
+                        }}
+                    />
+                ))}
+            </div>
+            <div className="arrangement-ink__more">
+                {before && <button type="button" aria-label="The phrase before" onClick={() => look(phrase.node, -1)}><IconChevronRight size={12} className="is-back" /></button>}
+                {after && <button type="button" aria-label="The phrase after" onClick={() => look(phrase.node, 1)}><IconChevronRight size={12} /></button>}
+                <button type="button" aria-label="Wipe it away" onClick={() => wipe(phrase.id)}><IconClose size={12} /></button>
+            </div>
+        </div>
+    );
+}

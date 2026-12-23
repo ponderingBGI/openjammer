@@ -2,7 +2,7 @@
  * The arrangement following a core session, against a session held by hand:
  * what is answered, and when, is the test's to say. Detaching stops the work
  * still waiting, each local edit is counted until its own answer, a play
- * whose seek is answered after a pause does not play, and the arrangement
+ * whose seek is answered after a stop does not play, and the arrangement
  * store takes in a song from the engine without losing its ids, its place
  * or a song that waited for a gesture.
  */
@@ -196,7 +196,7 @@ describe('the arrangement following a core session', () => {
         const source = arr.sources!['m'] as MidiSource;
         // A source of six thousand notes more: an import, a paste of a long part.
         const notes = Array.from({ length: 6000 }, (_, i) => ({ id: `n${i}`, tick: i * 10, durTick: 5, pitch: 40 + (i % 40), vel: 90 }));
-        useArrangementStore.getState().setArrangement({ ...arr, sources: { ...arr.sources, m: { ...source, notes: [...source.notes, ...notes] } } }, { preserveHistory: true });
+        useArrangementStore.getState().setArrangement({ ...arr, sources: { ...arr.sources, m: { ...source, notes: [...source.notes, ...notes] } } }, { history: 'record' });
         await flush();
         // Asked one request at a time, each all or none: the first is on its way.
         expect(session.requests).toHaveLength(1);
@@ -266,17 +266,17 @@ describe('the arrangement following a core session', () => {
         expect(songBeingRead()).toBe(false);
     });
 
-    it('does not play when paused before the seek of a play is answered', async () => {
+    it('does not play when stopped before the seek of a play is answered', async () => {
         const session = new HeldSession();
         attach(session);
         session.giveSong(SONG);
         await flush();
         useArrangementStore.getState().play();
         useArrangementStore.getState().stop();
-        expect(session.transports.map((t) => t.words)).toEqual(['seek 0', 'pause']);
+        expect(session.transports.map((t) => t.words)).toEqual(['seek 0', 'pause', 'seek 0']);
         session.transports[0]!.answer(OK);
         await flush();
-        expect(session.transports.map((t) => t.words)).toEqual(['seek 0', 'pause']);
+        expect(session.transports.map((t) => t.words)).toEqual(['seek 0', 'pause', 'seek 0']);
     });
 });
 
@@ -526,6 +526,27 @@ describe('recording on a core session', () => {
         session.transports[0]!.answer(OK);
         await flush();
         expect(session.transports.map((t) => t.words)).toEqual(['seek 0', 'play']);
+    });
+
+    it('ends a take before the playhead goes back: a seek while it records would begin another pass', async () => {
+        const session = armed();
+        await opened(session);
+        await useArrangementStore.getState().record();
+        await flush();
+        session.requests.at(-1)!.answer(OK);
+        await flush();
+        session.transports[0]!.answer(OK);
+        await flush();
+        session.transports[1]!.answer(OK);
+        await flush();
+        expect(session.transports.map((t) => t.words)).toEqual(['seek 0', 'play']);
+        useArrangementStore.getState().stop();
+        for (let i = 0; i < 4; i++) {
+            await flush();
+            for (const request of [...session.requests, ...session.transports]) request.answer(OK);
+        }
+        expect(session.requests.map((r) => r.line)).toEqual(['record on', 'record off']);
+        expect(session.transports.map((t) => t.words)).toEqual(['seek 0', 'play', 'pause', 'seek 0']);
     });
 
     it('does not start a recording stopped while it waited behind an edit', async () => {

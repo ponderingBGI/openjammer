@@ -35,6 +35,7 @@ import { stepBackFor } from '../utils/stepBack';
 import { logger } from '../utils/log';
 import { CoreSession, type CoreAnswer, type CoreEditResult, type CoreStatus, type SocketFactory } from './CoreSession';
 import { useCoreRuntime } from './coreRuntime';
+import { attachCoreInk } from './coreInk';
 import { attachCoreLive } from './coreLiveStore';
 import { attachCorePlugins } from './corePlugins';
 import { attachCoreWritten } from './coreWritten';
@@ -73,6 +74,7 @@ import {
     type CoreModel,
     type CoreOverlay,
 } from './projection';
+import { afterStrip, throughTrack } from './backstage';
 import { isOpLine, parseOp, quoteText, songOpGroups, splitRef } from './protocol';
 import { changedSince, describeThing, keepOnly, noteHolds, noteTaken, settle, touchedBy, unreadSince, unsettled, type GuardModel } from './coreUndoGuard';
 import {
@@ -550,6 +552,7 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
         attachCoreWritten(session),
         attachCoreTransport(session),
         attachCoreSong(session),
+        attachCoreInk(session),
         installCoreKeys(
             session,
             // Inside a group too: a keys.in there is `<holder>/<name>`, as the engine runs it.
@@ -1265,8 +1268,11 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
             }
             const holder = source.holder;
             const output = corePortName(sourcePortId);
-            const to = `${target.local}.${targetPortId}`;
             const prefix = holder === null ? '' : `${holder}/`;
+            const socket = `${target.local}.${targetPortId}`;
+            const patch = scope(holder)?.model.patch;
+            const to = patch ? throughTrack(patch, socket) : socket;
+            const from = patch ? afterStrip(patch, `${source.local}.${output}`) : `${source.local}.${output}`;
             if (target.local === PANEL_IN || source.local === PANEL_OUT) {
                 refuse('the Inputs panel hands signals in, the Outputs panel takes them out: drag from Inputs, or to Outputs');
                 return null;
@@ -1302,7 +1308,7 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
                     }
                     return [...before, ...lines, ...after];
                 }
-                const lines = connectLines(level.model, `${source.local}.${output}`, to);
+                const lines = connectLines(level.model, from, to);
                 if (replacingConnectionId && !replaced) {
                     const local = holder === null ? replacingConnectionId : replacingConnectionId.slice(prefix.length);
                     if (local !== to && level.model.patch.wires.has(local)) lines.unshift(`unwire ${local}`);

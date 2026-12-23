@@ -171,21 +171,22 @@ test.describe('@perf J8 Long Set on the core', () => {
         const transport = page.getByRole('group', { name: 'Transport' });
         await page.locator('.arrangement-scroll').evaluate((element) => { element.scrollTop = element.scrollHeight * 0.55; });
         const parked = await playheadDisplay(page);
+        let reached = parked;
         const playhead = await traceFrames(page, join(RESULTS_DIR, 'traces-core', 'playhead.json'), async () => {
             await transport.getByRole('button', { name: 'Play', exact: true }).click();
-            await expect(transport.getByRole('button', { name: 'Pause', exact: true })).toBeVisible();
+            await expect(transport.getByRole('button', { name: 'Stop', exact: true })).toBeVisible();
             // Within two beats of the song's tempo the pill must move on.
             await expect.poll(() => playheadDisplay(page), { timeout: 3_000, message: 'the playhead did not advance' }).not.toBe(parked);
             expect((await askEngine(page, 'transport')).join(' ')).toMatch(/\bplaying\b/);
             // The phase the trace measures: five seconds of the song rolling.
             await page.waitForTimeout(5_000);
-            await transport.getByRole('button', { name: 'Pause', exact: true }).click();
+            reached = await playheadDisplay(page);
+            await transport.getByRole('button', { name: 'Stop', exact: true }).click();
         });
-        // Paused, the play button offers to go back to where playback started (as in J1).
-        await expect(transport.getByRole('button', { name: 'Return to where playback started', exact: true })).toBeVisible();
-        const stoppedAt = await playheadDisplay(page);
-        expect(stoppedAt, 'the playhead moved on over the five seconds').not.toBe(parked);
-        testInfo.annotations.push({ type: 'played', description: `playhead ${parked} -> ${stoppedAt}; frames=${playhead.stats.frameCount}, p95=${playhead.stats.p95Ms}ms, dropped=${playhead.stats.droppedFrames}` });
+        // Stopped, the playhead is where it was put (as in J1).
+        await expect.poll(() => playheadDisplay(page)).toBe(parked);
+        expect(reached, 'the playhead moved on over the five seconds').not.toBe(parked);
+        testInfo.annotations.push({ type: 'played', description: `playhead ${parked} -> ${reached}; frames=${playhead.stats.frameCount}, p95=${playhead.stats.p95Ms}ms, dropped=${playhead.stats.droppedFrames}` });
         expect(playhead.stats.frameCount, 'the playhead phase traced its frames').toBeGreaterThan(1);
         // The doctrine's target, no frame dropped, is not met yet with a hundred tracks playing
         // (TODO(T4-known-J8-exceedance), as for the phases above, and as the old engine's J8):

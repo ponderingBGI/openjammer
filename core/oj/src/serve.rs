@@ -3356,7 +3356,7 @@ impl Service {
             {
                 continue;
             }
-            if matches!(play, Play::On(..) | Play::Off(..)) {
+            if matches!(play, Play::On(..) | Play::Off(..) | Play::Control(_, 64, _)) {
                 let n = listed.iter().position(|d| *d == message.device);
                 let n = n.map_or(0, |n| n + 1);
                 lines.push(format!("played midi:{n} {}", play.words()));
@@ -3450,7 +3450,10 @@ impl Service {
                 _ => {}
             }
         }
-        if matches!(play, Play::On(..) | Play::Off(..) | Play::Release) {
+        if matches!(
+            play,
+            Play::On(..) | Play::Off(..) | Play::Control(_, 64, _) | Play::Release
+        ) {
             // The row goes with the note, so another canvas lights that row.
             let row = match (row, play) {
                 (1.., Play::On(..) | Play::Off(..)) => format!(" row={row}"),

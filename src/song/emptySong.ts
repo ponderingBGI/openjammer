@@ -1,16 +1,17 @@
 import type { Arrangement } from './types';
 
 /**
- * The song the first clip or the first take starts: one track. Its `ref` names
- * nothing yet; the patch gives it its instrument (`core/coreSong.ts`).
+ * The song before there is one, and the one the first clip, take or Play
+ * starts: one track, named after the instrument it plays. Its `ref`
+ * says which that is, when the canvas has one (`core/coreSong.ts`).
  */
-export function emptySong(): Arrangement {
+export function emptySong(name = 'Track 1', instrument = 'track-1'): Arrangement {
     return {
         name: 'Untitled song',
         tempoBpm: 120,
         ppq: 960,
         timeSignature: [4, 4],
         graph: { nodes: [], connections: [] },
-        tracks: [{ id: 'track-1', name: 'Track 1', ref: 'track-1', clips: [] }],
+        tracks: [{ id: 'track-1', name, ref: instrument, clips: [] }],
     };
 }

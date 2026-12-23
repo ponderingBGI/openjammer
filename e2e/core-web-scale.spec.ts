@@ -65,8 +65,9 @@ test('forty tracks are built in a page in seconds, and the canvas shows them aft
     });
     expect(patch.filter((line) => line.includes(' timeline.track')).length).toBe(TRACKS);
 
-    // The canvas behind the timeline has every node.
+    // The canvas behind the timeline has every voice and its output. The clock, the tracks and
+    // their strips are the timeline's own and stay off it.
     await expect(page.locator(`[data-canvas-node-root="t${TRACKS - 1}-out"]`)).toBeAttached({ timeout: 20_000 });
-    await expect(page.locator('[data-canvas-node-root]')).toHaveCount(3 + 1 + TRACKS * 4);
+    await expect(page.locator('[data-canvas-node-root]')).toHaveCount(3 + TRACKS * 2);
     expect(errors).toEqual([]);
 });

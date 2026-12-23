@@ -30,7 +30,7 @@ export type TransportSnapshot = { loopEnabled: boolean; loopOn: boolean };
  * SNAPSHOT rather than a delta. It exists for exactly one thing: an atomic
  * graph+arrangement operation — installing a preset rig — where the Song and
  * the patch have to be one entry, one `Ctrl+Z` (see
- * `arrangementStore.setArrangement`'s `preserveHistory` option). Ordinary
+ * `arrangementStore.setArrangement`'s `history` option). Ordinary
  * timeline editing must keep using `Verb`s: they are what the agent emits, what
  * collaboration ships, and what stays small.
  *

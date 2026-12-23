@@ -29,7 +29,7 @@ import { useCorePresence } from '../../core/corePresenceStore';
 import './NodeCanvas.css';
 import { HINTS } from '../../hints';
 import { useFollowsDock } from '../Dock/dockMotion';
-import { toggleCoreSound } from '../../core/coreLiveStore';
+import { toggleTransport } from '../../core/toggleTransport';
 import { coreParts } from '../../core/coreParts';
 import { leaveInside, nodeKeys } from '../Nodes/selectedNodeKeys';
 
@@ -837,11 +837,7 @@ export function NodeCanvas() {
                 // Spacebar in config mode - toggle global play/pause for continuous sources
                 if (actionId === 'canvas.transport' && !e.repeat) {
                     e.preventDefault();
-                    // The transport's code comes with the core's lazy chunk; without it, the sound as before.
-                    const session = useCoreRuntime.getState().binding?.session ?? null;
-                    const transport = coreParts()?.transport;
-                    if (transport) transport.toggleCoreTransport(session);
-                    else toggleCoreSound(session);
+                    toggleTransport();
                     return;
                 }
 

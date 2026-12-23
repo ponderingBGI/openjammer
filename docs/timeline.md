@@ -127,124 +127,73 @@ with why. The old Song node is the timeline itself, so it is not made as a node.
 ## Opening and closing the timeline
 
 The timeline is docked below the canvas and is there from the start. **Tab** opens and closes
-it, or drag its edge ([shell.md](shell.md)). Before there is a song it is ruled paper: press
-for a clip a bar long, drag for a longer one, or press **Record** and play.
+it, or drag its edge ([shell.md](shell.md)). Before there is a song it is already the timeline
+it will be: the ruler, sixteen bars of grid, the playhead on bar 1, and a lane under the name of
+the instrument the keys play. Press in the lane for a clip a bar long, drag for a longer one, or
+just play. Nothing jumps when the first clip lands (`src/song/emptySong.ts`, `beginSong.ts`).
 
-**`E` in, `Q` out — in every mode, with the note row as the fall-through.** On the canvas
-those two keys collide with the computer-keyboard note row (`q w e r t y u i o p` is row 1),
-and installing a rig selects that rig's keyboard mode so typing plays it straight away. Every
-preset that carries a Song carries a keyboard, so for a first-run player the two conditions
-always coincided and `E` over a selected Song node was a note: the level grammar was dead in
-exactly the songs that had somewhere to go. `canvas.enterNode` and `canvas.exitLevel` are now
-registered **before** the note row and **consume their key only when they change level** —
-`E` when exactly one selected node can be entered (a Song opens the arrangement), `Q` when you
-are inside a node. Nothing selected, nothing enterable, already at the root: the key falls
-through and plays its note, which is how a jam looks. The alternative — scoping the note row
-to a focused keyboard node — was rejected because the row is played while looking at the whole
-canvas with nothing focused; that would have cost real playing to buy one key. In config mode
-(mode 1) both keys still always belong to the canvas, since there is no note behind them.
+On the canvas `E` goes into the one chosen node that can be entered (a Song opens the timeline)
+and `Q` comes out. When there is nothing to enter or leave the key falls through and plays its
+note, so a keyboard mode never loses a key.
 
-**The surface, top to bottom.** A 56px **sky band** carries the song's name
-on the left, the surface's own utilities on the right — edit mode (Slide / Ripple),
-punch, mixer, export, timeline zoom — and reserves its middle for the ONE floating
-transport pill, which is identical here, on the canvas and in the piano roll. Everything
-about TIME lives in that pill (play, stop, return-to-start, record, bar.beat, tempo, loop,
-metronome, the master meter). Undo and redo are *not* duplicated in the sky band: they are
-document-scoped, they already sit in the topbar, and `Ctrl+Z` reaches them from anywhere.
-Record and transport failures appear as a **chip in the sky band's utility cluster** plus
-the existing `aria-live` region — never a modal, and never a banner that pushes the ruler
-off the bar you were reading.
+## What you play is kept
 
-The band is a **three-column grid**, and the pill's lane
-(`--arrangement-sky-pill-reserve`) is reserved **symmetrically**. The pill is
-`position: fixed; left: 50%`, centred on the window rather than on any column, so a
-one-sided reserve only protects the side it is on: with the old flex gap the right-flushed
-utility cluster slid under the pill below ~1024px and hid which edit mode was armed. The
-reserve is `calc(var(--oj-transport-pill-width, 428px) + 4px)`, and the width in it is
-**published by the pill** — `TransportPillHost` measures itself with one `ResizeObserver`
-and writes `--oj-transport-pill-width` on the document element only when the number
-changes. A literal 432px was a copy of a measurement: adding a transport zone would have
-put the pill back over the armed edit mode with every test still green.
+`src/song/ink.ts`, `src/core/coreInk.ts`, `src/components/Arrangement/InkView.tsx`.
 
-Three widths, in the order the band gives way. **At ≤1180px the cluster's controls
-compact** to 24px — that is the width the cluster actually starts *wrapping* at, and two
-30px rows plus the 3px gap is 63px inside a 56px band, so compacting any later leaves the
-ruler's sections row painting over the bottom of the zoom chip (measured 2.2px of overflow
-across 1030–1177). Compacted, two rows are 24 + 3 + 24 = 51px and fit, and 1100–1180 goes
-back to a single row. **At ≤900px** the zoom chip
-leaves — the one control that is genuinely redundant, since `Ctrl+wheel`, bare `=`/`-` and
-`Ctrl+0` all still reach it. No arrangement utility is ever moved behind an overflow menu,
-because "which mode am I in" must be readable without a click.
+There is no need to press Record. Whatever is played on a keyboard of the patch appears in its
+instrument's lane while it is played, as ink that is still wet: it is on the timeline, not in
+the song.
 
-**One document, two viewports.** The Song's scroller is one of them; a lane with
-an inline piano roll open is the other. A clip view is not a row of the sheet it
-came from — it is a second window onto the same document, with its own axis, its
-own horizontal scroller, its own 14px bar strip inside the lane and its own
-playhead. Both playheads read the same tick from the same clock, so they always
-mark the same instant; only their pixels differ, exactly as they already do
-between the Song and the full roll surface. The Song's line is masked out across
-an expanded lane so a box never carries two "now" markers at two different x, and
-follow-playhead pages the lane by the same rule (`F`, cross the last 15%, jump to
-one sixth from the left) so the two viewports move in step. The Song's ruler
-measures the Song's viewport and nothing else.
+- **Press it, or press `Enter`, and it is a clip.** One step of undo, and undone it is ink again.
+- **Where it stands.** With the transport held, at the playhead, its first note first. While
+  the song rolls, where it was heard.
+- **Played over a clip, it joins that clip**, so all that was heard together stays. Between
+  clips it gets one of its own. A clip that is muted, locked or sound is left
+  as it is and heard with the new one; a copy that shares its notes with others gets its own.
+- **Three seconds without a key** begin another phrase. The arrows on the ink look at the ones
+  before; the cross wipes one away.
+- An instrument that has no track gets a lane of its own once it is played.
+- The ink is the session's. It is not saved with the project.
 
-Below it, one scroll container owns the Song's own two axes. The **ruler stack** is 64px in three rows —
-section chips and mark pins (22px), the loop/punch brace row (14px), bar numbers (28px) —
-and is `position: sticky; top: 0`; the **track-header column** is `position: sticky;
-left: 0` inside the same scroller, so the browser pixel-locks them and no rAF-synchronised
-`translateX` can shear the ruler off the field. Every x — grid line, ruler tick, clip edge,
-playhead, brace — comes from `crispLineX` in `src/song/rulerMarks.ts`, so a clip edge lands
-exactly on its bar line at every zoom. The ruler's 200×64 **corner** holds the grid chip,
-the magnet, the tool strip (`V B X K`) and follow-playhead — beside the field they act on.
-That strip is labelled **Tool — Song**, and it is the only tool strip on screen at any
-moment: the roll surface's ruler corner drops it (the roll has its own, labelled
-**Tool — piano roll**) and the inline lane renders no toolbar at all.
-On the piano-roll surface that corner narrows to the roll's own key-bed gutter, so bar 1
-sits exactly above tick 0 rather than 124px to its right.
+**Record** is for a take with a count-in, a punch, loop passes, or sound from a microphone (see
+"Recording"). Its button stands in the transport once a track is armed.
 
-Everything **transient** the field draws — the drag ghost and its readout, the snap
-hairline, the marquee, the loop wash, the range selection and the playhead line — lives in
-ONE **field overlay pane** (`.arrangement-field-overlay`), laid over the scroller's field
-viewport and clipped to it. The rule those overlays share is not a stacking order but a
-boundary: above the clips, never on the chrome. A z-index cannot say that — the ghost has
-to outrank the clip it is moving *and* the sticky ruler's playhead cap has to outrank the
-ruler — so the pane states it as a clip instead. It holds its children in timeline-content
-coordinates and counter-translates by the live scroll offsets, written straight onto the
-DOM in the scroll handler so the overlays never trail the clips they point at by a frame.
-The drag readout is *clamped* whole inside the pane rather than cropped: half a number is
-worse than a moved one. The playhead's 9px **cap** is the one piece drawn outside the pane
-— it lives in the ruler's own viewport, which already begins at the header edge and
-already clips.
+## The surface, top to bottom
 
-Cap and line are driven by **one writer** (`usePlayheadTransform`) and, critically, by one
-**call**: the scroller's `onScroll` invokes `writeScrollTransforms()` once and every
-scroll-synchronous element moves inside that event. The cap is a direct child of
-`.arrangement-ruler-viewport`, *not* of `.arrangement-ruler-content` — the content box is
-counter-translated from React state committed in a rAF, and while the cap rode it a single
-wheel notch pulled the cap **150px** off its own line for a frame (one frame of scroll at
-any rate). Out in the viewport the cap writes its own `-scrollLeft`, so line and cap mark
-the same instant at rest and mid-wheel alike. The ruler's three rows still ride the React
-transform; closing *that* lag is a separate decision about the grid canvas.
+- **The transport** floats in the middle above the dock's edge ([shell.md](shell.md)). Nothing of
+  it is on the timeline.
+- **The ruler.** Press to put the playhead there, drag along to scrub, drag up or down to zoom
+  round the pointer, double-click for the whole song and again for where you were. The strip on
+  its top edge is the loop: drag across it to loop a stretch, press the loop to turn it off or
+  on, drag its ends. Sections have a row above the bars once the song has one.
+- **The corner** left of the ruler has the mixer and the export once there are clips. What the
+  hand would do differently now stands there too, only while it is so: a tool other than the
+  hand, ripple, snapping turned off, a chosen grid. Press it and it is as before
+  (`HandMarks.tsx`).
+- **The lanes.** The name of the instrument, on a strip in the track's colour that fills with its
+  sound; press the strip for another colour, double-click the name for another name, drag the
+  header up or down to move the track. Mute, solo, arm and automation come when the hand does,
+  and stay while they are on. Header width 160 to 320 px, lane height 28 to 480 px.
+- **The mixer** is a drawer along the bottom, and an **automation lane** opens under its track.
 
-A **track header** is 200px (drag-resizable 160–320) and carries a 4px colour stripe —
-6px and accent when the track is selected; it is the one sanctioned vertical bar on this
-surface, because it is the track's identity, the same colour its clips wear on their left
-edge. Under the name sits the **level bead**, a 3px `--success-ink` bar driven by the
-signal writer — `--success-ink`, not `--accent-success`, because the latter is 2.99:1 on
-the header in light and the bead is the one element here that reports live sound, so it
-must never be the dimmest pixel. It is the ONLY animated element in the field region, so "which track is
-making that noise?" is answered at one stationary, pixel-cheap place instead of by
-repainting every clip at 60fps. Section chips are document locations, not decorative
-labels; a `kind: 'mark'` renders as a triangle pin with its name, never as a chip that
-appears to span a section it does not own.
+**One view of time.** The viewport in `editingContextStore` is the one truth. A scroll and a zoom
+write it, and before the next paint the scroller is put where it says (`useTimelineView.ts`), so
+clips, ruler, grid and playhead are never drawn for two different places. Keys and double clicks
+glide there; the wheel and the hand are followed at once. Quick presses of `=` and `-` add up.
+Every x comes from `crispLineX` (`src/song/rulerMarks.ts`), so a clip's edge lands on its bar
+line at every zoom.
 
-The **mixer drawer** is 188px, one 124px strip per track plus a 92px master. It has **no
-key**: it is opened from the sky band's **Mix** button (`SkyBand.tsx`). `M` is the
-**metronome** (`arrangement.metronome`, `ArrangementSurface.tsx`) — this line used to
-attribute `M` to the mixer, which is the interaction spec's assignment and not the code's. The
-**automation lane** is 96px; its parameter select, live value, `Off | Play` and
-`Step | Linear` live in the 200px header column, in line with the track header above them —
-one column of controls, one column of time.
+**An open piano roll is a second view** onto the same song, with its own axis, bar strip,
+scroller and playhead. It stays in view while the lanes scroll. Both playheads read the same tick
+from the same clock.
+
+**What comes and goes** over the field (the drag's ghost and readout, the snap line, the marquee,
+the range, the playhead's line) lives in one pane, `.arrangement-field-overlay`, that is clipped
+to the field: above the clips, never on the chrome. It is moved inside the scroll event, not a
+React render later. The drag's readout is kept whole inside it.
+
+A transport or recording failure is said on the transport and in a live region, never in a dialog
+or a banner that pushes the ruler away (`TimelineNotices.tsx`).
 
 ## The song document and playback
 
@@ -255,23 +204,13 @@ addressable graph or mixer parameters.
 
 The engine keeps the song beside the patch and plays it. `src/core/coreSong.ts` writes each
 edit as lines of that song and reads the engine's own changes back, so preview and export play
-the same song. Stop freezes the playhead where it is, and playback stops at the authored end.
+the same song.
 
-**The transport gesture is three states, not a toggle.** One gesture — `Space`, or the
-pill's button — and what it means depends on where the transport is. Rolling: **Stop**, and
-the playhead freezes exactly where it is. Stopped *away from the tick playback last started
-at*: the **second Stop**, which returns the playhead there; the button says so, showing a
-solid rewind mark and the name "Return to where playback started" rather than a play triangle
-that would not play. Anywhere else: **Play**. So stop-stop rewinds and a further press plays
-from the origin it just returned to, and there is no "return on stop" preference to find.
-`stopReturnsToOrigin()` in `arrangementStore` is the one predicate all four callers read —
-`toggleCoreTransport` (the pill and canvas `Space`), `arrangement.transport`,
-`pianoroll.transport`, and the pill's glyph — so the key and the button can never disagree
-about what the next press does. The arm is cleared by anything that re-aims the transport
-(`play`, `seek`, `record`) and by the honest end-of-song halt, because a rewind nobody asked
-for is a musical accident. Loop range is absent
-unless the document contains a `loop` location. Enabling Loop without such a range does
-not create an implicit whole-song loop: playback still stops at the authored end.
+**Stop goes back to where you put the playhead.** `Space` and the transport's button make the
+same call: play from the playhead, and stop there again. So a phrase is tried again with two
+presses. To go on from somewhere else, press the ruler there, also while it plays. Without a loop
+the song plays on past its last clip, so there is always room to play into. A loop is there only
+when the song has a `loop` location.
 
 Saved projects carry the normalized arrangement alongside the visual graph. Entity ids
 are deterministic and `normalizeArrangement` is idempotent, so reopening a song preserves
@@ -290,6 +229,10 @@ reported in the transport status and in the next `describe_arrangement` result.
 
 - Grid units and magnetic snap are BC-05/06. A drag begins only after BC-12's movement
   threshold and dominant axis is established.
+- A clip's edges show their grip under the pointer, chosen or not, and take the drag within 10 px
+  (18 by touch, never more than a quarter of the clip). What snaps is the edge in the hand. The
+  end of a clip of notes goes as far as it is pulled: past its last note is room for more. The
+  start stops where its source does, so the notes never slide.
 - Move is Slide by default (BC-09); Ripple is explicit (BC-10). Trim and split preserve
   source-window meaning (BC-17/20); slip moves content under the clip (BC-19).
 - Nudge is grid-aware (BC-21). Object and range selection are exclusive (BC-23), and
@@ -390,9 +333,9 @@ one bar.
 
 ### The tools
 
-Four on the Song, five in the roll, the same four letters in the same order on both, and
-every one of them has a key, a button and a behaviour — a control that answers a click by
-doing nothing is worse than an undiscovered gesture (U11 / HA-13).
+Four on the timeline, five in the roll, the same four letters on both. On the timeline they are
+keys alone: the hand does nearly everything, and a tool that is held shows in the ruler's corner
+and in the pointer. The full piano roll has them as buttons too.
 
 | Key | Tool | Song | Piano roll |
 |---|---|---|---|
@@ -407,10 +350,6 @@ touches nothing writes nothing. A cut that lands on an object's own edge is not 
 emits no verbs and, in the roll, says so in the polite status line. Both tools reach the
 document only through the shipped ops, so `Ctrl+Z` behaves exactly as it does for a drag.
 
-There is **no Time tool.** `arrangement.tool.time` was a `t` binding that armed a tool no
-code path ever read, with no button and no visible effect; it is removed from the catalogue,
-from the binding set and from the `tool` union rather than rebound (code-value #8).
-
 ### Track headers, lanes and time
 
 Track names edit inline (Enter/changed blur commits, Escape restores), tracks
@@ -420,24 +359,11 @@ to 28–480 px (Alt applies the drag to every lane; double-click restores the de
 and header width clamps to 160–320 px. The lane divider is the bottom 5 px of each lane; the header
 divider is a 6 px column at the header's right edge.
 
-The ruler chrome is 64 px — sections 22, braces 14, bars 28 — declared once as
-`--arrangement-ruler-height` in `gestureHandles.css`. The brace row draws each range as a
-3 px bar with 7 px end-cap grips: `--accent-primary` for the loop, a dashed
-`--accent-danger` for punch. Ruler gestures round to whole ticks before they preview, so a
-marker or a brace edge can never land on a fractional tick no verb in the model can express. Every ruled field overlay (ground, grid
-anchor, playhead, loop wash, range selection, range marquee) reads that same variable, so the
-playhead and the grid start exactly where the ruler ends; `RULER_HEIGHT` in
-`ArrangementSurface.tsx` is its JS twin, `SKY_HEIGHT` is the twin of
-`--arrangement-sky-height`, and both are pinned equal by test — the field overlay pane is
-placed at `sky + ruler`, so a drift would offset every transient overlay from the field it
-is supposed to be inside. The
-positioned loop bracket is calculated from its start/end ticks, `pxPerTick`, and horizontal
-scroll; the brace row creates, moves, and resizes loop/punch ranges. A press on the *empty*
-brace row does not swallow the click: it keeps bubbling to the ruler scrub, so a click without
-a drag still seeks, and the brace drag only takes the pointer — restoring the playhead — once
-it passes the 4 px threshold. A press on an existing brace or end cap owns the pointer
-outright. Scrubbing owns the
-complete pointer stream; editor note audition remains disabled while transport is rolling.
+The ruler is 30 px, and 22 px more once the song has sections (`rulerHeight.ts`, given to the
+CSS as `--arrangement-ruler-height`). Its gestures round to whole ticks before they preview, so a
+marker or an end of the loop never lands on a tick the model cannot say. A press is a place for
+the playhead when it is let go, so the hand can still decide to zoom or to scrub; a press on the
+loop's strip or a section is its own.
 Arrangement shortcuts include E/Q level navigation, Shift+Space, Shift+Z, Ctrl+0, +/-,
 Alt+G, Home/End, Ctrl+Left/Right marker traversal, Alt+Left/Right bar nudge, Up/Down clip
 track moves, Ctrl+Alt+arrows spatial selection (Shift extends), V/B/X/K tools,
@@ -448,7 +374,7 @@ player types `+`) does not match `=` and does nothing.
 `I` and `O` clamp the loop they set: the range is always at least one grid unit long and never
 starts below zero, so `O` with the playhead at 1.1 no longer emits an invalid location verb.
 Two documented deviations from the interaction spec: spec §4.2 assigns `M` to the mixer while
-the code binds `M` to the metronome (the mixer is the transport's **Mix** button), and spec
+the code binds `M` to the metronome (the mixer is the button in the ruler's corner), and spec
 §4.3 assigns `K` to Velocity while both surfaces bind `K` to the knife.
 Catalogue-backed actions are rebindable in Settings; the newer binding-set-local actions
 use their documented defaults but are not yet listed in Settings. Follow-playhead defaults on in page

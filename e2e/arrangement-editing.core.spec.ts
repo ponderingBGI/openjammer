@@ -42,7 +42,7 @@ test.describe('Wave 4a arrangement editing on the core', () => {
 
     test('mixer fader drag is one undoable gesture', async ({ page }) => {
         await openPaperSketch(page);
-        await page.getByRole('button', { name: 'Mix', exact: true }).click();
+        await page.getByRole('button', { name: 'Mixer', exact: true }).click();
         const strip = page.getByRole('region', { name: /mixer/i }).locator('.mixer-strip').first();
         const fader = strip.getByRole('slider', { name: /gain/i });
         const before = await fader.inputValue();
@@ -90,7 +90,8 @@ test.describe('Wave 4a arrangement editing on the core', () => {
         const laneClips = page.locator('.arrangement-track').first().locator('.arrangement-clip');
         const later = laneClips.nth(2);
         const before = await later.evaluate((element) => (element as HTMLElement).style.left);
-        await page.getByRole('button', { name: 'Ripple' }).click();
+        await page.keyboard.press('r');
+        await expect(page.locator('.arrangement-corner [data-mark="ripple"]')).toBeVisible();
         await laneClips.nth(1).click({ position: { x: 15, y: 35 }, force: true });
         await dragHorizontally(page, 1, 90);
         await expect.poll(() => later.evaluate((element) => (element as HTMLElement).style.left)).not.toBe(before);

@@ -87,9 +87,9 @@
     }
 }
 
-/* Nothing to take back, nothing to show. */
-.oj-topbar__history { transition: opacity var(--motion-fast); }
-.oj-topbar .oj-topbar__history:disabled { opacity: 0; pointer-events: none; }
+/* Nothing to take back, nothing to show. The two come as a pair, so neither moves under the hand that presses it. */
+.oj-topbar__history { display: inline-flex; gap: var(--space-xs); transition: opacity var(--motion-fast); }
+.oj-topbar__history:not(:has(:enabled)) { opacity: 0; pointer-events: none; }
 
 /*
  * The menu bar's in-UI confirm (`role="alertdialog"`), where a native confirm()

@@ -132,6 +132,7 @@ export const keybindingActions: KeybindingAction[] = [
     { id: 'canvas.selectAll', label: 'Select All Nodes', category: 'Canvas', defaultBinding: { key: 'a', ctrl: true }, scope: 'surface', surface: 'canvas' },
     { id: 'canvas.duplicate', label: 'Duplicate Nodes', category: 'Canvas', defaultBinding: { key: 'd', ctrl: true }, scope: 'surface', surface: 'canvas' },
     { id: 'view.toggleArrangement', label: 'Timeline', category: 'View', defaultBinding: { key: 'Tab' }, scope: 'global' },
+    { id: 'timeline.keepInk', label: 'Keep What You Played', category: 'Arrangement', defaultBinding: { key: 'Enter' }, scope: 'global' },
     { id: 'window.focusHost', label: 'Return to OpenJammer', category: 'View', defaultBinding: { key: 'F6' }, scope: 'global' },
     { id: 'commandBar.toggle', label: 'Open Command Bar', category: 'View', defaultBinding: { key: 'k', ctrl: true }, scope: 'global' },
     { id: 'panel.devLog', label: 'Toggle Developer Log', category: 'View', defaultBinding: { key: 'l', ctrl: true, shift: true }, scope: 'global' },
@@ -253,6 +254,7 @@ export const keybindingActions: KeybindingAction[] = [
     { id: 'pianoroll.velocityDown', label: 'Lower Note Velocity', category: 'Piano Roll', defaultBinding: { key: 'ArrowDown', ctrl: true }, scope: 'surface', surface: 'pianoroll' },
     { id: 'pianoroll.resizeShorter', label: 'Shorten Notes', category: 'Piano Roll', defaultBinding: { key: ',' }, scope: 'surface', surface: 'pianoroll' },
     { id: 'pianoroll.resizeLonger', label: 'Lengthen Notes', category: 'Piano Roll', defaultBinding: { key: '.' }, scope: 'surface', surface: 'pianoroll' },
+    { id: 'pianoroll.snapToggle', label: 'Toggle Snap (Piano Roll)', category: 'Piano Roll', defaultBinding: { key: 'g', alt: true }, scope: 'surface', surface: 'pianoroll' },
     { id: 'pianoroll.quantize', label: 'Quantize Notes', category: 'Piano Roll', defaultBinding: { key: 'q', ctrl: true }, scope: 'surface', surface: 'pianoroll' },
 
     // Piano roll - tools (live only while step entry is OFF)
