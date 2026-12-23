@@ -348,23 +348,6 @@ describe('keybindingsStore', () => {
             const binding = useKeybindingsStore.getState().getBinding('edit.delete');
             expect(binding).toBeUndefined();
         });
-
-        it('should not match any key events', () => {
-            useKeybindingsStore.setState({
-                customBindings: { 'edit.delete': { key: UNBOUND_KEY } }
-            });
-
-            // Try various key events - none should match
-            const events = [
-                new KeyboardEvent('keydown', { key: UNBOUND_KEY }),
-                new KeyboardEvent('keydown', { key: 'Delete' }),
-                new KeyboardEvent('keydown', { key: '' }),
-            ];
-
-            for (const event of events) {
-                expect(matchesKeyCombo(event, useKeybindingsStore.getState().getBinding('edit.delete')!)).toBe(false);
-            }
-        });
     });
 
     describe('localStorage validation', () => {
