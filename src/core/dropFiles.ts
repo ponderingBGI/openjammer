@@ -35,7 +35,7 @@ import { goesOnAWire } from './kindActions';
 import { findPlugins } from './corePlugins';
 import { tauriBridge } from './desktopBridge';
 import { needsOf, patchesIn, placePatch, type DroppedPatch } from './dropPatch';
-import { cameIn, installPlugin, pluginsIn, type DroppedPlugin } from './dropPlugin';
+import { cameIn, installPlugins, pluginsIn, wordsFor, type DroppedPlugin } from './dropPlugin';
 import { addNodeLines } from './projection';
 import { splitRef, type Addon } from './protocol';
 import { PHOTO_KIND } from './pictureRefs';
@@ -195,41 +195,47 @@ function patchTogether(dropped: DroppedPatch, addons: readonly Addon[], binding:
 /** The cable something was let go on, when a sound effect can go into it: not a lead of a group's panel, which is no wire of the patch. */
 const soundWire = (wire: string | undefined) => (wire && !parseLeadConnection(wire) && useGraphStore.getState().connections.get(wire)?.type === 'audio' ? wire : null);
 
-function pluginTogether(as: DroppedPlugin[], on: string | undefined): Together {
-    const { file } = as[0]!;
+function pluginsTogether(plugins: DroppedPlugin[][], on: string | undefined): Together {
+    const files = plugins.map(([first]) => first!.file);
+    const bridge = inWebCore() ? null : tauriBridge();
     return {
-        files: [file],
+        files,
         rows: 1,
         needs: [],
-        not: inWebCore() || !tauriBridge() ? { state: 'desktop' } : undefined,
+        not: bridge ? undefined : { state: 'desktop' },
         place: async (binding, at, holder) => {
-            // The system asks; meanwhile it stands where it was let go.
-            const waits = put({ files: [file], needs: [], place: nothing, at, holder, state: 'adding' });
+            if (!bridge) return [];
+            // The system asks; meanwhile they stand where they were let go.
+            const waits = put({ files, needs: [], place: nothing, at, holder, state: 'adding' });
             const here = () => useCanvasNavigationStore.getState().currentViewNodeId === holder;
             // Chosen, the cable shows where it will go, and takes the one that is picked among many.
             const choosesWire = () => soundWire(on) && here() && useGraphStore.setState({ selectedNodeIds: new Set(), selectedConnectionIds: new Set([on!]) });
             choosesWire();
-            const kinds = await installPlugin(binding, as);
+            const { kinds, refused } = await installPlugins(binding, plugins, bridge);
             dismissAsk(waits.id);
-            if ('why' in kinds) return [{ file, why: kinds.why }];
+            const failed = refused.flatMap(([name, why]) => {
+                const file = plugins.flat().find((plugin) => plugin.file.name === name)?.file;
+                return file ? [{ file, why }] : [];
+            });
+            const [kind, ...others] = kinds;
+            if (!kind) return failed;
             const wire = soundWire(on);
-            if (kinds.length === 1 && wire && goesOnAWire(kinds[0]!)) {
+            if (others.length) {
+                // The person picks among them where they were let go.
+                if (here()) {
+                    choosesWire();
+                    openAsk({ at, words: wordsFor(kinds) });
+                }
+            } else if (wire && goesOnAWire(kind)) {
                 const into = useGraphStore.getState().connections.get(wire)!.targetNodeId;
-                const id = await binding.insertKind(kinds[0]!.id, wire);
+                const id = await binding.insertKind(kind.id, wire);
                 if (id) choose([id], holder);
                 if (id && here()) stepBackForCards([id, into]);
-                return [];
+            } else {
+                const made = await nodes(binding, [{ kind: kind.id }], `Add ${files[0]!.name}`, at, holder);
+                if ('why' in made) failed.push({ file: files[0]!, why: made.why });
             }
-            if (kinds.length === 1) {
-                const made = await nodes(binding, [{ kind: kinds[0]!.id }], `Add ${file.name}`, at, holder);
-                return 'why' in made ? [{ file, why: made.why }] : [];
-            }
-            // One file with many in it: the person picks among them where it was let go.
-            if (kinds.length && here()) {
-                choosesWire();
-                openAsk({ at, words: kinds[0]!.plugin?.vendor });
-            }
-            return [];
+            return failed;
         },
     };
 }
@@ -244,7 +250,7 @@ export async function dropFiles(source: DataTransfer | readonly File[], at: Posi
     if (said instanceof Error) return sayFailed(dropped.map(({ file }) => ({ file, why: said.message })), at, holder);
     const { patches, rest: others } = await patchesIn(dropped);
     const { plugins, rest } = pluginsIn(others, said.addons);
-    const groups: Together[] = [...patches.map((patch) => patchTogether(patch, said.addons, binding)), ...plugins.map((as) => pluginTogether(as, wire))];
+    const groups: Together[] = [...patches.map((patch) => patchTogether(patch, said.addons, binding)), ...(plugins.length ? [pluginsTogether(plugins, wire)] : [])];
     const byInput = new Map<string, Together>();
     const opened = await Promise.all(rest.map(async ({ path, file }) => ({ from: cameIn(path), file, opener: await openerOf(file, said.addons) })));
     // Of a folder or a zip, what nothing opens is said only when nothing else of it is taken.

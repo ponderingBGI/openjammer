@@ -11,7 +11,7 @@
 //! generator, which the person answers in the system's own dialog ([`allow`]).
 //! It can write a written kind's two files beside the served patch ([`write`])
 //! and ask to allow that kind in the same sort of dialog; it names no path.
-//! It can hand over a plugin dropped on it ([`plugin`]), which is installed
+//! It can hand over plugins dropped on it ([`plugin`]), which are installed
 //! after a yes in such a dialog; it names no place.
 //! It can ask to install the Rust compiler for nodes the assistant writes in
 //! Rust ([`rust`]), which the person answers in the system's dialog too; the
@@ -1053,16 +1053,16 @@ pub async fn core_allow_written(
     .map_err(|e| e.to_string())?
 }
 
-/// Install a plugin dropped on the page, after the person said yes in the
-/// system's dialog ([`plugin::install`]). The body is the plugin's files, as
+/// Install the plugins dropped on the page, after the person said yes in the
+/// system's dialog ([`plugin::install`]). The body is their files, as
 /// [`plugin`] reads them.
 #[tauri::command]
-pub async fn core_install_plugin(
+pub async fn core_install_plugins(
     app: tauri::AppHandle,
     request: tauri::ipc::Request<'_>,
 ) -> Result<plugin::Installed, String> {
     let tauri::ipc::InvokeBody::Raw(sent) = request.body() else {
-        return Err("a plugin is sent as its bytes".to_string());
+        return Err("plugins are sent as their bytes".to_string());
     };
     let sent = sent.clone();
     let state = app

@@ -285,10 +285,10 @@ describe('a plugin', () => {
         const { edits, asked } = engine();
         const invoke = app(() => {
             expect(asks()).toMatchObject([{ state: 'adding', at: AT, needs: [], files: [{ name: 'Surge.clap' }] }]);
-            return { said: 'yes', kinds: ['clap.org.surge'] };
+            return { kinds: ['clap.org.surge'], refused: [] };
         });
         await dropFiles([file('Surge.clap')], AT, null);
-        expect(invoke).toHaveBeenCalledExactlyOnceWith('core_install_plugin', expect.any(Uint8Array));
+        expect(invoke).toHaveBeenCalledExactlyOnceWith('core_install_plugins', expect.any(Uint8Array));
         expect(asked).toEqual(['addon add clap', 'scan']);
         expect(edits).toEqual([{ holder: null, lines: [expect.stringMatching(/^node \S+ clap\.org\.surge$/), expect.stringMatching(/place x=100 y=50$/)] }]);
         expect(asks()).toEqual([]);
@@ -296,7 +296,7 @@ describe('a plugin', () => {
 
     it('is not there after a no, and nothing is said', async () => {
         const { edits, asked } = engine();
-        app(() => ({ said: 'no', kinds: [] }));
+        app(() => ({ kinds: [], refused: [] }));
         await dropFiles([file('Surge.clap')], AT, null);
         expect([asks(), edits, asked]).toEqual([[], [], []]);
     });
@@ -313,7 +313,7 @@ describe('a plugin', () => {
         const { edits } = engine();
         const kinds = useCoreRuntime.getState().binding!.session.kinds as Map<string, Kind>;
         for (const id of ['clap.a', 'clap.b']) kinds.set(id, { id, in: [], out: [], plugin: { format: 'clap', vendor: 'LSP' } } as unknown as Kind);
-        app(() => ({ said: 'yes', kinds: ['clap.a', 'clap.b'] }));
+        app(() => ({ kinds: ['clap.a', 'clap.b'], refused: [] }));
         const heard = vi.fn();
         window.addEventListener('openjammer:ask', heard, { once: true });
         await dropFiles([file('lsp.clap')], AT, null);
@@ -336,7 +336,7 @@ describe('a plugin', () => {
             let shown: string[] = [];
             app(() => {
                 shown = chosen();
-                return { said: 'yes', kinds: [kind] };
+                return { kinds: [kind], refused: [] };
             });
             await dropFiles([file('Some.clap')], AT, null, wire);
             return shown;
@@ -371,27 +371,44 @@ describe('a plugin', () => {
         ]);
         // What lies beside a plugin is its own.
         expect(rest.map(({ path }) => path)).toEqual(['kick.wav', '2/hat.wav']);
-        const sent = await packed(plugins[0]![0]!.parts);
+        const sent = await packed(plugins.slice(0, 1));
         const length = new DataView(sent.buffer).getUint32(0, true);
         const text = new TextDecoder().decode(sent.subarray(4));
-        expect(JSON.parse(text.slice(0, length))).toEqual([['Dexed.vst3/Contents/x86_64-linux/Dexed.so', 4], ['Dexed.vst3/moduleinfo.json', 2]]);
+        expect(JSON.parse(text.slice(0, length))).toEqual([[[['Dexed.vst3/Contents/x86_64-linux/Dexed.so', 4], ['Dexed.vst3/moduleinfo.json', 2]]]]);
         expect(text.slice(length)).toBe('code{}');
     });
 
-    it('that came in a zip, in several formats and for several systems, is installed as the first this computer takes', async () => {
+    it('that came in a zip goes to the app in every format and for every system it came in, the one to take first before the others', async () => {
         const { edits } = engine();
         const sent: string[] = [];
         app((bytes) => {
-            const text = new TextDecoder().decode(bytes.subarray(4));
-            sent.push(text.slice(text.indexOf(']]') + 2));
-            if (text.endsWith('exe')) throw new Error('it is made for Windows');
-            return { said: 'yes', kinds: ['clap.org.surge'] };
+            sent.push(new TextDecoder().decode(bytes.subarray(4)));
+            return { kinds: ['clap.org.surge'], refused: [] };
         });
         const zip = zipSync({ 'Surge/Manual.pdf': strToU8('pages'), 'Surge/shot.png': strToU8('picture'), 'Surge/Windows/Surge.clap': strToU8('exe'), 'Surge/Linux/Surge.clap': strToU8('elf'), '__MACOSX/Surge/._Surge.clap': strToU8('shadow') });
         await dropFiles([file('Surge-1.3.zip', zip.slice())], AT, null);
-        expect(sent).toEqual(['exe', 'elf']);
+        expect(sent).toEqual(['[[[["Surge.clap",3]],[["Surge.clap",3]]]]exeelf']);
         expect(edits.map(({ lines }) => lines[0])).toEqual([expect.stringMatching(/ clap\.org\.surge$/)]);
         expect(asks()).toEqual([]);
+    });
+
+    it('dropped with others is one question; the person picks among them, and one that is refused says why', async () => {
+        const { edits } = engine();
+        const kinds = useCoreRuntime.getState().binding!.session.kinds as Map<string, Kind>;
+        for (const [id, vendor] of [['clap.Hall', 'Willis'], ['clap.Room', 'Willis'], ['clap.Plate', 'Else']]) kinds.set(id!, { id, in: [], out: [], plugin: { format: 'clap', vendor, name: `Dragonfly ${id!.slice(5)}` } } as unknown as Kind);
+        const words: unknown[] = [];
+        const heard = (event: Event) => words.push((event as CustomEvent<{ words: string }>).detail.words);
+        window.addEventListener('openjammer:ask', heard);
+        const zip = () => file('Dragonfly.zip', zipSync({ 'D/Hall.clap': strToU8('a'), 'D/Room.clap': strToU8('b'), 'D/Win.clap': strToU8('c') }).slice());
+        const invoke = app(() => ({ kinds: ['clap.Hall', 'clap.Room'], refused: [['Win.clap', 'it is made for Windows']] }));
+        await dropFiles([zip()], AT, null);
+        expect(invoke).toHaveBeenCalledOnce();
+        expect(asks()).toMatchObject([{ state: 'failed', why: 'it is made for Windows', files: [{ name: 'Win.clap' }] }]);
+        app(() => ({ kinds: ['clap.Hall', 'clap.Plate'], refused: [] }));
+        await dropFiles([zip()], AT, null);
+        window.removeEventListener('openjammer:ask', heard);
+        expect(words).toEqual(['Willis', 'Dragonfly']);
+        expect(edits).toEqual([]);
     });
 });
 
