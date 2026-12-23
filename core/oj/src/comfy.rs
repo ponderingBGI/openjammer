@@ -12,6 +12,7 @@
 
 use std::path::{Path, PathBuf};
 
+pub mod add;
 pub mod gate;
 pub mod run;
 pub mod scan;
@@ -134,16 +135,14 @@ fn copy(from: &Path, to: &Path, id: &str, library: &crate::kinds::Library) -> Re
 
 /// What a page shows of such a kind beside its ports: the workflow's name,
 /// the file it is in ComfyUI, what the server lacks for it, and the words
-/// each choice has there. A kind that came with a patch has its name alone.
+/// each choice has there. One this ComfyUI was not asked about yet has its
+/// name and its sockets alone.
 pub(crate) fn json(dir: Option<&Path>, on: Option<&scan::Shelved>) -> String {
     let recipe = || -> Option<serde_json::Value> {
         serde_json::from_slice(&std::fs::read(dir?.join(RECIPE)).ok()?).ok()
     };
     let said = match on {
-        Some(on) => serde_json::json!({
-            "title": on.title, "file": on.file, "missing": on.missing, "choices": on.choices,
-            "sockets": on.sockets,
-        }),
+        Some(on) => on.json(),
         None => {
             let recipe = recipe().unwrap_or_default();
             let sockets = oj_comfy::face::sockets(&recipe);

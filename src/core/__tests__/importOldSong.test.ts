@@ -3,7 +3,7 @@
  * clips and their notes and sounds, locations, the tempo, automation and each
  * track's wiring, and, said one by one, what does not come.
  *
- * `two-takes.workflow.json` is written by the old app's own code
+ * `two-takes.workflow.json` was written by the old app's own code and is frozen
  * (`fixtures/old/songFixture.ts`); the cases after it are songs made for one
  * rule each.
  */
@@ -12,7 +12,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import kindsJson from './fixtures/kinds.json';
-import { songFixture, TAKE_ASSET, TAKE_FRAMES } from './fixtures/old/songFixture';
+import { TAKE_ASSET, TAKE_FRAMES } from './fixtures/old/songFixture';
 import { importOldProject, type ImportOptions } from '../importOld';
 import { writeWav } from '../coreSamples';
 import { sha256Hex } from '../coreLive';
@@ -52,12 +52,6 @@ const voiced = (id: string, extra: Record<string, unknown> = {}) => ({
     ...extra,
 });
 const riff = (id: string) => ({ id: `src:midi:${id}`, kind: 'midi' as const, name: id, notes: [{ id: `${id}.n0`, tick: 0, durTick: 480, pitch: 60, vel: 100 }, { id: `${id}.n1`, tick: 960, durTick: 480, pitch: 64, vel: 100 }], lengthTick: 3840 });
-
-describe('the song fixture', () => {
-    it('is what the old app\'s own code writes', () => {
-        expect(JSON.parse(fixture('two-takes.workflow.json'))).toEqual(JSON.parse(JSON.stringify(songFixture())));
-    });
-});
 
 describe('an old song onto the core', () => {
     it('carries tracks, notes, clips, a sound with its gain and fades, locations, the tempo and both lanes', async () => {

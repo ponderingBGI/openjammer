@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import type { CoreAnswer } from '../CoreSession';
+import type { CoreAnswer, CoreScan, CoreSession } from '../CoreSession';
 import { useCoreRuntime } from '../coreRuntime';
-import { attachCorePlugins, dropParam, FACE_FIRST, pinParam, pluginFaceParams, readParams, savePluginStates, unpinParam, useCorePlugins } from '../corePlugins';
+import { attachCorePlugins, dropParam, FACE_FIRST, pinParam, pluginFaceParams, readParams, savePluginStates, scanPlugins, unpinParam, useCorePlugins } from '../corePlugins';
 import type { CoreParam } from '../CoreSession';
 import { docFromLines } from '../protocol';
 import type { Kind } from '../protocol';
@@ -61,6 +61,42 @@ describe('a plugin node\'s face', () => {
         // A port hidden is no longer pinned, and not taken off either.
         unpinParam('m', 'level_1');
         expect(useCorePlugins.getState()).toMatchObject({ pinned: {}, dropped: { m: ['level_12'] } });
+    });
+});
+
+describe('a look for plugins', () => {
+    it('runs again after the one it was asked for beside, and only then is it over', async () => {
+        const asked: (string | undefined)[] = [];
+        let running = true;
+        let said = (_: CoreScan) => {};
+        const session = {
+            on: (what: string, listener: (result: CoreScan) => void) => {
+                if (what === 'scanned') said = listener;
+                return () => {};
+            },
+            scan: async (retry?: string) => {
+                asked.push(retry);
+                const ok = !running;
+                running = true;
+                return ok ? { ok, lines: [], reasons: [] } : { ok, lines: [], reasons: ['a scan is running: its `scanned` line says when it is done'] };
+            },
+        } as unknown as CoreSession;
+        const scanned = (kinds: number) => {
+            running = false;
+            said({ ok: true, kinds, probed: 0, known: kinds, leftOut: [] });
+        };
+        const stop = attachCorePlugins(session);
+        expect(await scanPlugins('all', session)).toBe(false);
+        // One that asks for less forgets nothing.
+        expect(await scanPlugins(undefined, session)).toBe(false);
+        scanned(1);
+        expect(useCorePlugins.getState().scan).toMatchObject({ running: true, result: { kinds: 1 } });
+        expect(asked).toEqual(['all', undefined, 'all']);
+        await Promise.resolve();
+        scanned(2);
+        expect(useCorePlugins.getState().scan).toMatchObject({ running: false, result: { kinds: 2 } });
+        expect(asked).toHaveLength(3);
+        stop();
     });
 });
 

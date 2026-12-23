@@ -48,8 +48,8 @@ async function card(lines: string[], id = 'gen', sockets?: ReactNode, allowed = 
 }
 
 const setInput = vi.fn(async (..._args: unknown[]) => true);
-const swapKind = vi.fn(async (_node: string, kind: string) => (kind === 'picture.comfyui'
-    ? { ok: false, undo: [], reasons: ["kind 'picture.comfyui' is run by a program on this computer ('python3 -B -E -s worker.py') and needs: net. If you trust this version of it, allow it with: oj grant picture.comfyui"] }
+const swapKind = vi.fn(async (_node: string, kind: string) => (kind === 'picture.banana'
+    ? { ok: false, undo: [], reasons: ["kind 'picture.banana' is run by a program on this computer ('python3 -B -E -s worker.py') and needs: net. If you trust this version of it, allow it with: oj grant picture.banana"] }
     : { ok: true, undo: [], reasons: [] }));
 const notices = new Set<(notice: CoreNotice) => void>();
 const heard = new Map<string, Set<(...args: unknown[]) => void>>();
@@ -259,14 +259,13 @@ describe('the Picture card', () => {
         await card(OPENAI);
         fireEvent.click(screen.getByRole('button', { name: 'Generator: Images API' }));
         const menu = screen.getByRole('menu', { name: 'Generators' });
-        expect(within(menu).getByText('ComfyUI')).toBeTruthy();
-        // ComfyUI, ChatGPT and Gemini are not allowed on this computer yet.
-        expect(within(menu).getAllByText('Not allowed')).toHaveLength(3);
-        fireEvent.click(within(menu).getByText('ComfyUI'));
-        expect(swapKind).toHaveBeenCalledWith('gen', 'picture.comfyui', 'Change generator');
+        // ChatGPT and Gemini are not allowed on this computer yet.
+        expect(within(menu).getAllByText('Not allowed')).toHaveLength(2);
+        fireEvent.click(within(menu).getByText('Gemini'));
+        expect(swapKind).toHaveBeenCalledWith('gen', 'picture.banana', 'Change generator');
         const pill = await screen.findByRole('button', { name: 'gen: Not allowed yet' });
         fireEvent.click(pill);
-        expect(screen.getByText('oj grant picture.comfyui')).toBeTruthy();
+        expect(screen.getByText('oj grant picture.banana')).toBeTruthy();
         expect(screen.getByRole('button', { name: /Copy/ })).toBeTruthy();
     });
 
@@ -274,9 +273,9 @@ describe('the Picture card', () => {
         useCoreRuntime.setState({ engine: { state: 'running', patch: '/home/me/Songs/one.oj', door: { url: 'ws://127.0.0.1:1', word: 'w' }, pid: 1, restarts: 0 } as never });
         await card(OPENAI);
         fireEvent.click(screen.getByRole('button', { name: 'Generator: Images API' }));
-        fireEvent.click(within(screen.getByRole('menu', { name: 'Generators' })).getByText('ComfyUI'));
+        fireEvent.click(within(screen.getByRole('menu', { name: 'Generators' })).getByText('Gemini'));
         fireEvent.click(await screen.findByRole('button', { name: 'gen: Not allowed yet' }));
-        expect(screen.getByText('oj grant picture.comfyui /home/me/Songs/one.oj')).toBeTruthy();
+        expect(screen.getByText('oj grant picture.banana /home/me/Songs/one.oj')).toBeTruthy();
     });
 
     it('keeps everything else under More', async () => {
@@ -450,7 +449,7 @@ describe('the Picture card', () => {
         // The mark lists every generator, this one chosen; the others swap in place.
         fireEvent.click(mark);
         const menu = screen.getByRole('menu', { name: 'Generators' });
-        expect(within(menu).getAllByRole('menuitem').map((item) => item.getAttribute('data-generator-choice'))).toEqual(['picture.codex', 'picture.comfyui', 'picture.banana', 'picture.openai']);
+        expect(within(menu).getAllByRole('menuitem').map((item) => item.getAttribute('data-generator-choice'))).toEqual(['picture.codex', 'picture.banana', 'picture.openai']);
         expect(within(menu).getByRole('menuitem', { current: true }).getAttribute('data-generator-choice')).toBe('picture.banana');
         fireEvent.click(within(menu).getByText('ChatGPT'));
         expect(swapKind).toHaveBeenCalledWith('gen', 'picture.codex', 'Change generator');
@@ -1193,65 +1192,13 @@ describe('a picture inside a group', () => {
     });
 });
 
-describe('a ComfyUI card on a workflow of your own', () => {
-    /** ComfyUI as the engine lists it with a copy beside the patch: its workflows by name, with the `$` names each says. */
-    function withWorkflows<T>(workflows: Record<string, string[]>, then: () => Promise<T>): Promise<T> {
-        const shippedComfy = WITH_OLDER.get('picture.comfyui')!;
-        WITH_OLDER.set('picture.comfyui', { ...shippedComfy, workflows });
-        return then().finally(() => WITH_OLDER.set('picture.comfyui', shippedComfy));
-    }
-    const moreNames = (container: HTMLElement) => {
-        fireEvent.click(screen.getByRole('button', { name: 'More settings' }));
-        const more = container.querySelector<HTMLElement>('[data-picture-more]')!;
-        const rows = [...more.querySelectorAll('.oj-param-row')].map((row) => row.textContent ?? '');
-        const texts = ['negative', 'checkpoint', 'workflow', 'server'].filter((name) => within(more).queryByRole('textbox', { name: `gen ${name}` }));
-        return { rows, texts };
-    };
-
-    it('shows under More only what the workflow binds, and always where it runs', () => withWorkflows({ 'flux-1a2b3c4d': ['height', 'prompt', 'seed', 'steps', 'width'] }, async () => {
-        const { container } = await card(['node gen picture.comfyui prompt="a red kite" workflow="flux-1a2b3c4d"']);
-        const { rows, texts } = moreNames(container);
-        // No $negative, $checkpoint, $cfg or $strength: no rows for them.
-        expect(texts).toEqual(['workflow', 'server']);
-        expect(rows.some((row) => row.includes('steps'))).toBe(true);
-        expect(rows.some((row) => row.includes('size'))).toBe(true);
-        expect(rows.some((row) => row.includes('wait'))).toBe(true);
-        for (const name of ['cfg', 'strength']) expect(rows.some((row) => row.includes(name)), name).toBe(false);
-    }));
-
-    it('with no Steps in the workflow shows no Steps row', () => withWorkflows({ mine: ['prompt'] }, async () => {
-        const { container } = await card(['node gen picture.comfyui prompt="a red kite" workflow="mine"']);
-        const { rows, texts } = moreNames(container);
-        expect(texts).toEqual(['workflow', 'server']);
-        for (const name of ['steps', 'cfg', 'strength', 'size']) expect(rows.some((row) => row.includes(name)), name).toBe(false);
-    }));
-
-    it('shows everything for the shipped workflows and for a workflow the kind does not list', () => withWorkflows({ mine: ['prompt'] }, async () => {
-        for (const line of ['node gen picture.comfyui prompt="a red kite"', 'node gen picture.comfyui prompt="a red kite" workflow="upscale"']) {
-            const { container } = await card([line]);
-            const { texts } = moreNames(container);
-            expect(texts).toEqual(['negative', 'checkpoint', 'workflow', 'server']);
-            cleanup();
-        }
-    }));
-
-    it('shows no shapes for a workflow that binds neither width nor height, and shows them for one that binds either', () => withWorkflows({ upscaler: ['image'], tall: ['height', 'prompt'], mine: ['prompt', 'width'] }, async () => {
-        await card(['node gen picture.comfyui prompt="a red kite" workflow="upscaler"']);
-        expect(screen.queryByRole('group', { name: 'Shape' })).toBeNull();
-        expect(screen.getByRole('button', { name: 'More settings' })).toBeTruthy();
-        for (const name of ['tall', 'mine', 'upscale']) {
-            cleanup();
-            await card([`node gen picture.comfyui prompt="a red kite" workflow="${name}"`]);
-            expect(screen.getByRole('group', { name: 'Shape' }), name).toBeTruthy();
-        }
-    }));
-
+describe('a card made from a dropped file', () => {
     it('takes the keys in its prompt field when it was just made from a dropped workflow, once', async () => {
         askPromptFocus('gen');
-        await card(['node gen picture.comfyui workflow="mine"']);
+        await card(['node gen picture.comfyui']);
         expect(document.activeElement).toBe(prompt());
         cleanup();
-        await card(['node gen picture.comfyui workflow="mine"']);
+        await card(['node gen picture.comfyui']);
         expect(document.activeElement).not.toBe(prompt());
     });
 });

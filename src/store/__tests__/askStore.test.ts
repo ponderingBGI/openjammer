@@ -27,7 +27,7 @@ beforeEach(() => {
     answers = [];
     _resetAsksForTests();
     useAccount.setState({ account: ACCOUNT });
-    useCoreRuntime.setState({ binding: { model: () => ({ kinds: new Map(), patch: docFromLines([]), layout: docFromLines([]) }) } as unknown as CoreGraphBinding });
+    useCoreRuntime.setState({ binding: { session: { insides: new Map() }, model: () => ({ kinds: new Map(), patch: docFromLines([]), layout: docFromLines([]) }) } as unknown as CoreGraphBinding });
     _talkWith(async (): Promise<Conversation> => {
         let said = '';
         return {

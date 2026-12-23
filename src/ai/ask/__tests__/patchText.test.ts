@@ -106,6 +106,12 @@ describe('an edit an agent writes', () => {
         expect(made.lines.some((line) => line.startsWith('layout node m '))).toBe(false);
     });
 
+    it('puts the quotes around a word that an agent forgot', () => {
+        const patch = [...PATCH, 'node cut picture.openai'];
+        expect(ops(planned('node oval picture.openai shape=wide\nset cut.shape tall', { patch }))).toEqual(['node oval picture.openai shape="wide"', 'set cut.shape "tall"']);
+        expect(ops(planned('set cut.shape "very tall"', { patch }))).toEqual(['set cut.shape "very tall"']);
+    });
+
     it('names a stored file whole again', () => {
         const patch = [...PATCH, `node pad audio.sampler sample=blob:${HASH}:kick.wav`];
         expect(ops(planned(`node two audio.sampler sample=blob:${HASH.slice(0, 12)}:kick.wav`, { patch }))).toEqual([`node two audio.sampler sample=blob:${HASH}:kick.wav`]);

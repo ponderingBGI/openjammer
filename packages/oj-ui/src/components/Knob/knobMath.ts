@@ -5,9 +5,9 @@
  */
 
 /** The tick's angle at `min`. */
-export const KNOB_MIN_ANGLE = -135;
+const KNOB_MIN_ANGLE = -135;
 /** Degrees swept between `min` and `max`. */
-export const KNOB_ANGLE_SWEEP = 270;
+const KNOB_ANGLE_SWEEP = 270;
 
 export const clamp01 = (n: number) => (n < 0 ? 0 : n > 1 ? 1 : n);
 
@@ -15,7 +15,7 @@ export const clamp01 = (n: number) => (n < 0 ? 0 : n > 1 ? 1 : n);
  * True only when a logarithmic mapping is actually well-defined. A `min` of 0
  * has no logarithm; falling back to linear beats handing a performer a NaN.
  */
-export function knobUsesLog(log: boolean | undefined, min: number, max: number): boolean {
+function knobUsesLog(log: boolean | undefined, min: number, max: number): boolean {
     return Boolean(log) && min > 0 && max > 0 && max !== min;
 }
 

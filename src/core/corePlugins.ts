@@ -19,8 +19,10 @@
 import { toast } from 'sonner';
 import { create } from 'zustand';
 import type { CoreParam, CoreScan, CoreSession } from './CoreSession';
+import { useAddons, type AddonsState } from './addons';
 import { useCoreLive } from './coreLiveStore';
 import { useCoreRuntime } from './coreRuntime';
+import { inWebCore } from './coreSwitch';
 import type { Kind, KindPort } from './protocol';
 
 interface CorePluginsState {
@@ -53,6 +55,9 @@ const sessionNow = (): CoreSession | null => useCoreRuntime.getState().binding?.
 /** Counts each attach and detach: an answer read for an earlier one is not kept. */
 let attachment = 0;
 
+/** A look for plugins asked for while another runs, which began without it: it runs after that one. */
+let lookAgain: { retry?: string } | null = null;
+
 function without<T>(record: Readonly<Record<string, T>>, key: string): Readonly<Record<string, T>> {
     if (!(key in record)) return record;
     const next = { ...record };
@@ -72,11 +77,22 @@ export function isPluginNode(session: CoreSession | null, node: string): boolean
  */
 export function attachCorePlugins(session: CoreSession): () => void {
     attachment++;
+    lookAgain = null;
     const set = (patch: Partial<CorePluginsState>) => useCorePlugins.setState(patch);
     const relist = () => {
         for (const node of Object.keys(useCorePlugins.getState().params)) void readParams(node, session);
     };
+    /** The add-ons with a plugin format that were on when last looked. */
+    let formats: readonly string[] = [];
+    const look = ({ addons }: AddonsState) => {
+        const on = addons.filter((addon) => addon.on && addon.plugins.length > 0).map((addon) => addon.id);
+        // In the background, for a format that is on when the engine is there or comes on later: its plugins are there by the time one is wanted.
+        const comes = on.some((id) => !formats.includes(id));
+        formats = on;
+        if (comes && !inWebCore()) void scanPlugins(undefined, session);
+    };
     const offs = [
+        useAddons.subscribe(look),
         session.on('op', (op) => {
             if (op.op === 'del') {
                 const state = useCorePlugins.getState();
@@ -94,9 +110,16 @@ export function attachCorePlugins(session: CoreSession): () => void {
         session.on('unlearned', (node) => set({ learning: without(useCorePlugins.getState().learning, node) })),
         // Every node of a kind shares its ports: a port exposed on one is on all.
         session.on('loaded', relist),
-        session.on('scanned', (result) => set({ scan: { running: false, result } })),
+        session.on('scanned', (result) => {
+            const next = lookAgain;
+            lookAgain = null;
+            set({ scan: { running: next !== null, result } });
+            if (next) void scanPlugins(next.retry, session);
+        }),
         session.on('status', (status) => {
-            if (status !== 'live') set({ learning: {}, scan: { ...useCorePlugins.getState().scan, running: false } });
+            if (status === 'live') return;
+            lookAgain = null;
+            set({ learning: {}, scan: { ...useCorePlugins.getState().scan, running: false } });
         }),
     ];
     return () => {
@@ -310,23 +333,48 @@ export function pluginFaceParams(kind: Kind, sets: Iterable<string>, driven: Rea
 /**
  * Look for plugins on the engine's computer, probing again a file that was
  * left out (`retry` its path, or `'all'`). The result arrives in the store's
- * `scan` once the engine says `scanned`.
+ * `scan` once the engine says `scanned`. While another scan runs, this one
+ * waits for it: that one may not know of a format or a file that came since.
  */
-export async function scanPlugins(retry?: string): Promise<boolean> {
-    const session = sessionNow();
+export async function scanPlugins(retry?: string, session = sessionNow()): Promise<boolean> {
     if (!session) return false;
     const before = useCorePlugins.getState().scan;
     useCorePlugins.setState({ scan: { ...before, running: true } });
     const answer = await session.scan(retry);
     if (!answer.ok) {
         const failed = answer.reasons.join('; ') || 'the engine did not scan';
-        // A scan someone else started is running: its `scanned` line ends this one too.
-        if (!/a scan is running/.test(failed)) {
+        if (/a scan is running/.test(failed)) lookAgain = { retry: retry ?? lookAgain?.retry };
+        else {
             useCorePlugins.setState({ scan: { running: false, result: { ok: false, kinds: 0, probed: 0, known: 0, leftOut: before.result?.leftOut ?? [], failed } } });
         }
         return false;
     }
     return true;
+}
+
+/** Look for plugins, and wait until the engine has: the kinds it found are there then. */
+export async function findPlugins(retry?: string): Promise<void> {
+    await scanPlugins(retry);
+    if (!useCorePlugins.getState().scan.running) return;
+    await new Promise<void>((done) => {
+        const stop = useCorePlugins.subscribe(({ scan }) => {
+            if (scan.running) return;
+            stop();
+            done();
+        });
+    });
+}
+
+/** Look for plugins because the person asked, and say what came of it. */
+export async function lookForPlugins(retry?: string): Promise<void> {
+    await findPlugins(retry);
+    const { result } = useCorePlugins.getState().scan;
+    if (!result) return;
+    if (!result.ok) toast.warning('Could not look for plugins', { description: result.failed });
+    else {
+        const names = result.leftOut.map(({ file }) => file.split(/[\\/]/).pop()).join(', ');
+        toast.success(result.kinds === 1 ? '1 plugin' : `${result.kinds || 'No'} plugins`, { description: names ? `Left out, they crashed: ${names}` : undefined });
+    }
 }
 
 /** A parameter's name as a person reads it: `cutoff_freq` -> `Cutoff freq`. */

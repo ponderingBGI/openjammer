@@ -21,6 +21,11 @@ use std::time::{Duration, Instant};
 /// The folder in the index for what is no kind, and the file of the shelf.
 const ASIDE: &str = "shelf";
 const SHELF: &str = "shelf.json";
+/// The folder beside it for workflows that are not in this ComfyUI: one file
+/// for each, named by the hash of its recipe, as patches share this index.
+const GUESTS: &str = "guests";
+/// What a recipe calls the nodes nobody could say anything of when it was made.
+const LACKS: &str = "lacks";
 /// The file that names this index, which a kept copy of a kind says too.
 const HOME: &str = "home";
 
@@ -28,8 +33,11 @@ const HOME: &str = "home";
 /// nodes takes seconds where there are many packs.
 const PATIENCE: Duration = Duration::from_secs(60);
 /// The largest workflow, and the most of them.
-const MOST_BYTES: usize = 32 << 20;
+pub(super) const MOST_BYTES: usize = 32 << 20;
 const MOST: usize = 2000;
+/// How often a server is asked again for what some workflow lacks: a model
+/// that was downloaded is no change of a workflow.
+const ASK_AGAIN: Duration = Duration::from_secs(30);
 
 /// What is known of a workflow beside its kind, as the server is now.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -53,6 +61,39 @@ pub struct Shelf {
     pub address: String,
     /// The kinds, by id.
     pub kinds: BTreeMap<String, Shelved>,
+    /// The workflows that came with a patch or as a file, by the hash of
+    /// their recipe.
+    pub guests: BTreeMap<String, Shelved>,
+}
+
+impl Shelved {
+    fn read(on: &Value) -> Shelved {
+        let word = |key: &str| on.get(key).and_then(Value::as_str).map(String::from);
+        let words = |v: Option<&Value>| -> Vec<String> {
+            let all = v.and_then(Value::as_array).into_iter().flatten();
+            all.filter_map(Value::as_str).map(String::from).collect()
+        };
+        let choices = on.get("choices").and_then(Value::as_object);
+        Shelved {
+            title: word("title").unwrap_or_default(),
+            file: word("file"),
+            sockets: on.get("sockets").cloned().unwrap_or_default(),
+            missing: words(on.get("missing")),
+            choices: choices
+                .into_iter()
+                .flatten()
+                .map(|(port, all)| (port.clone(), words(Some(all))))
+                .collect(),
+        }
+    }
+
+    /// As the shelf and a page have it.
+    pub(super) fn json(&self) -> Value {
+        json!({
+            "title": self.title, "file": self.file, "missing": self.missing,
+            "sockets": self.sockets, "choices": self.choices,
+        })
+    }
 }
 
 impl Shelf {
@@ -60,47 +101,40 @@ impl Shelf {
     pub fn read(index: &Path) -> Shelf {
         let bytes = std::fs::read(index.join(ASIDE).join(SHELF)).unwrap_or_default();
         let value: Value = serde_json::from_slice(&bytes).unwrap_or_default();
-        let word = |v: &Value, key: &str| v.get(key).and_then(Value::as_str).map(String::from);
-        let words = |v: Option<&Value>| -> Vec<String> {
-            let all = v.and_then(Value::as_array).into_iter().flatten();
-            all.filter_map(Value::as_str).map(String::from).collect()
-        };
-        let kinds = value
-            .get("kinds")
-            .and_then(Value::as_object)
-            .into_iter()
-            .flatten();
-        let kinds = kinds.map(|(id, on)| {
-            let choices = on
-                .get("choices")
-                .and_then(Value::as_object)
-                .into_iter()
-                .flatten();
-            let shelved = Shelved {
-                title: word(on, "title").unwrap_or_default(),
-                file: word(on, "file"),
-                sockets: on.get("sockets").cloned().unwrap_or_default(),
-                missing: words(on.get("missing")),
-                choices: choices
-                    .map(|(port, all)| (port.clone(), words(Some(all))))
-                    .collect(),
-            };
-            (id.clone(), shelved)
+        let kinds = value.get("kinds").and_then(Value::as_object);
+        let kinds = kinds.into_iter().flatten();
+        let guests = std::fs::read_dir(index.join(GUESTS));
+        let guests = guests.into_iter().flatten().flatten().filter_map(|file| {
+            let name = file
+                .file_name()
+                .to_str()?
+                .strip_suffix(".json")?
+                .to_string();
+            let on = serde_json::from_slice(&std::fs::read(file.path()).ok()?).ok()?;
+            Some((name, Shelved::read(&on)))
         });
+        let address = value.get("address").and_then(Value::as_str);
         Shelf {
-            address: word(&value, "address").unwrap_or_default(),
-            kinds: kinds.collect(),
+            address: address.unwrap_or_default().to_string(),
+            kinds: kinds
+                .map(|(id, on)| (id.clone(), Shelved::read(on)))
+                .collect(),
+            guests: guests.collect(),
         }
     }
 
+    /// What is known of the kind `id` that lies in `dir`.
+    pub(crate) fn of(&self, id: &str, dir: Option<&Path>) -> Option<&Shelved> {
+        let dir = dir?;
+        if super::is_own(dir) {
+            return self.kinds.get(id);
+        }
+        self.guests
+            .get(&guest_name(&std::fs::read(dir.join(RECIPE)).ok()?))
+    }
+
     fn json(&self) -> Value {
-        let kinds = self.kinds.iter().map(|(id, on)| {
-            let said = json!({
-                "title": on.title, "file": on.file, "missing": on.missing,
-                "sockets": on.sockets, "choices": on.choices,
-            });
-            (id.clone(), said)
-        });
+        let kinds = self.kinds.iter().map(|(id, on)| (id.clone(), on.json()));
         json!({ "address": self.address, "kinds": Value::Object(kinds.collect()) })
     }
 }
@@ -122,6 +156,106 @@ struct Source {
     text: Vec<u8>,
 }
 
+/// A workflow as a kind: what its folder holds, and what is known beside it.
+pub(super) struct Drawn {
+    pub manifest: String,
+    pub recipe: Value,
+    pub workflow: Value,
+    pub on: Shelved,
+}
+
+/// Read a workflow with what a server says of its nodes.
+pub(super) fn draw(title: &str, text: &[u8], classes: &graph::Classes) -> Result<Drawn, String> {
+    let workflow: Value =
+        serde_json::from_slice(text).map_err(|_| "not a ComfyUI workflow".to_string())?;
+    let workflow = face::closed(&workflow).unwrap_or(workflow);
+    let graph = graph::read(&workflow, classes)?;
+    let face = face::face(&workflow, &graph, classes);
+    if face.outs.is_empty() {
+        let missing: Vec<_> = graph.missing.iter().map(String::as_str).collect();
+        return Err(match missing.is_empty() {
+            true => "this workflow saves nothing".into(),
+            false => format!("your ComfyUI lacks {}", missing.join(", ")),
+        });
+    }
+    let mut recipe = face::recipe(title, &workflow, &graph, &face, classes);
+    // Without these it is drawn as far as it goes ([`draw_again`]).
+    if !graph.missing.is_empty() {
+        recipe[LACKS] = json!(graph.missing);
+    }
+    // Its id is not known yet, and is no part of what may be wrong with it.
+    let manifest = face::manifest("comfy.workflow", &face);
+    oj_core::parse_kind(&manifest).map_err(|_| "this workflow cannot be a node".to_string())?;
+    let on = Shelved {
+        title: title.to_string(),
+        file: None,
+        missing: face.missing.iter().cloned().collect(),
+        sockets: face::sockets(&recipe),
+        choices: face::offered(&graph, &face, classes),
+    };
+    Ok(Drawn {
+        manifest,
+        recipe,
+        workflow,
+        on,
+    })
+}
+
+impl Drawn {
+    /// Its manifest under its own id.
+    fn manifest_of(&self, id: &str) -> String {
+        let first = self.manifest.split_once('\n').map_or("", |(_, rest)| rest);
+        format!("kind {id}\n{first}")
+    }
+
+    /// Whether the kind in `dir` runs the same.
+    pub(super) fn is_in(&self, dir: &Path) -> bool {
+        let recipe = std::fs::read(dir.join(RECIPE)).unwrap_or_default();
+        let recipe: Value = serde_json::from_slice(&recipe).unwrap_or_default();
+        let same = |part: &str| recipe.get(part) == self.recipe.get(part);
+        ["graph", "ins", "outs", "seeds"].into_iter().all(same)
+    }
+
+    /// Write it as the kind `id` in `kinds`. It is made in `aside` and moved
+    /// to its place whole, so that nobody reads half a kind.
+    pub(super) fn write(&self, id: &str, kinds: &Path, aside: &Path) -> Result<(), String> {
+        let _ = std::fs::remove_dir_all(aside);
+        std::fs::create_dir_all(aside).map_err(|e| format!("{}: {e}", aside.display()))?;
+        write(&aside.join("kind.oj"), self.manifest_of(id).as_bytes())?;
+        write(&aside.join(RECIPE), self.recipe.to_string().as_bytes())?;
+        write(&aside.join(WORKFLOW), self.workflow.to_string().as_bytes())?;
+        write(&aside.join("README.md"), readme(id).as_bytes())?;
+        let dir = kinds.join(id);
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::rename(aside, &dir).map_err(|e| format!("{}: {e}", dir.display()))
+    }
+
+    /// Keep what is known of it for a kind that is not in the index.
+    pub(super) fn keep_as_guest(&self, index: &Path) -> Result<(), String> {
+        let guests = index.join(GUESTS);
+        std::fs::create_dir_all(&guests).map_err(|e| format!("{}: {e}", guests.display()))?;
+        let name = guest_name(self.recipe.to_string().as_bytes());
+        let (text, file) = (self.on.json().to_string(), guests.join(name + ".json"));
+        if std::fs::read(&file).is_ok_and(|now| now == text.as_bytes()) {
+            return Ok(());
+        }
+        write(&file, text.as_bytes())
+    }
+}
+
+/// What a workflow that is not in the index is called on the shelf.
+pub(super) fn guest_name(recipe: &[u8]) -> String {
+    crate::hash::hex(&crate::hash::of(recipe))
+}
+
+/// What a server says of its nodes.
+pub(super) fn classes(server: &Server, until: Instant) -> Result<graph::Classes, String> {
+    match server.json("/object_info", until)? {
+        Value::Object(classes) => Ok(classes),
+        _ => Err("ComfyUI did not say what nodes it has".into()),
+    }
+}
+
 /// Looks at a server again and again, and reads only what changed.
 pub struct Scanner {
     index: PathBuf,
@@ -130,18 +264,40 @@ pub struct Scanner {
     /// What it had then, as it said it.
     listed: Vec<Value>,
     shelf: Shelf,
+    /// The kinds folder beside a patch, whose workflows are looked at too.
+    beside: Option<PathBuf>,
+    /// Those in it then, by the name of each on the shelf.
+    came: BTreeMap<String, PathBuf>,
+    /// When the server was last asked what it has.
+    asked: Option<Instant>,
 }
 
 impl Scanner {
     /// One that keeps its kinds in `index`.
-    pub fn new(index: PathBuf) -> Scanner {
+    pub fn new(index: PathBuf, beside: Option<PathBuf>) -> Scanner {
         let shelf = Shelf::read(&index);
         Scanner {
             index,
             server: None,
             listed: Vec::new(),
             shelf,
+            beside,
+            came: BTreeMap::new(),
+            asked: None,
         }
+    }
+
+    /// The workflows that came with the patch and are not in the index.
+    fn guests(&self) -> BTreeMap<String, PathBuf> {
+        let kinds = self.beside.as_ref().and_then(|b| std::fs::read_dir(b).ok());
+        let kinds = kinds.into_iter().flatten().flatten().filter_map(|entry| {
+            let (id, dir) = (entry.file_name(), entry.path());
+            let id = id.to_str().filter(|id| id.starts_with(PREFIX))?;
+            let recipe = std::fs::read(dir.join(RECIPE)).ok()?;
+            let own = super::follows_index(id, &dir);
+            (!own).then(|| (guest_name(&recipe), dir))
+        });
+        kinds.take(MOST).collect()
     }
 
     /// Where ComfyUI is, once it answered.
@@ -171,15 +327,28 @@ impl Scanner {
             };
             listed.push(files);
         }
-        if listed != self.listed {
-            self.take(&server, &listed, until)?;
+        let came = self.guests();
+        let lacks = |on: &Shelved| !on.missing.is_empty();
+        let known = came.keys().filter_map(|name| self.shelf.guests.get(name));
+        let again = self.asked.is_none_or(|at| at.elapsed() > ASK_AGAIN)
+            && self.shelf.kinds.values().chain(known).any(lacks);
+        if listed != self.listed || came != self.came || again {
+            self.asked = Some(Instant::now());
+            self.take(&server, &listed, &came, until)?;
             self.listed = listed;
+            self.came = came;
         }
         self.server = Some(server);
         Ok(&self.shelf)
     }
 
-    fn take(&mut self, server: &Server, listed: &[Value], until: Instant) -> Result<(), String> {
+    fn take(
+        &mut self,
+        server: &Server,
+        listed: &[Value],
+        came: &BTreeMap<String, PathBuf>,
+        until: Instant,
+    ) -> Result<(), String> {
         let aside = self.index.join(ASIDE);
         std::fs::create_dir_all(&aside).map_err(|e| format!("{}: {e}", aside.display()))?;
         if home(&self.index).is_none() {
@@ -189,80 +358,66 @@ impl Scanner {
             write(&aside.join(HOME), name.as_bytes())?;
         }
         let home = home(&self.index).unwrap_or_default();
-        let classes = server.json("/object_info", until)?;
-        let classes = classes
-            .as_object()
-            .ok_or("ComfyUI did not say what nodes it has")?;
+        let classes = classes(server, until)?;
         let mut shelf = Shelf {
             address: server.to_string(),
-            kinds: BTreeMap::new(),
+            ..Shelf::default()
         };
         for source in sources(server, listed, until)? {
-            let Ok(workflow) = serde_json::from_slice::<Value>(&source.text) else {
+            let Ok(mut drawn) = draw(&source.title, &source.text, &classes) else {
                 continue;
             };
-            let closed = face::closed(&workflow).unwrap_or(workflow);
-            let Ok(graph) = graph::read(&closed, classes) else {
-                continue;
-            };
-            let face = face::face(&closed, &graph, classes);
-            if face.outs.is_empty() || !source.own && !face.missing.is_empty() {
+            if !source.own && !drawn.on.missing.is_empty() {
                 continue;
             }
             let id = kind_id(&source.title, &source.from, &shelf);
-            let mut recipe = face::recipe(&source.title, &closed, &graph, &face, classes);
-            recipe["home"] = json!(home);
-            let manifest = face::manifest(&id, &face);
-            // One the core cannot read is left out, and the others are not.
-            if oj_core::parse_kind(&manifest).is_err() {
-                continue;
+            drawn.recipe["home"] = json!(home);
+            drawn.on.file = source.own.then_some(source.from);
+            self.keep(&id, &drawn)?;
+            shelf.kinds.insert(id, drawn.on);
+        }
+        for (name, dir) in came {
+            let recipe = std::fs::read(dir.join(RECIPE)).unwrap_or_default();
+            let recipe: Value = serde_json::from_slice(&recipe).unwrap_or_default();
+            let title = recipe.get("title").and_then(Value::as_str);
+            let text = std::fs::read(dir.join(WORKFLOW)).unwrap_or_default();
+            if let Ok(mut drawn) = draw(title.unwrap_or_default(), &text, &classes) {
+                if recipe.get(LACKS).is_some() && drawn.recipe.get(LACKS).is_none() {
+                    draw_again(&drawn, dir)?;
+                    drawn.keep_as_guest(&self.index)?;
+                    continue;
+                }
+                // Its sockets are those it came with; what it lacks and the
+                // choices there are, are this server's.
+                drawn.on.sockets = face::sockets(&recipe);
+                drawn.recipe = recipe;
+                drawn.keep_as_guest(&self.index)?;
+                shelf.guests.insert(name.clone(), drawn.on);
             }
-            self.keep(&id, &manifest, &recipe, &closed)?;
-            let shelved = Shelved {
-                file: source.own.then_some(source.from),
-                title: source.title,
-                missing: face.missing.iter().cloned().collect(),
-                sockets: face::sockets(&recipe),
-                choices: face::offered(&graph, &face, classes),
-            };
-            shelf.kinds.insert(id, shelved);
         }
         self.clear(&shelf);
         write(&aside.join(FOUND), format!("{server}\n").as_bytes())?;
-        if shelf != self.shelf || !aside.join(SHELF).exists() {
+        let same = shelf.address == self.shelf.address && shelf.kinds == self.shelf.kinds;
+        if !same || !aside.join(SHELF).exists() {
             write(&aside.join(SHELF), shelf.json().to_string().as_bytes())?;
-            self.shelf = shelf;
         }
+        self.shelf = shelf;
         Ok(())
     }
 
     /// Write a kind, unless it is there and runs the same.
-    fn keep(
-        &self,
-        id: &str,
-        manifest: &str,
-        recipe: &Value,
-        workflow: &Value,
-    ) -> Result<(), String> {
+    fn keep(&self, id: &str, drawn: &Drawn) -> Result<(), String> {
         let dir = self.index.join(id);
-        let recipe = recipe.to_string();
-        let is = |name: &str, text: &str| {
+        let is = |name: &str, text: String| {
             std::fs::read(dir.join(name)).is_ok_and(|now| now == text.as_bytes())
         };
-        if is("kind.oj", manifest) && is(RECIPE, &recipe) && dir.join(WORKFLOW).exists() {
+        if is("kind.oj", drawn.manifest_of(id))
+            && is(RECIPE, drawn.recipe.to_string())
+            && dir.join(WORKFLOW).exists()
+        {
             return Ok(());
         }
-        // Made beside its place and moved there whole, so that nobody reads
-        // half a kind.
-        let made = self.index.join(ASIDE).join("new");
-        let _ = std::fs::remove_dir_all(&made);
-        std::fs::create_dir_all(&made).map_err(|e| format!("{}: {e}", made.display()))?;
-        write(&made.join("kind.oj"), manifest.as_bytes())?;
-        write(&made.join(RECIPE), recipe.as_bytes())?;
-        write(&made.join(WORKFLOW), workflow.to_string().as_bytes())?;
-        write(&made.join("README.md"), readme(id).as_bytes())?;
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::rename(&made, &dir).map_err(|e| format!("{}: {e}", dir.display()))
+        drawn.write(id, &self.index, &self.index.join(ASIDE).join("new"))
     }
 
     /// Take away the kinds of workflows that are gone from the server. A
@@ -291,8 +446,25 @@ fn is_there(server: &Server) -> bool {
     said.is_ok_and(|said| said.pointer("/system/comfyui_version").is_some())
 }
 
+/// The nodes a workflow beside a patch lacked are there now: it is made anew
+/// from the same file, with all its sockets. Where the person had allowed it,
+/// that yes was to this workflow, and holds.
+fn draw_again(drawn: &Drawn, dir: &Path) -> Result<(), String> {
+    let id = dir.file_name().and_then(|id| id.to_str());
+    let (Some(id), Some(kinds)) = (id, dir.parent()) else {
+        return Ok(());
+    };
+    let library = || crate::kinds::Library::discover(&[kinds.to_path_buf()]);
+    let allowed = library().allowed(id).unwrap_or(false);
+    drawn.write(id, kinds, &super::add::aside(kinds))?;
+    match allowed {
+        true => library().allow(id),
+        false => Ok(()),
+    }
+}
+
 /// The first of the usual places a ComfyUI answers at.
-fn find() -> Result<Server, String> {
+pub(super) fn find() -> Result<Server, String> {
     let addresses = addresses();
     for address in &addresses {
         let server = Server::at(address)?;
@@ -372,7 +544,7 @@ fn sources(server: &Server, listed: &[Value], until: Instant) -> Result<Vec<Sour
 
 /// The kind id of a workflow: its name in letters a kind may have. Of two
 /// that come to the same, the second is told apart by where it is.
-fn kind_id(title: &str, from: &str, shelf: &Shelf) -> String {
+pub(super) fn kind_id(title: &str, from: &str, shelf: &Shelf) -> String {
     let mut name = String::new();
     for c in title.to_lowercase().chars() {
         match c.is_ascii_alphanumeric() {
@@ -438,6 +610,7 @@ mod tests {
         let shelf = Shelf {
             address: "127.0.0.1:8188".into(),
             kinds: BTreeMap::from([("comfy.fox".into(), on)]),
+            guests: BTreeMap::new(),
         };
         let index = std::env::temp_dir().join(format!("oj-shelf-{}", std::process::id()));
         std::fs::create_dir_all(index.join(ASIDE)).unwrap();

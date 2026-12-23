@@ -19,6 +19,8 @@ export interface AskWords {
     spoken?: boolean;
     /** Where they pointed, in canvas units. */
     at?: Position;
+    /** The group they were inside of. */
+    inside?: string | null;
     /** The node under the pointer. */
     pointing?: string;
     /** The nodes they had chosen. */
@@ -68,11 +70,11 @@ How to work:
 - Music that plays by itself, a beat, a bass line, chords, a melody, is written as notes on a track, not built from clocks and sequencer nodes: few cards, and they can see and change it on the timeline. Four bars with some life in them, fitting the tempo and key that are there, are enough unless they want more; repeat with x and put the change at the end. Loop them, and \`play\` when they asked to hear something and it does not play yet.
 - They may be playing: do not stop the sound, and leave the song standing when what they asked has nothing to do with it.
 - Sound is heard only when it reaches an audio.out. A synth plays when something sends it notes: keys.in is the computer keyboard and MIDI keys, midi.in one controller.
-- A picture, a video or a sound that an AI is to make comes from their ComfyUI: a comfy.* kind that fits and can run, a workflow of their own before a blueprint, or picture.comfyui when there is none. Another kind that makes pictures with AI is for when they name it or have it there already. Put it, wire it and be done: it starts at their click, and takes its time.
+- A picture, a video or a sound that an AI is to make comes from their ComfyUI: a comfy.* kind that fits and can run, a workflow of their own before a blueprint. Another kind that makes pictures with AI is for when they name it or have it there already. Put it, wire it and be done: it starts at their click, and takes its time.
 - When an edit is refused, read why, fix it, and send it again.
 - When you are done, say what is there now in a few plain words, at most one short sentence, like "Slow filter on the bass." No lists, no node ids, no offers. If they asked a question, answer it just as briefly. If it cannot be done, say so and why in one sentence.
 
-The patch is text, one op a line: \`node <id> <kind> port=value ...\` and \`wire <node.output> -> <node.input>\`. What follows the patch in the same text is the music on the timeline: \`track\`, \`notes\`, \`tempo\` and \`loop\` lines. A stored file is \`blob:<start of its hash>:<name>\` and can be used again as it stands.
+The patch is text, one op a line: \`node <id> <kind> port=value ...\` and \`wire <node.output> -> <node.input>\`. What follows the patch in the same text is the music on the timeline: \`track\`, \`notes\`, \`tempo\` and \`loop\` lines. A group is a node with a patch of its own: what is in it is \`<group>/<id>\`, listed after \`# inside <group>\`, and its own ports are wired in there as \`<group>/:inputs.<port>\` and \`<group>/:outputs.<port>\`. A stored file is \`blob:<start of its hash>:<name>\` and can be used again as it stands.
 
 The kinds, each as ${KINDS_LEGEND}
 ${kinds}`;
@@ -85,6 +87,7 @@ export function askText({ patch, ask, before, inSong }: Pick<LoopWork, 'patch' |
         parts.push(`<before>\n${before.map((one) => `"${one.words}" - ${one.answer || 'done'}${one.touched.length ? ` (${one.touched.join(', ')})` : ''}`).join('\n')}\n</before>`);
     }
     const chosen = (ask.chosen ?? []).filter((id) => id !== ask.pointing);
+    if (ask.inside) parts.push(`They are inside the group ${ask.inside}: what they ask for is about what is in there, and what you add goes there, as ${ask.inside}/<id>`);
     if (ask.pointing) parts.push(`They point at: ${ask.pointing}`);
     if (chosen.length) parts.push(`They have chosen: ${chosen.join(', ')}`);
     if (inSong) parts.push(`They have chosen on the timeline, and \`chosen\` lines work on it:\n${inSong}`);
@@ -102,7 +105,7 @@ interface Outcome {
 export async function runAsk(work: LoopWork): Promise<Outcome> {
     const talk = await (work.start ?? startConversation)(work.account, systemText(work.kinds), work.tools);
     talk.say(askText(work));
-    const place: ToolPlace = { at: work.ask.at, label: work.ask.words.slice(0, 60), inSong: work.ask.inSong };
+    const place: ToolPlace = { at: work.ask.at, inside: work.ask.inside, label: work.ask.words.slice(0, 60), inSong: work.ask.inSong };
     const touched = new Set<string>();
     let changed = false;
     for (let turn = 0; turn < MOST_TURNS; turn++) {

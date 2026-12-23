@@ -32,7 +32,7 @@ export function clipBarSpan(tb: Timebase, startTick: number, lengthTick: number)
     return { startBar, endBar: tickToBarBeat(tb, lastOccupiedTick).bar };
 }
 
-export interface VirtualizationWindow {
+interface VirtualizationWindow {
     offsets: number[];
     firstLane: number;
     lastLane: number;

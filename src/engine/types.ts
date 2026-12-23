@@ -66,53 +66,6 @@ export interface PortLayoutConfig {
 // Bundle Types - For expandable/collapsible bundle connections
 // ============================================================================
 
-/**
- * Represents a single channel within a bundle
- * E.g., one key in a keyboard bundle or one knob in a controller bundle
- */
-export interface BundleChannel {
-    id: string;                // Unique channel ID within bundle
-    label: string;             // Display label: "{ParentName} {InputType} {Number}"
-    sourcePortId: string;      // Original port ID in source node (e.g., "key-48")
-    sourceNodeId: string;      // ID of the source node
-}
-
-/**
- * Bundle information attached to a port
- * Used for collapsible/expandable bundle visualization
- */
-export interface BundleInfo {
-    /** Bundle identifier (matches the parent port ID) */
-    bundleId: string;
-
-    /** Display label for the bundle (e.g., "MiniLab3 Keys") */
-    bundleLabel: string;
-
-    /** Alias for bundleLabel - used by graphStore */
-    label: string;
-
-    /** Number of channels in the bundle */
-    size: number;
-
-    /** Source node information for label generation */
-    sourceNodeName: string;    // e.g., "MiniLab3"
-    sourceNodeType: string;    // e.g., "minilab-3"
-
-    /** Individual channels in the bundle */
-    channels: BundleChannel[];
-
-    /** UI state: whether bundle is expanded to show individual channels */
-    expanded: boolean;
-}
-
-/**
- * Extended port definition for bundle-aware ports
- */
-export interface BundlePortDefinition extends PortDefinition {
-    /** Bundle metadata - present only on bundle ports */
-    bundleInfo?: BundleInfo;
-}
-
 export interface Connection {
     id: string;
     sourceNodeId: string;
@@ -120,9 +73,6 @@ export interface Connection {
     targetNodeId: string;
     targetPortId: string;
     type: ConnectionType;
-
-    // Bundled connection support
-    isBundled?: boolean;        // true if this represents multiple signals
 
     /** The track of the timeline that is played through it: between the two ends, and no card. */
     track?: string;
@@ -266,56 +216,6 @@ export interface NodeData {
     pluginLoadError?: boolean;
 }
 
-/**
- * Instrument row configuration - represents a connected bundle from keyboard
- */
-export interface InstrumentRow {
-    rowId: string;           // Unique row identifier
-    sourceNodeId: string;    // Which keyboard node this came from
-    sourcePortId: string;    // Which keyboard port this came from (composite ID)
-    targetPortId: string;    // Which instrument input port receives this bundle
-    label: string;           // Auto-pulled from source ("Row 1", "Pedal", etc.)
-    spread: number;          // Offset increment between ports (default 0.5)
-    baseNote: number;        // 0-6 (C-B)
-    baseOctave: number;      // 0-8
-    baseOffset: number;      // -24 to +24 semitones
-    portCount: number;       // Number of ports in this row
-    keyGains: number[];      // Per-key gain values (length = portCount)
-}
-
-/**
- * Sampler row configuration - represents a connected bundle from keyboard
- * Simplified structure: each row has gain and spread controls
- */
-export interface SamplerRow {
-    rowId: string;           // Unique row identifier
-    sourceNodeId: string;    // Which keyboard node this came from
-    sourcePortId: string;    // Which keyboard port this came from (composite ID)
-    targetPortId: string;    // Which sampler input port receives this bundle
-    label: string;           // Auto-pulled from source ("Row 1", "Keys", etc.)
-    portCount: number;       // Number of ports in this row
-    gain: number;            // Per-row gain (0-2, default 1.0)
-    spread: number;          // Per-row spread in semitones (default 1.0 = chromatic)
-}
-
-export interface InstrumentNodeData extends NodeData {
-    instrumentId?: string; // ID from InstrumentDefinitions (optional, falls back to legacy type mapping)
-
-    // NEW: Row-based structure for bundle connections
-    rows?: InstrumentRow[];
-
-    // Legacy fields (kept for backwards compatibility)
-    offsets?: { [portId: string]: number }; // Per-input pitch offset (semitones)
-    octaveOffsets?: { [portId: string]: number }; // Per-input octave adjustment
-    noteOffsets?: { [portId: string]: number }; // Per-input note adjustment (0-6 for C-B)
-    activeInputs?: string[]; // List of active input port IDs
-    isLoading?: boolean; // For UI loading indicator
-    // PERSIST-1 / ERR-1: set true by the executor when this node's built-in default
-    // voice failed to load (a bad PCM build). Non-focus-stealing: drives a small "!"
-    // badge on the node, never a modal/toast. Written outside any undo gesture.
-    voiceLoadError?: boolean;
-}
-
 /** What the old app's one Effect node could be (`core/oldEffects.ts`). */
 export type EffectType = 'distortion' | 'filter' | 'reverb' | 'delay';
 
@@ -377,32 +277,6 @@ export interface LibraryNodeData extends NodeData {
     height?: number;
 }
 
-export interface SamplerNodeData extends NodeData {
-    // Sample reference
-    sampleId: string | null;
-    sampleName: string | null;
-
-    // Visual data for waveform display
-    waveformData?: number[];       // 50-point waveform peaks
-    duration?: number;             // Sample duration in seconds
-
-    // True when the persisted sampleId could not be re-resolved to PCM on the
-    // last mount (file moved/deleted, permission revoked). Drives the ERR-1
-    // non-modal "failed to load" slot so a broken sample is visually distinct
-    // from an empty one. Cleared on any successful (re)load or clear.
-    sampleLoadError?: boolean;
-
-    // Core audio parameters
-    rootNote: number;              // MIDI note (default: 60 = C4)
-    gain: number;                  // Overall gain (0-2, default 1.0)
-    spread: number;                // Semitones between keys (0-12, default 1.0)
-    attack: number;                // Attack time in seconds (0.001-1, default 0.01)
-    release: number;               // Release time in seconds (0.01-2, default 0.1)
-
-    // Row-based structure for bundle connections
-    rows?: SamplerRow[];
-}
-
 // ============================================================================
 // Node Definition
 // ============================================================================
@@ -437,68 +311,12 @@ export interface GraphNode {
     specialNodes?: string[];  // IDs of special child nodes (canvas-input/output, undeletable)
 
     // Port visibility configuration (for hierarchical nodes)
-    showEmptyInputPorts?: boolean;   // Show input-panel ports even if not connected
-    showEmptyOutputPorts?: boolean;  // Show output-panel ports even if not connected
 
     // Per-node viewport state (preserved when navigating)
     internalViewport?: {
         pan: Position;
         zoom: number;
     };
-}
-
-// ============================================================================
-// Workflow Serialization
-// ============================================================================
-
-export interface SerializedWorkflow {
-    version: string;
-    name: string;
-    createdAt: string;
-    nodes: SerializedNode[];
-    connections: SerializedConnection[];
-    /**
-     * OPAQUE pass-through for a song's timeline (the song-layer `Arrangement`). The
-     * engine never interprets it — the song layer reads it via `readArrangement` — so
-     * a saved project keeps the user's WHOLE timeline (FROZEN-1) without the engine
-     * depending on the song layer. Mirrors the "opaque blob passed through untouched"
-     * rule of STABILITY.md §FROZEN-1.
-     */
-    arrangement?: unknown;
-}
-
-export interface SerializedNode {
-    id: string;
-    type: NodeType;
-    category: NodeCategory;
-    position: Position;
-    data: NodeData;
-
-    /**
-     * OPEN node identity (M5) — the persisted twin of {@link GraphNode.pluginId}.
-     * Optional for backwards compatibility with workflows saved before this field
-     * existed. When present and NOT yet in the dynamic registry, import RE-REGISTERS
-     * a dynamic definition from this node's serialized data so identity resolves
-     * after a fresh load (see `serialization.importWorkflow`).
-     */
-    pluginId?: string;
-
-    // Per-instance ports (U10). Optional for backwards compatibility with
-    // workflows saved before this field existed — importers fall back to the
-    // registry's static defaultPorts when absent.
-    ports?: PortDefinition[];
-}
-
-export interface SerializedConnection {
-    id: string;
-    sourceNodeId: string;
-    sourcePortId: string;
-    targetNodeId: string;
-    targetPortId: string;
-    type: ConnectionType;
-
-    // Bundled connection support (for serialization)
-    isBundled?: boolean;
 }
 
 // ============================================================================

@@ -49,7 +49,10 @@
                 // A blueprint has no file of its own: it opens as a workflow that is not saved.
                 const answer = await fetch(`./openjammer-workflow/${encodeURIComponent(kind)}`);
                 if (!answer.ok) throw new Error('its workflow is not here');
-                await app().loadGraphData(await answer.json(), true, true, title);
+                const workflow = await answer.json();
+                // One that was exported for the API is no graph yet.
+                if (Array.isArray(workflow.nodes)) await app().loadGraphData(workflow, true, true, title);
+                else await app().loadApiJson(workflow, title);
             }
             say({ opened: true });
         } catch (error) {

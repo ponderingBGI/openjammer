@@ -190,3 +190,13 @@ describe('the inputs a Picture card shows while a wire is dragged', () => {
         act(() => useCanvasStore.getState().stopConnecting());
     });
 });
+
+describe('the cables of two keyboards into one instrument', () => {
+    it('are two, with the wheel of the one in the cable its notes are in', () => {
+        const { container } = card(['node one midi.in name="One"', 'node two midi.in name="Two"', 'node mix note.mix', 'node synth audio.poly', 'node lfo ctl.lfo',
+            'wire one.notes -> mix.a', 'wire two.notes -> mix.b', 'wire mix.notes -> synth.notes', 'wire one.bend -> synth.bend', 'wire lfo.value -> synth.level'], undefined, 'synth');
+        const goesIn = (port: string) => container.querySelector<HTMLElement>(`[data-node-id="synth"][data-port-id="${port}"][data-goes-in]`)?.dataset.goesIn;
+        expect(goesIn('bend')).toBe('notes');
+        expect(goesIn('level')).toBeUndefined();
+    });
+});

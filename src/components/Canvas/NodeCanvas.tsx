@@ -12,7 +12,6 @@ import { useUIFeedbackStore } from '../../store/uiFeedbackStore';
 import { nodeName } from '../../engine/registry';
 import { attachStage, land, pinchThrough } from './flight';
 import { getPortPosition as calculatePortPosition } from '../../utils/portPositions';
-import { getConnectionBundleCount } from '../../utils/portSync';
 import { useScrollCapture, type ScrollData } from '../../hooks/useScrollCapture';
 import { ToolRing, type OpenRing } from '../Ring/ToolRing';
 import { cardTools } from './cardTools';
@@ -45,7 +44,7 @@ import { leaveInside, nodeKeys } from '../Nodes/selectedNodeKeys';
 /** A take dragged out of a Picture card (`core/corePhotos.ts`, where it is made). */
 const TAKE_DRAG_TYPE = 'application/x-oj-take';
 import { useCoreRuntime } from '../../core/coreRuntime';
-import { BLOB_DRAG_TYPE, KIND_DRAG_TYPE } from '../../core/nodeKeys';
+import { BLOB_DRAG_TYPE } from '../../core/nodeKeys';
 
 /**
  * Editing commands that must reach the canvas in EVERY mode, not just config
@@ -424,7 +423,11 @@ export function NodeCanvas() {
 
         // Let go where it was pressed: ask there.
         if (rightClickStart) {
-            if (!rightClickMoved.current) openAsk({ at: screenToCanvas(rightClickStart) });
+            if (!rightClickMoved.current) {
+                // What is picked goes on the chosen cable, unless this is about another place.
+                if (!(e?.target as Element | undefined)?.closest('.oj-cable-group.is-selected')) useGraphStore.setState({ selectedConnectionIds: new Set() });
+                openAsk({ at: screenToCanvas(rightClickStart) });
+            }
             setRightClickStart(null);
             rightClickMoved.current = false;
         }
@@ -503,8 +506,8 @@ export function NodeCanvas() {
 
     // Handle what is dragged over the canvas
     const handleDragOver = useCallback((e: React.DragEvent) => {
-        // A kind from the Browser, a sample, photos (a Photo node each) or a take dragged out of a Picture card.
-        if (e.dataTransfer.types.includes(KIND_DRAG_TYPE) || e.dataTransfer.types.includes(BLOB_DRAG_TYPE) || e.dataTransfer.types.includes(TAKE_DRAG_TYPE) || e.dataTransfer.types.includes('Files')) {
+        // A sample, a take dragged out of a Picture card, or files.
+        if (e.dataTransfer.types.includes(BLOB_DRAG_TYPE) || e.dataTransfer.types.includes(TAKE_DRAG_TYPE) || e.dataTransfer.types.includes('Files')) {
             e.preventDefault();
             e.dataTransfer.dropEffect = 'copy';
         }
@@ -512,16 +515,6 @@ export function NodeCanvas() {
 
     // Handle what is dropped on the canvas
     const handleDrop = useCallback(async (e: React.DragEvent) => {
-        // A kind dragged out of the Browser lands where it is let go.
-        const kind = e.dataTransfer.getData(KIND_DRAG_TYPE);
-        if (kind) {
-            e.preventDefault();
-            const binding = useCoreRuntime.getState().binding;
-            const at = useCanvasStore.getState().screenToCanvas({ x: e.clientX - 100, y: e.clientY - 20 });
-            const id = await binding?.addKind(kind, at);
-            if (id) useGraphStore.setState({ selectedNodeIds: new Set([id]), selectedConnectionIds: new Set() });
-            return;
-        }
         // A sample from the library becomes an `audio.sample` that plays it.
         const blob = e.dataTransfer.getData(BLOB_DRAG_TYPE);
         if (blob) {
@@ -553,8 +546,8 @@ export function NodeCanvas() {
         if (e.dataTransfer.files.length) {
             e.preventDefault();
             const at = useCanvasStore.getState().screenToCanvas({ x: e.clientX - 100, y: e.clientY - 20 });
-            // The files and the level are read now: both may be others once this waits.
-            void coreParts()?.dropFiles(Array.from(e.dataTransfer.files), at, useCanvasNavigationStore.getState().currentViewNodeId);
+            // The drag and the level are read now: both may be others once this waits.
+            void coreParts()?.dropFiles(e.dataTransfer, at, useCanvasNavigationStore.getState().currentViewNodeId);
             return;
         }
     }, []);
@@ -1171,10 +1164,6 @@ export function NodeCanvas() {
 
         const isSelected = selectedConnectionIds.has(conn.id);
 
-        // Auto-detect bundle status from internal wiring
-        const bundleCount = getConnectionBundleCount(conn, allNodes, allConnections);
-        const isBundled = bundleCount > 1;
-
         return (
             <LiveCable
                 key={conn.id}
@@ -1183,14 +1172,12 @@ export function NodeCanvas() {
                 feeds={feedsOf([conn], startPos, endPos)}
                 kind={conn.type}
                 selected={isSelected}
-                bundled={isBundled}
-                bundleCount={bundleCount}
                 onSelect={() => selectConnection(conn.id)}
                 onTake={(event) => pressRope({ sourceNodeId: conn.sourceNodeId, type: conn.type, wires: [conn] }, event)}
             />
         );
         // eslint-disable-next-line react-hooks/exhaustive-deps -- portLayoutVersion is a deliberate cache-bust: getPortPosition reads the portPositionCache ref (untracked), so this callback must change identity when the cache is invalidated after DOM paint, or cables render with stale anchor positions
-    }, [getPortPosition, feedsOf, sharedSockets, pressRope, unplugged, loose, selectedConnectionIds, selectConnection, allNodes, allConnections, portLayoutVersion]);
+    }, [getPortPosition, feedsOf, sharedSockets, pressRope, unplugged, loose, selectedConnectionIds, selectConnection, portLayoutVersion]);
 
     /*
      * Where the wires of a rope all end in one socket, as on a card at rest,
@@ -1591,8 +1578,8 @@ export function NodeCanvas() {
      * the one-`Ctrl+Z` bracket) but shared the wrong seam, and it left the
      * keyboard carrying a private pre-flight refusal set — a second opinion about
      * what is legal, which measurably disagreed with the pointer about a card
-     * wiring to itself. The verb is the seam; `graphStore.addConnection` owns the
-     * rules; this only speaks the answer.
+     * wiring to itself. The verb is the seam and owns the rules; this only speaks
+     * the answer.
      */
     const handlePortKeyDown = useCallback((e: React.KeyboardEvent) => {
         const el = (e.target as HTMLElement).closest<HTMLElement>('.oj-port[data-node-id][data-port-id]');

@@ -1,6 +1,6 @@
 /**
  * Keyboard modes on the core: the number keys `1` to `9`, as in the old app
- * (`store/keyboardModes.ts`, `audioStore.currentMode`). `1` is no mode: the
+ * (`audioStore.currentMode`). `1` is no mode: the
  * keys of the computer play the `keys.in` that is chosen, or the one `Play`
  * was pressed on. `2` to `9` each put the hands on one `keys.in`, wherever
  * the eyes are.
