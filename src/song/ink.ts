@@ -72,6 +72,8 @@ export const PHRASE_GAP_MS = 3000;
 /** A place the rolling song is at that is this far from where the phrase says is another pass, or a seek. */
 const LOST_MS = 400;
 const PHRASES_KEPT = 200;
+/** A phrase that goes on for longer than a long song, with no pause, goes on in another: each note is worked through at every key. */
+export const PHRASE_NOTES = 4000;
 /** A bar before there is a song. */
 const BAR = 4 * DEFAULT_PPQ;
 /** The most samples that wait to be kept, of all phrases together. */
@@ -103,7 +105,7 @@ const isDown = (phrase: Phrase): boolean => phrase.notes.some((note) => note.dow
 /** Whether a note at `at` goes on with `phrase`, or begins another. */
 function goesOn(phrase: Phrase, at: number, place: InkPlace): boolean {
     // One that was in the song is what redo puts back: what comes after undo is its own.
-    if (phrase.kept || phrase.made || phrase.wiped || phrase.along !== place.rolling || phrase.inside !== place.inside || phrase.ticksPerMs !== place.ticksPerMs) return false;
+    if (phrase.notes.length >= PHRASE_NOTES || phrase.kept || phrase.made || phrase.wiped || phrase.along !== place.rolling || phrase.inside !== place.inside || phrase.ticksPerMs !== place.ticksPerMs) return false;
     if (place.rolling) {
         if (Math.abs(phrase.startTick + ticksAt(phrase, at) - place.tick) > LOST_MS * place.ticksPerMs) return false;
     } else if (Math.round(place.tick) !== phrase.startTick) return false;
