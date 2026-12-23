@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useRef } from 'react';
 import type { CapturedNote } from '../../core/wire';
 import { useArrangementStore } from '../../store/arrangementStore';
+import { pitchRows } from './geometry';
 import { registerTimelineFrameWriter } from './sharedAnimationFrame';
 
 export function RecordGhost({
-    node, startTick, endTick, pxPerTick, laneHeight, notes, pitchRange,
+    node, startTick, endTick, pxPerTick, laneHeight, notes, pitchRange, below,
 }: {
     node: number;
     startTick: number;
@@ -13,6 +14,8 @@ export function RecordGhost({
     laneHeight: number;
     notes: readonly CapturedNote[];
     pitchRange: { lo: number; hi: number };
+    /** What stands below the notes of the lane. */
+    below?: number;
 }) {
     const ref = useRef<HTMLDivElement>(null);
     useEffect(() => {
@@ -27,13 +30,13 @@ export function RecordGhost({
     }, [endTick, pxPerTick, startTick]);
 
     const marks = useMemo(() => notes.filter((note) => note.node === node && note.on), [node, notes]);
-    const span = Math.max(1, pitchRange.hi - pitchRange.lo + 1);
+    const { top, row } = pitchRows(pitchRange, laneHeight - 8, { below });
     return (
         <div ref={ref} className="arrangement-record-ghost" style={{ left: startTick * pxPerTick, height: laneHeight - 8 }} aria-hidden="true">
             {marks.map((note, index) => (
                 <span key={`${note.tick}:${note.note}:${index}`} style={{
                     left: Math.max(0, (note.tick - startTick) * pxPerTick),
-                    top: Math.max(20, (pitchRange.hi - note.note) / span * Math.max(1, laneHeight - 24)),
+                    top: top + (pitchRange.hi - note.note) * row + (row - 3) / 2,
                 }} />
             ))}
         </div>

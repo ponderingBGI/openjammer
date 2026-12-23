@@ -210,6 +210,15 @@
         opacity: 0;
         visibility: hidden;
     }
+    /* A dial's socket waits behind the dial, a row's behind its name. */
+    .oj-jack.is-tucked {
+        width: 0;
+        opacity: 0;
+        scale: 0.4;
+        visibility: hidden;
+    }
+    /* Its name moves up into the room, unless a dial on the card shows its socket: the names stay in line. */
+    &:not(:has(.oj-knob-wrap > .oj-jack:not(.is-tucked))) .oj-knob-wrap > .oj-jack { margin-top: -9px; }
     .oj-bundle-handle-row {
         min-height: 0;
         height: 0;

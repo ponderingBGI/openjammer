@@ -1,11 +1,9 @@
 /**
- * Bespoke faces on the core: a control for an input a wire drives is marked
- * and still (the effect knobs, the multiplier's factor) or not offered (a
- * manifest face such as the pan's), and says where it is driven from.
+ * Hand-made faces on the core: the control of an input a cable drives (an
+ * effect's dial, the multiplier's factor) moves with the cable and takes no hand.
  */
 
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
-import { getHintState } from '@openjammer/oj-ui';
+import { cleanup, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
 import { EffectNode } from '../../components/Nodes/EffectNode';
 import { MultiplierNode } from '../../components/Nodes/MultiplierNode';
@@ -39,18 +37,14 @@ describe('driven inputs on bespoke faces', () => {
         expect(drivenFacePaths(nodes.get('lfo')!.data as Record<string, unknown>).size).toBe(0);
     });
 
-    it('marks the effect knob a wire drives and leaves the other free', () => {
-        const { container } = render(<EffectNode node={nodes.get('f')!} />);
-        const driven = container.querySelector('[data-driven-by="lfo.value"]');
-        expect(driven).not.toBeNull();
-        expect(driven!.className).toContain('is-disabled');
-        fireEvent.pointerEnter(driven!, { pointerType: 'mouse' });
-        expect(getHintState().target?.hint).toBe('frequency is driven by lfo.value');
-        expect(container.querySelectorAll('.oj-knob-wrap:not(.is-disabled)').length).toBe(1);
+    it('gives the effect dial a cable drives to the cable and leaves the other to the hand', () => {
+        render(<EffectNode node={nodes.get('f')!} />);
+        expect(screen.getByRole('slider', { name: 'FREQUENCY' }).getAttribute('aria-readonly')).toBe('true');
+        expect(screen.getByRole('slider', { name: 'Q' }).getAttribute('aria-readonly')).toBeNull();
     });
 
-    it('stills the multiplier a wire drives and says from where', () => {
-        render(<MultiplierNode node={nodes.get('g')!} />);
-        expect(screen.getByText('driven by lfo.value')).toBeTruthy();
+    it('lets the cable set the multiplier, and no hand', () => {
+        const { container } = render(<MultiplierNode node={nodes.get('g')!} />);
+        expect(container.querySelector('.oj-value-scrubber')!.className).toContain('is-disabled');
     });
 });

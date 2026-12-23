@@ -12,7 +12,8 @@ them gets the same cable.
 node B is one cable (`src/core/cables.ts`, `cablesOf`). One wire is drawn as
 before. Two or more are drawn as one thicker rope (`CableBundle` in oj-ui) with
 their count on it in a small pill, splitting into short strands at each end so
-every strand still meets its own socket. Pointing at it, or choosing it, fans
+every strand still meets its own socket. The dials of a card are the exception: wires to them
+go in with the rope, at its first socket. Pointing at it, or choosing it, fans
 it out into its single wires, each of which can be chosen on its own.
 
 **Editing a cable.** A click on the rope chooses all its wires; Delete deletes

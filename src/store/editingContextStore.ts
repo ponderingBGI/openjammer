@@ -6,7 +6,6 @@ type SnapMode = 'off' | 'magnetic';
 type SnapTarget = 'grid' | 'other' | 'both';
 type EditMode = 'slide' | 'ripple' | 'lock';
 type ZoomFocus = 'mouse' | 'playhead' | 'center';
-type NoteOverlapPolicy = 'relax' | 'reject' | 'replace' | 'truncate-existing' | 'truncate-addition' | 'extend';
 
 interface StepEntryState {
     trackId: string | null;
@@ -78,6 +77,8 @@ interface SurfaceViewport {
 }
 
 const DEFAULT_PX_PER_TICK = 38.75 / (960 * 4);
+const CHOSEN = ['clipIds', 'noteIds', 'sectionIds', 'automationPointIds'] as const;
+
 export const emptySelection = (): ObjectSelection => ({ clipIds: [], noteIds: [], trackIds: [], sectionIds: [], automationPointIds: [], timeRange: null });
 const makeViewport = (): SurfaceViewport => ({
     pxPerTick: DEFAULT_PX_PER_TICK,
@@ -155,15 +156,7 @@ interface EditingContextState {
     snapTarget: SnapTarget;
     gridUnit: GridUnit;
     editMode: EditMode;
-    drawLength: GridUnit;
     drawVelocity: number;
-    quantizeGrid: GridUnit;
-    quantizeStrength: number;
-    quantizeSwing: number;
-    quantizeThreshold: number;
-    quantizeSnapStart: boolean;
-    quantizeSnapEnd: boolean;
-    overlapPolicy: NoteOverlapPolicy;
     stepEntry: StepEntryState;
     enteredTrackId: string | null;
     enteredClipId: string | null;
@@ -182,6 +175,8 @@ interface EditingContextState {
     setClipDragPreview: (preview: ClipDragPreview | null) => void;
     setSnapIndicatorTick: (tick: number | null) => void;
     setSelection: (surface: SurfaceId, selection: Partial<ObjectSelection>) => void;
+    /** The whole of what is chosen, as it was at some moment. */
+    putSelection: (surface: SurfaceId, selection: ObjectSelection) => void;
     clearSelection: (surface: SurfaceId) => void;
     beginSelectionOp: (surface: SurfaceId) => void;
     commitSelectionOp: (surface: SurfaceId) => void;
@@ -191,7 +186,6 @@ interface EditingContextState {
     redoSelection: (surface: SurfaceId) => void;
     setViewport: (surface: SurfaceId, patch: Partial<SurfaceViewport>) => void;
     zoomAt: (surface: SurfaceId, pointerPx: number, factor: number, ticksPerBar: number) => void;
-    setQuantize: (patch: Partial<Pick<EditingContextState, 'quantizeGrid' | 'quantizeStrength' | 'quantizeSwing' | 'quantizeThreshold' | 'quantizeSnapStart' | 'quantizeSnapEnd'>>) => void;
     setStepEntry: (patch: Partial<StepEntryState>) => void;
 }
 
@@ -200,29 +194,20 @@ export const useEditingContextStore = create<EditingContextState>((set) => ({
     snapTarget: 'grid',
     gridUnit: 'adaptive',
     editMode: 'slide',
-    drawLength: '1/16',
     drawVelocity: 96,
-    quantizeGrid: '1/16',
-    quantizeStrength: 100,
-    quantizeSwing: 0,
-    quantizeThreshold: 0,
-    quantizeSnapStart: true,
-    quantizeSnapEnd: false,
-    overlapPolicy: 'truncate-existing',
     stepEntry: { trackId: null, positionTick: 0, length: '1/16', velocity: 96, channel: 1, octave: 4, pitch: 60 },
     enteredTrackId: null,
     enteredClipId: null,
     selectionHistoryBySurface: {
         canvas: { entries: [emptySelection()], index: 0, depth: 0, before: null },
         arrangement: { entries: [emptySelection()], index: 0, depth: 0, before: null },
-        pianoroll: { entries: [emptySelection()], index: 0, depth: 0, before: null },
     },
     dragActive: false,
     activeClipDragIds: [],
     clipDragPreview: null,
     snapIndicatorTick: null,
     followPlayhead: true,
-    viewports: { canvas: makeViewport(), arrangement: makeViewport(), pianoroll: makeViewport() },
+    viewports: { canvas: makeViewport(), arrangement: makeViewport() },
     setGridUnit: (gridUnit) => set({ gridUnit }),
     toggleSnap: () => set((state) => ({ snapMode: state.snapMode === 'magnetic' ? 'off' : 'magnetic' })),
     setEditMode: (editMode) => set({ editMode }),
@@ -231,17 +216,16 @@ export const useEditingContextStore = create<EditingContextState>((set) => ({
     setClipDragPreview: (clipDragPreview) => set({ clipDragPreview }),
     setSnapIndicatorTick: (snapIndicatorTick) => set({ snapIndicatorTick }),
     setSelection: (surface, patch) => set((state) => {
-        const current = state.viewports[surface].selection;
-        const hasObjects = Boolean((patch.clipIds?.length ?? 0) || (patch.noteIds?.length ?? 0) || (patch.automationPointIds?.length ?? 0));
-        const selection = { ...current, ...patch };
-        if (patch.timeRange) {
-            selection.clipIds = [];
-            selection.noteIds = [];
-            selection.automationPointIds = [];
-            selection.sectionIds = [];
-        } else if (hasObjects) selection.timeRange = null;
+        const selection = { ...state.viewports[surface].selection, ...patch };
+        // One kind of thing is in the hand at a time, so Delete never takes along what was chosen before and is out of sight.
+        if (patch.timeRange) for (const kind of CHOSEN) selection[kind] = [];
+        else if (CHOSEN.some((kind) => patch[kind]?.length)) {
+            selection.timeRange = null;
+            for (const kind of CHOSEN) if (!patch[kind]) selection[kind] = [];
+        }
         return { viewports: { ...state.viewports, [surface]: { ...state.viewports[surface], selection } } };
     }),
+    putSelection: (surface, selection) => set((state) => ({ viewports: { ...state.viewports, [surface]: { ...state.viewports[surface], selection: structuredClone(selection) } } })),
     clearSelection: (surface) => set((state) => ({ viewports: { ...state.viewports, [surface]: { ...state.viewports[surface], selection: emptySelection() } } })),
     beginSelectionOp: (surface) => set((state) => ({
         selectionHistoryBySurface: {
@@ -291,6 +275,5 @@ export const useEditingContextStore = create<EditingContextState>((set) => ({
     }),
     setViewport: (surface, patch) => set((state) => ({ viewports: { ...state.viewports, [surface]: { ...state.viewports[surface], ...patch } } })),
     zoomAt: (surface, pointerPx, factor, ticksPerBar) => set((state) => ({ viewports: { ...state.viewports, [surface]: { ...state.viewports[surface], ...zoomAroundPointer(state.viewports[surface], pointerPx, factor, ticksPerBar) } } })),
-    setQuantize: (patch) => set(patch),
     setStepEntry: (patch) => set((state) => ({ stepEntry: { ...state.stepEntry, ...patch } })),
 }));

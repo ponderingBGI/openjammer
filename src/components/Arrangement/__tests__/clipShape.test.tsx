@@ -305,7 +305,7 @@ describe('a lane on the core', () => {
         const brought: unknown[] = [];
         setSongTransportDriver({ play: () => undefined, pause: () => undefined, seek: () => undefined, loop: () => undefined, lacks: () => '', bringSound: async (what) => { brought.push(what); return SOUND; } });
         const arr = useArrangementStore.getState().arrangement!;
-        const { container } = render(<TrackLaneView track={arr.tracks[1]!} arrangement={arr} pxPerTick={0.1} visibleStartTick={0} visibleEndTick={100_000} index={1} />);
+        const { container } = render(<TrackLaneView track={arr.tracks[1]!} arrangement={arr} pxPerTick={0.1} visibleStartTick={0} visibleEndTick={100_000} laneHeight={72} openHeight={300} index={1} />);
         const lane = container.querySelector<HTMLElement>('.arrangement-lane')!;
         vi.spyOn(lane, 'getBoundingClientRect').mockReturnValue({ left: 10, right: 1010, top: 0, bottom: 72, width: 1000, height: 72, x: 10, y: 0, toJSON: () => ({}) } as DOMRect);
         const dataTransfer = { types: [BLOB_DRAG_TYPE], files: [], getData: (type: string) => (type === BLOB_DRAG_TYPE ? SOUND.blob : ''), dropEffect: 'none' };

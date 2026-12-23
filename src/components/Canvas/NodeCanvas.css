@@ -263,3 +263,14 @@
 :is([data-canvas-node-root], [data-canvas-node-root] > *):is(.is-selected, .is-open, :has(> .oj-node:is(.is-selected, .is-open))) {
     z-index: calc(var(--z-node) + 10);
 }
+
+/* What the tool under the hand would do, shown by the card itself (`Ring/ToolRing.tsx`). */
+[data-canvas-node-root][data-would-be='remove'] > * {
+    scale: 0.93;
+    opacity: 0.4;
+}
+
+[data-canvas-node-root][data-would-be='duplicate'] > * {
+    /* Where the second one will lie. */
+    box-shadow: 24px 24px 0 -1px var(--bg-node), 24px 24px 0 0 var(--border-strong), var(--shadow-overlay);
+}

@@ -1,11 +1,11 @@
 import { beforeEach, describe, expect, it } from 'vitest';
-import { DOCK_SIZE, ROLL_SIZE, useUiViewStore } from '../uiViewStore';
+import { DOCK_SIZE, INSIDE_SIZE, useUiViewStore } from '../uiViewStore';
 
 const view = () => useUiViewStore.getState();
 
 describe('uiViewStore', () => {
     beforeEach(() => {
-        useUiViewStore.setState({ surface: 'canvas', dockOpen: true, dockRoom: 'arrangement', dockSize: DOCK_SIZE, sizeBeforeRoll: null, songNodeId: null, pianoRollClipId: null, studioNodeId: null, studioPick: 0, studioKind: null });
+        useUiViewStore.setState({ surface: 'canvas', dockOpen: true, dockSize: DOCK_SIZE, sizeBefore: null, songNodeId: null, studioNodeId: null, studioPick: 0, studioKind: null });
     });
 
     it('the timeline opens and closes under the canvas; the hands follow, and the song stays bound', () => {
@@ -22,16 +22,21 @@ describe('uiViewStore', () => {
         expect(view()).toMatchObject({ surface: 'canvas', dockOpen: true });
     });
 
-    it('a piano roll makes the dock taller, and gives the height back when it closes', () => {
-        view().openPianoRoll('clip-1');
-        expect(view()).toMatchObject({ surface: 'pianoroll', dockRoom: 'pianoroll', dockSize: ROLL_SIZE, pianoRollClipId: 'clip-1' });
-        view().closePianoRoll();
-        expect(view()).toMatchObject({ surface: 'arrangement', dockRoom: 'arrangement', dockSize: DOCK_SIZE });
+    it('makes the dock taller for the inside of a clip, and gives the height back after', () => {
+        view().askForRoom(INSIDE_SIZE);
+        expect(view().dockSize).toBe(INSIDE_SIZE);
+        // From one clip into another: what it goes back to is still the first height.
+        view().askForRoom(INSIDE_SIZE);
+        view().giveRoomBack();
+        expect(view()).toMatchObject({ dockSize: DOCK_SIZE, sizeBefore: null });
         // Pulled to another height meanwhile, it keeps that one.
-        view().openPianoRoll('clip-1');
-        view().setDockSize(0.8);
-        view().closePianoRoll();
-        expect(view().dockSize).toBe(0.8);
+        view().askForRoom(INSIDE_SIZE);
+        view().setDockSize(0.6);
+        view().giveRoomBack();
+        expect(view().dockSize).toBe(0.6);
+        // Higher already, there is nothing to ask for.
+        view().askForRoom(INSIDE_SIZE);
+        expect(view().dockSize).toBe(0.6);
     });
 
     it('Tab leaves Studio for the canvas', () => {
