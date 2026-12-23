@@ -23,8 +23,9 @@ const COMFYUI: &str = "comfyui";
 pub struct Opens {
     /// The file name's ending, with its dot.
     pub ending: String,
-    /// The input that takes the file, `<kind>.<input>`; `plugin`; or
-    /// `workflow`, a ComfyUI workflow that becomes a kind.
+    /// The input that takes the file, `<kind>.<input>`; `plugin`;
+    /// `workflow`, a ComfyUI workflow that becomes a kind; or `song`, notes
+    /// that become tracks.
     pub into: String,
     /// What the file must also look like inside.
     pub like: Option<String>,
@@ -64,7 +65,8 @@ fn is_id(word: &str) -> bool {
 }
 
 fn opens(words: &[&str]) -> Result<Opens, &'static str> {
-    const EXPECTED: &str = "expected: opens .<ending> <kind>.<input>|plugin|workflow [like=<word>]";
+    const EXPECTED: &str =
+        "expected: opens .<ending> <kind>.<input>|plugin|workflow|song [like=<word>]";
     let (ending, into, like) = match words {
         [ending, into] => (ending, into, None),
         [ending, into, like] => (
@@ -75,8 +77,8 @@ fn opens(words: &[&str]) -> Result<Opens, &'static str> {
         _ => return Err(EXPECTED),
     };
     let plain = (ending.strip_prefix('.')).is_some_and(|e| is_id(e) && !e.contains('-'));
-    if !plain || !(["plugin", "workflow"].contains(into) || into.contains('.')) || like == Some("")
-    {
+    let known = ["plugin", "workflow", "song"].contains(into) || into.contains('.');
+    if !plain || !known || like == Some("") {
         return Err(EXPECTED);
     }
     Ok(Opens {
@@ -486,6 +488,10 @@ mod tests {
                     assert_eq!(addon.id, COMFYUI);
                     continue;
                 }
+                if opens.into == "song" {
+                    assert_eq!(addon.surface.as_deref(), Some("timeline"));
+                    continue;
+                }
                 let (kind, input) = opens.into.rsplit_once('.').unwrap();
                 assert!(addon.kinds.iter().any(|k| k == kind), "{opens:?}");
                 let ins = &library.kinds[kind].spec.ins;
@@ -525,7 +531,7 @@ mod tests {
         let desktop: Vec<&str> = (all.iter().filter(|a| a.desktop)).map(|a| &*a.id).collect();
         assert_eq!(
             desktop,
-            ["au", "clap", "codex", "comfyui", "banana", "openai", "recorder", "vst3"]
+            ["au", "clap", "codex", "comfyui", "video", "banana", "openai", "recorder", "vst3"]
         );
         assert!(find("comfyui").needs.contains(&"net".to_string()));
         assert!(find("effects").needs.is_empty());

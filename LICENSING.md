@@ -8,7 +8,7 @@
 
 ## TL;DR
 
-- **The instrument is AGPL-3.0.** Fork the OpenJammer kernel or app and your fork stays AGPL — no
+- **The instrument is AGPL-3.0.** Fork the OpenJammer engine or app and your fork stays AGPL — no
   closed superset can undercut the commons.
 - **Plugins are legal under any license, including paid/proprietary** — via the OpenJammer
   Plugin Exception. This is the deliberate, considered divergence from VCV Rack, whose exception only
@@ -27,21 +27,32 @@ permissive code, between them threatening a 100+ developer community), and **a f
 exception** so a paid creator economy is legal. The exception is patterned on the GNU Classpath + GCC
 Runtime Library exceptions (unconditional "under terms of your choice"), not VCV's free-only grant.
 
-## 2. What the exception covers — the plugin kinds
+## 2. What the exception covers
 
-A **Plugin** talks to the core *only* through the published contract and is any of: a **Faust** node,
-a **WASM code-node** (the `oj_*` sandbox ABI), or a **hosted VST3 / AU / CLAP** binary. A future
-**prebuilt-`DspInstance` C-ABI** kind is *reserved* — it does not exist yet ([STABILITY.md](docs/STABILITY.md)
-§7). **Today's in-tree built-in DSP is part of the core, not a plugin.**
+A **Plugin** is one of these, written by you and not copied from ours:
 
-## 3. The boundary, for plugin authors
+- a **kind** (a node type) in **Rust** (`kind.rs`) or in the **signal language** (`kind.sig`);
+- a kind made of a **patch** (`patch.oj`);
+- a **worker**, a program of its own that a kind starts;
+- a **CLAP, VST3 or AU** plugin that OpenJammer hosts.
 
-**Talk to the core only through the published contract** — `PluginManifest`, the `DspInstance` trait,
-the `ojproto` wire types, and the `manifest_id` registry seam (the **FROZEN** surfaces in
-[docs/STABILITY.md](docs/STABILITY.md)) — and **your plugin can carry any license you like, including
-commercial.** Copy the core's *internals* (the compiler, scheduler, `PrimitiveKind`, the built-in
-kernels) and you are bound by the AGPL. The boundary is the named frozen surfaces, not a vague
-"how much did you copy."
+**The kinds that come with OpenJammer are part of the instrument, not plugins.**
+
+## 3. The boundary, for people who make nodes
+
+| What you do | May you sell it closed? |
+|---|---|
+| Write a kind from scratch, in Rust or `kind.sig` | Yes |
+| Have the assistant in OpenJammer write one | Yes, unless it is a changed copy of a shipped kind |
+| Wire shipped kinds together into a kind of your own | Yes for your patch. The shipped kinds in it stay under the AGPL |
+| Copy a shipped kind and change it | No, the result is under the AGPL |
+| Write a worker | Yes |
+| Make a CLAP, VST3 or AU plugin | Yes |
+| Change the engine or the app | No, the result is under the AGPL |
+
+Use only the **Plugin Interface**, which [LICENSE-EXCEPTION.md](LICENSE-EXCEPTION.md) §0 lists file by
+file. A small file of ours is compiled into every Rust kind; you may pass it on under your own licence
+(§5 there). A kind is passed on as source, or frozen with a patch, so a buyer can often still read it.
 
 ## 4. Commercial / paid plugins — yes
 
@@ -57,12 +68,12 @@ license, so the "no wall" belief holds.
 - **Browser PWA / LAN collab** — ship an in-app **"Source" → the exact running git commit** link (no
   charge) plus the bundled AGPL + exception text. Wire the commit hash in at build time; ship this with
   the *first* networked build so §13 is never retrofitted.
-- **Future hosted convenience services** (cloud Faust build, remote-proxy agent, collab relay) — these
+- **Future hosted convenience services** (remote-proxy agent, collab relay) — these
   run a modified networked engine and **must publish their own modified Corresponding Source** (the
   anti-closed-fork guarantee for the service tier). Exception §4 clarifies that **independent plugins
   are not pulled into that source**. Architect each service around an *unmodified* engine where feasible,
-  and **get a counsel opinion per service before it ships** (the cloud Faust-build path — server-side
-  compilation of third-party DSP — is the sharpest case).
+  and **get a counsel opinion per service before it ships** (a service that builds other people's kinds
+  would be the sharpest case).
 
 ## 6. For contributors — the irreversibility fix (closed)
 
@@ -80,7 +91,7 @@ contributing:
 
 This is enforced by a **DCO sign-off check** ([scripts/ci/sign-off.sh](scripts/ci/sign-off.sh), part of the merge gate).
 The **"future versions" latitude** — *not* a broad proprietary CLA — is the load-bearing piece: it lets
-a revised Exception (a v1.1, say) ship **without** chasing unanimous consent, while granting the steward
+a revised Exception ship **without** chasing unanimous consent, while granting the steward
 **no** right to take the project proprietary. The narrow scope is deliberate: relicensing latitude
 without the rug-pull power that erodes contributor trust.
 
@@ -100,17 +111,17 @@ iPhone" model) — distinct from free nominative use, granted only through the m
 ## 8. Your content is yours
 
 Projects (`.oj` files), sounds, recordings, and performances you create with OpenJammer are yours. The
-copyleft terms of the kernel and application do not extend to the works you author or perform with it.
+copyleft terms of the engine and application do not extend to the works you author or perform with it.
 (The Blender-style promise — orthogonal to the code exception.)
 
 ## 9. Dependencies & third-party components
 
 A dependency-license audit found the Rust tree **clean for AGPL distribution** — every dependency is
-permissive or AGPL-compatible (wasmtime/cranelift Apache-2.0-WITH-LLVM-exception, clack/cpal/serde/Loro/
-rustysynth all MIT-or-Apache, etc.); **no SSPL/BUSL/Commons-Clause/CC-BY-NC** present. Two classes need a
-**hand-maintained** [THIRD-PARTY-LICENSES.md](THIRD-PARTY-LICENSES.md) (cargo tooling can't see them):
-**JUCE 8** (taken under its **AGPLv3** option — compatible) and the **Steinberg VST3 SDK** (GPLv3) it
-pulls; and **libfaust/GRAME** + any bundled **`.sf2` soundfont** data (audit the specific asset). The
+permissive or AGPL-compatible (wasmtime/cranelift Apache-2.0-WITH-LLVM-exception, clack/cpal/serde/Loro
+all MIT-or-Apache, etc.); **no SSPL/BUSL/Commons-Clause/CC-BY-NC** present. What
+cargo tooling can't see is listed by hand in [THIRD-PARTY-LICENSES.md](THIRD-PARTY-LICENSES.md), among it
+**JUCE 8** (taken under its **AGPLv3** option — compatible), the **Steinberg VST3 SDK** (MIT) that comes
+with it, and any bundled **`.sf2` soundfont** data (audit the specific asset). The
 `deny.toml` license gate is now a **required** check (`supply-chain.yml`); because its allow-list is
 exhaustive, the copyleft-poison licenses (SSPL / BUSL / Commons-Clause / CC-BY-NC) are denied by
 omission. Generate the Part-A notice bundle with `just licenses` (cargo-about).
@@ -138,50 +149,29 @@ flag "AGPL with unknown exception" — friction, not a defect.
 ## 11. Not legal advice
 
 Everything above and in [LICENSE-EXCEPTION.md](LICENSE-EXCEPTION.md) was drafted carefully but is **not
-legal advice**. The Exception is **in effect** — adopted by the steward while the tree was 100%
-steward-owned, which is its strongest footing. A FOSS-competent attorney review remains a **welcome,
-non-blocking** safety net; the checklist below is the brief to hand them, and the contributor
-"future-versions" grant (§6) means any revision they suggest ships without a consent campaign.
+legal advice**. The contributor "future versions" grant (§6) means a revision a lawyer suggests ships
+without asking every contributor.
 
 ---
 
-## Appendix — Optional attorney-review checklist (non-blocking)
+## Appendix: questions for a lawyer
 
-The Exception is already in effect; this is the brief to hand a FOSS-competent attorney **if and when**
-you want a review. Items marked ✓ are already resolved, and the §6 future-versions grant means any
-revision ships without unanimous consent:
-
-1. **§1 grant wording** — confirm it reaches all intended plugin kinds (Faust, WASM, hosted) and that
-   omitting VCV's "free of charge" condition validly permits **commercial proprietary plugins** under
-   AGPL §7.
-2. **§4 network clarification** — confirm it is a valid scope clarification (the steward declining to
-   treat an independent plugin as part of *their* §13 Corresponding Source, not an attempt to waive a
-   third party's rights). The mechanism has precedent (FSF §7 templates; SPDX
-   `GPL-3.0-interface-exception`; translate5's AGPLv3 exception); untested in court, on its strongest
-   footing because the steward owns the whole core. *Highest of the remaining items.*
-3. **§13 per future hosted service** — opine separately on each (cloud Faust build, remote-proxy agent,
-   collab relay) **before it ships**; the server-side Faust-build path is the sharpest case.
-4. **The dual anti-leak gate** (§0/§2: "solely through the Plugin Interface" **and** "not derived from or
-   based on the Covered Work") — confirm it closes the forked-core-masquerading-as-a-plugin attack and
-   that anchoring "Interface" to the STABILITY.md FROZEN list is sound and self-maintaining.
-5. **Built-in exclusion + reserved C-ABI** — confirm the in-tree built-in `DspInstance`/kernels are
-   Covered Work (pure AGPL), the future prebuilt C-ABI form is correctly reserved, and no current code
-   path lets a built-in escape AGPL ([STABILITY.md](docs/STABILITY.md) §7).
-6. **§5 generated/compiled DSP** — counsel **+ engineering** verify what (if any) Covered-Work source
-   `ojfaust`/`ojwasm` embed into emitted nodes; if any, confirm the output-exception wording frees it.
-7. ✓ **Contributor mechanism** — RESOLVED: DCO 1.1 + the narrow future-versions grant are adopted in
-   [CONTRIBUTING.md](CONTRIBUTING.md) and enforced by [scripts/ci/sign-off.sh](scripts/ci/sign-off.sh),
-   while the tree is still 100% steward-owned. A revised v1.1 ships without unanimous consent.
-8. **Trademark** — register "OpenJammer" + logo (trademark counsel); adopt [TRADEMARK.md](TRADEMARK.md).
-   Sequence: mark in place **before** marketplace launch.
-9. **Third-party notice bundle** — confirm AGPL §4/§5 conveyance for the public installer, especially the
-   hand-audited JUCE-under-AGPLv3 + Steinberg VST3-SDK-GPLv3 + libfaust/GRAME + bundled `.sf2` entries.
-10. ✓ **SPDX / LicenseRef** — RESOLVED: `Cargo.toml` keeps `AGPL-3.0-only`; the effective expression is
-    the whole-license ref `LicenseRef-AGPL-3.0-only-WITH-OpenJammer-Plugin-Exception` (§10). Confirm it
-    does not misrepresent the license to redistributors.
-11. **Marketplace revenue vehicle** — confirm the signed-marketplace **Terms of Service** (not the
-    license, not the exception) is the right instrument for revenue-share + signing, keeping money off
-    the license.
-12. ✓ **`cargo deny check licenses`** — RESOLVED: gate promoted to **required** in `supply-chain.yml`;
-    the cargo-deny v2 allow-list is exhaustive, so SSPL / BUSL / Commons-Clause / CC-BY-NC are denied by
-    omission (v2 has no separate `deny` list). Re-run on a real toolchain whenever deps change.
+1. Does the grant in §1 of the Exception reach every form in its §0, (a) to (d), and does it validly
+   allow closed, paid kinds under AGPLv3 section 7?
+2. `kind_prelude.rs` is compiled into every Rust kind. Is §5 enough to free the finished module?
+3. Is a patch that names and wires Shipped Kinds an independent work, as §0 says?
+4. When a frozen patch holds AGPL kinds and a closed kind side by side, does §2 keep them apart
+   clearly enough?
+5. The Plugin Interface names files and documents in the repository. Is that precise enough when those
+   files change?
+6. VST3 and AU plugins load in a host that also contains JUCE, taken under the AGPLv3. OpenJammer can
+   grant no exception for JUCE's code. Does that limit closed plugins in that host?
+7. Does the contributors' grant for future versions ([CONTRIBUTING.md](CONTRIBUTING.md)) cover adopting
+   version 1.1?
+8. Copies already handed out carry version 1.0. Is a changeover note needed?
+9. §4 (network use) is untested in court. Does it hold?
+10. **Trademark:** register "OpenJammer" and the logo before a marketplace launch
+    ([TRADEMARK.md](TRADEMARK.md)).
+11. **Each hosted service** needs its own look at AGPL §13 before it ships.
+12. **Marketplace:** are its Terms of Service, not the license, the right place for revenue share and
+    signing?

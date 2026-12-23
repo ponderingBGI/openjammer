@@ -251,8 +251,8 @@ export function kindParams(kind: Kind): ParamDecl[] {
 /** A category for a kind, by what it does with sound. */
 export function categoryOf(kind: Kind | undefined): NodeCategory {
     if (!kind) return 'utility';
-    if (kind.id === 'audio.out' || kind.id === 'audio.recorder') return 'output';
-    if (kind.id === 'audio.in' || kind.id === 'keys.in' || kind.id === 'midi.in') return 'input';
+    if (kind.id === 'audio.out' || kind.id === 'audio.recorder' || kind.id === 'video.out') return 'output';
+    if (kind.id === 'audio.in' || kind.id === 'keys.in' || kind.id === 'midi.in' || kind.id === 'video.in') return 'input';
     // A control kind gives numbers and triggers: the transport's `phase` is a
     // stream, but it is a clock to follow, not a sound to hear.
     if (kind.id.startsWith('ctl.')) return 'utility';
@@ -277,6 +277,8 @@ const KIND_NAMES: Readonly<Record<string, string>> = {
     'midi.in': 'MIDI in',
     'picture.out': 'Picture out',
     'picture.file': 'Photo',
+    'video.in': 'Video in',
+    'video.out': 'Video out',
 };
 
 /** A short name a person reads: `audio.filter` -> `Filter`, `midi.in` -> `MIDI in`. */
@@ -472,8 +474,9 @@ export function restingSize(model: CoreModel, kindId: string, id?: string, shown
         return groupCard(dials.length, Math.max([...shown.in].filter((name) => !dials.includes(name)).length, shown.out.size));
     }
     if (kind?.patch || kindId.startsWith('picture.') || generatorOf(kind)) return { width, height };
-    // The dials of a card at rest stand in one row.
-    const numbers = faceForKind(kindId) ? [] : (kind?.in ?? []).filter(isNumberInput);
+    // The dials of a card at rest stand in one row; a plugin's are those its face shows.
+    const face = kind?.plugin && pluginFaceParams(kind, shown?.in ?? [], {});
+    const numbers = faceForKind(kindId) ? [] : (kind?.in ?? []).filter((port) => (face ? face.has(port.name) : isNumberInput(port)));
     const out = numbers.filter((port) => !folded(kindId, port.name)).length;
     const dials = out + numbers.filter((port) => folded(kindId, port.name) && shown?.in.has(port.name)).length;
     const drawn = kind && shown ? faceInputs(kind) : new Set<string>();

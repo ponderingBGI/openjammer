@@ -456,7 +456,7 @@ function socketsSeen(model: CoreModel, patch: CoreDoc): (id: string) => { in: Re
     }
     return (id) => {
         const kind = model.kinds.get(patch.nodes.get(id)?.kind ?? '');
-        const shown = (side: 'in' | 'out') => restSockets(side, (kind?.[side] ?? []).map(({ name, flow }) => ({ id: name, value: flow === 'value' })), ends[side].get(id) ?? new Map()).shown;
+        const shown = (side: 'in' | 'out') => restSockets(side, (kind?.[side] ?? []).map(({ name, flow, type }) => ({ id: name, value: flow === 'value', picture: type === 'picture' })), ends[side].get(id) ?? new Map()).shown;
         return { in: shown('in'), out: shown('out') };
     };
 }

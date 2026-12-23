@@ -5,14 +5,17 @@
  * can use it without pulling in the core's chunk.
  */
 
+/** What a command is given: its arguments by name, or bytes as they are. */
+export type DesktopArgs = Record<string, unknown> | Uint8Array;
+
 /** What the page needs of the app. */
 export interface DesktopBridge {
-    invoke<T>(command: string, args?: Record<string, unknown>): Promise<T>;
+    invoke<T>(command: string, args?: DesktopArgs): Promise<T>;
     listen<T>(event: string, handler: (payload: T) => void): Promise<() => void>;
 }
 
 interface TauriGlobal {
-    core?: { invoke?: (command: string, args?: Record<string, unknown>) => Promise<unknown> };
+    core?: { invoke?: (command: string, args?: DesktopArgs) => Promise<unknown> };
     event?: { listen?: (event: string, handler: (e: { payload: unknown }) => void) => Promise<() => void> };
 }
 
@@ -23,7 +26,7 @@ export function tauriBridge(): DesktopBridge | null {
     const listen = tauri?.event?.listen;
     if (!invoke || !listen) return null;
     return {
-        invoke: <T>(command: string, args?: Record<string, unknown>) => invoke(command, args) as Promise<T>,
+        invoke: <T>(command: string, args?: DesktopArgs) => invoke(command, args) as Promise<T>,
         listen: <T>(event: string, handler: (payload: T) => void) => listen(event, (e) => handler(e.payload as T)),
     };
 }

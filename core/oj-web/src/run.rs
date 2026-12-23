@@ -538,6 +538,8 @@ impl Stage {
                 // A take is made by an engine, which keeps it beside the
                 // patch: a page records nothing.
                 ("audio.recorder", _) => Target::Silent,
+                // A page has no way to a camera yet, nor to other programs.
+                ("video.in" | "video.out", _) => Target::Silent,
                 ("picture.file", _) => Target::Photo,
                 // Notes the page plays (`note`): the keys of the computer,
                 // and the browser's MIDI devices passed on by the page.

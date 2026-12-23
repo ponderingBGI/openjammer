@@ -11,6 +11,8 @@
 export interface SidePort {
     id: string;
     value: boolean;
+    /** A picture: no dial sets one, so a cable is the only way in. */
+    picture?: boolean;
 }
 
 /** What is shown on one side, and for each other wired port the one its cable goes in at. `ends` are the nodes at the other end of each port's cables. */
@@ -26,6 +28,6 @@ export function restSockets(side: 'in' | 'out', ports: readonly SidePort[], ends
         else places.set(id, to);
     }
     if (places.size) return { shown: new Set(places.keys()), goesIn };
-    const main = ports.find(({ value }) => !value) ?? (side === 'out' ? ports[0] : undefined);
+    const main = ports.find(({ value, picture }) => !value || picture) ?? (side === 'out' ? ports[0] : undefined);
     return { shown: new Set(main ? [main.id] : []), goesIn };
 }

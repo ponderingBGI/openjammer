@@ -24,7 +24,7 @@ import { deviceKey, faceFor, heldDial, keepLearned, loadLibrary, tellHeard, useD
 import { followGamepads } from '../midi/gamepads';
 import { drawnSize, touched, type Sent } from '../midi/learn';
 import { logger } from '../utils/log';
-import { stepBackForCard } from '../utils/stepBack';
+import { stepBackForCards } from '../utils/stepBack';
 import { useCanvasNavigationStore } from '../store/canvasNavigationStore';
 import { useGraphStore } from '../store/graphStore';
 import type { CoreGraphBinding } from './coreGraph';
@@ -166,7 +166,7 @@ export function attachDevices(binding: CoreGraphBinding): () => void {
             log.warn(`${name} could not be put into the patch: ${answer.reasons.join('; ')}`);
             return;
         }
-        if (node && useCanvasNavigationStore.getState().currentViewNodeId === null) stepBackForCard(node);
+        if (node && useCanvasNavigationStore.getState().currentViewNodeId === null) stepBackForCards([node]);
         // The keys that brought it are still down: they sound now.
         if (node) for (const [key, bytes] of held) {
             if (!passes(port)) void session.note(midiLine(node, bytes)!);
@@ -332,7 +332,7 @@ export function attachDevices(binding: CoreGraphBinding): () => void {
             const wider = drawnSize(face).width - drawnSize(was).width;
             if (!wider) continue;
             moveNodes(new Map([[id, { x: at.x - wider, y: at.y }]]), { record: false });
-            if (wider > 0 && splitStoreId(id).holder === useCanvasNavigationStore.getState().currentViewNodeId) requestAnimationFrame(() => stepBackForCard(id));
+            if (wider > 0 && splitStoreId(id).holder === useCanvasNavigationStore.getState().currentViewNodeId) requestAnimationFrame(() => stepBackForCards([id]));
         }
     }));
 

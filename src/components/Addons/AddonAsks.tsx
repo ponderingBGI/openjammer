@@ -52,7 +52,8 @@ function Ask({ ask }: { ask: AddonAsk }) {
             className="addon-ask"
             data-state={ask.state}
             role="group"
-            aria-label={waits ? `${name}: add ${ask.needs.map((addon) => addon.title).join(', ')}?` : says}
+            aria-label={ask.state === 'asking' ? `${name}: add ${ask.needs.map((addon) => addon.title).join(', ')}?` : says}
+            aria-busy={ask.state === 'adding'}
             aria-live="polite"
             onMouseDown={(event) => event.stopPropagation()}
             onKeyDown={(event) => {
@@ -62,7 +63,7 @@ function Ask({ ask }: { ask: AddonAsk }) {
             }}
         >
             <span className="addon-ask__name">{says}</span>
-            {waits && <>
+            {waits && ask.needs.length > 0 && <>
                 <Button ref={first} variant="primary" loading={ask.state === 'adding'} onClick={() => void acceptAsk(ask.id)}>Add</Button>
                 <Button variant="ghost" disabled={ask.state === 'adding'} hint={HINTS.addonAlways} onClick={() => void acceptAsk(ask.id, true)}>Always</Button>
             </>}
