@@ -183,7 +183,7 @@ describe('the looper face on the core', () => {
         expect(screen.queryByRole('slider', { name: /mute/i })).toBeNull();
         expect(screen.getAllByRole('slider').length).toBeGreaterThanOrEqual(3);
         fireEvent.click(screen.getByRole('button', { name: 'loop: fire pause' }));
-        expect(fire).toHaveBeenCalledWith('loop.pause', undefined);
+        expect(fire).toHaveBeenCalledWith('loop.pause');
     });
 });
 

@@ -50,8 +50,22 @@ export function liveFaceOf(kind: Kind | undefined, id: string | undefined): Live
     return id ? LIVE_FACES[id] : undefined;
 }
 
+/**
+ * Inputs that are sockets and no control: what follows the song with no wire,
+ * and what of a transport is for a cable or for who writes the patch. The
+ * transport at the edge of the canvas plays it, moves it and sets its loop.
+ */
+const SOCKETS_ONLY: Readonly<Record<string, ReadonlySet<string>>> = {
+    'ctl.cycle': new Set(['position', 'bpm']),
+    'note.arp': new Set(['position', 'bpm']),
+    'ctl.transport': new Set(['play', 'pause', 'stop', 'seek', 'ramp', 'unit', 'loop_from', 'loop_to', 'autoplay', 'map']),
+};
+
+/** Whether an input has a socket on its card and no control. */
+export const isSocketOnly = (kind: string, port: string): boolean => SOCKETS_ONLY[kind]?.has(port) ?? false;
+
 /** The families of `audio.voice`, by the number its `family` input takes (`kinds/audio.voice/README.md`). */
-export const VOICE_FAMILIES = ['Keys', 'Piano', 'Electric piano', 'Organ', 'Mallet', 'Bell', 'Pluck', 'Bass', 'Strings', 'Brass', 'Reed', 'Flute', 'Lead', 'Pad', 'Percussion', 'World'] as const;
+export const VOICE_FAMILIES = ['Synth keys', 'Piano', 'Electric piano', 'Organ', 'Mallet', 'Bell', 'Pluck', 'Bass', 'Strings', 'Brass', 'Reed', 'Flute', 'Lead', 'Pad', 'Percussion', 'World'] as const;
 
 /** The family an `audio.voice` plays for a `family` value, as the kind reads it: rounded, wrapped round the sixteen. */
 export function voiceFamilyOf(value: number): number {
@@ -76,7 +90,6 @@ const SAMPLER_PORTS = Array.from({ length: 8 }, (_, i) => [`zone${i + 1}`, `root
 /** The inputs a live panel draws a control for, each with its socket. */
 export const PANEL_DIALS: Readonly<Record<string, readonly string[]>> = {
     'audio.sampler': ['level', 'attack', 'decay', 'sustain', 'release'],
-    'audio.filter': ['mode'],
     'video.in': ['from', 'live'],
     'video.out': ['picture', 'name'],
 };
@@ -88,7 +101,7 @@ export const PANEL_DIALS: Readonly<Record<string, readonly string[]>> = {
  * envelope as the old Sampler card drew them, a recorder's start and stop
  * and its gate by its Record button, a looper's mutes by its layers, a
  * sample's crop by the handles on its waveform, a device's map by the cables
- * from its controls, a filter's mode by its curves.
+ * from its controls.
  */
 const PANEL_INPUTS: Readonly<Record<string, ReadonlySet<string>>> = {
     'midi.in': new Set(['device', 'cc', 'map']),
@@ -97,7 +110,6 @@ const PANEL_INPUTS: Readonly<Record<string, ReadonlySet<string>>> = {
     'audio.recorder': new Set(['gate', 'start', 'stop']),
     'audio.looper': new Set(Array.from({ length: LOOPER_LAYERS }, (_, i) => looperMute(i + 1))),
     'audio.sample': new Set(['sample', 'start', 'end']),
-    'audio.filter': new Set(['mode']),
     'video.in': new Set(['from', 'live']),
     'video.out': new Set(['picture', 'name']),
 };
@@ -122,6 +134,12 @@ const PANEL_OUTPUTS: Readonly<Record<string, ReadonlySet<string>>> = {
     'midi.in': new Set(['bend', 'wheel', 'sustain', 'control']),
     'video.in': new Set(['picture', 'said']),
     'video.out': new Set(['seen', 'said']),
+    // The transport of the app shows where the song is.
+    'ctl.transport': new Set(['playing', 'counting', 'position', 'bpm', 'bar_number', 'beat_number']),
+    // Two pictures are there or they are not: that is seen on the canvas.
+    'picture.same': new Set(['valid']),
+    // Its lane shows them.
+    'timeline.track': new Set(['recording', 'gain', 'pan', 'muted']),
 };
 
 /** Whether a kind's live panel shows an output itself. */
@@ -139,9 +157,8 @@ const FOLDED_INPUTS: Readonly<Record<string, ReadonlySet<string>>> = {
     'keys.in': new Set(['channel', 'cc']),
     'midi.in': new Set(['channel', 'name']),
     'audio.click': new Set(['pitch', 'length']),
-    // Position and tempo follow the song with no wire.
-    'ctl.cycle': new Set(['position', 'bpm']),
-    'note.arp': new Set(['gate', 'hold', 'position', 'bpm']),
+    'audio.filter': new Set(['mode']),
+    'note.arp': new Set(['gate', 'hold']),
     'audio.poly': new Set(['bend', 'range', 'sustain']),
     'audio.voice': new Set(['transpose', 'pedal', 'bend', 'range']),
     'audio.string': new Set(['transpose', 'release', 'pedal']),

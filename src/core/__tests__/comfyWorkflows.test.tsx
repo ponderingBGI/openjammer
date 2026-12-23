@@ -114,8 +114,8 @@ describe('the card of a workflow', () => {
         const update = vi.spyOn(useGraphStore.getState(), 'updateNodeData').mockImplementation(() => {});
         await card('node gen comfy.video-stitch');
         act(() => screen.getByRole('button', { name: 'More settings' }).click());
-        const direction = screen.getByRole<HTMLSelectElement>('combobox', { name: 'gen direction' });
-        expect([...direction.options].map((option) => option.value)).toEqual(expect.arrayContaining(['right', 'left', 'up', 'down']));
+        const direction = screen.getByRole('tablist', { name: 'gen direction' });
+        expect([...direction.children].map((word) => word.textContent)).toEqual(['right', 'down', 'left', 'up']);
         const fits = screen.getByRole<HTMLInputElement>('checkbox', { name: 'Match image size' });
         expect(fits.checked).toBe(true);
         act(() => fits.click());
