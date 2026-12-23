@@ -26,6 +26,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vite
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { ArrangementSurface } from '../ArrangementSurface';
+import { rulerHeight } from '../rulerHeight';
 import { useArrangementStore } from '../../../store/arrangementStore';
 import { useEditingContextStore } from '../../../store/editingContextStore';
 import { useHistoryStore } from '../../../store/historyStore';
@@ -53,7 +54,6 @@ afterEach(cleanup);
 const SURFACE_CSS = readFileSync(resolve(process.cwd(), 'src/components/Arrangement/ArrangementSurface.css'), 'utf8');
 const GESTURE_CSS = readFileSync(resolve(process.cwd(), 'src/components/Arrangement/gestureHandles.css'), 'utf8');
 const GHOST_CSS = readFileSync(resolve(process.cwd(), 'src/components/Arrangement/DragGhost.css'), 'utf8');
-const SURFACE_TSX = readFileSync(resolve(process.cwd(), 'src/components/Arrangement/ArrangementSurface.tsx'), 'utf8');
 const ROLL_CSS = readFileSync(resolve(process.cwd(), 'src/components/PianoRoll/PianoRoll.css'), 'utf8');
 
 /** `translate3d(-200px,-64px,0)` → `[-200, -64]`. */
@@ -64,7 +64,8 @@ function translation(element: HTMLElement): [number, number] {
 }
 
 const HEADER_WIDTH = 200;
-const RULER_HEIGHT = 64;
+/** The sketch names its parts, so its ruler has their row too. */
+const RULER_HEIGHT = rulerHeight([{ name: 'Verse', kind: 'section', startTick: 0 }]);
 
 function ruleBody(css: string, selector: string): string {
     const start = css.indexOf(`\n${selector} {`) + 1;
@@ -100,9 +101,9 @@ describe('the field overlay pane is one clipped window onto the field', () => {
     it('clips to the field, and does it by clipping rather than by z-order', () => {
         const body = ruleBody(SURFACE_CSS, '.arrangement-field-overlay');
         expect(body).toContain('overflow: hidden');
-        // Its top edge IS the ruler's bottom edge, from the same two variables
-        // the header grip and the ruler stack use — no third copy of 56 or 64.
-        expect(body).toContain('top: calc(var(--arrangement-sky-height) + var(--arrangement-ruler-height))');
+        // Its top edge IS the ruler's bottom edge, from the one variable the
+        // header grip and the ruler stack use.
+        expect(body).toContain('top: var(--arrangement-ruler-height)');
         // The ghost must stay ABOVE clips (z 2..6) and above the sticky ruler
         // (z 8) and the header column, so a lower z-index is not the answer.
         expect(Number(/z-index:\s*(\d+)/.exec(body)![1])).toBeGreaterThan(Number(/z-index:\s*(\d+)/.exec(ruleBody(SURFACE_CSS, '.arrangement-ruler-shell'))![1]));
@@ -111,10 +112,13 @@ describe('the field overlay pane is one clipped window onto the field', () => {
         expect(ruleBody(GHOST_CSS, '.arrangement-drag-ghost-layer')).not.toContain('overflow: hidden');
     });
 
-    it('keeps the JS sky constant equal to the CSS variable the pane is placed from', () => {
-        const css = Number(/--arrangement-sky-height:\s*(\d+)px;/.exec(SURFACE_CSS)![1]);
-        expect(Number(/const SKY_HEIGHT = (\d+);/.exec(SURFACE_TSX)![1])).toBe(css);
-        expect(Number(/--arrangement-ruler-height:\s*(\d+)px;/.exec(GESTURE_CSS)![1])).toBe(RULER_HEIGHT);
+    it('tells the CSS how high the ruler is, so there is one number', () => {
+        const { container } = mount();
+        const surface = container.querySelector<HTMLElement>('.arrangement-surface')!;
+        expect(surface.style.getPropertyValue('--arrangement-ruler-height')).toBe(`${RULER_HEIGHT}px`);
+        expect(container.querySelector<HTMLElement>('.arrangement-ruler-shell')!.style.height).toBe(`${RULER_HEIGHT}px`);
+        // What stands in the CSS before the surface has said it: a song with no named parts.
+        expect(Number(/--arrangement-ruler-height:\s*(\d+)px;/.exec(GESTURE_CSS)![1])).toBe(rulerHeight([]));
     });
 
     it('is exactly the field viewport: the header edge to the right edge, the ruler to the bottom', () => {
@@ -136,11 +140,11 @@ describe('the field overlay pane is one clipped window onto the field', () => {
             useEditingContextStore.getState().setSnapIndicatorTick(1920);
             useEditingContextStore.getState().setClipDragPreview({ clipId, sourceTrackId: trackId, hoveredTrackId: '', x: 40, y: 300, width: 180, height: 64, copy: false, tick: 960, originTick: 1920, locked: false });
         });
-        // A marquee needs a real drag; everything else is document state.
+        // A marquee needs a real drag, and between two lines of the grid it lights the one it lands on.
         const lane = container.querySelector<HTMLElement>('.arrangement-lane')!;
         lane.getBoundingClientRect = () => ({ x: 200, y: 200, left: 200, top: 200, right: 1280, bottom: 272, width: 1080, height: 72, toJSON: () => ({}) });
         fireEvent.pointerDown(lane, { button: 0, pointerId: 91, clientX: 400, clientY: 230 });
-        fireEvent.pointerMove(window, { pointerId: 91, clientX: 520, clientY: 260 });
+        fireEvent.pointerMove(window, { pointerId: 91, clientX: 524, clientY: 260 });
 
         for (const selector of [
             '.arrangement-playhead',
@@ -156,7 +160,7 @@ describe('the field overlay pane is one clipped window onto the field', () => {
             expect(pane.contains(element!), `${selector} must live inside the clipped pane`).toBe(true);
             expect(scroll.contains(element!), `${selector} must not be back inside the scroller`).toBe(false);
         }
-        fireEvent.pointerUp(window, { pointerId: 91, clientX: 520, clientY: 260 });
+        fireEvent.pointerUp(window, { pointerId: 91, clientX: 524, clientY: 260 });
     });
 
     it('counter-translates by the live scroll, so a scrolled playhead lands OUTSIDE the pane rather than on the headers', () => {
@@ -226,14 +230,6 @@ describe('the playhead line and its cap are written by one scroll-synchronous wr
         const { container, scroll } = mount();
         const origin = container.querySelector<HTMLElement>('.arrangement-field-overlay__origin')!;
         const cap = container.querySelector<HTMLElement>('.arrangement-playhead-cap')!;
-        // The handler must reach both through the one writer. Calling the pane's
-        // own writer from the handler would let the two be separated again.
-        const handlerStart = SURFACE_TSX.indexOf('onScroll={(event) => {');
-        expect(handlerStart, 'the scroll handler must be findable').toBeGreaterThan(0);
-        const handler = SURFACE_TSX.slice(handlerStart, SURFACE_TSX.indexOf('scheduleViewportWrite();', handlerStart));
-        expect(handler).toContain('writeScrollTransforms();');
-        expect(handler).not.toContain('writeOverlayOrigin();');
-
         act(() => { useArrangementStore.setState({ playheadTick: 3840 }); });
         const pxPerTick = useEditingContextStore.getState().viewports.arrangement.pxPerTick;
         for (const scrollLeft of [0, 60, 150, 199, 400, 1500]) {

@@ -48,7 +48,7 @@ const GRAB_TARGETS: Array<[what: string, selector: string]> = [
     ['the ruler stack — scrub, sections, braces and marks', '.arrangement-ruler-viewport'],
     ['the lane-height divider', '.arrangement-lane__resize'],
     ['the header-width divider', '.arrangement-header-resize'],
-    ['the track reorder grip', '.arrangement-track__grab'],
+    ['a track header, which carries its track up and down', '.arrangement-track__header'],
     ['an automation point', '.arrangement-automation__point'],
     ['a mixer fader', '.mixer-strip__fader'],
     ['a mixer pan scrubber', '.mixer-strip__pan'],

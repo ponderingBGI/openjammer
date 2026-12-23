@@ -6,7 +6,7 @@ import { gridTicks, snapTimeline, useEditingContextStore } from '../../store/edi
 import { useArrangementStore } from '../../store/arrangementStore';
 import { useTrackLaneViewStore } from '../../store/trackLaneViewStore';
 import { timebase } from '../../song/time';
-import { autoScrollDelta, autoScrollFrames, type DragAxis } from './dragController';
+import { autoScrollDelta, autoScrollFrames, clipEdgeZone, type DragAxis } from './dragController';
 import { createRafPreview, ownPointerGesture, thresholdAxis } from './pointerGestureLifetime';
 
 interface Gesture {
@@ -24,6 +24,8 @@ interface Gesture {
     active: boolean;
     selectedIds: string[];
     relativeOffset: number;
+    /** The grid's step, in ticks. */
+    step: number;
     candidates: number[];
     scroll: HTMLElement | null;
     frame: number | null;
@@ -39,7 +41,7 @@ interface Gesture {
 export function useClipGesture(clip: ArrangementClip, trackId: string, pxPerTick: number, width: number, height: number, onClickSelect: (event: React.PointerEvent, phase: 'press' | 'release') => void) {
     const gesture = useRef<Gesture | null>(null);
     const mounted = useRef(true);
-    const [dragging, setDragging] = useState(false);
+    const [dragging, setDragging] = useState<'move' | 'trim' | null>(null);
 
     const stopAutoScroll = () => {
         if (gesture.current?.frame != null) cancelAnimationFrame(gesture.current.frame);
@@ -54,7 +56,7 @@ export function useClipGesture(clip: ArrangementClip, trackId: string, pxPerTick
         gesture.current?.cleanup?.();
         const active = gesture.current?.active;
         gesture.current = null;
-        if (mounted.current) setDragging(false);
+        if (mounted.current) setDragging(null);
         useEditingContextStore.getState().setDragActive(false);
         if (useEditingContextStore.getState().activeClipDragIds.length) useEditingContextStore.getState().setActiveClipDragIds([]);
         useEditingContextStore.getState().setClipDragPreview(null);
@@ -84,7 +86,7 @@ export function useClipGesture(clip: ArrangementClip, trackId: string, pxPerTick
             g.active = true;
             g.axis = axis;
             if (g.copy) g.copyTemplates = duplicateClips(arrangement, g.selectedIds, 0, (prefix) => useArrangementStore.getState().mintId(prefix)).verbs.filter((verb): verb is Extract<Verb, { kind: 'addClip' }> => verb.kind === 'addClip');
-            setDragging(true);
+            setDragging(g.edge || g.slip ? 'trim' : 'move');
             useEditingContextStore.getState().setDragActive(true);
             useEditingContextStore.getState().setActiveClipDragIds([...g.selectedIds, ...(g.copyTemplates ?? []).map((verb) => verb.clip.id).filter((id): id is string => id !== undefined)]);
         }
@@ -94,19 +96,29 @@ export function useClipGesture(clip: ArrangementClip, trackId: string, pxPerTick
         const verticalAllowed = !shiftLock || g.axis === 'vertical';
         const hoveredTrackId = verticalAllowed ? (document.elementFromPoint(event.clientX, event.clientY)?.closest('[data-track-id]') as HTMLElement | null)?.dataset.trackId : trackId;
         let rawDelta = horizontalAllowed ? Math.round(dx / pxPerTick) : 0;
-        const grabbedRaw = clip.startTick + rawDelta;
+        // What snaps is what the hand holds: the edge, or the clip by its start.
+        const held = clip.startTick + (g.edge === 'end' ? clip.lengthTick : 0);
+        const grabbedRaw = held + rawDelta;
         const relative = event.altKey && event.shiftKey;
-        const snapInvert = event.ctrlKey || event.metaKey;
+        // What is inside a clip slides by ear: its keys are Ctrl and Shift, so Ctrl says nothing about the grid there.
+        const snapInvert = !g.slip && (event.ctrlKey || event.metaKey);
         const snapRaw = relative ? grabbedRaw - g.relativeOffset : grabbedRaw;
-        const snappedResult = snapTimeline({ rawTick: snapRaw, gridUnitTicks: gridTicks(context.gridUnit, timebase(g.previewBase).ticksPerBeat, timebase(g.previewBase).ticksPerBar, pxPerTick), anchorTicks: g.candidates, pxPerTick, mode: context.snapMode, invert: snapInvert, target: context.snapTarget });
+        const snappedResult = snapTimeline({ rawTick: snapRaw, gridUnitTicks: gridTicks(context.gridUnit, timebase(g.previewBase).ticksPerBeat, timebase(g.previewBase).ticksPerBar, pxPerTick), anchorTicks: g.candidates, pxPerTick, mode: g.slip ? 'off' : context.snapMode, invert: snapInvert, target: context.snapTarget });
         const snapped = snappedResult.tick;
         context.setSnapIndicatorTick(snappedResult.indicatorTick);
-        rawDelta = (relative ? snapped + g.relativeOffset : snapped) - clip.startTick;
+        rawDelta = (relative ? snapped + g.relativeOffset : snapped) - held;
         if (g.slip) {
             useArrangementStore.getState().previewGesture(slipClips(g.previewBase, g.selectedIds, rawDelta).verbs);
         } else if (g.edge) {
-            const at = g.edge === 'start' ? clip.startTick + rawDelta : clip.startTick + clip.lengthTick + rawDelta;
-            useArrangementStore.getState().previewGesture(trimClip(g.previewBase, g.selectedIds, g.edge, at).verbs);
+            const edge = g.edge;
+            const chosen = g.previewBase.tracks.flatMap((track) => track.clips).filter((item) => item.id && g.selectedIds.includes(item.id));
+            useArrangementStore.getState().previewGesture(chosen.flatMap((item) => {
+                // Each by as much as the hand moved, and none to less than a step of the grid.
+                const least = Math.min(item.lengthTick, g.step);
+                const end = item.startTick + item.lengthTick;
+                const at = edge === 'start' ? Math.min(end - least, item.startTick + rawDelta) : Math.max(item.startTick + least, end + rawDelta);
+                return trimClip(g.previewBase, [item.id!], edge, at).verbs;
+            }));
         } else if (g.copy) {
             const primaryIndex = g.previewBase.tracks.findIndex((item) => (item.id ?? item.ref) === trackId);
             const hoveredIndex = g.previewBase.tracks.findIndex((item) => (item.id ?? item.ref) === hoveredTrackId);
@@ -280,9 +292,9 @@ export function useClipGesture(clip: ArrangementClip, trackId: string, pxPerTick
             if (!arrangement || !clip.id) return;
             const selection = useEditingContextStore.getState().viewports.arrangement.selection.clipIds;
             const selectedIds = selection.includes(clip.id) ? selection : [clip.id];
-            const zone = Math.max(0, Math.min(8, width / 2 - 1));
+            const zone = clipEdgeZone(width, event.pointerType);
             const x = event.clientX - event.currentTarget.getBoundingClientRect().left;
-            const edge = x <= zone + 4 ? 'start' : x >= width - zone - 4 ? 'end' : null;
+            const edge = x <= zone ? 'start' : x >= width - zone ? 'end' : null;
             const context = useEditingContextStore.getState();
             const slip = (event.ctrlKey || event.metaKey) && event.shiftKey && !event.altKey;
             if (slip && context.editMode === 'lock') return;
@@ -294,16 +306,17 @@ export function useClipGesture(clip: ArrangementClip, trackId: string, pxPerTick
                 for (const location of arrangement.locations ?? []) candidates.push(location.startTick, ...(location.endTick == null ? [] : [location.endTick]));
                 if (!useArrangementStore.getState().isPlaying) candidates.push(useArrangementStore.getState().playheadTick);
             }
-            const gridNearest = Math.round(clip.startTick / step) * step;
+            const held = clip.startTick + (edge === 'end' && !slip ? clip.lengthTick : 0);
+            const gridNearest = Math.round(held / step) * step;
             const allCandidates = [gridNearest, ...candidates];
-            const nearest = allCandidates.length ? allCandidates.reduce((best, value) => Math.abs(value - clip.startTick) < Math.abs(best - clip.startTick) ? value : best) : clip.startTick;
+            const nearest = allCandidates.reduce((best, value) => Math.abs(value - held) < Math.abs(best - held) ? value : best);
             const scroll = event.currentTarget.closest('.arrangement-scroll') as HTMLElement | null;
             // Alt+drag copies; Alt+Shift is the distinct relative-snap gesture.
             // Keeping those modes exclusive prevents a relative move from
             // silently becoming a duplicate with snapping inverted.
             const copy = event.altKey && !event.shiftKey && !slip;
             const previewFrame = createRafPreview<PointerEvent>(preview);
-            gesture.current = { previewBase: arrangement, pointerId: event.pointerId, startX: event.clientX, startY: event.clientY, lastX: event.clientX, lastY: event.clientY, originalScrollLeft: scroll?.scrollLeft ?? 0, copy, slip, edge: slip ? null : edge, axis: null, active: false, selectedIds, relativeOffset: clip.startTick - nearest, candidates, scroll, frame: null, pointerType: event.pointerType, lastMotionAt: performance.now(), previewFrame, lastEvent: event.nativeEvent };
+            gesture.current = { previewBase: arrangement, pointerId: event.pointerId, startX: event.clientX, startY: event.clientY, lastX: event.clientX, lastY: event.clientY, originalScrollLeft: scroll?.scrollLeft ?? 0, copy, slip, edge: slip ? null : edge, axis: null, active: false, selectedIds, relativeOffset: held - nearest, step, candidates, scroll, frame: null, pointerType: event.pointerType, lastMotionAt: performance.now(), previewFrame, lastEvent: event.nativeEvent };
             useEditingContextStore.setState({ followPlayhead: false });
             const releasePointer = ownPointerGesture(event.pointerId, {
                 move: (nativeEvent) => {

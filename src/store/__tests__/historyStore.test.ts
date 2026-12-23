@@ -100,7 +100,7 @@ describe('W6-P10 document swaps in the command-log', () => {
         // Outside an open gesture this mints its own standalone entry — the
         // documented shape (`setArrangement`'s JSDoc), and what makes this test
         // able to read the recorded verb pair directly.
-        useArrangementStore.getState().setArrangement(seed, { preserveHistory: true });
+        useArrangementStore.getState().setArrangement(seed, { history: 'record' });
         const [entry] = useHistoryStore.getState().entries;
         expect(entry?.verbs).toEqual([{ domain: 'document', verb: { kind: 'setArrangement', arrangement: useArrangementStore.getState().arrangement, transport: OFF } }]);
         expect(entry?.inverse).toEqual([{ domain: 'document', verb: { kind: 'setArrangement', arrangement: null, transport: OFF } }]);
@@ -159,7 +159,7 @@ describe('W6-P10 document swaps in the command-log', () => {
 
         // A preserved swap asked to arrive armed does, and says so in the log.
         useArrangementStore.getState().setArrangement(seed, {
-            preserveHistory: true,
+            history: 'record',
             transport: { loopEnabled: true, loopOn: false },
         });
         expect(useArrangementStore.getState().loopEnabled).toBe(true);

@@ -1,7 +1,7 @@
 /*
- * Where the one transport floats: at the bottom, in the middle, just above the
- * edge of a shut dock. When the dock rises its edge picks the transport up and
- * carries it, into the band on top of the timeline that is kept free for it.
+ * Where the one transport floats: in the middle, just above the dock's edge,
+ * which carries it up and down. Never on the timeline: that starts at its ruler.
+ * With the dock all the way up it comes to rest in the middle of the top bar.
  *
  * The wrapper lets the pointer through; only the pill itself takes it.
  */
@@ -10,7 +10,7 @@
     position: fixed;
     bottom: 0;
     left: 50%;
-    transform: translate(-50%, calc(-1 * max(var(--oj-dock-rise) - 50px, var(--oj-dock-lip) + 14px)));
+    transform: translate(-50%, max(-1 * max(var(--oj-dock-rise), var(--oj-dock-lip)) - 14px, 50% + max(var(--oj-topbar-height) / 2, 50% + 2px) - 100vh));
     z-index: var(--z-panel);
     pointer-events: none;
 }
@@ -28,10 +28,7 @@
  * the pill is the one place a performer looks to ask whether it is running, and
  * a report that lands anywhere else is a report they will not read mid-set.
  * It is a hairline ring 3px off the edge, never a dot: the whole control says
- * it is waiting, and the sentence rides its `title` and accessible description.
- *
- * It rides `::before` because `::after` on this button is already the cold-load
- * attention pulse, and both may briefly be true.
+ * it is waiting, and the sentence rides its hint and accessible description.
  */
 .oj-transport-host[data-transport-fault='true'] .oj-transport__play::before {
     content: '';
@@ -42,13 +39,7 @@
     pointer-events: none;
 }
 
-/*
- * The ONE live announcement of a transport fault on the surfaces the sky band
- * cannot reach (it lives inside the arrangement, which is `inert` and
- * `aria-hidden` whenever the canvas is active). Empty at rest, `polite`, and
- * off-screen: a report must be heard without stealing the moment. The button's
- * own `aria-describedby` carries the same sentence for anyone who lands on it.
- */
+/* The announcement of a transport fault: heard, not seen. */
 .oj-transport-host__reason {
     position: absolute;
     width: 1px;

@@ -1,30 +1,28 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent } from 'react';
+import { useCallback, useEffect, useMemo, useState, type CSSProperties, type DragEvent } from 'react';
 import { HINTS } from '../../hints';
 import type { Arrangement, ArrangementTrack } from '../../song/types';
 import { dropSoundOnTrack, songTakesSounds, useArrangementStore } from '../../store/arrangementStore';
 import { growPitchRange, initialPitchRange, useTrackLaneViewStore } from '../../store/trackLaneViewStore';
+import { shownPhrase, useInk } from '../../song/ink';
+import type { OpenLane } from '../../song/beginSong';
 import { ClipView } from './ClipView';
-import { LaneButton, Hint } from '@openjammer/oj-ui';
+import { EmptyTimeline } from './EmptyTimeline';
+import { InkView } from './InkView';
+import { TrackHeader } from './TrackHeader';
+import { Hint } from '@openjammer/oj-ui';
 import { gridTicks, snapTimeline, useEditingContextStore } from '../../store/editingContextStore';
 import { useUiViewStore } from '../../store/uiViewStore';
 import { PianoRollLane, applyPianoRollQuantize, auditionPianoRollNote, shouldAutoDetectDrums } from '../PianoRoll';
 import { AutomationLaneView, AUTOMATION_LANE_HEIGHT } from './AutomationLaneView';
-import { outputStageRefs } from '../../song/automation';
-import { trackRecordInput, trackRecordKind } from '../../song/recording';
 import { RecordGhost } from './RecordGhost';
-import { useGraphStore } from '../../store/graphStore';
 import { timebase } from '../../song/time';
-import { ownPointerGesture, thresholdAxis } from './pointerGestureLifetime';
-import { registerTimelineLevelWriter } from './timelineSignalLevels';
+import { ownPointerGesture } from './pointerGestureLifetime';
 import { useCoreLive } from '../../core/coreLiveStore';
 import { InstrumentLoader } from '../../audio/instrumentCatalog';
-import { trackTint, trackTintHex, UNSET_SWATCH_HEX } from './trackTint';
-import { trackIsBound } from '../../song/trackBinding';
-import { inWebCore } from '../../core/coreSwitch';
-import { CORE_SONG_LACKS, songId } from '../../core/coreSongNotes';
+import { trackTint } from './trackTint';
 import { BLOB_DRAG_TYPE } from '../../core/nodeKeys';
 
-export function TrackLaneView({ track, arrangement, pxPerTick, visibleStartTick, visibleEndTick, index = 0 }: {
+export function TrackLaneView({ track, arrangement, pxPerTick, visibleStartTick, visibleEndTick, index = 0, blank = false, lane, keys }: {
     track: ArrangementTrack;
     arrangement: Arrangement;
     pxPerTick: number;
@@ -36,6 +34,12 @@ export function TrackLaneView({ track, arrangement, pxPerTick, visibleStartTick,
      * under the eye every time virtualization re-windows.
      */
     index?: number;
+    /** There is no track yet: the lane is of an instrument that is played, or of a song that is not there. */
+    blank?: boolean;
+    /** That instrument. */
+    lane?: OpenLane;
+    /** The keyboard whose playing is kept in this lane. */
+    keys?: string;
 }) {
     const trackId = track.id ?? track.ref;
     const laneHeight = useTrackLaneViewStore((state) => state.laneHeights[trackId] ?? 72);
@@ -63,86 +67,17 @@ export function TrackLaneView({ track, arrangement, pxPerTick, visibleStartTick,
         const source = arrangement.sources?.[clip.sourceId];
         return source?.kind === 'midi' ? source.notes : [];
     }), [arrangement.sources, track.clips]);
-    const min = sourceNotes.reduce((value, note) => Math.min(value, note.pitch), Infinity);
-    const max = sourceNotes.reduce((value, note) => Math.max(value, note.pitch), -Infinity);
+    const phrase = useInk((state) => (keys ? shownPhrase(state, [keys]) : null));
+    const drawn = phrase ? [...sourceNotes, ...phrase.notes] : sourceNotes;
+    const min = drawn.reduce((value, note) => Math.min(value, note.pitch), Infinity);
+    const max = drawn.reduce((value, note) => Math.max(value, note.pitch), -Infinity);
     const range = rememberedRange ? growPitchRange(rememberedRange, min, max) : initialPitchRange(min, max);
     useEffect(() => rememberPitchRange(trackId, range), [rememberPitchRange, trackId, range]);
     const voiceNode = arrangement.graph.nodes.find((node) => node.ref === track.ref);
     const instrument = voiceNode?.data?.instrumentId;
-    /*
-     * What the chip CALLS the voice. A preset song names an instrument
-     * (`instrumentId`), but a node chosen from the browser may not carry one
-     * yet — and falling through to the raw `ref` puts an internal string
-     * ("track-1-voice") where a player expects a name. The node's own display
-     * name is the honest middle: it is the word on the card they picked.
-     */
-    const voiceName = typeof instrument === 'string'
-        ? instrument
-        : voiceNode
-            ? `${voiceNode.ref} (${voiceNode.type})`
-            : track.ref;
-    /*
-     * A track whose `ref` names nothing in the song's graph will be SILENT, and
-     * the only place that was ever said was a console line the player cannot see
-     * — the UI instead showed the raw ref ("track-1") as if it were an
-     * instrument name, and then blamed the audio engine when Play produced
-     * nothing (FH-1 F11). The lane says it itself now, before Play, in the chip
-     * that already knows how to fix it.
-     */
-    const bound = trackIsBound(arrangement, track);
-    // A track is played by the patch's `timeline.track` node of its
-    // id, and what that node is wired to is its instrument: chosen on the canvas.
-    const showTrackNode = () => {
-        useGraphStore.getState().selectNode(songId(trackId));
-        useUiViewStore.getState().setSurface('canvas');
-    };
     const clips = track.clips.filter((clip) => (dragActive && clip.id !== undefined && activeClipDragIds.includes(clip.id)) || (clip.startTick + clip.lengthTick >= visibleStartTick && clip.startTick <= visibleEndTick));
-    const inputLabel = trackRecordInput(arrangement, track);
-    const recordKind = trackRecordKind(arrangement, track);
     const [drumMode, setDrumMode] = useState<boolean | undefined>(undefined);
-    const [renaming, setRenaming] = useState(false);
-    const [nameDraft, setNameDraft] = useState(track.name ?? track.ref);
-    const levelRef = useRef<HTMLSpanElement>(null);
-    /*
-     * The native colour picker is the one control on this surface that cannot be
-     * handed a token — the OS dialog opens on a literal hex. So the lane resolves
-     * its OWN computed `--track-tint` to sRGB once it is mounted, and the picker
-     * opens on the colour the player can see. Before this it opened on the
-     * hard-coded blue AGENTS.md and DESIGN.md both declare retired, for every
-     * track that had no colour of its own -- which is all of them until someone
-     * picks one.
-     */
-    const laneRef = useRef<HTMLDivElement>(null);
-    const [swatchHex, setSwatchHex] = useState(UNSET_SWATCH_HEX);
     const tint = trackTint(track);
-    /*
-     * Resolved LAZILY, at the moment the picker is about to open, rather than
-     * eagerly in an effect.
-     *
-     * The effect version was keyed on `[track, tint]` — neither of which changes
-     * when the THEME does — so switching to dark left the swatch holding the
-     * light theme's hex while the lane painted the dark one. That is the same
-     * class of defect this whole helper exists to fix: a colour asserted once and
-     * then quietly wrong.
-     *
-     * Resolving on `pointerdown`/`focus` fixes it at the root rather than by
-     * adding a theme dependency, because "the value is correct when the dialog
-     * opens" is the actual requirement, and no dependency list can be wrong about
-     * that. It also takes a `getComputedStyle` plus a canvas allocation off every
-     * lane's mount — with 8 tracks on screen that is 8 fewer of each per render
-     * pass, paid only by the one player who actually clicks a swatch.
-     */
-    const resolveSwatch = useCallback(() => {
-        setSwatchHex(trackTintHex(track, laneRef.current));
-    }, [track]);
-    /*
-     * The level bead is the ONE animated element in the field region (spec D14):
-     * "sound is visible" is answered here, at a stationary 3px bar under the
-     * track's name, instead of by repainting every clip at 60fps. It is written
-     * straight onto the DOM — never through React state — so a rolling
-     * transport costs this component zero renders.
-     */
-    useEffect(() => registerTimelineLevelWriter((levels) => { if (levelRef.current) levelRef.current.style.transform = `scaleX(${Math.max(0, Math.min(1, levels.get(track.ref) ?? 0))})`; }), [track.ref]);
     /*
      * Soloed elsewhere: every lane that is NOT the one you are hearing drops to
      * 55%. The eye should be able to answer "what am I listening to" without
@@ -210,48 +145,8 @@ export function TrackLaneView({ track, arrangement, pxPerTick, visibleStartTick,
     const ghostStart = Math.max(recordStartTick ?? 0, punch?.startTick ?? 0);
     const ghostEnd = punch?.endTick ?? Number.POSITIVE_INFINITY;
     return (
-        <div className={`arrangement-track${visibleAutomation ? ' has-automation' : ''}${selectedTrackIds.includes(trackId) ? ' is-selected' : ''}${expandedClipId ? ' has-lane-menu' : ''}${dropTargetId === trackId ? (dropLocked ? ' is-drop-invalid' : ' is-drop-target') : soundOver ? ' is-drop-target' : ''}${index % 2 === 1 ? ' is-odd' : ''}${dimmed ? ' is-dimmed' : ''}`} data-track-id={trackId} role="listitem" aria-label={track.name ?? track.ref} style={{ height: laneHeight + (visibleAutomation ? AUTOMATION_LANE_HEIGHT : 0), gridTemplateRows: visibleAutomation ? `${laneHeight}px ${AUTOMATION_LANE_HEIGHT}px` : `${laneHeight}px`, '--track-tint': tint } as CSSProperties} ref={laneRef}>
-            <div className="arrangement-track__header" onPointerDown={(event) => { const context = useEditingContextStore.getState(); const current = context.viewports.arrangement.selection.trackIds; if (event.ctrlKey || event.metaKey) context.setSelection('arrangement', { trackIds: current.includes(trackId) ? current.filter((id) => id !== trackId) : [...current, trackId] }); else if (event.shiftKey) { const indices = current.map((id) => arrangement.tracks.findIndex((item) => (item.id ?? item.ref) === id)).filter((index) => index >= 0); const here = arrangement.tracks.findIndex((item) => (item.id ?? item.ref) === trackId); const anchor = indices.at(-1) ?? here; context.setSelection('arrangement', { trackIds: arrangement.tracks.slice(Math.min(anchor, here), Math.max(anchor, here) + 1).map((item) => item.id ?? item.ref) }); } else context.setSelection('arrangement', { trackIds: [trackId] }); }}>
-                <span className="arrangement-track__stripe" aria-hidden="true" />
-                <div className="arrangement-track__top"><button className="arrangement-track__grab" type="button" aria-label={`Reorder ${track.name ?? track.ref}`} onPointerDown={(event) => { if (event.button !== 0) return; event.stopPropagation(); const startY = event.clientY; let active = false; let targetIndex = arrangement.tracks.findIndex((item) => (item.id ?? item.ref) === trackId); const cleanup = ownPointerGesture(event.pointerId, { move(move) { if (!active) active = thresholdAxis(0, move.clientY - startY, move.pointerType, false) !== null; if (!active) return; const target = document.elementFromPoint(move.clientX, move.clientY)?.closest<HTMLElement>('[data-track-id]')?.dataset.trackId; const index = arrangement.tracks.findIndex((item) => (item.id ?? item.ref) === target); if (index >= 0) targetIndex = index; }, commit() { cleanup(); if (active) useArrangementStore.getState().apply({ kind: 'moveTrack', trackId, index: targetIndex }); }, abort() { cleanup(); } }); try { event.currentTarget.setPointerCapture(event.pointerId); } catch { /* Window listeners own completion. */ } }}>⠿</button>{renaming ? <input className="arrangement-track__rename" aria-label={`Rename ${track.name ?? track.ref}`} autoFocus value={nameDraft} onChange={(event) => setNameDraft(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter') { const name = nameDraft.trim() || track.ref; if (name !== (track.name ?? track.ref)) useArrangementStore.getState().apply({ kind: 'setTrackName', trackId, name }); setRenaming(false); } else if (event.key === 'Escape') { setNameDraft(track.name ?? track.ref); setRenaming(false); } }} onBlur={() => { const name = nameDraft.trim() || track.ref; if (name !== (track.name ?? track.ref)) useArrangementStore.getState().apply({ kind: 'setTrackName', trackId, name }); setRenaming(false); }} /> : <span className="arrangement-track__name" onDoubleClick={() => { setNameDraft(track.name ?? track.ref); setRenaming(true); }}>{track.name ?? track.ref}</span>}<span className="arrangement-track__swatch"><input type="color" aria-label={`Colour for ${track.name ?? track.ref}`} value={swatchHex} onPointerDown={resolveSwatch} onFocus={resolveSwatch} onChange={(event) => useArrangementStore.getState().apply({ kind: 'setTrackColor', trackId, color: event.target.value })} /></span></div>
-                <span ref={levelRef} className="arrangement-track__level-bead" aria-hidden="true" />
-                <div className={`arrangement-track__controls${bound ? '' : ' is-unbound'}`}>
-                    {/*
-                     * Mute, Solo and Automation act on a VOICE. An unbound track
-                     * has none, so all three would be controls for nothing — and
-                     * hiding them is what gives the sentence that says so the
-                     * width to be a sentence. Arm stays: the empty state's
-                     * "Record something" arms a track before it has an
-                     * instrument, and taking that away would break the one path
-                     * that gets a beginner to a clip.
-                     */}
-                    {bound && <LaneButton tone="mute" aria-label={`Mute ${track.name ?? track.ref}`} aria-pressed={track.mute === true} onClick={() => useArrangementStore.getState().apply({ kind: 'setTrackMute', trackId, mute: !track.mute })}>M</LaneButton>}
-                    {bound && <LaneButton tone="solo" aria-label={`Solo ${track.name ?? track.ref}`} aria-pressed={track.solo === true} onClick={() => useArrangementStore.getState().apply({ kind: 'setTrackSolo', trackId, solo: !track.solo })}>S</LaneButton>}
-                    {/* A page hears no input: a track that records sound has no arm there, only a Disarm while it is armed (a project armed elsewhere). */}
-                    {!(recordKind === 'audio' && inWebCore() && !armed) && <Hint hint={`${recordKind === 'audio' ? 'Audio input' : 'MIDI input'}: ${inputLabel}`}><LaneButton className={`arrangement-arm${isRecording && armed ? ' is-recording' : ''}`} aria-label={`${armed ? 'Disarm' : 'Arm'} ${track.name ?? track.ref} for ${recordKind === 'audio' ? 'audio' : 'MIDI'} recording`} aria-pressed={armed} onClick={() => useArrangementStore.getState().armTrack(trackId, !armed)}><span aria-hidden="true">●</span></LaneButton></Hint>}
-                    {bound && <LaneButton aria-label={`${visibleAutomation ? 'Hide' : 'Show'} automation for ${track.name ?? track.ref}`} aria-pressed={Boolean(visibleAutomation)} onClick={() => {
-                        const view = useTrackLaneViewStore.getState();
-                        if (visibleAutomation) return view.showAutomationLane(trackId, null);
-                        const existing = track.automation?.[0];
-                        if (existing?.id) return view.showAutomationLane(trackId, existing.id);
-                        const store = useArrangementStore.getState();
-                        const laneId = store.mintId('lane');
-                        store.apply({ kind: 'addAutomationLane', trackId, index: 0, lane: { id: laneId, ref: outputStageRefs(track).gain, param: 0, points: [] } });
-                        view.showAutomationLane(trackId, laneId);
-                    }}>A</LaneButton>}
-                    <Hint hint={bound ? `${voiceName} · ${inputLabel}` : 'This track has no instrument yet, so it makes no sound. Choose one and it plays.'}><span className={`arrangement-instrument-chip${bound ? '' : ' is-unbound'}`}>
-                    <button className="arrangement-instrument-chip__name" type="button" aria-label={bound ? undefined : `No instrument yet on ${track.name ?? track.ref} — choose one`} onClick={(event) => {
-                        event.stopPropagation();
-                        // Unbound: the name is not a name, it is the missing
-                        // choice — so it opens the picker rather than jumping to
-                        // a canvas node that does not exist.
-                        if (!bound) return showTrackNode();
-                        useGraphStore.getState().selectNode(track.ref);
-                        useUiViewStore.getState().setSurface('canvas');
-                    }}>{bound ? voiceName : 'No instrument yet'}</button>
-                    <Hint hint={CORE_SONG_LACKS.instrument}><button className="arrangement-instrument-chip__swap" type="button" aria-label={`Choose instrument for ${track.name ?? track.ref} on the canvas`} onClick={(event) => { event.stopPropagation(); showTrackNode(); }}>⌄</button></Hint>
-                    </span></Hint>
-                </div>
+        <div className={`arrangement-track${visibleAutomation ? ' has-automation' : ''}${selectedTrackIds.includes(trackId) ? ' is-selected' : ''}${expandedClipId ? ' has-lane-menu' : ''}${dropTargetId === trackId ? (dropLocked ? ' is-drop-invalid' : ' is-drop-target') : soundOver ? ' is-drop-target' : ''}${index % 2 === 1 ? ' is-odd' : ''}${dimmed ? ' is-dimmed' : ''}`} data-track-id={trackId} role="listitem" aria-label={track.name ?? track.ref} style={{ height: laneHeight + (visibleAutomation ? AUTOMATION_LANE_HEIGHT : 0), gridTemplateRows: visibleAutomation ? `${laneHeight}px ${AUTOMATION_LANE_HEIGHT}px` : `${laneHeight}px`, '--track-tint': tint } as CSSProperties}>
+            <TrackHeader track={track} arrangement={arrangement} laneHeight={laneHeight} automationLaneId={visibleAutomation?.id} blank={blank}>
                 {expandedClipId && <div className="arrangement-track__lane-menu">
                     {/*
                      * The roll resolves `undefined` to auto-detection, so the menu has
@@ -268,7 +163,7 @@ export function TrackLaneView({ track, arrangement, pxPerTick, visibleStartTick,
                     }}>Step</button>
                     <button className="arrangement-lane-menu__close" type="button" aria-label="Close piano roll" onClick={() => useTrackLaneViewStore.getState().closePianoRoll(trackId)}>⌃</button>
                 </div>}
-            </div>
+            </TrackHeader>
             <div className={`arrangement-lane${track.mute ? ' is-muted' : ''}${expandedClipId ? ' has-piano-roll' : ''}`} style={{ height: laneHeight }} role="list" onPointerEnter={() => useEditingContextStore.setState({ enteredTrackId: trackId })} onDragOver={(event) => { if (!takesSound(event)) return; event.preventDefault(); event.dataTransfer.dropEffect = 'copy'; if (!soundOver) setSoundOver(true); }} onDragLeave={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setSoundOver(false); }} onDrop={dropSound}>
                 {expandedClipId ? <PianoRollLane trackId={trackId} clipId={expandedClipId} pxPerTick={pxPerTick} leftTick={visibleStartTick} height={220} drumMode={drumMode} onDrumModeChange={setDrumMode} onClose={closeInlineRoll} onOpenSurface={() => {
                     const arrangementViewport = useEditingContextStore.getState().viewports.arrangement;
@@ -299,6 +194,8 @@ export function TrackLaneView({ track, arrangement, pxPerTick, visibleStartTick,
                         if (phase === 'release') context.commitSelectionOp('arrangement');
                     }} /> : null;
                 })}
+                {blank && <EmptyTimeline lane={lane} pxPerTick={pxPerTick} ticksPerBar={timebase(arrangement).ticksPerBar} />}
+                {phrase && !expandedClipId && <InkView key={phrase.id} phrase={phrase} on={blank ? lane! : trackId} track={track} pxPerTick={pxPerTick} ticksPerBar={timebase(arrangement).ticksPerBar} laneHeight={laneHeight} range={range} />}
                 {!expandedClipId && isRecording && armed && binding && recordStartTick !== null && <RecordGhost node={binding.node} startTick={ghostStart} endTick={ghostEnd} pxPerTick={pxPerTick} laneHeight={laneHeight} notes={ghostNotes} pitchRange={range} />}
             </div>
             {visibleAutomation && <AutomationLaneView arrangement={arrangement} track={track} lane={visibleAutomation} pxPerTick={pxPerTick} />}

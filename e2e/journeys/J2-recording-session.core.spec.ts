@@ -37,7 +37,7 @@ async function seekToBar(page: Page, target: number): Promise<void> {
     const x = clipBox.x + ((target - 1) * ticksPerBar + ticksPerBar / 8 - placed.startTick) * pxPerTick;
     expect(x, 'the bar is on screen').toBeLessThan(rulerBox.x + rulerBox.width);
     // The bars row: the brace row above it belongs to the loop's range (see J3).
-    await ruler.click({ position: { x: x - rulerBox.x, y: 50 } });
+    await ruler.click({ position: { x: x - rulerBox.x, y: rulerBox.height - 4 } });
 }
 
 test('@journey J2 Recording Session on the core — count-in, punch, loop takes, newest take, undo', async ({ page }) => {
@@ -71,7 +71,10 @@ test('@journey J2 Recording Session on the core — count-in, punch, loop takes,
     await metronome.click();
     await expect(metronome).toHaveAttribute('aria-pressed', 'true');
 
-    await page.getByRole('button', { name: 'Punch', exact: true }).click();
+    // A press on the punch range on the ruler turns it on and off.
+    const punch = page.locator('.arrangement-punch-brace');
+    await punch.click();
+    await expect(punch).toHaveClass(/is-on/);
 
     // Punch: the fixture punches bars 3 to 4. The chord is played inside it.
     const originalCount = await page.locator('.arrangement-clip').count();
@@ -90,7 +93,7 @@ test('@journey J2 Recording Session on the core — count-in, punch, loop takes,
      * time it wraps the pass ends and the next begins. A different phrase is
      * played in each pass, so each pass must come back as its own take.
      */
-    await page.getByRole('button', { name: 'Punch', exact: true }).click();
+    await punch.click();
     await transport.getByRole('button', { name: 'Loop', exact: true }).click();
     await seekToBar(page, LOOP_FIRST_BAR);
     await expect.poll(() => bar(page)).toBe(LOOP_FIRST_BAR);

@@ -21,7 +21,8 @@ import { useMIDIStore } from '../../store/midiStore';
 import { useCoreRuntime } from '../../core/coreRuntime';
 import { inWebCore } from '../../core/coreSwitch';
 import { useCoreValue } from '../../core/useCoreValue';
-import { entryLabel, isMiniLab, mapWith, MAPPED_OUTPUTS, MINILAB3_MAP, nameMatches, readMap, type MappedOutput } from '../../core/coreControllers';
+import { entryLabel, isMiniLab, mapWith, MAPPED_OUTPUTS, MINILAB3_MAP, readMap, type MappedOutput } from '../../core/coreControllers';
+import { inputNamed } from '../../core/coreMidiDevices';
 import { quoteText } from '../../core/protocol';
 import './CoreControllerPanel.css';
 
@@ -111,7 +112,7 @@ export function ControllerPanel({ node }: { node: GraphNode }) {
     const names = useMemo(() => [...inputs.values()].map((input) => input.name), [inputs]);
     // A number is the engine's own: an input before it that could not be opened is not listed here, and keeps its number.
     const numbered = device > 0 ? [...inputs.values()].find((input) => input.number === device)?.name : undefined;
-    const heard = name ? names.find((n) => n.toLowerCase() === name.trim().toLowerCase()) ?? names.find((n) => nameMatches(name, n)) : numbered;
+    const heard = name ? inputNamed(inputs.values(), name)?.name : numbered;
     const plugged = name || device > 0 ? Boolean(heard) : names.length > 0;
     const what = name ? name : device > 0 ? `Input ${device}` : 'Every device';
     const state = plugged ? (heard && heard !== name ? `hears ${heard}` : 'plugged in') : name || device > 0 ? 'not plugged in' : 'no device plugged in';

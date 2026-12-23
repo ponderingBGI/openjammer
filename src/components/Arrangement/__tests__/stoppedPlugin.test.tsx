@@ -5,7 +5,7 @@ import type { CorePlugin } from '../../../core/coreLive';
 import { useCoreLive } from '../../../core/coreLiveStore';
 import type { Arrangement } from '../../../song/types';
 import { useArrangementStore } from '../../../store/arrangementStore';
-import { SkyBand } from '../SkyBand';
+import { TimelineNotices } from '../TimelineNotices';
 import { TrackLaneView } from '../TrackLaneView';
 
 beforeAll(() => {
@@ -29,11 +29,11 @@ const song: Arrangement = {
     tracks: [{ id: 'track-1', name: 'Track 1', ref: 'synth', clips: [{ id: 'clip-1', sourceId: 'notes', startTick: 0, lengthTick: 960 }] }],
 };
 
-it('counts the stopped plugins above the ruler, and no others', () => {
+it('counts the stopped plugins over the field, and no others', () => {
     useArrangementStore.getState().setArrangement(song);
     useCoreLive.setState({ plugins: { synth: plugin('synth', 'running'), verb: plugin('verb', 'held') } });
-    const { container } = render(<SkyBand fieldWidth={800} />);
-    const said = () => container.querySelector('.arrangement-sky__alert .oj-chip__label')?.textContent;
+    const { container } = render(<TimelineNotices />);
+    const said = () => container.querySelector('.arrangement-notices__chip .oj-chip__label')?.textContent;
     expect(said()).toBeUndefined();
     act(() => useCoreLive.setState({ plugins: { synth: plugin('synth', 'stopped') } }));
     expect(said()).toBe('1 plugin stopped');

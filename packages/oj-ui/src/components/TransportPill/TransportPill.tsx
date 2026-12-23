@@ -5,7 +5,6 @@ import {
     useState,
     type HTMLAttributes,
     type PointerEvent as ReactPointerEvent,
-    type ReactNode,
     type RefObject,
 } from 'react';
 import { Input } from '../Input/Input';
@@ -75,25 +74,6 @@ export interface TransportPillProps extends Omit<HTMLAttributes<HTMLDivElement>,
     playLabel?: string;
     /** Verb when rolling. Default "Stop". */
     stopLabel?: string;
-    /**
-     * Spec §7's SECOND Stop is armed: the transport is stopped away from where
-     * playback last started, so the next press of this button rewinds there
-     * rather than playing. The glyph and the name follow, because a play
-     * triangle that does not play is the second-worst lie this component can
-     * tell (the worst is a stop square over a rolling transport). Ignored while
-     * `playing`.
-     */
-    returnArmed?: boolean;
-    /** Accessible name for the armed second Stop. Default "Return to where playback started". */
-    returnLabel?: string;
-    /**
-     * Cold-load attention pulse. TRUE only in the browser tier, only before the
-     * first user gesture of the session, and never while rolling — a pulsing
-     * button on stage is noise. The pill enforces the last of those itself.
-     */
-    pulse?: boolean;
-    /** Return-to-start (`Home`). Omit to hide the zone. */
-    onReturnToStart?: () => void;
     record?: TransportRecord;
     position?: TransportPosition;
     /**
@@ -109,8 +89,6 @@ export interface TransportPillProps extends Omit<HTMLAttributes<HTMLDivElement>,
     tempo?: TransportTempo;
     loop?: TransportLoop;
     metronome?: TransportMetronome;
-    /** The live meter — pass `<Meter ref={…} />`; the pill never drives it. */
-    meter?: ReactNode;
     /** The key that plays, e.g. `space`, shown in Play's hover hint. Omit when it is not bound. */
     hint?: string;
     /**
@@ -133,27 +111,6 @@ const PlayGlyph = () => (
 const StopGlyph = () => (
     <svg viewBox="0 0 14 14" width="12" height="12" aria-hidden="true" focusable="false">
         <rect x="1.5" y="1.5" width="11" height="11" rx="2" fill="currentColor" />
-    </svg>
-);
-
-/**
- * Spec §7's SECOND Stop: go back to where playback last started. Deliberately
- * NOT the `ReturnGlyph` below — that one sits two controls away and means "to
- * bar 1", and two identical arrows 40px apart meaning different ticks is exactly
- * the kind of thing a hand learns wrong once and then trusts. Filled bar +
- * filled triangle is the universal rewind mark; the neighbour stays a hairline.
- */
-const RewindGlyph = () => (
-    <svg viewBox="0 0 14 14" width="13" height="13" aria-hidden="true" focusable="false">
-        <path d="M12.4 1.8 4.4 7l8 5.2Z" fill="currentColor" stroke="currentColor" strokeWidth="1.7" strokeLinejoin="round" />
-        <rect x="1.3" y="1.6" width="2.2" height="10.8" rx="1.1" fill="currentColor" />
-    </svg>
-);
-
-const ReturnGlyph = () => (
-    <svg viewBox="0 0 16 12" width="15" height="12" aria-hidden="true" focusable="false">
-        <path d="M14.5 1.6 6.2 6l8.3 4.4" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
-        <path d="M2.4 1v10" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
     </svg>
 );
 
@@ -279,8 +236,7 @@ function TempoZone({ tempo, words }: { tempo: TransportTempo; words: HintEntry }
                     else if (e.key === 'ArrowDown' || e.key === 'ArrowLeft') { e.preventDefault(); tempo.onCommit(clamp(tempo.value - step)); }
                 }}
             >
-                <b className="oj-transport__tempo-value">{Math.round(shown)}</b>
-                <small className="oj-transport__tempo-unit">BPM</small>
+                {Math.round(shown)}
             </span>
         </Hint>
     );
@@ -401,7 +357,14 @@ function MetronomeZone({ metronome, words }: { metronome: TransportMetronome; wo
                 </button>
             </Hint>
             {menuOpen && (
-                <span className="oj-transport__popover" role="menu" id={menuId} aria-label="Count-in">
+                <span
+                    // Up from the pill, unless the window's edge is there.
+                    ref={(menu) => { if (menu && menu.getBoundingClientRect().top < 0) menu.classList.add('is-below'); }}
+                    className="oj-transport__popover"
+                    role="menu"
+                    id={menuId}
+                    aria-label="Count-in"
+                >
                     {([0, 1, 2] as const).map((bars) => (
                         <button
                             key={bars}
@@ -421,35 +384,25 @@ function MetronomeZone({ metronome, words }: { metronome: TransportMetronome; wo
 }
 
 /**
- * The ONE transport in OpenJammer — a floating pill, top-centre, identical on the
- * canvas, the arrangement and the piano roll, so a performer's hand learns a
- * single place for *is it running and where am I*.
+ * The ONE transport in OpenJammer: a floating pill in the middle, the same above
+ * the canvas and the timeline, so a hand learns a single place for *is it
+ * running and where am I*.
  *
- * Purely presentational: every zone is driven by props and the pill owns no
- * engine state. Zones it is not given simply do not render, which is how the
- * same component serves a bare canvas (play + meter) and a full song (record,
- * position, tempo, loop, click). A zone is never shown dead without a reason —
- * `disabledReason` is a tooltip, and the honest answer beats a shrug.
- *
- * Undo/redo deliberately live in the topbar, not here: the pill carries only what
- * is true on every surface and is about TIME.
+ * Purely presentational: every part is driven by props and the pill owns no
+ * engine state. A part it is not given is not there, and whatever is left sits
+ * dead centre: a round button has the same room on every side.
  */
 export function TransportPill({
     playing,
     onPlayToggle,
     playLabel = 'Play',
     stopLabel = 'Stop',
-    returnArmed = false,
-    returnLabel = 'Return to where playback started',
-    pulse = false,
-    onReturnToStart,
     record,
     position,
     positionRef,
     tempo,
     loop,
     metronome,
-    meter,
     hint,
     hints,
     faultReason,
@@ -457,111 +410,70 @@ export function TransportPill({
     ...rest
 }: TransportPillProps) {
     const faultId = useId();
-    // The pulse exists to say "the browser has not let sound through yet".
-    // While the transport rolls it would be a lie, so it is suppressed here as
-    // well as at the call site — belt and braces on a stage.
-    const attn = pulse && !playing && !record?.recording;
-    // Three states, one button, and the glyph names the one you are in:
-    // rolling → Stop, second-Stop armed → Return, otherwise → Play.
-    const rewind = !playing && returnArmed;
-    const transportName = playing ? stopLabel : rewind ? returnLabel : playLabel;
+    const transportName = playing ? stopLabel : playLabel;
     const words: TransportHints = { ...TRANSPORT_HINTS, ...hints };
-
-    const hasTime = Boolean(position || tempo);
-    const hasState = Boolean(loop || metronome);
-    const hasSignal = Boolean(meter);
 
     return (
         <div className={['oj-transport', className].filter(Boolean).join(' ')} role="group" aria-label="Transport" {...rest}>
-            <div className="oj-transport__zone oj-transport__zone--transport">
-                {/* A fault is said in the bubble too: it is the warning the dot stands for. */}
-                {onPlayToggle && <Hint
-                    {...words.play}
-                    hint={faultReason ? `${transportName}: ${faultReason}` : transportName}
-                    keys={hint}
-                    explain={faultReason ?? (rewind ? undefined : words.play.explain)}
-                    describe={!faultReason}
+            {/* A fault is said in the bubble too: it is the warning the ring stands for. */}
+            {onPlayToggle && <Hint
+                {...words.play}
+                hint={faultReason ? `${transportName}: ${faultReason}` : transportName}
+                keys={hint}
+                explain={faultReason ?? words.play.explain}
+                describe={!faultReason}
+            >
+                <button
+                    type="button"
+                    className={`oj-transport__play${playing ? ' is-playing' : ''}`}
+                    aria-label={transportName}
+                    aria-describedby={faultReason ? faultId : undefined}
+                    onClick={onPlayToggle}
                 >
+                    {playing ? <StopGlyph /> : <PlayGlyph />}
+                </button>
+            </Hint>}
+            {onPlayToggle && faultReason && (
+                <span id={faultId} className="oj-transport__fault-reason">
+                    {faultReason}
+                </span>
+            )}
+
+            {record && (
+                <Hint {...(record.disabled ? { hint: record.disabledReason ?? 'Recording is unavailable' } : { ...words.record, hint: record.recording ? 'Stop recording' : words.record.hint })}>
                     <button
                         type="button"
-                        className={`oj-transport__play${playing ? ' is-playing' : ''}${rewind ? ' is-return-armed' : ''}${attn ? ' is-attn' : ''}`}
-                        aria-label={transportName}
-                        aria-describedby={faultReason ? faultId : undefined}
-                        onClick={onPlayToggle}
+                        className={[
+                            'oj-transport__record',
+                            record.recording && 'is-recording',
+                            record.outsidePunch && !record.recording && 'is-outside-punch',
+                        ].filter(Boolean).join(' ')}
+                        aria-pressed={record.recording}
+                        disabled={record.disabled}
+                        aria-label={record.recording ? 'Stop recording' : 'Record'}
+                        onClick={record.onToggle}
                     >
-                        {playing ? <StopGlyph /> : rewind ? <RewindGlyph /> : <PlayGlyph />}
+                        <span className="oj-transport__record-dot" aria-hidden="true" />
                     </button>
-                </Hint>}
-                {onPlayToggle && faultReason && (
-                    <span id={faultId} className="oj-transport__fault-reason">
-                        {faultReason}
-                    </span>
-                )}
-
-                {record && (
-                    <Hint {...(record.disabled ? { hint: record.disabledReason ?? 'Recording is unavailable' } : { ...words.record, hint: record.recording ? 'Stop recording' : words.record.hint })}>
-                        <button
-                            type="button"
-                            className={[
-                                'oj-transport__record',
-                                record.recording && 'is-recording',
-                                record.outsidePunch && !record.recording && 'is-outside-punch',
-                            ].filter(Boolean).join(' ')}
-                            aria-pressed={record.recording}
-                            disabled={record.disabled}
-                            aria-label={record.recording ? 'Stop recording' : 'Record'}
-                            onClick={record.onToggle}
-                        >
-                            <span className="oj-transport__record-dot" aria-hidden="true" />
-                        </button>
-                    </Hint>
-                )}
-
-                {onReturnToStart && (
-                    <Hint {...words.returnToStart}>
-                        <button
-                            type="button"
-                            className="oj-transport__btn oj-transport__return"
-                            aria-label="Return to start"
-                            onClick={onReturnToStart}
-                        >
-                            <ReturnGlyph />
-                        </button>
-                    </Hint>
-                )}
-            </div>
-
-            {hasTime && (
-                <div className="oj-transport__zone oj-transport__zone--time">
-                    {position && <PositionZone position={position} elementRef={positionRef} words={words.position} />}
-                    {tempo && <TempoZone tempo={tempo} words={words.tempo} />}
-                </div>
+                </Hint>
             )}
 
-            {hasState && (
-                <div className="oj-transport__zone oj-transport__zone--state">
-                    {loop && (
-                        <Hint {...words.loop}>
-                            <button
-                                type="button"
-                                className={`oj-transport__btn${loop.on ? ' is-on' : ''}`}
-                                aria-pressed={loop.on}
-                                aria-label="Loop"
-                                onClick={loop.onToggle}
-                            >
-                                <LoopGlyph />
-                            </button>
-                        </Hint>
-                    )}
-                    {metronome && <MetronomeZone metronome={metronome} words={words.click} />}
-                </div>
+            {position && <PositionZone position={position} elementRef={positionRef} words={words.position} />}
+            {loop && (
+                <Hint {...words.loop}>
+                    <button
+                        type="button"
+                        className={`oj-transport__btn${loop.on ? ' is-on' : ''}`}
+                        aria-pressed={loop.on}
+                        aria-label="Loop"
+                        onClick={loop.onToggle}
+                    >
+                        <LoopGlyph />
+                    </button>
+                </Hint>
             )}
-
-            {hasSignal && (
-                <div className="oj-transport__zone oj-transport__zone--signal">
-                    {meter}
-                </div>
-            )}
+            {metronome && <MetronomeZone metronome={metronome} words={words.click} />}
+            {tempo && <TempoZone tempo={tempo} words={words.tempo} />}
         </div>
     );
 }

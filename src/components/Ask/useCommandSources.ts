@@ -7,8 +7,8 @@
  *
  * 1. App actions — trivial global toggles dispatched as the same window
  *    CustomEvents the toolbar/menus already listen for (settings, help). These
- *    stay palette-ONLY (`surfaces: ['palette']`): the curated right-click menu
- *    is for new users and need not surface app chrome.
+ *    are found by name only (`surfaces: ['palette']`): what is offered before a
+ *    word is typed is what can be added.
  *
  * The node-add actions are the engine's kinds (`core/kindActions.ts`),
  * registered through the same `commandRegistry` singleton.
@@ -29,7 +29,7 @@ import { openAsk } from "./openAsk";
  *
  * Left as legacy zero-arg {@link Command}s on purpose: normalisation maps them to
  * `surfaces: ['palette']`, so they appear ONLY in the Ctrl+K palette (the strict
- * SUPERSET) and never clutter the curated right-click menu.
+ * SUPERSET) and never clutter what is offered where a hand points.
  */
 function buildAppCommands(): Array<Command | Action> {
   return [
