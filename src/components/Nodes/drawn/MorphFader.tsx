@@ -111,7 +111,8 @@ export function MorphFader({ node }: { node: GraphNode }) {
         holdDial(node.id, 'at');
         if (at.driven) return;
         event.currentTarget.setPointerCapture?.(event.pointerId);
-        event.currentTarget.focus({ preventScroll: true });
+        // For its arrow keys. A hand needs no ring to know where it is.
+        event.currentTarget.focus({ preventScroll: true, focusVisible: false } as FocusOptions);
         const [x] = place(event);
         // Taken by its handle it stays under the hand; anywhere else it comes there.
         const off = xOf(at.value) - x;

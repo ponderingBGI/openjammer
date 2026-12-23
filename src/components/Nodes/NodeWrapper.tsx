@@ -48,14 +48,13 @@ import { CORE_DRIVEN_KEY, CORE_KIND_KEY, CORE_PLUGIN_PREFIX, corePortName } from
 import { outputShownAtRest } from '../../core/shownOutputs';
 import { isMappedOutput, outputsOf } from '../../midi/controls';
 import { useFace } from '../../midi/deviceStore';
-import { refWords } from '../../core/portWords';
+import { portWords, refWords } from '../../core/portWords';
 import { panelShows } from '../../core/liveFaces';
 import { restSockets } from '../../core/restSockets';
 import { useCoreRuntime } from '../../core/coreRuntime';
 import { coreParts } from '../../core/coreParts';
 import { useCoreWritten } from '../../core/coreWritten';
 import { inputShown } from '../../core/shownInputs';
-import { portWords } from '../../core/portWords';
 import { isMorphPlace, MORPH_KIND, placeOfCable } from '../../core/morph';
 import { SocketContext } from './sockets';
 import { generatorOf, JOB_OUTPUTS } from '../../core/corePictures';
@@ -509,9 +508,9 @@ export const NodeWrapper = memo(function NodeWrapper({ node }: NodeWrapperProps)
     const freeOutput = coreKind?.id === MORPH_KIND ? node.ports.find((port) => isMorphPlace(MORPH_KIND, port.id) && port.direction === 'output' && !hasConnection(port.id))?.id : undefined;
     const outputOnFace = (portId: string) => (isMorphPlace(coreKind?.id, portId) ? wireFromInput && portId === freeOutput : wireFromInput) || hasConnection(portId) || outputShownAtRest(coreKind?.id, corePortName(portId), coreKind?.clock === 'job');
     const outputPorts = node.ports.filter(p => p.direction === 'output' && !onPictureRow(p.id) && !onDevice(p.id) && outputOnFace(p.id));
-    // An output of such a fader is called what the dial it turns is.
+    // An output of such a fader is called what the dial it turns is, once each has a socket of its own.
     const turnedBy = coreKind?.id === MORPH_KIND ? new Map([...connections.values()].flatMap((conn) => (conn.sourceNodeId === node.id ? [[conn.sourcePortId, portWords(conn.targetPortId)] as const] : []))) : undefined;
-    const outputSocket = (port: GraphNode['ports'][number]) => renderPort({ ...port, name: turnedBy?.get(port.id) ?? port.name }, 'output');
+    const outputSocket = (port: GraphNode['ports'][number]) => renderPort({ ...port, name: turnedBy ? ((isOpen || turnedBy.size === 1) && turnedBy.get(port.id)) || 'Dials' : port.name }, 'output');
     // The outputs the old app bundled (a keyboard's rows), picked up as one from a handle under the sockets.
     const cableParts = coreKind ? coreParts()?.cables : undefined;
     const bundled = cableParts && coreKind ? cableParts.bundleOutputs(coreKind) : [];
