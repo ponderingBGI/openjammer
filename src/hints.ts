@@ -217,6 +217,9 @@ export const HINTS = {
     // A dropped file waiting for the add-on that opens it.
     addonAlways: { hint: 'Never ask again', explain: 'From now on a dropped file brings what it needs by itself.' },
 
+    // The card of a plugin that is not on this computer, and that the app can fetch.
+    pluginGet: { hint: 'Get it', keys: 'Enter', explain: 'A free plugin this song uses. It is downloaded and checked, then the node plays.' },
+
     // ── Export ──────────────────────────────────────────────────────────────
     exportFormat: { hint: 'Format', explain: '24-bit WAV or FLAC at 44.1 or 48 kHz is what streaming services want.' },
 

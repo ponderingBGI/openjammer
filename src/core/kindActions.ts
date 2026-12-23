@@ -70,8 +70,8 @@ export const BEGIN_WITH: readonly string[] = [
 /** Found by name, and not offered before a word is typed: tools of who builds nodes, and what the app puts in by itself. */
 const BY_NAME_ONLY: ReadonlySet<string> = new Set(['ctl.print', 'ctl.probe', 'audio.mono', 'audio.widen', 'timeline.track']);
 
-/** Whether a kind can go on a sound wire: it takes a sound in and gives one out. */
-export const goesOnAWire = (kind: Kind): boolean => [kind.in, kind.out].every((ports) => ports.some((port) => port.flow === 'stream'));
+/** Whether a kind can go on a sound wire: it takes a sound in and gives one out, and is no instrument. */
+export const goesOnAWire = (kind: Kind): boolean => !kind.plugin?.instrument && [kind.in, kind.out].every((ports) => ports.some((port) => port.flow === 'stream'));
 
 /** A blueprint that comes with ComfyUI: found by its name, so that the word "comfy" finds what the person made. */
 const shipped = (kind: Kind) => Boolean(kind.comfyui && !kind.comfyui.file);

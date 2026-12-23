@@ -2,10 +2,11 @@
  * Which sockets a card shows until it is opened: one for each place a cable
  * goes, the first of the wires that go there together, and of those that go to
  * some of it (the wheel of one of two keyboards goes with the notes of both).
- * The one a cable would most likely start from or go to is always there, so
- * that it can be aimed at: the notes of what takes notes, else the first that
- * no dial sets. The card draws by it, and who lays cards out reckons by it how
- * much room one takes.
+ * What a cable would most likely start from or go to is there whether or not a
+ * wire is in it: the notes of what takes notes, else the first that no dial
+ * sets. A keyboard unplugged goes back in where it was, also while the wheel
+ * still turns the pitch. The card draws by it, and who lays cards out reckons
+ * by it how much room one takes.
  */
 
 import type { KindPort } from './protocol';
@@ -35,5 +36,7 @@ export function restSockets(side: 'in' | 'out', ports: readonly SidePort[], ends
         else places.set(id, to);
     }
     const main = ports.find(({ notes }) => notes) ?? ports.find(({ value, picture }) => !value || picture) ?? (side === 'out' && !places.size ? ports[0] : undefined);
-    return { shown: new Set([...(main && !goesIn.has(main.id) ? [main.id] : []), ...places.keys()]), goesIn };
+    // Another way in for sound or notes speaks for the card as well, and then the first one can stay tucked away.
+    const spoken = ports.some(({ id, value }) => !value && places.has(id));
+    return { shown: new Set([...places.keys(), ...(main && !spoken ? [main.id] : [])]), goesIn };
 }

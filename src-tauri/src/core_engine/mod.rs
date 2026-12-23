@@ -19,6 +19,8 @@
 
 pub mod allow;
 pub mod audio;
+mod download;
+pub mod fetch_plugin;
 #[cfg(windows)]
 mod job;
 pub mod locate;
@@ -1069,6 +1071,22 @@ pub async fn core_allow_written(
     .map_err(|e| e.to_string())?
 }
 
+/// What a plugin is installed with: the engine's files, and the environment
+/// it is started with, for the same plugin host.
+fn installs_with(
+    app: &tauri::AppHandle,
+) -> Result<(locate::CoreFiles, Vec<(OsString, OsString)>), String> {
+    let state = app
+        .try_state::<CoreState>()
+        .ok_or("the app is still starting")?;
+    let files = state
+        .files
+        .clone()
+        .ok_or_else(|| state.unavailable.clone().unwrap_or_default())?;
+    let env = spec(&files, PathBuf::new(), None, None, state.rustc()).env;
+    Ok((files, env))
+}
+
 /// Install the plugins dropped on the page, after the person said yes in the
 /// system's dialog ([`plugin::install`]). The body is their files, as
 /// [`plugin`] reads them.
@@ -1081,15 +1099,7 @@ pub async fn core_install_plugins(
         return Err("plugins are sent as their bytes".to_string());
     };
     let sent = sent.clone();
-    let state = app
-        .try_state::<CoreState>()
-        .ok_or("the app is still starting")?;
-    let files = state
-        .files
-        .clone()
-        .ok_or_else(|| state.unavailable.clone().unwrap_or_default())?;
-    // The environment the engine is started with: the same plugin host.
-    let env = spec(&files, PathBuf::new(), None, None, state.rustc()).env;
+    let (files, env) = installs_with(&app)?;
     let ask = NativeAsk {
         yes: "Install",
         ..NativeAsk::allow(&app)
@@ -1103,6 +1113,54 @@ pub async fn core_install_plugins(
     })
     .await
     .map_err(|e| e.to_string())?
+}
+
+/// The free plugins this computer can fetch by name ([`fetch_plugin`]).
+#[tauri::command]
+pub fn core_plugin_list() -> Vec<fetch_plugin::Offered> {
+    fetch_plugin::offered()
+}
+
+/// Fetch a plugin of that list and install it, after the person said yes in
+/// the system's dialog ([`fetch_plugin::get`]). The page names only the
+/// plugin. How far it is, is told as [`fetch_plugin::EVENT`].
+#[tauri::command]
+pub async fn core_fetch_plugin(
+    app: tauri::AppHandle,
+    fetches: tauri::State<'_, Arc<fetch_plugin::Fetches>>,
+    id: String,
+) -> Result<plugin::Installed, String> {
+    let (files, env) = installs_with(&app)?;
+    let ask = NativeAsk {
+        yes: "Install",
+        ..NativeAsk::allow(&app)
+    };
+    let fetches = fetches.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        use tauri::Emitter;
+        let oj = allow::Oj {
+            program: &files.oj,
+            env: &env,
+        };
+        let said = std::cell::Cell::new(-1.0);
+        let progress = |done: f64| {
+            // A hundred steps are enough to see it move.
+            if done - said.get() >= 0.01 || done >= 1.0 {
+                said.set(done);
+                let told = serde_json::json!({ "id": id, "done": done });
+                let _ = app.emit(fetch_plugin::EVENT, told);
+            }
+        };
+        fetch_plugin::get(&oj, &id, &fetches, &ask, allow::QUICKEST_YES, &progress)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// Stop fetching a plugin: the person no longer waits for it.
+#[tauri::command]
+pub fn core_fetch_plugin_stop(fetches: tauri::State<'_, Arc<fetch_plugin::Fetches>>, id: String) {
+    fetches.stop(&id);
 }
 
 /// Write a written kind beside the served patch: `ports` as its `kind.oj`

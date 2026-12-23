@@ -7,6 +7,7 @@
 
 import { canvasCovered, useCanvasStore } from '../../store/canvasStore';
 import { prefersReducedMotion } from '../../motion/spring';
+import { whenLetGo } from './pressed';
 
 /** As long as a card takes to unfold (`--motion-unfold`), and a frame or two. */
 const UNFOLDING_MS = 320;
@@ -30,6 +31,8 @@ const viewNow = (): View => {
 let home: View | null = null;
 let mine: View | null = null;
 let frame = 0;
+/** Calls off the way back that waits for a press to end. */
+let stay = () => {};
 /** The card that fills the canvas now. */
 let close: string | null = null;
 
@@ -91,10 +94,12 @@ export function stepBack(): boolean {
 /** Follow this card while it opens; with none, give the room back as the last one closes. */
 export function makeRoomFor(nodeId: string | null): void {
     close = null;
-    follow(nodeId, roomFor);
+    if (nodeId) follow(nodeId, roomFor);
+    else stay = whenLetGo(() => follow(null, roomFor));
 }
 
 function follow(nodeId: string | null, view: (card: HTMLElement, from: View) => View): void {
+    stay();
     cancelAnimationFrame(frame);
     const start = performance.now();
     const during = prefersReducedMotion() ? 0 : UNFOLDING_MS;

@@ -3,7 +3,7 @@
 import { describe, expect, it } from 'vitest';
 import shipped from './fixtures/kinds.json';
 import { patchAfter } from '../joins';
-import { handedOn, handLines, isInstrument, playerOf } from '../keyboardInHand';
+import { givenToNew, handedOn, handLines, isInstrument, playerOf } from '../keyboardInHand';
 import { docFromLines, type Kind } from '../protocol';
 
 const KINDS = new Map((shipped as Kind[]).map((kind) => [kind.id, kind]));
@@ -38,6 +38,15 @@ describe('the keyboard in hand', () => {
         const wheel = ['node filter audio.filter', 'wire keys.mod -> filter.cutoff'];
         expect(handLines(model(SONG, wheel), 'keys', 'synth').join()).not.toContain('filter');
         expect(playerOf(model(SONG, ['node pads midi.in', 'wire pads.notes -> synth.notes']))).toBeUndefined();
+    });
+
+    it('plays the instrument a new track brings, where it plays nothing yet', () => {
+        const track = ['node lane timeline.track', 'node lane-voice audio.poly', 'wire lane.notes -> lane-voice.notes'];
+        const loose = ['node pads midi.in'];
+        expect(givenToNew(model(loose), track)).toEqual([...track, 'wire pads.notes -> lane.input', 'wire pads.bend -> lane-voice.bend', 'wire pads.sustain -> lane-voice.sustain']);
+        const busy = [...loose, 'node bass audio.voice', 'wire pads.notes -> bass.notes'];
+        expect(givenToNew(model(busy), track)).toEqual(track);
+        expect(givenToNew(model(loose), ['node f audio.filter'])).toEqual(['node f audio.filter']);
     });
 
     it('is handed on when what it plays is taken away, and stays loose when only its cable is', () => {

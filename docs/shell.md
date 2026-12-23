@@ -30,15 +30,22 @@ in sight, and has a keyboard to play over it.
 
 ## A card at rest
 
-`packages/oj-ui/src/components/NodeShell/`, `NodeWrapper.tsx`, `src/components/Canvas/cardRoom.ts`.
+`packages/oj-ui/src/components/NodeShell/`, `NodeWrapper.tsx`, `src/components/Canvas/cardRoom.ts`,
+`src/components/Canvas/stepAside.ts`.
 
 A card shows its name, its face and the sockets in use. One click opens it in place: every socket,
-the rarely turned dials, the numbers. The socket a cable would most likely go to is always there: the
-notes of an instrument, first of all, else the sound or the picture (`restSockets.ts`). A cable held
-over a card brings out the sockets that speak what it carries, each where it stays; one that has a
+the rarely turned dials, the numbers. The socket a cable would most likely go to is there with nothing
+in it too: the notes of an instrument, first of all, else the sound or the picture (`restSockets.ts`).
+A cable held over a card brings out the sockets that speak what it carries, each where it stays; one that has a
 choice of dials opens the card, and so does keyboard focus. One card is open at a time; the canvas slides along so that it stays clear of
 the transport and the dock, steps back for one that is taller than the window, and goes back to
 where it was as it closes.
+
+**It pushes what lies beside it aside** (`stepAside.ts`). Its edge moves the cards it would cover, on
+the side they lie on, and those the ones behind them; as it folds up they come back. That is only on
+screen: the patch has every card where it was, and there is nothing to undo. A card taken by the hand
+from where it was pushed to stays where the hand puts it. While a button is down nothing slides by
+itself (`pressed.ts`), so what was pressed is what gets the click.
 
 **An open card says each input once.** An input the card draws a control for has its socket at that
 control (`Jack`): under a dial, before the name of a row. The list at the top holds the others, such

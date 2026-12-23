@@ -21,11 +21,19 @@ describe('the sockets of a card at rest', () => {
         expect([...restSockets('out', KEYS.slice(0, 1), new Map()).shown]).toEqual(['bend']);
     });
 
-    it('are always the notes of an instrument, also where a sound input comes first or only a dial is wired', () => {
+    it('are the notes of an instrument, also where a sound input comes first or only a dial is wired', () => {
         const plugin = [{ id: 'audio', value: false }, { id: 'notes', value: false, notes: true }, { id: 'tone', value: true }];
         expect([...restSockets('in', plugin, new Map()).shown]).toEqual(['notes']);
-        expect([...restSockets('in', plugin, ends({ tone: ['lfo'] })).shown]).toEqual(['notes', 'tone']);
-        expect([...restSockets('in', plugin, ends({ audio: ['mic'] })).shown]).toEqual(['notes', 'audio']);
+        expect([...restSockets('in', plugin, ends({ tone: ['lfo'] })).shown]).toEqual(['tone', 'notes']);
+        expect([...restSockets('in', plugin, ends({ audio: ['mic'] })).shown]).toEqual(['audio']);
+    });
+
+    it('keep the way in for notes when only a dial has a cable left', () => {
+        expect([...restSockets('in', KEYS, ends({ bend: ['keys'] })).shown].sort()).toEqual(['bend', 'notes']);
+        expect([...restSockets('out', KEYS, ends({ bend: ['synth'] })).shown].sort()).toEqual(['bend', 'notes']);
+        // Sound goes in at another place already.
+        const track = [{ id: 'notes', value: false }, { id: 'sound', value: false }];
+        expect([...restSockets('in', track, ends({ sound: ['mic'] })).shown]).toEqual(['sound']);
     });
 
     it('are the picture of a card that takes one, which no dial sets', () => {
