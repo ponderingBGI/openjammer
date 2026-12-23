@@ -61,7 +61,7 @@ const outputs = (connected = false) => (
 
 export const Card: Story = () => (
     <div style={stage}>
-        <NodeShell title="Reverb" nodeType="effect" inputs={inputs(true)} outputs={outputs()}>
+        <NodeShell title="Reverb" inputs={inputs(true)} outputs={outputs()}>
             <Body>
                 <Param label="Mix" value="42%" />
                 <Param label="Decay" value="2.4 s" />
@@ -72,18 +72,17 @@ export const Card: Story = () => (
 
 export const States: Story = () => (
     <div style={stage}>
-        <NodeShell title="Rest" nodeType="effect" inputs={inputs()} outputs={outputs()}>
+        <NodeShell title="Rest" inputs={inputs()} outputs={outputs()}>
             <Body><Param label="Mix" value="42%" /></Body>
         </NodeShell>
-        <NodeShell title="Selected" nodeType="effect" selected inputs={inputs()} outputs={outputs()}>
+        <NodeShell title="Selected" selected inputs={inputs()} outputs={outputs()}>
             <Body><Param label="Mix" value="42%" /></Body>
         </NodeShell>
-        <NodeShell title="Dragging" nodeType="effect" dragging inputs={inputs()} outputs={outputs()}>
+        <NodeShell title="Dragging" dragging inputs={inputs()} outputs={outputs()}>
             <Body><Param label="Mix" value="42%" /></Body>
         </NodeShell>
         <NodeShell
             title="Agent built"
-            nodeType="effect"
             agentPending
             inputs={inputs()}
             outputs={outputs()}
@@ -98,7 +97,6 @@ export const ManyPorts: Story = () => (
     <div style={stage}>
         <NodeShell
             title="Mixer"
-            nodeType="utility"
             inputs={[
                 <PortRow key="a" side="input" kind="audio" label="A" connected />,
                 <PortRow key="b" side="input" kind="audio" label="B" />,
@@ -113,7 +111,7 @@ export const ManyPorts: Story = () => (
 
 export const NoPorts: Story = () => (
     <div style={stage}>
-        <NodeShell title="Container" nodeType="group">
+        <NodeShell title="Container">
             <Body><Param label="Nodes" value="4" /></Body>
         </NodeShell>
     </div>

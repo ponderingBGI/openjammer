@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { resetTabTraversal, resolveKeydown } from '../arbiter';
+import { endWalk, resolveKeydown } from '../arbiter';
 import { clearBindingSetsForTests, registerBindingSet } from '../registry';
 import { useCanvasStore } from '../../store/canvasStore';
 import { useAudioClipStore } from '../../store/audioClipStore';
@@ -19,7 +19,7 @@ describe('keymap arbiter', () => {
         useCanvasStore.setState({ isDragging: false });
         useAudioClipStore.setState((state) => ({ dragState: { ...state.dragState, isDragging: false } }));
         useKeybindingsStore.setState({ customBindings: {} });
-        resetTabTraversal();
+        endWalk();
     });
 
     afterEach(clearBindingSetsForTests);
@@ -207,146 +207,49 @@ describe('keymap arbiter', () => {
         parent.remove();
     });
 
-    /*
-     * W5-P6 F7 / W6-UI item 7. `Tab` used to reach the surface toggle from ANY
-     * descendant of a `[data-surface-root]`, so one Tab on a node port swapped
-     * the visible surface and hid the node under the performer's hands. The law
-     * now: the STAGE FLOOR toggles, a control walks.
-     */
-    it('S4: bare Tab toggles surfaces from the stage floor, and only from there', () => {
+    it('Tab opens and closes the timeline every time, from wherever the hands are', () => {
         const run = vi.fn(() => true);
         registerBindingSet({ id: 'global', scope: 'global', entries: [{ actionId: 'view.toggleArrangement', run }] });
-
-        const pill = document.createElement('div');
-        pill.className = 'transport-pill';
-        const play = document.createElement('button');
-        pill.append(play);
         const surface = document.createElement('div');
         surface.dataset.surfaceRoot = 'arrangement';
-        surface.tabIndex = -1;
         const clip = document.createElement('button');
         surface.append(clip);
-        document.body.append(pill, surface);
+        const chrome = document.createElement('button');
+        document.body.append(surface, chrome);
+        for (const target of [document.body, surface, clip, chrome, document.body]) {
+            const event = key('Tab', {}, target);
+            expect(resolveKeydown(event)).toBe(true);
+            expect(event.defaultPrevented).toBe(true);
+        }
+        expect(run).toHaveBeenCalledTimes(5);
+        surface.remove();
+        chrome.remove();
+    });
 
-        // Chrome: the pill lives outside every `[data-surface-root]`, so Tab is
-        // native traversal and the arbiter must not preventDefault.
-        const fromPill = key('Tab', {}, play);
-        expect(resolveKeydown(fromPill)).toBe(false);
-        expect(fromPill.defaultPrevented).toBe(false);
-        expect(resolveKeydown(key('Tab', { shiftKey: true }, play))).toBe(false);
+    it('Shift+Tab starts a walk over the controls: Tab walks too, until a press or Escape ends it', () => {
+        const run = vi.fn(() => true);
+        registerBindingSet({ id: 'global', scope: 'global', entries: [{ actionId: 'view.toggleArrangement', run }] });
+        expect(resolveKeydown(key('Tab', { shiftKey: true }, document.body))).toBe(false);
+        for (let i = 0; i < 3; i++) expect(resolveKeydown(key('Tab', {}, document.body))).toBe(false);
         expect(run).not.toHaveBeenCalled();
-
-        // PARKED on the stage floor — the player clicked the empty stage, or
-        // pressed Escape, and now presses Tab. That is the gesture the topbar
-        // keycap advertises, and it still toggles, from the surface root and
-        // from the bare body alike.
-        resetTabTraversal();
-        expect(resolveKeydown(key('Tab', {}, surface))).toBe(true);
-        resetTabTraversal();
+        endWalk();
+        expect(resolveKeydown(key('Tab', {}, document.body))).toBe(true);
+        resolveKeydown(key('Tab', { shiftKey: true }, document.body));
+        resolveKeydown(key('Escape', {}, document.body));
         expect(resolveKeydown(key('Tab', {}, document.body))).toBe(true);
         expect(run).toHaveBeenCalledTimes(2);
-
-        // A control INSIDE the surface walks natively — this is the trap.
-        const fromClip = key('Tab', {}, clip);
-        expect(resolveKeydown(fromClip)).toBe(false);
-        expect(fromClip.defaultPrevented).toBe(false);
-        expect(run).toHaveBeenCalledTimes(2);
-
-        pill.remove();
-        surface.remove();
     });
 
-    /*
-     * U9 / HA-01 — the forward route back INTO a surface.
-     *
-     * Measured before this: from the topbar's last control, Tab walked pill ->
-     * hint -> help -> `document.body`, and every further Tab toggled canvas <->
-     * song forever. Zero canvas controls were ever reached, while
-     * `docs/shell.md:80-82` promised the opposite in writing.
-     *
-     * The discriminator is PARKED vs IN TRANSIT. A Tab that arrives on the stage
-     * floor with another Tab immediately behind it is a traversal crossing the
-     * floor, so it falls through to the browser and lands inside the surface. A
-     * second consecutive Tab on the same root does the same, which is what lets a
-     * player toggle a surface up and then walk straight into it. Anything else —
-     * a pointer, any other key — parks focus again and the next Tab toggles.
-     */
-    it('U9: a Tab that follows a Tab crosses the stage floor instead of toggling', () => {
+    it('inside a menu Tab is the browser\'s', () => {
         const run = vi.fn(() => true);
         registerBindingSet({ id: 'global', scope: 'global', entries: [{ actionId: 'view.toggleArrangement', run }] });
-
-        const chrome = document.createElement('button');
-        const surface = document.createElement('div');
-        surface.dataset.surfaceRoot = 'canvas';
-        surface.tabIndex = -1;
-        document.body.append(chrome, surface);
-
-        // Walking OUT of the chrome, then across the floor: the second Tab must
-        // not be eaten, or there is no way back into the surface at all.
-        resetTabTraversal();
-        expect(resolveKeydown(key('Tab', {}, chrome))).toBe(false);
-        const crossing = key('Tab', {}, document.body);
-        expect(resolveKeydown(crossing)).toBe(false);
-        expect(crossing.defaultPrevented).toBe(false);
+        const menu = document.createElement('div');
+        menu.setAttribute('role', 'menu');
+        const item = document.createElement('button');
+        menu.append(item);
+        document.body.append(menu);
+        expect(resolveKeydown(key('Tab', {}, item))).toBe(false);
         expect(run).not.toHaveBeenCalled();
-
-        // Parked: toggle once, then the very next Tab walks in.
-        resetTabTraversal();
-        expect(resolveKeydown(key('Tab', {}, surface))).toBe(true);
-        expect(run).toHaveBeenCalledTimes(1);
-        expect(resolveKeydown(key('Tab', {}, surface))).toBe(false);
-        expect(run).toHaveBeenCalledTimes(1);
-
-        // A key between two Tabs ends the traversal, so the floor toggles again.
-        resolveKeydown(key('x', {}, document.body));
-        expect(resolveKeydown(key('Tab', {}, surface))).toBe(true);
-        expect(run).toHaveBeenCalledTimes(2);
-
-        // ...and so does a pointer, which is what `useKeymapArbiter` wires to
-        // `pointerdown`: click the empty stage, press Tab, get the other surface.
-        expect(resolveKeydown(key('Tab', {}, surface))).toBe(false);
-        resetTabTraversal();
-        expect(resolveKeydown(key('Tab', {}, surface))).toBe(true);
-        expect(run).toHaveBeenCalledTimes(3);
-
-        chrome.remove();
-        surface.remove();
+        menu.remove();
     });
-
-    /*
-     * Symmetry: the target rule does not look at the modifier, so Shift+Tab is
-     * native traversal from exactly the same places Tab is — and it is never the
-     * toggle, because `view.toggleArrangement` is bound to a BARE Tab. That is
-     * the keyboard-only route off a surface and into the chrome.
-     */
-    it('S4: Shift+Tab obeys the same target rule and never toggles', () => {
-        const run = vi.fn(() => true);
-        registerBindingSet({ id: 'global', scope: 'global', entries: [{ actionId: 'view.toggleArrangement', run }] });
-
-        const surface = document.createElement('div');
-        surface.dataset.surfaceRoot = 'canvas';
-        surface.tabIndex = -1;
-        const port = document.createElement('button');
-        const nested = document.createElement('div');
-        nested.className = 'oj-node';
-        nested.append(port);
-        surface.append(nested);
-        document.body.append(surface);
-
-        for (const target of [surface, document.body, port]) {
-            const event = key('Tab', { shiftKey: true }, target);
-            expect(resolveKeydown(event), 'Shift+Tab is never consumed').toBe(false);
-            expect(event.defaultPrevented).toBe(false);
-        }
-        expect(run).not.toHaveBeenCalled();
-
-        // ...and a port nested two levels deep is still not the stage floor.
-        const forward = key('Tab', {}, port);
-        expect(resolveKeydown(forward)).toBe(false);
-        expect(forward.defaultPrevented).toBe(false);
-        expect(run).not.toHaveBeenCalled();
-
-        surface.remove();
-    });
-
 });

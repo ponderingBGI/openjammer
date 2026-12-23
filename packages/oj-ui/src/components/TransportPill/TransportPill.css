@@ -382,10 +382,6 @@
 
 /* ── Signal ──────────────────────────────────────────────────────────────── */
 
-.oj-transport__hint {
-    font-size: 11px;
-}
-
 /*
  * The transport fault's reason, for anything that is not an eye: the accessible
  * description the play button's `aria-describedby` names. Not a live region —

@@ -11,7 +11,7 @@
 
 .plugin-bench {
     position: fixed;
-    bottom: var(--space-md);
+    bottom: calc(max(var(--oj-dock-rise), var(--oj-dock-lip)) + var(--space-md));
     left: var(--space-md);
     z-index: var(--z-popover);
     width: 380px;
@@ -74,7 +74,7 @@
    plugin is never silently forgotten. */
 .plugin-bench__ghost {
     position: fixed;
-    bottom: var(--space-md);
+    bottom: calc(max(var(--oj-dock-rise), var(--oj-dock-lip)) + var(--space-md));
     left: 0;
     z-index: var(--z-popover);
     width: 22px;

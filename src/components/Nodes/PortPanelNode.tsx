@@ -178,7 +178,6 @@ export const PortPanelNode = memo(function PortPanelNode({
             ].filter(Boolean).join(' ')}
             style={style}
             title={config.title}
-            nodeType="PANEL"
             selected={!!isSelected}
             dragging={!!isDragging}
             agentPending={isAgentPending}

@@ -7,8 +7,6 @@
 import { expect, test } from '@playwright/test';
 import {
     askEngine,
-    bootCoreFirstRun,
-    completeOnboarding,
     focusArrangement,
     isRolling,
     loudness,
@@ -16,7 +14,7 @@ import {
     openCorePaperSketch,
     playButton,
     playheadDisplay,
-    showCanvas,
+    bootCore,
 } from './journeys/coreSupport';
 
 needsPageCore();
@@ -109,19 +107,11 @@ test.describe('the engine in a page, with no probe standing in for it', () => {
         expect(await isRolling(page)).toBe(false);
     });
 
-    test('one key on the starter rig does not fault the engine for 40 seconds', async ({ page }) => {
+    test('one key on the patch the app starts with does not fault the engine for 40 seconds', async ({ page }) => {
         test.setTimeout(150_000);
-        // The real first run, answering "Jam some keys".
-        await bootCoreFirstRun(page);
-        await completeOnboarding(page, { goal: 'Jam some keys' });
-        const report = page.getByRole('dialog', { name: /^Imported .* rig$/ });
-        if (await report.count()) await report.getByRole('button', { name: 'Done' }).click();
-        await showCanvas(page);
+        await bootCore(page, { project: 'example' });
 
-        // The rig's keys: chosen on the canvas, then one key of the computer's.
-        const keys = (await askEngine(page, 'patch')).map((line) => /^is node (\S+) keys\.in\b/.exec(line)?.[1]).find(Boolean);
-        expect(keys, 'the jam rig plays from a keys.in').toBeTruthy();
-        await page.locator(`[data-canvas-node-root="${keys}"]`).click({ position: { x: 40, y: 10 } });
+        // Nothing is chosen first: the first key pressed is a note.
         await page.keyboard.down('KeyZ');
         await expect.poll(() => loudness(page), { timeout: 5_000 }).toBeGreaterThan(0.001);
         await page.waitForTimeout(200);

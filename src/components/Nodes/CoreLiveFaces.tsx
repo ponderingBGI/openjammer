@@ -17,18 +17,18 @@
 import { memo, useEffect, useMemo, useRef, useState, type DragEvent, type KeyboardEvent, type PointerEvent as ReactPointerEvent } from 'react';
 import { EmptyCue } from './EmptyCue';
 import { HINTS } from '../../hints';
-import { Button, Callout, Chip, DeviceSelect, IconButton, IconCheck, IconMute, IconSpeaker, Kbd, KeyTile, List, ListRow, Meter, StatusPill, WaveformView, Hint, type DeviceSelectItem, type MeterHandle } from '@openjammer/oj-ui';
+import { Button, Callout, Chip, DeviceSelect, IconButton, IconCheck, IconMute, IconSpeaker, Kbd, KeyTile, List, ListRow, Meter, NodeFold, StatusPill, WaveformView, Hint, type DeviceSelectItem, type MeterHandle } from '@openjammer/oj-ui';
 import type { NodeData } from '../../engine/types';
 import { useCoreValue } from '../../core/useCoreValue';
 import { LOOPER_HELD, LOOPER_LAYERS, LOOPER_STATES, looperMute } from '../../core/liveFaces';
 import type { GraphNode } from '../../engine/types';
-import { pressKey, releaseKey, labelForKey, togglePlaying, toggleWebMidi, useCoreKeys, KEY_VELOCITY, PLAYABLE_KINDS, ROW_CODES, ROW_BASES, capOf, pressPedal, releasePedal } from '../../core/coreKeys';
+import { pressKey, releaseKey, labelForKey, togglePlaying, toggleWebMidi, useCoreKeys, KEY_VELOCITY, ROW_CODES, ROW_BASES, capOf, pressPedal, releasePedal } from '../../core/coreKeys';
 import { ROW_OUTPUTS } from '../../core/keysModes';
 import { useCoreLive } from '../../core/coreLiveStore';
 import { useCoreRuntime } from '../../core/coreRuntime';
 import { inWebCore } from '../../core/coreSwitch';
 import { parseBlobRef } from '../../core/coreLive';
-import { BLOB_DRAG_TYPE, CORE_KIND_KEY, isBlobConstant } from '../../core/nodeKeys';
+import { BLOB_DRAG_TYPE, isBlobConstant } from '../../core/nodeKeys';
 import { loadSample, peaksOf, sampleProblem, type SampleLoad } from '../../core/coreSamples';
 import { useCoreRelink } from '../Dialogs/coreRelinkStore';
 import { noteName } from '../controls/noteNames';
@@ -59,10 +59,10 @@ function pointerVelocity(event: ReactPointerEvent): number {
 
 /**
  * Two octaves of piano from the octave the computer keys play. Pressing a key
- * plays it until the pointer lets go or leaves; the letter on a key is the
- * key of the computer that plays it.
+ * plays it until the pointer lets go or leaves. While the keys of the computer
+ * play this node, the letter on a key is the one that plays it.
  */
-const Piano = memo(function Piano({ node }: { node: string }) {
+const Piano = memo(function Piano({ node, live }: { node: string; live: boolean }) {
     const octave = useCoreKeys((state) => state.octave);
     const held = useHeld(node);
     const pointerKeys = useRef(new Map<number, number>());
@@ -103,7 +103,7 @@ const Piano = memo(function Piano({ node }: { node: string }) {
                 active={held.has(key)}
                 aria-pressed={held.has(key)}
                 aria-label={noteName(key)}
-                hint={labelForKey(key, octave)}
+                hint={live ? labelForKey(key, octave) : undefined}
                 tabIndex={-1}
                 onPointerDown={down(key)}
                 onPointerUp={up}
@@ -221,7 +221,8 @@ function useRowsWired(node: string): boolean {
 /** `keys.in` and `midi.in`: Play with the computer keys, pass on Web MIDI, and the piano. */
 export function PlayPanel({ node, kind }: { node: GraphNode; kind: string }) {
     const playing = useCoreKeys((state) => state.playing === node.id);
-    const selected = useGraphStore((state) => state.selectedNodeIds.size === 1 && state.selectedNodeIds.has(node.id));
+    const live = useCoreKeys((state) => state.played === node.id);
+    const keyboards = useCoreKeys((state) => state.modes.size);
     const octave = useCoreKeys((state) => state.octave);
     const midi = useCoreKeys((state) => state.midi[node.id]);
     const midiProblem = useCoreKeys((state) => state.midiProblem[node.id]);
@@ -229,23 +230,30 @@ export function PlayPanel({ node, kind }: { node: GraphNode; kind: string }) {
     const number = useCoreKeys((state) => (kind === 'keys.in' ? state.modes.get(node.id) : undefined));
     const mode = useAudioStore((state) => state.currentMode);
     const moded = number !== undefined && mode === number;
-    // Play pressed on another node that can play takes the keys first (`playedNode`).
-    const played = useCoreKeys((state) => state.playing);
-    const elsewhere = useGraphStore((state) => {
-        if (played === null || played === node.id) return false;
-        const other = state.nodes.get(played)?.data as Record<string, unknown> | undefined;
-        return PLAYABLE_KINDS.has(String(other?.[CORE_KIND_KEY] ?? ''));
-    });
-    const live = playing || (!elsewhere && (moded || (mode === 1 && selected && kind === 'keys.in')));
-    // In a page, a midi.in plays what the browser's devices play once MIDI is pressed.
-    const page = inWebCore();
     const rows = useRowsWired(node.id) && kind === 'keys.in';
-    const state = live ? `Keys play · octave ${octave >= 0 ? '+' : ''}${octave}` : kind === 'keys.in' || page ? 'Choose it to play' : 'Plays its devices';
+    // Which number plays it is asked in the middle of playing, so it is on the face; with one keyboard there is nothing to ask.
+    const numbered = number !== undefined && keyboards > 1;
+    // MIDI is what a `midi.in` is for; on a keyboard it is one more thing it can do.
+    const midiButton = <Button
+        variant={midi ? 'primary' : 'secondary'}
+        aria-pressed={Boolean(midi)}
+        title={midi ? 'Stop passing on the browser’s MIDI devices' : 'Pass what the browser’s MIDI devices play to this node'}
+        onClick={() => void toggleWebMidi(node.id)}
+    >
+        MIDI
+    </Button>;
+    const midiPill = <MidiPill midi={midi} problem={midiProblem} />;
+    // Said, not shown: the letters on the keys show it.
+    const state = live ? `The keys of the computer play it, octave ${octave}` : '';
     return <div className="core-play" data-core-live-panel={kind} onMouseDown={(event) => event.stopPropagation()}>
-        <div className="core-play__bar">
-            {number !== undefined && <Hint {...HINTS.keysMode} keys={String(number)}>
+        {(numbered || kind === 'midi.in' || midiProblem) && <div className="core-play__bar">
+            {numbered && <Hint {...HINTS.keysMode} keys={String(number)}>
                 <Kbd custom={moded} className={`core-play__mode${moded ? ' is-on' : ''}`} aria-label={`${node.id} number key ${number}`} data-core-keys-mode={number}>{number}</Kbd>
             </Hint>}
+            {kind === 'midi.in' && midiButton}
+            {(kind === 'midi.in' || midiProblem) && midiPill}
+        </div>}
+        <NodeFold><div className="core-play__bar">
             <Button
                 variant={playing ? 'primary' : 'secondary'}
                 aria-pressed={playing}
@@ -254,20 +262,12 @@ export function PlayPanel({ node, kind }: { node: GraphNode; kind: string }) {
             >
                 Play
             </Button>
-            <Button
-                variant={midi ? 'primary' : 'secondary'}
-                aria-pressed={Boolean(midi)}
-                title={midi ? 'Stop passing on the browser’s MIDI devices' : 'Pass what the browser’s MIDI devices play to this node'}
-                onClick={() => void toggleWebMidi(node.id)}
-            >
-                MIDI
-            </Button>
-            <MidiPill midi={midi} problem={midiProblem} />
-            {/* Cut short in a narrow bar: the hint carries the whole of it. */}
-            <Hint hint={state} describe={false}><output className="core-play__state" aria-live="polite">{state}</output></Hint>
-        </div>
+            {kind !== 'midi.in' && midiButton}
+            {kind !== 'midi.in' && !midiProblem && midiPill}
+            <output className="sr-only" aria-live="polite">{state}</output>
+        </div></NodeFold>
         {kind === 'midi.in' && <ControllerPanel node={node} />}
-        {rows ? <RowKeys node={node.id} /> : <Piano node={node.id} />}
+        {rows ? <RowKeys node={node.id} /> : <Piano node={node.id} live={live} />}
     </div>;
 }
 
@@ -292,12 +292,11 @@ export function VoicesPanel({ node, kind = 'audio.poly' }: { node: GraphNode; ki
     const held = useHeldOnRow(from ?? '', row);
     const keys = [...held].sort((a, b) => a - b);
     const most = VOICES[kind];
-    return <div className="core-voices" data-core-live-panel={kind}>
-        <span className="core-voices__count">{most ? `${Math.min(most, keys.length)}/${most}` : keys.length}</span>
+    return <NodeFold><div className="core-voices" data-core-live-panel={kind}>
         <span className="core-voices__notes" aria-label={`${node.id} sounds`}>
-            {keys.length ? keys.slice(0, most ?? 8).map(noteName).join(' ') : from ? 'silent' : 'nothing plays into it'}
+            {keys.slice(0, most ?? 8).map(noteName).join(' ') || <span className="sr-only">{from ? 'silent' : 'nothing plays into it'}</span>}
         </span>
-    </div>;
+    </div></NodeFold>;
 }
 
 /** The row (1 to 3) of a keys.in an instrument's notes come from, by the output its driven map names; 0 for none. */
@@ -556,7 +555,7 @@ export function LooperPanel({ node }: { node: GraphNode }) {
         {shown > 0 && <List className="core-looper__layers" aria-label={`${node.id} layers`}>
             {numbers.slice(0, shown).map((n) => <LooperLayer key={n} node={node.id} n={n} recorded={n <= layers} set={set(n)} from={driven[looperMute(n)]} />)}
         </List>}
-        <p className="core-play__note">{wired.length ? `Played by ${wired.map((port) => `${port} ← ${driven[port]}`).join(', ')}` : 'Press record below, or wire a pulse or a controller into it'}</p>
+        {wired.length > 0 && <NodeFold><p className="core-play__note">{`Played by ${wired.map((port) => `${port} ← ${driven[port]}`).join(', ')}`}</p></NodeFold>}
     </div>;
 }
 

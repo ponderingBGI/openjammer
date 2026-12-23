@@ -59,9 +59,10 @@ describe.skipIf(SKIP)('the mixer on a served patch', () => {
     const patchNow = () => docFromLines(readFileSync(patchFile, 'utf8').split('\n'));
     const track = (id: string) => useArrangementStore.getState().arrangement?.tracks.find((t) => t.id === id);
     const apply = (verb: Parameters<ReturnType<typeof useArrangementStore.getState>['apply']>[0]) => useArrangementStore.getState().apply(verb);
-    const value = async (ref: string) => {
+    /** Waits until an output says `want`. A watch first says what the last block of sound left, which can be from just before an edit; what changes follows. */
+    const heard = async (ref: string, want: string) => {
         if (!other.watched.has(ref)) await other.watch(ref);
-        return other.values.get(ref);
+        await until(`${ref} at ${want}`, () => other.values.get(ref) === want);
     };
 
     beforeAll(async () => {
@@ -158,8 +159,8 @@ describe.skipIf(SKIP)('the mixer on a served patch', () => {
         await until('the carried gain', () => trackSets('lead').gain === '0.5');
         expect(trackSets('lead').pan).toBe('-0.5');
         await until('the gain in the arrangement', () => track('lead')?.gainDb === -6.02);
-        expect(await value('lead.gain')).toBe('0.5');
-        expect(await value('lead.pan')).toBe('-0.5');
+        await heard('lead.gain', '0.5');
+        await heard('lead.pan', '-0.5');
         // The pan is one step of undo; the carried gain is no step of its own.
         expect(useHistoryStore.getState().cursor).toBe(1);
         useArrangementStore.getState().undo();
@@ -197,7 +198,7 @@ describe.skipIf(SKIP)('the mixer on a served patch', () => {
         expect(patch.nodes.get('bus-out')!.sets.get('volume')).toBe('0.5');
         // Nothing carried: the bus's volume is not the keys' gain.
         expect(trackSets('keys').gain).toBe('0.2511886');
-        expect(await value('keys.level')).toBe('0.2511886');
+        await heard('keys.level', '0.2511886');
         store.commitGesture();
         expect(useHistoryStore.getState().cursor).toBe(cursor + 2);
         // Muted, the level the keys' own gain stage is driven by is silence.
@@ -219,7 +220,7 @@ describe.skipIf(SKIP)('the mixer on a served patch', () => {
         expect(useHistoryStore.getState().cursor).toBe(cursor);
         store.commitGesture();
         expect(useHistoryStore.getState().cursor).toBe(cursor + 1);
-        expect(await value('drums.gain')).toBe('0.5011872');
+        await heard('drums.gain', '0.5011872');
         useArrangementStore.getState().undo();
         await until('the gain undone', () => !('gain' in trackSets('drums')));
         useArrangementStore.getState().redo();
@@ -227,8 +228,8 @@ describe.skipIf(SKIP)('the mixer on a served patch', () => {
     });
 
     it('leaves the other tracks out on a solo, and a mute wins over a solo', async () => {
-        expect(await value('drums.muted')).toBe('0');
-        expect(await value('lead.muted')).toBe('0');
+        await heard('drums.muted', '0');
+        await heard('lead.muted', '0');
         apply({ kind: 'setTrackSolo', trackId: 'lead', solo: true });
         await until('drums left out', () => other.values.get('drums.muted') === '1');
         expect(other.values.get('lead.muted')).toBe('0');

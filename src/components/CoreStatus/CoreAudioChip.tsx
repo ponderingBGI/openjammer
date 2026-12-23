@@ -4,9 +4,8 @@
  * and how often the card was given silence. All of it is what `audio`
  * answered, read again every two seconds and on every `underrun`.
  *
- * Quiet by default: the device name sits in an idle pill while the engine
- * plays nothing, an ok pill while it plays, a warning pill (and the count in
- * words) once it underran.
+ * Nothing shows while all is well: only an engine without a sound card, or
+ * one that underran, with the count. The device is in Settings.
  */
 
 import { StatusPill, type StatusPillStatus, Hint } from '@openjammer/oj-ui';
@@ -30,7 +29,8 @@ export function CoreAudioChip() {
         );
     }
 
-    const status: StatusPillStatus = audio.underruns > 0 ? 'warn' : audio.muted ? 'idle' : 'ok';
+    if (audio.underruns === 0) return null;
+    const status: StatusPillStatus = 'warn';
     const sentence = describeAudio(audio);
     const device = audio.device === 'null' ? 'Null device' : audio.device;
     return (

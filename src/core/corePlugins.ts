@@ -72,12 +72,6 @@ export function isPluginNode(session: CoreSession | null, node: string): boolean
     return Boolean(kind && session?.kinds.get(kind)?.plugin);
 }
 
-/** The plugin a node hosts, as `kinds` says it. */
-export function pluginOf(session: CoreSession | null, node: string) {
-    const kind = session?.patch.nodes.get(node)?.kind;
-    return kind ? session?.kinds.get(kind)?.plugin : undefined;
-}
-
 /**
  * Follow one session. Returns the function that stops following and clears
  * what was shown.

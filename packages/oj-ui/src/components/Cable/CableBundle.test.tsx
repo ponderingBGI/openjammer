@@ -48,6 +48,15 @@ describe('CableBundle', () => {
         expect(ropeEnd.x).toBeCloseTo(140);
     });
 
+    it('is one plain cable while all its wires share their two sockets', () => {
+        const same = ROWS.map((wire) => ({ ...wire, start: ROWS[0]!.start, end: ROWS[0]!.end }));
+        const { container } = renderInSvg(<CableBundle wires={same} kind="control" />);
+        expect(container.querySelectorAll('.oj-bundle__strand')).toHaveLength(0);
+        const body = container.querySelector('.oj-bundle__body')!;
+        expect(body.getAttribute('d')).toMatch(/^M 100 100 .*400 200$/);
+        expect(body.getAttribute('class')).not.toContain('is-bundled');
+    });
+
     it('keeps the single wires folded until it is pointed at or chosen', () => {
         const { container, rerender } = renderInSvg(<CableBundle wires={ROWS} kind="audio" />);
         const group = () => container.querySelector('.oj-bundle')!.getAttribute('class')!;

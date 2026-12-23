@@ -352,8 +352,11 @@ export function Knob({
                 onBlur={flushQuietCommit}
                 onDoubleClick={handleDoubleClick}
             />
-            <span className="oj-knob__label">{label}</span>
-            <span className="oj-knob__value">{display}</span>
+            {/* One line under the dial: its name, and its value while a hand is on it. */}
+            <span className="oj-knob__caption">
+                <span className="oj-knob__label">{label}</span>
+                <span className="oj-knob__value">{display}</span>
+            </span>
         </div>
         </Hint>
     );

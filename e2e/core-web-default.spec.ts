@@ -86,7 +86,7 @@ test('a browser page with no ?core= opens on the engine in the page, and a build
     if (STAGED) {
         await expect(page.getByTestId('web-project-name')).toBeVisible({ timeout: 30_000 });
         await expect.poll(() => onPageEngine(page), { timeout: 30_000 }).toBe(true);
-        // The shipped example plays, through the same canvas.
+        // The patch the app starts with, through the same canvas.
         await expect.poll(() => page.evaluate(() => (window as unknown as { __ojCore?: { session: Session } }).__ojCore?.session.patch.nodes.size ?? 0), { timeout: 30_000 }).toBeGreaterThan(0);
         expect(await page.evaluate(() => location.search)).toBe('');
     } else {
@@ -174,9 +174,9 @@ test('an old song that comes in late never stops what plays: the Old song chip o
     await page.goto('/');
 
     // The page did not wait past its limit: it opened what it had, and the person plays it.
-    await expect(page.getByTestId('web-project-name')).toHaveText('Wobble', { timeout: 30_000 });
+    await expect(page.getByTestId('web-project-name')).toHaveText('Untitled', { timeout: 30_000 });
     await expect.poll(() => onPageEngine(page), { timeout: 30_000 }).toBe(true);
-    await page.locator('body').click({ position: { x: 700, y: 700 } });
+    await page.keyboard.down('KeyZ');
     await expect.poll(() => loudness(page), { timeout: 10_000 }).toBeGreaterThan(0.01);
     await page.evaluate(() => ((window as unknown as { e2eSameDocument?: boolean }).e2eSameDocument = true));
     expect(await page.evaluate(() => localStorage.getItem('openjammer:core-web-carried'))).toBeNull();
@@ -186,7 +186,7 @@ test('an old song that comes in late never stops what plays: the Old song chip o
     await page.waitForTimeout(1500);
     expect(await page.evaluate(() => (window as unknown as { e2eSameDocument?: boolean }).e2eSameDocument)).toBe(true);
     expect(loads).toBe(1);
-    await expect(page.getByTestId('web-project-name')).toHaveText('Wobble');
+    await expect(page.getByTestId('web-project-name')).toHaveText('Untitled');
     expect(await loudness(page)).toBeGreaterThan(0.01);
     expect(await page.evaluate(() => localStorage.getItem('openjammer:core-web-imported'))).toBeNull();
 

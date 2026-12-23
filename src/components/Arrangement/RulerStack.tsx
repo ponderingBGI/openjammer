@@ -37,8 +37,6 @@ interface RulerStackProps {
     punch?: Location;
     onToggleSnap: () => void;
     surface?: GestureSurface;
-    /** The empty-state ghost draws a ruler with no clock behind it. */
-    shell?: boolean;
 }
 
 /** The cycle the grid chip walks, and the same ladder `[` / `]` step through. */
@@ -277,7 +275,7 @@ export function RulerStack(props: RulerStackProps) {
                   * the line's pane, so the two halves of the playhead cannot
                   * disagree about the instant they mark.
                   */}
-                {!props.shell && <PlayheadCap pxPerTick={props.pxPerTick} offsetX={capOffsetX} />}
+                <PlayheadCap pxPerTick={props.pxPerTick} offsetX={capOffsetX} />
                 {props.loop?.endTick != null && <div className="arrangement-loop-bracket" aria-hidden="true" style={{ transform: `translateX(${props.loop.startTick * props.pxPerTick - props.scrollLeft}px)`, width: (props.loop.endTick - props.loop.startTick) * props.pxPerTick }}><span>[</span><span>]</span></div>}
                 <div className="arrangement-ruler-content" style={{ width: props.contentWidth, transform: `translateX(${-props.scrollLeft}px)` }}>
                     {/*

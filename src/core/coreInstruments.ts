@@ -18,7 +18,7 @@
  */
 
 import { INSTRUMENT_DEFINITIONS, type InstrumentCategory, type InstrumentDefinition } from '../audio/instrumentCatalog';
-import { resolveVoiceFamily, type VoiceFamily } from '../audio/voiceSynth';
+import { resolveVoiceFamily, type VoiceFamily } from '../audio/voiceFamily';
 import { VOICE_FAMILIES } from './liveFaces';
 
 /** The families of `audio.voice` by the words `resolveVoiceFamily` gives, in the order of `family`. */

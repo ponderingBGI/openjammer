@@ -3,7 +3,8 @@
 .ask {
     position: fixed;
     inset: 0;
-    z-index: var(--z-panel);
+    /* On the canvas: under the dock (5) and the controls. */
+    z-index: 4;
     pointer-events: none;
     font-family: var(--font-sans);
 }
@@ -332,6 +333,14 @@
 }
 
 /* ---- the pebble ---- */
+
+/* It rides on the dock, with what hangs over it. */
+.ask-corner {
+    position: absolute;
+    inset: 0;
+    z-index: 1;
+    transform: translateY(calc(-1 * max(var(--oj-dock-rise), var(--oj-dock-lip))));
+}
 
 .ask-pebble {
     position: absolute;

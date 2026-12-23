@@ -27,13 +27,14 @@ import {
     IconSpeaker,
     Knob,
     Meter,
+    NodeFold,
     NodeShell,
     PortRow,
     type MeterHandle,
 } from '@openjammer/oj-ui';
 import { useGestureBracket } from './nodeControls';
 import { inWebCore } from '../../core/coreSwitch';
-import { CoreRoutePicker, CoreRouteState } from './CoreSpeakerRoute';
+import { CoreRoutePicker, CoreRouteAway, CoreRouteDelay } from './CoreSpeakerRoute';
 import { splitStoreId } from '../../core/coreGroups';
 import { formatDb } from '../../utils/meterScale';
 import './SpeakerNode.css';
@@ -127,7 +128,6 @@ export const SpeakerNode = memo(function SpeakerNode({
             className={`schematic-node speaker-node${isHoveredWithConnections ? ' hover-connecting' : ''}`}
             style={style}
             title="Speaker"
-            nodeType="OUT"
             selected={!!isSelected}
             dragging={!!isDragging}
             agentPending={isAgentPending}
@@ -171,14 +171,17 @@ export const SpeakerNode = memo(function SpeakerNode({
                         barWidth={5}
                         label="Speaker output level"
                     />
-                    <span ref={readoutRef} className="oj-node__readout speaker-db">
+                    {/* Silent on purpose is the one thing the meter cannot say. */}
+                    {isMuted && <IconMute size={18} className="speaker-muted" aria-hidden="true" />}
+                    <NodeFold><span ref={readoutRef} className="oj-node__readout speaker-db">
                         -&#8734; dB
-                    </span>
+                    </span></NodeFold>
                 </div>
             </div>
 
+            {routable && <CoreRouteAway node={node.id} />}
             {/* The route, and what it costs. Facts, not controls — the quiet voice. */}
-            <div className="speaker-route">
+            <NodeFold><div className="speaker-route">
                 <div className="speaker-route__row">
                     {/* The engine in a page plays where the browser plays: there is no output to choose. */}
                     {routable && <CoreRoutePicker node={node.id} />}
@@ -191,8 +194,8 @@ export const SpeakerNode = memo(function SpeakerNode({
                         icon={isMuted ? <IconMute size={18} /> : <IconSpeaker size={18} />}
                     />
                 </div>
-                {routable && <CoreRouteState node={node.id} />}
-            </div>
+                {routable && <CoreRouteDelay node={node.id} />}
+            </div></NodeFold>
         </NodeShell>
     );
 });

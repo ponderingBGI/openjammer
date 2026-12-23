@@ -8,14 +8,17 @@
 import { Hint } from '@openjammer/oj-ui';
 import { useEffect, useRef, useState, type PointerEvent } from 'react';
 import { useCanvasStore } from '../../store/canvasStore';
-import { canvasBox, pebbleBox } from './onScreen';
-import { CALM, everyFrame, prefersStill, Spring, THROWN } from './spring';
+import { Spring } from '../../motion/spring';
+import { pebbleBox, wholeCanvas } from './onScreen';
 import { Strand } from './Strand';
 import { HELD_AFTER_MS } from './useHold';
 import type { Box } from './useMorph';
 
 /** How far a press moves before it is a pull. */
 const PULL = 6;
+/** In the hand it is close behind; let go, it swings past its place and comes back. */
+const IN_HAND = { response: 0.17, damping: 0.83 };
+const THROWN = { response: 0.39, damping: 0.53 };
 
 interface AskPebbleProps {
     /** Hidden while the field that grew out of it is open. */
@@ -33,38 +36,35 @@ interface AskPebbleProps {
 
 export function AskPebble({ open, keys, onPress, onHold, onDrop, onPull }: AskPebbleProps) {
     const button = useRef<HTMLButtonElement>(null);
-    const box = pebbleBox(canvasBox(useCanvasStore((state) => state.canvasRect)));
+    const rest = pebbleBox(wholeCanvas(useCanvasStore((state) => state.canvasRect)));
     const [pull] = useState(() => ({ x: new Spring(0), y: new Spring(0) }));
-    const stop = useRef<(() => void) | null>(null);
     const held = useRef<{ x: number; y: number; as: 'press' | 'pull' | 'hold'; timer: ReturnType<typeof setTimeout> } | null>(null);
     const notAPress = useRef(false);
     const [plucked, setPlucked] = useState(0);
-    useEffect(
-        () => () => {
-            stop.current?.();
-            clearTimeout(held.current?.timer);
-        },
-        [],
-    );
-
-    const move = () => {
-        stop.current ??= everyFrame((seconds) => {
-            const rested = [pull.x.step(seconds), pull.y.step(seconds)].every(Boolean);
-            const speed = Math.min(0.22, Math.hypot(pull.x.speed, pull.y.speed) / 9000);
-            const turn = Math.atan2(pull.y.speed, pull.x.speed);
+    useEffect(() => {
+        const draw = () => {
+            const speed = Math.min(0.22, Math.hypot(pull.x.velocity, pull.y.velocity) / 9000);
+            const turn = Math.atan2(pull.y.velocity, pull.x.velocity);
             // It gives a little the way it flies, as something soft does.
             if (button.current) button.current.style.transform = `translate3d(${pull.x.value}px, ${pull.y.value}px, 0) rotate(${turn}rad) scale(${1 + speed}, ${1 - speed}) rotate(${-turn}rad)`;
-            if (rested) stop.current = null;
-            return rested;
-        });
+        };
+        pull.x.drawnBy(draw);
+        pull.y.drawnBy(draw);
+        return () => {
+            pull.x.stop();
+            pull.y.stop();
+            clearTimeout(held.current?.timer);
+        };
+    }, [pull]);
+
+    const send = (x: number, y: number, feel: typeof THROWN) => {
+        pull.x.to(x, feel);
+        pull.y.to(y, feel);
     };
-    const send = (x: number, y: number, feel: typeof CALM) => {
-        for (const [spring, goal] of [[pull.x, x], [pull.y, y]] as const) {
-            spring.goal = goal;
-            spring.feel = feel;
-            if (prefersStill()) spring.rest();
-        }
-        move();
+    /** Where it is on the screen: it rides on the dock. */
+    const here = (): Box => {
+        const { x, y, width, height } = button.current!.getBoundingClientRect();
+        return { x, y, width, height };
     };
 
     const onPointerDown = (event: PointerEvent) => {
@@ -72,7 +72,7 @@ export function AskPebble({ open, keys, onPress, onHold, onDrop, onPull }: AskPe
         event.currentTarget.setPointerCapture(event.pointerId);
         const now = { x: event.clientX, y: event.clientY, as: 'press' as 'press' | 'pull' | 'hold', timer: setTimeout(() => {
             now.as = 'hold';
-            onHold(box);
+            onHold(here());
         }, HELD_AFTER_MS) };
         held.current = now;
         setPlucked((n) => n + 1);
@@ -85,7 +85,7 @@ export function AskPebble({ open, keys, onPress, onHold, onDrop, onPull }: AskPe
         if (from.as === 'press' && Math.hypot(x, y) < PULL) return;
         from.as = 'pull';
         clearTimeout(from.timer);
-        send(x, y, { pull: 1400, drag: 62 });
+        send(x, y, IN_HAND);
         onPull({ x: event.clientX, y: event.clientY });
     };
     const letGo = (event: PointerEvent, dropped: boolean) => {
@@ -111,14 +111,14 @@ export function AskPebble({ open, keys, onPress, onHold, onDrop, onPull }: AskPe
             className="ask-pebble"
             data-open={open}
             aria-label="Ask"
-            style={{ left: box.x, top: box.y, width: box.width, height: box.height }}
+            style={{ left: rest.x, top: rest.y, width: rest.width, height: rest.height }}
             onPointerDown={onPointerDown}
             onPointerMove={onPointerMove}
             onPointerUp={(event) => letGo(event, true)}
             onPointerCancel={(event) => letGo(event, false)}
             onPointerEnter={() => setPlucked((n) => n + 1)}
             onContextMenu={(event) => event.preventDefault()}
-            onClick={() => !notAPress.current && onPress(box)}
+            onClick={() => !notAPress.current && onPress(here())}
         >
             <Strand mood="still" pluck={plucked} width={26} height={22} />
         </button>

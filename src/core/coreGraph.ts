@@ -31,6 +31,7 @@ import { useAudioStore } from '../store/audioStore';
 import { registerHistoryDriver, useHistoryStore, type EditVerb, type HistoryEntry } from '../store/historyStore';
 import { useUIFeedbackStore } from '../store/uiFeedbackStore';
 import { placeInSight } from '../utils/canvasInSight';
+import { stepBackFor } from '../utils/stepBack';
 import { logger } from '../utils/log';
 import { CoreSession, type CoreAnswer, type CoreEditResult, type CoreStatus, type SocketFactory } from './CoreSession';
 import { useCoreRuntime } from './coreRuntime';
@@ -535,7 +536,10 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
     };
     const addAndChoose = async (kind: string, position?: Position) => {
         const level = scope(viewed());
-        const id = await binding.addKind(kind, level ? placeInSight(nodeSize(level.model, kind), viewed(), position) : position);
+        const size = level && nodeSize(level.model, kind);
+        const place = size ? placeInSight(size, viewed(), position) : position;
+        const id = await binding.addKind(kind, place);
+        if (id && size && place) stepBackFor({ ...place, ...size });
         // Chosen, like an add from the old menu: the visible answer to "which one is new".
         if (id && !detached) store.setState({ selectedNodeIds: new Set([id]), selectedConnectionIds: new Set() });
     };

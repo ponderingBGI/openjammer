@@ -19,7 +19,7 @@
  */
 
 import { INSTRUMENT_DEFINITIONS } from '../audio/instrumentCatalog';
-import { resolveVoiceFamily, type VoiceFamily } from '../audio/voiceSynth';
+import { resolveVoiceFamily, type VoiceFamily } from '../audio/voiceFamily';
 import { getNodeDefinition } from '../engine/registry';
 import type { NodeType, Position } from '../engine/types';
 import { blobName, printBlobRef, quoteDevice, sha256Hex } from './coreLive';

@@ -4,7 +4,7 @@
  * works on goes away. It never comes closer, and never moves under a hand.
  */
 
-import { everyFrame, prefersStill, Spring } from '../components/Ask/spring';
+import { Spring } from '../motion/spring';
 import { useCanvasStore } from '../store/canvasStore';
 import { canvasInSight } from './canvasInSight';
 import type { CardBox } from './spawnPlacement';
@@ -13,10 +13,10 @@ import type { CardBox } from './spawnPlacement';
 const EDGE = 24;
 const LEAST_ZOOM = 0.4;
 
-let stop: (() => void) | null = null;
+let last: Spring | null = null;
 
 export function stepBackFor(made: CardBox): void {
-    stop?.();
+    last?.stop();
     const canvas = useCanvasStore.getState();
     const view = canvasInSight();
     if (!view || canvas.isDragging || canvas.isPanning || canvas.isConnecting) return;
@@ -45,16 +45,8 @@ export function stepBackFor(made: CardBox): void {
         set = useCanvasStore.getState();
         return true;
     };
-    if (prefersStill()) {
-        show(1);
-        return;
-    }
     // In thousandths, so that coming to rest is too small to see.
-    const spring = new Spring(0);
-    spring.goal = 1000;
-    spring.feel = { pull: 60, drag: 15.5 };
-    stop = everyFrame((seconds) => {
-        const rests = spring.step(seconds);
-        return !show(spring.value / 1000) || rests;
-    });
+    const spring = new Spring(0, { response: 0.8, onFrame: (value) => !show(value / 1000) && spring.stop() });
+    last = spring;
+    spring.to(1000);
 }

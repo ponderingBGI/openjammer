@@ -6,7 +6,7 @@
 
 import { useEffect, useRef } from 'react';
 import { nodeOnScreen } from './onScreen';
-import { everyFrame, prefersStill } from './spring';
+import { everyFrame, prefersReducedMotion } from '../../motion/spring';
 
 export interface AskLine {
     /** The node it leads to. */
@@ -27,7 +27,7 @@ export function AskLines({ lines }: { lines: readonly AskLine[] }) {
     const any = lines.length > 0;
     useEffect(() => {
         if (!any) return;
-        const still = prefersStill();
+        const still = prefersReducedMotion();
         let time = 0;
         return everyFrame((seconds) => {
             time += seconds;

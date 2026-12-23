@@ -68,14 +68,17 @@ export function CoreRoutePicker({ node }: { node: string }) {
     </div></Hint>;
 }
 
-/** What the node's own device is doing: a tinted pill while it is away, its latency while it plays. */
-export function CoreRouteState({ node }: { node: string }) {
+/** On the face, only while the node's own device is away: a tinted pill. */
+export function CoreRouteAway({ node }: { node: string }) {
+    const away = useCoreLive((state) => state.routes[node]?.state === 'away');
+    if (!away) return null;
+    return <div className="oj-node__meta"><StatusPill status="warn" hint={HINTS.speakerAway} data-core-route-state="away">Unplugged</StatusPill></div>;
+}
+
+/** In the fold: the delay of the node's own device while it plays. */
+export function CoreRouteDelay({ node }: { node: string }) {
     const route = useCoreLive((state) => state.routes[node]);
-    if (!route) return null;
-    if (route.state === 'away') {
-        return <div className="oj-node__meta"><StatusPill status="warn" hint={HINTS.speakerAway} data-core-route-state="away">Unplugged</StatusPill></div>;
-    }
-    if (route.state === 'playing' && route.latencyMs > 0) {
+    if (route?.state === 'playing' && route.latencyMs > 0) {
         return <div className="oj-node__meta"><Chip tone={route.latencyMs <= 12 ? 'success' : 'neutral'} hint={HINTS.speakerLatency} data-core-route-state="playing">{`${Math.round(route.latencyMs)} ms out`}</Chip></div>;
     }
     return null;

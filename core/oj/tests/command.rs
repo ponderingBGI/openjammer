@@ -145,9 +145,12 @@ fn every_example_checks_and_renders_the_same_audio_twice() {
         }
         // Half a second, in one channel or two.
         assert!(matches!(renders[0].len(), 24_000 | 48_000));
-        assert!(
+        // Where a project starts waits for a hand: it is silent until a key is pressed.
+        let waits = patch.file_stem().is_some_and(|name| name == "start");
+        assert_eq!(
             renders[0].iter().any(|s| s.abs() > 0.05),
-            "{patch_arg} rendered silence"
+            !waits,
+            "{patch_arg} rendered silence, or sounds with no key pressed"
         );
         let bits = |v: &[f32]| v.iter().map(|s| s.to_bits()).collect::<Vec<_>>();
         assert_eq!(

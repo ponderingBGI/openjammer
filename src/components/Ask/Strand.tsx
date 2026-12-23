@@ -5,7 +5,7 @@
  */
 
 import { useEffect, useRef } from 'react';
-import { everyFrame, prefersStill } from './spring';
+import { everyFrame, prefersReducedMotion } from '../../motion/spring';
 
 export type StrandMood = 'still' | 'working' | 'listening';
 
@@ -53,7 +53,7 @@ export function Strand({ mood, level, width = 28, height = 20, pluck = 0 }: Stra
     }, [level]);
 
     useEffect(() => {
-        if (prefersStill()) return;
+        if (prefersReducedMotion()) return;
         if (pluck) swings.current = [0.75, 0.35, 0.2];
         return everyFrame((seconds) => {
             time.current += seconds;

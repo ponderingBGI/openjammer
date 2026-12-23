@@ -21,6 +21,21 @@ const turn = (...output: unknown[]) => ({
     body: `data: ${JSON.stringify({ type: 'response.completed', response: { output } })}\n\n`,
 });
 
+/** The card lies on nothing, and all of it is in sight once the canvas has stepped back for it. */
+async function landed(page: Page, id: string): Promise<void> {
+    const { width, height } = page.viewportSize()!;
+    await expect
+        .poll(() =>
+            page.locator('.oj-node').evaluateAll((all, [made, width, height]) => {
+                const cards = all.map((card) => ({ id: card.querySelector('[data-node-id]')?.getAttribute('data-node-id'), box: card.getBoundingClientRect() }));
+                const { box } = cards.find(({ id }) => id === made)!;
+                const covered = cards.filter(({ id, box: other }) => id !== made && box.left < other.right && other.left < box.right && box.top < other.bottom && other.top < box.bottom);
+                return { inSight: box.left >= 0 && box.top >= 0 && box.right <= width && box.bottom <= height, covered: covered.map(({ id }) => id) };
+            }, [id, width, height] as const),
+        )
+        .toEqual({ inSight: true, covered: [] });
+}
+
 test('an ask waits for an account in its own field, works while the person goes on, and is one undo', async ({ page }) => {
     const asked: Array<{ input: Array<{ content?: string; output?: string }> }> = [];
     let answer!: () => void;
@@ -34,10 +49,10 @@ test('an ask waits for an account in its own field, works while the person goes 
         return route.fulfill(turn({ type: 'message', role: 'assistant', content: [{ type: 'output_text', text: 'An echo, not wired yet.' }] }));
     });
     await page.goto('/?core=web');
-    await expect(node(page, 'osc')).toBeVisible({ timeout: 30_000 });
+    await expect(node(page, 'synth')).toBeVisible({ timeout: 30_000 });
 
-    const osc = (await node(page, 'osc').boundingBox())!;
-    await page.mouse.move(osc.x + osc.width / 2, osc.y + 12);
+    const synth = (await node(page, 'synth').boundingBox())!;
+    await page.mouse.move(synth.x + synth.width / 2, synth.y + 12);
     await page.keyboard.press('Control+k');
     await field(page).fill('put an echo after this');
     await page.keyboard.press('Enter');
@@ -47,7 +62,7 @@ test('an ask waits for an account in its own field, works while the person goes 
     expect(asked).toHaveLength(0);
     await key.fill('sk-or-v1-0123456789abcdef0123456789abcdef');
     await expect.poll(() => asked.length).toBe(1);
-    expect(asked[0]!.input[0]!.content).toContain('They point at: osc');
+    expect(asked[0]!.input[0]!.content).toContain('They point at: synth');
 
     // While it thinks the field is gone, and the canvas answers to the person: they start another ask.
     await expect(field(page)).toHaveCount(0);
@@ -63,30 +78,16 @@ test('an ask waits for an account in its own field, works while the person goes 
     await expect(page.getByRole('status').filter({ hasText: 'An echo, not wired yet.' })).toBeVisible();
     expect(asked[1]!.input.at(-1)!.output).toContain('Done.');
 
-    // In sight, and on nothing.
-    const cards = await page.locator('.oj-node').evaluateAll((all) =>
-        all.map((card) => {
-            const { left, top, right, bottom } = card.getBoundingClientRect();
-            return { id: card.querySelector('[data-node-id]')?.getAttribute('data-node-id'), left, top, right, bottom };
-        }),
-    );
-    const echo = cards.find(({ id }) => id === 'echo')!;
-    const { width, height } = page.viewportSize()!;
-    expect(echo.left).toBeGreaterThanOrEqual(0);
-    expect(echo.top).toBeGreaterThanOrEqual(0);
-    expect(echo.right).toBeLessThanOrEqual(width);
-    expect(echo.bottom).toBeLessThanOrEqual(height);
-    const covered = cards.filter((other) => other !== echo && echo.left < other.right && other.left < echo.right && echo.top < other.bottom && other.top < echo.bottom);
-    expect(covered.map(({ id }) => id)).toEqual([]);
+    await landed(page, 'echo');
 
     await page.keyboard.press('Control+z');
     await expect(node(page, 'echo')).toHaveCount(0);
-    await expect(node(page, 'osc')).toBeVisible();
+    await expect(node(page, 'synth')).toBeVisible();
 });
 
 test('a name is a command: it adds the node without asking anybody', async ({ page }) => {
     await page.goto('/?core=web');
-    await expect(node(page, 'osc')).toBeVisible({ timeout: 30_000 });
+    await expect(node(page, 'synth')).toBeVisible({ timeout: 30_000 });
     const before = await page.locator('[data-canvas-node-root]').count();
     await page.mouse.move(700, 600);
     await page.keyboard.press('Control+k');
@@ -95,11 +96,12 @@ test('a name is a command: it adds the node without asking anybody', async ({ pa
     await page.keyboard.press('Enter');
     await expect(page.locator('[data-canvas-node-root]')).toHaveCount(before + 1);
     await expect(field(page)).toHaveCount(0);
+    await landed(page, 'reverb');
 });
 
 test('opened at a place, the empty field has a handful to add there, and a word narrows it', async ({ page }) => {
     await page.goto('/?core=web');
-    await expect(node(page, 'osc')).toBeVisible({ timeout: 30_000 });
+    await expect(node(page, 'synth')).toBeVisible({ timeout: 30_000 });
     const before = await page.locator('[data-canvas-node-root]').count();
     // What the canvas's + and right-click call (`openAsk`).
     await page.evaluate(() => window.dispatchEvent(new CustomEvent('openjammer:ask', { detail: { at: { x: 420, y: 620 } } })));

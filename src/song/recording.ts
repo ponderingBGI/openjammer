@@ -36,20 +36,6 @@ export function trackRecordInput(arrangement: Arrangement, track: ArrangementTra
     return typeof device === 'string' && device !== 'default' ? device : 'Default input';
 }
 
-export function recordBindings(
-    arrangement: Arrangement,
-    armedTrackIds: readonly string[],
-    trackIndex: Readonly<Record<string, number>>,
-): RecordTrackBinding[] {
-    const armed = new Set(armedTrackIds);
-    return arrangement.tracks.flatMap((track) => {
-        const trackId = track.id ?? track.ref;
-        const node = trackIndex[track.ref];
-        if (!armed.has(trackId) || node === undefined) return [];
-        return [{ trackId, ref: track.ref, node, kind: trackRecordKind(arrangement, track), inputLabel: trackRecordInput(arrangement, track) }];
-    });
-}
-
 /** Pair note marks in exact engine ticks. A repeated note-on closes the previous
  * voice at the new onset: the record flow's truncate-existing default. */
 export function pairCapturedNotes(events: readonly CapturedNote[], span: RecordSpan, mint: RecordMint): ArrangementNote[] {

@@ -1,5 +1,6 @@
 import type { HTMLAttributes, ReactNode } from 'react';
 import { Port, type PortKind, type PortDirection } from '../Port/Port';
+import { useNodeRest } from '../NodeShell/nodeRest';
 import './PortRow.css';
 
 export interface PortRowProps
@@ -48,8 +49,11 @@ export function PortRow({
     className,
     ...rest
 }: PortRowProps) {
+    const portId = (rest as { 'data-port-id'?: string })['data-port-id'];
+    const tucked = useNodeRest().tucked?.(portId ?? '') ?? false;
     const classes = [
         'oj-port-row',
+        tucked && 'is-tucked',
         `oj-port-row--${side}`,
         connected && 'is-connected',
         placeholder && 'is-placeholder',

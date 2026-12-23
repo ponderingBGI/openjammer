@@ -1,6 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import { assertAudiblePeak, decodeWav } from '../helpers/audio';
 import type { Arrangement } from '../../src/song/types';
+import { raiseTimeline } from './support';
 import { assertCoreSongLength, CORE_PAGE, skipWithoutPageFiles, exportSong, needsPageCore, openEmptyCoreProject, pageCoreReady, showArrangement, snapshot, touchPage } from './coreSupport';
 
 /**
@@ -24,7 +25,6 @@ test('@journey J5 Offline on the core — installed PWA composes, edits, exports
     const pageErrors: string[] = [];
     page.on('requestfailed', (request) => failedRequests.push(`${request.url()} — ${request.failure()?.errorText ?? 'failed'}`));
     page.on('pageerror', (error) => pageErrors.push(error.message));
-    await page.addInitScript(() => localStorage.setItem('oj-onboarding-v1', JSON.stringify({ exp: 'pro', goal: 'jam', theme: 'light' })));
     await page.goto(CORE_PAGE);
     await pageCoreReady(page);
     await skipWithoutPageFiles(page);
@@ -58,8 +58,8 @@ test('@journey J5 Offline on the core — installed PWA composes, edits, exports
     // A new project, made with no network: its folder is the page's own.
     await openEmptyCoreProject(page);
     await touchPage(page);
-    await showArrangement(page);
-    await page.getByRole('button', { name: /start from 'paper sketch'/i }).click();
+    await raiseTimeline(page);
+    await page.evaluate(() => (window as unknown as { __openjammerE2E: { setFixture(name: string): void } }).__openjammerE2E.setFixture('paperSketch'));
     await expect(page.locator('.arrangement-clip')).toHaveCount(3);
 
     // Compose through the repaired inline-roll pointer stream.

@@ -102,7 +102,6 @@ export function MathNode({
             className={`schematic-node math-node ${node.type}${isRefusing ? ' deletion-attempted' : ''}${isHoveredWithConnections ? ' hover-connecting' : ''}`}
             style={style}
             title={isAdd ? 'Add' : 'Subtract'}
-            nodeType={isAdd ? '+' : '−'}
             selected={!!isSelected}
             dragging={!!isDragging}
             agentPending={isAgentPending}

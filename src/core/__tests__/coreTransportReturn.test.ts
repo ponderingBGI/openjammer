@@ -29,19 +29,19 @@ describe('the core pill with a song', () => {
     });
     afterEach(() => {
         setSongTransportDriver(null);
-        useCoreTransport.setState({ node: null, status: null, asked: null });
+        useCoreTransport.setState({ node: null, status: null, asked: null, alone: false });
     });
 
     it('pauses, then returns to where play started, then plays', () => {
         const { session, said } = fakeSession();
         // Rolling from beat 4, now at beat 6.
-        useCoreTransport.setState({ node: 'clock', status: status('playing', 6), asked: null });
+        useCoreTransport.setState({ node: 'clock', status: status('playing', 6), asked: null, alone: false });
         useArrangementStore.setState({ isPlaying: true, playOriginTick: 4 * 960, playheadTick: 6 * 960 });
 
         toggleCoreTransport(session);
         expect(said).toEqual(['pause']);
         // The engine says it paused where it stood.
-        useCoreTransport.setState({ status: status('paused', 6), asked: null });
+        useCoreTransport.setState({ status: status('paused', 6), asked: null, alone: false });
         useArrangementStore.setState({ isPlaying: false });
         expect(stopReturnsToOrigin()).toBe(true);
 
@@ -58,7 +58,7 @@ describe('the core pill with a song', () => {
 
     it('plays at once when nothing has paused it here', () => {
         const { session, said } = fakeSession();
-        useCoreTransport.setState({ node: 'clock', status: status('paused', 6), asked: null });
+        useCoreTransport.setState({ node: 'clock', status: status('paused', 6), asked: null, alone: false });
         useArrangementStore.setState({ playheadTick: 6 * 960, playOriginTick: 4 * 960 });
         toggleCoreTransport(session);
         expect(said).toEqual(['play']);

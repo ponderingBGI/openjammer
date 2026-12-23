@@ -2,6 +2,7 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { openCard } from './helpers/openCard';
 import { expect, test } from './helpers/coreTest';
 import { OJ, skipWithoutOj } from '../src/core/__tests__/ojBinary';
 
@@ -66,11 +67,13 @@ test('a click plays on an output of its own, unplugged and back, the mix on the 
     const click = page.locator('[data-canvas-node-root="click"]');
     const main = page.locator('[data-canvas-node-root="main"]');
     const picker = click.getByRole('combobox', { name: 'click output device' });
+    await openCard(page, 'click');
     await expect(picker).toBeEnabled({ timeout: 30_000 });
     await expect(picker).toContainText('Main output');
     await page.mouse.click(800, 700);
     await page.keyboard.press('Alt+0');
     await page.waitForTimeout(300);
+    await openCard(page, 'click');
 
     // The engine's outputs, not the browser's: not the null device the mix plays on.
     await picker.click();
@@ -84,7 +87,9 @@ test('a click plays on an output of its own, unplugged and back, the mix on the 
     await expect(picker).toContainText('null-plug');
     // Playing on its own: its delay, and no pill.
     await expect(click.locator('[data-core-route-state="playing"]')).toHaveText(/\d+ ms out/, { timeout: 15_000 });
+    await openCard(page, 'main');
     await expect(main.getByRole('combobox', { name: 'main output device' })).toContainText('Main output');
+    await openCard(page, 'click');
     if (SHOTS) await tidy(page);
     if (SHOTS) await page.screenshot({ path: join(SHOTS, 'spk-routed.png') });
     if (SHOTS) await tidy(page);
@@ -120,6 +125,7 @@ test('the page\'s own engine has no devices, and the speaker shows no picker', a
     await page.goto('/?core=web');
     const speaker = page.locator('.speaker-node').first();
     await expect(speaker).toBeVisible({ timeout: 60_000 });
+    await openCard(page, 'out');
     await expect(speaker.getByRole('button', { name: /Mute speaker|Unmute speaker/ })).toBeVisible();
     await expect(speaker.getByRole('combobox')).toHaveCount(0);
     await expect(speaker.locator('[data-core-route-state]')).toHaveCount(0);

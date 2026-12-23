@@ -153,7 +153,6 @@ export function ContainerNode({
                     />
                 </span>
             }
-            nodeType={childCount === 0 ? 'EMPTY' : `${childCount} INSIDE`}
             selected={!!isSelected}
             dragging={!!isDragging}
             agentPending={isAgentPending}

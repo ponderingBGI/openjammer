@@ -5,7 +5,7 @@
  */
 
 import { useCallback, useLayoutEffect, useRef, useState, type RefObject } from 'react';
-import { CALM, everyFrame, prefersStill, Spring } from './spring';
+import { Spring } from '../../motion/spring';
 
 export interface Box {
     x: number;
@@ -32,9 +32,11 @@ const KEYS = ['x', 'y', 'width', 'height'] as const;
 export function useMorph(place: (size: { width: number; height: number }) => { x: number; y: number }, from: Box): Morph {
     const box = useRef<HTMLDivElement>(null);
     const inside = useRef<HTMLDivElement>(null);
-    const [springs] = useState(() => ({ x: new Spring(from.x), y: new Spring(from.y), width: new Spring(from.width), height: new Spring(from.height) }));
-    const stop = useRef<(() => void) | null>(null);
     const wanted = useRef(place);
+    const [springs] = useState(() => {
+        const at = (value: number) => new Spring(value, { response: 0.3 });
+        return { x: at(from.x), y: at(from.y), width: at(from.width), height: at(from.height) };
+    });
 
     const draw = useCallback(() => {
         const style = box.current?.style;
@@ -49,18 +51,15 @@ export function useMorph(place: (size: { width: number; height: number }) => { x
         if (!content) return;
         const size = { width: content.offsetWidth, height: content.offsetHeight };
         const goal: Box = { ...wanted.current(size), ...size };
-        for (const key of KEYS) {
-            springs[key].goal = goal[key];
-            springs[key].feel = CALM;
-            if (prefersStill()) springs[key].rest();
-        }
+        for (const key of KEYS) springs[key].to(goal[key]);
         draw();
-        stop.current ??= everyFrame((seconds) => {
-            const rested = KEYS.map((key) => springs[key].step(seconds)).every(Boolean);
-            draw();
-            if (rested) stop.current = null;
-            return rested;
-        });
+    }, [springs, draw]);
+
+    useLayoutEffect(() => {
+        for (const key of KEYS) springs[key].drawnBy(draw);
+        return () => {
+            for (const key of KEYS) springs[key].stop();
+        };
     }, [springs, draw]);
 
     useLayoutEffect(() => {
@@ -73,11 +72,7 @@ export function useMorph(place: (size: { width: number; height: number }) => { x
         if (!content || typeof ResizeObserver === 'undefined') return;
         const watch = new ResizeObserver(go);
         watch.observe(content);
-        return () => {
-            watch.disconnect();
-            stop.current?.();
-            stop.current = null;
-        };
+        return () => watch.disconnect();
     }, [go]);
 
     const now = useCallback(() => ({ x: springs.x.value, y: springs.y.value, width: springs.width.value, height: springs.height.value }), [springs]);

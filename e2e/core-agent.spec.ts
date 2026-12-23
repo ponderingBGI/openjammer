@@ -65,7 +65,7 @@ test('an outside agent opens the page, is let in, builds a sound, and the person
     const opened = call('open');
     await expect.poll(() => existsSync(join(dir, 'opened')) && readFileSync(join(dir, 'opened'), 'utf8')).toMatch(/\/\?core=web#agent=4780\d$/);
     await page.goto(readFileSync(join(dir, 'opened'), 'utf8'));
-    await expect(node(page, 'osc')).toBeVisible({ timeout: 30_000 });
+    await expect(node(page, 'synth')).toBeVisible({ timeout: 30_000 });
     await expect.poll(() => doorState(page)).toMatchObject({ state: 'asking', asking: { name: 'Claude' }, agents: [] });
     expect(new URL(page.url()).hash).toBe('');
 
@@ -83,7 +83,7 @@ test('an outside agent opens the page, is let in, builds a sound, and the person
     await expect(says(page, 'Claude')).toBeVisible();
     expect((await call('look', { what: 'patch' })).text).toContain('wire agentosc.audio -> agentamp.audio');
 
-    await page.locator('body').click({ position: { x: 700, y: 700 } });
+    await page.locator('body').click({ position: { x: 900, y: 560 } });
     await page.keyboard.press('Control+z');
     await expect(node(page, 'agentosc')).toHaveCount(0);
     await expect(node(page, 'agentamp')).toHaveCount(0);
@@ -91,14 +91,14 @@ test('an outside agent opens the page, is let in, builds a sound, and the person
 
     // The yes holds for this tab: a reload does not ask again.
     await page.reload();
-    await expect(node(page, 'osc')).toBeVisible({ timeout: 30_000 });
+    await expect(node(page, 'synth')).toBeVisible({ timeout: 30_000 });
     await expect.poll(() => doorState(page)).toMatchObject({ state: 'open', asking: null });
     await expect.poll(async () => (await call('look', { what: 'patch' })).ok).toBe(true);
 });
 
 test('a page that is open already takes the agent over from the one it opened', async ({ page, context }) => {
     await page.goto('/?core=web');
-    await expect(node(page, 'osc')).toBeVisible({ timeout: 30_000 });
+    await expect(node(page, 'synth')).toBeVisible({ timeout: 30_000 });
     const opened = call('open');
     await expect.poll(() => existsSync(join(dir, 'opened')) && readFileSync(join(dir, 'opened'), 'utf8')).toMatch(/#agent=4780\d$/);
     // Opened with nothing to go back to, as the computer opens an address: such a page may close itself.
@@ -111,7 +111,7 @@ test('a page that is open already takes the agent over from the one it opened', 
 
 test('a person brings in their own agent from the canvas, and stops it there', async ({ page }) => {
     await page.goto('/?core=web');
-    await expect(node(page, 'osc')).toBeVisible({ timeout: 30_000 });
+    await expect(node(page, 'synth')).toBeVisible({ timeout: 30_000 });
     await page.keyboard.press('Control+k');
     await page.keyboard.type('Who does the asking');
     await page.keyboard.press('Enter');

@@ -1,0 +1,87 @@
+/*
+ * The dock: the timeline, on the bottom edge of the canvas. `--oj-dock-rise` is
+ * how much of it shows and `--oj-dock-height` how tall its room is; both are
+ * written by `dockMotion.ts` on each thing that rides on it.
+ */
+
+:root {
+    --oj-dock-rise: 0px;
+    --oj-dock-height: 0px;
+    /* The strip a shut dock leaves at the bottom of the window. */
+    --oj-dock-lip: 20px;
+}
+
+.oj-dock-edge {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 5;
+    height: var(--oj-dock-lip);
+    transform: translateY(calc(-1 * var(--oj-dock-rise)));
+    pointer-events: none;
+}
+
+.oj-dock-edge__grip {
+    position: absolute;
+    inset: 0;
+    display: block;
+    width: 100%;
+    padding: 0;
+    border: 0;
+    border-top: 1px solid var(--border-subtle);
+    background: var(--timeline-bg);
+    cursor: grab;
+    pointer-events: auto;
+    touch-action: none;
+    box-shadow: var(--shadow-overlay);
+}
+.oj-dock-edge__grip:active { cursor: grabbing; }
+
+/* Open, only the line on top of the dock is left of it, with a little reach to take hold of. */
+.oj-dock-edge[data-open] .oj-dock-edge__grip {
+    inset: auto 0 -5px;
+    height: 10px;
+    border: 0;
+    background: transparent;
+    box-shadow: none;
+    cursor: ns-resize;
+}
+.oj-dock-edge[data-open] .oj-dock-edge__grip::after {
+    content: '';
+    position: absolute;
+    left: 0;
+    right: 0;
+    top: 4px;
+    height: 2px;
+    background: var(--accent-primary);
+    opacity: 0;
+    transform: scaleX(0.2);
+    transition: opacity var(--motion-fast), transform var(--motion-spring);
+}
+.oj-dock-edge[data-open] .oj-dock-edge__grip:is(:hover, :active, :focus-visible)::after {
+    opacity: 1;
+    transform: none;
+}
+.oj-dock-edge__grip:focus-visible { outline: none; box-shadow: var(--focus-ring); }
+
+/* The whole song, small. */
+.oj-dock-song {
+    position: absolute;
+    inset: 4px 0;
+    transition: opacity var(--motion-fast);
+}
+.oj-dock-edge[data-open] .oj-dock-song { opacity: 0; }
+.oj-dock-song__clip {
+    position: absolute;
+    min-width: 2px;
+    border-radius: 2px;
+    opacity: 0.75;
+}
+.oj-dock-song__head {
+    position: absolute;
+    top: -4px;
+    bottom: -4px;
+    width: 1.5px;
+    background: var(--accent-primary);
+}

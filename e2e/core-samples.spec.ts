@@ -95,7 +95,7 @@ test('a missing sample is supplied from the node, and another file replaces it',
     await expect(slot).toHaveAttribute('data-sample-state', 'loaded');
     expect(readdirSync(`${patch}.blobs`)).toContain(toneHash);
     // One step of undo puts the kick back.
-    await page.locator('body').click({ position: { x: 900, y: 600 } });
+    await page.mouse.click(400, 20);
     await page.keyboard.press('Control+z');
     await expect.poll(() => readFileSync(patch, 'utf8')).not.toContain(toneHash);
     await expect(card.locator('.sampler-clip')).toContainText('kick.wav');

@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { installWebMidiShim, VirtualMidiInput } from '../helpers/midi';
-import { fieldMetrics, loadCoreFixture, needsPageCore, showArrangement, snapshot } from './coreSupport';
+import { fieldMetrics, loadCoreFixture, needsPageCore, showArrangement, showCanvas, snapshot } from './coreSupport';
 
 /**
  * J2 on the new core, in a page: a MIDI keyboard plays into the patch's
@@ -50,7 +50,7 @@ test('@journey J2 Recording Session on the core — count-in, punch, loop takes,
 
     // The keyboard on the canvas: a midi.in, and MIDI asked for on it, as a person does.
     expect(await page.evaluate(() => (window as unknown as { __ojCore: { session: Session } }).__ojCore.session.edit(['node keys midi.in', 'layout node keys place x=40 y=40']).then((a) => a.ok))).toBe(true);
-    await page.getByRole('tablist', { name: 'Editing surface' }).getByRole('tab', { name: 'Canvas', exact: true }).click();
+    await showCanvas(page);
     const keys = page.locator('[data-canvas-node-root="keys"]');
     await keys.getByRole('button', { name: 'MIDI' }).click();
     await expect(keys.getByTestId('core-midi-pill')).toHaveText('MIDI 1');

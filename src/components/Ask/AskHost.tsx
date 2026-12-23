@@ -19,8 +19,9 @@ import { AskPebble } from './AskPebble';
 import { AskTrace } from './AskTrace';
 import { commandNamed, pickCommand } from './commands';
 import { useCommandSources } from './useCommandSources';
-import { canvasBox, middleOf, nodeOnScreen, pebbleBox } from './onScreen';
+import { canvasBox, middleOf, nodeOnScreen, onCanvas, pebbleBox, wholeCanvas } from './onScreen';
 import type { OpenAsk } from './openAsk';
+import { useFollowsDock } from '../Dock/dockMotion';
 import { useAgentWork } from './useAgentWork';
 import { useHold } from './useHold';
 import type { Box } from './useMorph';
@@ -57,7 +58,7 @@ function within(x: number, y: number, width: number): { x: number; y: number } {
     const canvas = canvasBox();
     return {
         x: Math.max(canvas.x + EDGE, Math.min(canvas.x + canvas.width - width - EDGE, x)),
-        y: Math.max(canvas.y + EDGE, Math.min(canvas.y + canvas.height - GROWS - EDGE, y)),
+        y: Math.max(canvas.y + EDGE, Math.min(canvas.y + canvas.height - GROWS, y)),
     };
 }
 
@@ -75,7 +76,8 @@ export function AskHost() {
     useCommandSources();
     const asks = useAskStore((state) => state.asks);
     const agent = useAgentWork();
-    const canvas = canvasBox(useCanvasStore((state) => state.canvasRect));
+    const canvas = wholeCanvas(useCanvasStore((state) => state.canvasRect));
+    const corner = useFollowsDock<HTMLDivElement>();
     const held = useAskStore((state) => state.held);
     const [open, setOpen] = useState<Open | null>(null);
     const openings = useRef(0);
@@ -103,7 +105,7 @@ export function AskHost() {
         // Here by the time they have said it.
         void loadAskWork().catch(() => {});
         const canvas = canvasBox();
-        const inside = point && point.x >= canvas.x && point.x <= canvas.x + canvas.width && point.y >= canvas.y && point.y <= canvas.y + canvas.height ? point : null;
+        const inside = point && onCanvas(point) ? point : null;
         const node = inside ? nodeUnder(inside.x, inside.y) : undefined;
         const at = inside ?? { x: canvas.x + canvas.width / 2 - 170, y: canvas.y + canvas.height * 0.36 };
         const place: FieldPlace['place'] = ({ width, height }) => {
@@ -257,21 +259,23 @@ export function AskHost() {
                 placed.set(near, before + 1);
                 return <AskTrace key={ask.id} ask={ask} spot={spot} below={before * SLIP} from={from} strand={strandOf} />;
             })}
-            <AskAgent pebble={pebbleBox(canvas)} work={agent} strand={agentStrand} />
-            <AskPebble
-                open={open?.byPebble ?? false}
-                keys={combo && keyComboToString(combo)}
-                onPress={openFromPebble}
-                onHold={(box) => {
-                    if (box) openFromPebble(box);
-                    setPebbleHeld(box !== null);
-                }}
-                onDrop={(at) => openAt(at)}
-                onPull={(at) => {
-                    const node = at && nodeUnder(at.x, at.y);
-                    setPulledOver(node ? { node, ...at } : null);
-                }}
-            />
+            <div ref={corner} className="ask-corner">
+                <AskAgent pebble={pebbleBox(canvas)} work={agent} strand={agentStrand} />
+                <AskPebble
+                    open={open?.byPebble ?? false}
+                    keys={combo && keyComboToString(combo)}
+                    onPress={openFromPebble}
+                    onHold={(box) => {
+                        if (box) openFromPebble(box);
+                        setPebbleHeld(box !== null);
+                    }}
+                    onDrop={(at) => openAt(at)}
+                    onPull={(at) => {
+                        const node = at && nodeUnder(at.x, at.y);
+                        setPulledOver(node ? { node, ...at } : null);
+                    }}
+                />
+            </div>
             {open && <AskField key={open.id} from={open.from} place={open.place} start={open.start} words={open.words} offer={open.offer} context={context} talking={keyHeld || pebbleHeld} onSaid={onSaid} onAsk={onAsk} onClose={close} />}
         </div>
     );

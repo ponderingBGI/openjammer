@@ -16,6 +16,7 @@ import {
     seekPlace,
     setCoreTempo,
     rollCoreTransport,
+    soundsByItself,
     toggleCoreTransport,
     transportRolling,
     useCoreTransport,
@@ -43,6 +44,15 @@ describe('reading a transport', () => {
     it('chooses the first transport the patch holds', () => {
         expect(firstTransport(docFromLines(['node out audio.out', 'node b ctl.transport', 'node a ctl.transport']))).toBe('b');
         expect(firstTransport(docFromLines(['node out audio.out']))).toBeNull();
+    });
+
+    it('knows a patch that goes on by itself from one only hands play', () => {
+        const played = ['node keys keys.in', 'node synth audio.poly', 'node out audio.out', 'wire keys.notes -> synth.notes', 'wire synth.audio -> out.audio'];
+        expect(soundsByItself(docFromLines(played))).toBe(false);
+        // Lying there unwired, it feeds nothing.
+        expect(soundsByItself(docFromLines([...played, 'node osc audio.saw']))).toBe(false);
+        expect(soundsByItself(docFromLines([...played, 'node lfo ctl.lfo', 'wire lfo.out -> synth.bend']))).toBe(true);
+        expect(soundsByItself(docFromLines(['node osc audio.saw', 'node out audio.out', 'wire osc.audio -> out.audio']))).toBe(true);
     });
 
     it('writes bar.beat and reads a typed one as the place a seek names', () => {
@@ -127,7 +137,7 @@ describe('the transport store', () => {
         expect(useCoreTransport.getState().status?.state).toBe('paused');
 
         detach();
-        expect(useCoreTransport.getState()).toEqual({ node: null, status: null, asked: null });
+        expect(useCoreTransport.getState()).toEqual({ node: null, status: null, asked: null, alone: false });
     });
 
     it('keeps newer news over the answer of a read that was asked before it', async () => {

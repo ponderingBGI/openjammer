@@ -18,7 +18,7 @@
  * **Why one module.** The rename has to reach three seams that would otherwise
  * each carry their own list:
  *
- *  1. `registry.ts` / `nodeStandards.ts` / `dynamicRegistry.ts` — what a NEW node
+ *  1. `registry.ts` / `dynamicRegistry.ts` — what a NEW node
  *     is born with (built-in, hosted VST3/AU/CLAP, AI-authored);
  *  2. `nodeInternals.ts` / `portSync.ts` — what a CONTAINER card derives from its
  *     internal children (this is where the Sampler's `Input`/`Audio` came from,

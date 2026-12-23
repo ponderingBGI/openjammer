@@ -38,12 +38,12 @@ test.beforeEach(async ({ page }) => {
         });
     });
     await page.goto('/?core=web');
-    await expect(node(page, 'osc')).toBeVisible({ timeout: 30_000 });
+    await expect(node(page, 'synth')).toBeVisible({ timeout: 30_000 });
 });
 
 test('a held key listens, and what is said by its name is done with nobody signed in', async ({ page }) => {
-    const osc = (await node(page, 'osc').boundingBox())!;
-    await page.mouse.move(osc.x + osc.width / 2, osc.y + 12);
+    const synth = (await node(page, 'synth').boundingBox())!;
+    await page.mouse.move(synth.x + synth.width / 2, synth.y + 12);
     await page.keyboard.down('Control');
     await page.keyboard.down('k');
     await expect(string(page)).toHaveAttribute('data-mood', 'listening');

@@ -11,10 +11,10 @@
 .oj-help {
     position: fixed;
     right: var(--space-lg);
-    bottom: var(--space-lg);
+    bottom: calc(max(var(--oj-dock-rise), var(--oj-dock-lip)) + var(--space-md));
     z-index: var(--z-panel);
     width: 240px;
-    max-height: min(60vh, 520px);
+    max-height: min(60vh, 520px, calc(100vh - var(--oj-dock-rise) - 90px));
     overflow-y: auto;
     padding: var(--space-md);
     background: var(--bg-node);
@@ -105,7 +105,7 @@
 .oj-help__minimised {
     position: fixed;
     right: var(--space-lg);
-    bottom: var(--space-lg);
+    bottom: calc(max(var(--oj-dock-rise), var(--oj-dock-lip)) + var(--space-md));
     z-index: var(--z-panel);
     width: 34px;
     height: 34px;

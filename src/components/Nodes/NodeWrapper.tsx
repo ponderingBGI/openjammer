@@ -5,9 +5,9 @@
 import { useCallback, useRef, useState, useMemo, useEffect, memo, type ReactNode } from 'react';
 import { HINTS } from '../../hints';
 import type { GraphNode, Position } from '../../engine/types';
-import { CATEGORY_CHIP } from '../../engine/nodeStandards';
 import { useGraphStore } from '../../store/graphStore';
 import { useCanvasStore } from '../../store/canvasStore';
+import { makeRoomFor } from '../Canvas/cardRoom';
 import { useIsAgentPending } from '../../store/askStore';
 import { beginConnectionFrom, completeConnectionAt } from './connectionVerbs';
 import { announce } from '../../a11y/announce';
@@ -42,7 +42,7 @@ import { manifestFor, manifestForDynamic } from '../../engine/manifest';
 import { resolveNodeDefinition } from '../../engine/registry';
 import { getDynamicPlugin, HOSTED_PLUGIN_DESCRIPTOR_KEY, type HostedPluginDescriptor } from '../../engine/dynamicRegistry';
 import { getInvoke, isTauri } from '../../ai/tauri';
-import { NodeFrame, NodeShell, PortRow, Hint, StatusPill } from '@openjammer/oj-ui';
+import { NodeFrame, NodeShell, PortRow, Hint, StatusPill, NodeRestContext } from '@openjammer/oj-ui';
 import { CORE_DRIVEN_KEY, CORE_KIND_KEY, CORE_PLUGIN_PREFIX } from '../../core/nodeKeys';
 import { isMappedOutput, outputShownAtRest } from '../../core/coreControllers';
 import { panelShows } from '../../core/liveFaces';
@@ -71,6 +71,9 @@ const SCHEMATIC_TYPES = [
     'add',
     'subtract',
 ];
+
+/** The ends of a group, seen from inside: their sockets are all they are. */
+const ALWAYS_OPEN: ReadonlySet<string> = new Set(['input-panel', 'output-panel', 'canvas-input', 'canvas-output']);
 
 export const NodeWrapper = memo(function NodeWrapper({ node }: NodeWrapperProps) {
     const [isDragging, setIsDragging] = useState(false);
@@ -108,6 +111,19 @@ export const NodeWrapper = memo(function NodeWrapper({ node }: NodeWrapperProps)
     const setCanvasDragging = useCanvasStore((s) => s.setDragging);
 
     const isSelected = selectedNodeIds.has(node.id);
+    const openedByHand = useCanvasStore((s) => s.openNodeId === node.id);
+    // A cable held over a card opens it, so it can be put exactly where it should go.
+    const [cableOver, setCableOver] = useState(false);
+    // Letting go of a card closes it, and the canvas slides along either way.
+    useEffect(() => {
+        if (openedByHand && !isSelected) useCanvasStore.getState().setOpenNode(null);
+    }, [openedByHand, isSelected]);
+    useEffect(() => {
+        if (!openedByHand) return;
+        makeRoomFor(node.id);
+        return () => makeRoomFor(null);
+    }, [openedByHand, node.id]);
+    const isOpen = (openedByHand && isSelected) || (cableOver && isConnecting) || ALWAYS_OPEN.has(node.type);
     // Highlighted while the AI agent's live run has just added this node.
     const isAgentPending = useIsAgentPending(node.id);
     // On the core (`?core=1`) a node is a kind: its live outputs show under the face.
@@ -135,11 +151,13 @@ export const NodeWrapper = memo(function NodeWrapper({ node }: NodeWrapperProps)
     // Hover handlers for connection drop targeting
     const handleNodeMouseEnter = useCallback(() => {
         if (isConnecting) {
+            setCableOver(true);
             setHoverTarget(node.id);
         }
     }, [isConnecting, setHoverTarget, node.id]);
 
     const handleNodeMouseLeave = useCallback(() => {
+        setCableOver(false);
         if (isConnecting) {
             setHoverTarget(null);
         }
@@ -160,10 +178,54 @@ export const NodeWrapper = memo(function NodeWrapper({ node }: NodeWrapperProps)
         return connectedPorts.has(portId);
     }, [connectedPorts]);
 
+    /*
+     * At rest a card shows one socket for each place a cable goes: the first of
+     * the wires that go there together. With no wire on a side it shows the one
+     * a cable would most likely start from or go to, which is never one a dial sets.
+     */
+    const isTucked = useMemo(() => {
+        const shown = new Set<string>();
+        for (const side of ['input', 'output'] as const) {
+            const isValue = (id: string) => coreKind?.[side === 'input' ? 'in' : 'out'].find((port) => port.name === id)?.flow === 'value';
+            // Sound and notes speak for the wires beside them, never a pedal or a dial for them.
+            const all = node.ports.filter((port) => port.direction === side);
+            const ports = [...all.filter((port) => !isValue(port.id)), ...all.filter((port) => isValue(port.id))];
+            const places = new Set<string>();
+            for (const port of ports) {
+                const ends = new Set<string>();
+                connections.forEach((conn) => {
+                    if (side === 'output' && conn.sourceNodeId === node.id && conn.sourcePortId === port.id) ends.add(conn.targetNodeId);
+                    if (side === 'input' && conn.targetNodeId === node.id && conn.targetPortId === port.id) ends.add(conn.sourceNodeId);
+                });
+                const place = [...ends].sort().join(' ');
+                if (!place || places.has(place)) continue;
+                places.add(place);
+                shown.add(port.id);
+            }
+            if (places.size > 0) continue;
+            const main = ports.find((port) => side === 'output' || !isValue(port.id));
+            if (main) shown.add(main.id);
+        }
+        return (portId: string) => !shown.has(portId);
+    }, [connections, coreKind, node.id, node.ports]);
+    const rest = useMemo(() => ({ open: isOpen, tucked: isTucked }), [isOpen, isTucked]);
+
+    // A press that did not move the card opens it, and closes it again. What is on the card keeps its own press.
+    const moved = useRef(false);
+    const handleCardClick = useCallback((e: React.MouseEvent) => {
+        e.stopPropagation();
+        if (moved.current || e.shiftKey) return;
+        if ((e.target as Element).closest('button, input, select, textarea, a, label, [role="slider"], [role="button"], [data-port-id], [contenteditable]')) return;
+        if (!useGraphStore.getState().selectedNodeIds.has(node.id)) selectNode(node.id);
+        const canvas = useCanvasStore.getState();
+        canvas.setOpenNode(canvas.openNodeId === node.id ? null : node.id);
+    }, [node.id, selectNode]);
+
     // Handle node header drag
     const handleHeaderMouseDown = useCallback((e: React.MouseEvent) => {
         if (e.button !== 0) return;
         e.stopPropagation();
+        moved.current = false;
 
         if (e.shiftKey) {
             selectNode(node.id, true);
@@ -189,6 +251,7 @@ export const NodeWrapper = memo(function NodeWrapper({ node }: NodeWrapperProps)
             if (!gestureStarted && Math.hypot(screenDx, screenDy) < 4) return;
             if (!gestureStarted) {
                 gestureStarted = true;
+                moved.current = true;
                 setIsDragging(true);
                 setCanvasDragging(true);
                 beginGesture();
@@ -319,7 +382,9 @@ export const NodeWrapper = memo(function NodeWrapper({ node }: NodeWrapperProps)
     // For schematic nodes, render the component directly without wrapper
     if (isSchematic) {
         const nodeRoot = (child: ReactNode) => (
-            <div data-canvas-node-root={node.id} style={{ display: 'contents' }}>{child}</div>
+            <NodeRestContext value={rest}>
+                <div data-canvas-node-root={node.id} style={{ display: 'contents' }} onClick={handleCardClick}>{child}</div>
+            </NodeRestContext>
         );
         switch (node.type) {
             case 'speaker':
@@ -610,6 +675,7 @@ export const NodeWrapper = memo(function NodeWrapper({ node }: NodeWrapperProps)
     };
 
     return (
+        <NodeRestContext value={rest}>
         <NodeFrame
             data-canvas-node-root={node.id}
             position={node.position}
@@ -623,13 +689,12 @@ export const NodeWrapper = memo(function NodeWrapper({ node }: NodeWrapperProps)
                 event.stopPropagation();
                 void focusEditor(node.id);
             } : undefined}
-            onClick={(e) => e.stopPropagation()}
+            onClick={handleCardClick}
             onMouseEnter={handleNodeMouseEnter}
             onMouseLeave={handleNodeMouseLeave}
         >
             <NodeShell
                 title={headerTitleNode}
-                nodeType={hosted?.vendor || hostedDescriptor?.vendor || (CATEGORY_CHIP[node.category] === false ? undefined : node.category)}
                 headerAction={<>
                     {/* A node whose changes a worker's job below has not made yet: one small Make, in the header,
                         so the node keeps its height and its wires stay where they are when it comes and goes. A
@@ -656,5 +721,6 @@ export const NodeWrapper = memo(function NodeWrapper({ node }: NodeWrapperProps)
                 {renderNodeContent()}
             </NodeShell>
         </NodeFrame>
+        </NodeRestContext>
     );
 });

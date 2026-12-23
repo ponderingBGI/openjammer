@@ -3,6 +3,7 @@ import { copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, test } from './helpers/coreTest';
+import { showCanvas } from './journeys/coreSupport';
 import { CORE, OJ, skipWithoutOj } from '../src/core/__tests__/ojBinary';
 
 /** On a served patch, Ctrl+C then Ctrl+V makes the copy where the pointer is. */
@@ -29,6 +30,7 @@ test('a paste lands at the pointer', async ({ page }) => {
     await page.goto(`/?core=1&engine=${url.replace(/^ws:\/\//, '')}#${word}`);
     const osc = page.locator('[data-canvas-node-root="osc"]');
     await expect(osc).toBeVisible({ timeout: 30_000 });
+    await showCanvas(page);
     const before = await page.locator('[data-canvas-node-root]').count();
 
     // Measure the node once the page has laid the patch out and its entrance

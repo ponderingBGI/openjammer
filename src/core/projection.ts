@@ -18,7 +18,7 @@
  */
 
 import { KEYS_KIND, keysModes, newKeysMode, unkeptMode } from './keysModes';
-import { folded, liveFaceOf, panelDraws, panelShows } from './liveFaces';
+import { liveFaceOf, panelDraws, panelShows } from './liveFaces';
 import { hiddenOutputCount, shownOutputs } from './coreControllers';
 import { hiddenInputCount } from './shownInputs';
 import { familyOf, generatorOf, JOB_OUTPUTS, shapeRatio } from './corePictures';
@@ -292,7 +292,8 @@ export function categoryOf(kind: Kind | undefined): NodeCategory {
 const KIND_NAMES: Readonly<Record<string, string>> = {
     'audio.in': 'Sound in',
     'audio.out': 'Sound out',
-    'keys.in': 'Keys in',
+    'keys.in': 'Keys',
+    'audio.poly': 'Synth',
     'midi.in': 'MIDI in',
     'picture.out': 'Picture out',
     'picture.file': 'Photo',
@@ -371,16 +372,15 @@ function genericHeight(kind: Kind, wired: Iterable<string> = []): number {
     const hidden = hiddenInputCount(kind.id, wired, kind);
     // What the live panel draws itself has no dial or row below it (`PANEL_INPUTS`).
     const own = kind.in.filter((port) => !panelDraws(kind.id, port.name));
-    // What is behind More is one button until it is opened (`FOLDED_INPUTS`).
+    // The card as it is once opened, so it covers no other then either.
     // A plugin shows its first few parameters, the rest are in More (`pluginFaceParams`).
     const face = kind.plugin ? pluginFaceParams(kind, [], {}) : null;
     const onFace = (port: KindPort) => !face || (!PLUGIN_OWN.has(port.name) && (!isPluginParam(port) || face.has(port.name)));
-    const dials = own.filter((port) => isNumberInput(port) && !folded(kind.id, port.name) && onFace(port)).length;
-    const more = own.some((port) => folded(kind.id, port.name)) ? 32 : 0;
+    const dials = own.filter((port) => isNumberInput(port) && onFace(port)).length;
     const rows = own.filter((port) => isTextInput(port) || isColourInput(port) || isBytesInput(port)).length;
     // Trigger buttons wrap, about four to a row of a 200 px card.
     const triggers = Math.ceil(triggerInputs(kind).length / 4);
-    return 40 + 32 * Math.max(1, kind.in.length - hidden, kind.out.length - hiddenOutputCount(kind)) + paramsHeight(dials) + 36 * rows + 32 * triggers + outputsHeight(kind) + more + 24;
+    return 40 + 32 * Math.max(1, kind.in.length - hidden, kind.out.length - hiddenOutputCount(kind)) + paramsHeight(dials) + 36 * rows + 32 * triggers + outputsHeight(kind) + 24;
 }
 
 /**
@@ -450,8 +450,8 @@ export function nodeSize(model: CoreModel, kindId: string, id?: string): { width
     if (generatorOf(kind)) return pictureCardSize(kind!, wired);
     if (kindId === 'picture.file') return { ...PHOTO_CARD };
     const live = liveFaceOf(kind, kindId);
-    // The dial panel lays its dials in one row, about 78 px each.
-    const dials = kind ? Math.min(6, kind.in.filter(isNumberInput).length) : 0;
+    // The dial panel lays its dials in rows of three, about 78 px each.
+    const dials = kind ? Math.min(3, kind.in.filter(isNumberInput).length) : 0;
     return {
         width: Math.max(live?.width ?? 200, 32 + 78 * dials),
         height: (kind ? genericHeight(kind, wired) : 120) + (live?.extraHeight ?? 0),

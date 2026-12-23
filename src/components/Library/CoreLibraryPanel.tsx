@@ -327,7 +327,6 @@ export function CoreLibraryPanel() {
     return <NodeShell
         className={`schematic-node library-node core-library${over ? ' is-drop-target' : ''}`}
         title="Library"
-        nodeType={`${list.length} SAMPLES`}
         headerAction={<IconButton variant="ghost" label="Close the library" icon={<IconClose size={13} />} onClick={() => useCoreLibraryPanel.getState().close()} title="Close the library" />}
         onDragOver={(event) => {
             if (!event.dataTransfer.types.includes('Files')) return;
