@@ -6,9 +6,10 @@
 //! - an op (`node`, `del`, `wire`, `unwire`, `set`, `unset`). The answer is
 //!   the ops that undo it, one `undo <op>` line each, then `ok`; or the
 //!   reasons it was refused, one `why <reason>` line each, then `refused`.
-//! - `watch <node.port>` and `unwatch <node.port>` for an output that carries
-//!   a value. The engine then says `value <node.port> <value>` whenever it
-//!   changes, at most [`WATCH_RATE`] times a second.
+//! - `watch <node.port>` and `unwatch <node.port>` for an output. The engine
+//!   then says `value <node.port> <value>` whenever it changes, at most
+//!   [`WATCH_RATE`] times a second: what a value is, the wave of a stream,
+//!   or how many events there were and which notes are held.
 //! - `patch`: the patch as `is <op>` lines. `kinds`: one `kind <json>` line
 //!   per kind. `check`: whether the patch on disk and its kinds are in use.
 //! - `sync`: the engine keeps a merge log from now on and answers every
@@ -7572,7 +7573,7 @@ impl Service {
         }
     }
 
-    fn output(&self, port: &str) -> Result<(Slot, String), Vec<String>> {
+    fn output(&self, port: &str) -> Result<Output, Vec<String>> {
         output_slot(
             &self.patch,
             &self.running,
@@ -7611,7 +7612,7 @@ impl Service {
         } else if let Some(preview) = preview {
             Some(preview.bytes.clone())
         } else {
-            let (slot, ty) = self.output(port)?;
+            let Output { slot, ty, .. } = self.output(port)?;
             if ty != "picture" {
                 return Err(vec![format!("{port} has the type '{ty}', not picture")]);
             }
@@ -7656,7 +7657,7 @@ impl Service {
     /// square is 64 MiB, a quarter of a second to hash, which the sound
     /// cannot wait for.
     fn hash_of(&mut self, client: u64, port: &str) -> Result<Option<String>, Vec<String>> {
-        let (slot, ty) = self.output(port)?;
+        let Output { slot, ty, .. } = self.output(port)?;
         let engine = self.player.engine();
         let Some(blob) = engine.blob(slot) else {
             return Err(vec![format!("{port} has the type '{ty}', not bytes")]);
@@ -7688,11 +7689,15 @@ impl Service {
         known.push((blob, hash));
     }
 
-    /// What an output holds now, as it is written in a `value` line.
-    fn read(&self, port: &str) -> Result<String, Vec<String>> {
-        let engine = self.player.engine();
-        let (slot, ty) = self.output(port)?;
+    /// What an output holds or carries now, as it is written in a `value` line.
+    fn read(&mut self, port: &str) -> Result<String, Vec<String>> {
+        let Output { slot, ty, node, at } = self.output(port)?;
         let refuse = |why: String| vec![why];
+        if matches!(slot, Slot::Stream(_) | Slot::Event(_)) {
+            let heard = self.player.listen(node, at, ty == "note");
+            return heard.ok_or_else(|| refuse(format!("{port} is not on the audio clock")));
+        }
+        let engine = self.player.engine();
         Ok(match (slot, ty.as_str()) {
             (slot @ Slot::Value(_), _) => engine.value(slot).unwrap_or(0.0).to_string(),
             (slot @ Slot::Colour(_), _) => {
@@ -7709,11 +7714,7 @@ impl Service {
                     _ => format!("{ty} {} bytes", blob.len()),
                 }
             }
-            (Slot::Stream(_) | Slot::Event(_), _) => {
-                return Err(refuse(format!(
-                "{port} is not a value: put an audio.envelope behind a stream and watch its level"
-            )))
-            }
+            (Slot::Stream(_) | Slot::Event(_), _) => String::new(),
         })
     }
 
@@ -7743,6 +7744,19 @@ impl Service {
     }
 }
 
+/// Where an output lies in a compiled program, its type, and which output
+/// of which node there it is.
+pub struct Output {
+    /// Where it lies.
+    pub slot: Slot,
+    /// The type of its port.
+    pub ty: String,
+    /// The node in the program.
+    pub node: u32,
+    /// Which of the node's outputs it is.
+    pub at: usize,
+}
+
 /// Where the output `<node>.<port>` of a patch lies in its compiled program,
 /// and its type. An output of a kind made of a patch is the output inside
 /// that it comes from, however deep that is.
@@ -7751,24 +7765,14 @@ pub fn output_slot(
     kinds: &Kinds,
     program: &oj_core::Program,
     port: &str,
-) -> Result<(Slot, String), Vec<String>> {
+) -> Result<Output, Vec<String>> {
     let refuse = |why: String| vec![why];
-    let (node, name) = port
-        .rsplit_once('.')
-        .ok_or_else(|| refuse(format!("expected <node>.<port>, found '{port}'")))?;
-    let (mut inner, mut name) = (node.to_string(), name.to_string());
-    let mut kind = patch.node(node).map(|n| n.kind.clone());
-    while let Some(spec) = kind.as_deref().and_then(|kind| kinds.get(kind)) {
-        let Some(body) = &spec.patch else { break };
-        let leads = spec.outs.iter().find(|p| p.name == name);
-        let Some(from) = leads.and_then(|p| p.inner.first()) else {
-            break;
-        };
-        kind = body.node(&from.node).map(|n| n.kind.clone());
-        inner = format!("{inner}/{}", from.node);
-        name = from.port.clone();
-    }
-    let (node, name) = (inner.as_str(), name.as_str());
+    let (node, name) = match program.leads.get(port) {
+        Some(inside) => (inside.node.as_str(), inside.port.as_str()),
+        None => port
+            .rsplit_once('.')
+            .ok_or_else(|| refuse(format!("expected <node>.<port>, found '{port}'")))?,
+    };
     let step = program
         .all_steps()
         .find(|step| program.nodes[step.node as usize] == node)
@@ -7794,7 +7798,12 @@ pub fn output_slot(
             names.join(", ")
         ))
     })?;
-    Ok((step.outs[at], outs[at].ty.clone()))
+    Ok(Output {
+        slot: step.outs[at],
+        ty: outs[at].ty.clone(),
+        node: step.node,
+        at,
+    })
 }
 
 /// The song's text as the engine knows it, for a render to take, without

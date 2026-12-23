@@ -135,6 +135,9 @@ pub struct Program {
     pub nodes: Vec<String>,
     /// Kind ids in use, indexed by [`Step::kind`].
     pub kinds: Vec<String>,
+    /// Where the outputs of the nodes that a patch was put in the place of
+    /// come from: `<node>.<port>`, and the output inside that runs.
+    pub leads: BTreeMap<String, PortRef>,
     /// Every wire whose type has formats, with the one it carries: the
     /// output, the input, and the format in words.
     pub formats: Vec<(String, String, String)>,
@@ -179,7 +182,14 @@ pub fn compile(patch: &Patch, kinds: &Kinds) -> Result<Program, Vec<Error>> {
         // a kind made of a patch was replaced, so it is counted from what
         // was replaced, and the wire goes to the output inside.
         let (flat, made) = crate::inline::flatten(patch, kinds)?;
-        return scheduled(&flat, kinds, &made);
+        let mut program = scheduled(&flat, kinds, &made)?;
+        for node in made {
+            let leads = node.outs.into_iter();
+            program
+                .leads
+                .extend(leads.map(|(port, from)| (format!("{}.{port}", node.id), from)));
+        }
+        return Ok(program);
     }
     scheduled(patch, kinds, &[])
 }
@@ -639,6 +649,7 @@ fn build(patch: &Patch, kinds: &Kinds, check: bool) -> Result<Built, Vec<Error>>
         stored,
         nodes: patch.nodes.iter().map(|n| n.id.clone()).collect(),
         kinds: kind_ids,
+        leads: BTreeMap::new(),
         formats: carried,
         latencies: specs.iter().map(|spec| spec.latency).collect(),
     })))
