@@ -74,16 +74,9 @@
 .surface-transition-in {
     animation: arrangement-surface-in 180ms cubic-bezier(.2, 0, 0, 1) 60ms both;
 }
-.surface-transition-out {
-    animation: arrangement-surface-out 120ms cubic-bezier(.2, 0, 0, 1) both;
-}
 @keyframes arrangement-surface-in {
     from { opacity: 0; transform: scale(1.015); }
     to { opacity: 1; transform: scale(1); }
-}
-@keyframes arrangement-surface-out {
-    from { opacity: 1; transform: scale(1); }
-    to { opacity: 0; transform: scale(.985); }
 }
 
 /* ── Sky band ────────────────────────────────────────────────────────────────
@@ -1134,8 +1127,7 @@ input.arrangement-section-chip { min-width: 60px; background: var(--bg-node); co
  * keeps moving — it is the clock, not decoration.
  */
 @media (prefers-reduced-motion: reduce) {
-    .surface-transition-in,
-    .surface-transition-out { animation: none; }
+    .surface-transition-in { animation: none; }
     .arrangement-arm.is-recording { animation: none; box-shadow: inset 0 0 0 2px var(--text-on-accent); }
     .arrangement-track__stripe,
     .arrangement-edit-mode button,

@@ -122,8 +122,6 @@ export function Topbar() {
                     onClick={() => useHistoryStore.getState().redo()}
                 />
 
-                <span className="oj-topbar__rule oj-topbar__history" aria-hidden="true" />
-
                 <CoreAudioChip />
                 {/* The engine in the page keeps its own projects, and says so itself. */}
                 <WebProjectBar />

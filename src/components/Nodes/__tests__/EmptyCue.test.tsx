@@ -15,12 +15,12 @@ describe('words moved into hints stay reachable', () => {
     beforeEach(() => resetHints());
 
     it('an empty card says two words on sight, the sentence on hover and to a screen reader', () => {
-        render(<EmptyCue glyph="⤓" words={HINTS.emptyLooper}>Drop audio</EmptyCue>);
+        render(<EmptyCue glyph="⤓" words={HINTS.emptySampler}>Drop audio</EmptyCue>);
         const cue = screen.getByText('Drop audio', { exact: false });
-        expect(cue.textContent).toContain(HINTS.emptyLooper.explain);
-        expect(cue.querySelector('.sr-only')?.textContent?.trim()).toBe(HINTS.emptyLooper.explain);
+        expect(cue.textContent).toContain(HINTS.emptySampler.explain);
+        expect(cue.querySelector('.sr-only')?.textContent?.trim()).toBe(HINTS.emptySampler.explain);
         fireEvent.pointerEnter(cue, { pointerType: 'mouse' });
-        expect(getHintState().target?.explain).toBe(HINTS.emptyLooper.explain);
+        expect(getHintState().target?.explain).toBe(HINTS.emptySampler.explain);
     });
 
     it('a settings row keeps its label on sight and its explanation one hover away', () => {

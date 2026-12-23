@@ -42,7 +42,7 @@
  * its timbre on the generic `instrument` node.
  *
  * The ids are the ones in `audio/instrumentCatalog.ts`; each was chosen so
- * `voiceSynth.resolveVoiceFamily` lands on the family the old TYPE STRING used
+ * `resolveVoiceFamily` lands on the family the old TYPE STRING used
  * to resolve to, so a migrated node sounds like it always did.
  */
 export const LEGACY_INSTRUMENT_ALIASES: Readonly<Record<string, string>> = {

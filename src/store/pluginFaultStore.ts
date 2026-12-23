@@ -29,7 +29,6 @@ export function reportPluginFault(input: Omit<PluginFaultCard, 'id' | 'count'>):
     if (!reduced) return;
     cards.set(reduced.id, reduced); emit();
 }
-export function dismissPluginFault(id: string): void { if (cards.delete(id)) emit(); }
 export function clearPluginFaultsForTests(): void { cards.clear(); crashCounts.clear(); nonFiniteWindows.clear(); emit(); }
 /** The fault cards now, outside React (the issue report reads them). */
 export function pluginFaultCards(): readonly PluginFaultCard[] { return snapshot; }
