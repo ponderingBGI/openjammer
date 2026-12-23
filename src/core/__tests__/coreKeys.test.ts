@@ -86,6 +86,25 @@ describe('the keys of the computer', () => {
         expect(sent).toEqual(['note keys on 48 0.8', 'note keys off 48']);
     });
 
+    it('leaves Enter, Space and Esc to a dropped file that asks, in a keyboard mode too, and still plays the letters', () => {
+        const sent: string[] = [];
+        off = installCoreKeys(fakeSession(sent), () => 'keys', () => () => undefined);
+        setKeysMode(2);
+        const ask = document.createElement('div');
+        ask.className = 'addon-ask';
+        const add = ask.appendChild(document.createElement('button'));
+        document.body.append(ask);
+        const on = (code: string) => {
+            const event = new KeyboardEvent('keydown', { code, bubbles: true, cancelable: true });
+            add.dispatchEvent(event);
+            return event.defaultPrevented;
+        };
+        expect([on('Space'), on('Enter'), on('Escape')]).toEqual([false, false, false]);
+        expect(useAudioStore.getState().currentMode).toBe(2);
+        expect(on('KeyZ')).toBe(true);
+        ask.remove();
+    });
+
     it('presses the keys of the computer as hard as the velocity says', () => {
         const sent: string[] = [];
         let velocity = 0.5;

@@ -23,7 +23,7 @@ function Ask({ ask }: { ask: AddonAsk }) {
     const first = useRef<HTMLButtonElement>(null);
     const root = useRef<HTMLDivElement>(null);
     const waits = ask.state === 'asking' || ask.state === 'adding';
-    const leaves = ask.state === 'unknown' || ask.state === 'failed';
+    const leaves = !waits;
 
     useEffect(() => first.current?.focus({ preventScroll: true }), []);
     useEffect(() => {
@@ -56,7 +56,7 @@ function Ask({ ask }: { ask: AddonAsk }) {
             aria-live="polite"
             onMouseDown={(event) => event.stopPropagation()}
             onKeyDown={(event) => {
-                // Enter and Space press what has the focus; no canvas shortcut hears them.
+                // Enter and Space press what has the focus; no canvas shortcut hears them (nor do the notes: `coreKeys.ts`).
                 if (['Enter', ' ', 'Escape'].includes(event.key)) event.stopPropagation();
                 if (event.key === 'Escape') dismissAsk(ask.id);
             }}

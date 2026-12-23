@@ -94,14 +94,14 @@ export interface Opener {
     opens: Addon['opens'][number];
 }
 
-/** The add-on that opens a file, by its ending and, where an ending says too little, by what is in it. */
+/** The add-on that opens a file, by its ending and, where an ending says too little, by what is in it. One that cannot be read has none. */
 export async function openerOf(file: File, addons = useAddons.getState().addons): Promise<Opener | null> {
     const name = file.name.toLowerCase();
     for (const addon of addons) {
         for (const opens of addon.opens) {
             if (!name.endsWith(opens.ending)) continue;
             if (!opens.like) return { addon, opens };
-            if (file.size <= LOOK_INTO_MAX && LIKE[opens.like]?.(await file.text())) return { addon, opens };
+            if (file.size <= LOOK_INTO_MAX && LIKE[opens.like]?.(await file.text().catch(() => ''))) return { addon, opens };
         }
     }
     return null;

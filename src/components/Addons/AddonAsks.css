@@ -69,7 +69,8 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-    .addon-ask {
+    .addon-ask,
+    .addon-ask[data-state] {
         animation: none;
         transition: none;
     }

@@ -2,7 +2,7 @@
  * OpenJammer - Node-based music generation tool
  */
 
-import { useRef, useState, useEffect, useMemo, lazy, Suspense } from 'react';
+import { useState, useEffect, useMemo, lazy, Suspense } from 'react';
 import { Toaster } from 'sonner';
 import { NodeCanvas } from './components/Canvas/NodeCanvas';
 import { LiveAnnouncer } from './a11y/LiveAnnouncer';
@@ -50,12 +50,12 @@ import { useAudioStore } from './store/audioStore';
 import { getSavedThemeId } from '@openjammer/oj-tokens';
 import { useUiViewStore, type DockRoom, type EditingSurfaceId } from './store/uiViewStore';
 import { DockEdge } from './components/Dock/DockEdge';
-import { useDockShown, useFollowsDock } from './components/Dock/dockMotion';
+import { useFollowsDock, useTimelineAddon } from './components/Dock/dockMotion';
 import { chromeHidden, showsTransport, useSurfaceMemory } from './components/Shell/surfaceMemory';
 import { useBindingSet, useKeymapArbiter } from './keymap/useKeymap';
 import { ExportHost } from './components/Export';
 import { coreParts } from './core/coreParts';
-import { isAddonOn, useAddonOn } from './core/addons';
+import { isAddonOn } from './core/addons';
 import { getInvoke } from './ai/tauri';
 import './styles/global.css';
 
@@ -151,15 +151,7 @@ function App() {
   const songNodeId = useUiViewStore((s) => s.songNodeId);
   const dockOpen = useUiViewStore((s) => s.dockOpen);
   const dockRoom = useUiViewStore((s) => s.dockRoom);
-  const dockShown = useDockShown();
-  // The timeline is an add-on: taken out, it leaves with its edge and its key; put in, it comes up.
-  const timeline = useAddonOn('timeline');
-  const timelineWas = useRef(timeline);
-  useEffect(() => {
-    if (!timeline && dockOpen) useUiViewStore.getState().setDockOpen(false);
-    if (timeline && !timelineWas.current) useUiViewStore.getState().setDockOpen(true);
-    timelineWas.current = timeline;
-  }, [timeline, dockOpen]);
+  const { timeline, dockShown } = useTimelineAddon();
   // Whether the timeline is open, as the address asks or as it was left for the patch.
   useSurfaceMemory();
   // `?chrome=0`: no top bar and no transport pill, for a view that sits inside another product.

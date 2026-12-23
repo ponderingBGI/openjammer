@@ -10,6 +10,9 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const web = vi.hoisted(() => ({ on: false }));
 vi.mock('../coreSwitch', async (original) => ({ ...(await original<typeof import('../coreSwitch')>()), inWebCore: () => web.on }));
 
+const toasts = vi.hoisted(() => ({ error: vi.fn() }));
+vi.mock('sonner', () => ({ toast: toasts }));
+
 import { useCoreRuntime } from '../coreRuntime';
 import type { CoreGraphBinding } from '../coreGraph';
 import type { CoreAnswer } from '../CoreSession';
@@ -116,6 +119,22 @@ describe('a file whose add-on is not on', () => {
         expect(edits[1]!.lines[0]).toBe('node comfyui picture.comfyui workflow="flux-1"');
     });
 
+    it('says so when always was not kept, and takes the file all the same', async () => {
+        const { edits } = engine((line) => (line === 'addon always on' ? { ok: false, lines: [], reasons: ['the disk is full'] } : ok));
+        await dropFiles([file('a.sf2')], AT, null);
+        await acceptAsk(asks()[0]!.id, true);
+        expect(toasts.error).toHaveBeenCalledWith('the disk is full');
+        expect(edits).toHaveLength(1);
+    });
+
+    it('leaves room for the nodes of the files that wait', async () => {
+        const { edits } = engine();
+        await dropFiles([file('a.sf2'), file('b.sf2'), wav()], AT, null);
+        expect(edits[0]!.lines).toContain('layout node sample place x=100 y=610');
+        await acceptAsk(asks()[0]!.id);
+        expect(edits[1]!.lines.filter((line) => line.startsWith('layout ')).map((line) => / y=(\d+)/.exec(line)![1])).toEqual(['50', '330']);
+    });
+
     it('says why on the spot when the engine refuses the add-on, and makes nothing', async () => {
         const { edits } = engine((line) => (line.startsWith('addon add') ? { ok: false, lines: [], reasons: ['this computer is locked'] } : ok));
         await dropFiles([file('a.sf2')], AT, null);
@@ -139,6 +158,22 @@ describe('a file that cannot be opened here', () => {
         await dropFiles([file('boat.png'), flux()], AT, null);
         expect(asks().map((ask) => ask.state)).toEqual(['desktop', 'desktop']);
         expect(asked).toEqual([]);
+    });
+
+    it('one that cannot be read is said by itself, and the others are made', async () => {
+        const { edits } = engine();
+        const gone = flux();
+        gone.text = () => Promise.reject(new Error('gone'));
+        await dropFiles([gone, wav()], AT, null);
+        expect(edits).toHaveLength(1);
+        expect(asks()).toMatchObject([{ state: 'unknown', files: [{ name: 'flux.json' }] }]);
+    });
+
+    it('says why where they were let go while the engine is away', async () => {
+        engine();
+        useCoreRuntime.getState().binding!.session.addons = async () => { throw new Error('not connected to the engine'); };
+        await dropFiles([wav(), file('a.sf2')], AT, null);
+        expect(asks()).toMatchObject([{ state: 'failed', at: AT, why: 'not connected to the engine' }, { state: 'failed', at: { x: 100, y: 330 } }]);
     });
 
     it('a file refused is said by itself, and the others are made', async () => {

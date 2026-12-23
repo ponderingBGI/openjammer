@@ -9,6 +9,7 @@
  * input names them. Files dropped together are one step of undo per add-on.
  */
 
+import { toast } from 'sonner';
 import { create } from 'zustand';
 import type { Position } from '../engine/types';
 import { useCanvasNavigationStore } from '../store/canvasNavigationStore';
@@ -113,7 +114,7 @@ async function place(binding: CoreGraphBinding, files: readonly File[], opener: 
 }
 
 /** Say on the canvas, where they were let go, which files were not taken. */
-const sayFailed = (failed: ReadonlyArray<{ file: File; why: string }>, opener: Opener, at: Position, holder: string | null) =>
+const sayFailed = (failed: ReadonlyArray<{ file: File; why: string }>, opener: Opener | null, at: Position, holder: string | null) =>
     failed.forEach(({ file, why }, n) => put({ files: [file], opener, at: { x: at.x, y: at.y + n * STEP }, holder, state: 'failed', why }));
 
 /** Files let go on the canvas at a place, at the level it showed then. */
@@ -121,7 +122,8 @@ export async function dropFiles(files: Iterable<File> | ArrayLike<File>, at: Pos
     const binding = useCoreRuntime.getState().binding;
     if (!binding) return;
     // The state as the engine has it now, not as a page last heard it.
-    const said = await binding.session.addons();
+    const said = await binding.session.addons().catch((error: Error) => error);
+    if (said instanceof Error) return sayFailed(Array.from(files as ArrayLike<File>, (file) => ({ file, why: said.message })), null, at, holder);
     const groups = new Map<string, { opener: Opener | null; files: File[] }>();
     for (const file of Array.from(files as ArrayLike<File>)) {
         const opener = await openerOf(file, said.addons);
@@ -136,7 +138,12 @@ export async function dropFiles(files: Iterable<File> | ArrayLike<File>, at: Pos
         const ask = { files: together, opener, at: here, holder };
         if (!opener) put({ ...ask, state: 'unknown' });
         else if (needsDesktop(opener)) put({ ...ask, state: 'desktop' });
-        else if (!opener.addon.on && !said.always) put({ ...ask, state: 'asking' });
+        else if (!opener.addon.on && !said.always) {
+            put({ ...ask, state: 'asking' });
+            // The room its nodes will need, once the person says yes.
+            row += together.length;
+            continue;
+        }
         else {
             const added = opener.addon.on ? null : await addAddon(opener.addon.id);
             if (added && !added.ok) put({ ...ask, state: 'failed', why: added.reasons[0] });
@@ -158,7 +165,10 @@ export async function acceptAsk(id: string, always = false): Promise<void> {
     change(id, { state: 'adding' });
     const added = await addAddon(ask.opener.addon.id);
     if (!added.ok) return change(id, { state: 'failed', why: added.reasons[0] });
-    if (always) await setAlways(true);
+    if (always) {
+        const kept = await setAlways(true);
+        if (!kept.ok) toast.error(kept.reasons[0] ?? 'Always was not kept');
+    }
     const failed = await place(binding, ask.files, ask.opener, ask.at, ask.holder);
     dismissAsk(id);
     sayFailed(failed, ask.opener, ask.at, ask.holder);

@@ -276,6 +276,11 @@ function typing(event: KeyboardEvent): boolean {
     return Boolean(element.closest('input, textarea, select, [contenteditable=""], [contenteditable="true"], [role="dialog"], [role="combobox"], [role="listbox"], [role="menu"]'));
 }
 
+/** Enter, Space and Esc answer a dropped file that has the focus (`AddonAsks`); the letters still play. */
+function answersAsk(event: KeyboardEvent): boolean {
+    return ['Enter', 'NumpadEnter', 'Space', 'Escape'].includes(event.code) && event.target instanceof Element && event.target.closest('.addon-ask') !== null;
+}
+
 /** Whether something open holds the keyboard (a modal binding set: a dialog, a picker): it, not the notes, has the keys. */
 function heldByModal(): boolean {
     return getBindingSets().some((set) => set.scope === 'modal');
@@ -356,7 +361,7 @@ export function installCoreKeys(
 
     const down = (event: KeyboardEvent) => {
         // A key let go is always heard (`up`), so a note held before is never stuck.
-        if (event.ctrlKey || event.metaKey || event.altKey || typing(event) || heldByModal()) return;
+        if (event.ctrlKey || event.metaKey || event.altKey || typing(event) || answersAsk(event) || heldByModal()) return;
         const take = () => {
             event.preventDefault();
             event.stopImmediatePropagation();

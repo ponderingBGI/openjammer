@@ -21,6 +21,7 @@
  *   asked for as `inside <kind> <op>`.
  */
 
+import { toast } from 'sonner';
 import { getNodeDefinition } from '../engine/registry';
 import { registerDynamicPlugin } from '../engine/dynamicRegistry';
 import { registerAll } from '../store/commandRegistry';
@@ -454,7 +455,10 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
     /** A kind the person picked brings its add-on: nothing to install first. */
     const bring = (kind: string) => {
         const spec = session.kinds.get(kind);
-        if (spec?.addon && !isOn(spec)) void addAddon(spec.addon);
+        if (spec?.addon && !isOn(spec)) void addAddon(spec.addon).then((said) => {
+            // The node is made all the same: a patch plays with what it uses.
+            if (!said.ok) toast.error(said.reasons[0] ?? `${spec.addon} was not added`);
+        });
     };
     const registerKinds = () => {
         for (const unregister of registered.splice(0)) unregister();
