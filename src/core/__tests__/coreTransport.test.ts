@@ -55,11 +55,13 @@ describe('reading a transport', () => {
         // Lying there unwired, it feeds nothing.
         expect(alone([...played, 'node osc audio.saw'])).toBe(false);
         expect(alone([...played, 'node lfo ctl.lfo', 'wire lfo.out -> synth.bend'])).toBe(true);
-        // A sample waits for its trigger, a kit for the hand; a looper plays on what it holds.
-        expect(alone(['node kick audio.sample', 'node out audio.out', 'wire kick.audio -> out.audio'])).toBe(false);
-        expect(alone([...played, 'node kit audio.drums', 'wire kit.audio -> out.audio'])).toBe(false);
-        expect(alone(['node loop audio.looper', 'node out audio.out', 'wire loop.audio -> out.audio'])).toBe(true);
         expect(alone(['node osc audio.saw', 'node out audio.out', 'wire osc.audio -> out.audio'])).toBe(true);
+        // A kit under the hand is as silent as a synth under its keyboard, and so are a sample nothing starts and an effect nothing runs into.
+        expect(alone([...played, 'node kit audio.drums', 'wire kit.audio -> out.audio'])).toBe(false);
+        expect(alone(['node kick audio.sample', 'node out audio.out', 'wire kick.audio -> out.audio'])).toBe(false);
+        expect(alone([...played, 'node echo audio.delay', 'wire echo.audio -> out.audio'])).toBe(false);
+        // A looper plays on what it holds.
+        expect(alone(['node loop audio.looper', 'node out audio.out', 'wire loop.audio -> out.audio'])).toBe(true);
     });
 
     it('writes bar.beat and reads a typed one as the place a seek names', () => {
