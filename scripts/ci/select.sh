@@ -13,6 +13,7 @@ docs='^(docs|apps/docs|core/docs|\.github/ISSUE_TEMPLATE)/|^core/README\.md$|^[^
 page='^(src|packages|public|e2e|e2e-native|scripts/oj)/|^(index\.html|vercel\.json|package\.json|bun\.lock|bunfig\.toml)$|^tsconfig[^/]*$|^[^/]+\.config\.ts$'
 shell='^src-tauri/|^(Cargo\.toml|Cargo\.lock|clippy\.toml)$'
 engine='^core/'
+taught='^core/docs/kinds\.md$' # a test runs the programs it shows
 start='^core/examples/' # the desktop shell carries the patch a new set starts with
 
 choose() { # $1 = the changed files
@@ -24,7 +25,7 @@ choose() { # $1 = the changed files
     fi
   }
   local files="$1"
-  answer core "$docs|$page|$shell" # the engine's own checks
+  answer core "$docs|$page|$shell" "$taught" # the engine's own checks
   answer shell "$docs|$page|$engine" "$start" # the desktop shell's own checks
   answer native "$docs|$page" # both, on Windows, macOS and arm64
   answer app "$docs" # the page and the desktop app on a real engine
@@ -43,7 +44,8 @@ self_test() {
   check $'src/App.tsx\npackages/oj-ui/src/Port/Port.tsx\ne2e/core-web.spec.ts\nDESIGN.md' 'app'
   check $'package.json\nbun.lock\ntsconfig.app.json\nvite.config.ts' 'app'
   check 'core/oj/src/serve.rs' 'core native app'
-  check $'core/README.md\ncore/docs/kinds.md' ''
+  check $'core/README.md\ncore/docs/live.md' ''
+  check 'core/docs/kinds.md' 'core'
   check 'core/kinds/audio.gain/README.md' 'core native app'
   check 'core/examples/start.oj' 'core shell native app'
   check 'e2e-native/core-mode.test.ts' 'app'
