@@ -41,6 +41,10 @@ screen: the patch has every card where it was, and there is nothing to undo. A c
 from where it was pushed to stays where the hand puts it. While a button is down nothing slides by
 itself (`pressed.ts`), so what was pressed is what gets the click.
 
+**No card lies on the edge of another** (`waysOff` in the same file). One that is laid there slides
+off, and one that is wider than whoever placed the next one knew pushes that along, far enough for a
+cable between them to be seen. This too is only on screen. A card laid well over another stays there.
+
 **An open card says each input once.** An input the card draws a control for has its socket at that
 control (`Jack`): under a dial, before the name of a row. The list at the top holds the others, such
 as notes and sound. `src/core/faceInputs.ts` says which is which, and the control draws the socket it

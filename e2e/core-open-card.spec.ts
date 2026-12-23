@@ -104,3 +104,39 @@ test('an opened card pushes the ones beside it out of its way, and they come bac
     await page.keyboard.press('ControlOrMeta+z');
     await expect.poll(() => under('synth', 'room')).toBeCloseTo(atRest, 0);
 });
+
+test('a card laid on the edge of another slides off it, and one that lies there in the patch is shown beside it', async ({ page }) => {
+    await page.goto('/?core=web');
+    await expect(card(page, 'synth')).toBeVisible({ timeout: 30_000 });
+    // In the canvas's own pixels, between the right side of one and the left side of the other.
+    const between = (one: string, other: string) => page.evaluate(([one, other]) => {
+        const [a, b] = [one, other].map((id) => {
+            const root = document.querySelector<HTMLElement>(`[data-canvas-node-root="${id}"]`)!;
+            return root.style.display === 'contents' ? root.firstElementChild as HTMLElement : root;
+        });
+        return (b!.getBoundingClientRect().left - a!.getBoundingClientRect().right) * a!.offsetWidth / a!.getBoundingClientRect().width;
+    }, [one, other] as const);
+    const apart = await between('keys', 'synth');
+
+    const title = (await card(page, 'synth').getByText('Synth').first().boundingBox())!;
+    await page.mouse.move(title.x + 8, title.y + 8);
+    await page.mouse.down();
+    await page.mouse.move(title.x + 8 - 140, title.y + 8, { steps: 6 });
+    await expect.poll(() => between('keys', 'synth')).toBeLessThan(0);
+    await page.mouse.up();
+    await expect.poll(() => between('keys', 'synth')).toBeCloseTo(40, 0);
+    await page.keyboard.press('ControlOrMeta+z');
+    await expect.poll(() => between('keys', 'synth')).toBeCloseTo(apart, 0);
+
+    // Whoever writes the patch may not know how wide a card is.
+    const { x, y } = await page.evaluate(() => {
+        const [, x, y] = document.querySelector<HTMLElement>('[data-canvas-node-root="synth"]')!.style.transform.match(/(-?[\d.]+)px, (-?[\d.]+)px/)!.map(Number);
+        return { x: x!, y: y! };
+    });
+    await page.evaluate(([x, y]) => (window as unknown as { __ojCore: { session: { edit(lines: string[]): Promise<unknown> } } }).__ojCore.session.edit([
+        'node room audio.reverb', `layout node room place x=${x} y=${y}`,
+    ]), [x + 200, y] as const);
+    await expect(card(page, 'room')).toBeVisible();
+    await expect.poll(() => between('synth', 'room')).toBeCloseTo(40, 0);
+    await expect.poll(() => between('room', 'out')).toBeGreaterThan(0);
+});
