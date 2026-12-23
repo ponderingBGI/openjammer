@@ -30,7 +30,7 @@
 use oj_wire::first;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::Arc;
+use std::sync::{mpsc, Arc};
 use std::time::{Duration, Instant};
 
 pub use oj_core::level::{clip, KNEE};
@@ -372,7 +372,7 @@ impl Feed {
 }
 
 /// Where the sound goes.
-pub trait Sink {
+pub trait Sink: Send {
     /// The device's name, as `oj devices` lists it.
     fn name(&self) -> &str;
     /// What it plays.
@@ -454,6 +454,61 @@ pub fn open(settings: &Settings, rate: u32) -> Result<Box<dyn Sink>, String> {
         })),
         name => card::open(name, settings),
     }
+}
+
+/// How long the sound system is waited for before it counts as stuck. One
+/// that is just starting, or lost its manager, may never answer.
+pub const ANSWERS_WITHIN: Duration = Duration::from_secs(3);
+
+/// Ask the sound system on a thread of its own, so that one that never
+/// answers holds up nobody.
+fn ask<T: Send + 'static>(what: impl FnOnce() -> Result<T, String> + Send + 'static) -> Asked<T> {
+    let (tell, told) = mpsc::channel();
+    let started = std::thread::Builder::new()
+        .name("oj sound system".into())
+        .spawn(move || {
+            let _ = tell.send(what());
+        });
+    if let Err(e) = started {
+        let (tell, told) = mpsc::channel();
+        let _ = tell.send(Err(format!("the sound system cannot be asked: {e}")));
+        return told;
+    }
+    told
+}
+
+type Asked<T> = mpsc::Receiver<Result<T, String>>;
+
+/// What was asked of the sound system, once it answers.
+fn answer<T>(asked: &Asked<T>) -> Result<T, String> {
+    asked
+        .recv_timeout(ANSWERS_WITHIN)
+        .unwrap_or_else(|_| Err("the sound system does not answer".into()))
+}
+
+/// Open a device as [`open`] does and see that it plays, for no longer than
+/// [`ANSWERS_WITHIN`].
+pub fn open_tried(settings: &Settings, rate: u32) -> Result<Box<dyn Sink>, String> {
+    let settings = settings.clone();
+    answer(&ask(move || tried(open(&settings, rate)?)))
+}
+
+/// See that a device plays before the patch moves to it: it is started on
+/// silence, and halted once it asked for some.
+fn tried(mut sink: Box<dyn Sink>) -> Result<Box<dyn Sink>, String> {
+    let stats = Arc::new(Stats::default());
+    let (_ring, feed) = ring(sink.format(), &stats);
+    sink.start(feed)?;
+    let until = Instant::now() + ANSWERS_WITHIN;
+    while stats.since_called().is_none() {
+        if Instant::now() >= until {
+            let _ = sink.stop();
+            return Err(format!("{} does not ask for sound", sink.name()));
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    sink.halt()?;
+    Ok(sink)
 }
 
 /// A device for tests of a node played on a device of its own, when
@@ -723,8 +778,18 @@ pub struct Sound {
     /// When the card had last taken sound the last time it was looked at,
     /// as [`Stats::called_at`] says, and how many looks that has stood.
     stood: (u64, u32),
+    /// When that was last looked at, and when the card had last taken sound
+    /// as it was started.
+    stood_at: Instant,
+    began: u64,
+    /// The device that is away and how it went, as it is said.
+    gone: String,
     /// What was said the last time it was lost.
     last_loss: Option<String>,
+    /// The look for the device under way, and since when.
+    look: Option<(Asked<Box<dyn Sink>>, Instant)>,
+    /// How many looks in a row the sound system did not answer.
+    unanswered: u32,
     /// The longest one request to the engine held it, which the engine
     /// keeps here to say with the rest.
     pub held: Duration,
@@ -737,6 +802,12 @@ pub struct Sound {
     /// a stand-in plays nothing in its place, and it is looked for again
     /// every second until it opens.
     pending: bool,
+    /// No device could be opened since the start: there is none to call
+    /// lost, and none is said until one plays.
+    nowhere: bool,
+    /// The device looked for plays, but not at the patch's rate: whoever
+    /// runs the patch moves it. Taken by [`Sound::take_other_rate`].
+    other_rate: bool,
     /// What was said the last time the device did not start, so that a
     /// device that keeps failing is said once.
     last_start: Option<String>,
@@ -767,9 +838,12 @@ pub struct Replaced {
 pub const SILENCE: f32 = 1e-4;
 /// How long after its last sound the card counts as quiet.
 pub const QUIET_AFTER: Duration = Duration::from_secs(2);
-/// How many looks in a row, a second apart, find a card that asked for no
-/// sound before it counts as stopped and is opened again.
-const STALLED: u32 = 3;
+/// How many looks in a row, [`STALL_LOOK`] apart, find a card that asked for
+/// no sound before it counts as stopped and is opened again. One that never
+/// asked since it was started is given three times as long.
+const STALLED: u32 = 4;
+/// How often a card that plays is looked at for that.
+const STALL_LOOK: Duration = Duration::from_millis(250);
 /// The longest the engine waits for the old card to play out what it holds
 /// when a client moves the patch to another device.
 pub const PLAY_OUT: Duration = Duration::from_millis(250);
@@ -783,6 +857,54 @@ impl Sound {
         sound.muted = settings.muted;
         sound.level = if settings.muted { 0.0 } else { 1.0 };
         Ok(sound)
+    }
+
+    /// Open the device `settings` name and start it before its ring is
+    /// filled, for no longer than [`ANSWERS_WITHIN`].
+    pub fn open_started(settings: &Settings, rate: u32) -> Result<Sound, String> {
+        let settings = settings.clone();
+        answer(&ask(move || {
+            let mut sound = Sound::open(&settings, rate)?;
+            sound.start()?;
+            Ok(sound)
+        }))
+    }
+
+    /// Play on no device yet: a stand-in takes the sound, as for a device
+    /// that was lost, and what `settings` name is looked for every second.
+    pub fn nowhere(settings: &Settings, rate: u32) -> Sound {
+        let format = Format::new(settings.rate.unwrap_or(rate), 2, settings.latency_ms);
+        let mut sound = Sound::new(Box::new(Away {
+            name: NOWHERE.to_string(),
+            null: Null::new(format, None),
+        }));
+        sound.settings = settings.clone();
+        sound.muted = settings.muted;
+        sound.level = if settings.muted { 0.0 } else { 1.0 };
+        (sound.pending, sound.nowhere) = (true, true);
+        sound
+    }
+
+    /// Whether a stand-in takes the sound while a device is looked for.
+    pub fn standing_in(&self) -> bool {
+        self.pending
+    }
+
+    /// Whether no device was there since the start.
+    pub fn is_nowhere(&self) -> bool {
+        self.nowhere
+    }
+
+    /// Open the device looked for with this latency once it is there.
+    pub fn set_latency(&mut self, ms: f32) {
+        self.settings.latency_ms = ms;
+        self.changed = true;
+    }
+
+    /// Whether the device looked for is there and plays at another rate
+    /// than the patch, since this was last asked.
+    pub fn take_other_rate(&mut self) -> bool {
+        std::mem::take(&mut self.other_rate)
     }
 
     /// A ring for what `sink` plays. Nothing plays until [`Sound::start`].
@@ -802,11 +924,18 @@ impl Sound {
             said_at: None,
             looked_at: Instant::now(),
             stood: (0, 0),
+            stood_at: Instant::now(),
+            began: 0,
+            gone: String::new(),
             last_loss: None,
+            look: None,
+            unanswered: 0,
             held: Duration::ZERO,
             pushed: 0,
             skipped: 0,
             pending: false,
+            nowhere: false,
+            other_rate: false,
             last_start: None,
             muted: false,
             level: 1.0,
@@ -900,8 +1029,9 @@ impl Sound {
         self.format = format;
         self.block = vec![0.0; crate::BLOCK * format.channels];
         self.renew();
-        self.pending = false;
+        (self.pending, self.nowhere) = (false, false);
         self.last_loss = None;
+        self.look = None;
         self.last_start = None;
         self.level = 0.0;
         self.looked_at = Instant::now();
@@ -915,8 +1045,9 @@ impl Sound {
     /// stand in for it and look for it again every second, as for a device
     /// that was lost.
     pub fn lose(&mut self) {
-        self.stand_in();
-        self.pending = true;
+        let old = self.stand_in();
+        self.gone = format!("{} does not start", old.name());
+        self.look_for(Some(old));
     }
 
     /// Whether the card is given silence while the patch runs on.
@@ -946,6 +1077,7 @@ impl Sound {
         let Some(feed) = self.feed.take() else {
             return Ok(());
         };
+        self.began = self.stats.called_at.load(Ordering::Acquire);
         let started = self.sink.start(feed);
         if started.is_err() {
             self.renew();
@@ -969,50 +1101,63 @@ impl Sound {
         self.feed.is_some()
     }
 
-    /// Open the device again, with a new ring, after it was lost. It starts
-    /// once the engine has filled the ring. A device that comes back at
-    /// another rate or with other channels is refused: the patch runs at
-    /// the rate it started with.
-    fn reopen(&mut self) -> Result<(), String> {
-        // A stand-in plays on while the device is looked for; a lost
-        // device is let go before it is opened again.
-        if !self.pending {
-            let _ = self.sink.stop();
-        }
-        let mut settings = self.settings.clone();
-        settings.rate = Some(self.format.rate);
-        let sink = open(&settings, self.format.rate)?;
-        let format = sink.format();
-        if (format.rate, format.channels) != (self.format.rate, self.format.channels) {
-            return Err(format!(
-                "{} came back at {} Hz with {} channels, and the patch runs at {} Hz with {}: \
-                 serve it again to play there",
-                sink.name(),
-                format.rate,
-                format.channels,
-                self.format.rate,
-                self.format.channels
-            ));
-        }
-        let _ = self.sink.stop();
-        (self.sink, self.format) = (sink, format);
-        self.renew();
-        self.changed = true;
-        Ok(())
+    /// Count on from here apart from a device that is left to itself.
+    fn leave_counts(&mut self) {
+        let before = self.counts();
+        self.stats = Arc::new(Stats {
+            played: AtomicU64::new(before[0]),
+            ..Stats::default()
+        });
+        self.restore_counts(before);
     }
 
-    /// Play on a stand-in for a device that could not be opened again: it
-    /// takes the sound at the device's rate and plays nothing, so that the
-    /// patch, its clock and its notes go on until the device is back.
-    fn stand_in(&mut self) {
-        let _ = self.sink.stop();
-        let name = format!("{} (away)", self.sink.name());
-        self.sink = Box::new(Away {
-            name,
-            null: Null::new(self.format, None),
+    /// Look for the device that is away, on a thread of its own: the patch,
+    /// its clock and its notes go on whatever the sound system does. `old`
+    /// is the device as it was, let go there first.
+    fn look_for(&mut self, old: Option<Box<dyn Sink>>) {
+        let (settings, rate) = (self.settings.clone(), self.format.rate);
+        let asked = ask(move || {
+            if let Some(mut old) = old {
+                let _ = old.stop();
+            }
+            // At the rate of the patch, or else the device's own.
+            let mut wanted = settings;
+            wanted.rate = Some(rate);
+            let sink = open(&wanted, rate).or_else(|e| {
+                wanted.rate = None;
+                open(&wanted, rate).map_err(|_| e)
+            })?;
+            tried(sink)
         });
+        self.look = Some((asked, Instant::now()));
+    }
+
+    /// Play on the device that was looked for: it starts once the engine
+    /// has filled its ring.
+    fn settle(&mut self, sink: Box<dyn Sink>) {
+        let _ = self.sink.stop();
+        self.format = sink.format();
+        self.sink = sink;
+        self.block = vec![0.0; crate::BLOCK * self.format.channels];
         self.renew();
-        self.changed = true;
+        (self.pending, self.nowhere, self.changed) = (false, false, true);
+    }
+
+    /// Play on a stand-in for a device that is away: it takes the sound at
+    /// the device's rate and plays nothing, so that the patch, its clock and
+    /// its notes go on until the device is back. The device as it was comes
+    /// back, not stopped: that may take the sound system a while.
+    fn stand_in(&mut self) -> Box<dyn Sink> {
+        let away = Away {
+            name: format!("{} (away)", self.sink.name()),
+            null: Null::new(self.format, None),
+        };
+        let old = std::mem::replace(&mut self.sink, Box::new(away));
+        // Its callback counts on until it is stopped, on counts of its own.
+        self.leave_counts();
+        self.renew();
+        (self.pending, self.changed) = (true, true);
+        old
     }
 
     /// How long the sound on the ring plays for: what the card has before
@@ -1102,13 +1247,18 @@ impl Sound {
     /// [`STALLED`] looks. Looks are counted and not time, so that a
     /// computer that was held for a while does not count as a card that was.
     fn stalled(&mut self) -> bool {
+        if self.stood_at.elapsed() < STALL_LOOK {
+            return false;
+        }
+        self.stood_at = Instant::now();
         let called = self.stats.called_at.load(Ordering::Acquire);
         if self.waiting() || self.pending || called != self.stood.0 {
             self.stood = (called, 0);
             return false;
         }
         self.stood.1 += 1;
-        self.stood.1 >= STALLED
+        let asked = called != self.began;
+        self.stood.1 >= if asked { STALLED } else { STALLED * 3 }
     }
 
     /// The lines to say to every client: problems of the device, and at
@@ -1121,36 +1271,52 @@ impl Sound {
             .into_iter()
             .map(|p| format!("problem the sound device: {p}"))
             .collect();
-        if self.looked_at.elapsed() >= Duration::from_secs(1) {
+        let stalled = self.stalled();
+        if stalled || self.looked_at.elapsed() >= Duration::from_secs(1) {
             self.looked_at = Instant::now();
-            let stalled = self.stalled();
-            if self.pending || self.sink.lost() || stalled {
-                let name = self.sink.name().to_string();
+            if !self.pending && (stalled || self.sink.lost()) {
                 let how = match stalled {
                     true => "stopped asking for sound",
                     false => "was lost",
                 };
-                let line = match self.reopen() {
-                    Ok(()) => {
-                        self.pending = false;
-                        format!(
-                            "problem the sound device {name} {how}: it plays on {} now",
-                            self.sink.name()
-                        )
+                self.gone = format!("{} {how}", self.sink.name());
+                (self.last_loss, self.unanswered) = (None, 0);
+                let old = self.stand_in();
+                self.look_for(Some(old));
+            } else if self.pending {
+                match &self.look {
+                    None => self.look_for(None),
+                    // One that never ends is left behind, and asked again
+                    // ever more rarely.
+                    Some((_, since)) if since.elapsed() > self.patience() => {
+                        self.unanswered += 1;
+                        lines.extend(self.away("the sound system does not answer"));
+                        self.look_for(None);
                     }
-                    Err(e) => {
-                        if !self.pending {
-                            self.stand_in();
-                            self.pending = true;
-                        }
-                        format!("problem the sound device {name} {how}: {e}")
-                    }
-                };
-                // A device that stays away is said once, not every second.
-                if self.last_loss.as_deref() != Some(line.as_str()) {
-                    lines.push(line.clone());
+                    Some(_) => {}
                 }
-                self.last_loss = Some(line);
+            }
+        }
+        let found = self
+            .look
+            .as_ref()
+            .and_then(|(asked, _)| asked.try_recv().ok());
+        if let Some(found) = found {
+            (self.look, self.unanswered) = (None, 0);
+            match found {
+                Ok(sink) if sink.format().rate != self.format.rate => self.other_rate = true,
+                Ok(sink) => {
+                    let gone = match self.nowhere {
+                        true => String::new(),
+                        false => format!("the sound device {}: ", self.gone),
+                    };
+                    self.settle(sink);
+                    lines.push(format!(
+                        "problem {gone}it plays on {} now",
+                        self.sink.name()
+                    ));
+                }
+                Err(e) => lines.extend(self.away(&e)),
             }
         }
         // A device opened again starts once the engine has filled its ring.
@@ -1168,6 +1334,10 @@ impl Sound {
             }
         }
         let [_, underruns, silent, _] = self.counts();
+        if self.pending {
+            // Nobody hears what a stand-in misses.
+            self.said = (underruns, silent);
+        }
         let quiet = self
             .said_at
             .is_none_or(|at| at.elapsed() >= Duration::from_secs(1));
@@ -1178,6 +1348,20 @@ impl Sound {
             self.said_at = Some(Instant::now());
         }
         lines
+    }
+
+    /// How long a look for the device may take before the next is made.
+    fn patience(&self) -> Duration {
+        (ANSWERS_WITHIN * 2).saturating_mul(1 << self.unanswered.min(4))
+    }
+
+    /// Say why the device is still away: once, not every second, and not at
+    /// all when none was there yet, which was said at the start.
+    fn away(&mut self, why: &str) -> Option<String> {
+        let line = format!("problem the sound device {}: {why}", self.gone);
+        let new = !self.nowhere && self.last_loss.as_deref() != Some(line.as_str());
+        self.last_loss = Some(line.clone());
+        new.then_some(line)
     }
 
     /// The answer to `audio`: the device, its format and its counts.
@@ -1230,6 +1414,9 @@ pub fn ring_of(format: Format, frames: usize, stats: &Arc<Stats>) -> (rtrb::Prod
     };
     (ring, feed)
 }
+
+/// What the stand-in is called while no device was there yet.
+pub const NOWHERE: &str = "No sound card";
 
 /// What plays while a lost device is away: the null device's clock, under
 /// a name that says whose place it keeps.
@@ -1743,6 +1930,11 @@ pub(crate) mod card {
     }
 
     pub fn open(name: Option<&str>, settings: &Settings) -> Result<Box<dyn Sink>, String> {
+        // ALSA prints what it tried on the way to every answer: a card that
+        // is away would fill the log, asked for each second. What matters
+        // comes back as the error.
+        #[cfg(target_os = "linux")]
+        let _ = alsa::Output::local_error_handler();
         let host = cpal::default_host();
         let follows_default = matches!(name, None | Some("default"));
         let (name, device) = match name {
@@ -2001,14 +2193,13 @@ mod tests {
         sound.sink = sink.sink;
         fill(&mut sound);
         sound.start().unwrap();
-        let mut said = Vec::new();
-        for _ in 0..STALLED {
-            assert!(said.is_empty());
-            sound.looked_at = Instant::now() - Duration::from_secs(2);
-            said = sound.news();
+        for _ in 0..STALLED * 3 {
+            assert!(!sound.standing_in());
+            sound.stood_at = Instant::now() - STALL_LOOK;
+            assert!(sound.news().is_empty());
         }
         assert_eq!(
-            said,
+            next_news(&mut sound),
             ["problem the sound device flaky stopped asking for sound: it plays on null now"]
         );
         // The one opened again waits for a full ring, and then plays.
@@ -2017,6 +2208,42 @@ mod tests {
         std::thread::sleep(Duration::from_millis(60));
         assert!(sound.counts()[0] > 0);
         sound.sink.stop().unwrap();
+    }
+
+    /// What is said next, once the sound system has answered.
+    fn next_news(sound: &mut Sound) -> Vec<String> {
+        let until = Instant::now() + Duration::from_secs(5);
+        loop {
+            let said = sound.news();
+            if !said.is_empty() {
+                return said;
+            }
+            assert!(Instant::now() < until, "nothing is said");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+
+    #[test]
+    fn a_sound_system_that_never_answers_holds_up_nothing() {
+        let (mut sound, _) = flaky(0, 1);
+        fill(&mut sound);
+        sound.news();
+        sound.looked_at = Instant::now() - Duration::from_secs(2);
+        sound.news();
+        assert!(sound.standing_in());
+        // The look is stuck for good: it is said, and asked again.
+        let (_stuck, asked) = mpsc::channel();
+        sound.settings = Settings {
+            device: Some(NULL.into()),
+            latency_ms: 40.0,
+            ..Settings::default()
+        };
+        sound.look = Some((asked, Instant::now() - ANSWERS_WITHIN * 3));
+        sound.looked_at = Instant::now() - Duration::from_secs(2);
+        let said = sound.news();
+        assert!(said[0].contains("does not answer"), "{said:?}");
+        let said = next_news(&mut sound);
+        assert!(said[0].contains("it plays on null now"), "{said:?}");
     }
 
     fn fill(sound: &mut Sound) {
@@ -2348,7 +2575,7 @@ mod tests {
         // It is lost, and what it was opened with cannot be opened again
         // (a test's settings name no latency).
         sound.looked_at = Instant::now() - Duration::from_secs(2);
-        let said = sound.news();
+        let said = next_news(&mut sound);
         assert!(said.iter().any(|l| l.contains("was lost")), "{said:?}");
         // While it is away the patch plays on: the ring is taken from, at
         // the card's rate, so the engine keeps making blocks.
@@ -2367,7 +2594,7 @@ mod tests {
             ..Settings::default()
         };
         sound.looked_at = Instant::now() - Duration::from_secs(2);
-        let said = sound.news();
+        let said = next_news(&mut sound);
         assert_eq!(sound.sink.name(), NULL, "{said:?}");
     }
 

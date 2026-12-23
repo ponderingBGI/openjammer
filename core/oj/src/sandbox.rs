@@ -90,9 +90,38 @@ enum Target {
     /// The host's `video.in` (true) and `video.out`: live video from a
     /// camera or another program, and to one (see [`crate::video`]).
     Video(bool),
-    /// A node whose kind trapped. It outputs silence from then on.
+    /// A node whose kind trapped. It outputs silence, and in a served patch
+    /// it is started again (see [`Fallen`]).
     Faulted,
 }
+
+/// A node of a served patch that failed. Nobody stops a set to repair it, so
+/// it is started again by itself, later after each time it fails: first with
+/// its state as it was, since a looper holds what was played, then from
+/// nothing.
+struct Fallen {
+    /// What it was before.
+    target: Target,
+    /// How often it failed in a row.
+    times: usize,
+    /// When it is started again, or was.
+    rises: Instant,
+}
+
+impl Fallen {
+    /// Whether it still waits to be started again, as what it was.
+    fn waits_as(&self, now: &Target) -> bool {
+        let same = matches!((&self.target, now), (Target::Wasm(a), Target::Wasm(b)) if a == b);
+        same && Instant::now() < self.rises
+    }
+}
+
+/// The waits before a node that failed is started again, in milliseconds.
+const RISES: [u64; 4] = [20, 500, 5_000, 30_000];
+/// The same for one that used up its time: each try holds up the sound.
+const RISES_SLOW: [u64; 2] = [500, 30_000];
+/// A node that ran this long since it was started again is well.
+const WELL: Duration = Duration::from_secs(60);
 
 #[derive(Clone, Copy)]
 struct Plan {
@@ -832,6 +861,8 @@ pub struct Sandbox {
     pub pictured: Vec<(u32, Blob)>,
     /// Nodes that were silenced, with the reason.
     pub faults: Vec<String>,
+    /// The nodes that failed and are started again by themselves.
+    fallen: HashMap<String, Fallen>,
     /// Notes played live, waiting for their block.
     pub notes: crate::notes::Inbox,
     /// The transports of the patch, by node.
@@ -1031,6 +1062,7 @@ impl Sandbox {
             queued: HashMap::new(),
             upstream: HashMap::new(),
             ended_badly: HashSet::new(),
+            fallen: HashMap::new(),
             silenced: Vec::new(),
             settle: HashSet::new(),
             files: HashMap::new(),
@@ -1264,6 +1296,12 @@ impl Sandbox {
                 _ => 0,
             };
             let job = library.kinds[&program.kinds[step.kind as usize]].spec.job;
+            // One that failed waits on, unless its kind changed.
+            let waits = self
+                .fallen
+                .get(&program.nodes[step.node as usize])
+                .is_some_and(|fallen| fallen.waits_as(&target));
+            let target = if waits { Target::Faulted } else { target };
             self.plan[step.node as usize] = Plan { target, state, job };
             // Said each time the patch is prepared while it waits, so that
             // whoever shows the node knows why it is quiet.
@@ -1279,6 +1317,7 @@ impl Sandbox {
             program.nodes.iter().map(String::as_str).collect();
         self.wasm.keep(&here);
         self.seen.retain(|node, _| here.contains(node.as_str()));
+        self.fallen.retain(|node, _| here.contains(node.as_str()));
         self.previews.retain(|node, _| here.contains(node.as_str()));
         self.files.retain(|node, _| here.contains(node.as_str()));
         let videos: HashSet<&str> = program
@@ -1770,7 +1809,11 @@ impl Runner for Sandbox {
             }
             // It ran, or will, on the thread beside: see [`Sandbox::ticked`].
             Target::Beside(_) => return,
-            Target::Faulted | Target::Unallowed(_) => return silence(step, io),
+            Target::Faulted => match self.rise(step.node) {
+                Some(k) => k,
+                None => return silence(step, io),
+            },
+            Target::Unallowed(_) => return silence(step, io),
         };
         if plan.job {
             return self.run_job(plan, step, io);
@@ -3646,13 +3689,65 @@ impl Sandbox {
 }
 
 impl Sandbox {
+    /// The kind of a node that failed, when it is time to start it again.
+    fn rise(&mut self, node: u32) -> Option<usize> {
+        let fallen = self.fallen.get(&self.node_ids[node as usize])?;
+        let Target::Wasm(k) = fallen.target else {
+            return None;
+        };
+        if Instant::now() < fallen.rises {
+            return None;
+        }
+        if fallen.times > 1 {
+            self.wasm.forget(&self.node_ids[node as usize]);
+        }
+        self.plan[node as usize].target = fallen.target;
+        Some(k)
+    }
+
+    /// Whether a node that just failed is started again by itself, noting
+    /// when: only in a served patch, and a few times.
+    fn rises(&mut self, at: u32) -> bool {
+        let target = self.plan[at as usize].target;
+        if !self.live || self.once || !matches!(target, Target::Wasm(_)) {
+            return false;
+        }
+        let node = &self.node_ids[at as usize];
+        let now = Instant::now();
+        let before = self.fallen.remove(node);
+        let times = before
+            .filter(|b| now.saturating_duration_since(b.rises) < WELL)
+            .map_or(0, |b| b.times);
+        let waits: &[u64] = match self.wasm.overran {
+            true => &RISES_SLOW,
+            false => &RISES,
+        };
+        let Some(wait) = waits.get(times) else {
+            return false;
+        };
+        let fallen = Fallen {
+            target,
+            times: times + 1,
+            rises: now + Duration::from_millis(*wait),
+        };
+        self.fallen.insert(node.clone(), fallen);
+        true
+    }
+
     /// Say why a node failed and put its outputs where they go on failure.
-    /// A node is stopped for good. A job only loses this run: it is a
-    /// function of its inputs, so it runs again when they change.
+    /// In a served patch it is started again by itself, a few times; then,
+    /// and in a render, it is stopped until the patch is edited. A job only
+    /// loses this run: it is a function of its inputs, so it runs again when
+    /// they change.
     fn fault(&mut self, step: &Step, io: &mut Io<'_>, reason: &str) {
+        let rises = !self.plan[step.node as usize].job && self.rises(step.node);
         let node = &self.node_ids[step.node as usize];
         let plan = &mut self.plan[step.node as usize];
-        if plan.job {
+        if rises {
+            self.faults
+                .push(format!("node '{node}' is started again: {reason}"));
+            plan.target = Target::Faulted;
+        } else if plan.job {
             self.faults
                 .push(format!("node '{node}' failed a job: {reason}"));
         } else {
