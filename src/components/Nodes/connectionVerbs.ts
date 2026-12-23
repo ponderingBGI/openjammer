@@ -37,23 +37,24 @@ function cardName(nodeId: string): string {
  *
  * U5 — OUTPUTS FAN OUT. The pending-disconnect lookup is ASYMMETRIC, and that is
  * the topology rather than a special case: an input end is where a cable is
- * taken in hand (of several that add up there, the last one plugged in), while
+ * taken in hand (of several that add up there, `cable`, or else the last one plugged in), while
  * an output end is a fan-out point with no cardinality at all. It used to be symmetric, so grabbing an output always
  * MOVED its cable and never added a second one — measured on the shipping build
  * as six connections before and six after, with the speaker silently unfed. One
  * output feeding two places is not an advanced trick; it is how a player sends
  * the same voice to the speaker and to a looper.
  */
-export function beginConnectionFrom(node: GraphNode, portId: string): void {
+export function beginConnectionFrom(node: GraphNode, portId: string, cable?: string): void {
     const canvas = useCanvasStore.getState();
     if (canvas.isConnecting) return;
 
     const port = node.ports.find((p) => p.id === portId);
     let pendingDisconnectId: string | undefined;
     if (port && port.direction !== 'output') {
-        const existing = Array.from(useGraphStore.getState().connections.values()).filter(
+        const there = Array.from(useGraphStore.getState().connections.values()).filter(
             (conn) => conn.targetNodeId === node.id && conn.targetPortId === portId,
-        ).at(-1);
+        );
+        const existing = there.find((conn) => conn.id === cable) ?? there.at(-1);
         if (existing) pendingDisconnectId = existing.id;
     }
     canvas.startConnecting(node.id, portId, pendingDisconnectId);

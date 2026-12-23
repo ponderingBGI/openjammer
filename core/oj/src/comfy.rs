@@ -12,6 +12,7 @@
 
 use std::path::{Path, PathBuf};
 
+pub mod gate;
 pub mod run;
 pub mod scan;
 pub mod server;

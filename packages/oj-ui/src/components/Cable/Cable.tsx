@@ -23,6 +23,8 @@ export interface CableProps
     temp?: boolean;
     /** Click the stroke to select the connection. */
     onSelect?: () => void;
+    /** A press on it: the canvas takes the cable in hand from here. */
+    onTake?: (event: ReactMouseEvent) => void;
 }
 
 /**
@@ -41,6 +43,7 @@ const CableBase = forwardRef<CableHandle, CableProps>(function Cable({
     selected = false,
     temp = false,
     onSelect,
+    onTake,
     className,
     ...rest
 }, ref) {
@@ -66,7 +69,7 @@ const CableBase = forwardRef<CableHandle, CableProps>(function Cable({
     return (
         <g ref={group} className={['oj-cable-group', ...states].join(' ')}>
             {/* The click target, under the wire and invisible (UI-022). */}
-            <path ref={hit} d={d} className="oj-cable__hit" onClick={handleSelect} />
+            <path ref={hit} d={d} className="oj-cable__hit" onMouseDown={onTake} onClick={handleSelect} />
             <path ref={glow} d={d} className={`oj-cable__glow oj-cable--${kind}`} />
             <path ref={wire} d={d} className={['oj-cable', `oj-cable--${kind}`, ...states, className].filter(Boolean).join(' ')} {...rest} />
         </g>
@@ -84,6 +87,7 @@ function areEqual(prev: CableProps, next: CableProps): boolean {
         prev.selected === next.selected &&
         prev.temp === next.temp &&
         prev.onSelect === next.onSelect &&
+        prev.onTake === next.onTake &&
         prev.className === next.className
     );
 }

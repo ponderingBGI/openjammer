@@ -14,12 +14,12 @@
  */
 
 import type { Position } from '../../engine/types';
-import { deleteLines, emptyOverlay, freeName, moveLines, restingSize, type CoreModel } from '../../core/projection';
+import { deleteLines, emptyOverlay, freeName, givenName, moveLines, restingSize, type CoreModel } from '../../core/projection';
 import { afterStrip, backstage, throughCables, throughTrack } from '../../core/backstage';
 import { JOINT_KINDS, patchAfter, tidyLines, wireLines, wiresInto } from '../../core/joins';
 import { VOICE_FAMILIES } from '../../core/liveFaces';
 import { BELOW, freePlace, type CardBox, type CardSize } from '../../utils/spawnPlacement';
-import { formatNumber, parseOp, printOp, splitRef, type CoreDoc, type CoreOp, type Kind, type KindPort } from '../../core/protocol';
+import { formatNumber, parseOp, printOp, quoteText, splitRef, type CoreDoc, type CoreOp, type Kind, type KindPort } from '../../core/protocol';
 
 const BLOB = /blob:([0-9a-f]{64})/g;
 /** How much of a stored file's hash an agent is shown. */
@@ -29,13 +29,15 @@ const HASH_SHOWN = 12;
  * The patch as the person sees it, one op a line: what the timeline keeps
  * backstage is left out, and a cable that goes through it is one wire.
  */
-export function printPatch({ patch }: Pick<CoreModel, 'patch'>): string {
+export function printPatch({ patch, layout }: Pick<CoreModel, 'patch'> & Partial<Pick<CoreModel, 'layout'>>): string {
     const hidden = backstage(patch);
-    const lines = [...patch.nodes].filter(([id]) => !hidden.has(id)).map(([id, node]) => [`node ${id} ${node.kind}`, ...[...node.sets].map(([port, value]) => `${port}=${value}`)].join(' '));
+    const lines = [...patch.nodes].filter(([id]) => !hidden.has(id)).map(([id, node]) => [`node ${id} ${node.kind}`, ...[...node.sets].map(([port, value]) => `${port}=${value}`), ...called(layout && givenName(layout, id))].join(' '));
     for (const [to, from] of patch.wires) if (!hidden.has(splitRef(to)[0]) && !hidden.has(splitRef(from)[0])) lines.push(`wire ${from} -> ${to}`);
     for (const { from, to } of throughCables(patch, hidden)) lines.push(`wire ${from} -> ${to}`);
     return lines.join('\n').replace(BLOB, (_, hash: string) => `blob:${hash.slice(0, HASH_SHOWN)}`);
 }
+
+const called = (name: string | undefined) => (name ? [`# called ${name}`] : []);
 
 /** What the numbers of an input that chooses stand for, where its manifest has only the numbers. */
 const CHOICES: Record<string, readonly string[]> = {
@@ -128,11 +130,15 @@ export interface EditPlace {
     kept?: readonly CardBox[];
 }
 
+/** `name <id> <words>`, the words quoted or not. */
+export const NAME_LINE = /^name (\S+) "?(.*?\S)"?$/;
+
 /** The lines for an edit written as patch text, or why it is none. */
 export function planEdit(model: CoreModel, claimed: ReadonlySet<string>, text: string, place: EditPlace): PlannedEdit | { refused: string } {
     // `unwire <node.out> -> <node.in>` pulls one of several wires out: the core's own op names only the input.
     const ops: Array<CoreOp & { from?: string }> = [];
     let tidy = false;
+    const called = new Map<string, string>();
     for (const [i, raw] of text.split('\n').entries()) {
         const line = raw.trim();
         if (!line) continue;
@@ -140,15 +146,20 @@ export function planEdit(model: CoreModel, claimed: ReadonlySet<string>, text: s
             tidy = true;
             continue;
         }
+        const [, asked, name] = line.match(NAME_LINE) ?? [];
+        if (asked) {
+            called.set(asked, name!);
+            continue;
+        }
         try {
             const one = line.match(/^unwire (\S+) -> (\S+)$/);
             const op = parseOp(one ? `unwire ${one[2]}` : line);
             if (op) ops.push(one ? { ...op, from: one[1] } : op);
         } catch {
-            return { refused: `line ${i + 1} is not an op: ${line}\nAn op is: node <id> <kind> port=value ... | wire <node.out> -> <node.in> | unwire <node.in> | unwire <node.out> -> <node.in> | set <node.port> <value> | unset <node.port> | kind <id> <kind> | del <id> | tidy` };
+            return { refused: `line ${i + 1} is not an op: ${line}\nAn op is: node <id> <kind> port=value ... | wire <node.out> -> <node.in> | unwire <node.in> | unwire <node.out> -> <node.in> | set <node.port> <value> | unset <node.port> | kind <id> <kind> | del <id> | name <id> <words> | tidy` };
         }
     }
-    if (!ops.length && !tidy) return { refused: 'the edit holds no line' };
+    if (!ops.length && !tidy && !called.size) return { refused: 'the edit holds no line' };
 
     const names = new Map<string, string>();
     const taken = new Set(claimed);
@@ -240,17 +251,23 @@ export function planEdit(model: CoreModel, claimed: ReadonlySet<string>, text: s
         }
     }
     for (const id of removed) touched.delete(id);
+    const given = new Map([...called].map(([asked, name]) => [names.get(asked) ?? asked, name]));
+    const lost = [...given.keys()].find((id) => !after.nodes.has(id));
+    if (lost) return { refused: `there is no node ${lost}` };
+    for (const id of given.keys()) touched.add(id);
 
     const hidden = backstage(after);
     const added = [...names.values()].filter((id) => !hidden.has(id));
     const { placed, pushed } = tidy ? placeAll(model, after, place) : placeNew(model, after, added, place);
     for (const [id, at] of placed) lines.push(`layout node ${id} place x=${Math.round(at.x)} y=${Math.round(at.y)}`);
-    if (placed.size || pushed.size) {
+    // A name is kept with the place.
+    if (placed.size || pushed.size || given.size) {
         // The others get the places they are seen at written too, or the next look at the patch would lay them out anew.
         const there = new Map([...model.patch.nodes].filter(([id]) => after.nodes.has(id)));
         const positions = new Map([...there.keys()].flatMap((id) => (place.placeOf(id) ? [[id, place.placeOf(id)!] as const] : [])));
         lines.push(...moveLines({ ...model, patch: { ...model.patch, nodes: there } }, { ...emptyOverlay(), positions }, pushed));
     }
+    for (const [id, name] of given) lines.push(`layout set ${id}.text ${quoteText(name)}`);
     return { lines, added, room: around([...placed.values(), ...pushed.values()]), touched: [...touched], renamed: new Map([...names].filter(([asked, given]) => asked !== given)), after };
 }
 

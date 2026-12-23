@@ -13,7 +13,8 @@
  *
  * A picture whose size stays the same and whose inputs change without an op
  * (a colour that follows an LFO) has nothing to say it changed: for those the
- * caller asks for a modest poll while the picture is on screen.
+ * caller asks again while the picture is on screen, seldom while it stands
+ * still and often while it moves (`useCorePicture.ts`).
  *
  * **A job running.** While a job runs, today's engine answers no request. A
  * job runs only when its inputs change, so a request asked *after such a

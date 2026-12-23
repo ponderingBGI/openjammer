@@ -26,6 +26,11 @@ function trapping(): RunsBlocks & { trap: boolean; asked: number } {
             if (engine.trap) throw new WebAssembly.RuntimeError('unreachable');
             return 'ok';
         },
+        pixels() {
+            engine.asked++;
+            if (engine.trap) throw new WebAssembly.RuntimeError('unreachable');
+            return new Uint8Array([1, 2, 3, 4]);
+        },
         block(frames: number) {
             engine.asked++;
             if (engine.trap) throw new WebAssembly.RuntimeError('unreachable');
@@ -43,6 +48,7 @@ describe('GuardedEngine', () => {
         expect(guarded.give('ab', new Uint8Array(1))).toBe('ok');
         expect(guarded.giveSound('ab', { rate: 48000, channels: 1, samples: new Float32Array(4) })).toBe('ok');
         expect(guarded.unplayable('ab', 'no sound')).toBe('ok');
+        expect([...guarded.pixels()]).toEqual([1, 2, 3, 4]);
         expect(guarded.block(128)?.channels).toBe(2);
         expect(stops).toEqual([]);
         expect(guarded.why).toBeNull();
@@ -62,6 +68,7 @@ describe('GuardedEngine', () => {
         expect(guarded.give('ab', new Uint8Array(1))).toMatch(/refused$/);
         expect(guarded.giveSound('ab', { rate: 48000, channels: 1, samples: new Float32Array(4) })).toMatch(/refused$/);
         expect(guarded.unplayable('ab', 'no sound')).toMatch(/refused$/);
+        expect(guarded.pixels()).toHaveLength(0);
         expect(guarded.block(128)).toBeNull();
         expect(engine.asked).toBe(asked);
         expect(stops).toHaveLength(1);

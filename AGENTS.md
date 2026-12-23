@@ -12,8 +12,9 @@ They are not decoration. They decide what good work looks like here.
 1. **Perception is the medium.** A musician feels latency in their fingers and hears a
    glitch before they read a spec. So the audio path blocks for nothing and editing never
    drops a sample. The aim is under 5 ms from MIDI to sound on the desktop. We are not
-   there: the engine runs 40 ms ahead of the card by default, 10 ms with Low latency on
-   and 3 ms at the least, and nothing has been measured on real hardware yet. Say what was
+   there: the desktop app runs 10 ms ahead of the card, further when the sound drops out,
+   and 3 ms at the least. On the one laptop measured, 10 ms ahead came to 27 ms from its
+   speaker to its microphone; no interface has been measured yet. Say what was
    measured and never more. When something breaks mid-set, **a held note beats a glitch**:
    preserve the last good sound, report without stealing focus, let the performer choose
    when to recover.
@@ -25,6 +26,9 @@ They are not decoration. They decide what good work looks like here.
    shipped kind and one written this morning are the same shape to the engine.
    The core earns the right to be small by being perfect; the community earns the right to
    make OpenJammer anything. **When in doubt, it is a kind. Every user makes it their own.**
+   The same goes for other programs: OpenJammer is where they come together, each through its
+   adapter, and never their replacement. ComfyUI makes the pictures, the video and the rest of
+   the AI media ([docs/BOUNDARY.md](docs/BOUNDARY.md#another-program-does-it-well-already)).
 
 ## The guiding star
 

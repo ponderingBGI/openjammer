@@ -178,6 +178,9 @@ test('Tidy up, typed, lays out cards that lie on each other, and is one undo', a
     expect(await tool(page, 'edit', { lines: 'node echo audio.delay\nnode low audio.lowpass\nwire synth.audio -> low.audio\nwire low.audio -> echo.audio\nwire echo.audio -> out.audio' })).toMatchObject({ ok: true });
     await landed(page, 'echo');
     const placeOf = async (id: string) => (await node(page, id).locator('.oj-node').boundingBox())!;
+    // The canvas steps back for the new cards: what is grabbed must stand still.
+    let last = '';
+    await expect.poll(async () => last === (last = JSON.stringify(await placeOf('echo'))), { intervals: [150] }).toBe(true);
     const [echo, low] = [await placeOf('echo'), await placeOf('low')];
     await page.mouse.move(echo.x + echo.width / 2, echo.y + 10);
     await page.mouse.down();

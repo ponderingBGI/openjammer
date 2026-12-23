@@ -781,9 +781,9 @@ impl Drop for Clocked {
 #[cfg(feature = "cpal")]
 mod card {
     use super::{Catch, Format, Settings, Source};
-    use crate::sound::card::{find, is_device_absent, name_of, named, usable};
+    use crate::sound::card::{find, is_device_absent, name_of, named, periods, usable};
     use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
-    use cpal::{BufferSize, SampleFormat, StreamConfig, SupportedBufferSize};
+    use cpal::{BufferSize, SampleFormat, StreamConfig};
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::mpsc::{self, Receiver, Sender};
     use std::sync::Arc;
@@ -874,10 +874,7 @@ mod card {
                 )
             })?
             .with_sample_rate(rate);
-        let range = match best.buffer_size() {
-            SupportedBufferSize::Range { min, max } => Some((*min, *max)),
-            SupportedBufferSize::Unknown => None,
-        };
+        let range = periods(&device, &best, true);
         let format = Format::for_card(rate, best.channels() as usize, settings.latency_ms, range);
         let buffer_size = match range {
             Some(_) => BufferSize::Fixed(format.period as u32),

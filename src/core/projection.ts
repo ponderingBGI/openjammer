@@ -308,6 +308,18 @@ export function chosenName(kinds: ReadonlyMap<string, Kind>, kind: Kind | undefi
     return `${said.charAt(0).toUpperCase()}${said.slice(1)}${number ? ` ${number}` : ''}`;
 }
 
+/** The name a person gave a node: the text of its place. */
+export function givenName(layout: CoreDoc, id: string): string | undefined {
+    const text = layout.nodes.get(id)?.sets.get('text');
+    if (text === undefined) return undefined;
+    try {
+        const value = parseConst(text);
+        return value.type === 'text' && value.value ? value.value : undefined;
+    } catch {
+        return undefined;
+    }
+}
+
 /** The definition a generic face is registered with: `AutoParamPanel` over the kind's number inputs. */
 export function genericDefinition(kind: Kind): NodeDefinition {
     const params = kindParams(kind);
@@ -584,7 +596,7 @@ function projectNode(
         specialNodes: [],
     };
     if (pluginId) projected.pluginId = pluginId;
-    const name = chosenName(model.kinds, kind, id);
+    const name = givenName(model.layout, id) ?? chosenName(model.kinds, kind, id);
     if (name) projected.name = name;
     return projected;
 }

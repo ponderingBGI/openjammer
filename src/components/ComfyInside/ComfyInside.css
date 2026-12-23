@@ -1,0 +1,34 @@
+/* ComfyUI's own page, below the app's top corners, as Studio is. */
+.comfy-inside {
+    position: fixed;
+    inset: var(--oj-topbar-height, 46px) 0 0 0;
+    z-index: 4;
+    background: var(--bg-canvas);
+    outline: none;
+}
+
+:root.oj-chromeless .comfy-inside {
+    top: 0;
+}
+
+.comfy-inside[hidden] {
+    display: none;
+}
+
+.comfy-inside__page {
+    display: block;
+    width: 100%;
+    height: 100%;
+    border: 0;
+}
+
+.comfy-inside__refused {
+    position: absolute;
+    inset: 0;
+    display: grid;
+    place-items: center;
+    margin: 0;
+    color: var(--text-secondary);
+    font-family: var(--font-sans);
+    font-size: var(--text-md);
+}

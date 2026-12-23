@@ -11,6 +11,7 @@ import type { CoreGraphBinding } from '../../core/coreGraph';
 import { barBeat, seekPlace, rollCoreTransport, setCoreTempo, useCoreTransport } from '../../core/coreTransport';
 import { useArrangementStore } from '../../store/arrangementStore';
 import { useGraphStore } from '../../store/graphStore';
+import { nodeName } from '../../engine/registry';
 import { useCoreRuntime } from '../../core/coreRuntime';
 import { changeAddons } from './addons';
 import { runDevices } from './devices';
@@ -120,7 +121,7 @@ let changedAt = -Infinity;
 const HEARD_AFTER_MS = 400;
 
 async function edit(binding: CoreGraphBinding, lines: string, place: ToolPlace): Promise<ToolAnswer> {
-    const music = splitMusic(lines, useArrangementStore.getState().arrangement);
+    const music = splitMusic(lines, useArrangementStore.getState().arrangement, titleOf);
     if ('refused' in music) return no(`Nothing was changed: ${music.refused}`);
     const patch = music.rest.trim() || !music.ops.length ? await editPatch(binding, music.rest, music.ops, place) : { ok: true, text: '' };
     if (!patch.ok || !music.ops.length) return patch;
@@ -134,6 +135,11 @@ async function edit(binding: CoreGraphBinding, lines: string, place: ToolPlace):
     const played = ops.flatMap((op) => (op.op === 'track' ? [op.to] : []));
     return { ok: true, text: `${patch.text || 'Done.'}${written.summary && ` ${written.summary}`}`, touched: [...new Set([...(patch.touched ?? []), ...held, ...played])], changed: true };
 }
+
+const titleOf = (id: string) => {
+    const node = useGraphStore.getState().nodes.get(id);
+    return node && nodeName(node);
+};
 
 /** The music on the nodes by the names they got. */
 const renameNodes = (music: readonly MusicOp[], renamed?: ReadonlyMap<string, string>) => music.map((op) => (op.op === 'track' ? { ...op, to: renamed?.get(op.to) ?? op.to } : op));

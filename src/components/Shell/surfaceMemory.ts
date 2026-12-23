@@ -14,7 +14,7 @@ import { inWebCore } from '../../core/coreSwitch';
 import { useCoreRuntime } from '../../core/coreRuntime';
 import { liveBinding } from '../../core/liveBinding';
 import { fitLevel } from '../Canvas/levelBounds';
-import { useUiViewStore, type SurfaceId } from '../../store/uiViewStore';
+import { coversCanvas, useUiViewStore, type SurfaceId } from '../../store/uiViewStore';
 
 const KEY_PREFIX = 'openjammer:surface:';
 /** Where the engine in a page keeps the project it opens (`web/webProjects.ts` `REMEMBERED`). */
@@ -33,9 +33,9 @@ export function chromeHidden(search: string): boolean {
     return new URLSearchParams(search).get('chrome') === '0';
 }
 
-/** Whether the transport shows: never with `?chrome=0`, and never in Studio, which is pictures, not music. */
+/** Whether the transport shows: never with `?chrome=0`, and never over what covers the canvas: Studio, which is pictures, not music, and ComfyUI's page. */
 export function showsTransport(surface: SurfaceId, chromeless: boolean): boolean {
-    return !chromeless && surface !== 'studio';
+    return !chromeless && !coversCanvas(surface);
 }
 
 /**
