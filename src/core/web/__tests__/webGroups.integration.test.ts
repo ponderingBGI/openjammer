@@ -142,7 +142,7 @@ describe.skipIf(SKIP)('a project with a group in a page', () => {
     const rendered = async (of: { patch: string; song: string; own: string }) => {
         const { engine: bytes, kinds } = await bundle();
         const news: RenderNews[] = [];
-        runRender(new WebEngine(bytes), { kinds, ...of, blobs: {}, request: 'render 0.2' }, (said) => news.push(said));
+        await runRender(new WebEngine(bytes), { kinds, ...of, blobs: {}, request: 'render 0.2' }, (said) => news.push(said));
         expect(news.filter((n) => n.type === 'failed')).toEqual([]);
         return Buffer.concat(news.flatMap((n) => (n.type === 'piece' ? [n.bytes] : n.type === 'rendered' ? [n.last] : [])));
     };
