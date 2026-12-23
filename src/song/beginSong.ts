@@ -24,7 +24,7 @@ export interface OpenLane {
 type Graph = Pick<ReturnType<typeof useGraphStore.getState>, 'nodes' | 'connections'>;
 
 /** What is heard of the notes `node` gets: itself, or the first it leads to where it only passes them on. */
-function sounding(node: GraphNode, graph: Graph): GraphNode {
+export function sounding(node: GraphNode, graph: Graph): GraphNode {
     const seen = new Set<string>();
     for (let at = node; !seen.has(at.id);) {
         seen.add(at.id);
@@ -48,11 +48,12 @@ export function openLanes(graph: Graph = useGraphStore.getState()): OpenLane[] {
         if (!PLAYED.has(String((from.data as Record<string, unknown>)[CORE_KIND_KEY]))) continue;
         if (wire.track) continue;
         const output = `${from.id}.${wire.sourcePortId}`;
-        const name = nodeName(sounding(to, graph));
+        const heard = sounding(to, graph);
+        const name = nodeName(heard);
         const lane = lanes.get(output);
-        if (!lane) lanes.set(output, { keys: from.id, instrument: to.id, also: [], name });
-        else {
-            lane.also.push(to.id);
+        if (!lane) lanes.set(output, { keys: from.id, instrument: heard.id, also: [], name });
+        else if (![lane.instrument, ...lane.also].includes(heard.id)) {
+            lane.also.push(heard.id);
             if (!lane.name.split(' + ').includes(name)) lane.name += ` + ${name}`;
         }
     }

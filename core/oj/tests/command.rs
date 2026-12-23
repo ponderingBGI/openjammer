@@ -785,6 +785,74 @@ fn an_arpeggio_plays_a_chord_in_time() {
 }
 
 #[test]
+fn one_finger_plays_a_chord_of_the_key() {
+    let scratch = Scratch::new("chord");
+    // The notes that sound from C4 on, a bit each: every note once.
+    scratch.kind(
+        "test.sounding",
+        "kind test.sounding\nin notes event note\nout now value\n",
+        "pub struct State { now: f32 }\n\
+         pub fn process(state: &mut State, p: &Ports) {\n\
+             for event in p.events(IN_NOTES) {\n\
+                 if let Some(note) = event.note() {\n\
+                     let bit = (1u32 << (note.key - 60)) as f32;\n\
+                     state.now += if note.on { bit } else { -bit };\n\
+                 }\n\
+             }\n\
+             p.set(OUT_NOW, state.now);\n\
+         }\n",
+    );
+    // Two fingers: the first from 0.1 to 0.3 s, the second from 0.2 to 0.4 s.
+    scratch.kind(
+        "test.fingers",
+        "kind test.fingers\nin a value\nin b value\nout notes event note\n",
+        "pub struct State { frame: f32 }\n\
+         pub fn process(state: &mut State, p: &Ports) {\n\
+             for frame in 0..p.frames {\n\
+                 let at = |s: f32| (s * p.sample_rate) as usize == state.frame as usize;\n\
+                 for (key, on) in [(p.value(IN_A) as u8, 0.1), (p.value(IN_B) as u8, 0.2)] {\n\
+                     if at(on) { p.emit(OUT_NOTES, Event::note_on(frame, key, 0.8)); }\n\
+                     if at(on + 0.2) { p.emit(OUT_NOTES, Event::note_off(frame, key)); }\n\
+                 }\n\
+                 state.frame += 1.0;\n\
+             }\n\
+         }\n",
+    );
+    // What sounds with the first finger down, with both, with the second alone, and after.
+    let play = |a: u8, b: u8, chord: &str| -> Vec<Vec<u8>> {
+        let patch = format!(
+            "node f test.fingers a={a} b={b}\nnode n note.chord {chord}\nnode s test.sounding\nnode look ctl.probe rate=100\n\
+             wire f.notes -> n.notes\nwire n.notes -> s.notes\nwire s.now -> look.a\n"
+        );
+        let rows = probed(&scratch, &scratch.write("chord.oj", &patch), "0.5", "8000");
+        [0.15, 0.25, 0.35, 0.45]
+            .map(|at| {
+                let row = rows.iter().rfind(|row| row[0] <= at).unwrap();
+                (0..24)
+                    .filter(|bit| row[1] as u32 >> bit & 1 == 1)
+                    .map(|bit| 60 + bit)
+                    .collect()
+            })
+            .to_vec()
+    };
+    // C and then E minor: the E and the G they share go on until the second is let go.
+    assert_eq!(
+        play(60, 64, ""),
+        [
+            vec![60, 64, 67],
+            vec![60, 64, 67, 71],
+            vec![64, 67, 71],
+            vec![]
+        ]
+    );
+    // A minor has a C, and a black key plays the chord of the white one below it.
+    assert_eq!(play(69, 61, "key=9 scale=1")[0], [69, 72, 76]);
+    assert_eq!(play(61, 72, "")[0], [60, 64, 67]);
+    assert_eq!(play(62, 72, "key=2 size=4")[0], [62, 66, 69, 73]);
+    assert_eq!(play(60, 72, "size=5")[0], [60, 64, 67, 71, 74]);
+}
+
+#[test]
 fn a_hummed_melody_becomes_notes() {
     let scratch = Scratch::new("sing");
     // A low voice on A and D in turn, half a second each; a whistle; a slide; and noise.

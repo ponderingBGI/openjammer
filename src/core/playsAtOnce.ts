@@ -7,6 +7,8 @@
  * - An instrument (notes in, sound out) takes the keyboard (`keyboardInHand.ts`),
  *   and goes to the speaker beside what is there already: two cables in one
  *   socket add up (`joins.ts`).
+ * - What changes notes (a chord for each key, an arpeggio) goes right before the
+ *   instrument, behind its track: what is kept is what the hand did.
  * - A sound that waits to be started (a sample) goes to the speaker the same way.
  *
  * Only where there is one answer: with two speakers or two keyboards and none of
@@ -16,7 +18,8 @@
 
 import { afterStrip, backstage } from './backstage';
 import { patchAfter } from './joins';
-import { handLines, isInstrument, isNotes, isSound, kindOf, only, playerOf } from './keyboardInHand';
+import { handLines, isInstrument, playerOf } from './keyboardInHand';
+import { effectOf, isNotes, isSound, kindOf, noteEffectOf, only, playedBy, wiresOut } from './passes';
 import { connectLines, freeId, type CoreModel } from './projection';
 import { parseOp, type Kind } from './protocol';
 
@@ -45,12 +48,12 @@ export function joinLines(model: CoreModel, claimed: ReadonlySet<string>, id: st
 function joinsOf(model: CoreModel, id: string, beside?: string): string[] {
     const spec = kindOf(model, id);
     if (!spec) return [];
-    if (isEffect(spec)) return effectJoins(model, id, spec, beside);
+    if (effectOf(spec)) return effectJoins(model, id, spec, beside);
+    if (noteEffectOf(spec)) return noteJoins(model, id, spec, beside);
     if (isInstrument(spec)) return instrumentJoins(model, id, spec, beside);
     return waits(spec) ? toSpeaker(model, id, spec) : [];
 }
 
-const isEffect = (kind: Kind) => kind.in.filter(isSound).length === 1 && kind.out.filter(isSound).length === 1 && !kind.in.some(isNotes);
 /** Makes a sound, and nothing else, only when it is told to, by a trigger that nothing gives it by itself. */
 const waits = (kind: Kind) => kind.out.length > 0 && kind.out.every(isSound) && kind.in.some((port) => port.flow === 'event' && !port.from) && !kind.in.some((port) => isSound(port) || isNotes(port));
 
@@ -77,6 +80,24 @@ function soundAt(model: CoreModel, beside: string | undefined): { from?: string;
     const speaker = chosen?.id === SPEAKER ? `${beside}.${chosen.in.find(isSound)!.name}` : speakerIn(model);
     const from = speaker && model.patch.wires.get(speaker);
     return from ? { from, to: [speaker] } : { to: [] };
+}
+
+/** Before the instrument that is chosen, or the one the keyboard plays; behind what changes its notes already, or behind that one of those which is chosen. */
+function noteJoins(model: CoreModel, id: string, spec: Kind, beside: string | undefined): string[] {
+    const { in: into, out } = noteEffectOf(spec)!;
+    const chosen = beside === undefined ? undefined : kindOf(model, beside);
+    const wires = wiresOut(model.patch);
+    const heard = () => {
+        if (isInstrument(chosen)) return [`${beside}.notes`];
+        if (noteEffectOf(chosen)) return wires(beside!).map(([, target, port]) => `${target}.${port}`);
+        const player = beside !== undefined && chosen?.out.some(isNotes) ? beside : playerOf(model);
+        const played = player === undefined ? undefined : only(playedBy(wires, player));
+        return played === undefined ? [] : [`${played}.notes`];
+    };
+    const inputs = heard();
+    const from = only([...new Set(inputs.map((input) => model.patch.wires.get(input)))]);
+    // On no cable, it would only seem to work.
+    return from ? [`wire ${from} -> ${id}.${into.name}`, ...inputs.flatMap((input) => [`unwire ${input}`, `wire ${id}.${out.name} -> ${input}`])] : [];
 }
 
 function instrumentJoins(model: CoreModel, id: string, spec: Kind, beside: string | undefined): string[] {
