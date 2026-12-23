@@ -126,6 +126,24 @@ right-click menu. Clips and notes have the same ring, with tools of their own
   nothing to save, so "save" finds the export.
 - Reduced motion: the ring is there at once.
 
+## The library
+
+`src/components/Library/`, `src/core/coreLibrary.ts` (what is on it), `src/core/audition.ts` (hearing it).
+
+A shelf of the sounds the project keeps, at the right edge between the top bar and the dock, never over the
+dock. `Ctrl+B` or View > Library opens it; `Escape`, its × or the same key closes it.
+
+- **It is picked by ear.** A press on a sound plays it, a second one stops it, `Up` and `Down` walk along and
+  play each. The page plays it by itself, as loud as the speaker is set: the patch, its undo and what plays
+  are not touched. `Space` stays the song's Play, and the letters stay notes.
+- **`Enter` or a drag puts it to use**: a card of its own, wired to be heard, or into the sample, the sampler,
+  the pad or the track it is let go on. The drum kit makes its own sounds and takes none.
+- **A name and its tags are one field.** Double click or `F2`, and type `Kick #drums`. Tags are chips over the
+  list once there are any.
+- **`Delete` takes a sound off the shelf**, not out of the project; undo brings it back. One that is in use
+  says where and stays.
+- **Files, a folder or a zip let go anywhere on it are kept**, and `+` chooses files.
+
 ## The top corners
 
 `src/components/Shell/Topbar.tsx`. No band; the canvas runs underneath and takes the pointer

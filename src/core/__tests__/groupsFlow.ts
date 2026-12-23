@@ -14,7 +14,7 @@ import { useCanvasNavigationStore } from '../../store/canvasNavigationStore';
 import type { CoreGraphBinding, CoreNotice } from '../coreGraph';
 import type { CoreSession } from '../CoreSession';
 import type { CoreDoc } from '../protocol';
-import { dropOnCanvas, sampleInputOf } from '../coreLibrary';
+import { placeSound } from '../dropFiles';
 
 /** An engine with `wobble.oj` and the graph store attached, up before the tests of a describe. */
 export interface GroupsHome {
@@ -107,12 +107,11 @@ export function groupsFlow(home: GroupsHome): void {
         expect(patch().nodes.has('lfo')).toBe(true); // the one at the top is another node
 
         // A sample from the library dropped here is made here too, not at the top.
-        const sample = await dropOnCanvas(binding, `blob:${'e'.repeat(64)}:pad.wav`, { x: 80, y: 500 });
+        const sample = await placeSound(binding, `blob:${'e'.repeat(64)}:pad.wav`, { x: 80, y: 500 }, 'group');
         await settle();
         expect(sample).toBe('group/sample');
         expect(inner().nodes.get('sample')?.kind).toBe('audio.sample');
         expect(patch().nodes.has('sample')).toBe(false);
-        expect(sampleInputOf(binding, 'group/sample')).toBe('sample');
 
         store().moveNodes(new Map([['group/lfo', { x: 60, y: 420 }]]));
         await settle();

@@ -31,7 +31,6 @@ import './SpeakerNode.css';
 import './PortPanelNode.css';
 import './ContainerNode.css';
 import './MathNode.css';
-import './LibraryNode.css';
 import './SamplerNode.css';
 import { MultiplierNode } from './MultiplierNode';
 import { SpeakerNode } from './SpeakerNode';

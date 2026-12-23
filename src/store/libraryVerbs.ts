@@ -23,34 +23,16 @@ import { useLibraryStore, type LibraryItem } from './libraryStore';
 import { isApplyingHistory, registerHistoryDriver, useHistoryStore, type EditVerb, type HistoryScope } from './historyStore';
 
 /**
- * A reversible delta over the library's *player-owned* state.
- *
- * `items` maps an item id to its whole record, or to `null` for "this item is
- * not there". Whole records rather than field patches because the inverse then
- * needs no schema knowledge. The two tag fields are present only when the
- * gesture actually moved them.
+ * A reversible delta over the library's *player-owned* state: an item id to
+ * its whole record, or to `null` for "this item is not there". Whole records
+ * rather than field patches because the inverse then needs no schema knowledge.
  */
 export type LibraryVerb = {
     kind: 'patchLibrary';
     items: Record<string, LibraryItem | null>;
-    allTags?: string[];
-    pinnedTags?: string[];
 };
 
-interface LibrarySnapshot {
-    items: Record<string, LibraryItem>;
-    allTags: string[];
-    pinnedTags: string[];
-}
-
-function snapshot(): LibrarySnapshot {
-    const state = useLibraryStore.getState();
-    return {
-        items: state.items,
-        allTags: state.allTags,
-        pinnedTags: state.pinnedTags,
-    };
-}
+type Items = Record<string, LibraryItem>;
 
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
@@ -58,57 +40,36 @@ const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
  *  it stays module-private: a UI edit goes through {@link recordLibraryEdit},
  *  which is what puts the step on the stack in the first place. */
 function applyLibraryVerb(verb: LibraryVerb): void {
-    const state = useLibraryStore.getState();
-    const items = { ...state.items };
+    const items = { ...useLibraryStore.getState().items };
     for (const [id, item] of Object.entries(verb.items)) {
         if (item === null) delete items[id];
         else items[id] = item;
     }
-    useLibraryStore.setState({
-        items,
-        allTags: verb.allTags ?? state.allTags,
-        pinnedTags: verb.pinnedTags ?? state.pinnedTags,
-    });
+    useLibraryStore.setState({ items });
 }
 
 /** The reversible pair for a change that already happened. `null` when nothing
  *  the player owns actually moved. */
-function diffLibrary(
-    before: LibrarySnapshot,
-    after: LibrarySnapshot,
-): { forward: LibraryVerb; inverse: LibraryVerb } | null {
-    const forwardItems: Record<string, LibraryItem | null> = {};
-    const inverseItems: Record<string, LibraryItem | null> = {};
-    for (const id of new Set([...Object.keys(before.items), ...Object.keys(after.items)])) {
-        const was = before.items[id] ?? null;
-        const now = after.items[id] ?? null;
+function diffLibrary(before: Items, after: Items): { forward: LibraryVerb; inverse: LibraryVerb } | null {
+    const forward: LibraryVerb = { kind: 'patchLibrary', items: {} };
+    const inverse: LibraryVerb = { kind: 'patchLibrary', items: {} };
+    for (const id of new Set([...Object.keys(before), ...Object.keys(after)])) {
+        const was = before[id] ?? null;
+        const now = after[id] ?? null;
         if (same(was, now)) continue;
-        forwardItems[id] = now;
-        inverseItems[id] = was;
+        forward.items[id] = now;
+        inverse.items[id] = was;
     }
-    const forward: LibraryVerb = { kind: 'patchLibrary', items: forwardItems };
-    const inverse: LibraryVerb = { kind: 'patchLibrary', items: inverseItems };
-    let moved = Object.keys(forwardItems).length > 0;
-    if (!same(before.allTags, after.allTags)) {
-        forward.allTags = after.allTags;
-        inverse.allTags = before.allTags;
-        moved = true;
-    }
-    if (!same(before.pinnedTags, after.pinnedTags)) {
-        forward.pinnedTags = after.pinnedTags;
-        inverse.pinnedTags = before.pinnedTags;
-        moved = true;
-    }
-    return moved ? { forward, inverse } : null;
+    return Object.keys(forward.items).length ? { forward, inverse } : null;
 }
 
-function finish(before: LibrarySnapshot, label: string, scope: HistoryScope): void {
+function finish(before: Items, label: string, scope: HistoryScope): void {
     // The same guard `arrangementStore` opens its recorder with. Replaying history must never record history. No call site can reach
     // it that way today — every one is a DOM handler, and the driver writes
     // through `setState` rather than through a recorder — but this is the line
     // that keeps that true when a future caller runs inside an effect.
     if (isApplyingHistory()) return;
-    const delta = diffLibrary(before, snapshot());
+    const delta = diffLibrary(before, useLibraryStore.getState().items);
     if (!delta) return;
     const forward: EditVerb = { domain: 'library', verb: delta.forward };
     const inverse: EditVerb = { domain: 'library', verb: delta.inverse };
@@ -119,12 +80,11 @@ function finish(before: LibrarySnapshot, label: string, scope: HistoryScope): vo
  * Run one player gesture against the library and put it on the undo stack as
  * ONE step.
  *
- * `scope` stays `'graph'` because these gestures are driven from the Library
- * card on the canvas, so an undo should return the player's attention there.
+ * `scope` stays `'graph'` because the library lies on the canvas, so an undo should return the player's attention there.
  * Inside an open `historyStore.begin` it is part of that step.
  */
 export function recordLibraryEdit(label: string, mutate: () => void, scope: HistoryScope = 'graph'): void {
-    const before = snapshot();
+    const before = useLibraryStore.getState().items;
     mutate();
     finish(before, label, scope);
 }

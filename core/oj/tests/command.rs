@@ -4416,6 +4416,11 @@ fn blobs_lists_the_project_library_and_keep_adds_to_it_without_naming() {
     assert_eq!(ran.out.lines().collect::<Vec<_>>(), expected);
     // A file the patch does not name is listed and not handed out.
     assert!(!oj(&["tell", &patch, &format!("fetch {snare_hex}")]).ok);
+    // The library asks for it as `kept`, to play it; never for another project's.
+    let ran = oj(&["tell", &patch, &format!("fetch {snare_hex} kept")]);
+    let given = format!("blob {snare_hex} {} 0 ", snare.len());
+    assert!(ran.ok && ran.out.starts_with(&given), "{}", ran.out);
+    assert!(!oj(&["tell", &patch, &format!("fetch {shared_only} kept")]).ok);
 
     // `keep` takes bytes no input names, from the client that said it.
     let hat = wav_file(1, 48_000, false, &[0.125; 100]);

@@ -33,7 +33,7 @@ import { parseBlobRef } from '../../core/coreLive';
 import { useCoreLive } from '../../core/coreLiveStore';
 import { useCoreRuntime } from '../../core/coreRuntime';
 import { loadBlob, sampleInfoOf, sampleProblem, SOUND_ACCEPT, type SampleInfo, type SampleLoad } from '../../core/coreSamples';
-import { constantOf as libraryConstant, libraryRows, loadOnNode, syncCoreLibrary, type CoreLibraryRow } from '../../core/coreLibrary';
+import { fileOf, libraryRows, loadOnNode, syncCoreLibrary, type CoreLibraryRow } from '../../core/coreLibrary';
 import { BLOB_DRAG_TYPE, isBlobConstant } from '../../core/nodeKeys';
 import { freePad, freeZone, listedZones, padsOf, rootPort, zoneForKey, zonePort, zonesOf, type Zone } from '../../core/coreSampler';
 import { useHeld, notesSourceOf } from '../../core/useHeldKeys';
@@ -189,7 +189,7 @@ function LibraryChoice({ onChoose, label }: { onChoose: (row: CoreLibraryRow) =>
     // The list scrolls under the wheel; the canvas does not pan.
     const { ref: wheelRef } = useScrollCapture<HTMLDivElement>({ capture: false });
     const rows = useMemo(
-        () => (list ? libraryRows(list, items, query, null).filter((row) => row.blob.where !== 'missing' && /\.wav$/i.test(libraryConstant(row))) : []),
+        () => (list ? libraryRows(list, items, query, null).filter((row) => row.blob.where !== 'missing' && /\.wav$/i.test(fileOf(row.blob))) : []),
         [list, items, query],
     );
     return <div className="core-sampler__library">

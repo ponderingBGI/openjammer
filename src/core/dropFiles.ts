@@ -25,9 +25,9 @@ import { useGraphStore } from '../store/graphStore';
 import { droppedFiles } from '../utils/droppedFiles';
 import { unzipped } from '../utils/unzipped';
 import { stepBackForCards } from '../utils/stepBack';
-import { addAddon, COMFY_PICTURE, openerOf, setAlways, type Opener } from './addons';
+import { addAddon, COMFY_PICTURE, isAddonOn, openerOf, setAlways, type Opener } from './addons';
 import type { CoreGraphBinding } from './coreGraph';
-import { BLOB_MAX, blobName, sha256Hex } from './coreLive';
+import { BLOB_MAX, blobName, parseBlobRef, sha256Hex } from './coreLive';
 import { askPromptFocus } from './corePictures';
 import { useCoreRuntime } from './coreRuntime';
 import { wavRoot } from './coreSampler';
@@ -41,7 +41,7 @@ import { findPlugins } from './corePlugins';
 import { tauriBridge } from './desktopBridge';
 import { needsOf, patchesIn, placePatch, type DroppedPatch } from './dropPatch';
 import { dropInSong, OPENS_SONG } from './dropSong';
-import { intoPads, nodesOfSounds, type KeptSound } from './dropSounds';
+import { intoPads, nodesOfSounds, soundInput, type KeptSound } from './dropSounds';
 import { cameIn, installPlugins, pluginsIn, wordsFor, type DroppedPlugin } from './dropPlugin';
 import { patchAfter } from './joins';
 import { PHOTO_KIND } from './pictureRefs';
@@ -179,14 +179,40 @@ async function nodes(binding: CoreGraphBinding, making: Making, label: string, a
     return { ids };
 }
 
+/** A card of a level by its name there. */
+const localId = (card: string | undefined, holder: string | null) => (holder && card?.startsWith(`${holder}/`) ? card.slice(holder.length + 1) : card);
+
 /** Sounds as what they are together: more pads of the card they were let go on, when that has pads and room, and nodes of their own. */
 const soundsOn = (card: string | undefined, holder: string | null, sounds: readonly KeptSound[]): Making => (patch) => {
-    const id = holder && card?.startsWith(`${holder}/`) ? card.slice(holder.length + 1) : card;
+    const id = localId(card, holder);
     const sets = id === undefined ? undefined : patch.nodes.get(id);
     if (sets?.kind !== SAMPLER) return { wanted: nodesOfSounds(sounds) };
     const { set, rest } = intoPads(sets.sets, (port) => patch.wires.has(`${id}.${port}`), sounds);
     return { wanted: nodesOfSounds(rest), set: set.length ? { id: id!, lines: set.map(([port, value]) => `set ${id}.${port} ${value}`) } : undefined };
 };
+
+/**
+ * Put a sound the project keeps where it plays, as one step of undo, and choose
+ * the card: into the sample or sampler it was let go on (`card`), as one more
+ * of its pads, else as a card of its own. Resolves to the card, or null when refused.
+ */
+export async function placeSound(binding: CoreGraphBinding, constant: string, at: Position, holder: string | null, card?: string): Promise<string | null> {
+    const name = parseBlobRef(constant)?.name;
+    if (name === undefined) return null;
+    const addon = binding.session.kinds.get(SAMPLE)?.addon;
+    const refused = addon && !isAddonOn(addon) ? await addAll([{ id: addon }]) : undefined;
+    const made = refused ? { why: refused } : await nodes(binding, (patch) => {
+        const id = localId(card, holder);
+        const node = id === undefined ? undefined : patch.nodes.get(id);
+        const input = node && soundInput(node.kind, node.sets);
+        if (input && !patch.wires.has(`${id}.${input}`)) return { wanted: [], set: { id: id!, lines: [`set ${id}.${input} ${constant}`] } };
+        // One sound let go on pads is meant for them, however long it is.
+        return soundsOn(card, holder, [{ name, constant, seconds: 0, root: null }])(patch);
+    }, `Add ${name}`, at, holder);
+    if ('ids' in made) return made.ids[0]!;
+    toast.error(made.why);
+    return null;
+}
 
 /** Make a node for each file, or of sounds what they are together, as one step of undo, and choose them. `kinds` has the files taken in already. Returns the files not taken, with why. */
 async function place(binding: CoreGraphBinding, files: readonly File[], opener: Opener, at: Position, holder: string | null, kinds: ReadonlyMap<File, string>, card?: string): Promise<NotTaken[]> {
@@ -357,7 +383,7 @@ export async function dropFiles(source: DataTransfer | readonly File[], at: Posi
 }
 
 /** Add add-ons, up to the first that is refused: why it is. */
-async function addAll(addons: readonly Addon[]): Promise<string | undefined> {
+async function addAll(addons: ReadonlyArray<Pick<Addon, 'id'>>): Promise<string | undefined> {
     for (const { id } of addons) {
         const added = await addAddon(id);
         if (!added.ok) return added.reasons[0] ?? 'the engine refused it';

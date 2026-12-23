@@ -32,7 +32,7 @@ describe('the File menu of a served patch', () => {
         render(<AppMenuBar />);
         act(() => { fireEvent.click(screen.getByRole('button', { name: 'File' })); });
         expect(screen.getByText('New Canvas')).toBeInTheDocument();
-        expect(screen.queryByText(/save/i)).toBeNull();
+        expect(screen.queryAllByText(/save/i).map((row) => row.textContent)).toEqual(['Save a Copy...']);
     });
 });
 

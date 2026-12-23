@@ -1,6 +1,6 @@
 /**
  * Library Store - what the person says of the samples the library shows: a
- * name, tags, pinned tags, the trash. The samples themselves are the engine's
+ * name, tags, the trash. The samples themselves are the engine's
  * (`core/coreLibrary.ts`).
  *
  * The old app kept its samples here too: folders it had scanned, and a row for
@@ -26,20 +26,8 @@ export interface LibraryItem extends SampleMetadata {
   handleKey?: string;
 }
 
-// ============================================================================
-// Tag Color Generation
-// ============================================================================
-
-export function getTagColor(tagName: string): string {
-  // Hash string to number
-  let hash = 0;
-  for (let i = 0; i < tagName.length; i++) {
-    hash = tagName.charCodeAt(i) + ((hash << 5) - hash);
-  }
-  // Convert to hue (0-360)
-  const hue = Math.abs(hash) % 360;
-  return `hsl(${hue}, 60%, 70%)`;
-}
+/** The tag of a sound that was taken off the shelf. */
+export const TRASH = 'trash';
 
 // ============================================================================
 // Store Interface
@@ -50,22 +38,8 @@ interface LibraryStore {
   libraries: Record<string, unknown>;
   items: Record<string, LibraryItem>;
 
-  // Tag Management
-  pinnedTags: string[];
-  allTags: string[];
-
-  // Actions - Item Management
   updateItem: (itemId: string, updates: Partial<LibraryItem>) => void;
-
-  // Actions - Tag Management
-  createTag: (name: string) => void;
-  pinTag: (tag: string) => void;
-  unpinTag: (tag: string) => void;
-  addTagToItem: (itemId: string, tag: string) => void;
-  removeTagFromItem: (itemId: string, tag: string) => void;
-  computeAllTags: () => void;
-
-  // Trash management
+  /** Off the shelf, by a tag nobody sees: the bytes stay with the project. */
   trashItem: (itemId: string) => void;
   restoreItem: (itemId: string) => void;
 }
@@ -80,12 +54,6 @@ export const useLibraryStore = create<LibraryStore>()(
       // Initial state
       libraries: {},
       items: {},
-      pinnedTags: [],
-      allTags: [],
-
-      // ========================================
-      // Item Management
-      // ========================================
 
       updateItem: (itemId: string, updates: Partial<LibraryItem>) => {
         set(state => {
@@ -104,112 +72,14 @@ export const useLibraryStore = create<LibraryStore>()(
         });
       },
 
-      // ========================================
-      // Tag Management
-      // ========================================
-
-      createTag: (name: string) => {
-        const trimmedName = name.trim();
-        if (!trimmedName) return;
-
-        set(state => {
-          if (state.allTags.includes(trimmedName)) {
-            return state; // Tag already exists
-          }
-          return {
-            allTags: [...state.allTags, trimmedName].sort(),
-          };
-        });
-      },
-
-      pinTag: (tag: string) => {
-        set(state => {
-          if (state.pinnedTags.includes(tag)) {
-            return state; // Already pinned
-          }
-          return {
-            pinnedTags: [...state.pinnedTags, tag],
-          };
-        });
-      },
-
-      unpinTag: (tag: string) => {
-        set(state => ({
-          pinnedTags: state.pinnedTags.filter(t => t !== tag),
-        }));
-      },
-
-      addTagToItem: (itemId: string, tag: string) => {
-        // Single atomic update for both item and allTags to avoid race conditions
-        set(state => {
-          const item = state.items[itemId];
-          if (!item) {
-            console.warn(`[Library] addTagToItem: item ${itemId} not found`);
-            return state;
-          }
-          if (item.tags.includes(tag)) {
-            return state; // Tag already exists
-          }
-
-          const newAllTags = state.allTags.includes(tag)
-            ? state.allTags
-            : [...state.allTags, tag].sort();
-
-          return {
-            items: {
-              ...state.items,
-              [itemId]: { ...item, tags: [...item.tags, tag] },
-            },
-            allTags: newAllTags,
-          };
-        });
-      },
-
-      removeTagFromItem: (itemId: string, tag: string) => {
-        // Atomic update to avoid stale closure issues
-        set(state => {
-          const item = state.items[itemId];
-          if (!item) {
-            console.warn(`[Library] removeTagFromItem: item ${itemId} not found`);
-            return state;
-          }
-          if (!item.tags.includes(tag)) {
-            return state; // Tag doesn't exist, nothing to remove
-          }
-          return {
-            items: {
-              ...state.items,
-              [itemId]: { ...item, tags: item.tags.filter(t => t !== tag) },
-            },
-          };
-        });
-      },
-
-      computeAllTags: () => {
-        const items = get().items;
-        const tagSet = new Set<string>();
-
-        for (const item of Object.values(items)) {
-          for (const tag of item.tags) {
-            tagSet.add(tag);
-          }
-        }
-
-        set({ allTags: Array.from(tagSet).sort() });
-      },
-
-      // ========================================
-      // Trash Management
-      // ========================================
-
       trashItem: (itemId: string) => {
-        // addTagToItem already handles "tag exists" and "item not found" cases atomically
-        get().addTagToItem(itemId, 'trash');
+        const tags = get().items[itemId]?.tags;
+        if (tags && !tags.includes(TRASH)) get().updateItem(itemId, { tags: [...tags, TRASH] });
       },
 
       restoreItem: (itemId: string) => {
-        // removeTagFromItem already handles "tag doesn't exist" and "item not found" cases atomically
-        get().removeTagFromItem(itemId, 'trash');
+        const tags = get().items[itemId]?.tags;
+        if (tags?.includes(TRASH)) get().updateItem(itemId, { tags: tags.filter((tag) => tag !== TRASH) });
       },
     }),
     {
@@ -248,14 +118,7 @@ export const useLibraryStore = create<LibraryStore>()(
       partialize: state => ({
         libraries: state.libraries,
         items: state.items,
-        pinnedTags: state.pinnedTags,
       }),
-      onRehydrateStorage: () => (state) => {
-        // Recompute allTags from persisted items after rehydration
-        if (state) {
-          state.computeAllTags();
-        }
-      },
     }
   )
 );
