@@ -6,6 +6,11 @@
 #   scripts/ci/msvc-runtime.sh <program or folder>...
 set -euo pipefail
 
+# Listed first, so that a program that is not there stops this.
+list="$(mktemp)"
+trap 'rm -f "$list"' EXIT
+find "$@" -type f -iname '*.exe' -print0 > "$list"
+
 looked=0
 bad=0
 while IFS= read -r -d '' program; do
@@ -16,7 +21,7 @@ while IFS= read -r -d '' program; do
     echo "::error::$program asks for $asks, which a new Windows does not have"
     bad=$((bad + 1))
   fi
-done < <(find "$@" -type f -iname '*.exe' -print0)
+done < "$list"
 
 if [ "$looked" -eq 0 ]; then
   echo "::error::no program found in: $*"
