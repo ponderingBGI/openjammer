@@ -5151,7 +5151,7 @@ impl Service {
         let named = self.given(node).named;
         let coming = named.is_some_and(|hash| self.stocking.contains(&hash));
         let named = named.and_then(|hash| self.store.held(&hash));
-        let plugins = &self.player.sandbox.plugins;
+        let plugins = &self.stage.player.sandbox.plugins;
         if plugins.instance(node).is_some() && (coming || !plugins.settled(node, named.as_ref())) {
             return Err(vec![format!(
                 "node '{node}' is still taking its state: ask again"
