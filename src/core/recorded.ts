@@ -19,7 +19,7 @@ export interface Choice {
 }
 
 export interface Recorded extends Choice {
-    /** The lowest and the highest key it plays, as its README says. Any other is silent. */
+    /** The lowest and the highest key it plays, as its README says. Any other plays the nearest recording or octave. */
     keys: readonly [low: number, high: number];
     /** The family of `audio.voice` whose wave its picture is made of. */
     family: number;

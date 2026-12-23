@@ -295,3 +295,42 @@ fn a_sound_that_is_missing_cut_or_wrong_does_no_harm() {
         assert!(out.iter().flatten().all(|s| s.is_finite()), "{name}");
     }
 }
+
+#[test]
+fn no_key_is_silent_and_one_outside_the_instrument_is_in_tune() {
+    let scratch = Scratch::new("keys");
+    // A violin's lowest recording is an E3 (52).
+    for key in [0u8, 21, 40, 47, 52, 96, 108, 127] {
+        let out = scratch.play(
+            "instrument.violin room=0",
+            &[(0.0, 1.0, key, 100)],
+            1.0,
+            None,
+        );
+        assert!(loudness(&out[at(0.3)..at(0.9)]) > -40.0, "key {key}");
+    }
+    let pitch = |key| {
+        let out = scratch.play(
+            "instrument.violin room=0",
+            &[(0.0, 1.0, key, 100)],
+            1.0,
+            None,
+        );
+        let some: Vec<f32> = out[at(0.4)..at(0.6)].iter().map(|[l, r]| l + r).collect();
+        // Where the sound is most like itself, from 60 to 700 Hz.
+        let like = |lag: usize| -> f32 {
+            let n = some.len() - 900;
+            (0..n).map(|i| some[i] * some[i + lag]).sum()
+        };
+        let best = (68..800).map(like).fold(0.0, f32::max);
+        let first = (68..800).find(|&lag| like(lag) > 0.9 * best && like(lag) >= like(lag + 1));
+        RATE as f32 / first.unwrap() as f32
+    };
+    for (key, hz) in [(48, 130.8), (30, 185.0)] {
+        let it = pitch(key);
+        assert!(
+            (it / hz - 1.0).abs() < 0.03,
+            "key {key} is {it} Hz, not {hz}"
+        );
+    }
+}

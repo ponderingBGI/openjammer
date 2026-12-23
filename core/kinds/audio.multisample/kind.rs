@@ -39,6 +39,8 @@ const SAMPLE: usize = 24;
 const IDLE: u32 = 0;
 const PLAYING: u32 = 1;
 const RELEASING: u32 = 2;
+/// Semitones a recording is stretched beyond the keys it is for.
+const STRETCH: u32 = 7;
 
 /// The decoder of one channel: the last four samples, and how much each
 /// counts for the next.
@@ -127,6 +129,9 @@ struct Sound {
     samples: (usize, usize),
     gain: f32,
     id: u64,
+    /// The lowest and highest key it was recorded for; none for drums, where
+    /// each key is another thing.
+    keys: Option<(u32, u32)>,
 }
 
 fn word(bytes: &[u8], at: usize) -> u32 {
@@ -180,12 +185,38 @@ fn sound(bytes: &[u8]) -> Option<Sound> {
         let end = count.checked_mul(size)?.checked_add(start)?;
         (start >= HEAD && end <= bytes.len()).then_some((start, count))
     };
+    let zones = table(8, ZONE)?;
+    let (mut low, mut high) = (127, 0);
+    for z in bytes[zones.0..][..zones.1 * ZONE].as_chunks::<ZONE>().0 {
+        if z[20] != 1 && z[21] == 100 {
+            low = low.min(z[0]);
+            high = high.max(z[1]);
+        }
+    }
     Some(Sound {
-        zones: table(8, ZONE)?,
+        zones,
+        keys: (low <= high && high < 128).then_some((low as u32, high as u32)),
         samples: table(16, SAMPLE)?,
         id: word(bytes, 24) as u64 | (word(bytes, 28) as u64) << 32 | 1,
         gain: gain_of(signed(bytes, 32) * 0.1),
     })
+}
+
+/// The key whose recording `key` plays, and the key it sounds as. A key a
+/// little outside the instrument stretches its last recording, one further
+/// out plays the nearest octave of it: no key is silent.
+fn within(keys: Option<(u32, u32)>, key: u32) -> (u32, u32) {
+    let Some((low, high)) = keys else {
+        return (key, key);
+    };
+    let mut sounds = key;
+    while sounds + STRETCH < low {
+        sounds += 12;
+    }
+    while sounds > high + STRETCH {
+        sounds -= 12;
+    }
+    (sounds.clamp(low, high), sounds)
 }
 
 /// The knobs, once a block.
@@ -358,13 +389,15 @@ fn start(
 ) {
     let Some(sound) = found else { return };
     let hit = velocity as u8;
+    let (from, sounds) = within(sound.keys, key);
+    let from = from as u8;
     for index in 0..sound.zones.1 {
         let Some(z) = bytes.get(sound.zones.0 + index * ZONE..).and_then(|z| z.get(..ZONE)) else {
             return;
         };
         let turns = z[5].max(1);
-        if (key as u8) < z[0]
-            || key as u8 > z[1]
+        if from < z[0]
+            || from > z[1]
             || hit < z[2]
             || hit > z[3]
             || turn % turns != z[4]
@@ -409,7 +442,7 @@ fn start(
         let gain = gain_of(loud);
         let pan = (z[22] as i8 as f32 / 100.0).clamp(-1.0, 1.0);
         let track = z[21] as f32 / 100.0;
-        let semitones = (key as f32 - signed(z, 10) / 100.0) * track + knobs.transpose;
+        let semitones = (sounds as f32 - signed(z, 10) / 100.0) * track + knobs.transpose;
         let step = exp2(semitones / 12.0) as f64 * word(s, 16) as f64 / knobs.rate as f64;
         let slot = free(&mut state.voices);
         state.started += 1;
