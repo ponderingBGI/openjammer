@@ -12,6 +12,7 @@ import { gatherDiagnostics } from '../../utils/diagnostics';
 import type { Found } from './runTool';
 
 const SINK_KIND = 'audio.out';
+const SCREEN_KIND = 'picture.out';
 /** Below this a level counts as silence. */
 const SILENCE = 1e-3;
 
@@ -86,7 +87,9 @@ export async function lookAtNode(binding: CoreGraphBinding, nodeId: string): Pro
         if (splitRef(to)[0] === nodeId) wiredIn[splitRef(to)[1]] = from;
         if (splitRef(from)[0] === nodeId) wiredOut.push(`${splitRef(from)[1]} -> ${to}`);
     }
-    const [heard, plugins] = await Promise.all([level(binding, nodeId), kind?.plugin ? binding.session.plugins() : null]);
+    const picture = node.kind === SCREEN_KIND ? (wiredIn.picture ?? '') : kind?.out.find((port) => port.type === 'picture' && port.flow === 'value')?.name;
+    const shows = picture === undefined ? null : seen(binding, nodeId, node.kind === SCREEN_KIND ? picture : `${nodeId}.${picture}`);
+    const [heard, plugins] = await Promise.all([shows ?? level(binding, nodeId), kind?.plugin ? binding.session.plugins() : null]);
     const recentLogs = coreLogs(nodeId);
     const failed = recentLogs.some((l) => /fail|stopped|silenced|crash/i.test(l.message));
     const data = {
@@ -139,6 +142,24 @@ async function readValue(binding: CoreGraphBinding, ref: string): Promise<string
     if (!answer.ok) throw new Error(answer.reasons.join('; ') || `${ref} cannot be watched`);
     const line = answer.lines.find((l) => l.head === 'value' && l.rest.startsWith(`${ref} `));
     return line ? line.rest.slice(ref.length + 1) : null;
+}
+
+/** Whether a picture can be seen at a node: the one it makes, or the one a screen is wired to. */
+async function seen(binding: CoreGraphBinding, nodeId: string, ref: string): Promise<{ summary: string; peak: null; hidden?: true }> {
+    const says = (summary: string) => ({ summary, peak: null });
+    if (!ref) return says(`${nodeId} shows nothing: no picture is wired to it.`);
+    const answer = await binding.session.request(`pixels ${ref} 8`);
+    const size = answer.lines.find((line) => line.head === 'pixels')?.rest.split(' ')[1];
+    if (!answer.ok || !size) return { ...says(`${nodeId} shows no picture here, the person sees an empty frame: ${answer.reasons.join('; ') || 'the engine did not say why'}. Tell them so.`), hidden: true };
+    return says(size === '0x0' ? `${nodeId} holds no picture yet: look again.` : `${nodeId} shows a picture.`);
+}
+
+/** Says which screens of those `among` show an empty frame. */
+export async function unseen(binding: CoreGraphBinding, among: readonly string[]): Promise<string> {
+    const { nodes, wires } = binding.model().patch;
+    const screens = among.filter((id) => nodes.get(id)?.kind === SCREEN_KIND && wires.has(`${id}.picture`));
+    const looks = await Promise.all(screens.map((id) => seen(binding, id, wires.get(`${id}.picture`)!)));
+    return looks.filter(({ hidden }) => hidden).map(({ summary }) => ` ${summary}`).join('');
 }
 
 /**

@@ -201,7 +201,7 @@ export function planEdit(model: CoreModel, claimed: ReadonlySet<string>, text: s
         switch (op.op) {
             case 'node': {
                 const id = names.get(op.id)!;
-                say(printOp({ ...op, id, sets: op.sets.map(([port, value]) => [port, wholeBlobs(model, value)]) }));
+                say(printOp({ ...op, id, sets: op.sets.map(([port, value]) => [port, written(model, op.kind, port, value)]) }));
                 touched.add(id);
                 break;
             }
@@ -223,10 +223,12 @@ export function planEdit(model: CoreModel, claimed: ReadonlySet<string>, text: s
                 if (wires.length) touch(to);
                 break;
             }
-            case 'set':
-                say(printOp({ op: 'set', ref: named(op.ref), value: wholeBlobs(model, op.value) }));
+            case 'set': {
+                const [id, port] = splitRef(named(op.ref));
+                say(printOp({ op: 'set', ref: named(op.ref), value: written(model, after.nodes.get(id)?.kind, port, op.value) }));
                 touch(named(op.ref));
                 break;
+            }
             case 'unset':
                 say(printOp({ op: 'unset', ref: named(op.ref) }));
                 touch(named(op.ref));
@@ -269,6 +271,12 @@ export function planEdit(model: CoreModel, claimed: ReadonlySet<string>, text: s
     }
     for (const [id, name] of given) lines.push(`layout set ${id}.text ${quoteText(name)}`);
     return { lines, added, room: around([...placed.values(), ...pushed.values()]), touched: [...touched], renamed: new Map([...names].filter(([asked, given]) => asked !== given)), after };
+}
+
+/** A value as the engine reads it: an agent forgets the quotes around a word. */
+function written(model: CoreModel, kind: string | undefined, port: string, value: string): string {
+    const type = model.kinds.get(kind ?? '')?.in.find(({ name }) => name === port)?.type;
+    return type === 'text' && !/^"|^nothing$/.test(value) ? quoteText(value) : wholeBlobs(model, value);
 }
 
 /** A stored file named by the start of its hash, named whole again. */

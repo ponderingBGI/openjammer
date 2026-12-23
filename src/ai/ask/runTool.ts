@@ -16,7 +16,7 @@ import { useCoreRuntime } from '../../core/coreRuntime';
 import { changeAddons } from './addons';
 import { runDevices } from './devices';
 import { exportSong } from './exportSong';
-import { lookAtNode, lookAtSound } from './listen';
+import { lookAtNode, lookAtSound, unseen } from './listen';
 import { canvasInSight, cardsOnScreen, pebbleCorner } from '../../utils/canvasInSight';
 import { stepBackFor } from '../../utils/stepBack';
 import { KINDS_LEGEND, planEdit, printKinds, printPatch, type EditPlace, type PlannedEdit } from './patchText';
@@ -166,7 +166,7 @@ async function editPatch(binding: CoreGraphBinding, lines: string, music: readon
     if (planned.room) stepBackFor(planned.room);
     const { renamed } = planned;
     const names = renamed.size ? ` Names that were taken: ${[...renamed].map(([asked, given]) => `${asked} -> ${given}`).join(', ')}.` : '';
-    return { ok: true, text: `Done.${names}${unheard(binding, planned.added)}`, touched: planned.touched, changed: true, renamed };
+    return { ok: true, text: `Done.${names}${unheard(binding, planned.added)}${await unseen(binding, planned.touched)}`, touched: planned.touched, changed: true, renamed };
 }
 
 /** What an agent is told of how things are: the patch, and the music on the timeline in the lines that write it. */
