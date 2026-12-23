@@ -17,9 +17,9 @@ way. The rules, in the order they win:
 ## The first patch
 
 `core/examples/start.oj`, opened by the page (`FIRST_EXAMPLE` in `src/core/web/webCore.ts`) and
-by the desktop app (`src-tauri/src/core_engine/mod.rs`) alike, as "Untitled". With one `keys.in`
-in the patch, the keys of the computer play it whichever card the hand is on (`playedNode`,
-`src/core/coreKeys.ts`). A browser starts sound on a person's first touch, and that key is one.
+by the desktop app (`src-tauri/src/core_engine/mod.rs`) alike, as "Untitled". The keys of
+the computer play its `keys.in` whichever card is chosen, and of several the one played last
+(`playedNode`, `src/core/coreKeys.ts`). A browser starts sound on a person's first touch, and that key is one.
 
 ## A card at rest
 

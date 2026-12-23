@@ -149,9 +149,30 @@ describe('the keys of the computer', () => {
         expect(playedNode(new Set(['s']), more)).toBe('a');
         expect(playedNode(new Set(['s', 'a']), more)).toBe('a');
         expect(playedNode(new Set(['g']), more)).toBe('a');
-        // Of two, neither is the one meant.
-        setKeysModes(new Map([['a', 2], ['b', 3]]));
-        expect(playedNode(none, kindOf)).toBeNull();
+        setKeysModes(new Map());
+    });
+
+    it('a second keyboard takes nothing from the hands: of several, the one played last plays on, else the first', () => {
+        const kindOf = (id: string) => (id === 'synth' ? 'audio.poly' : 'keys.in');
+        let selected = new Set<string>();
+        const listeners = new Set<() => void>();
+        const choose = (...ids: string[]) => {
+            selected = new Set(ids);
+            for (const listener of listeners) listener();
+        };
+        const sent: string[] = [];
+        setKeysModes(new Map([['a', 2]]));
+        off = installCoreKeys(fakeSession(sent), () => playedNode(selected, kindOf), (listener) => (listeners.add(listener), () => listeners.delete(listener)));
+        press('KeyZ');
+        // Somebody else adds one while a key is down.
+        setKeysModes(new Map([['b', 3], ['a', 2]]));
+        expect(sent).toEqual(['note a on 48 0.8']);
+        choose('b');
+        choose('synth');
+        expect(useCoreKeys.getState().played).toBe('b');
+        // The one in hand goes.
+        setKeysModes(new Map([['a', 2]]));
+        expect(useCoreKeys.getState().played).toBe('a');
         setKeysModes(new Map());
     });
 
@@ -199,7 +220,7 @@ describe('the keys of the computer', () => {
         expect(sent.at(-1)).toBe('note a on 50 0.8');
     });
 
-    it('a keyboard in a group plays on, from outside and inside; of several, the one in the group chosen or on view', () => {
+    it('a keyboard in a group plays on, from outside and inside; of several, one in the group chosen or on view', () => {
         const kindOf = (id: string) => (id.endsWith('keys') ? 'keys.in' : id === 'g' || id === 'h' ? 'group.1' : 'audio.poly');
         const none = new Set<string>();
         setKeysInside(['g/keys']);
@@ -207,7 +228,7 @@ describe('the keys of the computer', () => {
             expect(playedNode(selected, kindOf, viewed)).toBe('g/keys');
         }
         setKeysInside(['g/keys', 'h/keys']);
-        expect(playedNode(none, kindOf)).toBeNull();
+        expect(playedNode(none, kindOf)).toBe('g/keys');
         expect(playedNode(new Set(['h']), kindOf)).toBe('h/keys');
         expect(playedNode(none, kindOf, 'g')).toBe('g/keys');
         // The one at the top is meant where no group with one is chosen or on view.
@@ -308,13 +329,15 @@ describe('the keys of the computer', () => {
         };
         window.addEventListener('keydown', appMode);
         let selected = new Set<string>();
-        off = installCoreKeys(fakeSession(sent), () => playedNode(selected, kindOf), () => () => undefined);
+        off = installCoreKeys(fakeSession(sent), () => playedNode(selected, kindOf), () => () => undefined, undefined, undefined, () => doorsNow(selected, kindOf, null));
         setKeysModes(new Map([['bass', 2], ['lead', 3], ['picked', 4]]));
         try {
-            // Mode 1 and nothing chosen: a number is the app's, a letter the page's.
-            expect(press('KeyZ').defaultPrevented).toBe(false);
-            press('Digit2');
+            // Mode 1 and nothing chosen: the number of a keyboard is the way to it, and says so on no key.
+            expect(labelForKey(61, 0, useCoreKeys.getState().doors)).toBe('L');
+            expect(labelForKey(66, 0, useCoreKeys.getState().doors)).toBe('5');
+            press('Digit2', 'keydown', { key: '2' });
             expect(useAudioStore.getState().currentMode).toBe(2);
+            expect(sent).toEqual([]);
             press('KeyZ');
             press('KeyZ', 'keyup');
             // While it plays, 3 is a black key, not a mode; 4 between black keys does nothing.
@@ -402,9 +425,9 @@ describe('the keys of the computer', () => {
         // The other keyboard has no row wired: the tracker layout, notes with no row.
         press('KeyQ');
         press('KeyQ', 'keyup');
-        // A pedal held when the mode changes comes up.
+        // A pedal held when another keyboard is taken comes up.
         press('Space');
-        setKeysMode(1);
+        setKeysMode(2);
         expect(sent).toEqual([
             'note split on 72 0.8 row=1', 'note split on 60 0.8 row=2', 'note split on 48 0.8 row=3',
             'note split off 72 row=1', 'note split off 60 row=2', 'note split off 48 row=3',
