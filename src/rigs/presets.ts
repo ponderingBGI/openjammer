@@ -239,10 +239,3 @@ export function rigFor(goal: RigSpec['id'], persona: Persona): RigSpec {
     if (goal === 'sound') return soundRig(persona);
     return jamRig(persona);
 }
-
-/** The label shown in the topbar's project chip after a rig is installed. */
-export const RIG_LABEL: Record<RigSpec['id'], string> = {
-    jam: 'Jam rig',
-    beat: 'Beat rig',
-    sound: 'Sound design rig',
-};

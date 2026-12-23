@@ -95,9 +95,6 @@ export interface ProjectState {
   openRecentProject: (project: RecentProject) => Promise<{ handle: FileSystemDirectoryHandle; manifest: ProjectManifest }>;
   saveProject: (graphData: { nodes: unknown[]; edges: unknown[]; viewport?: { x: number; y: number; zoom: number }; arrangement?: Arrangement | null }) => Promise<void>;
   closeProject: () => void;
-  markDirty: () => void;
-  markClean: () => void;
-  clearError: () => void;
 
   // Internal
   getProjectHandle: () => Promise<FileSystemDirectoryHandle | null>;
@@ -825,9 +822,6 @@ export const useProjectStore = create<ProjectState>()(
       // ========================================
       // Dirty State
       // ========================================
-      markDirty: () => set({ hasUnsavedChanges: true }),
-      markClean: () => set({ hasUnsavedChanges: false }),
-      clearError: () => set({ error: null }),
 
       // ========================================
       // Get Handle

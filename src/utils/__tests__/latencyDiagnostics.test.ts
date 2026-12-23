@@ -1,14 +1,10 @@
 import { describe, it, expect, afterEach } from 'vitest';
 import {
     diagnoseLatency,
-    getLatencySummary,
     shouldShowLatencyWarning,
-    getChromeOptimizationInstructions,
     isWindowsPlatform,
-    isMacPlatform,
-    getPlatformLatencyExpectation,
     WARNING_DISMISSAL_DURATION_MS,
-    type LatencyMetricsInput
+    type LatencyMetricsInput,
 } from '../latencyDiagnostics';
 
 // Helper to create mock metrics
@@ -122,38 +118,6 @@ describe('latencyDiagnostics', () => {
         });
     });
 
-    describe('getLatencySummary', () => {
-        it('should return correct summary for excellent latency', () => {
-            const summary = getLatencySummary('excellent');
-            expect(summary).toContain('excellent');
-            expect(summary).toContain('professional');
-        });
-
-        it('should return correct summary for good latency', () => {
-            const summary = getLatencySummary('good');
-            expect(summary).toContain('good');
-            expect(summary).toContain('playing instruments');
-        });
-
-        it('should return correct summary for acceptable latency', () => {
-            const summary = getLatencySummary('acceptable');
-            expect(summary).toContain('acceptable');
-            expect(summary).toContain('practice');
-        });
-
-        it('should return correct summary for poor latency', () => {
-            const summary = getLatencySummary('poor');
-            expect(summary).toContain('high');
-            expect(summary).toContain('delay');
-        });
-
-        it('should return correct summary for bad latency', () => {
-            const summary = getLatencySummary('bad');
-            expect(summary).toContain('very high');
-            expect(summary).toContain('not suitable');
-        });
-    });
-
     describe('shouldShowLatencyWarning', () => {
         it('should not show warning for excellent latency', () => {
             expect(shouldShowLatencyWarning('excellent', null)).toBe(false);
@@ -192,23 +156,6 @@ describe('latencyDiagnostics', () => {
         });
     });
 
-    describe('getChromeOptimizationInstructions', () => {
-        it('should return non-empty instructions', () => {
-            const instructions = getChromeOptimizationInstructions();
-            expect(instructions.length).toBeGreaterThan(0);
-        });
-
-        it('should mention --enable-exclusive-audio flag', () => {
-            const instructions = getChromeOptimizationInstructions();
-            expect(instructions).toContain('--enable-exclusive-audio');
-        });
-
-        it('should mention WASAPI', () => {
-            const instructions = getChromeOptimizationInstructions();
-            expect(instructions).toContain('WASAPI');
-        });
-    });
-
     describe('platform detection', () => {
         const originalPlatform = Object.getOwnPropertyDescriptor(navigator, 'platform');
 
@@ -234,59 +181,6 @@ describe('latencyDiagnostics', () => {
                     configurable: true
                 });
                 expect(isWindowsPlatform()).toBe(false);
-            });
-        });
-
-        describe('isMacPlatform', () => {
-            it('should detect Mac platform', () => {
-                Object.defineProperty(navigator, 'platform', {
-                    value: 'MacIntel',
-                    configurable: true
-                });
-                expect(isMacPlatform()).toBe(true);
-            });
-
-            it('should not detect non-Mac as Mac', () => {
-                Object.defineProperty(navigator, 'platform', {
-                    value: 'Linux x86_64',
-                    configurable: true
-                });
-                expect(isMacPlatform()).toBe(false);
-            });
-        });
-
-        describe('getPlatformLatencyExpectation', () => {
-            it('should return Mac expectations for Mac platform', () => {
-                Object.defineProperty(navigator, 'platform', {
-                    value: 'MacIntel',
-                    configurable: true
-                });
-                const expectation = getPlatformLatencyExpectation();
-                expect(expectation.min).toBe(3);
-                expect(expectation.typical).toBe(10);
-                expect(expectation.description).toContain('macOS');
-            });
-
-            it('should return Windows expectations for Windows platform', () => {
-                Object.defineProperty(navigator, 'platform', {
-                    value: 'Win32',
-                    configurable: true
-                });
-                const expectation = getPlatformLatencyExpectation();
-                expect(expectation.min).toBe(10);
-                expect(expectation.typical).toBe(30);
-                expect(expectation.description).toContain('Windows');
-            });
-
-            it('should return Linux expectations for Linux platform', () => {
-                Object.defineProperty(navigator, 'platform', {
-                    value: 'Linux x86_64',
-                    configurable: true
-                });
-                const expectation = getPlatformLatencyExpectation();
-                expect(expectation.min).toBe(5);
-                expect(expectation.typical).toBe(30);
-                expect(expectation.description).toContain('Linux');
             });
         });
     });

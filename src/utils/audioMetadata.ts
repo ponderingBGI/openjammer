@@ -7,6 +7,7 @@
  * - Waveform peak generation
  */
 
+import { generateWaveformFromFileAsync } from '../workers/waveformWorkerClient';
 import type { IAudioMetadata } from 'music-metadata';
 
 // ============================================================================
@@ -141,59 +142,8 @@ function getFormatFromExtension(fileName: string): string {
 }
 
 // ============================================================================
-// BPM Detection
-// ============================================================================
-
-/**
- * Detect BPM from an AudioBuffer using beat detection
- * Uses the web-audio-beat-detector library
- */
-export async function detectBPM(audioBuffer: AudioBuffer): Promise<number | null> {
-  try {
-    // Dynamic import to avoid loading if not needed
-    const { analyze } = await import('web-audio-beat-detector');
-
-    const tempo = await analyze(audioBuffer);
-    return Math.round(tempo);
-  } catch (error) {
-    console.warn('BPM detection failed:', error);
-    return null;
-  }
-}
-
-/**
- * Detect BPM from a File (loads and decodes first)
- */
-export async function detectBPMFromFile(
-  file: File,
-  audioContext: AudioContext
-): Promise<number | null> {
-  try {
-    const arrayBuffer = await file.arrayBuffer();
-    const audioBuffer = await audioContext.decodeAudioData(arrayBuffer);
-    return detectBPM(audioBuffer);
-  } catch (error) {
-    console.warn('Failed to load file for BPM detection:', error);
-    return null;
-  }
-}
-
-// ============================================================================
 // Waveform Generation
 // ============================================================================
-
-// Import and re-export the async worker-based waveform generation
-import {
-  generateWaveformPeaksAsync,
-  generateWaveformFromFileAsync,
-  terminateWaveformWorker,
-} from '../workers/waveformWorkerClient';
-
-export {
-  generateWaveformPeaksAsync,
-  generateWaveformFromFileAsync,
-  terminateWaveformWorker,
-};
 
 /**
  * Generate waveform peaks from an AudioBuffer (synchronous, main thread)
@@ -368,22 +318,6 @@ export async function createSampleMetadata(
 // ============================================================================
 
 /**
- * Format duration as MM:SS or HH:MM:SS
- */
-export function formatDuration(seconds: number): string {
-  if (!seconds || seconds <= 0) return '0:00';
-
-  const h = Math.floor(seconds / 3600);
-  const m = Math.floor((seconds % 3600) / 60);
-  const s = Math.floor(seconds % 60);
-
-  if (h > 0) {
-    return `${h}:${m.toString().padStart(2, '0')}:${s.toString().padStart(2, '0')}`;
-  }
-  return `${m}:${s.toString().padStart(2, '0')}`;
-}
-
-/**
  * Format a SAMPLE's length the way a clip card, a library row, a sampler slot
  * and a looper layer all say it: sub-second lengths keep one decimal, anything
  * longer rounds to whole seconds. Short, exact, and always in mono.
@@ -397,26 +331,6 @@ export function formatSampleDuration(seconds: number): string {
   if (!Number.isFinite(seconds) || seconds <= 0) return '0s';
   if (seconds < 1) return `${seconds.toFixed(1)}s`;
   return `${Math.round(seconds)}s`;
-}
-
-/**
- * Format file size as human-readable string
- */
-export function formatFileSize(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  if (bytes < 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-  return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
-}
-
-/**
- * Format sample rate as human-readable string
- */
-export function formatSampleRate(rate: number): string {
-  if (rate >= 1000) {
-    return `${(rate / 1000).toFixed(1)} kHz`;
-  }
-  return `${rate} Hz`;
 }
 
 /**

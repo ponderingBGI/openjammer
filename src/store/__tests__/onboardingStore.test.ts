@@ -2,7 +2,6 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
     DEFAULT_ANSWERS,
     ONBOARDING_STORAGE_KEY,
-    currentPersona,
     parseAnswers,
     useOnboardingStore,
 } from '../onboardingStore';
@@ -80,12 +79,6 @@ describe('onboardingStore', () => {
     it('remembers a dismissed hint across reloads', () => {
         useOnboardingStore.getState().dismissHint();
         expect(localStorage.getItem('oj-onboarding-hint-dismissed')).toBe('true');
-    });
-
-    it('falls back to the honest middle persona when nothing was answered', () => {
-        expect(currentPersona()).toBe(DEFAULT_ANSWERS.exp);
-        useOnboardingStore.getState().complete({ exp: 'pro', goal: 'jam', theme: 'light' });
-        expect(currentPersona()).toBe('pro');
     });
 
     it('survives storage being unavailable rather than breaking the first run', () => {

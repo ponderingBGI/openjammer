@@ -201,14 +201,6 @@ export function effectiveSurfaces(action: Action): readonly Surface[] {
     return action.surfaces ?? ['palette'];
 }
 
-/**
- * SUPERSET invariant helper (used by the unit test): every registered action is
- * reachable from the palette, i.e. `(surfaces ?? ['palette']).includes('palette')`.
- */
-export function actionIncludesPalette(action: Action): boolean {
-    return effectiveSurfaces(action).includes('palette');
-}
-
 // ============================================================================
 // Store
 // ============================================================================

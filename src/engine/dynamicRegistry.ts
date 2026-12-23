@@ -293,11 +293,6 @@ export function hasDynamicPlugin(id: string): boolean {
     return plugins.has(id);
 }
 
-/** Snapshot of every registered dynamic plugin, in registration order. */
-export function listDynamicPlugins(): { id: string; def: NodeDefinition }[] {
-    return Array.from(plugins, ([id, def]) => ({ id, def }));
-}
-
 /** Subscribe to dynamic-registry changes. Returns an unsubscribe function. */
 export function subscribe(listener: () => void): () => void {
     listeners.add(listener);

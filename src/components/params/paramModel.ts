@@ -7,8 +7,6 @@ export function togglePinnedParam(current: readonly number[], id: number): numbe
 export function seededParamIds(pinned: readonly number[], touched: readonly number[]): number[] { return pinned.length > 0 ? [...pinned] : [...new Set(touched)].slice(-4); }
 import type { ParamDecl } from '../../engine/manifest';
 
-export function formatParamValue(value: number, pluginText?: string | null): string { return pluginText == null || pluginText === '' ? value.toFixed(2) : pluginText; }
-
 /** How far one move of a parameter's slider goes: 1 for a stepped one, else about a hundredth of its range, rounded to a power of ten. */
 export function stepFor(param: ParamDecl): number {
     if (param.stepped) return 1;

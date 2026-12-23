@@ -126,13 +126,6 @@ export interface MIDIButtonLayout {
   isToggle: boolean;
 }
 
-export interface MIDIDeviceVisualization {
-  svgPath?: string;           // Path to SVG file for device image
-  width: number;              // Visualization width
-  height: number;             // Visualization height
-  controlPositions: Record<string, { x: number; y: number; width?: number; height?: number }>;
-}
-
 export interface MIDIDevicePreset {
   id: string;                 // Unique preset ID (e.g., "arturia-minilab-3")
   name: string;               // Display name
@@ -152,8 +145,6 @@ export interface MIDIDevicePreset {
   // Port configuration for known multi-port devices
   preferredPort?: string;     // Port name pattern to use (e.g., "MiniLab 3 MIDI")
   ignorePorts?: string[];     // Port patterns to ignore (e.g., ["MCU", "DIN Thru"])
-
-  visualization: MIDIDeviceVisualization;
 }
 
 // ============================================================================
@@ -173,82 +164,6 @@ export interface MIDISubscription {
 }
 
 // ============================================================================
-// MIDI Store Types (for Zustand)
-// ============================================================================
-
-export interface MIDIStoreState {
-  // Initialization state
-  isSupported: boolean;
-  isInitialized: boolean;
-  error: string | null;
-
-  // Connected devices
-  inputs: Map<string, MIDIDeviceInfo>;
-  outputs: Map<string, MIDIDeviceInfo>;
-
-  // Active device for monitoring
-  activeInputId: string | null;
-
-  // Real-time data (use transient updates for these)
-  lastMessage: MIDIEvent | null;
-  controlValues: Map<string, number>; // "deviceId:channel:cc" -> value
-  activeNotes: Map<string, Set<number>>; // "deviceId:channel" -> Set of notes
-
-  // Device browser state
-  isBrowserOpen: boolean;
-  browserSearchQuery: string;
-
-  // Auto-detect toast state
-  pendingDevice: MIDIDeviceInfo | null;
-  detectedPreset: MIDIDevicePreset | null;
-}
-
-export interface MIDIStoreActions {
-  // Initialization
-  initialize: () => Promise<void>;
-
-  // Device management
-  selectInput: (deviceId: string) => void;
-
-  // Browser
-  openBrowser: () => void;
-  closeBrowser: () => void;
-  setSearchQuery: (query: string) => void;
-
-  // Auto-detect
-  dismissPendingDevice: () => void;
-
-  // Internal
-  handleDeviceConnected: (device: MIDIDeviceInfo) => void;
-  handleDeviceDisconnected: (device: MIDIDeviceInfo) => void;
-  handleMIDIMessage: (event: MIDIEvent) => void;
-}
-
-export type MIDIStore = MIDIStoreState & MIDIStoreActions;
-
-// ============================================================================
-// Node Data Types
-// ============================================================================
-
-export interface MIDINodeData {
-  deviceId: string | null;       // Selected MIDI input device ID
-  presetId: string;              // Preset ID (e.g., "arturia-minilab-3" or "generic")
-  isConnected: boolean;          // Whether device is currently connected
-  activeChannel: number;         // 0 = omni (all channels), 1-16 for specific
-
-  // MIDI Learn state
-  midiLearnMode: boolean;
-  learnTarget: string | null;    // Port ID being learned
-  learnedMappings: Record<string, MIDILearnedMapping>;
-}
-
-export interface MIDILearnedMapping {
-  type: 'note' | 'cc' | 'pitchBend';
-  channel: number;
-  noteOrCC: number;              // Note number or CC number
-}
-
-// ============================================================================
 // Constants
 // ============================================================================
 
@@ -262,21 +177,4 @@ export const MIDI_COMMANDS = {
   CHANNEL_AFTERTOUCH: 0xD0,
   PITCH_BEND: 0xE0,
   SYSTEM: 0xF0,
-} as const;
-
-// Common CC numbers
-export const MIDI_CC = {
-  MODULATION: 1,
-  BREATH: 2,
-  VOLUME: 7,
-  PAN: 10,
-  EXPRESSION: 11,
-  SUSTAIN: 64,
-  PORTAMENTO: 65,
-  SOSTENUTO: 66,
-  SOFT_PEDAL: 67,
-  LEGATO: 68,
-  ALL_SOUND_OFF: 120,
-  RESET_ALL: 121,
-  ALL_NOTES_OFF: 123,
 } as const;

@@ -14,14 +14,13 @@ import { persist } from 'zustand/middleware';
 import { get as idbGet, set as idbSet, del as idbDel } from 'idb-keyval';
 import type { SampleMetadata } from '../utils/audioMetadata';
 import {
-  persistHandle,
-  restoreHandle,
-  removeHandle,
-  verifyPermission,
-  walkDirectoryWithProgress,
-  type FileEntry,
+    persistHandle,
+    restoreHandle,
+    verifyPermission,
+    walkDirectoryWithProgress,
+    type FileEntry,
 } from '../utils/fileSystemAccess';
-import { createSampleMetadata, generateWaveformFromFile, generateWaveformPeaks, peaksToBase64 } from '../utils/audioMetadata';
+import { createSampleMetadata, generateWaveformFromFile, peaksToBase64 } from '../utils/audioMetadata';
 import { getAudioContext } from '../audio/audioContext';
 import { audioBufferToWAV, generateRecordingFilename } from '../audio/wav';
 
@@ -96,72 +95,6 @@ export async function getWaveform(itemId: string): Promise<string | null> {
   }
 }
 
-/**
- * Get or generate waveform for a virtual item (cropped from parent)
- * Loads parent file, slices to crop region, generates waveform, and caches
- */
-export async function getVirtualWaveform(itemId: string): Promise<string | null> {
-  const store = useLibraryStore.getState();
-  const item = store.items[itemId];
-
-  if (!item || !item.isVirtual || !item.parentItemId) {
-    return null;
-  }
-
-  // Check if already cached
-  const cached = await getWaveform(itemId);
-  if (cached) return cached;
-
-  // Get parent item
-  const parentItem = store.items[item.parentItemId];
-  if (!parentItem) return null;
-
-  // Load parent file
-  const file = await getItemFile(item.parentItemId);
-  if (!file) return null;
-
-  const audioContext = getAudioContext();
-  if (!audioContext) return null;
-
-  try {
-    // Decode parent audio
-    const arrayBuffer = await file.arrayBuffer();
-    const fullBuffer = await audioContext.decodeAudioData(arrayBuffer);
-
-    // Get crop region
-    const start = item.cropStartFrame ?? 0;
-    const end = item.cropEndFrame === -1 ? fullBuffer.length : (item.cropEndFrame ?? fullBuffer.length);
-    const length = Math.max(0, end - start);
-
-    if (length === 0) return null;
-
-    // Create cropped buffer
-    const croppedBuffer = audioContext.createBuffer(
-      fullBuffer.numberOfChannels,
-      length,
-      fullBuffer.sampleRate
-    );
-
-    for (let ch = 0; ch < fullBuffer.numberOfChannels; ch++) {
-      const src = fullBuffer.getChannelData(ch);
-      const dst = croppedBuffer.getChannelData(ch);
-      for (let i = 0; i < length; i++) {
-        dst[i] = src[start + i];
-      }
-    }
-
-    // Generate waveform peaks
-    const peaks = generateWaveformPeaks(croppedBuffer, 100);
-
-    // Cache and return
-    await storeWaveform(itemId, peaks);
-    return peaksToBase64(peaks);
-  } catch (err) {
-    console.error('[Library] Failed to generate virtual waveform:', err);
-    return null;
-  }
-}
-
 // ============================================================================
 // Tag Color Generation
 // ============================================================================
@@ -202,20 +135,14 @@ interface LibraryStore {
 
   // Actions - Library Management
   addLibrary: (handle: FileSystemDirectoryHandle) => Promise<string>;
-  removeLibrary: (libraryId: string) => Promise<void>;
   scanLibrary: (libraryId: string, generateWaveforms?: boolean) => Promise<void>;
-  rescanLibrary: (libraryId: string) => Promise<void>;
-  verifyLibraryAccess: (libraryId: string) => Promise<boolean>;
 
   // Actions - Item Management
   updateItem: (itemId: string, updates: Partial<LibraryItem>) => void;
-  toggleFavorite: (itemId: string) => void;
-  setRating: (itemId: string, rating: number) => void;
 
   // Actions - Tag Management (enhanced)
   createTag: (name: string) => void;
   deleteTag: (name: string) => void;
-  renameTag: (oldName: string, newName: string) => void;
   pinTag: (tag: string) => void;
   unpinTag: (tag: string) => void;
   reorderPinnedTags: (tags: string[]) => void;
@@ -236,25 +163,6 @@ interface LibraryStore {
   checkMissingItems: (libraryId: string) => Promise<string[]>;
   relinkItem: (itemId: string, newHandle: FileSystemFileHandle) => Promise<void>;
   relinkLibrary: (libraryId: string, newRootHandle: FileSystemDirectoryHandle) => Promise<void>;
-
-  // Queries
-  getItemsByLibrary: (libraryId: string) => LibraryItem[];
-  searchItems: (query: string) => LibraryItem[];
-  filterItems: (options: {
-    tags?: string[];
-    bpmRange?: [number, number];
-    favorite?: boolean;
-    libraryId?: string;
-  }) => LibraryItem[];
-
-  // UI Actions
-  setSelectedLibrary: (libraryId: string | null) => void;
-  setSearchQuery: (query: string) => void;
-  setFilterTags: (tags: string[]) => void;
-  setFilterBpmRange: (range: [number, number] | null) => void;
-
-  // Restore libraries on startup
-  restoreLibraries: () => Promise<void>;
 
   // Project integration
   addProjectLibrary: (projectHandle: FileSystemDirectoryHandle, projectName: string) => Promise<string | null>;
@@ -328,49 +236,6 @@ export const useLibraryStore = create<LibraryStore>()(
         }));
 
         return id;
-      },
-
-      removeLibrary: async (libraryId: string) => {
-        const library = get().libraries[libraryId];
-        if (!library) return;
-
-        // Remove library handle (ignore errors - handle may already be removed)
-        await removeHandle(library.handleKey).catch(e => logIdbError('removeHandle', e));
-
-        // Get items to remove
-        const itemsToRemove = Object.values(get().items)
-          .filter(s => s.libraryId === libraryId);
-
-        // Remove waveforms and item handles - batch with error handling (I10)
-        // Continue even if some deletions fail to avoid orphaned state
-        await Promise.all(
-          itemsToRemove.flatMap(item => [
-            idbDel(WAVEFORM_PREFIX + item.id).catch(e => logIdbError('deleteWaveform', e)),
-            ...(item.handleKey ? [idbDel(item.handleKey).catch(e => logIdbError('deleteHandle', e))] : []),
-          ])
-        );
-
-        const itemIdsToRemove = itemsToRemove.map(s => s.id);
-
-        set(state => {
-          const newLibraries = { ...state.libraries };
-          delete newLibraries[libraryId];
-
-          const newItems = { ...state.items };
-          for (const itemId of itemIdsToRemove) {
-            delete newItems[itemId];
-          }
-
-          return {
-            libraries: newLibraries,
-            items: newItems,
-            selectedLibraryId:
-              state.selectedLibraryId === libraryId ? null : state.selectedLibraryId,
-          };
-        });
-
-        // Recompute all tags after removal
-        get().computeAllTags();
       },
 
       scanLibrary: async (libraryId: string, generateWaveforms = true) => {
@@ -562,47 +427,6 @@ export const useLibraryStore = create<LibraryStore>()(
         }
       },
 
-      rescanLibrary: async (libraryId: string) => {
-        if (!get().libraries[libraryId]) {
-          console.warn(`[Library] Cannot rescan: library ${libraryId} not found`);
-          return;
-        }
-
-        const itemsToRemove = Object.values(get().items)
-          .filter(s => s.libraryId === libraryId);
-
-        try {
-          await Promise.all(
-            itemsToRemove.flatMap(item => [
-              idbDel(WAVEFORM_PREFIX + item.id).catch(() => {}),
-              ...(item.handleKey ? [idbDel(item.handleKey).catch(() => {})] : []),
-            ])
-          );
-        } catch (cleanupError) {
-          console.warn('[Library] Error during cleanup, continuing with rescan:', cleanupError);
-        }
-
-        set(state => {
-          const newItems = { ...state.items };
-          for (const item of itemsToRemove) {
-            delete newItems[item.id];
-          }
-          return { items: newItems };
-        });
-
-        await get().scanLibrary(libraryId);
-      },
-
-      verifyLibraryAccess: async (libraryId: string) => {
-        const library = get().libraries[libraryId];
-        if (!library) return false;
-
-        const handle = await restoreHandle(library.handleKey);
-        if (!handle) return false;
-
-        return verifyPermission(handle, false);
-      },
-
       // ========================================
       // Item Management
       // ========================================
@@ -622,27 +446,6 @@ export const useLibraryStore = create<LibraryStore>()(
             },
           };
         });
-      },
-
-      toggleFavorite: (itemId: string) => {
-        // Atomic update to avoid stale closure race condition
-        set(state => {
-          const item = state.items[itemId];
-          if (!item) {
-            console.warn(`[Library] toggleFavorite: item ${itemId} not found`);
-            return state;
-          }
-          return {
-            items: {
-              ...state.items,
-              [itemId]: { ...item, favorite: !item.favorite },
-            },
-          };
-        });
-      },
-
-      setRating: (itemId: string, rating: number) => {
-        get().updateItem(itemId, { rating: Math.max(1, Math.min(5, rating)) });
       },
 
       // ========================================
@@ -682,31 +485,6 @@ export const useLibraryStore = create<LibraryStore>()(
           allTags: state.allTags.filter(t => t !== name),
           pinnedTags: state.pinnedTags.filter(t => t !== name),
           activeFilterTag: state.activeFilterTag === name ? null : state.activeFilterTag,
-        }));
-      },
-
-      renameTag: (oldName: string, newName: string) => {
-        const trimmedNew = newName.trim();
-        if (!trimmedNew || oldName === trimmedNew) return;
-
-        // Update tag in all items
-        const items = get().items;
-        const updates: Record<string, LibraryItem> = {};
-
-        for (const [id, item] of Object.entries(items)) {
-          if (item.tags.includes(oldName)) {
-            updates[id] = {
-              ...item,
-              tags: item.tags.map(t => t === oldName ? trimmedNew : t),
-            };
-          }
-        }
-
-        set(state => ({
-          items: { ...state.items, ...updates },
-          allTags: state.allTags.map(t => t === oldName ? trimmedNew : t).sort(),
-          pinnedTags: state.pinnedTags.map(t => t === oldName ? trimmedNew : t),
-          activeFilterTag: state.activeFilterTag === oldName ? trimmedNew : state.activeFilterTag,
         }));
       },
 
@@ -933,87 +711,13 @@ export const useLibraryStore = create<LibraryStore>()(
       // Queries
       // ========================================
 
-      getItemsByLibrary: (libraryId: string) => {
-        return Object.values(get().items).filter(s => s.libraryId === libraryId);
-      },
-
-      searchItems: (query: string) => {
-        if (!query.trim()) return Object.values(get().items);
-
-        const lowerQuery = query.toLowerCase();
-        return Object.values(get().items).filter(
-          s =>
-            s.fileName.toLowerCase().includes(lowerQuery) ||
-            s.relativePath.toLowerCase().includes(lowerQuery) ||
-            s.tags.some(t => t.toLowerCase().includes(lowerQuery))
-        );
-      },
-
-      filterItems: (options) => {
-        let items = Object.values(get().items);
-
-        if (options.libraryId) {
-          items = items.filter(s => s.libraryId === options.libraryId);
-        }
-
-        if (options.tags && options.tags.length > 0) {
-          items = items.filter(s => options.tags!.every(t => s.tags.includes(t)));
-        }
-
-        if (options.bpmRange) {
-          const [min, max] = options.bpmRange;
-          items = items.filter(s => s.bpm !== undefined && s.bpm >= min && s.bpm <= max);
-        }
-
-        if (options.favorite) {
-          items = items.filter(s => s.favorite);
-        }
-
-        return items;
-      },
-
       // ========================================
       // UI Actions
       // ========================================
 
-      setSelectedLibrary: (libraryId) => set({ selectedLibraryId: libraryId }),
-      setSearchQuery: (query) => set({ searchQuery: query }),
-      setFilterTags: (tags) => set({ filterTags: tags }),
-      setFilterBpmRange: (range) => set({ filterBpmRange: range }),
-
       // ========================================
       // Restore on Startup
       // ========================================
-
-      restoreLibraries: async () => {
-        const libraries = get().libraries;
-
-        for (const library of Object.values(libraries)) {
-          const handle = await restoreHandle(library.handleKey);
-          if (!handle) {
-            set(state => ({
-              libraries: {
-                ...state.libraries,
-                [library.id]: { ...library, status: 'error', errorMessage: 'Handle not found' },
-              },
-            }));
-            continue;
-          }
-
-          const hasPermission = await verifyPermission(handle, false);
-          if (!hasPermission) {
-            set(state => ({
-              libraries: {
-                ...state.libraries,
-                [library.id]: { ...library, status: 'permission_needed' },
-              },
-            }));
-          }
-        }
-
-        // Compute all tags on startup
-        get().computeAllTags();
-      },
 
       // ========================================
       // Project Integration
@@ -1465,8 +1169,4 @@ export async function getItemFile(itemId: string): Promise<File | null> {
 // Backwards Compatibility Aliases
 // ============================================================================
 
-// Keep old names as aliases for easier migration
-export type SampleLibrary = Library;
-export type LibrarySample = LibraryItem;
-export const useSampleLibraryStore = useLibraryStore;
 export const getSampleFile = getItemFile;

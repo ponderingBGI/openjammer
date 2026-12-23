@@ -81,7 +81,6 @@ interface AudioStore {
 
     // Control State (sustain pedal, switches, triggers)
     controlDown: boolean;
-    setControlDown: (down: boolean) => void;
 
     // Keyboard Velocity (0-1 normalized for computer keyboard)
     defaultVelocity: number; // 0-1, default 0.8
@@ -96,19 +95,14 @@ interface AudioStore {
 
     // Active Keyboard Node (when in mode 2-9)
     activeKeyboardId: string | null;
-    setActiveKeyboard: (keyboardId: string | null) => void;
 
     // Keyboard number to node ID mapping
     keyboardNumberMap: Map<number, string>;
     registerKeyboard: (num: number, nodeId: string) => void;
     unregisterKeyboard: (num: number) => void;
-    getKeyboardByNumber: (num: number) => string | null;
 
     // Active Keys (for visual feedback)
     activeKeys: Set<string>;
-    pressKey: (key: string) => void;
-    releaseKey: (key: string) => void;
-    clearActiveKeys: () => void;
 
     // Keyboard signal emission (triggers notes on connected instruments)
     emitKeyboardSignal: (keyboardId: string, row: number, keyIndex: number) => void;
@@ -120,9 +114,6 @@ interface AudioStore {
 
     // Used keyboard numbers tracking (for auto-assignment)
     usedKeyboardNumbers: Set<number>;
-    claimKeyboardNumber: (num: number) => void;
-    releaseKeyboardNumber: (num: number) => void;
-    getNextFreeKeyboardNumber: () => number;
 }
 
 export const useAudioStore = create<AudioStore>((set, get) => ({
@@ -180,7 +171,6 @@ export const useAudioStore = create<AudioStore>((set, get) => ({
 
     // Control State (sustain pedal, switches, triggers)
     controlDown: false,
-    setControlDown: (down) => set({ controlDown: down }),
 
     // Keyboard Velocity
     defaultVelocity: 0.8,
@@ -213,7 +203,6 @@ export const useAudioStore = create<AudioStore>((set, get) => ({
 
     // Active Keyboard
     activeKeyboardId: null,
-    setActiveKeyboard: (keyboardId) => set({ activeKeyboardId: keyboardId }),
 
     // Keyboard number mapping
     keyboardNumberMap: new Map(),
@@ -231,24 +220,9 @@ export const useAudioStore = create<AudioStore>((set, get) => ({
         const isModeUnassigned = state.currentMode >= 2 && state.currentMode <= 9 && !newMap.has(state.currentMode);
         return { keyboardNumberMap: newMap, isModeUnassigned };
     }),
-    getKeyboardByNumber: (num) => get().keyboardNumberMap.get(num) || null,
 
     // Active Keys
     activeKeys: new Set(),
-
-    pressKey: (key) => set((state) => {
-        const newActiveKeys = new Set(state.activeKeys);
-        newActiveKeys.add(key);
-        return { activeKeys: newActiveKeys };
-    }),
-
-    releaseKey: (key) => set((state) => {
-        const newActiveKeys = new Set(state.activeKeys);
-        newActiveKeys.delete(key);
-        return { activeKeys: newActiveKeys };
-    }),
-
-    clearActiveKeys: () => set({ activeKeys: new Set() }),
 
     // Keyboard signal emission
     emitKeyboardSignal: (keyboardId, row, keyIndex) => {
@@ -331,24 +305,4 @@ export const useAudioStore = create<AudioStore>((set, get) => ({
 
     // Keyboard Number Management
     usedKeyboardNumbers: new Set(),
-
-    claimKeyboardNumber: (num) => set((state) => {
-        const newUsed = new Set(state.usedKeyboardNumbers);
-        newUsed.add(num);
-        return { usedKeyboardNumbers: newUsed };
-    }),
-
-    releaseKeyboardNumber: (num) => set((state) => {
-        const newUsed = new Set(state.usedKeyboardNumbers);
-        newUsed.delete(num);
-        return { usedKeyboardNumbers: newUsed };
-    }),
-
-    getNextFreeKeyboardNumber: () => {
-        const used = get().usedKeyboardNumbers;
-        for (let i = 2; i <= 9; i++) {
-            if (!used.has(i)) return i;
-        }
-        return 2; // Fallback to 2 if all used
-    }
 }));

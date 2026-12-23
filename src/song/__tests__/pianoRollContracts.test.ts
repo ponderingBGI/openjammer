@@ -4,7 +4,6 @@ import {
     drawNotes,
     eraseNotes,
     moveNotes,
-    noteBodyResizeEdge,
     noteDragFloor,
     quantizeNotes,
     resizeNotes,
@@ -80,7 +79,7 @@ describe('BC-31 note move and copy', () => {
 });
 
 describe('BC-32 note resize', () => {
-    it('implements the exact hit zones and generic quarter fallback', () => {
+    it('implements the exact hit zones', () => {
         // BC-32 gates the shipped hit zone, `resizeEdge(pointerX, width)`: the
         // `noteResizeZone` fork it used to pin was removed from ops.ts (HA-18).
         expect(resizeEdge(0, MIN_RESIZE_EDGE_WIDTH_PX - 1)).toBeNull();
@@ -88,8 +87,6 @@ describe('BC-32 note resize', () => {
         expect(resizeEdge(8, 20)).toBe('start');
         expect(resizeEdge(12, 20)).toBe('end');
         expect(resizeEdge(9, 40)).toBeNull();
-        expect(noteBodyResizeEdge(0.25)).toBe('start');
-        expect(noteBodyResizeEdge(0.251)).toBe('end');
     });
 
     it('supports relative and absolute multi-note resize with a one-tick floor', () => {

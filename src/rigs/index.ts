@@ -4,8 +4,8 @@
  * See `docs/shell.md` for what each rig is made of and why.
  */
 
-export type { RigNode, RigWire, RigSpec, RigFactory } from './types';
-export { rigFor, RIG_LABEL } from './presets';
+export type { RigNode, RigWire, RigSpec } from './types';
+export { rigFor } from './presets';
 export { installRig, installRigFor, focusRig, type InstalledRig } from './buildRig';
 export {
     buildBeatSong,

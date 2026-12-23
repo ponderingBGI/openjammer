@@ -1,11 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { TempoMap } from '@openjammer/oj-protocol';
-import {
-    buildTempoMap,
-    secondsToTick,
-    serializeTempoMap,
-    tickToSeconds,
-} from '../tempoMap';
+import { buildTempoMap, secondsToTick, tickToSeconds } from '../tempoMap';
 
 describe('tempo map', () => {
     it('builds the current scalar arrangement as an ojproto map', () => {
@@ -28,7 +23,6 @@ describe('tempo map', () => {
                 note_value: 4,
             }],
         });
-        expect(JSON.parse(new TextDecoder().decode(serializeTempoMap(map)))).toEqual(map);
     });
 
     it('round-trips constant and ramped segments', () => {

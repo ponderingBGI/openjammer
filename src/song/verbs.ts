@@ -83,8 +83,6 @@ export type Verb =
     | { kind: 'setAutomationLaneTarget'; laneId: string; ref: string; param: number }
     | { kind: 'setAutomationLaneInterp'; laneId: string; interp: AutomationLane['interp'] };
 
-export type VerbKind = Verb['kind'];
-
 function fail(message: string): never {
     throw new Error(`verb: ${message}`);
 }

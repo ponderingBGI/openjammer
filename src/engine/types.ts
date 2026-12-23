@@ -323,14 +323,6 @@ export interface InstrumentNodeData extends NodeData {
     voiceLoadError?: boolean;
 }
 
-export interface KeyConfig {
-    keyCode: string;           // 'q', 'w', 'KeyA', etc.
-    note?: string;             // 'C4', 'D4', etc. (for custom mapping)
-    octaveOffset?: number;     // octave adjustment
-    velocity?: number;         // fixed velocity (0-1) for this key
-    enabled: boolean;          // can disable individual keys
-}
-
 export interface KeyboardNodeData extends NodeData {
     assignedKey: number; // 2-9
     activeRow: number | null;
@@ -393,27 +385,12 @@ export interface SpeakerNodeData extends NodeData {
     sinkIdApplied?: boolean; // Track if setSinkId succeeded
 }
 
-export interface RecorderNodeData extends NodeData {
-    isRecording: boolean;
-    recordings: RecordingData[];
-}
-
-export interface RecordingData {
-    id: string;
-    buffer: ArrayBuffer | null;
-    duration: number;
-    timestamp: number;
-}
-
 export interface LibraryItemRef {
     id: string;
     relativePath: string;
     displayName: string;
     libraryId: string;
 }
-
-// Keep old name as alias for backwards compatibility
-export type LibrarySampleRef = LibraryItemRef;
 
 export interface LibraryNodeData extends NodeData {
     // Library reference
@@ -551,30 +528,6 @@ export interface GraphNode {
         pan: Position;
         zoom: number;
     };
-}
-
-// ============================================================================
-// Graph State
-// ============================================================================
-
-export interface GraphState {
-    nodes: Map<string, GraphNode>;           // ALL nodes at all levels (flat)
-    connections: Map<string, Connection>;    // ALL connections at all levels (flat)
-    rootNodeIds: string[];                   // IDs of top-level nodes (parentId === null)
-    selectedNodeIds: Set<string>;
-    selectedConnectionIds: Set<string>;
-}
-
-// ============================================================================
-// Canvas State
-// ============================================================================
-
-export interface CanvasState {
-    pan: Position;
-    zoom: number;
-    isDragging: boolean;
-    isPanning: boolean;
-    dragStart: Position | null;
 }
 
 // ============================================================================
@@ -757,15 +710,4 @@ export interface ClipDropTarget {
 
     /** Get drop zone bounds for hit testing during drag */
     getDropZoneBounds: () => DOMRect | null;
-}
-
-// ============================================================================
-// Audio Engine Types
-// ============================================================================
-
-export interface AudioNodeWrapper {
-    nodeId: string;
-    inputNode: AudioNode | null;
-    outputNode: AudioNode | null;
-    internalNodes: AudioNode[];
 }

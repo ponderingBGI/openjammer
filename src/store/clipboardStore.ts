@@ -84,7 +84,6 @@ interface ClipboardState {
     pasteCount: number;
     lastPastePos: number | null;
     setBuffer: (buffer: CutBuffer | null) => void;
-    clear: () => void;
     notePasteAttempt: (position: number) => number;
     resetPasteContext: () => void;
     summary: () => ClipboardSummary;
@@ -95,7 +94,6 @@ export const useClipboardStore = create<ClipboardState>((set, get) => ({
     pasteCount: 0,
     lastPastePos: null,
     setBuffer: (buffer) => set({ buffer, pasteCount: 0, lastPastePos: null }),
-    clear: () => set({ buffer: null, pasteCount: 0, lastPastePos: null }),
     notePasteAttempt: (position) => {
         const state = get();
         const count = state.lastPastePos === position ? state.pasteCount : 0;
