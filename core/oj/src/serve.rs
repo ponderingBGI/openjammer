@@ -5249,6 +5249,17 @@ impl Service {
     /// set the node's `state` to it with an op, which can be undone and is
     /// merged like any other.
     fn save_plugin(&mut self, node: &str) -> Result<Vec<String>, Vec<String>> {
+        // What it holds before it was given what the patch names is not to
+        // take that one's place.
+        let named = self.given(node).named;
+        let coming = named.is_some_and(|hash| self.stocking.contains(&hash));
+        let named = named.and_then(|hash| self.store.held(&hash));
+        let plugins = &self.player.sandbox.plugins;
+        if plugins.instance(node).is_some() && (coming || !plugins.settled(node, named.as_ref())) {
+            return Err(vec![format!(
+                "node '{node}' is still taking its state: ask again"
+            )]);
+        }
         let bytes = self
             .player
             .sandbox

@@ -2284,8 +2284,12 @@ fn a_plugin_that_takes_long_leaves_the_rest_of_the_patch_playing() {
     served.wait_for("plugins", "running", Duration::from_secs(20));
     std::thread::sleep(Duration::from_millis(1500));
     assert_eq!(underruns(), before);
-    // It has taken the last of them.
-    served.tell(&["save", "p"]);
+    // It has taken the last of them: until then there is nothing to save.
+    let asked = Instant::now();
+    while !served.tell(&["save", "p"]).trim_end().ends_with("ok") {
+        assert!(asked.elapsed() < Duration::from_secs(20), "never saved");
+        std::thread::sleep(Duration::from_millis(100));
+    }
     let state = named_state(&patch, &std::fs::read_to_string(&patch).unwrap());
     assert!(
         state.starts_with("ojtest1 value=0.75 shape=1 played=0 given=1"),
