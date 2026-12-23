@@ -47,7 +47,7 @@ jobs:
 
             1. **REVIEW**: Analyze all PR changes for issues in these areas:
                - TypeScript type errors and type safety issues
-               - ESLint violations and code style inconsistencies
+               - Lint violations and code style inconsistencies
                - Security vulnerabilities (XSS, injection, auth bypasses, etc.)
                - Test failures and missing test coverage
 
@@ -55,9 +55,9 @@ jobs:
                - Fix each issue systematically
                - Run quality checks:
                  ```bash
-                 npm run build     # TypeScript compilation
-                 npm run lint      # ESLint checks
-                 npm run test:run  # Run test suite
+                 bun run build     # TypeScript compilation
+                 bun run lint      # Lint rules
+                 bun run test      # Run test suite
                  ```
                - If all checks pass, commit the fixes:
                  ```bash
@@ -70,7 +70,7 @@ jobs:
             3. **COMPLETE**: If no issues found OR max iterations (5) reached:
                - Post a summary comment on the PR with:
                  - Number of iterations completed
-                 - Issues fixed (with categories: TypeScript, ESLint, Security, Tests)
+                 - Issues fixed (with categories: TypeScript, Lint, Security, Tests)
                  - Final status (all clean / issues remaining / max iterations reached)
                  - Any recommendations for manual review
 
@@ -88,4 +88,4 @@ jobs:
             1. Security vulnerabilities (highest priority)
             2. TypeScript type errors (breaks build)
             3. Test failures (breaks CI)
-            4. ESLint violations (code quality)
+            4. Lint violations (code quality)

@@ -3,7 +3,7 @@ import { fileURLToPath } from 'node:url'
 
 // Ladle merges this into its own Vite config. We only need the @openjammer/*
 // aliases so stories + the provider resolve the workspace packages from source,
-// mirroring vite.config.ts / tsconfig.app.json / vitest.config.ts.
+// mirroring vite.config.ts / tsconfig.app.json.
 export default defineConfig({
     resolve: {
         alias: {

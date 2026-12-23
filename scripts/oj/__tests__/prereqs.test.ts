@@ -75,14 +75,14 @@ test('DEBIAN_TAURI_LIBS is the complete native-build apt set (build tools + Taur
   // the drift that a dead test hid — a dev without it builds fine until opting
   // into its CMake step).
   for (const tool of ['build-essential', 'cmake', 'pkg-config']) {
-    expect(DEBIAN_TAURI_LIBS).toContain(tool);
+    expect<readonly string[]>(DEBIAN_TAURI_LIBS).toContain(tool);
   }
   // The core Tauri/cpal libs.
   expect(DEBIAN_TAURI_LIBS).toContain('libasound2-dev');
   expect(DEBIAN_TAURI_LIBS).toContain('libwebkit2gtk-4.1-dev');
   // The freetype/fontconfig/X11/GL libs a Linux build links.
   for (const lib of ['libfontconfig1-dev', 'libx11-dev', 'libgl1-mesa-dev']) {
-    expect(DEBIAN_TAURI_LIBS).toContain(lib);
+    expect<readonly string[]>(DEBIAN_TAURI_LIBS).toContain(lib);
   }
   // Exact set-equality with the CI apt list is enforced by prereqs-ssot.test.ts.
 });
