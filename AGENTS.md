@@ -188,7 +188,8 @@ place a value lives. Name the type, never the hex.
 The shipping union is `'audio' | 'control' | 'universal'` (`src/engine/types.ts`, and
 `packages/oj-ui/…/Port/Port.tsx`). **`'technical'` is a RETIRED type name** — this file
 named it for a long time after the code stopped: nothing keys off it, the CSS hook is
-`.oj-port--control`, and `graphStore` actively migrates it away on load. There is likewise
+`.oj-port--control`, and an import of an old project does not know it: a wire of that type
+takes the type one of its ports says, and with none said it is taken for sound. There is likewise
 only ONE universal token: `--universal-connection`, which paints both the socket and the
 cable. A dormant `--universal-port` was declared beside it with zero consumers and this law
 pointed at that one; it was deleted (code-value #8) and the law now names the token that
