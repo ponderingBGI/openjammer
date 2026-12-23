@@ -122,8 +122,6 @@ const NOT_TEXT: ReadonlyMap<string, string> = new Map([
 const KNOWN_FLOOR_DEBT: ReadonlyMap<string, readonly string[]> = new Map([
     ['src/components/AppErrorBoundary.css', ['.app-error-msg']],
     ['src/components/BundlePortGroup.css', ['.bundle-expand-button', '.bundle-channel-row']],
-    ['src/components/Clips/AudioClipVisual.css', ['.audio-clip-name']],
-    ['src/components/Clips/ClipDragLayer.css', ['.clip-drag-hint']],
     ['src/components/Export/ExportDialog.css', ['.export-stats__cell > span:not(.oj-status-pill)']],
     ['src/components/MIDI/MIDIDeviceBrowser.css', ['.midi-browser-section h3', '.midi-browser-footer']],
     ['src/components/MIDI/MIDIDeviceCard.css', ['.midi-device-card-status']],

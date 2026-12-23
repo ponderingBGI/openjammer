@@ -149,30 +149,3 @@ export function encodeWAV(audioBuffer: AudioBuffer, options: WavEncoderOptions =
 
     return buffer;
 }
-
-// ============================================================================
-// High-Level API
-// ============================================================================
-
-/** Convert an AudioBuffer directly to a WAV blob. */
-export function audioBufferToWAV(audioBuffer: AudioBuffer, options: WavEncoderOptions = {}): Blob {
-    const wavBuffer = encodeWAV(audioBuffer, options);
-    return new Blob([wavBuffer], { type: 'audio/wav' });
-}
-
-// ============================================================================
-// Utilities
-// ============================================================================
-
-/** Generate a timestamped filename for recordings. */
-export function generateRecordingFilename(prefix = 'recording'): string {
-    const now = new Date();
-    const timestamp = now
-        .toISOString()
-        .replace(/:/g, '-') // Windows-safe.
-        .replace(/\./g, '-')
-        .replace('T', '_')
-        .replace('Z', '');
-
-    return `${prefix}_${timestamp}.wav`;
-}

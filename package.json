@@ -59,7 +59,6 @@
     "baseline-browser-mapping": "^2.10.38",
     "caniuse-lite": "^1.0.30001799",
     "idb-keyval": "^6.2.2",
-    "music-metadata": "^11.14.0",
     "react": "^19.2.8",
     "react-dom": "^19.2.8",
     "rollup-plugin-node-polyfills": "^0.2.1",

@@ -21,13 +21,13 @@ function facts(more: Partial<ReportFacts> = {}): ReportFacts {
     return {
         app: { version: '1', build: null, channel: 'stable', desktop: true, core: true, executor: 'x', installKind: null, updateChannel: null },
         system: { os: 'Linux', arch: null, userAgent: 'ua', crossOriginIsolated: true, cores: 4, memoryGb: 8, language: 'en' },
-        engine: { status: 'live', protocol: 1, health: { state: 'LIVE', reason: '' } },
+        engine: { status: 'live', protocol: 1 },
         heard: null,
         kinds: null,
         installed: [],
         patch: { nodes: 1, wires: 0, used: [], ownNodes: 1, ownKinds: 1 },
         settings: { lowLatency: true, lowLatencyChosen: false, latencyHint: null, chosenLatencyMs: null, chosenRate: null, chosenOutput: null, chosenInput: null, keyboardMode: 1 },
-        errors: { pluginFaults: [], toasts: [], toastsLeftOut: 0 },
+        errors: { toasts: [], toastsLeftOut: 0 },
         logs: [],
         ...more,
     };
@@ -134,8 +134,8 @@ describe('item 4: the patch’s name in other shapes', () => {
     it('under three letters: always as <name>.<ext>, and as a word', () => {
         expect(clean('{"file":"Jo.oj"} loaded; song Jo', '/home/al/Jo.oj')).toBe('{"file":"<the patch>.oj"} loaded; song <the patch>');
         const f = facts({
-            engine: { status: 'live', protocol: 1, desktop: { state: 'gave-up', patch: '/home/al/Jo.oj', attempts: 5, reason: 'cannot read /home/al/Jo.oj (Jo): bad', safe: true }, health: { state: 'LIVE', reason: '' } },
-            errors: { pluginFaults: [{ pluginName: 'Jo', kind: 'crash', count: 1 }], toasts: [], toastsLeftOut: 0 },
+            engine: { status: 'live', protocol: 1, desktop: { state: 'gave-up', patch: '/home/al/Jo.oj', attempts: 5, reason: 'cannot read /home/al/Jo.oj (Jo): bad', safe: true } },
+            errors: { toasts: [], toastsLeftOut: 0 },
             logs: [entry('opened Jo at 10:00', { fields: { file: 'Jo.oj' } })],
         });
         expect(body(f)).not.toMatch(/\bJo\b/);
