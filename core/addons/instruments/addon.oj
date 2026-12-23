@@ -1,0 +1,5 @@
+addon instruments
+title Instruments
+says  Play keys, strings and winds
+start
+kind  audio.voice

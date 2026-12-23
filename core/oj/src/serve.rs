@@ -160,30 +160,14 @@ fn read_live(patch: &Path) -> Vec<String> {
 /// Write down that `node` of the patch at `patch` is live, or no longer:
 /// in a turn of its own and replaced in one step, as the grants are.
 fn write_live(patch: &Path, node: &str, on: bool) -> Result<(), String> {
-    let file = live_file();
-    let fail = |e: std::io::Error| format!("{}: {e}", file.display());
-    file.parent()
-        .filter(|p| !p.as_os_str().is_empty())
-        .map_or(Ok(()), std::fs::create_dir_all)
-        .map_err(fail)?;
-    let _turn = crate::turn(&file).map_err(fail)?;
     let entry = format!("{node}\t{}", live_name(patch));
-    // Only a file that is not there is empty: one that cannot be read is
-    // not written over, so the other patches' live nodes stay.
-    let text = match std::fs::read_to_string(&file) {
-        Ok(text) => text,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
-        Err(e) => return Err(fail(e)),
-    };
-    let mut lines: Vec<&str> = text.lines().filter(|line| *line != entry).collect();
-    if on {
-        lines.push(&entry);
-    }
-    let mut text = lines.join("\n");
-    if !text.is_empty() {
-        text.push('\n');
-    }
-    crate::replace(&file, &text).map_err(fail)
+    crate::change_file(&live_file(), |text| {
+        let mut lines: Vec<&str> = text.lines().filter(|line| *line != entry).collect();
+        if on {
+            lines.push(&entry);
+        }
+        Ok(Some(lines.iter().map(|line| format!("{line}\n")).collect()))
+    })
 }
 
 /// A change of the live nodes for [`write_live`], on a thread of its own
@@ -254,26 +238,12 @@ fn routes_but(text: &str, name: &str) -> Vec<String> {
 /// Write down the routes of the patch at `patch`, in place of the ones it
 /// had: in a turn of its own and replaced in one step, as the live nodes are.
 fn write_routes(patch: &Path, routes: &[(String, String)]) -> Result<(), String> {
-    let file = routes_file();
-    let fail = |e: std::io::Error| format!("{}: {e}", file.display());
-    file.parent()
-        .filter(|p| !p.as_os_str().is_empty())
-        .map_or(Ok(()), std::fs::create_dir_all)
-        .map_err(fail)?;
-    let _turn = crate::turn(&file).map_err(fail)?;
     let name = live_name(patch);
-    let text = match std::fs::read_to_string(&file) {
-        Ok(text) => text,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
-        Err(e) => return Err(fail(e)),
-    };
-    let mut lines = routes_but(&text, &name);
-    lines.extend((routes.iter()).map(|(node, device)| format!("{node}\t{device}\t{name}")));
-    let mut text = lines.join("\n");
-    if !text.is_empty() {
-        text.push('\n');
-    }
-    crate::replace(&file, &text).map_err(fail)
+    crate::change_file(&routes_file(), |text| {
+        let mut lines = routes_but(text, &name);
+        lines.extend((routes.iter()).map(|(node, device)| format!("{node}\t{device}\t{name}")));
+        Ok(Some(lines.iter().map(|line| format!("{line}\n")).collect()))
+    })
 }
 
 /// The routes of a patch to write down: the patch, and each node with its
@@ -595,6 +565,8 @@ enum Said {
         BTreeSet<String>,
         Option<BTreeMap<String, kinds::WrittenVersion>>,
     ),
+    /// The person's add-ons were changed by something else.
+    Addons,
     /// A change of the live nodes was written down, or could not be: its
     /// number, the node, whether it is live, and why not.
     LiveKept(u64, String, bool, Result<(), String>),
@@ -1150,6 +1122,8 @@ struct Service {
     /// the `problem` line knows.
     written: BTreeMap<String, kinds::WrittenVersion>,
     written_at: Instant,
+    /// The person's add-ons, or why their file cannot be read.
+    addons: Result<crate::addons::State, String>,
     /// The answer to `kinds`, kept until the kinds, the pins or the grants
     /// change (see [`KindsAnswer`]).
     kinds_answer: KindsAnswer,
@@ -1485,6 +1459,7 @@ pub fn serve(
         allowed_at,
         written,
         written_at: allowed_at,
+        addons: crate::addons::state(),
         kinds_answer: KindsAnswer::default(),
         path: path.clone(),
         text,
@@ -2006,8 +1981,16 @@ fn look_at_files(
     // taken once they are written.
     let grants = kinds::grants_file();
     let mut grants_were = std::fs::read(&grants).ok();
+    let mut addons_were = crate::addons::state();
     std::thread::spawn(move || loop {
         std::thread::sleep(LOOK);
+        let addons_are = crate::addons::state();
+        if addons_are != addons_were {
+            addons_were = addons_are;
+            if tx.send(Said::Addons).is_err() {
+                return;
+            }
+        }
         let roots = kinds::roots(Some(&path), &extra);
         let kinds_are = fingerprint(&roots);
         let pins_are = std::fs::read(&pins).ok();
@@ -2696,7 +2679,7 @@ impl Service {
     }
 
     /// Look for plugins on this computer on a thread of its own, as `oj
-    /// plugins scan` does, so that the patch plays on while each new file
+    /// plugins scan` does, but only of the formats whose add-on is on, so that the patch plays on while each new file
     /// is probed; `retry` names a file that was left out to probe again,
     /// or is `all` for every one. What it found is told to every client
     /// when it is done ([`Service::scanned`]).
@@ -2712,6 +2695,14 @@ impl Service {
                 "a scan is running: its `scanned` line says when it is done".to_string(),
             ]);
         }
+        let formats = (self.addons.as_ref().map_err(Clone::clone))
+            .and_then(crate::addons::State::formats)
+            .map_err(|e| vec![e])?;
+        if formats.is_empty() {
+            return Err(vec![
+                "add the CLAP, VST3 or Audio Units add-on first: a scan looks for the plugins of the ones that are on".to_string(),
+            ]);
+        }
         let index = crate::plugins::index_dir().ok_or_else(|| {
             vec!["OJ_PLUGINS is empty and there is no HOME: there is nowhere to keep what a scan finds".to_string()]
         })?;
@@ -2725,7 +2716,7 @@ impl Service {
                 Some("all") => true,
                 Some(named) => file == Path::new(named),
             };
-            let scanned = crate::plugins::scan_retrying(&dirs, &index, &host, &retry);
+            let scanned = crate::plugins::scan_retrying(&dirs, &index, &host, &formats, &retry);
             let _ = said.send(Said::Scanned(scanned));
         });
         Ok(vec!["scanning".to_string()])
@@ -4621,6 +4612,7 @@ impl Service {
             Said::Scanned(scanned) => self.scanned(scanned),
             Said::LiveKept(id, node, on, kept) => self.live_kept(id, &node, on, kept),
             Said::Problem(line) => self.tell_all(&line),
+            Said::Addons => self.take_addons(crate::addons::state()),
             Said::Fetched(client, id, answer) => {
                 let lines = match answer {
                     Ok(mut lines) => {
@@ -4683,6 +4675,19 @@ impl Service {
                 }
             }
         }
+    }
+
+    /// Take the person's add-ons as they are now; every client hears of a
+    /// change, whoever made it.
+    fn take_addons(&mut self, now: Result<crate::addons::State, String>) {
+        if now == self.addons {
+            return;
+        }
+        if let Err(why) = &now {
+            self.tell_all(&format!("problem {why}"));
+        }
+        self.addons = now;
+        self.tell_all("addons changed");
     }
 
     /// Take the worker kinds found allowed from files read from `at` on,
@@ -5799,6 +5804,16 @@ impl Service {
                     &self.written,
                 )
             })),
+            ["addons"] => (self.addons.as_ref().map_err(Clone::clone))
+                .and_then(crate::addons::State::lines)
+                .map_err(|e| vec![e]),
+            ["addon", ask @ ..] => match crate::addons::change(ask) {
+                Ok(now) => {
+                    self.take_addons(Ok(now));
+                    Ok(Vec::new())
+                }
+                Err(e) => Err(vec![e]),
+            },
             ["check"] => self.check(),
             ["audio"] => Ok(self.audio_lines()),
             ["devices"] => {

@@ -80,48 +80,49 @@ pub fn confine_builds_with(oj: PathBuf) {
 /// `~/.config/openjammer/grants`, `~` being `HOME`, or on Windows, which has
 /// none, `USERPROFILE`. Without either, a file in the folder `oj` runs in.
 pub fn grants_file() -> PathBuf {
-    grants_file_in(
-        std::env::var_os("OJ_GRANTS"),
+    config_file("OJ_GRANTS", "grants")
+}
+
+/// The file `variable` names, or `name` in the person's own folder, found as
+/// [`grants_file`] says.
+pub(crate) fn config_file(variable: &str, name: &str) -> PathBuf {
+    config_file_in(
+        name,
+        std::env::var_os(variable),
         std::env::var_os("HOME"),
         std::env::var_os("USERPROFILE"),
     )
 }
 
-fn grants_file_in(
-    grants: Option<std::ffi::OsString>,
+fn config_file_in(
+    name: &str,
+    named: Option<std::ffi::OsString>,
     home: Option<std::ffi::OsString>,
     profile: Option<std::ffi::OsString>,
 ) -> PathBuf {
     let set = |value: Option<std::ffi::OsString>| value.filter(|v| !v.is_empty());
-    match (grants, set(home).or_else(|| set(profile))) {
+    match (named, set(home).or_else(|| set(profile))) {
         (Some(file), _) => PathBuf::from(file),
-        (None, Some(home)) => Path::new(&home).join(".config/openjammer/grants"),
-        (None, None) => PathBuf::from("openjammer-grants"),
+        (None, Some(home)) => Path::new(&home).join(".config/openjammer").join(name),
+        (None, None) => PathBuf::from(format!("openjammer-{name}")),
     }
 }
 
-/// Add one line to the grants file unless it is there: in a turn of its
-/// own, so that two `oj grant` at once both keep their line, and replaced in
-/// one step, so that a served engine watching the file never reads half of
-/// it (and never ends a running job because its kind looked not allowed).
+/// Add one line to the grants file unless it is there (see
+/// [`crate::change_file`]): a served engine watching the file never ends a
+/// running job because its kind looked not allowed.
 pub fn add_grant(line: &str) -> Result<(), String> {
-    let file = grants_file();
-    let fail = |e: std::io::Error| format!("{}: {e}", file.display());
-    file.parent()
-        .filter(|p| !p.as_os_str().is_empty())
-        .map_or(Ok(()), std::fs::create_dir_all)
-        .map_err(fail)?;
-    let _turn = crate::turn(&file).map_err(fail)?;
-    let mut text = std::fs::read_to_string(&file).unwrap_or_default();
-    if text.lines().any(|l| l.trim() == line) {
-        return Ok(());
-    }
-    if !text.is_empty() && !text.ends_with('\n') {
-        text.push('\n');
-    }
-    text.push_str(line);
-    text.push('\n');
-    crate::replace(&file, &text).map_err(fail)
+    crate::change_file(&grants_file(), |text| {
+        if text.lines().any(|l| l.trim() == line) {
+            return Ok(None);
+        }
+        let gap = if text.is_empty() || text.ends_with('\n') {
+            ""
+        } else {
+            "\n"
+        };
+        Ok(Some(format!("{text}{gap}{line}\n")))
+    })
 }
 
 /// Whether the person has allowed this version of a kind, whatever is on
@@ -1590,6 +1591,11 @@ impl Library {
             if ours {
                 more.push_str(",\"shipped\":true");
             }
+            let format = found.plugin.as_ref().map(|p| p.format.as_str());
+            if let Some(addon) = crate::addons::of(id, format).filter(|_| ours || format.is_some())
+            {
+                let _ = write!(more, ",\"addon\":{}", quote(addon));
+            }
             if pinned.contains(id) {
                 more.push_str(",\"pinned\":true");
             }
@@ -1988,25 +1994,25 @@ mod tests {
     fn the_grants_are_in_the_persons_folder_on_windows_too() {
         let some = |v: &str| Some(std::ffi::OsString::from(v));
         assert_eq!(
-            grants_file_in(some("/g"), some("/home/sam"), None),
+            config_file_in("grants", some("/g"), some("/home/sam"), None),
             PathBuf::from("/g")
         );
         assert_eq!(
-            grants_file_in(None, some("/home/sam"), some("C:\\Users\\sam")),
+            config_file_in("grants", None, some("/home/sam"), some("C:\\Users\\sam")),
             Path::new("/home/sam").join(".config/openjammer/grants")
         );
         // Windows has no HOME: the grants are under USERPROFILE, never in
         // the folder a project was opened from.
         assert_eq!(
-            grants_file_in(None, None, some("C:\\Users\\sam")),
+            config_file_in("grants", None, None, some("C:\\Users\\sam")),
             Path::new("C:\\Users\\sam").join(".config/openjammer/grants")
         );
         assert_eq!(
-            grants_file_in(None, some(""), some("C:\\Users\\sam")),
+            config_file_in("grants", None, some(""), some("C:\\Users\\sam")),
             Path::new("C:\\Users\\sam").join(".config/openjammer/grants")
         );
         assert_eq!(
-            grants_file_in(None, None, None),
+            config_file_in("grants", None, None, None),
             PathBuf::from("openjammer-grants")
         );
     }

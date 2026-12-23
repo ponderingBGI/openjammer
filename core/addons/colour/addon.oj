@@ -1,0 +1,8 @@
+addon colour
+title Colour
+says  Mix colours and join texts
+kind  colour.hsv
+kind  colour.mix
+kind  colour.split
+kind  text.join
+kind  text.number

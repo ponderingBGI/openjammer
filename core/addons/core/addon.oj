@@ -1,0 +1,15 @@
+addon core
+title Core
+says  The sound out, the mixer and the clock
+stays
+kind  audio.out
+kind  audio.in
+kind  keys.in
+kind  ctl.transport
+kind  audio.gain
+kind  audio.mix
+kind  ctl.probe
+kind  ctl.print
+# Put on wires by the compiler.
+kind  audio.mono
+kind  audio.widen
