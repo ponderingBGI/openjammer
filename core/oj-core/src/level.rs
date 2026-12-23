@@ -1,7 +1,8 @@
 //! What the host kinds at the edges of a patch do besides passing sound on:
 //! a meter, which says how loud a stream is a few times a second, the fader
-//! of `audio.out`, which turns it up, down or off without a click, and the
-//! soft ceiling under which all of it reaches the card.
+//! of `audio.out`, which turns it up, down or off without a click, the seam
+//! between the sound before an edit and after it, and the soft ceiling under
+//! which all of it reaches the card.
 //!
 //! They are here, in the core, so that the `oj` host and a page that runs
 //! the core give the same numbers and the same samples.
@@ -196,6 +197,113 @@ fn toward(from: f32, to: f32, pace: f32) -> f32 {
     }
 }
 
+/// How long the sound before an edit takes to go over into the one after it,
+/// in seconds.
+pub const SEAM_SECONDS: f32 = 0.01;
+
+/// How many times rougher than the sound itself a step in it has to be to be
+/// mended. Below, it is the sound going on, or a step nobody hears in it.
+const TORN: f32 = 1.5;
+
+/// How many channels a seam mends. A card with more hears the others as they
+/// are.
+const SIDES: usize = 8;
+
+/// The seam between what is heard before an edit and after it.
+///
+/// An edit puts another engine in the place of the one that played: a cable
+/// pulled out, an effect put in between. Its first sample has nothing to do
+/// with the last one before, and that step is a click. So where the sound is
+/// torn, the step is laid over the new sound and dies away. Nothing is held
+/// back for it, and a sound that goes on as it was is not touched, bit for
+/// bit.
+#[derive(Clone, Debug, Default)]
+pub struct Seam {
+    sides: [Side; SIDES],
+    /// How many of them the last block had.
+    had: usize,
+    /// Whether the next block comes from another engine than the last.
+    changed: bool,
+}
+
+/// One channel at the seam.
+#[derive(Clone, Copy, Debug, Default)]
+struct Side {
+    /// The last two samples given, the newest first.
+    last: [f32; 2],
+    /// How far the sound lately strayed from going straight on.
+    rough: f32,
+    /// The step that dies away, and how much of its time is left, from 1 to 0.
+    step: f32,
+    left: f32,
+}
+
+impl Seam {
+    /// The next block comes from another engine.
+    pub fn changed(&mut self) {
+        self.changed = true;
+    }
+
+    /// Pass on a block, the frames of its `wide` channels side by side.
+    /// Makes no memory and takes the same time for every block.
+    pub fn pass(&mut self, block: &mut [f32], wide: usize, sample_rate: f32) {
+        let wide = wide.max(1);
+        if block.len() < wide {
+            return;
+        }
+        // A channel that is new was heard as the last one there was.
+        let had = self.had.max(1);
+        self.had = wide.min(SIDES);
+        for side in had..self.had {
+            self.sides[side] = self.sides[had - 1];
+        }
+        let changed = core::mem::take(&mut self.changed);
+        let pace = 1.0 / (SEAM_SECONDS * sample_rate).max(1.0);
+        for (channel, side) in self.sides[..self.had].iter_mut().enumerate() {
+            if changed {
+                side.mend(block[channel]);
+            }
+            for sample in block.iter_mut().skip(channel).step_by(wide) {
+                *sample = side.pass(*sample, pace);
+            }
+        }
+    }
+}
+
+impl Side {
+    /// What the next sample is when the sound goes straight on.
+    fn ahead(&self) -> f32 {
+        2.0 * self.last[0] - self.last[1]
+    }
+
+    /// What is left of the step now: it starts and ends without a corner.
+    fn over(&self) -> f32 {
+        self.step * self.left * self.left * (3.0 - 2.0 * self.left)
+    }
+
+    /// Lay the step to `first`, the first sample of the new sound, over it.
+    fn mend(&mut self, first: f32) {
+        let torn = self.ahead() - (first + self.over());
+        if torn.abs() > self.rough * TORN + 1e-4 {
+            self.step = self.ahead() - first;
+            self.left = 1.0;
+        }
+    }
+
+    fn pass(&mut self, sample: f32, pace: f32) -> f32 {
+        // What is not a number is silence where it is heard, and must not stay here.
+        let mut out = if sample.is_finite() { sample } else { 0.0 };
+        if self.left > 0.0 {
+            out += self.over();
+            self.left = (self.left - pace).max(0.0);
+        }
+        // Forgotten in about the time of a low note's wave.
+        self.rough = (self.rough * 0.998).max((out - self.ahead()).abs());
+        self.last = [out, self.last[0]];
+        out
+    }
+}
+
 /// One sample, held to full scale. What is not a finite number becomes
 /// silence. Up to [`KNEE`] a sample is untouched; above it the curve bends
 /// smoothly towards 1, so a patch that is too loud is softened, not cut.
@@ -236,6 +344,103 @@ mod tests {
             last = y;
         }
         assert!(clip(1e30) <= 1.0 && clip(1.0) < 1.0 && clip(1.0) > KNEE);
+    }
+
+    /// A tone of `hz` at half level, `frames` long from frame `from` on.
+    fn tone(hz: f32, from: usize, frames: usize) -> alloc::vec::Vec<f32> {
+        // A turning pointer: the core has no sine.
+        let (mut x, mut y) = (0.5f32, 0.0f32);
+        let turn = 6.283_185_5 * hz / 48_000.0;
+        let mut out = alloc::vec::Vec::new();
+        for _ in 0..from + frames {
+            out.push(y);
+            y += turn * x;
+            x -= turn * y;
+        }
+        out.split_off(from)
+    }
+
+    /// The largest step away from going straight on, between neighbours.
+    fn roughest(sound: &[f32]) -> f32 {
+        let step = |w: &[f32]| (w[2] - 2.0 * w[1] + w[0]).abs();
+        sound.windows(3).map(step).fold(0.0, f32::max)
+    }
+
+    /// `before` and then, after an edit, `after`, as they reach the card.
+    fn across(before: &[f32], after: &[f32], wide: usize) -> alloc::vec::Vec<f32> {
+        let mut seam = Seam::default();
+        let mut heard = alloc::vec::Vec::new();
+        for (at, sound) in [before, after].into_iter().enumerate() {
+            if at == 1 {
+                seam.changed();
+            }
+            for block in sound.chunks(64 * wide) {
+                let mut block = block.to_vec();
+                seam.pass(&mut block, wide, 48_000.0);
+                heard.extend(block);
+            }
+        }
+        heard
+    }
+
+    #[test]
+    fn an_edit_that_tears_the_sound_makes_no_click() {
+        let before = tone(220.0, 0, 64 * 13);
+        let plain = roughest(&before);
+        // Pulled out, another tone, the same one from its start, louder, upside down.
+        let flipped: alloc::vec::Vec<f32> = tone(220.0, 832, 960).iter().map(|s| -s).collect();
+        for after in [
+            alloc::vec![0.0; 960],
+            tone(330.0, 70, 960),
+            tone(220.0, 0, 960),
+            flipped,
+        ] {
+            let torn = roughest(&[&before[..], &after[..]].concat());
+            let heard = across(&before, &after, 1);
+            let mended = roughest(&heard);
+            // What is left is a bend in the wave, no step.
+            assert!(
+                torn > plain * 20.0 && mended < torn * 0.1,
+                "{torn} {mended} {plain}"
+            );
+            // Ten milliseconds later it is the new sound and nothing else.
+            assert_eq!(heard[832 + 481..], after[481..]);
+        }
+    }
+
+    #[test]
+    fn a_sound_that_goes_on_through_an_edit_is_not_touched() {
+        for hz in [55.0, 220.0, 3000.0, 11_000.0] {
+            let sound = tone(hz, 0, 64 * 20);
+            assert_eq!(across(&sound[..64 * 9], &sound[64 * 9..], 1), sound, "{hz}");
+        }
+        // Something that starts in silence starts as it is.
+        let kick = tone(60.0, 0, 640);
+        assert_eq!(across(&[0.0; 640], &kick, 1)[640..], kick);
+        // Without an edit nothing is a tear.
+        let mut seam = Seam::default();
+        let mut block = [0.0, 0.0, 0.9, 0.9, 0.0, 0.0];
+        seam.pass(&mut block, 1, 48_000.0);
+        assert_eq!(block, [0.0, 0.0, 0.9, 0.9, 0.0, 0.0]);
+    }
+
+    #[test]
+    fn a_seam_takes_other_channels_and_no_numbers() {
+        // One channel becomes two: each goes on from what both ears heard.
+        let mut seam = Seam::default();
+        let mut one = [0.5; 2048];
+        seam.pass(&mut one, 1, 48_000.0);
+        seam.changed();
+        let mut two = [0.0; 128];
+        seam.pass(&mut two, 2, 48_000.0);
+        assert!((two[0] - 0.5).abs() < 0.01 && (two[1] - 0.5).abs() < 0.01);
+        // What is not a number does not stay in it.
+        seam.pass(&mut [f32::NAN; 128], 2, 48_000.0);
+        seam.changed();
+        let mut after = [0.25; 2048];
+        seam.pass(&mut after, 2, 48_000.0);
+        assert!(after.iter().all(|s| s.is_finite()));
+        assert_eq!(after[2047], 0.25);
     }
 
     #[test]

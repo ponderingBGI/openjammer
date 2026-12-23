@@ -83,7 +83,7 @@ import {
 } from './projection';
 import { afterStrip, throughTrack } from './backstage';
 import { cardsOn, patchAfter, tidyLines, withJoints } from './joins';
-import { isOpLine, parseOp, quoteText, songOpGroups, splitRef } from './protocol';
+import { isOpLine, isSmallEdit, parseOp, quoteText, songOpGroups, splitRef } from './protocol';
 import { changedSince, describeThing, keepOnly, noteHolds, noteTaken, settle, touchedBy, unreadSince, unsettled, type GuardModel } from './coreUndoGuard';
 import {
     dropLeadLines,
@@ -158,7 +158,7 @@ interface Item {
     started?: boolean;
     /** Called once the engine has answered the item. */
     after?: (ok: boolean) => void;
-    /** Send the lines at once, so they land between the same two blocks (`CoreSession.edit`). */
+    /** Send the lines at once, so they land between the same two blocks (`CoreSession.edit`): as said, or as `isSmallEdit` has it. */
     together?: boolean;
     /** The node a refusal of it is about, when its lines cannot say: a node inside a group, whose lines name its kind, not its holder. */
     node?: string;
@@ -571,23 +571,23 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
      * where that is plain ({@link playsAtOnce}).
      */
     const addAndChoose = async (kind: string, ctx?: ActionCtx, sets?: ReadonlyMap<string, number>) => {
+        const holder = viewed();
         const wire = chosenWire(kind);
         if (wire) {
             const into = store.getState().connections.get(wire)?.targetNodeId ?? '';
             const on = await binding.insertKind(kind, wire);
             if (!on || detached) return;
             store.setState({ selectedNodeIds: new Set([on]), selectedConnectionIds: new Set() });
-            // What moved on to make room stays in sight.
-            stepBackForCards([on, into]);
+            // What moved on to make room stays in sight, unless they went elsewhere meanwhile.
+            if (viewed() === holder) stepBackForCards([on, into]);
             return;
         }
-        const holder = viewed();
         const joined = await addJoined(kind, holder, ctx, sets);
         const level = joined ? null : scope(holder);
         const size = level && nodeSize(level.model, kind);
         const place = size ? placeInSight(size, holder, ctx?.point) : ctx?.point;
         const id = joined ?? await binding.addKind(kind, place, sets);
-        if (!joined && id && size && place) stepBackFor({ ...place, ...size });
+        if (!joined && id && size && place && viewed() === holder) stepBackFor({ ...place, ...size });
         if (id && !detached) store.setState({ selectedNodeIds: new Set([id]), selectedConnectionIds: new Set() });
     };
     /** Add it with its cables in one step; null when it has none to be given. */
@@ -603,7 +603,7 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
         }, `Add ${kind}`, { holder });
         if (!planned || !answer.ok) return null;
         bring(kind);
-        if (planned.room) stepBackFor(planned.room);
+        if (planned.room && viewed() === holder) stepBackFor(planned.room);
         return holder ? `${holder}/${planned.added[0]}` : planned.added[0]!;
     };
 
@@ -786,7 +786,7 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
                 const result: CoreEditResult = item.each
                     ? await editEach(item, asked, item.each)
                     : asked.length
-                      ? await session.edit(asked, (line, undo) => taken(item, line, undo), { together: item.together })
+                      ? await session.edit(asked, (line, undo) => taken(item, line, undo), { together: item.together ?? isSmallEdit(asked) })
                       : item.nowhere?.()
                         ? { ok: false, undo: [], reasons: [item.nowhere()!] }
                         : { ok: true, undo: [], reasons: [] };

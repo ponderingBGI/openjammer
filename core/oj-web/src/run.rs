@@ -214,6 +214,8 @@ pub struct Stage {
     heard: Vec<f32>,
     /// The same as it reaches the speakers, see [`Stage::card`].
     card: Vec<f32>,
+    /// Where the sound of the program before an edit goes over into the new one's.
+    seam: oj_core::level::Seam,
     /// The fader and the meter of each `audio.out` node.
     outlets: BTreeMap<String, oj_core::level::Outlet>,
     /// Lines for the page, in the words of a service: `print` and `failed`.
@@ -677,6 +679,7 @@ impl Stage {
         self.stock(&mut engine, &split);
         match self.going.take() {
             Some(mut going) => {
+                self.seam.changed();
                 let fresh = going.beat.swap(going.engine.program(), engine.program());
                 engine.carry(&going.engine);
                 self.left.give(&mut engine);
@@ -1382,12 +1385,17 @@ impl Stage {
         &self.heard
     }
 
-    /// [`Stage::heard`] as the speakers take it: held to full scale by the
-    /// soft ceiling of `oj serve`. A render writes what was heard.
+    /// [`Stage::heard`] as the speakers take it, asked for once a block: an
+    /// edit does not tear it, and the soft ceiling of `oj serve` holds it to
+    /// full scale. A render writes what was heard.
     pub fn card(&mut self) -> &[f32] {
         self.card.clear();
-        self.card
-            .extend(self.heard.iter().map(|s| oj_core::level::clip(*s)));
+        self.card.extend_from_slice(&self.heard);
+        let wide = self.going.as_ref().map_or(1, |going| going.channels);
+        (self.seam).pass(&mut self.card, wide, self.sample_rate as f32);
+        for sample in &mut self.card {
+            *sample = oj_core::level::clip(*sample);
+        }
         &self.card
     }
 

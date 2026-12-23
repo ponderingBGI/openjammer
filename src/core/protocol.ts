@@ -206,6 +206,20 @@ export const SONG_OPS_BYTES = 512 * 1024;
  */
 export const EDIT_LINES_AHEAD = 4;
 
+/**
+ * An edit of at most this many lines is asked for all at once, so that the
+ * engine plays no block in the middle of it: from the line that pulls a cable
+ * to the one that plugs the next, the sound was gone for up to 20 ms. A longer
+ * one makes many nodes, and takes its time.
+ */
+const EDIT_LINES_TOGETHER = 64;
+
+/** What `isSmallEdit` leaves to be asked for line by line: the page reads what a group is now between two of them. */
+const CHANGES_GROUPS = /^(group|ungroup|inside) /;
+
+/** Whether an edit is asked for all at once. */
+export const isSmallEdit = (lines: readonly string[]) => lines.length <= EDIT_LINES_TOGETHER && !lines.some((line) => CHANGES_GROUPS.test(line));
+
 /** How many bytes `text` takes in UTF-8. */
 function utf8Length(text: string): number {
     let bytes = 0;
