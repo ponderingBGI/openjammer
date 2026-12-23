@@ -1,6 +1,6 @@
 # oj-hosting: the plugin host
 
-Scans for plugins, loads them and runs them: CLAP, VST3, and AU on macOS. `oj-plughost` (beside it in `core/`) runs it in a process of its own for the engine. What that means for a patch: [core/README.md, "Plugins"](../README.md#plugins). It is never compiled to WebAssembly, and it holds all of Openjammer's C++.
+Scans for plugins, loads them and runs them: CLAP, VST3, and AU on macOS. `oj-plughost` (beside it in `core/`) runs it in a process of its own for the engine. What that means for a patch: [core/docs/plugins.md, "Plugins"](../docs/plugins.md). It is never compiled to WebAssembly, and it holds all of Openjammer's C++.
 
 ## Builds
 

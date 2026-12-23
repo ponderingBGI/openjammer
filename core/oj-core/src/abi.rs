@@ -82,6 +82,16 @@ fn number(bytes: &[u8]) -> f32 {
     }
 }
 
+/// What was found when the outputs of a run were read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Read {
+    /// An output was left out because it did not fit after all.
+    pub outside: bool,
+    /// A channel of sound had no number in it at all. A filter or an echo
+    /// that took one bad number into its state sounds like this for ever.
+    pub lost: bool,
+}
+
 /// Where the ports of one kind lie in its module's memory.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Layout {
@@ -341,8 +351,7 @@ impl Layout {
     }
 
     /// Publish what a run wrote, each number checked before anything else
-    /// sees it. Call it only when [`Layout::fits`]. Returns whether an
-    /// output was left out because it did not fit after all.
+    /// sees it. Call it only when [`Layout::fits`].
     pub fn read_outputs<'a>(
         &self,
         step: &Step,
@@ -351,8 +360,9 @@ impl Layout {
         base: usize,
         fresh: bool,
         bytes: &dyn Fn(usize, usize) -> Option<&'a [u8]>,
-    ) -> bool {
+    ) -> Read {
         let mut outside = false;
+        let mut lost = false;
         let first_out = step.ins.len();
         for (port, slot) in step.outs.iter().enumerate() {
             let at = self.ports[first_out + port] - base;
@@ -360,13 +370,17 @@ impl Layout {
                 Slot::Stream(_) => {
                     let frames = io.frames;
                     for channel in 0..step.channels[port] as usize {
+                        let mut numbers = frames == 0;
                         for (sample, bytes) in io
                             .channel_out(step, port, channel)
                             .iter_mut()
                             .zip(data[at + channel * frames * 4..].as_chunks::<4>().0)
                         {
-                            *sample = number(bytes);
+                            let made = f32::from_le_bytes(*bytes);
+                            numbers |= made.is_finite();
+                            *sample = if made.is_finite() { made } else { 0.0 };
                         }
+                        lost |= !numbers;
                     }
                 }
                 Slot::Value(_) => io.set_value(*slot, number(&data[at..at + 4])),
@@ -433,7 +447,7 @@ impl Layout {
                 }
             }
         }
-        outside
+        Read { outside, lost }
     }
 }
 

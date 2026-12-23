@@ -1,0 +1,266 @@
+//! A set is not ended by the computer going to sleep, by its screen locking,
+//! or by a window closed by accident.
+//!
+//! The page says when something plays ([`core_playing`], every few seconds
+//! while it does). From then on the screen stays on and unlocked until
+//! nothing has played for [`AWAKE_FOR`]: a break between two songs is part of
+//! the set. While it plays, closing the lid does nothing on Linux, and a first
+//! close of the window is taken for an accident ([`Awake::holds_close`]).
+
+use std::sync::mpsc::{self, RecvTimeoutError, Sender};
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+
+/// How long the screen stays on after the last sound.
+const AWAKE_FOR: Duration = Duration::from_secs(30 * 60);
+/// How long after the page last said so something counts as playing: it says
+/// so every few seconds.
+const PLAYING_FOR: Duration = Duration::from_secs(12);
+/// A second close within this long is meant.
+const MEANT_WITHIN: Duration = Duration::from_secs(5);
+
+/// Event: the first close while something plays was held back.
+pub const CLOSE_HELD: &str = "close-held";
+
+/// What keeps the computer from sleeping and its window open.
+pub struct Awake {
+    keeper: Mutex<Option<Sender<()>>>,
+    times: Mutex<Times>,
+}
+
+#[derive(Default)]
+struct Times {
+    played: Option<Instant>,
+    held: Option<Instant>,
+}
+
+impl Times {
+    fn holds_close(&mut self, now: Instant) -> bool {
+        let within = |at: Option<Instant>, long| at.is_some_and(|at| now.duration_since(at) < long);
+        if !within(self.played, PLAYING_FOR) || within(self.held, MEANT_WITHIN) {
+            return false;
+        }
+        self.held = Some(now);
+        true
+    }
+}
+
+impl Default for Awake {
+    fn default() -> Awake {
+        let (tell, told) = mpsc::channel();
+        // A thread of its own: asking the system can take a while, and on
+        // Windows what is asked holds for the thread that asked.
+        let started = std::thread::Builder::new()
+            .name("oj-awake".into())
+            .spawn(move || keep(&told));
+        Awake {
+            keeper: Mutex::new(started.ok().map(|_| tell)),
+            times: Mutex::default(),
+        }
+    }
+}
+
+impl Awake {
+    /// Something plays now.
+    fn playing(&self) {
+        let mut times = self.times.lock().unwrap_or_else(|e| e.into_inner());
+        times.played = Some(Instant::now());
+        drop(times);
+        let keeper = self.keeper.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(keeper) = &*keeper {
+            let _ = keeper.send(());
+        }
+    }
+
+    /// Whether to keep the window open though it was asked to close:
+    /// something plays, and it was not asked twice.
+    pub fn holds_close(&self) -> bool {
+        let mut times = self.times.lock().unwrap_or_else(|e| e.into_inner());
+        times.holds_close(Instant::now())
+    }
+}
+
+/// Something plays, is recorded or rolls: the page says so every few seconds
+/// while it does.
+#[tauri::command]
+pub fn core_playing(awake: tauri::State<'_, Awake>) {
+    awake.playing();
+}
+
+/// Hold the screen and the lid from the first word on, and let each go once
+/// nothing was said for long enough.
+fn keep(told: &mpsc::Receiver<()>) {
+    let (mut screen, mut lid) = (None, None);
+    loop {
+        let quiet = match (&lid, &screen) {
+            (Some(_), _) => PLAYING_FOR,
+            (None, Some(_)) => AWAKE_FOR,
+            (None, None) => Duration::MAX,
+        };
+        let heard = match quiet {
+            Duration::MAX => told.recv().map_err(|_| RecvTimeoutError::Disconnected),
+            quiet => told.recv_timeout(quiet),
+        };
+        match heard {
+            Ok(()) => {
+                screen = screen.or_else(|| logged(system::hold_screen()));
+                lid = lid.or_else(|| logged(system::hold_lid()));
+                // One that could not be held is not asked for again and again.
+                screen = screen.or(Some(None));
+                lid = lid.or(Some(None));
+            }
+            Err(RecvTimeoutError::Timeout) if lid.is_some() => lid = None,
+            Err(RecvTimeoutError::Timeout) => screen = None,
+            Err(RecvTimeoutError::Disconnected) => return,
+        }
+    }
+}
+
+/// What is held, or nothing with a line in the log.
+fn logged<T>(held: Result<T, String>) -> Option<Option<T>> {
+    match held {
+        Ok(held) => Some(Some(held)),
+        Err(e) => {
+            tracing::warn!(target: "awake", "the computer may go to sleep in a set: {e}");
+            None
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
+mod system {
+    use zbus::blocking::Connection;
+    use zbus::zvariant::OwnedFd;
+
+    const WHY: &str = "Something plays";
+
+    /// The desktop's own way, which it forgets when the connection closes,
+    /// and the system's, which it forgets when the descriptor does. Desktops
+    /// listen to one or the other.
+    pub struct Held {
+        _desktop: Option<Connection>,
+        _system: Option<OwnedFd>,
+    }
+
+    pub fn hold_screen() -> Result<Held, String> {
+        let desktop = desktop();
+        let system = inhibit("idle");
+        match (desktop, system) {
+            (Err(a), Err(b)) => Err(format!("{a}; {b}")),
+            (desktop, system) => Ok(Held {
+                _desktop: desktop.ok(),
+                _system: system.ok(),
+            }),
+        }
+    }
+
+    pub fn hold_lid() -> Result<OwnedFd, String> {
+        inhibit("handle-lid-switch")
+    }
+
+    fn desktop() -> Result<Connection, String> {
+        let said = |e: zbus::Error| e.to_string();
+        let bus = Connection::session().map_err(said)?;
+        bus.call_method(
+            Some("org.freedesktop.ScreenSaver"),
+            "/org/freedesktop/ScreenSaver",
+            Some("org.freedesktop.ScreenSaver"),
+            "Inhibit",
+            &("OpenJammer", WHY),
+        )
+        .map_err(said)?;
+        Ok(bus)
+    }
+
+    fn inhibit(what: &str) -> Result<OwnedFd, String> {
+        let said = |e: zbus::Error| e.to_string();
+        Connection::system()
+            .and_then(|bus| {
+                bus.call_method(
+                    Some("org.freedesktop.login1"),
+                    "/org/freedesktop/login1",
+                    Some("org.freedesktop.login1.Manager"),
+                    "Inhibit",
+                    &(what, "OpenJammer", WHY, "block"),
+                )
+            })
+            .and_then(|answer| answer.body().deserialize::<OwnedFd>())
+            .map_err(said)
+    }
+}
+
+#[cfg(target_os = "macos")]
+mod system {
+    /// `caffeinate` runs until it is ended, or the app does.
+    pub struct Held(std::process::Child);
+
+    impl Drop for Held {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+
+    pub fn hold_screen() -> Result<Held, String> {
+        std::process::Command::new("/usr/bin/caffeinate")
+            .args(["-d", "-i", "-w", &std::process::id().to_string()])
+            .spawn()
+            .map(Held)
+            .map_err(|e| e.to_string())
+    }
+
+    /// A Mac sleeps when its lid is closed, whatever an app says.
+    pub fn hold_lid() -> Result<(), String> {
+        Ok(())
+    }
+}
+
+#[cfg(windows)]
+mod system {
+    use windows_sys::Win32::System::Power::{
+        SetThreadExecutionState, ES_CONTINUOUS, ES_DISPLAY_REQUIRED, ES_SYSTEM_REQUIRED,
+    };
+
+    /// Holds for the thread that asked.
+    pub struct Held;
+
+    impl Drop for Held {
+        fn drop(&mut self) {
+            // SAFETY: it takes flags and no pointer.
+            unsafe { SetThreadExecutionState(ES_CONTINUOUS) };
+        }
+    }
+
+    pub fn hold_screen() -> Result<Held, String> {
+        let flags = ES_CONTINUOUS | ES_DISPLAY_REQUIRED | ES_SYSTEM_REQUIRED;
+        // SAFETY: it takes flags and no pointer.
+        match unsafe { SetThreadExecutionState(flags) } {
+            0 => Err("Windows refused it".into()),
+            _ => Ok(Held),
+        }
+    }
+
+    /// What closing the lid does is the person's setting on Windows.
+    pub fn hold_lid() -> Result<(), String> {
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_the_first_close_while_something_plays_is_held_back() {
+        let start = Instant::now();
+        let at = |s| start + Duration::from_secs(s);
+        let mut times = Times::default();
+        assert!(!times.holds_close(at(0)), "nothing played");
+        times.played = Some(at(10));
+        assert!(times.holds_close(at(12)));
+        assert!(!times.holds_close(at(14)), "asked twice");
+        times.played = Some(at(30));
+        assert!(times.holds_close(at(31)), "another accident");
+        assert!(!times.holds_close(at(60)), "it is quiet again");
+    }
+}

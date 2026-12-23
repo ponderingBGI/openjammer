@@ -2,7 +2,7 @@
 
 A Tauri window around the interface in `src/`. The sound comes from the engine in `core/`: the app starts `oj serve` in a process of its own and hands the page its address. No sound and no edit of a patch passes through the app.
 
-How it finds and runs the engine, what it serves and what happens when it crashes: [core/README.md, "In the desktop app"](../core/README.md#in-the-desktop-app).
+How it finds and runs the engine, what it serves and what happens when it crashes: [core/docs/canvas.md, "In the desktop app"](../core/docs/canvas.md#in-the-desktop-app).
 
 ## Files
 

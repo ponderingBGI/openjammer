@@ -5670,3 +5670,75 @@ fn a_node_that_fails_in_a_served_patch_is_started_again() {
     }
     runs(before);
 }
+
+#[test]
+fn a_node_whose_sound_breaks_for_good_is_started_again() {
+    let scratch = Scratch::new("breaks");
+    // An echo of its own that keeps what it is given: one bad number stays.
+    scratch.kind(
+        "test.echo",
+        "kind test.echo\nin audio stream\nin bad value default=0\nout audio stream\nout broken value\n",
+        "pub struct State { last: f32 }\n\
+         pub fn process(s: &mut State, p: &Ports) {\n    \
+             if p.value(IN_BAD) == 1.0 { s.last = f32::NAN; }\n    \
+             for (out, x) in p.output(OUT_AUDIO).iter_mut().zip(p.input(IN_AUDIO)) {\n        \
+                 s.last = x + s.last * 0.5;\n        *out = s.last;\n    }\n    \
+             p.set(OUT_BROKEN, s.last.is_nan() as u32 as f32);\n}\n",
+    );
+    let patch = scratch.write(
+        "echo.oj",
+        "node osc audio.sine\nnode echo test.echo\nnode out audio.out\n\
+         wire osc.audio -> echo.audio\nwire echo.audio -> out.audio\n",
+    );
+    let _serving = Serving::start(&patch, &[]);
+    watched(&patch, "echo.broken");
+    let ran = oj(&["tell", &patch, "set echo.bad 1", "--listen", "0.3"]);
+    let why = "node 'echo' is started again: its sound broke";
+    assert!(ran.out.contains(why), "{}", ran.out);
+    oj(&["tell", &patch, "set echo.bad 0"]);
+    let until = Instant::now() + Duration::from_secs(20);
+    while watched(&patch, "echo.broken") != 0.0 {
+        assert!(Instant::now() < until, "it stays broken");
+    }
+}
+
+/// On a disk of its own that is full, in a namespace of its own: where the
+/// system gives none, there is nothing to test with.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_full_disk_refuses_no_edit_and_what_was_changed_is_saved_later() {
+    let script = r#"
+        set -e
+        mount -t tmpfs -o size=256k tmpfs "$DIR" || exit 77
+        cd "$DIR"
+        echo 'node osc audio.sine freq=220' > p.oj
+        "$OJ" serve p.oj > /dev/null 2>&1 &
+        for _ in $(seq 100); do [ -S p.oj.sock ] && break; sleep 0.1; done
+        dd if=/dev/zero of=junk bs=1k 2> /dev/null || true
+        "$OJ" tell p.oj 'set osc.freq 330'
+        grep -q 330 p.oj && exit 3
+        "$OJ" tell p.oj 'set osc.level 0.5'
+        rm junk
+        for _ in $(seq 100); do grep -q 330 p.oj && break; sleep 0.1; done
+        cat p.oj
+        "$OJ" tell p.oj stop
+    "#;
+    let scratch = Scratch::new("full");
+    let ran = Command::new("unshare")
+        .args(["-rm", "sh", "-c", script])
+        .env("DIR", &scratch.0)
+        .env("OJ", env!("CARGO_BIN_EXE_oj"))
+        .output();
+    let Ok(ran) = ran else { return };
+    let out = String::from_utf8_lossy(&ran.stdout);
+    let err = String::from_utf8_lossy(&ran.stderr);
+    if ran.status.code() == Some(77) || err.contains("unshare") {
+        eprintln!("not tested here: {err}");
+        return;
+    }
+    assert!(ran.status.success(), "{out}{err}");
+    assert_eq!(out.matches("problem The disk is full").count(), 1, "{out}");
+    assert!(out.contains("op set osc.level 0.5"), "{out}");
+    let saved = "node osc audio.sine freq=220\nset osc.freq 330\nset osc.level 0.5\n";
+    assert!(out.contains(saved), "{out}");
+}

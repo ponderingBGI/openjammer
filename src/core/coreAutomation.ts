@@ -4,7 +4,7 @@
  *
  * The song holds a lane as `automation track="<track>" target="<target>"
  * state="Off" interp="Linear" points="<tick>:<value> ..."`, and the engine
- * plays it (`core/README.md`, "Automation"). A lane's target is a number value
+ * plays it (`core/docs/timeline.md`, "Automation"). A lane's target is a number value
  * input of the patch, `node.port`, or its track's `gain` (in dB, as the old
  * app's lanes were) or `pan`.
  *

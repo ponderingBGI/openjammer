@@ -248,6 +248,10 @@ impl Instance {
 /// main thread.
 type Did = (u32, Vec<ParamGesture>);
 
+/// How many frames a plugin's sound may be broken before it is given up: a
+/// tenth of a second at 48 kHz.
+const LOST_AFTER: usize = 4800;
+
 /// Run blocks of one instance as the engine posts them, until told to stop.
 /// The gestures the plugin makes go to the main thread, which tells the
 /// engine.
@@ -269,6 +273,8 @@ fn run(
     // A new region starts at block 0: the engine may post the first block
     // before this thread looks.
     let mut last = 0;
+    // For how many frames each block had something in it that is no number.
+    let mut lost = 0;
     while !stop.load(Ordering::Relaxed) {
         let Some(seq) = region.wait_request(last, Duration::from_millis(100)) else {
             continue;
@@ -331,6 +337,15 @@ fn run(
                 *slot = &mut buffer[..frames];
             }
             plugin.process(&in_refs[..n_ins], &mut out_refs[..n_outs], frames);
+        }
+        // A filter or an echo that took one such number in gives nothing else
+        // for ever: the engine starts the plugin again.
+        lost = match plugin.take_output_fault() {
+            true => lost + frames,
+            false => 0,
+        };
+        if lost > LOST_AFTER {
+            region.set_status(oj_wire::LOST);
         }
         plugin.drain_param_gestures(&mut gestures);
         // Before the plugin is let go of: whoever holds it next knows that
