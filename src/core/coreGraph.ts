@@ -61,6 +61,7 @@ import { attachCorePresence, pageLink } from './corePresence';
 import { attachCoreRemote } from './coreRemote';
 import { goesOnAWire, kindActions } from './kindActions';
 import { attachKeyboardInHand, handedOn } from './keyboardInHand';
+import { closedLines } from './passes';
 import { firstSets, playsAtOnce } from './playsAtOnce';
 import { instrumentActions } from './kindWords';
 import { corePortName } from './nodeKeys';
@@ -1221,7 +1222,7 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
             lines.push(...dropLeadLines(model(), session.insides, kind, (side, port, lead) =>
                 gone.has(splitRef(lead)[0]) || leads.some((l) => l.side === side && l.port === port && (side === 'out' || l.lead === lead))));
         }
-        return [...lines, ...scopedLines(level.kind, keepPlaces(level, handedOn(level.model, deleteLines(level.model, nodes, wires))))];
+        return [...lines, ...scopedLines(level.kind, keepPlaces(level, handedOn(level.model, [...deleteLines(level.model, nodes, wires), ...closedLines(level.model, new Set(nodes), new Set(wires))])))];
     };
 
     /** Store ids grouped by the holder they are inside. */

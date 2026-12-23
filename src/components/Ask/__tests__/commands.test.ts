@@ -6,7 +6,10 @@ import { _resetForTests, register, registerAll } from '../../../store/commandReg
 import { usePaletteLearningStore } from '../../../store/paletteLearningStore';
 import { PASTE } from '../../Canvas/canvasVerbs';
 import { projectCommands } from '../useCommandSources';
-import { songCommands } from '../songCommands';
+import { songCommands, trackCommands } from '../songCommands';
+import { SONG } from '../../PianoRoll/__tests__/inside';
+import { useArrangementStore } from '../../../store/arrangementStore';
+import { useEditingContextStore } from '../../../store/editingContextStore';
 import { commandNamed, firstCommands, fittingCommands, pickCommand } from '../commands';
 
 const run = vi.fn();
@@ -17,6 +20,8 @@ beforeEach(() => {
     _resetForTests();
     usePaletteLearningStore.getState().resetAll();
     run.mockClear();
+    useArrangementStore.setState(useArrangementStore.getInitialState(), true);
+    useEditingContextStore.setState(useEditingContextStore.getInitialState(), true);
     add('reverb', 'Add Reverb', { keywords: ['room'] });
     add('recorder', 'Add Recorder');
     add('undo', 'Undo');
@@ -81,6 +86,67 @@ describe('the commands that fit', () => {
         // No tempo there is, and an ask.
         expect(commandNamed('tempo 900', ctx)).toBeUndefined();
         expect(fitting('90 bpm house beat')).toEqual([]);
+    });
+
+    it('set the meter, whichever it is', () => {
+        registerAll(songCommands());
+        useArrangementStore.getState().setArrangement(structuredClone(SONG));
+        const ctx = buildPaletteCtx();
+        expect(fitting('time signature').map(([title]) => title)).toEqual(['4/4 time', '3/4 time', '6/8 time', '5/4 time', '7/8 time']);
+        for (const [words, meter] of [['Waltz', [3, 4]], ['11/8.', [11, 8]], ['time signature 6/8', [6, 8]]] as const) {
+            commandNamed(words, ctx)!.run(ctx);
+            expect(useArrangementStore.getState().arrangement!.timeSignature).toEqual(meter);
+        }
+        expect(commandNamed('0/4', ctx)).toBeUndefined();
+    });
+
+    it('silence a track, or play it alone, by its name', () => {
+        const tracks = () => useArrangementStore.getState().arrangement!.tracks;
+        useArrangementStore.getState().setArrangement(structuredClone(SONG));
+        registerAll(trackCommands(tracks()));
+        const ctx = buildPaletteCtx();
+        expect(fitting('mute')).toEqual([['Mute Bass', true], ['Mute Drums', true]]);
+        commandNamed('Mute drums.', ctx)!.run(ctx);
+        commandNamed('Solo bass', ctx)!.run(ctx);
+        expect(tracks().map(({ mute, solo }) => [mute, solo])).toEqual([[undefined, true], [true, undefined]]);
+        registerAll(trackCommands(tracks()));
+        commandNamed('unmute drums', ctx)!.run(ctx);
+        expect(tracks()[1]!.mute).toBeUndefined();
+    });
+
+    it('do to the chosen clips or notes what their tools do', () => {
+        registerAll(songCommands());
+        useArrangementStore.getState().setArrangement(structuredClone(SONG));
+        const { setSelection } = useEditingContextStore.getState();
+        const line = () => useArrangementStore.getState().arrangement!.sources!.line as { notes: Array<{ tick: number }> };
+        expect(fitting('quantize')).toEqual([]);
+        line().notes[1]!.tick = 1930;
+        // Both clips play these notes: they are moved once.
+        setSelection('arrangement', { clipIds: ['line-1', 'line-2'] });
+        expect(fitting('delete')).toEqual([['Remove clip', true]]);
+        fittingCommands('quantize', buildPaletteCtx())[0]!.action.run(buildPaletteCtx());
+        expect(line().notes.map(({ tick }) => tick)).toEqual([0, 1920, 3840]);
+        setSelection('arrangement', { noteIds: ['c'] });
+        expect(fitting('duplicate')).toEqual([['Duplicate notes', true]]);
+    });
+
+    it('are meant with the words that only point at something, too, once the rest is a whole name', () => {
+        registerAll(trackCommands([{ ref: 'd', id: 'd', name: 'Drums', clips: [] }]));
+        const ctx = buildPaletteCtx();
+        expect(fitting('mute the drums')).toEqual([['Mute Drums', true]]);
+        expect(commandNamed('Undo that, please.', ctx)?.title).toBe('Undo');
+        expect(fitting('reverb it')).toEqual([['Add Reverb', true]]);
+        // An ask that begins like a command stays an ask.
+        expect(fitting('rec it')).toEqual([['Add Recorder', false]]);
+        expect(fitting('the')).toEqual([]);
+        // A name that has such a word in it is found by it.
+        add('mine', 'My synth');
+        expect(fitting('my synth')).toEqual([['My synth', true]]);
+    });
+
+    it('are found with a hyphen or without', () => {
+        add('drums', 'Add Drums', { aka: ['hi hat'] });
+        expect(fitting('Hi-hat')).toEqual([['Add Drums', true]]);
     });
 
     it('are not named by an add-on that would be taken out', () => {
