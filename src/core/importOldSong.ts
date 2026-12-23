@@ -955,6 +955,7 @@ function mapLane(lane: AutomationLane, ctx: SongContext, own?: SongNewNode): Map
     if (ctx.kinds.get(node.kind)?.patch) return `${node.id} is a group, and a lane cannot move an input of a group yet`;
     const port = spec.type === 'effect'
         ? Object.values(OLD_EFFECTS).find((effect) => effect.kind === node.kind)?.ports[decl.name]
+        : node.kind === 'audio.gain' && decl.name === 'factor' ? 'gain'
         : FACE_TABLE.find((item) => item.kind === node.kind && item.type === spec.type)?.bind.find((item) => !item.boolean && item.path[item.path.length - 1] === decl.name)?.port;
     const input: KindPort | undefined = port ? ctx.kinds.get(node.kind)?.in.find((p) => p.name === port && p.flow === 'value' && p.type === 'number') : undefined;
     if (!input) return `${node.id} (${node.kind}) has no input that is the old ${decl.name} in the same units, so the lane is not put on another`;

@@ -295,8 +295,8 @@ describe('projecting a patch onto the graph store', () => {
         expect(unknown.connections.get('out.audio')!.sourcePortId).not.toBe('audio');
     });
 
-    it('binds an existing face to the kind: the multiplier reads the gain', () => {
-        const slice = projectGraph(model(['node g audio.gain gain=0.8']), emptyOverlay());
+    it('binds an existing face to the kind: the multiplier reads its number', () => {
+        const slice = projectGraph(model(['node g ctl.multiply b=0.8']), emptyOverlay());
         const g = slice.nodes.get('g')!;
         expect(g.type).toBe('multiplier');
         expect(g.data).toMatchObject({ factor: 0.8 });
@@ -423,9 +423,9 @@ describe('intents become ops', () => {
     });
 
     it('sets what a face turns, clamped to the input, and keeps the face fields with no input on screen', () => {
-        const m = model(['node f audio.gain', 'node o audio.out', 'node g audio.saw']);
+        const m = model(['node f ctl.multiply', 'node o audio.out', 'node g audio.saw']);
         const overlay = emptyOverlay();
-        expect(dataLines(m, overlay, 'f', { factor: 0.5 })).toEqual({ lines: ['set f.gain 0.5'], ui: {} });
+        expect(dataLines(m, overlay, 'f', { factor: 0.5 })).toEqual({ lines: ['set f.b 0.5'], ui: {} });
         expect(dataLines(m, overlay, 'o', { volume: 0.4 })).toEqual({ lines: ['set o.volume 0.4'], ui: {} });
         expect(dataLines(m, overlay, 'o', { isMuted: true, deviceId: 'usb' })).toEqual({ lines: ['set o.mute 1'], ui: { deviceId: 'usb' } });
         expect(dataLines(m, overlay, 'g', { freq: 50000, touchedParams: [0] })).toEqual({ lines: ['set g.freq 20000'], ui: { touchedParams: [0] } });

@@ -16,9 +16,9 @@ const model: CoreModel = {
     kinds: KINDS,
     patch: docFromLines([
         'node lfo ctl.lfo rate=0.5',
-        'node g audio.gain',
+        'node g ctl.multiply',
         'node p audio.pan',
-        'wire lfo.value -> g.gain',
+        'wire lfo.value -> g.b',
         'wire lfo.value -> p.pan',
     ]),
     layout: docFromLines([]),
