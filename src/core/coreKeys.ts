@@ -305,12 +305,13 @@ export function doorsNow(selected: ReadonlySet<string>, kindOf: (id: string) => 
 
 /**
  * Whether a key is someone else's: typed into a field, or meant for a
- * chooser that has focus (a device list's typeahead, a menu's rows).
+ * chooser that has focus (a device list's typeahead, a menu's rows). The ring
+ * of a card takes arrows only: the other hand plays on.
  */
 function typing(event: KeyboardEvent): boolean {
     const element = event.target as HTMLElement | null;
     if (!element || typeof element.closest !== 'function') return false;
-    return Boolean(element.closest('input, textarea, select, [contenteditable=""], [contenteditable="true"], [role="dialog"], [role="combobox"], [role="listbox"], [role="menu"]'));
+    return Boolean(element.closest('input, textarea, select, [contenteditable=""], [contenteditable="true"], [role="dialog"], [role="combobox"], [role="listbox"], [role="menu"]:not(.card-ring)'));
 }
 
 /** Enter, Space and Esc answer a dropped file that has the focus (`AddonAsks`); the letters still play. */

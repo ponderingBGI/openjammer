@@ -140,11 +140,11 @@ describe('the field overlay pane is one clipped window onto the field', () => {
             useEditingContextStore.getState().setSnapIndicatorTick(1920);
             useEditingContextStore.getState().setClipDragPreview({ clipId, sourceTrackId: trackId, hoveredTrackId: '', x: 40, y: 300, width: 180, height: 64, copy: false, tick: 960, originTick: 1920, locked: false });
         });
-        // A marquee needs a real drag; everything else is document state.
+        // A marquee needs a real drag, and between two lines of the grid it lights the one it lands on.
         const lane = container.querySelector<HTMLElement>('.arrangement-lane')!;
         lane.getBoundingClientRect = () => ({ x: 200, y: 200, left: 200, top: 200, right: 1280, bottom: 272, width: 1080, height: 72, toJSON: () => ({}) });
         fireEvent.pointerDown(lane, { button: 0, pointerId: 91, clientX: 400, clientY: 230 });
-        fireEvent.pointerMove(window, { pointerId: 91, clientX: 520, clientY: 260 });
+        fireEvent.pointerMove(window, { pointerId: 91, clientX: 524, clientY: 260 });
 
         for (const selector of [
             '.arrangement-playhead',
@@ -160,7 +160,7 @@ describe('the field overlay pane is one clipped window onto the field', () => {
             expect(pane.contains(element!), `${selector} must live inside the clipped pane`).toBe(true);
             expect(scroll.contains(element!), `${selector} must not be back inside the scroller`).toBe(false);
         }
-        fireEvent.pointerUp(window, { pointerId: 91, clientX: 520, clientY: 260 });
+        fireEvent.pointerUp(window, { pointerId: 91, clientX: 524, clientY: 260 });
     });
 
     it('counter-translates by the live scroll, so a scrolled playhead lands OUTSIDE the pane rather than on the headers', () => {

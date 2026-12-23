@@ -25,9 +25,9 @@ describe('editingContextStore zoom', () => {
 });
 
 describe('timeline magnetic snap', () => {
-    it('uses 12px grid and 18px anchor radii, with anchors winning ties', () => {
+    it('takes the grid from anywhere and an anchor from 18 px, with anchors winning ties', () => {
         expect(snapTimeline({ rawTick: 100, anchorTicks: [88], pxPerTick: 1, gridUnitTicks: 224, relativeOffsetTick: 112, mode: 'magnetic' })).toMatchObject({ tick: 88, target: 'anchor', indicatorTick: 88 });
-        expect(snapTimeline({ rawTick: 113, anchorTicks: [], pxPerTick: 2, gridUnitTicks: 20, mode: 'magnetic' }).tick).toBe(113);
+        expect(snapTimeline({ rawTick: 113, anchorTicks: [], pxPerTick: 2, gridUnitTicks: 20, mode: 'magnetic' }).tick).toBe(120);
         expect(snapTimeline({ rawTick: 100, anchorTicks: [118], pxPerTick: 1, gridUnitTicks: null, mode: 'magnetic' }).tick).toBe(118);
     });
 

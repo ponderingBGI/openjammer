@@ -68,6 +68,29 @@ cable until one of them is open.
 - Opening a clip's piano roll raises the dock and closing it gives the height back.
 - Reduced motion: it arrives at once.
 
+## The hand on the canvas
+
+`src/components/Canvas/CardRing.tsx`, `cardTools.tsx`, `ringAim.ts`, `canvasVerbs.ts`. There is
+no right-click menu.
+
+- **On a card, the right button opens a ring around the hand.** Hold and flick: the tool that
+  lies that way is done as the button comes up. Press and let go: the ring stays, and any press
+  in a tool's direction does it. It lies on the canvas then and goes where that goes, and the
+  computer's keys keep playing.
+- **A way never changes.** Up asks about the card, right makes another, down removes it, left
+  pulls its cables out. What only some cards have lies between those: its inside or a plugin's
+  window up and to the right, grouping up and to the left, learning a control down and to the
+  right. A tool that would do nothing is not there; the others do not move.
+- **Only the direction counts**, so a flick can be learnt and done unseen.
+- **The card shows it first**: it pales before it is removed, and the second one lies where it
+  will be.
+- **A hand that goes on past the ring moves the canvas**, as it does from the paper.
+- **The menu key** opens it on the chosen card; the arrows go to the tool that lies that way.
+- **On the paper, the right button asks there**: the field opens under the hand with all that can
+  be added, what was copied first.
+- The same verbs are found by name in that field, and by voice.
+- Reduced motion: the ring is there at once.
+
 ## The top corners
 
 `src/components/Shell/Topbar.tsx`. No band; the canvas runs underneath and takes the pointer

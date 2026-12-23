@@ -858,8 +858,12 @@ the rope but not the wave, so a cable stays easy to grab while it plays.
   Mono 600, `--tracking-micro`, uppercase, `--text-muted`) — they name a group rather than
   carrying information, so they change FACE to stay quieter than the 14px items above them
   instead of dropping below the 13px sans floor, which §3 forbids; separators are a
-  1px `--border-subtle` line inset 8px. There is **one** menu vocabulary — the canvas
-  context menu, the File/Edit/View menus and every dropdown are this component.
+  1px `--border-subtle` line inset 8px. There is **one** menu vocabulary — the
+  File/Edit/View menus and every dropdown are this component. The canvas has no menu.
+- **Ring** (`.card-ring`, `src/components/Canvas/CardRing.tsx`) — what can be done to a card,
+  around the hand. A 46px band of `--text-primary` with its glyphs in `--bg-node`: the one thing
+  on the canvas that is ink and not paper, so it stands off any card it lies on. An accent bead
+  rolls to the tool that is meant.
 - **Modal** (`.oj-modal`) — `--overlay-scrim` with a guarded 14px backdrop blur, an
   `--radius-xl` (20px) overlay card, and a 14px spring rise. Reduced motion *or* reduced
   transparency removes both the blur and the animation.

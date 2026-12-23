@@ -96,6 +96,19 @@ describe('the keys of the computer', () => {
         expect(sent).toEqual(['note keys on 48 0.8', 'note keys off 48']);
     });
 
+    it('plays on while the other hand has a card’s ring open', () => {
+        const sent: string[] = [];
+        off = installCoreKeys(fakeSession(sent), () => 'keys', () => () => undefined);
+        const ring = document.createElement('div');
+        ring.setAttribute('role', 'menu');
+        ring.className = 'card-ring';
+        const tool = ring.appendChild(document.createElement('button'));
+        document.body.append(ring);
+        tool.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyZ', bubbles: true, cancelable: true }));
+        ring.remove();
+        expect(sent).toEqual(['note keys on 48 0.8']);
+    });
+
     it('leaves Enter, Space and Esc to a dropped file that asks, in a keyboard mode too, and still plays the letters', () => {
         const sent: string[] = [];
         off = installCoreKeys(fakeSession(sent), () => 'keys', () => () => undefined);

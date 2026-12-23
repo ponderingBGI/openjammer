@@ -63,13 +63,12 @@ async function openWobble(page: Page) {
     for (const id of WOBBLE) await expect(node(page, id)).toBeVisible({ timeout: 30_000 });
 }
 
-/** Two nodes made a group, from the menu on them: the saw and the filter, unless others are named. */
+/** Two nodes made a group, from the ring on them: the saw and the filter, unless others are named. */
 async function groupTwo(page: Page, one = 'osc', other = 'lp') {
     await header(page, one).click();
     await header(page, other).click({ modifiers: ['Shift'] });
     await header(page, other).click({ button: 'right' });
-    await page.getByRole('menuitem', { name: 'Groups' }).click();
-    await page.getByRole('menuitem', { name: 'Group selection' }).click();
+    await page.getByRole('menuitem', { name: 'Group' }).click();
 }
 
 test('two nodes are made a group, gone into, changed inside, left, kept across a reload, and undone', async ({ page }, testInfo) => {
