@@ -178,17 +178,28 @@ the canvas, until `Q` (`cardRoom.ts`).
 
 ## What you play is kept
 
-`src/song/ink.ts`, `src/core/coreInk.ts`, `src/components/Arrangement/InkView.tsx`.
+`src/song/ink.ts`, `src/song/playInk.ts`, `src/core/coreInk.ts`,
+`src/components/Arrangement/InkView.tsx`.
 
 There is no need to press Record. Whatever is played on a keyboard of the patch, or sung into a
 microphone, appears in its instrument's lane while it is played, as ink that is still wet: it is on
-the timeline, not in the song.
+the timeline, not in the song. **What is drawn is heard**: the song never plays past it.
 
+- **Play takes it along.** Every phrase the lanes show, and the song comes to, goes into it first,
+  each as one step of undo. A phrase that had no room at the playhead lies further on: Play begins
+  there, and Stop goes back to where the playhead was put.
+- **In a loop, each round is heard in the next.** What was played goes into the song just before the
+  loop comes round. A key still held ends with the round. One struck a moment before the end is the
+  first beat of the next round, played early, and stands on it.
+- **Only while the timeline is open.** What nobody sees is not put into the song, so on a stage,
+  with the canvas alone, a loop stays as it is under any solo.
 - **A drum that is hit on its card is ink too**, in the lane of the keyboard that plays the kit,
   or in the kit's own.
-- **Press it, or press `Enter`, and it is a clip.** One step of undo, and undone it is ink again.
+- **Press it, or press `Enter`, and it is a clip.** One step of undo.
   The clip is chosen, so "duplicate", "quantize" and the keys for clips are about it, and `Enter`
-  again goes inside, unless something was played since.
+  again goes inside, unless something was played since. Undone, it is out of sight and is not taken
+  along again; the arrows on the ink still find it.
+- **Inside an open clip** a note played looks like the clip's own from the moment its key goes up.
 - **Where it stands.** With the transport held, at the playhead, its first note first, or behind
   what is there already. While the song rolls, where it was heard. The view goes there with it,
   and again when it is kept, unless it is in sight or the view follows the music.
@@ -230,7 +241,7 @@ the lane of the microphone, an `audio.in`.
 - **The ruler.** Press to put the playhead there, drag along to scrub, drag up or down to zoom
   round the pointer, double-click for the whole song and again for where you were. The strip on
   its top edge is the loop: drag across it to loop a stretch, press the loop to turn it off or
-  on, drag its ends. Sections have a row above the bars once the song has one.
+  on, drag its ends. `L` loops what is chosen, or the whole song, and again turns it off and on. Sections have a row above the bars once the song has one.
 - **The corner** left of the ruler has the export once there are clips. What the
   hand would do differently now stands there too, only while it is so: a tool other than the
   hand, ripple, snapping turned off, a chosen grid. Press it and it is as before
@@ -546,6 +557,10 @@ An enclosing surface contributes just the entries flagged `inherit: true` on the
 `Shift+Space`, `Ctrl+M`, `Escape` and `Q`, the zoom keys, the grid (`[`, `]`, `Alt+G`), the loop
 and the places in the song, and the tools `V B X K`. What changes clips is not among them, so
 Delete, the arrows and `Ctrl+D` can only mean the notes.
+
+With the hands on the canvas and the timeline in sight below it, the keys about the song itself
+answer too: the loop and its ends, the click, the start and the end, and playing what is chosen
+(`fromCanvas` on the entry). They come after the canvas' own keys and before the global ones.
 
 The keys for notes are one `surface: 'pianoroll'` set (`useNoteKeys.ts`). With notes chosen, the
 arrows move them, `Alt` with up and down goes by octaves, `Ctrl` with up and down plays them harder
