@@ -53,6 +53,7 @@ import {
     parseAudioLine,
     parseDeviceLine,
     parseInputLine,
+    parsePiece,
     quoteDevice,
     parseMissingLine,
     parsePluginLine,
@@ -61,6 +62,7 @@ import {
     type CoreAudio,
     type CoreDevice,
     type CoreInput,
+    type CorePiece,
     type CorePlugin,
     type CoreTime,
     type MissingBlob,
@@ -339,6 +341,8 @@ const ANSWER_HEADS = new Set([
     'comfyui-page',
     // `videos` answers a `video` line a source of live video.
     'video',
+    // `tap <node.port>` answers the samples it carried.
+    'tap',
 ]);
 
 interface Waiting {
@@ -1284,6 +1288,17 @@ export class CoreSession {
         const answer = await this.request(`watch ${ref}`);
         if (!answer.ok && !answer.gone) this.watched.delete(ref);
         return answer;
+    }
+
+    /**
+     * The samples a sound output carried from the frame `since` on, without a
+     * gap: ask a few times a second, each time from where the last ones ended.
+     * It keeps two seconds, so later ones than asked for mean that some are lost.
+     */
+    async tap(ref: string, since?: number): Promise<CorePiece | null> {
+        const answer = await this.request(since === undefined ? `tap ${ref}` : `tap ${ref} ${since}`);
+        const line = answer.lines.find((l) => l.head === 'tap');
+        return answer.ok && line ? parsePiece(line.rest) : null;
     }
 
     /** Stop watching an output. */

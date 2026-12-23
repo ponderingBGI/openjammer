@@ -39,6 +39,8 @@ import type { PictureSource } from './corePictureFeed';
 import { CoreSession, type CoreAnswer, type CoreEditResult, type CoreStatus, type SocketFactory } from './CoreSession';
 import { useCoreRuntime } from './coreRuntime';
 import { attachCoreInk } from './coreInk';
+import { attachPageInput, inputFor } from './coreInput';
+import { attachSoundInk } from './coreSoundInk';
 import { attachCoreLive } from './coreLiveStore';
 import { addAddon, attachAddons, isAddonOn, useAddons } from './addons';
 import { addonActions } from './addonActions';
@@ -577,6 +579,7 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
      */
     const addAndChoose = async (kind: string, ctx?: ActionCtx, sets?: ReadonlyMap<string, number>) => {
         const holder = viewed();
+        inputFor(kind, session);
         const wire = chosenWire(kind);
         if (wire) {
             const into = store.getState().connections.get(wire)?.targetNodeId ?? '';
@@ -626,6 +629,8 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
         attachCoreTransport(session),
         attachCoreSong(session, (line, undo) => passOver(line, undo)),
         attachCoreInk(session),
+        attachSoundInk(session),
+        ...(inWebCore() ? [attachPageInput(session)] : []),
         installCoreKeys(session, () => useAudioStore.getState().defaultVelocity),
         session.on('loaded', (snapshot) => {
             settleNoted();

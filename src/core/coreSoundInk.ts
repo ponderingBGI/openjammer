@@ -1,0 +1,201 @@
+/**
+ * What the microphones on the canvas hear goes into the ink (`song/ink.ts`):
+ * each `audio.in` has an ear (`song/soundInk.ts`), which is given every sample
+ * the engine heard (`tap`), so what is kept is what was sung, on the beat it
+ * was sung on. What a track records itself is not kept twice.
+ *
+ * A voice comes later into the engine than the song it is sung to: by as much
+ * as the song is on its way to the ear, and the voice on its way in. Both are
+ * taken off.
+ */
+
+import { Ear, type Take } from '../song/soundInk';
+import { useInk } from '../song/ink';
+import { playsTrack } from '../song/beginSong';
+import { DEFAULT_PPQ as PPQ } from '../song/time';
+import { songClock, useArrangementStore } from '../store/arrangementStore';
+import { useCoreLive } from './coreLiveStore';
+import type { CoreSession } from './CoreSession';
+import { heardOf } from './coreSong';
+import { firstTransport, parseTransportLine, type CoreTransportState } from './coreTransport';
+
+const INPUT_KIND = 'audio.in';
+/** How often it listens, and how often it asks how far the engine is ahead of the ear, in ms. */
+const LISTENS = 50;
+const ASKS = 1000;
+/** As far as this from where the song would have gone on to, in seconds, it is another pass of a loop, or somewhere else. */
+const LOST = 0.4;
+
+interface Said {
+    frame: number;
+    beats: number;
+    bpm: number;
+    state: CoreTransportState;
+    loop?: [number, number];
+}
+
+/** Where the song is at a frame of the engine's clock, from what its transport said around then. */
+export class SongClock {
+    private said: Said[] = [];
+
+    hear(rest: string): void {
+        const status = parseTransportLine(rest);
+        const frame = Number(/\bframe=(\d+)/.exec(rest)?.[1]);
+        if (!status || !Number.isFinite(frame)) return;
+        const loop = /\bloop=([\d.]+)-([\d.]+)/.exec(rest);
+        // A song that was opened again counts from its start.
+        this.said = this.said.filter((one) => one.frame < frame).slice(-200);
+        this.said.push({ frame, beats: status.position, bpm: status.bpm, state: status.state, ...(loop ? { loop: [Number(loop[1]), Number(loop[2])] } : {}) });
+    }
+
+    get bpm(): number {
+        return this.said.at(-1)?.bpm ?? 120;
+    }
+
+    /** The beat at `frame`, or null while the song stands. */
+    at(frame: number, rate: number): number | null {
+        let at = this.said.length - 1;
+        while (at >= 0 && this.said[at]!.frame > frame) at--;
+        const last = this.said[at];
+        const next = this.said[at + 1];
+        const on = (from: Said) => from.beats + ((frame - from.frame) * from.bpm) / 60 / rate;
+        if (last?.state === 'playing') {
+            const beats = on(last);
+            const [from, to] = last.loop ?? [0, 0];
+            return to > from && last.beats < to && beats >= to ? from + ((beats - to) % (to - from)) : beats;
+        }
+        // It began to play a moment after this frame, or just before it: it says so a little later.
+        if (next?.state !== 'playing' || (next.frame - frame) / rate > LOST) return null;
+        const beats = on(next);
+        return last && last.state !== 'counting' && beats < last.beats ? null : beats;
+    }
+}
+
+/** One ear, at one microphone. */
+interface Hearing {
+    ref: string;
+    /** The frame to ask for next. */
+    next?: number;
+    ear: Ear | null;
+    /** Its phrase in the ink, and by how many frames it came in late. */
+    phrase?: { id: number; take: Take; late: number };
+    /** Until where the place in the song was looked at. */
+    seen: number;
+    busy: boolean;
+}
+
+/** Listens `every` so many ms. */
+export function attachSoundInk(session: Pick<CoreSession, 'status' | 'patch' | 'tap' | 'time' | 'on'>, every = LISTENS): () => void {
+    const clock = new SongClock();
+    const hearings = new Map<string, Hearing>();
+    /** How many frames the engine is ahead of what is heard. */
+    let ahead = 0;
+    let asked = 0;
+    let gone = false;
+
+    const ticksPerBeat = () => useArrangementStore.getState().arrangement?.ppq ?? PPQ;
+    /** Whether the engine records this microphone into its track. */
+    const isTaken = (node: string) => {
+        const { isRecording, armedTrackIds } = useArrangementStore.getState();
+        return isRecording && armedTrackIds.some((track) => playsTrack(node, track));
+    };
+
+    const begins = (node: string, hearing: Hearing, take: Take) => {
+        if (isTaken(node)) return;
+        const { arrangement, playheadTick, playOriginTick, transportPending } = useArrangementStore.getState();
+        const late = ahead + ((useCoreLive.getState().input?.latencyMs ?? 0) / 1000) * take.rate;
+        const from = take.at + take.lead - late;
+        const beats = clock.at(from, take.rate);
+        const ppq = ticksPerBeat();
+        const place = {
+            rolling: beats !== null,
+            // What was sung just before the song's start is on it.
+            tick: beats === null ? (transportPending === 'seek' ? playOriginTick : playheadTick) : Math.max(0, beats * ppq),
+            ticksPerMs: ((arrangement?.tempoBpm ?? songClock()?.tempoBpm ?? 120) * ppq) / 60000,
+        };
+        useInk.getState().sound(node, take, performance.now(), place);
+        hearing.phrase = { id: useInk.getState().phrases.at(-1)!.id, take, late };
+        hearing.seen = from;
+    };
+    const told = (node: string, hearing: Hearing, take: Take) => {
+        if (!take.over) begins(node, hearing, take);
+        else if (hearing.phrase?.take === take) {
+            useInk.getState().turned(hearing.phrase.id);
+            delete hearing.phrase;
+        }
+    };
+
+    /** Where the song went elsewhere under a phrase, or began to play, the phrase ends and the next begins. One that rings on after the stop is still the same. */
+    const follow = (hearing: Hearing) => {
+        const { phrase, ear } = hearing;
+        if (!phrase || !ear || ear.take !== phrase.take) return;
+        const { rate } = phrase.take;
+        const to = ear.next - phrase.late;
+        const was = clock.at(hearing.seen, rate);
+        const turned = (frame: number) => {
+            const beats = clock.at(frame, rate);
+            return beats !== null && (was === null || Math.abs(((beats - was) * 60) / clock.bpm - (frame - hearing.seen) / rate) > LOST);
+        };
+        if (!turned(to)) {
+            hearing.seen = Math.max(hearing.seen, to - LOST * rate);
+            return;
+        }
+        let [before, after] = [hearing.seen, to];
+        while (after - before > 1) {
+            const middle = Math.floor((before + after) / 2);
+            if (turned(middle)) after = middle;
+            else before = middle;
+        }
+        ear.cut(Math.round(after + phrase.late));
+    };
+
+    const listen = async (node: string, hearing: Hearing) => {
+        if (hearing.busy) return;
+        hearing.busy = true;
+        try {
+            const piece = await session.tap(hearing.ref, hearing.next);
+            if (!piece || hearings.get(node) !== hearing) return;
+            // The first answer only says from where on it listens.
+            hearing.next = piece.frame + piece.samples.length / piece.channels;
+            if (!piece.samples.length) return;
+            hearing.ear ??= new Ear(piece.rate, piece.channels, (take) => told(node, hearing, take));
+            hearing.ear.hear(piece.frame, piece.samples);
+            follow(hearing);
+        } finally {
+            hearing.busy = false;
+        }
+    };
+    const quit = (node: string) => {
+        hearings.get(node)?.ear?.lost();
+        hearings.delete(node);
+    };
+
+    const tick = async () => {
+        const open = session.status === 'live' && useCoreLive.getState().input !== null;
+        const mics = open ? [...session.patch.nodes].filter(([, node]) => node.kind === INPUT_KIND).map(([id]) => id) : [];
+        for (const node of [...hearings.keys()]) if (!mics.includes(node) || hearings.get(node)!.ref !== heardOf(session.patch, node)) quit(node);
+        if (!mics.length) return;
+        for (const node of mics) if (!hearings.has(node)) hearings.set(node, { ref: heardOf(session.patch, node), ear: null, seen: 0, busy: false });
+        if (performance.now() - asked > ASKS) {
+            asked = performance.now();
+            const time = await session.time();
+            if (time) ahead = Math.max(0, time.made - time.heard);
+        }
+        await Promise.all([...hearings].map(([node, hearing]) => listen(node, hearing)));
+    };
+    const run = async () => {
+        await tick();
+        if (!gone) timer = setTimeout(() => void run(), every);
+    };
+    let timer = setTimeout(() => void run(), every);
+
+    const off = session.on('transport', (node, rest) => {
+        if (node === firstTransport(session.patch)) clock.hear(rest);
+    });
+    return () => {
+        gone = true;
+        clearTimeout(timer);
+        off();
+        for (const node of [...hearings.keys()]) quit(node);
+    };
+}

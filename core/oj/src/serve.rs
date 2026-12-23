@@ -5620,8 +5620,8 @@ impl Service {
                 "{size} bytes is more than a blob may hold ({MAX_BLOB} bytes)"
             )]);
         }
-        let piece =
-            crate::ws::unbase64(text).ok_or_else(|| vec!["the piece is not base64".to_string()])?;
+        let piece = oj_core::base64::decode(text)
+            .ok_or_else(|| vec!["the piece is not base64".to_string()])?;
         let had = self.arriving.get(&(client, hash)).map_or(0, Vec::len);
         if offset != had || had + piece.len() > size || (piece.is_empty() && size > 0) {
             self.arriving.remove(&(client, hash));
@@ -6194,6 +6194,8 @@ impl Service {
                 found.watches.retain(|(name, _)| name != port);
                 Ok(Vec::new())
             }
+            ["tap", port] => self.tap(port, "").map(|line| vec![line]),
+            ["tap", port, since] => self.tap(port, since).map(|line| vec![line]),
             ["pixels", port] => self.pixels(port, None).map(|line| vec![line]),
             ["pixels", port, most] => self.pixels(port, Some(most)).map(|line| vec![line]),
             // Made on the fetching thread when it is not known, answered in
@@ -8077,7 +8079,10 @@ impl Service {
                 small.extend_from_slice(&rgba[at..at + 4]);
             }
         }
-        let said = format!("pixels {port} {wide}x{high} {}", crate::ws::base64(&small));
+        let said = format!(
+            "pixels {port} {wide}x{high} {}",
+            oj_core::base64::encode(&small)
+        );
         if let Some(hash) = result.filter(|_| most <= THUMB_SIDE) {
             let mut thumbs = self.thumbs.borrow_mut();
             if thumbs.len() >= THUMBS {
@@ -8159,6 +8164,22 @@ impl Service {
             }
             (Slot::Stream(_) | Slot::Event(_), _) => String::new(),
         })
+    }
+
+    /// What was in a stream output from a frame on: every sample of it, for
+    /// one who keeps it.
+    fn tap(&mut self, port: &str, since: &str) -> Result<String, Vec<String>> {
+        let Output { node, at, .. } = self.output(port)?;
+        let since = match since {
+            "" => u64::MAX,
+            said => said
+                .parse()
+                .map_err(|_| vec![format!("'{said}' is not a frame, a whole number")])?,
+        };
+        let heard = self.player.overhear(node, at, since);
+        heard
+            .map(|piece| format!("tap {port} {}", piece.say(self.rate)))
+            .ok_or_else(|| vec![format!("{port} is no stream on the audio clock")])
     }
 
     /// Say what changed on the watched ports.
@@ -8331,7 +8352,7 @@ fn fetched(fetch: &Fetch) -> Result<Vec<String>, Vec<String>> {
     let pieces = blob.chunks(crate::blobs::PIECE).enumerate();
     let lines = pieces.map(|(i, piece)| {
         let offset = i * crate::blobs::PIECE;
-        let text = crate::ws::base64(piece);
+        let text = oj_core::base64::encode(piece);
         format!("blob {hex} {} {offset} {text}", blob.len())
     });
     Ok(lines.collect())

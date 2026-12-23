@@ -2,7 +2,8 @@
 
 use crate::compile::{Input, Program, Slot, Step, AUDIO, MAIN, NO_BLOB, NO_EVENTS, SILENCE};
 use crate::held::{each, off, Held, Kept, Keys, Source};
-use crate::tap::Tap;
+use crate::order::{gathered, sort_by_key};
+use crate::tap::{Piece, Tap};
 use alloc::collections::{BTreeMap, VecDeque};
 use alloc::string::String;
 use alloc::sync::Arc;
@@ -238,10 +239,9 @@ const DELAYED_EVENTS: usize = 1024;
 /// block more, so that it never grows on the audio thread.
 const DELAYED_ROOM: usize = DELAYED_EVENTS + EVENTS_PER_BLOCK;
 
-/// Sorts delays by the step that reads them, keeping equal ones in order:
-/// one sort for both places that need it, so the page's engine holds one.
+/// Sorts delays by the step that reads them, keeping equal ones in order.
 fn by_step(delays: &mut [Delay]) {
-    delays.sort_by_key(|d| d.step);
+    sort_by_key(delays, |d| d.step);
 }
 
 /// One input of a step on the audio clock that is read late, so that what
@@ -735,19 +735,18 @@ impl Engine {
     pub fn carry(&mut self, old: &Engine) {
         // What a host said of a node's latency holds in the new program too,
         // while the node is of the same kind.
-        let said: BTreeMap<(&str, &str), u32> = old
-            .program
-            .all_steps()
-            .filter(|step| {
-                let n = step.node as usize;
-                old.own.get(n) != old.program.latencies.get(n)
-            })
-            .map(|step| {
-                let n = step.node as usize;
-                let kind = old.program.kinds[step.kind as usize].as_str();
-                ((old.program.nodes[n].as_str(), kind), old.own[n])
-            })
-            .collect();
+        let said: BTreeMap<(&str, &str), u32> = gathered(
+            (old.program.all_steps())
+                .filter(|step| {
+                    let n = step.node as usize;
+                    old.own.get(n) != old.program.latencies.get(n)
+                })
+                .map(|step| {
+                    let n = step.node as usize;
+                    let kind = old.program.kinds[step.kind as usize].as_str();
+                    ((old.program.nodes[n].as_str(), kind), old.own[n])
+                }),
+        );
         let mut changed = false;
         let now: Vec<(usize, u32)> = self
             .program
@@ -771,11 +770,10 @@ impl Engine {
         self.carry_delays(old);
         self.carry_taps(old);
         self.now = old.now + old.last as u64;
-        let before: BTreeMap<&str, &Step> = old
-            .program
-            .all_steps()
-            .map(|step| (old.program.nodes[step.node as usize].as_str(), step))
-            .collect();
+        let before: BTreeMap<&str, &Step> = gathered(
+            (old.program.all_steps())
+                .map(|step| (old.program.nodes[step.node as usize].as_str(), step)),
+        );
         for step in self.program.all_steps() {
             let Some(was) = before.get(self.program.nodes[step.node as usize].as_str()) else {
                 continue;
@@ -821,9 +819,10 @@ impl Engine {
             }
         }
         // Where each step of the old program runs now, if it stays.
-        let steps: BTreeMap<_, _> = (self.program.steps.iter().enumerate())
-            .map(|(at, step)| (name(&self.program, step), at))
-            .collect();
+        let steps: BTreeMap<_, _> = gathered(
+            (self.program.steps.iter().enumerate())
+                .map(|(at, step)| (name(&self.program, step), at)),
+        );
         let moved = |step: usize| {
             let step = &old.program.steps[step];
             steps.get(&name(&old.program, step)).copied()
@@ -909,12 +908,12 @@ impl Engine {
 
     /// Which source of notes each input reads, by step and input.
     fn note_wires(&self) -> BTreeMap<(usize, usize), usize> {
-        let lists: BTreeMap<Slot, usize> = (self.held.sources.iter().enumerate())
-            .map(|(at, source)| (self.program.steps[source.step].outs[source.out], at))
-            .collect();
-        let late: BTreeMap<_, _> = (self.delays.iter())
-            .map(|d| ((d.step, d.input), d.source))
-            .collect();
+        let lists: BTreeMap<Slot, usize> = gathered(
+            (self.held.sources.iter().enumerate())
+                .map(|(at, source)| (self.program.steps[source.step].outs[source.out], at)),
+        );
+        let late: BTreeMap<_, _> =
+            gathered((self.delays.iter()).map(|d| ((d.step, d.input), d.source)));
         let mut wires = BTreeMap::new();
         for (at, step) in self.program.steps.iter().enumerate() {
             for (input, read) in step.ins.iter().enumerate() {
@@ -972,11 +971,11 @@ impl Engine {
                 out,
             ))
         }
-        let mut before: BTreeMap<_, &Delay> = old
-            .delays
-            .iter()
-            .filter_map(|d| Some((identity(&old.program, d.step, d.input, d.source)?, d)))
-            .collect();
+        let mut before: BTreeMap<_, &Delay> = gathered(
+            old.delays
+                .iter()
+                .filter_map(|d| Some((identity(&old.program, d.step, d.input, d.source)?, d))),
+        );
         for index in 0..self.delays.len() {
             let delay = &self.delays[index];
             let Some(key) = identity(&self.program, delay.step, delay.input, delay.source) else {
@@ -1203,7 +1202,11 @@ impl Engine {
             Slot::Stream(b) => {
                 let channel = |c: usize| &self.streams[(b as usize + c) * self.block..];
                 let right = usize::from(step.channels[tap.out] > 1);
-                tap.wave(&channel(0)[..self.last], &channel(right)[..self.last]);
+                tap.stream(
+                    self.now,
+                    &channel(0)[..self.last],
+                    &channel(right)[..self.last],
+                );
             }
             Slot::Event(e) => {
                 let from = e as usize * EVENTS_PER_BLOCK;
@@ -1236,7 +1239,7 @@ impl Engine {
                 self.taps.push(tap);
             }
         }
-        self.taps.sort_by_key(|tap| (tap.step, tap.out));
+        sort_by_key(&mut self.taps, |tap| (tap.step, tap.out, tap.is_whole()));
         self.tapped = self.taps.len();
     }
 
@@ -1247,17 +1250,49 @@ impl Engine {
     /// next ask. Call it between blocks: it makes memory. `None` for an
     /// output that is neither, or whose node is not on the audio clock.
     pub fn listen(&mut self, node: u32, out: usize, notes: bool) -> Option<&Tap> {
+        self.follow(node, out, false, |step, slot, _| {
+            Tap::new(step, out, slot, notes)
+        })
+    }
+
+    /// The sound of the stream output `out` of a node, every sample of its
+    /// first two channels, from the frame `since` of the audio clock on (see
+    /// [`Engine::now`]). It is kept from the first ask on, for two seconds,
+    /// so one who asks a few times a second misses nothing; one who asks
+    /// later gets what is still there, which begins at [`Piece::frame`].
+    /// Call it between blocks, as [`Engine::listen`]. `None` for an output
+    /// that is no stream, or whose node is not on the audio clock.
+    pub fn overhear(&mut self, node: u32, out: usize, since: u64) -> Option<Piece> {
+        let (kept, next) = (self.sample_rate as usize * 2, self.now + self.last as u64);
+        self.follow(node, out, true, |step, slot, wide| {
+            Tap::whole(step, out, slot, wide, kept, next)
+        })?
+        .piece(since)
+    }
+
+    /// The tap on an output, put there by `new` when there is none: with the
+    /// step it is of, where that lies, and whether it has two channels.
+    fn follow(
+        &mut self,
+        node: u32,
+        out: usize,
+        whole: bool,
+        new: impl FnOnce(usize, Slot, bool) -> Option<Tap>,
+    ) -> Option<&Tap> {
         // What the last block gave is copied before the taps move.
         self.tap(self.program.steps.len());
         let (now, patience) = (self.now, self.sample_rate as u64 * 2);
         let step = self.program.steps.iter().position(|s| s.node == node)?;
+        let key = |tap: &Tap| (tap.step, tap.out, tap.is_whole());
         self.taps
-            .retain(|tap| (tap.step, tap.out) == (step, out) || tap.asked + patience >= now);
-        let at = self.taps.partition_point(|t| (t.step, t.out) < (step, out));
-        let found = self.taps.get(at).map(|t| (t.step, t.out)) == Some((step, out));
-        if !found {
-            let slot = *self.program.steps[step].outs.get(out)?;
-            self.taps.insert(at, Tap::new(step, out, slot, notes)?);
+            .retain(|tap| key(tap) == (step, out, whole) || tap.asked + patience >= now);
+        let at = self
+            .taps
+            .partition_point(|tap| key(tap) < (step, out, whole));
+        if self.taps.get(at).map(key) != Some((step, out, whole)) {
+            let of = &self.program.steps[step];
+            let tap = new(step, *of.outs.get(out)?, of.channels[out] > 1)?;
+            self.taps.insert(at, tap);
         }
         self.tapped = self.taps.len();
         self.taps[at].asked = now;

@@ -41,6 +41,7 @@
 //! | `photo <width> <height> <what was read>` with the pixels as its body, `photo unreadable` with why | the picture of the file last asked for |
 //! | `kinds` | a `kind <json>` line for every kind known, as `oj serve` says them |
 //! | `told` | `print <node> <text>`, `failed <reason>` and `problem <reason>` lines since it was last asked: the newest 1,000, so ask often enough |
+//! | `tap <node>.<port> [<frame>]` | `tap <node>.<port> <frame> <rate> <channels> <base64>`: every sample a stream carried from that frame on, or `-` for none yet |
 //! | `watch <node>.<port>` | `value <port> <what the output holds now>` |
 //! | `pixels <node>` or `pixels <node>.<port>` | `pixels <what> <width>x<height>` for the picture a `picture.out` node last read or an output holds; its pixels are at [`oj_pixels`]; `pixels <what> elsewhere` when another engine makes it |
 //! | `pixels <what> since <number>` | the same with a number after the size that tells this picture from others, or `pixels <what> same` while it is the one of that number |
@@ -584,6 +585,16 @@ impl Session {
             ["watch", port] if !layout => {
                 let now = self.stage.read(port).map_err(|why| vec![why])?;
                 Ok(vec![format!("value {port} {now}")])
+            }
+            ["tap", port] | ["tap", port, _] if !layout => {
+                let since = match words.get(2) {
+                    None => u64::MAX,
+                    Some(said) => said
+                        .parse()
+                        .map_err(|_| vec![format!("'{said}' is not a frame, a whole number")])?,
+                };
+                let heard = self.stage.tap(port, since).map_err(|why| vec![why])?;
+                Ok(vec![format!("tap {port} {heard}")])
             }
             ["pixels", what, "since", mark] if !layout => {
                 let mark = mark.parse().unwrap_or(0);
@@ -1140,6 +1151,14 @@ pub extern "C" fn oj_say(now: f64) -> usize {
     })
 }
 
+/// Where to write what the page's microphone took for the next block: for
+/// each of [`BLOCK`] frames one `f32` per channel. It is heard once, so a
+/// block it is not called for hears silence. See [`Stage::input`].
+#[no_mangle]
+pub extern "C" fn oj_input(channels: usize) -> *mut f32 {
+    SESSION.with_borrow_mut(|session| session.stage.input(channels).as_mut_ptr())
+}
+
 /// Start a block of `frames` frames of sound, at most [`BLOCK`], for the
 /// patch that `run <sample rate>` started. Then ask [`oj_next`] until it
 /// says 0.
@@ -1578,6 +1597,96 @@ mod tests {
         assert!(s.say("del cam", 0).ends_with("ok"));
         tick(&mut s);
         assert_eq!(s.say("cameras", 0), "ok");
+    }
+
+    #[test]
+    fn what_the_page_takes_of_its_input_is_heard_once() {
+        let mut s = Session::new();
+        let manifest = include_str!("../../oj/host/audio.in/kind.oj");
+        assert_eq!(s.say(&format!("kind\n{manifest}"), 0), "ok");
+        assert_eq!(s.say(&format!("kind\n{}", KINDS[2]), 0), "ok");
+        let patch =
+            "load\nnode mic audio.in channel=2\nnode out audio.out\nwire mic.audio -> out.audio";
+        assert_eq!(s.say(patch, 0), "ok");
+        assert_eq!(s.say("run 48000", 0), "ok");
+        block(&mut s);
+        // Each frame's channels side by side: the second is the one it takes.
+        let took = |s: &mut Session, channels: usize| {
+            for frame in s.stage().input(channels).chunks_exact_mut(channels) {
+                for (channel, sample) in frame.iter_mut().enumerate() {
+                    *sample = 0.25 * (channel + 1) as f32;
+                }
+            }
+            block(s);
+        };
+        took(&mut s, 2);
+        assert_eq!(s.stage().heard(), [0.5; BLOCK]);
+        // Nothing came for this block: what came before is not heard again.
+        block(&mut s);
+        assert_eq!(s.stage().heard(), [0.0; BLOCK]);
+        // A microphone with one channel has no second one.
+        took(&mut s, 1);
+        assert_eq!(s.stage().heard(), [0.0; BLOCK]);
+        assert!(s.say("set mic.channel 1", 0).ends_with("ok"));
+        took(&mut s, 1);
+        assert_eq!(s.stage().heard(), [0.25; BLOCK]);
+        // Two of the meter's windows: the first still holds the louder channel.
+        for _ in 0..40 {
+            took(&mut s, 1);
+        }
+        assert_eq!(s.say("watch mic.peak", 0), "value mic.peak 0.25\nok");
+    }
+
+    #[test]
+    fn a_voice_goes_through_its_track_and_is_there_to_be_kept_to_the_sample() {
+        let mut s = song_session();
+        let manifest = include_str!("../../oj/host/audio.in/kind.oj");
+        assert_eq!(s.say(&format!("kind\n{manifest}"), 0), "ok");
+        assert!(s.say("node mic audio.in", 0).ends_with("ok"));
+        assert!(s.say("wire mic.audio -> bass.sound", 0).ends_with("ok"));
+        block(&mut s);
+        let mut count = 0.0;
+        let mut sing = |s: &mut Session| {
+            for sample in s.stage().input(1) {
+                count += 1.0 / 4096.0;
+                *sample = count;
+            }
+            block(s);
+            s.stage()
+                .heard()
+                .iter()
+                .copied()
+                .step_by(2)
+                .collect::<Vec<f32>>()
+        };
+        let line = s.say("tap mic.audio", 0);
+        let first: u64 = line.split(' ').nth(2).unwrap().parse().unwrap();
+        assert_eq!(line, format!("tap mic.audio {first} 48000 1 -\nok"));
+        assert_eq!(s.say("time", 0), format!("time {first} {first} 48000\nok"));
+        let mut heard = sing(&mut s);
+        heard.extend(sing(&mut s));
+        // It is heard through the track in the block it was sung in.
+        assert_eq!(heard[0], 1.0 / 4096.0);
+        assert_eq!(heard.len(), 2 * BLOCK);
+        let bytes: Vec<u8> = heard.iter().flat_map(|s| s.to_le_bytes()).collect();
+        let sound = oj_core::base64::encode(&bytes);
+        let want = format!("tap mic.audio {first} 48000 1 {sound}\nok");
+        assert_eq!(s.say(&format!("tap mic.audio {first}"), 0), want);
+        // For a microphone that hears the speakers: only what the track plays.
+        assert!(s.say("set bass.monitor 0", 0).ends_with("ok"));
+        assert_eq!(sing(&mut s), [0.0; BLOCK]);
+        for (ask, why) in [
+            (
+                "tap mic.peak",
+                "why mic.peak is no stream on the audio clock",
+            ),
+            (
+                "tap mic.audio soon",
+                "why 'soon' is not a frame, a whole number",
+            ),
+        ] {
+            assert_eq!(s.say(ask, 0), format!("{why}\nrefused"));
+        }
     }
 
     #[test]

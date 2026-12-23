@@ -63,6 +63,48 @@ describe('the timeline behind the canvas', () => {
         ]));
     });
 
+    it('keeps the card and the cable of a microphone whose sound goes through its track', () => {
+        const heard = ['node mic audio.in', 'node room audio.reverb', 'node out audio.out', 'wire mic.audio -> room.audio', 'wire room.audio -> out.audio', 'node sung note.sing', 'wire mic.audio -> sung.audio'];
+        const before = cards(docFromLines(heard));
+        const patch = track(docFromLines(heard), 't1', 'mic');
+        expect(patch.wires.get('t1.sound')).toBe('mic.audio');
+        // What listens to the voice and is not heard stays on the microphone.
+        expect(patch.wires.get('sung.audio')).toBe('mic.audio');
+        expect(patch.nodes.get('t1')!.sets.has('monitor')).toBe(false);
+
+        const after = cards(patch);
+        expect([...after.nodes.keys()].sort()).toEqual([...before.nodes.keys()].sort());
+        const ends = (slice: typeof after) => [...slice.connections.values()].map((wire) => `${wire.sourceNodeId}.${wire.sourcePortId} -> ${wire.targetNodeId}.${wire.targetPortId}`).sort();
+        expect(ends(after)).toEqual(ends(before));
+        expect(throughCables(patch, backstage(patch))).toEqual([{ id: 'room.audio', from: 'mic.audio', to: 'room.audio', track: 't1' }]);
+        // Another cable from it takes what was kept along.
+        expect(afterStrip(patch, 'mic.audio')).toBe(patch.wires.get('room.audio'));
+
+        const without = change(patch, untrackLines(patch, 't1'));
+        expect(cards(without).connections.size).toBe(before.connections.size);
+        expect(without.wires.get('room.audio')).toBe('mic.audio');
+    });
+
+    it('lets a microphone nobody hears stay silent, and only what is kept of it sound', () => {
+        const patch = track(docFromLines([...PLAYED, 'node mic audio.in']), 't1', 'mic');
+        expect(cards(docFromLines(['node mic audio.in'])).nodes.get('mic')!.data.coreMicTrack).toBeUndefined();
+        expect(cards(patch).nodes.get('mic')!.data.coreMicTrack).toEqual({ id: 't1', live: false });
+        expect(patch.nodes.get('t1')!.sets.get('monitor')).toBe('0');
+        expect(throughCables(patch, backstage(patch))).toContainEqual(expect.objectContaining({ from: 'mic.audio', to: 'out.audio', track: 't1' }));
+        // Without its track it is as silent as it was.
+        change(patch, untrackLines(patch, 't1'));
+        expect([...patch.wires.values()]).not.toContain('mic.audio');
+    });
+
+    it('leaves what was sung where the microphone stood', () => {
+        const patch = track(docFromLines(['node mic audio.in', 'node out audio.out', 'wire mic.audio -> out.audio']), 't1', 'mic');
+        const layout = docFromLines(['node mic place x=40 y=-20']);
+        const lines = deleteLines({ kinds: KINDS, patch, layout }, ['mic']);
+        expect(lines).toContain('layout node t1 place x=40 y=-20');
+        change(patch, lines.filter((line) => !line.startsWith('layout ')));
+        expect([...cards(patch).nodes.keys()].sort()).toEqual(['out', 't1']);
+    });
+
     it('goes with the instrument it was the mix of', () => {
         const patch = track(docFromLines(PLAYED));
         change(patch, deleteLines({ kinds: KINDS, patch, layout: docFromLines([]) }, ['synth']));
