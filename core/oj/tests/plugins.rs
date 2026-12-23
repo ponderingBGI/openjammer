@@ -1291,7 +1291,8 @@ fn a_plugin_that_crashes_stops_its_node_and_the_rest_plays_on() {
         said.contains(&format!("node 'c' stopped: its plugin host ended{ABORTED}")),
         "{said}"
     );
-    assert_eq!(got.len(), 48_000, "the whole second was rendered");
+    // The plugin is stereo, and so is what it is mixed with.
+    assert_eq!(got.len(), 2 * 48_000, "the whole second was rendered");
     let late = &got[got.len() - 4800..];
     assert!(
         late.iter().any(|x| x.abs() > 0.1),
@@ -1358,7 +1359,8 @@ fn a_plugin_that_hangs_in_a_render_stops_its_node_and_the_render_ends() {
         "{said}"
     );
     let (got, _) = read_wav(Path::new(&out));
-    assert_eq!(got.len(), 48_000, "the whole second was rendered");
+    // The plugin is stereo, and so is what it is mixed with.
+    assert_eq!(got.len(), 2 * 48_000, "the whole second was rendered");
     assert!(
         got[got.len() - 4800..].iter().any(|x| x.abs() > 0.1),
         "the saw plays to the end"
@@ -1707,8 +1709,10 @@ fn a_plugin_that_reports_latency_has_the_paths_beside_it_lined_up() {
     );
     // The render runs 100 frames longer and leaves them out at its start,
     // so the file lines up with the patch's own time, to the sample.
-    assert_eq!((channels, got.len()), (1, dry.len()));
-    let differs = got.iter().zip(&dry).position(|(g, d)| *g != d + d);
+    // The plugin gives two channels, each of them the sine.
+    assert_eq!((channels, got.len()), (2, 2 * dry.len()));
+    let both = dry.iter().flat_map(|d| [d + d; 2]);
+    let differs = got.iter().zip(both).position(|(g, want)| *g != want);
     assert_eq!(differs, None, "the mix is twice the dry sine");
     assert!(got.iter().any(|x| x.abs() > 0.49));
 }

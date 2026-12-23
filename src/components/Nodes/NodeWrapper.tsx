@@ -30,7 +30,6 @@ import './ContainerNode.css';
 import './MathNode.css';
 import './LibraryNode.css';
 import './SamplerNode.css';
-import { EffectNode } from './EffectNode';
 import { MultiplierNode } from './MultiplierNode';
 import { SpeakerNode } from './SpeakerNode';
 import { OutputPanelNode } from './OutputPanelNode';
@@ -527,6 +526,7 @@ export const NodeWrapper = memo(function NodeWrapper({ node }: NodeWrapperProps)
     const displayDefinition = resolveNodeDefinition(node);
     const headerTitle =
         deviceName ??
+        node.name ??
         (node.pluginId !== undefined
             ? displayDefinition.name
             : node.type.charAt(0).toUpperCase() + node.type.slice(1));
@@ -621,8 +621,7 @@ export const NodeWrapper = memo(function NodeWrapper({ node }: NodeWrapperProps)
     const renderFace = () => {
         // M6: an AI-authored code node carries an OPEN `pluginId` resolving to a
         // dynamic plugin with `ui:'auto'` + the node's REAL compiled params. Render
-        // those via the FREE AutoParamPanel (the wasm code-node identity), instead
-        // of the bespoke EffectNode the closed `effect` type would otherwise pick.
+        // those via the FREE AutoParamPanel (the wasm code-node identity).
         if (node.pluginId !== undefined) {
             const dynamic = getDynamicPlugin(node.pluginId);
             if (dynamic) {
@@ -633,8 +632,6 @@ export const NodeWrapper = memo(function NodeWrapper({ node }: NodeWrapperProps)
             }
         }
         switch (node.type) {
-            case 'effect':
-                return <EffectNode node={node} />;
             case 'multiplier':
                 return <MultiplierNode node={node} />;
             default: {

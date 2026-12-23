@@ -155,6 +155,14 @@ describe('the lines of a bundle', () => {
         expect(moveRopeLines(model(wired), ['g.row1', 'g.row2'], 'mix')).toBeNull();
     });
 
+    it('moves one of two cables that add up in an input, and a sound with its track\'s mix', () => {
+        const wired = ['node saw audio.saw', 'node osc audio.sine', 'node mix audio.mix', 'node out audio.out', 'node verb audio.reverb', 'wire saw.audio -> mix.a', 'wire osc.audio -> mix.b', 'wire mix.audio -> out.audio'];
+        expect(moveRopeLines(model(wired), ['mix.b'], 'verb', undefined, ['osc.audio'])).toEqual(['unwire mix.b', 'wire osc.audio -> verb.audio']);
+        expect(moveRopeLines(model(wired), ['mix.b'], 'out', undefined, ['osc.audio'])).toBeNull();
+        const mixed = ['node saw audio.saw', 'node t1 timeline.track', 'node p audio.pan', 'node out audio.out', 'node verb audio.reverb', 'wire t1.pan -> p.pan', 'wire saw.audio -> p.audio', 'wire p.audio -> out.audio'];
+        expect(moveRopeLines(model(mixed), ['out.audio'], 'verb', undefined, ['saw.audio'])).toEqual(['unwire out.audio', 'wire p.audio -> verb.audio']);
+    });
+
     it('a cable whose wires changed since it was picked up is not moved', () => {
         const picked = ['keys.row1', 'keys.row2'];
         const wired = [...patch, 'wire keys.row1 -> g.row1', 'wire keys.row2 -> g.row2', 'node h group.1'];

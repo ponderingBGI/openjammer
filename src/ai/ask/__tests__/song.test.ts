@@ -43,6 +43,13 @@ describe('the first song, and what no song holds', () => {
         expect(useHistoryStore.getState().open).toBeNull();
     });
 
+    it('says a step of the wrong shape is one, in words', () => {
+        const result = editSong(binding, { verbs: [{ kind: 'addSource', source: { kind: 'midi', name: 'Bass' } }] } as never);
+        expect(result.ok).toBe(false);
+        expect(result.summary).toContain('a step lacks something it needs');
+        expect(useArrangementStore.getState().arrangement).toBeNull();
+    });
+
     it('refuses what the core\'s song cannot hold (a clip envelope), inside a compound too, before anything changes', () => {
         const envelope = editSong(binding, { verbs: [{ kind: 'addTrack', index: 0, track: { name: 'A', clips: [] } }, { kind: 'compound', verbs: [{ kind: 'setClipEnvelope', clipId: 'c', envelope: [] }] }] } as never);
         expect(envelope).toMatchObject({ ok: false });
@@ -66,7 +73,7 @@ describe('the first song, and what no song holds', () => {
         const points = editSong(binding, { ops: [{ op: 'setAutomationPoints', laneId: 'l1', points: [{ tick: 480, value: -6 }] }] } as never);
         expect(points.ok).toBe(true);
         expect(song().map((n) => n.sets.get('points'))).toEqual(['"0:-12 480:-6 960:0"']);
-        expect(useHistoryStore.getState().entries.map((e) => e.label)).toEqual(['Set value', 'Edit the song', 'setAutomationPoint']);
+        expect(useHistoryStore.getState().entries.map((e) => e.label)).toEqual(['Set value', 'Edit the song', 'Edit the song']);
     });
 });
 
