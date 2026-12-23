@@ -88,6 +88,9 @@ describe.skipIf(SKIP)('hosted plugins from the page, on a real engine', () => {
 
     it('scans when the Browser asks, and lists the plugins found with their families', async () => {
         expect([...session.kinds.keys()].some((id) => id.startsWith('clap.'))).toBe(false);
+        // The format is an add-on: nothing is looked for until it is on.
+        expect(await scanPlugins()).toBe(false);
+        expect((await session.request('addon add clap')).ok).toBe(true);
         expect(await scanPlugins()).toBe(true);
         const result = await until('the scan', () => !useCorePlugins.getState().scan.running && useCorePlugins.getState().scan.result, 60_000);
         expect(result).toMatchObject({ ok: true, kinds: 8, probed: 1, known: 0, leftOut: [] });
