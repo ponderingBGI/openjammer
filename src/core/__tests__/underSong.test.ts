@@ -62,6 +62,16 @@ describe('a step from before the song began', () => {
         expect(nodes()).not.toContain('steps note.steps');
     });
 
+    it('is taken back also when the song has only begun to put its track in', async () => {
+        await step(string);
+        act(() => void beginSong());
+        await until(() => wires().some((wire) => wire.startsWith('keys.notes -> track-1')));
+        await move('undo');
+        await until(() => history().cursor === 0);
+        expect(nodes()).not.toContain('string audio.string');
+        expect(wires()).toEqual(expect.arrayContaining(['keys.notes -> track-1.input', 'track-1.notes -> synth.notes', 'track-1-gain.audio -> out.audio']));
+    });
+
     it('is still held back when somebody else changed it', async () => {
         await step(string);
         await begin();

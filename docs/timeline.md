@@ -244,14 +244,14 @@ its result.
 
 ## Arrangement editing contracts
 
+The song that the first Play begins is no step of undo. `Ctrl+Z` after it takes back the player's own
+last step, a card added before Play for one: the step is moved on the patch as it was without the
+song's track, and the track is put round what is left (`src/core/underSong.ts`). The song plays on.
+
 Every committed edit is a serializable `Verb` from `src/song/verbs.ts`. `applyVerb` returns
 an exact inverse and `applyVerbs` makes a batch one undo step. Pointer previews may be
 transient, but drop/commit always enters this command log. The same laws are pinned by the
 BC contract tests:
-
-The song that the first Play begins is no step of undo. `Ctrl+Z` after it takes back the player's own
-last step, a card added before Play for one: the step is moved on the patch as it was without the
-song's track, and the track is put round what is left (`src/core/underSong.ts`). The song plays on.
 
 Agent edits requested during a live performer gesture queue without interrupting it, then
 apply atomically as their own undo entry when the gesture ends. A rejected queued edit is

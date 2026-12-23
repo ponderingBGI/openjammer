@@ -47,6 +47,7 @@ import { attachCorePlugins, useCorePlugins } from './corePlugins';
 import { attachCoreWritten } from './coreWritten';
 import { attachCoreTransport } from './coreTransport';
 import { followedNames } from './coreSongNotes';
+import { songEditsSent } from './coreSongQueue';
 import { movesUnderSong, stepUnderSong, withoutSong } from './underSong';
 import { attachCoreSong, doubleTracks, takeOutTracks, TRACK_KIND } from './coreSong';
 import { doorsNow, installCoreKeys, playedNode, setKeysInside, setKeysModes } from './coreKeys';
@@ -979,6 +980,8 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
      * so that a read that never comes holds nothing up.
      */
     let readFirst = false;
+    /** The song that just began may still be putting its track in: a step that does not hold is looked at again once it has. */
+    let songFirst = false;
     const readBeforeMoving = (reads: string[]) => {
         readingFirst = true;
         readFirst = true;
@@ -1016,7 +1019,9 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
                 return;
             }
             waitingMoves.shift();
+            const looked = songFirst;
             readFirst = false;
+            songFirst = false;
             /** The steps of before the song began: they hold on the patch without it, and are moved there (`underSong.ts`). */
             const under = new Set<object>();
             for (const verb of verbs) {
@@ -1028,6 +1033,18 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
                 if (patch && !changedSince({ ...guardModel(), patch }, noted!)) {
                     under.add(verb);
                     continue;
+                }
+                if (!looked) {
+                    waitingMoves.unshift(next);
+                    songFirst = true;
+                    readingFirst = true;
+                    void songEditsSent().finally(() => {
+                        readingFirst = false;
+                        if (detached) return;
+                        moveHistoryWhenRecorded();
+                        schedule();
+                    });
+                    return;
                 }
                 // Refused, and the presses queued behind it with it: the history stays where it is.
                 only?.done(false);
