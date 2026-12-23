@@ -14,7 +14,7 @@ export interface Box {
     height: number;
 }
 
-export interface Morph {
+interface Morph {
     /** On the box itself: it must be `position: absolute` at 0, 0. */
     box: RefObject<HTMLDivElement | null>;
     /** On what is in it, which has the size it wants. */

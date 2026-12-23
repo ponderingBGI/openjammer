@@ -18,6 +18,19 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  engine-speed:
+    name: Block time for 1,000 nodes
+    # Prints how long a block of 1,000 sandboxed nodes takes. It reports only:
+    # shared runners are too noisy to fail anything on a timing.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-core
+      - working-directory: core
+        run: cargo run --release -p oj -- bench 1000
+
   durability:
     name: durability — real-process SIGKILL crash test
     runs-on: ubuntu-latest

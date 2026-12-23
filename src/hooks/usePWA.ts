@@ -42,7 +42,7 @@ export function useOnlineStatus(): boolean {
 // Service Worker Update Hook
 // ============================================================================
 
-export interface UseServiceWorkerResult {
+interface UseServiceWorkerResult {
   /** Whether the app is ready for offline use */
   offlineReady: boolean;
   /** Whether a new version is available */

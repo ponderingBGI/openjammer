@@ -115,6 +115,28 @@ export interface Kind {
     addon?: string;
     /** Of a kind with a `workflows/` folder: each workflow by its name, with the `$` names it says, sorted. */
     workflows?: Record<string, string[]>;
+    /** Of a kind that is a ComfyUI workflow: what this computer's ComfyUI says of it. */
+    comfyui?: KindWorkflow;
+}
+
+/** What a socket of a ComfyUI workflow holds, where its type alone does not say. */
+export type WorkflowHolds = 'picture' | 'sound' | 'video' | 'file' | 'text' | 'choice' | 'number' | 'whole' | 'switch';
+
+/** A ComfyUI workflow that is a kind (`core/README.md`, "Your ComfyUI workflows as nodes"). */
+/** A port's name as words: `first_frame` is "First frame". */
+export const portWords = (name: string): string => name.charAt(0).toUpperCase() + name.slice(1).replaceAll('_', ' ');
+
+export interface KindWorkflow {
+    /** Its name in ComfyUI. */
+    title: string;
+    /** The file it is there; none for a blueprint, or a copy a patch brought along. */
+    file?: string | null;
+    /** The nodes and models it needs that ComfyUI does not have. */
+    missing?: string[];
+    /** The words each choice has, by input. */
+    choices?: Record<string, string[]>;
+    /** The input that says what to make, and what each socket holds. */
+    sockets?: { words?: string | null; in?: Record<string, WorkflowHolds>; out?: Record<string, WorkflowHolds> };
 }
 
 /** What `kinds` says of a plugin kind. */
@@ -517,16 +539,4 @@ export function parseAddon(json: string): Addon | null {
 export function parseValueLine(rest: string): { ref: string; value: string } {
     const at = rest.indexOf(' ');
     return at < 0 ? { ref: rest, value: '' } : { ref: rest.slice(0, at), value: rest.slice(at + 1) };
-}
-
-/**
- * The kinds a patch uses that the engine does not know. The engine has no
- * `missing` request: a patch whose kind is gone does not compile, so a served
- * patch only meets one when a kind folder disappears while it runs or when a
- * merge brings one in. The client works it out from `patch` and `kinds`.
- */
-export function missingKinds(doc: CoreDoc, kinds: ReadonlyMap<string, Kind>): string[] {
-    const missing = new Set<string>();
-    for (const node of doc.nodes.values()) if (!kinds.has(node.kind)) missing.add(node.kind);
-    return [...missing].sort();
 }

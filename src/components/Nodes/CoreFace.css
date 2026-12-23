@@ -35,11 +35,16 @@
     margin-left: auto;
 }
 
-.core-face__row .oj-input {
+.core-face__row .oj-input,
+.core-face__row .oj-select {
     flex: 1 1 auto;
     min-width: 0;
     height: 28px;
     font-size: var(--text-sm);
+}
+
+.core-face__row .oj-select {
+    padding-block: 0;
 }
 
 .core-face__name {

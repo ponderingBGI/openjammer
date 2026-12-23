@@ -66,7 +66,7 @@ export function CoreLibraryHost() {
     return open ? <CoreLibraryPanel /> : null;
 }
 
-export function CoreLibraryPanel() {
+function CoreLibraryPanel() {
     const binding = useCoreRuntime((state) => state.binding);
     const status = useCoreRuntime((state) => state.status);
     const items = useLibraryStore((state) => state.items);

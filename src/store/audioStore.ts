@@ -15,7 +15,7 @@ export type { LatencyClassification };
 // Audio Configuration Types
 // ============================================================================
 
-export interface AudioConfig {
+interface AudioConfig {
     sampleRate: number; // User-requested or auto-detected engine/device rate in Hz.
     latencyHint: AudioContextLatencyCategory | number;
     lowLatencyMode: boolean; // Disables echo cancellation, noise suppression, AGC
@@ -23,7 +23,7 @@ export interface AudioConfig {
     clickGain?: number;
 }
 
-export interface AudioMetrics {
+interface AudioMetrics {
     source: 'native' | 'browser'; // Which backend produced this snapshot
     running: boolean;             // Whether that backend is actually making sound
     baseLatency: number;          // Browser processing (ms); 0 on native
@@ -37,7 +37,7 @@ export interface AudioMetrics {
     lastUpdated: number;          // Timestamp
 }
 
-export interface DeviceInfo {
+interface DeviceInfo {
     isUSBAudioInterface: boolean;
     deviceLabel: string;
     sampleRate: number | null; // Last detected engine/device rate, if known.

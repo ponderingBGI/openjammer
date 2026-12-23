@@ -1,0 +1,523 @@
+[
+ {
+  "id": "comfy.louder",
+  "dir": null,
+  "in": [
+   {
+    "name": "sound",
+    "flow": "value",
+    "type": "bytes",
+    "default": null
+   }
+  ],
+  "out": [
+   {
+    "name": "sound",
+    "flow": "value",
+    "type": "bytes",
+    "default": null,
+    "fail": "hold"
+   },
+   {
+    "name": "busy",
+    "flow": "value",
+    "type": "number",
+    "default": 0,
+    "min": 0,
+    "max": 1,
+    "fail": "zero"
+   },
+   {
+    "name": "progress",
+    "flow": "value",
+    "type": "number",
+    "default": 0,
+    "min": 0,
+    "max": 1,
+    "fail": "zero"
+   }
+  ],
+  "clock": "job",
+  "time": 21600,
+  "sends": [
+   "comfyui"
+  ],
+  "worker": "oj-comfy",
+  "needs": [
+   "net"
+  ],
+  "allowed": true,
+  "comfyui": {
+   "title": "Louder",
+   "file": "workflows/Louder.json",
+   "missing": [],
+   "choices": {},
+   "sockets": {
+    "words": null,
+    "in": {
+     "sound": "sound"
+    },
+    "out": {
+     "sound": "sound"
+    }
+   }
+  },
+  "addon": "comfyui"
+ },
+ {
+  "id": "comfy.portrait",
+  "dir": null,
+  "in": [
+   {
+    "name": "prompt",
+    "flow": "value",
+    "type": "text",
+    "default": "a red fox in snow, {morning|evening} light"
+   },
+   {
+    "name": "negative",
+    "flow": "value",
+    "type": "text",
+    "default": "text, watermark"
+   },
+   {
+    "name": "width",
+    "flow": "value",
+    "type": "number",
+    "default": 256,
+    "min": 16,
+    "max": 16384
+   },
+   {
+    "name": "height",
+    "flow": "value",
+    "type": "number",
+    "default": 256,
+    "min": 16,
+    "max": 16384
+   },
+   {
+    "name": "steps",
+    "flow": "value",
+    "type": "number",
+    "default": 6,
+    "min": 1,
+    "max": 10000
+   },
+   {
+    "name": "cfg",
+    "flow": "value",
+    "type": "number",
+    "default": 3.341953,
+    "min": 0,
+    "max": 100
+   },
+   {
+    "name": "denoise",
+    "flow": "value",
+    "type": "number",
+    "default": 1,
+    "min": 0,
+    "max": 1
+   },
+   {
+    "name": "take",
+    "flow": "value",
+    "type": "number",
+    "default": 1,
+    "min": 1,
+    "max": 16777215
+   }
+  ],
+  "out": [
+   {
+    "name": "picture",
+    "flow": "value",
+    "type": "picture",
+    "default": null,
+    "formats": [
+     "rgba8"
+    ],
+    "fail": "hold"
+   },
+   {
+    "name": "busy",
+    "flow": "value",
+    "type": "number",
+    "default": 0,
+    "min": 0,
+    "max": 1,
+    "fail": "zero"
+   },
+   {
+    "name": "progress",
+    "flow": "value",
+    "type": "number",
+    "default": 0,
+    "min": 0,
+    "max": 1,
+    "fail": "zero"
+   }
+  ],
+  "clock": "job",
+  "time": 21600,
+  "sends": [
+   "comfyui"
+  ],
+  "worker": "oj-comfy",
+  "needs": [
+   "net"
+  ],
+  "allowed": true,
+  "comfyui": {
+   "title": "Portrait",
+   "file": "workflows/Portrait.json",
+   "missing": [
+    "dreamshaper_8.safetensors"
+   ],
+   "choices": {},
+   "sockets": {
+    "words": "prompt",
+    "in": {
+     "prompt": "text",
+     "negative": "text",
+     "width": "whole",
+     "height": "whole",
+     "steps": "whole",
+     "cfg": "number",
+     "denoise": "number"
+    },
+    "out": {
+     "picture": "picture"
+    }
+   }
+  },
+  "addon": "comfyui"
+ },
+ {
+  "id": "comfy.sharpen",
+  "dir": null,
+  "in": [
+   {
+    "name": "image",
+    "flow": "value",
+    "type": "picture",
+    "default": null,
+    "formats": [
+     "rgba8"
+    ]
+   },
+   {
+    "name": "strength",
+    "flow": "value",
+    "type": "number",
+    "default": 0.5,
+    "min": 0,
+    "max": 3
+   }
+  ],
+  "out": [
+   {
+    "name": "picture",
+    "flow": "value",
+    "type": "picture",
+    "default": null,
+    "formats": [
+     "rgba8"
+    ],
+    "fail": "hold"
+   },
+   {
+    "name": "busy",
+    "flow": "value",
+    "type": "number",
+    "default": 0,
+    "min": 0,
+    "max": 1,
+    "fail": "zero"
+   },
+   {
+    "name": "progress",
+    "flow": "value",
+    "type": "number",
+    "default": 0,
+    "min": 0,
+    "max": 1,
+    "fail": "zero"
+   }
+  ],
+  "clock": "job",
+  "time": 21600,
+  "sends": [
+   "comfyui"
+  ],
+  "worker": "oj-comfy",
+  "needs": [
+   "net"
+  ],
+  "allowed": true,
+  "comfyui": {
+   "title": "Sharpen",
+   "file": null,
+   "missing": [],
+   "choices": {},
+   "sockets": {
+    "words": null,
+    "in": {
+     "image": "picture",
+     "strength": "number"
+    },
+    "out": {
+     "picture": "picture"
+    }
+   }
+  },
+  "addon": "comfyui"
+ },
+ {
+  "id": "comfy.snow-fox",
+  "dir": null,
+  "in": [
+   {
+    "name": "prompt",
+    "flow": "value",
+    "type": "text",
+    "default": "a red fox in snow, {morning|evening} light"
+   },
+   {
+    "name": "negative",
+    "flow": "value",
+    "type": "text",
+    "default": "text, watermark"
+   },
+   {
+    "name": "width",
+    "flow": "value",
+    "type": "number",
+    "default": 256,
+    "min": 16,
+    "max": 16384
+   },
+   {
+    "name": "height",
+    "flow": "value",
+    "type": "number",
+    "default": 256,
+    "min": 16,
+    "max": 16384
+   },
+   {
+    "name": "steps",
+    "flow": "value",
+    "type": "number",
+    "default": 6,
+    "min": 1,
+    "max": 10000
+   },
+   {
+    "name": "cfg",
+    "flow": "value",
+    "type": "number",
+    "default": 3.341953,
+    "min": 0,
+    "max": 100
+   },
+   {
+    "name": "denoise",
+    "flow": "value",
+    "type": "number",
+    "default": 1,
+    "min": 0,
+    "max": 1
+   },
+   {
+    "name": "take",
+    "flow": "value",
+    "type": "number",
+    "default": 1,
+    "min": 1,
+    "max": 16777215
+   }
+  ],
+  "out": [
+   {
+    "name": "picture",
+    "flow": "value",
+    "type": "picture",
+    "default": null,
+    "formats": [
+     "rgba8"
+    ],
+    "fail": "hold"
+   },
+   {
+    "name": "busy",
+    "flow": "value",
+    "type": "number",
+    "default": 0,
+    "min": 0,
+    "max": 1,
+    "fail": "zero"
+   },
+   {
+    "name": "progress",
+    "flow": "value",
+    "type": "number",
+    "default": 0,
+    "min": 0,
+    "max": 1,
+    "fail": "zero"
+   }
+  ],
+  "clock": "job",
+  "time": 21600,
+  "sends": [
+   "comfyui"
+  ],
+  "worker": "oj-comfy",
+  "needs": [
+   "net"
+  ],
+  "allowed": true,
+  "comfyui": {
+   "title": "Snow fox",
+   "file": "workflows/Snow fox.json",
+   "missing": [],
+   "choices": {},
+   "sockets": {
+    "words": "prompt",
+    "in": {
+     "prompt": "text",
+     "negative": "text",
+     "width": "whole",
+     "height": "whole",
+     "steps": "whole",
+     "cfg": "number",
+     "denoise": "number"
+    },
+    "out": {
+     "picture": "picture"
+    }
+   }
+  },
+  "addon": "comfyui"
+ },
+ {
+  "id": "comfy.video-stitch",
+  "dir": null,
+  "in": [
+   {
+    "name": "before_video",
+    "flow": "value",
+    "type": "bytes",
+    "default": null
+   },
+   {
+    "name": "after_video",
+    "flow": "value",
+    "type": "bytes",
+    "default": null
+   },
+   {
+    "name": "direction",
+    "flow": "value",
+    "type": "text",
+    "default": "right"
+   },
+   {
+    "name": "match_image_size",
+    "flow": "value",
+    "type": "number",
+    "default": 1,
+    "min": 0,
+    "max": 1
+   },
+   {
+    "name": "spacing_width",
+    "flow": "value",
+    "type": "number",
+    "default": 0,
+    "min": 0,
+    "max": 1024
+   },
+   {
+    "name": "spacing_color",
+    "flow": "value",
+    "type": "text",
+    "default": "white"
+   }
+  ],
+  "out": [
+   {
+    "name": "video",
+    "flow": "value",
+    "type": "bytes",
+    "default": null,
+    "fail": "hold"
+   },
+   {
+    "name": "busy",
+    "flow": "value",
+    "type": "number",
+    "default": 0,
+    "min": 0,
+    "max": 1,
+    "fail": "zero"
+   },
+   {
+    "name": "progress",
+    "flow": "value",
+    "type": "number",
+    "default": 0,
+    "min": 0,
+    "max": 1,
+    "fail": "zero"
+   }
+  ],
+  "clock": "job",
+  "time": 21600,
+  "sends": [
+   "comfyui"
+  ],
+  "worker": "oj-comfy",
+  "needs": [
+   "net"
+  ],
+  "allowed": true,
+  "comfyui": {
+   "title": "Video Stitch",
+   "file": null,
+   "missing": [],
+   "choices": {
+    "direction": [
+     "right",
+     "down",
+     "left",
+     "up"
+    ],
+    "spacing_color": [
+     "white",
+     "black",
+     "red",
+     "green",
+     "blue"
+    ]
+   },
+   "sockets": {
+    "words": null,
+    "in": {
+     "before_video": "video",
+     "after_video": "video",
+     "direction": "choice",
+     "match_image_size": "switch",
+     "spacing_width": "whole",
+     "spacing_color": "choice"
+    },
+    "out": {
+     "video": "video"
+    }
+   }
+  },
+  "addon": "comfyui"
+ }
+]

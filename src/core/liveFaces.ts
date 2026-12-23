@@ -9,7 +9,7 @@
 
 import type { Kind } from './protocol';
 
-export interface LiveFace {
+interface LiveFace {
     /** Height the panel adds to the generic card. */
     extraHeight: number;
     /** Card width, when the panel needs more than the generic 200. */
@@ -32,7 +32,7 @@ export const LIVE_FACES: Readonly<Record<string, LiveFace>> = {
 };
 
 /** What every plugin kind (`clap.<id>`, `vst3.…`, `au.…`) adds to the generic card: its bar and footer (`CorePluginFace`). */
-export const PLUGIN_FACE: LiveFace = { extraHeight: 64, width: 240 };
+const PLUGIN_FACE: LiveFace = { extraHeight: 64, width: 240 };
 
 /** The live panel a kind's face carries, if any. */
 export function liveFaceOf(kind: Kind | undefined, id: string | undefined): LiveFace | undefined {
@@ -72,7 +72,7 @@ export const PANEL_DIALS: Readonly<Record<string, readonly string[]>> = {
  * sample's crop by the handles on its waveform, a device's map by the cables
  * from its controls.
  */
-export const PANEL_INPUTS: Readonly<Record<string, ReadonlySet<string>>> = {
+const PANEL_INPUTS: Readonly<Record<string, ReadonlySet<string>>> = {
     'midi.in': new Set(['device', 'cc', 'map']),
     'audio.voice': new Set(['family']),
     'audio.sampler': new Set([...SAMPLER_PORTS, ...PANEL_DIALS['audio.sampler']!]),
@@ -94,7 +94,7 @@ export function panelDraws(kind: string, port: string): boolean {
  * what the hands on a keyboard already know (its wheels and pedal).
  * Their sockets stay, to be wired.
  */
-export const PANEL_OUTPUTS: Readonly<Record<string, ReadonlySet<string>>> = {
+const PANEL_OUTPUTS: Readonly<Record<string, ReadonlySet<string>>> = {
     'audio.recorder': new Set(['take', 'recording', 'length']),
     'audio.in': new Set(['peak']),
     'keys.in': new Set(['bend', 'wheel', 'sustain', 'control']),
@@ -111,7 +111,7 @@ export function panelShows(kind: string, port: string): boolean {
  * seldom turns, or that a wire usually sets, so the card is the instrument and
  * not its every setting. An instrument keeps three dials at most.
  */
-export const FOLDED_INPUTS: Readonly<Record<string, ReadonlySet<string>>> = {
+const FOLDED_INPUTS: Readonly<Record<string, ReadonlySet<string>>> = {
     'keys.in': new Set(['channel', 'cc']),
     'midi.in': new Set(['channel', 'name']),
     'audio.click': new Set(['pitch', 'length']),

@@ -59,9 +59,9 @@ export interface ReportPart {
 }
 
 /** Recent log entries the Log part carries. */
-export const LOG_TAIL = 80;
+const LOG_TAIL = 80;
 /** Warnings and errors the Recent errors part carries. */
-export const ERROR_TAIL = 20;
+const ERROR_TAIL = 20;
 /** Plugins found on the computer listed by name; the rest are counted. */
 export const INSTALLED_LISTED = 150;
 
@@ -97,7 +97,6 @@ export interface ReportFacts {
         core: boolean;
         /** The core runs in this browser page (`?core=web`, a browser's default), not behind a door. */
         inPage?: boolean;
-        executor: string;
         installKind: string | null;
         updateChannel: string | null;
     };
@@ -208,7 +207,7 @@ export function cleanReportText(text: string, known: KnownPrivate = {}): string 
  * patch named like one of them keeps it as a free word.
  */
 const REPORT_TEXT =
-    'OpenJammer Runs as desktop app browser page this Engine the core executor Update channel OS CPU threads Memory at least GB ' +
+    'OpenJammer Runs as desktop app browser page this Engine the core Update channel OS CPU threads Memory at least GB ' +
     'Language Cross origin isolated User agent protocol not connected Desktop engine restarted times since it last ran well ' +
     'gave up after restarts attempt of Safe Mode reading did not answer in Output Buffer frames a period ahead Latency asked ' +
     'none null device Hz no sound card say Input open Round trip Dropouts silence longest request Muted sounding unknown ' +
@@ -218,7 +217,7 @@ const REPORT_TEXT =
     'playing keyboard Plugin Shown left out their words can name files Log entries ms';
 
 /** The words a report uses: its fixed text, its parts' names, and the ids of the kinds in use. */
-export function reportWords(facts: Pick<ReportFacts, 'patch'>): ReadonlySet<string> {
+function reportWords(facts: Pick<ReportFacts, 'patch'>): ReadonlySet<string> {
     const words = new Set(COMMON_WORDS);
     const add = (text: string) => {
         for (const w of text.toLowerCase().split(/[^\p{L}\p{N}]+/u)) if (w) words.add(w);
@@ -268,7 +267,7 @@ function hideFileNames(message: string): { message: string; listed: boolean } {
 }
 
 /** One log entry as a line. */
-export function formatLogEntry(e: LogEntry): string {
+function formatLogEntry(e: LogEntry): string {
     const ts = new Date(e.ts).toISOString().slice(11, 23);
     const { message, listed } = hideFileNames(e.message);
     const fields = e.fields !== undefined && !listed ? ` ${JSON.stringify(redactValue(e.fields, { home: 'tilde' }))}` : '';
@@ -284,7 +283,7 @@ function appLines(f: ReportFacts): string[] {
     return [
         `- OpenJammer: ${a.version} (${a.channel})${a.build ? `, build ${a.build}` : ''}`,
         `- Runs as: ${a.desktop ? 'desktop app' : 'browser page'}${a.installKind ? ` (${a.installKind})` : ''}`,
-        `- Engine: ${a.core ? (a.inPage ? 'the core, in this browser page' : 'the core') : 'the browser engine'}; executor ${a.executor}`,
+        `- Engine: ${a.core ? (a.inPage ? 'the core, in this browser page' : 'the core') : 'the browser engine'}`,
         ...(a.updateChannel ? [`- Update channel: ${a.updateChannel}`] : []),
     ];
 }
@@ -509,7 +508,7 @@ const BUILDERS: Record<ReportPartId, (f: ReportFacts) => string[]> = {
  * `<!--` would hide the rest of the issue, `<img>` or `<details>` would
  * render. The report's own `<the patch>` and `<a file>` stay as they are.
  */
-export function escapeHtml(line: string): string {
+function escapeHtml(line: string): string {
     return line.replace(/<(?!the patch(?:’s folder)?>|a file>)(?=[A-Za-z!/?])/g, '&lt;');
 }
 

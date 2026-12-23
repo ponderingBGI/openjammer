@@ -1,7 +1,7 @@
 import type { Arrangement, ArrangementNote, MidiSource } from '../types';
 import { seededRandom } from './prng';
 
-export const DENSE_EDIT_SEED = 0xd3e5e;
+const DENSE_EDIT_SEED = 0xd3e5e;
 const PPQ = 960;
 const BAR = PPQ * 4;
 

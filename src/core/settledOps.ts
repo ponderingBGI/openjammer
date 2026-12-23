@@ -16,7 +16,7 @@ import type { CoreSession } from './CoreSession';
 /** The longest an edit under way goes without its ops being followed. */
 export const SETTLED_OPS_EVERY_MS = 250;
 
-export interface SettledOps {
+interface SettledOps {
     /** An op was heard: `echoOfEdit` when it is the echo of an edit of this page still under way. */
     op(echoOfEdit: boolean): void;
     /** Do the work now when it is due (and not again until another op). */

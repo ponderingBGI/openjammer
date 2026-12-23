@@ -347,7 +347,7 @@ export function TakesStrip({ nodeId, generator, kind, takes, here, judged, costl
             const hint = changed ? HINTS.pictureTakeChanged : gone ? HINTS.pictureTakeGone : shown ? HINTS.pictureTakeShown : HINTS.pictureTake;
             // The sheet says D downloads; the strip's keys are as they were.
             const keys = gone || shown ? undefined : HINTS.pictureTake.keys;
-            const words = take.inputs.get(generator.prompt.name);
+            const words = generator.prompt && take.inputs.get(generator.prompt.name);
             return <Hint key={take.key} hint={hint.hint} explain={onDownload ? `${hint.explain} D downloads it.` : hint.explain} keys={keys}>
                 <div
                     className="core-picture-take"
@@ -356,9 +356,9 @@ export function TakesStrip({ nodeId, generator, kind, takes, here, judged, costl
                     aria-disabled={gone ? true : undefined}
                     aria-label={`Take ${takes.length - at}${words ? `: ${words.replace(/^"|"$/g, '')}` : ''}`}
                     tabIndex={at === tabStop ? 0 : -1}
-                    data-take={take.picture}
+                    data-take={take.picture ?? take.file}
                     data-take-state={gone ? 'gone' : shown ? 'shown' : 'take'}
-                    draggable={!gone || undefined}
+                    draggable={(!gone && take.picture !== null) || undefined}
                     onDragStart={(event: DragEvent<HTMLDivElement>) => {
                         event.dataTransfer.setData(TAKE_DRAG_TYPE, JSON.stringify({ node: nodeId, picture: take.picture }));
                         event.dataTransfer.effectAllowed = 'copy';
@@ -368,7 +368,7 @@ export function TakesStrip({ nodeId, generator, kind, takes, here, judged, costl
                     onClick={() => choose(take, at)}
                     onKeyDown={(event) => onKey(event, at)}
                 >
-                    <TakeThumb hash={take.picture!} side={sheet ? 240 : 96} />
+                    {take.picture ? <TakeThumb hash={take.picture} side={sheet ? 240 : 96} /> : <span className="core-picture-take__thumb core-picture-take__thumb--file">{takes.length - at}</span>}
                     {onDownload && <button
                         type="button"
                         className="core-picture-take__download"

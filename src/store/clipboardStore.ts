@@ -2,9 +2,9 @@ import { create } from 'zustand';
 import type { Arrangement, ArrangementClip, ArrangementNote, AutomationPoint } from '../song/types';
 import type { ObjectSelection } from './editingContextStore';
 
-export interface ClipboardClip extends Omit<ArrangementClip, 'id' | 'startTick'> { offsetTick: number }
-export interface ClipboardNote extends Omit<ArrangementNote, 'id' | 'tick'> { offsetTick: number; sourceClipId: string }
-export interface ClipboardAutomationPoint extends AutomationPoint { offsetTick: number; sourceLaneId: string }
+interface ClipboardClip extends Omit<ArrangementClip, 'id' | 'startTick'> { offsetTick: number }
+interface ClipboardNote extends Omit<ArrangementNote, 'id' | 'tick'> { offsetTick: number; sourceClipId: string }
+interface ClipboardAutomationPoint extends AutomationPoint { offsetTick: number; sourceLaneId: string }
 export interface ClipboardBucket {
     sourceTrackId: string;
     clips: ClipboardClip[];
@@ -16,7 +16,7 @@ export interface CutBuffer {
     durationTick: number;
     buckets: ClipboardBucket[];
 }
-export interface ClipboardSummary {
+interface ClipboardSummary {
     clips: number;
     notes: number;
     automationPoints: number;

@@ -45,6 +45,7 @@ export type JobNews =
     | { what: 'waiting'; waits: JobWaits }
     | { what: 'started' }
     | { what: 'progress'; amount: number; word: string | null }
+    | { what: 'preview'; hash: string }
     | { what: 'done'; kept: boolean; seconds: number }
     | { what: 'failed'; reason: string }
     | { what: 'stopped' };
@@ -70,6 +71,8 @@ export function parseJobNews(rest: string): { node: string; news: JobNews } | nu
             if (!Number.isFinite(amount)) return null;
             return { node, news: { what, amount: Math.min(1, Math.max(0, amount)), word: more[1] || null } };
         }
+        case 'preview':
+            return more[1] ? { node, news: { what, hash: more[1] } } : null;
         case 'done':
             return { node, news: { what, kept: more[0] === 'kept', seconds: Number(more[1]) || 0 } };
         case 'failed':
@@ -89,6 +92,8 @@ export interface Job {
     amount: number;
     /** The worker's word for what it does now (`asking`, `making`), if it said one. */
     word: string | null;
+    /** The hash of the last picture it showed of the work so far (`pixels <hash>`), if any. */
+    preview?: string;
 }
 
 /**
@@ -291,7 +296,10 @@ export class CoreJobs {
             const [node, amount, word] = line.rest.split(' ');
             if (!node) continue;
             const was = this.jobs.get(node);
-            if (line.head === 'live') {
+            const running = heard.get(node);
+            if (line.head === 'preview') {
+                if (running && word) running.preview = word;
+            } else if (line.head === 'live') {
                 this.latched.add(node);
             } else if (line.head === 'waiting' && amount === 'press') {
                 this.held.add(node);
@@ -336,7 +344,11 @@ export class CoreJobs {
                     since: was?.phase === 'running' ? was.since : at,
                     amount: news.amount,
                     word: news.word,
+                    ...(was?.preview ? { preview: was.preview } : {}),
                 });
+                break;
+            case 'preview':
+                this.jobs.set(node, { ...(was ?? { phase: 'running', since: at, amount: 0, word: null }), preview: news.hash });
                 break;
             default:
                 this.jobs.delete(node);

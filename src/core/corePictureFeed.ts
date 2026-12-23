@@ -36,7 +36,7 @@ import type { CoreSession } from './CoreSession';
 import { parsePixels, type CorePicture } from './corePictures';
 
 /** What a feed needs of the session. */
-export type FeedSession = Pick<CoreSession, 'request'>;
+type FeedSession = Pick<CoreSession, 'request'>;
 
 export interface FeedState {
     /** The last picture the output held, kept through an empty one. */
@@ -94,7 +94,7 @@ export const PROBE_SIDE = 16;
 export type Fetched = 'changed' | 'same' | 'empty' | 'gone';
 
 /** What a refresh is for. */
-export interface RefreshOptions {
+interface RefreshOptions {
     /**
      * Asked because the job's inputs changed: while it waits, it says so in
      * {@link FeedState.waitingSince} (a job holding the engine). A refresh asked
