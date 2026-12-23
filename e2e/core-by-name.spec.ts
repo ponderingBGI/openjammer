@@ -1,6 +1,7 @@
 import type { Page } from '@playwright/test';
 import { expect, test } from './helpers/coreTest';
 import { bootCore, needsPageCore } from './journeys/coreSupport';
+import { keyboardOn } from './helpers/keyboardOn';
 
 /** What a hand does to the song all the time, done by its name in the field (`src/components/Ask/songCommands.ts`). */
 
@@ -117,4 +118,20 @@ test('a track is muted and the meter set by name, and a card is named and brough
     await page.keyboard.type('Left wall');
     await page.keyboard.press('Enter');
     await expect(synth).toContainText('Left wall');
+});
+
+test('what was just kept is what the next words are about, not the card that is chosen', async ({ page }) => {
+    await bootCore(page, { project: 'example' });
+    const cards = page.locator('[data-canvas-node-root]');
+    await page.locator('[data-canvas-node-root="synth"]').click({ position: { x: 60, y: 12 } });
+    const before = await cards.count();
+    await keyboardOn(page);
+    for (const key of ['z', 'c', 'b']) await page.keyboard.press(key, { delay: 80 });
+    await page.keyboard.press('Escape');
+    await page.keyboard.press('Enter');
+    const clips = page.locator('[data-clip-id]');
+    await expect(clips).toHaveCount(1);
+    await byName(page, 'duplicate', 'Duplicate clip');
+    await expect(clips).toHaveCount(2);
+    expect(await cards.count()).toBe(before);
 });

@@ -12,6 +12,7 @@
 import { create } from 'zustand';
 import { writeWav } from '../core/coreSamples';
 import { dropSounds, useArrangementStore } from '../store/arrangementStore';
+import { useEditingContextStore } from '../store/editingContextStore';
 import { laneOf, laneTrack, type OpenLane } from './beginSong';
 import { drawNotes, ownNotes, type OpResult } from './ops';
 import { lengthOfRound, roundAt, tickInSource } from './rounds';
@@ -330,6 +331,7 @@ async function keepSound(phrase: Phrase, take: Take, on: string | OpenLane | und
     }, from, [{ file, name, lead: take.lead, layer: track ? heardLayer(track, from, to) : 0 }]);
     if (clipIds.length) {
         setKept(phrase.id, true, clipIds);
+        chooseKept(phrase, clipIds);
         return;
     }
     turned(phrase.id, { keeping: false });
@@ -349,6 +351,12 @@ export function keepPhrase(phrase: Phrase, on: string | OpenLane | undefined): v
     if (!made.selectedNoteIds) return;
     useArrangementStore.getState().apply([{ kind: 'compound', verbs: [...verbs, ...made.verbs] }]);
     useInk.getState().setKept(phrase.id, true, made.selectedNoteIds);
+    chooseKept(phrase, made.selectedClipIds);
+}
+
+/** What was kept is chosen, so that the next word or key is about it: again, in time, louder. Inside a clip the clip is open already. */
+function chooseKept(phrase: Phrase, clipIds: readonly string[] = []): void {
+    if (!phrase.inside && clipIds.length) useEditingContextStore.getState().setSelection('arrangement', { clipIds: [...clipIds] });
 }
 
 /** Keep what was played last, wherever it belongs. Whether there was something to keep. */
