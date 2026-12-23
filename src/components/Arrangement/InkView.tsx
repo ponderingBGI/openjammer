@@ -4,7 +4,7 @@
  * before it are a press back.
  */
 
-import { useEffect, useMemo, useReducer, useRef } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Hint, IconChevronRight, IconClose } from '@openjammer/oj-ui';
 import { HINTS } from '../../hints';
 import { keepPhrase, phraseWindow, useInk, wetPhrases, type Phrase } from '../../song/ink';
@@ -24,9 +24,10 @@ export function InkView({ phrase, on, track, pxPerTick, ticksPerBar, laneHeight,
     range: PitchRange;
 }) {
     const heldRef = useRef<HTMLDivElement>(null);
-    const [, redraw] = useReducer((count: number) => count + 1, 0);
+    /** Until when what is held has been drawn. */
+    const [until, setUntil] = useState(phrase.startedAt);
     const held = phrase.notes.some((note) => note.down);
-    const { from, to, notesAt } = phraseWindow(phrase, track, ticksPerBar, held ? performance.now() : phrase.startedAt);
+    const { from, to, notesAt } = phraseWindow(phrase, track, ticksPerBar, Math.max(until, phrase.startedAt));
 
     // What a finger still holds grows with it.
     useEffect(() => {
@@ -36,7 +37,7 @@ export function InkView({ phrase, on, track, pxPerTick, ticksPerBar, laneHeight,
             for (const note of heldRef.current?.querySelectorAll<HTMLElement>('[data-held]') ?? []) {
                 note.style.width = `${Math.max(2, (ticks - Number(note.dataset.held)) * pxPerTick)}px`;
             }
-            if (phraseWindow(phrase, track, ticksPerBar, now).to !== to) redraw();
+            if (phraseWindow(phrase, track, ticksPerBar, now).to !== to) setUntil(now);
         });
     }, [held, phrase, track, ticksPerBar, pxPerTick, to]);
 
