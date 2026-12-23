@@ -6,7 +6,8 @@ import { setSongTransportDriver, useArrangementStore } from '../../../store/arra
 import { useEditingContextStore } from '../../../store/editingContextStore';
 import { useHistoryStore } from '../../../store/historyStore';
 import { useTrackLaneViewStore } from '../../../store/trackLaneViewStore';
-import { by, chosen, click, drag, field, goInside, noteElement, noteOf, notes, on, place, pxPerTick, roll, rowHeight, stubBrowser, undoSteps } from './inside';
+import { by, chosen, click, drag, field, goInside, noteElement, noteOf, notes, on, place, pxPerTick, roll, rowHeight, SONG, stubBrowser, undoSteps } from './inside';
+import { useInk } from '../../../song/ink';
 
 beforeAll(stubBrowser);
 beforeEach(() => { goInside(); });
@@ -100,16 +101,79 @@ describe('a note in the hand', () => {
 });
 
 describe('the ground between the notes', () => {
-    it('gets a note by a double click, and loses it by another', () => {
-        act(() => { fireEvent.dblClick(field(), place(1000, 50)); });
+    /** Two presses, as a browser says them. */
+    const twice = (first: () => Element, at: { clientX: number; clientY: number }, second = first) => {
+        click(first(), at);
+        click(second(), at);
+        act(() => { fireEvent.dblClick(field(), at); });
+    };
+
+    it('gets a note by one press, on the square of the grid the hand is in', () => {
+        click(field(), place(1000, 50));
         const [drawn] = chosen().noteIds;
         expect(noteOf(drawn!)).toMatchObject({ pitch: 50 });
-        // In the square of the grid the hand was in.
         expect(noteOf(drawn!)!.tick).toBeLessThanOrEqual(1000);
         expect(noteOf(drawn!)!.tick + noteOf(drawn!)!.durTick).toBeGreaterThan(1000);
-        act(() => { fireEvent.dblClick(noteElement(drawn!), on(drawn!)); });
+        expect(undoSteps()).toBe(1);
+    });
+
+    it('holds a new note that is pressed a moment: up and down it is searched for, heard all the while', () => {
+        vi.useFakeTimers();
+        const heard = vi.fn();
+        setSongTransportDriver({ audition: heard } as never);
+        const at = place(5800, 50);
+        drag(field(), at, [], {}, 'held');
+        act(() => { vi.advanceTimersByTime(250); });
+        for (const rows of [2, 5]) act(() => { fireEvent.pointerMove(window, { pointerId: 7, buttons: 1, ...by(at, 1, -rows * rowHeight()) }); });
+        act(() => { fireEvent.pointerUp(window, { pointerId: 7, ...by(at, 1, -5 * rowHeight()) }); });
+        setSongTransportDriver(null);
+        expect(heard.mock.calls.filter((call) => call[3]).map((call) => call[1])).toEqual([50, 52, 55]);
+        expect(noteOf(chosen().noteIds[0]!)).toMatchObject({ tick: 5760, pitch: 55 });
+        expect(undoSteps()).toBe(1);
+    });
+
+    it('keeps what a double click put there, and a double click on a note takes it away', () => {
+        const at = place(1000, 50);
+        twice(field, at, () => noteElement(chosen().noteIds[0]!));
+        const [drawn] = chosen().noteIds;
+        expect(notes()).toHaveLength(4);
+        twice(() => noteElement(drawn!), on(drawn!));
         expect(notes()).toHaveLength(3);
         expect(undoSteps()).toBe(2);
+    });
+
+    it('gets the next note as long and as loud as the one that was touched last, and never over the next on its key', () => {
+        click(noteElement('e'), on('e'));
+        click(field(), place(5760, 50));
+        expect(noteOf(chosen().noteIds[0]!)).toMatchObject({ tick: 5760, durTick: 480, vel: 40 });
+        click(noteElement('g'), on('g'));
+        click(field(), place(1440, 52));
+        expect(noteOf(chosen().noteIds[0]!)).toMatchObject({ tick: 1440, durTick: 480, vel: 96 });
+        expect(noteOf('e')).toMatchObject({ tick: 1920, durTick: 480 });
+        // A pull on its end is a touch too.
+        drag(noteElement('c'), on('c', 0.99), [by(on('c', 0.99), px(960))]);
+        click(field(), place(4800, 60));
+        expect(noteOf(chosen().noteIds[0]!)).toMatchObject({ durTick: 1920 });
+    });
+
+    it('only lets go of several that are chosen', () => {
+        act(() => useEditingContextStore.getState().setSelection('arrangement', { noteIds: ['c', 'e'] }));
+        click(field(), place(1000, 50));
+        expect(chosen().noteIds).toEqual([]);
+        expect(notes()).toHaveLength(3);
+    });
+
+    it('is painted with notes one behind the other with Ctrl and Shift, and with hits on a kit', () => {
+        click(noteElement('e'), on('e'));
+        drag(field(), place(5760, 50), [place(6300, 50), place(7100, 51)], { ctrlKey: true, shiftKey: true });
+        expect(notes().filter((note) => note.tick >= 5760).map(({ tick, durTick, pitch }) => [tick, durTick, pitch])).toEqual([[5760, 480, 50], [6240, 480, 50], [6720, 480, 50]]);
+        expect(undoSteps()).toBe(1);
+        goInside('drums', 'beat-1');
+        const kick = noteElement('kick').style;
+        const at = (tick: number) => ({ clientX: tick * pxPerTick() + 2, clientY: Number.parseFloat(kick.top) + 2 });
+        act(() => useEditingContextStore.setState({ gridUnit: 'beat' }));
+        drag(field(), at(960), [at(3000)], { ctrlKey: true });
+        expect(notes('beat').filter((note) => note.pitch === 36).map((note) => note.tick)).toEqual([0, 960, 1920, 2880]);
     });
 
     it('gets a note as long as the hand goes with Ctrl or the pencil', () => {
@@ -253,6 +317,18 @@ describe('the keys beside the notes', () => {
         expect(rowHeight()).toBeLessThan(row);
         expect(undoSteps()).toBe(0);
         setSongTransportDriver(null);
+    });
+
+    it('come into sight when one of them is played', () => {
+        const { ref } = SONG.tracks[0]!;
+        const place = { tick: 0, rolling: false, ticksPerMs: 1.92, inside: true };
+        const { lo, hi } = pitches();
+        for (const pitch of [Math.floor(lo) - 9, Math.ceil(hi) + 9]) {
+            act(() => { useInk.getState().press('keys', pitch, 96, 0, place, ref); });
+            expect(pitches().lo).toBeLessThan(pitch);
+            expect(pitches().hi).toBeGreaterThan(pitch);
+        }
+        act(() => useInk.getState().clear());
     });
 
     it('light up with the notes as the song goes over them', async () => {

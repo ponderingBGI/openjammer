@@ -16,7 +16,7 @@ export type Mode =
     | 'minorPentatonic';
 
 /** Semitone offsets from the root, one octave, per mode. */
-const INTERVALS: Record<Mode, readonly number[]> = {
+export const INTERVALS: Record<Mode, readonly number[]> = {
     major: [0, 2, 4, 5, 7, 9, 11],
     minor: [0, 2, 3, 5, 7, 8, 10],
     harmonicMinor: [0, 2, 3, 5, 7, 8, 11],
