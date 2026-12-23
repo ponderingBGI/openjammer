@@ -12,10 +12,12 @@
 //! memory as far as the browser lets it. A page that runs kinds it does not
 //! trust runs this in a worker thread, which it can end.
 
-use oj_core::abi::{self, Layout, Placed, Shelf};
+use oj_core::abi::{self, Layout, Placed, Shelf, PICTURE_HEAD, RGBA8};
 use oj_core::{Beat, Blob, Const, Engine, Io, Kinds, Program, Slot, Step, AUDIO};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 
+#[path = "camera.rs"]
+mod camera;
 #[path = "photo.rs"]
 mod photo;
 #[path = "split.rs"]
@@ -115,6 +117,8 @@ enum Target {
     Picture,
     /// `picture.file`: gives the picture of a file the page decoded.
     Photo,
+    /// `video.in`: gives what a camera of the page sees.
+    Camera,
     /// `ctl.probe`, which a page reads with `watch`.
     Quiet,
     /// `ctl.transport`: plays, and gives beats, as on the `oj` host.
@@ -276,6 +280,21 @@ pub struct Stage {
     marked: u32,
     /// The pictures of the photo files the patch reads, decoded by the page.
     photos: photo::Photos,
+    /// What the page's cameras see, for the nodes that take it.
+    cameras: camera::Cameras,
+}
+
+/// A picture of so many pixels, four bytes each, as the engine holds one.
+fn picture_of(width: u32, height: u32, pixels: &[u8]) -> Result<Blob, String> {
+    if width as u64 * height as u64 * 4 != pixels.len() as u64 {
+        return Err("the pixels are not as many as the size says".to_string());
+    }
+    let mut blob = Vec::with_capacity(PICTURE_HEAD + pixels.len());
+    for word in [width, height, RGBA8, 0] {
+        blob.extend_from_slice(&word.to_le_bytes());
+    }
+    blob.extend_from_slice(pixels);
+    Ok(Blob::from(blob))
 }
 
 impl Stage {
@@ -498,6 +517,7 @@ impl Stage {
             named.contains_key(node) || named.contains_key(what.as_str())
         });
         self.keep_sizes(|node| named.contains_key(node));
+        self.cameras.keep(|node| named.contains_key(node));
         let split = match self.half {
             Half::Both => Default::default(),
             _ => split::Split::new(&program, kinds),
@@ -541,8 +561,9 @@ impl Stage {
                 // A take is made by an engine, which keeps it beside the
                 // patch: a page records nothing.
                 ("audio.recorder", _) => Target::Silent,
-                // A page has no way to a camera yet, nor to other programs.
-                ("video.in" | "video.out", _) => Target::Silent,
+                // A page has no way to other programs.
+                ("video.out", _) => Target::Silent,
+                ("video.in", _) => Target::Camera,
                 ("picture.file", _) => Target::Photo,
                 // Notes the page plays (`note`): the keys of the computer,
                 // and the browser's MIDI devices passed on by the page.
@@ -921,6 +942,10 @@ impl Stage {
             }
             Target::Photo => {
                 self.run_photo(step, io);
+                return false;
+            }
+            Target::Camera => {
+                self.run_camera(step, io);
                 return false;
             }
             Target::Quiet => return false,

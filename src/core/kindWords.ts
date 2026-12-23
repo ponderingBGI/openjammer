@@ -48,6 +48,8 @@ const WORDS: Readonly<Record<string, string>> = {
     'picture.file': 'picture, image, jpg, png',
     'picture.out': 'screen, display, projector, visuals',
     'picture.plasma': 'visuals, animation',
+    'video.in': 'webcam, camera, live video, obs, resolume, touchdesigner, vj',
+    'video.out': 'live video, screen share, obs, resolume, touchdesigner, vj, stream',
     'colour.mix': 'color, light',
     'colour.hsv': 'color, light',
 };

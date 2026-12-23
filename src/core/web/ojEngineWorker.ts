@@ -24,7 +24,7 @@
  */
 
 import { WebEngine, kindsAnswer, type DecodedSound, type WebKind } from './webEngine';
-import { PictureEngine, decodePhoto, type PageAsks } from './pictureEngine';
+import { PictureEngine, cameraPixels, decodePhoto, type PageAsks } from './pictureEngine';
 import { runRender, type RenderJob, type RenderNews } from './webRenderJob';
 
 interface WorkerScope {
@@ -61,6 +61,7 @@ function makePictures({ engine, kinds, port }: Extract<Message, { type: 'picture
         sound: (message, transfer) => port.postMessage(message, transfer ?? []),
         page: (message, transfer) => scope.postMessage(message, transfer ?? []),
         photo: decodePhoto,
+        camera: cameraPixels,
     });
     port.onmessage = (event) => pictures.hear(event.data);
     scope.onmessage = (event) => pictures.ask(event.data as unknown as PageAsks);

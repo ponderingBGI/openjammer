@@ -262,6 +262,17 @@ export class WebEngine {
         return this.askWithBody(`photo ${read.width} ${read.height} ${read.said}`, read.rgba);
     }
 
+    /** What the `video.in` nodes want of the page's cameras: a line each, the same until one changes. */
+    cameras(): string {
+        return this.say('cameras');
+    }
+
+    /** A frame for a `video.in` node, or what comes in. One that is gone takes nothing. */
+    cameraGave(node: string, gave: { width: number; height: number; rgba: Uint8Array } | string): string {
+        if (typeof gave === 'string') return this.askWithBody(`camera ${node} said`, encodeUtf8(gave));
+        return this.askWithBody(`camera ${node} ${gave.width} ${gave.height}`, gave.rgba);
+    }
+
     private message(at: number): Uint8Array<ArrayBuffer> | null {
         const length = this.wasm.oj_message_len();
         return length ? new Uint8Array(this.wasm.memory.buffer as ArrayBuffer, at, length).slice() : null;

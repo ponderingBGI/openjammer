@@ -10,7 +10,7 @@ describe('Paper Sketch No. 1', () => {
         expect(arr.tempoBpm).toBe(84);
     });
 
-    it('comes back from its saved JSON as it was (FROZEN-1)', () => {
+    it('comes back from its saved JSON as it was', () => {
         const saved = arrangementForExport(buildPaperSketch());
         const reread = readArrangement(JSON.parse(JSON.stringify(saved)));
         expect(reread).toBeDefined();

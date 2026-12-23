@@ -358,6 +358,9 @@ jobs:
           - name: Build the engine and render the same sound twice (device-free)
             shell: bash
             run: bash scripts/ci/render-twice.sh
+      - name: Live video through Spout, from one process to another (oj-video)
+        working-directory: core
+        run: cargo test -p oj-video
 
   arm64-native:
     name: Engine on arm64 + audio gate (Linux)
@@ -388,6 +391,9 @@ jobs:
       - uses: ./.github/actions/setup-core
       - name: Build the engine and render the same sound twice (device-free)
         run: bash scripts/ci/render-twice.sh
+      - name: Live video through Syphon, from one process to another (oj-video)
+        working-directory: core
+        run: cargo test -p oj-video
 
   gate:
     name: Merge gate

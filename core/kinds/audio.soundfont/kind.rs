@@ -374,6 +374,13 @@ fn last(
 }
 
 pub fn process(state: &mut State, p: &Ports) {
+    // Nothing sounds and nothing starts: silence, for next to no work.
+    if p.events(IN_NOTES).is_empty() && state.voices.iter().all(|v| v.stage == IDLE) {
+        for channel in 0..p.channels(OUT_AUDIO) {
+            p.output_channel(OUT_AUDIO, channel).fill(0.0);
+        }
+        return;
+    }
     let bytes = p.bytes(IN_FONT);
     let found = font(bytes);
     let rate = p.sample_rate;
