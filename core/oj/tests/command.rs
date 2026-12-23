@@ -146,12 +146,16 @@ fn every_example_checks_and_renders_the_same_audio_twice() {
         }
         // Half a second, in one channel or two.
         assert!(matches!(renders[0].len(), 24_000 | 48_000));
-        // Where a project starts waits for a hand: it is silent until a key is pressed.
-        let waits = patch.file_stem().is_some_and(|name| name == "start");
+        // Where a project starts waits for a hand: a key pressed, or Play in a starter set.
+        // That those are heard then is `src/core/web/__tests__/webCore.integration.test.ts`.
+        let waits = patch.file_stem().is_some_and(|name| name == "start")
+            || std::fs::read_to_string(&patch)
+                .unwrap()
+                .contains("autoplay=0");
         assert_eq!(
             renders[0].iter().any(|s| s.abs() > 0.05),
             !waits,
-            "{patch_arg} rendered silence, or sounds with no key pressed"
+            "{patch_arg} rendered silence, or sounds before it is played"
         );
         let bits = |v: &[f32]| v.iter().map(|s| s.to_bits()).collect::<Vec<_>>();
         assert_eq!(
