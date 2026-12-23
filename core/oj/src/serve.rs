@@ -72,6 +72,7 @@ use crate::play::Player;
 use crate::sound::{self, Sound};
 use crate::BLOCK;
 use oj_core::{compile, diff, Clock, Const, Doc, Kinds, Op, Patch, Slot, Stamped};
+use oj_wire::first;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
@@ -1704,6 +1705,7 @@ pub fn serve(
     let playing = service.sound.is_some().then(|| service.audio_line());
     ready(&at.display().to_string(), playing.as_deref());
     service.started = Instant::now();
+    first::start();
     service.run(&rx);
     // What a person was doing in a plugin's window ends here, and what the
     // plugins hold is asked for while the rest ends.
@@ -3546,6 +3548,7 @@ impl Service {
             self.listen(rx, true);
             self.take_midi();
             let printed = if self.sound.is_some() {
+                first::come_first(first::Carries::Blocks);
                 // The device keeps the time: the engine makes blocks while
                 // the ring has room, and is ahead by what the ring holds.
                 self.play(Some(rx))
@@ -5665,7 +5668,9 @@ impl Service {
     /// `sounding=yes` when sound above -80 dB reached the card in the last
     /// two seconds (never without one), `recording=<n>` takes being
     /// recorded and `rolling=<n>` transports playing or counting in, which
-    /// a patch does with no card as well.
+    /// a patch does with no card as well. `first=yes` says that the thread
+    /// that makes the sound is run ahead of other programs
+    /// ([`oj_wire::first`]).
     fn audio_line(&self) -> String {
         let sandbox = &self.player.sandbox;
         let rolling = sandbox
@@ -5683,9 +5688,10 @@ impl Service {
             None => ("audio off".to_string(), false),
         };
         format!(
-            "{said} sounding={} recording={} rolling={rolling}",
+            "{said} sounding={} recording={} rolling={rolling} first={}",
             if sounding { "yes" } else { "no" },
             sandbox.recorders.recording(),
+            if first::have_come() { "yes" } else { "no" },
         )
     }
 

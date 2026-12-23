@@ -9,6 +9,7 @@ import { useMemo } from 'react';
 import { create } from 'zustand';
 import { deviceOf, keptName, playedPorts, shownName, type Control, type Device, type Drawing, type Heard } from './devices';
 import { GAME_CONTROLLER } from './gamepads';
+import { MINILAB_3 } from './minilab3';
 import { faceOf, type Face } from './learn';
 
 const KEPT = 'openjammer.devices';
@@ -48,7 +49,7 @@ let reading: Promise<readonly Device[]> | null = null;
 /** The library, read once: it is no part of the page's first chunk. */
 export function loadLibrary(): Promise<readonly Device[]> {
     reading ??= import('./library.json').then((module) => {
-        const library = [...(module.default as unknown as readonly Device[]), GAME_CONTROLLER];
+        const library = [...(module.default as unknown as readonly Device[]), MINILAB_3, GAME_CONTROLLER];
         useDevices.setState({ library });
         return library;
     });
