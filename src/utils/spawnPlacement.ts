@@ -134,8 +134,7 @@ export function spawnCardSize(type: string, declared?: CardSize): CardSize {
  * produces a layout nobody authored.
  *
  * Two things the first version of this got wrong, both measured rather than
- * argued, and both fixed here (this also closes HA-17 in
- * `plans/ux-intuitive/HEURISTIC-AUDIT.md`):
+ * argued, and both fixed here:
  *
  *  1. **It tested points, not cards.** Occupancy was "is another node's ORIGIN
  *     within half a step", so a 380px-tall Library and a 90px Multiplier counted
