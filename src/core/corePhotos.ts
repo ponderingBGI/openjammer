@@ -14,8 +14,9 @@
 
 import type { CoreGraphBinding } from './coreGraph';
 import type { CoreSession } from './CoreSession';
-import { BLOB_MAX, blobName, sha256Hex } from './coreLive';
+import { BLOB_MAX, sha256Hex } from './coreLive';
 import { fetchBlob } from './coreSamples';
+import { asStill } from './coreStills';
 import { claimFailures, failureOf, parsePixels, type CorePicture, type Generator } from './corePictures';
 import { parseValueLine, splitRef, type Kind } from './protocol';
 import { scopeOf, splitStoreId } from './coreGroups';
@@ -155,12 +156,14 @@ function drawnAt(holder: string | null): (id: string) => Position | undefined {
  */
 async function sendPhoto(session: CoreSession, file: File): Promise<{ constant: string } | { why: string }> {
     if (file.size > BLOB_MAX) return { why: 'larger than a photo may be (256 MiB)' };
-    const bytes = await file.arrayBuffer().then((buffer) => new Uint8Array(buffer), () => null);
-    if (!bytes) return { why: 'the file could not be read' };
-    const hash = await sha256Hex(bytes);
-    const answer = await session.keepBlob(hash, bytes);
+    const raw = await file.arrayBuffer().then((buffer) => new Uint8Array(buffer), () => null);
+    if (!raw) return { why: 'the file could not be read' };
+    const made = await asStill(raw, photoName(file));
+    if (typeof made === 'string') return { why: made };
+    const hash = await sha256Hex(made.bytes);
+    const answer = await session.keepBlob(hash, made.bytes);
     if (!answer.ok) return { why: answer.reasons.join('; ') || 'the engine did not keep it' };
-    return { constant: `blob:${hash}:${blobName(photoName(file))}` };
+    return { constant: `blob:${hash}:${made.name}` };
 }
 
 /** The engine's reason a photo cannot be read, without the node it names. */

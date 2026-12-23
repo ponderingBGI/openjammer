@@ -158,7 +158,9 @@ describe('files', () => {
         expect(isPhotoFile({ type: 'image/png', name: 'x' })).toBe(true);
         expect(isPhotoFile({ type: 'image/jpeg', name: 'x' })).toBe(true);
         expect(isPhotoFile({ type: '', name: 'IMG_1.JPG' })).toBe(true);
-        expect(isPhotoFile({ type: 'image/gif', name: 'x.gif' })).toBe(false);
+        expect(isPhotoFile({ type: 'image/gif', name: 'x.gif' })).toBe(true);
+        expect(isPhotoFile({ type: '', name: 'IMG_1.HEIC' })).toBe(true);
+        expect(isPhotoFile({ type: 'image/svg+xml', name: 'x.svg' })).toBe(false);
         expect(isPhotoFile({ type: 'audio/wav', name: 'x.png' })).toBe(false);
         expect(photoFiles([new File(['x'], 'a.png', { type: 'image/png' }), new File(['x'], 'b.wav', { type: 'audio/wav' })]).map((f) => f.name)).toEqual(['a.png']);
         expect(photoFiles(null)).toEqual([]);
