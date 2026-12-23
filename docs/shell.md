@@ -190,9 +190,12 @@ that side leans, so moving a wired patch around joins nothing. What goes where i
 same name. Never another number, because that is somebody's dial.
 
 **What is added plays.** An effect goes behind the card that is chosen, else before the speaker;
-an instrument hears the keyboard and goes to the speaker beside what is there
+an instrument hears the keyboard and goes to the speaker beside what is there. A sequencer plays
+the instrument with a small pattern once Play is pressed, an arpeggiator goes between the keyboard
+and the instrument, and a recorder listens beside the speaker
 (`src/core/playsAtOnce.ts`). The card and its cables are one `Ctrl+Z`. Where two answers are
-possible it stays loose, and so does a tone, because it would sound by itself.
+possible it stays loose, and so does a tone, because it would sound by itself, and a microphone,
+because it would howl.
 
 **A cable can be taken anywhere.** Pressed and pulled a few pixels, it comes out of its input as if it
 had been taken there; a click only chooses it (then `Delete`). Cables that add up in one input lie
