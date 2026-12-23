@@ -22,9 +22,11 @@ on:
 
 concurrency:
   # One run per pull request: a push stops the run of the commit before it, whose
-  # result no one waits for any more. On a branch, one run per branch.
+  # result no one waits for any more. On a branch, one run per branch, which a
+  # merge does not stop: the newest merge waits for it and goes next, instead of
+  # each merge stopping the run before it until none ever ends.
   group: ci-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   CARGO_TERM_COLOR: always
