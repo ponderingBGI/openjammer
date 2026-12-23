@@ -44,7 +44,8 @@ const CHOICES: Record<string, readonly string[]> = {
 
 /** What a kind's name and ports do not say, and an agent gets wrong. */
 const REMARKS: Record<string, string> = {
-    'keys.in': 'notes from the computer keyboard and from MIDI keys; it plays while the person has chosen its card',
+    'keys.in': 'what the person plays, on the computer keyboard and on MIDI keys; it plays everything wired from it, so wire from the one that is there and add no second',
+    'audio.mix': 'joins two sounds into one, such as two instruments before the same audio.out',
 };
 
 /** How to read a line of {@link printKinds}. */

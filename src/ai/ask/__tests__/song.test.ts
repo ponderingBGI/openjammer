@@ -43,6 +43,13 @@ describe('the first song, and what no song holds', () => {
         expect(useHistoryStore.getState().open).toBeNull();
     });
 
+    it('says a step of the wrong shape is one, in words', () => {
+        const result = editSong(binding, { verbs: [{ kind: 'addSource', source: { kind: 'midi', name: 'Bass' } }] } as never);
+        expect(result.ok).toBe(false);
+        expect(result.summary).toContain('a step lacks something it needs');
+        expect(useArrangementStore.getState().arrangement).toBeNull();
+    });
+
     it('refuses what the core\'s song cannot hold (a clip envelope), inside a compound too, before anything changes', () => {
         const envelope = editSong(binding, { verbs: [{ kind: 'addTrack', index: 0, track: { name: 'A', clips: [] } }, { kind: 'compound', verbs: [{ kind: 'setClipEnvelope', clipId: 'c', envelope: [] }] }] } as never);
         expect(envelope).toMatchObject({ ok: false });
