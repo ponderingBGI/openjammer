@@ -54,6 +54,7 @@ import type { Arrangement, ArrangementClip, ArrangementTrack, AudioSource, Autom
 import type { CoreAnswer, CoreSession } from './CoreSession';
 import { cloneDoc, EDIT_LINES_AHEAD, emptyDoc, formatNumber, parseConst, quoteText, songOpGroups, splitRef, type CoreConst, type CoreDoc, type CoreNode, type Kind } from './protocol';
 import { backstage, isSoundTrack, TRACK_KIND } from './backstage';
+import { AUDIO_IN_KIND } from './nodeKeys';
 import { cardsAt } from '../utils/canvasInSight';
 import { BELOW, BESIDE, freePlace, type CardBox } from '../utils/spawnPlacement';
 import { showWhole } from '../components/Canvas/showWhole';
@@ -84,8 +85,6 @@ const TRACK_OUT_KIND = 'audio.out';
 const STRIP_FILTER_KIND = 'audio.filter';
 /** What records a track's sound. */
 const RECORDER_KIND = 'audio.recorder';
-/** What a recorder hears: the sound card's input. */
-const AUDIO_IN_KIND = 'audio.in';
 
 export { songId, arrangementId, songNames };
 

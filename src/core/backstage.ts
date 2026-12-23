@@ -15,6 +15,7 @@
  */
 
 import { jointsOf, wiresInto } from './joins';
+import type { MicTrack } from './nodeKeys';
 import { splitRef, type CoreDoc } from './protocol';
 
 /** The kind a track of the song plays through. */
@@ -69,6 +70,16 @@ export function isSoundTrack(patch: CoreDoc, id: string): boolean {
     if (patch.nodes.get(id)?.kind !== TRACK_KIND || patch.wires.has(`${id}.sound`)) return false;
     const from = new Set(patch.wires.values());
     return from.has(`${id}.audio`) && !from.has(`${id}.notes`);
+}
+
+/** The track that what the microphone `input` hears goes through, if there is one. */
+export function trackHearing(patch: CoreDoc, input: string): MicTrack | null {
+    for (const [to, from] of patch.wires) {
+        const [id, port] = splitRef(to);
+        const track = port === 'sound' && splitRef(from)[0] === input ? patch.nodes.get(id) : undefined;
+        if (track?.kind === TRACK_KIND) return { id, live: Number(track.sets.get('monitor') ?? 1) >= 0.5 };
+    }
+    return null;
 }
 
 /** The strips the sound of `id` goes into first: with it gone they carry nothing. */

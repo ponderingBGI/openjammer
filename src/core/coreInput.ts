@@ -14,9 +14,8 @@ import type { CoreSession } from './CoreSession';
 import { changeAudio, useCoreAudioSettings } from './coreAudioSettings';
 import { useCoreLive } from './coreLiveStore';
 import { inWebCore } from './coreSwitch';
-import { CORE_KIND_KEY } from './nodeKeys';
+import { AUDIO_IN_KIND, CORE_KIND_KEY } from './nodeKeys';
 
-const INPUT_KIND = 'audio.in';
 /** The input chosen in this browser: a name, or `off`. */
 const CHOSEN = 'openjammer-input';
 
@@ -38,7 +37,7 @@ export async function chooseInput(session: CoreSession | null, name: string): Pr
 
 /** A person added a card: one that takes an input hears it at once. */
 export function inputFor(kind: string, session: CoreSession): void {
-    if (kind === INPUT_KIND) void openInput(session);
+    if (kind === AUDIO_IN_KIND) void openInput(session);
 }
 
 /** Whether this page may hear a microphone without asking. */
@@ -58,7 +57,7 @@ export function attachPageInput(session: CoreSession): () => void {
         const { nodes } = useGraphStore.getState();
         if (nodes.size === count) return;
         count = nodes.size;
-        const now = [...nodes.values()].some((node) => (node.data as Record<string, unknown>)[CORE_KIND_KEY] === INPUT_KIND);
+        const now = [...nodes.values()].some((node) => (node.data as Record<string, unknown>)[CORE_KIND_KEY] === AUDIO_IN_KIND);
         if (now === taken) return;
         taken = now;
         if (!now) {

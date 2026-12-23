@@ -30,9 +30,9 @@ import type { ParamDecl } from '../engine/manifest';
 import { getNodeDefinition } from '../engine/registry';
 import { faceData, faceForKind, faceValues, facesForType, ownedKeys, type FaceEntry } from './faces';
 import { formatNumber, parseConst, portWords, printConst, quoteText, splitRef, type CoreDoc, type Kind, type KindPort } from './protocol';
-import { backstage, isSoundTrack, stripsAfter, throughCables, TRACK_KIND } from './backstage';
+import { backstage, isSoundTrack, stripsAfter, throughCables, trackHearing, TRACK_KIND } from './backstage';
 import { jointsOf, tidyLines, wireLines } from './joins';
-import { CORE_DRIVEN_KEY, CORE_KIND_KEY, CORE_PLUGIN_PREFIX, corePortName, OUTPUT_SOCKET_SUFFIX } from './nodeKeys';
+import { AUDIO_IN_KIND, CORE_DRIVEN_KEY, CORE_KIND_KEY, CORE_MIC_TRACK_KEY, CORE_PLUGIN_PREFIX, corePortName, OUTPUT_SOCKET_SUFFIX } from './nodeKeys';
 
 export { CORE_DRIVEN_KEY, CORE_KIND_KEY, CORE_PLUGIN_PREFIX, corePortName };
 
@@ -641,6 +641,8 @@ function projectNode(
         // A kind the engine does not know shows the "missing plugin" badge.
         if (!kind) data.pluginLoadError = true;
     }
+    const track = node.kind === AUDIO_IN_KIND ? trackHearing(model.patch, id) : null;
+    if (track) data[CORE_MIC_TRACK_KEY] = track;
     Object.assign(data, overlay.ui.get(id));
     const projected: GraphNode = {
         id,

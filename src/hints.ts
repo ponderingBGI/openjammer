@@ -91,6 +91,7 @@ export const HINTS = {
     samplerNoSamples: { hint: 'No samples yet', explain: 'Add samples in View > Library, or drop a file on the sampler.' },
     inputOpen: { hint: 'Listen' },
     inputRoute: { hint: 'Engine input', explain: 'The one input the engine hears, for the whole patch.' },
+    inputLive: { hint: 'Hear what you sing while you sing it', explain: 'For headphones: a microphone that hears its own speakers howls.' },
     inputLatency: { hint: 'Input delay' },
     speakerRoute: { hint: 'Plays on', explain: 'Main follows the Audio settings. Another output plays this node alone, on this computer only.' },
     speakerAway: { hint: 'Its output is unplugged', explain: 'This node is silent until the device is back. The rest plays on.' },

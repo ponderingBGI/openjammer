@@ -18,7 +18,7 @@
 import { memo, useEffect, useMemo, useRef, useState, type DragEvent, type KeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
 import { EmptyCue } from './EmptyCue';
 import { HINTS } from '../../hints';
-import { Button, Callout, Chip, DeviceSelect, IconButton, IconCheck, IconChevronRight, IconMute, IconSpeaker, Kbd, KeyTile, List, ListRow, NodeFold, StatusPill, WaveformView, Hint, type DeviceSelectItem } from '@openjammer/oj-ui';
+import { Button, Callout, Chip, DeviceSelect, IconButton, IconCheck, IconChevronRight, IconMute, IconSpeaker, Kbd, KeyTile, List, ListRow, NodeFold, StatusPill, WaveformView, Toggle, Hint, type DeviceSelectItem } from '@openjammer/oj-ui';
 import { nodeName } from '../../engine/registry';
 import type { NodeData } from '../../engine/types';
 import { useCoreValue } from '../../core/useCoreValue';
@@ -32,7 +32,7 @@ import { useCoreLive } from '../../core/coreLiveStore';
 import { useCoreRuntime } from '../../core/coreRuntime';
 import { inWebCore } from '../../core/coreSwitch';
 import { parseBlobRef } from '../../core/coreLive';
-import { BLOB_DRAG_TYPE, isBlobConstant } from '../../core/nodeKeys';
+import { BLOB_DRAG_TYPE, CORE_MIC_TRACK_KEY, isBlobConstant, type MicTrack } from '../../core/nodeKeys';
 import { loadSample, peaksOf, sampleProblem, SOUND_ACCEPT, type SampleLoad } from '../../core/coreSamples';
 import { useCoreRelink } from '../Dialogs/coreRelinkStore';
 import { noteName } from '../controls/noteNames';
@@ -292,6 +292,7 @@ function InputPanel({ node }: { node: GraphNode }) {
     }, [session, listed]);
     // What the engine hears now, as it said it: the device list is for the choices, and may be older.
     const heard = input?.device;
+    const track = node.data[CORE_MIC_TRACK_KEY] as MicTrack | undefined;
     const items = useMemo<DeviceSelectItem[]>(() => [
         { id: 'off', label: 'No input' },
         ...inputs.map((device) => ({ id: device.name, label: device.name })),
@@ -321,7 +322,11 @@ function InputPanel({ node }: { node: GraphNode }) {
                 disabled={!session || changing || (listed && inputs.length === 0)}
             />
             {input && input.latencyMs > 0 && <div className="oj-node__meta"><Chip tone={input.latencyMs <= 12 ? 'success' : 'neutral'} hint={HINTS.inputLatency}>{`${Math.round(input.latencyMs)} ms in`}</Chip></div>}
-        </div></Hint></NodeFold>
+        </div></Hint>
+        {track && <div onMouseDown={(event) => event.stopPropagation()}>
+            <Toggle label="Hear yourself" hint={HINTS.inputLive} checked={track.live} disabled={!session} onChange={(live) => void useCoreRuntime.getState().binding?.setInput(track.id, 'monitor', live ? '1' : '0', live ? 'Hear yourself' : 'Stop hearing yourself')} />
+        </div>}
+        </NodeFold>
     </div>;
 }
 

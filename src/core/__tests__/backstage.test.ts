@@ -86,6 +86,8 @@ describe('the timeline behind the canvas', () => {
 
     it('lets a microphone nobody hears stay silent, and only what is kept of it sound', () => {
         const patch = track(docFromLines([...PLAYED, 'node mic audio.in']), 't1', 'mic');
+        expect(cards(docFromLines(['node mic audio.in'])).nodes.get('mic')!.data.coreMicTrack).toBeUndefined();
+        expect(cards(patch).nodes.get('mic')!.data.coreMicTrack).toEqual({ id: 't1', live: false });
         expect(patch.nodes.get('t1')!.sets.get('monitor')).toBe('0');
         expect(throughCables(patch, backstage(patch))).toContainEqual(expect.objectContaining({ from: 'mic.audio', to: 'out.audio', track: 't1' }));
         // Without its track it is as silent as it was.
