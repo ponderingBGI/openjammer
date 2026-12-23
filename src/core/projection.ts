@@ -146,7 +146,7 @@ export function triggerValue(kind: string, port: string): number | undefined {
 /**
  * The output an input follows without a wire, as `node.port`: an input whose
  * kind says `from=<kind>.<output>`, with nothing wired or set into it, in a
- * patch with exactly one node of that kind (`core/README.md`, "Ports"). With
+ * patch with exactly one node of that kind (`core/docs/kinds.md`, "Ports"). With
  * none it is as an unwired input; with two or more it must be wired.
  */
 function followedOutput(model: CoreModel, id: string, port: KindPort): string | undefined {

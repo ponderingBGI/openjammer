@@ -106,7 +106,7 @@ choose a range and then drag the range up or down to raise or lower its points, 
 and Step or Linear between points. Each gesture is one step of undo; a dragged point is
 heard once it is let go. Points are square grips, as a clip's fade grips are.
 
-Each lane is an `automation` node of the song (`core/README.md`, "Automation"), and the
+Each lane is an `automation` node of the song (`core/docs/timeline.md`, "Automation"), and the
 engine plays it: on the first frame of each block of 64 frames it sets the input to the
 lane's value at the beat the transport's playhead is on there, through the tempo map, so a
 lane follows a seek, a loop and a change of tempo, and is heard while the transport is

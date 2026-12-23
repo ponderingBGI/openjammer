@@ -9,7 +9,7 @@
 # `select.sh --self-test` proves that, and the job that uses it runs it first.
 set -euo pipefail
 
-docs='^(docs|apps/docs|\.github/ISSUE_TEMPLATE)/|^[^/]+\.md$|^(LICENSE|CODEOWNERS|\.gitignore|\.gitattributes)$'
+docs='^(docs|apps/docs|core/docs|\.github/ISSUE_TEMPLATE)/|^core/README\.md$|^[^/]+\.md$|^(LICENSE|CODEOWNERS|\.gitignore|\.gitattributes)$'
 page='^(src|packages|public|e2e|e2e-native|scripts/oj)/|^(index\.html|vercel\.json|package\.json|bun\.lock|bunfig\.toml)$|^tsconfig[^/]*$|^[^/]+\.config\.ts$'
 shell='^src-tauri/|^(Cargo\.toml|Cargo\.lock|clippy\.toml)$'
 engine='^core/'
@@ -43,7 +43,8 @@ self_test() {
   check $'src/App.tsx\npackages/oj-ui/src/Port/Port.tsx\ne2e/core-web.spec.ts\nDESIGN.md' 'app'
   check $'package.json\nbun.lock\ntsconfig.app.json\nvite.config.ts' 'app'
   check 'core/oj/src/serve.rs' 'core native app'
-  check 'core/README.md' 'core native app'
+  check $'core/README.md\ncore/docs/kinds.md' ''
+  check 'core/kinds/audio.gain/README.md' 'core native app'
   check 'core/examples/start.oj' 'core shell native app'
   check 'e2e-native/core-mode.test.ts' 'app'
   check 'src-tauri/src/lib.rs' 'shell native app'

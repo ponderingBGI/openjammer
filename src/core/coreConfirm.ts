@@ -2,7 +2,7 @@
  * Saving and making are two things. Every change is sent at once (autosave),
  * and sending never runs a worker's job. Only a confirm does: `make <node>`
  * at a node, which the engine flows downstream to every worker's job the node
- * feeds, itself included (`core/README.md`, Jobs). Enter in a field of a node
+ * feeds, itself included (`core/docs/jobs.md`, Jobs). Enter in a field of a node
  * is that confirm (`confirmAt`), and a node with a job downstream that waits
  * for a press shows one small Make control (`useBehindDownstream`).
  *

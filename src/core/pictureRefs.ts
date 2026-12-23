@@ -11,7 +11,7 @@
  * when nothing else reads it.
  *
  * **Takes.** `results <node>` lists what a node made, newest first, with the
- * inputs each came from (`core/README.md`, "A node's earlier results"). Going
+ * inputs each came from (`core/docs/service.md`, "A node's earlier results"). Going
  * back to one sets those inputs again: a text, a number, a shape as written;
  * a picture input that a `picture.file` gave (`via.<port>=<node>.file:blob:<hash>`)
  * by setting that node's file, or by a new `picture.file` when it is gone.

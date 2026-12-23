@@ -120,7 +120,7 @@ export interface Kind {
 /** What a socket of a ComfyUI workflow holds, where its type alone does not say. */
 export type WorkflowHolds = 'picture' | 'sound' | 'video' | 'file' | 'text' | 'choice' | 'number' | 'whole' | 'switch';
 
-/** A ComfyUI workflow that is a kind (`core/README.md`, "Your ComfyUI workflows as nodes"). */
+/** A ComfyUI workflow that is a kind (`core/docs/pictures.md`, "Your ComfyUI workflows as nodes"). */
 /** A port's name as words: `first_frame` is "First frame". */
 export const portWords = (name: string): string => name.charAt(0).toUpperCase() + name.slice(1).replaceAll('_', ' ');
 
@@ -151,7 +151,7 @@ export interface KindPlugin {
     features?: string[];
 }
 
-/** An add-on, as one `addon <json>` line describes it (`core/README.md`, "Add-ons"). */
+/** An add-on, as one `addon <json>` line describes it (`core/docs/addons.md`, "Add-ons"). */
 export interface Addon {
     id: string;
     title: string;
