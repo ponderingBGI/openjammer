@@ -9,11 +9,12 @@ import { LiveAnnouncer } from './a11y/LiveAnnouncer';
 import { Topbar } from './components/Shell/Topbar';
 import { TransportPillHost } from './components/Shell/TransportPillHost';
 import { HelpPanel } from './components/Toolbar/HelpPanel';
+import type { TabId } from './components/Settings/SettingsPanel';
 import { HintLayer } from '@openjammer/oj-ui';
 // The full settings surface (panels, guides, the low-latency walkthrough) is a
 // modal opened on demand — never part of first paint. Code-split it behind a
 // real dynamic import so its weight stays out of the entry chunk; it is already
-// rendered only when `showSettings` is true, so the Suspense fallback is never
+// rendered only when `settingsTab` is set, so the Suspense fallback is never
 // seen on the hot path (it loads the first time the gear is opened).
 const SettingsPanel = lazy(() =>
     import('./components/Settings/SettingsPanel').then((m) => ({
@@ -101,7 +102,8 @@ function App() {
   useKeymapArbiter();
   useHands();
   useStrayFiles();
-  const [showSettings, setShowSettings] = useState(false);
+  // The tab Settings opens on, or null while it is shut.
+  const [settingsTab, setSettingsTab] = useState<TabId | null>(null);
   // The core's banner comes with its lazy chunk (`core/coreMode.ts`); `null` until it has loaded.
   const CoreStatusHost = coreParts()?.CoreStatusHost;
   // On the core the engine keeps the samples: its own library.
@@ -142,7 +144,10 @@ function App() {
 
   // Listen for settings toggle event (custom event)
   useEffect(() => {
-    const handleToggleSettings = () => setShowSettings(prev => !prev);
+    const handleToggleSettings = (event: Event) => {
+      const tab = (event as CustomEvent<TabId | null>).detail ?? 'appearance';
+      setSettingsTab((open) => (open ? null : tab));
+    };
     window.addEventListener('openjammer:toggle-settings', handleToggleSettings);
     return () => window.removeEventListener('openjammer:toggle-settings', handleToggleSettings);
   }, []);
@@ -237,9 +242,9 @@ function App() {
       {showsTransport(surface, chromeless) && <TransportPillHost />}
 
       {/* Settings Panel */}
-      {showSettings && (
+      {settingsTab && (
         <Suspense fallback={null}>
-          <SettingsPanel onClose={() => setShowSettings(false)} />
+          <SettingsPanel tab={settingsTab} onClose={() => setSettingsTab(null)} />
         </Suspense>
       )}
 
