@@ -2787,12 +2787,15 @@ impl Service {
         self.unkept
             .follow(|node| Some((plugins.instance(node)?, plugins.given_at(node))));
         for node in self.unkept.due(Instant::now()) {
-            // Its default is not to take the place of what the patch names.
-            if !self.player.sandbox.plugins.settled(&node) {
+            let given = self.given(&node);
+            // What it had before, or its default, is not to take the place
+            // of what the patch names.
+            let named = given.named.and_then(|hash| self.store.held(&hash));
+            let coming = (given.named).is_some_and(|hash| self.stocking.contains(&hash));
+            if coming || !(self.player.sandbox.plugins).settled(&node, named.as_ref()) {
                 self.unkept.holds_nothing(&node);
                 continue;
             }
-            let given = self.given(&node);
             // One that cannot be asked has ended, which is said on its own.
             if let Ok(instance) = self.player.sandbox.plugins.ask_state(&node) {
                 self.unkept.asked(&node, instance, given);

@@ -1655,10 +1655,9 @@ impl Process {
     /// without waiting is answered first, and those answers are kept.
     fn ask(&mut self, said: &[u8]) -> Result<Answer, String> {
         self.say(said)?;
-        let by = Instant::now() + OPEN_PATIENCE;
+        // Each answer has its own time to come.
         let answer = loop {
-            let left = by.saturating_duration_since(Instant::now());
-            match self.answers.recv_timeout(left) {
+            match self.answers.recv_timeout(OPEN_PATIENCE) {
                 Ok(answer) if !self.asked.is_empty() => self.take(answer),
                 other => break other,
             }
@@ -1826,6 +1825,9 @@ struct Node {
     /// When its host was asked to open it, or to give it the state it takes
     /// now: until it has, the node is quiet and the patch plays on.
     since: Option<Instant>,
+    /// It was opened before time starts: the state the patch gives it is
+    /// waited for too, so that it plays from the first block.
+    first: bool,
     /// The keys let go of in blocks its plugin did not run, a bit for each
     /// by channel: it is told with its next block, or they would sound on.
     let_go: [u128; 16],
@@ -2018,6 +2020,7 @@ impl Hosts {
                     given: None,
                     gives: 0,
                     since: None,
+                    first: false,
                     let_go: [0; 16],
                     owes: false,
                     loose: vec![false; plugin.params.len()],
@@ -2157,6 +2160,21 @@ impl Hosts {
             field(n.plugin.id.clone()),
             field(file.display().to_string())
         );
+        // Here and not once it is open: its editor may open right after it,
+        // and say so before the node's next block.
+        n.let_go = [0; 16];
+        n.seq = 0;
+        n.waiting = false;
+        n.sent.fill(f32::NAN);
+        n.state = None;
+        n.own = None;
+        n.given = None;
+        n.owes = false;
+        n.loose.fill(false);
+        n.held.fill(None);
+        n.editor = false;
+        n.more = None;
+        n.more_sent.clear();
         n.instance = instance;
         n.region = Some(region);
         n.since = Some(Instant::now());
@@ -2188,21 +2206,8 @@ impl Hosts {
             _ => return Err("the plugin host said something it should not".to_string()),
         }
         n.since = None;
-        n.let_go = [0; 16];
-        n.seq = 0;
-        n.waiting = false;
-        n.sent.fill(f32::NAN);
-        n.state = None;
-        n.own = None;
-        n.given = None;
-        n.owes = false;
-        n.loose.fill(false);
         n.status = Status::Running;
         n.beat = (0, Instant::now());
-        n.held.fill(None);
-        n.editor = false;
-        n.more = None;
-        n.more_sent.clear();
         Ok(())
     }
 
@@ -2265,10 +2270,22 @@ impl Hosts {
         self.running(node).ok().map(|(_, instance)| instance)
     }
 
-    /// Whether a node's plugin has been given what the patch has for it. One
-    /// that opened and has not run yet holds nothing but its default.
-    pub fn settled(&self, node: &str) -> bool {
+    /// Whether a node's plugin has been given a first time what the patch has
+    /// for it. One that opened and has not run yet holds only its default.
+    fn begun(&self, node: &str) -> bool {
         (self.nodes.get(node)).is_some_and(|n| n.status == Status::Running && n.state.is_some())
+    }
+
+    /// Whether a node's plugin has what the patch names for it, `named`, and
+    /// is not still taking it: what it holds is then its own, and newer.
+    pub fn settled(&self, node: &str, named: Option<&Blob>) -> bool {
+        let is = |had: &Option<Blob>, named: &Blob| {
+            (had.as_ref()).is_some_and(|had| Blob::ptr_eq(had, named) || had[..] == named[..])
+        };
+        self.begun(node)
+            && (self.nodes.get(node)).is_some_and(|n| {
+                n.since.is_none() && named.is_none_or(|b| is(&n.own, b) || is(&n.state, b))
+            })
     }
 
     /// What the plugins' editors did since this was last asked. A value
@@ -2393,8 +2410,8 @@ impl Hosts {
     /// Give a node's plugin the state the patch gives it, and wait until it
     /// has it, unless the patch plays live: then [`Hosts::run`] sees when.
     fn give_state(&mut self, node: &str, bytes: &[u8]) -> Result<(), String> {
-        let live = self.live;
         let n = self.nodes.get_mut(node).ok_or("no such node")?;
+        let live = self.live && !n.first;
         let instance = n.instance;
         // The state sets the parameters too: the values the patch gives go
         // again over it, as when the node opened. A port it gives none keeps
@@ -2470,7 +2487,7 @@ impl Hosts {
     /// The state a running node's plugin has now, as its own bytes.
     pub fn save(&mut self, node: &str) -> Result<Vec<u8>, String> {
         let (file, instance) = self.running(node)?;
-        if !self.settled(node) {
+        if !self.begun(node) {
             return Err(format!("node '{node}' is still opening: ask again"));
         }
         let process = self.processes.get_mut(&file).ok_or("no host")?;
@@ -2511,6 +2528,9 @@ impl Hosts {
                     (Asked::Open(i) | Asked::Given(i), answer) if awaited(i) => {
                         process.came.push((what, answer));
                     }
+                    // Its node went while it opened: nobody else takes the
+                    // file away that its host has mapped by now.
+                    (Asked::Open(i), _) => drop(std::fs::remove_file(process.region(i))),
                     _ => {}
                 }
             }
@@ -2714,6 +2734,9 @@ impl Hosts {
             if let Err(why) = opened {
                 self.fail_open(&node, why);
             }
+            if let Some(n) = self.nodes.get_mut(&node) {
+                n.first = wait;
+            }
         }
     }
 
@@ -2795,8 +2818,15 @@ impl Hosts {
             let n = self.nodes.get_mut(node).expect("known");
             n.state = Some(given.clone());
             n.own = None;
-            if !given.is_empty() && !has {
-                if let Err(why) = self.give_state(node, &given) {
+            let gave = match !given.is_empty() && !has {
+                true => Some(self.give_state(node, &given)),
+                false => None,
+            };
+            if let Some(n) = self.nodes.get_mut(node) {
+                n.first = false;
+            }
+            if let Some(gave) = gave {
+                if let Err(why) = gave {
                     if !self.not_given(node, &why) {
                         return silence(step, io);
                     }
@@ -2939,7 +2969,10 @@ impl Hosts {
                     continue;
                 };
                 if n.events.len() == oj_wire::MAX_EVENTS {
-                    break;
+                    if !on {
+                        n.let_go[channel as usize] |= 1 << key;
+                    }
+                    continue;
                 }
                 n.events.push(WireEvent {
                     frame: event.frame,

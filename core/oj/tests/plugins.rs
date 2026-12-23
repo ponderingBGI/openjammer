@@ -2313,6 +2313,59 @@ fn a_kept_preset_outlives_an_engine_that_ends_while_its_plugin_opens() {
     assert!(after.contains(" shape=1 "), "{after}");
 }
 
+#[test]
+fn a_state_named_as_the_engine_ends_is_not_undone_by_the_one_before_it() {
+    let s = Scratch::new("ends-given");
+    s.scan();
+    let patch = preset_patch(&s);
+    let mut served = Serving::start_with(
+        &s,
+        &patch,
+        &["--latency", "300"],
+        &[("OJ_PLUGIN_DEADLINE_MS", "200")],
+    );
+    served.wait_for("plugins", "running", Duration::from_secs(20));
+    let mut listener = Listener::join(&patch);
+    served.tell(&["editor-open", "p"]);
+    listener.until("op set p.state blob:", Duration::from_secs(20));
+    let text = std::fs::read_to_string(&patch).unwrap();
+    let line = (text.lines())
+        .find(|l| l.contains("p.state blob:"))
+        .unwrap();
+    let picked = line.to_string();
+    // The plugin is still taking one state when the picked one is named
+    // again, and gets no block to take that in.
+    let other = s.write("other.state", "ojtest1 value=0.75 shape=0 ");
+    let (ok, said) = s.oj(&["blob", "add", &patch, &other, "p.state"]);
+    assert!(ok, "{said}");
+    std::thread::sleep(Duration::from_millis(150));
+    let said = format!("{picked}\nstop\n");
+    listener.write.write_all(said.as_bytes()).unwrap();
+    listener.write.flush().unwrap();
+    served.ended();
+    let text = std::fs::read_to_string(&patch).unwrap();
+    let after = named_state(&patch, &text);
+    assert!(after.starts_with("ojtest1 value=0.25 "), "{after}");
+}
+
+#[test]
+fn a_patch_starts_once_its_plugins_have_their_states() {
+    let s = Scratch::new("starts-given");
+    s.scan();
+    let patch = s.write(
+        "slow.oj",
+        &format!("node t {TONE}\nnode out audio.out\nwire t.audio -> out.audio\n"),
+    );
+    let state = s.write("slow.state", "ojtest1 value=0.5 shape=1 takes=3000");
+    let (ok, said) = s.oj(&["blob", "add", &patch, &state, "t.state"]);
+    assert!(ok, "{said}");
+    let began = Instant::now();
+    let served = Serving::start(&s, &patch, &[]);
+    served.wait_for("plugins", "running", Duration::from_secs(20));
+    let took = began.elapsed();
+    assert!(took >= Duration::from_secs(3), "it started after {took:?}");
+}
+
 /// A display no X server is on: no socket for it in the file system, none
 /// in the abstract namespace and no TCP port.
 fn unused_display() -> String {
