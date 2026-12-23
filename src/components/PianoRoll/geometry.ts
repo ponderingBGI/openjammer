@@ -49,6 +49,14 @@ export function movePitches(pitches: PitchRange, by: number): PitchRange {
     return { lo, hi: lo + span(pitches) - 1 };
 }
 
+/** Rows `by` times as tall, as far as a hand and the height allow. The pitch `about` stays where it is. */
+export function scalePitches(pitches: PitchRange, by: number, about: number, height: number, drums: boolean): PitchRange {
+    const { least, most } = drums ? KIT_ROW : ROW;
+    const rows = Math.min(128, Math.max(height / most, Math.min(height / least, span(pitches) / by)));
+    const lo = Math.max(0, Math.min(128 - rows, about - (about - pitches.lo) * rows / span(pitches)));
+    return { lo, hi: lo + rows - 1 };
+}
+
 /** Moved just far enough that `lo` to `hi` can be seen. */
 export function showPitches(pitches: PitchRange, lo: number, hi: number): PitchRange {
     const by = hi > pitches.hi ? hi - pitches.hi : lo < pitches.lo ? lo - pitches.lo : 0;

@@ -313,7 +313,7 @@ export function PianoRoll({ arrangement, track, clip, source, pxPerTick, height,
         turn.current = null;
     };
     useWheel(rootRef, (event) => {
-        if (!event.altKey || event.ctrlKey || event.metaKey || !selectedIds.length) return wheelPitches(event, pitches, row);
+        if (!event.altKey || event.ctrlKey || event.metaKey || !selectedIds.length) return wheelPitches(event, { pitches, row, top: fieldRef.current!.getBoundingClientRect().top, height: fieldRef.current!.clientHeight, drums });
         event.preventDefault();
         event.stopPropagation();
         turn.current ??= { gesture: store().beginGesture('Change how hard notes are played'), base: arrangement, amount: 0, timer: 0 };

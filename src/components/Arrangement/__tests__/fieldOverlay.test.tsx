@@ -267,41 +267,17 @@ describe('the playhead line and its cap are written by one scroll-synchronous wr
 });
 
 /**
- * W4-TBc item 1 (W4-TBb F1) — the inline roll obeys the same boundary.
- *
- * `.piano-roll` is `position: relative` with no `z-index`, so it opened no
- * stacking context and its scroomer (5), playhead (6), marquee (7) and clip
- * brackets (9) were compared directly against `.arrangement-track__header`
- * (z 5) — tying on z and winning on DOM order. Open a clip inline, scroll the
- * field 150px, and 54 pixels of the sticky header column belonged to
- * `piano-roll__scroomer` (`g7.json`); with `isolation: isolate` it is 0.
- *
- * The field's own transients are held off the chrome by a clip. The roll's are
- * held off by isolation. Same law, and this file is where the law is written
- * down, so this is where the roll is held to it.
+ * The inside of a clip obeys the same boundary. Its marquee and its name have
+ * an order among themselves, and any of them would win against the header that
+ * stays at the left (z 5): a stacking context of its own, below the header, is
+ * what keeps them off the track names once the field is scrolled.
  */
-describe('the inline piano roll cannot paint on the chrome either', () => {
-    it('isolates the roll so its z-ladder is never compared with the header', () => {
-        const rollRule = ROLL_CSS.slice(ROLL_CSS.indexOf('\n.piano-roll {') + 1);
-        const body = rollRule.slice(0, rollRule.indexOf('\n}'));
-        // The DECLARATION, on its own line — not the word inside the comment
-        // that explains it, which is what a looser `toContain` would have
-        // accepted after someone deleted the one line that does the work.
-        expect(body).toMatch(/^\s*isolation:\s*isolate;\s*$/m);
-        // …and the reason travels with it, or the next reader deletes it.
-        expect(body).toMatch(/z-ladder|stacking context/i);
-    });
-
-    it('names the exact collision it prevents: roll internals outrank the sticky header', () => {
+describe('the inside of a clip cannot paint on the chrome either', () => {
+    it('keeps its own order to itself, and lies below the header', () => {
+        const roll = ruleBody(ROLL_CSS, '.piano-roll');
         const headerZ = Number(/z-index:\s*(\d+)/.exec(ruleBody(SURFACE_CSS, '.arrangement-track__header'))![1]);
-        const rollZ = ['.piano-roll__scroomer', '.piano-roll__playhead', '.piano-roll__marquee', '.piano-roll__clip-brackets']
-            .map((selector) => {
-                const start = ROLL_CSS.indexOf(`\n${selector} {`) + 1;
-                expect(start, `${selector} must exist`).toBeGreaterThan(0);
-                return Number(/z-index:\s*(\d+)/.exec(ROLL_CSS.slice(start, ROLL_CSS.indexOf('}', start)))![1]);
-            });
-        // Every one of them would win against the header on its own. Isolation
-        // is the only thing standing between them and the track names.
-        for (const z of rollZ) expect(z).toBeGreaterThanOrEqual(headerZ);
+        expect(roll).toMatch(/^\s*isolation:\s*isolate;\s*$/m);
+        expect(Number(/z-index:\s*(\d+)/.exec(roll)![1])).toBeLessThan(headerZ);
+        expect(Number(/z-index:\s*(\d+)/.exec(ruleBody(ROLL_CSS, '.piano-roll__name'))![1])).toBeGreaterThanOrEqual(headerZ);
     });
 });

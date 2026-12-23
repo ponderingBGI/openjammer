@@ -7,6 +7,7 @@
 import { useEffect, useRef } from 'react';
 import type { Arrangement } from '../../song/types';
 import { timebase } from '../../song/time';
+import { useArrangementStore } from '../../store/arrangementStore';
 import { useEditingContextStore } from '../../store/editingContextStore';
 import { useTrackLaneViewStore, type InsideClip, type OpenLaneClip } from '../../store/trackLaneViewStore';
 import { INSIDE_SIZE, useUiViewStore } from '../../store/uiViewStore';
@@ -60,6 +61,9 @@ export function useClipFlight({ arrangement, topOf, field, glideTo }: {
             useUiViewStore.getState().askForRoom(INSIDE_SIZE);
             editing.clearSelection('arrangement');
             useEditingContextStore.setState({ enteredTrackId: inside.trackId, enteredClipId: inside.clipId, followPlayhead: false });
+            // Inside, Play plays this clip, and what a hand plays goes into it.
+            const { isPlaying, playheadTick, seek } = useArrangementStore.getState();
+            if (!isPlaying && (playheadTick < entered.startTick || playheadTick >= entered.startTick + entered.lengthTick)) seek(entered.startTick);
             const { ticksPerBar, ticksPerBeat } = timebase(song);
             const lane = laneTop(inside.trackId);
             fly(clipTimeView(entered, { leftTick, pxPerTick }, { field: width, ticksPerBar, ticksPerBeat, atTick: inside.atTick }), {

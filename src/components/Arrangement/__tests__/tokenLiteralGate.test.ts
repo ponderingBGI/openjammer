@@ -88,12 +88,14 @@ describe('Arrangement semantic color gate', () => {
     });
 
     it('uses no undeclared CSS variables in Arrangement or Export', () => {
-        const roots = ['src/components/Arrangement', 'src/components/Export', 'src/components/Plugins', 'src/components/Bench'].map((root) => join(process.cwd(), root));
+        const roots = ['src/components/Arrangement', 'src/components/Export', 'src/components/Plugins', 'src/components/Bench', 'src/components/PianoRoll'].map((root) => join(process.cwd(), root));
         const files = roots.flatMap(cssFiles);
         const sources = files.map((path) => readFileSync(path, 'utf8'));
         const generated = readFileSync(join(process.cwd(), 'packages/oj-ui/oj-tokens.css'), 'utf8');
         const dock = readFileSync(join(process.cwd(), 'src/components/Dock/Dock.css'), 'utf8');
-        const defined = customProperties([generated, dock, ...sources].join('\n'), /(--[\w-]+)\s*:/g);
+        // Also what a component sets on an element itself, such as `'--open': at`.
+        const inline = roots.concat(join(process.cwd(), 'src/components/PianoRoll')).flatMap(sourceFiles).flatMap((path) => [...customProperties(readFileSync(path, 'utf8'), /'(--[\w-]+)':/g)]);
+        const defined = new Set([...customProperties([generated, dock, ...sources].join('\n'), /(--[\w-]+)\s*:/g), ...inline]);
         const used = sources.flatMap((source) => [...customProperties(source, /var\(\s*(--[\w-]+)/g)]);
         expect([...new Set(used)].filter((name) => !defined.has(name))).toEqual([]);
     });

@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { clippedNoteGeometry, INLINE_MIN_HALF_BEAT_PX, inlineOpeningPxPerTick, MIN_RESIZE_EDGE_WIDTH_PX, pitchRowHeight, resizeEdge, shouldAutoDetectDrums, surfaceOpeningPxPerTick, velocityOpacity } from '../geometry';
+import {
+    betweenPitches, clipTimeView, fitPitches, MIN_RESIZE_EDGE_WIDTH_PX, movePitches, noteForce, noteInSong, openingPitches, pitchesShown,
+    resizeEdge, scalePitches, shouldAutoDetectDrums, showPitches,
+} from '../geometry';
 import { buildPaperSketch } from '../../../song/songs/paperSketch';
 
 describe('piano-roll geometry', () => {
@@ -17,69 +20,19 @@ describe('piano-roll geometry', () => {
         expect(resizeEdge(23, 30)).toBe('end');
     });
 
-    it("HA-18 — the inline roll's opening zoom makes a half-beat note grabbable", () => {
-        // The lane roll inherited the Song's axis, where a half beat is 4.8px:
-        // under the resize floor, so the first clip a player ever opened could be
-        // moved and never trimmed. The opening zoom is defined by the note width
-        // it has to produce, not by a magic number.
-        for (const ppq of [96, 480, 960, 1920]) {
-            const pxPerTick = inlineOpeningPxPerTick(ppq);
-            const halfBeatPx = (ppq / 2) * pxPerTick;
-            expect(halfBeatPx).toBeCloseTo(INLINE_MIN_HALF_BEAT_PX, 6);
-            expect(halfBeatPx).toBeGreaterThanOrEqual(MIN_RESIZE_EDGE_WIDTH_PX);
-            expect(resizeEdge(1, halfBeatPx)).toBe('start');
-        }
-        // And it is a FLOOR, not a target: the Song's own default axis (a half
-        // beat at 4.8px) is well under it, which is the bug it exists to close.
-        const songDefault = 38.75 / (960 * 4);
-        expect(480 * songDefault).toBeLessThan(INLINE_MIN_HALF_BEAT_PX);
-        expect(inlineOpeningPxPerTick(960)).toBeGreaterThan(songDefault);
+    it('fills a note with its track the harder it was played, and never past the ends of the scale', () => {
+        expect(noteForce(0)).toBeCloseTo(0.28);
+        expect(noteForce(127)).toBeCloseTo(0.95);
+        expect(noteForce(64)).toBeGreaterThan(noteForce(32));
+        expect(noteForce(-40)).toBe(noteForce(0));
+        expect(noteForce(400)).toBe(noteForce(127));
     });
 
-    it('F4 — the full roll opens FITTED, with the same floor', () => {
-        const ppq = 960;
-        const floor = inlineOpeningPxPerTick(ppq);
-        const song = 38.75 / (960 * 4);
-
-        // A four-bar clip in a 1 000px field: the clip fills the field.
-        const fourBars = 4 * 4 * ppq;
-        expect(surfaceOpeningPxPerTick(1000, fourBars, ppq, song)).toBeCloseTo(1000 / fourBars, 9);
-
-        // A sixty-bar clip would fit at 0.0043px/tick — a hairline comb — so the
-        // 24px-per-half-beat floor wins instead, and every note stays trimmable.
-        const sixtyBars = 60 * 4 * ppq;
-        expect(surfaceOpeningPxPerTick(1000, sixtyBars, ppq, song)).toBe(floor);
-        expect((ppq / 2) * surfaceOpeningPxPerTick(1000, sixtyBars, ppq, song)).toBeCloseTo(INLINE_MIN_HALF_BEAT_PX, 6);
-
-        // Never below the Song's own axis: a player already zoomed past the
-        // floor keeps their scale.
-        expect(surfaceOpeningPxPerTick(1000, sixtyBars, ppq, 5)).toBe(5);
-
-        // And the symptom it exists to close: the shipped starter's axis put
-        // every note under the resize floor on the surface `E` opens.
-        expect((ppq / 2) * song).toBeLessThan(MIN_RESIZE_EDGE_WIDTH_PX);
-        expect((ppq / 2) * surfaceOpeningPxPerTick(1000, sixtyBars, ppq, song)).toBeGreaterThanOrEqual(MIN_RESIZE_EDGE_WIDTH_PX);
-
-        // A clip with no length cannot be fitted; the floor still applies.
-        expect(surfaceOpeningPxPerTick(1000, 0, ppq, song)).toBe(floor);
-    });
-
-    it('maps velocity to opacity without changing note geometry', () => {
-        // W4-TBb: the floor rose 0.45 -> 0.68. At 0.45 the softest note composited
-        // to 1.65:1 against a white-key row, so the primary object of this editor
-        // failed WCAG 1.4.11 at every velocity below maximum. The composited floor
-        // itself is gated in `Arrangement/__tests__/contrast.test.ts`; this pins
-        // the shape of the ramp: monotonic, clamped, and exactly 1 at 127.
-        expect(velocityOpacity(0)).toBeCloseTo(0.68);
-        expect(velocityOpacity(127)).toBe(1);
-        expect(velocityOpacity(64)).toBeGreaterThan(velocityOpacity(32));
-        expect(velocityOpacity(-40)).toBeCloseTo(0.68);
-        expect(velocityOpacity(400)).toBe(1);
-    });
-
-    it('clips source notes to the visible clip window', () => {
-        expect(clippedNoteGeometry({ tick: 80, durTick: 40, pitch: 60 }, 1000, 100, 200, 0.5)).toEqual({ left: 500, width: 10 });
-        expect(clippedNoteGeometry({ tick: 310, durTick: 20, pitch: 60 }, 1000, 100, 200, 0.5)).toBeNull();
+    it('lets through what lies in the clip and no more', () => {
+        const clip = { id: 'c', sourceId: 's', startTick: 1000, sourceStart: 100, lengthTick: 200 };
+        expect(noteInSong({ tick: 80, durTick: 40, pitch: 60 }, clip)).toEqual({ tick: 1000, endTick: 1020 });
+        expect(noteInSong({ tick: 290, durTick: 40, pitch: 60 }, clip)).toEqual({ tick: 1190, endTick: 1200 });
+        expect(noteInSong({ tick: 310, durTick: 20, pitch: 60 }, clip)).toBeNull();
     });
 
     it('auto-detects a compact GM drum pitch set only', () => {
@@ -162,13 +115,106 @@ describe('drum-mode detection needs a kit signal', () => {
         ];
         expect(shouldAutoDetectDrums(withUnmapped, { ppq: 960 })).toBe(false);
     });
+});
 
-    it('keeps pitched rows in the 6px to 22px hit-testable contract range', () => {
-        // Spec 2.7: clamp(6, fit, 22). The ceiling rose from 16 in W4-TB so a
-        // narrow pitch range fills the surface instead of floating above a third
-        // of it; the 6px floor (D18) is unchanged — it is the pointer contract.
-        expect(pitchRowHeight(40, { lo: 0, hi: 127 }, false)).toBe(6);
-        expect(pitchRowHeight(600, { lo: 60, hi: 71 }, false)).toBe(22);
-        expect(pitchRowHeight(20, { lo: 35, hi: 81 }, true)).toBe(18);
+describe('the pitches one looks at', () => {
+    const rowOf = (pitches: { lo: number; hi: number }, height: number) => height / (pitches.hi - pitches.lo + 1);
+    const note = (pitch: number) => ({ tick: 0, durTick: 480, pitch });
+
+    it('opens on all the notes when a hand can still take them', () => {
+        const pitches = openingPitches([note(48), note(60), note(72)], 320, false);
+        expect(pitches.lo).toBeLessThanOrEqual(48);
+        expect(pitches.hi).toBeGreaterThanOrEqual(72);
+        expect(rowOf(pitches, 320)).toBeGreaterThanOrEqual(8);
+    });
+
+    it('opens where most of the notes are when they are too far apart for that', () => {
+        const pitches = openingPitches([note(12), note(60), note(61), note(62), note(120)], 320, false);
+        expect(rowOf(pitches, 320)).toBeCloseTo(8);
+        expect(pitches.lo).toBeLessThan(60);
+        expect(pitches.hi).toBeGreaterThan(62);
+        expect(pitches.lo).toBeGreaterThan(12);
+    });
+
+    it('opens an empty clip round middle C, and one note in rows no taller than a hand needs', () => {
+        const empty = openingPitches([], 320, false);
+        expect(empty.lo).toBeLessThan(60);
+        expect(empty.hi).toBeGreaterThan(60);
+        expect(rowOf(openingPitches([note(60)], 320, false), 320)).toBeCloseTo(16);
+        expect(rowOf(openingPitches([note(36)], 320, true), 320)).toBeCloseTo(20);
+    });
+
+    it('keeps the rows takeable at any height', () => {
+        expect(rowOf(fitPitches({ lo: 0, hi: 127 }, 320, false), 320)).toBeCloseTo(8);
+        expect(rowOf(fitPitches({ lo: 0, hi: 127 }, 320, true), 320)).toBeCloseTo(13);
+        expect(rowOf(fitPitches({ lo: 60, hi: 62 }, 320, false), 320)).toBeCloseTo(16);
+        const fits = { lo: 50, hi: 79 };
+        expect(fitPitches(fits, 320, false)).toBe(fits);
+    });
+
+    it('moves up and down as far as there are pitches', () => {
+        expect(movePitches({ lo: 40, hi: 59 }, 5)).toEqual({ lo: 45, hi: 64 });
+        expect(movePitches({ lo: 40, hi: 59 }, 500)).toEqual({ lo: 108, hi: 127 });
+        expect(movePitches({ lo: 40, hi: 59 }, -500)).toEqual({ lo: 0, hi: 19 });
+    });
+
+    it('makes the rows taller about the pitch under the hand, within what a hand needs', () => {
+        const from = { lo: 40, hi: 71 };
+        const taller = scalePitches(from, 1.25, 56, 320, false);
+        expect(rowOf(taller, 320)).toBeCloseTo(12.5);
+        // The pitch under the hand is as far down the field as it was.
+        expect((56 - taller.lo) / (taller.hi - taller.lo + 1)).toBeCloseTo((56 - from.lo) / 32);
+        expect(rowOf(scalePitches(from, 50, 56, 320, false), 320)).toBeCloseTo(16);
+        expect(rowOf(scalePitches(from, 0.01, 56, 320, false), 320)).toBeCloseTo(8);
+        const low = scalePitches({ lo: 0, hi: 24 }, 0.7, 24, 320, false);
+        expect(low.lo).toBe(0);
+    });
+
+    it('follows a note out of sight just as far as it takes', () => {
+        const pitches = { lo: 40, hi: 59 };
+        expect(showPitches(pitches, 45, 50)).toBe(pitches);
+        expect(showPitches(pitches, 62, 62)).toEqual({ lo: 43, hi: 62 });
+        expect(showPitches(pitches, 36, 38)).toEqual({ lo: 36, hi: 55 });
+    });
+
+    it('goes from the clip\'s picture to its inside without a jump at either end', () => {
+        const [from, to] = [{ lo: 40, hi: 50 }, { lo: 30, hi: 70 }];
+        expect(betweenPitches(from, to, 0)).toEqual(from);
+        expect(betweenPitches(from, to, 0.5)).toEqual({ lo: 35, hi: 60 });
+        expect(betweenPitches(from, to, 1)).toBe(to);
+    });
+
+    it('has a row for every pitch in sight, the highest first', () => {
+        expect(pitchesShown({ lo: 59.5, hi: 62.2 })).toEqual([63, 62, 61, 60, 59]);
+        expect(pitchesShown({ lo: 126, hi: 127 })).toEqual([127, 126]);
+    });
+});
+
+describe('the stretch of time one sees inside a clip', () => {
+    const bars = { field: 1200, ticksPerBar: 3840, ticksPerBeat: 960 };
+    const view = (startTick: number, lengthTick: number, pxPerTick = 0.01, atTick?: number) =>
+        clipTimeView({ startTick, lengthTick }, { leftTick: 0, pxPerTick }, { ...bars, atTick });
+
+    it('is all of the clip, with a little of what is beside it', () => {
+        const { leftTick, pxPerTick } = view(7680, 4 * 3840);
+        expect(4 * 3840 * pxPerTick).toBeCloseTo(1200 * 0.86);
+        expect(leftTick).toBeLessThan(7680);
+        expect(leftTick + 1200 / pxPerTick).toBeGreaterThan(7680 + 4 * 3840);
+    });
+
+    it('comes no closer than one bar', () => {
+        expect(3840 * view(0, 480).pxPerTick).toBeCloseTo(1200);
+    });
+
+    it('stays close enough to take a short note by its ends, where the hand was', () => {
+        const { leftTick, pxPerTick } = view(0, 100 * 3840, 0.01, 50 * 3840);
+        expect(480 * pxPerTick).toBeCloseTo(24);
+        expect(resizeEdge(1, 480 * pxPerTick)).toBe('start');
+        expect(leftTick + 600 / pxPerTick).toBeCloseTo(50 * 3840);
+    });
+
+    it('leaves a hand that was closer as close as it was, and never shows what is before the song', () => {
+        expect(view(0, 4 * 3840, 2).pxPerTick).toBe(2);
+        expect(view(0, 4 * 3840).leftTick).toBe(0);
     });
 });

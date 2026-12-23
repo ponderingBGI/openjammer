@@ -50,7 +50,7 @@ const EDITS: Record<string, (edits: NoteEdits) => void> = {
 /** The letters of step entry, from C up. */
 const STEP_LETTERS = [...'awsedftgyhuj'];
 
-/** The keys of the clip one is inside of. What is not here is the timeline's (`inherit`). */
+/** The keys of the clip one is inside of. What is not here, the tools among it, is the timeline's (`inherit`). */
 export function useNoteKeys(clipId: string, trackId: string, edits: NoteEdits): void {
     const latest = useRef(edits);
     useEffect(() => { latest.current = edits; });
@@ -74,7 +74,6 @@ export function useNoteKeys(clipId: string, trackId: string, edits: NoteEdits): 
                 entry('step.octaveDown', octave(-1), stepping),
                 entry('step.octaveUp', octave(1), stepping),
                 entry('tool.step', toggleStepEntry, () => !stepping()),
-                ...(['select', 'draw', 'erase', 'knife'] as const).map((tool) => entry(`tool.${tool}`, () => context().setViewport('arrangement', { tool }), () => !stepping())),
                 ...Object.entries(EDITS).map(([id, edit]) => entry(id, edit)),
             ],
         };

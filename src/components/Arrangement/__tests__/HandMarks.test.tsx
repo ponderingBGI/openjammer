@@ -36,11 +36,11 @@ describe('what the hand would do differently now', () => {
         expect(context().gridUnit).toBe('adaptive');
     });
 
-    it('leaves the tool and ripple to the timeline on the piano roll, which has its own', () => {
-        context().setViewport('arrangement', { tool: 'erase' });
-        context().setEditMode('ripple');
-        context().toggleSnap();
-        render(<HandMarks hands={false} />);
-        expect(screen.getAllByRole('button').map((button) => button.dataset.mark)).toEqual(['snap']);
+    it('says when the letters put notes in, and gives them back', () => {
+        context().setStepEntry({ trackId: 'track-1' });
+        render(<HandMarks />);
+        fireEvent.click(screen.getByRole('button', { name: 'Letters put notes in. Turn it off' }));
+        expect(context().stepEntry.trackId).toBeNull();
+        expect(screen.queryAllByRole('button')).toEqual([]);
     });
 });

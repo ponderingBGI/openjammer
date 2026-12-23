@@ -1,15 +1,16 @@
 /**
  * The keys beside the notes one is inside of, in the track's header, so the
  * notes start where the timeline does. Press one to hear it, drag them to go up
- * and down. They go down by themselves under what is played.
+ * and down, or sideways to make them wider or narrower. They go down by
+ * themselves under what is played.
  */
 
 import { useRef, type CSSProperties } from 'react';
 import { useTrackLaneViewStore, type PitchRange } from '../../store/trackLaneViewStore';
-import { ownPointerGesture } from '../Arrangement/pointerGestureLifetime';
+import { ownPointerGesture, POINTER_DRAG_THRESHOLD_PX } from '../Arrangement/pointerGestureLifetime';
 import { auditionPianoRollNote } from './actions';
 import { capture } from './dragEdit';
-import { GM_DRUM_NAMES, isBlackPitch, movePitches, pitchesShown, pitchName } from './geometry';
+import { GM_DRUM_NAMES, isBlackPitch, movePitches, pitchesShown, pitchName, scalePitches } from './geometry';
 import { useWheel, wheelPitches } from './useWheel';
 
 export function KeyBed({ trackRef, pitches, top, row, height, drums, at, held }: {
@@ -24,7 +25,7 @@ export function KeyBed({ trackRef, pitches, top, row, height, drums, at, held }:
     held: readonly number[];
 }) {
     const ref = useRef<HTMLDivElement>(null);
-    useWheel(ref, (event) => wheelPitches(event, pitches, row));
+    useWheel(ref, (event) => wheelPitches(event, { pitches, row, top: ref.current!.getBoundingClientRect().top, height, drums }));
     return (
         <div ref={ref} className={`piano-keys${drums ? ' is-drums' : ' oj-piano'}`} role="list" aria-label="Keys" style={{ top, height, opacity: at } as CSSProperties}>
             {pitchesShown(pitches).map((pitch) => (
@@ -40,10 +41,17 @@ export function KeyBed({ trackRef, pitches, top, row, height, drums, at, held }:
                         event.stopPropagation();
                         const voice = auditionPianoRollNote(trackRef, pitch, 96, 'on') ?? undefined;
                         const quiet = () => { if (voice !== undefined) auditionPianoRollNote(trackRef, pitch, 0, 'off', voice); };
-                        const from = event.clientY;
+                        const from = { x: event.clientX, y: event.clientY };
+                        /** Up and down or sideways: whichever the hand did first. */
+                        let sideways: boolean | null = null;
                         const look = useTrackLaneViewStore.getState().lookInside;
                         const release = ownPointerGesture(event.pointerId, {
-                            move: (native) => look({ pitches: movePitches(pitches, (native.clientY - from) / row) }),
+                            move: (native) => {
+                                const [x, y] = [native.clientX - from.x, native.clientY - from.y];
+                                if (sideways === null && Math.hypot(x, y) < POINTER_DRAG_THRESHOLD_PX) return;
+                                sideways ??= Math.abs(x) > Math.abs(y);
+                                look({ pitches: sideways ? scalePitches(pitches, Math.exp(x / 120), pitch + 0.5, height, drums) : movePitches(pitches, y / row) });
+                            },
                             commit: () => { release(); quiet(); },
                             abort: () => { release(); quiet(); look({ pitches }); },
                         }, 'pianoroll');

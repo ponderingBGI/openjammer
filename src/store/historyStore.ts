@@ -70,9 +70,8 @@ export interface HistoryEntry {
     inverse: EditVerb[];
     label: string;
     scope: HistoryScope;
-    /** What was chosen on the timeline before the edit, and when it was undone: both come back with the song. */
+    /** What was chosen on the timeline before the edit. It comes back with the song. */
     chose?: ObjectSelection;
-    choseAfter?: ObjectSelection;
 }
 
 type Driver = (verbs: readonly EditVerb[]) => void;
@@ -135,6 +134,8 @@ interface HistoryState {
 }
 
 const mergeScope = (a: HistoryScope, b: HistoryScope): HistoryScope => a === b ? a : 'mixed';
+/** What was chosen when an entry was undone, for its redo. Beside the entry: others know an entry by its identity. */
+const choseAfter = new WeakMap<HistoryEntry, ObjectSelection>();
 const chosen = (scope: HistoryScope): ObjectSelection | undefined => scope === 'graph' ? undefined : useEditingContextStore.getState().viewports.arrangement.selection;
 const choose = (selection: ObjectSelection | undefined): void => { if (selection) useEditingContextStore.getState().putSelection('arrangement', selection); };
 const selectionSurface = (scope: HistoryScope): SurfaceId => scope === 'graph' ? 'canvas' : 'arrangement';
@@ -183,9 +184,10 @@ export const useHistoryStore = create<HistoryState>((set, get) => ({
         const state = get();
         if (state.open || state.cursor === 0) return;
         const entry = state.entries[state.cursor - 1]!;
-        const choseAfter = chosen(entry.scope);
+        const now = chosen(entry.scope);
+        if (now) choseAfter.set(entry, now);
         dispatch(entry.inverse);
-        set({ cursor: state.cursor - 1, entries: state.entries.map((item) => (item === entry ? { ...entry, choseAfter } : item)) });
+        set({ cursor: state.cursor - 1 });
         choose(entry.chose);
         useEditingContextStore.getState().beginSelectionOpHistory(selectionSurface(entry.scope));
         useClipboardStore.getState().resetPasteContext();
@@ -196,7 +198,7 @@ export const useHistoryStore = create<HistoryState>((set, get) => ({
         const entry = state.entries[state.cursor]!;
         dispatch(entry.verbs);
         set({ cursor: state.cursor + 1 });
-        choose(entry.choseAfter);
+        choose(choseAfter.get(entry));
         useEditingContextStore.getState().beginSelectionOpHistory(selectionSurface(entry.scope));
         useClipboardStore.getState().resetPasteContext();
     },

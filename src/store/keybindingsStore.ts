@@ -250,11 +250,7 @@ export const keybindingActions: KeybindingAction[] = [
     { id: 'pianoroll.resizeLonger', label: 'Lengthen Notes', category: 'Inside a Clip', defaultBinding: { key: '.' }, scope: 'surface', surface: 'pianoroll' },
     { id: 'pianoroll.quantize', label: 'Quantize Notes', category: 'Inside a Clip', defaultBinding: { key: 'q', ctrl: true }, scope: 'surface', surface: 'pianoroll' },
 
-    // Inside a clip - tools (live only while step entry is OFF)
-    { id: 'pianoroll.tool.select', label: 'Select Tool', category: 'Inside a Clip', defaultBinding: { key: 'v' }, scope: 'surface', surface: 'pianoroll', mode: 'edit' },
-    { id: 'pianoroll.tool.draw', label: 'Draw Tool', category: 'Inside a Clip', defaultBinding: { key: 'b' }, scope: 'surface', surface: 'pianoroll', mode: 'edit' },
-    { id: 'pianoroll.tool.erase', label: 'Erase Tool', category: 'Inside a Clip', defaultBinding: { key: 'x' }, scope: 'surface', surface: 'pianoroll', mode: 'edit' },
-    { id: 'pianoroll.tool.knife', label: 'Knife Tool', category: 'Inside a Clip', defaultBinding: { key: 'k' }, scope: 'surface', surface: 'pianoroll', mode: 'edit' },
+    // Inside a clip the tools are the timeline's. Step entry is left by its own Escape.
     { id: 'pianoroll.tool.step', label: 'Step Entry Tool', category: 'Inside a Clip', defaultBinding: { key: 't' }, scope: 'surface', surface: 'pianoroll', mode: 'edit' },
 
     // Inside a clip - step entry keybed (live only while step entry is ON)
