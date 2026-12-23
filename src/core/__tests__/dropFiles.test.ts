@@ -105,6 +105,17 @@ describe('a file whose add-on is on', () => {
         expect(asks()).toEqual([]);
         expect(asked).toEqual([]);
     });
+
+    it('is heard: sounds go to the speaker, beside what plays there and one another', async () => {
+        const { edits } = engine();
+        const { binding } = useCoreRuntime.getState();
+        for (const line of ['node synth audio.poly', 'node out audio.out', 'wire synth.audio -> out.audio']) applyOp(binding!.model().patch, parseOp(line)!);
+        await dropFiles([wav(), wav()], AT, null);
+        expect(edits[0]!.lines.filter((line) => /^(un)?wire |^node mix/.test(line))).toEqual([
+            'unwire out.audio', 'node mix audio.mix', 'wire synth.audio -> mix.a', 'wire sample.audio -> mix.b', 'wire mix.audio -> out.audio',
+            'unwire out.audio', 'node mix2 audio.mix', 'wire mix.audio -> mix2.a', 'wire sample2.audio -> mix2.b', 'wire mix2.audio -> out.audio',
+        ]);
+    });
 });
 
 describe('a file of text', () => {

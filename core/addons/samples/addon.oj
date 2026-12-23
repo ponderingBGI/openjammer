@@ -10,3 +10,7 @@ opens .ogg audio.sample.sample
 opens .aif audio.sample.sample
 opens .aiff audio.sample.sample
 opens .m4a audio.sample.sample
+opens .oga audio.sample.sample
+opens .opus audio.sample.sample
+opens .aac audio.sample.sample
+opens .caf audio.sample.sample
