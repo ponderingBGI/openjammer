@@ -1,6 +1,8 @@
 /**
  * Taking in a ComfyUI workflow file: it becomes a kind beside the patch, a node
- * like the workflows the person saved in ComfyUI.
+ * like the workflows the person saved in ComfyUI. A picture ComfyUI made holds
+ * the workflow that made it, and is taken in the same way: its node has that
+ * picture from the start.
  *
  * The file's bytes are kept beside the patch as a photo's are (`keep` + `blob`
  * lines), and the engine is asked `workflow add <hash> <name>`: it reads the

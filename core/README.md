@@ -456,6 +456,7 @@ oj make comfy.snow-fox prompt="a fox in the snow" --out made
 - **Going away and coming back.** The kinds lie in `~/.cache/openjammer/comfy` (`OJ_COMFY_KINDS`), so a patch opens while ComfyUI is closed. A workflow deleted in ComfyUI is no kind any more.
 - **Only what matters makes a new result.** Moving nodes about in ComfyUI changes nothing here. A changed setting gives a new kind, and its node waits for a press.
 - **A workflow file.** Drop one on the canvas (or `oj workflow add song.oj file.json`), saved the ordinary way or exported for the API, and it is a kind beside the patch, `kinds/comfy.<file name>/`. It is read with the nodes your ComfyUI has, so ComfyUI has to be open; nothing is saved there, and nothing runs before you press Make. A workflow you already have in ComfyUI is that one's node, not a second. Dropping it is the yes to run it on this computer.
+- **A picture ComfyUI made.** Drop its PNG file on the canvas while ComfyUI is open, and it is the workflow that made it, with the picture made already: change a word and press Make to go on from there. With ComfyUI closed, or when that workflow makes more than the one picture, the file is a picture as any other.
 - **What is missing.** A workflow that needs a node or a model your ComfyUI lacks still becomes a node, and says what it lacks. ComfyUI is asked again every half minute; once the node is installed, the kind gets the sockets it could not show before.
 - **Allowing.** Workflows from your own ComfyUI run without `oj grant`: turning the add-on on is the yes. A patch keeps a copy of each workflow it uses in `kinds/comfy.<name>/`; on another computer that copy is allowed first, like any worker, and then runs on the ComfyUI there.
 - **A run** shows ComfyUI's own progress and previews. Stopping it cancels that job on the server and no other. A workflow with nodes that call a paid service says `costs attempt`.
@@ -919,7 +920,7 @@ kind  audio.soundfont
 opens .sf2 audio.soundfont.font
 ```
 
-`addon` comes first and is the folder's name; `title` and `says` are required. `kind <id>` names a kind it brings, `plugins clap|vst3|au` a plugin format, `surface <name>` a part of the app that is no node. `opens <ending> <kind>.<input> [like=<word>]` makes a dropped file a node with its bytes in that input (`like=` when the ending is not enough, `plugin` in place of the input for a plugin file, `workflow` for a ComfyUI workflow, which becomes a kind). `start` is on from the first run, `stays` always on. `only desktop` is for one that does not work in a page; one with a plugin format or a worker kind is so by itself. Every shipped kind is in exactly one add-on, and a test says so when a new one is not.
+`addon` comes first and is the folder's name; `title` and `says` are required. `kind <id>` names a kind it brings, `plugins clap|vst3|au` a plugin format, `surface <name>` a part of the app that is no node. `opens <ending> <kind>.<input> [like=<word>]` makes a dropped file a node with its bytes in that input (`like=` when the ending is not enough: `comfyui-workflow`, or `comfyui-picture`, which counts only while its add-on is on; `plugin` in place of the input for a plugin file, `workflow` for a ComfyUI workflow, which becomes a kind). `start` is on from the first run, `stays` always on. `only desktop` is for one that does not work in a page; one with a plugin format or a worker kind is so by itself. Every shipped kind is in exactly one add-on, and a test says so when a new one is not.
 
 ```bash
 oj addons [--json]            # each add-on, and whether it is on
@@ -1147,7 +1148,7 @@ node l0      location type="loop" at=0 end=15360 name="Loop"
 
 ## In the browser
 
-`oj-web` is the core as one WebAssembly module of about 1.3 MB (480 KB compressed) with no imports: a page loads it, holds a patch in it and runs it without any server.
+`oj-web` is the core as one WebAssembly module of about 1.4 MB (510 KB compressed) with no imports: a page loads it, holds a patch in it and runs it without any server.
 
 ```bash
 cargo build --release -p oj-web --target wasm32-unknown-unknown   # target/wasm32-unknown-unknown/release/oj_web.wasm
@@ -1245,9 +1246,13 @@ function block(frames) {
 | `inside <kind>`, with a patch after the first line | the kind made of a patch holds this patch |
 | `module <kind> <bytes of its memory> <bytes of a node's state>` | `module <number>`: the page keeps the instance under it |
 | `run <sample rate>` | the patch runs from now on; an edit is taken in at the next block |
+| `run <sample rate> sound\|pictures` | the same for one of two engines that share a patch, see [pictures beside the sound](#pictures-beside-the-sound) |
 | `told` | what happened since it was last asked: `print <node> <text>` and `failed <reason>` lines, the newest 1,000 |
 | `watch <node>.<port>` | `value <port> <what the output holds or carries now>`, written as [a served patch says it](#the-engine-as-a-service). A stream or an event output is followed from the first `watch` on, and let go when it is not asked for in two seconds of sound |
-| `pixels <node>` or `pixels <node>.<port>` | `pixels <what> <width>x<height>`, and the pixels are at `oj_pixels()`: the picture a `picture.out` node last read, or the one an output holds now |
+| `pixels <node>` or `pixels <node>.<port>` | `pixels <what> <width>x<height>`, and the pixels are at `oj_pixels()`: the picture a `picture.out` node last read, or the one an output holds now; `pixels <what> elsewhere` when the other engine makes it |
+| `pixels <what> since <number>` | the same with a number after the size that tells this picture from others, or `pixels <what> same` while it is still the one of that number |
+| `photo` | a file a `picture.file` reads that is not decoded yet, at `oj_bytes()`; no bytes when there is none |
+| `photo <width> <height> <words>`, with the pixels after the first line, or `photo unreadable`, with why | the picture of the file asked for last; the words are what the node's `said` gives |
 | `blob <hash>`, with the bytes after the first line | the bytes a `blob:` constant names. They are checked against the hash and answered `ok`, or `refused` when they are not those bytes |
 | `missing` | `missing blob:<hash>[:name]` for each blob the patch names whose bytes the page has not given |
 
@@ -1283,6 +1288,19 @@ function block(frames) {
     return new TextDecoder().decode(new Uint8Array(wasm.memory.buffer, wasm.oj_answer(), length));
   }
   ```
+
+### Pictures beside the sound
+
+A picture takes longer to make than a block of sound lasts, so a page makes none on its audio thread. It runs two engines that hold the same patch and take the same edits. One is started with `run <sample rate> sound` and runs every clock whose nodes carry no picture; the other, in a worker, with `run <sample rate> pictures`, and runs the rest (`oj-web/src/split.rs`; the page's side is `src/core/web/pictureLink.ts`). When any clock carries a picture, the main clock goes to the worker too. A patch without pictures needs no second engine: `parts` answers `ok` once it does. `run <sample rate>` alone runs everything in one engine, as a render does.
+
+| Export | What it does |
+|---|---|
+| `oj_asks()` | in the engine that sounds, after a block: the ticks due in the other one, with the numbers and colours read there. `oj_message_len()` bytes, 0 when none is due |
+| `oj_tick()` | in the other one, with those bytes written at `oj_request(len)`: starts these ticks, then ask `oj_next()` as for a block. 0 when the two do not hold the same patch: say it the whole patch again |
+| `oj_gives()` | what the ticks gave: numbers, colours, texts, and of a picture its size, `oj_message_len()` bytes. The picture itself goes along only when a node that sounds reads it |
+| `oj_take()` | in the engine that sounds, with those bytes written at `oj_request(len)`: takes them |
+
+Send one message at a time. While its answer is on the way the frames add up, so pictures that take long come less often, and the sound never waits. `leave <hash>` tells the engine that sounds that the bytes of a blob went to the other one: `ok` when only pictures are made of it.
 
 ## Trust: pinning kinds
 
@@ -1402,7 +1420,7 @@ A kind's Rust is compiled with WebAssembly's vector instructions, so a plain loo
 
 - Clocks on their own threads, and jobs in the sandbox that run beside the patch instead of holding it up (a worker's job does, in a served patch). A served patch reads an earlier result's picture back on the engine's thread for the first `pixels <hash>` of it, and a finished worker job's outputs are checked and put in the shared results there: a few milliseconds for a picture of six megapixels, not measured against a sound card yet. `oj make` writes PNG files without compression, as `oj render` does.
 - In playing: MIDI output, MIDI 2.0 devices with their own 16-bit velocities, per-note expression (MPE), aftertouch, and a bend for each channel (`bend` is the last bend of any channel the node takes). Notes in a page that runs the module without an engine. MIDI devices have been tested with virtual devices only, not yet with a controller.
-- Stereo versions of the older shipped filters, and more than two channels at `audio.out`. Picture formats other than 8-bit sRGB, colour profiles, picture files other than PNG and JPEG (and PNG files of fewer than 8 bits or interlaced), a picture file in a page, and reading video files. PNG files a render writes are not compressed (a result kept with `results keep` is). A picture is copied into a kind's memory when it changes and out again when one is made; that copy is the sandbox's cost per megapixel and has not been measured yet.
+- Stereo versions of the older shipped filters, and more than two channels at `audio.out`. Picture formats other than 8-bit sRGB, colour profiles, picture files other than PNG and JPEG (and PNG files of fewer than 8 bits or interlaced), and reading video files. PNG files a render writes are not compressed (a result kept with `results keep` is). A picture is copied into a kind's memory when it changes and out again when one is made; that copy is the sandbox's cost per megapixel and has not been measured yet.
 - On the canvas: what is listed under "The canvas". In live sound: a choice of channels on the output card, more than one sound input at once (every `audio.in` hears the one input the service opened), resampling (an input runs at the patch's rate or is refused), and compiling a new kind's module off the engine thread, so that adding a kind cannot be heard. A served patch with live sound, in and out, and a node on a device of its own, has been tested on the null devices and files only, not yet on a sound card.
 - Confining a worker on macOS and Windows, and limiting a worker's network to the host it names. `picture.comfyui` and `picture.openai` are tested against fakes only. Your ComfyUI workflows as nodes were tried on a real ComfyUI 0.50 on Linux with pictures; sound and video outputs, `https` addresses and a ComfyUI on macOS or Windows were not.
 - Signed kinds. Kinds built to native code: measured and left out, see "Freezing a patch".

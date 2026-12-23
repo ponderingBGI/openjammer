@@ -23,7 +23,7 @@ export async function startWebCoreMode(): Promise<{ core: WebCore; binding: Core
     const core = await startWebCore(undefined, (kinds) => carryOldSong(kinds, opened));
     for (const problem of core.problems) log.warn(`the engine in this page left something out: ${problem}`);
     // `url` names no address: the engine is reached through `socket`.
-    const { binding, connected } = openCoreMode({ url: 'page:', word: core.word }, core.socket);
+    const { binding, connected } = openCoreMode({ url: 'page:', word: core.word }, core);
     await connected;
     up(core);
     return { core, binding };
