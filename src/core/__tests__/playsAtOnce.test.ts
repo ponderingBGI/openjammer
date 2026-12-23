@@ -23,6 +23,15 @@ describe('an effect', () => {
         expect(add('audio.delay', [...two, 'node also audio.gain', 'wire b.audio -> also.audio'], 'b')).toEqual(['node delay audio.delay', 'wire b.audio -> delay.audio', 'wire delay.audio -> mix.b', 'wire delay.audio -> also.audio']);
     });
 
+    it('goes behind the fader of an instrument that has a track', () => {
+        const track = [
+            'node keys keys.in', 'node voice audio.voice', 'node lane timeline.track', 'node lane-pan audio.pan', 'node lane-gain audio.gain', 'node out audio.out',
+            'wire keys.notes -> lane.input', 'wire lane.notes -> voice.notes', 'wire voice.audio -> lane-pan.audio', 'wire lane.pan -> lane-pan.pan',
+            'wire lane-pan.audio -> lane-gain.audio', 'wire lane.level -> lane-gain.gain', 'wire lane-gain.audio -> out.audio',
+        ];
+        expect(add('audio.reverb', track, 'voice')).toEqual(['node reverb audio.reverb', 'wire lane-gain.audio -> reverb.audio', 'wire reverb.audio -> out.audio']);
+    });
+
     it('takes a sound nobody hears yet to a speaker that is free, and never away from one that is not', () => {
         expect(add('audio.delay', ['node a audio.sine', 'node out audio.out'], 'a')).toContain('wire delay.audio -> out.audio');
         expect(add('audio.delay', [...START, 'node a audio.sine'], 'a')).toEqual(['node delay audio.delay', 'wire a.audio -> delay.audio']);

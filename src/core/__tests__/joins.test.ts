@@ -55,6 +55,15 @@ describe('two cables in one socket', () => {
         expect(seen(after)).toEqual(['k1 -> v.notes', 'k2 -> v.notes', 'l2 -> f.cutoff']);
     });
 
+    it('let an effect in on the way of one of them, right where that one goes in', () => {
+        for (const one of ['a', 'b', 'c']) {
+            const to = [...three.wires].find(([, from]) => from === `${one}.audio`)![0];
+            const through = connect(patchAfter(three, ['node fx audio.delay', `wire ${one}.audio -> fx.audio`]), 'fx.audio', to);
+            const others = ['a', 'b', 'c', 'fx'].filter((id) => id !== one).map((id) => `${id} -> out.audio`);
+            expect(seen(through)).toEqual([...others, `${one} -> fx.audio`].sort());
+        }
+    });
+
     it('let an effect take the place of the sound it hears, and no other', () => {
         const patch = patchAfter(two, ['node fx audio.delay', 'wire a.audio -> fx.audio']);
         const through = connect(patch, 'fx.audio', 'out.audio');

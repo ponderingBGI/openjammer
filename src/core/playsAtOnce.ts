@@ -13,6 +13,7 @@
  * would sound by itself.
  */
 
+import { afterStrip } from './backstage';
 import { patchAfter } from './joins';
 import { handLines, isInstrument, isNotes, isSound, kindOf, only, playerOf } from './keyboardInHand';
 import { freeId, type CoreModel } from './projection';
@@ -43,7 +44,8 @@ function soundAt(model: CoreModel, beside: string | undefined): { from?: string;
     const chosen = beside === undefined ? undefined : kindOf(model, beside);
     const out = chosen?.out.find(isSound);
     if (out) {
-        const from = `${beside}.${out.name}`;
+        // Behind the fader of its track, as a cable drawn from the card.
+        const from = afterStrip(model.patch, `${beside}.${out.name}`);
         const heard = [...model.patch.wires].flatMap(([to, source]) => (source === from ? [to] : []));
         const free = speakerIn(model);
         return { from, to: heard.length || !free || model.patch.wires.has(free) ? heard : [free] };
