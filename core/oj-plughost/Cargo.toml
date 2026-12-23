@@ -12,7 +12,7 @@ default = []
 # Off by default: it needs CMake and a C++ toolchain, downloads JUCE on its
 # first build, and links JUCE (AGPLv3) and Steinberg's VST3 SDK (MIT, bundled
 # with JUCE) into this program. The installer workflows turn it on
-# (`OPENJAMMER_CORE_JUCE=1`, see core/README.md, "VST3 and AU").
+# (`OPENJAMMER_CORE_JUCE=1`, see core/docs/plugins.md, "VST3 and AU").
 #
 #   cargo build -p oj-plughost                  -> CLAP
 #   cargo build -p oj-plughost --features juce  -> CLAP, VST3 (and AU on macOS)

@@ -5,7 +5,7 @@ description: Make pictures, video, sound or text with the person's own ComfyUI f
 
 # ComfyUI, for agents
 
-Every workflow the person saved in ComfyUI is a kind, `comfy.<its name>`. Openjammer rebuilds nothing of ComfyUI: the models, the node packs and the work on a workflow stay there. Read `core/SKILL.md` first for patches and `oj`; `core/README.md`, "Your ComfyUI workflows as nodes", says how it works.
+Every workflow the person saved in ComfyUI is a kind, `comfy.<its name>`. Openjammer rebuilds nothing of ComfyUI: the models, the node packs and the work on a workflow stay there. Read `core/SKILL.md` first for patches and `oj`; `core/docs/pictures.md`, "Your ComfyUI workflows as nodes", says how it works.
 
 ComfyUI, its models and its GPU are the person's. You steer the patch. Install, download, start or stop nothing there unless they ask.
 
