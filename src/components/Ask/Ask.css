@@ -263,6 +263,16 @@
     font-variant-numeric: tabular-nums;
 }
 
+.ask-agent {
+    max-width: none;
+    min-height: 32px;
+    padding-right: 8px;
+}
+
+.ask-agent > .ask-slip__text:last-child {
+    padding-right: 8px;
+}
+
 /* ---- the light ---- */
 
 .ask-lines {

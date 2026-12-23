@@ -13,12 +13,14 @@ import { useGraphStore } from '../../store/graphStore';
 import { keyComboToString, matchesKeyCombo, useKeybindingsStore } from '../../store/keybindingsStore';
 import { AskField, type FieldPlace } from './AskField';
 import { AskLines, type AskLine } from './AskLines';
+import { AskAgent } from './AskAgent';
 import { AskPebble } from './AskPebble';
 import { AskTrace } from './AskTrace';
 import { commandNamed, pickCommand } from './commands';
 import { useCommandSources } from './useCommandSources';
-import { canvasBox, middleOf, nodeOnScreen } from './onScreen';
+import { canvasBox, middleOf, nodeOnScreen, pebbleBox } from './onScreen';
 import type { OpenAsk } from './openAsk';
+import { useAgentWork } from './useAgentWork';
 import { useHold } from './useHold';
 import type { Box } from './useMorph';
 import './Ask.css';
@@ -41,6 +43,8 @@ const BESIDE = 12;
 /** The room the field may still grow into below. */
 const GROWS = 250;
 const ABOVE_PEBBLE = 52;
+/** The string of an agent from outside, among those of the asks. */
+const AGENT = -1;
 /** One slip under another. */
 const SLIP = 46;
 
@@ -68,6 +72,8 @@ function besideNode(node: DOMRect, width: number, height: number): { x: number; 
 export function AskHost() {
     useCommandSources();
     const asks = useAskStore((state) => state.asks);
+    const agent = useAgentWork();
+    const canvas = canvasBox(useCanvasStore((state) => state.canvasRect));
     const held = useAskStore((state) => state.held);
     const [open, setOpen] = useState<Open | null>(null);
     const openings = useRef(0);
@@ -217,6 +223,8 @@ export function AskHost() {
         else strands.current.delete(id);
     }, []);
 
+    const agentStrand = useCallback((element: HTMLElement | null) => strandOf(AGENT, element), [strandOf]);
+
     /** What a command is run on: where the person points, or the canvas as a whole. */
     const context = () => {
         const node = open?.pointing ? useGraphStore.getState().nodes.get(open.pointing) : undefined;
@@ -225,6 +233,7 @@ export function AskHost() {
     };
 
     const lines: AskLine[] = asks.flatMap((ask) => (ask.phase === 'failed' ? [] : ask.touched.map((node) => ({ node, from: () => middleOf(strands, ask.id), mood: 'working' as const }))));
+    if (agent) lines.push(...agent.touched.map((node) => ({ node, from: () => middleOf(strands, AGENT), mood: 'working' as const })));
     if (open?.pointing) lines.push({ node: open.pointing, from: () => null, mood: 'about' });
     if (pulledOver) lines.push({ node: pulledOver.node, from: () => pulledOver, mood: 'about' });
 
@@ -233,7 +242,6 @@ export function AskHost() {
         <div className="ask">
             <AskLines lines={lines} />
             {asks.map((ask) => {
-                const canvas = canvasBox();
                 const { spot, from } = made.get(ask.id) ?? waiting ?? {
                     spot: ask.at ?? useCanvasStore.getState().screenToCanvas({ x: canvas.x + EDGE, y: canvas.y + EDGE }),
                     from: { x: canvas.x + EDGE, y: canvas.y + EDGE, width: 40, height: 40 },
@@ -244,6 +252,7 @@ export function AskHost() {
                 placed.set(near, before + 1);
                 return <AskTrace key={ask.id} ask={ask} spot={spot} below={before * SLIP} from={from} strand={strandOf} />;
             })}
+            <AskAgent pebble={pebbleBox(canvas)} work={agent} strand={agentStrand} />
             <AskPebble
                 open={open?.byPebble ?? false}
                 keys={combo && keyComboToString(combo)}

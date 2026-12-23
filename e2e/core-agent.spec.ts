@@ -25,7 +25,7 @@ type Door = typeof import('../src/ai/door');
 type Bridged = Window & { __openjammerE2E: { door(): Promise<Door> } };
 
 const doorState = (page: Page) => page.evaluate(async () => (await (window as unknown as Bridged).__openjammerE2E.door()).useDoor.getState());
-const startDoor = (page: Page) => page.evaluate(async () => (await (window as unknown as Bridged).__openjammerE2E.door()).startDoor());
+const says = (page: Page, text: string) => page.locator('.ask').getByRole('status').filter({ hasText: text });
 const node = (page: Page, id: string) => page.locator(`[data-canvas-node-root="${id}"]`);
 
 let dir: string;
@@ -66,11 +66,11 @@ test('an outside agent opens the page, is let in, builds a sound, and the person
     await expect.poll(() => existsSync(join(dir, 'opened')) && readFileSync(join(dir, 'opened'), 'utf8')).toMatch(/\/\?core=web#agent=4780\d$/);
     await page.goto(readFileSync(join(dir, 'opened'), 'utf8'));
     await expect(node(page, 'osc')).toBeVisible({ timeout: 30_000 });
-    await startDoor(page);
     await expect.poll(() => doorState(page)).toMatchObject({ state: 'asking', asking: { name: 'Claude' }, agents: [] });
     expect(new URL(page.url()).hash).toBe('');
 
-    await page.evaluate(async () => (await (window as unknown as Bridged).__openjammerE2E.door()).letIn(false));
+    await expect(says(page, 'Let Claude in?')).toBeVisible();
+    await page.getByRole('button', { name: 'Yes', exact: true }).click();
     expect((await opened).ok).toBe(true);
     expect((await doorState(page)).agents).toHaveLength(1);
 
@@ -79,6 +79,8 @@ test('an outside agent opens the page, is let in, builds a sound, and the person
     expect(built.ok).toBe(true);
     await expect(node(page, 'agentosc')).toBeVisible();
     await expect(node(page, 'agentamp')).toBeVisible();
+    // It is seen at work.
+    await expect(says(page, 'Claude')).toBeVisible();
     expect((await call('look', { what: 'patch' })).text).toContain('wire agentosc.audio -> agentamp.audio');
 
     await page.locator('body').click({ position: { x: 700, y: 700 } });
@@ -90,7 +92,6 @@ test('an outside agent opens the page, is let in, builds a sound, and the person
     // The yes holds for this tab: a reload does not ask again.
     await page.reload();
     await expect(node(page, 'osc')).toBeVisible({ timeout: 30_000 });
-    await startDoor(page);
     await expect.poll(() => doorState(page)).toMatchObject({ state: 'open', asking: null });
     await expect.poll(async () => (await call('look', { what: 'patch' })).ok).toBe(true);
 });
@@ -98,17 +99,29 @@ test('an outside agent opens the page, is let in, builds a sound, and the person
 test('a page that is open already takes the agent over from the one it opened', async ({ page, context }) => {
     await page.goto('/?core=web');
     await expect(node(page, 'osc')).toBeVisible({ timeout: 30_000 });
-    await startDoor(page);
     const opened = call('open');
     await expect.poll(() => existsSync(join(dir, 'opened')) && readFileSync(join(dir, 'opened'), 'utf8')).toMatch(/#agent=4780\d$/);
     // Opened with nothing to go back to, as the computer opens an address: such a page may close itself.
     const [second] = await Promise.all([context.waitForEvent('page'), page.evaluate((url) => void window.open(url), readFileSync(join(dir, 'opened'), 'utf8'))]);
-    await second.waitForFunction(() => '__openjammerE2E' in window);
-    const closed = second.waitForEvent('close');
-    // It may close before it answers.
-    await startDoor(second).catch(() => {});
-    await closed;
+    if (!second.isClosed()) await second.waitForEvent('close');
     await expect.poll(() => doorState(page)).toMatchObject({ state: 'asking', asking: { name: 'Claude' } });
-    await page.evaluate(async () => (await (window as unknown as Bridged).__openjammerE2E.door()).letIn(false));
+    await page.getByRole('button', { name: 'Yes', exact: true }).click();
     expect((await opened).ok).toBe(true);
+});
+
+test('a person brings in their own agent from the canvas, and stops it there', async ({ page }) => {
+    await page.goto('/?core=web');
+    await expect(node(page, 'osc')).toBeVisible({ timeout: 30_000 });
+    await page.keyboard.press('Control+k');
+    await page.keyboard.type('Who does the asking');
+    await page.keyboard.press('Enter');
+    await page.getByRole('button', { name: 'Use my own agent' }).click();
+    // It runs already: the panel gives way to the question.
+    await expect(says(page, 'Let Claude in?')).toBeVisible();
+    await expect(page.getByRole('dialog', { name: 'Ask' })).toHaveCount(0);
+    await page.getByRole('button', { name: 'Yes', exact: true }).click();
+    await expect.poll(async () => (await call('look', { what: 'patch' })).ok).toBe(true);
+    await page.getByRole('button', { name: 'Stop', exact: true }).click();
+    await expect.poll(() => doorState(page)).toMatchObject({ state: 'off', agents: [] });
+    expect((await call('look', { what: 'patch' })).ok).toBe(false);
 });

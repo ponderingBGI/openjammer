@@ -7,16 +7,14 @@
  * in, and what was asked goes off by itself afterwards.
  */
 
-import { Button, dismissHint, Hint } from '@openjammer/oj-ui';
-import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
-import { accountFrom, SERVICE_NAMES, signIn, signInAtOpenRouter, signOut, useAccount } from '../../ai/ask/account';
-import { isTauri } from '../../ai/tauri';
+import { dismissHint } from '@openjammer/oj-ui';
+import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { subscribe, type ActionCtx } from '../../store/commandRegistry';
-import { useAskStore } from '../../store/askStore';
 import { fittingCommands, pickCommand, type Fitting } from './commands';
 import { Strand } from './Strand';
 import { useMorph, type Box } from './useMorph';
 import { useVoice } from './useVoice';
+import { Who } from './Who';
 
 export interface FieldPlace {
     /** The box it grows out of. */
@@ -96,8 +94,6 @@ export function AskField({ from, place, start, words, context, talking, onSaid, 
 
 /** While they talk the string is as wide as the field, and swings over all of its height. */
 const LISTENING = { width: 310, height: 40 };
-
-// ---- the words ----------------------------------------------------------------------------
 
 function Words({ text, level, onText, context, onAsk, onClose }: { text: string; level: (() => number) | null; onText: (text: string) => void; context: () => ActionCtx; onAsk: (said: string) => Promise<void>; onClose: () => void }) {
     const list = useId();
@@ -186,115 +182,5 @@ function Words({ text, level, onText, context, onAsk, onClose }: { text: string;
                 </ul>
             )}
         </>
-    );
-}
-
-// ---- who does it --------------------------------------------------------------------------
-
-function Who({ onDone }: { onDone: () => void }) {
-    const account = useAccount((state) => state.account);
-    const held = useAskStore((state) => state.held);
-    const [away, setAway] = useState<AbortController | null>(null);
-    const [pasted, setPasted] = useState('');
-    const [wrong, setWrong] = useState('');
-    // In the desktop app the code OpenRouter shows is pasted here: a browser cannot come back to the app.
-    const [typed, setTyped] = useState<{ code: (code: string) => void } | null>(null);
-    useEffect(() => () => away?.abort(), [away]);
-    const first = useRef<HTMLButtonElement>(null);
-    useEffect(() => {
-        first.current?.focus({ preventScroll: true });
-        // Nobody asked what the button is: it was reached by itself.
-        dismissHint();
-    }, []);
-
-    const go = () => {
-        const stop = new AbortController();
-        setAway(stop);
-        setWrong('');
-        const code = isTauri() ? new Promise<string>((resolve) => setTyped({ code: resolve })) : undefined;
-        signInAtOpenRouter(stop.signal, code).then(
-            (found) => {
-                signIn(found);
-                onDone();
-            },
-            (error: unknown) => {
-                if (stop.signal.aborted) return;
-                setAway(null);
-                setTyped(null);
-                setWrong(error instanceof Error ? error.message : 'That did not work.');
-            },
-        );
-    };
-    const paste = (text: string) => {
-        setPasted(text);
-        setWrong('');
-        if (typed && text.trim()) return typed.code(text);
-        const found = accountFrom(text);
-        if (!found) return;
-        // A server of one's own is an address and a model, typed: it is taken with Enter.
-        if (found.service === 'own') return;
-        signIn(found);
-        onDone();
-    };
-
-    const waiting = away !== null && !typed;
-    let body: ReactNode;
-    if (account) {
-        body = (
-            <div className="ask-who__account">
-                <span>{SERVICE_NAMES[account.service]}</span>
-                <small>{account.model}</small>
-                <Button variant="ghost" onClick={signOut}>
-                    Sign out
-                </Button>
-            </div>
-        );
-    } else {
-        body = (
-            <>
-                <Button variant="primary" onClick={go} disabled={waiting} hint={{ hint: 'Claude, GPT, Gemini and more', explain: 'Opens OpenRouter, where one account pays for Claude, GPT, Gemini and many others. You say yes there and come back.' }}
-                    ref={first}
-                >
-                    {waiting ? 'Say yes in the other window' : 'Sign in with OpenRouter'}
-                </Button>
-                <form
-                    onSubmit={(event) => {
-                        event.preventDefault();
-                        const found = accountFrom(pasted);
-                        if (!found) return setWrong('That is no key I know.');
-                        signIn(found);
-                        onDone();
-                    }}
-                >
-                    <input type="text" name="username" autoComplete="username" value="Openjammer" readOnly hidden />
-                    <Hint hint="Claude, OpenAI or OpenRouter" explain="A key from Claude, OpenAI or OpenRouter, or the address and model of a server of your own. It stays in this window and goes only to that service.">
-                    <input
-                        type="password"
-                        name="password"
-                        autoComplete="current-password"
-                        className="ask-who__key"
-                        placeholder={typed ? 'paste the code' : 'or paste a key'}
-                        aria-label={typed ? 'The code from OpenRouter' : 'A key from Claude, OpenAI or OpenRouter'}
-                        value={pasted}
-                        onChange={(event) => paste(event.target.value)}
-                    />
-                    </Hint>
-                </form>
-            </>
-        );
-    }
-    return (
-        <div className="ask-who">
-            <div className="ask-who__held">
-                <Strand mood={waiting ? 'working' : 'still'} />
-                <span>{held?.words ?? 'Who does the asking'}</span>
-            </div>
-            {(wrong || held?.why) && (
-                <p className="ask-who__wrong" role="alert">
-                    {wrong || held?.why}
-                </p>
-            )}
-            {body}
-        </div>
     );
 }

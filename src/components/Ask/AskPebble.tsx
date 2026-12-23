@@ -8,14 +8,12 @@
 import { Hint } from '@openjammer/oj-ui';
 import { useEffect, useRef, useState, type PointerEvent } from 'react';
 import { useCanvasStore } from '../../store/canvasStore';
-import { canvasBox } from './onScreen';
+import { canvasBox, pebbleBox } from './onScreen';
 import { CALM, everyFrame, prefersStill, Spring, THROWN } from './spring';
 import { Strand } from './Strand';
 import { HELD_AFTER_MS } from './useHold';
 import type { Box } from './useMorph';
 
-const SIZE = 46;
-const FROM_EDGE = 20;
 /** How far a press moves before it is a pull. */
 const PULL = 6;
 
@@ -35,14 +33,12 @@ interface AskPebbleProps {
 
 export function AskPebble({ open, keys, onPress, onHold, onDrop, onPull }: AskPebbleProps) {
     const button = useRef<HTMLButtonElement>(null);
-    const canvas = canvasBox(useCanvasStore((state) => state.canvasRect));
-    const home = { x: canvas.x + FROM_EDGE, y: canvas.y + canvas.height - SIZE - FROM_EDGE };
+    const box = pebbleBox(canvasBox(useCanvasStore((state) => state.canvasRect)));
     const [pull] = useState(() => ({ x: new Spring(0), y: new Spring(0) }));
     const stop = useRef<(() => void) | null>(null);
     const held = useRef<{ x: number; y: number; as: 'press' | 'pull' | 'hold'; timer: ReturnType<typeof setTimeout> } | null>(null);
     const notAPress = useRef(false);
     const [plucked, setPlucked] = useState(0);
-    const box = { x: home.x, y: home.y, width: SIZE, height: SIZE };
     useEffect(
         () => () => {
             stop.current?.();
@@ -115,7 +111,7 @@ export function AskPebble({ open, keys, onPress, onHold, onDrop, onPull }: AskPe
             className="ask-pebble"
             data-open={open}
             aria-label="Ask"
-            style={{ left: home.x, top: home.y, width: SIZE, height: SIZE }}
+            style={{ left: box.x, top: box.y, width: box.width, height: box.height }}
             onPointerDown={onPointerDown}
             onPointerMove={onPointerMove}
             onPointerUp={(event) => letGo(event, true)}

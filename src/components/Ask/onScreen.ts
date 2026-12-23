@@ -11,6 +11,14 @@ export function canvasBox(rect = useCanvasStore.getState().canvasRect): Box {
     return width > 0 && height > 0 ? { x, y, width, height } : { x: 0, y: 0, width: window.innerWidth, height: window.innerHeight };
 }
 
+const PEBBLE = 46;
+const FROM_EDGE = 20;
+
+/** Where the pebble rests. */
+export function pebbleBox(canvas: Box): Box {
+    return { x: canvas.x + FROM_EDGE, y: canvas.y + canvas.height - PEBBLE - FROM_EDGE, width: PEBBLE, height: PEBBLE };
+}
+
 /** Where a node is drawn now. Some faces stand in a root that has no box of its own. */
 export function nodeOnScreen(id: string): DOMRect | null {
     const root = document.querySelector(`[data-canvas-node-root="${CSS.escape(id)}"]`);
