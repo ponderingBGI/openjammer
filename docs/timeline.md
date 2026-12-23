@@ -367,10 +367,11 @@ document only through the shipped ops, so `Ctrl+Z` behaves exactly as it does fo
 `useTimelineRing.tsx`, `clipTools.tsx`, `../PianoRoll/noteTools.tsx`. It opens the ring of tools
 that a card has ([shell.md](shell.md#the-hand-on-the-canvas)), round the hand, for what is chosen
 if the hand is on it, or else for the clip or note under the hand alone. The ways that cards, clips
-and notes share are the same: right makes another, down removes.
+and notes share are the same: up asks, right makes another, down removes.
 
 | Way | On clips | On notes |
 |---|---|---|
+| Up | ask about it: the field opens above the timeline, over the hand | the same |
 | Right | another right behind (`Ctrl+D`) | the same |
 | Down | remove | the same |
 | Left | mute, or let it be heard again | |
