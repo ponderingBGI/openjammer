@@ -46,7 +46,7 @@ export const useTrackLaneViewStore = create<TrackLaneViewStore>((set) => ({
     expandedPianoRolls: {},
     automationLaneByTrack: {},
     mixerOpen: false,
-    headerWidth: 200,
+    headerWidth: 148,
     rememberPitchRange: (trackId, range) => {
         set((state) => {
             const current = state.pitchRanges[trackId];
@@ -63,7 +63,7 @@ export const useTrackLaneViewStore = create<TrackLaneViewStore>((set) => ({
         for (const trackId of trackIds) laneHeights[trackId] = clamped;
         return { laneHeights };
     }),
-    setHeaderWidth: (headerWidth) => set({ headerWidth: Math.max(160, Math.min(320, headerWidth)) }),
+    setHeaderWidth: (headerWidth) => set({ headerWidth: Math.max(120, Math.min(320, headerWidth)) }),
     togglePianoRoll: (trackId, clipId) => set((state) => {
         const open = state.expandedPianoRolls[trackId] === clipId;
         const expandedPianoRolls = { ...state.expandedPianoRolls };

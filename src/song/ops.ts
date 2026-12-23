@@ -72,13 +72,15 @@ export function createClip(
     startTick: number,
     lengthTick: number,
     mintId: (prefix: string) => string,
-    name = 'MIDI clip',
+    named?: string,
 ): OpResult {
-    if (!arrangement.tracks.some((track) => (track.id ?? track.ref) === trackId)) return { verbs: [], rejected: `no track "${trackId}"` };
+    const track = arrangement.tracks.find((item) => (item.id ?? item.ref) === trackId);
+    if (!track) return { verbs: [], rejected: `no track "${trackId}"` };
     if (!Number.isFinite(startTick) || startTick < 0) return { verbs: [], rejected: 'clip start must be zero or greater' };
     if (!Number.isFinite(lengthTick) || lengthTick < 1) return { verbs: [], rejected: 'clip length must be at least one tick' };
     const sourceId = mintId('src:midi');
     const clipId = mintId('clip');
+    const name = named ?? track.name ?? 'Clip';
     return {
         verbs: [{
             kind: 'compound',
@@ -323,15 +325,18 @@ export function trimClip(arrangement: Arrangement, clipIds: readonly string[], e
         const { clip } = found;
         if (edge === 'start') {
             const end = clip.startTick + clip.lengthTick;
-            const startTick = Math.max(0, Math.min(end - 1, atTick));
-            const delta = startTick - clip.startTick;
-            const sourceStart = Math.max(0, (clip.sourceStart ?? 0) + sourceDelta(arrangement, clip.sourceId, clip.startTick, delta));
+            let startTick = Math.max(0, Math.min(end - 1, atTick));
+            const sourceAt = (tick: number) => (clip.sourceStart ?? 0) + sourceDelta(arrangement, clip.sourceId, clip.startTick, tick - clip.startTick);
+            // Before its source there is nothing to show, and what it holds must not slide in time.
+            if (sourceAt(startTick) < 0) {
+                const perTick = (sourceAt(clip.startTick) - sourceAt(startTick)) / (clip.startTick - startTick);
+                startTick = Math.ceil(clip.startTick - (clip.sourceStart ?? 0) / perTick);
+            }
+            const sourceStart = Math.max(0, sourceAt(startTick));
             verbs.push({ kind: 'setClipWindow', clipId: id, startTick, lengthTick: end - startTick, sourceStart });
         } else {
-            const source = arrangement.sources?.[clip.sourceId];
-            const sourceLength = source?.kind === 'midi' ? source.lengthTick : Number.MAX_SAFE_INTEGER;
-            const maxEnd = clip.startTick + Math.max(1, sourceLength - (clip.sourceStart ?? 0));
-            const endTick = Math.min(maxEnd, Math.max(clip.startTick + 1, atTick));
+            // Past its last note there is room for more.
+            const endTick = Math.max(clip.startTick + 1, atTick);
             verbs.push({ kind: 'setClipWindow', clipId: id, lengthTick: endTick - clip.startTick });
         }
     }
@@ -558,7 +563,8 @@ export function resizeNotes(
             const tick = Math.max(0, Math.min(oldEnd - 1, requested));
             verbs.push({ kind: 'editNote', noteId: note.id!, patch: { tick, durTick: oldEnd - tick } });
         } else {
-            const end = Math.max(note.tick + 1, Math.min(source.lengthTick, requested));
+            const room = Math.max(source.lengthTick, ...arrangement.tracks.flatMap((track) => track.clips.filter((clip) => clip.sourceId === source.id).map((clip) => (clip.sourceStart ?? 0) + clip.lengthTick)));
+            const end = Math.max(note.tick + 1, Math.min(room, requested));
             verbs.push({ kind: 'editNote', noteId: note.id!, patch: { durTick: end - note.tick } });
         }
     }

@@ -1,22 +1,31 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
-import { stopReturnsToOrigin, useArrangementStore } from '../../store/arrangementStore';
-import { snapTimeline, useEditingContextStore, type GridUnit } from '../../store/editingContextStore';
+import { Hint, IconDownload, IconMixer } from '@openjammer/oj-ui';
+import { useArrangementStore } from '../../store/arrangementStore';
+import { gridTicks, snapTimeline, useEditingContextStore, type GridUnit } from '../../store/editingContextStore';
 import { useTrackLaneViewStore } from '../../store/trackLaneViewStore';
 import { useBindingSet } from '../../keymap/useKeymap';
 import { arrangementLengthTicks, formatBarBeat, timebase } from '../../song/time';
 import { buildTempoMap, sampleToTick } from '../../song/tempoMap';
-import { EmptyTimeline } from './EmptyTimeline';
 import { useFollowsDock } from '../Dock/dockMotion';
-import { SkyBand } from './SkyBand';
+import { TimelineNotices } from './TimelineNotices';
 import { RulerStack } from './RulerStack';
+import { rulerHeight } from './rulerHeight';
+import { HandMarks } from './HandMarks';
 import { GridLayer } from './GridLayer';
 import { TrackLaneView } from './TrackLaneView';
 import { PlayheadLayer } from './PlayheadLayer';
-import { registerScrollWriter, writeScrollTransforms } from './usePlayheadTransform';
+import { useTimelineView } from './useTimelineView';
 import { addMarker, createClip, deleteTime, duplicateClips, insertTime, loopRangeForEdge, nudge, splitAt } from '../../song/ops';
-import { gridTicks } from '../../store/editingContextStore';
 import { useHistoryStore } from '../../store/historyStore';
 import { useUiViewStore } from '../../store/uiViewStore';
+import { useGraphStore } from '../../store/graphStore';
+import { toggleTransport } from '../../core/toggleTransport';
+import type { Arrangement, ArrangementTrack } from '../../song/types';
+import { emptySong } from '../../song/emptySong';
+import { keysOfTrack, openLanes } from '../../song/beginSong';
+import { keepLatest, shownPhrase, useInk } from '../../song/ink';
+import { useShallow } from 'zustand/react/shallow';
+import { HINTS } from '../../hints';
 import './ArrangementSurface.css';
 import './DragGhost.css';
 import './gestureHandles.css';
@@ -35,17 +44,37 @@ function parseMusicalDuration(value: string, ticksPerBeat: number, ticksPerBar: 
     return Math.max(1, Math.round(amount * ((match[2]?.startsWith('beat')) ? ticksPerBeat : ticksPerBar)));
 }
 
-const RULER_HEIGHT = 64;
-/**
- * The sky band's height, in JS. Its twin is `--arrangement-sky-height` in
- * `ArrangementSurface.css`, and `rulerStack.test.tsx` pins them equal — the
- * field overlay pane starts at `sky + ruler`, so a drift between the two would
- * offset every transient overlay from the field it is supposed to be inside.
- */
-const SKY_HEIGHT = 56;
+/** An empty timeline opens on this many bars, the width of the field. */
+const FIRST_BARS = 16;
+
+/** A clip in the bar at `tick`, or in as much of it as the clips beside it leave free. */
+function clipInBar(song: Arrangement, trackId: string, tick: number, ticksPerBar: number): void {
+    const clips = song.tracks.find((track) => (track.id ?? track.ref) === trackId)?.clips ?? [];
+    const bar = Math.floor(tick / ticksPerBar) * ticksPerBar;
+    const from = Math.max(bar, ...clips.map((clip) => clip.startTick + clip.lengthTick).filter((end) => end <= tick));
+    const to = Math.min(bar + ticksPerBar, ...clips.map((clip) => clip.startTick).filter((start) => start > tick));
+    const store = useArrangementStore.getState();
+    const made = createClip(song, trackId, from, to - from, store.mintId);
+    store.apply(made.verbs);
+    useEditingContextStore.getState().setSelection('arrangement', { clipIds: made.selectedClipIds ?? [] });
+}
 
 export function ArrangementSurface({ active, visible = active, songNodeId }: { active: boolean; visible?: boolean; songNodeId: string | null }) {
-    const arrangement = useArrangementStore((state) => state.arrangement);
+    const song = useArrangementStore((state) => state.arrangement);
+    /*
+     * Before there is a song the timeline is already the one it will be: the
+     * same ruler, the same grid, and the first track under the name of the
+     * instrument the keys play. Nothing jumps when the first clip lands.
+     */
+    const connections = useGraphStore((state) => state.connections);
+    const open = useMemo(() => openLanes({ nodes: useGraphStore.getState().nodes, connections }), [connections]);
+    const blank = useMemo(() => emptySong(open[0]?.name, open[0]?.instrument), [open]);
+    const arrangement = song ?? blank;
+    /** The keyboard played into each track, and the lanes of those that play what has no track, once they were played. */
+    const keysOf = (track: ArrangementTrack) => (song ? keysOfTrack(track, connections) : open[0]?.keys);
+    const kept = arrangement.tracks.map(keysOf);
+    const played = useInk(useShallow((state) => [...new Set(open.map((lane) => lane.keys))].filter((keys) => shownPhrase(state, [keys]))));
+    const more = open.filter((lane, at) => played.includes(lane.keys) && !kept.includes(lane.keys) && open.findIndex((other) => other.keys === lane.keys) === at);
     const follow = useFollowsDock<HTMLDivElement>();
     const viewport = useEditingContextStore((state) => state.viewports.arrangement);
     const gridUnit = useEditingContextStore((state) => state.gridUnit);
@@ -54,13 +83,24 @@ export function ArrangementSurface({ active, visible = active, songNodeId }: { a
     const expandedPianoRolls = useTrackLaneViewStore((state) => state.expandedPianoRolls);
     const automationLaneByTrack = useTrackLaneViewStore((state) => state.automationLaneByTrack);
     const mixerOpen = useTrackLaneViewStore((state) => state.mixerOpen);
+    const loopEnabled = useArrangementStore((state) => state.loopEnabled);
     const headerWidth = useTrackLaneViewStore((state) => state.headerWidth);
     const dragActive = useEditingContextStore((state) => state.dragActive);
     const activeClipDragIds = useEditingContextStore((state) => state.activeClipDragIds);
     const snapIndicatorTick = useEditingContextStore((state) => state.snapIndicatorTick);
-    const scrollRef = useRef<HTMLDivElement>(null);
-    const overlayOriginRef = useRef<HTMLDivElement>(null);
-    const [view, setView] = useState({ width: 1000, height: 600, left: 0, top: 0 });
+    const tb = timebase(arrangement);
+    const lengthTicks = arrangementLengthTicks(arrangement);
+    const sections = (arrangement.locations ?? []).filter((location) => location.kind !== 'loop' && location.kind !== 'punch');
+    const ruler = rulerHeight(sections);
+    const { scrollRef, originRef, view, field, onScroll, zoomBy, zoomStep, glideTo, fit } = useTimelineView({ headerWidth, rulerHeight: ruler, ticksPerBar: tb.ticksPerBar });
+    // Ref'd for the key bindings, which are registered once and not on every zoom.
+    const isBlank = song === null;
+    const fitAll = () => fit(arrangement.tracks.some((track) => track.clips.length) ? lengthTicks : FIRST_BARS * tb.ticksPerBar);
+    const live = useRef({ field, fitAll, glideTo, zoomStep });
+    useEffect(() => { live.current = { field, fitAll, glideTo, zoomStep }; });
+    useEffect(() => {
+        if (isBlank) useEditingContextStore.getState().setViewport('arrangement', { leftTick: 0, pxPerTick: field / (FIRST_BARS * tb.ticksPerBar) });
+    }, [isBlank, field, tb.ticksPerBar]);
     const [marquee, setMarquee] = useState<{ x: number; y: number; width: number; height: number; mode: 'object' | 'range' } | null>(null);
     const [timePrompt, setTimePrompt] = useState<'insert' | 'delete' | null>(null);
     const [timeAmount, setTimeAmount] = useState('1 bar');
@@ -69,60 +109,16 @@ export function ArrangementSurface({ active, visible = active, songNodeId }: { a
     const marqueeStart = useRef<{ x: number; y: number; clientX: number; clientY: number; pointerId: number; add: boolean; toggle: boolean; mode: 'object' | 'range'; tick: number; trackId: string; cleanup: () => void; element: HTMLElement } | null>(null);
     const drawStart = useRef<{ pointerId: number; trackId: string; startTick: number; cleanup: () => void; element: HTMLElement } | null>(null);
     const [drawGhost, setDrawGhost] = useState<{ x: number; y: number; width: number; height: number } | null>(null);
-    const scrollbarFade = useRef<number | null>(null);
-    const viewportFrame = useRef<number | null>(null);
-    const pendingZoom = useRef<{ pointer: number; factor: number; ticksPerBar: number } | null>(null);
-
-    /*
-     * The field overlay pane holds its children in TIMELINE-CONTENT coordinates,
-     * so it counter-translates by the live scroll offsets. This is written
-     * straight onto the DOM, synchronously in `onScroll`, rather than through
-     * `view` — a React state hop would put the playhead and the ghost one frame
-     * behind the clips they are pointing at, which on a ruled surface is the
-     * same lie as an unlocked pixel.
-     *
-     * It registers with `registerScrollWriter` rather than being called from the
-     * handler directly, so that this pane (which carries the playhead LINE) and
-     * the ruler-borne playhead CAP are written by ONE call in ONE scroll event.
-     * Two synchronous writes are still two clocks if anything can ever call one
-     * without the other.
-     */
-    const writeOverlayOrigin = () => {
-        const scroll = scrollRef.current;
-        const origin = overlayOriginRef.current;
-        if (scroll && origin) origin.style.transform = `translate3d(${-headerWidth - scroll.scrollLeft}px,${-RULER_HEIGHT - scroll.scrollTop}px,0)`;
-    };
-    useEffect(() => {
-        writeOverlayOrigin();
-        return registerScrollWriter(writeOverlayOrigin);
-    });
-
-    const scheduleViewportWrite = () => {
-        if (viewportFrame.current !== null) return;
-        viewportFrame.current = requestAnimationFrame(() => {
-            viewportFrame.current = null;
-            const scroll = scrollRef.current;
-            if (!scroll) return;
-            const zoom = pendingZoom.current;
-            pendingZoom.current = null;
-            if (zoom) {
-                useEditingContextStore.getState().zoomAt('arrangement', zoom.pointer, zoom.factor, zoom.ticksPerBar);
-                const next = useEditingContextStore.getState().viewports.arrangement;
-                setView((current) => ({ ...current, left: next.leftTick * next.pxPerTick, top: scroll.scrollTop }));
-                useEditingContextStore.getState().setViewport('arrangement', { yOrigin: scroll.scrollTop });
-                requestAnimationFrame(() => {
-                    const live = scrollRef.current;
-                    const canonical = useEditingContextStore.getState().viewports.arrangement;
-                    if (live) live.scrollLeft = canonical.leftTick * canonical.pxPerTick;
-                });
-                return;
-            }
-            const currentScale = useEditingContextStore.getState().viewports.arrangement.pxPerTick;
-            setView((current) => ({ ...current, left: scroll.scrollLeft, top: scroll.scrollTop }));
-            useEditingContextStore.getState().setViewport('arrangement', { leftTick: scroll.scrollLeft / currentScale, yOrigin: scroll.scrollTop });
-        });
-    };
-
+    // From the canvas too: the hands are on the notes.
+    useBindingSet(useMemo(() => ({
+        id: 'timeline-ink',
+        scope: 'global' as const,
+        entries: [{
+            actionId: 'timeline.keepInk',
+            guard: (event: KeyboardEvent) => visible && !event.repeat && !(event.target instanceof Element && event.target.closest('button, a, input, textarea, select, [role="button"], [role="slider"], [data-port-id]')),
+            run: keepLatest,
+        }],
+    }), [visible]));
     useBindingSet(useMemo(() => ({
         id: 'arrangement-surface',
         scope: 'surface' as const,
@@ -132,11 +128,7 @@ export function ArrangementSurface({ active, visible = active, songNodeId }: { a
             // focused inline piano roll: document history, transport, marker drop, and the
             // exit/Escape cascade. Everything below is surface-local on purpose — an editor
             // must never be able to split, mute or re-tool the clip it is editing.
-            // Spec §7 / §4.2 `Space` ×2: rolling → Stop; stopped away from where
-            // playback started → the second Stop, which returns the playhead
-            // there; otherwise → Play. `stopReturnsToOrigin` is the SAME question
-            // the pill asks, so the key and the button cannot disagree.
-            { actionId: 'arrangement.transport', inherit: true, guard: (event: KeyboardEvent) => !event.repeat, run: () => { const store = useArrangementStore.getState(); if (store.isPlaying || stopReturnsToOrigin(store)) store.stop(); else { useEditingContextStore.setState({ followPlayhead: true }); store.play(); } return true; } },
+            { actionId: 'arrangement.transport', inherit: true, guard: (event: KeyboardEvent) => !event.repeat, run: () => { toggleTransport(); return true; } },
             { actionId: 'arrangement.undo', inherit: true, run: () => { useHistoryStore.getState().undo(); return true; } },
             { actionId: 'arrangement.redo', inherit: true, run: () => { useHistoryStore.getState().redo(); return true; } },
             { actionId: 'arrangement.selectionUndo', run: () => { useEditingContextStore.getState().undoSelection('arrangement'); return true; } },
@@ -144,7 +136,7 @@ export function ArrangementSurface({ active, visible = active, songNodeId }: { a
             { actionId: 'arrangement.cut', run: () => { cutSelection('arrangement'); return true; } },
             { actionId: 'arrangement.copy', run: () => { copySelection('arrangement'); return true; } },
             { actionId: 'arrangement.paste', run: () => { paste({ surface: 'arrangement' }); return true; } },
-            { actionId: 'arrangement.zoomToSelection', defaultBinding: { key: 'z', shift: true }, run: () => { const context = useEditingContextStore.getState(); const range = context.viewports.arrangement.selection.timeRange; const clips = useArrangementStore.getState().arrangement?.tracks.flatMap((track) => track.clips).filter((clip) => clip.id && context.viewports.arrangement.selection.clipIds.includes(clip.id)); const from = range?.fromTick ?? (clips?.length ? Math.min(...clips.map((clip) => clip.startTick)) : null); const to = range?.toTick ?? (clips?.length ? Math.max(...clips.map((clip) => clip.startTick + clip.lengthTick)) : null); if (from !== null && to !== null && to > from) context.setViewport('arrangement', { leftTick: from, pxPerTick: Math.max(4 / 3840, (Math.max(1, view.width - headerWidth) * 0.9) / (to - from)) }); return true; } },
+            { actionId: 'arrangement.zoomToSelection', defaultBinding: { key: 'z', shift: true }, run: () => { const context = useEditingContextStore.getState(); const range = context.viewports.arrangement.selection.timeRange; const clips = useArrangementStore.getState().arrangement?.tracks.flatMap((track) => track.clips).filter((clip) => clip.id && context.viewports.arrangement.selection.clipIds.includes(clip.id)); const from = range?.fromTick ?? (clips?.length ? Math.min(...clips.map((clip) => clip.startTick)) : null); const to = range?.toTick ?? (clips?.length ? Math.max(...clips.map((clip) => clip.startTick + clip.lengthTick)) : null); if (from !== null && to !== null && to > from) { const pxPerTick = Math.min(1, live.current.field * 0.9 / (to - from)); live.current.glideTo({ leftTick: Math.max(0, from - live.current.field * 0.05 / pxPerTick), pxPerTick }); } return true; } },
             ...['arrangement.delete', 'arrangement.deleteBackspace'].map((actionId) => ({ actionId, run: () => { const context = useEditingContextStore.getState(); const sectionIds = context.viewports.arrangement.selection.sectionIds; if (sectionIds.length) { useArrangementStore.getState().apply(sectionIds.map((locationId) => ({ kind: 'removeLocation' as const, locationId }))); context.setSelection('arrangement', { sectionIds: [] }); } else deleteSelection('arrangement'); return true; } })),
             { actionId: 'arrangement.duplicate', run: () => { if (duplicateSelectedRange()) return true; const store = useArrangementStore.getState(); const arr = store.arrangement; const context = useEditingContextStore.getState(); if (!arr) return true; const tb = timebase(arr); const amount = gridTicks(context.gridUnit, tb.ticksPerBeat, tb.ticksPerBar, context.viewports.arrangement.pxPerTick, true) ?? 1; const result = duplicateClips(arr, context.viewports.arrangement.selection.clipIds, amount, store.mintId); store.apply(result.verbs); context.setSelection('arrangement', { clipIds: result.selectedClipIds ?? [] }); return true; } },
             ...([['arrangement.nudgeLeft', -1, false], ['arrangement.nudgeRight', 1, false], ['arrangement.nudgeLeftFine', -1, true], ['arrangement.nudgeRightFine', 1, true]] as const).map(([actionId, direction, fine]) => ({ actionId, run: () => { const store = useArrangementStore.getState(); const arr = store.arrangement; const context = useEditingContextStore.getState(); if (!arr) return true; const tb = timebase(arr); const grid = gridTicks(context.gridUnit, tb.ticksPerBeat, tb.ticksPerBar, context.viewports.arrangement.pxPerTick, true) ?? 1; store.apply(nudge(arr, context.viewports.arrangement.selection.clipIds, fine ? Math.max(1, Math.round(grid / 16)) : grid, direction).verbs); return true; } })),
@@ -156,7 +148,7 @@ export function ArrangementSurface({ active, visible = active, songNodeId }: { a
                 const arr = store.arrangement;
                 const context = useEditingContextStore.getState();
                 const clipId = context.viewports.arrangement.selection.clipIds[0];
-                if (!arr || !clipId) return true;
+                if (!arr || !clipId) return false;
                 const clip = arr.tracks.flatMap((track) => track.clips).find((item) => item.id === clipId);
                 if (!clip || arr.sources?.[clip.sourceId]?.kind !== 'midi') return true;
                 const source = context.viewports.arrangement;
@@ -169,8 +161,8 @@ export function ArrangementSurface({ active, visible = active, songNodeId }: { a
             { actionId: 'arrangement.enter', defaultBinding: { key: 'e' }, run: () => { document.querySelector<HTMLElement>('[data-surface-root="arrangement"]')?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); return true; } },
             { actionId: 'arrangement.exit', inherit: true, defaultBinding: { key: 'q' }, run: () => { useUiViewStore.getState().setDockOpen(false); return true; } },
             { actionId: 'arrangement.playFromSelection', inherit: true, defaultBinding: { key: ' ', shift: true }, guard: (event) => !event.repeat, run: () => { const store = useArrangementStore.getState(); const range = useEditingContextStore.getState().viewports.arrangement.selection.timeRange; const loop = store.arrangement?.locations?.find((location) => location.kind === 'loop'); store.seek(range?.fromTick ?? loop?.startTick ?? store.playheadTick); useEditingContextStore.setState({ followPlayhead: true }); store.play(); return true; } },
-            { actionId: 'arrangement.fitSong', defaultBinding: { key: '0', ctrl: true }, run: () => { const arr = useArrangementStore.getState().arrangement; if (arr) useEditingContextStore.getState().setViewport('arrangement', { leftTick: 0, pxPerTick: Math.max(4 / timebase(arr).ticksPerBar, (Math.max(1, view.width - headerWidth) * 0.95) / Math.max(1, arrangementLengthTicks(arr))) }); return true; } },
-            ...([['arrangement.zoomIn', '=', 1.25], ['arrangement.zoomOut', '-', 0.8]] as const).map(([actionId, key, factor]) => ({ actionId, defaultBinding: { key }, run: () => { const arr = useArrangementStore.getState().arrangement; if (arr) { const context = useEditingContextStore.getState(); const tick = useArrangementStore.getState().currentTick(); const pointer = (tick - context.viewports.arrangement.leftTick) * context.viewports.arrangement.pxPerTick; context.zoomAt('arrangement', pointer, factor, timebase(arr).ticksPerBar); context.setViewport('arrangement', { zoomFocus: 'playhead' }); useEditingContextStore.setState({ followPlayhead: false }); } return true; } })),
+            { actionId: 'arrangement.fitSong', defaultBinding: { key: '0', ctrl: true }, run: () => { live.current.fitAll(); return true; } },
+            ...([['arrangement.zoomIn', '=', 1.25], ['arrangement.zoomOut', '-', 0.8]] as const).map(([actionId, key, factor]) => ({ actionId, defaultBinding: { key }, run: () => { live.current.zoomStep(useArrangementStore.getState().currentTick(), factor); return true; } })),
             { actionId: 'arrangement.snapToggle', defaultBinding: { key: 'g', alt: true }, run: () => { useEditingContextStore.getState().toggleSnap(); return true; } },
             { actionId: 'arrangement.follow', defaultBinding: { key: 'f' }, run: () => { useEditingContextStore.setState({ followPlayhead: true }); return true; } },
             { actionId: 'arrangement.home', defaultBinding: { key: 'Home' }, run: () => { useArrangementStore.getState().seek(0); return true; } },
@@ -208,34 +200,7 @@ export function ArrangementSurface({ active, visible = active, songNodeId }: { a
             ...([['arrangement.moveTrackUp', 'ArrowUp', -1], ['arrangement.moveTrackDown', 'ArrowDown', 1]] as const).map(([actionId, key, direction]) => ({ actionId, defaultBinding: { key }, run: () => { const store = useArrangementStore.getState(); const arr = store.arrangement; if (!arr) return true; const selected = new Set(useEditingContextStore.getState().viewports.arrangement.selection.clipIds); const verbs = arr.tracks.flatMap((track, index) => track.clips.filter((clip) => clip.id && selected.has(clip.id)).flatMap((clip) => { const target = arr.tracks[index + direction]; return target ? [{ kind: 'moveClip' as const, clipId: clip.id!, startTick: clip.startTick, trackId: target.id ?? target.ref }] : []; })); if (verbs.length) store.apply(verbs); return true; } })),
             ...([['arrangement.selectSpatialLeft', 'ArrowLeft', 'horizontal', -1], ['arrangement.selectSpatialRight', 'ArrowRight', 'horizontal', 1], ['arrangement.selectSpatialUp', 'ArrowUp', 'vertical', -1], ['arrangement.selectSpatialDown', 'ArrowDown', 'vertical', 1]] as const).map(([actionId, key, axis, direction]) => ({ actionId, defaultBinding: { key, ctrl: true, alt: true }, run: (event: KeyboardEvent) => { const context = useEditingContextStore.getState(); const arr = useArrangementStore.getState().arrangement; if (!arr) return true; const selectedIds = context.viewports.arrangement.selection.clipIds; const located = arr.tracks.flatMap((track, trackIndex) => track.clips.filter((clip) => clip.id).map((clip) => ({ clip, trackIndex }))); const current = located.find((item) => item.clip.id === selectedIds.at(-1)) ?? located[0]; if (!current) return true; let target = current; if (axis === 'horizontal') { const same = located.filter((item) => item.trackIndex === current.trackIndex).sort((a, b) => a.clip.startTick - b.clip.startTick); const index = same.indexOf(current); target = same[Math.max(0, Math.min(same.length - 1, index + direction))] ?? current; } else { const nextTrack = current.trackIndex + direction; target = located.filter((item) => item.trackIndex === nextTrack).sort((a, b) => Math.abs(a.clip.startTick - current.clip.startTick) - Math.abs(b.clip.startTick - current.clip.startTick))[0] ?? current; } const nextId = target.clip.id!; context.setSelection('arrangement', { clipIds: event.shiftKey ? [...new Set([...selectedIds, nextId])] : [nextId] }); return true; } })),
         ],
-    }), [headerWidth, view.width]));
-
-    useEffect(() => {
-        const element = scrollRef.current;
-        if (!element) return;
-        const measure = () => setView((current) => ({ ...current, width: element.clientWidth, height: element.clientHeight }));
-        measure();
-        const observer = new ResizeObserver(measure);
-        observer.observe(element);
-        return () => observer.disconnect();
-    }, [arrangement]);
-
-    useEffect(() => {
-        const element = scrollRef.current;
-        if (!element || !arrangement) return;
-        const ticksPerBar = timebase(arrangement).ticksPerBar;
-        const wheel = (event: WheelEvent) => {
-            useEditingContextStore.setState({ followPlayhead: false });
-            if (!(event.ctrlKey || event.metaKey)) return;
-            event.preventDefault();
-            const pointer = event.clientX - element.getBoundingClientRect().left - headerWidth;
-            const pending = pendingZoom.current;
-            pendingZoom.current = { pointer: Math.max(0, pointer), factor: (pending?.factor ?? 1) * Math.exp(-event.deltaY * 0.002), ticksPerBar };
-            scheduleViewportWrite();
-        };
-        element.addEventListener('wheel', wheel, { passive: false });
-        return () => element.removeEventListener('wheel', wheel);
-    }, [arrangement, headerWidth]);
+    }), []));
 
     useEffect(() => {
         const prompt = (event: Event) => { const mode = (event as CustomEvent<{ mode: 'insert' | 'delete' }>).detail?.mode; if (mode) { setTimePrompt(mode); setTimeError(''); } };
@@ -245,37 +210,23 @@ export function ArrangementSurface({ active, visible = active, songNodeId }: { a
         return () => { window.removeEventListener('openjammer:time-prompt', prompt); window.removeEventListener('openjammer:loop-from-selection', loopSelection); };
     }, []);
 
-    useEffect(() => () => {
-        abortOwnedPointerGestures();
-        if (scrollbarFade.current !== null) window.clearTimeout(scrollbarFade.current);
-        if (viewportFrame.current !== null) cancelAnimationFrame(viewportFrame.current);
-    }, []);
+    useEffect(() => () => abortOwnedPointerGestures(), []);
 
-    if (!arrangement) {
-        return (
-            <div ref={follow} className="arrangement-surface song-interior" data-surface-root="arrangement" data-keymap-surface="arrangement" data-song-node={songNodeId ?? 'song'} tabIndex={-1} role="region" aria-label="Arrangement" hidden={!visible} inert={!active ? true : undefined} aria-hidden={!active} style={{ '--arrangement-header-width': `${headerWidth}px` } as CSSProperties}>
-                <SkyBand fieldWidth={view.width - headerWidth} />
-                <div className="arrangement-scroll" ref={scrollRef}>
-                    <EmptyTimeline width={view.width} headerWidth={headerWidth} />
-                </div>
-            </div>
-        );
-    }
-
-    const tb = timebase(arrangement);
-    const lengthTicks = arrangementLengthTicks(arrangement);
-    const fieldViewportWidth = Math.max(1, view.width - headerWidth);
-    const contentWidth = Math.max(fieldViewportWidth, lengthTicks * viewport.pxPerTick + fieldViewportWidth * 0.25);
-    const sections = (arrangement.locations ?? []).filter((location) => location.kind !== 'loop' && location.kind !== 'punch');
+    // Always a screen more than there is to see: time does not end where the last clip does.
+    const contentWidth = Math.max(lengthTicks * viewport.pxPerTick, view.left + field) + field;
     const loop = (arrangement.locations ?? []).find((location) => location.kind === 'loop');
     const punch = (arrangement.locations ?? []).find((location) => location.kind === 'punch');
     const heights = arrangement.tracks.map((track) => (laneHeights[track.id ?? track.ref] ?? 72) + (automationLaneByTrack[track.id ?? track.ref] ? AUTOMATION_LANE_HEIGHT : 0));
     const virtual = virtualizationWindow(
-        heights, view, viewport.pxPerTick, headerWidth, RULER_HEIGHT,
+        heights, view, viewport.pxPerTick, headerWidth, ruler,
     );
     const pinnedTrackIndices = dragActive ? arrangement.tracks.map((track, index) => track.clips.some((clip) => clip.id && activeClipDragIds.includes(clip.id)) ? index : -1).filter((index) => index >= 0) : [];
-    const { offsets, laneTop, visibleStartTick, visibleEndTick } = virtual;
-    const fieldGroundHeight = Math.max(offsets.at(-1)!, view.height - RULER_HEIGHT);
+    const { offsets, visibleStartTick, visibleEndTick } = virtual;
+    const lanesEnd = offsets.at(-1)! + more.length * 72;
+    const fieldHeight = Math.max(0, view.height - ruler);
+    // Lines through time run to the bottom of the dock, past the last track.
+    const lineHeight = Math.max(lanesEnd, view.top + fieldHeight);
+    const hasClips = arrangement.tracks.some((track) => track.clips.length > 0);
     /*
      * A lane with an inline roll open is a SECOND VIEWPORT on its own axis, and
      * it draws its own playhead there. The Song's line is masked out across it
@@ -290,30 +241,24 @@ export function ArrangementSurface({ active, visible = active, songNodeId }: { a
     const lastLane = pinnedTrackIndices.length ? Math.max(virtual.lastLane, ...pinnedTrackIndices.map((index) => index + 1)) : virtual.lastLane;
 
     return (
-        <div ref={follow} className="arrangement-surface song-interior" data-surface-root="arrangement" data-keymap-surface="arrangement" data-song-node={songNodeId ?? 'song'} tabIndex={-1} role="region" aria-label="Arrangement" hidden={!visible} inert={!active ? true : undefined} aria-hidden={!active} style={{ '--arrangement-header-width': `${headerWidth}px` } as CSSProperties}>
-            <SkyBand fieldWidth={fieldViewportWidth} />
+        <div ref={follow} className="arrangement-surface song-interior" data-surface-root="arrangement" data-keymap-surface="arrangement" data-song-node={songNodeId ?? 'song'} data-tool={viewport.tool} tabIndex={-1} role="region" aria-label="Arrangement" hidden={!visible} inert={!active ? true : undefined} aria-hidden={!active} style={{ '--arrangement-header-width': `${headerWidth}px`, '--arrangement-ruler-height': `${ruler}px`, '--arrangement-field-width': `${field}px` } as CSSProperties}>
+            <TimelineNotices />
             <div className="arrangement-header-resize" role="separator" aria-orientation="vertical" aria-label="Resize track headers" tabIndex={0} style={{ left: headerWidth }} onPointerDown={(event) => { if (event.button !== 0) return; const startX = event.clientX; const before = headerWidth; const cleanup = ownPointerGesture(event.pointerId, { move(move) { useTrackLaneViewStore.getState().setHeaderWidth(before + move.clientX - startX); }, commit() { cleanup(); }, abort() { useTrackLaneViewStore.getState().setHeaderWidth(before); cleanup(); } }); try { event.currentTarget.setPointerCapture(event.pointerId); } catch { /* Window listeners own completion. */ } }} />
             <div
                 className="arrangement-scroll"
                 ref={scrollRef}
-                onScroll={(event) => {
-                    const target = event.currentTarget;
-                    /*
-                     * ONE call, and every scroll-synchronous element moves in
-                     * it: the overlay pane's origin (which carries the playhead
-                     * LINE, the ghost, the readout, the hairline and the
-                     * marquee) and the ruler's playhead CAP.
-                     */
-                    writeScrollTransforms();
-                    target.classList.add('is-scrolling');
-                    if (scrollbarFade.current !== null) window.clearTimeout(scrollbarFade.current);
-                    scrollbarFade.current = window.setTimeout(() => target.classList.remove('is-scrolling'), 200);
-                    scheduleViewportWrite();
-                }}
+                onScroll={onScroll}
             >
                 <div
                     className="arrangement-timeline-content"
-                    style={{ width: headerWidth + contentWidth, minHeight: RULER_HEIGHT + offsets.at(-1)! + view.height * 0.4 }}
+                    style={{ width: headerWidth + contentWidth, minHeight: ruler + lanesEnd + view.height * 0.4 }}
+                    onDoubleClick={(event) => {
+                        // The press took the pointer, so the event names the whole field: what is under it is asked.
+                        const under = document.elementFromPoint(event.clientX, event.clientY);
+                        const trackId = under?.closest('.arrangement-clip, .piano-roll') ? undefined : under?.closest('.arrangement-lane')?.closest<HTMLElement>('[data-track-id]')?.dataset.trackId;
+                        if (!song || !trackId) return;
+                        clipInBar(song, trackId, (event.clientX - event.currentTarget.getBoundingClientRect().left - headerWidth) / viewport.pxPerTick, tb.ticksPerBar);
+                    }}
                     onPointerDown={(event) => {
                         useEditingContextStore.setState({ followPlayhead: false });
                         /*
@@ -345,11 +290,13 @@ export function ArrangementSurface({ active, visible = active, songNodeId }: { a
                         const context = useEditingContextStore.getState();
                         const step = gridTicks(context.gridUnit, tb.ticksPerBeat, tb.ticksPerBar, viewport.pxPerTick);
                         const anchors = arrangement.tracks.flatMap((track) => track.clips.flatMap((clip) => [clip.startTick, clip.startTick + clip.lengthTick])).concat((arrangement.locations ?? []).flatMap((location) => [location.startTick, ...(location.endTick == null ? [] : [location.endTick])]));
-                        const tickAt = (clientX: number) => {
+                        /** Where a stretch ends: snapped, but where the hand is when snapping would shut it on its own start. */
+                        const tickAt = (clientX: number, start?: number) => {
                             const rawTick = Math.max(0, (clientX - rect.left - headerWidth) / viewport.pxPerTick);
                             const result = snapTimeline({ rawTick, gridUnitTicks: step, anchorTicks: anchors, pxPerTick: viewport.pxPerTick, mode: context.snapMode, target: context.snapTarget });
-                            context.setSnapIndicatorTick(result.indicatorTick);
-                            return result.tick;
+                            const shut = result.tick === start;
+                            context.setSnapIndicatorTick(shut ? null : result.indicatorTick);
+                            return shut ? Math.round(rawTick) : result.tick;
                         };
                         const tick = tickAt(event.clientX);
                         if (context.viewports.arrangement.tool === 'draw') {
@@ -359,13 +306,13 @@ export function ArrangementSurface({ active, visible = active, songNodeId }: { a
                             const move = (nativeEvent: PointerEvent) => {
                                 const start = drawStart.current;
                                 if (!start) return;
-                                const endTick = tickAt(nativeEvent.clientX);
+                                const endTick = tickAt(nativeEvent.clientX, start.startTick);
                                 setDrawGhost({ x: headerWidth + Math.min(start.startTick, endTick) * viewport.pxPerTick, y: laneRect.top - rect.top, width: Math.max(2, Math.abs(endTick - start.startTick) * viewport.pxPerTick), height: laneRect.height });
                             };
                             const finish = (nativeEvent: PointerEvent, commit: boolean) => {
                                 const start = drawStart.current;
                                 if (!start) return;
-                                const endTick = tickAt(nativeEvent.clientX);
+                                const endTick = tickAt(nativeEvent.clientX, start.startTick);
                                 const dragged = Math.abs(nativeEvent.clientX - event.clientX) >= 4;
                                 start.cleanup();
                                 drawStart.current = null;
@@ -396,7 +343,7 @@ export function ArrangementSurface({ active, visible = active, songNodeId }: { a
                             const dx = nativeEvent.clientX - start.clientX;
                             const dy = nativeEvent.clientY - start.clientY;
                             if (Math.abs(dx) < 4 && Math.abs(dy) < 4) return;
-                            if (start.mode === 'range') tickAt(nativeEvent.clientX);
+                            if (start.mode === 'range') tickAt(nativeEvent.clientX, start.tick);
                             setMarquee({ x: Math.min(start.x, start.x + dx), y: Math.min(start.y, start.y + dy), width: Math.abs(dx), height: Math.abs(dy), mode: start.mode });
                         };
                         const finish = (nativeEvent: PointerEvent, commit: boolean) => {
@@ -405,7 +352,7 @@ export function ArrangementSurface({ active, visible = active, songNodeId }: { a
                             const dx = nativeEvent.clientX - start.clientX;
                             const dy = nativeEvent.clientY - start.clientY;
                             if (commit && start.mode === 'range') {
-                            const endTick = tickAt(nativeEvent.clientX);
+                            const endTick = Math.hypot(dx, dy) < 4 ? start.tick : tickAt(nativeEvent.clientX, start.tick);
                             const top = Math.min(start.clientY, nativeEvent.clientY);
                             const bottom = Math.max(start.clientY, nativeEvent.clientY);
                             const crossed = [...element.querySelectorAll<HTMLElement>('[data-track-id]')].filter((item) => { const itemRect = item.getBoundingClientRect(); return itemRect.top < bottom + 1 && itemRect.bottom > top - 1; }).map((item) => item.dataset.trackId!).filter(Boolean);
@@ -436,22 +383,25 @@ export function ArrangementSurface({ active, visible = active, songNodeId }: { a
                         try { element.setPointerCapture(pointerId); } catch { /* Window listeners own completion. */ }
                     }}
                 >
-                    <RulerStack fieldWidth={fieldViewportWidth} contentWidth={contentWidth} scrollLeft={view.left} scrollRef={scrollRef} pxPerTick={viewport.pxPerTick} ticksPerBar={tb.ticksPerBar} beatsPerBar={tb.beatsPerBar} gridUnit={gridUnit} snapOn={snapMode === 'magnetic'} sections={sections} songEnd={lengthTicks} loop={loop} punch={punch} onToggleSnap={() => useEditingContextStore.getState().toggleSnap()} />
-                    {/*
-                     * The PAPER runs to the bottom of the window, not to the last
-                     * lane. Ending it at `offsets.at(-1)` left ~400px of bare
-                     * `--bg-canvas` under the tracks — a faint seam in light, a
-                     * hard black band in dark that reads as an unfinished render
-                     * (W4-TB-REVIEW §8.2). The lanes still end where the tracks
-                     * end; only the ground and the past-end wash continue.
-                     */}
-                    <div className="arrangement-field-ground" aria-hidden="true" style={{ width: contentWidth, height: fieldGroundHeight }} />
-                    <div className="arrangement-song-end" aria-hidden="true" style={{ left: headerWidth + lengthTicks * viewport.pxPerTick, width: Math.max(0, contentWidth - lengthTicks * viewport.pxPerTick), height: fieldGroundHeight }} />
-                    <div className="arrangement-grid-anchor" style={{ transform: `translate3d(${view.left}px,${view.top}px,0)` }}>
-                        <GridLayer width={fieldViewportWidth} height={Math.max(1, Math.min(view.height - RULER_HEIGHT, offsets.at(-1)! - laneTop))} scrollLeft={view.left} pxPerTick={viewport.pxPerTick} ticksPerBar={tb.ticksPerBar} beatsPerBar={tb.beatsPerBar} gridUnit={gridUnit} sections={sections} />
+                    <RulerStack
+                        fieldWidth={field} contentWidth={contentWidth} scrollLeft={view.left} scrollRef={scrollRef} pxPerTick={viewport.pxPerTick}
+                        ticksPerBar={tb.ticksPerBar} beatsPerBar={tb.beatsPerBar} gridUnit={gridUnit} snapOn={snapMode === 'magnetic'}
+                        sections={sections} songEnd={lengthTicks} loop={loop} punch={punch}
+                        onZoom={zoomBy} onFit={fitAll}
+                        corner={<>
+                            <HandMarks />
+                            {hasClips && <>
+                            <Hint {...HINTS.mixer}><button type="button" className="arrangement-corner__button" aria-label="Mixer" aria-pressed={mixerOpen} onClick={() => useTrackLaneViewStore.getState().toggleMixer()}><IconMixer size={15} /></button></Hint>
+                            <Hint {...HINTS.exportSong}><button type="button" className="arrangement-corner__button" aria-label="Export song" onClick={() => window.dispatchEvent(new CustomEvent('openjammer:export-song'))}><IconDownload size={15} /></button></Hint>
+                            </>}
+                        </>}
+                    />
+                    <div className="arrangement-grid-anchor" style={{ transform: `translate3d(${view.left}px,${view.top}px,0)`, '--lanes-end': `${Math.max(0, lanesEnd - view.top)}px` } as CSSProperties}>
+                        <GridLayer width={field} height={fieldHeight} scrollLeft={view.left} pxPerTick={viewport.pxPerTick} ticksPerBar={tb.ticksPerBar} beatsPerBar={tb.beatsPerBar} gridUnit={gridUnit} sections={sections} />
                     </div>
-                    <div className="arrangement-lanes" role="list" aria-label="Tracks" style={{ paddingTop: offsets[firstLane], height: offsets.at(-1) }}>
-                        {arrangement.tracks.slice(firstLane, lastLane).map((track, offset) => <TrackLaneView key={track.id ?? track.ref} track={track} arrangement={arrangement} index={firstLane + offset} pxPerTick={viewport.pxPerTick} visibleStartTick={visibleStartTick} visibleEndTick={visibleEndTick} />)}
+                    <div className="arrangement-lanes" role="list" aria-label="Tracks" style={{ paddingTop: offsets[firstLane], height: lanesEnd }}>
+                        {arrangement.tracks.slice(firstLane, lastLane).map((track, offset) => <TrackLaneView key={track.id ?? track.ref} track={track} arrangement={arrangement} index={firstLane + offset} pxPerTick={viewport.pxPerTick} visibleStartTick={visibleStartTick} visibleEndTick={visibleEndTick} blank={isBlank} lane={isBlank ? open[0] : undefined} keys={kept[firstLane + offset]} />)}
+                        {more.map((lane, at) => <TrackLaneView key={lane.instrument} track={{ id: `lane:${lane.instrument}`, name: lane.name, ref: lane.instrument, clips: [] }} arrangement={arrangement} index={arrangement.tracks.length + at} pxPerTick={viewport.pxPerTick} visibleStartTick={visibleStartTick} visibleEndTick={visibleEndTick} blank lane={lane} keys={lane.keys} />)}
                     </div>
                 </div>
             </div>
@@ -462,24 +412,24 @@ export function ArrangementSurface({ active, visible = active, songNodeId }: { a
              * never on the chrome. See `.arrangement-field-overlay` for why the
              * stacking order cannot say that and a clip can.
              */}
-            <div className="arrangement-field-overlay" data-field-overlay style={{ left: headerWidth, width: fieldViewportWidth, height: Math.max(0, view.height - RULER_HEIGHT) }}>
-                <div className="arrangement-field-overlay__origin" ref={overlayOriginRef}>
-                    {loop?.endTick != null && <div className="arrangement-loop-wash" aria-hidden="true" style={{ left: headerWidth + loop.startTick * viewport.pxPerTick, width: (loop.endTick - loop.startTick) * viewport.pxPerTick, height: offsets.at(-1) }} />}
+            <div className="arrangement-field-overlay" data-field-overlay style={{ left: headerWidth, width: field, height: fieldHeight }}>
+                <div className="arrangement-field-overlay__origin" ref={originRef}>
+                    {loop?.endTick != null && <div className={`arrangement-loop-wash${loopEnabled ? ' is-on' : ''}`} aria-hidden="true" style={{ left: headerWidth + loop.startTick * viewport.pxPerTick, width: (loop.endTick - loop.startTick) * viewport.pxPerTick, height: lineHeight }} />}
                     {viewport.selection.timeRange && <div className="arrangement-range-selection" aria-label={`Time selection ${Math.round(viewport.selection.timeRange.fromTick)} to ${Math.round(viewport.selection.timeRange.toTick)}`} style={{ left: headerWidth + viewport.selection.timeRange.fromTick * viewport.pxPerTick, width: (viewport.selection.timeRange.toTick - viewport.selection.timeRange.fromTick) * viewport.pxPerTick, height: offsets.at(-1) }}>
                         {/* A range names itself at both edges, so it is legible without measuring. */}
                         <span>{formatBarBeat(tb, viewport.selection.timeRange.fromTick)}</span>
                         <span>{formatBarBeat(tb, viewport.selection.timeRange.toTick)}</span>
                     </div>}
-                    {snapIndicatorTick !== null && <div className="arrangement-snap-indicator" aria-hidden="true" style={{ transform: `translate3d(${headerWidth + snapIndicatorTick * viewport.pxPerTick}px,0,0)`, height: offsets.at(-1) }} />}
-                    <PlayheadLayer pxPerTick={viewport.pxPerTick} scrollRef={scrollRef} height={offsets.at(-1)!} gaps={playheadGaps} />
+                    {snapIndicatorTick !== null && <div className="arrangement-snap-indicator" aria-hidden="true" style={{ transform: `translate3d(${headerWidth + snapIndicatorTick * viewport.pxPerTick}px,0,0)`, height: lineHeight }} />}
+                    <PlayheadLayer pxPerTick={viewport.pxPerTick} scrollRef={scrollRef} height={lineHeight} gaps={playheadGaps} />
                     {marquee && <div className={`arrangement-marquee${marquee.mode === 'range' ? ' is-range' : ''}`} aria-hidden="true" style={{ left: marquee.x, top: marquee.y, width: marquee.width, height: marquee.height }} />}
                     {drawGhost && <div className="arrangement-clip arrangement-clip--draw" data-draw-ghost aria-hidden="true" style={{ left: drawGhost.x, top: drawGhost.y, width: drawGhost.width, height: drawGhost.height }} />}
                 </div>
                 <div className="arrangement-field-overlay__surface">
-                    <DragGhostLayer bounds={{ left: headerWidth, top: SKY_HEIGHT + RULER_HEIGHT, right: headerWidth + fieldViewportWidth, bottom: SKY_HEIGHT + RULER_HEIGHT + Math.max(0, view.height - RULER_HEIGHT) }} />
+                    <DragGhostLayer bounds={{ left: headerWidth, top: ruler, right: headerWidth + field, bottom: ruler + fieldHeight }} />
                 </div>
             </div>
-            {mixerOpen && <MixerDrawer />}
+            {mixerOpen && song && <MixerDrawer />}
             {timePrompt && <form className="arrangement-time-prompt" aria-label={`${timePrompt === 'insert' ? 'Insert' : 'Delete'} time`} onSubmit={(event) => {
                 event.preventDefault();
                 const current = useArrangementStore.getState();

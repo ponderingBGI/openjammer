@@ -7,7 +7,6 @@ import type { HintEntry } from '../Hint/hintStore';
 export interface TransportHints {
     play: HintEntry;
     record: HintEntry;
-    returnToStart: HintEntry;
     loop: HintEntry;
     click: HintEntry;
     tempo: HintEntry;
@@ -18,7 +17,6 @@ export interface TransportHints {
 export const TRANSPORT_HINTS: TransportHints = {
     play: { hint: 'Play', explain: 'Starts and stops the transport.' },
     record: { hint: 'Record', explain: 'Records onto the armed tracks.' },
-    returnToStart: { hint: 'Return to start', keys: 'Home' },
     loop: { hint: 'Loop', explain: 'Plays the loop range over and over.' },
     click: { hint: 'Click', explain: 'The metronome. Hold or right-click for count-in.' },
     tempo: { hint: 'Tempo', explain: 'Drag to change it; double-click to type.' },

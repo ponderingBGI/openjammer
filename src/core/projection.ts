@@ -30,6 +30,7 @@ import { AI_MANIFEST_PARAMS_KEY } from '../engine/dynamicRegistry';
 import { getNodeDefinition } from '../engine/registry';
 import { faceData, faceForKind, faceValues, facesForType, kindForFaceData, OLD_TYPES_AS_LIVE_KIND, ownedKeys, type FaceEntry } from './faces';
 import { formatNumber, parseConst, printConst, quoteText, splitRef, type CoreDoc, type Kind, type KindPort } from './protocol';
+import { backstage, stripsAfter, throughCables } from './backstage';
 import { CORE_DRIVEN_KEY, CORE_KIND_KEY, CORE_PLUGIN_PREFIX } from './nodeKeys';
 
 export { CORE_DRIVEN_KEY, CORE_KIND_KEY, CORE_PLUGIN_PREFIX };
@@ -483,9 +484,9 @@ export function hasPlace(model: CoreModel, id: string): boolean {
  * the first time, and under everything for a node that comes later, so nothing
  * on the paper moves by itself (`settle` in `canvas.js`). Mutates `auto`.
  */
-export function settle(model: CoreModel, auto: Map<string, Position>): void {
-    for (const id of [...auto.keys()]) if (!model.patch.nodes.has(id) || hasPlace(model, id)) auto.delete(id);
-    const ids = [...model.patch.nodes.keys()];
+export function settle(model: CoreModel, auto: Map<string, Position>, hidden: ReadonlySet<string> = new Set()): void {
+    for (const id of [...auto.keys()]) if (!model.patch.nodes.has(id) || hasPlace(model, id) || hidden.has(id)) auto.delete(id);
+    const ids = [...model.patch.nodes.keys()].filter((id) => !hidden.has(id));
     const loose = ids.filter((id) => !hasPlace(model, id) && !auto.has(id));
     if (!loose.length) return;
     const at = (id: string) => placeOf(model.layout, id) ?? auto.get(id) ?? { x: 0, y: 0 };
@@ -578,31 +579,37 @@ export function projectNode(
     return projected;
 }
 
-/** The whole store slice for a patch and its layout. */
+/** The whole store slice for a patch and its layout, without what is shown elsewhere ({@link backstage}). */
 export function projectGraph(model: CoreModel, overlay: CoreOverlay): GraphSlice {
-    settle(model, overlay.auto);
+    const hidden = backstage(model.patch);
+    settle(model, overlay.auto, hidden);
     const nodes = new Map<string, GraphNode>();
     const driven = drivenByNode(model);
     for (const id of model.patch.nodes.keys()) {
+        if (hidden.has(id)) continue;
         const node = projectNode(model, overlay, id, driven);
         if (node) nodes.set(id, node);
     }
     const connections = new Map<string, Connection>();
-    for (const [to, from] of model.patch.wires) {
+    const cable = (id: string, from: string, to: string, track?: string): void => {
         const [sourceNodeId, sourcePortId] = splitRef(from);
         const [targetNodeId, targetPortId] = splitRef(to);
+        if (hidden.has(sourceNodeId) || hidden.has(targetNodeId)) return;
         const sourceKind = model.kinds.get(model.patch.nodes.get(sourceNodeId)?.kind ?? '');
         // The cable starts at the output's socket, which may not be the core's name.
         const sourceSocket = nodes.get(sourceNodeId)?.ports.find((p) => p.direction === 'output' && corePortName(p.id) === sourcePortId)?.id;
-        connections.set(to, {
-            id: to,
+        connections.set(id, {
+            id,
             sourceNodeId,
             sourcePortId: sourceSocket ?? sourcePortId,
             targetNodeId,
             targetPortId,
             type: connectionTypeOf(sourceKind?.out.find((p) => p.name === sourcePortId)),
+            ...(track ? { track } : {}),
         });
-    }
+    };
+    for (const [to, from] of model.patch.wires) cable(to, from, to);
+    for (const through of throughCables(model.patch, hidden)) cable(through.id, through.from, through.to, through.track);
     return { nodes, connections, rootNodeIds: [...nodes.keys()] };
 }
 
@@ -801,6 +808,8 @@ export function connectLines(model: CoreModel, from: string, to: string): string
 /** Remove nodes (and their places) and wires. Wires of removed nodes go with them. */
 export function deleteLines(model: CoreModel, nodeIds: Iterable<string>, inputs: Iterable<string> = []): string[] {
     const gone = new Set([...nodeIds].filter((id) => model.patch.nodes.has(id)));
+    // The pan and level of a track's mix have no card: they go with the instrument they were for.
+    for (const id of gone) for (const strip of stripsAfter(model.patch, id)) gone.add(strip);
     const lines: string[] = [];
     for (const to of inputs) {
         if (!model.patch.wires.has(to)) continue;

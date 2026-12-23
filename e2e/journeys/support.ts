@@ -69,7 +69,7 @@ export async function downloadBytes(download: Download): Promise<ArrayBuffer> {
 }
 
 export async function exportSong(page: Page, timeout = 150_000): Promise<ArrayBuffer> {
-    await page.getByRole('button', { name: 'Export', exact: true }).click();
+    await page.getByRole('button', { name: 'Export song', exact: true }).click();
     const dialog = page.getByRole('dialog', { name: 'Export song' });
     const pending = page.waitForEvent('download', { timeout });
     await dialog.getByRole('button', { name: 'Export song' }).click();
@@ -153,7 +153,7 @@ export async function documentJson(page: Page): Promise<string> {
  *
  * So: wait for every animation on the visible surface to finish, then require
  * two consecutive agreeing measurements of the WHOLE field signature — the
- * header edge, the scale and the scroll offset together.
+ * header edge, how high the dock is, the scale and the scroll offset together.
  */
 export async function settleField(page: Page): Promise<void> {
     await page.waitForFunction(() => {
@@ -171,6 +171,8 @@ export async function settleField(page: Page): Promise<void> {
         if (!header) return null;
         return [
             round(header.getBoundingClientRect().right),
+            // The dock rises on a spring of its own, which is no animation the browser knows of.
+            round(header.getBoundingClientRect().top),
             clip ? round(clip.getBoundingClientRect().width) : 0,
             clip ? round(clip.getBoundingClientRect().x) : 0,
             round(scroll?.scrollLeft ?? 0),
@@ -217,6 +219,8 @@ export async function zoomIn(page: Page, steps: number): Promise<void> {
         await page.keyboard.press('=');
         await expect.poll(() => pxPerBar(page)).toBeGreaterThan(before);
     }
+    // The view glides there.
+    await settleField(page);
 }
 
 /** Zoom in until a bar is at least `target` pixels wide (T4 wants ~200px). */
@@ -227,6 +231,7 @@ export async function zoomToBarWidth(page: Page, target: number): Promise<number
         if (width >= target) return width;
         await page.keyboard.press('=');
         await expect.poll(() => pxPerBar(page)).toBeGreaterThan(width);
+        await settleField(page);
     }
     throw new Error(`Could not reach ${target}px per bar`);
 }

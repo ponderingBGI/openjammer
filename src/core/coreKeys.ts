@@ -33,6 +33,7 @@ import { midiLine, noteLine } from './coreLive';
 import { getBindingSets } from '../keymap/registry';
 import { useAudioStore } from '../store/audioStore';
 import { useArrangementStore } from '../store/arrangementStore';
+import { useEditingContextStore } from '../store/editingContextStore';
 import { useUiViewStore } from '../store/uiViewStore';
 import { FIRST_KEYS_MODE, holdOf, keyOfHold, keysOfHolds, LAST_KEYS_MODE, nextHolds, nodeOfMode } from './keysModes';
 
@@ -243,12 +244,21 @@ export function togglePlaying(node: string): void {
     useCoreKeys.setState({ playing });
 }
 
+/** Whether the letters are the timeline's tools: something in it is chosen, or a clip is open in its editor. */
+function toolsInHand(): boolean {
+    const { surface } = useUiViewStore.getState();
+    if (surface !== 'arrangement') return surface !== 'canvas';
+    const { clipIds, noteIds, sectionIds, timeRange } = useEditingContextStore.getState().viewports.arrangement.selection;
+    return clipIds.length > 0 || noteIds.length > 0 || sectionIds.length > 0 || timeRange !== null;
+}
+
 /**
  * The node the keys of the computer play now: `Play`'s, the mode's, or in mode
  * 1 the `keys.in` chosen alone. Else the patch's one `keys.in` plays: the first
  * key pressed in a new patch is a note, and a hand on another card does not
  * silence it. A group chosen keeps its keys, for the way inside. In mode 1 the
- * letters are the timeline's tools while the hands are there, unless it records.
+ * letters are the timeline's tools while something in it is chosen to use them
+ * on: a hand that only puts the playhead somewhere goes on playing.
  */
 export function playedNode(selected: ReadonlySet<string>, kindOf: (id: string) => string | undefined): string | null {
     const playing = useCoreKeys.getState().playing;
@@ -257,7 +267,7 @@ export function playedNode(selected: ReadonlySet<string>, kindOf: (id: string) =
     if (moded && kindOf(moded) === 'keys.in') return moded;
     // A number no keyboard holds plays nothing, as in the old app: press 1.
     if (currentKeysMode() !== 1) return null;
-    if (useUiViewStore.getState().surface !== 'canvas' && !useArrangementStore.getState().isRecording) return null;
+    if (toolsInHand() && !useArrangementStore.getState().isRecording) return null;
     const { modes } = useCoreKeys.getState();
     const chosen = [...selected];
     if (chosen.length === 1 && kindOf(chosen[0]!) === 'keys.in') return chosen[0]!;
@@ -446,6 +456,7 @@ export function installCoreKeys(
         useCoreKeys.setState({ played: now });
     };
     const offHands = useUiViewStore.subscribe((state, before) => { if (state.surface !== before.surface) follow(); });
+    const offPicked = useEditingContextStore.subscribe((state, before) => { if (state.viewports.arrangement.selection !== before.viewports.arrangement.selection) follow(); });
     const offTake = useArrangementStore.subscribe((state, before) => { if (state.isRecording !== before.isRecording) follow(); });
     const offChoice = onChoiceChange(follow);
     const offPlaying = useCoreKeys.subscribe(follow);
@@ -459,6 +470,7 @@ export function installCoreKeys(
         letGo();
         offChoice();
         offHands();
+        offPicked();
         offTake();
         offPlaying();
         offMode();
