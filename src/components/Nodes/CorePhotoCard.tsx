@@ -95,11 +95,13 @@ export const CorePhotoCard = memo(function CorePhotoCard({ node, sockets }: { no
             if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setOver(false);
         }}
         onDrop={(event) => {
-            if (!event.dataTransfer.types.includes('Files')) return;
+            setOver(false);
+            const files = photoFiles(event.dataTransfer.files);
+            // Several, or what is no picture, are the canvas's to open (`dropFiles.ts`).
+            if (files.length !== 1 || event.dataTransfer.files.length !== 1) return;
             event.preventDefault();
             event.stopPropagation();
-            setOver(false);
-            take(photoFiles(event.dataTransfer.files));
+            take(files);
         }}
         onPaste={(event) => {
             const files = photoFiles(event.clipboardData?.files);

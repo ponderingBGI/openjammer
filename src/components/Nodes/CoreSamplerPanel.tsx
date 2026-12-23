@@ -32,9 +32,9 @@ import type { GraphNode, NodeData } from '../../engine/types';
 import { parseBlobRef } from '../../core/coreLive';
 import { useCoreLive } from '../../core/coreLiveStore';
 import { useCoreRuntime } from '../../core/coreRuntime';
-import { loadBlob, sampleInfoOf, sampleProblem, SOUND_ACCEPT, type SampleInfo, type SampleLoad } from '../../core/coreSamples';
+import { loadBlob, sampleInfoOf, sampleProblem, SOUND_ACCEPT, soundLetGo, type SampleInfo, type SampleLoad, type SoundLetGo } from '../../core/coreSamples';
 import { constantOf as libraryConstant, libraryRows, loadOnNode, syncCoreLibrary, type CoreLibraryRow } from '../../core/coreLibrary';
-import { BLOB_DRAG_TYPE, isBlobConstant } from '../../core/nodeKeys';
+import { BLOB_DRAG_TYPE } from '../../core/nodeKeys';
 import { freePad, freeZone, listedZones, padsOf, rootPort, zoneForKey, zonePort, zonesOf, type Zone } from '../../core/coreSampler';
 import { useHeld, notesSourceOf } from '../../core/useHeldKeys';
 import { useLibraryStore } from '../../store/libraryStore';
@@ -47,14 +47,6 @@ import { PortDial } from './PortDial';
 import { SamplePads } from './drawn/SamplePads';
 import './SamplerNode.css';
 import './CoreSamplerPanel.css';
-
-/** What a drop carries that a zone takes: a library row (a `blob:` constant) or a file. */
-function dropped(event: DragEvent): { constant: string } | { file: File } | null {
-    const constant = event.dataTransfer.getData(BLOB_DRAG_TYPE);
-    if (constant && isBlobConstant(constant)) return { constant };
-    const file = event.dataTransfer.files[0];
-    return file ? { file } : null;
-}
 
 const carries = (event: DragEvent) => event.dataTransfer.types.includes('Files') || event.dataTransfer.types.includes(BLOB_DRAG_TYPE);
 
@@ -88,8 +80,7 @@ function useZoneLoader(node: GraphNode) {
         const still = turn(n);
         void binding.setInput(node.id, zonePort(n), named, 'Load sample', keyed(n, root)).then((ok) => ok && report(n, still)(null));
     };
-    const take = (n: number, what: { constant: string } | { file: File } | null, root?: number) => {
-        if (!what) return;
+    const take = (n: number, what: SoundLetGo, root?: number) => {
         if ('constant' in what) constant(n, what.constant, root);
         else file(n, what.file, root);
     };
@@ -226,10 +217,12 @@ function MainSlot({ node, zone, info, loader, from }: { node: GraphNode; zone: Z
     const shown = info && !missing ? info.shape : null;
     const name = ref?.name || 'sample';
     const drop = (event: DragEvent) => {
+        setOver(false);
+        const sound = from ? null : soundLetGo(event.dataTransfer);
+        if (!sound) return;
         event.preventDefault();
         event.stopPropagation();
-        setOver(false);
-        loader.take(1, dropped(event));
+        loader.take(1, sound);
     };
     return <>
         <div
@@ -312,10 +305,12 @@ const ZoneRow = memo(function ZoneRow({ node, zone, pad, loader, from, rootFrom,
         }}
         onDragLeave={() => setOver(false)}
         onDrop={(event) => {
+            setOver(false);
+            const sound = from ? null : soundLetGo(event.dataTransfer);
+            if (!sound) return;
             event.preventDefault();
             event.stopPropagation();
-            setOver(false);
-            loader.take(zone.n, dropped(event));
+            loader.take(zone.n, sound);
         }}
         actions={from ? undefined : <>
             {(!pad || missing) && <Button variant="ghost" className="core-sampler__zone-load" aria-label={`Zone ${zone.n}: ${missing ? 'supply' : ref ? 'replace' : 'load'}`} onClick={() => fileRef.current?.click()}>
@@ -483,9 +478,11 @@ export function SamplerPanel({ node, children }: { node: GraphNode; children?: R
                         event.stopPropagation();
                     }}
                     onDrop={(event) => {
+                        const sound = soundLetGo(event.dataTransfer);
+                        if (!sound) return;
                         event.preventDefault();
                         event.stopPropagation();
-                        loader.take(free, dropped(event), newRoot);
+                        loader.take(free, sound, newRoot);
                     }}
                     title={hit ? 'Another sound to hit' : 'Another sample, played by the keys nearest its root'}
                 >
@@ -509,7 +506,7 @@ export function SamplerPanel({ node, children }: { node: GraphNode; children?: R
     return <div className="core-sampler sampler-body" data-core-live-panel="audio.sampler" onMouseDown={(event) => event.stopPropagation()} onKeyDown={(event) => {
         if (event.target instanceof HTMLButtonElement && (event.key === ' ' || event.key === 'Enter')) event.stopPropagation();
     }}>
-        {hit && <SamplePads node={node.id} zones={pads} infos={infos} transpose={transpose} from={driven.notes} zoneOf={zoneOf} carries={carries} onSound={(n, event) => loader.take(n, dropped(event))} />}
+        {hit && <SamplePads node={node.id} zones={pads} infos={infos} transpose={transpose} from={driven.notes} zoneOf={zoneOf} carries={carries} onSound={loader.take} />}
         {hit ? <NodeFold shown={inUse}><div className="sampler-body">{rest}</div></NodeFold> : rest}
     </div>;
 }

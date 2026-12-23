@@ -11,6 +11,7 @@ pub mod background;
 mod beside;
 pub mod blobs;
 pub mod canvas;
+mod card_watch;
 #[cfg(any(test, all(feature = "cpal", target_os = "linux")))]
 mod cards;
 pub mod comfy;
@@ -32,6 +33,7 @@ pub mod midi;
 pub use oj_notes as notes;
 pub mod picture_file;
 pub mod play;
+pub mod plughome;
 pub mod plugins;
 pub mod png;
 pub mod prebuilt;

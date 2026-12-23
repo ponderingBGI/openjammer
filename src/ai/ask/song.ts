@@ -51,6 +51,7 @@ import { useEditingContextStore, type GridUnit } from '../../store/editingContex
 import { copySelection, cutSelection, duplicateSelectedRange, paste } from '../../song/editingActions';
 import { useClipboardStore } from '../../store/clipboardStore';
 import { useTrackLaneViewStore } from '../../store/trackLaneViewStore';
+import { playSong } from '../../song/playInk';
 import { timebase } from '../../song/time';
 import { planMusic, type MusicOp, type PlannedMusic, type Players } from './music';
 import type { Found } from './runTool';
@@ -194,7 +195,7 @@ export async function writeMusic(binding: CoreGraphBinding, ops: readonly MusicO
     const { then, click } = plan as PlannedMusic;
     if (then && 'play' in then) {
         if (then.play && then.from !== undefined) store.seek(then.from);
-        if (then.play) store.play();
+        if (then.play) playSong();
         else store.stop();
     }
     // The next edit, and the next look, find the tracks in the patch; so do the click and the record.

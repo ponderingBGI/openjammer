@@ -154,6 +154,29 @@ describe('the transport store', () => {
         expect(useCoreTransport.getState()).toEqual({ node: null, status: null, asked: null, alone: false });
     });
 
+    it('reads whether the patch goes on by itself once for an edit of many lines, when it ends', () => {
+        const { session, say } = fakeSession(['node osc audio.saw', 'node out audio.out']);
+        const detach = attachCoreTransport(session);
+        let read = 0;
+        const wires = session.patch.wires;
+        const each = wires[Symbol.iterator].bind(wires);
+        wires[Symbol.iterator] = () => {
+            read++;
+            return each();
+        };
+        for (const line of ['wire osc.audio -> out.audio', 'unwire out.audio', 'wire osc.audio -> out.audio']) {
+            const op = parseOp(line)!;
+            applyOp(session.patch, op);
+            say('op', op, line, true);
+        }
+        expect(useCoreTransport.getState().alone).toBe(false);
+        expect(read).toBe(0);
+        say('settled');
+        expect(useCoreTransport.getState().alone).toBe(true);
+        expect(read).toBe(1);
+        detach();
+    });
+
     it('asks again for a transport the engine does not know before the new patch plays', async () => {
         vi.useFakeTimers();
         try {

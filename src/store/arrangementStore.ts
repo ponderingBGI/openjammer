@@ -437,7 +437,8 @@ interface ArrangementStore {
 
     selectClip: (clipId: string | null) => void;
 
-    play: () => void;
+    /** Play from where the playhead stands, or from `from`; Stop goes back to the playhead's place. */
+    play: (from?: number) => void;
     stop: () => void;
     /** Ask the engine to start again after it never answered. See {@link transportAwaitingEngine}. */
     retryTransport: () => void;
@@ -823,19 +824,20 @@ export const useArrangementStore = create<ArrangementStore>((set, get) => {
 
         selectClip: (clipId) => set({ selectedClipId: clipId }),
 
-        play: () => {
+        play: (from) => {
             if (get().isPlaying) return;
             const arr = get().arrangement;
             if (!arr) return;
             const state = get();
-            const origin = state.transportPending === 'seek' && state.pendingSeekSample !== null
+            const placed = state.transportPending === 'seek' && state.pendingSeekSample !== null
                 ? sampleToTick(buildTempoMap(arr), state.pendingSeekSample)
                 : state.playheadTick;
+            const origin = from ?? placed;
             try {
                 playCommandSample = tickToSample(buildTempoMap(arr), origin);
                 startPreview(arr, origin);
                 const generation = ++transportGeneration;
-                set({ isPlaying: true, playOriginTick: origin, transportPending: 'play', transportError: null, transportAwaitedCommand: null });
+                set({ isPlaying: true, playOriginTick: placed, transportPending: 'play', transportError: null, transportAwaitedCommand: null });
                 armPendingTransportTimeout(generation, 'play');
             } catch (error) {
                 stopPreview();
@@ -1083,7 +1085,11 @@ export const useArrangementStore = create<ArrangementStore>((set, get) => {
                 state.transportPending === 'play' || state.transportMotion !== 1) return playheadTick;
             const map = buildTempoMap(arrangement);
             const elapsedSamples = Math.max(0, visualNow() - transportFrameAtMs) * map.sample_rate / 1000;
-            return sampleToTick(map, state.transportSample + elapsedSamples);
+            const tick = sampleToTick(map, state.transportSample + elapsedSamples);
+            // Between two words of the engine the loop comes round too.
+            const loop = state.loopOn ? arrangement.locations?.find((location) => location.kind === 'loop') : undefined;
+            if (loop?.endTick === undefined || loop.endTick <= loop.startTick || playheadTick >= loop.endTick || tick < loop.endTick) return tick;
+            return loop.startTick + ((tick - loop.endTick) % (loop.endTick - loop.startTick));
         },
     };
 });

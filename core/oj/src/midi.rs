@@ -32,7 +32,8 @@ pub type Deliver = Box<dyn FnMut(&[u8]) + Send>;
 #[derive(Clone, Debug, PartialEq)]
 pub struct Input {
     /// What tells it apart from every other input, even one of the same
-    /// name: two controllers of the same make are two inputs.
+    /// name: two controllers of the same make are two inputs. One that was
+    /// pulled out and is back is another, where the system lets it be told.
     pub id: String,
     /// Its name, as `oj devices` lists it.
     pub name: String,
@@ -387,6 +388,30 @@ impl Backend for Virtual {
     }
 }
 
+/// Which time the ALSA card of the port `client:port` was plugged in, as its
+/// file in `dev` tells: a new one each time. A controller whose cable
+/// flickers is gone and back between two looks, under the same client and
+/// port, but what was connected to it hears nothing any more. `None` for a
+/// port of a program, or where there is no ALSA.
+#[cfg(any(feature = "midir", test))]
+fn plugged(port: &str, dev: &std::path::Path) -> Option<u64> {
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::unix::fs::MetadataExt;
+        // The kernel numbers a card's clients: 16, and 4 for each card.
+        // Those of programs begin at 128.
+        let client: u32 = port.split(':').next()?.parse().ok()?;
+        let card = client.checked_sub(16).filter(|_| client < 128)? / 4;
+        let file = std::fs::metadata(dev.join(format!("controlC{card}"))).ok()?;
+        Some(file.ino())
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = (port, dev);
+        None
+    }
+}
+
 /// The system's MIDI inputs.
 pub fn system() -> Box<dyn Backend> {
     Box::new(system::System)
@@ -417,10 +442,12 @@ mod system {
                 .into_iter()
                 .filter_map(|port| {
                     let name = input.port_name(&port).ok()?;
-                    Some(Input {
-                        id: port.id(),
-                        name,
-                    })
+                    let id = port.id();
+                    let id = match super::plugged(&id, "/dev/snd".as_ref()) {
+                        Some(time) => format!("{id} {time}"),
+                        None => id,
+                    };
+                    Some(Input { id, name })
                 })
                 .collect();
             inputs.sort_by(|a, b| (&a.name, &a.id).cmp(&(&b.name, &b.id)));
@@ -429,7 +456,8 @@ mod system {
 
         fn connect(&mut self, id: &str, mut deliver: Deliver) -> Result<Connection, String> {
             let input = client()?;
-            let port = input.find_port_by_id(id).ok_or("it went away")?;
+            let port = id.split(' ').next().unwrap_or(id);
+            let port = input.find_port_by_id(port).ok_or("it went away")?;
             let connection = input
                 .connect(&port, "oj", move |_, bytes, _| deliver(bytes), ())
                 .map_err(|e| e.to_string())?;
@@ -512,6 +540,28 @@ mod tests {
         assert_eq!(midi.take(&mut taken), [device]);
         assert_eq!(taken.len(), RING);
         assert!(midi.take(&mut taken).is_empty(), "said once");
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_controller_that_was_out_for_a_moment_is_another() {
+        let dev = std::env::temp_dir().join(format!("oj-dev-snd-{}", std::process::id()));
+        std::fs::create_dir_all(&dev).unwrap();
+        let card = dev.join("controlC3");
+        std::fs::write(&card, "").unwrap();
+        let first = plugged("28:0", &dev);
+        assert!(first.is_some());
+        assert_eq!(plugged("28:0", &dev), first);
+        // The new file is there before the old one goes, so that a disk that
+        // gives a number again cannot give this one.
+        std::fs::write(dev.join("new"), "").unwrap();
+        std::fs::rename(dev.join("new"), &card).unwrap();
+        assert_ne!(plugged("28:0", &dev), first);
+        // Another card, the system's own ports and a program's.
+        for port in ["24:0", "14:0", "0:1", "128:0", "IAC"] {
+            assert_eq!(plugged(port, &dev), None, "{port}");
+        }
+        std::fs::remove_dir_all(&dev).unwrap();
     }
 
     #[test]
