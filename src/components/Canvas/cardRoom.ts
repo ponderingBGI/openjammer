@@ -33,6 +33,9 @@ let frame = 0;
 /** The card that fills the canvas now. */
 let close: string | null = null;
 
+/** The canvas is still sliding for a card that opens or closes. */
+export const makingRoom = (): boolean => frame !== 0;
+
 /** The canvas as `from` has it, moved so that all of this card is seen. */
 function roomFor(card: HTMLElement, from: View): View {
     const { canvasRect, pan, zoom } = useCanvasStore.getState();
@@ -97,6 +100,7 @@ function follow(nodeId: string | null, view: (card: HTMLElement, from: View) => 
     const during = prefersReducedMotion() ? 0 : UNFOLDING_MS;
     let from = viewNow();
     const step = (now: number) => {
+        frame = 0;
         const canvas = useCanvasStore.getState();
         // A hand has moved the canvas since: it stays where it was put.
         if (mine && (canvas.pan !== mine.pan || canvas.zoom !== mine.zoom)) {

@@ -78,7 +78,7 @@ export const HINTS = {
     samplerRoot: { hint: 'Root note', explain: 'The key that plays the sample at its own pitch. Scroll a semitone, click to type a MIDI number; -1 leaves it to the file.' },
     samplerClip: { hint: 'Drag to copy', explain: 'Drag onto the canvas, a track or another sampler. Drop another file here to replace it.' },
     samplerDrop: { hint: 'Drop to replace', explain: 'Drop another file here to play it instead.' },
-    keysPedal: { hint: 'Pedal', keys: 'Space', explain: 'Holds the notes while it is down: the sustain output. Space is the pedal while this keyboard is on.' },
+    keysPedal: { hint: 'Pedal', keys: 'Space', explain: 'Holds the notes while it is down: the sustain output. Space is the pedal while this keyboard is on and shows its rows.' },
     allowMidi: { hint: 'Use MIDI devices', explain: 'The browser asks once. From then on a device you plug in is on the canvas, ready to play.' },
     noMidi: { hint: 'This browser has no MIDI', explain: 'Chrome, Edge and Firefox do, and so does the desktop app.' },
     deviceControl: { hint: 'Control', explain: 'Drag from it to what it should turn. Or hold a dial and move the control on the device.' },

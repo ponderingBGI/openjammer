@@ -1,12 +1,13 @@
 import { useCallback, useRef, type RefObject } from 'react';
 import { useArrangementStore } from '../../store/arrangementStore';
 import { useEditingContextStore } from '../../store/editingContextStore';
-import { useTrackLaneViewStore } from '../../store/trackLaneViewStore';
 import { usePlayheadTransform } from './usePlayheadTransform';
 
-export function PlayheadLayer({ pxPerTick, scrollRef, height, within }: {
+export function PlayheadLayer({ pxPerTick, scrollRef, pageWidth, height, within }: {
     pxPerTick: number;
     scrollRef: RefObject<HTMLDivElement | null>;
+    /** How much of the field one sees, without the track headers. */
+    pageWidth: number;
     height: number;
     /** The clip one is inside of: the view goes along in it, and does not leave it. */
     within?: { from: number; to: number };
@@ -15,17 +16,18 @@ export function PlayheadLayer({ pxPerTick, scrollRef, height, within }: {
     const isPlaying = useArrangementStore((state) => state.isPlaying);
     const { from, to } = within ?? {};
     const follow = useCallback((tick: number) => {
-        const scroll = scrollRef.current;
-        if (!scroll || !useEditingContextStore.getState().followPlayhead) return;
+        const { followPlayhead, viewports } = useEditingContextStore.getState();
+        if (!followPlayhead) return;
         const x = tick * pxPerTick;
-        const pageWidth = Math.max(1, scroll.clientWidth - useTrackLaneViewStore.getState().headerWidth);
+        // Where the view stands, as the store has it: asked of the scroller in every frame, it costs a layout.
+        const left = viewports.arrangement.leftTick * pxPerTick;
         if (from !== undefined && to !== undefined) {
-            const seen = x >= scroll.scrollLeft && to * pxPerTick <= scroll.scrollLeft + pageWidth;
+            const seen = x >= left && to * pxPerTick <= left + pageWidth;
             if (seen || tick < from || tick >= to) return;
         }
-        const rightThreshold = scroll.scrollLeft + pageWidth * 0.85;
-        if (x < scroll.scrollLeft || x > rightThreshold) scroll.scrollLeft = Math.max(0, x - pageWidth / 6);
-    }, [pxPerTick, scrollRef, from, to]);
+        const scroll = scrollRef.current;
+        if (scroll && (x < left || x > left + pageWidth * 0.85)) scroll.scrollLeft = Math.max(0, x - pageWidth / 6);
+    }, [pxPerTick, scrollRef, pageWidth, from, to]);
     usePlayheadTransform(ref, pxPerTick, isPlaying, follow);
     /*
      * Rolling vs stopped is carried by COLOUR and WIDTH, never by blur: the New

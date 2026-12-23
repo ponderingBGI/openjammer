@@ -274,16 +274,19 @@ describe('the keys of the computer', () => {
         // The other keyboard has no row wired: the tracker layout, notes with no row.
         press('KeyQ');
         press('KeyQ', 'keyup');
+        // It shows no pedal: Space plays and stops the song.
+        expect(press('Space').defaultPrevented).toBe(false);
         // A pedal held when another keyboard is taken comes up.
-        press('Space');
         setKeysMode(2);
+        press('Space');
+        setKeysMode(3);
         expect(sent).toEqual([
             'note split on 72 0.8 row=1', 'note split on 60 0.8 row=2', 'note split on 48 0.8 row=3',
             'note split off 72 row=1', 'note split off 60 row=2', 'note split off 48 row=3',
             'note split on 49 0.8 row=2', 'note split off 49 row=2',
             'note split cc 64 1', 'note split cc 64 0',
             'note plain on 60 0.8', 'note plain off 60',
-            'note plain cc 64 1', 'note plain cc 64 0',
+            'note split cc 64 1', 'note split cc 64 0',
         ]);
     });
 

@@ -244,7 +244,7 @@ test('with no files for the page, it still plays and says once that it cannot sa
     await opened(page);
     const pill = page.getByTestId('web-save-pill');
     await expect(pill).toHaveText('Not saved');
-    await expect(pill).toHaveAccessibleDescription(/may keep no files/);
+    await expect(pill).toHaveAccessibleDescription(/keeps no files for a page\. A private window may be why/);
     await keyboardOn(page);
     await page.keyboard.down('KeyZ');
     await expect.poll(() => loudness(page), { timeout: 10_000 }).toBeGreaterThan(0.01);

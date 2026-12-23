@@ -1,5 +1,6 @@
 import type { Page } from '@playwright/test';
 import { expect, test } from './helpers/coreTest';
+import { keyboardOn } from './helpers/keyboardOn';
 import { goInsideClip, loudness, settleField, showArrangement } from './journeys/coreSupport';
 
 /**
@@ -92,6 +93,7 @@ test('a later round is heard, and one note in it is the note in every round', as
 });
 
 test('what is played over a loop joins its round', async ({ page }) => {
+    await keyboardOn(page);
     const { width } = (await clip(page).boundingBox())!;
     await pull(page, width * 3);
     // The hand is still on the roll, and the keys are the song's.
