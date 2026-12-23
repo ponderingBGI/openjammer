@@ -40,6 +40,7 @@ import { useScrollCapture, type ScrollData } from '../../hooks/useScrollCapture'
 import { useCoreRelink } from '../Dialogs/coreRelinkStore';
 import { isBlackKey, noteLabel } from '../controls/noteNames';
 import { useGestureBracket } from './nodeControls';
+import { PortDial } from './PortDial';
 import './SamplerNode.css';
 import './CoreSamplerPanel.css';
 
@@ -386,7 +387,7 @@ const KeyMap = memo(function KeyMap({ node, zones, transpose, notesFrom }: { nod
     </div>;
 });
 
-/** The dials of the old card: gain and the envelope. A dial a wire drives says so and does not turn. */
+/** The dials of the old card: gain and the envelope. A dial a wire drives says so and does not turn, unless a device's control is what drives it. */
 const DIALS: ReadonlyArray<{ port: string; label: string; min: number; max: number; log?: boolean; fallback: number; format: (v: number) => string }> = [
     { port: 'level', label: 'GAIN', min: 0, max: 4, fallback: 0.8, format: (v) => `${v.toFixed(2)}×` },
     { port: 'attack', label: 'ATTACK', min: 0.001, max: 10, log: true, fallback: 0.005, format: (v) => (v < 1 ? `${Math.round(v * 1000)} ms` : `${v.toFixed(2)} s`) },
@@ -398,24 +399,28 @@ const DIALS: ReadonlyArray<{ port: string; label: string; min: number; max: numb
 function Dial({ node, dial, value, from }: { node: string; dial: (typeof DIALS)[number]; value: number; from: string | undefined }) {
     const updateNodeData = useGraphStore((state) => state.updateNodeData);
     const gesture = useGestureBracket();
-    return <Knob
+    return <PortDial node={node} port={dial.port} from={from} value={value}>{(now, turn) => <Knob
         label={dial.label}
-        value={Math.max(dial.min, value)}
+        value={Math.max(dial.min, now)}
         min={dial.min}
         max={dial.max}
         log={dial.log}
         size={40}
         defaultValue={dial.fallback}
-        disabled={Boolean(from)}
-        title={from ? `${dial.port} is driven by ${from}` : undefined}
+        disabled={Boolean(from) && !turn}
+        title={from && !turn ? `${dial.port} is driven by ${from}` : undefined}
         format={dial.format}
         onChange={(next) => {
             if (!Number.isFinite(next)) return;
+            if (turn) {
+                turn(next);
+                return;
+            }
             gesture.begin();
             updateNodeData<NodeData>(node, { [dial.port]: next });
         }}
         onCommit={gesture.end}
-    />;
+    />}</PortDial>;
 }
 
 /** `audio.sampler`: the old Sampler card, its zones and its key map. */

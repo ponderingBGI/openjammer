@@ -4,6 +4,7 @@
  * there before it, and an app nobody asks anything never fetches it.
  */
 
+export { drawDevice } from './devices';
 export { runAsk } from './loop';
 export { printKinds, printPatch } from './patchText';
 export { runAskTool } from './runTool';

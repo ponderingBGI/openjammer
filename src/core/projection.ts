@@ -19,7 +19,7 @@
 
 import { KEYS_KIND, keysModes, newKeysMode, unkeptMode } from './keysModes';
 import { liveFaceOf, panelDraws, panelShows } from './liveFaces';
-import { hiddenOutputCount, shownOutputs } from './coreControllers';
+import { hiddenOutputCount } from './shownOutputs';
 import { hiddenInputCount } from './shownInputs';
 import { familyOf, generatorOf, JOB_OUTPUTS, shapeRatio } from './corePictures';
 import { isPluginParam, PLUGIN_OWN, pluginFaceParams } from './corePlugins';
@@ -33,7 +33,7 @@ import { formatNumber, parseConst, portWords, printConst, quoteText, splitRef, t
 import { backstage, stripsAfter, throughCables } from './backstage';
 import { CORE_DRIVEN_KEY, CORE_KIND_KEY, CORE_PLUGIN_PREFIX, corePortName, OUTPUT_SOCKET_SUFFIX } from './nodeKeys';
 
-export { CORE_DRIVEN_KEY, CORE_KIND_KEY, CORE_PLUGIN_PREFIX };
+export { CORE_DRIVEN_KEY, CORE_KIND_KEY, CORE_PLUGIN_PREFIX, corePortName };
 
 /** Which inputs a wire feeds, and from where, for every node at once: one pass over the wires. */
 export function drivenByNode(model: CoreModel): Map<string, Record<string, string>> {
@@ -176,8 +176,7 @@ export function portsOf(model: CoreModel, id: string): PortDefinition[] {
     const kind = node ? model.kinds.get(node.kind) : undefined;
     if (kind) {
         const inputs = new Set(kind.in.map((port) => port.name));
-        // A `midi.in` shows the knob, fader and pad outputs its map gives or a wire reads.
-        const outputs = shownOutputs(kind.id, kind.out, writtenText(model, id, 'map'), (output) => readsOutput(model, `${id}.${output}`))
+        const outputs = kind.out
             // The Picture card shows a job's busy and progress as its wash and pill: their sockets only once read.
             .filter((port) => !JOB_OUTPUTS.has(port.name) || !generatorOf(kind) || readsOutput(model, `${id}.${port.name}`));
         return [
@@ -198,18 +197,6 @@ export function portsOf(model: CoreModel, id: string): PortDefinition[] {
         ...[...ins].map((name): PortDefinition => ({ id: name, name: title(name), type: 'universal', direction: 'input' })),
         ...[...outs].map((name): PortDefinition => ({ id: outputSocketId(name, ins), name: title(name), type: 'universal', direction: 'output' })),
     ];
-}
-
-/** The text a text input of the patch holds, unquoted, or `''`. */
-function writtenText(model: CoreModel, id: string, port: string): string {
-    const written = model.patch.nodes.get(id)?.sets.get(port);
-    if (!written) return '';
-    try {
-        const value = parseConst(written);
-        return value.type === 'text' ? value.value : '';
-    } catch {
-        return '';
-    }
 }
 
 /** Whether a wire reads an output (`node.output`). */
@@ -461,10 +448,12 @@ export function hasPlace(model: CoreModel, id: string): boolean {
 /**
  * A place for every node the layout has none for: in columns along the wires
  * the first time, and under everything for a node that comes later, so nothing
- * on the paper moves by itself (`settle` in `canvas.js`). Mutates `auto`.
+ * on the paper moves by itself (`settle` in `canvas.js`). A node that gets a
+ * place keeps this one too: the undo of its first move puts it back there.
+ * Mutates `auto`.
  */
 export function settle(model: CoreModel, auto: Map<string, Position>, hidden: ReadonlySet<string> = new Set()): void {
-    for (const id of [...auto.keys()]) if (!model.patch.nodes.has(id) || hasPlace(model, id) || hidden.has(id)) auto.delete(id);
+    for (const id of [...auto.keys()]) if (!model.patch.nodes.has(id) || hidden.has(id)) auto.delete(id);
     const ids = [...model.patch.nodes.keys()].filter((id) => !hidden.has(id));
     const loose = ids.filter((id) => !hasPlace(model, id) && !auto.has(id));
     if (!loose.length) return;

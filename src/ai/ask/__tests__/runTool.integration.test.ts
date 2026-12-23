@@ -23,6 +23,7 @@ import { OJ } from '../../../core/__tests__/ojBinary';
 import { runAskTool } from '../runTool';
 import { _forgetWritesForTests, WRITE_OFF_DESKTOP, WRITE_OVER_LINK, WRITTEN } from '../writeNode';
 import { useCoreRemote } from '../../../core/coreRemoteStore';
+import { useDevices } from '../../../midi/deviceStore';
 
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 async function until<T>(what: string, read: () => T | undefined | false, ms = 20_000): Promise<T> {
@@ -272,6 +273,20 @@ describe.skipIf(!OJ)('the agent\'s tools on a served patch', () => {
         await until('the track taken back', () => ![...(songFile()?.nodes.values() ?? [])].some((n) => n.kind === 'track' && n.sets.get('name') === '"Bass"'));
         expect(history().cursor).toBe(steps - 1);
     }, 30_000);
+
+    it('draws a device, joins its controls as one step of undo, and reads back what each turns', async () => {
+        useDevices.setState({ library: [], here: ['Box One MIDI 1'], learned: { 'box one midi 1': [['knob', '', '74']] }, drawn: {} });
+        expect((await tool('devices')).text).toMatch(/not on the canvas.*Box One/);
+        await edit('node box midi.in name="Box One MIDI 1"');
+        const draw = { name: 'Box One', height: 40, controls: 'knob 74 1 1 9 13 Cutoff\nfader 7 12 1 9 30' };
+        expect(await tool('devices', { device: 'box', draw })).toMatchObject({ ok: true, text: 'Drawn.' });
+        const steps = history().entries.length;
+        expect(await tool('devices', { device: 'box', join: [{ control: 'Cutoff', to: 'osc.freq' }, { control: '7', to: 'osc.level' }] })).toMatchObject({ ok: true, touched: ['box', 'osc', 'osc'] });
+        expect(history().entries).toHaveLength(steps + 1);
+        expect((await tool('devices')).text).toMatch(/box: Box One .*drawn by an agent.*\nknob 74 Cutoff -> osc\.freq\nfader 7 -> osc\.level/);
+        expect(await tool('devices', { device: 'box', join: [{ control: 'Wheel', to: 'osc.freq' }] })).toMatchObject({ ok: false, text: 'Nothing was joined: box has no control Wheel to join' });
+        useDevices.setState({ here: [], learned: {}, drawn: {} });
+    });
 
     describe('write_node', () => {
         /** What the fake app was asked, command by command. */

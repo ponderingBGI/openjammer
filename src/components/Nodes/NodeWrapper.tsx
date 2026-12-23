@@ -44,7 +44,9 @@ import { getDynamicPlugin, HOSTED_PLUGIN_DESCRIPTOR_KEY, type HostedPluginDescri
 import { getInvoke, isTauri } from '../../ai/tauri';
 import { NodeFrame, NodeShell, PortRow, Hint, StatusPill, NodeRestContext } from '@openjammer/oj-ui';
 import { CORE_DRIVEN_KEY, CORE_KIND_KEY, CORE_PLUGIN_PREFIX, corePortName } from '../../core/nodeKeys';
-import { isMappedOutput, outputShownAtRest } from '../../core/coreControllers';
+import { outputShownAtRest } from '../../core/shownOutputs';
+import { isMappedOutput, outputsOf } from '../../midi/controls';
+import { useFace } from '../../midi/deviceStore';
 import { panelShows } from '../../core/liveFaces';
 import { useCoreRuntime } from '../../core/coreRuntime';
 import { coreParts } from '../../core/coreParts';
@@ -136,6 +138,11 @@ export const NodeWrapper = memo(function NodeWrapper({ node }: NodeWrapperProps)
     const corePlugin = useCoreLive((s) => (hosted ? s.plugins[node.id] : undefined));
     const pinnedOnFace = useCorePlugins((s) => (hosted ? s.pinned[node.id] : undefined));
     const droppedOffFace = useCorePlugins((s) => (hosted ? s.dropped[node.id] : undefined));
+    // The device a `midi.in` hears: its card is named after it and draws its controls.
+    const heardName = coreKindId === 'midi.in' ? (node.data as { name?: unknown }).name : undefined;
+    const device = useFace(typeof heardName === 'string' ? heardName : '');
+    const deviceName = device?.name;
+    const drawnOutputs = useMemo(() => new Set(device ? outputsOf(device.controls, new Map()).flat() : []), [device]);
     // Inputs a kind shows only while they are of use (a looper's mute of a layer it has), or wired where its card sets them.
     const inputOfUse = useInputShown(coreKind?.id, node.id, coreKind);
 
@@ -446,8 +453,10 @@ export const NodeWrapper = memo(function NodeWrapper({ node }: NodeWrapperProps)
     // hand, since it could end there; a wire from an output could not, so it does not grow the card.
     const wireFromInput = isConnecting && Boolean(connectingFrom?.length) && connectingFrom!.every((from) =>
         useGraphStore.getState().nodes.get(from.nodeId)?.ports.find((port) => port.id === from.portId)?.direction === 'input');
+    // What a device's own controls send starts at the control, on its drawing (`DeviceFace.tsx`).
+    const onDevice = (portId: string) => isMappedOutput(coreKind?.id, portId) || (drawnOutputs.has(portId) && coreKind?.id === 'midi.in');
     const outputOnFace = (portId: string) => wireFromInput || hasConnection(portId) || outputShownAtRest(coreKind?.id, portId);
-    const outputPorts = node.ports.filter(p => p.direction === 'output' && !onPictureRow(p.id) && outputOnFace(p.id));
+    const outputPorts = node.ports.filter(p => p.direction === 'output' && !onPictureRow(p.id) && !onDevice(p.id) && outputOnFace(p.id));
     // The outputs the old app bundled (a keyboard's rows), picked up as one from a handle under the sockets.
     const cableParts = coreKind ? coreParts()?.cables : undefined;
     const bundled = cableParts && coreKind ? cableParts.bundleOutputs(coreKind) : [];
@@ -460,9 +469,10 @@ export const NodeWrapper = memo(function NodeWrapper({ node }: NodeWrapperProps)
     // closed `type` for ordinary built-ins. Title-cased type is the last resort.
     const displayDefinition = resolveNodeDefinition(node);
     const headerTitle =
-        node.pluginId !== undefined
+        deviceName ??
+        (node.pluginId !== undefined
             ? displayDefinition.name
-            : node.type.charAt(0).toUpperCase() + node.type.slice(1);
+            : node.type.charAt(0).toUpperCase() + node.type.slice(1));
 
     // Invariant #4a: a non-modal "(missing plugin)" badge when this node degraded
     // to a passthrough stub — a hosted plugin missing/incompatible on load, or one
@@ -515,7 +525,7 @@ export const NodeWrapper = memo(function NodeWrapper({ node }: NodeWrapperProps)
         const core = coreKind ? coreParts() : null;
         if (!coreKind || !core) return renderFace();
         const { CoreDrivenList, CoreFace, CoreLivePanel, CoreOutputs, CorePictureCard } = core;
-        // A `midi.in`'s knob, fader and pad outputs are drawn lit on its controls, not listed again.
+        // A device's outputs are drawn lit on its controls, not listed again.
         // What a live panel shows itself (a recorder's clock, a microphone's meter) is not read out again.
         const outputs = coreKind.out.filter((port) => !isMappedOutput(coreKind.id, port.name) && !panelShows(coreKind.id, port.name));
         // A core kind with no face of its own: the generic core face.
@@ -549,7 +559,7 @@ export const NodeWrapper = memo(function NodeWrapper({ node }: NodeWrapperProps)
             return <core.CoreWrittenSource node={node} kind={coreKind} />;
         }
         if (dynamic && node.pluginId) {
-            return <><CoreLivePanel kind={coreKind.id} node={node} plugin={Boolean(coreKind.plugin)} /><CoreFace node={node} manifest={manifestForDynamic(node.pluginId, dynamic)} kind={coreKind} /><CoreOutputs nodeId={node.id} outputs={outputs} /></>;
+            return <><CoreLivePanel kind={coreKind.id} node={node} plugin={Boolean(coreKind.plugin)} socket={controlSocket} /><CoreFace node={node} manifest={manifestForDynamic(node.pluginId, dynamic)} kind={coreKind} /><CoreOutputs nodeId={node.id} outputs={outputs} /></>;
         }
         return <>{renderFace()}<CoreDrivenList node={node} kind={coreKind} /><CoreOutputs nodeId={node.id} outputs={outputs} /></>;
     };
@@ -605,6 +615,13 @@ export const NodeWrapper = memo(function NodeWrapper({ node }: NodeWrapperProps)
             onMouseLeave: handlePortMouseLeave,
         };
     };
+
+    /** What makes a control of a device the socket of its output: its cable starts there (`DeviceFace.tsx`). */
+    const controlSocket = (portId: string) => ({
+        ...slotSocket(portId),
+        'data-port-connected': hasConnection(portId) || undefined,
+        onMouseDown: (e: React.MouseEvent) => handlePortMouseDown(portId, e),
+    });
 
     const renderPort = (port: GraphNode['ports'][number], side: 'input' | 'output') => {
         // GATED port (declared but not engine-wired yet): render it visibly inert

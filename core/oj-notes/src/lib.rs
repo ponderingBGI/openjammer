@@ -29,95 +29,177 @@ const NOTES_OFF: usize = 123;
 /// own, `row1` to `row3`, after its other outputs.
 pub const ROWS: usize = 3;
 
-/// The outputs of `midi.in` that its `map` gives a controller or a key to,
-/// in the order of its manifest: eight knobs, four faders and eight pads.
-pub const MAPPED: [&str; 20] = [
-    "k1", "k2", "k3", "k4", "k5", "k6", "k7", "k8", "f1", "f2", "f3", "f4", "p1", "p2", "p3", "p4",
-    "p5", "p6", "p7", "p8",
+/// The outputs of `midi.in` that its `map` gives a control to, in the order
+/// of its manifest: knobs, faders, pads and buttons. A map names only the
+/// controls that are used, so a device may have more than these.
+pub const MAPPED: [&str; 48] = [
+    "k1", "k2", "k3", "k4", "k5", "k6", "k7", "k8", "k9", "k10", "k11", "k12", "k13", "k14", "k15",
+    "k16", "f1", "f2", "f3", "f4", "f5", "f6", "f7", "f8", "p1", "p2", "p3", "p4", "p5", "p6",
+    "p7", "p8", "p9", "p10", "p11", "p12", "p13", "p14", "p15", "p16", "b1", "b2", "b3", "b4",
+    "b5", "b6", "b7", "b8",
 ];
 
-/// What a `map` gives one output: nothing, controller `n` (0 to 127), or
-/// the velocity of key `n` while it is down.
+/// What of a device a [`Mapped`] output follows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Mapped {
-    /// The output holds 0.
-    Nothing,
-    /// The value of this controller, 0 to 1.
+pub enum Follows {
+    /// Controller `n`, 0 to 127.
     Control(u8),
-    /// The velocity of this key while it is down, else 0.
+    /// The velocity of key `n` while it is down, else 0.
     Key(u8),
+    /// The pitch bend, which some mixers send for each motor fader.
+    Bend,
+}
+
+/// What an endless knob sends for a step: every maker has one of these.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Steps {
+    /// 1 is up and 127 is down (`r1`).
+    Complement,
+    /// 65 is up and 63 is down (`r2`).
+    Offset,
+    /// 1 is up and 65 is down (`r3`).
+    Sign,
+}
+
+impl Steps {
+    /// How far a message turns the knob, in steps.
+    fn of(self, raw: u8) -> f32 {
+        let raw = raw as i32;
+        (match self {
+            Steps::Complement if raw >= 64 => raw - 128,
+            Steps::Offset => raw - 64,
+            Steps::Sign if raw >= 64 => 64 - raw,
+            _ => raw,
+        }) as f32
+    }
+}
+
+/// One entry of a `map`: `k1=74@2r1:200..8000x~440`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Mapped {
+    /// What it follows.
+    pub follows: Follows,
+    /// The channel it is heard on, 1 to 16, or 0 for every one (`@2`).
+    pub channel: u8,
+    /// For an endless knob, what it sends (`r1` to `r3`).
+    pub steps: Option<Steps>,
+    /// What it gives at its two ends (`:200..8000`): 0 and 1 without.
+    pub low: f32,
+    /// See `low`.
+    pub high: f32,
+    /// Whether it moves by ratio, as a pitch does (`x` after the range).
+    pub ratio: bool,
+    /// What it gives until it is first moved (`~440`): a value wired to a
+    /// knob stays what it was until a hand turns the knob.
+    pub start: Option<f32>,
 }
 
 /// The longest `map` a node keeps a copy of to see whether it changed.
-const MAP_TEXT: usize = 512;
+const MAP_TEXT: usize = 2048;
 
 impl Mapped {
-    /// The entry as a `map` writes it: `74` for a controller, `n36` for a key.
-    pub fn word(self) -> String {
-        match self {
-            Mapped::Nothing => String::new(),
-            Mapped::Control(n) => n.to_string(),
-            Mapped::Key(n) => format!("n{n}"),
+    fn read(word: &str) -> Option<Mapped> {
+        let number = |text: &str| text.parse::<f32>().ok().filter(|n| n.is_finite());
+        let (word, start) = match word.split_once('~') {
+            Some((word, start)) => (word, Some(number(start)?)),
+            None => (word, None),
+        };
+        let (word, low, high, ratio) = match word.split_once(':') {
+            Some((word, range)) => {
+                let (range, ratio) = match range.strip_suffix('x') {
+                    Some(range) => (range, true),
+                    None => (range, false),
+                };
+                let (low, high) = range.split_once("..")?;
+                (word, number(low)?, number(high)?, ratio)
+            }
+            None => (word, 0.0, 1.0, false),
+        };
+        let (word, steps) = match word.split_once('r') {
+            Some((word, "1")) => (word, Some(Steps::Complement)),
+            Some((word, "2")) => (word, Some(Steps::Offset)),
+            Some((word, "3")) => (word, Some(Steps::Sign)),
+            Some(_) => return None,
+            None => (word, None),
+        };
+        let digits = |text: &str| {
+            let plain = !text.is_empty() && text.bytes().all(|b| b.is_ascii_digit());
+            text.parse::<u8>().ok().filter(|_| plain)
+        };
+        let (word, channel) = match word.split_once('@') {
+            Some((word, c)) => (word, digits(c).filter(|c| (1..=16).contains(c))?),
+            None => (word, 0),
+        };
+        let follows = match word.strip_prefix('n') {
+            _ if word == "bend" => Follows::Bend,
+            Some(key) => Follows::Key(digits(key).filter(|n| *n < 128)?),
+            None => Follows::Control(digits(word).filter(|n| *n < 128)?),
+        };
+        Some(Mapped {
+            follows,
+            channel,
+            steps,
+            low,
+            high,
+            // A ratio needs two ends on the same side of 0.
+            ratio: ratio && low * high > 0.0,
+            start,
+        })
+    }
+
+    /// What it gives at a place between its ends, 0 to 1.
+    fn at(&self, place: f32) -> f32 {
+        if self.ratio {
+            self.low * libm::powf(self.high / self.low, place)
+        } else {
+            self.low + place * (self.high - self.low)
         }
     }
 
-    fn read(word: &str) -> Option<Mapped> {
-        let (key, digits) = match word.strip_prefix('n') {
-            Some(rest) => (true, rest),
-            None => (false, word),
-        };
-        if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
-            return None;
-        }
-        let n: u8 = digits.parse().ok().filter(|n| *n < 128)?;
-        Some(if key {
-            Mapped::Key(n)
+    /// The place that gives a value: what an endless knob turns from.
+    fn place(&self, value: f32) -> f32 {
+        let place = if self.ratio {
+            libm::logf(value / self.low) / libm::logf(self.high / self.low)
         } else {
-            Mapped::Control(n)
-        })
+            (value - self.low) / (self.high - self.low)
+        };
+        if place.is_finite() {
+            place.clamp(0.0, 1.0)
+        } else {
+            0.0
+        }
+    }
+
+    /// Whether it hears channel `c`, 0 to 15.
+    fn hears(&self, c: u8) -> bool {
+        self.channel == 0 || self.channel == c + 1
     }
 }
 
-/// Read a `midi.in` node's `map`: `<output>=<controller>` or
-/// `<output>=n<key>` entries, split by spaces, commas or semicolons, such as
-/// `k1=74 k2=71 p1=n36`. An entry that is not understood is left out; of two
-/// entries for one output the last counts. Makes no memory.
-pub fn read_map(text: &[u8]) -> [Mapped; 20] {
-    let mut map = [Mapped::Nothing; 20];
+/// An output of the map: its entry, and where its control stands, once it
+/// has been moved.
+type Slot = Option<(Mapped, Option<f32>)>;
+
+/// The entries of a `midi.in` node's `map`: `<output>=<control>`, split by
+/// spaces, commas or semicolons, such as `k1=74 k2=71@2 p1=n36` (see
+/// [`Mapped`]). An entry that is not understood is left out; of two entries
+/// for one output the last counts. Makes no memory.
+pub fn read_map(text: &[u8]) -> [Option<Mapped>; MAPPED.len()] {
+    let mut map = [None; MAPPED.len()];
     let Ok(text) = std::str::from_utf8(text) else {
         return map;
     };
     let split = |c: char| c.is_ascii_whitespace() || c == ',' || c == ';';
-    for entry in text.split(split).filter(|e| !e.is_empty()) {
-        let Some((out, source)) = entry.split_once('=') else {
+    for entry in text.split(split) {
+        let Some((out, control)) = entry.split_once('=') else {
             continue;
         };
-        let (Some(at), Some(mapped)) = (
-            MAPPED.iter().position(|name| *name == out.trim()),
-            Mapped::read(source.trim()),
-        ) else {
-            continue;
-        };
-        map[at] = mapped;
+        let at = MAPPED.iter().position(|name| *name == out);
+        if let (Some(at), Some(mapped)) = (at, Mapped::read(control)) {
+            map[at] = Some(mapped);
+        }
     }
     map
-}
-
-/// A `map` with `output` given `to` in place of what it had: the entries of
-/// the other outputs stay, in the order of [`MAPPED`].
-pub fn map_with(text: &str, output: &str, to: Mapped) -> String {
-    let mut map = read_map(text.as_bytes());
-    if let Some(at) = MAPPED.iter().position(|name| *name == output) {
-        map[at] = to;
-    }
-    let entries = MAPPED
-        .iter()
-        .zip(map)
-        .filter(|(_, m)| *m != Mapped::Nothing);
-    let words: Vec<String> = entries
-        .map(|(name, m)| format!("{name}={}", m.word()))
-        .collect();
-    words.join(" ")
 }
 
 /// The open input a `midi.in` node's `name` chooses: the one with that
@@ -362,10 +444,12 @@ struct Held {
     controls: [f32; 128],
     /// The velocity of each key while it is down on any channel, else 0.
     velocity: [f32; 128],
+    /// The controllers that were moved, as bits.
+    moved: u128,
     /// Its `map` read, and a copy of the text it was read from, so that it
     /// is read again only when the text changed. A copy and not the text
     /// itself, which the block would then have to let go of.
-    map: [Mapped; 20],
+    map: [Slot; MAPPED.len()],
     map_text: [u8; MAP_TEXT],
     map_len: usize,
     /// What it took but could not give in the block it was due: its
@@ -387,7 +471,8 @@ impl Default for Held {
             bend: 0.0,
             controls: [0.0; 128],
             velocity: [0.0; 128],
-            map: [Mapped::Nothing; 20],
+            moved: 0,
+            map: [None; MAPPED.len()],
             map_text: [0; MAP_TEXT],
             map_len: usize::MAX,
             carry: Vec::new(),
@@ -470,6 +555,62 @@ impl Held {
             }
         }
         (rows, still)
+    }
+
+    /// Take in a `map`: an entry that follows what it followed before stays
+    /// where it stands, and a new one that says no start stands where its
+    /// controller does.
+    fn read_map(&mut self, text: &[u8]) {
+        for (slot, new) in self.map.iter_mut().zip(read_map(text)) {
+            let Some(new) = new else {
+                *slot = None;
+                continue;
+            };
+            let same = |old: &Mapped| {
+                (old.follows, old.channel, old.steps) == (new.follows, new.channel, new.steps)
+            };
+            let place = match (*slot, new.follows) {
+                (Some((old, place)), _) if same(&old) => place,
+                (_, Follows::Control(n)) if new.start.is_none() && new.steps.is_none() => {
+                    (self.moved >> n & 1 == 1).then_some(self.controls[n as usize])
+                }
+                _ => None,
+            };
+            *slot = Some((new, place));
+        }
+    }
+
+    /// A controller moved to `v`, 0 to 1: the outputs that follow it move.
+    fn turn(&mut self, c: u8, moved: Follows, v: f32) {
+        for (mapped, place) in self.map.iter_mut().flatten() {
+            if mapped.follows != moved || !mapped.hears(c) {
+                continue;
+            }
+            *place = Some(match mapped.steps {
+                None => v,
+                Some(steps) => {
+                    let from =
+                        place.unwrap_or_else(|| mapped.place(mapped.start.unwrap_or(mapped.low)));
+                    (from + steps.of((v * 127.0).round() as u8) / 127.0).clamp(0.0, 1.0)
+                }
+            });
+        }
+    }
+
+    /// What an entry of the map gives now.
+    fn gives(&self, mapped: &Mapped, place: Option<f32>) -> f32 {
+        let place = match mapped.follows {
+            Follows::Key(key) => {
+                let down = |c: usize| mapped.hears(c as u8) && self.keys[c] >> key & 1 == 1;
+                let velocity = self.velocity[key as usize];
+                Some(if (0..16).any(down) { velocity } else { 0.0 })
+            }
+            _ => place,
+        };
+        match place {
+            Some(place) => mapped.at(place),
+            None => mapped.start.unwrap_or(mapped.low),
+        }
     }
 
     /// Let go of the keys in `keys` on channel `c`, whoever put them down.
@@ -731,7 +872,7 @@ impl Inbox {
             // A text longer than the copy is read every block.
             let same = held.map_len == map.len() && held.map_text.get(..map.len()) == Some(map);
             if !same {
-                held.map = read_map(map);
+                held.read_map(map);
                 let kept = map.len().min(MAP_TEXT);
                 held.map_text[..kept].copy_from_slice(&map[..kept]);
                 held.map_len = if kept == map.len() { kept } else { usize::MAX };
@@ -801,13 +942,11 @@ impl Inbox {
             io.set_value(*slot, value);
         }
         if source == Source::Midi {
-            for (slot, mapped) in outs.iter().skip(5).zip(held.map) {
-                let value = match mapped {
-                    Mapped::Nothing => 0.0,
-                    Mapped::Control(n) => held.controls[n as usize],
-                    Mapped::Key(n) => held.velocity[n as usize],
-                };
-                io.set_value(*slot, value);
+            for (slot, mapped) in outs.iter().skip(5).zip(&held.map) {
+                io.set_value(
+                    *slot,
+                    mapped.map_or(0.0, |(m, place)| held.gives(&m, place)),
+                );
             }
         }
     }
@@ -887,9 +1026,14 @@ impl Give<'_> {
                 }
                 emit(voice(frame, 0x8, c, key, 0.0), !still, rows);
             }
-            Play::Bend(_, amount) => held.bend = amount,
+            Play::Bend(c, amount) => {
+                held.bend = amount;
+                held.turn(c, Follows::Bend, (amount + 1.0) / 2.0);
+            }
             Play::Control(c, number, v) => {
                 held.controls[number as usize] = v;
+                held.moved |= 1 << number;
+                held.turn(c, Follows::Control(number), v);
                 if number as usize == SUSTAIN {
                     held.pedal = from.filter(|_| v >= 0.5);
                 }
@@ -1135,20 +1279,105 @@ mod tests {
     }
 
     #[test]
-    fn a_map_gives_outputs_controllers_and_keys_and_leaves_out_what_it_does_not_understand() {
-        let map = read_map(b"k1=74 k2=71,f4=17; p1=n36 p2=n128 k9=3 x k3=-1 k1=75");
-        assert_eq!(map[0], Mapped::Control(75), "the last entry for k1 counts");
-        assert_eq!(map[1], Mapped::Control(71));
-        assert_eq!(map[11], Mapped::Control(17));
-        assert_eq!(map[12], Mapped::Key(36));
-        assert_eq!(map[13], Mapped::Nothing, "there is no key 128");
-        assert_eq!(map[2], Mapped::Nothing);
-        assert_eq!(read_map(b"\xff\xfe"), [Mapped::Nothing; 20]);
+    fn a_map_leaves_out_what_it_does_not_understand() {
+        let at = |name: &str| MAPPED.iter().position(|m| *m == name).unwrap();
+        let map = read_map(b"k1=74 k2=71,f4=17; p1=n36 p2=n128 k99=3 x k3=-1 k4=5@17 k5=5r4 k1=75");
+        let follows = |name: &str| map[at(name)].map(|m| m.follows);
+        assert_eq!(follows("k1"), Some(Follows::Control(75)), "the last counts");
+        assert_eq!(follows("k2"), Some(Follows::Control(71)));
+        assert_eq!(follows("f4"), Some(Follows::Control(17)));
+        assert_eq!(follows("p1"), Some(Follows::Key(36)));
+        for name in ["p2", "k3", "k4", "k5"] {
+            assert_eq!(follows(name), None, "{name}");
+        }
+        assert!(read_map(b"\xff\xfe").iter().all(Option::is_none));
+        let whole = read_map(b"b8=74@2r1:200..8000x~440")[at("b8")];
+        let whole = whole.expect("every part of an entry");
         assert_eq!(
-            map_with("p1=n36 k1=74", "k3", Mapped::Control(20)),
-            "k1=74 k3=20 p1=n36"
+            (whole.follows, whole.channel, whole.steps),
+            (Follows::Control(74), 2, Some(Steps::Complement))
         );
-        assert_eq!(map_with("k1=74", "k1", Mapped::Key(40)), "k1=n40");
+        assert_eq!((whole.low, whole.high, whole.ratio), (200.0, 8000.0, true));
+        assert_eq!(whole.start, Some(440.0));
+        let bend = read_map(b"f1=bend@3:-1..1")[at("f1")].unwrap();
+        assert_eq!((bend.follows, bend.channel), (Follows::Bend, 3));
+    }
+
+    /// What the first output of a map gives after each message.
+    fn turned(map: &str, plays: &[Play]) -> Vec<f32> {
+        let mut held = Held::default();
+        held.read_map(map.as_bytes());
+        let gives = |held: &Held| {
+            let (mapped, place) = held.map.iter().flatten().next().unwrap();
+            (held.gives(mapped, *place) * 1000.0).round() / 1000.0
+        };
+        let mut all = vec![gives(&held)];
+        for play in plays {
+            match *play {
+                Play::Control(c, n, v) => held.turn(c, Follows::Control(n), v),
+                Play::Bend(c, v) => held.turn(c, Follows::Bend, (v + 1.0) / 2.0),
+                _ => unreachable!("only controls"),
+            }
+            all.push(gives(&held));
+        }
+        all
+    }
+
+    #[test]
+    fn a_knob_keeps_the_value_it_was_given_until_it_is_moved_and_fits_the_range() {
+        let to = |v: f32| Play::Control(0, 74, v);
+        assert_eq!(
+            turned("k1=74:200..800~440", &[to(0.0), to(0.5), to(1.0)]),
+            [440.0, 200.0, 500.0, 800.0]
+        );
+        // By ratio, half way between 100 and 10000 is 1000.
+        assert_eq!(turned("k1=74:100..10000x", &[to(0.5)]), [100.0, 1000.0]);
+        // Another channel's controller is another control.
+        assert_eq!(
+            turned("k1=74@2", &[to(1.0), Play::Control(1, 74, 1.0)]),
+            [0.0, 0.0, 1.0]
+        );
+        // A motor fader that sends pitch bend.
+        assert_eq!(
+            turned(
+                "f1=bend@1:0..10",
+                &[Play::Bend(0, 1.0), Play::Bend(1, -1.0)]
+            ),
+            [0.0, 10.0, 10.0]
+        );
+    }
+
+    #[test]
+    fn an_endless_knob_turns_on_from_where_the_value_is() {
+        let raw = |n: u8| Play::Control(0, 16, n as f32 / 127.0);
+        for (steps, up, down) in [("r1", 1, 127), ("r2", 65, 63), ("r3", 1, 65)] {
+            assert_eq!(
+                turned(
+                    &format!("k1=16{steps}:0..127~64"),
+                    &[raw(up), raw(up), raw(down)]
+                ),
+                [64.0, 65.0, 66.0, 65.0],
+                "{steps}"
+            );
+        }
+        // It stops at its ends, and turns back from there at once.
+        assert_eq!(
+            turned("k1=16r1:0..127", &[raw(127), raw(1)]),
+            [0.0, 0.0, 1.0]
+        );
+    }
+
+    #[test]
+    fn a_map_that_changes_leaves_the_other_knobs_where_they_stand() {
+        let mut held = Held::default();
+        held.read_map(b"k1=74:0..10");
+        held.turn(0, Follows::Control(74), 0.5);
+        held.read_map(b"k1=74:0..10 k2=71:0..10~3");
+        let gives = |held: &Held, i: usize| {
+            let (mapped, place) = held.map[i].unwrap();
+            held.gives(&mapped, place)
+        };
+        assert_eq!((gives(&held, 0), gives(&held, 1)), (5.0, 3.0));
     }
 
     /// What a `keys.in` gives for `plays` (each with its row, 0 for none),

@@ -1,0 +1,31 @@
+# MIDI devices
+
+Plug a device in and play. Nothing is chosen, mapped or confirmed.
+
+- **It arrives by itself.** One the library knows is on the canvas as it is plugged in. Any other, and one that was there before the app opened, arrives at the first touch, and the note that brought it sounds. It takes the seat of the computer's keys when they are all that plays (the keys still play it), else it gets a card beside an instrument nothing plays yet. Arriving is one edit: one undo sends it away, until it is plugged in anew.
+- **It turns something at once.** Its first fader takes the instrument's loudness and its knobs the other dials, each at the value the dial has. Nothing sounds different until a hand moves one.
+- **The card is the device.** Every control is where it is on the real one, lights as it is moved, and is where its cable starts.
+- **Hold a dial, move a control.** That control turns that dial from now on. The dial then moves with the hand on the device, and turning it on screen turns the same thing. This works for every dial of an input (`PortDial.tsx`).
+- **A device nobody knows is learned by playing it** (`src/midi/learn.ts`): a knob goes through values, a button jumps from end to end, an endless knob repeats a small step. What was learned is kept on this computer, and a knob that was found takes a dial still free, as a known one does.
+- **The AI draws it meanwhile.** Once a hand has touched such a device and there is an account to ask (`src/ai/unknownDevices.ts`), the device's name and what was learned of it go to that account, once per device, and the card becomes the whole device. Nothing waits for it and nothing asks for an account. It is a guess: a control it drew is faint until it is touched, no dial is given to it before that, and what it sends is always as it was heard. An agent draws one better, or joins its controls, with the tool `devices` ([agent-tools.md](agent-tools.md)).
+- **A game controller is a device too** (`src/midi/gamepads.ts`). Its buttons play one scale, a stick bends, and the other stick and the triggers join any dial that is held. They take no dial by themselves: a stick let go would pull it to its middle. The page asks it every 4 ms, on the desktop as well. One with a layout of its own is learned by playing it.
+
+In a browser nothing sounds before the first click or key on the page: a note from a device or a controller does not count as one.
+
+## Where things are
+
+| What | Where |
+|---|---|
+| The library, and what a port's name says | `src/midi/library.json`, `src/midi/devices.ts` |
+| Controls to outputs, and the map | `src/midi/controls.ts` |
+| The edits to the patch (pure) | `src/core/deviceEdits.ts` |
+| Devices coming, going and heard | `src/core/coreDevices.ts` |
+| Having an unknown one drawn, and the agent's tool | `src/ai/unknownDevices.ts`, `src/ai/ask/devices.ts` |
+| The card | `src/components/Nodes/DeviceFace.tsx` |
+| The map as the engine reads it | [`midi.in`](../core/oj/host/midi.in/README.md) |
+
+The range of what a control turns is written into the `map` of its `midi.in` as the cable lands (`k1=74:20..20000x~1000`), so nothing stands between a knob and a cutoff.
+
+## Add a device to the library
+
+The library is made by `bun scripts/build-device-library.ts <folder>` from a checkout of [Open Audiovisual](https://github.com/frank890417/open-audiovisual). Add the device there and run it again; do not edit `library.json` by hand. Its licences travel with the app in `public/licenses/device-library.txt`.

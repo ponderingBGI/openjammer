@@ -141,8 +141,7 @@ function App() {
   const [showSettings, setShowSettings] = useState(false);
   // The core's banner comes with its lazy chunk (`core/coreMode.ts`); `null` until it has loaded.
   const CoreStatusHost = coreParts()?.CoreStatusHost;
-  // On the core the engine opens the MIDI devices and keeps the samples: its own browser and library.
-  const CoreMIDIHost = coreParts()?.CoreMIDIHost;
+  // On the core the engine keeps the samples: its own library.
   const CoreLibraryHost = coreParts()?.CoreLibraryHost;
   const [toastTheme, setToastTheme] = useState<'light' | 'dark'>(() =>
     getSavedThemeId() === 'dark' ? 'dark' : 'light',
@@ -312,8 +311,6 @@ function App() {
       {/* The engine connection and its refusals, on screen. */}
       {CoreStatusHost && <CoreStatusHost />}
 
-      {/* The MIDI devices the engine opens, and their browser. */}
-      {CoreMIDIHost && <CoreMIDIHost />}
       {CoreLibraryHost && <CoreLibraryHost />}
 
       {/* The one hover bubble every control's hint shows in. */}

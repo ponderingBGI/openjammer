@@ -6,9 +6,10 @@
 //! - an op (`node`, `del`, `wire`, `unwire`, `set`, `unset`). The answer is
 //!   the ops that undo it, one `undo <op>` line each, then `ok`; or the
 //!   reasons it was refused, one `why <reason>` line each, then `refused`.
-//! - `watch <node.port>` and `unwatch <node.port>` for an output that carries
-//!   a value. The engine then says `value <node.port> <value>` whenever it
-//!   changes, at most [`WATCH_RATE`] times a second.
+//! - `watch <node.port>` and `unwatch <node.port>` for an output. The engine
+//!   then says `value <node.port> <value>` whenever it changes, at most
+//!   [`WATCH_RATE`] times a second: what a value is, the wave of a stream,
+//!   or how many events there were and which notes are held.
 //! - `patch`: the patch as `is <op>` lines. `kinds`: one `kind <json>` line
 //!   per kind. `check`: whether the patch on disk and its kinds are in use.
 //! - `sync`: the engine keeps a merge log from now on and answers every
@@ -933,6 +934,8 @@ struct Client {
     /// Whether its last edit (an op, `group`, `ungroup` or `inside`) was
     /// refused: `make <node> if-ok` right behind it then makes nothing.
     edit_refused: bool,
+    /// Whether it is told what every MIDI device sends (`hear on`).
+    hears: bool,
     /// Its requests that wait for it to read what it was told (see
     /// [`BEHIND`]), each with the moment it arrived.
     asked: std::collections::VecDeque<(String, Instant)>,
@@ -997,10 +1000,6 @@ struct Service {
     editing: HashMap<(String, crate::plugins::Param), Editing>,
     /// Plugin nodes whose next touched control with no port gets one.
     learning: std::collections::HashSet<String>,
-    /// Outputs of `midi.in` nodes (node and output) that the next
-    /// controller moved or key pressed on them is bound to, in its `map`.
-    /// And the client that asked: a page that leaves takes its waits along.
-    binding: Vec<(String, String, u64)>,
     /// Where a thread of the service gives back what it did: a scan.
     said: Sender<Said>,
     /// Whether a scan for plugins is running.
@@ -1534,7 +1533,6 @@ pub fn serve(
         shown: HashMap::new(),
         editing: HashMap::new(),
         learning: Default::default(),
-        binding: Vec::new(),
         said: tx,
         scanning: false,
         kinds_read: None,
@@ -3303,31 +3301,21 @@ impl Service {
         (self.heard(at) + ahead as f64).round() as u64
     }
 
-    /// Start looking for MIDI devices once the patch has a `midi.in` node.
+    /// Open the MIDI devices once the patch has a `midi.in` node.
     fn want_midi(&mut self) {
         let program = self.player.engine().program();
-        if !program.kinds.iter().any(|k| k == "midi.in") {
-            return;
-        }
-        match &self.midi {
-            Some(midi) => midi.open(),
-            None => self.midi = Some(Midi::start(self.midi_backend(), true)),
+        if program.kinds.iter().any(|k| k == "midi.in") {
+            self.open_midi();
         }
     }
 
-    /// Start looking for MIDI inputs, for a client that asks for them
-    /// (`notes`) before the patch has a `midi.in`: they are listed, and
-    /// none is opened until a `midi.in` wants them.
-    fn list_midi(&mut self) {
+    /// Open the MIDI devices, those here now and those plugged in later:
+    /// the system's, or a test's.
+    fn open_midi(&mut self) {
         if self.midi.is_none() {
-            self.midi = Some(Midi::start(self.midi_backend(), false));
+            let make = self.midi_maker.clone();
+            self.midi = Some(Midi::start(make.unwrap_or_else(|| Arc::new(midi::system))));
         }
-    }
-
-    /// The backend MIDI inputs come from: the system's, or a test's.
-    fn midi_backend(&self) -> midi::Maker {
-        let make = self.midi_maker.clone();
-        make.unwrap_or_else(|| Arc::new(midi::system))
     }
 
     /// Take in what the MIDI devices played and what changed among them.
@@ -3353,6 +3341,12 @@ impl Service {
             return;
         }
         let listed = midi.listed.clone();
+        let hears = self.clients.values().any(|c| c.hears);
+        let names = if hears {
+            midi.names.clone()
+        } else {
+            Default::default()
+        };
         let mut lines = Vec::new();
         let lost: Vec<(u16, String)> = lost
             .into_iter()
@@ -3360,12 +3354,13 @@ impl Service {
             .collect();
         for change in seen {
             match change {
-                Seen::Opened(device, name) => {
+                Seen::Opened(device, name, here) => {
                     let n = listed
                         .iter()
                         .position(|d| *d == device)
                         .map_or(0, |n| n + 1);
-                    lines.push(format!("midi opened {n} {}", Const::Text(name)));
+                    let how = if here { "here" } else { "opened" };
+                    lines.push(format!("midi {how} {n} {}", Const::Text(name)));
                 }
                 Seen::Closed(device, name) => {
                     // A device pulled out with keys down lets them go.
@@ -3374,23 +3369,19 @@ impl Service {
                     notes.let_go(now, To::Device(device), Play::Release, true);
                     lines.push(format!("midi closed {}", Const::Text(name)));
                 }
-                Seen::Plugged(n, name) => {
-                    lines.push(format!("midi plugged {n} {}", Const::Text(name)));
-                }
-                Seen::Unplugged(name) => {
-                    lines.push(format!("midi unplugged {}", Const::Text(name)));
-                }
                 Seen::Problem(problem) => lines.push(format!("problem {problem}")),
             }
         }
-        let mut caught = Vec::new();
+        let mut heard = Vec::new();
         for (at, message) in taken.drain(..) {
             let bytes = &message.bytes[..message.len as usize];
             let Some(play) = Play::from_midi(bytes) else {
                 continue;
             };
-            if !self.binding.is_empty() {
-                caught.push((message.device, play));
+            if hears {
+                let name = Const::Text(names.get(&message.device).cloned().unwrap_or_default());
+                let hex: Vec<String> = bytes.iter().map(|b| format!("{b:02x}")).collect();
+                heard.push(format!("heard {name} {}", hex.join(" ")));
             }
             let frame = self.due(at);
             if self
@@ -3409,8 +3400,17 @@ impl Service {
             }
         }
         self.taken = taken;
-        for (device, play) in caught {
-            self.catch_binding(None, Some(device), play);
+        if !heard.is_empty() {
+            let hearing: Vec<u64> = (self.clients.iter())
+                .filter(|(_, c)| c.hears)
+                .map(|(id, _)| *id)
+                .collect();
+            for (client, line) in hearing
+                .iter()
+                .flat_map(|c| heard.iter().map(move |l| (c, l)))
+            {
+                self.tell(*client, line);
+            }
         }
         for (device, name) in lost {
             // Its ring was full and messages were lost, a note-off maybe:
@@ -3476,9 +3476,6 @@ impl Service {
         inbox
             .put_row(frame, to, play, row, arrived)
             .map_err(|e| vec![e])?;
-        if !self.binding.is_empty() {
-            self.catch_binding(Some(&node), None, play);
-        }
         // A page that is closed with a key down lets it go. Another client,
         // such as `oj tell`, may leave and have its note sound on.
         if let Some(found) = self.clients.get_mut(&client).filter(|c| c.page) {
@@ -3517,230 +3514,6 @@ impl Service {
             }
         }
         Ok(Vec::new())
-    }
-
-    /// Where a node of the patch that runs is written: the kind made of a
-    /// patch that holds it (none at the top), that patch, and its name
-    /// there. A node inside a group is `g/m`, as the engine names the nodes
-    /// it runs: `m` in the patch inside the kind of `g`, however deep.
-    fn written<'a>(&'a self, node: &'a str) -> Option<(Option<&'a str>, &'a Patch, &'a str)> {
-        crate::group::written(&self.patch, &self.specs, node)
-    }
-
-    /// The constant a node's input has where the node is written, for a
-    /// node inside a group too.
-    fn written_constant(&self, node: &str, port: &str) -> Option<Const> {
-        let (_, patch, local) = self.written(node)?;
-        let found = patch.node(local)?;
-        found
-            .sets
-            .iter()
-            .find(|(p, _)| p == port)
-            .map(|(_, v)| v.clone())
-    }
-
-    /// What a node's input takes its value from when it is not its
-    /// constant: a wire, or a port of the group it is inside that leads to
-    /// it. `None` when it is its constant.
-    fn fed(&self, node: &str, port: &str) -> Option<&'static str> {
-        let (kind, patch, local) = self.written(node)?;
-        let to = |p: &oj_core::PortRef| p.node == local && p.port == port;
-        if patch.wires.iter().any(|w| to(&w.to)) {
-            return Some("a wire");
-        }
-        let spec = kind.and_then(|kind| self.specs.get(kind))?;
-        let led = spec.ins.iter().any(|p| p.inner.iter().any(to));
-        led.then_some("a port of its group")
-    }
-
-    /// Why a `midi.in` node cannot be bound into now, if it cannot: its map
-    /// is not the constant a binding writes, or its channel is not the
-    /// constant a binding reads to know what the node hears.
-    fn unbindable(&self, node: &str) -> Result<(), Vec<String>> {
-        if let Some(how) = self.fed(node, "map") {
-            let what = match how {
-                "a wire" => format!("unwire {node}.map"),
-                _ => "set its map inside the group".to_string(),
-            };
-            return Err(vec![format!(
-                "the map of '{node}' comes through {how}: {what} to bind its controls"
-            )]);
-        }
-        if let Some(how) = self.fed(node, "channel") {
-            return Err(vec![format!(
-                "the channel of '{node}' comes through {how}: give {node}.channel a number to bind its controls"
-            )]);
-        }
-        Ok(())
-    }
-
-    /// A `bind` request: the next controller moved or key pressed on a
-    /// `midi.in` node is written into its `map` for one of the outputs the
-    /// map gives (`bind keys.k3`), or that wait is taken back (`off`). A
-    /// node inside a group (`g/keys.k3`) has its map written inside the
-    /// group's kind, as `inside` writes it.
-    fn bind(&mut self, client: u64, port: &str, on: bool) -> Result<Vec<String>, Vec<String>> {
-        let (node, output) = port
-            .rsplit_once('.')
-            .ok_or_else(|| vec![format!("expected <node>.<output>, found '{port}'")])?;
-        let kind = self
-            .written(node)
-            .and_then(|(_, patch, local)| patch.node(local))
-            .map(|found| found.kind.as_str());
-        match kind {
-            Some("midi.in") => {}
-            Some(kind) => {
-                return Err(vec![format!(
-                    "node '{node}' is of the kind '{kind}': controllers are bound on a midi.in"
-                )])
-            }
-            None => return Err(vec![format!("there is no node '{node}'")]),
-        }
-        if !crate::notes::MAPPED.contains(&output) {
-            let outputs = crate::notes::MAPPED.join(", ");
-            return Err(vec![format!(
-                "'{output}' is no output a map gives: {outputs}"
-            )]);
-        }
-        if on {
-            self.unbindable(node)?;
-            // Inside a group the map is written in its kind: one that this
-            // project may change, as `inside` asks.
-            if let Some((Some(kind), ..)) = self.written(node) {
-                let kind = kind.to_string();
-                crate::trust::may_change_kinds()?;
-                self.own_kind(&kind)?;
-            }
-            // A node waits for one control at a time: the last asked counts,
-            // and every client stops showing the one it replaces. The same
-            // output asked by another client is that client's wait no more:
-            // it alone hears so, and stops showing (and taking back) a wait
-            // it does not own.
-            let waited = self.binding.iter().position(|(n, ..)| n == node);
-            match waited.map(|at| self.binding.remove(at)) {
-                Some((node, was, _)) if was != output => {
-                    self.tell_all(&format!("unbound {node}.{was}"));
-                }
-                Some((node, was, from)) if from != client => {
-                    self.tell(from, &format!("unbound {node}.{was}"));
-                }
-                _ => {}
-            }
-            self.binding
-                .push((node.to_string(), output.to_string(), client));
-            return Ok(vec![format!("binding {port}")]);
-        }
-        // Only that output's wait is taken back: a later ask for another
-        // output of the node has replaced it already. A wait another client
-        // asked for and still holds is its own to take back; one whose asker
-        // left (`oj tell`) anyone may.
-        let waited = self.binding.iter().position(|(n, o, from)| {
-            n == node && o == output && (*from == client || !self.clients.contains_key(from))
-        });
-        let waited = waited.map(|at| self.binding.remove(at));
-        // Every client stops showing it waiting; nobody hears anything when
-        // it was not.
-        if let Some((node, output, _)) = waited {
-            self.tell_all(&format!("unbound {node}.{output}"));
-        }
-        Ok(vec![format!("binding {port} off")])
-    }
-
-    /// Whether a `midi.in` node hears a message of `device` on channel `c`,
-    /// by its `name`, `device` and `channel` as the patch has them.
-    fn hears(&self, node: &str, device: u16, c: Option<u8>) -> bool {
-        let number = |port: &str| match self.written_constant(node, port) {
-            Some(Const::Number(n)) => n.round() as usize,
-            _ => 0,
-        };
-        if !self.hears_channel(node, c) {
-            return false;
-        }
-        let notes = &self.player.sandbox.notes;
-        match self.written_constant(node, "name") {
-            Some(Const::Text(name)) if !name.trim().is_empty() => {
-                crate::notes::named(&notes.names, name.as_bytes()) == Some(device)
-            }
-            _ => match number("device") {
-                0 => true,
-                n => notes.listed.get(n - 1) == Some(&device),
-            },
-        }
-    }
-
-    /// Whether a `midi.in` node hears channel `c` (0 to 15) by its `channel`
-    /// as the patch has it: 0, or none set, hears every channel.
-    fn hears_channel(&self, node: &str, c: Option<u8>) -> bool {
-        let channel = match self.written_constant(node, "channel") {
-            Some(Const::Number(n)) => n.round() as usize,
-            _ => 0,
-        };
-        !c.is_some_and(|c| channel != 0 && c as usize + 1 != channel)
-    }
-
-    /// A controller moved or a key pressed, on a device or sent to a node:
-    /// a `midi.in` node waiting to bind that hears it has it written into
-    /// its `map`, as an op that is undone like any other, and every client
-    /// hears `bound <node>.<output> <entry> <undo op>`.
-    fn catch_binding(&mut self, to: Option<&str>, device: Option<u16>, play: Play) {
-        // Controllers 120 to 127 are the channel's modes, not a control.
-        let (c, mapped) = match play {
-            Play::Control(c, n, _) if n < 120 => (c, crate::notes::Mapped::Control(n)),
-            Play::On(c, key, _) => (c, crate::notes::Mapped::Key(key)),
-            _ => return,
-        };
-        let found = self
-            .binding
-            .iter()
-            .position(|(node, ..)| match (to, device) {
-                (Some(to), _) => to == node && self.hears_channel(node, Some(c)),
-                (None, Some(device)) => self.hears(node, device, Some(c)),
-                (None, None) => false,
-            });
-        let Some(at) = found else { return };
-        let (node, output, _) = self.binding.remove(at);
-        // The map is read and written in one turn of the patch, after a save
-        // not seen yet is taken in: what that save mapped stays mapped.
-        let made = crate::turn(&self.path)
-            .map_err(|e| vec![format!("{}: {e}", self.path.display())])
-            .and_then(|_turn| {
-                self.catch_up("the control was not bound")?;
-                // A wire made while it waited is not bound into either.
-                self.unbindable(&node)?;
-                let was = match self.written_constant(&node, "map") {
-                    Some(Const::Text(text)) => text,
-                    _ => String::new(),
-                };
-                let map = Const::Text(crate::notes::map_with(&was, &output, mapped));
-                let inside = self.written(&node).and_then(|(kind, _, local)| {
-                    kind.map(|kind| (kind.to_string(), local.to_string()))
-                });
-                match inside {
-                    // Inside a group, in its kind, under the turn held here.
-                    Some((kind, local)) => {
-                        self.inside_with(&kind, &format!("set {local}.map {map}"), true)
-                    }
-                    None => self.ops_in_turn(&[format!("set {node}.map {map}")]),
-                }
-            });
-        match made {
-            Ok(undo) => {
-                let undo = undo
-                    .first()
-                    .and_then(|u| u.strip_prefix("undo "))
-                    .unwrap_or("");
-                let undo = undo.to_string();
-                self.tell_all(&format!("bound {node}.{output} {} {undo}", mapped.word()));
-            }
-            Err(why) => {
-                self.tell_all(&format!(
-                    "problem {node}.{output} could not be bound: {}",
-                    why.join("; ")
-                ));
-                // The wait is over: nobody shows it any more.
-                self.tell_all(&format!("unbound {node}.{output}"));
-            }
-        }
     }
 
     /// A `fire` request: give a trigger to an event input, on the first
@@ -4302,18 +4075,6 @@ impl Service {
             if left.here.is_some() {
                 self.tell_all(&format!("gone {client}"));
             }
-            // A page that leaves no longer shows what it waits to bind, so
-            // the engine stops waiting too, and every client hears it. A
-            // client such as `oj tell` asks and leaves: its wait stays.
-            if left.page {
-                let (gone, kept) = std::mem::take(&mut self.binding)
-                    .into_iter()
-                    .partition(|(.., from)| *from == client);
-                self.binding = kept;
-                for (node, output, _) in gone {
-                    self.tell_all(&format!("unbound {node}.{output}"));
-                }
-            }
         }
     }
 
@@ -4580,6 +4341,7 @@ impl Service {
                         here_budget: HERE_BURST,
                         here_counted: Instant::now(),
                         edit_refused: false,
+                        hears: false,
                     },
                 );
             }
@@ -5782,7 +5544,7 @@ impl Service {
                 self.rate
             )]),
             ["notes"] => {
-                self.list_midi();
+                self.open_midi();
                 let counts = self.player.sandbox.notes.counts();
                 let ms = counts.most_late as f64 * 1000.0 / self.rate as f64;
                 let mut lines = vec![format!(
@@ -5790,18 +5552,20 @@ impl Service {
                     counts.taken, counts.late, counts.waiting
                 )];
                 if let Some(midi) = &self.midi {
-                    let listing = !midi.opens();
                     for (n, device) in midi.listed.iter().enumerate() {
                         let name = midi.names.get(device).cloned();
-                        // Listed only, no input is open: each by its name.
-                        let name = name.or_else(|| {
-                            listing.then(|| midi.listed_names.get(n).cloned()).flatten()
-                        });
                         let name = name.unwrap_or_else(|| "(not open)".into());
                         lines.push(format!("midi {} {}", n + 1, Const::Text(name)));
                     }
                 }
                 Ok(lines)
+            }
+            ["hear", how @ ("on" | "off")] => {
+                if let Some(found) = self.clients.get_mut(&client) {
+                    found.hears = *how == "on";
+                }
+                self.open_midi();
+                Ok(Vec::new())
             }
             ["stop"] => {
                 self.stop = true;
@@ -5994,8 +5758,6 @@ impl Service {
                 self.here(client, rest.trim(), at)
             }
             ["who"] => Ok(self.who(client)),
-            ["bind", port] => self.bind(client, port, true),
-            ["bind", port, "off"] => self.bind(client, port, false),
             ["learn", node] => match self.player.sandbox.plugins.plugin_of(node) {
                 Some(_) => {
                     self.learning.insert(node.to_string());
@@ -6976,16 +6738,6 @@ impl Service {
     /// `inside <kind> ...`. A change of ports is also told as `kinds
     /// changed <kind>`.
     fn inside(&mut self, kind: &str, rest: &str) -> Result<Vec<String>, Vec<String>> {
-        self.inside_with(kind, rest, false)
-    }
-
-    /// [`Service::inside`], with the patch's turn already held when `held`.
-    fn inside_with(
-        &mut self,
-        kind: &str,
-        rest: &str,
-        held: bool,
-    ) -> Result<Vec<String>, Vec<String>> {
         let found = self
             .library
             .kinds
@@ -7022,13 +6774,8 @@ impl Service {
                 .map(|op| format!("undo inside {kind} layout {op}"))
                 .collect());
         }
-        let _turn = match held {
-            true => None,
-            false => Some(
-                crate::turn(&self.path)
-                    .map_err(|e| vec![format!("{}: {e}", self.path.display())])?,
-            ),
-        };
+        let _turn =
+            crate::turn(&self.path).map_err(|e| vec![format!("{}: {e}", self.path.display())])?;
         // The patch inside is a patch file of its own, which `oj op` writes
         // under its turn: held from reading it to replacing it.
         let inner_file = dir.join("patch.oj");
@@ -7638,7 +7385,7 @@ impl Service {
         }
     }
 
-    fn output(&self, port: &str) -> Result<(Slot, String), Vec<String>> {
+    fn output(&self, port: &str) -> Result<Output, Vec<String>> {
         output_slot(
             &self.patch,
             &self.running,
@@ -7677,7 +7424,7 @@ impl Service {
         } else if let Some(preview) = preview {
             Some(preview.bytes.clone())
         } else {
-            let (slot, ty) = self.output(port)?;
+            let Output { slot, ty, .. } = self.output(port)?;
             if ty != "picture" {
                 return Err(vec![format!("{port} has the type '{ty}', not picture")]);
             }
@@ -7722,7 +7469,7 @@ impl Service {
     /// square is 64 MiB, a quarter of a second to hash, which the sound
     /// cannot wait for.
     fn hash_of(&mut self, client: u64, port: &str) -> Result<Option<String>, Vec<String>> {
-        let (slot, ty) = self.output(port)?;
+        let Output { slot, ty, .. } = self.output(port)?;
         let engine = self.player.engine();
         let Some(blob) = engine.blob(slot) else {
             return Err(vec![format!("{port} has the type '{ty}', not bytes")]);
@@ -7754,11 +7501,15 @@ impl Service {
         known.push((blob, hash));
     }
 
-    /// What an output holds now, as it is written in a `value` line.
-    fn read(&self, port: &str) -> Result<String, Vec<String>> {
-        let engine = self.player.engine();
-        let (slot, ty) = self.output(port)?;
+    /// What an output holds or carries now, as it is written in a `value` line.
+    fn read(&mut self, port: &str) -> Result<String, Vec<String>> {
+        let Output { slot, ty, node, at } = self.output(port)?;
         let refuse = |why: String| vec![why];
+        if matches!(slot, Slot::Stream(_) | Slot::Event(_)) {
+            let heard = self.player.listen(node, at, ty == "note");
+            return heard.ok_or_else(|| refuse(format!("{port} is not on the audio clock")));
+        }
+        let engine = self.player.engine();
         Ok(match (slot, ty.as_str()) {
             (slot @ Slot::Value(_), _) => engine.value(slot).unwrap_or(0.0).to_string(),
             (slot @ Slot::Colour(_), _) => {
@@ -7775,11 +7526,7 @@ impl Service {
                     _ => format!("{ty} {} bytes", blob.len()),
                 }
             }
-            (Slot::Stream(_) | Slot::Event(_), _) => {
-                return Err(refuse(format!(
-                "{port} is not a value: put an audio.envelope behind a stream and watch its level"
-            )))
-            }
+            (Slot::Stream(_) | Slot::Event(_), _) => String::new(),
         })
     }
 
@@ -7809,6 +7556,19 @@ impl Service {
     }
 }
 
+/// Where an output lies in a compiled program, its type, and which output
+/// of which node there it is.
+pub struct Output {
+    /// Where it lies.
+    pub slot: Slot,
+    /// The type of its port.
+    pub ty: String,
+    /// The node in the program.
+    pub node: u32,
+    /// Which of the node's outputs it is.
+    pub at: usize,
+}
+
 /// Where the output `<node>.<port>` of a patch lies in its compiled program,
 /// and its type. An output of a kind made of a patch is the output inside
 /// that it comes from, however deep that is.
@@ -7817,24 +7577,14 @@ pub fn output_slot(
     kinds: &Kinds,
     program: &oj_core::Program,
     port: &str,
-) -> Result<(Slot, String), Vec<String>> {
+) -> Result<Output, Vec<String>> {
     let refuse = |why: String| vec![why];
-    let (node, name) = port
-        .rsplit_once('.')
-        .ok_or_else(|| refuse(format!("expected <node>.<port>, found '{port}'")))?;
-    let (mut inner, mut name) = (node.to_string(), name.to_string());
-    let mut kind = patch.node(node).map(|n| n.kind.clone());
-    while let Some(spec) = kind.as_deref().and_then(|kind| kinds.get(kind)) {
-        let Some(body) = &spec.patch else { break };
-        let leads = spec.outs.iter().find(|p| p.name == name);
-        let Some(from) = leads.and_then(|p| p.inner.first()) else {
-            break;
-        };
-        kind = body.node(&from.node).map(|n| n.kind.clone());
-        inner = format!("{inner}/{}", from.node);
-        name = from.port.clone();
-    }
-    let (node, name) = (inner.as_str(), name.as_str());
+    let (node, name) = match program.leads.get(port) {
+        Some(inside) => (inside.node.as_str(), inside.port.as_str()),
+        None => port
+            .rsplit_once('.')
+            .ok_or_else(|| refuse(format!("expected <node>.<port>, found '{port}'")))?,
+    };
     let step = program
         .all_steps()
         .find(|step| program.nodes[step.node as usize] == node)
@@ -7860,7 +7610,12 @@ pub fn output_slot(
             names.join(", ")
         ))
     })?;
-    Ok((step.outs[at], outs[at].ty.clone()))
+    Ok(Output {
+        slot: step.outs[at],
+        ty: outs[at].ty.clone(),
+        node: step.node,
+        at,
+    })
 }
 
 /// The song's text as the engine knows it, for a render to take, without
