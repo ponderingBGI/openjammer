@@ -15,6 +15,7 @@ import type { GraphNode, NodeType } from '../../engine/types';
 import { useGraphStore } from '../../store/graphStore';
 import { useIsAgentPending } from '../../store/askStore';
 import { NodeShell, PortRow, SegmentedControl } from '@openjammer/oj-ui';
+import { CardTitle } from './CardTitle';
 import { NodeFeedback } from './NodeFeedback';
 import { useNodeRefusal } from './nodeControls';
 import './MathNode.css';
@@ -101,7 +102,7 @@ export function MathNode({
         <NodeShell
             className={`schematic-node math-node ${node.type}${isRefusing ? ' deletion-attempted' : ''}${isHoveredWithConnections ? ' hover-connecting' : ''}`}
             style={style}
-            title={isAdd ? 'Add' : 'Subtract'}
+            title={<CardTitle nodeId={node.id} name={(node.named && node.name) || (isAdd ? 'Add' : 'Subtract')} />}
             selected={!!isSelected}
             dragging={!!isDragging}
             agentPending={isAgentPending}

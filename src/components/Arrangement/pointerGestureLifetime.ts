@@ -1,3 +1,5 @@
+import type { scrollAtEdge } from './edgeScroll';
+
 type GestureSurface = 'arrangement' | 'pianoroll';
 
 interface PointerGestureLifetime {
@@ -21,14 +23,25 @@ export function abortOwnedPointerGestures(surface: GestureSurface = 'arrangement
     for (const abort of [...(ownedPointerGestureAborts.get(surface) ?? [])]) abort();
 }
 
-export function ownPointerGesture(pointerId: number, handlers: PointerGestureLifetime, surface: GestureSurface = 'arrangement'): () => void {
+/**
+ * The window's pointer is this drag's until it is let go, or Escape takes it
+ * back. With an `edge` the timeline goes along while the hand holds on there.
+ */
+export function ownPointerGesture(pointerId: number, handlers: PointerGestureLifetime, surface: GestureSurface = 'arrangement', edge?: ReturnType<typeof scrollAtEdge>): () => void {
     let live = true;
+    let hand: PointerEvent | null = null;
+    const paper = edge?.(() => { if (live && hand) handlers.move?.(hand); });
     const finish = (kind: 'commit' | 'abort', event?: PointerEvent) => {
         if (!live) return;
         if (kind === 'commit' && event) handlers.commit(event);
         else handlers.abort(event);
     };
-    const move = (event: PointerEvent) => { if (live && event.pointerId === pointerId) handlers.move?.(event); };
+    const move = (event: PointerEvent) => {
+        if (!live || event.pointerId !== pointerId) return;
+        hand = event;
+        handlers.move?.(event);
+        if (live) paper?.hold(event);
+    };
     const commit = (event: PointerEvent) => { if (event.pointerId === pointerId) finish('commit', event); };
     const abort = (event: PointerEvent) => { if (event.pointerId === pointerId) finish('abort', event); };
     const blur = () => finish('abort');
@@ -48,6 +61,7 @@ export function ownPointerGesture(pointerId: number, handlers: PointerGestureLif
     return () => {
         if (!live) return;
         live = false;
+        paper?.stop();
         const aborts = ownedPointerGestureAborts.get(surface);
         aborts?.delete(abortOwned);
         if (aborts?.size === 0) ownedPointerGestureAborts.delete(surface);
@@ -62,11 +76,16 @@ export function ownPointerGesture(pointerId: number, handlers: PointerGestureLif
 export const POINTER_DRAG_THRESHOLD_PX = 4;
 const COPY_DRAG_X_THRESHOLD_PX = 12;
 const COARSE_POINTER_THRESHOLD_SCALE = 1.75;
-type GestureAxis = 'horizontal' | 'vertical';
+export type GestureAxis = 'horizontal' | 'vertical';
 
 export function gestureThreshold(pointerType: string, copy: boolean) {
     const scale = pointerType === 'touch' || pointerType === 'pen' ? COARSE_POINTER_THRESHOLD_SCALE : 1;
     return { x: (copy ? COPY_DRAG_X_THRESHOLD_PX : POINTER_DRAG_THRESHOLD_PX) * scale, y: POINTER_DRAG_THRESHOLD_PX * scale };
+}
+
+/** How far from its edges a clip is trimmed, and no longer moved: always less than half of it. */
+export function clipEdgeZone(width: number, pointerType = 'mouse'): number {
+    return Math.min(pointerType === 'touch' ? 18 : 10, width / 4);
 }
 
 export function thresholdAxis(dx: number, dy: number, pointerType: string, copy: boolean): GestureAxis | null {

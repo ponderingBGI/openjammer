@@ -1,0 +1,165 @@
+/**
+ * A standard MIDI file, read into the parts a song takes: the notes of each
+ * instrument, what the file calls it and what General MIDI says it is. The
+ * file's first tempo and meter come with it.
+ *
+ * What the song has no place for is heard as well as notes can say it: a note
+ * the pedal holds is as long as it sounded. Bends, other controllers and
+ * later tempos are left out. A file cut short gives what is there.
+ */
+
+import type { ArrangementNote } from './types';
+
+export interface MidiPart {
+    /** What the file calls it, or nothing. */
+    name?: string;
+    /** The General MIDI program, 0 to 127. */
+    program: number;
+    /** On the tenth channel, where the keys are drums. */
+    drums: boolean;
+    notes: ArrangementNote[];
+}
+
+export interface MidiFile {
+    parts: MidiPart[];
+    tempoBpm?: number;
+    timeSignature?: [number, number];
+}
+
+const DRUM_CHANNEL = 9;
+const PEDAL = 64;
+
+/** Text of the file: UTF-8 as today's programs write it, or else the Latin letters of older ones. */
+function text(bytes: Uint8Array): string {
+    let read: string;
+    try {
+        read = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+    } catch {
+        read = new TextDecoder('latin1').decode(bytes);
+    }
+    return read.replace(/\p{Cc}+/gu, ' ').trim();
+}
+
+/** The bytes of one chunk, taken from the front. Past the end each reads as 0, and `more` is false. */
+class Reader {
+    at = 0;
+    private readonly bytes: Uint8Array;
+    constructor(bytes: Uint8Array) { this.bytes = bytes; }
+    get more(): boolean { return this.at < this.bytes.length; }
+    byte(): number { return this.bytes[this.at++] ?? 0; }
+    /** A number of `count` bytes, the largest first. */
+    whole(count: number): number {
+        let value = 0;
+        for (let n = 0; n < count; n++) value = value * 256 + this.byte();
+        return value;
+    }
+    /** A length or a wait: seven bits a byte, four bytes at most. */
+    varied(): number {
+        let value = 0;
+        for (let n = 0; n < 4; n++) {
+            const byte = this.byte();
+            value = value * 128 + (byte & 127);
+            if (byte < 128) break;
+        }
+        return value;
+    }
+    take(length: number): Uint8Array {
+        const part = this.bytes.subarray(this.at, this.at + length);
+        this.at += length;
+        return part;
+    }
+}
+
+/** One channel of one track as it is read. */
+interface Channel {
+    part: MidiPart;
+    /** The notes that sound, by key: where each is in the part, and whether only the pedal holds it. */
+    sounding: Map<number, { note: ArrangementNote; let: boolean }>;
+    pedal: boolean;
+}
+
+/** Read a MIDI file into notes of `ppq` ticks a beat. Throws, in words for the player, when it is none. */
+export function readMidiFile(file: Uint8Array, ppq = 960): MidiFile {
+    // A .rmi is the same file in a wrapping of its own.
+    const start = [...file.subarray(0, 64).keys()].find((at) => String.fromCharCode(...file.subarray(at, at + 4)) === 'MThd');
+    if (start === undefined) throw new Error('it is not a MIDI file');
+    const chunks = new Reader(file.subarray(start + 4));
+    const head = new Reader(chunks.take(chunks.whole(4)));
+    head.whole(4); // Its format and how many tracks: the tracks themselves say both.
+    const division = head.whole(2);
+    // Film time counts frames of a second: at 120 beats a minute, two beats.
+    const perBeat = division & 0x8000 ? ((256 - (division >> 8)) * (division & 255)) / 2 : division;
+    if (!perBeat) throw new Error('it does not say how long a beat is');
+
+    const parts: MidiPart[] = [];
+    let tempoBpm: number | undefined;
+    let timeSignature: [number, number] | undefined;
+
+    while (chunks.more) {
+        const kind = String.fromCharCode(...chunks.take(4));
+        const track = new Reader(chunks.take(chunks.whole(4)));
+        if (kind !== 'MTrk') continue;
+        const channels = new Map<number, Channel>();
+        let called: string | undefined;
+        let ticks = 0;
+        let status = 0;
+        const now = () => Math.round((ticks * ppq) / perBeat);
+        const channelOf = (number: number): Channel => {
+            let channel = channels.get(number);
+            if (!channel) channels.set(number, channel = { part: { program: 0, drums: number === DRUM_CHANNEL, notes: [] }, sounding: new Map(), pedal: false });
+            return channel;
+        };
+        const end = (channel: Channel, pitch: number) => {
+            const held = channel.sounding.get(pitch);
+            if (held) held.note.durTick = Math.max(1, now() - held.note.tick);
+            channel.sounding.delete(pitch);
+        };
+        while (track.more) {
+            ticks += track.varied();
+            const first = track.byte();
+            if (first === 0xff) {
+                const what = track.byte();
+                const said = track.take(track.varied());
+                if (what === 0x2f) break;
+                if (what === 0x03) called ??= text(said) || undefined;
+                else if (what === 0x51 && said.length >= 3) tempoBpm ??= Math.round(6e9 / Math.max(1, new Reader(said).whole(3))) / 100;
+                else if (what === 0x58 && said.length >= 2) timeSignature ??= [said[0]! || 4, 2 ** Math.min(5, said[1]!)];
+                continue;
+            }
+            if (first >= 0xf0) {
+                track.take(track.varied());
+                continue;
+            }
+            // A status said once stands for what follows it.
+            if (first >= 0x80) status = first;
+            else track.at--;
+            if (!status) break;
+            const one = track.byte();
+            const two = status >= 0xc0 && status < 0xe0 ? 0 : track.byte();
+            const channel = channelOf(status & 15);
+            const does = status & 0xf0;
+            if (does === 0x90 && two) {
+                // A key sounds once at a time.
+                end(channel, one);
+                const note = { tick: now(), durTick: 1, pitch: one, vel: two };
+                channel.part.notes.push(note);
+                channel.sounding.set(one, { note, let: false });
+            } else if (does === 0x80 || does === 0x90) {
+                const held = channel.sounding.get(one);
+                if (held && channel.pedal && !channel.part.drums) held.let = true;
+                else end(channel, one);
+            } else if (does === 0xb0 && one === PEDAL) {
+                channel.pedal = two >= 64;
+                if (!channel.pedal) for (const [pitch, held] of [...channel.sounding]) if (held.let) end(channel, pitch);
+            } else if (does === 0xc0 && !channel.part.notes.length) channel.part.program = one;
+        }
+        // What nothing ended goes to where the track does.
+        for (const channel of channels.values()) for (const pitch of [...channel.sounding.keys()]) end(channel, pitch);
+        const played = [...channels].sort(([a], [b]) => a - b).map(([, { part }]) => part).filter((part) => part.notes.length);
+        // With several instruments in one track its name is the song's, not theirs.
+        if (played.length === 1 && called) played[0]!.name = called;
+        parts.push(...played);
+    }
+    if (!parts.length) throw new Error('there are no notes in it');
+    return { parts, ...(tempoBpm ? { tempoBpm } : {}), ...(timeSignature ? { timeSignature } : {}) };
+}

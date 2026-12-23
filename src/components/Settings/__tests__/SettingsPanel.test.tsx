@@ -51,6 +51,35 @@ describe('SettingsPanel theme picker', () => {
     });
 });
 
+describe('the theme nobody chose', () => {
+    afterEach(() => {
+        vi.unstubAllGlobals();
+        localStorage.clear();
+    });
+
+    it('is the computer\'s, and stays with it until one is chosen', () => {
+        const computer = { matches: true, turned: () => {}, addEventListener: (_: string, run: () => void) => { computer.turned = run; } };
+        vi.stubGlobal('matchMedia', () => computer);
+        localStorage.clear();
+        const said = vi.fn();
+        window.addEventListener('openjammer:theme-change', said);
+        tokens.followComputerTheme();
+        expect(tokens.getSavedThemeId()).toBe('dark');
+
+        computer.matches = false;
+        computer.turned();
+        expect(tokens.getSavedThemeId()).toBe('light');
+        expect(said).toHaveBeenCalledTimes(1);
+
+        tokens.saveThemeId('dark');
+        said.mockClear();
+        computer.turned();
+        expect(tokens.getSavedThemeId()).toBe('dark');
+        expect(said).not.toHaveBeenCalled();
+        window.removeEventListener('openjammer:theme-change', said);
+    });
+});
+
 /**
  * The S4 gate flagged the Settings Escape contract as UNVERIFIED. It is pinned
  * here: the panel is an oj-ui Modal, which owns Escape, the Tab focus trap,

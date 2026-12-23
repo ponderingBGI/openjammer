@@ -95,6 +95,23 @@ describe.skipIf(SKIP)('the graph store on a served patch', () => {
         expect(store().connectionsByNode.get('lp')!.size).toBe(3);
     });
 
+    it('puts a deleted node back where it was seen, in a patch with no places written yet', async () => {
+        const seen = () => Object.fromEntries([...store().nodes].map(([id, node]) => [id, node.position]));
+        const before = seen();
+        expect(layout().nodes.size).toBe(0);
+        store().removeNode('lp');
+        await settle();
+        // The others are written where they stand: the page lays out by the wires, and two of those went too.
+        expect([...layout().nodes.keys()].sort()).toEqual(['lfo', 'osc', 'out', 'sweep']);
+        const { lp: _gone, ...others } = before;
+        expect(seen()).toEqual(others);
+        useHistoryStore.getState().undo();
+        await settle();
+        expect(seen()).toEqual(before);
+        expect(patch().wires.get('out.audio')).toBe('lp.audio');
+        useHistoryStore.getState().clear();
+    });
+
     it('adds a node, connects it and sets a value, each written to the patch file', async () => {
         const id = await binding.addKind('audio.filter', { x: 600, y: 80 });
         expect(id).toBe('filter');
@@ -265,7 +282,7 @@ describe.skipIf(SKIP)('the graph store on a served patch', () => {
     it('offers every kind the engine has by its name, and picking one adds and chooses it', async () => {
         const add = getCommand(kindActionId('ctl.lfo'))!;
         expect(add).toMatchObject({ title: 'Add LFO', group: 'Control' });
-        add.run({ point: { x: 9000, y: 700 } } as ActionCtx);
+        add.run({ point: { x: 9000, y: 700 }, selectedIds: [] as string[] } as unknown as ActionCtx);
         await until('the lfo that was picked', () => (store().nodes.has('lfo2') ? true : undefined), 5000);
         await settle();
         expect(patch().nodes.get('lfo2')!.kind).toBe('ctl.lfo');

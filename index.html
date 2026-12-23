@@ -90,7 +90,7 @@
 
     </style>
     <script>
-      try{if(localStorage['openjammer-theme']==='dark'){let s=document.documentElement.style;s.setProperty('--oj-boot-paper','#161510');s.setProperty('--oj-boot-panel','#242219');s.setProperty('--oj-boot-ink','#F1EFE8');s.setProperty('--oj-boot-muted','#ABA89C');s.setProperty('--oj-boot-node','#201F19');s.setProperty('--oj-boot-line','#33312A');s.setProperty('--bg-canvas','#161510')}}catch{}
+      try{if((localStorage['openjammer-theme']??(matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light'))==='dark'){let s=document.documentElement.style;s.setProperty('--oj-boot-paper','#161510');s.setProperty('--oj-boot-panel','#242219');s.setProperty('--oj-boot-ink','#F1EFE8');s.setProperty('--oj-boot-muted','#ABA89C');s.setProperty('--oj-boot-node','#201F19');s.setProperty('--oj-boot-line','#33312A');s.setProperty('--bg-canvas','#161510')}}catch{}
     </script>
   </head>
   <body>

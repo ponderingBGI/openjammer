@@ -104,6 +104,8 @@ export interface ArrangementTrack {
     ref: string;
     /** Other instruments the same keys play, for a track being made: it plays them all. The patch holds it after that. */
     also?: string[];
+    /** The instrument to make with a track being made, as the patch writes one (`audio.voice family=7`), named after the track. It goes and comes back with the track. */
+    voice?: string;
     /** Optional authored identity tint; timeline headers fall back to the paper palette. */
     color?: string;
     /** Position-sorted; ties retain their existing order. */

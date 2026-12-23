@@ -47,12 +47,19 @@
  * envelope in a clip): see `CORE_SONG_LACKS`.
  */
 
-import { setSongTransportDriver, songTransportDriven, useArrangementStore, type SongTransportDriver } from '../store/arrangementStore';
+import { setSongTransportDriver, songTransportDriven, useArrangementStore, type SongTransportDriver, type SoundDrop } from '../store/arrangementStore';
+import type { Verb } from '../song/verbs';
 import { buildTempoMap, tickToSample } from '../song/tempoMap';
 import type { Arrangement, ArrangementClip, ArrangementTrack, AudioSource, AutomationLane, ClipFade, FadeShape, Location, LocationKind, MidiSource, Source } from '../song/types';
 import type { CoreAnswer, CoreSession } from './CoreSession';
 import { cloneDoc, EDIT_LINES_AHEAD, emptyDoc, formatNumber, parseConst, quoteText, songOpGroups, splitRef, type CoreConst, type CoreDoc, type CoreNode, type Kind } from './protocol';
-import { backstage, TRACK_KIND } from './backstage';
+import { backstage, isSoundTrack, TRACK_KIND } from './backstage';
+import { cardsAt } from '../utils/canvasInSight';
+import { BELOW, BESIDE, freePlace, type CardBox } from '../utils/spawnPlacement';
+import { showWhole } from '../components/Canvas/showWhole';
+import { useCanvasNavigationStore } from '../store/canvasNavigationStore';
+import { SOUND_TRACK_CARD } from './projection';
+import { patchAfter, tidyLines, wireLines } from './joins';
 import { firstTransport, isRolling, parseTransportLine, TRANSPORT_KIND, type CoreTransportState, type CoreTransportStatus } from './coreTransport';
 import { COUNTING_IN } from '../song/transportFrame';
 import { useCoreRuntime } from './coreRuntime';
@@ -62,7 +69,7 @@ import { useHistoryStore } from '../store/historyStore';
 import { trackRecordKind } from '../song/recording';
 import { addToLibrary } from './coreLibrary';
 import { blobName, noteLine, parseBlobRef } from './coreLive';
-import { attachCoreMixerLevels, busLines, dbFromGain, gainFromDb, mixChanged, onlyLevelsMoved, stripLines, STRIP_PAN_KIND } from './coreMixer';
+import { attachCoreMixerLevels, busLines, dbFromGain, gainFromDb, mixChanged, mixLines, onlyLevelsMoved, stripLines, STRIP_PAN_KIND } from './coreMixer';
 import { coreTrackParams, laneRef, laneRefsToFollow, laneSets, mixLanesChanged, readPoints } from './coreAutomation';
 import { setTrackParamSource, trackParamsChanged } from '../song/automation';
 import { settledOps } from './settledOps';
@@ -395,18 +402,20 @@ export function arrangementFromSong(song: CoreDoc, context: SongContext, keep?: 
  * What each track of a song leads to in `patch`, by its song node id: the
  * recorder its `start` leads to (a track that records sound shows its
  * recorder: it is an audio track, see {@link trackRecorder}), else the
- * instrument its `notes` output is wired to. The wires are read once for
- * all the tracks.
+ * instrument its `notes` output is wired to, else where its sounds go. The
+ * wires are read once for all the tracks.
  */
-function trackLeads(patch: CoreDoc): (node: string) => string | null {
-    const notes = new Map<string, string>();
+function trackLeads(patch: CoreDoc): (node: string, only?: 'notes') => string | null {
+    const targets = new Map<string, string>();
     const starts = new Map<string, string>();
     for (const [to, from] of patch.wires) {
         const [target, port] = splitRef(to);
-        if (!notes.has(from)) notes.set(from, target);
+        if (!targets.has(from)) targets.set(from, target);
         if (port === 'start' && !starts.has(from) && patch.nodes.get(target)?.kind === RECORDER_KIND) starts.set(from, target);
     }
-    return (node) => starts.get(`${node}.start`) ?? notes.get(`${node}.notes`) ?? null;
+    return (node, only) => (only
+        ? targets.get(`${node}.${only}`)
+        : starts.get(`${node}.start`) ?? targets.get(`${node}.notes`) ?? targets.get(`${node}.audio`)) ?? null;
 }
 
 /** The arrangement's graph: the instruments its tracks lead to. */
@@ -641,7 +650,7 @@ export function trackPatchLines(arr: Arrangement, patch: CoreDoc, asked: Readonl
             const [perBar, unit] = arr.timeSignature ?? [4, 4];
             lines.push(`node ${transport} ${TRANSPORT_KIND} autoplay=0 bpm=${formatNumber(arr.tempoBpm)} per_bar=${int(perBar)} unit=${int(unit)}`);
         }
-        const played = tracks.length === 0 || patch.nodes.has(track.ref) ? playedInstrument(patch, track.ref, kinds) : null;
+        const played = !track.voice && (tracks.length === 0 || patch.nodes.has(track.ref)) ? playedInstrument(patch, track.ref, kinds) : null;
         if (played && !joined.has(played.to)) {
             joined.add(played.to);
             lines.push(
@@ -661,33 +670,43 @@ export function trackPatchLines(arr: Arrangement, patch: CoreDoc, asked: Readonl
             tracks.push(id);
             continue;
         }
-        const voice = freeId(patch, `${id}-voice`, taken);
-        const pan = freeId(patch, `${id}-pan`, taken);
-        const out = freeId(patch, `${id}-out`, taken);
-        // A lane of the track on `<track>-filter.<input>` asks for that filter
-        // on its strip, after the voice (a starter's lift: Paper Sketch).
-        const filter = `${id}-filter`;
-        const filtered = !patch.nodes.has(filter) && !taken.has(filter)
-            && (track.automation ?? []).some((lane) => lane.ref.startsWith(`${filter}.`));
-        if (filtered) taken.add(filter);
-        lines.push(
-            `node ${id} ${TRACK_KIND}`,
-            `node ${voice} ${TRACK_VOICE_KIND}`,
-            `node ${pan} ${STRIP_PAN_KIND}`,
-            `node ${out} ${TRACK_OUT_KIND}`,
-            `wire ${transport}.beat -> ${id}.clock`,
-            `wire ${id}.notes -> ${voice}.notes`,
-            ...(filtered
-                ? [`node ${filter} ${STRIP_FILTER_KIND}`, `wire ${voice}.audio -> ${filter}.audio`, `wire ${filter}.audio -> ${pan}.audio`]
-                : [`wire ${voice}.audio -> ${pan}.audio`]),
-            `wire ${pan}.audio -> ${out}.audio`,
-            `wire ${id}.gain -> ${out}.volume`,
-            `wire ${id}.muted -> ${out}.mute`,
-            `wire ${id}.pan -> ${pan}.pan`,
-        );
+        lines.push(`node ${id} ${TRACK_KIND}`, `wire ${transport}.beat -> ${id}.clock`);
+        // Sounds need no voice: it comes with the first notes. An instrument of its own comes with its card.
+        if (!track.voice && !onlySounds(arr, track)) lines.push(...voiceLines(patch, id, track, taken));
         tracks.push(id);
     }
     return { lines, tracks };
+}
+
+const holds = (arr: Arrangement, track: ArrangementTrack, kind: Source['kind']): boolean => track.clips.some((clip) => arr.sources?.[clip.sourceId]?.kind === kind);
+
+/** Whether all there is on a track is sound. */
+const onlySounds = (arr: Arrangement, track: ArrangementTrack): boolean => holds(arr, track, 'audio') && !holds(arr, track, 'midi');
+
+/** The patch ops that give the track node `id` a voice to play its notes, and that voice a strip. */
+function voiceLines(patch: CoreDoc, id: string, track: ArrangementTrack, taken: Set<string>): string[] {
+    const voice = freeId(patch, `${id}-voice`, taken);
+    const pan = freeId(patch, `${id}-pan`, taken);
+    const out = freeId(patch, `${id}-out`, taken);
+    // A lane of the track on `<track>-filter.<input>` asks for that filter
+    // on its strip, after the voice (a starter's lift: Paper Sketch).
+    const filter = `${id}-filter`;
+    const filtered = !patch.nodes.has(filter) && !taken.has(filter)
+        && (track.automation ?? []).some((lane) => lane.ref.startsWith(`${filter}.`));
+    if (filtered) taken.add(filter);
+    return [
+        `node ${voice} ${TRACK_VOICE_KIND}`,
+        `node ${pan} ${STRIP_PAN_KIND}`,
+        `node ${out} ${TRACK_OUT_KIND}`,
+        `wire ${id}.notes -> ${voice}.notes`,
+        ...(filtered
+            ? [`node ${filter} ${STRIP_FILTER_KIND}`, `wire ${voice}.audio -> ${filter}.audio`, `wire ${filter}.audio -> ${pan}.audio`]
+            : [`wire ${voice}.audio -> ${pan}.audio`]),
+        `wire ${pan}.audio -> ${out}.audio`,
+        `wire ${id}.gain -> ${out}.volume`,
+        `wire ${id}.muted -> ${out}.mute`,
+        `wire ${id}.pan -> ${pan}.pan`,
+    ];
 }
 
 /**
@@ -714,7 +733,7 @@ export function untrackLines(patch: CoreDoc, id: string): string[] {
         const before = source(from);
         if (before && before !== from) lines.push(`wire ${before} -> ${to}`);
     }
-    return lines;
+    return [...lines, ...tidyLines(patch, lines)];
 }
 
 /** The ops that take away the transport the tracks `gone` were the last to listen to, which would come out on the canvas now. One that has a place there stays. */
@@ -778,12 +797,11 @@ export function trackRecorder(patch: CoreDoc, node: string): string | null {
  * The patch ops that make the track node `node` record sound, or disarm
  * it. Armed, each pass it records is recorded by an `audio.recorder` that
  * its `start` and `stop` lead to, fed by the patch's first `audio.in` (one
- * is made when there is none), and the track's own sound (`audio`) goes
- * through a strip of its own, a pan and an `audio.out` that the node's mix
- * drives as it drives its instrument's; what is there already is kept. A recorder
+ * is made when there is none), and the track's own sound is heard
+ * ({@link soundLines}); what is there already is kept. A recorder
  * holds ten minutes, the longest pass it records.
  */
-export function armAudioLines(patch: CoreDoc, node: string, on: boolean): string[] {
+export function armAudioLines(patch: CoreDoc, node: string, on: boolean, kinds: ReadonlyMap<string, Kind> = new Map()): string[] {
     if (!on) return [`set ${node}.arm 0`];
     const lines: string[] = [];
     const taken = new Set<string>();
@@ -801,22 +819,160 @@ export function armAudioLines(patch: CoreDoc, node: string, on: boolean): string
             `wire ${node}.stop -> ${rec}.stop`,
         );
     }
-    const heard = [...patch.wires.values()].includes(`${node}.audio`);
-    if (!heard) {
-        const out = freeId(patch, `${node}-sound`, taken);
-        const pan = freeId(patch, `${node}-sound-pan`, taken);
-        lines.push(
-            `node ${pan} ${STRIP_PAN_KIND}`,
-            `node ${out} ${TRACK_OUT_KIND}`,
-            `wire ${node}.audio -> ${pan}.audio`,
-            `wire ${pan}.audio -> ${out}.audio`,
-            `wire ${node}.gain -> ${out}.volume`,
-            `wire ${node}.muted -> ${out}.mute`,
-            `wire ${node}.pan -> ${pan}.pan`,
-        );
-    }
-    lines.push(`set ${node}.arm 1`);
+    lines.push(...soundLines(patchAfter(patch, lines), node, kinds, taken), `set ${node}.arm 1`);
     return lines;
+}
+
+/**
+ * The patch ops that let the sounds on the track node `node` be heard: its
+ * `audio` through its mix, a pan and a level of its own, into the speaker on
+ * the canvas beside what plays there, or into a new one. None when something
+ * hears it already.
+ */
+export function soundLines(patch: CoreDoc, node: string, kinds: ReadonlyMap<string, Kind>, taken: Set<string> = new Set()): string[] {
+    if (patch.nodes.get(node)?.kind !== TRACK_KIND || [...patch.wires.values()].includes(`${node}.audio`)) return [];
+    return heardLines(patch, node, `${node}.audio`, kinds, taken);
+}
+
+/** The patch ops that lead the sound `from` through the mix of the track node `node` into the speaker on the canvas, or into a new one. */
+function heardLines(patch: CoreDoc, node: string, from: string, kinds: ReadonlyMap<string, Kind>, taken: Set<string>): string[] {
+    const hidden = backstage(patch);
+    const speaker = [...patch.nodes].find(([id, { kind }]) => kind === TRACK_OUT_KIND && !hidden.has(id))?.[0];
+    const out = speaker ?? freeId(patch, 'out', taken);
+    const mix = mixLines(patch, node, from, taken);
+    const lines = [...(speaker ? [] : [`node ${out} ${TRACK_OUT_KIND}`]), ...mix.lines];
+    return [...lines, ...wireLines(patchAfter(patch, lines), kinds, mix.after, `${out}.audio`, (base) => freeId(patch, base, taken))];
+}
+
+/** Whether `lines` still go into the patch as it is: what they make is not there, and what they wire is, with nothing else in its place. */
+function fits(patch: CoreDoc, lines: readonly string[]): boolean {
+    const after = patchAfter(patch, lines);
+    return lines.every((line) => {
+        const [word, id] = line.split(' ');
+        if (word === 'node') return !patch.nodes.has(id!);
+        const wire = line.match(/^wire (\S+) -> (\S+)$/);
+        return !wire || [wire[1]!, wire[2]!].every((end) => after.nodes.has(splitRef(end)[0]));
+    });
+}
+
+/** The id of an instrument made for a track: the track's name, as an id is written. */
+const instrumentId = (name: string): string => name.toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, '-').replace(/^[-0-9]+|-+$/g, '') || 'part';
+
+/**
+ * The patch ops that give each new track its instrument ({@link ArrangementTrack.voice}),
+ * cabled to the speaker through the track's mix, with its card on the canvas.
+ */
+export function instrumentLines(patch: CoreDoc, layout: CoreDoc, tracks: ReadonlyArray<{ node: string; name: string; voice: string }>, kinds: ReadonlyMap<string, Kind>): string[] {
+    const taken = new Set<string>();
+    const lines: string[] = [];
+    const made: string[] = [];
+    let after = patch;
+    for (const { node, name, voice } of tracks) {
+        if (after.nodes.get(node)?.kind !== TRACK_KIND || [...after.wires.values()].includes(`${node}.notes`)) continue;
+        const id = freeId(after, instrumentId(name), taken);
+        const one = [`node ${id} ${voice}`, `wire ${node}.notes -> ${id}.notes`];
+        one.push(...heardLines(patchAfter(after, one), node, `${id}.audio`, kinds, taken));
+        after = patchAfter(after, one);
+        lines.push(...one);
+        made.push(id);
+    }
+    return lines.length ? [...lines, ...cardPlaces(after, layout, made, INSTRUMENT_CARD)] : [];
+}
+
+/** The patch ops that take the track nodes `gone` out, those of `withTheirs` with the instrument made for them, unless a keyboard plays it too. */
+export function takenOutLines(patch: CoreDoc, layout: CoreDoc, gone: readonly string[], withTheirs: readonly string[] = []): string[] {
+    const lines = idleTransportLines(patch, layout, new Set(gone));
+    let after = patch;
+    for (const node of gone) {
+        const played = withTheirs.includes(node) && !after.wires.has(`${node}.input`) ? [...after.wires].filter(([, from]) => from === `${node}.notes`).map(([to]) => `del ${splitRef(to)[0]}`) : [];
+        const one = [...played, ...untrackLines(patchAfter(after, played), node)];
+        after = patchAfter(after, one);
+        lines.push(...one);
+    }
+    return lines;
+}
+
+/** The room the card of an instrument made for a track takes: the widest is the kit's, the tallest the voice's. */
+const INSTRUMENT_CARD = { width: 338, height: 204 };
+
+/** How far cards that come in together stand under one another, up to how tall a column of them, before the next stands beside it. */
+const STACKED = 14;
+const COLUMN = 440;
+
+/** A place on the canvas for each of the cards `nodes` that has none: in line with the instrument in front of the speaker, under what is there. */
+function cardPlaces(patch: CoreDoc, layout: CoreDoc, nodes: readonly string[], { width, height }: { width: number; height: number } = SOUND_TRACK_CARD): string[] {
+    const cards = cardsAt(null);
+    const stand: CardBox[] = [...cards.values()];
+    const apart = width + BESIDE * 2;
+    const speaker = [...cards].find(([id]) => patch.nodes.get(id)?.kind === TRACK_OUT_KIND)?.[1] ?? { x: apart, y: 0, width: 0, height: 0 };
+    const instrument = stand.filter((card) => card.x + card.width <= speaker.x && card.y < speaker.y + speaker.height && speaker.y < card.y + card.height).sort((a, b) => b.x - a.x)[0];
+    const x = instrument && instrument.x + width <= speaker.x ? instrument.x : speaker.x - apart;
+    const placeless = nodes.filter((node) => (patch.nodes.get(node)?.kind !== TRACK_KIND || isSoundTrack(patch, node)) && !layout.nodes.has(node));
+    const inColumn = Math.floor(COLUMN / (height + STACKED));
+    const rows = Math.min(inColumn, placeless.length);
+    const block = { width: width + apart * (Math.ceil(placeless.length / inColumn) - 1), height: rows * (height + STACKED) - STACKED };
+    // Right under the row the speaker stands in, or the nearest free place from there. The first cards of all begin that row.
+    const row = stand.filter((card) => card.y < speaker.y + speaker.height && speaker.y <= card.y + card.height);
+    const y = row.length ? Math.max(...row.map((card) => card.y + card.height)) + BELOW : speaker.y;
+    const at = freePlace({ x: x + width - block.width, y }, block, stand);
+    return placeless.map((node, index) => {
+        const column = Math.floor(index / inColumn);
+        return `layout node ${node} place x=${Math.round(at.x + block.width - width - apart * column)} y=${Math.round(at.y + (index % inColumn) * (height + STACKED))}`;
+    });
+}
+
+/** {@link soundLines} for several tracks in one edit, each with its card on the canvas. */
+function soundCardLines(patch: CoreDoc, layout: CoreDoc, nodes: readonly string[], kinds: ReadonlyMap<string, Kind>): string[] {
+    const taken = new Set<string>();
+    const lines: string[] = [];
+    let after = patch;
+    for (const node of nodes) {
+        const heard = soundLines(after, node, kinds, taken);
+        after = patchAfter(after, heard);
+        lines.push(...heard);
+    }
+    return lines.length ? [...lines, ...cardPlaces(after, layout, nodes)] : [];
+}
+
+/** {@link armAudioLines} with the track's card on the canvas. */
+function recordCardLines(session: CoreSession, node: string, on: boolean): string[] {
+    const lines = armAudioLines(session.patch, node, on, session.kinds);
+    return [...lines, ...cardPlaces(patchAfter(session.patch, lines), session.layout, [node])];
+}
+
+const trackOf = (track: ArrangementTrack) => track.id ?? track.ref;
+const songTracks = (cards: readonly string[]) => (useArrangementStore.getState().arrangement?.tracks ?? []).filter((track) => cards.includes(songId(trackOf(track))));
+
+/** Take the tracks of the song that `cards` are of out of it, each with its card: one step of undo. Returns the cards that were. */
+export function takeOutTracks(cards: readonly string[]): Set<string> {
+    const tracks = songTracks(cards);
+    if (tracks.length) useArrangementStore.getState().apply(tracks.map((track) => ({ kind: 'removeTrack', trackId: trackOf(track) })));
+    return new Set(tracks.map((track) => songId(trackOf(track))));
+}
+
+/** Another track for each track of the song that `cards` are of, with the same clips: one step of undo. */
+export function doubleTracks(cards: readonly string[]): void {
+    const { arrangement, apply, mintId } = useArrangementStore.getState();
+    const verbs = songTracks(cards).map((track, at): Verb => {
+        const id = mintId('track');
+        const clips = track.clips.map((clip) => ({ ...clip, id: mintId('clip') }));
+        const automation = track.automation?.map((lane) => ({ ...lane, id: mintId('lane') }));
+        return { kind: 'addTrack', index: arrangement!.tracks.indexOf(track) + at + 1, track: { ...track, id, ref: id, clips, ...(automation ? { automation } : {}) } };
+    });
+    if (verbs.length) apply(verbs);
+}
+
+/** The tracks of `arr` with a clip of sound that `before` had not. */
+function tracksWithNewSound(arr: Arrangement, before?: Arrangement | null): ArrangementTrack[] {
+    const had = new Set((before?.tracks ?? []).flatMap((track) => track.clips.map((clip) => clip.id)));
+    return arr.tracks.filter((track) => track.clips.some((clip) => arr.sources?.[clip.sourceId]?.kind === 'audio' && !had.has(clip.id)));
+}
+
+/** The tracks of `arr` that held only sounds in `before`, and now have notes. */
+function tracksWithFirstNotes(arr: Arrangement, before?: Arrangement | null): ArrangementTrack[] {
+    if (!before) return [];
+    const sounds = new Set(before.tracks.filter((track) => onlySounds(before, track)).map((track) => track.id));
+    return arr.tracks.filter((track) => sounds.has(track.id) && holds(arr, track, 'midi'));
 }
 
 /** The click's nodes, as the page makes them: a click that follows the transport, and one heard only while counting in. */
@@ -930,9 +1086,6 @@ export function soundSource(facts: SoundFacts, file: string, name: string): Audi
     return source;
 }
 
-/** What is dropped on a track: a row of the library (its `blob:` constant) or a file from the computer. */
-type SoundDrop = { blob: string; name?: string } | { file: File };
-
 /**
  * Make a dropped sound a source the song can play: a file is kept beside the
  * patch first, as the library keeps one (made a WAV when it is not one the
@@ -1041,8 +1194,10 @@ export function attachCoreSong(session: CoreSession): () => void {
         readingSong = true;
         try {
             if (!loaded || !state.arrangement) {
+                const held = arr.tracks.length || arr.sources || arr.locations ? arr : null;
                 // The first read is a document opened, not an edit: no undo across it.
-                state.setArrangement(arr.tracks.length || arr.sources || arr.locations ? arr : null);
+                // Read again (the engine was away), it opens nothing: what was done here can still be undone.
+                if (!loaded || held) state.setArrangement(held, loaded ? { history: 'keep' } : undefined);
                 loaded = true;
                 waiting = false;
             } else {
@@ -1101,7 +1256,9 @@ export function attachCoreSong(session: CoreSession): () => void {
      * patch as the edits before it left it: two arms asked at once make one
      * input between them, not two.
      */
-    const patchEdit = (lines: string[] | (() => string[]), then?: () => void) => {
+    /** What undoes a track's leaving of the patch, by its node, with the ones that left in the same step. */
+    const wasThere = new Map<string, { with: readonly string[]; lines: string[] }>();
+    const patchEdit = (lines: string[] | (() => string[]), then?: (back: string[]) => void) => {
         if (Array.isArray(lines) && !lines.length) return;
         const at = edits.queue();
         queue = queue.then(async () => {
@@ -1117,7 +1274,7 @@ export function attachCoreSong(session: CoreSession): () => void {
             edits.answer(at, why);
             if (disposed) return;
             if (why) useArrangementStore.setState({ transportError: why });
-            else then?.();
+            else then?.(result.undo);
         });
     };
 
@@ -1167,17 +1324,53 @@ export function attachCoreSong(session: CoreSession): () => void {
         sayAll(lines);
         // A track taken out of the song leaves the patch as it was without it.
         const stay = new Set(arr.tracks.map((track) => track.id ?? track.ref));
-        const gone = (before?.tracks ?? []).map((track) => track.id ?? track.ref).filter((id) => !stay.has(id)).map((id) => songId(id, names));
+        const left = (before?.tracks ?? []).filter((track) => !stay.has(trackOf(track)));
+        const gone = left.map((track) => songId(trackOf(track), names));
+        const withTheirs = left.filter((track) => track.voice).map((track) => songId(trackOf(track), names));
         if (gone.length) {
             for (const id of gone) asked.delete(id);
-            patchEdit(() => [...gone.flatMap((id) => untrackLines(session.patch, id)), ...idleTransportLines(session.patch, session.layout, new Set(gone))]);
+            patchEdit(() => takenOutLines(session.patch, session.layout, gone, withTheirs), (back) => {
+                for (const id of gone) wasThere.set(id, { with: gone, lines: back });
+            });
         }
-        const made = trackPatchLines(arr, session.patch, asked, names, session.kinds);
+        // One that comes back (an undo) is cabled as it was when it went.
+        const had = new Set((before?.tracks ?? []).map((track) => track.id ?? track.ref));
+        const returning = before ? [...stay].filter((id) => !had.has(id)).map((id) => songId(id, names)) : [];
+        if (returning.length) patchEdit(() => {
+            const kept = wasThere.get(returning[0]!);
+            for (const id of returning) wasThere.delete(id);
+            if (!kept || kept.with.length !== returning.length || !kept.with.every((id) => returning.includes(id)) || !fits(session.patch, kept.lines)) return [];
+            // The transport that comes back with them went at another tempo, when the same step had changed that.
+            const { tempoBpm, timeSignature } = store.getState().arrangement ?? arr;
+            const [perBar, unit] = timeSignature ?? [4, 4];
+            const transport = kept.lines.find((line) => line.startsWith('node ') && line.split(' ')[2] === TRANSPORT_KIND)?.split(' ')[1];
+            return transport ? [...kept.lines, `set ${transport}.bpm ${formatNumber(tempoBpm)}`, `set ${transport}.per_bar ${int(perBar)}`, `set ${transport}.unit ${int(unit)}`] : kept.lines;
+        });
+        const askedBefore = new Set(asked);
+        const made = trackPatchLines(arr, session.patch, askedBefore, names, session.kinds);
         for (const id of made.tracks) asked.add(id);
         // A change of a track's mix, or of a lane of its gain or pan, is heard through its strip.
         const mixed = before ? [...new Set([...mixChanged(before, arr), ...mixLanesChanged(before, arr)])].filter((id) => !made.tracks.includes(songId(id, names))) : [];
+        // A track that begins the song with a sound is made first and gets the sound right after: by its turn it holds it, and needs no voice.
+        const asItIsNow = (): Arrangement => {
+            const now = store.getState().arrangement;
+            const there = new Map(now?.tracks.map((track) => [trackOf(track), track]));
+            return { ...arr, sources: now?.sources ?? arr.sources, tracks: arr.tracks.map((track) => there.get(trackOf(track)) ?? track) };
+        };
+        // A new card stands under the instrument, which can be out of sight.
+        const showCards = (back: string[]) => {
+            if (back.length) requestAnimationFrame(() => useCanvasNavigationStore.getState().currentViewNodeId === null && showWhole());
+        };
         // A transport made here starts at the song's tempo and meter.
-        patchEdit(made.lines, () => {
+        // Made when its turn comes: of two tracks asked for at once the first brings the transport of both.
+        // The instruments made with their tracks come in the same edit: no track is seen without the one it plays.
+        const nodeOf = (track: ArrangementTrack) => songId(trackOf(track), names);
+        const voiced = arr.tracks.flatMap((track) => (track.voice && made.tracks.includes(nodeOf(track)) ? [{ node: nodeOf(track), name: track.name ?? '', voice: track.voice }] : []));
+        if (made.tracks.length) patchEdit(() => {
+            const { lines } = trackPatchLines(asItIsNow(), session.patch, askedBefore, names, session.kinds);
+            return voiced.length ? [...lines, ...instrumentLines(patchAfter(session.patch, lines), session.layout, voiced, session.kinds)] : lines;
+        }, (back) => {
+            if (voiced.length) showCards(back);
             const node = transportNode();
             if (!node) return;
             tempoSent = arr.tempoBpm;
@@ -1185,6 +1378,10 @@ export function attachCoreSong(session: CoreSession): () => void {
             // The loop as it is now: it may have been moved while the edit was on its way.
             if (store.getState().loopEnabled) loopTo(store.getState().arrangement ?? arr, node);
         });
+        const sounding = tracksWithNewSound(arr, before);
+        if (sounding.length) patchEdit(() => soundCardLines(session.patch, session.layout, sounding.map(nodeOf), session.kinds), showCards);
+        const noted = tracksWithFirstNotes(arr, before);
+        if (noted.length) patchEdit(() => noted.filter((track) => !trackLeads(session.patch)(nodeOf(track), 'notes')).flatMap((track) => voiceLines(session.patch, nodeOf(track), track, new Set())));
         if (mixed.length) giveStrips(mixed);
         const node = transportNode();
         if (!node) return;
@@ -1219,7 +1416,7 @@ export function attachCoreSong(session: CoreSession): () => void {
         const as = armWhenMade.get(node);
         if (as === undefined || session.patch.nodes.get(node)?.kind !== TRACK_KIND) return [];
         armWhenMade.delete(node);
-        return as === 'audio' ? armAudioLines(session.patch, node, true) : armLines(session.patch, node, true);
+        return as === 'audio' ? recordCardLines(session, node, true) : armLines(session.patch, node, true);
     };
 
     /** What the patch says of recording: the armed tracks and the click. */
@@ -1436,7 +1633,7 @@ export function attachCoreSong(session: CoreSession): () => void {
             // A track that records sound is armed for it: by its recorder, or as asked.
             patchEdit(() => {
                 const audio = as === 'audio' || (as === undefined && trackRecorder(session.patch, node) !== null);
-                return audio ? armAudioLines(session.patch, node, on) : armLines(session.patch, node, on);
+                return audio ? recordCardLines(session, node, on) : armLines(session.patch, node, on);
             });
             return null;
         },
@@ -1599,8 +1796,8 @@ export function attachCoreSong(session: CoreSession): () => void {
         }),
         session.on('op', (op, _line, echoOfEdit) => {
             if (op.op === 'node' || op.op === 'del' || op.op === 'kind') positionDue = true;
-            // The next transport was told no loop yet.
-            if (op.op === 'del' && !transportNode()) loopSent = null;
+            // The next transport was told nothing yet, and said nothing.
+            if (op.op === 'del' && !transportNode()) loopSent = tempoSent = meterSent = status = null;
             if (op.op === 'wire' || op.op === 'unwire' || op.op === 'del' || op.op === 'node' || op.op === 'kind') wiringDue = true;
             patchOps.op(echoOfEdit);
         }),

@@ -18,17 +18,9 @@
     color: var(--text-primary);
 }
 
-.export-dialog__intro,
-.export-dialog__destination-note,
 .export-dialog__progress p,
 .export-stats p {
     margin: 0;
-}
-
-.export-dialog__intro {
-    font-size: var(--text-md);
-    line-height: 1.5;
-    color: var(--text-secondary);
 }
 
 /* ── Form ──────────────────────────────────────────────────────────────── */
@@ -58,17 +50,6 @@
 .export-dialog__preflight .oj-chip {
     font-family: var(--font-mono);
     font-variant-numeric: tabular-nums;
-}
-
-.export-dialog__destination-note,
-.export-dialog__cancel-note {
-    font-size: var(--text-sm);
-    line-height: 1.45;
-    color: var(--text-secondary);
-}
-
-.export-dialog__cancel-note {
-    max-width: 65ch;
 }
 
 /* ── Progress ──────────────────────────────────────────────────────────── */

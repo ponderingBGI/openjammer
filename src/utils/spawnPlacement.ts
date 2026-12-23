@@ -26,7 +26,7 @@ const SEARCH_STEP = 20;
 const EDGE = 16;
 const STICKS_OUT = 60;
 /** Room left between two cards. */
-const BESIDE = 24;
+export const BESIDE = 24;
 export const BELOW = 32;
 
 /**

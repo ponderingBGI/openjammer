@@ -139,6 +139,26 @@ describe('the transport store', () => {
         expect(useCoreTransport.getState()).toEqual({ node: null, status: null, asked: null, alone: false });
     });
 
+    it('asks again for a transport the engine does not know before the new patch plays', async () => {
+        vi.useFakeTimers();
+        try {
+            const { session, asked, answers } = fakeSession(['node clock ctl.transport']);
+            answers.set('transport clock', { ok: false, lines: [], reasons: ['not a node'] });
+            const detach = attachCoreTransport(session);
+            await vi.advanceTimersByTimeAsync(150);
+            expect(useCoreTransport.getState().status).toBeNull();
+            answers.set('transport clock', { ok: true, lines: [{ head: 'transport', rest: 'clock stopped position=0 bar=1 beat=1 bpm=90 meter=4/4 map=none frame=1' }], reasons: [] });
+            await vi.advanceTimersByTimeAsync(100);
+            expect(useCoreTransport.getState().status?.bpm).toBe(90);
+            const times = asked.length;
+            await vi.advanceTimersByTimeAsync(1_000);
+            expect(asked).toHaveLength(times);
+            detach();
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
     it('keeps newer news over the answer of a read that was asked before it', async () => {
         const { session, answers, say } = fakeSession(['node clock ctl.transport']);
         answers.set('transport clock', { ok: true, lines: [{ head: 'transport', rest: 'clock paused position=0 bar=1 beat=1 bpm=120 meter=4/4 map=none frame=1' }], reasons: [] });

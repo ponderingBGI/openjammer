@@ -180,7 +180,8 @@ describe.skipIf(SKIP)('the mixer on a served patch', () => {
         await until('the gain while dragging', () => trackSets('keys').gain === '0.2511886');
         const patch = await until('the strip on the keys\' own sound', () => {
             const p = patchNow();
-            return p.wires.get('keys-gain.gain') === 'keys.level' ? p : undefined;
+            // The last line of the strip: the lines of one edit come one by one.
+            return p.wires.get('bus.a') === 'keys-gain.audio' ? p : undefined;
         });
         expect(patch.nodes.get('keys-pan')!.kind).toBe('audio.pan');
         expect(patch.nodes.get('keys-gain')!.kind).toBe('audio.gain');
@@ -188,7 +189,7 @@ describe.skipIf(SKIP)('the mixer on a served patch', () => {
         expect(patch.nodes.get('keys-gain')!.sets.get('glide')).toBe('0.01');
         expect(patch.wires.get('keys-pan.audio')).toBe('keys-voice.audio');
         expect(patch.wires.get('keys-gain.audio')).toBe('keys-pan.audio');
-        expect(patch.wires.get('bus.a')).toBe('keys-gain.audio');
+        expect(patch.wires.get('keys-gain.gain')).toBe('keys.level');
         expect(patch.wires.get('keys-pan.pan')).toBe('keys.pan');
         // The bus is the hum's too: its output keeps its own volume and mute, and still hears the hum.
         expect(patch.wires.get('bus.b')).toBe('hum.audio');
