@@ -5,6 +5,7 @@
  * `audio.string`: the keys sounding, and a voice's family), `audio.sample`
  * (the sample, dropped or chosen, and a missing one supplied), `audio.in`
  * (what the engine hears), `audio.recorder` (record, and the takes kept),
+ * `video.in` and `video.out` (the live picture, and where from or as what),
  * and `audio.looper` (where the loop is, and a mute for each layer). A plugin kind has none: its editor,
  * learn, its other parameters and a restart are part of its face
  * (`CorePluginFace.tsx`) and its header.
@@ -14,7 +15,7 @@
  * as edits; a sample goes to the engine as a blob and the input names it.
  */
 
-import { memo, useEffect, useMemo, useRef, useState, type DragEvent, type KeyboardEvent, type PointerEvent as ReactPointerEvent } from 'react';
+import { memo, useEffect, useMemo, useRef, useState, type DragEvent, type KeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
 import { EmptyCue } from './EmptyCue';
 import { HINTS } from '../../hints';
 import { Button, Callout, Chip, DeviceSelect, IconButton, IconCheck, IconMute, IconSpeaker, Kbd, KeyTile, List, ListRow, Meter, NodeFold, StatusPill, WaveformView, Hint, type DeviceSelectItem, type MeterHandle } from '@openjammer/oj-ui';
@@ -49,6 +50,7 @@ import { VoicePicker } from './CoreVoicePicker';
 import { SampleCrop } from './CoreSampleCrop';
 import { isCropped, type Crop } from '../../core/sampleCrop';
 import { PictureOutPanel } from './CorePicture';
+import { VideoInPanel, VideoOutPanel } from './CoreVideo';
 import { EffectPicture, FilterModes } from './effects/EffectPicture';
 import './RecorderNode.css';
 import './MicrophoneNode.css';
@@ -613,7 +615,7 @@ function SamplePanel({ node }: { node: GraphNode }) {
 }
 
 /** The live panel for a kind, or nothing when it has none. */
-export function CoreLivePanel({ kind, node, plugin = false, socket }: { kind: string; node: GraphNode; plugin?: boolean; socket?: Socket }) {
+export function CoreLivePanel({ kind, node, plugin = false, socket, sockets }: { kind: string; node: GraphNode; plugin?: boolean; socket?: Socket; /** The output sockets a card draws on its picture's edge. */ sockets?: ReactNode }) {
     // A plugin node has no panel above its dials: what it needs is part of its face (`CorePluginFace`).
     if (plugin) return null;
     switch (kind) {
@@ -638,6 +640,10 @@ export function CoreLivePanel({ kind, node, plugin = false, socket }: { kind: st
             return <LooperPanel node={node} />;
         case 'picture.out':
             return <PictureOutPanel node={node} />;
+        case 'video.in':
+            return <VideoInPanel node={node} sockets={sockets} />;
+        case 'video.out':
+            return <VideoOutPanel node={node} sockets={sockets} />;
         case 'audio.filter':
             return <><EffectPicture node={node} kind={kind} /><FilterModes node={node} /></>;
         case 'audio.distortion':

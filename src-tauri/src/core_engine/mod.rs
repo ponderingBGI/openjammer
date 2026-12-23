@@ -644,6 +644,9 @@ fn spec(
     if let Some(host) = &files.plughost {
         env.push(("OJ_PLUGHOST".into(), host.clone().into_os_string()));
     }
+    if let Some(video) = &files.video {
+        env.push(("OJ_VIDEO".into(), video.clone().into_os_string()));
+    }
     if let Some(prebuilt) = &files.prebuilt {
         env.push(("OJ_PREBUILT".into(), prebuilt.clone().into_os_string()));
     }
@@ -1361,6 +1364,7 @@ mod tests {
         let files = locate::CoreFiles {
             oj: PathBuf::from("/app/bin/openjammer-oj"),
             plughost: Some(PathBuf::from("/app/bin/openjammer-oj-plughost")),
+            video: Some(PathBuf::from("/app/bin/openjammer-oj-video")),
             oj_home: Some(PathBuf::from("/app/core")),
             prebuilt: Some(PathBuf::from("/app/core/prebuilt")),
         };
@@ -1384,6 +1388,10 @@ mod tests {
                     OsString::from("/app/bin/openjammer-oj-plughost")
                 ),
                 (
+                    OsString::from("OJ_VIDEO"),
+                    OsString::from("/app/bin/openjammer-oj-video")
+                ),
+                (
                     OsString::from("OJ_PREBUILT"),
                     OsString::from("/app/core/prebuilt")
                 ),
@@ -1403,6 +1411,7 @@ mod tests {
         );
         let bare = locate::CoreFiles {
             plughost: None,
+            video: None,
             oj_home: None,
             prebuilt: None,
             ..files
@@ -1809,6 +1818,7 @@ mod tests {
             files: Some(locate::CoreFiles {
                 oj: engine,
                 plughost: None,
+                video: None,
                 oj_home: None,
                 prebuilt: None,
             }),
@@ -1902,6 +1912,7 @@ mod tests {
             files: Some(locate::CoreFiles {
                 oj: engine,
                 plughost: None,
+                video: None,
                 oj_home: None,
                 prebuilt: None,
             }),

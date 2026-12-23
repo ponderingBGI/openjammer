@@ -531,7 +531,7 @@ mod tests {
         let desktop: Vec<&str> = (all.iter().filter(|a| a.desktop)).map(|a| &*a.id).collect();
         assert_eq!(
             desktop,
-            ["au", "clap", "codex", "comfyui", "banana", "openai", "recorder", "vst3"]
+            ["au", "clap", "codex", "comfyui", "video", "banana", "openai", "recorder", "vst3"]
         );
         assert!(find("comfyui").needs.contains(&"net".to_string()));
         assert!(find("effects").needs.is_empty());

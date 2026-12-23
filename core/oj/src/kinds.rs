@@ -60,6 +60,10 @@ const HOST_KINDS: &[&str] = &[
     // A picture from a PNG or JPEG file kept beside the patch, read by the
     // host off the engine's thread (`picture_file.rs`).
     include_str!("../host/picture.file/kind.oj"),
+    // A camera or another program's picture, and a picture for another
+    // program (`video.rs`).
+    include_str!("../host/video.in/kind.oj"),
+    include_str!("../host/video.out/kind.oj"),
     // Sources of notes played live. Their manifests and READMEs lie in
     // `oj/host`, because there is no source to keep beside them.
     include_str!("../host/keys.in/kind.oj"),

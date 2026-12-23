@@ -43,6 +43,7 @@ mod states;
 pub mod sync;
 pub mod timeline;
 pub mod trust;
+pub mod video;
 pub mod wav;
 pub mod worker;
 pub mod ws;

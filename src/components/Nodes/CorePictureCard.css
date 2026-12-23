@@ -740,7 +740,7 @@
     right: -23px;
 }
 
-/* A Photo's `said`: under its picture's socket, which stays centred on the frame; shown once wired, or to start a wire. */
+/* A Photo's `said` (and live video's): under its picture's socket, which stays centred on the frame; shown once wired, or to start a wire. */
 .core-photo-card__more-socket {
     position: absolute;
     top: calc(100% + var(--space-sm));
@@ -755,6 +755,8 @@
 }
 
 .core-photo-card:hover .core-photo-card__more-socket[data-socket-at-rest='hidden'],
+.core-video:hover .core-photo-card__more-socket[data-socket-at-rest='hidden'],
+.core-video:focus-within .core-photo-card__more-socket[data-socket-at-rest='hidden'],
 .core-photo-card:focus-within .core-photo-card__more-socket[data-socket-at-rest='hidden'] {
     visibility: visible;
     opacity: 1;

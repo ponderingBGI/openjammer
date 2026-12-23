@@ -616,6 +616,8 @@ enum Said {
     Workflow(u64, u64, Result<crate::comfy::add::Added, String>),
     /// The person's ComfyUI was found at this address, or is not there.
     ComfyUi(Option<String>),
+    /// The sources of live video there are now, or why nobody can look.
+    Videos(Result<Vec<String>, String>),
     /// A problem found off the engine's thread, to say to every client as
     /// it is: the routes could not be written down.
     Problem(String),
@@ -1028,6 +1030,9 @@ struct Service {
     scanning: bool,
     /// Where the person's ComfyUI is, while it is there.
     comfyui: Option<String>,
+    /// The sources of live video, once a client asked for them: from then
+    /// on they are watched.
+    videos: Option<Result<Vec<String>, String>>,
     /// The way into its page, once a client asked for it.
     gate: Option<crate::comfy::gate::Gate>,
     /// When the kinds were last read here rather than by the thread that
@@ -1608,6 +1613,7 @@ pub fn serve(
         live_asked: 0,
         known_addons,
         comfyui: None,
+        videos: None,
         gate: None,
         addon_asks: None,
         addon_asked: 0,
@@ -2466,7 +2472,9 @@ impl Service {
         for edit in self.player.sandbox.plugins.take_edits() {
             let (param, value, held) = match edit.what {
                 Edited::Owed => {
-                    self.unkept.owed(&edit.node, now);
+                    if let Some(instance) = self.player.sandbox.plugins.instance(&edit.node) {
+                        self.unkept.owed(&edit.node, instance, now);
+                    }
                     continue;
                 }
                 Edited::State => {
@@ -2474,7 +2482,9 @@ impl Service {
                     continue;
                 }
                 Edited::Opened => {
-                    self.unkept.opened(&edit.node);
+                    if let Some(instance) = self.player.sandbox.plugins.instance(&edit.node) {
+                        self.unkept.opened(&edit.node, instance);
+                    }
                     self.editor_said(&edit.node, true, Ok(()));
                     continue;
                 }
@@ -2785,6 +2795,14 @@ impl Service {
             .follow(|node| Some((plugins.instance(node)?, plugins.given_at(node))));
         for node in self.unkept.due(Instant::now()) {
             let given = self.given(&node);
+            // What it had before, or its default, is not to take the place
+            // of what the patch names.
+            let named = given.named.and_then(|hash| self.store.held(&hash));
+            let coming = (given.named).is_some_and(|hash| self.stocking.contains(&hash));
+            if coming || !(self.player.sandbox.plugins).settled(&node, named.as_ref()) {
+                self.unkept.holds_nothing(&node);
+                continue;
+            }
             // One that cannot be asked has ended, which is said on its own.
             if let Ok(instance) = self.player.sandbox.plugins.ask_state(&node) {
                 self.unkept.asked(&node, instance, given);
@@ -3192,6 +3210,20 @@ impl Service {
         self.take_ports(&kind)?;
         self.tell_all(&format!("hidden {node}.{port}"));
         Ok(Vec::new())
+    }
+
+    /// The sources of live video, one a line. The first ask begins to look,
+    /// and every client hears `videos changed` once something is found.
+    fn video_lines(&mut self) -> Vec<String> {
+        let said = self.said.clone();
+        let known = self.videos.get_or_insert_with(|| {
+            crate::video::look(move |now| said.send(Said::Videos(now)).is_ok());
+            Ok(Vec::new())
+        });
+        match known {
+            Ok(names) => names.iter().map(|n| format!("video {n}")).collect(),
+            Err(why) => vec![format!("videos away {why}")],
+        }
     }
 
     /// Where the person's ComfyUI is, as clients read it.
@@ -4972,6 +5004,12 @@ impl Service {
                 }
                 self.tell_all(&self.comfyui_line());
             }
+            Said::Videos(now) => {
+                if self.videos.as_ref() != Some(&now) {
+                    self.videos = Some(now);
+                    self.tell_all("videos changed");
+                }
+            }
             Said::AddonDone(client, id, done) => {
                 let lines = match done {
                     Ok(now) => {
@@ -6277,6 +6315,7 @@ impl Service {
             }
             ["missing"] => Ok(self.missing()),
             ["comfyui"] => Ok(vec![self.comfyui_line()]),
+            ["videos"] => Ok(self.video_lines()),
             ["comfyui", "page"] => self.comfyui_page(),
             ["plugins"] => {
                 let mut lines = self.player.sandbox.plugins.report();
