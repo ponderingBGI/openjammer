@@ -170,11 +170,14 @@ describe('the face table', () => {
         const nodes = ['bass audio.voice', 'bell-2 audio.voice', 'voice2 audio.voice', 'poly audio.voice', 'lp audio.lowpass', 'gen_ref picture.file', 'track-1-voice audio.voice', 'slow-wobble ctl.lfo', 'out audio.out'];
         const { nodes: cards } = projectGraph(model(nodes.map((node) => `node ${node}`)), emptyOverlay());
         expect(Object.fromEntries([...cards].map(([id, card]) => [id, card.name]))).toEqual({
-            bass: 'Bass', 'bell-2': 'Bell 2', voice2: 'Synth keys', poly: 'Synth keys', lp: undefined, gen_ref: undefined, 'track-1-voice': 'Synth keys', 'slow-wobble': 'Slow wobble', out: undefined,
+            bass: 'Bass', 'bell-2': 'Bell 2', voice2: 'Synth keys', poly: 'Synth keys', lp: 'Lowpass', gen_ref: 'Photo', 'track-1-voice': 'Synth keys', 'slow-wobble': 'Slow wobble', out: undefined,
         });
         const zed: Kind = { id: 'clap.zed', dir: null, in: [], out: [], plugin: { format: 'clap', id: 'zed', name: 'Zed', vendor: 'Acme', instrument: true, installed: true } };
         const hosted = projectGraph({ ...model(['node bass clap.zed']), kinds: new Map([[zed.id, zed]]) }, emptyOverlay());
-        expect(hosted.nodes.get('bass')!.name).toBeUndefined();
+        expect(hosted.nodes.get('bass')!.name).toBe('Zed');
+        // And one that is not installed by what is known of it.
+        const missing = projectGraph(model(['node bass clap.zed']), emptyOverlay());
+        expect(missing.nodes.get('bass')!.name).toBe('Zed');
     });
 
     it('offers a button for each trigger input that follows nothing', () => {
