@@ -38,7 +38,7 @@ A kind says what it needs in its `kind.oj`, one line each: `limit`, `latency`, a
 |---|---|
 | A patch names an unknown kind | The patch is refused, with the kind named. Its file is unchanged. |
 | A plugin is missing | A stand-in plays: an effect lets its sound through, an instrument is silent. |
-| A plugin crashes | Its host process ends. Its nodes stop, the rest plays on, and it can be restarted. |
+| A plugin crashes | Its host process ends. Its nodes stop and the rest plays on. In a served patch it is started again by itself, a few times. |
 | A kind crashes or takes too long | Its outputs hold, go silent or let the sound through, as each port says. The rest plays on. In a served patch it is started again by itself, a few times. |
 | A pinned kind changed | The patch is refused until someone looks at it and pins it again. |
 
