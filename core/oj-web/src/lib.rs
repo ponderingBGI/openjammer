@@ -1129,6 +1129,14 @@ pub extern "C" fn oj_say(now: f64) -> usize {
     })
 }
 
+/// Where to write what the page's microphone took for the next block: for
+/// each of [`BLOCK`] frames one `f32` per channel. It is heard once, so a
+/// block it is not called for hears silence. See [`Stage::input`].
+#[no_mangle]
+pub extern "C" fn oj_input(channels: usize) -> *mut f32 {
+    SESSION.with_borrow_mut(|session| session.stage.input(channels).as_mut_ptr())
+}
+
 /// Start a block of `frames` frames of sound, at most [`BLOCK`], for the
 /// patch that `run <sample rate>` started. Then ask [`oj_next`] until it
 /// says 0.
@@ -1567,6 +1575,44 @@ mod tests {
         assert!(s.say("del cam", 0).ends_with("ok"));
         tick(&mut s);
         assert_eq!(s.say("cameras", 0), "ok");
+    }
+
+    #[test]
+    fn what_the_page_takes_of_its_input_is_heard_once() {
+        let mut s = Session::new();
+        let manifest = include_str!("../../oj/host/audio.in/kind.oj");
+        assert_eq!(s.say(&format!("kind\n{manifest}"), 0), "ok");
+        assert_eq!(s.say(&format!("kind\n{}", KINDS[2]), 0), "ok");
+        let patch =
+            "load\nnode mic audio.in channel=2\nnode out audio.out\nwire mic.audio -> out.audio";
+        assert_eq!(s.say(patch, 0), "ok");
+        assert_eq!(s.say("run 48000", 0), "ok");
+        block(&mut s);
+        // Each frame's channels side by side: the second is the one it takes.
+        let took = |s: &mut Session, channels: usize| {
+            for frame in s.stage().input(channels).chunks_exact_mut(channels) {
+                for (channel, sample) in frame.iter_mut().enumerate() {
+                    *sample = 0.25 * (channel + 1) as f32;
+                }
+            }
+            block(s);
+        };
+        took(&mut s, 2);
+        assert_eq!(s.stage().heard(), [0.5; BLOCK]);
+        // Nothing came for this block: what came before is not heard again.
+        block(&mut s);
+        assert_eq!(s.stage().heard(), [0.0; BLOCK]);
+        // A microphone with one channel has no second one.
+        took(&mut s, 1);
+        assert_eq!(s.stage().heard(), [0.0; BLOCK]);
+        assert!(s.say("set mic.channel 1", 0).ends_with("ok"));
+        took(&mut s, 1);
+        assert_eq!(s.stage().heard(), [0.25; BLOCK]);
+        // Two of the meter's windows: the first still holds the louder channel.
+        for _ in 0..40 {
+            took(&mut s, 1);
+        }
+        assert_eq!(s.say("watch mic.peak", 0), "value mic.peak 0.25\nok");
     }
 
     #[test]

@@ -24,7 +24,6 @@ import { announce } from '../../a11y/announce';
 // may override its single-class rules.
 import './SchematicBase.css';
 import './SpeakerNode.css';
-import './MicrophoneNode.css';
 import './PortPanelNode.css';
 import './ContainerNode.css';
 import './MathNode.css';

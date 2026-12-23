@@ -1246,7 +1246,9 @@ say("load\n" + patchText);
 say("run 48000");                    // the loaded patch runs from now on, at this sample rate
 
 // One block of sound, at most 128 frames, and every tick of another clock that falls inside it.
-function block(frames) {
+// `input` is what a microphone took meanwhile, frame by frame (leave it out for silence).
+function block(frames, input, channels) {
+  if (input) new Float32Array(wasm.memory.buffer, wasm.oj_input(channels), frames * channels).set(input);
   wasm.oj_run(frames);
   for (let at; (at = wasm.oj_next()); ) {
     const [what, k, a, b, len] = new Uint32Array(wasm.memory.buffer, at, 5);
@@ -1270,7 +1272,7 @@ function block(frames) {
 }
 ```
 
-`block` returns what the `audio.out` nodes were given, held under full scale as for a card: for each frame one sample per channel. Everything else is decided in the core, by the code the `oj` host runs: where a node's inputs and outputs lie in its kind's memory, how what a kind wrote is checked, and when each clock ticks. But for that ceiling a page plays the shipped examples to exactly the samples `oj render` gives; a test holds it to that.
+`block` returns what the `audio.out` nodes were given, held under full scale as for a card: for each frame one sample per channel. What `oj_input` was given is heard by every `audio.in` in the block that follows, and in no other. Everything else is decided in the core, by the code the `oj` host runs: where a node's inputs and outputs lie in its kind's memory, how what a kind wrote is checked, and when each clock ticks. But for that ceiling a page plays the shipped examples to exactly the samples `oj render` gives; a test holds it to that.
 
 | Request | Answer |
 |---|---|

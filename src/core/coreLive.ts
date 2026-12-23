@@ -48,7 +48,7 @@ function settings(rest: string): Map<string, string> {
     // `device="USB Audio"` may hold spaces: take quoted values whole.
     for (const match of rest.matchAll(/(\w+)=("(?:[^"\\]|\\.)*"|\S+)/g)) {
         const raw = match[2]!;
-        found.set(match[1]!, raw.startsWith('"') ? unescapeDevice(raw.slice(1, -1)) : raw);
+        found.set(match[1]!, unquoteDevice(raw));
     }
     return found;
 }
@@ -200,6 +200,9 @@ function unescapeDevice(inside: string): string {
         return ESCAPED[char!] ?? char!;
     });
 }
+
+/** A device name read back from what {@link quoteDevice} wrote; one without quotes is itself. */
+export const unquoteDevice = (said: string): string => (/^".*"$/.test(said) ? unescapeDevice(said.slice(1, -1)) : said);
 
 /**
  * A device name as `audio device` and `audio input` take it: in quotes, so

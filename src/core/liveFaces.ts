@@ -26,7 +26,7 @@ export const LIVE_FACES: Readonly<Record<string, LiveFace>> = {
     'audio.string': { extraHeight: 116, width: 258 },
     'audio.drums': { extraHeight: 188, width: 298 },
     'audio.sample': { extraHeight: 104, width: 240 },
-    'audio.in': { extraHeight: 170, width: 220 },
+    'audio.in': { extraHeight: 84, width: 258 },
     'audio.recorder': { extraHeight: 190, width: 220 },
     'audio.looper': { extraHeight: 150, width: 332 },
     'picture.out': { extraHeight: 130, width: 224 },
@@ -138,6 +138,7 @@ export function panelShows(kind: string, port: string): boolean {
 const FOLDED_INPUTS: Readonly<Record<string, ReadonlySet<string>>> = {
     'keys.in': new Set(['channel', 'cc']),
     'midi.in': new Set(['channel', 'name']),
+    'audio.in': new Set(['channel']),
     'audio.click': new Set(['pitch', 'length']),
     // Position and tempo follow the song with no wire.
     'ctl.cycle': new Set(['position', 'bpm']),

@@ -56,6 +56,8 @@ import { insidesText, stampsOf, type Stamped } from './webLog';
 import { ELSEWHERE, pixelsAnswer } from './webPixels';
 import type { BlobAnswer, BlobContext } from './webBlobs';
 import type { DecodedSound } from './webEngine';
+import type { InputDevice, InputNow } from './webInputs';
+import { quoteDevice } from '../coreLive';
 
 /** The protocol version, as in `hello oj 1`. */
 const VERSION = 1;
@@ -84,8 +86,9 @@ export interface HubOptions {
     before?: () => void;
     /**
      * Answers the requests about blobs (`blobs`, `keep`, `blob`, `fetch`)
-     * away from the audio thread (`webBlobs.ts`), and `pixels` of a picture
-     * the engine says is `elsewhere` (`webPictures.ts`). The client's later
+     * away from the audio thread (`webBlobs.ts`), `pixels` of a picture
+     * the engine says is `elsewhere` (`webPictures.ts`), and `audio input`
+     * (`webInputs.ts`). The client's later
      * requests wait behind the answer.
      */
     aside?: (line: string, context: BlobContext) => Promise<BlobAnswer>;
@@ -109,6 +112,9 @@ function chosen(text: string) {
 
 /** The requests about blobs, answered aside: `song sound` reads bytes the project holds. */
 const ASIDE = /^(blobs|keep|blob|fetch|song\s+sound)(\s|$)/;
+
+/** The page opens its sound input itself (`webInputs.ts`): which one, as `quoteDevice` wrote it. */
+export const INPUT = /^audio\s+input\s+(.+)$/;
 
 /** The hashes of the `missing blob:` (or `missing sound:`) lines of an answer. */
 function missingIn(answer: string, what: 'blob' | 'sound'): string[] {
@@ -180,6 +186,9 @@ export class WebHub {
     muted = false;
     /** The cameras of the page, by name. */
     private videos: string[] = [];
+    /** The sound input the page has open, and those there are. */
+    private input: InputNow | null = null;
+    private inputs: InputDevice[] = [];
     private sinceWatch = 0;
     private sinceTold = 0;
     /** Recording, or a pass still to put in the song: what the tracks recorded is asked for. */
@@ -338,7 +347,7 @@ export class WebHub {
             client.send(refusal('a request is one line, with no carriage return inside it'));
             return;
         }
-        if (this.options.aside && ASIDE.test(request)) {
+        if (this.options.aside && (ASIDE.test(request) || INPUT.test(request))) {
             this.answerAside(client, request, this.options.aside);
             return;
         }
@@ -356,7 +365,9 @@ export class WebHub {
         aside(line, context)
             .then((answer) => {
                 let text = answer.text;
-                if (answer.sound) {
+                // Said already which one is open (`inputIs`).
+                if (INPUT.test(line) && text === 'ok') text = this.audio();
+                else if (answer.sound) {
                     const given = this.engine.giveSound?.(answer.sound.hash, answer.sound.sound) ?? 'why this engine takes no sounds\nrefused';
                     if (given !== 'ok') text = given;
                 } else if (answer.give) {
@@ -451,7 +462,10 @@ export class WebHub {
             case 'audio':
                 if (words.length === 1) return this.audio();
                 if (words.length === 2 && (words[1] === 'mute' || words[1] === 'unmute')) return this.mute(words[1] === 'mute');
-                return refusal('the sound of a page is the browser’s: it has no devices to choose from here');
+                return refusal('a page plays where the browser plays: only its input can be chosen here');
+            case 'devices':
+                if (words.length === 1) return this.devices();
+                break;
             case 'who':
                 // Each page holds its own engine, so no one else is on it.
                 return 'you 1\nok';
@@ -704,6 +718,24 @@ export class WebHub {
         this.tellAll('videos changed');
     }
 
+    /** The sound input that is open now, and those there are (`webInputs.ts`). */
+    inputIs(now: InputNow | null, devices: InputDevice[]): void {
+        const changed = JSON.stringify(now) !== JSON.stringify(this.input);
+        this.input = now;
+        this.inputs = devices;
+        if (changed) this.tellAll('audio changed');
+    }
+
+    private devices(): string {
+        const { rate } = this.sound();
+        const yes = (it: boolean) => (it ? 'yes' : 'no');
+        const said = this.inputs.map(({ name, isDefault }) => {
+            const current = this.input?.device === name;
+            return `input ${quoteDevice(name)} default=${yes(isDefault)} current=${yes(current)} channels=${current ? this.input!.channels : 0} rate=${rate} rates=${rate}`;
+        });
+        return [...said, 'ok'].join('\n');
+    }
+
     /** The person's add-ons changed, here or in another tab. */
     addonsChanged(): void {
         this.tellAll('addons changed');
@@ -788,7 +820,9 @@ export class WebHub {
             'silent=0',
             `muted=${sound.running && !this.muted ? 'no' : 'yes'}`,
         ];
-        return `audio ${fields.join(' ')}\nok`;
+        const { input } = this;
+        const heard = input ? [`input device=${quoteDevice(input.device)} rate=${sound.rate} channels=${input.channels} latency_ms=${input.latencyMs.toFixed(1)} taken=${sound.played} dropped=0`] : [];
+        return [`audio ${fields.join(' ')}`, ...heard, 'ok'].join('\n');
     }
 }
 

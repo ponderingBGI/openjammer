@@ -541,7 +541,7 @@ reserved and protected on save/open, but the UI does not claim to capture them y
 
 ## Recording
 
-Tracks can be armed for MIDI everywhere and for audio in the desktop app; a page hears no input. Count-in and click
+Tracks can be armed for MIDI everywhere and for audio in the desktop app. Count-in and click
 belong to the transport timeline. A recording pass commits clips and sources through the
 same reversible arrangement verbs as manual editing. Loop recording stacks takes with
 increasing `layerIndex`; the highest layer is the current take.

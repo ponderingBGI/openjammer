@@ -160,8 +160,8 @@ describe.skipIf(SKIP)('the instrument cards on a served patch', () => {
     it('reads the input on the Microphone card', async () => {
         await until('the input is heard', () => Number(other.values.get('mic.peak') ?? 0) > 0.05, 15_000);
         render(<CoreLivePanel kind="audio.in" node={node('mic')} />);
-        const readout = document.querySelector('.mic-db') as HTMLElement;
-        await until('a level on the card', () => /^-?\d+(\.\d+)? dB$/.test(readout.textContent ?? ''), 10_000);
+        const string = document.querySelector('.input-string.is-open path')!;
+        await until('the string swings', () => new Set(string.getAttribute('d')!.match(/ [\d.]+/g)).size > 5, 10_000);
     }, 60_000);
 
     it('records a take with Record and Stop, lists it on the card and keeps it beside the patch', async () => {

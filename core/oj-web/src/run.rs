@@ -26,6 +26,8 @@ pub use split::Half;
 
 /// The most frames one block may have: the size a page's audio thread asks for.
 pub const BLOCK: usize = 128;
+/// The most channels of its input a page gives: more than that is left out.
+pub const INPUTS: usize = 32;
 /// How often the main clock ticks, in Hz.
 pub const MAIN_RATE: f32 = 60.0;
 /// Mebibytes this module asks of a kind's memory unless the kind says otherwise.
@@ -111,6 +113,8 @@ enum Target {
     Wasm(usize),
     /// `audio.out`: what the page hears.
     Out,
+    /// `audio.in`: what the page's microphone hears.
+    In,
     /// `ctl.print`: says its text when it changes.
     Print,
     /// `picture.out`: keeps the picture it reads, for the page to show.
@@ -216,6 +220,15 @@ pub struct Stage {
     card: Vec<f32>,
     /// The fader and the meter of each `audio.out` node.
     outlets: BTreeMap<String, oj_core::level::Outlet>,
+    /// What the page's input took for the next block: for each frame one
+    /// sample per channel, at [`Stage::input`].
+    input: Vec<f32>,
+    /// How many channels it has: none when the page gave nothing.
+    input_channels: usize,
+    /// The page gave it since the last block.
+    input_new: bool,
+    /// What each `audio.in` node takes of it.
+    inlets: BTreeMap<String, oj_core::level::Inlet>,
     /// Lines for the page, in the words of a service: `print` and `failed`.
     told: Vec<String>,
     shown: BTreeMap<String, Blob>,
@@ -418,6 +431,7 @@ impl Stage {
         self.marks.clear();
         // An output starts again at its volume, with its meter at rest.
         self.outlets.clear();
+        self.inlets.clear();
         self.pending = None;
         for module in self.modules.held.values_mut() {
             module.next_state = module.layout.end;
@@ -507,11 +521,15 @@ impl Stage {
             .retain(|node, _| named.contains_key(node.as_str()));
         // An output keeps its fader and meter only while its node is still
         // an output: one that was another kind meanwhile starts again.
-        let outs: HashSet<&str> = (program.all_steps())
-            .filter(|step| program.kinds[step.kind as usize] == "audio.out")
-            .map(|step| program.nodes[step.node as usize].as_str())
-            .collect();
+        let of = |kind: &str| -> HashSet<&str> {
+            (program.all_steps())
+                .filter(|step| program.kinds[step.kind as usize] == kind)
+                .map(|step| program.nodes[step.node as usize].as_str())
+                .collect()
+        };
+        let (outs, ins) = (of("audio.out"), of("audio.in"));
         self.outlets.retain(|node, _| outs.contains(node.as_str()));
+        self.inlets.retain(|node, _| ins.contains(node.as_str()));
         self.marks.retain(|(what, ..)| {
             let node = what
                 .rsplit_once('.')
@@ -557,9 +575,7 @@ impl Stage {
                 ("ctl.print", _) => Target::Print,
                 ("picture.out", _) => Target::Picture,
                 ("ctl.probe", _) => Target::Quiet,
-                // A sound card's input reaches an engine, not a page: the
-                // node is silent there.
-                ("audio.in", _) => Target::Silent,
+                ("audio.in", _) => Target::In,
                 // A take is made by an engine, which keeps it beside the
                 // patch: a page records nothing.
                 ("audio.recorder", _) => Target::Silent,
@@ -740,6 +756,16 @@ impl Stage {
         Some(at)
     }
 
+    /// Room for what the page's input took for the next block, `channels`
+    /// samples for each of its frames, side by side. A block the page writes
+    /// nothing for hears silence.
+    pub fn input(&mut self, channels: usize) -> &mut [f32] {
+        self.input_channels = channels.min(INPUTS);
+        self.input_new = true;
+        self.input.resize(INPUTS * BLOCK, 0.0);
+        &mut self.input[..self.input_channels * BLOCK]
+    }
+
     /// Start a block of `frames` frames of sound, at most [`BLOCK`], and
     /// every tick of another clock that falls inside it. The page then asks
     /// [`Stage::todo`] until it says there is nothing left. An edit is taken
@@ -750,6 +776,9 @@ impl Stage {
         }
         // A block the page did not finish is let go.
         self.stop_block();
+        if !std::mem::take(&mut self.input_new) {
+            self.input_channels = 0;
+        }
         let Some(going) = &mut self.going else { return };
         // Before time starts, every node on the main clock or on a clock of
         // its own runs once for no frames, so its values exist. So does a
@@ -917,6 +946,16 @@ impl Stage {
                 }
                 if let Some(outlet) = self.outlets.get_mut(node) {
                     outlet.hear(step, io, &mut self.heard, wide);
+                }
+                return false;
+            }
+            Target::In => {
+                let node = self.names[step.node as usize].as_str();
+                if !self.inlets.contains_key(node) {
+                    self.inlets.insert(node.to_string(), Default::default());
+                }
+                if let Some(inlet) = self.inlets.get_mut(node) {
+                    inlet.hear(step, io, &self.input, self.input_channels);
                 }
                 return false;
             }

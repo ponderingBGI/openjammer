@@ -19,6 +19,7 @@ export interface OjWebExports {
     oj_request(len: number): number;
     oj_say(now: number): number;
     oj_answer(): number;
+    oj_input(channels: number): number;
     oj_run(frames: number): void;
     oj_next(): number;
     oj_failed(why: number): void;
@@ -54,6 +55,9 @@ interface KindExports {
 
 /** The most frames one block may have (`oj_web::BLOCK`). */
 export const BLOCK = 128;
+/** The most channels of its input a page gives (`oj_web::INPUTS`). */
+export const INPUTS = 32;
+const NO_INPUT: readonly Float32Array[] = [];
 
 /** The four things a block asks the page to do (`run.rs`). */
 const WRITE = 1;
@@ -217,8 +221,9 @@ export class WebEngine {
      * memory are made once and again only when that memory grew (a grown
      * memory has a new buffer), and the answer is one object, filled in.
      */
-    block(frames: number): Heard {
+    block(frames: number, input: readonly Float32Array[] = NO_INPUT): Heard {
         const wasm = this.wasm;
+        if (input.length) this.hear(input, frames);
         wasm.oj_run(frames);
         this.run();
         const length = wasm.oj_heard_len();
@@ -229,6 +234,18 @@ export class WebEngine {
         }
         heard.channels = frames > 0 ? Math.floor(length / frames) : 0;
         return heard;
+    }
+
+    /** Write what the page's input took for the next block, the channels of each frame side by side. It makes nothing, as `block`. */
+    private hear(input: readonly Float32Array[], frames: number): void {
+        const wide = Math.min(input.length, INPUTS);
+        const at = this.wasm.oj_input(wide) >>> 2;
+        if (this.mine.bytes.buffer !== this.wasm.memory.buffer) this.mine = viewsOf(this.wasm.memory.buffer);
+        const floats = this.mine.floats;
+        for (let c = 0; c < wide; c++) {
+            const channel = input[c]!;
+            for (let f = 0; f < frames; f++) floats[at + f * wide + c] = channel[f]!;
+        }
     }
 
     /** The ticks that are due for the engine that makes the pictures (`oj_asks`), or null when there is none. */
@@ -415,7 +432,7 @@ export interface RunsBlocks {
     pixels(): Uint8Array;
     asks(): Uint8Array<ArrayBuffer> | null;
     take(given: Uint8Array): void;
-    block(frames: number): Heard;
+    block(frames: number, input?: readonly Float32Array[]): Heard;
 }
 
 const NO_PIXELS = new Uint8Array(0);
@@ -487,10 +504,10 @@ export class GuardedEngine implements Required<Engine> {
     }
 
     /** One block, or null once the engine stopped (the page plays silence). */
-    block(frames: number): Heard | null {
+    block(frames: number, input?: readonly Float32Array[]): Heard | null {
         if (this.why !== null) return null;
         try {
-            return this.engine.block(frames);
+            return this.engine.block(frames, input);
         } catch (error) {
             this.stop(error);
             return null;
