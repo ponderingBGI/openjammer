@@ -1086,11 +1086,17 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
         const step = moving;
         // One step may hold several edits: what each leaves is noted into one map, the step back's.
         const noted = new Map<string, string>();
-        for (const item of verbs) {
-            if (item.domain !== 'core') continue;
-            const lines = item.verb.lines;
-            enqueue({ build: () => leftToDo(session.patch, lines), record: false, history: true, noted, label: step?.move === 'redo' ? 'Redo' : 'Undo', answered: (result) => moved(step, result, noted) });
-        }
+        const asked = coreVerbs(verbs);
+        // The other way is what the engine says takes this back, not what was asked for once: what came to a
+        // node since (its track's cables) went with it, and comes back with it. The last of them is the first back.
+        const back = step ? coreVerbs(step.move === 'undo' ? step.entry.verbs : step.entry.inverse).reverse() : [];
+        asked.forEach(({ lines }, n) => enqueue({
+            build: () => leftToDo(session.patch, lines), record: false, history: true, noted, label: step?.move === 'redo' ? 'Redo' : 'Undo',
+            answered: (result) => {
+                if (result.ok && back.length === asked.length) back[n]!.lines = result.undo;
+                moved(step, result, noted);
+            },
+        }));
     });
 
     // ---- the store's intents ---------------------------------------------------
