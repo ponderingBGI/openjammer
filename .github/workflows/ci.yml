@@ -198,6 +198,11 @@ jobs:
         run: bun run check:core-web
       - name: Integration tests on the real engine (none may skip)
         shell: bash
+        env:
+          # Bun sets gigabytes of address space aside for each module's memory,
+          # and an engine has 52 modules: without that, the tests that start many
+          # engines take seconds and not a minute (as in package.json, `test`).
+          BUN_JSC_useWasmFastMemory: '0'
         run: |
           set -o pipefail
           files=(src/core/__tests__/*.integration.test.ts src/core/web/__tests__/*.integration.test.ts)
