@@ -39,7 +39,7 @@ function engine(answer: (line: string) => CoreAnswer = () => ok) {
         addon('clap', false, '.clap', 'plugin.', { kinds: [], plugins: ['clap'] }),
         addon('synths', false, '.none', 'audio.saw.none'),
         addon('effects', false, '.none', 'audio.lowpass.none'),
-        addon('comfyui', false, '.json', 'workflow', { desktop: true, opens: [{ ending: '.json', into: 'workflow', like: 'comfyui-workflow' }] }),
+        addon('comfyui', false, '.json', 'workflow', { desktop: true, opens: [{ ending: '.json', into: 'workflow', like: 'comfyui-workflow' }, { ending: '.png', into: 'workflow', like: 'comfyui-picture' }] }),
     ];
     let always = false;
     const kinds = new Map(KINDS);
@@ -155,6 +155,45 @@ describe('a file whose add-on is not on', () => {
         await acceptAsk(asks()[0]!.id);
         expect(asks()).toMatchObject([{ state: 'failed', why: 'this computer is locked' }]);
         expect(edits).toEqual([]);
+    });
+});
+
+/** A PNG file as ComfyUI writes one, as far as its chunks go. */
+const made = (key = 'prompt') => {
+    const chunk = (name: string, body: string) => [Uint8Array.of(0, 0, 0, body.length), `${name}${body}`, Uint8Array.of(0, 0, 0, 0)];
+    return new File([Uint8Array.of(137, 80, 78, 71, 13, 10, 26, 10), ...chunk('IHDR', 'a'.repeat(13)), ...chunk('tEXt', `${key}\0{}`), ...chunk('IDAT', 'x')], 'fox_00001_.png');
+};
+
+describe('a picture ComfyUI made', () => {
+    const start = async (answer?: (line: string) => CoreAnswer) => {
+        const it = engine(answer);
+        await useCoreRuntime.getState().binding!.session.request('addon add pictures');
+        return it;
+    };
+    const nodes = (edits: Array<{ lines: string[] }>) => edits.flatMap(({ lines }) => lines.filter((line) => line.startsWith('node ')));
+
+    it('is its workflow while ComfyUI is there, sent once', async () => {
+        const { edits, asked } = await start();
+        await useCoreRuntime.getState().binding!.session.request('addon add comfyui');
+        await dropFiles([made(), made('workflow')], AT, null);
+        expect(nodes(edits)).toEqual(['node flux comfy.flux', 'node flux2 comfy.flux']);
+        expect(asked.filter((line) => line.startsWith('workflow add'))).toHaveLength(2);
+    });
+
+    it('is a picture without the add-on, with no question; with ComfyUI closed; and in a page', async () => {
+        const closed = (line: string): CoreAnswer => (line.startsWith('workflow') ? { ok: false, lines: [], reasons: ['ComfyUI is not running'] } : ok);
+        const { edits, asked } = await start(closed);
+        await dropFiles([made()], AT, null);
+        expect(asked.some((line) => line.startsWith('workflow'))).toBe(false);
+        await useCoreRuntime.getState().binding!.session.request('addon add comfyui');
+        await dropFiles([made(), made('parameters')], AT, null);
+        expect(asked.filter((line) => line.startsWith('workflow'))).toHaveLength(1);
+        expect(nodes(edits)).toEqual([1, 2, 3].map(() => expect.stringContaining('picture.file file=blob:')));
+        expect(asks()).toEqual([]);
+        web.on = true;
+        await dropFiles([made()], AT, null);
+        expect(asks()).toMatchObject([{ state: 'desktop' }]);
+        expect(asked.filter((line) => line.startsWith('workflow'))).toHaveLength(1);
     });
 });
 

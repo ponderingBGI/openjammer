@@ -6,7 +6,8 @@
  *
  * One way in for every file: its bytes are kept beside the patch (a sound as a
  * WAV the kinds read) and the node's input names them; a ComfyUI workflow is a
- * node of its own. Files dropped together are one step of undo per add-on.
+ * node of its own, and a picture ComfyUI made is its workflow with that picture
+ * made already, or just a picture when ComfyUI is closed. Files dropped together are one step of undo per add-on.
  * A patch (`dropPatch.ts`) asks once for all it needs.
  */
 
@@ -17,7 +18,7 @@ import type { Position } from '../engine/types';
 import { useCanvasNavigationStore } from '../store/canvasNavigationStore';
 import { useGraphStore } from '../store/graphStore';
 import { droppedFiles } from '../utils/droppedFiles';
-import { addAddon, openerOf, setAlways, type Opener } from './addons';
+import { addAddon, COMFY_PICTURE, openerOf, setAlways, type Opener } from './addons';
 import type { CoreGraphBinding } from './coreGraph';
 import { BLOB_MAX, blobName, sha256Hex } from './coreLive';
 import { askPromptFocus } from './corePictures';
@@ -96,13 +97,21 @@ async function becomes(binding: CoreGraphBinding, file: File, into: string): Pro
     return kept.ok ? { kind, set: ` ${port}=blob:${hash}:${made.name}` } : { why: kept.reasons[0] ?? 'the engine did not keep it' };
 }
 
+/** What opens a file here. A picture's workflow is taken in at once: only then is it known whether the picture is that or just a picture. */
+async function openerHere(binding: CoreGraphBinding, file: File, addons: readonly Addon[]): Promise<{ opener: Opener | null; kind?: string }> {
+    const opener = await openerOf(file, addons, inWebCore());
+    if (opener?.opens.like !== COMFY_PICTURE) return { opener };
+    const taken = await importWorkflow(binding.session, file);
+    return 'kind' in taken ? { opener, ...taken } : { opener: await openerOf(file, addons, true) };
+}
+
 /** Choose what was just made, unless the canvas shows another level by now. */
 function choose(ids: readonly string[], holder: string | null) {
     if (useCanvasNavigationStore.getState().currentViewNodeId === holder) useGraphStore.setState({ selectedNodeIds: new Set(ids), selectedConnectionIds: new Set() });
 }
 
-/** Make a node for each file, as one step of undo, and choose them. Returns the files not taken, with why. */
-async function place(binding: CoreGraphBinding, files: readonly File[], opener: Opener, at: Position, holder: string | null): Promise<NotTaken[]> {
+/** Make a node for each file, as one step of undo, and choose them. `kinds` has the files taken in already. Returns the files not taken, with why. */
+async function place(binding: CoreGraphBinding, files: readonly File[], opener: Opener, at: Position, holder: string | null, kinds: ReadonlyMap<File, string>): Promise<NotTaken[]> {
     // A plugin file is not a node's bytes: with its format on, the engine looks for what is installed.
     if (opener.opens.into === 'plugin') {
         await scanPlugins();
@@ -111,7 +120,8 @@ async function place(binding: CoreGraphBinding, files: readonly File[], opener: 
     const failed: NotTaken[] = [];
     const taken: Array<Becomes & { file: File }> = [];
     for (const file of files) {
-        const one = await becomes(binding, file, opener.opens.into);
+        const kind = kinds.get(file);
+        const one = kind ? { kind, set: '' } : await becomes(binding, file, opener.opens.into);
         if ('kind' in one) taken.push({ file, ...one });
         else failed.push({ file, why: one.why });
     }
@@ -187,8 +197,10 @@ export async function dropFiles(source: DataTransfer | readonly File[], at: Posi
     const { patches, rest } = await patchesIn(dropped);
     const groups: Together[] = patches.map((patch) => patchTogether(patch, said.addons, binding));
     const byInput = new Map<string, Together>();
+    const kinds = new Map<File, string>();
     for (const file of rest) {
-        const opener = await openerOf(file, said.addons);
+        const { opener, kind } = await openerHere(binding, file, said.addons);
+        if (kind) kinds.set(file, kind);
         const key = opener?.opens.into ?? '';
         let group = byInput.get(key);
         if (!group) {
@@ -198,7 +210,7 @@ export async function dropFiles(source: DataTransfer | readonly File[], at: Posi
                 rows: 0,
                 needs: opener && !opener.addon.on ? [opener.addon] : [],
                 not: !opener ? { state: 'unknown' } : opensOnDesktop(opener) ? { state: 'desktop' } : undefined,
-                place: opener ? (bound, here, level) => place(bound, files, opener, here, level) : nothing,
+                place: opener ? (bound, here, level) => place(bound, files, opener, here, level, kinds) : nothing,
             };
             byInput.set(key, group);
             groups.push(group);

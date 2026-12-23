@@ -755,6 +755,47 @@ fn a_served_patch_takes_a_workflow_and_learns_when_nothing_is_missing_any_more()
     );
     assert_eq!(known("comfy.my-hen")["comfyui"]["title"], "My hen");
 
+    // A picture ComfyUI made is its workflow, with that picture made already.
+    let picture = |words: &str, key: &str| -> String {
+        let text = [key.as_bytes(), b"\0", fox(words).to_string().as_bytes()].concat();
+        let body = [b"tEXt", text.as_slice()].concat();
+        // The header chunk ends at byte 33. Its sum is not looked at there.
+        let mut png = oj::png::encode(2, 1, &[200, 0, 0, 255, 0, 0, 200, 255]);
+        let length = (text.len() as u32).to_be_bytes();
+        let sum = oj::png::crc(b"tEXt", &text).to_be_bytes();
+        png.splice(33..33, [&length[..], &body, &sum].concat());
+        let hex = oj::hash::hex(&oj::hash::of(&png));
+        std::fs::write(here.0.join("song.oj.blobs").join(&hex), &png).unwrap();
+        hex
+    };
+    let hex = picture("a red hen", "prompt");
+    let (ok, said) = tell(&format!("workflow add {hex} Red hen_00001_.png"));
+    assert!(ok && said.contains("workflow comfy.red-hen\n"), "{said}");
+    let red = said
+        .lines()
+        .find_map(|l| l.trim().strip_prefix("workflow "));
+    let red = red.unwrap().to_string();
+    assert_eq!(known(&red)["in"][0]["default"], "a red hen");
+    assert!(tell(&format!("node red {red}")).0);
+    until("the picture is there", &|| {
+        tell("results red").1.contains("out.picture=picture:")
+            && tell("pixels red.picture 8").1.contains("2x1")
+    });
+    // Other words are not what made it: they wait for a press.
+    assert!(tell("set red.words \"a blue hen\"").0 || tell("set red.prompt \"a blue hen\"").0);
+    until("it waits", &|| tell("jobs").1.contains("waiting red press"));
+    // A second node of the same picture has it too, and nothing ever ran.
+    assert!(tell(&format!("node again {red}")).0);
+    until("the picture is there again", &|| {
+        tell("results again").1.contains("out.picture=picture:")
+    });
+    assert!(comfy.state.lock().unwrap().asked.is_empty());
+    let (ok, said) = tell(&format!(
+        "workflow add {} x.png",
+        picture("a hen", "parameters")
+    ));
+    assert!(!ok && said.contains("holds no ComfyUI workflow"), "{said}");
+
     // One that lacks a node says so for as long as it does. Here it comes in
     // together with a change of what is saved, which is looked at at once.
     let bytes = fox("a cow").to_string().replace("\"Words\"", "\"Poem\"");
