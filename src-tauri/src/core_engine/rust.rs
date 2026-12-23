@@ -125,6 +125,17 @@ const LEAVING: &str = "rust-removing";
 /// The lock file every copy of the app takes before it changes the folders.
 const LOCK: &str = "rust.lock";
 
+/// [`LOCK`], held. Dropping it unlocks the file, which closing it alone does
+/// not always do: a program started at that moment has a copy of the open file
+/// until it runs, and the lock lasts as long as the last copy.
+struct Held(std::fs::File);
+
+impl Drop for Held {
+    fn drop(&mut self) {
+        let _ = self.0.unlock();
+    }
+}
+
 /// Said when another copy of the app holds [`LOCK`].
 const ELSEWHERE: &str = "Rust is being installed or removed in another window of the app";
 
@@ -415,8 +426,8 @@ impl Rust {
 
     /// Take the lock every copy of the app takes before it changes the
     /// folders ([`LOCK`]), without waiting: `None` while another holds it.
-    /// It is let go when the file is dropped, or the copy ends.
-    fn hold(&self) -> Result<Option<std::fs::File>, String> {
+    /// It is let go when the [`Held`] is dropped, or the copy ends.
+    fn hold(&self) -> Result<Option<Held>, String> {
         let at = self.data.join(LOCK);
         let said = |e: std::io::Error| format!("cannot use {}: {e}", at.display());
         std::fs::create_dir_all(&self.data).map_err(said)?;
@@ -427,14 +438,14 @@ impl Rust {
             .open(&at)
             .map_err(said)?;
         match file.try_lock() {
-            Ok(()) => Ok(Some(file)),
+            Ok(()) => Ok(Some(Held(file))),
             Err(std::fs::TryLockError::WouldBlock) => Ok(None),
             Err(std::fs::TryLockError::Error(e)) => Err(said(e)),
         }
     }
 
     /// [`Rust::hold`], with another copy holding it an error.
-    fn hold_or_say(&self) -> Result<std::fs::File, String> {
+    fn hold_or_say(&self) -> Result<Held, String> {
         self.hold()?.ok_or_else(|| ELSEWHERE.to_string())
     }
 

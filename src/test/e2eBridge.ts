@@ -35,6 +35,8 @@ interface E2EBridge {
     ask(asked: ScriptedAsk): Promise<string>;
     /** What an agent hears back for one call of a tool. */
     agentTool(name: string, args: unknown): Promise<ToolAnswer>;
+    /** The page's side of the door for outside agents (`src/ai/door.ts`): start it, answer its question, read its state. */
+    door(): Promise<typeof import('../ai/door')>;
     noteEvents(): Array<{ type: 'on' | 'off'; keyboardId: string; row: number; keyIndex: number }>;
     resetNoteEvents(): void;
 }
@@ -154,6 +156,7 @@ export function installE2EBridge(): void {
             });
         },
         agentTool: async (name, args) => clone(await runAskTool(name, args)),
+        door: () => import('../ai/door'),
         noteEvents: () => clone(noteEvents),
         resetNoteEvents: () => { noteEvents.length = 0; },
     };
