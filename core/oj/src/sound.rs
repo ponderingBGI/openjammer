@@ -627,6 +627,28 @@ pub(crate) fn patience(unanswered: u32) -> Duration {
     (ANSWERS_WITHIN * 2).saturating_mul(1 << unanswered.min(4))
 }
 
+/// The cards of the computer as the kernel lists them now, for
+/// [`cards_change`]; nothing on a system that does not.
+fn cards_now() -> String {
+    std::fs::read_to_string("/proc/asound/cards").unwrap_or_default()
+}
+
+/// Wait until the kernel lists other cards than it did, for no longer than
+/// `patience`: `true` when it does.
+fn cards_change(was: &str, patience: Duration) -> bool {
+    if was.is_empty() {
+        return false;
+    }
+    let since = Instant::now();
+    while since.elapsed() < patience {
+        if cards_now() != was {
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    false
+}
+
 /// What was asked of the sound system, once it answers.
 fn answer<T>(asked: &Asked<T>) -> Result<T, String> {
     asked
@@ -1042,6 +1064,9 @@ pub const QUIET_AFTER: Duration = Duration::from_secs(2);
 /// no sound before it counts as stopped and is opened again. One that never
 /// asked since it was started is given three times as long.
 const STALLED: u32 = 4;
+/// How long a look for a device that is not there waits for a card to be
+/// plugged in, and between two looks.
+const LOOK_WAITS: Duration = Duration::from_secs(1);
 /// How often a card that plays is looked at for that.
 const STALL_LOOK: Duration = Duration::from_millis(250);
 /// The longest the engine waits for the old card to play out what it holds
@@ -1424,13 +1449,30 @@ impl Sound {
                 let _ = old.stop();
             }
             // At the rate of the patch, or else the device's own.
-            let mut wanted = settings;
-            wanted.rate = Some(rate);
-            let sink = open(&wanted, rate).or_else(|e| {
-                wanted.rate = None;
-                open(&wanted, rate).map_err(|_| e)
-            })?;
-            tried(sink)
+            let look = || {
+                let mut wanted = settings.clone();
+                wanted.rate = Some(rate);
+                let sink = open(&wanted, rate).or_else(|e| {
+                    wanted.rate = None;
+                    open(&wanted, rate).map_err(|_| e)
+                })?;
+                tried(sink)
+            };
+            let cards = cards_now();
+            let mut found = look();
+            // One plugged in while this waits is played on at once, and not
+            // at the next look: a loose cable costs as little as it can. The
+            // system lists a card a moment before it can be opened.
+            if found.is_err() && cards_change(&cards, LOOK_WAITS) {
+                let since = Instant::now();
+                while found.is_err() && since.elapsed() < LOOK_WAITS {
+                    found = look();
+                    if found.is_err() {
+                        std::thread::sleep(Duration::from_millis(30));
+                    }
+                }
+            }
+            found
         });
         self.look = Some((asked, Instant::now()));
     }
@@ -1597,7 +1639,9 @@ impl Sound {
             .map(|p| format!("problem the sound device: {p}"))
             .collect();
         let stalled = self.stalled();
-        if stalled || self.looked_at.elapsed() >= Duration::from_secs(1) {
+        // A card played directly says so itself.
+        let gone = !self.pending && self.sink.by_hand().is_some() && self.sink.lost();
+        if stalled || gone || self.looked_at.elapsed() >= Duration::from_secs(1) {
             self.looked_at = Instant::now();
             if !self.pending && (stalled || self.sink.lost()) {
                 let how = match stalled {
@@ -1627,7 +1671,12 @@ impl Sound {
             .as_ref()
             .and_then(|(asked, _)| asked.try_recv().ok());
         if let Some(found) = found {
-            (self.look, self.unanswered) = (None, 0);
+            let look = self.look.take();
+            // It waited for a card to be plugged in: the next look does too.
+            if look.is_some_and(|(_, since)| since.elapsed() >= LOOK_WAITS) {
+                self.looked_at -= LOOK_WAITS;
+            }
+            self.unanswered = 0;
             match found {
                 Ok(sink) if sink.format().rate != self.format.rate => self.other_rate = true,
                 Ok(sink) => {
