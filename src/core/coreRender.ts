@@ -4,7 +4,7 @@
  * keeps the file in `<patch>.blobs` named by its hash, and tells every client
  * how far it got (`render <n> progress`), what it has to say (`render <n> note`)
  * and what came of it (`rendered <n> ...`, `render <n> failed`, `render <n>
- * cancelled`). See `core/README.md`, "Rendering to a file".
+ * cancelled`). See `core/docs/service.md`, "Rendering to a file".
  *
  * {@link renderSong} asks for one render and follows only the news of the
  * render it started: another page's render is heard by every client too, and

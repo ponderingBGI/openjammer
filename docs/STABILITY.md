@@ -15,7 +15,7 @@ What a plugin may be licensed as is a separate matter, and [LICENSE-EXCEPTION.md
 
 A saved project opens in later versions, and nothing in it is dropped without a word.
 
-- **Today** a project is a patch: a text file of ops ([core/README.md, "A patch"](../core/README.md#a-patch)) and the files beside it that start with its name. A node names its kind by id, such as `audio.gain`.
+- **Today** a project is a patch: a text file of ops ([core/docs/patch.md, "A patch"](../core/docs/patch.md)) and the files beside it that start with its name. A node names its kind by id, such as `audio.gain`.
 - A patch that names a kind this computer does not have is refused with the kind's name (`unknown kind 'my.gone'`). Its file stays as it is. Only a plugin that is missing has a stand-in: its node keeps its wires, values and state, and plays again once the plugin is installed.
 - The patch file carries no version number.
 - **Projects of the old app** are imported: workflow files of version 1.x and `project.openjammer` folders (`src/core/importOld.ts`). What cannot come along is listed in a report. The old file is only read.
@@ -25,7 +25,7 @@ A saved project opens in later versions, and nothing in it is dropped without a 
 
 Everything inside `core/` and `src/` that is not saved in a project. That includes:
 
-- the lines of text the interface and the engine exchange, which start with `hello oj 1` ([core/README.md, "The engine as a service"](../core/README.md#the-engine-as-a-service));
+- the lines of text the interface and the engine exchange, which start with `hello oj 1` ([core/docs/service.md, "The engine as a service"](../core/docs/service.md));
 - the exports of a kind's module ([code-node-abi.md](code-node-abi.md)). No promise has been made that a kind written today builds with a later `oj`.
 
 ## 4. How a new ability arrives
@@ -40,11 +40,13 @@ A kind says what it needs in its `kind.oj`, one line each: `limit`, `latency`, a
 | A plugin is missing | A stand-in plays: an effect lets its sound through, an instrument is silent. |
 | A plugin crashes | Its host process ends. Its nodes stop and the rest plays on. In a served patch it is started again by itself, a few times. |
 | A kind crashes or takes too long | Its outputs hold, go silent or let the sound through, as each port says. The rest plays on. In a served patch it is started again by itself, a few times. |
+| The sound of a plugin or a kind breaks for good (a filter that took in a value that is no number gives nothing else) | It is silence, never noise. After 0.1 seconds the plugin or the node counts as crashed, and a served patch starts it again. |
+| The disk is full | An edit is made and heard, and everyone is told once. The patch file gets it as soon as there is room, looked at every two seconds and when the engine ends. |
 | A pinned kind changed | The patch is refused until someone looks at it and pins it again. |
 
 ## 6. Taking a kind away
 
-A shipped kind that is removed or renamed breaks every patch that names it. There is no automatic check for this yet. A patch can protect itself: `oj freeze` keeps the built kinds beside it ([core/README.md, "Freezing a patch"](../core/README.md#freezing-a-patch)).
+A shipped kind that is removed or renamed breaks every patch that names it. There is no automatic check for this yet. A patch can protect itself: `oj freeze` keeps the built kinds beside it ([core/docs/patch.md, "Freezing a patch"](../core/docs/patch.md#freezing-a-patch)).
 
 ## 7. Plugins built by others
 

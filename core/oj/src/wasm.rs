@@ -114,6 +114,11 @@ impl wasmtime::ResourceLimiter for Limits {
     }
 }
 
+/// Seconds a node's sound may hold no numbers before the node is started
+/// again: a filter or an echo that took one bad number into its state gives
+/// nothing else for ever.
+const LOST_AFTER: f32 = 0.1;
+
 /// Seconds a kind may take to load.
 const LOADING: f32 = 0.05;
 
@@ -220,6 +225,8 @@ pub struct Loaded {
     mebibytes: u32,
     /// Seconds one run of a node may take.
     seconds: f32,
+    /// The states whose sound holds no numbers now, and for how many frames.
+    lost: Vec<(usize, usize)>,
 }
 
 /// Loaded kinds and the states of their nodes, in one store.
@@ -375,6 +382,7 @@ impl Wasm {
             room,
             mebibytes,
             seconds,
+            lost: Vec::with_capacity(16),
             from,
         })
     }
@@ -535,13 +543,45 @@ impl Wasm {
         let bytes = |start: usize, len: usize| data.get(start..start.checked_add(len)?);
         // Nothing of a call is published unless all of it fits: an output
         // that holds its value on failure holds the last good one.
-        let fits = loaded.layout.fits(step, data, 0, &bytes)
-            && !loaded.layout.read_outputs(step, io, data, 0, fresh, &bytes);
-        match fits {
-            true => Ok(()),
-            false => {
-                Err("it published a text, picture or bytes that do not fit what it said".into())
+        let read = (loaded.layout.fits(step, data, 0, &bytes))
+            .then(|| loaded.layout.read_outputs(step, io, data, 0, fresh, &bytes));
+        let lost = match read {
+            Some(read) if !read.outside => read.lost,
+            _ => {
+                return Err(
+                    "it published a text, picture or bytes that do not fit what it said".into(),
+                );
             }
+        };
+        if self.lost(k, state, lost, io.frames) as f32 <= LOST_AFTER * io.sample_rate {
+            return Ok(());
+        }
+        // What broke it is in its state.
+        self.loaded[k].lost.retain(|(at, _)| *at != state);
+        self.clear(k, state);
+        self.overran = false;
+        Err("its sound broke: it gave no numbers any more".into())
+    }
+
+    /// For how many frames on end the sound of the node with this state has
+    /// held no numbers, with the block it just made.
+    fn lost(&mut self, k: usize, state: usize, lost: bool, frames: usize) -> usize {
+        let all = &mut self.loaded[k].lost;
+        let had = all.iter().position(|(at, _)| *at == state);
+        match (had, lost) {
+            (Some(i), true) => {
+                all[i].1 += frames;
+                all[i].1
+            }
+            (Some(i), false) => {
+                all.swap_remove(i);
+                0
+            }
+            (None, true) => {
+                all.push((state, frames));
+                frames
+            }
+            (None, false) => 0,
         }
     }
 }

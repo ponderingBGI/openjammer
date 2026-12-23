@@ -1,6 +1,6 @@
 # The face of a node
 
-How a kind of the engine looks and behaves on the canvas. How to write the kind itself: [core/README.md, "A kind"](../core/README.md#a-kind).
+How a kind of the engine looks and behaves on the canvas. How to write the kind itself: [core/docs/kinds.md, "A kind"](../core/docs/kinds.md#a-kind).
 
 ## A new kind needs no face
 

@@ -25,7 +25,7 @@
  * that runs the jobs downstream of a node, which may cost this side's plan,
  * and `live <node> on|off`, the latch that has the engine press a node by
  * itself: only this side's person presses or latches, never the other page
- * (`core/README.md`, Jobs).
+ * (`core/docs/jobs.md`, Jobs).
  *
  * Pure: no socket, no channel, no store. `coreRemote.ts` keeps the rates and
  * the byte counts; this module says what a line is.

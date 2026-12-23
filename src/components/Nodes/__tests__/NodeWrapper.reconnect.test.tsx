@@ -1,7 +1,7 @@
 /** Dragging cards by their header, on a served patch: what the hand does is one edit, and one step of undo. */
 
 import { act, fireEvent, render, screen } from '@testing-library/react';
-import type { MouseEvent } from 'react';
+import { Profiler, type MouseEvent } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { NodeWrapper } from '../NodeWrapper';
 import { closePatch, openPatch, settled, shown, type OpenPatch } from '../../../core/__tests__/corePatch';
@@ -30,6 +30,22 @@ describe('dragging a card', () => {
         const { container } = render(<><NodeWrapper node={shown('one')} /><NodeWrapper node={shown('fx')} /></>);
         expect(container.querySelector('[data-canvas-node-root="one"]')).not.toBeNull();
         expect(container.querySelector('[data-canvas-node-root="fx"]')).not.toBeNull();
+    });
+
+    it('is drawn again for what is its own, not for another card or a zoom', () => {
+        const drawn = vi.fn();
+        render(<Profiler id="fx" onRender={drawn}><NodeWrapper node={shown('fx')} /></Profiler>);
+        const wire = (id: string, from: string) => act(() => useGraphStore.setState((state) => {
+            const connections = new Map(state.connections).set(id, { id, sourceNodeId: from, sourcePortId: 'audio', targetNodeId: 'two', targetPortId: 'audio', type: 'audio' });
+            return { connections, connectionsByNode: state._rebuildConnectionIndex(connections) };
+        }));
+        drawn.mockClear();
+        wire('two.audio', 'one');
+        choose('one');
+        act(() => useCanvasStore.setState({ zoom: 0.5 }));
+        expect(drawn).not.toHaveBeenCalled();
+        wire('two.audio', 'fx');
+        expect(drawn).toHaveBeenCalled();
     });
 
     it('keeps clicks out of the history, toggles with Shift, and closes one drag of a group on blur', async () => {

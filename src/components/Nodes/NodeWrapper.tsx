@@ -3,6 +3,7 @@
  */
 
 import { useCallback, useRef, useState, useMemo, useEffect, memo, type ReactNode } from 'react';
+import { useShallow } from 'zustand/react/shallow';
 import { HINTS } from '../../hints';
 import type { GraphNode, Position } from '../../engine/types';
 import { useGraphStore } from '../../store/graphStore';
@@ -107,16 +108,16 @@ export const NodeWrapper = memo(function NodeWrapper({ node }: NodeWrapperProps)
         };
     }, []);
 
-    const selectedNodeIds = useGraphStore((s) => s.selectedNodeIds);
+    // What a card reads of the canvas is only what is its own: a zoom, or a cable plugged in elsewhere, must not draw every card again.
+    const isSelected = useGraphStore((s) => s.selectedNodeIds.has(node.id));
     // A written node's source, shown in place of its face (`CoreWritten.tsx`).
     const sourceOpen = useCoreWritten((state) => state.source === node.id);
     const selectNode = useGraphStore((s) => s.selectNode);
     const moveNodes = useGraphStore((s) => s.moveNodes);
     const beginGesture = useGraphStore((s) => s.beginGesture);
     const endGesture = useGraphStore((s) => s.endGesture);
-    const connections = useGraphStore((s) => s.connections);
+    const connections = useGraphStore(useShallow((s) => s.getConnectionsForNode(node.id)));
 
-    const zoom = useCanvasStore((s) => s.zoom);
     const isConnecting = useCanvasStore((s) => s.isConnecting);
     const connectingFrom = useCanvasStore((s) => s.connectingFrom);
     // Where on this card the pointer is while it is over it: a socket, or the card ('').
@@ -125,7 +126,6 @@ export const NodeWrapper = memo(function NodeWrapper({ node }: NodeWrapperProps)
     const setHoverTarget = useCanvasStore((s) => s.setHoverTarget);
     const setCanvasDragging = useCanvasStore((s) => s.setDragging);
 
-    const isSelected = selectedNodeIds.has(node.id);
     const openedByHand = useCanvasStore((s) => s.openNodeId === node.id);
     // Letting go of a card closes it, and the canvas slides along either way.
     useEffect(() => {
@@ -247,6 +247,7 @@ export const NodeWrapper = memo(function NodeWrapper({ node }: NodeWrapperProps)
                 return selectedNode ? [[id, { ...selectedNode.position }] as const] : [];
             }),
         );
+        const { zoom } = useCanvasStore.getState();
         let gestureStarted = false;
 
         const handleMouseMove = (e: MouseEvent) => {
@@ -298,7 +299,7 @@ export const NodeWrapper = memo(function NodeWrapper({ node }: NodeWrapperProps)
         window.addEventListener('mousemove', handleMouseMove);
         window.addEventListener('mouseup', handleMouseUp);
         window.addEventListener('blur', cleanup);
-    }, [beginGesture, endGesture, moveNodes, node.id, zoom, selectNode, setCanvasDragging]);
+    }, [beginGesture, endGesture, moveNodes, node.id, selectNode, setCanvasDragging]);
 
     /*
      * The port handlers are now two lines of EVENT PLUMBING over the shared
