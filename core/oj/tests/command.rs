@@ -2573,6 +2573,63 @@ fn a_refused_swap_leaves_the_patch_as_it_was() {
 }
 
 #[test]
+fn many_ops_in_one_request_are_one_edit_all_or_none() {
+    let scratch = Scratch::new("many-ops");
+    let patch = scratch.write(
+        "many.oj",
+        "node osc audio.saw freq=110\nnode lfo ctl.lfo\nnode f audio.lowpass\nnode out audio.out\n\
+         wire osc.audio -> f.audio\nwire lfo.value -> f.cutoff\nwire f.audio -> out.audio\n",
+    );
+    let _serving = Serving::start(&patch, &[]);
+    // Part way through, the patch would not compile: only the whole is checked.
+    let ran = oj(&[
+        "tell",
+        &patch,
+        "ops unwire f.audio; wire lfo.value -> f.audio; kind f audio.gain; unwire f.audio; \
+         wire osc.audio -> f.audio; del lfo",
+    ]);
+    assert_eq!(
+        ran.out,
+        "op unwire f.audio\nop wire lfo.value -> f.audio\nop kind f audio.gain\nop unwire f.cutoff\n\
+         op unwire f.audio\nop wire osc.audio -> f.audio\nop del lfo\n\
+         undo node lfo ctl.lfo\nundo unwire f.audio\nundo wire lfo.value -> f.audio\n\
+         undo kind f audio.lowpass\nundo wire lfo.value -> f.cutoff\nundo unwire f.audio\n\
+         undo wire osc.audio -> f.audio\nundos 1 1 2 1 1 1\nok\n",
+        "{}",
+        ran.err
+    );
+    let text = std::fs::read_to_string(&patch).unwrap();
+    assert!(
+        text.ends_with("kind f audio.gain\nunwire f.audio\nwire osc.audio -> f.audio\ndel lfo\n"),
+        "{text}"
+    );
+    // One that does not apply, or leaves a patch that does not compile, and
+    // none is made; nor does an op hide behind a comment.
+    for ops in [
+        "set osc.freq 220; del gone",
+        "set osc.freq 220; node d audio.sine; wire d.freq -> f.audio",
+        "set osc.freq 220 # ; del osc",
+        "",
+    ] {
+        let ran = oj(&["tell", &patch, &format!("ops {ops}")]);
+        assert!(
+            ran.out.starts_with("why ") && ran.out.ends_with("refused\n"),
+            "{ops}: {}",
+            ran.out
+        );
+        assert_eq!(std::fs::read_to_string(&patch).unwrap(), text, "{ops}");
+    }
+    let ran = oj(&["tell", &patch, "check"]);
+    assert!(ran.ok && !ran.out.contains("differs"), "{}", ran.out);
+    // The undo lines are an edit too, which makes the patch what it was.
+    let undo =
+        "node lfo ctl.lfo; unwire f.audio; wire lfo.value -> f.audio; kind f audio.lowpass; \
+                wire lfo.value -> f.cutoff; unwire f.audio; wire osc.audio -> f.audio";
+    let ran = oj(&["tell", &patch, &format!("ops {undo}")]);
+    assert!(ran.out.ends_with("\nok\n"), "{}", ran.out);
+}
+
+#[test]
 fn a_kind_op_swaps_a_node_in_place_and_says_what_it_dropped() {
     let scratch = Scratch::new("swap");
     let patch = scratch.write(

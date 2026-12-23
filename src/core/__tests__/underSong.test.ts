@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { beginSong } from '../../song/beginSong';
 import { useArrangementStore } from '../../store/arrangementStore';
 import { useHistoryStore } from '../../store/historyStore';
-import { splitSongOps } from '../protocol';
+import { splitOps } from '../protocol';
 import { closePatch, openPatch, settled, type OpenPatch } from './corePatch';
 
 let open: OpenPatch;
@@ -24,7 +24,7 @@ describe('a step from before the song began', () => {
         // The song is taken as the engine does: each op is told to every page.
         open.engine.reply = (line) => {
             if (!line.startsWith('song ')) return null;
-            for (const op of line.startsWith('song ops ') ? splitSongOps(line.slice('song ops '.length)) : [line.slice('song '.length)]) open.engine.tellAll(`song ${op}`);
+            for (const op of line.startsWith('song ops ') ? splitOps(line.slice('song ops '.length)) : [line.slice('song '.length)]) open.engine.tellAll(`song ${op}`);
             return [];
         };
         useArrangementStore.getState().setArrangement(null);

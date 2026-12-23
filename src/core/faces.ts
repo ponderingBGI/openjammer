@@ -48,10 +48,6 @@ export const FACE_TABLE: readonly FaceEntry[] = [
     { kind: 'audio.pan', type: 'pan', bind: [{ port: 'pan', path: ['pan'] }] },
     { kind: 'audio.width', type: 'width', bind: [{ port: 'width', path: ['width'] }] },
     {
-        kind: 'audio.gain', type: 'multiplier', bind: [{ port: 'gain', path: ['factor'] }],
-        unbound: 'the face has a second input that multiplies by a signal; audio.gain takes a value, so a signal times a signal is audio.multiply',
-    },
-    {
         kind: 'audio.multiply', type: 'multiplier', bind: [],
         unbound: 'a sound times a sound: both inputs are streams, so the factor on the face has no input and is shown as driven',
     },

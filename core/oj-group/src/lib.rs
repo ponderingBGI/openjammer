@@ -166,6 +166,17 @@ fn stays_outside(node: &str) -> String {
     )
 }
 
+/// An input of a group in the making.
+struct PortIn<'a> {
+    /// What is wired into it.
+    from: &'a PortRef,
+    /// Its line without a name and leads.
+    alike: String,
+    port: PortSpec,
+    set: Option<&'a Const>,
+    leads: Vec<PortRef>,
+}
+
 /// Make `members` of `patch` into the kind `kind`, with one node `id` of it
 /// in their place. `layout` is the patch's layout and `kinds` the kinds the
 /// patch is checked with. No member is a group with none: an empty kind
@@ -226,6 +237,7 @@ pub fn group(
     let mut ops: Vec<Op> = Vec::new();
     let mut ins_taken = BTreeSet::new();
     let mut wires_in = Vec::new();
+    let mut ins: Vec<PortIn> = Vec::new();
     // In one order, by where they go, whatever order the wires are in: a
     // group undone puts its wires back in another order, and made again it
     // must name its ports as before.
@@ -243,22 +255,49 @@ pub fn group(
             ));
             continue;
         };
-        let name = port_name(&wire.to.port, &wire.to.node, &mut ins_taken);
         let node = patch.node(&wire.to.node).expect("a member");
         let set = node
             .sets
             .iter()
             .find(|(k, _)| *k == wire.to.port)
             .map(|(_, v)| v);
+        // One cable into several inputs that are alike in all but their name
+        // is one input of the group. Those that are not (another range,
+        // another value behind the cable) keep one each.
         let mut port = inner.clone();
-        port.name = name.clone();
-        manifest.push_str(&port_line(&port, true, set, std::slice::from_ref(&wire.to)));
+        port.name = String::new();
+        let alike = port_line(&port, true, set, &[]);
+        if let Some(same) = ins
+            .iter_mut()
+            .find(|p| *p.from == wire.from && p.alike == alike)
+        {
+            same.leads.push(wire.to.clone());
+            continue;
+        }
+        port.name = port_name(&wire.to.port, &wire.to.node, &mut ins_taken);
+        ins.push(PortIn {
+            from: &wire.from,
+            alike,
+            port,
+            set,
+            leads: vec![wire.to.clone()],
+        });
+    }
+    for PortIn {
+        from,
+        port,
+        set,
+        leads,
+        ..
+    } in ins
+    {
+        manifest.push_str(&port_line(&port, true, set, &leads));
         manifest.push('\n');
         wires_in.push(Op::Wire(Wire {
-            from: wire.from.clone(),
+            from: from.clone(),
             to: PortRef {
                 node: id.to_string(),
-                port: name,
+                port: port.name,
             },
         }));
     }
@@ -1271,11 +1310,42 @@ wire lp.audio -> out.audio
         };
         assert_eq!(made(one), made(two));
         assert!(
-            made(two)
-                .contains("in freq value number default=220 min=20 max=20000 unit=Hz -> x.freq"),
+            made(two).contains(
+                "in freq value number default=220 min=20 max=20000 unit=Hz -> x.freq y.freq\n"
+            ),
             "{}",
             made(two)
         );
+    }
+
+    #[test]
+    fn one_cable_into_several_nodes_is_one_input_and_comes_apart_again() {
+        let text = "node l ctl.lfo\nnode x audio.saw\nnode y audio.saw\nnode z audio.saw freq=110\nwire l.value -> x.freq\nwire l.value -> y.freq\nwire l.value -> z.freq";
+        let patch = Patch::parse(text).unwrap();
+        let mut kinds = kinds();
+        let none = Patch::default();
+        let made = group(&patch, &none, &kinds, "group.1", "g", &["x", "y", "z"]).unwrap();
+        // One that holds another value behind the cable keeps an input of its own.
+        assert!(
+            made.manifest.contains("-> x.freq y.freq\n"),
+            "{}",
+            made.manifest
+        );
+        assert!(
+            made.manifest.contains("in z_freq value number default=110"),
+            "{}",
+            made.manifest
+        );
+        let into = applied(&patch, &made.ops);
+        assert_eq!(into.wires.len(), 2);
+        with_group(&mut kinds, &made.manifest, &made.inner);
+        let back = ungroup(&into, &none, &kinds, "g", None).unwrap();
+        let back = applied(&into, &back.ops);
+        assert_eq!(back.wires.len(), 3);
+        for (node, freq) in [("x", "220"), ("y", "220"), ("z", "110")] {
+            let set = back.node(node).unwrap().sets.first();
+            assert_eq!(set.unwrap().1.to_string(), freq);
+        }
     }
 
     #[test]
