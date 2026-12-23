@@ -27,6 +27,7 @@
 //! that plays on the default, is opened again with the same settings: the
 //! engine makes a new ring for it and starts it once the ring is full.
 
+use oj_wire::first;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
@@ -1395,6 +1396,7 @@ impl Sink for Null {
         let thread = std::thread::Builder::new()
             .name("oj null device".into())
             .spawn(move || {
+                first::come_first(first::Carries::Card);
                 let mut buffer = vec![0.0f32; format.period * format.channels];
                 let mut kept = Vec::new();
                 let each =
@@ -1459,6 +1461,7 @@ pub(crate) mod card {
     use cpal::{
         BufferSize, SampleFormat, StreamConfig, SupportedBufferSize, SupportedStreamConfig,
     };
+    use oj_wire::first;
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::mpsc::{self, Receiver, Sender};
     use std::sync::Arc;
@@ -1835,6 +1838,7 @@ pub(crate) mod card {
             .build_output_stream::<T, _, _>(
                 config,
                 move |data: &mut [T], _: &cpal::OutputCallbackInfo| {
+                    first::come_first(first::Carries::Card);
                     feed.fill(
                         data,
                         <T as cpal::Sample>::from_sample,
