@@ -77,6 +77,8 @@
     background: transparent;
     cursor: pointer;
 }
+/* A colour that a cable brings: seen, not picked. */
+.core-face__colour--fed { display: block; cursor: default; }
 
 /* A bytes input: what it names, and the button that loads another. */
 .core-face__blob {

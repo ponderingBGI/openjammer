@@ -44,6 +44,8 @@ export class PictureEngine {
     private readonly ends: Ends;
     private readonly followed = new Map<number, Followed>();
     private reading = false;
+    /** Questions of the page that came before the patch did, or null once it is here. */
+    private early: Extract<PageAsks, { type: 'ask' }>[] | null = [];
 
     constructor(engine: ArrayBuffer, kinds: readonly WebKind[], ends: Ends) {
         this.engine = new WebEngine(engine);
@@ -64,12 +66,16 @@ export class PictureEngine {
             this.engine.say(`own load\n${said.own}`);
             this.engine.say(`load\n${said.patch}`);
             this.engine.say(`run ${said.rate} pictures`);
+            const early = this.early ?? [];
+            this.early = null;
+            for (const asked of early) this.ask(asked);
         }
     }
 
     /** From the page. */
     ask(asked: PageAsks): void {
         if (asked.type === 'give') this.engine.give(asked.hash, asked.bytes);
+        else if (asked.type === 'ask' && this.early) this.early.push(asked);
         else if (asked.type === 'ask') this.ends.page({ type: 'answer', id: asked.id, text: pixelsAnswer(this.engine, asked.line) });
         else if (asked.type === 'leave') this.followed.delete(asked.id);
         else if (asked.type === 'follow') {
