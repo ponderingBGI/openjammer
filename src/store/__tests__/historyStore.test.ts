@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { useHistoryStore } from '../historyStore';
-import { useGraphStore } from '../graphStore';
+import { useLibraryStore } from '../libraryStore';
+import { recordLibraryEdit } from '../libraryVerbs';
 import { useArrangementStore } from '../arrangementStore';
 import { useEditingContextStore } from '../editingContextStore';
 import type { Arrangement } from '../../song/types';
@@ -17,44 +18,64 @@ const OFF = { loopEnabled: false, loopOn: false };
 
 describe('BC-01 unified gesture transaction', () => {
     beforeEach(() => {
-        useGraphStore.setState({ nodes: new Map(), connections: new Map(), connectionsByNode: new Map(), rootNodeIds: [], selectedNodeIds: new Set(), selectedConnectionIds: new Set(), clipboard: null, version: 0 });
+        useLibraryStore.setState({ allTags: [] });
         useArrangementStore.getState().setArrangement(seed);
         useHistoryStore.getState().clear();
     });
 
+    /** What a person does to their library, beside the song in one history. */
+    const tag = (...tags: string[]) => recordLibraryEdit('Tag', () => useLibraryStore.setState({ allTags: tags }));
+    const tags = () => useLibraryStore.getState().allTags;
+    const song = () => structuredClone(useArrangementStore.getState().arrangement!);
+    const moveClip = (startTick: number) => useArrangementStore.getState().apply({ kind: 'moveClip', clipId: song().tracks[0]!.clips[0]!.id!, startTick });
+
     it('flattens nested transactions and abort rolls back byte-exactly', () => {
-        const graph = useGraphStore.getState();
-        graph.addNode('effect', { x: 0, y: 0 });
-        const id = useGraphStore.getState().rootNodeIds[0]!;
-        const before = structuredClone(useGraphStore.getState().nodes.get(id));
-        const cursor = useHistoryStore.getState().cursor;
-        graph.beginGesture();
-        graph.beginGesture();
-        graph.updateNodeData(id, { rate: 2 });
-        graph.endGesture();
-        useHistoryStore.getState().abort();
-        expect(useGraphStore.getState().nodes.get(id)).toEqual(before);
+        tag('drums');
+        const before = song();
+        const { cursor, begin, commit, abort } = useHistoryStore.getState();
+        begin('Outer');
+        begin('Inner');
+        moveClip(240);
+        tag('bass');
+        commit();
+        expect(useHistoryStore.getState().open).not.toBeNull();
+        abort();
+        expect(song()).toEqual(before);
+        expect(tags()).toEqual(['drums']);
         expect(useHistoryStore.getState().cursor).toBe(cursor);
+        expect(useHistoryStore.getState().open).toBeNull();
     });
 
-    it('interleaves graph, clip, and note edits and undoes in reverse byte-exact order', () => {
-        const graphBefore = new Map(useGraphStore.getState().nodes);
-        useGraphStore.getState().addNode('effect', { x: 3, y: 4 });
-        const graphAfter = new Map(useGraphStore.getState().nodes);
-        const arrangement0 = structuredClone(useArrangementStore.getState().arrangement!);
-        const clip = arrangement0.tracks[0]!.clips[0]!;
-        useArrangementStore.getState().apply({ kind: 'moveClip', clipId: clip.id!, startTick: 240 });
-        const arrangement1 = structuredClone(useArrangementStore.getState().arrangement!);
+    it('makes one step of a transaction over two domains', () => {
+        tag('drums');
+        const before = song();
+        useHistoryStore.getState().begin('Both');
+        moveClip(240);
+        tag('bass');
+        useHistoryStore.getState().commit();
+        expect(useHistoryStore.getState().entries).toHaveLength(2);
+        useHistoryStore.getState().undo();
+        expect([song(), tags()]).toEqual([before, ['drums']]);
+        useHistoryStore.getState().redo();
+        expect(tags()).toEqual(['bass']);
+        expect(song().tracks[0]!.clips[0]!.startTick).toBe(240);
+    });
+
+    it('interleaves library, clip, and note edits and undoes in reverse byte-exact order', () => {
+        tag('drums');
+        const arrangement0 = song();
+        moveClip(240);
+        const arrangement1 = song();
         const source = arrangement1.sources!.midi!;
         if (source.kind !== 'midi') throw new Error('expected midi');
         useArrangementStore.getState().apply({ kind: 'editNote', noteId: source.notes[0]!.id!, patch: { pitch: 64 } });
         useHistoryStore.getState().undo();
-        expect(useArrangementStore.getState().arrangement).toEqual(arrangement1);
+        expect(song()).toEqual(arrangement1);
         useHistoryStore.getState().undo();
-        expect(useArrangementStore.getState().arrangement).toEqual(arrangement0);
+        expect(song()).toEqual(arrangement0);
+        expect(tags()).toEqual(['drums']);
         useHistoryStore.getState().undo();
-        expect(useGraphStore.getState().nodes).toEqual(graphBefore);
-        expect(graphAfter.size).toBeGreaterThan(graphBefore.size);
+        expect(tags()).toEqual([]);
     });
 
     const isDirty = () => useHistoryStore.getState().cursor !== useHistoryStore.getState().cleanCursor;
@@ -80,7 +101,7 @@ describe('BC-01 unified gesture transaction', () => {
     it('cleanCursor follows save position and undoing to it is clean', () => {
         useHistoryStore.getState().markClean();
         expect(isDirty()).toBe(false);
-        useGraphStore.getState().addNode('effect', { x: 0, y: 0 });
+        moveClip(240);
         expect(isDirty()).toBe(true);
         useHistoryStore.getState().undo();
         expect(isDirty()).toBe(false);
@@ -98,7 +119,6 @@ describe('BC-01 unified gesture transaction', () => {
  */
 describe('W6-P10 document swaps in the command-log', () => {
     beforeEach(() => {
-        useGraphStore.setState({ nodes: new Map(), connections: new Map(), connectionsByNode: new Map(), rootNodeIds: [], selectedNodeIds: new Set(), selectedConnectionIds: new Set(), clipboard: null, version: 0 });
         useArrangementStore.getState().setArrangement(null);
         useHistoryStore.getState().clear();
     });
@@ -106,7 +126,7 @@ describe('W6-P10 document swaps in the command-log', () => {
     it('still CLEARS the log when a document is simply opened', () => {
         // The law that has to survive the new option: undo must never reach
         // across a document boundary and put half of one song inside another.
-        useGraphStore.getState().addNode('effect', { x: 0, y: 0 });
+        recordLibraryEdit('Tag', () => useLibraryStore.setState({ allTags: ['before'] }));
         expect(useHistoryStore.getState().entries.length).toBeGreaterThan(0);
 
         useArrangementStore.getState().setArrangement(seed);
