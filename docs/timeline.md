@@ -163,9 +163,9 @@ note, so a keyboard mode never loses a key.
 
 `src/song/ink.ts`, `src/core/coreInk.ts`, `src/components/Arrangement/InkView.tsx`.
 
-There is no need to press Record. Whatever is played on a keyboard of the patch appears in its
-instrument's lane while it is played, as ink that is still wet: it is on the timeline, not in
-the song.
+There is no need to press Record. Whatever is played on a keyboard of the patch, or sung into a
+microphone, appears in its instrument's lane while it is played, as ink that is still wet: it is on
+the timeline, not in the song.
 
 - **A drum that is hit on its card is ink too**, in the lane of the keyboard that plays the kit,
   or in the kit's own.
@@ -179,6 +179,23 @@ the song.
   before; the cross wipes one away.
 - An instrument that has no track gets a lane of its own once it is played.
 - The ink is the session's. It is not saved with the project.
+
+**What is sung** (`src/song/soundInk.ts`, `src/core/coreSoundInk.ts`, `InkWave.tsx`) is a wave in
+the lane of the microphone, an `audio.in`.
+
+- The page asks the engine for every sample the microphone hears (`tap`), and learns how loud the
+  room is. What stands out from it is a phrase, from just before its first sound to three seconds
+  of quiet, whose silence is cut off again.
+- It stands on the beat it was sung on: how far the engine is ahead of the ear, and how long the
+  microphone takes, are taken off. What plugins add is not. Each pass of a loop is a phrase of its
+  own, and nothing is lost between two of them.
+- Kept, it is a clip with the very samples that came in, as a sound of the project. The clip begins
+  at the first sound; what came just before it is there to be trimmed open.
+- The microphone then sounds through its track (`sound` of the `timeline.track`), so the voice now
+  and the voice in the song go through one mix and the same effects. A microphone that was wired to
+  nothing heard is not heard live either, since in a room with its speakers it would howl.
+  **Hear yourself** on its opened card turns that on.
+- A microphone that hears the speakers draws the song as ink. Headphones keep it to the voice.
 
 **Record** is for a take with a count-in, a punch, loop passes, or sound from a microphone (see
 "Recording"). Its button stands in the transport once a track is armed.
