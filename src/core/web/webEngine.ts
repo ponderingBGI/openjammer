@@ -28,7 +28,15 @@ export interface OjWebExports {
     oj_bytes_len(): number;
     oj_pixels(): number;
     oj_pixels_len(): number;
+    oj_asks(): number;
+    oj_tick(): number;
+    oj_gives(): number;
+    oj_take(): void;
+    oj_message_len(): number;
 }
+
+/** A photo decoded, four bytes a pixel, and what was read; or why it is not. */
+export type Photo = { width: number; height: number; rgba: Uint8Array; said: string } | { why: string };
 
 /** A sound of the song, decoded: for each frame one sample per channel. */
 export interface DecodedSound {
@@ -212,6 +220,61 @@ export class WebEngine {
     block(frames: number): Heard {
         const wasm = this.wasm;
         wasm.oj_run(frames);
+        this.run();
+        const length = wasm.oj_heard_len();
+        const from = wasm.oj_heard();
+        const heard = this.heard;
+        if (heard.samples.buffer !== wasm.memory.buffer || heard.samples.byteOffset !== from || heard.samples.length !== length) {
+            heard.samples = new Float32Array(wasm.memory.buffer, from, length);
+        }
+        heard.channels = frames > 0 ? Math.floor(length / frames) : 0;
+        return heard;
+    }
+
+    /** The ticks that are due for the engine that makes the pictures (`oj_asks`), or null when there is none. */
+    asks(): Uint8Array<ArrayBuffer> | null {
+        return this.message(this.wasm.oj_asks());
+    }
+
+    /** Run the ticks the engine that sounds asks for, and answer what they gave; null when the two do not hold the same patch. */
+    tick(asked: Uint8Array): Uint8Array<ArrayBuffer> | null {
+        this.write(asked);
+        if (!this.wasm.oj_tick()) return null;
+        this.run();
+        return this.message(this.wasm.oj_gives());
+    }
+
+    /** Take what the engine that makes the pictures gave. */
+    take(given: Uint8Array): void {
+        this.write(given);
+        this.wasm.oj_take();
+    }
+
+    /** A photo file the patch reads that is not decoded yet, once. */
+    photoWanted(): Uint8Array<ArrayBuffer> | null {
+        const answer = this.say('photo');
+        return answer === 'ok' && this.wasm.oj_bytes_len() ? this.bytesView().slice() : null;
+    }
+
+    /** The picture of the photo last wanted, four bytes a pixel, and what was read; or why there is none. */
+    photoRead(read: Photo): string {
+        if ('why' in read) return this.askWithBody('photo unreadable', encodeUtf8(read.why));
+        return this.askWithBody(`photo ${read.width} ${read.height} ${read.said}`, read.rgba);
+    }
+
+    private message(at: number): Uint8Array<ArrayBuffer> | null {
+        const length = this.wasm.oj_message_len();
+        return length ? new Uint8Array(this.wasm.memory.buffer as ArrayBuffer, at, length).slice() : null;
+    }
+
+    private write(bytes: Uint8Array): void {
+        const at = this.wasm.oj_request(bytes.length);
+        new Uint8Array(this.wasm.memory.buffer, at, bytes.length).set(bytes);
+    }
+
+    /** Do what the engine says until it says nothing more. */
+    private run(): void {
+        const wasm = this.wasm;
         for (let at = wasm.oj_next(); at; at = wasm.oj_next()) {
             // A todo is six aligned words (`run.rs`); the sixth of a call is the rate as an `f32`.
             const mine = this.engineViews();
@@ -242,14 +305,6 @@ export class WebEngine {
                 wasm.oj_failed(what === CALL ? 1 : 2);
             }
         }
-        const length = wasm.oj_heard_len();
-        const from = wasm.oj_heard();
-        const heard = this.heard;
-        if (heard.samples.buffer !== wasm.memory.buffer || heard.samples.byteOffset !== from || heard.samples.length !== length) {
-            heard.samples = new Float32Array(wasm.memory.buffer, from, length);
-        }
-        heard.channels = frames > 0 ? Math.floor(length / frames) : 0;
-        return heard;
     }
 
     /** The engine's memory, seen as bytes and as words; made again once it grew. */
@@ -303,6 +358,11 @@ class LoadedKind {
 function copy(from: Views, at: number, to: Views, into: number, len: number): void {
     // As a view out of a memory would: a place out of it is a failed copy, not a short one.
     if (at + len > from.bytes.length || into + len > to.bytes.length) throw new RangeError('out of the memory');
+    // A picture: a view made for it costs nothing beside its bytes.
+    if (len > 4096) {
+        to.bytes.set(from.bytes.subarray(at, at + len), into);
+        return;
+    }
     if (((at | into | len) & 3) === 0) {
         const source = from.words, target = to.words;
         const a = at >>> 2, b = into >>> 2, n = len >>> 2;
@@ -325,6 +385,16 @@ export function kindsAnswer(engine: ArrayBuffer, kinds: readonly WebKind[]): str
     return asked.say('kinds');
 }
 
+/**
+ * The kinds with the modules one of a page's two engines runs
+ * (`core/oj-web/src/split.rs`): no kind with a picture runs with the sound,
+ * and none with a stream or events runs with the pictures.
+ */
+export function modulesFor(kinds: readonly WebKind[], half: 'sound' | 'pictures'): WebKind[] {
+    const others = half === 'sound' ? /^(in|out)\s+\S+\s+value\s+picture\b/m : /^(in|out)\s+\S+\s+(stream|event)\b/m;
+    return kinds.map((kind) => (others.test(kind.manifest) ? { ...kind, module: undefined } : kind));
+}
+
 /** What a {@link GuardedEngine} runs: a {@link WebEngine}, or a stand-in in tests. */
 export interface RunsBlocks {
     say(text: string): string;
@@ -332,6 +402,8 @@ export interface RunsBlocks {
     giveSound(hash: string, sound: DecodedSound): string;
     unplayable(hash: string, why: string): string;
     pixels(): Uint8Array;
+    asks(): Uint8Array<ArrayBuffer> | null;
+    take(given: Uint8Array): void;
     block(frames: number): Heard;
 }
 
@@ -382,6 +454,25 @@ export class GuardedEngine implements Required<Engine> {
             this.stop(error);
             return NO_PIXELS;
         }
+    }
+
+    /** The ticks due for the engine that makes the pictures, or null. */
+    asks(): Uint8Array<ArrayBuffer> | null {
+        if (this.why !== null) return null;
+        try {
+            return this.engine.asks();
+        } catch (error) {
+            this.stop(error);
+            return null;
+        }
+    }
+
+    /** Take what the engine that makes the pictures gave. */
+    take(given: Uint8Array): void {
+        this.guard(() => {
+            this.engine.take(given);
+            return 'ok';
+        });
     }
 
     /** One block, or null once the engine stopped (the page plays silence). */

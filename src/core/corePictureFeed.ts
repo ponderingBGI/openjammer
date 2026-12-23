@@ -14,7 +14,8 @@
  * A picture whose size stays the same and whose inputs change without an op
  * (a colour that follows an LFO) has nothing to say it changed: for those the
  * caller asks again while the picture is on screen, seldom while it stands
- * still and often while it moves (`useCorePicture.ts`).
+ * still and often while it moves (`useCorePicture.ts`). An engine in this
+ * page is not asked at all: it says each new picture ({@link PictureSource}).
  *
  * **A job running.** While a job runs, today's engine answers no request. A
  * job runs only when its inputs change, so a request asked *after such a
@@ -36,8 +37,19 @@
 import type { CoreSession } from './CoreSession';
 import { parsePixels, type CorePicture } from './corePictures';
 
+/** A picture as it came, or `empty` for an output that holds none. */
+export type ShownPicture = CorePicture | 'empty';
+
+/**
+ * An engine in this page says itself when a picture changed: `hear` gets the
+ * one there is and each new one, until what is returned is called.
+ */
+export interface PictureSource {
+    follow(ref: string, side: number, hear: (picture: ShownPicture) => void): () => void;
+}
+
 /** What a feed needs of the session. */
-type FeedSession = Pick<CoreSession, 'request'>;
+type FeedSession = Pick<CoreSession, 'request'> & { pictures?: PictureSource };
 
 export interface FeedState {
     /** The last picture the output held, kept through an empty one. */
@@ -122,6 +134,8 @@ export class PictureFeed {
     /** The fingerprint of the last probe, to tell whether the full picture changed. */
     private probed: string | null = null;
     private closed = false;
+    /** The engine says each new picture: an answer asked for would come after a newer one. */
+    private following = false;
 
     private readonly session: FeedSession;
     readonly ref: string;
@@ -209,6 +223,7 @@ export class PictureFeed {
 
     private async fetch(options: RefreshOptions): Promise<Fetched> {
         if (this.closed) return 'gone';
+        if (this.following && !options.fresh) return 'same';
         if (options.watch) this.set({ waitingSince: now() });
         if (options.probe && !options.fresh && this.state.picture && this.state.holds === 'picture') {
             const probe = await this.ask(PROBE_SIDE);
@@ -230,9 +245,31 @@ export class PictureFeed {
             this.set({ waitingSince: null });
             return gone ? 'gone' : 'same';
         }
+        return this.take(read, options.fresh);
+    }
+
+    /** Whether the engine says each new picture itself. */
+    get follows(): boolean {
+        return this.session.pictures !== undefined;
+    }
+
+    /** Show each new picture as the engine in this page says it, until what is returned is called. */
+    follow(): () => void {
+        const source = this.session.pictures;
+        if (!source) return () => {};
+        const stop = source.follow(this.ref, this.side, (picture) => void (this.closed || this.take(picture)));
+        this.following = true;
+        return () => {
+            this.following = false;
+            stop();
+        };
+    }
+
+    /** What the output holds now. */
+    private take(read: ShownPicture, fresh = false): Fetched {
         if (read === 'empty') {
             const was = this.state.holds;
-            if (options.fresh && this.state.picture) {
+            if (fresh && this.state.picture) {
                 // Another engine, or another patch: the last picture is not this one's.
                 keep(this.session, this.key, null);
                 this.set({ picture: null, holds: 'empty', waitingSince: null, version: this.state.version + 1 });

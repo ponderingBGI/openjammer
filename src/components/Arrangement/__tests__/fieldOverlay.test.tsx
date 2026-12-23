@@ -56,7 +56,7 @@ const GESTURE_CSS = readFileSync(resolve(process.cwd(), 'src/components/Arrangem
 const GHOST_CSS = readFileSync(resolve(process.cwd(), 'src/components/Arrangement/DragGhost.css'), 'utf8');
 const ROLL_CSS = readFileSync(resolve(process.cwd(), 'src/components/PianoRoll/PianoRoll.css'), 'utf8');
 
-/** `translate3d(-200px,-64px,0)` → `[-200, -64]`. */
+/** `translate3d(-200px, -64px, 0px)` → `[-200, -64]`. */
 function translation(element: HTMLElement): [number, number] {
     const match = /translate3d\(\s*(-?[\d.]+)px\s*,\s*(-?[\d.]+)(?:px)?/.exec(element.style.transform);
     expect(match, `${element.className} must carry a translate3d`).not.toBeNull();
@@ -172,11 +172,11 @@ describe('the field overlay pane is one clipped window onto the field', () => {
         const { container, scroll } = mount();
         const origin = container.querySelector<HTMLElement>('.arrangement-field-overlay__origin')!;
         scrollField(scroll, 0, 0);
-        expect(origin.style.transform).toBe(`translate3d(${-HEADER_WIDTH}px,${-RULER_HEIGHT}px,0)`);
+        expect(origin.style.transform).toBe(`translate3d(${-HEADER_WIDTH}px, ${-RULER_HEIGHT}px, 0px)`);
 
         for (const scrollLeft of [60, 150, 199, 400]) {
             scrollField(scroll, scrollLeft, 40);
-            expect(origin.style.transform).toBe(`translate3d(${-HEADER_WIDTH - scrollLeft}px,${-RULER_HEIGHT - 40}px,0)`);
+            expect(origin.style.transform).toBe(`translate3d(${-HEADER_WIDTH - scrollLeft}px, ${-RULER_HEIGHT - 40}px, 0px)`);
             /*
              * The playhead sits at content x = headerWidth + tick·pxPerTick and
              * the origin is shifted by -(headerWidth + scrollLeft), so its x
@@ -266,7 +266,8 @@ describe('the playhead line and its cap are written by one scroll-synchronous wr
             const lineX = Number.parseFloat(pane.style.left) + translation(origin)[0] + HEADER_WIDTH + translation(line)[0];
             // cap: the ruler viewport's left + its tick, counter-scrolled itself
             const capX = HEADER_WIDTH + translation(cap)[0];
-            expect(lineX - capX, `scrollLeft ${scrollLeft}`).toBe(0);
+            // A style is read back with six digits: a hundredth of a pixel past 1,000.
+            expect(Math.abs(lineX - capX), `scrollLeft ${scrollLeft}`).toBeLessThan(0.011);
         }
     });
 });

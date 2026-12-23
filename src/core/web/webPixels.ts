@@ -6,6 +6,37 @@
  * small one does.
  */
 
+/** The longest side of a picture `pixels` gives when none is asked for, and the most that may be (as `oj serve`). */
+const PIXELS_SIDE = 256;
+const PIXELS_MOST = 1024;
+
+/**
+ * The answer to `pixels <node.port> [side]` as a served engine gives it
+ * (`core/oj/src/serve.rs`, `pixels`): the size and the pixels in base64, a
+ * picture longer than `side` (256 when not said) made smaller by leaving
+ * pixels out. `oj-web` says only the size, and holds the pixels aside; or it
+ * says `elsewhere`, and the page's other engine is to be asked.
+ */
+export function pixelsAnswer(engine: { say(text: string): string; pixels(): Uint8Array }, line: string): string {
+    const refusal = (why: string) => `why ${why}\nrefused`;
+    const [, ref = '', side] = line.trim().split(/\s+/);
+    const most = side === undefined ? PIXELS_SIDE : /^\+?\d+$/.test(side) ? Number(side) : 0;
+    if (!(most >= 1 && most <= PIXELS_MOST)) return refusal(`the longest side is a number from 1 to ${PIXELS_MOST}`);
+    const answer = engine.say(`pixels ${ref}`);
+    if (!answer.endsWith('\nok') || ELSEWHERE.test(answer)) return answer;
+    const size = /^pixels \S+ (\d+)x(\d+)$/m.exec(answer);
+    const width = Number(size?.[1]);
+    const height = Number(size?.[2]);
+    if (size && (!width || !height)) return `pixels ${ref} 0x0\nok`;
+    const rgba = engine.pixels();
+    if (!size || rgba.length < width * height * 4) return refusal(`${ref} does not hold a picture that can be shown`);
+    const small = shrinkPicture(rgba, width, height, most);
+    return `pixels ${ref} ${small.width}x${small.height} ${base64(small.rgba)}\nok`;
+}
+
+/** The answer of an engine whose pictures another one makes. */
+export const ELSEWHERE = /^pixels \S+ elsewhere\nok$/;
+
 /**
  * The picture made smaller by leaving pixels out, as a served engine does:
  * one pixel in every `by` across and down, from the top left, where `by` is
@@ -38,7 +69,7 @@ const PAD = '='.charCodeAt(0);
 const CHUNK = 0x8000;
 
 /** Bytes in standard base64, padded, as `oj serve` writes them. */
-export function base64(bytes: Uint8Array): string {
+function base64(bytes: Uint8Array): string {
     const out = new Uint8Array(Math.ceil(bytes.length / 3) * 4);
     let to = 0;
     let at = 0;

@@ -1,0 +1,117 @@
+/**
+ * The pictures of a page are made by a second engine, in a worker
+ * (`core/oj-web/src/split.rs`): a picture takes longer than a block of sound
+ * lasts. This is the audio thread's end of the port between the two. It
+ * says every edit on to the worker, then the ticks that are due, one message
+ * at a time, and takes what they gave. The sound never waits: while an answer
+ * is on its way the ticks add up.
+ *
+ * The worker is asked for once the patch has a picture, and never before.
+ */
+
+import type { DecodedSound, GuardedEngine } from './webEngine';
+import { snapshotOf, type Engine } from './webDoor';
+
+/** From the audio thread to the pictures' worker. An `ArrayBuffer` is the ticks that are due. */
+export type ToPictures = ArrayBuffer | { patch: string; own: string; rate: number } | { say: string } | { hash: string; bytes: Uint8Array };
+/** And back. An `ArrayBuffer` is what the ticks gave. */
+export type FromPictures = ArrayBuffer | { lost: true } | { told: string[] };
+
+/** What the pictures' engine needs not hear: it changes neither the patch, nor a kind. */
+const ELSE = /^(layout|song|record|takes|transport|news|time|told|note|watch|pixels|missing|kinds|parts|leave|patch$|own$|log$|check$)/;
+
+/** The parts of a `MessagePort` used here. */
+interface Port {
+    postMessage(message: ToPictures, transfer?: Transferable[]): void;
+    onmessage: ((event: MessageEvent<FromPictures>) => void) | null;
+}
+
+export class PictureLink implements Engine {
+    private readonly engine: GuardedEngine;
+    private readonly rate: number;
+    private readonly start: () => void;
+    private readonly told: (lines: string[]) => void;
+    private port: Port | null = null;
+    private asked = false;
+    /** A message is on its way, and its answer is not here yet. */
+    private waits = false;
+    /** Blocks until the patch is looked at for pictures: an edit is taken in with the next one. */
+    private look = 2;
+    /** Bytes only pictures are made of, for a worker that is on its way. */
+    private kept: { hash: string; bytes: Uint8Array }[] = [];
+
+    constructor(engine: GuardedEngine, rate: number, start: () => void, told: (lines: string[]) => void) {
+        this.engine = engine;
+        this.rate = rate;
+        this.start = start;
+        this.told = told;
+    }
+
+    say(text: string): string {
+        const answer = this.engine.say(text);
+        if (!ELSE.test(text) && answer.endsWith('ok')) {
+            this.look = 2;
+            this.port?.postMessage({ say: text });
+        }
+        return answer;
+    }
+
+    /** Bytes only pictures are made of go on to the worker, not into this engine: checking them takes long. */
+    give(hash: string, bytes: Uint8Array): string {
+        if (this.engine.say(`leave ${hash}`) !== 'ok') return this.engine.give(hash, bytes);
+        if (this.port) this.port.postMessage({ hash, bytes }, [bytes.buffer as ArrayBuffer]);
+        else this.kept.push({ hash, bytes });
+        return 'ok';
+    }
+
+    giveSound(hash: string, sound: DecodedSound): string {
+        return this.engine.giveSound(hash, sound);
+    }
+
+    pixels(): Uint8Array {
+        return this.engine.pixels();
+    }
+
+    /** The worker is up, at the other end of `port`. */
+    connect(port: Port): void {
+        this.port = port;
+        port.onmessage = (event) => this.hear(event.data);
+        this.sync();
+        for (const given of this.kept.splice(0)) port.postMessage(given, [given.bytes.buffer as ArrayBuffer]);
+    }
+
+    /** The worker stopped, or did not start: the sound goes on, and the next edit asks for another. */
+    ended(why: string): void {
+        this.port = null;
+        this.asked = false;
+        this.told([`failed the pictures stopped: ${why}`]);
+    }
+
+    /** After each block of sound. */
+    ran(): void {
+        if (this.look && !--this.look && !this.asked && this.engine.say('parts') === 'ok') {
+            this.asked = true;
+            this.start();
+        }
+        if (!this.port || this.waits) return;
+        const due = this.engine.asks();
+        if (!due) return;
+        this.waits = true;
+        this.port.postMessage(due.buffer, [due.buffer]);
+    }
+
+    /** The whole patch: at the start, and should the worker's ever be another. */
+    private sync(): void {
+        const { patch, own } = snapshotOf(this.engine);
+        this.port?.postMessage({ patch, own, rate: this.rate });
+        this.waits = false;
+    }
+
+    private hear(said: FromPictures): void {
+        if (said instanceof ArrayBuffer) {
+            this.waits = false;
+            this.engine.take(new Uint8Array(said));
+        } else if ('told' in said) this.told(said.told);
+        else this.sync();
+    }
+}
