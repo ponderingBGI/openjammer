@@ -189,10 +189,11 @@ describe('a picture ComfyUI made', () => {
         await dropFiles([made(), made('parameters')], AT, null);
         expect(asked.filter((line) => line.startsWith('workflow'))).toHaveLength(1);
         expect(nodes(edits)).toEqual([1, 2, 3].map(() => expect.stringContaining('picture.file file=blob:')));
-        expect(asks()).toEqual([]);
         web.on = true;
         await dropFiles([made()], AT, null);
-        expect(asks()).toMatchObject([{ state: 'desktop' }]);
+        expect(nodes(edits)).toHaveLength(4);
+        expect(nodes(edits)[3]).toContain('picture.file file=blob:');
+        expect(asks()).toEqual([]);
         expect(asked.filter((line) => line.startsWith('workflow'))).toHaveLength(1);
     });
 });
