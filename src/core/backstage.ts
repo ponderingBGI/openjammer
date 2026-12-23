@@ -104,16 +104,6 @@ export function trackHearing(patch: CoreDoc, input: string): MicTrack | null {
     return null;
 }
 
-/** The strips the sound of `id` goes into first: with it gone they carry nothing. */
-export function stripsAfter(patch: CoreDoc, id: string): string[] {
-    const strips: string[] = [];
-    for (const [to, by] of patch.wires) {
-        const [node, port] = splitRef(to);
-        if (port === 'audio' && splitRef(by)[0] === id && isStrip(patch, node)) strips.push(node);
-    }
-    return strips;
-}
-
 /** A cable seen in place of what is hidden; `track` is the one it is played through. */
 interface ThroughCable {
     id: string;

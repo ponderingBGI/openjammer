@@ -61,6 +61,7 @@ import { attachCorePresence, pageLink } from './corePresence';
 import { attachCoreRemote } from './coreRemote';
 import { goesOnAWire, kindActions } from './kindActions';
 import { attachKeyboardInHand, handedOn } from './keyboardInHand';
+import { faderLines } from './faderLast';
 import { closedLines } from './passes';
 import { firstSets, playsAtOnce } from './playsAtOnce';
 import { instrumentActions } from './kindWords';
@@ -746,7 +747,7 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
         useHistoryStore.getState().record(verbs, inverse, label, 'graph');
     };
 
-    /** `lines` with what they leave over of two cables in one socket taken away (`joins.ts`), at every level they edit. */
+    /** `lines` with what they leave over of two cables in one socket taken away (`joins.ts`), at every level they edit, and each track's mix behind its effects (`faderLast.ts`). */
     const tidied = (lines: string[]): string[] => {
         const levels = new Map<string | null, string[]>();
         for (const line of lines) {
@@ -756,7 +757,9 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
         }
         return [...lines, ...[...levels].flatMap(([kind, ops]) => {
             const patch = kind === null ? session.patch : session.insides.get(kind)?.patch;
-            return patch ? scopedLines(kind, tidyLines(patch, ops)) : [];
+            if (!patch) return [];
+            const tidy = tidyLines(patch, ops);
+            return scopedLines(kind, [...tidy, ...(kind === null ? faderLines(patch, session.kinds, [...ops, ...tidy]) : [])]);
         })];
     };
 
