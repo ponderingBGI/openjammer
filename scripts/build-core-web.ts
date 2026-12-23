@@ -17,6 +17,10 @@
  *   public/core-web/kinds/<id>.patch.oj   the patch a kind made of a patch holds
  *   public/core-web/examples/<name>.oj    a patch the page can start with
  *   public/core-web/examples/<name>.blobs/<hash>   the bytes it names
+ *   public/core-web/sounds/<hash>         a sound a shipped instrument names
+ *
+ * A page fetches a sound once a patch needs it, never at its start, so the
+ * service worker does not precache them (`vite.config.ts`).
  *
  * Only kinds shipped with Openjammer are staged: plugins, kinds run by a
  * worker program and kinds of this computer's own folders are left out, and
@@ -32,6 +36,7 @@ import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdir
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { shippedSounds } from './shipped-sounds';
 
 const root = resolve(import.meta.dir, '..');
 const core = join(root, 'core');
@@ -124,12 +129,21 @@ const examples = EXAMPLES.map((name) => {
   }
   return entry;
 });
+const shippedFrom = env.OJ_HOME!;
+let sounds: Array<{ file: string; sha256: string }> = [];
+try {
+  const hashes = shippedSounds(shippedFrom);
+  if (hashes.length) mkdirSync(join(out, 'sounds'));
+  sounds = hashes.map((hash) => put(join(shippedFrom, 'sounds', hash), `sounds/${hash}`));
+} catch (error) {
+  fail((error as Error).message);
+}
 const addons = join(home, 'addons.json');
 writeFileSync(addons, run(oj, ['addons', '--json'], env));
-const index = { version: 1, engine: put(engine, 'oj_web.wasm'), addons: put(addons, 'addons.json'), kinds, examples };
+const index = { version: 1, engine: put(engine, 'oj_web.wasm'), addons: put(addons, 'addons.json'), kinds, examples, sounds };
 writeFileSync(join(out, 'index.json'), `${JSON.stringify(index, null, 2)}\n`);
 rmSync(home, { recursive: true, force: true });
 
 const size = (dir: string): number =>
   readdirSync(dir, { withFileTypes: true }).reduce((sum, e) => sum + (e.isDirectory() ? size(join(dir, e.name)) : readFileSync(join(dir, e.name)).length), 0);
-console.log(`[core-web] ${kinds.length} kinds, ${examples.length} example(s), ${Math.round(size(out) / 1024)} KiB in ${out}`);
+console.log(`[core-web] ${kinds.length} kinds, ${examples.length} example(s), ${sounds.length} sound(s), ${Math.round(size(out) / 1024)} KiB in ${out}`);
