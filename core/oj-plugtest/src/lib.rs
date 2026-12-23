@@ -587,9 +587,21 @@ fn key_hz(key: i16) -> f64 {
     hz
 }
 
+/// What a parameter's changes must bring back: no pointer, only its id.
+fn cookie_of(id: ClapId) -> clack_plugin::utils::Cookie {
+    clack_plugin::utils::Cookie::from_raw(std::ptr::without_provenance_mut(id.get() as usize))
+}
+
 fn take_params(shared: &Shared, input: &InputEvents) {
     for event in input {
         if let Some(change) = event.as_event::<ParamValueEvent>() {
+            // As a plugin built with an older clap-juce-extensions, these
+            // read through the cookie: a host that does not give it back
+            // with the change ends the plugin.
+            if change.param_id().map(cookie_of) != Some(change.cookie()) {
+                eprintln!("a parameter changed without its cookie");
+                std::process::abort();
+            }
             shared.set(change.param_id().map_or(0, |id| id.get()), change.value());
         }
     }
@@ -620,12 +632,17 @@ impl PluginMainThreadParams for Main<'_> {
         writer.set(&ParamInfo {
             id: ClapId::new(index + 1),
             flags: ParamInfoFlags::IS_AUTOMATABLE,
-            cookie: clack_plugin::utils::Cookie::empty(),
+            cookie: cookie_of(ClapId::new(index + 1)),
             name: &name,
             module: b"",
             min_value: min,
             max_value: max,
-            default_value: default,
+            // As Surge XT and Dexed do: a default that is not what it
+            // starts with, and that nobody would hear.
+            default_value: match which {
+                Which::MidiTone => min,
+                _ => default,
+            },
         });
     }
 

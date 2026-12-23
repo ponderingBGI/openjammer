@@ -516,6 +516,43 @@ fn a_crossfader_goes_from_one_sound_to_the_other_at_equal_power() {
 }
 
 #[test]
+fn a_vocoder_gives_the_synth_the_bands_of_the_voice() {
+    let scratch = Scratch::new("vocoder");
+    let loud = |voice: &str, synth: &str, after: &str| {
+        scratch.probe(&format!(
+            "node voice {voice}\nnode synth {synth}\nnode robot audio.vocoder consonants=0\n\
+             node cut audio.filter {after}\nnode loud audio.envelope release=0.5\nnode look ctl.probe\n\
+             wire voice.audio -> robot.voice\nwire synth.audio -> robot.synth\nwire robot.audio -> cut.audio\n\
+             wire cut.audio -> loud.audio\nwire loud.level -> look.a\n"
+        ))[0]
+    };
+    let (saw, all) = ("audio.saw freq=110 level=0.4", "mode=0 cutoff=20000");
+    let both = loud("audio.saw freq=150 level=0.4", saw, all);
+    assert!((0.1..1.0).contains(&both), "{both}");
+    // Nobody speaks, or nothing plays: silence.
+    assert!(loud("audio.saw level=0", saw, all) < 0.001);
+    assert!(loud("audio.saw level=0.4", "audio.saw level=0", all) < 0.001);
+    // A quiet synth speaks about as loud as a loud one.
+    let quiet = loud(
+        "audio.saw freq=150 level=0.4",
+        "audio.saw freq=110 level=0.1",
+        all,
+    );
+    assert!(quiet > both * 0.6 && quiet < both * 1.1, "{quiet} {both}");
+    // A low voice opens the low bands of the synth, a high one the high bands.
+    let low = |freq: &str| {
+        let voice = format!("audio.sine freq={freq} level=0.5");
+        loud(&voice, saw, "mode=0 cutoff=800") / loud(&voice, saw, "mode=1 cutoff=800")
+    };
+    assert!(
+        low("300") > 3.0 && low("3000") < 0.33,
+        "{} {}",
+        low("300"),
+        low("3000")
+    );
+}
+
+#[test]
 fn a_button_is_pressed_by_a_note_and_by_a_number_that_rises() {
     let scratch = Scratch::new("press");
     // A looper says it records (2) from the first press of `record` on, and plays (3) once it is stopped.
@@ -755,5 +792,41 @@ fn an_output_turns_down_mutes_without_a_click_and_meters_what_it_gives() {
     assert!(
         (peak - 0.2).abs() < 1e-3 && (rms - want / 4.0).abs() < 2e-3,
         "{peak} {rms}"
+    );
+}
+
+#[test]
+fn text_lyrics_gives_the_line_that_is_sung() {
+    let scratch = Scratch::new("lyrics");
+    // A bar lasts a second.
+    let patch = scratch.0.join("song.oj");
+    std::fs::write(&patch, "node clock ctl.transport bpm=240\nnode words text.lyrics bars=1 lyrics=\"[Verse]\\nHello\\n\\n[ar: me]\\n99 red balloons\\n\
+         [4.3] [quietly] the side\\n[0:05][0:07]la la\\nend\"\nnode say ctl.print\nwire words.line -> say.text\n",
+    )
+    .unwrap();
+    let ran = Command::new(env!("CARGO_BIN_EXE_oj"))
+        .arg("render")
+        .arg(&patch)
+        .args(["--seconds", "10"])
+        .output()
+        .unwrap();
+    let said = String::from_utf8_lossy(&ran.stdout);
+    let said: Vec<_> = (said.lines())
+        .filter_map(|line| {
+            line.split_once(" s  say: ")
+                .map(|(at, words)| (at, words.trim()))
+        })
+        .collect();
+    assert_eq!(
+        said,
+        [
+            ("0.000", "Hello"),
+            ("1.000", ""),
+            ("2.000", "99 red balloons"),
+            ("3.500", "the side"),
+            ("5.000", "la la"),
+            ("8.000", "end"),
+            ("9.000", ""),
+        ]
     );
 }

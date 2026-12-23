@@ -18,7 +18,7 @@
  *   it is in no undo.
  */
 
-import { isMappedOutput, messageFor, outputsOf, readMap, valueOf, writeMap, type Entry } from '../midi/controls';
+import { isMappedOutput, messageFor, outputsOf, readMap, valueOf, widened, writeMap, type Entry } from '../midi/controls';
 import { controlFor, deviceOf, hears, keptName, nameMatches, namesIn, playedPorts, readMessage, readSource, type Control, type Heard } from '../midi/devices';
 import { deviceKey, faceFor, heldDial, keepLearned, loadLibrary, tellHeard, useDevices } from '../midi/deviceStore';
 import { followGamepads } from '../midi/gamepads';
@@ -279,6 +279,19 @@ export function attachDevices(binding: CoreGraphBinding): () => void {
         learning.clear();
     };
 
+    /** The map each node had when it was last looked at: read once, not with every message. */
+    const looked = new Map<string, string>();
+    /** A control that sends another number in the device's other mode is heard by both from now on. */
+    const widen = (id: string, map: string) => {
+        if (looked.get(id) === map) return;
+        looked.set(id, map);
+        const { holder, local } = splitStoreId(id);
+        void binding.applyEdit((model) => {
+            const wide = widened(readMap(textOf(model, local, 'map')), controlsOf(model, local));
+            return wide && [`set ${local}.map ${quoteText(writeMap(wide))}`];
+        }, 'Turn', { record: false, holder });
+    };
+
     const heardFrom = (port: string, bytes: number[]) => {
         const heard = readMessage(bytes);
         if (!heard) return;
@@ -295,6 +308,7 @@ export function attachDevices(binding: CoreGraphBinding): () => void {
         const state = useDevices.getState();
         const named = nodes.filter(({ any }) => !any);
         if (state.library.length && (named.length || playedPorts(state.library, state.here).includes(port))) {
+            for (const { id, map } of named) widen(id, map);
             const key = deviceKey(state.library, port);
             const had = state.learned[key] ?? [];
             if (!sent.has(port)) sent.set(port, new Map());

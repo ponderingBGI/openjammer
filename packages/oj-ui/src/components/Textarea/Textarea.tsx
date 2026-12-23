@@ -1,7 +1,7 @@
-import type { TextareaHTMLAttributes } from 'react';
+import type { ComponentPropsWithRef } from 'react';
 import './Textarea.css';
 
-export type TextareaProps = TextareaHTMLAttributes<HTMLTextAreaElement>;
+export type TextareaProps = ComponentPropsWithRef<'textarea'>;
 
 /**
  * Multiline text input — Input's sibling. Surface fill, one `--border-strong`

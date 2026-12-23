@@ -83,7 +83,11 @@ pub fn process(state: &mut State, p: &Ports) {
     let count = state.read(p.text(IN_TEXT), &mut placed);
     let placed = &mut placed[..count];
     let size = p.value(IN_SIZE);
-    if size <= 0.0 || placed.iter().all(|c| c.letter.is_none()) || width > WIDEST {
+    if size <= 0.0
+        || p.value(IN_OPACITY) <= 0.0
+        || placed.iter().all(|c| c.letter.is_none())
+        || width > WIDEST
+    {
         return;
     }
     // The largest type whose lines all fit. The lines break as they do at
@@ -104,7 +108,8 @@ pub fn process(state: &mut State, p: &Ports) {
     let first = p.value(IN_Y) * high + (CAPITAL - (n - 1) as f32 * LINE) * 0.5 * em;
     let middle = p.value(IN_X) * wide;
 
-    let colour = p.colour(IN_COLOUR);
+    let mut colour = p.colour(IN_COLOUR);
+    colour[3] *= p.value(IN_OPACITY);
     let glow = p.value(IN_GLOW);
     // What glows is white hot inside.
     let mut core = colour;

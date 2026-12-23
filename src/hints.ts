@@ -181,6 +181,7 @@ export const HINTS = {
     videoCamera: { hint: 'No camera', explain: 'Plug one in, and let this page see it.' },
     videoPage: { hint: 'In the desktop app', explain: 'A page reaches no other program.' },
     videoOut: { hint: 'Nothing to send', explain: 'Wire a picture into it. Other programs find it by the name below.' },
+    lyrics: { hint: 'The words of the song', explain: '[5] before a line is the bar it starts in, [5.3] its third beat, [0:12.5] a time. Lines without one follow on.' },
     videoName: { hint: 'Its name in other programs' },
     videoSeen: { hint: 'Another program shows it' },
     // Reference slots, above the words: each is the input socket of one reference.

@@ -1,0 +1,478 @@
+/* The Arturia MiniLab 3 in its own colours, the same in light and dark: it is
+   a thing on the table, not a panel of the app. PonderingBGI's drawing
+   (December 2025); sizes are in its pixels, 650 by 400. */
+
+.device--minilab3 {
+    --ml-blue: #3b82f6;
+    --ml-glass: #4fc3f7;
+    --ml-black: #1a1a1a;
+    --ml-black-lit: #2a2a2a;
+    --ml-edge: #333;
+    --ml-print: rgb(0 0 0 / 0.7);
+    border-radius: 12px;
+}
+
+.minilab3 {
+    position: absolute;
+    top: 0;
+    left: 0;
+    border-radius: 12px;
+    background: linear-gradient(180deg, #6baf9e 0%, #5a9e8d 50%, #4a8e7d 100%);
+    box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.2);
+    color: var(--ml-print);
+    font-family: var(--font-sans);
+    pointer-events: none;
+}
+
+.minilab3 > * {
+    position: absolute;
+}
+
+/* ---- What is printed, and the four buttons that send nothing. ---- */
+
+.minilab3__buttons {
+    left: 15px;
+    top: 10px;
+    display: grid;
+    grid-template-columns: repeat(2, 33.5px);
+    grid-auto-rows: 19px;
+    gap: 3px;
+}
+
+.minilab3__button {
+    display: grid;
+    place-items: center;
+    border: 1px solid #444;
+    border-radius: 3px;
+    background: var(--ml-black-lit);
+    color: #aaa;
+    font-size: 7.5px;
+    font-weight: 600;
+    text-transform: uppercase;
+}
+
+.minilab3__button:first-child {
+    background: var(--ml-edge);
+    color: #fff;
+}
+
+.minilab3__number {
+    translate: -50% 0;
+    color: rgb(0 0 0 / 0.65);
+    font-size: 8px;
+    font-weight: 600;
+    line-height: 1;
+}
+
+.minilab3__logo {
+    left: 25px;
+    top: 189px;
+    font-size: 14px;
+    font-weight: 700;
+    line-height: 17px;
+    letter-spacing: 0.5px;
+}
+
+.minilab3__logo > span {
+    font-weight: 300;
+}
+
+.minilab3__maker {
+    right: 23px;
+    top: 189px;
+    font-size: 13px;
+    font-weight: 600;
+    line-height: 17px;
+    letter-spacing: 2px;
+}
+
+/* The channel its keys send on is lit. */
+.minilab3__channels {
+    left: 190px;
+    top: 189px;
+    display: flex;
+    gap: 10px;
+    color: rgb(0 0 0 / 0.5);
+    font-size: 7.5px;
+    font-weight: 600;
+    line-height: 17px;
+    font-variant-numeric: tabular-nums;
+}
+
+.minilab3__channels > :last-child {
+    display: flex;
+}
+
+.minilab3__channels > :last-child > span {
+    width: 18px;
+    text-align: center;
+}
+
+.minilab3__channels .is-on {
+    color: #fff;
+    text-shadow: 0 0 4px var(--ml-glass);
+}
+
+/* ---- The screen: its name, or the control a hand is on. ---- */
+
+.minilab3__screen {
+    left: 102.5px;
+    top: 15px;
+    box-sizing: border-box;
+    display: grid;
+    place-content: center;
+    justify-items: center;
+    gap: 3px;
+    width: 55px;
+    height: 35px;
+    border: 2px solid var(--ml-black);
+    border-radius: 4px;
+    background: #000;
+    box-shadow: inset 0 0 10px rgb(0 0 0 / 0.8);
+    color: var(--ml-glass);
+    font-size: 8px;
+    font-weight: 600;
+    line-height: 1;
+    letter-spacing: 1px;
+    text-transform: uppercase;
+}
+
+.minilab3__screen[data-value] {
+    letter-spacing: 0;
+}
+
+.minilab3__screen[data-value]::after {
+    content: attr(data-value);
+    color: #fff;
+    font-size: 13px;
+    font-variant-numeric: tabular-nums;
+}
+
+/* ---- Its controls. `--at` is where each stands, 0 to 1. ---- */
+
+.device--minilab3 .device__control {
+    transform: none;
+    --socket: var(--ml-blue);
+}
+
+/* Where a cable leaves a control: seen under the pointer, and while one is in it. */
+.device--minilab3 .device__control::after {
+    content: '';
+    position: absolute;
+    left: calc(50% - 5px);
+    bottom: -1px;
+    box-sizing: border-box;
+    width: 10px;
+    height: 10px;
+    border: 2px solid var(--ml-black);
+    border-radius: 50%;
+    background: var(--socket);
+    opacity: 0;
+    scale: 0.6;
+    transition: opacity var(--motion-fast), scale var(--motion-fast);
+}
+
+.device--minilab3 .device__control.is-wired::after {
+    opacity: 1;
+    scale: 1;
+    border-color: var(--ml-black);
+    background: #d6d4cc;
+}
+
+.device--minilab3 .device__control:is(:hover, :focus-visible)::after {
+    opacity: 1;
+    scale: 1.2;
+    background: var(--socket);
+    box-shadow: 0 0 8px var(--ml-blue);
+}
+
+.device--minilab3 .device__control--fader::after {
+    bottom: -21px;
+}
+
+.device--minilab3 .device__control--wheel::after {
+    bottom: -8px;
+}
+
+.device--minilab3 .device__control--pad::after {
+    left: auto;
+    right: 4px;
+    bottom: 4px;
+}
+
+.device--minilab3 .device__control--knob::after {
+    bottom: 4px;
+}
+
+/* Endless knobs: a full turn from end to end, the line faint until it is known where they stand. */
+.device--minilab3 .device__control--knob .device__cap {
+    width: 28px;
+    height: 28px;
+    border-radius: 50%;
+    background: linear-gradient(145deg, var(--ml-black-lit) 0%, var(--ml-black) 100%);
+    box-shadow: 0 3px 6px rgb(0 0 0 / 0.4), inset 0 1px 0 rgb(255 255 255 / 0.1);
+}
+
+.device--minilab3 .device__control--knob .device__cap::after {
+    left: 50%;
+    top: 4px;
+    width: 3px;
+    height: 7px;
+    translate: -50% 0;
+    background: #fff;
+    opacity: calc(0.3 + 0.7 * var(--known, 0));
+    transform-origin: 50% 10px;
+    transform: rotate(calc(var(--at) * 360deg));
+}
+
+.device--minilab3 .device__control[aria-label='Main'] .device__cap {
+    width: 40px;
+    height: 40px;
+    background:
+        radial-gradient(circle closest-side, #f1f1f1 84%, transparent 86%),
+        linear-gradient(145deg, #f5f5f5 0%, #e0e0e0 50%, #bdbdbd 100%);
+    box-shadow: 0 3px 6px rgb(0 0 0 / 0.3), inset 0 1px 0 rgb(255 255 255 / 0.8);
+}
+
+.device--minilab3 .device__control[aria-label='Main'] .device__cap::after {
+    top: 8px;
+    height: 8px;
+    background: var(--ml-edge);
+    opacity: 1;
+    transform-origin: 50% 12px;
+}
+
+.device--minilab3 .device__control[aria-label='Main']::after {
+    bottom: -8px;
+}
+
+/* Faders: the cap rides in its slot, from end to end. */
+.device--minilab3 .device__control--fader .device__cap {
+    width: 100%;
+    height: 100%;
+}
+
+.device--minilab3 .device__control--fader .device__cap::before {
+    left: calc(50% - 4px);
+    box-sizing: border-box;
+    width: 8px;
+    border: 1px solid var(--ml-edge);
+    border-radius: 4px;
+    background: var(--ml-black);
+}
+
+.device--minilab3 .device__control--fader .device__cap::after {
+    left: calc(50% - 11px);
+    bottom: 0;
+    box-sizing: border-box;
+    width: 22px;
+    height: 20px;
+    border: 0;
+    border-radius: 3px;
+    background: linear-gradient(90deg, #2a2a2a 0%, #3a3a3a 50%, #2a2a2a 100%);
+    box-shadow: 0 2px 4px rgb(0 0 0 / 0.4);
+    transform: translateY(calc(var(--at) * -65px));
+}
+
+/* Touch strips: a lit bead under the finger. */
+.device--minilab3 .device__control--wheel .device__cap {
+    width: 100%;
+    height: 100%;
+    border: 1px solid var(--ml-edge);
+    border-radius: 4px;
+    background: var(--ml-black);
+    box-shadow: none;
+}
+
+.device--minilab3 .device__control--wheel .device__cap::after {
+    left: 2px;
+    right: 2px;
+    bottom: 2px;
+    height: 8px;
+    border-radius: 2px;
+    background: linear-gradient(180deg, #7fb8a8 0%, #5a9e8d 100%);
+    box-shadow: 0 0 6px rgb(127 184 168 / 0.5);
+    transform: translateY(calc(var(--at) * -104px));
+}
+
+/* Pads: blue under black, brighter the harder one is hit. */
+.device--minilab3 .device__control--pad .device__cap {
+    width: 45px;
+    height: 45px;
+    border: 2px solid rgb(59 130 246 / 0.5);
+    border-radius: 5px;
+    background: var(--ml-black);
+    box-shadow: 0 2px 4px rgb(0 0 0 / 0.4), inset 0 1px 0 rgb(255 255 255 / 0.05);
+}
+
+.device--minilab3 .device__control--pad .device__cap::before {
+    content: '';
+    position: absolute;
+    inset: 2px;
+    border-radius: 3px;
+    background: var(--ml-blue);
+    opacity: 0.2;
+}
+
+.device--minilab3 .device__control--pad.is-touched .device__cap {
+    transform: scale(0.95);
+    border-color: var(--ml-blue);
+    box-shadow: 0 1px 2px rgb(0 0 0 / 0.4), 0 0 calc(5px + var(--at) * 20px) var(--ml-blue);
+}
+
+.device--minilab3 .device__control--pad.is-touched .device__cap::before {
+    opacity: calc(0.3 + 0.7 * var(--at));
+}
+
+.device--minilab3 .device__control:focus-visible .device__cap {
+    outline: 2px solid var(--ml-blue);
+    outline-offset: 2px;
+}
+
+/* ---- Its keys. ---- */
+
+.device--minilab3 .core-piano .core-piano__key {
+    border: 1px solid #ccc;
+    border-radius: 0 0 5px 5px;
+    background: linear-gradient(180deg, #fafafa 0%, #f5f5f5 80%, #e8e8e8 100%);
+    box-shadow: 0 3px 4px rgb(0 0 0 / 0.2), inset 0 -3px 6px rgb(0 0 0 / 0.05);
+    transform: none;
+    transition: none;
+}
+
+.device--minilab3 .core-piano .core-piano__key:is(:hover, :active):not(.is-active) {
+    transform: none;
+    filter: brightness(1.03);
+}
+
+.device--minilab3 .core-piano .core-piano__key.is-active {
+    background: linear-gradient(180deg, #e0e0e0 0%, #cfdad6 50%, #86bfaf 100%);
+    box-shadow: 0 1px 2px rgb(0 0 0 / 0.2), inset 0 2px 6px rgb(0 0 0 / 0.18);
+}
+
+.device--minilab3 .core-piano .core-piano__key.oj-key-tile--black {
+    width: calc(var(--core-piano-white) * 0.55);
+    height: 100px;
+    border: 0;
+    border-radius: 0 0 4px 4px;
+    background: linear-gradient(180deg, #2a2a2a 0%, #1a1a1a 80%, #0a0a0a 100%);
+    box-shadow: 0 4px 6px rgb(0 0 0 / 0.5), inset 0 -2px 4px rgb(255 255 255 / 0.05);
+}
+
+.device--minilab3 .core-piano .core-piano__key.oj-key-tile--black.is-active {
+    background: linear-gradient(180deg, #1a1a1a 0%, #142a25 60%, #4a8e7d 100%);
+    box-shadow: 0 1px 3px rgb(0 0 0 / 0.5), inset 0 2px 4px rgb(0 0 0 / 0.3);
+}
+
+/* ---- The card: the device is all of it. What a card has more of comes out below, once it is opened. ---- */
+
+.oj-node.is-device {
+    min-width: 0;
+    border: 0;
+    border-radius: 12px;
+}
+
+.oj-node.is-device.is-selected {
+    box-shadow: var(--shadow-overlay), 0 0 0 2px var(--accent-primary);
+}
+
+/* Taken hold of anywhere no control is. */
+.oj-node.is-device > .oj-node__header {
+    position: absolute;
+    inset: 0;
+    align-items: flex-start;
+    padding: 0;
+    border: 0;
+    border-radius: inherit;
+    background: none;
+}
+
+/* The device says its own name; the card's stands above it under the pointer, and below it once it is opened. */
+.oj-node.is-device .oj-node__title {
+    position: absolute;
+    left: 4px;
+    bottom: calc(100% + 6px);
+    opacity: 0;
+    transition: opacity var(--motion-fast);
+}
+
+.oj-node.is-device:is(:hover, .is-open) .oj-node__title {
+    opacity: 1;
+}
+
+.oj-node.is-device.is-open .oj-node__title {
+    top: 418px;
+    bottom: auto;
+    left: 18px;
+}
+
+.oj-node.is-device .oj-node__content {
+    gap: 0;
+    padding: 0;
+    pointer-events: none;
+}
+
+.oj-node.is-device .oj-node__content :is(button, input, [role='button'], [role='slider'], .oj-port-row, .oj-knob-wrap, .core-piano) {
+    pointer-events: auto;
+}
+
+/* Its sockets are in the two edges beside the keys. */
+.oj-node.is-device .oj-node__ports {
+    display: contents;
+}
+
+.oj-node.is-device :is(.oj-node__ports-in, .oj-node__ports-out) {
+    --port-size: 16px;
+    position: absolute;
+    top: 226px;
+    z-index: 2;
+}
+
+.oj-node.is-device .oj-node__ports-in {
+    left: 2px;
+}
+
+.oj-node.is-device .oj-node__ports-out {
+    right: 2px;
+}
+
+.oj-node.is-device .oj-port-row {
+    position: relative;
+}
+
+.oj-node.is-device .oj-port-row__label {
+    position: absolute;
+    top: 50%;
+    translate: 0 -50%;
+    white-space: nowrap;
+}
+
+.oj-node.is-device .oj-node__ports-in .oj-port-row__label {
+    right: calc(100% + 10px);
+}
+
+.oj-node.is-device .oj-node__ports-out .oj-port-row__label {
+    left: calc(100% + 10px);
+}
+
+.oj-node.is-device .core-play {
+    gap: 0;
+}
+
+.oj-node.is-device .core-play > .device {
+    order: -1;
+}
+
+.oj-node.is-device .oj-node__fold {
+    margin-top: 0;
+}
+
+/* Room is kept inside what folds, so that none is left when it is closed. */
+.oj-node.is-device .core-play__bar {
+    justify-content: flex-end;
+    padding: 14px 14px 0;
+}
+
+.oj-node.is-device .auto-param-panel {
+    padding: 0 14px 14px;
+}
