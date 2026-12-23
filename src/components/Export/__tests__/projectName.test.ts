@@ -31,8 +31,10 @@ describe('the name an export starts with', () => {
 
     it('is the song’s own while nobody named the project, or the engine names none', () => {
         page('/?core=web');
-        useWebProject.setState({ name: 'Untitled' });
-        expect(exportName('First Light')).toBe('First Light');
+        for (const name of ['Untitled', 'Song 2']) {
+            useWebProject.setState({ name });
+            expect(exportName('First Light')).toBe('First Light');
+        }
         page('/?core=1&desktop=1');
         serves('/home/me/Documents/OpenJammer/Untitled/Untitled.oj');
         expect(exportName('First Light')).toBe('First Light');
