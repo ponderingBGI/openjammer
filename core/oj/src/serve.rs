@@ -1003,6 +1003,10 @@ struct Service {
     /// the patch that runs.
     saves: Arc<AtomicU64>,
     saves_taken: u64,
+    /// The patch's text with the edits a full disk kept from its file, and
+    /// when it was last tried to save them.
+    unsaved: Option<String>,
+    unsaved_tried: Instant,
     /// The same for the song file beside it.
     song_text: Arc<Mutex<String>>,
     song_saves: Arc<AtomicU64>,
@@ -1338,6 +1342,12 @@ const NO_CARD: &str = "problem No sound card found. Plug one in and it plays.";
 
 /// How a line begins that says a device gave way to the default.
 const GAVE_WAY: &str = "problem the sound device: ";
+/// What a client hears when an edit was made and could not be saved.
+const DISK_FULL: &str =
+    "The disk is full: changes are heard, and are saved once there is room again.";
+/// How often the edits a full disk kept from the patch file are saved again.
+const SAVE_AGAIN: Duration = Duration::from_secs(2);
+
 /// How often a device chosen for the service, and away, is looked for.
 const LOOK_EVERY: Duration = Duration::from_secs(2);
 
@@ -1598,6 +1608,8 @@ pub fn serve(
         text,
         saves,
         saves_taken: 0,
+        unsaved: None,
+        unsaved_tried: Instant::now(),
         song_text,
         song_saves,
         song_saves_taken: 0,
@@ -1741,6 +1753,7 @@ pub fn serve(
     service.started = Instant::now();
     first::start();
     service.run(&rx);
+    service.save_last();
     // What a person was doing in a plugin's window ends here, and what the
     // plugins hold is asked for while the rest ends.
     let states_by = Instant::now() + STATES_PATIENCE;
@@ -2308,6 +2321,12 @@ fn settled_save(
             None
         }
     }
+}
+
+/// Whether a file could not be written because there is no room for it.
+fn no_room(e: &std::io::Error) -> bool {
+    use std::io::ErrorKind;
+    matches!(e.kind(), ErrorKind::StorageFull | ErrorKind::QuotaExceeded)
 }
 
 /// The text of a file that something else saved, when it is not the text
@@ -3674,6 +3693,7 @@ impl Service {
                 self.tell_all(&line);
             }
             self.take_edits();
+            self.save_later();
             self.give_up_editors();
             self.keep_states();
             // What the transports did: a change of motion or place at once,
@@ -5011,6 +5031,9 @@ impl Service {
                     self.saves_taken = saves;
                     behind.then(|| known.clone())
                 };
+                if text.is_some() {
+                    self.unsaved = None;
+                }
                 match text.map(|text| self.reload(&text)) {
                     Some(Ok(())) => {
                         self.tell_all("reloaded");
@@ -7130,6 +7153,8 @@ impl Service {
             text.or_else(|| behind.then(|| known.clone()))
         };
         let Some(text) = saved else { return Ok(()) };
+        // Someone else made room and saved: their file is the patch now.
+        self.unsaved = None;
         match self.reload(&text) {
             Ok(()) => {
                 self.tell_all("reloaded");
@@ -7148,6 +7173,54 @@ impl Service {
         }
     }
 
+    /// Write the edits a full disk kept from the patch file, if there are
+    /// any. The caller holds the patch's turn, and has caught up.
+    fn save_kept(&mut self) -> Result<(), Vec<String>> {
+        let Some(text) = &self.unsaved else {
+            return Ok(());
+        };
+        let mut known = self.text.lock().unwrap_or_else(|e| e.into_inner());
+        crate::replace(&self.path, text)
+            .map_err(|e| vec![format!("{}: {e}", self.path.display())])?;
+        known.clone_from(text);
+        drop(known);
+        self.unsaved = None;
+        self.tell_all("problem There is room on the disk again: every change is saved.");
+        Ok(())
+    }
+
+    /// Try again to save what a full disk kept from the patch file, now and
+    /// then.
+    fn save_later(&mut self) {
+        if self.unsaved.is_none() || self.unsaved_tried.elapsed() < SAVE_AGAIN {
+            return;
+        }
+        self.unsaved_tried = Instant::now();
+        // Whoever has the turn may keep it: the engine does not wait.
+        let Ok(Some(_turn)) = crate::try_turn(&self.path) else {
+            return;
+        };
+        if self.catch_up("the changes were not saved").is_ok() {
+            let _ = self.save_kept();
+        }
+    }
+
+    /// The last try, when the service ends.
+    fn save_last(&mut self) {
+        if self.unsaved.is_none() {
+            return;
+        }
+        let saved = crate::turn(&self.path)
+            .map_err(|e| vec![e.to_string()])
+            .and_then(|_turn| {
+                self.catch_up("the changes were not saved")?;
+                self.save_kept()
+            });
+        for why in saved.err().unwrap_or_default() {
+            eprintln!("the last changes were not saved: {why}");
+        }
+    }
+
     fn op(&mut self, line: &str) -> Result<Vec<String>, Vec<String>> {
         self.ops(&[line.to_string()])
     }
@@ -7155,8 +7228,12 @@ impl Service {
     /// Make several ops as one edit: the patch is rebuilt and written once,
     /// and every op is told. When one does not apply, none is made.
     fn ops(&mut self, lines: &[String]) -> Result<Vec<String>, Vec<String>> {
-        let _turn =
-            crate::turn(&self.path).map_err(|e| vec![format!("{}: {e}", self.path.display())])?;
+        let _turn = match crate::turn(&self.path) {
+            Ok(turn) => Some(turn),
+            // Nobody else can change the file while the disk is full either.
+            Err(e) if no_room(&e) => None,
+            Err(e) => return Err(vec![format!("{}: {e}", self.path.display())]),
+        };
         self.ops_in_turn(lines)
     }
 
@@ -7205,18 +7282,32 @@ impl Service {
             still = reasons;
         }
         let mut known = self.text.lock().unwrap_or_else(|e| e.into_inner());
-        let mut text = known.clone();
+        let mut text = self.unsaved.clone().unwrap_or_else(|| known.clone());
         for op in &parsed {
             crate::add_op(&mut text, op);
         }
-        if let Err(e) = crate::replace(&self.path, &text) {
-            drop(known);
-            take_back(self);
-            let _ = self.rebuild();
-            return Err(vec![format!("{}: {e}", self.path.display())]);
+        match crate::replace(&self.path, &text) {
+            Ok(()) => {
+                *known = text;
+                self.unsaved = None;
+                drop(known);
+            }
+            // A set goes on with a full disk: the edit is made, and saved
+            // once there is room.
+            Err(e) if no_room(&e) => {
+                drop(known);
+                if self.unsaved.replace(text).is_none() {
+                    self.tell_all(&format!("problem {DISK_FULL}"));
+                }
+                self.unsaved_tried = Instant::now();
+            }
+            Err(e) => {
+                drop(known);
+                take_back(self);
+                let _ = self.rebuild();
+                return Err(vec![format!("{}: {e}", self.path.display())]);
+            }
         }
-        *known = text;
-        drop(known);
         for op in &told {
             self.tell_all(&format!("op {op}"));
         }
@@ -7295,6 +7386,7 @@ impl Service {
         let _turn =
             crate::turn(&self.path).map_err(|e| vec![format!("{}: {e}", self.path.display())])?;
         self.catch_up("the group was not made")?;
+        self.save_kept()?;
         let layout_file = crate::layout::file(&self.path);
         let _layout_turn = crate::turn(&layout_file)
             .map_err(|e| vec![format!("{}: {e}", layout_file.display())])?;
@@ -7458,6 +7550,7 @@ impl Service {
         let _turn =
             crate::turn(&self.path).map_err(|e| vec![format!("{}: {e}", self.path.display())])?;
         self.catch_up("the node was not ungrouped")?;
+        self.save_kept()?;
         let layout_file = crate::layout::file(&self.path);
         let _layout_turn = crate::turn(&layout_file)
             .map_err(|e| vec![format!("{}: {e}", layout_file.display())])?;
@@ -7739,6 +7832,7 @@ impl Service {
         let _turn =
             crate::turn(&self.path).map_err(|e| vec![format!("{}: {e}", self.path.display())])?;
         self.catch_up("the edit was not merged")?;
+        self.save_kept()?;
         self.start_sync()?;
         self.stamp_edits();
         let Some((doc, clock)) = &mut self.sync else {
