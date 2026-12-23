@@ -256,6 +256,23 @@ describe.skipIf(!OJ)('the agent\'s tools on a served patch', () => {
         await edit('del lp', 'del hp', 'wire osc.audio -> out.audio');
     }, 60_000);
 
+    it('gives a group one input for one cable into many nodes, as the engine does, and lets an input be renamed with its cable', async () => {
+        const pads = [1, 2, 3].flatMap((n) => [`node pad${n} note.range low=${58 + n} high=${58 + n}`, `node chop${n} audio.poly`, `wire keys.notes -> pad${n}.notes`, `wire pad${n}.notes -> chop${n}.notes`, `wire wob.value -> chop${n}.level`, `wire chop${n}.audio -> out.audio`]);
+        expect(await edit('node keys keys.in', 'node wob ctl.lfo', ...pads)).toMatchObject({ ok: true });
+        await binding.idle();
+        history().clear();
+        expect(await edit('group chops pad1 pad2 pad3 chop1 chop2 chop3', 'wire chops/:inputs.hits -> chops/pad3.notes')).toMatchObject({ ok: true, text: 'Done.' });
+        await binding.idle();
+        const kind = () => binding.model().kinds.get(patchNow().nodes.get('chops')!.kind)!;
+        expect(kind().in.map(({ name, inside }) => [name, inside])).toEqual([['level', ['chop1.level', 'chop2.level', 'chop3.level']], ['notes', ['pad1.notes', 'pad2.notes']], ['hits', ['pad3.notes']]]);
+        expect(['level', 'notes', 'hits'].map((name) => patchNow().wires.get(`chops.${name}`))).toEqual(['wob.value', 'keys.notes', 'keys.notes']);
+        expect(history().entries).toHaveLength(1);
+        history().undo();
+        await binding.idle();
+        expect(patchNow().wires.get('pad3.notes')).toBe('keys.notes');
+        await edit(...[1, 2, 3].flatMap((n) => [`del pad${n}`, `del chop${n}`]), 'del keys', 'del wob');
+    }, 60_000);
+
     it('says how a node is wired and how loud it is', async () => {
         await given(['node wob ctl.lfo rate=3']);
         // The meters say what the last thirtieth of a second held: read until the sine is heard.

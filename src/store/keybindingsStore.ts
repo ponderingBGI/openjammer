@@ -4,6 +4,7 @@
 
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
+import { inDesktopCore } from '../core/coreSwitch';
 import type { KeymapScope, KeymapSurface } from '../keymap/types';
 
 // ============================================================================
@@ -49,8 +50,12 @@ export interface KeybindingAction {
 // ============================================================================
 
 export const keybindingActions: KeybindingAction[] = [
-    // New/import remain menu-driven until their destructive/file-picker flows have
-    // real keymap consumers. Do not advertise shortcuts that silently do nothing.
+    // In a browser Ctrl+Shift+N opens a private window and never reaches the page,
+    // which opens no folders either: only the desktop app has these two.
+    ...(inDesktopCore() ? [
+        { id: 'file.new', label: 'New Project', category: 'File', defaultBinding: { key: 'n', ctrl: true, shift: true }, scope: 'global' },
+        { id: 'file.open', label: 'Open Project Folder', category: 'File', defaultBinding: { key: 'o', ctrl: true, shift: true }, scope: 'global' },
+    ] satisfies KeybindingAction[] : []),
     {
         id: 'file.export',
         label: 'Export Song',
@@ -127,6 +132,9 @@ export const keybindingActions: KeybindingAction[] = [
     { id: 'timeline.keepInk', label: 'Keep What You Played', category: 'Arrangement', defaultBinding: { key: 'Enter' }, scope: 'global' },
     { id: 'window.focusHost', label: 'Return to OpenJammer', category: 'View', defaultBinding: { key: 'F6' }, scope: 'global' },
     { id: 'commandBar.toggle', label: 'Open Command Bar', category: 'View', defaultBinding: { key: 'k', ctrl: true }, scope: 'global' },
+    { id: 'panel.library', label: 'Library', category: 'View', defaultBinding: { key: 'b', ctrl: true }, scope: 'global' },
+    // The character is typed with Shift on every layout that has it there.
+    { id: 'panel.help', label: 'Help', category: 'View', defaultBinding: { key: '?', shift: true }, scope: 'global' },
     { id: 'panel.devLog', label: 'Toggle Developer Log', category: 'View', defaultBinding: { key: 'l', ctrl: true, shift: true }, scope: 'global' },
     { id: 'panel.audioHealth', label: 'Toggle Audio Health', category: 'View', defaultBinding: { key: 'h', ctrl: true, shift: true }, scope: 'global' },
     { id: 'canvas.escape', label: 'Escape Canvas Action', category: 'Canvas', defaultBinding: { key: 'Escape' }, scope: 'surface', surface: 'canvas' },

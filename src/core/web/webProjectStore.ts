@@ -26,7 +26,7 @@ export interface WebVersionRow {
 }
 
 export interface WebProjectActions {
-    /** A new, empty project under a made-up name, opened in this tab. */
+    /** A new project under a made-up name, which plays at once: keys, a synth and a speaker. Opened in this tab. */
     create(): Promise<void>;
     /** Open project `id` (a reload), once this one's edits are written; `commit`, asked right before the reload, may keep the page instead. */
     open(id: string, commit?: () => boolean): Promise<void>;
@@ -60,5 +60,8 @@ export interface WebProjectState {
     /** Whether the page's own sound runs: a page that plays is not reloaded by an update. */
     sounding: boolean;
 }
+
+/** An example's file name as a person reads it: `loop-station` is `Loop station`. */
+export const exampleTitle = (id: string): string => id.slice(0, 1).toUpperCase() + id.slice(1).replaceAll('-', ' ');
 
 export const useWebProject = create<WebProjectState>(() => ({ name: null, save: null, recent: [], versions: [], actions: null, oldSong: false, examples: [], sounding: false }));

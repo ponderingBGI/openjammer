@@ -37,7 +37,7 @@ const { MathNode } = await import('../MathNode');
 
 beforeEach(() => {
     useCanvasStore.setState({ isConnecting: false, connectingFrom: null, pendingDisconnect: null, hoverTarget: null });
-    useUIFeedbackStore.setState({ flashingNodes: new Set() });
+    useUIFeedbackStore.setState({ flashingNodes: new Map() });
     levelWriter = null;
     Object.defineProperty(navigator, 'mediaDevices', {
         configurable: true,

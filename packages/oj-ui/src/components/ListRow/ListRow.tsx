@@ -1,4 +1,4 @@
-import type { HTMLAttributes, ReactNode } from 'react';
+import type { HTMLAttributes, ReactNode, Ref } from 'react';
 import { Hint } from '../Hint/Hint';
 import './ListRow.css';
 
@@ -26,6 +26,7 @@ export function List({ role = 'list', className, children, ...rest }: ListProps)
 }
 
 export interface ListRowProps extends HTMLAttributes<HTMLDivElement> {
+    ref?: Ref<HTMLDivElement>;
     /** Chosen/active in a multi-pick sense — draws the accent ring + faint fill. */
     selected?: boolean;
     /** The row that is live now; its label turns the accent ink, semibold. */

@@ -1234,6 +1234,43 @@ fn a_track_node_gives_the_mix_the_song_keeps() {
     assert!(!Mix::default().muted && Mix::default().gain == 1.0);
 }
 
+#[test]
+fn a_clip_of_notes_is_heard_at_its_gain_from_its_first_note_on() {
+    // At 120 BPM a beat is 24,000 frames. The first clip, at a quarter, has
+    // a note on beat 0 only; the second, at two, begins with one on beat 2.
+    let song = "node t track gain=0.5\nnode m midi len=960\n\
+        node n note of=\"m\" at=0 len=480 key=60\n\
+        node a clip track=\"t\" source=\"m\" at=0 len=960 gain=0.25\n\
+        node b clip track=\"t\" source=\"m\" at=1920 len=960 gain=2\n";
+    let mut run = Run::new(song, settings(120.0));
+    let gain_at = |run: &Run, frame: u64| {
+        let block = run.lanes.iter().rev().find(|l| l.frame <= frame);
+        block.unwrap().gain
+    };
+    run.play(72_000, 64);
+    assert_eq!(gain_at(&run, 0), 0.125);
+    // Its tail keeps it past the end of the clip, and the next clip's gain
+    // is there 10 ms (480 frames) before its first note.
+    assert_eq!(gain_at(&run, 40_000), 0.125);
+    assert_eq!(gain_at(&run, 47_400), 0.125);
+    assert_eq!(gain_at(&run, 47_600), 1.0);
+    assert_eq!(gain_at(&run, 71_000), 1.0);
+    // Changed while it plays, it is heard at once.
+    let louder = song.replace("gain=2", "gain=3");
+    (run.conductor).set_song(Song::from_patch(&read("song", &louder).unwrap()));
+    run.block(64, &[]);
+    assert_eq!(gain_at(&run, 72_000), 1.5);
+    // Stopped, the tail stays as it is until a hand plays: then only the
+    // track's own gain counts.
+    run.block(64, &[(0, Command::Stop)]);
+    run.block(64, &[]);
+    assert_eq!(run.lanes.last().unwrap().gain, 1.5);
+    run.input.push((run.start, 64, true));
+    run.block(64, &[]);
+    run.block(64, &[]);
+    assert_eq!(run.lanes.last().unwrap().gain, 0.5);
+}
+
 /// A song with one track `t`, given a gain of 0.5, and one lane of it.
 fn lane(target: &str, interp: &str, state: &str, points: &str) -> String {
     format!(

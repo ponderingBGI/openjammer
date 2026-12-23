@@ -74,8 +74,7 @@ struct Module {
     /// Bytes this module may ask of the kind's memory, and the same in mebibytes.
     room: usize,
     mebibytes: u32,
-    /// A copy of the kind's memory from its table on: the ports, then room
-    /// that is not used here for the node states, then the blobs of a run.
+    /// A copy of the kind's memory from its table to the end of its ports.
     mirror: Vec<u8>,
     /// The input blobs runs left in the kind's memory.
     shelf: Shelf,
@@ -1091,9 +1090,6 @@ impl Stage {
                 self.fault(plan, step, io, &reason);
                 return false;
             }
-            if module.mirror.len() < module.placed.end - table {
-                module.mirror.resize(module.placed.end - table, 0);
-            }
         } else {
             module.placed.at.clear();
             module.placed.copy.clear();
@@ -1126,8 +1122,11 @@ impl Stage {
             let all = place(table, layout.end - table);
             queue.push_back(order(WRITE, k, all, 0));
         }
-        for (from, blob) in &module.placed.copy {
-            queue.push_back(order(WRITE, k, place(*from, blob.len()), 0));
+        // A blob goes over from where it lies, with no copy between: it is
+        // held in `placed` until the module's next run.
+        for (to, blob) in &module.placed.copy {
+            let bytes = [*to as u32, blob.as_ptr() as u32, blob.len() as u32];
+            queue.push_back(order(WRITE, k, bytes, 0));
         }
         let call = [planned.state as u32, table as u32, io.frames as u32];
         queue.push_back(order(CALL, k, call, io.sample_rate.to_bits()));

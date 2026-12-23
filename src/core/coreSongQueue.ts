@@ -58,11 +58,6 @@ export class EditLog {
         return ++this.last;
     }
 
-    /** Whether an edit queued waits for its answer. */
-    get pending(): boolean {
-        return this.done < this.last;
-    }
-
     /** The edit numbered `at` was answered, refused with `why` when given. */
     answer(at: number, why?: string): void {
         this.done = Math.max(this.done, at);

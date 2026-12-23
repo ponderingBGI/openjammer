@@ -48,6 +48,7 @@
 //! | `blob <hash>` with the bytes as its body | the bytes a `blob:` constant names, checked against the hash; `ok`, or `refused` when they are not those bytes |
 //! | `missing` | `missing blob:<hash>[:name]` for each blob the patch names whose bytes the page has not given |
 //! | `note <node> on <key> [<velocity>]`, `off <key>\|all`, `bend <amount>`, `cc <controller> <value>` or `midi <hex bytes>`, with `channel=` and `at=` as on `oj serve` | the note goes to a `keys.in` or `midi.in` node in the block of sound that holds its frame; nothing is stamped |
+//! | `ops <op>; <op>; ...` | the ops applied to the patch as one edit, all or none, checked once, as on `oj serve`: `undo <op>` lines for them all, last first, then `undos <n> <n> ...`, how many of those each op has, and each op as `op <op>` |
 //! | `song` | the song beside the patch as `at <op>` lines |
 //! | `song load` with a song as its body | the song is this one, played from the next block on: `song <op>` lines for what changed, and `problem <reason>` lines when it is not a sound song |
 //! | `song <op>` | the op applied to the song, as on `oj serve`: `undo <op>` lines |
@@ -522,6 +523,10 @@ impl Session {
                 self.song = song;
                 self.song_sound = Some(problems.is_empty());
                 Ok(lines)
+            }
+            ["ops", ..] if !layout => {
+                let ops = rest.trim_start().trim_start_matches("ops");
+                self.edits(&oj_timeline::host::parse_ops(ops)?, &[], now)
             }
             ["song", "sound", hex] if !layout => self.song_sound(hex),
             ["song", "ops", ..] if !layout => {
@@ -1483,6 +1488,66 @@ mod tests {
     }
 
     #[test]
+    fn many_ops_of_the_patch_are_one_edit_checked_when_it_is_whole() {
+        let mut s = session();
+        assert_eq!(s.say("kind\nkind ctl.one\nout value value", 0), "ok");
+        let patch = "node c ctl.one\nnode x audio.saw\nnode out audio.out\n\
+                     wire c.value -> x.freq\nwire x.audio -> out.audio";
+        assert_eq!(s.say(&format!("load\n{patch}"), 0), "ok");
+        assert!(s.say("peer p", 5).ends_with("ok"));
+        // The value goes into a stream for a moment, and what the swap drops is said after it.
+        let said = s.say(
+            "ops unwire out.audio; wire c.value -> out.audio; unwire out.audio; kind x audio.gain; wire x.audio -> out.audio",
+            5,
+        );
+        assert_eq!(
+            said.lines()
+                .filter(|l| !l.starts_with("stamped "))
+                .collect::<Vec<_>>(),
+            [
+                "undo unwire out.audio",
+                "undo kind x audio.saw",
+                "undo wire c.value -> x.freq",
+                "undo wire c.value -> out.audio",
+                "undo unwire out.audio",
+                "undo wire x.audio -> out.audio",
+                "undos 1 1 1 2 1",
+                "op unwire out.audio",
+                "op wire c.value -> out.audio",
+                "op unwire out.audio",
+                "op kind x audio.gain",
+                "op unwire x.freq",
+                "op wire x.audio -> out.audio",
+                "ok",
+            ],
+            "{said}"
+        );
+        // Each is stamped, so that another peer's log makes the same patch.
+        assert_eq!(said.matches("\nstamped ").count(), 6);
+        let now = s.say("patch", 5);
+        let mut other = session();
+        assert_eq!(other.say("kind\nkind ctl.one\nout value value", 0), "ok");
+        assert_eq!(other.say("peer q", 5), "ok");
+        let log = s.say("log", 5);
+        assert!(other
+            .say(&format!("merge\n{}", log.trim_end_matches("ok")), 5)
+            .ends_with("ok"));
+        assert_eq!(other.say("patch", 5), now);
+        // All or none.
+        for ops in ["del c; del gone", "del c; wire x.audio -> x.freq", "del c;"] {
+            let said = s.say(&format!("ops {ops}"), 5);
+            assert!(
+                said.starts_with("why ") && said.ends_with("refused"),
+                "{ops}: {said}"
+            );
+            assert_eq!(
+                (s.say("patch", 5), s.say("log", 5)),
+                (now.clone(), log.clone())
+            );
+        }
+    }
+
+    #[test]
     fn a_module_is_used_only_for_the_kind_it_was_loaded_for() {
         let mut s = Session::new();
         assert_eq!(s.say("kind\nkind t.one\nout value value", 0), "ok");
@@ -2310,7 +2375,7 @@ mod tests {
         // without a word: refused. In quotes it is text, as `;` is.
         assert_eq!(
             s.say("song ops set bass.gain 2 # \"; set bass.pan 1", 0),
-            "why op 1 ('set bass.gain 2 #'): song ops takes no comment, and a # outside quotes starts one (put a # that is text in quotes)\nrefused"
+            "why op 1 ('set bass.gain 2 #'): a request takes no comment, and a # outside quotes starts one (put a # that is text in quotes)\nrefused"
         );
         assert!(s
             .say("song ops set bass.name \"a # b; c\"; unset bass.name", 0)

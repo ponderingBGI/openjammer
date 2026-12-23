@@ -1,4 +1,4 @@
-import type { HTMLAttributes } from 'react';
+import type { ComponentPropsWithRef } from 'react';
 import './Surface.css';
 
 /**
@@ -17,7 +17,7 @@ export type SurfaceElevation =
     | 'lifted';
 export type SurfaceRadius = 'md' | 'lg' | 'xl';
 
-export interface SurfaceProps extends HTMLAttributes<HTMLDivElement> {
+export interface SurfaceProps extends ComponentPropsWithRef<'div'> {
     /**
      * How far the surface lifts. `raised` is the default card depth and
      * `overlay` is reserved for menus and dialogs.

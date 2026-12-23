@@ -107,6 +107,17 @@ describe('an edit of groups, line after line', () => {
     });
 });
 
+describe('what the words of an id say', () => {
+    it('is the name of a card, unless it is given another', () => {
+        const names = (...lines: string[]) => plan(...lines) as { lines: string[] };
+        const said = (...lines: string[]) => names(...lines).lines.flatMap((line) => /\.text (".*")$/.exec(line)?.[1] ?? []);
+        expect(said('node lead_volume audio.gain', 'node bass_volume2 audio.gain', 'node eq audio.gain', 'node a_b audio.gain')).toEqual(['"Lead volume"', '"Bass volume 2"']);
+        expect(said('node lead_volume audio.gain', 'name lead_volume Solo')).toEqual(['"Solo"']);
+        expect(said('group both_of_them wob echo')).toEqual(['"Both of them"']);
+        expect(said('group both_of_them wob echo', 'name both_of_them Two')).toEqual(['"Two"']);
+    });
+});
+
 describe('nodes put together', () => {
     it('become one after the rest of the edit is done, named as asked, and a track stays outside', () => {
         const made = ops('group space echo song room', 'name space Big space', 'node room audio.gain', 'wire echo.audio -> room.audio', 'wire room.audio -> out.audio');

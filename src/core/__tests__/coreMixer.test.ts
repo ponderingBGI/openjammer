@@ -6,7 +6,7 @@
  */
 
 import { afterEach, describe, expect, it } from 'vitest';
-import type { Arrangement } from '../../song/types';
+import type { Arrangement, ArrangementClip } from '../../song/types';
 import { meterOutputs, mixChanged, onlyLevelsMoved, sharedOut, stripLines } from '../coreMixer';
 import { dbFromGain, gainFromDb } from '../../song/automation';
 import { applyOp, cloneDoc, docFromLines, parseOp, splitRef, type CoreDoc, type Kind, type KindPort } from '../protocol';
@@ -127,7 +127,16 @@ describe('the mixer on the core', () => {
         expect(onlyLevelsMoved(gain, { ...gain, tracks: [{ ...gain.tracks[0]!, pan: 0.2 }, gain.tracks[1]!] })).toBe(true);
         expect(onlyLevelsMoved(ARR, { ...ARR, tracks: [{ ...ARR.tracks[0]!, mute: true }, ARR.tracks[1]!] })).toBe(false);
         expect(onlyLevelsMoved(ARR, { ...ARR, tempoBpm: 90 })).toBe(false);
-        expect(onlyLevelsMoved(ARR, { ...ARR, tracks: [{ ...ARR.tracks[0]!, gainDb: -3, clips: [] }, ARR.tracks[1]!] })).toBe(false);
+        const clip = { id: 'c', sourceId: 'm', startTick: 0, lengthTick: 960 };
+        const withClip = (one: ArrangementClip): Arrangement => ({ ...ARR, sources: { m: { id: 'm', kind: 'midi', name: 'M', notes: [], lengthTick: 960 } }, tracks: [{ ...ARR.tracks[0]!, clips: [one] }, ARR.tracks[1]!] });
+        const before = withClip(clip);
+        expect(onlyLevelsMoved(ARR, before)).toBe(false);
+        // The level of a clip is one too; where it lies is not.
+        const louder = { ...before, tracks: [{ ...before.tracks[0]!, clips: [{ ...clip, gain: 2 }] }, before.tracks[1]!] };
+        expect(onlyLevelsMoved(before, louder)).toBe(true);
+        expect(onlyLevelsMoved(before, { ...before, tracks: [{ ...before.tracks[0]!, clips: [{ ...clip, gain: 2, startTick: 960 }] }, before.tracks[1]!] })).toBe(false);
+        // A clip of notes is heard at its level through its track's strip.
+        expect(mixChanged(before, louder)).toEqual([ARR.tracks[0]!.id ?? ARR.tracks[0]!.ref]);
         expect(onlyLevelsMoved(ARR, ARR)).toBe(false);
         expect(onlyLevelsMoved(null, ARR)).toBe(false);
     });

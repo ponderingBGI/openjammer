@@ -147,9 +147,9 @@ export const SOUND_ACCEPT = 'audio/*,.wav,.mp3,.flac,.ogg,.oga,.opus,.m4a,.aac,.
 /** Kinds whose bytes inputs are WAV files: a file that is not one is converted first. */
 export const WAV_KINDS: ReadonlySet<string> = new Set(['audio.sample', 'audio.sampler', 'audio.convolution']);
 
-/** The bytes of a blob the engine holds (`fetch`), or null when it does not have them. */
-export async function fetchBlob(session: CoreSession, hash: string): Promise<Uint8Array | null> {
-    const answer = await session.request(`fetch ${hash}`);
+/** The bytes of a blob the engine holds (`fetch`), or null when it does not have them. `kept`: one the patch does not name too, for the library. */
+export async function fetchBlob(session: CoreSession, hash: string, kept = false): Promise<Uint8Array | null> {
+    const answer = await session.request(`fetch ${hash}${kept ? ' kept' : ''}`);
     if (!answer.ok) return null;
     const pieces = answer.lines.filter((l) => l.head === 'blob').map((l) => l.rest.split(' ')[3] ?? '');
     const parts = pieces.map((piece) => Uint8Array.from(atob(piece), (c) => c.charCodeAt(0)));
@@ -171,10 +171,10 @@ export interface SampleInfo {
 const infos = new Map<string, Promise<SampleInfo | null>>();
 
 /** A sample's shape and root, from the bytes the engine holds (`fetch`), once per hash. */
-export function sampleInfoOf(session: CoreSession, hash: string): Promise<SampleInfo | null> {
+export function sampleInfoOf(session: CoreSession, hash: string, read: typeof fetchBlob = fetchBlob): Promise<SampleInfo | null> {
     let found = infos.get(hash);
     if (!found) {
-        found = fetchBlob(session, hash).then((bytes) => {
+        found = read(session, hash).then((bytes) => {
             if (!bytes) {
                 infos.delete(hash);
                 return null;

@@ -63,19 +63,29 @@ same dB scale as a speaker's meter, red at full scale. `oj render` plays the sam
 
 ### Clip gain and fades (on the core)
 
-A clip of sound shows, under the hand or when it alone is chosen, a square grip at each top corner of its
-sound and a line across it at its level. Drag a corner grip along the clip to fade it in or
-out; double-click it (or press Enter on it) for the next curve: Linear, Constant power, Fast,
-Slow and S-curve, the same curves the engine plays (`core/docs/timeline.md`, "Gain and fades"). Drag
-the line up or down for the clip's gain, from silence to +12 dB, with Shift for fine steps; it
-holds at 0 dB within half a dB, and a double-click brings it back there. While a drag runs, a
-pill in the clip's top right corner says the value. Each drag is one step of undo; the grips
-are sliders for the keyboard too (arrows, Home). The waveform is drawn at the clip's gain and
-the part a fade takes away is veiled, so the clip looks as it sounds. A locked clip shows its
-fades and keeps them. The engine plays them on the clip's own frames, whatever the tempo, and
-a gain changed while the clip plays slides to its new value instead of clicking. A clip of
-notes keeps a gain and fades (a split gives both halves a one-millisecond fade, as before) and
-plays its notes as they are. The gain envelope drawn inside a clip is not on the core yet.
+**Every clip has a line across it: how loud it is.** Drag the line up or down, from silence to
++12 dB, with Shift for fine steps; it is heard while it moves, and the clip looks as loud as it is.
+It stands by the law of a lane's level (`laneLevel.ts`), so 0 dB is a little above the middle, and
+holds the hand there. A double-click brings it back to 0 dB, and on a clip that is at 0 dB goes
+inside as anywhere on it. Pulled sideways the line lets go and the clip moves. With several clips
+chosen, all of them go along and keep their distance. The line is always there, faint; under the
+hand it is clear and says the level. For the keyboard it is a slider (arrows, Home). It is not drawn
+on a clip too small for it (`ClipView.tsx`, `useClipGesture.ts`).
+
+A clip of sound plays its gain on its own frames. **A clip of notes** is as loud as its line says
+whatever instrument plays it, since the line turns the track's whole sound and not how hard the notes
+are played: the track goes to a clip's gain with the clip's first note, a tail keeps the gain it began
+with until then, and what is played by hand while the song stands is not turned
+(`core/docs/timeline.md`, "Gain and fades").
+
+A clip of sound shows, under the hand or when it alone is chosen, a square grip at each top corner of
+its sound. Drag it along the clip to fade in or out; double-click it (or press Enter on it) for the
+next curve: Linear, Constant power, Fast, Slow and S-curve, the same curves the engine plays. While a
+drag runs, a pill in the clip's top right corner says the value. Each drag is one step of undo; the
+grips are sliders for the keyboard too. The part a fade takes away is veiled, so the clip looks as it
+sounds. A locked clip shows its line and fades and keeps them. A clip of notes keeps its fades (a split
+gives both halves a one-millisecond fade, as before) and plays its notes without them. The gain
+envelope drawn inside a clip is not on the core yet.
 
 **Sound files into the song.** Hold rows of the library, or sound files from the computer, over
 the timeline: the lanes part and a ghost lies where each will be. Over a track of sound they go
@@ -294,6 +304,10 @@ are deterministic and `normalizeArrangement` is idempotent, so reopening a song 
 its result.
 
 ## Arrangement editing contracts
+
+The song that the first Play begins is no step of undo. `Ctrl+Z` after it takes back the player's own
+last step, a card added before Play for one: the step is moved on the patch as it was without the
+song's track, and the track is put round what is left (`src/core/underSong.ts`). The song plays on.
 
 Every committed edit is a serializable `Verb` from `src/song/verbs.ts`. `applyVerb` returns
 an exact inverse and `applyVerbs` makes a batch one undo step. Pointer previews may be
@@ -521,8 +535,8 @@ scale, the same height, the clip chosen. All of it can be turned round at any mo
   with a kit has the names of its drums there instead, and its notes are hits. The clip opens on
   the pitches it uses.
 - **A note is its track's colour**, the fuller the harder it was played, with a rim that stands
-  3:1 off every ground it can lie on (`contrast.test.ts`). As it sounds it lights up, and its key
-  with it, from the timeline's one shared frame.
+  3:1 off every ground it can lie on (`contrast.test.ts`). As it sounds it is lit, flat, without
+  a glow, and its key goes down, from the timeline's one shared frame.
 - **The strip below** shows how hard each note was played. Draw over it to change it; with `Alt` a
   straight line from where you began.
 - **Playing.** Going in takes the playhead to the clip unless it is in it already. What is played

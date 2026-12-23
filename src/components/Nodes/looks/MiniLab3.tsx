@@ -5,10 +5,13 @@
  * this one is in `MiniLab3.css`.
  *
  * As on the unit, its screen shows the control a hand is on and where it
- * stands, and the number of the MIDI channel its keys send on is lit.
+ * stands, and the number of the MIDI channel its keys send on is lit. While
+ * its own arpeggiator plays, the screen says so and what switches it off: it
+ * is easily switched on by accident, and then no two keys sound together.
  */
 
 import { memo, useEffect, useRef } from 'react';
+import { ARPEGGIO_RESTS_MS, followArpeggio } from '../../../midi/arpeggio';
 import { HEIGHT, WIDTH } from '../../../midi/minilab3';
 import { controlFor, controlName, nameMatches, readSource, type Control } from '../../../midi/devices';
 import { onHeard } from '../../../midi/deviceStore';
@@ -18,6 +21,7 @@ const BUTTONS = ['Shift', 'Hold', 'Oct -', 'Oct +'];
 const CHANNELS = Array.from({ length: 16 }, (_, i) => i + 1);
 /** How long the screen shows a control after it was moved. */
 const SHOWN_MS = 1400;
+const ARPEGGIO = 'Arp on';
 
 export const MiniLab3 = memo(function MiniLab3({ name, controls }: { name: string; controls: readonly Control[] }) {
     const screen = useRef<HTMLSpanElement>(null);
@@ -25,26 +29,48 @@ export const MiniLab3 = memo(function MiniLab3({ name, controls }: { name: strin
 
     useEffect(() => {
         let rest: ReturnType<typeof setTimeout> | undefined;
+        let arpeggioRests: ReturnType<typeof setTimeout> | undefined;
+        let arpeggio = false;
+        const isArpeggio = followArpeggio();
+        const show = (text: string, value?: string) => {
+            if (!screen.current) return;
+            screen.current.textContent = text;
+            if (value === undefined) delete screen.current.dataset.value;
+            else screen.current.dataset.value = value;
+            screen.current.classList.toggle('is-arpeggio', text === ARPEGGIO);
+        };
+        const showRest = () => {
+            rest = undefined;
+            if (arpeggio) show(ARPEGGIO, 'Shift+Pad 1');
+            else show('Arturia');
+        };
+        const setArpeggio = (now: boolean) => {
+            clearTimeout(arpeggioRests);
+            if (now) arpeggioRests = setTimeout(() => setArpeggio(false), ARPEGGIO_RESTS_MS);
+            if (now === arpeggio) return;
+            arpeggio = now;
+            // A control that was just moved is shown to its end.
+            if (rest === undefined) showRest();
+        };
+        showRest();
         const stop = onHeard((port, heard) => {
             if (!nameMatches(name, port)) return;
             const control = controls[controlFor(controls, heard)];
-            if (control?.[0] === 'keys') {
+            // Moved by octaves, the keys play notes that are not drawn.
+            if (heard.what === 'note' && control?.[0] !== 'pad') {
                 for (const [i, number] of [...channels.current?.children ?? []].entries()) number.classList.toggle('is-on', i + 1 === heard.channel);
+                if (heard.raw) setArpeggio(isArpeggio(heard.number, heard.raw, performance.now()));
             }
             // An endless knob says no place; a pad let go has nothing more to say.
-            if (!control || !screen.current || control[0] === 'keys' || readSource(control[2])?.steps || (control[0] === 'pad' && !heard.raw)) return;
-            screen.current.dataset.value = String(heard.raw);
-            screen.current.textContent = controlName(control);
+            if (!control || control[0] === 'keys' || readSource(control[2])?.steps || (control[0] === 'pad' && !heard.raw)) return;
+            show(controlName(control), String(heard.raw));
             clearTimeout(rest);
-            rest = setTimeout(() => {
-                if (!screen.current) return;
-                delete screen.current.dataset.value;
-                screen.current.textContent = 'Arturia';
-            }, SHOWN_MS);
+            rest = setTimeout(showRest, SHOWN_MS);
         });
         return () => {
             stop();
             clearTimeout(rest);
+            clearTimeout(arpeggioRests);
         };
     }, [name, controls]);
 

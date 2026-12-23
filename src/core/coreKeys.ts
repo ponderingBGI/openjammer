@@ -249,7 +249,7 @@ export function toggleKeys(node: string): void {
 function typing(event: KeyboardEvent): boolean {
     const element = event.target as HTMLElement | null;
     if (!element || typeof element.closest !== 'function') return false;
-    return Boolean(element.closest('input:not([type="checkbox"], [type="range"]), textarea, select, [contenteditable=""], [contenteditable="true"], [role="dialog"], [role="combobox"], [role="listbox"], [role="menu"]:not(.tool-ring)'));
+    return Boolean(element.closest('input:not([type="checkbox"], [type="range"]), textarea, select, [contenteditable=""], [contenteditable="true"], [role="dialog"], [role="combobox"], [role="listbox"]:not(.sound-shelf__list), [role="menu"]:not(.tool-ring)'));
 }
 
 /** Count a letter no keyboard was on for, once the page is done with it: one that was a shortcut is not missed. */
