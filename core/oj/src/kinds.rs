@@ -671,6 +671,9 @@ pub(crate) fn output_within(
 pub struct Library {
     /// Kinds by id.
     pub kinds: BTreeMap<String, Found>,
+    /// What is known of the workflows of this computer's ComfyUI beside
+    /// their kinds, as the last look at it left it.
+    pub(crate) shelf: crate::comfy::scan::Shelf,
     /// Folders that look like kinds but are broken, with the reason.
     pub problems: Vec<String>,
     /// The kinds that are held to a version, with its hash: set when the
@@ -858,6 +861,7 @@ impl Library {
     pub fn discover(roots: &[PathBuf]) -> Library {
         let mut lib = Library {
             kinds: BTreeMap::new(),
+            shelf: crate::comfy::shelf(roots),
             problems: Vec::new(),
             held: BTreeMap::new(),
             prebuilt: Some(Prebuilt {
@@ -1026,6 +1030,7 @@ impl Library {
     /// this library's.
     pub fn held_written<'a>(&self, ids: impl IntoIterator<Item = &'a String>) -> Library {
         let mut written = Library {
+            shelf: Default::default(),
             kinds: BTreeMap::new(),
             problems: Vec::new(),
             held: self.held.clone(),
@@ -1548,7 +1553,6 @@ impl Library {
     ) -> String {
         let shipped = shipped_root();
         let mut out = String::from("[");
-        let shelf = crate::comfy::index_dir().map(|index| crate::comfy::scan::Shelf::read(&index));
         for (i, (id, found)) in self.kinds.iter().enumerate() {
             let ports = oj_core::json::ports;
             let dir = found
@@ -1586,7 +1590,7 @@ impl Library {
                 }
             }
             if crate::comfy::is_worker(&found.spec.worker) {
-                let on = shelf.as_ref().and_then(|shelf| shelf.kinds.get(id));
+                let on = self.shelf.kinds.get(id);
                 let _ = write!(
                     more,
                     ",\"comfyui\":{}",

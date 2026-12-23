@@ -1,0 +1,508 @@
+//! The workflows of a ComfyUI as kinds, against a stand-in for the server
+//! that answers as ComfyUI 0.50 does.
+
+use serde_json::{json, Value};
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::{TcpListener, TcpStream};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output, Stdio};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+/// What the stand-in holds and was asked.
+#[derive(Default)]
+struct State {
+    /// The saved workflows, by path.
+    saved: Vec<(String, Value)>,
+    /// Every request but the ones that only look: its path and its body.
+    asked: Vec<(String, Vec<u8>)>,
+    /// What `/history` says of a job, once it is there.
+    past: Value,
+    /// Whether a job never ends.
+    slow: bool,
+}
+
+#[derive(Clone)]
+struct Comfy {
+    port: u16,
+    state: Arc<Mutex<State>>,
+}
+
+impl Comfy {
+    fn start() -> Comfy {
+        let door = TcpListener::bind("127.0.0.1:0").unwrap();
+        let comfy = Comfy {
+            port: door.local_addr().unwrap().port(),
+            state: Arc::default(),
+        };
+        let served = comfy.clone();
+        std::thread::spawn(move || {
+            for stream in door.incoming().flatten() {
+                let served = served.clone();
+                std::thread::spawn(move || served.answer(stream));
+            }
+        });
+        comfy
+    }
+
+    fn answer(&self, mut stream: TcpStream) -> Option<()> {
+        let mut from = BufReader::new(stream.try_clone().ok()?);
+        let mut line = String::new();
+        from.read_line(&mut line).ok()?;
+        let path = line.split(' ').nth(1)?.to_string();
+        let (mut length, mut key) = (0, String::new());
+        loop {
+            line.clear();
+            from.read_line(&mut line).ok()?;
+            let Some((name, value)) = line.trim_end().split_once(": ") else {
+                break;
+            };
+            match name.to_lowercase().as_str() {
+                "content-length" => length = value.parse().ok()?,
+                "sec-websocket-key" => key = value.to_string(),
+                _ => {}
+            }
+        }
+        let mut body = vec![0; length];
+        from.read_exact(&mut body).ok()?;
+        if path.starts_with("/ws?") {
+            return self.speak(stream, &key, path.split_once('=')?.1);
+        }
+        let (status, said) = self.reply(&path, &body);
+        let head = format!(
+            "HTTP/1.1 {status} X\r\nContent-Length: {}\r\n\r\n",
+            said.len()
+        );
+        stream.write_all(head.as_bytes()).ok()?;
+        stream.write_all(&said).ok()
+    }
+
+    fn reply(&self, path: &str, body: &[u8]) -> (u16, Vec<u8>) {
+        let mut state = self.state.lock().unwrap();
+        let json = |value: Value| (200, value.to_string().into_bytes());
+        if !body.is_empty() {
+            state.asked.push((path.to_string(), body.to_vec()));
+        }
+        match path {
+            "/system_stats" => json(json!({ "system": { "comfyui_version": "0.50.0" } })),
+            "/queue" => json(json!({ "queue_running": [], "queue_pending": [] })),
+            "/object_info" => json(classes()),
+            "/upload/image" => json(json!({ "name": "x.png" })),
+            "/prompt" => {
+                let sent: Value = serde_json::from_slice(body).unwrap();
+                json(json!({ "prompt_id": sent["prompt_id"], "number": 1, "node_errors": {} }))
+            }
+            "/global_subgraphs" => json(json!({
+                "one": { "name": "Soften" }, "two": { "name": "Needs a model" },
+            })),
+            "/global_subgraphs/one" => json(json!({ "data": blueprint("Blur").to_string() })),
+            "/global_subgraphs/two" => json(json!({ "data": blueprint("Unknown").to_string() })),
+            _ if path.starts_with("/userdata?dir=workflows&") => {
+                let files = state.saved.iter().map(|(path, workflow)| {
+                    json!({ "path": path, "size": workflow.to_string().len(),
+                        "modified": oj::hash::hex(&oj::hash::of(workflow.to_string().as_bytes())) })
+                });
+                json(Value::Array(files.collect()))
+            }
+            _ if path.starts_with("/userdata/workflows%2F") => {
+                let named = |(name, _): &&(String, Value)| {
+                    path.ends_with(&name.replace(' ', "%20").replace('/', "%2F"))
+                };
+                let found = state.saved.iter().find(named);
+                found.map_or((404, Vec::new()), |(_, w)| json(w.clone()))
+            }
+            _ if path.starts_with("/history/") => {
+                let id = path.trim_start_matches("/history/");
+                match state.slow || state.past.is_null() {
+                    true => json(json!({})),
+                    false => json(json!({ id: state.past })),
+                }
+            }
+            _ if path.starts_with("/view?filename=made%201.png&") => (
+                200,
+                oj::png::encode(2, 1, &[255, 0, 0, 255, 0, 255, 0, 255]),
+            ),
+            _ if path.ends_with("/cancel") => json(json!({ "cancelled": true })),
+            _ => (404, Vec::new()),
+        }
+    }
+
+    /// Say how the job of `id` goes, as soon as it is there.
+    fn speak(&self, mut stream: TcpStream, key: &str, id: &str) -> Option<()> {
+        let accept = oj::ws::accept_key(key);
+        let head = format!(
+            "HTTP/1.1 101 X\r\nUpgrade: websocket\r\nSec-WebSocket-Accept: {accept}\r\n\r\n"
+        );
+        stream.write_all(head.as_bytes()).ok()?;
+        let mut say = |opcode: u8, bytes: &[u8]| {
+            let mut frame = vec![0x80 | opcode, 126];
+            frame.extend_from_slice(&(bytes.len() as u16).to_be_bytes());
+            frame.extend_from_slice(bytes);
+            stream.write_all(&frame).ok()
+        };
+        let until = Instant::now() + Duration::from_secs(20);
+        while !self
+            .asked("/prompt")
+            .iter()
+            .any(|sent| sent["prompt_id"] == id)
+        {
+            assert!(Instant::now() < until, "no job came");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let mut news = |kind: &str, data: Value| {
+            let mut data = data;
+            data["prompt_id"] = json!(id);
+            say(
+                1,
+                json!({ "type": kind, "data": data }).to_string().as_bytes(),
+            )
+        };
+        news("execution_start", json!({}))?;
+        news("executing", json!({ "node": "4" }))?;
+        news("progress", json!({ "value": 1, "max": 2 }))?;
+        if self.state.lock().unwrap().slow {
+            std::thread::sleep(Duration::from_secs(20));
+            return None;
+        }
+        news("executing", json!({ "node": null }))?;
+        let mut look = vec![0, 0, 0, 1, 0, 0, 0, 2];
+        look.extend(oj::png::encode(1, 1, &[9, 9, 9, 255]));
+        say(2, &look)
+    }
+
+    fn save(&self, path: &str, workflow: Value) {
+        let mut state = self.state.lock().unwrap();
+        state.saved.retain(|(name, _)| name != path);
+        state.saved.push((path.to_string(), workflow));
+    }
+
+    /// The JSON bodies sent to a path.
+    fn asked(&self, path: &str) -> Vec<Value> {
+        let state = self.state.lock().unwrap();
+        let to = state.asked.iter().filter(|(asked, _)| asked == path);
+        to.filter_map(|(_, body)| serde_json::from_slice(body).ok())
+            .collect()
+    }
+}
+
+fn classes() -> Value {
+    let class = |required: Value, output: Value, ends: bool| json!({ "input": { "required": required }, "output": output, "output_node": ends });
+    json!({
+        "Words": class(json!({ "text": ["STRING", { "multiline": true }] }), json!(["CONDITIONING"]), false),
+        "Sampler": class(json!({
+            "seed": ["INT", { "min": 0, "max": 1000, "control_after_generate": true }],
+            "kind": [["euler", "heun"]],
+            "positive": ["CONDITIONING"], "image": ["IMAGE"],
+        }), json!(["IMAGE"]), false),
+        "Blur": class(json!({ "image": ["IMAGE"], "size": ["INT", { "min": 1, "max": 9 }] }), json!(["IMAGE"]), false),
+        "LoadImage": class(json!({ "image": [[], { "image_upload": true }] }), json!(["IMAGE", "MASK"]), false),
+        "SaveImage": class(json!({ "images": ["IMAGE"], "filename_prefix": ["STRING", {}] }), json!([]), true),
+    })
+}
+
+fn fox(words: &str) -> Value {
+    let node = |id: i64, class: &str, inputs: Value, values: Value| {
+        json!({ "id": id, "type": class, "mode": 0, "pos": [0, 0], "inputs": inputs,
+            "outputs": [], "widgets_values": values })
+    };
+    json!({
+        "nodes": [
+            node(3, "Words", json!([]), json!([words])),
+            node(7, "LoadImage", json!([]), json!(["mine.png", "image"])),
+            node(4, "Sampler", json!([
+                { "name": "positive", "type": "CONDITIONING", "link": 1 },
+                { "name": "image", "type": "IMAGE", "link": 2 },
+            ]), json!([12, "randomize", "heun"])),
+            node(6, "SaveImage", json!([{ "name": "images", "type": "IMAGE", "link": 3 }]), json!(["fox"])),
+        ],
+        "links": [
+            [1, 3, 0, 4, 0, "CONDITIONING"], [2, 7, 0, 4, 1, "IMAGE"], [3, 4, 0, 6, 0, "IMAGE"],
+        ],
+        "extra": { "linearData": { "inputs": [[3, "text"], [4, "kind"], [7, "image"]], "outputs": [6] } },
+    })
+}
+
+fn blueprint(class: &str) -> Value {
+    json!({
+        "nodes": [{
+            "id": 57, "type": "sub", "mode": 0, "widgets_values": [],
+            "inputs": [{ "name": "image", "type": "IMAGE", "link": null }],
+            "outputs": [{ "name": "IMAGE", "type": "IMAGE", "links": [] }],
+        }],
+        "links": [],
+        "definitions": { "subgraphs": [{
+            "id": "sub",
+            "inputs": [{ "name": "image", "type": "IMAGE", "linkIds": [1] }],
+            "outputs": [{ "name": "IMAGE", "type": "IMAGE", "linkIds": [2] }],
+            "nodes": [{ "id": 5, "type": class, "mode": 0, "widgets_values": [3],
+                "inputs": [{ "name": "image", "type": "IMAGE", "link": 1 }],
+                "outputs": [{ "name": "IMAGE", "type": "IMAGE", "links": [2] }] }],
+            "links": [
+                { "id": 1, "origin_id": -10, "origin_slot": 0, "target_id": 5, "target_slot": 0 },
+                { "id": 2, "origin_id": 5, "origin_slot": 0, "target_id": -20, "target_slot": 0 },
+            ],
+        }] },
+    })
+}
+
+/// A folder of a test's own, gone with it.
+struct Folder(PathBuf);
+
+impl Folder {
+    fn new(name: &str) -> Folder {
+        let at = std::env::temp_dir().join(format!("oj-comfy-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&at);
+        std::fs::create_dir_all(&at).unwrap();
+        Folder(at.canonicalize().unwrap())
+    }
+
+    fn index(&self) -> PathBuf {
+        self.0.join("index")
+    }
+
+    /// `oj`, with this folder for a home and `comfy` for its ComfyUI.
+    fn oj(&self, comfy: &Comfy, args: &[&str]) -> Command {
+        let mut oj = Command::new(env!("CARGO_BIN_EXE_oj"));
+        oj.args(args)
+            .current_dir(&self.0)
+            .env("OJ_COMFYUI", format!("http://127.0.0.1:{}", comfy.port))
+            .env("OJ_COMFY_KINDS", self.index())
+            .env("OJ_GRANTS", self.0.join("grants"))
+            .env("OJ_CACHE", self.0.join("cache"))
+            .env("HOME", &self.0);
+        oj
+    }
+
+    fn run(&self, comfy: &Comfy, args: &[&str]) -> Output {
+        self.oj(comfy, args).output().unwrap()
+    }
+
+    fn scan(&self, comfy: &Comfy) -> String {
+        let out = self.run(comfy, &["comfyui", "scan"]);
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8(out.stdout).unwrap()
+    }
+}
+
+impl Drop for Folder {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn text(at: &Path) -> String {
+    std::fs::read_to_string(at).unwrap_or_else(|e| panic!("{}: {e}", at.display()))
+}
+
+#[test]
+fn the_kinds_are_the_workflows_that_are_there_now() {
+    let (comfy, here) = (Comfy::start(), Folder::new("scan"));
+    comfy.save("Portraits/Snow Fox.json", fox("a fox"));
+    comfy.save("Other.json", fox("another"));
+    let said = here.scan(&comfy);
+    assert!(said.contains("comfy.portraits-snow-fox"), "{said}");
+    // A blueprint is a kind when it can run, and only then.
+    assert!(
+        said.contains("comfy.soften") && !said.contains("needs"),
+        "{said}"
+    );
+    let fox_dir = here.index().join("comfy.portraits-snow-fox");
+    let manifest = text(&fox_dir.join("kind.oj"));
+    assert!(
+        manifest.contains("in prompt value text default=\"a fox\"\n"),
+        "{manifest}"
+    );
+    assert!(
+        manifest.contains("in picture value picture\n"),
+        "{manifest}"
+    );
+    assert!(
+        manifest.contains("out picture value picture\n"),
+        "{manifest}"
+    );
+    let shelf: Value = serde_json::from_str(&text(&here.index().join("shelf/shelf.json"))).unwrap();
+    let on = &shelf["kinds"]["comfy.portraits-snow-fox"];
+    assert_eq!(on["choices"]["kind"], json!(["euler", "heun"]));
+    assert_eq!(on["file"], "workflows/Portraits/Snow Fox.json");
+
+    // A node moved about leaves the kind as it is, and so its results.
+    let was = std::fs::metadata(fox_dir.join("run.json"))
+        .unwrap()
+        .modified()
+        .unwrap();
+    let mut moved = fox("a fox");
+    moved["nodes"][0]["pos"] = json!([500, 20]);
+    moved["nodes"].as_array_mut().unwrap().reverse();
+    comfy.save("Portraits/Snow Fox.json", moved);
+    comfy
+        .state
+        .lock()
+        .unwrap()
+        .saved
+        .retain(|(name, _)| name != "Other.json");
+    here.scan(&comfy);
+    let now = std::fs::metadata(fox_dir.join("run.json"))
+        .unwrap()
+        .modified()
+        .unwrap();
+    assert_eq!(was, now);
+    assert!(!here.index().join("comfy.other").exists());
+
+    comfy.save("Portraits/Snow Fox.json", fox("a hen"));
+    here.scan(&comfy);
+    assert!(text(&fox_dir.join("kind.oj")).contains("\"a hen\""));
+}
+
+#[test]
+fn a_run_puts_the_inputs_in_and_brings_the_picture_back() {
+    let (comfy, here) = (Comfy::start(), Folder::new("run"));
+    comfy.save("Fox.json", fox("a fox"));
+    comfy.state.lock().unwrap().past = json!({
+        "status": { "status_str": "success", "messages": [] },
+        "outputs": { "6": { "images": [{ "filename": "made 1.png", "subfolder": "", "type": "output" }] } },
+    });
+    here.scan(&comfy);
+    std::fs::write(
+        here.0.join("in.png"),
+        oj::png::encode(1, 1, &[1, 2, 3, 255]),
+    )
+    .unwrap();
+    let args = [
+        "make",
+        "comfy.fox",
+        "prompt=a blue hen",
+        "kind=euler",
+        "picture=@in.png",
+        "--out",
+        "out",
+    ];
+    let out = here.run(&comfy, &args);
+    let said =
+        String::from_utf8_lossy(&out.stderr).into_owned() + &String::from_utf8_lossy(&out.stdout);
+    assert!(out.status.success(), "{said}");
+    let made = std::fs::read(here.0.join("out/picture.png")).unwrap();
+    assert_eq!(
+        oj::png::read(&made).unwrap(),
+        (2, 1, vec![255, 0, 0, 255, 0, 255, 0, 255])
+    );
+    let sent = &comfy.asked("/prompt")[0];
+    assert_eq!(sent["prompt"]["3"]["inputs"]["text"], "a blue hen");
+    assert_eq!(sent["prompt"]["4"]["inputs"]["kind"], "euler");
+    assert_eq!(sent["prompt"]["4"]["inputs"]["seed"], 12);
+    let loaded = sent["prompt"]["7"]["inputs"]["image"].as_str().unwrap();
+    assert!(
+        loaded.starts_with("openjammer/") && loaded.ends_with(".png"),
+        "{loaded}"
+    );
+    assert_eq!(sent["partial_execution_targets"], json!(["6"]));
+    // The file it saves opens in ComfyUI with the values that made it.
+    let kept = &sent["extra_data"]["extra_pnginfo"]["workflow"]["nodes"];
+    assert_eq!(kept[0]["widgets_values"], json!(["a blue hen"]));
+    assert_eq!(kept[2]["widgets_values"], json!([12, "randomize", "euler"]));
+
+    // Another take is the same workflow with a seed of its own.
+    let out = here.run(&comfy, &["make", "comfy.fox", "take=2", "--out", "again"]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let sent = &comfy.asked("/prompt")[1];
+    assert_ne!(sent["prompt"]["4"]["inputs"]["seed"], 12);
+    assert_eq!(sent["prompt"]["7"]["inputs"]["image"], "mine.png");
+}
+
+#[test]
+fn a_failure_in_comfyui_is_said_in_its_own_words() {
+    let (comfy, here) = (Comfy::start(), Folder::new("fails"));
+    comfy.save("Fox.json", fox("a fox"));
+    comfy.state.lock().unwrap().past = json!({ "status": { "status_str": "error", "messages": [
+        ["execution_error", { "node_type": "Sampler", "exception_message": "out of memory\nat line 3" }],
+    ] }, "outputs": {} });
+    here.scan(&comfy);
+    let out = here.run(&comfy, &["make", "comfy.fox", "--out", "out"]);
+    let said = String::from_utf8_lossy(&out.stderr);
+    assert!(!out.status.success());
+    assert!(
+        said.contains("Sampler: out of memory") && !said.contains("line 3"),
+        "{said}"
+    );
+}
+
+#[test]
+#[cfg(unix)]
+fn a_job_that_is_stopped_is_taken_off_the_server() {
+    let (comfy, here) = (Comfy::start(), Folder::new("stop"));
+    comfy.save("Fox.json", fox("a fox"));
+    comfy.state.lock().unwrap().slow = true;
+    here.scan(&comfy);
+    let mut oj = here.oj(&comfy, &["make", "comfy.fox", "--out", "out"]);
+    let mut child = oj
+        .stderr(Stdio::null())
+        .stdout(Stdio::null())
+        .spawn()
+        .unwrap();
+    let until = Instant::now() + Duration::from_secs(20);
+    while comfy.asked("/prompt").is_empty() {
+        assert!(Instant::now() < until, "the job never came");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let id = comfy.asked("/prompt")[0]["prompt_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let told = Command::new("kill")
+        .arg(child.id().to_string())
+        .status()
+        .unwrap();
+    assert!(told.success());
+    child.wait().unwrap();
+    let path = format!("/api/jobs/{id}/cancel");
+    while comfy.asked(&path).is_empty() {
+        assert!(Instant::now() < until, "the job was left on the server");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+#[test]
+fn a_patch_keeps_the_workflows_it_uses() {
+    let (comfy, here) = (Comfy::start(), Folder::new("keeps"));
+    comfy.save("Fox.json", fox("a fox"));
+    here.scan(&comfy);
+    let patch = "node fox comfy.fox\nnode out picture.out\nwire fox.picture -> out.picture\n";
+    std::fs::write(here.0.join("song.oj"), patch).unwrap();
+    let render = ["render", "song.oj", "--seconds", "0.1", "--out", "a.wav"];
+    here.run(&comfy, &render);
+    let kept = here.0.join("kinds/comfy.fox");
+    assert!(text(&kept.join("kind.oj")).contains("\"a fox\""));
+    assert!(kept.join("workflow.json").exists() && kept.join("run.json").exists());
+
+    // On this computer the kind follows ComfyUI, and the copy follows it.
+    comfy.save("Fox.json", fox("a hen"));
+    here.scan(&comfy);
+    let kinds = here.run(&comfy, &["kinds", "song.oj", "--json"]);
+    let kinds: Value = serde_json::from_slice(&kinds.stdout).unwrap();
+    let found = |kinds: &Value| {
+        let mut all = kinds.as_array().unwrap().iter();
+        all.find(|k| k["id"] == "comfy.fox").cloned().unwrap()
+    };
+    assert_eq!(found(&kinds)["in"][0]["default"], "a hen");
+    assert_eq!(found(&kinds)["comfyui"]["title"], "Fox");
+    assert_eq!(found(&kinds)["allowed"], true);
+
+    // On another one it is the copy, which has to be allowed there first.
+    let away = here
+        .oj(&comfy, &["kinds", "song.oj", "--json"])
+        .env("OJ_COMFY_KINDS", here.0.join("none"))
+        .env("OJ_GRANTS", here.0.join("no-grants"))
+        .output()
+        .unwrap();
+    let kinds: Value = serde_json::from_slice(&away.stdout).unwrap();
+    assert_eq!(found(&kinds)["in"][0]["default"], "a fox");
+    assert_eq!(found(&kinds)["allowed"], false);
+    assert_eq!(found(&kinds)["comfyui"], json!({ "title": "Fox" }));
+}

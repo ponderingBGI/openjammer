@@ -120,7 +120,7 @@ fn copy(from: &Path, to: &Path, id: &str, library: &crate::kinds::Library) -> Re
         let now = std::fs::read(to.join(name)).ok();
         now.is_some() && now == std::fs::read(from.join(name)).ok()
     };
-    if files.iter().all(|name| same(name)) {
+    if files.iter().all(same) {
         return Ok(());
     }
     std::fs::create_dir_all(to).map_err(|e| e.to_string())?;
@@ -147,4 +147,25 @@ pub(crate) fn json(dir: Option<&Path>, on: Option<&scan::Shelved>) -> String {
         None => serde_json::json!({ "title": title() }),
     };
     said.to_string()
+}
+
+/// What the last look at this computer's ComfyUI left, for a library that
+/// reads its kinds.
+pub(crate) fn shelf(roots: &[PathBuf]) -> scan::Shelf {
+    match index_now().filter(|index| roots.contains(index)) {
+        Some(index) => scan::Shelf::read(&index),
+        None => scan::Shelf::default(),
+    }
+}
+
+/// Whether a page has to read the kinds again for the workflows in them.
+pub(crate) fn differ(old: &crate::kinds::Library, new: &crate::kinds::Library) -> bool {
+    let workflows = |library: &crate::kinds::Library| -> Vec<(String, String)> {
+        let kinds = library.kinds.range(PREFIX.to_string()..);
+        let kinds = kinds.take_while(|(id, _)| id.starts_with(PREFIX));
+        kinds
+            .map(|(id, found)| (id.clone(), found.manifest().to_string()))
+            .collect()
+    };
+    old.shelf != new.shelf || workflows(old) != workflows(new)
 }
