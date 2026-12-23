@@ -10,7 +10,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
-use wasmtime::{Config, Engine, Instance, Memory, Module, Store, TypedFunc};
+use wasmtime::{Config, Engine, Instance, Memory, Module, Store, TypedFunc, UpdateDeadline};
 
 /// Seconds one run of a node may take unless its kind says otherwise.
 const PATIENCE: f32 = 0.1;
@@ -59,6 +59,38 @@ pub struct Limits {
     memory: usize,
     /// Whether a growth was refused since this was last cleared.
     refused: bool,
+    /// The processor time this thread had used when the run under way had
+    /// been going for as long as it may, by the clock on the wall.
+    spent: Option<Duration>,
+}
+
+/// Processor time a run is given once its time on the wall is up, before it
+/// is stopped.
+const GRACE: Duration = Duration::from_millis(20);
+
+/// The processor time this thread has used, where the system says it.
+fn spent() -> Option<Duration> {
+    #[cfg(unix)]
+    {
+        let now = rustix::time::clock_gettime(rustix::time::ClockId::ThreadCPUTime);
+        Duration::try_from(now).ok()
+    }
+    #[cfg(not(unix))]
+    None
+}
+
+/// The time of the run under way is up. A run that did not run (a busy
+/// computer took the processor away, or memory came back from a slow disk)
+/// did nothing wrong and goes on; one that keeps running is stopped.
+fn time_up(limits: &mut Limits, seconds_used: Option<Duration>) -> UpdateDeadline {
+    let Some(now) = seconds_used else {
+        return UpdateDeadline::Interrupt;
+    };
+    let since = *limits.spent.get_or_insert(now);
+    match now.saturating_sub(since) >= GRACE {
+        true => UpdateDeadline::Interrupt,
+        false => UpdateDeadline::Continue(1),
+    }
 }
 
 impl wasmtime::ResourceLimiter for Limits {
@@ -200,6 +232,8 @@ pub struct Wasm {
     by_kind: HashMap<String, usize>,
     /// Which loaded kind each node's state is of, and where it lies.
     states: HashMap<String, (usize, usize)>,
+    /// Whether the run that failed last had used up its time.
+    pub overran: bool,
 }
 
 impl Wasm {
@@ -208,9 +242,11 @@ impl Wasm {
         let limits = Limits {
             memory: 0,
             refused: false,
+            spent: None,
         };
         let mut store = Store::new(&watched.engine, limits);
         store.limiter(|limits| limits);
+        store.epoch_deadline_callback(|mut store| Ok(time_up(store.data_mut(), spent())));
         Wasm {
             store,
             _watched: watched.clone(),
@@ -218,6 +254,22 @@ impl Wasm {
             loaded: Vec::new(),
             by_kind: HashMap::new(),
             states: HashMap::new(),
+            overran: false,
+        }
+    }
+
+    /// Give the call that comes next `seconds`.
+    fn allow(&mut self, seconds: f32) {
+        self.store.data_mut().spent = None;
+        self.store.set_epoch_deadline(ticks(seconds));
+    }
+
+    /// Have a node start from nothing at its next run.
+    pub fn forget(&mut self, node: &str) {
+        if let Some(&(k, at)) = self.states.get(node) {
+            let loaded = &self.loaded[k];
+            let state = at..at + loaded.state_bytes;
+            loaded.memory.data_mut(&mut self.store)[state].fill(0);
         }
     }
 
@@ -267,7 +319,7 @@ impl Wasm {
                 import.name()
             ));
         }
-        self.store.set_epoch_deadline(ticks(LOADING));
+        self.allow(LOADING);
         let mebibytes = spec.memory_limit.unwrap_or(MEMORY);
         let room = mebibytes as usize * (1 << 20);
         self.store.data_mut().memory = room;
@@ -379,7 +431,7 @@ impl Wasm {
         // does once for a node it does again.
         if let Some(kept) = told {
             let seconds = self.loaded[kind].seconds;
-            self.store.set_epoch_deadline(ticks(seconds));
+            self.allow(seconds);
             kept.call(&mut self.store, at as i32)
                 .map_err(|e| format!("node '{node}': its kind's oj_kept failed: {e}"))?;
         }
@@ -447,7 +499,9 @@ impl Wasm {
             .layout
             .write_inputs(step, io, data, 0, &loaded.placed);
         self.store.data_mut().refused = false;
-        self.store.set_epoch_deadline(ticks(loaded.seconds));
+        let seconds = loaded.seconds;
+        self.allow(seconds);
+        let loaded = &self.loaded[k];
         let call = (
             state as i32,
             loaded.layout.table as i32,
@@ -455,7 +509,9 @@ impl Wasm {
             io.sample_rate,
         );
         if let Err(trap) = loaded.process.call(&mut self.store, call) {
-            let reason = match trap.downcast_ref::<wasmtime::Trap>() {
+            let trapped = trap.downcast_ref::<wasmtime::Trap>();
+            self.overran = matches!(trapped, Some(wasmtime::Trap::Interrupt));
+            let reason = match trapped {
                 Some(wasmtime::Trap::Interrupt) => format!(
                     "it ran for longer than the {} s one run may take",
                     loaded.seconds
@@ -494,6 +550,31 @@ impl Wasm {
 mod tests {
     use super::*;
     use crate::kinds::Library;
+
+    #[test]
+    fn only_a_run_that_kept_running_is_stopped_when_its_time_is_up() {
+        let mut limits = Limits {
+            memory: 0,
+            refused: false,
+            spent: None,
+        };
+        let mut up = |ms| {
+            let up = time_up(&mut limits, Some(Duration::from_millis(ms)));
+            !matches!(up, UpdateDeadline::Continue(_))
+        };
+        // Its time is up, and the processor was someone else's meanwhile.
+        assert!(!up(70));
+        assert!(!up(71));
+        assert!(!up(89));
+        // It has run on for as long as it is let.
+        assert!(up(90));
+        // Where the system does not say, the clock on the wall counts.
+        limits.spent = None;
+        assert!(matches!(
+            time_up(&mut limits, None),
+            UpdateDeadline::Interrupt
+        ));
+    }
 
     #[test]
     fn a_node_starts_from_nothing_where_another_was() {

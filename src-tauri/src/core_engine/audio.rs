@@ -6,8 +6,9 @@
 //! but forgets them when it ends. The app remembers the last choice the page
 //! made in its own settings (`core-audio.json` in the app's config folder) and
 //! starts each engine on it with `--device`, `--input`, `--rate` and
-//! `--latency`, and `--or-default`, so that a card unplugged since gives way
-//! to the default device instead of keeping the engine from starting.
+//! `--latency`. The engine is started with `--or-default`, so that a card
+//! unplugged since gives way to the default device instead of keeping it from
+//! starting.
 //!
 //! The updater asks the engine whether the patch is in use (`audio`'s
 //! `sounding`, `recording` and `rolling`) over the engine's own meeting point
@@ -42,6 +43,9 @@ pub struct AudioChoice {
     /// How far ahead the engine runs, in milliseconds; `None` is 40.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub latency_ms: Option<f32>,
+    /// The latency the page found the card holds, when none was chosen.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub found_ms: Option<f32>,
 }
 
 impl AudioChoice {
@@ -64,7 +68,7 @@ impl AudioChoice {
                 return Err(format!("a sample rate is 8000 to 384000 Hz, not {rate}"));
             }
         }
-        if let Some(ms) = self.latency_ms {
+        for ms in [self.latency_ms, self.found_ms].into_iter().flatten() {
             if !(1.0..=2000.0).contains(&ms) {
                 return Err(format!("a latency is 1 to 2000 ms, not {ms}"));
             }
@@ -85,11 +89,8 @@ impl AudioChoice {
         if let Some(rate) = self.rate {
             args.extend(["--rate".into(), rate.to_string().into()]);
         }
-        if let Some(ms) = self.latency_ms {
+        if let Some(ms) = self.latency_ms.or(self.found_ms) {
             args.extend(["--latency".into(), ms.to_string().into()]);
-        }
-        if !args.is_empty() {
-            args.push("--or-default".into());
         }
         args
     }
@@ -322,11 +323,15 @@ mod tests {
     #[test]
     fn a_choice_becomes_the_arguments_of_serve_and_nothing_is_nothing() {
         assert!(AudioChoice::default().args().is_empty());
+        let found: AudioChoice = serde_json::from_str(r#"{"foundMs":10}"#).unwrap();
+        assert_eq!(found.args(), ["--latency", "10"].map(OsString::from));
         let choice = AudioChoice {
             device: Some("USB Audio".into()),
             input: Some("default".into()),
             rate: Some(96_000),
             latency_ms: Some(8.0),
+            // What was chosen wins over what was found.
+            found_ms: Some(10.0),
         };
         assert_eq!(
             choice.args(),
@@ -339,7 +344,6 @@ mod tests {
                 "96000",
                 "--latency",
                 "8",
-                "--or-default"
             ]
             .map(OsString::from)
         );

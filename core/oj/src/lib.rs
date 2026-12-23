@@ -7,6 +7,7 @@
 #![warn(missing_docs)]
 
 pub mod addons;
+pub mod background;
 mod beside;
 pub mod blobs;
 pub mod canvas;

@@ -1856,7 +1856,8 @@ pub enum Status {
     /// Opened and playing.
     Running,
     /// Its host ended, hung or refused it: it does what its outputs do on
-    /// failure until it is restarted.
+    /// failure until it is restarted. A served patch restarts a host that
+    /// ended or hung by itself, a few times ([`Hosts::rise`]).
     Stopped(String),
     /// Its plugin is not on this computer: a stub.
     Missing,
@@ -2023,6 +2024,9 @@ pub struct Hosts {
     pub notes: Vec<String>,
     /// Nodes that stopped since this was last emptied, with why.
     pub stopped: Vec<(String, String)>,
+    /// The hosts that ended or hung while the patch is served, by plugin
+    /// file: nobody presses Restart in the middle of a set.
+    fallen: HashMap<PathBuf, Fallen>,
     /// Nodes whose latency the engine has not been told yet, with how many
     /// frames late their sound comes out: a plugin says once it is open,
     /// and a node that stops passes its sound on with none.
@@ -2030,6 +2034,21 @@ pub struct Hosts {
     zeros: Vec<f32>,
     seen: Vec<PathBuf>,
 }
+
+/// A plugin host that ended or hung, and is started again by itself.
+struct Fallen {
+    /// How often it did in a row.
+    times: usize,
+    /// When it is started again, or was.
+    rises: Instant,
+    waits: bool,
+}
+
+/// The waits before a host is started again by itself, in milliseconds. Past
+/// the last its nodes stay stopped until a person restarts them.
+const RISES: [u64; 3] = [100, 2_000, 15_000];
+/// A host that ran this long since it was started again is well.
+const WELL: Duration = Duration::from_secs(60);
 
 impl Hosts {
     /// No plugins yet, for blocks of up to `max_block` frames.
@@ -2048,6 +2067,7 @@ impl Hosts {
             max_block,
             notes: Vec::new(),
             stopped: Vec::new(),
+            fallen: HashMap::new(),
             latencies: Vec::new(),
             zeros: vec![0.0; max_block],
             seen: Vec::new(),
@@ -2739,6 +2759,7 @@ impl Hosts {
                 n.plugin.title()
             ));
         }
+        self.fallen.remove(&file);
         if let Some(process) = self.processes.remove(&file) {
             let_end(process, self.live);
         }
@@ -2827,7 +2848,48 @@ impl Hosts {
             }
         }
         stopped.sort();
+        if self.live && !stopped.is_empty() {
+            let now = Instant::now();
+            let times = (self.fallen.get(file))
+                .filter(|f| now.saturating_duration_since(f.rises) < WELL)
+                .map_or(0, |f| f.times);
+            let wait = RISES.get(times).copied();
+            let fallen = Fallen {
+                times: times + 1,
+                rises: now + Duration::from_millis(wait.unwrap_or_default()),
+                waits: wait.is_some(),
+            };
+            self.fallen.insert(file.to_path_buf(), fallen);
+        }
         self.stopped.extend(stopped);
+    }
+
+    /// The plugin files whose hosts ended a while ago and are to start again.
+    pub fn due(&self) -> Vec<PathBuf> {
+        let now = Instant::now();
+        (self.fallen.iter())
+            .filter(|(_, fallen)| fallen.waits && now >= fallen.rises)
+            .map(|(file, _)| file.clone())
+            .collect()
+    }
+
+    /// Start the hosts that are due again, with the states and the values the
+    /// patch gives their nodes. `ahead` are the programs started for them;
+    /// the patch plays on while the plugins open.
+    pub fn rise(&mut self, ahead: Ahead, sample_rate: f32) {
+        self.ahead = ahead.0;
+        for file in self.due() {
+            let fallen = self.fallen.get_mut(&file).expect("it is due");
+            fallen.waits = false;
+            for n in self.nodes.values_mut() {
+                if n.plugin.file.as_ref() == Some(&file) && matches!(n.status, Status::Stopped(_)) {
+                    n.status = Status::Fresh;
+                    n.region = None;
+                }
+            }
+        }
+        self.start(sample_rate, false);
+        self.drop_ahead();
     }
 
     fn stop_node(&mut self, node: &str, why: String) {
