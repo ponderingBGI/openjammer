@@ -1,3 +1,4 @@
+import { heardOf, roundsOf } from '../../song/rounds';
 import type { ArrangementClip, Source } from '../../song/types';
 import type { PitchRange } from '../../store/trackLaneViewStore';
 import { LEAST_NOTE, pitchRows } from './geometry';
@@ -32,20 +33,18 @@ export function paintClipCanvas(
     const styles = getComputedStyle(canvas);
     context.clearRect(0, 0, width, height);
     if (source.kind === 'midi') {
-        const sourceStart = clip.sourceStart ?? 0;
-        const sourceEnd = sourceStart + clip.lengthTick;
-        const notes = source.notes.filter((note) => note.tick + note.durTick > sourceStart && note.tick < sourceEnd);
         const { top, row } = pitchRows(range, height, { above, below });
         const thick = Math.max(2, Math.min(4, row));
-        for (const note of notes) {
-            const x = Math.max(0, (note.tick - sourceStart) / clip.lengthTick * width);
-            const noteWidth = Math.max(LEAST_NOTE, note.durTick / clip.lengthTick * width);
+        const rounds = roundsOf(clip);
+        context.fillStyle = styles.getPropertyValue('--text-secondary');
+        for (const note of source.notes) {
             const y = top + (range.hi - note.pitch) * row + (row - thick) / 2;
             // Beside an open clip the lane shows only the pitches one looks at.
             if (y < top - thick || y > height) continue;
             context.globalAlpha = 0.55 + 0.45 * (note.vel ?? 96) / 127;
-            context.fillStyle = styles.getPropertyValue('--text-secondary');
-            context.fillRect(x, y, noteWidth, thick);
+            for (const { tick, endTick } of heardOf(note, clip, rounds)) {
+                context.fillRect((tick - clip.startTick) / clip.lengthTick * width, y, Math.max(LEAST_NOTE, (endTick - tick) / clip.lengthTick * width), thick);
+            }
         }
         context.globalAlpha = 1;
         return;

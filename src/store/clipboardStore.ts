@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import { heardOf, partOf } from '../song/rounds';
 import type { Arrangement, ArrangementClip, ArrangementNote, AutomationPoint } from '../song/types';
 import type { ObjectSelection } from './editingContextStore';
 
@@ -40,7 +41,7 @@ export function captureCutBuffer(arrangement: Arrangement, selection: ObjectSele
             if (range) {
                 const from = Math.max(range.fromTick, clip.startTick);
                 const to = Math.min(range.toTick, clip.startTick + clip.lengthTick);
-                if (to > from) candidates.push({ trackId, position: from, kind: 'clip', value: { ...clip, startTick: from, lengthTick: to - from, sourceStart: (clip.sourceStart ?? 0) + (from - clip.startTick) } });
+                if (to > from) candidates.push({ trackId, position: from, kind: 'clip', value: partOf(arrangement, clip, from, to) });
             } else if (clip.id && selection.clipIds.includes(clip.id)) candidates.push({ trackId, position: clip.startTick, kind: 'clip', value: clip });
         }
         for (const clip of track.clips) {
@@ -48,7 +49,7 @@ export function captureCutBuffer(arrangement: Arrangement, selection: ObjectSele
             const source = arrangement.sources?.[clip.sourceId];
             if (source?.kind !== 'midi') continue;
             for (const note of source.notes) if (note.id && selection.noteIds.includes(note.id)) {
-                candidates.push({ trackId, position: clip.startTick + note.tick - (clip.sourceStart ?? 0), kind: 'note', value: note, sourceClipId: clip.id });
+                candidates.push({ trackId, position: heardOf(note, clip)[0]?.tick ?? clip.startTick + note.tick - (clip.sourceStart ?? 0), kind: 'note', value: note, sourceClipId: clip.id });
             }
         }
         for (const lane of track.automation ?? []) for (const point of lane.points) {

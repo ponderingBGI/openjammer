@@ -11,7 +11,8 @@
  */
 
 import { applyVerbs, type Verb } from '../../song/verbs';
-import { drawNotes } from '../../song/ops';
+import { drawNotes, writtenOut } from '../../song/ops';
+import { tickInSource } from '../../song/rounds';
 import { barStart, barToTick, timebase, type Timebase } from '../../song/time';
 import type { Arrangement, ArrangementClip, ArrangementNote, ArrangementTrack } from '../../song/types';
 import { noteLabel } from '../../components/controls/noteNames';
@@ -272,6 +273,8 @@ export function planMusic(song: Arrangement, ops: readonly MusicOp[], players: P
         now = applyVerbs(now, verbs).next;
         plan.verbs.push(...verbs);
     };
+    /** A loop that is changed in one place only says each of its notes from then on. */
+    const sayEach = (clips: readonly ArrangementClip[]) => { for (const clip of clips) put(...writtenOut(now, clip, mint)); };
     const renamed = new Map<string, string>();
     const find = (word: string) => {
         const id = renamed.get(word) ?? word;
@@ -308,7 +311,9 @@ export function planMusic(song: Arrangement, ops: readonly MusicOp[], players: P
             case 'clear': {
                 const track = find(op.track);
                 if (!track) return lacks(op.track);
-                put(...clearing(now, track, op.from === undefined ? 0 : barToTick(tb, op.from), op.to === undefined ? Infinity : barToTick(tb, op.to + 1)));
+                const [from, to] = [op.from === undefined ? 0 : barToTick(tb, op.from), op.to === undefined ? Infinity : barToTick(tb, op.to + 1)];
+                sayEach(partly(track.clips, from, to));
+                put(...clearing(now, find(op.track)!, from, to));
                 break;
             }
             case 'notes': {
@@ -350,7 +355,12 @@ export function planMusic(song: Arrangement, ops: readonly MusicOp[], players: P
                 plan.click = op.on;
                 break;
             case 'chosen': {
-                const done = planChosen(now, players.chosen, op, tb, mint);
+                const { chosen } = players;
+                if (chosen && 'range' in chosen) {
+                    const { trackIds, fromTick, toTick } = chosen.range;
+                    sayEach(partly(now.tracks.filter((track) => trackIds.includes(nameOf(track))).flatMap((track) => track.clips), fromTick, toTick));
+                }
+                const done = planChosen(now, chosen, op, tb, mint);
                 if ('refused' in done) return done;
                 put(...done.verbs);
                 for (const { track, notes } of done.written) {
@@ -386,6 +396,10 @@ export function planMusic(song: Arrangement, ops: readonly MusicOp[], players: P
             const midi = (clip: ArrangementClip) => now.sources?.[clip.sourceId]?.kind === 'midi' && !clip.locked && !clip.mute;
             const over = (clip: ArrangementClip) => note.tick >= clip.startTick && note.tick < clip.startTick + clip.lengthTick;
             let clip = clips.find((one) => over(one) && midi(one));
+            if (clip?.round) {
+                sayEach([clip]);
+                clip = now.tracks.flatMap((other) => other.clips).find((one) => one.id === clip!.id)!;
+            }
             if (!clip) {
                 if (clips.some(over)) return `${songId(nameOf(track))} holds something else than notes there: write them on another track`;
                 const from = Math.max(span.from, ...clips.filter((one) => one.startTick < note.tick).map((one) => one.startTick + one.lengthTick));
@@ -395,7 +409,7 @@ export function planMusic(song: Arrangement, ops: readonly MusicOp[], players: P
                 clip = { id: mint('clip'), sourceId, startTick: from, lengthTick: to - from };
                 put({ kind: 'compound', verbs: [{ kind: 'addSource', source: { id: sourceId, kind: 'midi', name, notes: [], lengthTick: to - from } }, { kind: 'addClip', trackId: nameOf(track), clip }] });
             }
-            inside.set(clip.id!, [...(inside.get(clip.id!) ?? []), { ...note, tick: note.tick - clip.startTick + (clip.sourceStart ?? 0) }]);
+            inside.set(clip.id!, [...(inside.get(clip.id!) ?? []), { ...note, tick: tickInSource(clip, note.tick) }]);
         }
         for (const [clipId, theirs] of inside) {
             const drawn = drawNotes(now, clipId, theirs, mint);
@@ -425,6 +439,9 @@ function laidOut(tb: Timebase, op: Extract<MusicOp, { op: 'notes' }>): { notes: 
     }
     return { notes, start: Math.round(start), end: tickAt(beats) };
 }
+
+/** The clips one can write in that reach into a stretch of the song and out of it. */
+const partly = (clips: readonly ArrangementClip[], from: number, to: number) => clips.filter(({ startTick, lengthTick, locked }) => !locked && startTick < to && startTick + lengthTick > from && (startTick < from || startTick + lengthTick > to));
 
 /** The verbs that empty a part of a track: a clip that lies in it goes, one that reaches out of it loses its notes there. */
 function clearing(song: Arrangement, track: ArrangementTrack, from: number, to: number): Verb[] {
@@ -460,7 +477,7 @@ export function printMusic(song: Arrangement, looping: boolean, kindOf: (node: s
         const id = songId(nameOf(track));
         lines.push(`track ${id} -> ${track.ref}${track.name && track.name.toLowerCase() !== id.toLowerCase() ? ` # ${track.name}` : ''}${track.mute ? ' # muted' : ''}`);
         const drums = DRUM_KINDS.has(kindOf(track.ref) ?? '');
-        const heard = track.clips.flatMap((clip) => (clip.mute ? [] : heldOf(song, { clipIds: [clip.id!] })));
+        const heard = track.clips.flatMap((clip) => (clip.mute ? [] : heldOf(song, { clipIds: [clip.id!] }, true)));
         lines.push(...noteLines(tb, id, heard, drums, MOST_SHOWN));
         for (const clip of track.clips) {
             if (song.sources?.[clip.sourceId]?.kind !== 'audio') continue;
