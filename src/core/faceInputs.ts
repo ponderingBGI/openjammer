@@ -4,11 +4,12 @@
  * in the list above the face.
  */
 
-import type { Kind, KindPort } from './protocol';
+import type { CoreInside } from './CoreSession';
+import { splitRef, type Kind, type KindPort } from './protocol';
 import { inWebCore } from './coreSwitch';
 import { faceForKind } from './faces';
 import { PLUGIN_OWN } from './corePlugins';
-import { PANEL_DIALS, panelDraws } from './liveFaces';
+import { folded, PANEL_DIALS, panelDraws } from './liveFaces';
 import { isBytesInput, isColourInput, isNumberInput, isTextInput, triggerInputs } from './projection';
 
 /**
@@ -36,4 +37,20 @@ export function faceInputs(kind: Kind, params?: ReadonlySet<string> | null): Set
     const own = faceForKind(kind.id);
     if (own) return new Set(own.bind.filter((binding) => !binding.boolean).map((binding) => binding.port));
     return new Set([...PANEL_DIALS[kind.id] ?? [], ...kind.in.filter((port) => onGenericFace(kind, port, params)).map((port) => port.name)]);
+}
+
+/**
+ * The numbers a group's card has a dial for: those of its own inputs that lead
+ * to a dial on a card inside it. What a keyboard brings along (its bend, its
+ * pedal) is folded away in there, so a cable from it makes no dial out here.
+ */
+export function groupDials(group: Kind, session: { kinds: ReadonlyMap<string, Kind>; insides: ReadonlyMap<string, CoreInside> }, driven: Readonly<Record<string, string>>): Set<string> {
+    const inside = session.insides.get(group.id)?.patch.nodes;
+    const leadsToDial = (port: KindPort) => (port.inside ?? []).some((lead) => {
+        const [id, input] = splitRef(lead);
+        const kind = session.kinds.get(inside?.get(id)?.kind ?? '');
+        if (!kind || (port.name in driven && folded(kind.id, input))) return false;
+        return (kind.patch && session.insides.has(kind.id) ? groupDials(kind, session, port.name in driven ? { [input]: driven[port.name]! } : {}) : faceInputs(kind)).has(input);
+    });
+    return new Set(group.in.filter((port) => isNumberInput(port) && leadsToDial(port)).map((port) => port.name));
 }

@@ -96,7 +96,7 @@ fn oj(args: &[&str]) -> (bool, String) {
     )
 }
 
-const SOURCES: [(&str, &str, &str); 6] = [
+const SOURCES: [(&str, &str, &str); 7] = [
     // One sample of 1 at the very start, then silence.
     (
         "test.click",
@@ -132,6 +132,12 @@ const SOURCES: [(&str, &str, &str); 6] = [
         "test.ramp",
         "kind test.ramp\nout audio stream\n",
         "pub struct State { n: u32 }\npub fn process(s: &mut State, p: &Ports) {\n    for out in p.output(OUT_AUDIO).iter_mut() {\n        *out = -3.0 + 6.0 * s.n as f32 / 48000.0;\n        s.n += 1;\n    }\n}\n",
+    ),
+    // The keys `a` and `b` go down together, and stay down.
+    (
+        "test.pressed",
+        "kind test.pressed\nin a value default=60\nin b value default=60\nout notes event note\n",
+        "pub struct State { done: u32 }\npub fn process(s: &mut State, p: &Ports) {\n    if s.done == 1 { return; }\n    s.done = 1;\n    for key in [p.value(IN_A), p.value(IN_B)] {\n        p.emit(OUT_NOTES, Event::note_on(0, key as u8, 0.8));\n    }\n}\n",
     ),
 ];
 
@@ -426,6 +432,68 @@ fn maths_on_values_gives_exact_numbers_and_stays_finite() {
                  node one ctl.multiply a=1\nnode look ctl.probe\n\
                  wire add.value -> look.a\nwire sub.value -> look.b\nwire mul.value -> look.c\nwire one.value -> look.d\n";
     assert_eq!(scratch.probe(patch), [f32::MAX, -f32::MAX, -f32::MAX, 1.0]);
+}
+
+#[test]
+fn a_level_moves_from_low_to_high_with_how_loud_a_sound_is() {
+    let scratch = Scratch::new("level");
+    let patch = "node none test.dc v=0\nnode soft test.dc v=0.25\nnode loud test.dc v=1\nnode wild test.wild\n\
+                 node a audio.level low=0.3 high=0.8\nnode b audio.level low=0.3 high=0.8\n\
+                 node c audio.level low=0.3 high=0.8\nnode d audio.level\nnode look ctl.probe\n\
+                 wire none.audio -> a.audio\nwire soft.audio -> b.audio\nwire loud.audio -> c.audio\nwire wild.audio -> d.audio\n\
+                 wire a.level -> look.a\nwire b.level -> look.b\nwire c.level -> look.c\nwire d.level -> look.d\n";
+    let [none, soft, loud, wild] = scratch.probe(patch);
+    assert_eq!(none, 0.3);
+    // A sound a quarter as high moves it half as far.
+    assert!((soft - 0.55).abs() < 1e-3, "{soft}");
+    assert!((loud - 0.8).abs() < 1e-3, "{loud}");
+    assert!((0.0..=1.0).contains(&wild), "{wild}");
+}
+
+#[test]
+fn a_chord_has_a_colour_of_its_own_in_any_octave() {
+    let scratch = Scratch::new("chord-colour");
+    let colour = |keys: &str| {
+        let [r, g, b, _] = scratch.probe(&format!(
+            "node keys {keys}\nnode tint note.colour first=0.1,0.2,0.3\nnode parts colour.split\nnode look ctl.probe\n\
+             wire keys.notes -> tint.notes\nwire tint.colour -> parts.colour\n\
+             wire parts.red -> look.a\nwire parts.green -> look.b\nwire parts.blue -> look.c\n"
+        ));
+        [r, g, b]
+    };
+    let far = |a: [f32; 3], b: [f32; 3]| (0..3).map(|c| (a[c] - b[c]).abs()).sum::<f32>();
+    // The colour it was set to stays until a note comes.
+    assert!(far(colour("note.mix"), [0.1, 0.2, 0.3]) < 1e-3);
+    let [c, e] = ["test.pressed a=60 b=67", "test.pressed a=64 b=71"].map(colour);
+    assert!(far(c, e) > 0.3, "{c:?} {e:?}");
+    let up = colour("test.pressed a=79 b=48");
+    assert!(far(c, up) < 0.02, "{c:?} {up:?}");
+}
+
+#[test]
+fn a_key_sets_a_number_by_how_high_it_is_or_counts_the_white_keys() {
+    let scratch = Scratch::new("key-number");
+    let number = |keys: &str, set: &str| {
+        scratch.probe(&format!(
+            "node keys {keys}\nnode number note.number {set}\nnode look ctl.probe\n\
+             wire keys.notes -> number.notes\nwire number.value -> look.a\n"
+        ))[0]
+    };
+    let key = |key: u8, set: &str| number(&format!("test.pressed a={key} b={key}"), set);
+    // What it was set to stays until a note comes.
+    assert_eq!(number("note.mix", "low=1 high=6 first=4 whole=1"), 4.0);
+    let high = "low=100 high=300";
+    assert_eq!(
+        [24, 36, 60, 84, 100].map(|k| key(k, high)),
+        [100.0, 100.0, 200.0, 300.0, 300.0]
+    );
+    // C, C sharp, D, E and B; with three to choose from, F is the first again.
+    let six = "low=1 high=6 whole=1";
+    assert_eq!(
+        [48, 49, 62, 64, 71].map(|k| key(k, six)),
+        [1.0, 1.0, 2.0, 3.0, 1.0]
+    );
+    assert_eq!(key(65, "low=1 high=3 whole=1"), 1.0);
 }
 
 /// Left and right of a stereo render.

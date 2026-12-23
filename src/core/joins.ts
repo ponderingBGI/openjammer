@@ -1,12 +1,19 @@
 /**
- * Two cables in one socket. An input of the core has one wire, so where two
- * sounds (or the notes of two keyboards) go into one input, a node adds them
- * up on the way: an `audio.mix` or a `note.mix`. That node is no card: the
- * canvas and the assistant's text show the cables it joins, and pulling one
- * out leaves the other as it was, with no node between.
+ * What stands on a cable, or where cables meet, so that any can go anywhere.
  *
- * Every node of these kinds that has both its inputs wired and leads to one
- * place is such a joint, whoever made it.
+ * Two cables in one socket: an input of the core has one wire, so where two
+ * sounds (or the notes of two keyboards) go into one input, a node adds them
+ * up on the way: an `audio.mix` or a `note.mix`. A cable between two sorts of
+ * signal: a sound put into a number moves it by how loud it is, from where it
+ * was set up to its most (`audio.level`), notes put into a colour give it one
+ * for each chord (`note.colour`), and notes put into a number set it by the
+ * key: how high it is, or which white key where the number chooses
+ * (`note.number`).
+ *
+ * That node is no card: the canvas and the assistant's text show the cables
+ * themselves, and pulling one out leaves the rest as it was, with no node
+ * between. Every node of these kinds that has its signals wired and leads to
+ * one place is such a joint, whoever made it.
  */
 
 import { parseOp, splitRef, type CoreDoc, type CoreOp, type Kind, type KindPort } from './protocol';
@@ -16,7 +23,51 @@ const JOINTS: Readonly<Record<string, { kind: string; out: string }>> = {
     'stream audio': { kind: 'audio.mix', out: 'audio' },
     'event note': { kind: 'note.mix', out: 'notes' },
 };
-export const JOINT_KINDS: ReadonlySet<string> = new Set(Object.values(JOINTS).map(({ kind }) => kind));
+/** Whether a number chooses among a few (a picture, a shape, a sound), and is not one of how much. */
+function chooses({ unit, min, max, default: set }: KindPort): boolean {
+    if (unit !== undefined || min === undefined || max === undefined || ![min, max, set].every(Number.isInteger)) return false;
+    return max - min >= 3 && max - min <= 16;
+}
+/** What turns one sort of signal into another: by the flow and type it comes from and goes into. */
+const TURNS: Readonly<Record<string, { kind: string; into: string; out: string; sets(port: KindPort, held: string | undefined): string }>> = {
+    'stream audio > value number': {
+        kind: 'audio.level',
+        into: 'audio',
+        out: 'level',
+        sets: (port, held) => {
+            const [set, most] = [Number(held ?? port.default ?? port.min ?? 0), port.max ?? 1];
+            // One that is at its most already is moved from its least.
+            return ` low=${set < most ? set : port.min ?? 0} high=${most}`;
+        },
+    },
+    'event note > value colour': {
+        kind: 'note.colour',
+        into: 'notes',
+        out: 'colour',
+        sets: (port, held) => {
+            const first = held ?? (Array.isArray(port.default) ? port.default.join(',') : undefined);
+            return first ? ` first=${first}` : '';
+        },
+    },
+    'event note > value number': {
+        kind: 'note.number',
+        into: 'notes',
+        out: 'value',
+        sets: (port, held) => {
+            const [low, high] = [port.min ?? 0, port.max ?? 1];
+            return ` low=${low} high=${high} first=${held ?? port.default ?? low}${chooses(port) ? ' whole=1' : ''}`;
+        },
+    },
+};
+/** The inputs of each kind of joint that cables go into. */
+const ENDS: ReadonlyMap<string, readonly string[]> = new Map<string, readonly string[]>([
+    ...Object.values(JOINTS).map(({ kind }) => [kind, ['a', 'b']] as const),
+    ...Object.values(TURNS).map(({ kind, into }) => [kind, [into]] as const),
+]);
+export const JOINT_KINDS: ReadonlySet<string> = new Set(ENDS.keys());
+
+/** The inputs of the joint `id` that cables go into. */
+const endsOf = (patch: CoreDoc, id: string): string[] => (ENDS.get(patch.nodes.get(id)?.kind ?? '') ?? []).map((end) => `${id}.${end}`);
 
 /** The joints of a patch, each with the input it leads to. */
 export function jointsOf(patch: CoreDoc): Map<string, string> {
@@ -28,14 +79,19 @@ export function jointsOf(patch: CoreDoc): Map<string, string> {
         if (leads.has(id)) more.add(id);
         leads.set(id, to);
     }
-    for (const id of leads.keys()) if (more.has(id) || !patch.wires.has(`${id}.a`) || !patch.wires.has(`${id}.b`)) leads.delete(id);
+    for (const id of leads.keys()) if (more.has(id) || !endsOf(patch, id).every((end) => patch.wires.has(end))) leads.delete(id);
     return leads;
+}
+
+/** The port `ref` names, on one side of its kind. */
+function portOf(patch: CoreDoc, kinds: ReadonlyMap<string, Kind>, ref: string, side: 'in' | 'out'): KindPort | undefined {
+    const [node, name] = splitRef(ref);
+    return kinds.get(patch.nodes.get(node)?.kind ?? '')?.[side].find((one) => one.name === name);
 }
 
 /** Whether cables add up in the input `to`, and what adds them. */
 function jointFor(patch: CoreDoc, kinds: ReadonlyMap<string, Kind>, to: string) {
-    const [node, name] = splitRef(to);
-    const port: KindPort | undefined = kinds.get(patch.nodes.get(node)?.kind ?? '')?.in.find((one) => one.name === name);
+    const port = portOf(patch, kinds, to, 'in');
     const joint = port && JOINTS[`${port.flow} ${port.type}`];
     return joint && kinds.has(joint.kind) ? { ...joint, flow: port.flow } : undefined;
 }
@@ -52,8 +108,7 @@ export function wiresInto(patch: CoreDoc, to: string, joints: ReadonlyMap<string
         if (!joints.has(id)) wires.push({ to: input, from });
         else if (!seen.has(id)) {
             seen.add(id);
-            into(`${id}.a`);
-            into(`${id}.b`);
+            endsOf(patch, id).forEach(into);
         }
     };
     into(to);
@@ -101,9 +156,16 @@ export function wireLines(
     name: (base: string) => string,
     keeps: (from: string) => boolean = () => false,
 ): string[] {
-    if (!patch.wires.has(to)) return [`wire ${from} -> ${to}`];
     const there = wiresInto(patch, to);
     if (there.some((wire) => wire.from === from)) return [];
+    const [source, target] = [portOf(patch, kinds, from, 'out'), portOf(patch, kinds, to, 'in')];
+    const turn = source && target && TURNS[`${source.flow} ${source.type} > ${target.flow} ${target.type}`];
+    if (turn && kinds.has(turn.kind)) {
+        const [node, port] = splitRef(to);
+        const id = name(`${splitRef(from)[0]}-${turn.out}`);
+        return [...(there.length ? [`unwire ${to}`] : []), `node ${id} ${turn.kind}${turn.sets(target, patch.nodes.get(node)?.sets.get(port))}`, `wire ${from} -> ${id}.${turn.into}`, `wire ${id}.${turn.out} -> ${to}`];
+    }
+    if (!there.length) return [`wire ${from} -> ${to}`];
     const joint = jointFor(patch, kinds, to);
     if (!joint) return [`unwire ${to}`, `wire ${from} -> ${to}`];
     const parts = feeding(patch, kinds, from, joint.flow);
@@ -140,7 +202,7 @@ function ownMixLines(patch: CoreDoc, to: string, name: (base: string) => string)
     ];
 }
 
-/** The patch as `lines` leave it, as far as its nodes and wires go. Lines that are no op of a patch change neither. */
+/** The patch as `lines` leave it. Lines that are no op of a patch change nothing. */
 export function patchAfter(patch: CoreDoc, lines: Iterable<string>): CoreDoc {
     const after: CoreDoc = { ...patch, nodes: new Map(patch.nodes), wires: new Map(patch.wires) };
     for (const line of lines) {
@@ -154,7 +216,15 @@ export function patchAfter(patch: CoreDoc, lines: Iterable<string>): CoreDoc {
         else if (op?.op === 'kind' && after.nodes.has(op.id)) after.nodes.set(op.id, { ...after.nodes.get(op.id)!, kind: op.kind });
         else if (op?.op === 'wire') after.wires.set(op.to, op.from);
         else if (op?.op === 'unwire') after.wires.delete(op.to);
-        else if (op?.op === 'del') {
+        else if (op?.op === 'set' || op?.op === 'unset') {
+            const [id, port] = splitRef(op.ref);
+            const node = after.nodes.get(id);
+            if (!node) continue;
+            const sets = new Map(node.sets);
+            if (op.op === 'set') sets.set(port, op.value);
+            else sets.delete(port);
+            after.nodes.set(id, { ...node, sets });
+        } else if (op?.op === 'del') {
             after.nodes.delete(op.id);
             for (const [to, from] of after.wires) if (splitRef(to)[0] === op.id || splitRef(from)[0] === op.id) after.wires.delete(to);
         }
@@ -182,10 +252,11 @@ export function tidyLines(patch: CoreDoc, lines: readonly string[], made: readon
         for (const id of joints) {
             if (whole.has(id) || !JOINT_KINDS.has(after.nodes.get(id)?.kind ?? '')) continue;
             const reads = [...after.wires].filter(([, from]) => splitRef(from)[0] === id).map(([to]) => to);
-            const left = [after.wires.get(`${id}.a`), after.wires.get(`${id}.b`)].filter((from) => from !== undefined);
-            // Both are there, and more than one input hears them: it stays, as a card.
-            if (left.length === 2 && reads.length) continue;
-            say(`del ${id}`, ...(left.length === 1 ? reads.map((to) => `wire ${left[0]} -> ${to}`) : []));
+            const ends = endsOf(after, id);
+            const left = ends.map((end) => after.wires.get(end)).filter((from) => from !== undefined);
+            // All are there, and more than one input hears them: it stays, as a card.
+            if (left.length === ends.length && reads.length) continue;
+            say(`del ${id}`, ...(left.length === 1 && ends.length === 2 ? reads.map((to) => `wire ${left[0]} -> ${to}`) : []));
             again = true;
         }
     }
@@ -201,7 +272,7 @@ export function withJoints(patch: CoreDoc, chosen: Iterable<string>): string[] {
     const inside = new Set(chosen);
     const joints = jointsOf(patch);
     const added = [...joints.keys()].filter((id) => {
-        const feeds = ['a', 'b'].flatMap((port) => wiresInto(patch, `${id}.${port}`, joints)).map(({ from }) => inside.has(splitRef(from)[0]));
+        const feeds = endsOf(patch, id).flatMap((end) => wiresInto(patch, end, joints)).map(({ from }) => inside.has(splitRef(from)[0]));
         let [hears] = splitRef(joints.get(id)!);
         for (const seen = new Set<string>(); joints.has(hears) && !seen.has(hears); [hears] = splitRef(joints.get(hears)!)) seen.add(hears);
         return feeds.length > 0 && (feeds.every(Boolean) || (feeds.some(Boolean) && inside.has(hears)));
