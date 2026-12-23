@@ -7,6 +7,7 @@
 //! commands below are what only the app can do (projects, updates, an agent outside the app).
 
 mod agent_program;
+mod awake;
 mod backup;
 mod chatgpt;
 mod core_engine;
@@ -15,7 +16,7 @@ mod logging;
 mod update_gate;
 mod updater;
 
-use tauri::Manager;
+use tauri::{Emitter, Manager};
 use tauri::{WebviewUrl, WebviewWindowBuilder};
 
 #[tauri::command]
@@ -116,7 +117,12 @@ pub fn run() {
         // relaunch, no mid-session interruption). Best-effort; never blocks
         // quitting. macOS: no-op until the build is notarized.
         .on_window_event(|window, event| {
-            if let tauri::WindowEvent::CloseRequested { .. } = event {
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                if window.state::<awake::Awake>().holds_close() {
+                    api.prevent_close();
+                    let _ = window.emit(awake::CLOSE_HELD, ());
+                    return;
+                }
                 updater::install_on_quit(window.app_handle());
             }
         })
@@ -159,6 +165,7 @@ pub fn run() {
             Ok(())
         })
         .manage(chatgpt::ChatGpt::default())
+        .manage(awake::Awake::default())
         .invoke_handler(tauri::generate_handler![
             plugin_window_focus_host,
             updater::update_check_and_stage,
@@ -169,6 +176,7 @@ pub fn run() {
             update_rollback,
             agent_program::agent_program,
             agent_program::agent_extension_open,
+            awake::core_playing,
             chatgpt::chatgpt_sign_in,
             chatgpt::chatgpt_stop,
             chatgpt::chatgpt_token,
@@ -219,6 +227,40 @@ fn open_main_window(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> 
         .cloned()
         .ok_or("tauri.conf.json names no main window")?;
     config.url = WebviewUrl::App(core_engine::CORE_PAGE.into());
-    WebviewWindowBuilder::from_config(app.handle(), &config)?.build()?;
+    let window = WebviewWindowBuilder::from_config(app.handle(), &config)?.build()?;
+    load_again_after_a_crash(&window)?;
+    Ok(())
+}
+
+/// The page runs in a process of its own. When that ends the engine plays on,
+/// and the page is loaded again and finds the engine as it is. Linux only so
+/// far.
+#[cfg(target_os = "linux")]
+fn load_again_after_a_crash(window: &tauri::WebviewWindow) -> tauri::Result<()> {
+    use std::cell::Cell;
+    use std::time::{Duration, Instant};
+    use webkit2gtk::WebViewExt;
+    window.with_webview(|webview| {
+        // A page that ends as soon as it is loaded is left after a few times.
+        let crashes = Cell::new((0u32, Instant::now()));
+        webview
+            .inner()
+            .connect_web_process_terminated(move |view, why| {
+                tracing::error!(target: "page", "the page's process ended: {why:?}");
+                let (times, last) = crashes.get();
+                let times = match last.elapsed() < Duration::from_secs(30) {
+                    true => times + 1,
+                    false => 1,
+                };
+                crashes.set((times, Instant::now()));
+                if times <= 3 {
+                    view.reload();
+                }
+            });
+    })
+}
+
+#[cfg(not(target_os = "linux"))]
+fn load_again_after_a_crash(_: &tauri::WebviewWindow) -> tauri::Result<()> {
     Ok(())
 }

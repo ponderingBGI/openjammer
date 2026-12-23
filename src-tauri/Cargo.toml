@@ -91,6 +91,11 @@ expect_used = "deny"
 # `PR_SET_PDEATHSIG` for the core engine (`oj serve`): the kernel kills it when
 # the app dies, so a killed app leaves no engine playing behind it.
 libc = "0.2.192"
+# Asks the desktop and the system not to sleep while something plays (`awake`).
+# Already in the tree (the opener plugin and the keyring use it).
+zbus = "5.19"
+# A window whose page crashed is loaded again. The version wry uses.
+webkit2gtk = "3.1"
 
 # --- Windows process hygiene (Phase 4) ---------------------------------------
 # Job Object APIs so the core engine's process is reaped WHOLE-TREE on kill/drop (a bare
@@ -102,6 +107,7 @@ windows-sys = { version = "0.101.0", features = [
     "Win32_Foundation",
     "Win32_Security",
     "Win32_System_JobObjects",
+    "Win32_System_Power",
     "Win32_System_Threading",
 ] }
 
