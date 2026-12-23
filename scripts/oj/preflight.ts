@@ -48,16 +48,34 @@ const ciIrrelevant = (p: string): boolean =>
   p.startsWith('.github/ISSUE_TEMPLATE/');
 
 /**
- * Every file under core/ that git tracks or would track. Build output
- * (core/target, core/kinds/.cache) is ignored by git and so stays out.
+ * Every file that git tracks or would track and that `selects` takes. Build
+ * output (core/target, core/kinds/.cache) is ignored by git and so stays out.
  */
-function coreFiles(): string[] {
-  const out = Bun.spawnSync(['git', 'ls-files', '-co', '--exclude-standard', 'core']);
-  const files = out.exitCode === 0 ? out.stdout.toString().split('\n').filter(Boolean) : [];
+function filesOf(selects: (p: string) => boolean, manifests: string[]): string[] {
+  const out = Bun.spawnSync(['git', 'ls-files', '-co', '--exclude-standard']);
+  const files = out.exitCode === 0 ? out.stdout.toString().split('\n').filter((p) => p && selects(p)) : [];
   // No listing means no trustworthy hash: fall back to the manifests, which
   // still bust the cache on a dependency change.
-  return files.length > 0 ? files : ['core/Cargo.toml', 'core/Cargo.lock'];
+  return files.length > 0 ? files : manifests;
 }
+
+/** The engine, its own Cargo workspace. */
+const core = (p: string): boolean => p.startsWith('core/');
+
+/**
+ * The whole TS/JS app and its tooling, for the web recipe runs typecheck, lint,
+ * unit tests, the production build and the Playwright PWA smoke test: source,
+ * packages, scripts, the e2e suites, public assets baked into the bundle, the
+ * HTML entry, and every build/test/lint config.
+ */
+const web = (p: string): boolean =>
+  /^(src|packages|scripts|public|e2e|e2e-native)\//.test(p) ||
+  p === 'index.html' ||
+  p === 'package.json' ||
+  p === 'bun.lock' ||
+  p === 'bunfig.toml' ||
+  /^tsconfig[^/]*$/.test(p) ||
+  /^[^/]+\.config\.ts$/.test(p);
 
 /** Files the desktop shell builds from (the root Cargo workspace). */
 const shell = (p: string): boolean => p.startsWith('src-tauri/');
@@ -86,34 +104,14 @@ const RECIPES: RecipeSpec[] = [
     // select it.
     recipe: 'core',
     // Every file under core/ feeds the hash, so a source-only change reruns it.
-    inputs: coreFiles(),
-    selects: (c) => anyMatch(c, (p) => p.startsWith('core/')),
+    inputs: filesOf(core, ['core/Cargo.toml', 'core/Cargo.lock']),
+    selects: (c) => anyMatch(c, core),
   },
   {
     recipe: 'web',
-    inputs: ['package.json', 'bun.lock', 'tsconfig.app.json', 'bunfig.toml'],
-    // The web job runs typecheck + lint + unit tests + production build + the
-    // Playwright PWA smoke test, so its inputs are the whole TS/JS app AND its
-    // tooling: source, packages, the e2e suite, public assets baked into the
-    // bundle, the HTML entry, and every build/test/lint config. (e2e/ and the
-    // configs were previously unmapped — an e2e-only change skipped the gate.)
-    selects: (c) =>
-      anyMatch(
-        c,
-        (p) =>
-          p.startsWith('src/') ||
-          p.startsWith('packages/') ||
-          p.startsWith('public/') ||
-          p.startsWith('e2e/') ||
-          p === 'index.html' ||
-          p === 'package.json' ||
-          p === 'bun.lock' ||
-          p.startsWith('tsconfig') ||
-          p === 'vite.config.ts' ||
-          p === 'vitest.bench.config.ts' ||
-          p === 'playwright.config.ts' ||
-          p === 'bunfig.toml',
-      ),
+    // Its files feed the hash too, so a source-only change reruns it.
+    inputs: filesOf(web, ['package.json', 'bun.lock']),
+    selects: (c) => anyMatch(c, web),
   },
 ];
 
