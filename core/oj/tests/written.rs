@@ -1386,21 +1386,21 @@ fn a_written_kind_rs_is_stopped_after_the_written_kinds_patience() {
     );
 }
 
-/// The program under `# kinds/<id>/kind.sig` in the README's "Loops and
+/// The program under `# kinds/<id>/kind.sig` in `core/docs/kinds.md`, "Loops and
 /// tables", as the reader sees it.
-fn readme_program(id: &str) -> String {
-    let readme = include_str!("../../README.md");
+fn shown_program(id: &str) -> String {
+    let readme = include_str!("../../docs/kinds.md");
     let start = readme
         .find(&format!("# kinds/{id}/kind.sig"))
-        .unwrap_or_else(|| panic!("the README has no {id}"));
+        .unwrap_or_else(|| panic!("core/docs/kinds.md has no {id}"));
     let block = &readme[start..];
     block[..block.find("```").unwrap()].to_string()
 }
 
-/// The `kind.oj` the README gives beside the program of `id`, in its
+/// The `kind.oj` that document gives beside the program of `id`, in its
 /// first line: `(kind.oj: <port>, <port>, ...)`, a port a line here.
 fn readme_manifest(id: &str) -> String {
-    let program = readme_program(id);
+    let program = shown_program(id);
     let first = program.lines().next().unwrap();
     let ports = first
         .split_once("(kind.oj: ")
@@ -1425,7 +1425,7 @@ fn loops_and_tables_make_partials_echoes_a_wavetable_and_a_convolution() {
     let place = Place::new("loops");
     // Each as the README shows it: its kind.oj and its program.
     for id in ["made.partials", "made.taps", "made.wavetable", "made.fir"] {
-        place.kind(id, &readme_manifest(id), "kind.sig", &readme_program(id));
+        place.kind(id, &readme_manifest(id), "kind.sig", &shown_program(id));
     }
     // The same three partials, worked out at every sample.
     place.kind(

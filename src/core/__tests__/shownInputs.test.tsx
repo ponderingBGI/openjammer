@@ -45,7 +45,7 @@ function card(lines: string[], id = 'loop') {
     };
     const hub = new CoreValueHub(session as unknown as ConstructorParameters<typeof CoreValueHub>[0], (flush) => void frames.push(flush));
     useCoreRuntime.setState({ hub, binding: { session, model: () => model, onNotice: () => () => {} } as never, status: 'live' });
-    useGraphStore.setState({ nodes: projected.nodes, connections: projected.connections });
+    useGraphStore.setState((state) => ({ nodes: projected.nodes, connections: projected.connections, connectionsByNode: state._rebuildConnectionIndex(projected.connections) }));
     return render(<NodeWrapper node={projected.nodes.get(id)!} />);
 }
 
