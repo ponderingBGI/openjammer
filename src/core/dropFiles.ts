@@ -7,13 +7,16 @@
  * One way in for every file: its bytes are kept beside the patch (a sound as a
  * WAV the kinds read, a ComfyUI workflow taken in by the engine), and the node's
  * input names them. Files dropped together are one step of undo per add-on.
+ * A patch (`dropPatch.ts`) asks once for all it needs.
  */
 
 import { toast } from 'sonner';
 import { create } from 'zustand';
+import { showWhole } from '../components/Canvas/showWhole';
 import type { Position } from '../engine/types';
 import { useCanvasNavigationStore } from '../store/canvasNavigationStore';
 import { useGraphStore } from '../store/graphStore';
+import { droppedFiles } from '../utils/droppedFiles';
 import { addAddon, openerOf, setAlways, type Opener } from './addons';
 import type { CoreGraphBinding } from './coreGraph';
 import { BLOB_MAX, blobName, sha256Hex } from './coreLive';
@@ -23,9 +26,16 @@ import { asWav, WAV_KINDS } from './coreSamples';
 import { inWebCore } from './coreSwitch';
 import { importWorkflow, WORKFLOW_KIND } from './coreWorkflows';
 import { scanPlugins } from './corePlugins';
+import { needsOf, patchesIn, placePatch, type DroppedPatch } from './dropPatch';
 import { addNodeLines } from './projection';
-import { quoteText, splitRef } from './protocol';
+import { quoteText, splitRef, type Addon } from './protocol';
 import { PHOTO_KIND } from './pictureRefs';
+
+/** A file that was not taken, with why. */
+interface NotTaken {
+    file: File;
+    why: string;
+}
 
 /** Files waiting on the canvas for an answer, or saying why they were not taken. */
 export interface AddonAsk {
@@ -33,8 +43,10 @@ export interface AddonAsk {
     at: Position;
     holder: string | null;
     files: File[];
-    /** The add-on that opens them; none when nothing does. */
-    opener: Opener | null;
+    /** The add-ons to add first. */
+    needs: readonly Addon[];
+    /** Make them nodes, once those are there. */
+    place: (binding: CoreGraphBinding) => Promise<NotTaken[]>;
     /** `asking` waits for the person, `adding` for the engine; the others only say something and leave. */
     state: 'asking' | 'adding' | 'desktop' | 'unknown' | 'failed';
     why?: string;
@@ -60,7 +72,7 @@ export const dismissAsk = (id: string) => useAddonAsks.setState(({ asks }) => ({
 const STEP = 280;
 
 /** A page's engine reads no photo and runs nothing of the computer. */
-const needsDesktop = ({ addon, opens }: Opener) => inWebCore() && (addon.desktop || splitRef(opens.into)[0] === PHOTO_KIND);
+const opensOnDesktop = ({ addon, opens }: Opener) => inWebCore() && (addon.desktop || splitRef(opens.into)[0] === PHOTO_KIND);
 
 /** What a file's input is set to once its bytes are kept, or why they are not. */
 async function constantOf(binding: CoreGraphBinding, file: File, kind: string): Promise<{ constant: string } | { why: string }> {
@@ -78,15 +90,20 @@ async function constantOf(binding: CoreGraphBinding, file: File, kind: string): 
     return kept.ok ? { constant: `blob:${hash}:${made.name}` } : { why: kept.reasons[0] ?? 'the engine did not keep it' };
 }
 
+/** Choose what was just made, unless the canvas shows another level by now. */
+function choose(ids: readonly string[], holder: string | null) {
+    if (useCanvasNavigationStore.getState().currentViewNodeId === holder) useGraphStore.setState({ selectedNodeIds: new Set(ids), selectedConnectionIds: new Set() });
+}
+
 /** Make a node for each file, as one step of undo, and choose them. Returns the files not taken, with why. */
-async function place(binding: CoreGraphBinding, files: readonly File[], opener: Opener, at: Position, holder: string | null): Promise<Array<{ file: File; why: string }>> {
+async function place(binding: CoreGraphBinding, files: readonly File[], opener: Opener, at: Position, holder: string | null): Promise<NotTaken[]> {
     // A plugin file is not a node's bytes: with its format on, the engine looks for what is installed.
     if (opener.opens.into === 'plugin') {
         await scanPlugins();
         return [];
     }
     const [kind, port] = splitRef(opener.opens.into);
-    const failed: Array<{ file: File; why: string }> = [];
+    const failed: NotTaken[] = [];
     const taken: Array<{ file: File; constant: string }> = [];
     for (const file of files) {
         const one = await constantOf(binding, file, kind);
@@ -107,69 +124,117 @@ async function place(binding: CoreGraphBinding, files: readonly File[], opener: 
         });
     }, taken.length === 1 ? `Add ${taken[0]!.file.name}` : `Add ${taken.length} files`, { holder });
     if (!result.ok) return [...failed, ...taken.map(({ file }) => ({ file, why: result.reasons[0] ?? 'the engine refused it' }))];
-    // The canvas may show another level by now: what is made elsewhere is not chosen here.
-    if (useCanvasNavigationStore.getState().currentViewNodeId === holder) useGraphStore.setState({ selectedNodeIds: new Set(ids), selectedConnectionIds: new Set() });
+    choose(ids, holder);
     if (kind === WORKFLOW_KIND) askPromptFocus(ids[0]!);
     return failed;
 }
 
-/** Say on the canvas, where they were let go, which files were not taken. */
-const sayFailed = (failed: ReadonlyArray<{ file: File; why: string }>, opener: Opener | null, at: Position, holder: string | null) =>
-    failed.forEach(({ file, why }, n) => put({ files: [file], opener, at: { x: at.x, y: at.y + n * STEP }, holder, state: 'failed', why }));
+/** What cannot be opened here has nothing to place. */
+const nothing = async () => [];
 
-/** Files let go on the canvas at a place, at the level it showed then. */
-export async function dropFiles(files: Iterable<File> | ArrayLike<File>, at: Position, holder: string | null): Promise<void> {
+/** Say on the canvas, where they were let go, which files were not taken. */
+const sayFailed = (failed: readonly NotTaken[], at: Position, holder: string | null) =>
+    failed.forEach(({ file, why }, n) => put({ files: [file], needs: [], place: nothing, at: { x: at.x, y: at.y + n * STEP }, holder, state: 'failed', why }));
+
+/** Files that become nodes together. */
+interface Together {
+    files: File[];
+    /** How many nodes high the room is that they need. */
+    rows: number;
+    needs: readonly Addon[];
+    /** Set when they cannot be opened here: what to say of them instead. */
+    not?: { state: 'desktop' | 'unknown' } | { state: 'failed'; why: string };
+    place: (binding: CoreGraphBinding, at: Position, holder: string | null) => Promise<NotTaken[]>;
+}
+
+function patchTogether(dropped: DroppedPatch, addons: readonly Addon[], binding: CoreGraphBinding): Together {
+    const { file, layout, patch } = dropped;
+    const { addons: needs, missing } = needsOf(dropped, addons, binding.session.kinds);
+    const tall = [...layout.nodes].filter(([id]) => patch.nodes.has(id)).map(([, { sets }]) => Number(sets.get('y') ?? 0));
+    return {
+        files: [file],
+        rows: tall.length ? Math.ceil((Math.max(...tall) - Math.min(...tall)) / STEP) + 1 : 2,
+        needs,
+        not: missing.length ? { state: 'failed', why: `it needs ${missing.join(', ')}` } : inWebCore() && needs.some((addon) => addon.desktop) ? { state: 'desktop' } : undefined,
+        place: async (bound, at, holder) => {
+            const placed = await placePatch(bound, dropped, at, holder);
+            if ('why' in placed) return [{ file, why: placed.why }];
+            choose(placed.ids, holder);
+            // Once its cards are drawn, for their size.
+            requestAnimationFrame(() => useCanvasNavigationStore.getState().currentViewNodeId === holder && showWhole());
+            return [];
+        },
+    };
+}
+
+/** Files, or what a drag let go, on the canvas at a place, at the level it showed then. */
+export async function dropFiles(source: DataTransfer | readonly File[], at: Position, holder: string | null): Promise<void> {
     const binding = useCoreRuntime.getState().binding;
     if (!binding) return;
+    const dropped = Array.isArray(source) ? source.map((file: File) => ({ path: file.name, file })) : await droppedFiles(source as DataTransfer);
     // The state as the engine has it now, not as a page last heard it.
     const said = await binding.session.addons().catch((error: Error) => error);
-    if (said instanceof Error) return sayFailed(Array.from(files as ArrayLike<File>, (file) => ({ file, why: said.message })), null, at, holder);
-    const groups = new Map<string, { opener: Opener | null; files: File[] }>();
-    for (const file of Array.from(files as ArrayLike<File>)) {
+    if (said instanceof Error) return sayFailed(dropped.map(({ file }) => ({ file, why: said.message })), at, holder);
+    const { patches, rest } = await patchesIn(dropped);
+    const groups: Together[] = patches.map((patch) => patchTogether(patch, said.addons, binding));
+    const byInput = new Map<string, Together>();
+    for (const file of rest) {
         const opener = await openerOf(file, said.addons);
         const key = opener?.opens.into ?? '';
-        const group = groups.get(key);
-        if (group) group.files.push(file);
-        else groups.set(key, { opener, files: [file] });
+        let group = byInput.get(key);
+        if (!group) {
+            const files: File[] = [];
+            group = {
+                files,
+                rows: 0,
+                needs: opener && !opener.addon.on ? [opener.addon] : [],
+                not: !opener ? { state: 'unknown' } : opensOnDesktop(opener) ? { state: 'desktop' } : undefined,
+                place: opener ? (bound, here, level) => place(bound, files, opener, here, level) : nothing,
+            };
+            byInput.set(key, group);
+            groups.push(group);
+        }
+        group.files.push(file);
+        group.rows = group.not ? 1 : group.files.length;
     }
     let row = 0;
-    for (const { opener, files: together } of groups.values()) {
+    for (const { files, rows, needs, not, place: placeAt } of groups) {
         const here = { x: at.x, y: at.y + row * STEP };
-        const ask = { files: together, opener, at: here, holder };
-        if (!opener) put({ ...ask, state: 'unknown' });
-        else if (needsDesktop(opener)) put({ ...ask, state: 'desktop' });
-        else if (!opener.addon.on && !said.always) {
-            put({ ...ask, state: 'asking' });
-            // The room its nodes will need, once the person says yes.
-            row += together.length;
-            continue;
-        }
+        const ask = { files, needs, at: here, holder, place: (bound: CoreGraphBinding) => placeAt(bound, here, holder) };
+        // The room its nodes will need, also once the person says yes.
+        row += rows;
+        if (not) put({ ...ask, ...not });
+        else if (needs.length && !said.always) put({ ...ask, state: 'asking' });
         else {
-            const added = opener.addon.on ? null : await addAddon(opener.addon.id);
-            if (added && !added.ok) put({ ...ask, state: 'failed', why: added.reasons[0] });
-            else {
-                sayFailed(await place(binding, together, opener, here, holder), opener, here, holder);
-                row += together.length;
-                continue;
-            }
+            const refused = await addAll(needs);
+            if (refused) put({ ...ask, state: 'failed', why: refused });
+            else sayFailed(await ask.place(binding), here, holder);
         }
-        row++;
     }
 }
 
-/** The person said yes, or always, to files that wait: their add-on is added and they become their nodes. */
+/** Add add-ons, up to the first that is refused: why it is. */
+async function addAll(addons: readonly Addon[]): Promise<string | undefined> {
+    for (const { id } of addons) {
+        const added = await addAddon(id);
+        if (!added.ok) return added.reasons[0] ?? 'the engine refused it';
+    }
+    return undefined;
+}
+
+/** The person said yes, or always, to files that wait: their add-ons are added and they become their nodes. */
 export async function acceptAsk(id: string, always = false): Promise<void> {
     const ask = useAddonAsks.getState().asks.find((one) => one.id === id);
     const binding = useCoreRuntime.getState().binding;
-    if (ask?.state !== 'asking' || !ask.opener || !binding) return;
+    if (ask?.state !== 'asking' || !binding) return;
     change(id, { state: 'adding' });
-    const added = await addAddon(ask.opener.addon.id);
-    if (!added.ok) return change(id, { state: 'failed', why: added.reasons[0] });
+    const refused = await addAll(ask.needs);
+    if (refused) return change(id, { state: 'failed', why: refused });
     if (always) {
         const kept = await setAlways(true);
         if (!kept.ok) toast.error(kept.reasons[0] ?? 'Always was not kept');
     }
-    const failed = await place(binding, ask.files, ask.opener, ask.at, ask.holder);
+    const failed = await ask.place(binding);
     dismissAsk(id);
-    sayFailed(failed, ask.opener, ask.at, ask.holder);
+    sayFailed(failed, ask.at, ask.holder);
 }

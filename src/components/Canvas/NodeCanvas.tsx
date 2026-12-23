@@ -588,8 +588,8 @@ export function NodeCanvas() {
         if (e.dataTransfer.files.length) {
             e.preventDefault();
             const at = useCanvasStore.getState().screenToCanvas({ x: e.clientX - 100, y: e.clientY - 20 });
-            // The files and the level are read now: both may be others once this waits.
-            void coreParts()?.dropFiles(Array.from(e.dataTransfer.files), at, useCanvasNavigationStore.getState().currentViewNodeId);
+            // The drag and the level are read now: both may be others once this waits.
+            void coreParts()?.dropFiles(e.dataTransfer, at, useCanvasNavigationStore.getState().currentViewNodeId);
             return;
         }
     }, []);

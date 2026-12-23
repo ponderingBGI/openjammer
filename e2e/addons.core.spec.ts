@@ -24,13 +24,13 @@ const nodes = (page: Page) => page.evaluate(() => window.__ojCore!.session.patch
 /** Ask the engine something, as a terminal or an agent would. */
 const tell = (page: Page, line: string) => page.evaluate(async (said) => { await window.__ojCore!.session.request(said); }, line);
 
-async function drop(page: Page, name: string, at: { x: number; y: number }) {
+async function drop(page: Page, name: string, at: { x: number; y: number }, bytes = piano) {
     await page.evaluate(({ name, bytes, at }) => {
         const dataTransfer = new DataTransfer();
         dataTransfer.items.add(new File([Uint8Array.from(atob(bytes), (c) => c.charCodeAt(0))], name));
         const canvas = document.querySelector('.node-canvas')!;
         for (const type of ['dragover', 'drop']) canvas.dispatchEvent(new DragEvent(type, { bubbles: true, cancelable: true, dataTransfer, clientX: at.x, clientY: at.y }));
-    }, { name, bytes: piano, at });
+    }, { name, bytes, at });
 }
 
 test('a dropped file asks for its add-on once, and never again after Always', async ({ page }) => {
@@ -51,6 +51,24 @@ test('a dropped file asks for its add-on once, and never again after Always', as
     await drop(page, 'piano.sf2', { x: 760, y: 200 });
     await expect.poll(() => nodes(page)).toBe(before + 2);
     await expect(ask).toHaveCount(0);
+});
+
+test('a dropped patch asks once for all it needs and lands wired, and one undo takes it back', async ({ page }) => {
+    await activateCore(page);
+    const ask = page.locator('.addon-ask');
+    const before = await nodes(page);
+    await drop(page, 'wobble.oj', { x: 300, y: 120 }, readFileSync('core/examples/wobble.oj').toString('base64'));
+    await ask.getByRole('button', { name: 'Add', exact: true }).click();
+    await expect(ask).toHaveCount(0);
+    await expect.poll(() => nodes(page)).toBe(before + 5);
+    const cutoff = () => page.evaluate(() => {
+        const { nodes, wires } = window.__ojCore!.session.patch;
+        const kindOf = (ref?: string) => nodes.get(ref?.split('.')[0] ?? '')?.kind;
+        return [...wires].filter(([to]) => kindOf(to) === 'audio.lowpass').map(([to, from]) => `${kindOf(from)} -> ${to.split('.')[1]}`).sort();
+    });
+    await expect.poll(cutoff).toEqual(['audio.saw -> audio', 'ctl.scale -> cutoff']);
+    await page.keyboard.press('ControlOrMeta+z');
+    await expect.poll(() => nodes(page)).toBe(before);
 });
 
 test('a file nothing opens says so and makes nothing', async ({ page }) => {
