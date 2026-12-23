@@ -4,7 +4,7 @@
 //! A page is given the bytes of what was dropped, never where it lies, so it
 //! hands over the files and their names ([`read`]); it names no place to put
 //! them. They are written into a folder only this person can open
-//! ([`Unpacked`]), and `oj plugins install` does the rest: where a plugin
+//! ([`Folder`]), and `oj plugins install` does the rest: where a plugin
 //! goes, whether one is there already, and that it loads before it is put
 //! there. A plugin is a program, so no "always" of the page's answers for the
 //! person here: every new one is asked about, by the name it will have, and
@@ -12,7 +12,7 @@
 
 use super::allow::{show, Ask, Dialog, Heard, Oj};
 use std::ffi::OsStr;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 /// The most that is taken at once, all files together.
@@ -43,10 +43,10 @@ pub struct Installed {
 
 /// What `oj plugins install --json` says.
 #[derive(Debug, serde::Deserialize)]
-struct Told {
-    there: String,
+pub(super) struct Told {
+    pub(super) there: String,
     #[serde(default)]
-    kinds: Vec<String>,
+    pub(super) kinds: Vec<String>,
 }
 
 /// A name that is one step down from its folder on every system, and reads
@@ -106,26 +106,24 @@ fn read<'a>(sent: &'a [u8]) -> Result<Vec<Vec<Way<'a>>>, String> {
     }
 }
 
-/// A plugin written into a folder of its own, gone when this is.
-struct Unpacked {
-    home: PathBuf,
-    plugin: PathBuf,
-}
+/// A folder only this person can open, gone with everything in it when this is.
+pub(super) struct Folder(pub(super) PathBuf);
 
-impl Unpacked {
-    fn write(name: &str, parts: &[Part<'_>]) -> std::io::Result<Self> {
+impl Folder {
+    pub(super) fn new() -> std::io::Result<Self> {
         let home = std::env::temp_dir().join(format!("oj-plugin-{}", uuid::Uuid::new_v4()));
         #[cfg_attr(not(unix), allow(unused_mut))]
         let mut folder = std::fs::DirBuilder::new();
         #[cfg(unix)]
         std::os::unix::fs::DirBuilderExt::mode(&mut folder, 0o700);
         folder.create(&home)?;
-        let made = Unpacked {
-            plugin: home.join(name),
-            home,
-        };
+        Ok(Folder(home))
+    }
+
+    /// Write a plugin's files into it: where the plugin is.
+    fn write(&self, name: &str, parts: &[Part<'_>]) -> std::io::Result<PathBuf> {
         for (path, bytes) in parts {
-            let file = made.home.join(path);
+            let file = self.0.join(path);
             if let Some(folder) = file.parent() {
                 std::fs::create_dir_all(folder)?;
             }
@@ -135,42 +133,46 @@ impl Unpacked {
                 .open(&file)
                 .and_then(|mut file| std::io::Write::write_all(&mut file, bytes))?;
         }
-        made.mark()?;
-        Ok(made)
-    }
-
-    /// macOS marks what came from outside and looks at it before it runs;
-    /// bytes a page was given have lost that mark, so they get it again.
-    #[cfg(target_os = "macos")]
-    fn mark(&self) -> std::io::Result<()> {
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |d| d.as_secs());
-        let marked = std::process::Command::new("/usr/bin/xattr")
-            .args(["-r", "-w", "com.apple.quarantine"])
-            .arg(format!("0081;{now:x};OpenJammer;"))
-            .arg(&self.plugin)
-            .status()?;
-        match marked.success() {
-            true => Ok(()),
-            false => Err(std::io::Error::other("macOS did not mark it")),
-        }
-    }
-
-    #[cfg(not(target_os = "macos"))]
-    fn mark(&self) -> std::io::Result<()> {
-        Ok(())
+        let plugin = self.0.join(name);
+        mark(&plugin)?;
+        Ok(plugin)
     }
 }
 
-impl Drop for Unpacked {
+impl Drop for Folder {
     fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.home);
+        let _ = std::fs::remove_dir_all(&self.0);
     }
+}
+
+/// macOS marks what came from outside and looks at it before it runs; bytes
+/// the app wrote have no such mark, so a plugin gets it here.
+#[cfg(target_os = "macos")]
+pub(super) fn mark(plugin: &Path) -> std::io::Result<()> {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
+    let marked = std::process::Command::new("/usr/bin/xattr")
+        .args(["-r", "-w", "com.apple.quarantine"])
+        .arg(format!("0081;{now:x};OpenJammer;"))
+        .arg(plugin)
+        .status()?;
+    match marked.success() {
+        true => Ok(()),
+        false => Err(std::io::Error::other("macOS did not mark it")),
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+pub(super) fn mark(_plugin: &Path) -> std::io::Result<()> {
+    Ok(())
 }
 
 /// How many names the dialog says before it counts the rest.
 const NAMED: usize = 12;
+
+/// What a person has to know of every plugin, after "A plugin".
+pub(super) const TRUST: &str = "is a program and can do what you can on this computer. Install it only when you trust who made it.";
 
 /// The dialog's words: one question for all of them, by name. `replaced` are
 /// those another version of is there.
@@ -179,15 +181,14 @@ fn dialog(names: &[&str], replaced: &[&str]) -> Dialog {
         0 => names.join(", "),
         more => format!("{} and {more} more", names[..NAMED].join(", ")),
     };
-    let trust = "is a program and can do what you can on this computer. Install it only when you trust who made it.";
     let (title, mut lines) = match names {
         [name] => (
             format!("Install {name}?"),
-            vec![format!("A plugin {trust}")],
+            vec![format!("A plugin {TRUST}")],
         ),
         _ => (
             format!("Install {} plugins?", names.len()),
-            vec![all(names), format!("Each {trust}")],
+            vec![all(names), format!("Each {TRUST}")],
         ),
     };
     match (names.len(), replaced) {
@@ -201,6 +202,16 @@ fn dialog(names: &[&str], replaced: &[&str]) -> Dialog {
     Dialog { title, lines }
 }
 
+/// Ask `oj` about a plugin (`--show`), or have it put it in place.
+pub(super) fn tell(oj: &Oj<'_>, plugin: &Path, option: Option<&str>) -> Result<Told, String> {
+    let words = ["plugins", "install"].map(OsStr::new);
+    let options = option.into_iter().chain(["--json"]).map(OsStr::new);
+    oj.tell(
+        words.into_iter().chain([plugin.as_os_str()]).chain(options),
+        None,
+    )
+}
+
 /// Install what the page sent, after one yes for all of it. The same plugin
 /// again is no change, so nothing is asked for it. Of the ways a plugin came,
 /// the first that can run here is taken, before the person is asked.
@@ -210,25 +221,17 @@ pub fn install(
     ask: &dyn Ask,
     quickest: Duration,
 ) -> Result<Installed, String> {
-    let tell = |made: &Unpacked, option: &str| -> Result<Told, String> {
-        let words = ["plugins", "install"].map(OsStr::new);
-        let options = [option, "--json"].map(OsStr::new);
-        oj.tell(
-            words
-                .into_iter()
-                .chain([made.plugin.as_os_str()])
-                .chain(options),
-            None,
-        )
-    };
     let mut done = Installed::default();
     let mut ready = Vec::new();
     for ways in read(sent)? {
         let mut why = None;
         let found = ways.iter().find_map(|way| {
-            let made = Unpacked::write(way.name, &way.parts)
+            let made = Folder::new()
+                .and_then(|folder| Ok((folder.write(way.name, &way.parts)?, folder)))
                 .map_err(|e| format!("it could not be written: {e}"));
-            match made.and_then(|made| tell(&made, "--show").map(|told| (made, told.there))) {
+            match made
+                .and_then(|made| tell(oj, &made.0, Some("--show")).map(|told| (made, told.there)))
+            {
                 Ok((made, there)) => Some((way.name, made, there)),
                 Err(e) => {
                     why.get_or_insert((way.name.to_string(), e));
@@ -253,8 +256,8 @@ pub fn install(
             Heard::Quick | Heard::No => return Ok(done),
         }
     }
-    for (name, made, _) in &ready {
-        match tell(made, "--replace") {
+    for (name, (plugin, _folder), _) in &ready {
+        match tell(oj, plugin, Some("--replace")) {
             Ok(told) => done.kinds.extend(told.kinds),
             Err(why) => done.refused.push((name.to_string(), why)),
         }
@@ -283,7 +286,7 @@ fn packed(plugins: &[&[&[Part<'_>]]]) -> Vec<u8> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     #[cfg(unix)]
     use super::super::allow::tests::{Answer, TURN};
     use super::*;
@@ -344,7 +347,7 @@ mod tests {
     /// for `windows` is refused and a `broken` one does not load. It notes
     /// what it was asked.
     #[cfg(unix)]
-    fn stand_in(name: &str) -> (PathBuf, PathBuf) {
+    pub(crate) fn stand_in(name: &str) -> (PathBuf, PathBuf) {
         use std::os::unix::fs::PermissionsExt;
         let dir =
             std::env::temp_dir().join(format!("oj-plugin-test-{name}-{}", std::process::id()));
