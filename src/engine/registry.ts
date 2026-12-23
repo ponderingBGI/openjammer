@@ -371,7 +371,7 @@ export const nodeDefinitions: Record<NodeType, NodeDefinition> = {
         category: 'effects',
         name: 'Effect',
         description: 'Audio effect processor',
-        ui: 'react', // EffectNode (renderNodeContent switch)
+        ui: 'auto',
         defaultPorts: [
             // First body socket row: 60 / 100px card height.
             { ...audioInput, position: { x: 0, y: 0.6 } },

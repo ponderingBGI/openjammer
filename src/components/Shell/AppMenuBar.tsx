@@ -14,11 +14,9 @@ import { useGraphStore } from '../../store/graphStore';
 import { useCanvasStore } from '../../store/canvasStore';
 import { DropdownMenu, type MenuItemOrSeparator } from '../Toolbar/DropdownMenu';
 import { keyComboToString, useKeybindingsStore } from '../../store/keybindingsStore';
-import { Button, Callout } from '@openjammer/oj-ui';
-import { useConfirmFocus } from './confirmFocus';
-import { saveProjectNow } from './saveProjectNow';
 import { inDesktopCore, inWebCore } from '../../core/coreSwitch';
 import { useWebProject } from '../../core/web/webProjectStore';
+import { newCanvas } from '../../core/newCanvas';
 import { oneAtATime } from '../../core/oneAtATime';
 import { useCoreRuntime } from '../../core/coreRuntime';
 import { useDesktopOldSong } from '../../core/desktopOldSongStore';
@@ -42,48 +40,9 @@ const coreRelinkDialog = retryableLazy(() =>
     import('../Dialogs/CoreRelinkDialog').then((m) => ({ default: m.CoreRelinkDialog })),
 );
 
-/**
- * A question the menu bar has to ask before it does something irreversible.
- *
- * Never a native `confirm()`. That dialog blocks the main thread, cannot be
- * styled or Escaped like the rest of the app, and — the reason it matters here —
- * rips the keyboard away from an instrument that may be sounding. This is the
- * same in-UI grammar Settings uses: a Callout carrying `role="alertdialog"`,
- * two real Buttons, the safe one first and the focused one.
- */
-interface MenuConfirm {
-    /** Identity, so swapping one question for another remounts the dialog. */
-    id: string;
-    tone: 'danger' | 'info';
-    title: string;
-    body: string;
-    /** The word on the consequential button — always a verb, never "OK". */
-    confirmLabel: string;
-    confirmVariant: 'danger' | 'primary';
-    onConfirm: () => void;
-    /** Cancel and Escape both land here — a question asked must always answer. */
-    onCancel?: () => void;
-}
-
 export function AppMenuBar() {
     const fileInputRef = useRef<HTMLInputElement>(null);
 
-    /*
-     * The one in-UI confirm this bar can raise. `DropdownMenu` closes on
-     * activation without restoring focus, so the dialog takes focus on open and
-     * hands it back to the File trigger on close — never to `<body>`.
-     */
-    const [confirming, setConfirming] = useState<MenuConfirm | null>(null);
-    const menusRef = useRef<HTMLDivElement>(null);
-    const confirmCancelRef = useRef<HTMLButtonElement>(null);
-    useConfirmFocus(
-        confirming !== null,
-        confirmCancelRef,
-        () => menusRef.current?.querySelector<HTMLElement>('.dropdown-trigger') ?? null,
-    );
-
-    const nodes = useGraphStore((s) => s.nodes);
-    const clearGraph = useGraphStore((s) => s.clearGraph);
     const deleteSelected = useGraphStore((s) => s.deleteSelected);
 
     const zoom = useCanvasStore((s) => s.zoom);
@@ -151,16 +110,16 @@ export function AppMenuBar() {
     // Export the served patch as a core project folder.
     const exportCore = useCallback(async () => {
         try {
-            // What a plugin holds beyond its parameters is in the patch only once
-            // it is asked for (as Save does): ask before anything is copied, and
-            // say which plugins did not answer, so an export never reads as
-            // whole when it is not.
+            // What a plugin holds beyond its parameters is in the patch a moment
+            // after it changed: ask before anything is copied, and say which
+            // plugins did not answer, so an export never reads as whole when it
+            // is not.
             const keepPlugins = async (): Promise<string> => {
                 const { savePluginStates } = await import('../../core/corePlugins');
                 const { failed, unreachable } = await savePluginStates();
-                if (unreachable) return ' The engine is not connected, so plugin settings changed since the last save are not in it.';
+                if (unreachable) return ' The engine is not connected, so the newest plugin settings may not be in it.';
                 return failed.length
-                    ? ` The settings of ${failed.map((f) => f.node).join(', ')} could not be saved first, so the export holds their last saved ones.`
+                    ? ` The settings of ${failed.map((f) => f.node).join(', ')} did not come, so the export holds their earlier ones.`
                     : '';
             };
             if (desktopCore) {
@@ -261,30 +220,6 @@ export function AppMenuBar() {
             toast.error(`${file.name} could not be imported`, { description: (err as Error).message });
         }
     }, []);
-
-    // New Canvas — the project-less workflow: just clears the canvas.
-    const handleNew = useCallback(() => {
-        if (nodes.size === 0) {
-            clearGraph();
-            resetView();
-            return;
-        }
-        setConfirming({
-            id: 'new-canvas',
-            tone: 'danger',
-            title: 'Clear this canvas?',
-            // Named for the canvas, and scoped to it — so it has to say that the
-            // song is not part of the deal, or "New Canvas" quietly means two
-            // different things depending on which surface you were looking at.
-            body: `${nodes.size} node${nodes.size === 1 ? '' : 's'} and every cable between them go. Ctrl+Z will not bring them back. Your song keeps its tracks and clips — File ▸ New Project… starts both over.`,
-            confirmLabel: 'Clear canvas',
-            confirmVariant: 'danger',
-            onConfirm: () => {
-                clearGraph();
-                resetView();
-            },
-        });
-    }, [nodes.size, clearGraph, resetView]);
 
     // In the desktop app this asks the app (`requestNewProject`).
     const handleNewProject = useCallback(() => requestNewProject(), []);
@@ -397,27 +332,13 @@ export function AppMenuBar() {
                 label: 'Import Old Song',
                 onClick: handleImportDesktopOldSong,
             }] : []),
+            { type: 'separator' as const },
         ] as MenuItemOrSeparator[] : []),
-        /*
-         * Save is ALWAYS here. It used to render only once a project folder was
-         * already open, so the first-run File menu had no Save in it at all and
-         * a stranger concluded — correctly, from what they could see — that the
-         * app had no save (FH-1 F12). Without a project it opens the dialog that
-         * makes one and writes this song into it; the affordance is discoverable
-         * before it is usable, which is the point.
-         */
-        {
-            id: 'save-project',
-            label: 'Save Project',
-            shortcut: `${cmdKey}+S`,
-            onClick: saveProjectNow,
-        },
-        { type: 'separator' as const },
         // File-based workflow (project-less): new canvas, import/export workflow JSON
         {
             id: 'new',
             label: 'New Canvas',
-            onClick: handleNew,
+            onClick: newCanvas,
         },
         {
             id: 'import',
@@ -425,9 +346,6 @@ export function AppMenuBar() {
             onClick: handleImport,
         },
         {
-            // NOT Ctrl+S. It used to claim the shortcut in a non-Chromium
-            // browser, which was already false — `file.save` never reached the
-            // exporter — and is now doubly so: Ctrl+S has its own honest answer.
             id: 'export',
             label: 'Export Patch Folder...',
             onClick: handleExportCore,
@@ -518,49 +436,10 @@ export function AppMenuBar() {
     ];
 
     return (
-        <div className="oj-topbar__menus" ref={menusRef}>
+        <div className="oj-topbar__menus">
             <DropdownMenu label="File" items={fileMenuItems} />
             <DropdownMenu label="Edit" items={editMenuItems} />
             <DropdownMenu label="View" items={viewMenuItems} />
-
-            {confirming && (
-                <Callout
-                    key={confirming.id}
-                    variant={confirming.tone}
-                    title={confirming.title}
-                    className="oj-menu-confirm"
-                    role="alertdialog"
-                    aria-label={confirming.title}
-                    onKeyDown={(event) => {
-                        if (event.key !== 'Escape') return;
-                        event.stopPropagation();
-                        confirming.onCancel?.();
-                        setConfirming(null);
-                    }}
-                >
-                    <p className="oj-menu-confirm__body">{confirming.body}</p>
-                    <div className="oj-menu-confirm__actions">
-                        <Button
-                            ref={confirmCancelRef}
-                            variant="secondary"
-                            data-autofocus="true"
-                            onClick={() => { confirming.onCancel?.(); setConfirming(null); }}
-                        >
-                            Cancel
-                        </Button>
-                        <Button
-                            variant={confirming.confirmVariant}
-                            onClick={() => {
-                                const pending = confirming;
-                                setConfirming(null);
-                                pending.onConfirm();
-                            }}
-                        >
-                            {confirming.confirmLabel}
-                        </Button>
-                    </div>
-                </Callout>
-            )}
 
             {/* What an import of an old project brought, and what it could not. */}
             {importReportName !== null && (

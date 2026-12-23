@@ -10,7 +10,7 @@
  * W6-CAP measured five sans runs at 11px across four panels — Settings section
  * captions, Safe Mode's actions ("Open a different project", "Send a report",
  * and the onboarding footer's "Skip, take me in"), the Help panel's mode chip
- * and honesty copy, and the plugin window strip's "on <node>" / "Unsaved". All
+ * and honesty copy, and the plugin window strip's "on <node>". All
  * five are prose or an actionable label, not a micro-label, so all five lift to
  * the floor rather than changing face.
  *

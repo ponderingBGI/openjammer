@@ -1,5 +1,6 @@
 // src/song/spec.ts — the graph half of an Arrangement, as an old song saved it.
 
+import { migrateLegacyInstrumentNode } from '../engine/nodeTypeMigrations';
 import { getNodeDefinition } from '../engine/registry';
 import { currentPortName } from '../engine/portVocabulary';
 import type { NodeType, PortDefinition } from '../engine/types';
@@ -21,6 +22,17 @@ export interface SpecConn {
 export interface GraphSpec {
     nodes: SpecNode[];
     connections?: SpecConn[];
+}
+
+/**
+ * A saved graph with the instrument types the old app retired (`piano`, `cello`)
+ * as what they became. Before {@link migrateSpecPortNames}: a retired type has no
+ * ports to find the wires' names in. The same graph back when it has none.
+ */
+export function migrateSpecNodeTypes(spec: GraphSpec): GraphSpec {
+    if (!Array.isArray(spec.nodes)) return spec;
+    const nodes = spec.nodes.map((node) => migrateLegacyInstrumentNode(node));
+    return nodes.some((node, index) => node !== spec.nodes[index]) ? { ...spec, nodes } : spec;
 }
 
 /**

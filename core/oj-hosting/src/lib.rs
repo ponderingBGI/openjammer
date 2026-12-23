@@ -38,7 +38,9 @@ mod plugin;
 mod scan;
 
 pub use backend::take_latency_rescan_request;
-pub use backend::{EditorBackend, HostedBackend, HostedEvent, MainThreadWaits, ParamGesture};
+pub use backend::{
+    EditorBackend, HostedBackend, HostedEvent, MainSide, MainThreadWaits, ParamGesture,
+};
 pub use descriptor::{
     HostedAudioPort, HostedParam, HostedPortConfig, PluginDescriptor, PluginFormat, PortCounts,
 };

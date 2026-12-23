@@ -1,5 +1,5 @@
-import { describe, expect, it } from 'vitest';
-import { rubberBand, stepSpring } from '../spring';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { Pose, rubberBand, stepSpring } from '../spring';
 
 const run = (offset: number, velocity: number, damping: number, step: number) => {
     let low = offset;
@@ -45,5 +45,58 @@ describe('rubberBand', () => {
         expect(near).toBeLessThan(10);
         expect(far).toBeLessThan(60);
         expect(rubberBand(-10, 0, 100)).toBeCloseTo(-near, 9);
+    });
+});
+
+describe('Pose', () => {
+    afterEach(() => vi.unstubAllGlobals());
+
+    /** Frames that come when they are asked for, 60 a second. */
+    function frames() {
+        const waiting = new Map<number, (now: number) => void>();
+        let id = 0;
+        let now = performance.now();
+        vi.stubGlobal('requestAnimationFrame', (call: (now: number) => void) => { waiting.set(++id, call); return id; });
+        vi.stubGlobal('cancelAnimationFrame', (one: number) => waiting.delete(one));
+        return (count: number) => {
+            for (let i = 0; i < count; i++) {
+                now += 1000 / 60;
+                const calls = [...waiting.values()];
+                waiting.clear();
+                for (const call of calls) call(now);
+            }
+            return waiting.size;
+        };
+    }
+
+    it('begins where it is, goes to each new place with all its numbers, and stops there', () => {
+        const run = frames();
+        const drawn: number[][] = [];
+        const pose = new Pose((at) => drawn.push([...at]));
+        pose.to([10, 0]);
+        expect(drawn).toEqual([[10, 0]]);
+        pose.to([110, -50], { response: 0.2 });
+        run(4);
+        const [x, y] = drawn.at(-1)!;
+        expect(x).toBeGreaterThan(10);
+        expect(x).toBeLessThan(110);
+        // They go together: each has as much of its way behind it as the other.
+        expect((x! - 10) / 100).toBeCloseTo(y! / -50, 6);
+        // Turned round on the way, and then at rest.
+        pose.to([10, 0], { response: 0.2 });
+        expect(run(120)).toBe(0);
+        expect(drawn.at(-1)).toEqual([10, 0]);
+    });
+
+    it('is where the hand is, at once', () => {
+        const run = frames();
+        const drawn: number[][] = [];
+        const pose = new Pose((at) => drawn.push([...at]));
+        pose.to([0]);
+        pose.to([100]);
+        run(2);
+        pose.jump([40]);
+        expect(drawn.at(-1)).toEqual([40]);
+        expect(run(1)).toBe(0);
     });
 });

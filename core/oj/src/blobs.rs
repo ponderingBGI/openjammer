@@ -280,7 +280,8 @@ pub fn listed(dir: &Path) -> Vec<[u8; 32]> {
     found
 }
 
-/// Every hash a patch, its song and its merge log name. Content that only the log
+/// Every hash a patch, its song, the project's own kinds made of a patch
+/// (its groups) and its merge log name. Content that only the log
 /// names may still come back with a merge, so it counts as used. A log
 /// that is there but cannot be read is an error: what it names is not
 /// known, so nothing may be taken for unused.
@@ -291,6 +292,21 @@ pub fn used(path: &Path, patch: &Patch) -> Result<BTreeSet<[u8; 32]>, String> {
     let (_, song) =
         crate::timeline::read_file(&crate::timeline::file(path)).map_err(|e| e.join("; "))?;
     all.extend(named(&song).into_keys());
+    // What a node inside a group names is written in the group's kind.
+    let kinds = path.with_file_name("kinds");
+    for kind in std::fs::read_dir(&kinds).into_iter().flatten().flatten() {
+        let file = kind.path().join("patch.oj");
+        if !file.is_file() {
+            continue;
+        }
+        let inner =
+            std::fs::read_to_string(&file).map_err(|e| format!("{}: {e}", file.display()))?;
+        let inner = Patch::parse(&inner).map_err(|errors| {
+            let first = errors.first().map(ToString::to_string).unwrap_or_default();
+            format!("{}: cannot be read: {first}", file.display())
+        })?;
+        all.extend(named(&inner).into_keys());
+    }
     // The files the history's results were made from: going back to a
     // result sets a `picture.file` to one of them again.
     all.extend(crate::history::sources(path)?);

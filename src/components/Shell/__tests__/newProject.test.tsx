@@ -1,10 +1,10 @@
 /**
- * U4 — Ctrl+S and New Project do something.
+ * U4 — New Project does something.
  *
  * `openjammer:new-project` was dispatched from three places and subscribed from
- * none, so Settings advertised Ctrl+S as "Save Project" and the app answered
- * with nothing at all (UX-INV Q4, FH-1 F12). These pin the direct call that
- * replaced it, on each engine a page can run on.
+ * none (UX-INV Q4, FH-1 F12). These pin the direct call that replaced it, on
+ * each engine a page can run on. Saving is never asked for: the File menu has
+ * no word about it.
  */
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
@@ -26,12 +26,13 @@ afterEach(() => {
     useWebProject.setState({ actions: null });
 });
 
-describe('Save is discoverable before it is usable', () => {
-    it('is in the File menu of a served patch', () => {
+describe('the File menu of a served patch', () => {
+    it('offers no save: everything is kept as it is made', () => {
         window.history.replaceState(null, '', '/?core=1');
         render(<AppMenuBar />);
         act(() => { fireEvent.click(screen.getByRole('button', { name: 'File' })); });
-        expect(screen.getByText('Save Project')).toBeInTheDocument();
+        expect(screen.getByText('New Canvas')).toBeInTheDocument();
+        expect(screen.queryByText(/save/i)).toBeNull();
     });
 });
 
