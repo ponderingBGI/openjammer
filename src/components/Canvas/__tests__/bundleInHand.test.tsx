@@ -52,7 +52,7 @@ describe('a bundle in hand', () => {
 
         // Armed from the keyboard, as Enter on a socket does.
         act(() => { socket('a', 'audio:out').focus(); });
-        act(() => fireEvent.keyDown(socket('a', 'audio:out'), { key: 'Enter' }));
+        act(() => { fireEvent.keyDown(socket('a', 'audio:out'), { key: 'Enter' }); });
         expect(useCanvasStore.getState().isConnecting).toBe(true);
 
         // Then a bundle picked up and let go on the other card's input.

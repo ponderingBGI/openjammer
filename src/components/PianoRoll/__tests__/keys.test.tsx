@@ -172,7 +172,7 @@ describe('the way out', () => {
     });
 
     it('is taken by itself when the clip goes away', () => {
-        act(() => useArrangementStore.getState().apply({ kind: 'removeClip', clipId: 'line-1' }));
+        act(() => { useArrangementStore.getState().apply({ kind: 'removeClip', clipId: 'line-1' }); });
         expect(inside()).toBeNull();
         expect(document.querySelector('.piano-roll')).toBeNull();
     });
