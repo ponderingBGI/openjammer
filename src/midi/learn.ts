@@ -6,7 +6,7 @@
  * later one can correct what it was taken for. Pure: no store, no engine.
  */
 
-import { controlFor, readSource, sameSource, type Control, type ControlType, type Device, type Drawing, type Heard } from './devices';
+import { controlFor, hears, readSource, sameSource, type Control, type ControlType, type Device, type Drawing, type Heard } from './devices';
 
 /** What a control has sent so far, newest last: enough to tell a knob from a button or a step. */
 export type Sent = Map<string, number[]>;
@@ -109,7 +109,8 @@ const LEAST = 17;
 const WIDTHS = [272, 520] as const;
 
 /** How big a device is drawn on its card, in pixels. */
-export function drawnSize({ controls, height }: Face): { width: number; height: number } {
+export function drawnSize({ controls, height, width: own }: Face): { width: number; height: number } {
+    if (own) return { width: own, height: Math.round((own * height) / 100) };
     const least = Math.min(100, ...controls.filter(([type]) => type !== 'keys' && type !== 'wheel').map((c) => Math.min(c[5] ?? 100, c[6] ?? 100)));
     const keys = controls.find(([type]) => type === 'keys');
     const span = keys ? readSource(keys[2])! : null;
@@ -124,6 +125,8 @@ export interface Face {
     screen?: Device['screen'];
     outline?: string;
     sticks?: Device['sticks'];
+    look?: Device['look'];
+    width?: number;
     controls: Control[];
     /** What the controls send that an agent drew and no hand has touched yet: they may not be so. */
     guessed?: ReadonlySet<string>;
@@ -168,14 +171,18 @@ export function faceOf(device: Device | undefined, name: string, learned: readon
         const { controls, height } = layOut(learned, 3);
         return { name: device?.name ?? name, height, controls };
     }
-    const { screen, outline, sticks } = device;
-    if (!learned.length) return { name: device.name, height: device.height, screen, outline, sticks, controls: device.controls };
-    const below = layOut(learned, device.height);
-    return { name: device.name, height: below.height, screen, outline, sticks, controls: [...device.controls, ...below.controls] };
+    const { screen, outline, sticks, look, width } = device;
+    const drawn = { name: device.name, height: device.height, screen, outline, sticks, look, width, controls: device.controls };
+    // What was learned before the drawing knew it is not shown twice.
+    const more = learned.filter(([, , source]) => ![...device.controls.map((control) => control[2]), ...device.besides ?? []].some((known) => sameSource(known, source)));
+    if (!more.length) return drawn;
+    const below = layOut(more, device.height);
+    return { ...drawn, height: below.height, controls: [...device.controls, ...below.controls] };
 }
 
 /** What a touch teaches about a device, listed or not: a listed control keeps its name and type. */
 export function touched(device: Device | undefined, port: string, learned: readonly Control[], sent: Sent, heard: Heard, drawing?: Drawing | null): readonly Control[] {
+    if (device?.besides?.some((source) => hears(readSource(source)!, heard))) return learned;
     if (drawing && device?.height === undefined && heard.what === 'note') {
         // Whether a note is a pad or a key says the drawing; what a controller is, only its messages do.
         const control = drawing.controls[controlFor(drawing.controls, heard)];
