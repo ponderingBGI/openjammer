@@ -1,8 +1,9 @@
 /**
  * Files dropped on the canvas. Each becomes a node of the kind that opens it,
- * where it was let go. When the add-on with that kind is not on, the file waits
- * there as the node it is about to become and asks (`AddonAsks`), unless the
- * person said always: then the add-on is added and the node is just there.
+ * where it was let go. When the add-on with that kind is not on, it is added:
+ * it came with the app. Only for one that works with something beside
+ * Openjammer (another program, a service) the file waits there as the node it is
+ * about to become and asks (`AddonAsks`), unless the person said always.
  *
  * One way in for every file: its bytes are kept beside the patch (a sound as a
  * WAV the kinds read, a picture as a PNG or JPEG) and the node's input names
@@ -240,7 +241,7 @@ export async function dropFiles(source: DataTransfer | readonly File[], at: Posi
         // The room its nodes will need, also once the person says yes.
         row += rows;
         if (not) put({ ...ask, ...not });
-        else if (needs.length && !said.always) put({ ...ask, state: 'asking' });
+        else if (needs.some((addon) => addon.desktop) && !said.always) put({ ...ask, state: 'asking' });
         else {
             const refused = await addAll(needs);
             if (refused) put({ ...ask, state: 'failed', why: refused });

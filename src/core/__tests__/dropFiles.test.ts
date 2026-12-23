@@ -1,7 +1,8 @@
 /**
  * Files dropped on the canvas (`dropFiles.ts`), on a fake engine: a file whose
- * add-on is on becomes its node at once; one whose add-on is not waits where it
- * was let go until the person says yes, or always; one nothing opens, one a
+ * add-on is on, or came with the app, becomes its node at once; one whose add-on
+ * works with another program waits where it was let go until the person says
+ * yes, or always; one nothing opens, one a
  * page cannot open and one refused say so on the spot and make nothing. A plugin
  * is installed by the desktop app, here one that answers as told.
  */
@@ -15,7 +16,8 @@ vi.mock('../coreSwitch', async (original) => ({ ...(await original<typeof import
 const toasts = vi.hoisted(() => ({ error: vi.fn() }));
 vi.mock('sonner', () => ({ toast: toasts }));
 
-import { useGraphStore } from '../../store/graphStore';
+import type { GraphNode } from '../../engine/types';
+import { getNodeDimensions, useGraphStore } from '../../store/graphStore';
 import { useCorePlugins } from '../corePlugins';
 import { useCoreRuntime } from '../coreRuntime';
 import type { CoreGraphBinding } from '../coreGraph';
@@ -43,7 +45,7 @@ function engine(answer: (line: string) => CoreAnswer = () => ok) {
         addon('pictures', false, '.png', 'picture.file.file'),
         addon('words', true, '.lrc', 'text.lyrics.lyrics'),
         addon('soundfonts', false, '.sf2', 'audio.soundfont.font'),
-        addon('clap', false, '.clap', 'plugin', { kinds: [], plugins: ['clap'] }),
+        addon('clap', false, '.clap', 'plugin', { desktop: true, kinds: [], plugins: ['clap'] }),
         addon('synths', false, '.none', 'audio.saw.none'),
         addon('effects', false, '.none', 'audio.lowpass.none'),
         addon('comfyui', false, '.json', 'workflow', { desktop: true, opens: [{ ending: '.json', into: 'workflow', like: 'comfyui-workflow' }, { ending: '.png', into: 'workflow', like: 'comfyui-picture' }] }),
@@ -70,6 +72,7 @@ function engine(answer: (line: string) => CoreAnswer = () => ok) {
             asked.push(line);
             const said = answer(line);
             if (said.ok && line.startsWith('addon add ')) addons.find((a) => a.id === line.slice(10))!.on = true;
+            if (said.ok && line.startsWith('addon remove ')) addons.find((a) => a.id === line.slice(13))!.on = false;
             if (line === 'addon always on') always = true;
             return line.startsWith('workflow add') && said === ok ? { ok: true, reasons: [], lines: [{ head: 'workflow', rest: 'comfy.flux' }] } : said;
         },
@@ -160,58 +163,83 @@ describe('a file of text', () => {
 });
 
 describe('a file whose add-on is not on', () => {
-    it('waits where it was let go; yes adds the add-on and makes one step of the files together', async () => {
+    it('brings what came with the app without a question, as one step of the files together', async () => {
         const { edits, asked } = engine();
         await dropFiles([file('a.sf2'), file('B.SF2')], AT, null);
-        expect(edits).toEqual([]);
-        expect(asks()).toMatchObject([{ state: 'asking', at: AT, needs: [{ id: 'soundfonts' }] }]);
-        await acceptAsk(asks()[0]!.id);
+        expect(asks()).toEqual([]);
         expect(asked).toEqual(['addon add soundfonts']);
         expect(edits).toHaveLength(1);
         expect(edits[0]!.lines.filter((line) => line.startsWith('node '))).toHaveLength(2);
+    });
+
+    it('waits where it was let go when that works with another program, until the person says yes', async () => {
+        const { edits, asked } = engine();
+        await dropFiles([flux()], AT, null);
+        expect(asked).toEqual([]);
+        expect(asks()).toMatchObject([{ state: 'asking', at: AT, needs: [{ id: 'comfyui' }] }]);
+        await acceptAsk(asks()[0]!.id);
+        expect(asked[0]).toBe('addon add comfyui');
+        expect(edits[0]!.lines[0]).toBe('node flux comfy.flux');
         expect(asks()).toEqual([]);
     });
 
     it('is let go of without a trace when the person says not now', async () => {
         const { edits, asked } = engine();
-        await dropFiles([file('a.sf2')], AT, null);
+        await dropFiles([flux()], AT, null);
         dismissAsk(asks()[0]!.id);
         await acceptAsk('ask-gone');
         expect([asks(), edits, asked]).toEqual([[], [], []]);
     });
 
-    it('after always, the next file brings what it needs by itself', async () => {
+    it('after always, the next one brings what it needs by itself', async () => {
         const { edits, asked } = engine();
-        await dropFiles([file('a.sf2')], AT, null);
+        await dropFiles([flux()], AT, null);
         await acceptAsk(asks()[0]!.id, true);
+        await useCoreRuntime.getState().binding!.session.request('addon remove comfyui');
         await dropFiles([flux()], AT, null);
         expect(asks()).toEqual([]);
-        expect(asked.filter((line) => line.startsWith('addon'))).toEqual(['addon add soundfonts', 'addon always on', 'addon add comfyui']);
-        expect(edits[1]!.lines[0]).toBe('node flux comfy.flux');
+        expect(asked.filter((line) => line.startsWith('addon'))).toEqual(['addon add comfyui', 'addon always on', 'addon remove comfyui', 'addon add comfyui']);
+        expect(edits).toHaveLength(2);
     });
 
     it('says so when always was not kept, and takes the file all the same', async () => {
         const { edits } = engine((line) => (line === 'addon always on' ? { ok: false, lines: [], reasons: ['the disk is full'] } : ok));
-        await dropFiles([file('a.sf2')], AT, null);
+        await dropFiles([flux()], AT, null);
         await acceptAsk(asks()[0]!.id, true);
         expect(toasts.error).toHaveBeenCalledWith('the disk is full');
         expect(edits).toHaveLength(1);
     });
 
-    it('leaves room for the nodes of the files that wait', async () => {
+    it('leaves room for the node of the file that waits', async () => {
         const { edits } = engine();
-        await dropFiles([file('a.sf2'), file('b.sf2'), wav()], AT, null);
-        expect(edits[0]!.lines).toContain('layout node sample place x=100 y=610');
+        await dropFiles([flux(), wav()], AT, null);
+        expect(edits[0]!.lines).toContain('layout node sample place x=100 y=330');
         await acceptAsk(asks()[0]!.id);
-        expect(edits[1]!.lines.filter((line) => line.startsWith('layout ')).map((line) => / y=(\d+)/.exec(line)![1])).toEqual(['50', '330']);
+        expect(edits[1]!.lines).toContain('layout node flux place x=100 y=50');
     });
 
     it('says why on the spot when the engine refuses the add-on, and makes nothing', async () => {
         const { edits } = engine((line) => (line.startsWith('addon add') ? { ok: false, lines: [], reasons: ['this computer is locked'] } : ok));
         await dropFiles([file('a.sf2')], AT, null);
+        expect(asks()).toMatchObject([{ state: 'failed', why: 'this computer is locked' }]);
+        dismissAsk(asks()[0]!.id);
+        await dropFiles([flux()], AT, null);
         await acceptAsk(asks()[0]!.id);
         expect(asks()).toMatchObject([{ state: 'failed', why: 'this computer is locked' }]);
         expect(edits).toEqual([]);
+    });
+});
+
+describe('a card that came in where a file is let go', () => {
+    afterEach(() => useGraphStore.setState({ nodes: new Map() }));
+
+    it('stays in sight: the new one stands beside or under it', async () => {
+        const { edits } = engine();
+        useGraphStore.setState({ nodes: new Map([['synth', { id: 'synth', type: 'core', category: 'instruments', position: { x: 90, y: 60 }, data: {}, ports: [], parentId: null, childIds: [] } as unknown as GraphNode]]) });
+        await dropFiles([wav()], AT, null);
+        const [, x, y] = / x=(\S+) y=(\S+)/.exec(edits[0]!.lines.find((line) => line.startsWith('layout node sample '))!)!.map(Number);
+        const { width, height } = getNodeDimensions(useGraphStore.getState().nodes.get('synth')!);
+        expect(x! >= 90 + width || y! >= 60 + height).toBe(true);
     });
 });
 
@@ -265,11 +293,11 @@ describe('a file that cannot be opened here', () => {
 
     it('in a page, points to the desktop app for a workflow, and takes a photo', async () => {
         web.on = true;
-        const { asked } = engine();
-        await dropFiles([file('boat.png'), flux()], AT, null);
-        // The photo asks for its add-on, as anywhere.
-        expect(asks().map((ask) => ask.state)).toEqual(['asking', 'desktop']);
-        expect(asked).toEqual([]);
+        const { edits, asked } = engine();
+        await dropFiles([made(), flux()], AT, null);
+        expect(asks()).toMatchObject([{ state: 'desktop', names: ['flux.json'] }]);
+        expect(asked).toEqual(['addon add pictures']);
+        expect(edits[0]!.lines[0]).toMatch(/^node \S+ picture\.file file=blob:/);
     });
 
     it('one that cannot be read is said by itself, and the others are made', async () => {
@@ -301,11 +329,9 @@ describe('a file that cannot be opened here', () => {
 describe('a patch', () => {
     const SAW = 'node osc audio.saw freq=110\nnode lp audio.lowpass\nnode out audio.out\nwire osc.audio -> lp.audio\nwire lp.audio -> out.audio\n';
 
-    it('asks once for all it needs, then stands wired beside what is there', async () => {
+    it('brings all it needs, then stands wired beside what is there', async () => {
         const { edits, asked } = engine();
         await dropFiles([file('wah.oj', SAW), file('wah.oj.layout', 'node osc place x=10 y=0\nnode lp place x=300 y=40\nnode out place x=600 y=0\n')], AT, null);
-        expect(asks()).toMatchObject([{ state: 'asking', names: ['wah.oj'], needs: [{ id: 'synths' }, { id: 'effects' }] }]);
-        await acceptAsk(asks()[0]!.id);
         expect(asked).toEqual(['addon add synths', 'addon add effects']);
         expect(edits.map(({ lines }) => lines)).toEqual([[
             'node osc audio.saw freq=110', 'layout node osc place x=100 y=50',
@@ -349,7 +375,7 @@ describe('a patch', () => {
     it('with a place in its layout that is no number still leaves the file beside it one', async () => {
         const { edits } = engine();
         await dropFiles([file('wah.oj', SAW), file('wah.oj.layout', 'node osc place x=10 y=oops\nnode out place x=600 y=0\n'), wav()], AT, null);
-        expect(edits[0]!.lines).toContain('layout node sample place x=100 y=330');
+        expect(edits[1]!.lines).toContain('layout node sample place x=100 y=330');
     });
 
     it('that is none, only named so, is a file nothing opens', async () => {

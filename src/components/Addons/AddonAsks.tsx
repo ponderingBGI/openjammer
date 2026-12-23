@@ -1,8 +1,8 @@
 /**
  * Dropped files that wait on the canvas for an add-on: the file's name, where
  * it was let go, still an outline, with Add and Always. Either makes it the
- * node it is about to become. Esc or a press on the canvas lets it go; a file
- * nothing opens shakes its head and falls away by itself. A plugin on its way
+ * node it is about to become. Enter is Add, Esc or a press on the canvas lets it
+ * go, and every other key still does what it does; a file nothing opens shakes its head and falls away by itself. A plugin on its way
  * fills up as it comes, and can be stopped.
  */
 
@@ -22,17 +22,19 @@ const LEAVES_AFTER_MS = 6000;
 const ending = (name: string) => /\.[^.]+$/.exec(name)?.[0].toLowerCase() ?? name;
 
 function Ask({ ask }: { ask: AddonAsk }) {
-    const first = useRef<HTMLButtonElement>(null);
     const root = useRef<HTMLDivElement>(null);
     const waits = ask.state === 'asking' || ask.state === 'adding';
     const leaves = !waits;
 
-    useEffect(() => first.current?.focus({ preventScroll: true }), []);
+    const asks = waits && ask.needs.length > 0;
+    useEffect(() => {
+        if (asks) root.current?.focus({ preventScroll: true });
+    }, [asks]);
     useEffect(() => {
         if (!leaves) return undefined;
         let timer: ReturnType<typeof setTimeout>;
         const look = () => {
-            timer = setTimeout(() => (root.current?.matches(':hover, :focus-within') ? look() : dismissAsk(ask.id)), LEAVES_AFTER_MS);
+            timer = setTimeout(() => (root.current?.matches(':hover, :has(:focus)') ? look() : dismissAsk(ask.id)), LEAVES_AFTER_MS);
         };
         look();
         return () => clearTimeout(timer);
@@ -53,6 +55,7 @@ function Ask({ ask }: { ask: AddonAsk }) {
             ref={root}
             className="addon-ask"
             data-state={ask.state}
+            tabIndex={-1}
             role="group"
             aria-label={ask.state === 'asking' ? `${name}: add ${ask.needs.map((addon) => addon.title).join(', ')}?` : says}
             data-filling={ask.done !== undefined || undefined}
@@ -61,14 +64,16 @@ function Ask({ ask }: { ask: AddonAsk }) {
             aria-live="polite"
             onMouseDown={(event) => event.stopPropagation()}
             onKeyDown={(event) => {
-                // Enter and Space press what has the focus; no canvas shortcut hears them (nor do the notes: `coreKeys.ts`).
-                if (['Enter', ' ', 'Escape'].includes(event.key)) event.stopPropagation();
+                // Enter and Space press the button that has the focus, and no canvas shortcut hears them (nor do the notes: `coreKeys.ts`).
+                const onButton = event.target !== event.currentTarget;
+                if (event.key === 'Enter' || event.key === 'Escape' || (event.key === ' ' && onButton)) event.stopPropagation();
+                if (event.key === 'Enter' && !onButton && ask.state === 'asking') void acceptAsk(ask.id);
                 if (event.key === 'Escape') (ask.stop ?? (() => dismissAsk(ask.id)))();
             }}
         >
             <span className="addon-ask__name">{says}</span>
-            {waits && ask.needs.length > 0 && <>
-                <Button ref={first} variant="primary" loading={ask.state === 'adding'} onClick={() => void acceptAsk(ask.id)}>Add</Button>
+            {asks && <>
+                <Button variant="primary" loading={ask.state === 'adding'} onClick={() => void acceptAsk(ask.id)}>Add</Button>
                 <Button variant="ghost" disabled={ask.state === 'adding'} hint={HINTS.addonAlways} onClick={() => void acceptAsk(ask.id, true)}>Always</Button>
             </>}
             {ask.stop && <IconButton label={`Stop fetching ${name}`} onClick={ask.stop}><IconClose /></IconButton>}

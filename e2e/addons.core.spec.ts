@@ -5,9 +5,8 @@ import { midiBytes, track } from '../src/song/__tests__/midiBytes';
 import { activateCore, loudness, needsPageCore } from './journeys/coreSupport';
 
 /**
- * Add-ons in a page: a dropped file waits as an outline until its add-on is
- * added, "Always" stops the asking, and the timeline goes and comes back with
- * its key. The engine's side is `core/oj/tests/addons.rs`.
+ * Add-ons in a page: a dropped file brings its add-on, and the timeline goes and
+ * comes back with its key. The engine's side is `core/oj/tests/addons.rs`.
  */
 needsPageCore();
 
@@ -39,32 +38,28 @@ async function dropAll(page: Page, files: Record<string, string>, at: { x: numbe
     }, { files, at, on });
 }
 
-test('a dropped file asks for its add-on once, and never again after Always', async ({ page }) => {
+test('a dropped file brings its add-on without a question, and never lands on a card', async ({ page }) => {
     await activateCore(page);
-    const ask = page.locator('.addon-ask');
     const before = await nodes(page);
-    await drop(page, 'piano.sf2', { x: 420, y: 200 });
-    await expect(ask).toContainText('piano.sf2');
-    await page.keyboard.press('Escape');
-    await expect(ask).toHaveCount(0);
-    await expect.poll(() => nodes(page)).toBe(before);
-
-    await drop(page, 'piano.sf2', { x: 420, y: 200 });
-    await ask.getByRole('button', { name: 'Always' }).click();
-    await expect(ask).toHaveCount(0);
-    await expect.poll(() => nodes(page)).toBe(before + 1);
     await tell(page, 'addon remove soundfonts');
-    await drop(page, 'piano.sf2', { x: 760, y: 200 });
+    await drop(page, 'piano.sf2', { x: 420, y: 200 });
+    await expect.poll(() => nodes(page)).toBe(before + 1);
+    await drop(page, 'piano.sf2', { x: 440, y: 220 });
     await expect.poll(() => nodes(page)).toBe(before + 2);
-    await expect(ask).toHaveCount(0);
+    await expect(page.locator('.addon-ask')).toHaveCount(0);
+    const pianos = page.locator('[data-canvas-node-root^="soundfont"] .oj-node');
+    await expect(pianos).toHaveCount(2);
+    await expect.poll(async () => {
+        const [a, b] = [(await pianos.nth(0).boundingBox())!, (await pianos.nth(1).boundingBox())!];
+        return a.x + a.width <= b.x || b.x + b.width <= a.x || a.y + a.height <= b.y || b.y + b.height <= a.y;
+    }).toBe(true);
 });
 
-test('a dropped patch asks once for all it needs and lands wired, and one undo takes it back', async ({ page }) => {
+test('a dropped patch brings all it needs and lands wired, and one undo takes it back', async ({ page }) => {
     await activateCore(page);
     const ask = page.locator('.addon-ask');
     const before = await nodes(page);
     await drop(page, 'wobble.oj', { x: 300, y: 120 }, readFileSync('core/examples/wobble.oj').toString('base64'));
-    await ask.getByRole('button', { name: 'Add', exact: true }).click();
     await expect(ask).toHaveCount(0);
     await expect.poll(() => nodes(page)).toBe(before + 5);
     const cutoff = () => page.evaluate(() => {
@@ -159,11 +154,10 @@ test('a MIDI file goes into the song: onto the instrument it is let go on, else 
     await expect(page.locator('.addon-ask')).toHaveCount(0);
     expect(await page.evaluate(() => [...window.__ojCore!.session.patch.nodes.values()].filter(({ kind }) => kind === 'audio.voice').length)).toBe(0);
 
-    // Two parts bring an instrument each; without the timeline it is asked for first.
+    // Two parts bring an instrument each; without the timeline they bring it.
     await tell(page, 'addon remove timeline');
     await expect(page.locator('.oj-dock-edge')).toHaveCount(0);
     await drop(page, 'song.mid', { x: 420, y: 60 }, midi(bass, drums));
-    await page.locator('.addon-ask').getByRole('button', { name: 'Add' }).click();
     await expect(clips).toHaveCount(3);
     await expect(page.locator('.addon-ask')).toHaveCount(0);
     await expect.poll(() => nodes(page)).toBeGreaterThan(before + 1);
@@ -184,7 +178,6 @@ test('a WebP is a picture like any other, and one the browser cannot read says s
         return canvas.toDataURL('image/webp').split(',')[1]!;
     });
     await drop(page, 'poster.webp', { x: 420, y: 200 }, webp);
-    await page.locator('.addon-ask').getByRole('button', { name: 'Always' }).click();
     // The engine read it: its card shows a picture of that shape.
     await expect(page.locator('.core-photo-card canvas')).toBeVisible();
     await expect(page.locator('.core-photo-card__frame')).toHaveAttribute('style', /1\.6/);
@@ -203,10 +196,7 @@ test('short sounds dropped together are pads to hit, and the keyboard goes on pl
     await activateCore(page);
     await page.evaluate(async () => { await window.__ojCore!.session.edit(['node hands keys.in', 'node tune audio.poly', 'wire hands.notes -> tune.notes', 'node out audio.out', 'wire tune.audio -> out.audio']); });
     await dropAll(page, { 'hat.wav': hit(0.15, 6000, 0.9), 'snare.wav': hit(0.35, 190, 0.6), 'kick.wav': hit(0.6, 55, 0.02), 'clap.wav': hit(0.3, 900, 0.8), 'bell.wav': hit(3, 880, 0) }, { x: 800, y: 160 });
-    const ask = page.locator('.addon-ask');
     const pads = page.locator('[data-pad]');
-    await expect(ask.or(pads.first()).first()).toBeVisible();
-    if (await ask.count()) await ask.getByRole('button', { name: 'Always' }).click();
     await expect(pads).toHaveCount(5);
     expect(await pads.evaluateAll((all) => all.map((pad) => pad.getAttribute('aria-label')))).toEqual(['kick', 'snare', 'clap', 'hat', 'bell']);
     expect(await page.evaluate(() => [...window.__ojCore!.session.patch.wires.keys()].filter((to) => to.startsWith('sampler')))).toEqual([]);
