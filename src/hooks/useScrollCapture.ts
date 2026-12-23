@@ -27,6 +27,8 @@ export interface ScrollData {
     /** Wheel position in viewport client coordinates. */
     clientX: number;
     clientY: number;
+    /** What lies under it. */
+    target: EventTarget | null;
     /** Raw horizontal delta (negative = left, positive = right) */
     deltaX: number;
     /** Raw vertical delta (negative = up, positive = down for mouse wheel) */
@@ -200,6 +202,7 @@ export function useScrollCapture<T extends HTMLElement = HTMLElement>(
             const scrollData: ScrollData = {
                 clientX: e.clientX,
                 clientY: e.clientY,
+                target: e.target,
                 deltaX: e.deltaX,
                 deltaY: e.deltaY,
                 scrollingUp,

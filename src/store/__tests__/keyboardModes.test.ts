@@ -29,7 +29,7 @@ function reset() {
         version: 0,
     });
     useHistoryStore.getState().clear();
-    useCanvasNavigationStore.setState({ currentViewNodeId: null, rootViewState: null, viewStates: new Map() });
+    useCanvasNavigationStore.setState({ currentViewNodeId: null, views: new Map() });
 }
 
 const modeOf = (id: string) => keyboardModeOf(useGraphStore.getState().nodes.get(id));
