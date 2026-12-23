@@ -165,6 +165,21 @@ test('the keys and the synth of a new project play on as a group, from outside a
     await expect.poll(() => loudness(page), { timeout: 10_000 }).toBeGreaterThan(0.01);
     await page.keyboard.up('KeyZ');
 
+    // With another keyboard beside the group, the chosen group's note goes on through the way in, where its own plays.
+    const session = (line: string) => page.evaluate((said) => (window as unknown as { __ojCore: { session: { request(line: string): Promise<unknown> } } }).__ojCore.session.request(said), line);
+    await session('node other keys.in');
+    await expect(node(page, 'other')).toBeVisible();
+    await header(page, 'group').click();
+    await page.keyboard.down('KeyZ');
+    await page.keyboard.press('e');
+    await expect(c3).toHaveAttribute('aria-pressed', 'true');
+    expect(await loudness(page)).toBeGreaterThan(0.01);
+    await page.keyboard.up('KeyZ');
+    await page.keyboard.press('q');
+    await expect(node(page, 'out')).toBeVisible();
+    await session('del other');
+    await expect(node(page, 'other')).toHaveCount(0);
+
     // So it does after a reload, before anyone has looked inside.
     await saved(page);
     await page.reload();

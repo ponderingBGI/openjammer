@@ -90,7 +90,7 @@ export function capOf(code: string): string {
 /** The letter a physical key shows, for the hint on a piano key: one that is no way in or out now ({@link doorsNow}). */
 export function labelForKey(key: number, octave: number, doors: readonly KeyCombo[] = []): string | undefined {
     const at = key - 12 * octave;
-    return [UPPER[at - 60], LOWER[at - 48]].flatMap((code) => (code ? [capOf(code)] : [])).find((cap) => !doors.some((door) => door.key.toUpperCase() === cap));
+    return [UPPER[at - 60], LOWER[at - 48]].flatMap((code) => (code ? [capOf(code)] : [])).find((cap) => !doors.some((door) => door.key.toUpperCase() === cap && !door.ctrl && !door.meta && !door.shift && !door.alt));
 }
 
 export interface CoreKeysState {
@@ -265,9 +265,9 @@ function toolsInHand(): boolean {
 /**
  * The node the keys of the computer play now: `Play`'s, the mode's, or in mode
  * 1 the `keys.in` chosen alone, by itself or as the one in the group chosen.
- * Else the patch's one `keys.in` plays: the first key pressed in a new patch is
- * a note, and neither a hand on another card, nor grouping it, nor going inside
- * silences it. With none meant, the one in the group on view (`viewed`) plays.
+ * Else the one in the group on view (`viewed`) plays, and else the patch's one
+ * `keys.in`: the first key pressed in a new patch is a note, and neither a hand
+ * on another card, nor grouping it, nor going inside silences it.
  * In mode 1 the letters are the timeline's tools while something in it is
  * chosen to use them on: a hand that only puts the playhead somewhere goes on
  * playing, and so does a recording.
@@ -285,7 +285,7 @@ export function playedNode(selected: ReadonlySet<string>, kindOf: (id: string) =
     const within = (group: string | null) => (group === null ? null : only(inside.filter((id) => id.startsWith(`${group}/`))));
     const chosen = only([...selected]);
     if (chosen && kindOf(chosen) === 'keys.in') return chosen;
-    const node = within(chosen) ?? only([...modes.keys()]) ?? (modes.size ? null : only(inside)) ?? within(viewed);
+    const node = within(chosen) ?? within(viewed) ?? only([...modes.keys()]) ?? (modes.size ? null : only(inside));
     return node && kindOf(node) === 'keys.in' ? node : null;
 }
 
@@ -405,6 +405,11 @@ export function installCoreKeys(
             event.preventDefault();
             event.stopImmediatePropagation();
         };
+        // A key that began as a note stays one until it is let go, whatever it has come to mean since.
+        if (event.repeat && held.has(event.code)) {
+            take();
+            return;
+        }
         const number = /^Digit([1-9])$/.exec(event.code);
         // Shift and a number: that mode at once, even with the hands on the notes.
         if (number && event.shiftKey) {
@@ -488,7 +493,8 @@ export function installCoreKeys(
         if (!same(useCoreKeys.getState().doors, open)) useCoreKeys.setState({ doors: open });
         if (now === last) return;
         last = now;
-        letGo();
+        // The notes only: a key still down began as one, so its repeats must not reach the canvas.
+        releaseAll();
         useCoreKeys.setState({ played: now });
     };
     const offHands = useUiViewStore.subscribe((state, before) => { if (state.surface !== before.surface) follow(); });
@@ -496,6 +502,7 @@ export function installCoreKeys(
     const offTake = useArrangementStore.subscribe((state, before) => { if (state.isRecording !== before.isRecording) follow(); });
     const offChoice = onChoiceChange(follow);
     const offPlaying = useCoreKeys.subscribe(follow);
+    const offBindings = useKeybindingsStore.subscribe(follow);
     // A number pressed when no node is played reaches the app's `mode.<n>` binding.
     const offMode = useAudioStore.subscribe((state, before) => {
         if (state.currentMode === before.currentMode) return;
@@ -509,6 +516,7 @@ export function installCoreKeys(
         offPicked();
         offTake();
         offPlaying();
+        offBindings();
         offMode();
         for (const node of [...passing.keys()]) void toggleWebMidi(node);
         window.removeEventListener('keydown', down, true);
