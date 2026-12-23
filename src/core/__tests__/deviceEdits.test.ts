@@ -42,6 +42,14 @@ describe('a device that is plugged in', () => {
         expect(arrive(model([...START, 'wire keys.bend -> synth.bend'], PLACES), [], null)!.lines.slice(2)).toEqual(bends.slice(1));
     });
 
+    it.each([['audio.voice', 'pedal'], ['audio.sampler', 'pedal'], ['audio.soundfont', 'pedal'], ['audio.string', 'pedal'], ['audio.poly', 'sustain'], ['audio.pluck', null]])('sends its pedal to what holds notes on %s, never to the level of an envelope', (kind, input) => {
+        const pedals = (lines: string[]) => lines.filter((line) => /^wire \S+\.sustain /.test(line)).map((line) => line.replace(/.*\./, ''));
+        const seat = START.map((line) => line.replace('audio.poly', kind));
+        expect(pedals(arrive(model(seat, PLACES))!.lines)).toEqual(input ? [input] : []);
+        const beside = [...START, `node lead ${kind}`, 'node m midi.in name="Other"'];
+        expect(pedals(arrive(model(beside, PLACES))!.lines)).toEqual(input ? [input] : []);
+    });
+
     it('is moved left when it is wider than the keys it takes over from', () => {
         const wide = { ...FACE, controls: [...controls.slice(0, 3), ['keys', '', 'keys21-108'] as Control] };
         expect(arrive(model(START, PLACES), [], wide)!.lines[0]).toMatch(/^layout set keys\.x -\d+$/);

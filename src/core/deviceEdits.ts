@@ -7,7 +7,6 @@
 import { entryFor, isMappedOutput, joined, outputsOf, readMap, writeMap } from '../midi/controls';
 import { controlName, nameMatches, type Control } from '../midi/devices';
 import { drawnSize, type Face } from '../midi/learn';
-import { matchBundle } from './cables';
 import { faceForKind } from './faces';
 import { ROW_OUTPUTS } from './keysModes';
 import { folded, panelDraws } from './liveFaces';
@@ -117,11 +116,20 @@ export function joinLines(model: CoreModel, id: string, controls: readonly Contr
 /** What a node plays: the nodes its notes go to. */
 const playedFrom = (model: CoreModel, id: string) => [...new Set([...model.patch.wires].filter(([to, from]) => from === `${id}.notes` && splitRef(to)[1] === 'notes').map(([to]) => splitRef(to)[0]))];
 
+/**
+ * The input a pedal holds notes with: `pedal`, or a `sustain` that rests at 0.
+ * Any other `sustain` is the level of an envelope, and a pedal that is up
+ * would silence every held note there.
+ */
+const pedalOf = (kind: Kind | undefined) => (kind?.in.find((port) => port.name === 'pedal') ?? kind?.in.find((port) => port.name === 'sustain' && !port.default))?.name;
+
 /** Wires from a device's pitch wheel and pedal to what it plays, where nothing else is wired. */
-function bendLines(model: CoreModel, id: string): string[] {
-    return playedFrom(model, id).flatMap((target) => ['bend', 'sustain']
-        .filter((name) => !model.patch.wires.has(`${target}.${name}`) && model.kinds.get(model.patch.nodes.get(target)?.kind ?? '')?.in.some((port) => port.name === name))
-        .map((name) => `wire ${id}.${name} -> ${target}.${name}`));
+function bendLines(model: CoreModel, id: string, targets = playedFrom(model, id)): string[] {
+    return targets.flatMap((target) => {
+        const kind = model.kinds.get(model.patch.nodes.get(target)?.kind ?? '');
+        const ways = [['bend', kind?.in.find((port) => port.name === 'bend')?.name], ['sustain', pedalOf(kind)]];
+        return ways.filter(([, input]) => input && !model.patch.wires.has(`${target}.${input}`)).map(([output, input]) => `wire ${id}.${output} -> ${target}.${input}`);
+    });
 }
 
 /** The dials of the one instrument a device plays, taken by the controls it is known to have that turn nothing yet. */
@@ -184,11 +192,8 @@ export function arriveLines(model: CoreModel, overlay: CoreOverlay, name: string
     const instruments = nodes.filter(([id, node]) => played(model.kinds.get(node.kind)) && !model.patch.wires.has(`${id}.notes`)).map(([id]) => id);
     const target = instruments.find((id) => chosen.has(id)) ?? instruments[0] ?? null;
     const { id, lines } = addNodeLines(model, MIDI, placeBeside(model, overlay, own, target), new Map(), reserved, new Map([['name', name]]));
-    const [from, to] = [model.kinds.get(MIDI), model.kinds.get(model.patch.nodes.get(target ?? '')?.kind ?? '')];
     // The others keep the places they are seen at.
     const places = moveLines(model, overlay, new Map());
-    if (!target || !from || !to) return { node: id, lines: [...places, ...lines] };
-    const pairs = matchBundle(from.out.filter((port) => ['notes', 'bend', 'sustain'].includes(port.name)), to.in, (input) => !model.patch.wires.has(`${target}.${input}`))
-        .filter(([output, input]) => output === input);
-    return { node: id, lines: [...places, ...lines, ...pairs.map(([output, input]) => `wire ${id}.${output} -> ${target}.${input}`), ...dialLines(model, id, new Map(), has, target)] };
+    if (!target) return { node: id, lines: [...places, ...lines] };
+    return { node: id, lines: [...places, ...lines, `wire ${id}.notes -> ${target}.notes`, ...bendLines(model, id, [target]), ...dialLines(model, id, new Map(), has, target)] };
 }
