@@ -64,6 +64,7 @@
 //! device: the engine runs ahead of it by the latency asked for. Without
 //! one, it keeps time with the computer's clock and its sound is let go.
 
+use crate::card_watch::{Losses, Watch};
 use crate::group::{layout_after, same_nodes, same_ports, InputAt};
 use crate::hold::Hold;
 use crate::kinds::{self, Library};
@@ -1115,6 +1116,12 @@ struct Service {
     /// What could not be opened as asked when the service started and gave
     /// way to the default (`--or-default`): said to each client that comes.
     gave_way: Vec<String>,
+    /// How often the card went away while the patch played on it.
+    losses: Losses,
+    /// Whether the sound itself says that its card is away.
+    card_away: bool,
+    /// Hears of a card that goes away behind PipeWire.
+    watch: Option<Watch>,
     /// No sound card was there since the start.
     nowhere: bool,
     /// The input asked for when no sound card was there: it is opened once
@@ -1468,6 +1475,9 @@ pub fn serve(
     // computer's time, as a file or the null input does.
     let steady = nowhere
         || (options.sound.as_ref()).is_none_or(|s| s.device.as_deref() == Some(crate::sound::NULL));
+    let card =
+        (options.sound.as_ref()).is_some_and(|s| s.device.as_deref() != Some(crate::sound::NULL));
+    let watch = card.then(Watch::start);
     if let Some(input) = &mut input {
         input.one_clock(steady).map_err(|e| vec![e])?;
     }
@@ -1670,6 +1680,9 @@ pub fn serve(
         unsaid: Vec::new(),
         back,
         gave_way,
+        losses: Losses::default(),
+        card_away: false,
+        watch,
         nowhere,
         late_input,
         chosen: None,
@@ -3765,7 +3778,8 @@ impl Service {
             }
             let (said, sides) = self.stage.sides.news();
             news.extend(said);
-            if output || input || sides {
+            let losses = self.follow_losses();
+            if output || input || sides || losses {
                 news.push("audio changed".to_string());
             }
             for line in news {
@@ -5684,7 +5698,7 @@ impl Service {
             .count();
         let (said, sounding) = match &self.stage.sound {
             Some(sound) => (
-                sound.describe(),
+                format!("{} {}", sound.describe(), self.losses.describe()),
                 sound.sounding() || self.stage.sides.sounding(),
             ),
             None => ("audio off".to_string(), false),
@@ -6064,6 +6078,35 @@ impl Service {
         if started.is_err() {
             self.chosen = None;
         }
+    }
+
+    /// Count a card that went away and is back, as the sound itself or
+    /// PipeWire says. True when one did.
+    fn follow_losses(&mut self) -> bool {
+        // A card opened by its name is taken from PipeWire, which then has
+        // it no more though it plays: only the sound itself knows.
+        let sound = self.stage.sound.as_ref();
+        let named = sound
+            .and_then(|sound| sound.settings().device.as_deref())
+            .is_some_and(|device| device != "default");
+        let heard = self
+            .watch
+            .as_mut()
+            .is_some_and(|watch| watch.tell(&mut self.losses, !named));
+        let lost = sound.and_then(Sound::lost);
+        if named && lost.is_none() {
+            // One chosen while the default was away.
+            self.losses.back();
+        }
+        if lost.is_some() == self.card_away {
+            return heard;
+        }
+        self.card_away = lost.is_some();
+        match lost {
+            Some(card) => self.losses.lost(card),
+            None => self.losses.back(),
+        }
+        true
     }
 
     /// The device chosen for this service is there: play on it. When it
