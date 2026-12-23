@@ -34,8 +34,9 @@ export function ExportHost() {
         setOpen(true);
     }, []);
     const withSong = useCallback((run: (song: Arrangement) => void) => {
-        if (arrangement) run(arrangement);
-        else toast('There isn’t a song on the page yet.');
+        if (arrangement?.tracks.some((track) => track.clips.length)) run(arrangement);
+        // A set that plays by itself has no end to export up to: a Recorder takes it as it is played.
+        else toast('The timeline is empty', { id: 'export', description: 'Play, then press Enter to keep it. Or add a Recorder and record the set.' });
     }, [arrangement]);
     const now = useCallback(() => withSong((song) => void exportNow(song, openDialog)), [withSong, openDialog]);
     useBindingSet(useMemo(() => ({

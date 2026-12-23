@@ -527,6 +527,10 @@
     object-fit: cover;
 }
 
+.core-picture-slot[data-port-aimed] {
+    box-shadow: 0 0 0 2px var(--accent-primary);
+}
+
 /* The free slot: a plus, quiet until it is pointed at or a photo is over the card. */
 .core-picture-slot--free {
     display: inline-flex;

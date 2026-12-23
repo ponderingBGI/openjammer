@@ -1,0 +1,38 @@
+# A beat to play over. Two sequencers hit one drum kit, a third holds the root
+# of each chord for two beats, and the arp plays it up and down an octave, in
+# eighths. The keyboard is yours: press 2, or play a MIDI keyboard.
+# A minor, F, C, G: the white keys all fit.
+# It waits for Play. To render it, set transport.autoplay to 1 first.
+
+node transport ctl.transport autoplay=0 bpm=108
+
+node beat  note.steps beats=0.5 s1=36 s2=-1 s3=38 s4=-1 s5=36 s6=36 s7=38 s8=-1 velocity=0.9
+node hats  note.steps beats=0.25 s1=42 s2=-1 s3=42 s4=-1 s5=42 s6=42 s7=46 s8=-1 velocity=0.4
+node drums note.mix
+node kit   audio.drums level=0.55
+wire beat.notes  -> drums.a
+wire hats.notes  -> drums.b
+wire drums.notes -> kit.notes
+
+node roots note.steps beats=2 s1=33 s2=33 s3=29 s4=29 s5=36 s6=36 s7=31 s8=35
+node arp   note.arp   beats=0.5 octaves=2 gate=0.6
+node bass  audio.voice family=7 level=0.42
+wire roots.notes -> arp.notes
+wire arp.notes   -> bass.notes
+
+node keys  keys.in
+node synth audio.poly release=0.4
+node echo  audio.delay time=0.4167 feedback=0.35 mix=0.25
+wire keys.notes   -> synth.notes
+wire keys.bend    -> synth.bend
+wire keys.sustain -> synth.sustain
+wire synth.audio  -> echo.audio
+
+node band audio.mix
+node all  audio.mix
+node out  audio.out
+wire kit.audio  -> band.a
+wire bass.audio -> band.b
+wire band.audio -> all.a
+wire echo.audio -> all.b
+wire all.audio  -> out.audio

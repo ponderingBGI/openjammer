@@ -20,6 +20,7 @@ const HIDDEN: Readonly<Record<string, readonly string[]>> = {
     'audio.voice': ['family'],
     // Record and Stop fire start and stop; the gate is there to be wired.
     'audio.recorder': ['start', 'stop', 'gate'],
+    'audio.in': ['mute'],
     // It follows the song with no wire.
     'note.steps': STEPS_CLOCK,
     // A Photo's file is dropped, pasted or chosen on its picture.

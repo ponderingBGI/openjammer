@@ -1,8 +1,8 @@
 /* SpeakerNode — the master-output faceplate.
  *
  * The handoff's "Output" card, rebuilt on the shared parts: a LEVEL Knob beside
- * a tall Meter with one exact dB number under it, then the route (DeviceSelect
- * + mute) under a hairline. Nothing here paints a control by hand — the dial,
+ * a tall Meter with one exact dB number under it and Mute between them, then the
+ * route (DeviceSelect) under a hairline. Nothing here paints a control by hand — the dial,
  * the meter, the picker and the chip are oj-ui; this file only decides the
  * geometry of the face.
  *
@@ -60,20 +60,6 @@
 .speaker-route__row .oj-device-select {
     flex: 1;
     min-width: 0;
-}
-
-/* Mute keeps the picker's height so the row reads as one control strip. The
-   pressed state is the danger tint — a muted speaker is a state you must be
-   able to spot from across a stage. */
-.speaker-mute.oj-icon-btn {
-    flex: none;
-    width: 38px;
-    height: 38px;
-}
-
-.speaker-mute.oj-icon-btn[aria-pressed='true'] {
-    background: color-mix(in oklab, var(--accent-danger) 12%, var(--bg-tertiary));
-    color: var(--danger-ink);
 }
 
 /* On the core: the engine's own outputs, with the reason under the picker when one is refused. */

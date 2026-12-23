@@ -44,6 +44,8 @@
 //!   lines of at most [`crate::blobs::PIECE`] bytes each. The same lines,
 //!   said to the engine, give it the bytes of a blob it lacks: each is
 //!   checked, and the whole against its hash.
+//!   `fetch <hash> kept` gives a file beside the patch that it does not name
+//!   too: a sound of the library, for the page to play it to the person.
 //! - `group <kind> <node> <member> ...` makes the members into a kind made
 //!   of a patch, kept beside the patch, with the node `node` of it in their
 //!   place; `ungroup <node>` takes such a node apart; `inside <kind> ...`
@@ -5513,8 +5515,10 @@ impl Service {
 
     /// The bytes of a blob the patch names, of a render this engine made or
     /// of a result of the patch, as `blob` lines. A file beside the patch that it does not name
-    /// is listed by `blobs` but not given: a page sees the bytes of what the
-    /// patch uses, and no more.
+    /// is listed by `blobs` and given only to a client that asks for it as
+    /// `kept`: the page's library, to hear it. A link to another computer asks
+    /// without that word, so nobody there gets what the patch does not use.
+    /// The shared folder's other files are never given.
     ///
     /// Only what is cheap is done here; the bytes are read, checked against
     /// their hash and written out as base64 on the fetching thread, since a
@@ -5522,7 +5526,7 @@ impl Service {
     /// going meanwhile. The answer is said when it is made, after the
     /// answers the client asked for before it, and what is said to the
     /// client meanwhile waits behind it.
-    fn fetch(&mut self, client: u64, hex: &str) -> Result<(), Vec<String>> {
+    fn fetch(&mut self, client: u64, hex: &str, kept: bool) -> Result<(), Vec<String>> {
         let hash = crate::hash::parse_hex(hex)
             .ok_or_else(|| vec![format!("'{hex}' is not a hash: 64 small hex digits")])?;
         // What the running program names counts too: a node inside a kind
@@ -5530,7 +5534,8 @@ impl Service {
         let named = crate::blobs::named(&self.patch).contains_key(&hash)
             || self.stage.player.engine().stored().contains_key(&hash);
         let render = self.rendered.contains(&hash);
-        if !named && !render && self.history.names(&hash) {
+        let kept = kept && self.store.own.join(hex).is_file();
+        if !named && !render && !kept && self.history.names(&hash) {
             let dir = crate::history::dir(&self.path);
             let cost = std::fs::metadata(dir.join(hex)).map_or(0, |m| m.len() as usize);
             if cost > FETCH_BYTES {
@@ -5541,7 +5546,7 @@ impl Service {
             let bytes = Fetched::Result(dir);
             return self.wait_for_bytes(client, hex, hash, bytes, cost, Asked::Bytes);
         }
-        if !named && !render {
+        if !named && !render && !kept {
             return Err(vec![format!("the patch names no blob {hex}")]);
         }
         if render {
@@ -6661,7 +6666,11 @@ impl Service {
                 self.scan(Some(file.to_string()))
             }
             // Answered from the fetching thread, in its turn.
-            ["fetch", hash] => match self.fetch(client, hash) {
+            ["fetch", hash] => match self.fetch(client, hash, false) {
+                Ok(()) => return,
+                Err(why) => Err(why),
+            },
+            ["fetch", hash, "kept"] => match self.fetch(client, hash, true) {
                 Ok(()) => return,
                 Err(why) => Err(why),
             },
