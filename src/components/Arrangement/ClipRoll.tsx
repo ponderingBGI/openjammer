@@ -86,7 +86,8 @@ export function ClipRoll({ clip, left, height, until, pxPerTick, selected, name,
         });
     };
     const key = (event: KeyboardEvent) => {
-        const by = event.key === 'ArrowRight' || event.key === 'Enter' || event.key === ' ' ? 1 : event.key === 'ArrowLeft' ? -1 : 0;
+        // Not Space: that plays, also with the hand still on the roll.
+        const by = event.key === 'ArrowRight' || event.key === 'Enter' ? 1 : event.key === 'ArrowLeft' ? -1 : 0;
         if (!by) return;
         event.preventDefault();
         event.stopPropagation();

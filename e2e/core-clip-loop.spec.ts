@@ -94,7 +94,8 @@ test('a later round is heard, and one note in it is the note in every round', as
 test('what is played over a loop joins its round', async ({ page }) => {
     const { width } = (await clip(page).boundingBox())!;
     await pull(page, width * 3);
-    await page.locator('.oj-transport__play').click();
+    // With the hand still on the roll, Space plays.
+    await page.keyboard.press('Space');
     await page.waitForTimeout(2_500);
     await page.keyboard.down('b');
     await page.waitForTimeout(200);
