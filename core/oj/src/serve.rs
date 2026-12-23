@@ -2471,7 +2471,9 @@ impl Service {
         for edit in self.player.sandbox.plugins.take_edits() {
             let (param, value, held) = match edit.what {
                 Edited::Owed => {
-                    self.unkept.owed(&edit.node, now);
+                    if let Some(instance) = self.player.sandbox.plugins.instance(&edit.node) {
+                        self.unkept.owed(&edit.node, instance, now);
+                    }
                     continue;
                 }
                 Edited::State => {
@@ -2479,7 +2481,9 @@ impl Service {
                     continue;
                 }
                 Edited::Opened => {
-                    self.unkept.opened(&edit.node);
+                    if let Some(instance) = self.player.sandbox.plugins.instance(&edit.node) {
+                        self.unkept.opened(&edit.node, instance);
+                    }
                     self.editor_said(&edit.node, true, Ok(()));
                     continue;
                 }
@@ -2790,6 +2794,14 @@ impl Service {
             .follow(|node| Some((plugins.instance(node)?, plugins.given_at(node))));
         for node in self.unkept.due(Instant::now()) {
             let given = self.given(&node);
+            // What it had before, or its default, is not to take the place
+            // of what the patch names.
+            let named = given.named.and_then(|hash| self.store.held(&hash));
+            let coming = (given.named).is_some_and(|hash| self.stocking.contains(&hash));
+            if coming || !(self.player.sandbox.plugins).settled(&node, named.as_ref()) {
+                self.unkept.holds_nothing(&node);
+                continue;
+            }
             // One that cannot be asked has ended, which is said on its own.
             if let Ok(instance) = self.player.sandbox.plugins.ask_state(&node) {
                 self.unkept.asked(&node, instance, given);
