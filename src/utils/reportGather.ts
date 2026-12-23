@@ -20,7 +20,7 @@ import type { Kind } from '../core/protocol';
 import { useAudioStore } from '../store/audioStore';
 import { useGraphStore } from '../store/graphStore';
 import type { LogEntry } from '../store/logStore';
-import { useMIDIStore } from '../store/midiStore';
+import { useDevices } from '../midi/deviceStore';
 import { useUpdatePreferences } from '../store/updatePreferencesStore';
 import { gatherDiagnostics } from './diagnostics';
 import { hasKnownHome, setKnownHome } from './redact';
@@ -334,7 +334,7 @@ export function gatherReportFacts(input: GatherInput): ReportFacts {
             roundTripMs: m.estimatedRoundTrip,
             bufferFrames: m.bufferFrames,
         };
-        facts.browserMidi = [...useMIDIStore.getState().inputs.values()].filter((d) => d.state === 'connected').map((d) => d.name);
+        facts.browserMidi = [...useDevices.getState().here];
     }
     return facts;
 }

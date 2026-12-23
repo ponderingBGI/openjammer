@@ -80,6 +80,11 @@ export class CoreValueHub {
         return this.session.values.get(ref);
     }
 
+    /** Whether something listens to an output now, so that {@link get} is what it holds. */
+    listening(ref: string): boolean {
+        return this.listeners.has(ref);
+    }
+
     /** Listen to an output. Its listener is called at most once a frame, with the newest value. */
     subscribe(ref: string, listener: Listener): () => void {
         let set = this.listeners.get(ref);

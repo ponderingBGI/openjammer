@@ -25,9 +25,9 @@ Editors open in a window of their own.
 
 ## The plugins tested every night
 
-They are listed with their versions, licences and hashes in [`realworld-plugins.toml`](../core/oj-hosting/tests/fixtures/realworld-plugins.toml): Surge XT, Dexed, Airwindows Consolidated and ChowKick, as CLAP on Linux. Dexed's VST3 is also played as a node.
+They are listed with their versions, licences and hashes in [`realworld-plugins.toml`](../core/oj-hosting/tests/fixtures/realworld-plugins.toml): Surge XT, ChowMultiTool and ChowKick, as CLAP on Linux. Surge XT's VST3 is also played as a node.
 
-To add one: take an official, freely shared release with a Linux x86_64 CLAP, add it to that file with its SHA-256 and licences, then run
+To add one: take a numbered, freely shared release (a rolling nightly build is deleted when the next one comes) with a Linux x86_64 CLAP, add it to that file with its SHA-256 and licences, then run
 
 ```bash
 OJ_PLUGIN_IDS=your-id scripts/ci/fetch-plugins.sh

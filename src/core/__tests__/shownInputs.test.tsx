@@ -38,6 +38,7 @@ function card(lines: string[], layers: string | undefined, id = 'loop') {
     const session = {
         values,
         patch: model.patch,
+        insides: new Map(),
         kinds: KINDS,
         on: (_event: string, listener: (ref: string, value: string) => void) => {
             listeners.add(listener);
@@ -50,7 +51,7 @@ function card(lines: string[], layers: string | undefined, id = 'loop') {
     };
     if (layers !== undefined) values.set('loop.layers', layers);
     const hub = new CoreValueHub(session as unknown as ConstructorParameters<typeof CoreValueHub>[0], (flush) => void frames.push(flush));
-    useCoreRuntime.setState({ hub, binding: { session, onNotice: () => () => {} } as never, status: 'live' });
+    useCoreRuntime.setState({ hub, binding: { session, model: () => model, onNotice: () => () => {} } as never, status: 'live' });
     useGraphStore.setState({ nodes: projected.nodes, connections: projected.connections });
     return render(<NodeWrapper node={projected.nodes.get(id)!} />);
 }

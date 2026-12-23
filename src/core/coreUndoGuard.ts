@@ -151,12 +151,21 @@ function key(scope: string, doc: string, what: string, name: string): string {
     return [scope, doc, what, name].join(SEP);
 }
 
+/**
+ * What an input holds, as a guard compares it. Where the knobs of a device
+ * were last left goes into its `map` as they are turned (`coreDevices.ts`),
+ * outside undo: that is no change a step has to stand back for.
+ */
+function heldIn(port: string, value: string): string {
+    return port === 'map' ? value.replace(/~-?[\d.]+/g, '') : value;
+}
+
 /** A document's parts. */
 function partsOf(doc: CoreDoc): Parts {
     const parts: Parts = new Map();
     for (const [id, node] of doc.nodes) {
         parts.set(`k:${id}`, node.kind);
-        for (const [port, value] of node.sets) parts.set(`s:${id}.${port}`, value);
+        for (const [port, value] of node.sets) parts.set(`s:${id}.${port}`, heldIn(port, value));
     }
     for (const [to, from] of doc.wires) parts.set(`w:${to}`, from);
     return parts;
@@ -176,7 +185,7 @@ function nodeParts(doc: CoreDoc, id: string): Parts {
     const node = doc.nodes.get(id);
     if (node) {
         parts.set(`k:${id}`, node.kind);
-        for (const [port, value] of node.sets) parts.set(`s:${id}.${port}`, value);
+        for (const [port, value] of node.sets) parts.set(`s:${id}.${port}`, heldIn(port, value));
     }
     for (const [to, from] of doc.wires) if (nodeOf(to) === id || nodeOf(from) === id) parts.set(`w:${to}`, from);
     return parts;
@@ -223,7 +232,7 @@ function holds(model: GuardModel, thing: string): string {
     const node = d.nodes.get(at);
     if (what === 'set') {
         const port = name.slice(at.length + 1);
-        return node ? `${node.kind}|${node.sets.get(port) ?? ''}` : '-';
+        return node ? `${node.kind}|${heldIn(port, node.sets.get(port) ?? '')}` : '-';
     }
     return `${node ? node.kind : '-'}|${d.wires.get(name) ?? ''}`;
 }

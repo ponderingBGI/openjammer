@@ -15,6 +15,16 @@ const wiresOfChosen = () => new Set([...graph().selectedNodeIds].flatMap((id) =>
 
 let copied = false;
 
+/** Take these cables out, as one thing to undo. */
+export function unplugWires(wires: Iterable<string>): void {
+    graph().beginGesture();
+    try {
+        for (const wire of wires) graph().removeConnection(wire);
+    } finally {
+        graph().endGesture();
+    }
+}
+
 export const canvasVerbs = {
     // These two change nothing, so the history has nothing to read out: they say it themselves.
     copy(): void {
@@ -36,13 +46,7 @@ export const canvasVerbs = {
     /** Every cable of the chosen cards, as one thing to undo. */
     unplug(): void {
         const wires = wiresOfChosen();
-        if (!wires.size) return;
-        graph().beginGesture();
-        try {
-            for (const wire of wires) graph().removeConnection(wire);
-        } finally {
-            graph().endGesture();
-        }
+        if (wires.size) unplugWires(wires);
     },
 };
 

@@ -55,9 +55,15 @@ export function keptMode(model: KeysModel, id: string): number | undefined {
     return Number.isInteger(n) && n >= FIRST_KEYS_MODE && n <= LAST_KEYS_MODE ? n : undefined;
 }
 
-/** The number of every `keys.in`, by node, as the law above gives them. */
+/**
+ * The number of every `keys.in`, by node, as the law above gives them. Where a
+ * device took the keyboard's seat (`deviceEdits.ts`) and there is no `keys.in`,
+ * the computer's keys still play: then a `midi.in` is the keyboard.
+ */
 export function keysModes(model: KeysModel): Map<string, number> {
-    const ids = [...model.patch.nodes].filter(([, node]) => node.kind === KEYS_KIND).map(([id]) => id);
+    const of = (kind: string) => [...model.patch.nodes].filter(([, node]) => node.kind === kind).map(([id]) => id);
+    const keyboards = of(KEYS_KIND);
+    const ids = keyboards.length ? keyboards : of('midi.in');
     const modes = new Map<string, number>();
     const claimed = new Set<number>();
     for (const id of ids) {

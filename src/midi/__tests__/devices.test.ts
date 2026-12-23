@@ -1,0 +1,117 @@
+import { describe, expect, it } from 'vitest';
+import library from '../library.json';
+import { entryFor, joined, messageFor, outputsOf, readMap, valueOf, writeMap } from '../controls';
+import { controlFor, deviceOf, keptName, nameMatches, playedPorts, readMessage, readSource, shownName, type Control, type Device, type Drawing } from '../devices';
+import { drawnSize, faceOf, learn, touched, type Sent } from '../learn';
+
+const DEVICES = library as unknown as Device[];
+const cc = (number: number, raw: number, channel = 1) => readMessage([0xb0 + channel - 1, number, raw])!;
+const note = (number: number, raw = 100, channel = 1) => readMessage([0x90 + channel - 1, number, raw])!;
+
+describe('the library', () => {
+    it('says for each control what it sends, and draws a device whole or not at all', () => {
+        expect(DEVICES.length).toBeGreaterThan(40);
+        for (const device of DEVICES) {
+            for (const pattern of [...device.ports, ...(device.prefer ?? []), ...(device.avoid ?? [])]) expect(() => new RegExp(pattern, 'i'), device.name).not.toThrow();
+            for (const [type, label, source, ...place] of device.controls) {
+                expect(readSource(source), `${device.name}: ${type} ${label} ${source}`).not.toBeNull();
+                expect(place, `${device.name}: ${label}`).toHaveLength(device.height === undefined ? 0 : 4);
+            }
+        }
+    });
+
+    it('knows a MiniLab 3 by any system\'s name for it, and plays from the port its keys are on', () => {
+        const linux = ['Minilab3:Minilab3 MIDI 24:0', 'Minilab3:Minilab3 DIN THRU 24:1', 'Minilab3:Minilab3 MCU/HUI 24:2', 'Minilab3:Minilab3 ALV 24:3'];
+        for (const port of ['Minilab3 MIDI', 'Arturia MiniLab 3', linux[0]!, '2- Minilab3 MIDI']) expect(deviceOf(DEVICES, port)?.name, port).toBe('Arturia MiniLab 3');
+        expect(playedPorts(DEVICES, linux)).toEqual([linux[0]]);
+        expect(playedPorts(DEVICES, ['Midi Through:Midi Through Port-0 14:0', 'Weird Box'])).toEqual(['Weird Box']);
+    });
+
+    it('keeps a name that hears the device on another computer and at another number', () => {
+        expect(keptName('Minilab3:Minilab3 MIDI 24:0')).toBe('Minilab3 MIDI');
+        expect(nameMatches(keptName('Minilab3:Minilab3 MIDI 24:0'), 'Minilab3:Minilab3 MIDI 20:0')).toBe(true);
+        expect(nameMatches('', 'Minilab3 MIDI')).toBe(false);
+        expect(shownName('Weird Box:Weird Box MIDI 1 28:0')).toBe('Weird Box');
+    });
+});
+
+describe('the map', () => {
+    it('reads what the engine reads and writes it back in order', () => {
+        const map = readMap('p1=n36@10 k1=74 k2=71:20..20000x~440, x=3 k3=200 k4=');
+        expect([...map.keys()]).toEqual(['p1', 'k1', 'k2']);
+        expect(map.get('k2')).toEqual({ source: '71', low: 20, high: 20000, ratio: true, start: 440 });
+        expect(writeMap(map)).toBe('k1=74 k2=71:20..20000x~440 p1=n36@10');
+    });
+
+    it('sweeps an input from end to end, and holds its value until a hand moves the control', () => {
+        const cutoff = entryFor('74', { min: 20, max: 20000, now: 1000 });
+        expect(cutoff).toMatchObject({ low: 20, high: 20000, ratio: true, start: 1000 });
+        expect(valueOf(cutoff, cc(74, 0))).toBeCloseTo(20);
+        expect(valueOf(cutoff, cc(74, 127))).toBeCloseTo(20000);
+        // From the screen: the message the hand would have sent.
+        expect(messageFor(cutoff, 20000)).toEqual([0xb0, 74, 127]);
+        expect(messageFor({ ...cutoff, source: '74r2' }, 20000)).toBeNull();
+    });
+
+    it('gives a control one more output where it turns a second thing of another range', () => {
+        const controls: Control[] = [['knob', '1', '74']];
+        const map = readMap('k1=74~0.5');
+        const second = joined({ controls, map, output: 'k1', first: -1, input: { name: 'cutoff', min: 20, max: 20000, now: 1000 }, read: (output) => output === 'k1' })!;
+        expect(second.output).toBe('k2');
+        expect(writeMap(second.map)).toBe('k1=74~0.5 k2=74:20..20000x~1000');
+    });
+
+    it('has an output for the control under the hand, however many the device has', () => {
+        const controls = Array.from({ length: 60 }, (_, i): Control => ['button', '', String(i + 2)]);
+        const outputs = outputsOf(controls, new Map());
+        expect(outputs.filter((own) => own.length)).toHaveLength(48);
+        expect(outputs[59]).toEqual([]);
+        expect(outputsOf(controls, new Map(), 59)[59]).toHaveLength(1);
+    });
+});
+
+describe('learning a device by the hands on it', () => {
+    const play = (port: string, heard: ReturnType<typeof cc>[]) => {
+        const sent: Sent = new Map();
+        return heard.reduce<readonly Control[]>((controls, each) => learn(port, [], controls, sent, each), []);
+    };
+
+    it('tells a knob, a button and the three ways an endless knob counts', () => {
+        expect(play('Box', [cc(20, 10), cc(20, 14), cc(20, 60)])).toEqual([['knob', '', '20']]);
+        expect(play('Box', [cc(21, 127), cc(21, 0), cc(21, 127)])).toEqual([['button', '', '21']]);
+        expect(play('Box', [cc(22, 1), cc(22, 1), cc(22, 1), cc(22, 127)])).toEqual([['knob', '', '22r1']]);
+        expect(play('Box', [cc(23, 65), cc(23, 65), cc(23, 65), cc(23, 63)])).toEqual([['knob', '', '23r2']]);
+    });
+
+    it('takes back a button that stops half way, and grows the keyboard to the keys played', () => {
+        expect(play('Box', [cc(20, 0), cc(20, 64)])).toEqual([['knob', '', '20']]);
+        expect(play('Box', [note(60), note(96)])).toEqual([['keys', '', 'keys48-96']]);
+        expect(play('Box', [note(36, 100, 10)])).toEqual([['pad', '', 'n36@10']]);
+        // The sustain pedal is the node's own.
+        expect(play('Box', [cc(64, 127)])).toEqual([]);
+    });
+
+    it('puts what an agent drew right by what a hand showed', () => {
+        const drawing: Drawing = { name: 'Box One', height: 40, controls: [['button', 'Cutoff', '20', 1, 1, 5, 5], ['fader', 'Vol', '7@1', 7, 1, 5, 20], ['pad', '1', 'n36@10', 20, 1, 5, 5], ['keys', '', 'keys36-96', 1, 25, 98, 14]] };
+        const sent: Sent = new Map();
+        const hands = [cc(20, 3), cc(20, 60), cc(50, 3), note(36, 90, 10), note(60), note(120)];
+        // Heard before it was drawn, a note is a key.
+        const learned = hands.reduce<readonly Control[]>((had, each) => touched(undefined, 'Box', had, sent, each, drawing), [['keys', '', 'keys48-72']]);
+        const face = faceOf(undefined, 'Box', learned, drawing);
+        expect(face.name).toBe('Box One');
+        expect(face.controls.slice(0, 4).map(([type, label, source]) => [type, label, source])).toEqual([['knob', 'Cutoff', '20'], ['fader', 'Vol', '7@1'], ['pad', '1', 'n36@10'], ['keys', '', 'keys36-96']]);
+        expect(face.controls.slice(4)).toEqual([['knob', '1', '50', 2, 40, 12, 13]]);
+        expect(face.guessed).toEqual(new Set(['7@1']));
+    });
+
+    it('draws what a hand found below a device that is drawn, and never learns what is drawn', () => {
+        const minilab = deviceOf(DEVICES, 'Minilab3 MIDI')!;
+        const sent: Sent = new Map();
+        expect(touched(minilab, 'Minilab3 MIDI', [], sent, cc(74, 3))).toEqual([]);
+        const learned = touched(minilab, 'Minilab3 MIDI', [], sent, cc(50, 3));
+        const face = faceOf(minilab, 'Minilab3 MIDI', learned);
+        expect(face.height).toBeGreaterThan(minilab.height!);
+        expect(controlFor(face.controls, cc(50, 9))).toBe(face.controls.length - 1);
+        expect(drawnSize(face).width).toBeGreaterThanOrEqual(272);
+    });
+});

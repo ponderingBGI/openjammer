@@ -15,7 +15,6 @@
  */
 
 import type { NodeType } from '../engine/types';
-import { MINILAB3_MAP } from './coreControllers';
 
 /** One input of a kind bound to one field of a face's `data`. */
 export interface FaceBinding {
@@ -25,6 +24,8 @@ export interface FaceBinding {
     path: readonly string[];
     /** The face keeps a switch (`true`/`false`) where the input holds 1 or 0 (a mute). */
     boolean?: true;
+    /** The face's dial goes through less than the input takes: a device's control goes as far as the dial. */
+    range?: readonly [min: number, max: number];
 }
 
 /** One row of the table: a kind drawn by an existing face. */
@@ -101,7 +102,7 @@ export const FACE_TABLE: readonly FaceEntry[] = [
     {
         kind: 'audio.out', type: 'speaker',
         // The output device is not the patch's: the face routes the node on this computer (`audio route`).
-        bind: [{ port: 'volume', path: ['volume'] }, { port: 'mute', path: ['isMuted'], boolean: true }],
+        bind: [{ port: 'volume', path: ['volume'], range: [0, 1] }, { port: 'mute', path: ['isMuted'], boolean: true }],
     },
 ];
 
@@ -113,10 +114,10 @@ export const FACE_TABLE: readonly FaceEntry[] = [
 export const OLD_TYPES_AS_LIVE_KIND: Readonly<Partial<Record<NodeType, LiveKind>>> = {
     keyboard: { kind: 'keys.in', lacks: 'the rows are row1 to row3 and the pedal is sustain; a row keeps no octave of its own: its instrument\'s transpose sets it' },
     'keyboard-visual': { kind: 'keys.in', lacks: 'the rows are row1 to row3 and the pedal is sustain; a row keeps no octave of its own: its instrument\'s transpose sets it' },
-    midi: { kind: 'midi.in', lacks: 'the controls are a row of knobs, faders and pads, not a picture of the device' },
-    'midi-visual': { kind: 'midi.in', lacks: 'the controls are a row of knobs, faders and pads, not a picture of the device' },
-    'minilab-3': { kind: 'midi.in', texts: { name: 'Minilab3', map: MINILAB3_MAP }, lacks: 'its knobs, faders and pads are drawn as a row, not as the hardware; its keys are one note output' },
-    'minilab3-visual': { kind: 'midi.in', texts: { name: 'Minilab3', map: MINILAB3_MAP }, lacks: 'its knobs, faders and pads are drawn as a row, not as the hardware; its keys are one note output' },
+    midi: { kind: 'midi.in', lacks: 'its outputs are one per control, not one per group of them' },
+    'midi-visual': { kind: 'midi.in', lacks: 'its outputs are one per control, not one per group of them' },
+    'minilab-3': { kind: 'midi.in', texts: { name: 'Minilab3' }, lacks: 'its keys are one note output' },
+    'minilab3-visual': { kind: 'midi.in', texts: { name: 'Minilab3' }, lacks: 'its keys are one note output' },
     sampler: { kind: 'audio.sampler', lacks: 'a key plays the zone whose root is nearest, a semitone a key: a spread across a row and per-key ranges are not built' },
     'sampler-visual': { kind: 'audio.sampler', lacks: 'its key map shows which zone each key plays; a key is not a socket to wire one at a time, and a row\'s spread is not built' },
     instrument: { kind: 'audio.voice', lacks: 'sixteen drawn voices: a catalogue instrument plays the family nearest to it; the sampled General MIDI catalogue is a SoundFont, which audio.soundfont plays from the same picker' },

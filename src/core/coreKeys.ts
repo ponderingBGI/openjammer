@@ -29,7 +29,7 @@
 
 import { create } from 'zustand';
 import type { CoreSession } from './CoreSession';
-import { midiLine, noteLine } from './coreLive';
+import { noteLine } from './coreLive';
 import { getBindingSets } from '../keymap/registry';
 import { useAudioStore } from '../store/audioStore';
 import { matchesKeyCombo, useKeybindingsStore, type KeyCombo } from '../store/keybindingsStore';
@@ -106,10 +106,6 @@ interface CoreKeysState {
     down: Readonly<Record<string, readonly number[]>>;
     /** The same with their rows (`keysModes.holdOf`): one key may be down on two rows. */
     holds: Readonly<Record<string, readonly number[]>>;
-    /** The MIDI devices passed on, by node. */
-    midi: Readonly<Record<string, readonly string[]>>;
-    /** Why Web MIDI could not be used, by node. */
-    midiProblem: Readonly<Record<string, string>>;
     /** The number key of each `keys.in` of the top level (`keysModes.ts`). */
     modes: ReadonlyMap<string, number>;
     /** Every `keys.in` inside a group, as the engine runs it: `group/keys`. */
@@ -118,7 +114,7 @@ interface CoreKeysState {
     pedal: string | null;
 }
 
-const NOTHING: CoreKeysState = { playing: null, played: null, doors: [], octave: 0, down: {}, holds: {}, midi: {}, midiProblem: {}, modes: new Map(), inside: [], pedal: null };
+const NOTHING: CoreKeysState = { playing: null, played: null, doors: [], octave: 0, down: {}, holds: {}, modes: new Map(), inside: [], pedal: null };
 
 export const useCoreKeys = create<CoreKeysState>(() => NOTHING);
 
@@ -276,7 +272,7 @@ export function playedNode(selected: ReadonlySet<string>, kindOf: (id: string) =
     const playing = useCoreKeys.getState().playing;
     if (playing && kindOf(playing) && PLAYABLE_KINDS.has(kindOf(playing)!)) return playing;
     const moded = modeNode();
-    if (moded && kindOf(moded) === 'keys.in') return moded;
+    if (moded && PLAYABLE_KINDS.has(kindOf(moded) ?? '')) return moded;
     // A number no keyboard holds plays nothing, as in the old app: press 1.
     if (currentKeysMode() !== 1) return null;
     if (toolsInHand() && !useArrangementStore.getState().isRecording) return null;
@@ -284,9 +280,9 @@ export function playedNode(selected: ReadonlySet<string>, kindOf: (id: string) =
     const only = (ids: readonly string[]) => (ids.length === 1 ? ids[0]! : null);
     const within = (group: string | null) => (group === null ? null : only(inside.filter((id) => id.startsWith(`${group}/`))));
     const chosen = only([...selected]);
-    if (chosen && kindOf(chosen) === 'keys.in') return chosen;
+    if (chosen && PLAYABLE_KINDS.has(kindOf(chosen) ?? '')) return chosen;
     const node = within(chosen) ?? within(viewed) ?? only([...modes.keys()]) ?? (modes.size ? null : only(inside));
-    return node && kindOf(node) === 'keys.in' ? node : null;
+    return node && PLAYABLE_KINDS.has(kindOf(node) ?? '') ? node : null;
 }
 
 /**
@@ -297,7 +293,7 @@ export function playedNode(selected: ReadonlySet<string>, kindOf: (id: string) =
 export function doorsNow(selected: ReadonlySet<string>, kindOf: (id: string) => string | undefined, viewed: string | null): KeyCombo[] {
     if (useCoreKeys.getState().playing || currentKeysMode() !== 1 || useUiViewStore.getState().surface !== 'canvas') return [];
     const chosen = selected.size === 1 ? kindOf([...selected][0]!) : undefined;
-    if (chosen === 'keys.in') return [];
+    if (PLAYABLE_KINDS.has(chosen ?? '')) return [];
     const { getBinding } = useKeybindingsStore.getState();
     const doors = [chosen?.startsWith('group.') && getBinding('canvas.enterNode'), viewed !== null && getBinding('canvas.exitLevel')];
     return doors.filter((door) => door !== undefined && door !== false);
@@ -322,62 +318,6 @@ function answersAsk(event: KeyboardEvent): boolean {
 /** Whether something open holds the keyboard (a modal binding set: a dialog, a picker): it, not the notes, has the keys. */
 function heldByModal(): boolean {
     return getBindingSets().some((set) => set.scope === 'modal');
-}
-
-interface Accessing {
-    inputs: Map<string, { name: string; onmidimessage: ((event: { data: Uint8Array }) => void) | null }>;
-    onstatechange: ((event: unknown) => void) | null;
-}
-
-/** MIDI accesses, by node: kept so that a second press of `MIDI` stops passing them on. */
-const passing = new Map<string, Accessing>();
-
-/**
- * Pass what the browser's MIDI devices play to a node (`note <node> midi ...`),
- * or stop. Asks the browser for MIDI the first time.
- */
-export async function toggleWebMidi(node: string): Promise<void> {
-    const had = passing.get(node);
-    if (had) {
-        for (const input of had.inputs.values()) input.onmidimessage = null;
-        had.onstatechange = null;
-        passing.delete(node);
-        const midi = { ...useCoreKeys.getState().midi };
-        delete midi[node];
-        useCoreKeys.setState({ midi });
-        void target?.note(noteLine(node, { what: 'all' }));
-        return;
-    }
-    const ask = (navigator as Navigator & { requestMIDIAccess?: () => Promise<unknown> }).requestMIDIAccess;
-    const problem = (text: string) => useCoreKeys.setState({ midiProblem: { ...useCoreKeys.getState().midiProblem, [node]: text } });
-    if (!ask) {
-        problem('This browser has no Web MIDI. The engine can open MIDI devices itself: a midi.in node takes them.');
-        return;
-    }
-    let access: Accessing;
-    try {
-        access = (await ask.call(navigator)) as Accessing;
-    } catch (error) {
-        problem(`MIDI was not allowed: ${error instanceof Error ? error.message : String(error)}`);
-        return;
-    }
-    const listen = () => {
-        const names: string[] = [];
-        for (const input of access.inputs.values()) {
-            names.push(input.name);
-            input.onmidimessage = (event) => {
-                const line = midiLine(node, event.data);
-                if (line) void target?.note(line);
-            };
-        }
-        useCoreKeys.setState({ midi: { ...useCoreKeys.getState().midi, [node]: names } });
-    };
-    access.onstatechange = listen;
-    passing.set(node, access);
-    const midiProblem = { ...useCoreKeys.getState().midiProblem };
-    delete midiProblem[node];
-    useCoreKeys.setState({ midiProblem });
-    listen();
 }
 
 /**
@@ -519,7 +459,6 @@ export function installCoreKeys(
         offPlaying();
         offBindings();
         offMode();
-        for (const node of [...passing.keys()]) void toggleWebMidi(node);
         window.removeEventListener('keydown', down, true);
         window.removeEventListener('keyup', up, true);
         window.removeEventListener('blur', letGo);

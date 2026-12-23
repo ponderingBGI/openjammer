@@ -1,8 +1,8 @@
 /**
  * The library and the MIDI controls against a real engine: `blobs` lists what
  * the patch names and what is beside it, `keep` adds a sample no input names,
- * a row dropped on the canvas is an `audio.sample` that plays it, and `bind`
- * writes the next control into a `midi.in` map as one step of undo here.
+ * a row dropped on the canvas is an `audio.sample` that plays it, a device
+ * plugged in is one step of undo, and a cable from its knob writes the map.
  *
  * Needs the `oj` binary: `cd core && cargo build -p oj`. Skips without it.
  */
@@ -20,8 +20,9 @@ import { CoreSession } from '../CoreSession';
 import { sha256Hex } from '../coreLive';
 import { writeWav } from '../coreSamples';
 import { addToLibrary, dropOnCanvas, itemIdOf, libraryRows, constantOf, loadOnNode, sampleInputOf, syncCoreLibrary } from '../coreLibrary';
-import { addMidiIn, chooseDevice, isMidiIn } from '../coreMidiDevices';
-import { MINILAB3_MAP } from '../coreControllers';
+import { arriveLines } from '../deviceEdits';
+import { emptyOverlay } from '../projection';
+import type { Control } from '../../midi/devices';
 import { NodeSocket } from './nodeSocket';
 import { OJ, skipWithoutOj } from './ojBinary';
 import './kindsRun';
@@ -156,66 +157,23 @@ describe.skipIf(SKIP)('the library and the controls on a served patch', () => {
         expect(after.find((blob) => blob.hash === pad.blob.hash)?.readers).toEqual([]);
     });
 
-    it('binds the next control a midi.in hears into its map, as one step of undo', async () => {
-        const bound: string[] = [];
-        const off = session.on('bound', (ref, entry, undo) => bound.push(`${ref} ${entry} ${undo}`));
-        expect(await binding.bindControl('m.p2')).toBe(true);
+    it('puts a device in the patch as one step of undo, and a cable from its knob brings the range of what it turns', async () => {
         const before = useHistoryStore.getState().cursor;
-        // A key sent to the node is a key it hears.
-        expect((await session.request('note m on 40 0.5')).ok).toBe(true);
-        await until('bound', () => bound.length === 1);
-        off();
-        expect(bound[0]).toBe('m.p2 n40 set m.map "k1=74"');
-        await until('the patch has it', () => text().includes('set m.map "k1=74 p2=n40"') || text().includes('map="k1=74 p2=n40"'));
+        const controls: Control[] = [['knob', '1', '74'], ['fader', '1', '82'], ['pad', '1', 'n36@10'], ['keys', '', 'keys48-72']];
+        // The plain `midi.in` that hears whatever there is becomes the device.
+        const answer = await binding.applyEdit((model, reserved) => arriveLines(model, emptyOverlay(), 'Minilab3 MIDI', { name: 'MiniLab 3', height: 50, controls }, new Set(), reserved)!.lines, 'Plug in', { together: true });
+        expect(answer.reasons).toEqual([]);
+        expect(text()).toContain('set m.name "Minilab3 MIDI"');
         expect(useHistoryStore.getState().cursor).toBe(before + 1);
-        expect(useHistoryStore.getState().entries[useHistoryStore.getState().cursor - 1]?.label).toBe('Bind control');
+        const id = useGraphStore.getState().addNode('effect', { x: 0, y: 0 });
+        await binding.idle();
+        useGraphStore.getState().addConnection('m', 'k1', id, 'level');
+        await binding.idle();
+        expect(session.patch.wires.get(`${id}.level`)).toBe('m.k1');
+        expect(session.patch.nodes.get('m')!.sets.get('map')).toBe('"k1=74:0..2~1"');
+        // One undo takes the cable and the range away.
         useGraphStore.getState().undo();
         await binding.idle();
-        await until('undone', () => !text().includes('p2=n40'));
-        // Only a midi.in binds, and only an output a map gives.
-        expect(await binding.bindControl('s.k1')).toBe(false);
-        expect(await binding.bindControl('m.control')).toBe(false);
-    });
-
-    it('adds a MiniLab 3 heard by its name, and chooses another device for a node', async () => {
-        const id = await addMidiIn(binding, 'Minilab3 MIDI', 'arturia-minilab-3', { x: 100, y: 100 });
-        expect(id).toBeTruthy();
-        await binding.idle();
-        expect(text()).toContain(`node ${id} midi.in name="Minilab3 MIDI" map="${MINILAB3_MAP}"`);
-        expect(await chooseDevice(binding, 'm', 'Launchkey', 'generic')).toBe(true);
-        await binding.idle();
-        expect(text()).toContain('set m.name "Launchkey"');
-        // The MiniLab shows its twenty controls as outputs, the plain one only what its map gives.
-        const outputs = (node: string) => useGraphStore.getState().nodes.get(node)!.ports.filter((p) => p.direction === 'output').map((p) => p.id);
-        expect(outputs(id!)).toHaveLength(25);
-        expect(outputs('m')).toEqual(['notes', 'bend', 'wheel', 'sustain', 'control', 'k1']);
-    });
-
-    it('chooses a device for a midi.in inside a group, and binds its controls there', async () => {
-        expect((await session.request('group group.1 g m')).ok).toBe(true);
-        await until('the inside is read', () => (isMidiIn(binding, 'g/m') ? true : undefined));
-        const nodes = () => [...session.patch.nodes.keys()].sort();
-        const before = nodes();
-        const inner = () => readFileSync(join(dir, 'kinds', 'group.1', 'patch.oj'), 'utf8');
-        // The node inside is changed, and no other node is added.
-        expect(await chooseDevice(binding, 'g/m', 'Bravo', 'generic')).toBe(true);
-        await binding.idle();
-        expect(inner()).toContain('set m.name "Bravo"');
-        expect(nodes()).toEqual(before);
-        // Its controls bind inside the kind, as one step of undo here.
-        const bound: string[] = [];
-        const off = session.on('bound', (ref) => bound.push(ref));
-        expect(await binding.bindControl('g/m.k2')).toBe(true);
-        const cursor = useHistoryStore.getState().cursor;
-        expect((await session.request('note g/m cc 21 1')).ok).toBe(true);
-        await until('bound', () => (bound.length === 1 ? true : undefined));
-        off();
-        expect(bound).toEqual(['g/m.k2']);
-        expect(inner()).toContain('k2=21');
-        await until('the step of undo', () => (useHistoryStore.getState().cursor === cursor + 1 ? true : undefined));
-        expect(useHistoryStore.getState().entries[cursor]?.label).toBe('Bind control');
-        useGraphStore.getState().undo();
-        await binding.idle();
-        await until('undone', () => (inner().includes('k2=21') ? undefined : true));
+        expect(session.patch.nodes.get('m')!.sets.get('map')).toBe('"k1=74"');
     });
 });
