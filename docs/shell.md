@@ -31,6 +31,22 @@ could land in, and so does keyboard focus. One card is open at a time; the canva
 that it stays clear of the dock, and slides back as it closes. Wires between two cards are one
 cable until one of them is open.
 
+## Going inside
+
+`src/components/Canvas/flight.ts` (the way), `camera.ts` (its arithmetic), `miniature.ts` and
+`Nodes/Porthole.tsx` (the window), `src/store/canvasNavigationStore.ts` (which level is in view).
+
+- **The inside is in there.** A card you can go inside has a window with its inside in it, small,
+  each card where it stands inside. Going in is one straight zoom into that window; coming out is
+  the same way back, and ends at the card you went into.
+- **Three hands on one door:** press the window, press `E`, or pinch into the card. Out again with
+  `Escape`, the path in the top bar, or a pinch the other way.
+- **It never makes you wait.** The level you go to is live at once: only the one you leave is a
+  still picture (`[data-ghost]`, `inert`). Turning round half way takes the speed along. A pinch
+  holds the way in the hand, and let go early it falls back.
+- **The paper does not run out.** Between the dots new ones appear as you go deeper.
+- Reduced motion: you are there at once.
+
 ## The dock
 
 `src/components/Dock/`, `src/motion/spring.ts`, `src/store/uiViewStore.ts`.

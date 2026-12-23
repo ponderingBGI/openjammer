@@ -2,9 +2,9 @@
  * Container Node — a named box you go inside.
  *
  * It makes no sound and owns no parameters, so the whole card is one question:
- * what is in there, and how do I get in? A renameable title, a mono count chip
- * of what it holds, the ports it publishes to this level, and one ghost button
- * that is the same door the `E` key opens.
+ * what is in there, and how do I get in? A renameable title, the ports it
+ * publishes to this level, and a window with the inside in it, small. Pressing
+ * the window, pinching into it and the `E` key are the same door.
  */
 
 import { useCallback, useMemo, useState } from 'react';
@@ -13,8 +13,9 @@ import { useGraphStore } from '../../store/graphStore';
 import { useCanvasNavigationStore } from '../../store/canvasNavigationStore';
 import { useUIFeedbackStore } from '../../store/uiFeedbackStore';
 import { useIsAgentPending } from '../../store/agentSessionStore';
-import { Button, Chip, EditableLabel, Kbd, NodeShell, PortRow } from '@openjammer/oj-ui';
+import { Chip, EditableLabel, NodeShell, PortRow } from '@openjammer/oj-ui';
 import { NodeFeedback } from './NodeFeedback';
+import { Porthole } from './Porthole';
 import { useNodeRefusal } from './nodeControls';
 import { useCoreRuntime } from '../../core/coreRuntime';
 import { coreParts } from '../../core/coreParts';
@@ -167,14 +168,7 @@ export function ContainerNode({
                     <Chip>no ports published</Chip>
                 </div>
             )}
-            <Button
-                variant="ghost"
-                className="container-open"
-                onMouseDown={(e) => e.stopPropagation()}
-                onClick={open}
-            >
-                Open<Kbd>E</Kbd>
-            </Button>
+            <Porthole nodeId={node.id} name={displayName} onEnter={open} />
             <NodeFeedback active={isRefusing} message={`${displayName} is empty — there is nothing to open yet.`} />
         </NodeShell>
     );
