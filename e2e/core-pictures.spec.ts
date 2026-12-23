@@ -99,7 +99,6 @@ test('a photo dropped on the canvas is there, and goes behind a picture on a Scr
         const target = document.querySelector('.node-canvas')!;
         for (const type of ['dragover', 'drop']) target.dispatchEvent(new DragEvent(type, { bubbles: true, cancelable: true, dataTransfer, clientX: 420, clientY: 200 }));
     });
-    await page.locator('.addon-ask').getByRole('button', { name: 'Add', exact: true }).click();
     const card = page.locator('[data-photo-card]');
     await expect(card).toHaveAttribute('data-photo-state', 'done');
     const photo = await card.getAttribute('data-photo-card');

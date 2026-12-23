@@ -163,13 +163,18 @@ pub fn process(state: &mut State, p: &Ports) {
             }
             let at = (y * width + x) * 4;
             let out = &mut pixels[at..at + 4];
+            // What is see-through behind the words gives them none of its colour.
+            let behind = out[3] as f32 / 255.0;
+            let lit = behind + halo - behind * halo;
+            let solid = lit + cover - lit * cover;
+            let halo = if lit > 0.0 { halo / lit } else { 0.0 };
+            let cover = cover / solid;
             for c in 0..3 {
                 let light = linear_light(out[c]);
                 let light = light + (colour[c] - light) * halo;
                 out[c] = srgb_byte(light + (core[c] - light) * cover);
             }
-            let solid = halo + cover - halo * cover;
-            out[3] = (out[3] as f32 + (255.0 - out[3] as f32) * solid + 0.5) as u8;
+            out[3] = (solid * 255.0 + 0.5) as u8;
         }
     }
 }

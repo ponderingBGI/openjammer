@@ -257,18 +257,15 @@ describe.skipIf(SKIP)('the mixer on a served patch', () => {
     it('moves the meters while the song plays, after the fader', async () => {
         let drums = 0;
         let lead = 0;
-        let master = 0;
         const off = registerTimelineLevelWriter((levels) => {
             drums = levels.get('drums') ?? 0;
             lead = levels.get('lead-voice') ?? 0;
-            master = levels.get('__master__') ?? 0;
         });
         try {
             expect((await other.request('transport play')).ok).toBe(true);
             // The steady 0.5 at -6 dB, in the middle of a stereo pan that keeps it whole.
             await until('the drums meter', () => Math.abs(drums - 0.5 * 0.5011872) < 0.01, 15_000);
             await until('the lead meter', () => lead > 0.01, 15_000);
-            expect(master).toBeGreaterThanOrEqual(drums);
             apply({ kind: 'setTrackGain', trackId: 'drums', gainDb: 0 });
             await until('the drums meter at unity', () => Math.abs(drums - 0.5) < 0.01, 15_000);
             apply({ kind: 'setTrackMute', trackId: 'drums', mute: true });

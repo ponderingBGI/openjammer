@@ -362,6 +362,9 @@ describe('intents become ops', () => {
             lines: ['node filter2 audio.filter cutoff=20000', 'layout node filter2 place x=10 y=21'],
         });
         expect(addNodeLines(m, 'audio.filter', { x: 0, y: 0 }, new Map(), new Set(['filter2'])).id).toBe('filter3');
+        // A distortion is no shock in the middle of a song, unless a level is asked for.
+        expect(addNodeLines(m, 'audio.distortion', undefined).lines).toEqual(['node distortion audio.distortion level=0.3']);
+        expect(addNodeLines(m, 'audio.distortion', undefined, new Map([['level', 1]])).lines).toEqual(['node distortion audio.distortion level=1']);
     });
 
     it('connects into an input, replacing its wire', () => {
@@ -386,6 +389,12 @@ describe('intents become ops', () => {
             'layout set b.x 50',
             'layout set b.y 60',
         ]);
+    });
+
+    it('gives a transport that is not shown no place when another card moves: it stays out of sight', () => {
+        const patch = ['node a ctl.lfo', 'node b ctl.lfo', 'node transport ctl.transport autoplay=0'];
+        const lines = moveLines(model(patch), emptyOverlay(), new Map([['b', { x: 50, y: 60 }]]));
+        expect(lines.map((line) => line.split(' ')[2])).toEqual(['a', 'b']);
     });
 
     it('puts every node back where it was when its first move is undone, whatever has been unwired since', () => {

@@ -42,6 +42,10 @@ screen: the patch has every card where it was, and there is nothing to undo. A c
 from where it was pushed to stays where the hand puts it. While a button is down nothing slides by
 itself (`pressed.ts`), so what was pressed is what gets the click.
 
+**No card lies on the edge of another** (`waysOff` in the same file). One that is laid there slides
+off, and one that is wider than whoever placed the next one knew pushes that along, far enough for a
+cable between them to be seen. This too is only on screen. A card laid well over another stays there.
+
 **An open card says each input once.** An input the card draws a control for has its socket at that
 control (`Jack`): under a dial, before the name of a row. The list at the top holds the others, such
 as notes and sound. `src/core/faceInputs.ts` says which is which, and the control draws the socket it
@@ -72,6 +76,24 @@ that is chosen. The words do not move and the field has no frame, only a line un
 press elsewhere gives the name, Escape leaves it, and an empty one gives the card back the name of
 what it is. An instrument and the one track that plays it are renamed together while they are called
 the same (`src/core/names.ts`).
+
+## The shelf
+
+`src/components/Ask/Shelf.tsx`, `src/components/Nodes/drawn/toys.ts` (the pictures), `commands.ts`
+in `Ask` (what is on it).
+
+What can be added is a shelf of small things, not a list of words. It is there where the field opens
+over the paper, until a word is typed.
+
+- **Each is its card, small**: drawn by the same lines as the card's own face, and what it does is
+  seen when the hand is on it. The delay repeats, the kit is hit, the loop goes round.
+- **Each has its place**, for the hand to learn: what makes sound, what brings it in and out, what
+  changes it. Behind them comes what else the person adds, the most used first, and what their
+  add-ons and plugins bring. The small parts of the core, a gain or a mixer, are found by name.
+- **It is pulled out by hand.** The card hangs from the hand, as large as it will be, and lies where
+  it is let go. Over a cable for sound an effect shows its two plugs, and let go there it goes into
+  that cable. A press adds it where the field was opened. Both are one undo.
+- Down goes to the shelf, the arrows go along it, Enter adds.
 
 ## Going inside
 
@@ -106,7 +128,8 @@ the same (`src/core/names.ts`).
   until a press of the pointer or `Escape` (`src/keymap/arbiter.ts`). Inside a dialog or a menu
   `Tab` is the browser's.
 - **Whose keys answer** is `surface`: where the hands were last. Opening the dock puts them in
-  the timeline, closing it puts them on the canvas, a press on either moves them there.
+  the timeline, closing it puts them on the canvas, a press on either moves them there. The keys
+  about the song itself, such as `L` for its loop, answer from the canvas too while the dock is open.
 - **The empty timeline** is already the timeline, a low strip with the instrument's lane that grows
   once there is a song ([timeline.md](timeline.md)).
 - **A shut dock is `hidden` and `inert`**, so it never holds the tab order.
@@ -132,9 +155,8 @@ right-click menu. Clips and notes have the same ring, with tools of their own
   will be.
 - **A hand that goes on past the ring moves the canvas**, as it does from the paper.
 - **The menu key** opens it on the chosen card; the arrows go to the tool that lies that way.
-- **On the paper, the right button asks there**: the field opens under the hand with all that can
-  be added: what was copied, what is added most, then what music begins with (`BEGIN_WITH`,
-  `src/core/kindActions.ts`), from the add-ons too. Tools for who builds nodes are found by name only.
+- **On the paper, the right button asks there**: the field opens under the hand with
+  [the shelf](#the-shelf) in it.
 - The same verbs are found by name in that field, and by voice. Words that only point at something may stay in: "mute the
   drums", "delete this", "quantize selected notes".
 - So is what a hand does to the song all the time (`src/components/Ask/songCommands.ts`): "undo",
@@ -259,7 +281,7 @@ way up. It shows only what is **true**:
 | Part | When | Notes |
 |---|---|---|
 | Play / Stop | there is something to start or to hold | On the core that is a song, a `ctl.transport`, muted sound, or a patch that goes on by itself (`soundsByItself`). A patch only hands play has nothing to hold. Shows **Stop only once the engine has confirmed it**. Stop goes back to where the playhead was put. |
-| Record | a track is armed, or a take runs | What is played is kept without it ([timeline.md](timeline.md)). |
+| Record | a track is armed, or a take runs | What is played is heard with Play, without it ([timeline.md](timeline.md)). |
 | `bar.beat` | always, but in a patch that only sounds by itself | Click to type a position. Muted while a transport command is unconfirmed. |
 | Loop | the song has a loop | |
 | Click | there is a song | Hold or right-click for the count-in. |
@@ -322,7 +344,7 @@ Stop, so the ordinary gesture still works.
 ### The meter
 
 `packages/oj-ui/src/components/Meter`: bars whose fill scales from one custom property,
-`--oj-meter-signal`, written from the engine's own levels. It stands on a speaker's card and in
-the mixer. The value is on a **dB scale** (−60 to 0 dBFS as 0 to 1), because a comfortably loud
+`--oj-meter-signal`, written from the engine's own levels. It stands on a speaker's card.
+The value is on a **dB scale** (−60 to 0 dBFS as 0 to 1), because a comfortably loud
 held note is about 0.02 RMS, which on a linear bar cannot be told from silence. Above `0.99` it
 turns `--accent-danger` and stays so for 1.2 s.

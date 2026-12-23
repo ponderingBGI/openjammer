@@ -100,19 +100,20 @@ describe('the keys of the computer', () => {
         expect(sent).toEqual(['note keys on 48 0.8']);
     });
 
-    it('leaves Enter, Space and Esc to a dropped file that asks, in a keyboard mode too, and still plays the letters', () => {
+    it('leaves Enter and Esc to a dropped file that asks, and Space to a button on it, in a keyboard mode too, and still plays the letters', () => {
         const sent: string[] = [];
         play(sent, { keys: 2 }, 2);
         const ask = document.createElement('div');
         ask.className = 'addon-ask';
         const add = ask.appendChild(document.createElement('button'));
         document.body.append(ask);
-        const on = (code: string) => {
+        const on = (code: string, target: HTMLElement = add) => {
             const event = new KeyboardEvent('keydown', { code, bubbles: true, cancelable: true });
-            add.dispatchEvent(event);
+            target.dispatchEvent(event);
             return event.defaultPrevented;
         };
         expect([on('Space'), on('Enter'), on('Escape')]).toEqual([false, false, false]);
+        expect([on('Enter', ask), on('Escape', ask)]).toEqual([false, false]);
         expect(useAudioStore.getState().currentMode).toBe(2);
         expect(on('KeyZ')).toBe(true);
         // Its Space comes up on the button too while a pointer holds the pedal, and the pedal stays down.

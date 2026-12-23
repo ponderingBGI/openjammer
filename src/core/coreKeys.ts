@@ -259,9 +259,10 @@ function missedNote(event: KeyboardEvent): void {
     useCoreKeys.setState({ missed: missed + 1 });
 }
 
-/** Enter, Space and Esc answer a dropped file that has the focus (`AddonAsks`); the letters still play. */
+/** Enter and Esc answer a dropped file that has the focus (`AddonAsks`), and Space a button on it; the letters still play. */
 function answersAsk(event: KeyboardEvent): boolean {
-    return ['Enter', 'NumpadEnter', 'Space', 'Escape'].includes(event.code) && event.target instanceof Element && event.target.closest('.addon-ask') !== null;
+    if (!(event.target instanceof Element) || !event.target.closest('.addon-ask')) return false;
+    return ['Enter', 'NumpadEnter', 'Escape'].includes(event.code) || (event.code === 'Space' && !event.target.matches('.addon-ask'));
 }
 
 /** Whether something open holds the keyboard (a modal binding set: a dialog, a picker): it, not the notes, has the keys. */

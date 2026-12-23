@@ -27,7 +27,7 @@
  *
  * The split follows §3 exactly: `none` on the things the hand GRABS — clips (and
  * therefore their trim, fade and slip zones, which are descendants), notes, the
- * ruler and its braces, automation points, faders and the lane/header dividers —
+ * ruler and its braces, automation points and the lane/header dividers —
  * and `pan-x pan-y` on the scroll container itself, so one finger on empty lane
  * ground still scrolls the field in both axes. A lane is deliberately NOT `none`:
  * empty space is where the field is scrolled, and a surface a finger cannot pan
@@ -40,9 +40,7 @@
 .arrangement-ruler-viewport,
 .arrangement-lane__resize,
 .arrangement-header-resize,
-.arrangement-automation__point,
-.mixer-strip__fader,
-.mixer-strip__pan { touch-action: none; }
+.arrangement-automation__point { touch-action: none; }
 
 .arrangement-track {
     position: relative;

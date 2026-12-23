@@ -36,7 +36,7 @@ interface Open extends FieldPlace {
     id: number;
     start: 'words' | 'who';
     words: string;
-    offer: boolean;
+    offer: 'now' | 'soon' | false;
     /** Where on the canvas it is about. */
     at?: Position;
     /** The node it is about. */
@@ -137,7 +137,7 @@ export function AskHost() {
             start: more.start ?? 'words',
             words: more.words ?? '',
             // About a node there is something to say, and nothing to add.
-            offer: (more.offer ?? false) && !node,
+            offer: !node && (more.offer ?? 'soon'),
             from: more.from ?? { x: at.x - 6, y: at.y - 6, width: 12, height: 12 },
             place,
             at: inside ? useCanvasStore.getState().screenToCanvas(inside) : undefined,
@@ -157,7 +157,7 @@ export function AskHost() {
                 const above = canvas.y + canvas.height - BESIDE - height;
                 return { x, y: above >= canvas.y + EDGE ? above : Math.min(window.innerHeight - GROWS, point.y + BESIDE * 4) };
             };
-            setOpen((now) => now && { ...now, from, place });
+            setOpen((now) => now && { ...now, from, place, offer: false });
         },
         [openAt],
     );
@@ -220,7 +220,7 @@ export function AskHost() {
         const ask = (event: Event) => {
             const { at, over, words, who } = (event as CustomEvent<OpenAsk>).detail;
             if (over) return openOver(over, words);
-            openAt(at ? useCanvasStore.getState().canvasToScreen(at) : null, { words, start: who ? 'who' : 'words', offer: at !== undefined });
+            openAt(at ? useCanvasStore.getState().canvasToScreen(at) : null, { words, start: who ? 'who' : 'words', offer: at ? 'now' : 'soon' });
         };
         window.addEventListener('openjammer:ask', ask);
         return () => window.removeEventListener('openjammer:ask', ask);

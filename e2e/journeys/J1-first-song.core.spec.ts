@@ -1,6 +1,7 @@
 import { expect, test } from '@playwright/test';
 import { assertAudiblePeak, assertSectionsDiffer, decodeWav, energyFingerprint } from '../helpers/audio';
-import { assertCoreSongLength, exportSong, needsPageCore, openCoreStarter, pointerDrag } from './coreSupport';
+import { laneHead, levelOf, pullLevel } from '../helpers/laneHead';
+import { assertCoreSongLength, exportSong, needsPageCore, openCoreStarter } from './coreSupport';
 
 /**
  * J1 on the new core, in a page: start a song, play it on the engine in the
@@ -27,12 +28,10 @@ test('@journey J1 First Song on the core — start, play, mix, export, and hear 
     await expect(transport.getByRole('button', { name: 'Play', exact: true })).toBeVisible();
     await expect.poll(() => position.getAttribute('aria-label')).toBe(parked);
 
-    await page.getByRole('button', { name: 'Mixer', exact: true }).click();
-    const fader = page.getByRole('region', { name: /mixer/i }).getByRole('slider', { name: /gain/i }).first();
-    const gainBefore = await fader.inputValue();
-    await pointerDrag(page, fader, 0, -36);
-    await expect.poll(() => fader.inputValue()).not.toBe(gainBefore);
-    await page.getByRole('button', { name: 'Mixer', exact: true }).click();
+    const head = laneHead(page);
+    const levelBefore = await levelOf(head);
+    await pullLevel(page, head, 14);
+    await expect.poll(() => levelOf(head)).toBeGreaterThan(levelBefore);
 
     const wav = decodeWav(await exportSong(page));
     assertCoreSongLength(wav, (24 * 4 * 60) / 84, 84); // 24 bars at 84 BPM, then the core's automatic tail.

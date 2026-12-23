@@ -1,5 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { askEngine, needsPageCore, openCoreStarter, settleField, showCanvas } from './journeys/coreSupport';
+import { laneHead, laneTool, levelOf, pullLevel } from './helpers/laneHead';
 
 /**
  * The arrangement's editing laws on the new core, in a page: the same
@@ -40,21 +41,19 @@ test.describe('Wave 4a arrangement editing on the core', () => {
         await expect(page.locator('[data-surface-root="canvas"]')).not.toHaveAttribute('inert');
     });
 
-    test('mixer fader drag is one undoable gesture', async ({ page }) => {
+    test('a pull on the head of a lane is its level, heard at once, and one step of undo', async ({ page }) => {
         await openPaperSketch(page);
-        await page.getByRole('button', { name: 'Mixer', exact: true }).click();
-        const strip = page.getByRole('region', { name: /mixer/i }).locator('.mixer-strip').first();
-        const fader = strip.getByRole('slider', { name: /gain/i });
-        const before = await fader.inputValue();
-        const box = (await fader.boundingBox())!;
-        await page.mouse.move(box.x + box.width / 2, box.y + box.height * 0.75);
-        await page.mouse.down();
-        await page.mouse.move(box.x + box.width / 2, box.y + box.height * 0.2, { steps: 10 });
-        await page.mouse.up();
-        await expect.poll(() => fader.inputValue()).not.toBe(before);
-        await strip.locator('.mixer-strip__name').click();
+        const head = laneHead(page);
+        const before = await levelOf(head);
+        const order = await page.locator('.arrangement-track__name').allTextContents();
+        await pullLevel(page, head, -30);
+        await expect.poll(() => levelOf(head)).toBeLessThan(before - 6);
+        const said = 10 ** ((await levelOf(head)) / 20);
+        // The engine plays at the level the head says, to the nearest dB.
+        await expect.poll(async () => (await askEngine(page, 'song')).some((line) => Math.abs(Number(/ track .*\bgain=([\d.]+)/.exec(line)?.[1]) - said) < 0.03)).toBe(true);
+        expect(await page.locator('.arrangement-track__name').allTextContents()).toEqual(order);
         await page.keyboard.press('Control+z');
-        await expect.poll(() => fader.inputValue()).toBe(before);
+        await expect.poll(() => levelOf(head)).toBe(before);
     });
 
     test('dragging a clip commits one step and Ctrl+Z restores it', async ({ page }) => {
@@ -151,7 +150,7 @@ test.describe('Wave 7b record flow on the core', () => {
     test('arms an instrument, records routed MIDI, and one undo removes the take', async ({ page }) => {
         await openPaperSketch(page);
         const before = await page.locator('.arrangement-clip').count();
-        await page.getByRole('button', { name: /Arm .* for MIDI recording/i }).first().click();
+        await laneTool(page, laneHead(page), 'Record into it');
         await page.getByRole('group', { name: 'Transport' }).getByRole('button', { name: 'Record', exact: true }).click();
         /*
          * Arming made the track a keys.in and wired it in (`coreSong.ts`): one

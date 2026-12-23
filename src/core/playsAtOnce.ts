@@ -30,7 +30,7 @@ import { jointsOf, patchAfter, wiresInto } from './joins';
 import { handLines, isInstrument, playerOf, plays } from './keyboardInHand';
 import { PLAYED_BY_HAND, stepInput } from './liveFaces';
 import { effectOf, endOf, isNotes, isSound, kindOf, noteEffectOf, only, playedBy, wiresOut } from './passes';
-import { connectLines, freeId, type CoreModel } from './projection';
+import { connectLines, freeId, startSets, type CoreModel } from './projection';
 import { parseOp, splitRef, type Kind } from './protocol';
 
 const SPEAKER = 'audio.out';
@@ -50,7 +50,8 @@ export function playsAtOnce(model: CoreModel, claimed: ReadonlySet<string>, kind
     if (!joins.length) return null;
     const first = parseOp(joins[0]!);
     const player = first?.op === 'wire' ? kindOf(model, splitRef(first.to)[0])?.id : undefined;
-    return [[`node ${id} ${kind}`, ...[...firstSets(kind, player), ...sets].map(([port, value]) => `${port}=${value}`)].join(' '), ...joins];
+    const set = startSets(kind, new Map([...firstSets(kind, player), ...sets]));
+    return [[`node ${id} ${kind}`, ...[...set].map(([port, value]) => `${port}=${value}`)].join(' '), ...joins];
 }
 
 /** What a new node of a kind is set to, so that it has something to play: `plays` is the kind of what it plays. */

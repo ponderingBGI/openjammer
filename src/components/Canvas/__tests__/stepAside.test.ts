@@ -1,7 +1,7 @@
 /** Which way cards go, and how far, when one between them is opened. */
 
 import { describe, expect, it } from 'vitest';
-import { waysAside, type Box } from '../stepAside';
+import { waysAside, waysOff, type Box } from '../stepAside';
 
 const card = (x: number, y: number, width = 200, height = 100): Box => ({ x, y, width, height });
 const closed = card(0, 0);
@@ -38,5 +38,32 @@ describe('cards beside one that is opened', () => {
         const crowd = Object.fromEntries(Array.from({ length: 40 }, (_, i) => [`c${i}`, card(i * 7, 90 + (i % 5) * 30)]));
         const all = ways(crowd);
         for (const { x, y } of Object.values(all)) expect(Number.isFinite(x + y)).toBe(true);
+    });
+});
+
+describe('cards that lie on the edge of another', () => {
+    const off = (cards: Record<string, Box>) => Object.fromEntries(waysOff(new Map(Object.entries(cards))));
+
+    it('stay where they are when none does', () => {
+        expect(off({ a: card(0, 0), b: card(200, 0), c: card(0, 100), d: card(400, 40) })).toEqual({});
+    });
+
+    it('slide off it the short way, far enough for a cable to be seen', () => {
+        expect(off({ wide: card(0, 0, 260), next: card(220, 10) })).toEqual({ next: { x: 80, y: 0 } });
+        expect(off({ tall: card(0, 0, 200, 130), under: card(-30, 100) })).toEqual({ under: { x: 0, y: 70 } });
+    });
+
+    it('push those behind them along', () => {
+        expect(off({ wide: card(0, 0, 260), next: card(220, 0), last: card(430, 0), beside: card(430, 300) })).toEqual({ next: { x: 80, y: 0 }, last: { x: 80, y: 0 } });
+    });
+
+    it('come free of each other one after another', () => {
+        const ways = waysOff(new Map(Object.entries({ a: card(0, 0, 230), b: card(200, 0, 230), c: card(400, 0, 230), d: card(600, 0, 230) })));
+        const at = ['a', 'b', 'c', 'd'].map((id, i) => i * 200 + (ways.get(id)?.x ?? 0));
+        for (let i = 1; i < at.length; i++) expect(at[i]! - at[i - 1]!).toBeGreaterThanOrEqual(230);
+    });
+
+    it('stay where somebody laid them well over another', () => {
+        expect(off({ under: card(0, 0), over: card(30, 20) })).toEqual({});
     });
 });

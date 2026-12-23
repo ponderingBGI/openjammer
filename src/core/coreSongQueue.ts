@@ -48,6 +48,11 @@ export class EditLog {
     /** The `from` of each wait still running. */
     private readonly waiting: number[] = [];
 
+    /** Whether an edit has no answer yet. */
+    get busy(): boolean {
+        return this.done < this.last;
+    }
+
     /** Number the next edit queued. */
     queue(): number {
         return ++this.last;

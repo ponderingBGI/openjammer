@@ -207,6 +207,12 @@ export const SONG_OPS_BYTES = 512 * 1024;
  */
 export const EDIT_LINES_AHEAD = 4;
 
+/** These are asked for line by line: the page reads what a group is now between two of them. */
+const CHANGES_GROUPS = /^(group|ungroup|inside) /;
+
+/** How many lines of an edit are asked for ahead of their answers. */
+export const linesAhead = (lines: readonly string[]) => (lines.some((line) => CHANGES_GROUPS.test(line)) ? 1 : EDIT_LINES_AHEAD);
+
 /** How many bytes `text` takes in UTF-8. */
 function utf8Length(text: string): number {
     let bytes = 0;

@@ -157,7 +157,7 @@ const PANEL_OUTPUTS: Readonly<Record<string, ReadonlySet<string>>> = {
     'keys.in': new Set(['bend', 'wheel', 'sustain', 'control']),
     'midi.in': new Set(['bend', 'wheel', 'sustain', 'control']),
     'note.steps': new Set(['at']),
-    'text.lyrics': new Set(['line', 'along']),
+    'text.lyrics': new Set(['line', 'along', 'row']),
     'video.in': new Set(['picture', 'said']),
     'video.out': new Set(['seen', 'said']),
     // The transport of the app shows where the song is.

@@ -56,8 +56,6 @@ test('a file is opened by name, as the card that plays it', async ({ page }) => 
     const chosen = page.waitForEvent('filechooser');
     await byName(page, 'import', 'Open file');
     await (await chosen).setFiles({ name: 'Kick.wav', mimeType: 'audio/wav', buffer: wav });
-    // What plays a sample comes in with the first one, once the person says so.
-    await page.locator('.addon-ask').filter({ hasText: 'Kick.wav' }).getByRole('button', { name: 'Add', exact: true }).click();
     await expect(cards).toHaveCount(before + 1);
     await page.keyboard.press('ControlOrMeta+z');
     await expect(cards).toHaveCount(before);
