@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import type { ArrangementClip, Source } from '../../song/types';
 import type { PitchRange } from '../../store/trackLaneViewStore';
-import { clipBarSpan, clipGeometry, NAMED_LANE, partInSight, type Part } from './geometry';
+import { clipBarSpan, clipGeometry, LANE_EDGE, NAMED_LANE, partInSight, shareBox, type Part, type Share } from './geometry';
 import { ClipPicture } from './ClipPicture';
 import { useClipGesture } from './useClipGesture';
 import { clipEdgeZone } from './pointerGestureLifetime';
@@ -33,6 +33,7 @@ export function ClipView({
     timebase,
     sight,
     until,
+    share,
 }: {
     clip: ArrangementClip;
     source: Source;
@@ -58,16 +59,18 @@ export function ClipView({
     sight: Part;
     /** Where the next clip of the lane begins, in ticks: as far as this one can be pulled out. */
     until: number;
+    /** Its part of the lane's height, where other sounds are heard with it. */
+    share?: Share;
 }) {
     const geometry = clipGeometry(clip.startTick, clip.lengthTick, 0, pxPerTick);
-    const height = laneHeight - 8;
+    const { top, height } = shareBox(laneHeight, share);
     const gesture = useClipGesture(clip, trackId, pxPerTick, geometry.width, height, onSelect);
     const [pulling, setPulling] = useState(false);
     const noteCount = source.kind === 'midi' ? source.notes.length : 0;
     const { startBar, endBar } = clipBarSpan(timebase, clip.startTick, clip.lengthTick);
     // A stopped plugin is said in the strip of the name.
     const name = clipName(clip, source, trackName) ?? (faulted ? trackName : undefined);
-    const named = name !== undefined && geometry.width >= 36 && laneHeight >= NAMED_LANE;
+    const named = name !== undefined && geometry.width >= 36 && height + 2 * LANE_EDGE >= NAMED_LANE;
     const zone = clipEdgeZone(geometry.width);
     const enter = (event: React.MouseEvent) => onEnter?.(clip.startTick + (event.clientX - event.currentTarget.getBoundingClientRect().left) / pxPerTick);
     // A clip of sound is played at its gain, through its fades: they are drawn and edited over it.
@@ -78,7 +81,8 @@ export function ClipView({
         <button
             type="button"
             className={`arrangement-clip${selected ? ' is-selected' : ''}${clip.mute ? ' is-muted' : ''}${clip.locked ? ' is-locked' : ''}${faulted ? ' is-faulted' : ''}${beside ? ' is-beside' : ''}${gesture.dragging === 'move' ? ' is-dragging' : gesture.dragging ? ' is-trimming' : ''}`}
-            style={{ left: geometry.left, width: geometry.width, height }}
+            style={{ left: geometry.left, top, width: geometry.width, height }}
+            data-shares={share?.of}
             onPointerDown={beside ? (event) => event.stopPropagation() : gesture.onPointerDown}
             onPointerCancel={gesture.onPointerCancel}
             onClick={(event) => { if (beside) enter(event); else onSelect(event as unknown as React.PointerEvent, 'release'); }}
@@ -93,8 +97,8 @@ export function ClipView({
             <ClipSeams clip={clip} pxPerTick={pxPerTick} pulling={pulling} />
             {!clip.locked && !beside && <><span className="arrangement-clip__edge is-left" style={{ width: zone }} /><span className="arrangement-clip__edge is-right" style={{ width: zone }} /></>}
         </button>
-        {shaped && gesture.dragging !== 'move' && <ClipShapeView clip={clip} left={geometry.left} width={geometry.width} height={height} top={named ? 18 : 0} pxPerTick={pxPerTick} ppq={timebase.ppq || 960} bpm={timebase.tempoBpm || 120} selected={selected} name={name ?? trackName} />}
-        {rolls && <ClipRoll clip={clip} left={geometry.left + geometry.width} height={height} until={until} pxPerTick={pxPerTick} selected={selected} name={name ?? trackName} onPull={setPulling} />}
+        {shaped && gesture.dragging !== 'move' && <ClipShapeView clip={clip} left={geometry.left} width={geometry.width} height={height} y={top} top={named ? 18 : 0} pxPerTick={pxPerTick} ppq={timebase.ppq || 960} bpm={timebase.tempoBpm || 120} selected={selected} name={name ?? trackName} />}
+        {rolls && <ClipRoll clip={clip} left={geometry.left + geometry.width} y={top} height={height} until={until} pxPerTick={pxPerTick} selected={selected} name={name ?? trackName} onPull={setPulling} />}
         </>
     );
 }

@@ -2,6 +2,7 @@ import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Locator, Page } from '@playwright/test';
 import { expect, test } from './helpers/coreTest';
+import { keyboardOn } from './helpers/keyboardOn';
 
 /**
  * Cables that show what travels in them, and two cards that join when they
@@ -51,6 +52,7 @@ async function carry(page: Page, id: string, by: [number, number]) {
 test('a cable moves while sound is in it, and is still again after', async ({ page }) => {
     await open(page);
     const rest = await sound(page).getAttribute('d');
+    await keyboardOn(page);
     await page.keyboard.down('KeyZ');
     await expect.poll(() => changes(sound(page), 18), { timeout: 10_000 }).toBeGreaterThan(5);
     await page.keyboard.up('KeyZ');
@@ -62,6 +64,7 @@ test('the sound that comes out of a group is in its cable, outside and inside', 
     await open(page);
     await ask(page, 'group group.1 g synth');
     await expect.poll(() => wires(page)).toContain('g.audio -> out.audio');
+    await keyboardOn(page);
     await page.keyboard.down('KeyZ');
     const signal = () => page.locator('.oj-cable-group').filter({ has: page.locator('.oj-cable--audio') }).first()
         .evaluate((cable) => Number(getComputedStyle(cable).getPropertyValue('--oj-cable-signal')) || 0);
@@ -79,6 +82,7 @@ test('with reduced motion a cable keeps its shape while sound is in it, and stil
     const group = page.locator('.oj-cable-group').filter({ has: page.locator('.oj-cable--audio') }).first();
     const signal = () => group.evaluate((cable) => Number(getComputedStyle(cable).getPropertyValue('--oj-cable-signal')) || 0);
     expect(await signal()).toBe(0);
+    await keyboardOn(page);
     await page.keyboard.down('KeyZ');
     await expect.poll(signal, { timeout: 10_000 }).toBeGreaterThan(0.1);
     expect(await changes(sound(page), 24)).toBe(1);

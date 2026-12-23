@@ -29,6 +29,8 @@ export interface AudioChoice {
     input?: string;
     rate?: number;
     latencyMs?: number;
+    /** The latency found by itself, which the engine starts at when none was chosen: after a crash in a set too. */
+    foundMs?: number;
 }
 
 interface CoreAudioSettingsState {
@@ -202,6 +204,19 @@ async function rememberedNow(bridge: DesktopBridge): Promise<AudioChoice | null>
         return choice;
     } catch {
         return null;
+    }
+}
+
+/** Have the next start of the engine begin at a latency found by itself. It is no choice of the player's. */
+export async function rememberFound(ms: number, bridge: DesktopBridge | null = inDesktopCore() ? tauriBridge() : null): Promise<void> {
+    const was = bridge && await rememberedNow(bridge);
+    if (!bridge || !was || was.foundMs === ms) return;
+    const choice = { ...was, foundMs: ms };
+    try {
+        await bridge.invoke('core_audio_remember', { choice });
+        useCoreAudioSettings.setState({ remembered: choice });
+    } catch {
+        // It is found again after the next start.
     }
 }
 

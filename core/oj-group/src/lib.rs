@@ -17,6 +17,7 @@
 //! core in a page keeps the kind in the project's log. Each makes the ops as
 //! one edit.
 
+use oj_core::order::{gathered, sort_by, sort_by_key};
 use oj_core::{
     check_layout, compile, parse_kind, Const, Flow, KindSpec, Kinds, Node, Op, Patch, PortRef,
     PortSpec, Wire,
@@ -181,7 +182,7 @@ pub fn group(
     if !is_name(id) {
         problems.push(format!("'{id}' cannot be a node's id"));
     }
-    let chosen: BTreeSet<&str> = members.iter().copied().collect();
+    let chosen: BTreeSet<&str> = gathered(members.iter().copied());
     if chosen.len() != members.len() {
         problems.push("a node is named twice".to_string());
     }
@@ -225,7 +226,7 @@ pub fn group(
     let mut incoming: Vec<&Wire> = (patch.wires.iter())
         .filter(|w| member(&w.to.node) && !member(&w.from.node))
         .collect();
-    incoming.sort_by_key(|w| w.to.to_string());
+    sort_by_key(&mut incoming, |w| w.to.to_string());
     for wire in incoming {
         let spec = spec_of(&wire.to.node);
         let inner = spec.ins.iter().find(|p| p.name == wire.to.port);
@@ -261,7 +262,7 @@ pub fn group(
     let mut outgoing: Vec<&Wire> = (patch.wires.iter())
         .filter(|w| member(&w.from.node) && !member(&w.to.node))
         .collect();
-    outgoing.sort_by_key(|w| (w.from.to_string(), w.to.to_string()));
+    sort_by_key(&mut outgoing, |w| (w.from.to_string(), w.to.to_string()));
     for wire in outgoing {
         let name = match outs.iter().find(|(from, _)| *from == wire.from) {
             Some((_, name)) => name.clone(),
@@ -393,7 +394,7 @@ pub fn ungroup(
         .patch
         .as_ref()
         .ok_or_else(|| vec![format!("'{}' is not a kind made of a patch", node.kind)])?;
-    let mut taken: BTreeSet<String> = patch.nodes.iter().map(|n| n.id.clone()).collect();
+    let mut taken: BTreeSet<String> = gathered(patch.nodes.iter().map(|n| n.id.clone()));
     taken.extend(layout.nodes.iter().map(|n| n.id.clone()));
     taken.remove(id);
     let mut names = BTreeMap::new();
@@ -573,10 +574,10 @@ pub fn ungroup(
 /// them, and made again it must find its kind as the same.
 pub fn same_nodes(mut patch: Patch) -> Patch {
     for node in &mut patch.nodes {
-        node.sets.sort_by(|a, b| a.0.cmp(&b.0));
+        sort_by(&mut node.sets, |a, b| a.0.cmp(&b.0));
     }
-    patch.nodes.sort_by(|a, b| a.id.cmp(&b.id));
-    patch.wires.sort_by_key(|wire| wire.to.to_string());
+    sort_by(&mut patch.nodes, |a, b| a.id.cmp(&b.id));
+    sort_by_key(&mut patch.wires, |wire| wire.to.to_string());
     patch
 }
 
@@ -585,7 +586,7 @@ pub fn same_nodes(mut patch: Patch) -> Patch {
 pub fn same_ports(a: &KindSpec, b: &KindSpec) -> bool {
     let sorted = |ports: &[PortSpec]| {
         let mut ports = ports.to_vec();
-        ports.sort_by(|a, b| a.name.cmp(&b.name));
+        sort_by(&mut ports, |a, b| a.name.cmp(&b.name));
         ports
     };
     sorted(&a.ins) == sorted(&b.ins) && sorted(&a.outs) == sorted(&b.outs)

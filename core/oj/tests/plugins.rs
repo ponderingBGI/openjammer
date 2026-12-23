@@ -1766,20 +1766,37 @@ fn a_served_plugin_plays_stops_when_its_host_is_killed_and_restarts() {
     // Killing the host stops the node, and only it: time goes on.
     let killed = Command::new("kill").args(["-9", &pid.to_string()]).status();
     assert!(killed.is_ok_and(|s| s.success()));
+    let before = served.tell(&["time"]);
+    // It comes back by itself, with the values the patch gives it.
+    let until = Instant::now() + Duration::from_secs(20);
+    let kill = loop {
+        let said = served.tell(&["plugins"]);
+        let pid_now = said
+            .split_whitespace()
+            .find_map(|w| w.strip_prefix("pid="))
+            .and_then(|p| p.parse::<u32>().ok())
+            .unwrap_or_default();
+        if said.contains("running") && pid_now != pid {
+            break pid_now;
+        }
+        assert!(Instant::now() < until, "{said}");
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    let after = served.tell(&["time"]);
+    assert_ne!(before, after, "the engine plays on");
+    // Killed again at once it waits longer; a person need not.
+    let killed = Command::new("kill")
+        .args(["-9", &kill.to_string()])
+        .status();
+    assert!(killed.is_ok_and(|s| s.success()));
     let said = served.wait_for("plugins", "stopped", Duration::from_secs(10));
     assert!(
         said.contains("its plugin host ended (signal 9 (killed))"),
         "{said}"
     );
-    let before = served.tell(&["time"]);
-    std::thread::sleep(Duration::from_millis(300));
-    let after = served.tell(&["time"]);
-    assert_ne!(before, after, "the engine plays on");
-    // Restart brings it back, with the values the patch gives it.
     let said = served.tell(&["restart", "g"]);
     assert!(said.trim_end().ends_with("ok"), "{said}");
-    let said = served.wait_for("plugins", "running", Duration::from_secs(20));
-    assert!(!said.contains(&format!("pid={pid} ")), "a new host: {said}");
+    served.wait_for("plugins", "running", Duration::from_secs(20));
     std::thread::sleep(Duration::from_millis(300));
     served.stop();
     let (heard, channels) = read_wav(Path::new(&capture));
@@ -2355,7 +2372,8 @@ fn a_plugin_is_kept_when_the_engine_ends_and_only_what_stayed_is() {
         served.tell(&["editor-open", "g"]);
         listener.until("edited g ", Duration::from_secs(10));
         served.tell(&["set", "g.gain", level]);
-        std::thread::sleep(Duration::from_millis(200));
+        // The value the editor gave can hold against the patch's for a second.
+        std::thread::sleep(Duration::from_millis(1200));
         served.tell(&["editor-close", "g"]);
         listener.until("op set g.state blob:", Duration::from_secs(10));
     }

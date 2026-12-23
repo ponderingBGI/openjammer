@@ -602,6 +602,11 @@ pub struct Conductor {
     /// many tracks finds each without looking through all of them. Made
     /// again whenever `players` changes, in [`Conductor::prepare`].
     at: HashMap<String, usize>,
+    /// The lanes of each track that play and move its gain or its pan, as
+    /// they are counted in the song: a track in a song of many finds its
+    /// own without looking through all of them in every block. Made again
+    /// with the song.
+    mixing: HashMap<String, Vec<usize>>,
     /// The beats of the frames of each transport the tracks follow.
     clocks: Vec<Clock>,
     /// Whether the timeline records.
@@ -787,12 +792,12 @@ impl Conductor {
         lane.value(beat)
     }
 
-    /// The value the first lane of `track` that plays and moves `target`
-    /// gives now.
+    /// The value the first lane of `track` that plays and moves `target`,
+    /// its gain or its pan, gives now.
     fn track_lane(&self, track: &str, target: &Target) -> Option<f32> {
-        let lanes = self.song.lanes.iter().enumerate();
-        let mut ours = lanes.filter(|(_, l)| l.track == track && l.target == *target && l.playing);
-        ours.find_map(|(i, _)| self.lane_value(i))
+        let ours = self.mixing.get(track)?.iter();
+        ours.filter(|&&i| self.song.lanes[i].target == *target)
+            .find_map(|&i| self.lane_value(i))
     }
 
     /// Record, or stop recording. While it records, each armed track puts
@@ -1076,6 +1081,12 @@ impl Conductor {
             }
             player.changed = true;
         }
+        self.mixing.clear();
+        for (i, lane) in song.lanes.iter().enumerate() {
+            if lane.playing && matches!(lane.target, Target::Gain | Target::Pan) {
+                self.mixing.entry(lane.track.clone()).or_default().push(i);
+            }
+        }
         self.song = song;
     }
 
@@ -1232,7 +1243,7 @@ impl Conductor {
     /// first frame of the next block it runs: a person hearing a note of the
     /// track as they draw or click it. It is given on as a note played into
     /// the track is, and never recorded, armed or not. Its end is said the
-    /// same way; a track taken away lets go of it ([`Conductor::held`]).
+    /// same way; the engine lets go of it when the track is taken away.
     /// `event` is a note on or off. Refused for a node that plays no track.
     pub fn audition(&mut self, node: &str, mut event: Event) -> Result<(), String> {
         let Some(player) = self.players.iter_mut().find(|p| p.node == node) else {
@@ -1241,50 +1252,6 @@ impl Conductor {
         event.frame = 0;
         player.hear(event);
         Ok(())
-    }
-
-    /// The notes the track node `node` holds on, or will let go of in a
-    /// block to come, its own and those played into it, each as the event
-    /// on frame 0 that lets go of it: what an instrument it led to still
-    /// sounds. A host that takes the node or its wire away gives these to
-    /// the instrument itself.
-    pub fn held(&self, node: &str) -> Vec<Event> {
-        let Some(player) = self.player(node) else {
-            return Vec::new();
-        };
-        let channel_key = |e: &Event| {
-            (
-                ((e.data[0] >> 16) & 0xf) as u8,
-                ((e.data[0] >> 8) & 0x7f) as u8,
-            )
-        };
-        // A note-on of no velocity lets go as an off does.
-        let lets_go = |e: &Event| {
-            let status = (e.data[0] >> 20) & 0xf;
-            status == 0x8 || (status == 0x9 && velocity_of(e) <= 0.0)
-        };
-        let offs = player
-            .queue
-            .iter()
-            .filter(|q| lets_go(&q.event))
-            .map(|q| channel_key(&q.event));
-        // Kept in order as it fills, each once: no sort of its own to build.
-        let mut held: Vec<(u8, u8)> = Vec::new();
-        for note in (player.sounding.iter().map(|s| (0, s.key)))
-            .chain(player.live.iter().copied())
-            .chain(offs)
-        {
-            if let Err(at) = held.binary_search(&note) {
-                held.insert(at, note);
-            }
-        }
-        held.into_iter()
-            .map(|(channel, key)| {
-                let mut off = note_off(0, key);
-                off.data[0] |= (channel as u32) << 16;
-                off
-            })
-            .collect()
     }
 
     /// The event that lets go of `key`, as a track gives it, on frame 0.

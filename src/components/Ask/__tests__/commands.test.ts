@@ -6,6 +6,7 @@ import { _resetForTests, register, registerAll } from '../../../store/commandReg
 import { usePaletteLearningStore } from '../../../store/paletteLearningStore';
 import { PASTE } from '../../Canvas/canvasVerbs';
 import { projectCommands } from '../useCommandSources';
+import { songCommands } from '../songCommands';
 import { commandNamed, firstCommands, fittingCommands, pickCommand } from '../commands';
 
 const run = vi.fn();
@@ -50,6 +51,25 @@ describe('the commands that fit', () => {
         expect(fitting('example')).toEqual([['New from Wobble', false]]);
         commandNamed('Open Late Train.', buildPaletteCtx())!.run(buildPaletteCtx());
         expect(open).toHaveBeenCalledOnce();
+    });
+
+    it('do to the song what a hand does, by the names people have for it', () => {
+        registerAll(songCommands());
+        const ctx = buildPaletteCtx();
+        expect(fitting('undo')[0]).toEqual(['Undo', true]);
+        expect(fitting('metro')[0]).toEqual(['Metronome', true]);
+        expect(fitting('import')[0]).toEqual(['Open file…', true]);
+        expect(fitting('stop')).toEqual([]);
+        // Said out loud, by another name for it too, and only in full.
+        expect(commandNamed('Import.', ctx)?.title).toBe('Open file…');
+        expect(commandNamed('Imp', ctx)).toBeUndefined();
+        const told = vi.fn();
+        window.addEventListener('openjammer:tempo', (event) => told((event as CustomEvent).detail));
+        for (const words of ['90 bpm', 'Tempo 90', 'set the tempo to 90', '90BPM.']) commandNamed(words, ctx)!.run(ctx);
+        expect(told.mock.calls).toEqual([[90], [90], [90], [90]]);
+        // No tempo there is, and an ask.
+        expect(commandNamed('tempo 900', ctx)).toBeUndefined();
+        expect(fitting('90 bpm house beat')).toEqual([]);
     });
 
     it('are not named by an add-on that would be taken out', () => {
