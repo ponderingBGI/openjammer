@@ -21,7 +21,6 @@ import * as docsAccuracy from './checks/docs-accuracy';
 import * as toolchain from './checks/toolchain';
 import * as nativeReadiness from './checks/native-readiness';
 import * as nodeRegistry from './checks/node-registry';
-import * as ssotSetEquality from './checks/ssot-set-equality';
 import * as testCollection from './checks/test-collection';
 
 export interface RunOpts {
@@ -44,7 +43,6 @@ export const REGISTRY: CheckModule[] = [
   toolchain,
   nativeReadiness,
   nodeRegistry,
-  ssotSetEquality,
   testCollection,
 ];
 
@@ -99,11 +97,10 @@ export function checksForFiles(paths: string[]): string[] {
       ids.add('node-registry');
     }
 
-    // native-build surfaces (Tauri shell, native engine, toolchain pin)
+    // native-build surfaces (Tauri shell, toolchain pin)
     //   -> native-readiness
     if (
       p.startsWith('src-tauri/') ||
-      p.startsWith('crates/ojcore-native/') ||
       p === 'rust-toolchain.toml' ||
       p === 'scripts/oj/lib/prereqs.ts'
     ) {

@@ -27,8 +27,7 @@
 // SpeakerOut: Recorder has no kernel, it is host-bridged) is ALLOWLISTED so it is
 // not a false finding.
 //
-// We parse the source TEXT (with line tracking) the same way the sibling
-// `ssot-set-equality` check does — ts-morph is not a dependency, and the coupling
+// We parse the source TEXT (with line tracking) directly — ts-morph is not a dependency, and the coupling
 // declarations here are simple, regular literals. AST can replace this verbatim
 // later without changing the contract.
 
@@ -49,7 +48,7 @@ const P = {
   registry: 'src/engine/registry.ts',
   manifest: 'src/engine/manifest.ts',
   wrapper: 'src/components/Nodes/NodeWrapper.tsx',
-  kinds: 'schemas/primitive-kinds.json',
+  kinds: 'src/core/wire.ts',
 } as const;
 
 // ----------------------------------------------------------------------------
@@ -89,7 +88,7 @@ export interface Finding {
 }
 
 // ----------------------------------------------------------------------------
-// Pure parsers (text -> model). Kept simple + regex-driven, like ssot-set-equality.
+// Pure parsers (text -> model). Kept simple + regex-driven.
 // ----------------------------------------------------------------------------
 
 /** Extract the `NodeType` union members AND the KNOWN_PLUGIN_IDS const literals. */
@@ -229,14 +228,10 @@ export function parseBespokeRendered(wrapperText: string): Set<string> {
   return out;
 }
 
-/** Parse the closed PrimitiveKind SSOT. */
-export function parsePrimitiveKinds(kindsJson: string): Set<string> {
-  try {
-    const arr = (JSON.parse(kindsJson).kinds as string[]) ?? [];
-    return new Set(arr);
-  } catch {
-    return new Set();
-  }
+/** Parse the closed `PRIMITIVE_KINDS` tuple (src/core/wire.ts). */
+export function parsePrimitiveKinds(wireText: string): Set<string> {
+  const tuple = wireText.match(/PRIMITIVE_KINDS\s*=\s*\[([\s\S]*?)\]\s*as const/);
+  return new Set([...(tuple?.[1] ?? '').matchAll(/'([^']+)'/g)].map((m) => m[1] ?? ''));
 }
 
 // ----------------------------------------------------------------------------

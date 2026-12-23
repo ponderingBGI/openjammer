@@ -2,48 +2,14 @@
 
 import { expect, test } from 'bun:test';
 import { join } from 'node:path';
-import { coreBuildCommand, coreJuceBuildCommand, parseNativeDevOptions, releaseCoreEnv, wantsCore, withPluginHostFeature } from '../dev';
+import { coreBuildCommand, coreJuceBuildCommand, parseNativeDevOptions, releaseCoreEnv } from '../dev';
 
-test('native --all selects the full JUCE plugin host and consumes the flag', () => {
-  const opts = parseNativeDevOptions(['--all']);
-
-  expect(opts).not.toHaveProperty('error');
-  if ('error' in opts) throw new Error(opts.error);
-  expect(opts.pluginHost).toBe('juce');
-  expect(opts.hostSource).toBe('flag');
-  expect(opts.passthrough).toEqual([]);
-  expect(withPluginHostFeature(opts.passthrough, opts.pluginHost)).toEqual([
-    '--features',
-    'plugin-host-juce',
-  ]);
-});
-
-test('plugin-host value all is an alias for the full JUCE host', () => {
-  const opts = parseNativeDevOptions(['--plugin-host', 'all', '--release']);
-
-  expect(opts).not.toHaveProperty('error');
-  if ('error' in opts) throw new Error(opts.error);
-  expect(opts.pluginHost).toBe('juce');
-  expect(opts.passthrough).toEqual(['--release']);
-});
-
-test('native --all conflicts with the pure-Rust CLAP host selector', () => {
-  const opts = parseNativeDevOptions(['--all', '--clap']);
-
-  expect(opts).toHaveProperty('error');
-});
-
-test('the app starts on the core unless the old engine is asked for, as the app decides it', () => {
-  expect(wantsCore([], undefined)).toBe(true);
-  expect(wantsCore([], '1')).toBe(true);
-  expect(wantsCore([], 'nonsense')).toBe(true);
-  for (const off of ['0', 'false', 'no', 'off', ' off ']) expect(wantsCore([], off)).toBe(false);
-  expect(wantsCore(['--', '--', '--no-core'], undefined)).toBe(false);
-  expect(wantsCore(['--no-core'], '1')).toBe(false);
-  expect(wantsCore(['--core'], '0')).toBe(true);
-  expect(wantsCore(['--core=/music/set'], '0')).toBe(true);
-  expect(wantsCore(['--core', '--no-core'], undefined)).toBe(false);
-  expect(wantsCore(['--no-core', '--core'], '0')).toBe(true);
+test('--all and --plugins build the JUCE plugin host, and are not handed to Tauri', () => {
+  expect(parseNativeDevOptions([])).toEqual({ passthrough: [], juce: false });
+  for (const flag of ['--all', '--plugins']) {
+    expect(parseNativeDevOptions([flag, '--release'])).toEqual({ passthrough: ['--release'], juce: true });
+  }
+  expect(parseNativeDevOptions(['--release', '-f', 'x'])).toEqual({ passthrough: ['--release', '-f', 'x'], juce: false });
 });
 
 test('bun native builds the core where a development app looks for it', () => {

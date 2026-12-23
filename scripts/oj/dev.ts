@@ -1,14 +1,12 @@
 // scripts/oj/dev.ts — the one-command native dev loop.
 //
-//   oj dev            run the native app on the new core (builds core/'s `oj`
+//   oj dev            run the native app (builds core/'s `oj` and plugin host
 //                     first): Vite HMR, one terminal, unified logs, clean
-//                     Ctrl+C. OPENJAMMER_CORE=0 runs the old engine instead.
-//   oj dev --engine   run the windowless engine inner-loop (bacon): sub-second
-//                     Rust/DSP iteration against the render/nextest harnesses.
+//                     Ctrl+C. The plugin host opens CLAP plugins.
+//   oj dev --all      also build the plugin host with JUCE, for VST3 and AU, as
+//                     the installers ship it (alias --plugins).
 //   oj dev <flags>    any other flags pass straight through to `tauri dev`
 //                     (e.g. --release, -f <feature>, --additional-watch-folders).
-//   oj dev --all      run the full hosted-plugin dev loop (JUCE VST3/CLAP/AU),
-//                     matching the release plugin-host feature set.
 //
 // DELEGATION IS THE DESIGN. The hardest part of a cross-platform dev loop —
 // recursive Windows process-tree teardown + correct Ctrl+C — is already solved
@@ -34,40 +32,19 @@ const ROOT = resolve(import.meta.dir, '..', '..');
 // `.cmd` resolution entirely.
 const BUN = process.execPath;
 
-/** Native engine transport selected under Tauri. */
-const NATIVE_EXECUTOR = 'ojcore-native';
 const PI_PKG = '@earendil-works/pi-coding-agent';
 const PI_STAMP = 'src-tauri/binaries/openjammer-pi-runtime.json';
 
-export type PluginHostMode = 'scaffold' | 'clap' | 'juce';
-export type HostSource = 'default' | 'env' | 'flag' | 'tauri-features';
-
 export interface NativeDevOptions {
+  /** What goes on to `tauri dev`. */
   passthrough: string[];
-  pluginHost: PluginHostMode;
-  hostSource: HostSource;
+  /** Build the core's plugin host with JUCE (VST3, and AU on macOS). */
+  juce: boolean;
 }
 
-const PLUGIN_HOST_FEATURE: Record<Exclude<PluginHostMode, 'scaffold'>, string> = {
-  clap: 'plugin-host-clap',
-  juce: 'plugin-host-juce',
-};
-
-export async function dev(args: string[]): Promise<number> {
-  // `oj dev --engine [job …]` → the windowless bacon inner-loop.
-  if (args.includes('--engine')) {
-    return engineWatch(args.filter((a) => a !== '--engine'));
-  }
-  return nativeDev(args);
-}
-
-/** The full-app native loop: preflight, lazy Pi, then delegate to `tauri dev`. */
-async function nativeDev(rawArgs: string[]): Promise<number> {
+/** The native loop: preflight, lazy Pi, the core, then delegate to `tauri dev`. */
+export async function dev(rawArgs: string[]): Promise<number> {
   const opts = parseNativeDevOptions(rawArgs);
-  if ('error' in opts) {
-    process.stderr.write(`oj dev: ${opts.error}\n`);
-    return 2;
-  }
 
   // 1. Native-readiness soft warning. Probes the tier-1 build prereqs (Rust +
   //    per-OS MSVC/WebView2 / Xcode CLT / Linux libs) and, if any are missing,
@@ -91,19 +68,18 @@ async function nativeDev(rawArgs: string[]): Promise<number> {
     );
   }
 
-  // 2b. The app starts on the new core: build its `oj` and plugin host where a
-  //     development build looks for them (`core/target`, see
-  //     src-tauri/src/core_engine/locate.rs). Skipped when the old engine is
-  //     asked for. A failed build does not stop the loop: the window says the
-  //     engine is missing, and how to build it.
-  if (wantsCore(opts.passthrough, process.env.OPENJAMMER_CORE) && !isHelpLike(opts.passthrough)) {
+  // 2b. Build the core's `oj` and plugin host where a development build of the
+  //     app looks for them (`core/target`, see
+  //     src-tauri/src/core_engine/locate.rs). A failed build does not stop the
+  //     loop: the window says the engine is missing.
+  if (!isHelpLike(opts.passthrough)) {
     process.stdout.write('[core] building oj and oj-plughost…\n');
     const coreCode = await spawnInherited(coreBuildCommand(), {
       notFoundHint: 'is Rust installed? run `bun run oj setup`.',
     });
     if (coreCode !== 0) {
       process.stdout.write('[core] the build failed — continuing; the window will say the engine is missing.\n');
-    } else if (opts.pluginHost === 'juce') {
+    } else if (opts.juce) {
       // VST3/AU in the core's own plugin host: a second build, so that when the
       // JUCE build cannot be made here the CLAP host just built stays in place.
       process.stdout.write('[core] building oj-plughost with JUCE (VST3/AU)…\n');
@@ -119,168 +95,37 @@ async function nativeDev(rawArgs: string[]): Promise<number> {
     Object.assign(process.env, releaseCoreEnv(opts.passthrough, process.env, existsSync));
   }
 
-  // 3. Select the native engine transport (explicit value wins, mirroring
-  //    src/audio/executor/index.ts; redundant with Tauri's auto-pick but
-  //    self-documenting).
-  if (!process.env.VITE_OJ_EXECUTOR) process.env.VITE_OJ_EXECUTOR = NATIVE_EXECUTOR;
-
-  // 4. Default to the scaffold plugin host so `bun native` opens quickly. The
-  //    heavy JUCE CMake/MSBuild path is still one flag away (`--all` / `--plugins`)
-  //    but is never sprung on a normal dev-server launch.
-  const tauriArgs = withPluginHostFeature(opts.passthrough, opts.pluginHost);
-
-  // 5. Print the controls once, then delegate the whole lifecycle to the Tauri
+  // 3. Print the controls once, then delegate the whole lifecycle to the Tauri
   //    CLI. Inherit stdio so logs are unified and Ctrl+C reaches `tauri`
   //    directly. NO keypress/signal handler — the window auto-opens, edits
   //    hot-reload (src) or restart it (Rust), and Tauri owns clean teardown.
   //    A keypress menu would mean taking that teardown back (Bun can't kill a
   //    process tree on Windows) — so we print the controls instead of faking a
   //    Vite-style menu that the non-TTY child can't deliver anyway.
-  if (!isHelpLike(opts.passthrough)) printControls(opts.pluginHost, opts.hostSource);
-  return spawnInherited([BUN, 'run', 'tauri', 'dev', ...tauriArgs], {
+  if (!isHelpLike(opts.passthrough)) printControls(opts.juce);
+  return spawnInherited([BUN, 'run', 'tauri', 'dev', ...opts.passthrough], {
     notFoundHint: 'is `@tauri-apps/cli` installed? run `bun install`.',
   });
 }
 
 /** The one-time "what's happening + how to drive it" banner for `bun native`. */
-function printControls(pluginHost: PluginHostMode, hostSource: HostSource): void {
-  const host = pluginHostSummary(pluginHost, hostSource);
+function printControls(juce: boolean): void {
+  const host = juce ? 'CLAP, VST3 and AU (JUCE)' : 'CLAP (`bun native --all` adds VST3 and AU; the first build takes minutes)';
   process.stdout.write(
     '\n  OpenJammer · native dev\n' +
-      '  The desktop window opens on its own once the engine builds.\n' +
+      '  The desktop window opens on its own once the app builds.\n' +
       `  Plugin host: ${host}\n` +
       '    • edit src/**            → window hot-reloads instantly\n' +
-      '    • edit Rust (crates/**)  → window rebuilds + restarts\n' +
+      '    • edit src-tauri/**      → window rebuilds + restarts\n' +
       '    • Ctrl+C                 → stop everything\n' +
       '  Live logs (Vite + Rust engine) stream below.\n\n',
   );
 }
 
-export function parseNativeDevOptions(args: string[]): NativeDevOptions | { error: string } {
-  const passthrough: string[] = [];
-  const requested: { host: PluginHostMode; source: 'flag' }[] = [];
-  const envRaw = process.env.OJ_DEV_PLUGIN_HOST;
-  let envHost: PluginHostMode | null = null;
-
-  if (envRaw && envRaw.trim()) {
-    envHost = parsePluginHostValue(envRaw);
-    if (!envHost) {
-      return {
-        error:
-          'OJ_DEV_PLUGIN_HOST must be one of scaffold, clap, juce, or all ' +
-          `(got ${JSON.stringify(envRaw)})`,
-      };
-    }
-  }
-
-  for (let i = 0; i < args.length; i += 1) {
-    const arg = args[i]!;
-    if (arg === '--all' || arg === '--plugins' || arg === '--juce' || arg === '--plugin-host-juce') {
-      requested.push({ host: 'juce', source: 'flag' });
-      continue;
-    }
-    if (arg === '--clap' || arg === '--plugin-host-clap') {
-      requested.push({ host: 'clap', source: 'flag' });
-      continue;
-    }
-    if (arg === '--scaffold' || arg === '--no-plugins' || arg === '--plugin-host-scaffold') {
-      requested.push({ host: 'scaffold', source: 'flag' });
-      continue;
-    }
-    if (arg === '--plugin-host') {
-      const value = args[i + 1];
-      if (!value || value.startsWith('--')) return { error: 'missing value for --plugin-host' };
-      const host = parsePluginHostValue(value);
-      if (!host) return { error: `unknown --plugin-host value ${JSON.stringify(value)}` };
-      requested.push({ host, source: 'flag' });
-      i += 1;
-      continue;
-    }
-    if (arg.startsWith('--plugin-host=')) {
-      const value = arg.slice('--plugin-host='.length);
-      const host = parsePluginHostValue(value);
-      if (!host) return { error: `unknown --plugin-host value ${JSON.stringify(value)}` };
-      requested.push({ host, source: 'flag' });
-      continue;
-    }
-    passthrough.push(arg);
-  }
-
-  const explicitHosts = new Set(requested.map((r) => r.host));
-  if (explicitHosts.size > 1) {
-    return { error: 'choose only one plugin host: scaffold, clap, or juce/all' };
-  }
-
-  const tauriFeatureHost = inferPluginHostFromTauriFeatures(passthrough);
-  const explicit = requested.at(-1);
-  const selectedHost = explicit?.host ?? envHost ?? tauriFeatureHost ?? 'scaffold';
-  if ((explicit || envHost) && tauriFeatureHost && tauriFeatureHost !== selectedHost) {
-    const selectedSource = explicit ? 'plugin host flag' : 'OJ_DEV_PLUGIN_HOST';
-    return {
-      error:
-        `${selectedSource} selects ${selectedHost}, but passthrough Tauri features select ` +
-        `${tauriFeatureHost}`,
-    };
-  }
-
-  return {
-    passthrough,
-    pluginHost: selectedHost,
-    hostSource: explicit?.source ?? (envHost ? 'env' : tauriFeatureHost ? 'tauri-features' : 'default'),
-  };
-}
-
-function parsePluginHostValue(value: string): PluginHostMode | null {
-  switch (value.trim().toLowerCase()) {
-    case 'scaffold':
-    case 'none':
-    case 'off':
-    case 'no':
-      return 'scaffold';
-    case 'clap':
-    case 'clap-only':
-      return 'clap';
-    case 'juce':
-    case 'plugins':
-    case 'all':
-    case 'full':
-    case 'vst':
-    case 'vst3':
-      return 'juce';
-    default:
-      return null;
-  }
-}
-
-function inferPluginHostFromTauriFeatures(args: string[]): PluginHostMode | null {
-  // Tauri accepts `--features plugin-host-juce`, `-f plugin-host-juce`, and
-  // comma-separated feature lists. We only need to recognize our three feature
-  // names so the banner remains honest when a developer passes raw Tauri flags.
-  const joined = args.join(' ');
-  if (/\bplugin-host-juce\b/.test(joined)) return 'juce';
-  if (/\bplugin-host-clap\b/.test(joined)) return 'clap';
-  if (/\bplugin-host-scaffold\b/.test(joined)) return 'scaffold';
-  return null;
-}
-
-export function withPluginHostFeature(args: string[], host: PluginHostMode): string[] {
-  if (host === 'scaffold' || inferPluginHostFromTauriFeatures(args)) return args;
-  const feature = PLUGIN_HOST_FEATURE[host];
-  const separator = args.indexOf('--');
-  if (separator === -1) return [...args, '--features', feature];
-  return [...args.slice(0, separator), '--features', feature, ...args.slice(separator)];
-}
-
-/**
- * Whether the app will start on the new core, as `launch_from` in
- * src-tauri/src/core_engine/locate.rs decides it: the last of `--core` and
- * `--no-core` given, else `OPENJAMMER_CORE`, else on.
- */
-export function wantsCore(args: string[], env: string | undefined): boolean {
-  const flag = [...args].reverse().find((a) => a === '--no-core' || a === '--core' || a.startsWith('--core='));
-  if (flag) return flag !== '--no-core';
-  const said = env?.trim();
-  return !(said === '0' || said === 'false' || said === 'no' || said === 'off');
+/** Take `--all` (or `--plugins`) out of the arguments; the rest is Tauri's. */
+export function parseNativeDevOptions(args: string[]): NativeDevOptions {
+  const ours = new Set(['--all', '--plugins']);
+  return { passthrough: args.filter((a) => !ours.has(a)), juce: args.some((a) => ours.has(a)) };
 }
 
 /** The build of the core's programs a development app runs: with sound and MIDI, into `core/target`. */
@@ -329,28 +174,6 @@ export function releaseCoreEnv(
 
 function isHelpLike(args: string[]): boolean {
   return args.some((a) => a === '--help' || a === '-h' || a === '--version' || a === '-V');
-}
-
-function pluginHostSummary(host: PluginHostMode, source: HostSource): string {
-  const origin = source === 'default' ? 'default' : source === 'env' ? 'OJ_DEV_PLUGIN_HOST' : 'selected';
-  switch (host) {
-    case 'scaffold':
-      return `${origin} fast scaffold (no VST/AU scan; use \`bun native --all\` for full VST3/CLAP/AU)`;
-    case 'clap':
-      return `${origin} CLAP-only host (pure Rust; no CMake/JUCE)`;
-    case 'juce':
-      return (
-        `${origin} JUCE host (VST3/CLAP/AU; first CMake build can take minutes — ` +
-        'plain `bun native` skips it)'
-      );
-  }
-}
-
-/** The engine inner-loop: bacon owns its own TUI + child lifecycle. */
-async function engineWatch(passthrough: string[]): Promise<number> {
-  return spawnInherited(['bacon', ...passthrough], {
-    notFoundHint: 'install it with `cargo install --locked bacon`.',
-  });
 }
 
 /**

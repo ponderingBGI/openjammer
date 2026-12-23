@@ -27,7 +27,6 @@
     "native": "bun scripts/oj/index.ts dev",
     "native:all": "bun scripts/oj/index.ts dev --all",
     "native:plugins": "bun scripts/oj/index.ts dev --plugins",
-    "native:clap": "bun scripts/oj/index.ts dev --clap",
     "dev:native": "bun scripts/oj/index.ts dev",
     "oj": "bun scripts/oj/index.ts",
     "build": "tsc -b && vite build",
@@ -50,9 +49,6 @@
     "test:e2e": "playwright test",
     "test:perf": "playwright test --config=playwright.perf.config.ts",
     "bench:web": "vitest bench --run --config vitest.bench.config.ts",
-    "bench": "cargo bench -p ojcore -p ojcore-dsp -p ojproto -p ojinstrument -p ojhost",
-    "bench:codspeed:build": "cargo codspeed build -m simulation -m memory -p ojcore -p ojcore-dsp -p ojproto -p ojinstrument -p ojhost",
-    "bench:codspeed:run": "cargo codspeed run -m simulation && cargo codspeed run -m memory",
     "tauri": "tauri"
   },
   "dependencies": {

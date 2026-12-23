@@ -32,7 +32,7 @@ const norm = (p: string) => p.replace(/\\/g, '/');
 const anyMatch = (changed: string[], pred: (p: string) => boolean) =>
   changed.map(norm).some(pred);
 
-// Paths that affect NEITHER CI leg (the engine workspace or the web control
+// Paths that affect NEITHER CI leg (the desktop shell or the web control
 // plane): docs have their own Docs workflow; markdown/meta files gate nothing.
 // CONSERVATIVE on purpose — anything NOT listed here and NOT mapped to a recipe
 // is treated as "unrecognized" and forces the FULL gate (fail closed), so a new
@@ -59,16 +59,8 @@ function coreFiles(): string[] {
   return files.length > 0 ? files : ['core/Cargo.toml', 'core/Cargo.lock'];
 }
 
-/**
- * Files the old app's Rust legs build: its workspace, and the plugin host in
- * core/ that `crates/ojhost` depends on by path (core/oj-hosting and the probe
- * plugins its tests host).
- */
-const oldAppRust = (p: string): boolean =>
-  p.startsWith('crates/') ||
-  p.startsWith('src-tauri/') ||
-  p.startsWith('core/oj-hosting/') ||
-  p.startsWith('core/oj-hosting-probes/');
+/** Files the desktop shell builds from (the root Cargo workspace). */
+const shell = (p: string): boolean => p.startsWith('src-tauri/');
 
 // The mapping from changed files -> just recipes. Conservative: when in doubt,
 // select the recipe (a false-positive is a wasted-but-correct run; a false
@@ -77,56 +69,21 @@ const RECIPES: RecipeSpec[] = [
   {
     recipe: 'fmt',
     inputs: ['Cargo.toml', 'Cargo.lock'],
-    selects: (c) => anyMatch(c, oldAppRust),
+    selects: (c) => anyMatch(c, shell),
   },
   {
     recipe: 'clippy',
-    inputs: ['Cargo.toml', 'Cargo.lock'],
-    selects: (c) => anyMatch(c, oldAppRust),
+    inputs: ['Cargo.toml', 'Cargo.lock', 'clippy.toml'],
+    selects: (c) => anyMatch(c, shell),
   },
   {
     recipe: 'test',
-    inputs: ['Cargo.toml', 'Cargo.lock', '.config/nextest.toml'],
-    selects: (c) => anyMatch(c, oldAppRust),
-  },
-  {
-    recipe: 'doctest',
     inputs: ['Cargo.toml', 'Cargo.lock'],
-    selects: (c) => anyMatch(c, (p) => p.startsWith('crates/') || p.startsWith('core/oj-hosting/')),
+    selects: (c) => anyMatch(c, shell),
   },
   {
-    recipe: 'nostd',
-    inputs: ['crates/ojcore/Cargo.toml'],
-    selects: (c) => anyMatch(c, (p) => p.startsWith('crates/ojcore/') || p.startsWith('crates/ojproto/')),
-  },
-  {
-    recipe: 'wasm',
-    inputs: ['rust-toolchain.toml', 'crates/ojcore-wasm/Cargo.toml'],
-    selects: (c) =>
-      anyMatch(c, (p) => p.startsWith('crates/ojcore-wasm/') || p.startsWith('crates/ojcore/')),
-  },
-  {
-    recipe: 'render',
-    inputs: ['crates/ojcore-native/Cargo.toml'],
-    selects: (c) =>
-      anyMatch(c, (p) => p.startsWith('crates/ojcore-native/') || p.startsWith('crates/ojinstrument/')),
-  },
-  {
-    recipe: 'clap-host',
-    inputs: ['crates/ojhost/Cargo.toml', 'core/oj-hosting/Cargo.toml'],
-    selects: (c) =>
-      anyMatch(
-        c,
-        (p) =>
-          p.startsWith('crates/ojhost/') ||
-          p.startsWith('core/oj-hosting/') ||
-          p.startsWith('core/oj-hosting-probes/'),
-      ),
-  },
-  {
-    // The new core is its own Cargo workspace under core/, so only its own
-    // files select it. The plugin host in it also selects the old app's Rust
-    // legs above, since crates/ojhost depends on it.
+    // The engine is its own Cargo workspace under core/, so only its own files
+    // select it.
     recipe: 'core',
     // Every file under core/ feeds the hash, so a source-only change reruns it.
     inputs: coreFiles(),

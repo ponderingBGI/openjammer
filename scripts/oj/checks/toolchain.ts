@@ -1,7 +1,6 @@
 // scripts/oj/checks/toolchain.ts — presence checks for the dev toolchain via
 // Bun.$. WARN (never fail) when a Rust tool is absent, because this repo's
-// primary contributor rig may not have cargo/rustc/just installed (the wasm leg
-// runs in CI). Prints copy-paste fix hints. bun absence would be self-evident
+// primary contributor rig may not have cargo/rustc/just installed. Prints copy-paste fix hints. bun absence would be self-evident
 // (this very process is bun), so it is reported as pass.
 
 import { $ } from 'bun';
@@ -23,7 +22,6 @@ const PROBES: ToolProbe[] = [
   { cmd: 'rustc', args: ['--version'], label: 'rustc', hint: 'install via https://rustup.rs', required: false },
   { cmd: 'cargo', args: ['--version'], label: 'cargo', hint: 'install via https://rustup.rs', required: false },
   { cmd: 'just', args: ['--version'], label: 'just', hint: 'cargo install just (or: winget install Casey.Just)', required: false },
-  { cmd: 'bacon', args: ['--version'], label: 'bacon', hint: 'cargo install --locked bacon (powers `oj dev --engine`)', required: false },
 ];
 
 async function probe(p: ToolProbe): Promise<{ ok: boolean; version: string }> {

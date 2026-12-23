@@ -37,7 +37,7 @@ const CARGO = (v: string) =>
   [
     '[workspace]',
     'resolver = "2"',
-    'members = ["crates/*", "src-tauri"]',
+    'members = ["src-tauri"]',
     '',
     '[workspace.package]',
     'edition = "2021"',
