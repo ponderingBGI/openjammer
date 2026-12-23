@@ -257,7 +257,7 @@ out audio  stream formats=as:audio   # gives what it was given
 - `audio.out` takes one or two channels. A render is stereo as soon as one `audio.out` gets a stereo stream, and a mono output is then heard on both sides.
 - `audio.out` also has a fader and a meter: `volume` (0 to 4) and `mute` move its level at a steady pace, silence to full in 10 ms, so they never click, and `peak_left`, `peak_right`, `rms_left` and `rms_right` say how loud it is after them, 30 times a second (`oj/host/audio.out/README.md`).
 
-`audio.pan` places a mono sound in stereo at equal power and turns a stereo one towards a side, `audio.gain` works on either, `audio.mix` is stereo when one of its two sounds is, and `examples/wide.oj` is a stereo patch. The effects `audio.filter`, `audio.distortion`, `audio.delay` and `audio.looper` take mono or stereo and give what they got, and `audio.reverb` takes either and gives stereo. The other shipped audio kinds are mono; a stereo stream wired into one is mixed down by `audio.mono`.
+`audio.pan` makes a mono sound stereo and turns a sound towards a side, as loud in the middle as without it, `audio.gain` works on either, `audio.mix` is stereo when one of its two sounds is, and `examples/wide.oj` is a stereo patch. The effects `audio.filter`, `audio.distortion`, `audio.delay` and `audio.looper` take mono or stereo and give what they got, and `audio.reverb` takes either and gives stereo. The other shipped audio kinds are mono; a stereo stream wired into one is mixed down by `audio.mono`.
 
 ## The shipped kinds
 
