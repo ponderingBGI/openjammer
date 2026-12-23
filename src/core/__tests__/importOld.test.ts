@@ -115,9 +115,10 @@ describe('everything the old app had', () => {
         expect(lost).toEqual(expect.arrayContaining([
             expect.stringMatching(/^gain: the factor was 9; audio.gain takes 0 to 4/),
             expect.stringMatching(/^sampler: the sample kick\.wav: the file holds its name, not its sound/),
-            expect.stringMatching(/^out: the output device/),
             expect.stringMatching(/^Library → recorder: the wire from Library/),
         ]));
+        // A Speaker's own output device that this computer's engine does not list is left out, and not said.
+        expect(lost.filter((l) => /output device/.test(l))).toEqual([]);
     });
 
     it('a container in a project folder is a group with what was inside it', async () => {
@@ -388,6 +389,86 @@ describe('everything the old app had', () => {
         expect(docFromLines(made.patch).wires.get(`${voice}.notes`)).toBe('keys.notes');
     });
 
+    it('an old keyboard\'s rows and pedal land on the row outputs and sustain, each row at its old octave', async () => {
+        const out = (n: number, name: string) => ({ id: `output-panel-1796584134031-73-abccdefgh:port-${n}`, name, type: 'control', direction: 'output' });
+        const notesIn = (pedal = false) => [{ id: 'notes-in', name: 'Notes', type: 'control', direction: 'input' }, ...(pedal ? [{ id: 'pedal', name: 'Pedal', type: 'control', direction: 'input' }] : [])];
+        const wire = (id: string, from: string, port: string, to: string, into = 'notes-in') => ({ id, sourceNodeId: from, sourcePortId: port, targetNodeId: to, targetPortId: into, type: 'control' });
+        const made = await importOldProject({
+            version: '1.1.0', name: 'Split',
+            nodes: [
+                { id: 'k', type: 'keyboard', category: 'input', position: { x: 0, y: 0 }, data: { rowOctaves: [4, 4, 3] }, ports: [out(1, 'Row 1'), out(2, 'Row 2'), out(3, 'Row 3'), out(4, 'Pedal')] },
+                { id: 'lead', type: 'keys', category: 'instruments', position: { x: 300, y: 0 }, data: {}, ports: notesIn(true) },
+                { id: 'mid', type: 'keys', category: 'instruments', position: { x: 300, y: 200 }, data: {}, ports: notesIn() },
+                { id: 'low', type: 'keys', category: 'instruments', position: { x: 300, y: 400 }, data: {}, ports: notesIn() },
+                // On-Screen Keys with two rows into one instrument.
+                { id: 'v', type: 'keyboard-visual', category: 'input', position: { x: 0, y: 600 }, data: {}, ports: [{ id: 'row-1', name: 'Row 1', type: 'control', direction: 'output' }, { id: 'row-2', name: 'Row 2', type: 'control', direction: 'output' }] },
+                { id: 'both', type: 'keys', category: 'instruments', position: { x: 300, y: 600 }, data: {}, ports: notesIn() },
+            ],
+            connections: [
+                wire('w1', 'k', out(1, '').id, 'lead'),
+                wire('w2', 'k', out(2, '').id, 'mid'),
+                wire('w3', 'k', out(3, '').id, 'low'),
+                wire('w4', 'k', out(4, '').id, 'lead', 'pedal'),
+                wire('w5', 'v', 'row-1', 'both'),
+                wire('w6', 'v', 'row-2', 'both'),
+            ],
+        }, KINDS);
+        const patch = docFromLines(made.patch);
+        const id = (old: string) => made.report.carried.find((c) => c.old === old)!.id;
+        const [keys, lead, mid, low, both] = ['k', 'lead', 'mid', 'low', 'both'].map(id) as [string, string, string, string, string];
+        expect(patch.wires.get(`${lead}.notes`)).toBe(`${keys}.row1`);
+        expect(patch.wires.get(`${mid}.notes`)).toBe(`${keys}.row2`);
+        expect(patch.wires.get(`${low}.notes`)).toBe(`${keys}.row3`);
+        expect(patch.wires.get(`${lead}.pedal`)).toBe(`${keys}.sustain`);
+        // The page plays row 1 from C5, row 2 from C4 and row 3 from C3: row 1 started on C4 here, an octave down.
+        expect(patch.nodes.get(lead)?.sets.get('transpose')).toBe('-12');
+        expect(patch.nodes.get(mid)?.sets.get('transpose') ?? '0').toBe('0');
+        expect(patch.nodes.get(low)?.sets.get('transpose') ?? '0').toBe('0');
+        // Two rows into one input are the keyboard's notes, and the report says it hears the third too.
+        const visual = id('v');
+        expect(patch.wires.get(`${both}.notes`)).toBe(`${visual}.notes`);
+        expect(made.report.merged).toBe(1);
+        expect(made.report.lost).toContainEqual({ where: `${both}.notes`, what: expect.stringMatching(/rows 1 and 2 met in one input/) });
+        expect(made.report.lost.some((l) => /three rows|from C3/.test(l.what))).toBe(false);
+    });
+
+    it('an old keyboard\'s rows keep their octave within the transpose an instrument has, and say what they could not keep', async () => {
+        const out = (n: number) => ({ id: `row-${n}`, name: `Row ${n}`, type: 'control', direction: 'output' });
+        const notesIn = [{ id: 'notes-in', name: 'Notes', type: 'control', direction: 'input' }];
+        const wire = (id: string, from: string, port: string, to: string) => ({ id, sourceNodeId: from, sourcePortId: port, targetNodeId: to, targetPortId: 'notes-in', type: 'control' });
+        const instrument = (id: string, y: number, data: Record<string, unknown> = {}) => ({ id, type: 'keys', category: 'instruments', position: { x: 300, y }, data, ports: notesIn });
+        const made = await importOldProject({
+            version: '1.1.0', name: 'Octaves',
+            nodes: [
+                // Every row from octave 4: row 3 is an octave up on the core's C3, on a voice already 48 up.
+                { id: 'k', type: 'keyboard', category: 'input', position: { x: 0, y: 0 }, data: { rowOctaves: [4, 4, 4] }, ports: [out(1), out(2), out(3)] },
+                instrument('high', 0, { offsets: { a: 48 } }),
+                instrument('all', 200),
+                instrument('lead', 400),
+                // On-Screen Keys saved with no octaves played its rows from 4, 3 and 2.
+                { id: 'v', type: 'keyboard-visual', category: 'input', position: { x: 0, y: 600 }, data: {}, ports: [out(1)] },
+                instrument('solo', 600),
+            ],
+            connections: [
+                wire('w1', 'k', 'row-3', 'high'),
+                wire('w2', 'k', 'row-1', 'all'), wire('w3', 'k', 'row-2', 'all'), wire('w4', 'k', 'row-3', 'all'),
+                wire('w5', 'k', 'row-1', 'lead'),
+                wire('w6', 'v', 'row-1', 'solo'),
+            ],
+        }, KINDS);
+        const patch = docFromLines(made.patch);
+        const id = (old: string) => made.report.carried.find((c) => c.old === old)!.id;
+        const [high, all, solo] = ['high', 'all', 'solo'].map(id) as [string, string, string];
+        // 48 and 12 more is past what a voice transposes: it stops at 48, and the report says so.
+        expect(patch.nodes.get(high)?.sets.get('transpose')).toBe('48');
+        expect(made.report.lost).toContainEqual({ where: `${high}.notes`, what: expect.stringMatching(/row 3 .*octave 4.*transpose/) });
+        // The three rows met in one input while the keys play rows: they play from other octaves now.
+        expect(patch.wires.get(`${all}.notes`)).toBe(`${id('k')}.notes`);
+        expect(made.report.lost).toContainEqual({ where: `${all}.notes`, what: expect.stringMatching(/octaves 4, 4 and 4/) });
+        // Row 1 of the On-Screen Keys with no octaves saved started on 4, not on the core's 5: an octave down.
+        expect(patch.nodes.get(solo)?.sets.get('transpose')).toBe('-12');
+    });
+
     it('an old keyboard keeps its number 2 to 9 as key in its place, unless an earlier one holds it', async () => {
         const k = (id: string, type: string, x: number, assignedKey?: unknown) => ({ id, type, category: 'input', position: { x, y: 0 }, data: assignedKey === undefined ? {} : { assignedKey }, ports: [] });
         const made = await importOldProject({
@@ -461,5 +542,51 @@ describe('everything the old app had', () => {
         const places = [...docFromLines(made.layout).nodes.values()].map((p) => ({ x: Number(p.sets.get('x')), y: Number(p.sets.get('y')) }));
         expect(Math.min(...places.map((p) => p.x))).toBe(1000);
         expect(Math.min(...places.map((p) => p.y))).toBe(50);
+    });
+});
+
+describe('an old Speaker\'s own output device', () => {
+    const project = (deviceId?: string) => ({
+        version: '1.0.0', name: 'Cue',
+        nodes: [
+            { id: 's1', type: 'speaker', category: 'output', position: { x: 0, y: 0 }, data: deviceId === undefined ? {} : { deviceId }, ports: [] },
+            { id: 's2', type: 'speaker', category: 'output', position: { x: 300, y: 0 }, data: { deviceId: 'default' }, ports: [] },
+        ],
+        connections: [],
+    });
+
+    it('comes over when this computer\'s engine lists the same device, as a route and not an edit', async () => {
+        const made = await importOldProject(project('Headphones'), KINDS, { outputs: ['null', 'Speakers', 'Headphones'] });
+        const id = made.report.carried.find((c) => c.old === 's1')!.id;
+        expect(made.routes).toEqual([`audio route ${id} "Headphones"`]);
+        expect(made.patch.join('\n')).not.toContain('Headphones');
+        expect(made.report.lost).toEqual([]);
+    });
+
+    it('is not asked for a Speaker inside a container, which becomes a group the engine routes not: it is said', async () => {
+        const made = await importOldProject({
+            version: '1.0.0', name: 'Boxed',
+            nodes: [
+                { id: 'box', type: 'container', category: 'utility', position: { x: 0, y: 0 }, data: {}, ports: [] },
+                { id: 's1', type: 'speaker', category: 'output', position: { x: 0, y: 0 }, parentId: 'box', data: { deviceId: 'Headphones' }, ports: [] },
+            ],
+            connections: [],
+        }, KINDS, { outputs: ['null', 'Speakers', 'Headphones'] });
+        const id = made.report.carried.find((c) => c.old === 's1')!.id;
+        expect(made.report.carried.find((c) => c.old === 's1')?.group).toBeDefined();
+        expect(made.routes).toEqual([]);
+        expect(made.report.lost).toContainEqual({ where: id, what: expect.stringContaining('"Headphones"') });
+    });
+
+    it('is left out, and not said, when the device is not here or the engine lists none', async () => {
+        for (const outputs of [['null', 'Speakers'], undefined]) {
+            const made = await importOldProject(project('Headphones'), KINDS, outputs ? { outputs } : {});
+            expect(made.routes).toEqual([]);
+            expect(made.report.lost).toEqual([]);
+            expect(made.report.carried.map((c) => c.kind)).toEqual(['audio.out', 'audio.out']);
+        }
+        // A browser's device id is no name the engine lists.
+        const browser = await importOldProject(project('3f9a0c6e1b2d4a5f8e7c9b0a1d2e3f4a5b6c7d8e9f0a1b2c3d4e5f6a7b8c9d0e'), KINDS, { outputs: ['Headphones'] });
+        expect(browser.routes).toEqual([]);
     });
 });

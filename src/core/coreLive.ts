@@ -116,6 +116,48 @@ export function parseInputLine(rest: string): CoreInput | null {
     };
 }
 
+/** Where a routed `audio.out` node's own device is (`state=` of its `route` line). */
+export type RouteState = 'playing' | 'opening' | 'away' | 'main' | 'off';
+
+/** What `audio` says of an `audio.out` node routed to a device of its own (its `route ...` line). */
+export interface CoreRoute {
+    node: string;
+    /** The device as the engine listed it. */
+    device: string;
+    state: RouteState;
+    /** The level its ring is kept at, in ms: how much later than the patch it is heard. 0 when it does not play. */
+    latencyMs: number;
+    /** How much faster its clock runs than the main device's, in parts in a million. */
+    driftPpm: number;
+    underruns: number;
+}
+
+const ROUTE_STATES: readonly RouteState[] = ['playing', 'opening', 'away', 'main', 'off'];
+
+/** Read the rest of a `route <node> device="..." state=...` line of the answer to `audio`. */
+export function parseRouteLine(rest: string): CoreRoute | null {
+    const node = /^(\S+)\s/.exec(rest)?.[1];
+    if (!node) return null;
+    const s = settings(rest.slice(node.length));
+    const state = s.get('state') as RouteState | undefined;
+    if (!s.has('device') || !state || !ROUTE_STATES.includes(state)) return null;
+    const number = (key: string) => {
+        const value = Number(s.get(key));
+        return Number.isFinite(value) ? value : 0;
+    };
+    return { node, device: s.get('device')!, state, latencyMs: number('latency_ms'), driftPpm: number('drift_ppm'), underruns: number('underruns') };
+}
+
+/** The `route` lines of an answer to `audio`, by node. */
+export function routesOf(lines: readonly { head: string; rest: string }[]): Record<string, CoreRoute> {
+    const routes: Record<string, CoreRoute> = {};
+    for (const line of lines) {
+        const route = line.head === 'route' ? parseRouteLine(line.rest) : null;
+        if (route) routes[route.node] = route;
+    }
+    return routes;
+}
+
 /** A sound device as `devices` lists it: an output a patch can play on, or an input it can hear. */
 export interface CoreDevice {
     name: string;
@@ -239,6 +281,8 @@ export interface CoreNote {
     amount?: number;
     controller?: number;
     channel?: number;
+    /** The row of the computer's keyboard a key was played on, 1 to 3: a `keys.in` gives it on `row<n>` too. */
+    row?: number;
 }
 
 /** Read the words after `played <node> `. `null` for what this client does not show. */
@@ -246,13 +290,16 @@ export function parseNote(words: readonly string[]): CoreNote | null {
     const plain = words.filter((w) => !w.includes('='));
     const channelWord = words.find((w) => w.startsWith('channel='));
     const channel = channelWord ? Number(channelWord.slice('channel='.length)) : undefined;
+    const rowWord = words.find((w) => w.startsWith('row='));
+    const row = rowWord ? Number(rowWord.slice('row='.length)) : undefined;
+    const onRow = row ? { row } : {};
     const [what, a, b] = plain;
     const n = (text: string | undefined) => (text === undefined ? undefined : Number(text));
     switch (what) {
         case 'on':
-            return { what: 'on', key: n(a), velocity: n(b), channel };
+            return { what: 'on', key: n(a), velocity: n(b), channel, ...onRow };
         case 'off':
-            return a === 'all' ? { what: 'all', channel } : { what: 'off', key: n(a), channel };
+            return a === 'all' ? { what: 'all', channel } : { what: 'off', key: n(a), channel, ...onRow };
         case 'bend':
             return { what: 'bend', amount: n(a), channel };
         case 'cc':
@@ -274,11 +321,12 @@ export function parsePlayed(rest: string): { node: string; note: CoreNote } | nu
 /** The note request for a key going down or up. Velocity is 0 to 1. */
 export function noteLine(node: string, note: CoreNote): string {
     const channel = note.channel ? ` channel=${note.channel}` : '';
+    const row = note.row ? ` row=${note.row}` : '';
     switch (note.what) {
         case 'on':
-            return `note ${node} on ${note.key} ${round(note.velocity ?? 0.8)}${channel}`;
+            return `note ${node} on ${note.key} ${round(note.velocity ?? 0.8)}${channel}${row}`;
         case 'off':
-            return `note ${node} off ${note.key}${channel}`;
+            return `note ${node} off ${note.key}${channel}${row}`;
         case 'all':
             return `note ${node} off all${channel}`;
         case 'bend':

@@ -8,12 +8,21 @@
 //! the new door after a restart. The engine stops when the app does.
 //!
 //! The page can ask to open or start a project, which the person chooses in the
-//! system's folder chooser; it never names a path itself.
+//! system's folder chooser; it never names a path itself. It can ask to allow a
+//! generator, which the person answers in the system's own dialog ([`allow`]).
+//! It can write a written kind's two files beside the served patch ([`write`])
+//! and ask to allow that kind in the same sort of dialog; it names no path.
+//! It can ask to install the Rust compiler for nodes the assistant writes in
+//! Rust ([`rust`]), which the person answers in the system's dialog too; the
+//! engine is then started with `OJ_RUSTC` naming it.
 
+pub mod allow;
 pub mod audio;
 pub mod locate;
 pub mod process;
+pub mod rust;
 pub mod supervisor;
+pub mod write;
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -62,6 +71,8 @@ pub struct CoreState {
     device: Option<OsString>,
     /// The file that remembers the person's sound choice.
     audio: Option<PathBuf>,
+    /// The Rust the app installs in its own folder, when it has one.
+    rust: Option<Arc<rust::Rust>>,
 }
 
 impl CoreState {
@@ -84,7 +95,13 @@ impl CoreState {
         let on_status = self.on_status.clone();
         let remember_at = self.remember.clone();
         *held = Some(Supervisor::start(
-            spec(files, patch, self.device.clone(), self.audio.clone()),
+            spec(
+                files,
+                patch,
+                self.device.clone(),
+                self.audio.clone(),
+                self.rustc(),
+            ),
             self.policy,
             Box::new(move |status| {
                 remember_served(remember_at.as_deref(), &status.status);
@@ -92,6 +109,59 @@ impl CoreState {
             }),
         ));
         Ok(())
+    }
+
+    /// The compiler the engine is given (`OJ_RUSTC`): the one the app
+    /// installed, when it is installed; otherwise none, and the engine's
+    /// environment is as it was.
+    fn rustc(&self) -> Option<PathBuf> {
+        self.rust.as_ref().and_then(|rust| rust.rustc())
+    }
+
+    /// Start the engine again with the compiler as it is now (installed or
+    /// removed). An engine not started yet starts with it anyway. The
+    /// compiler is looked up while the supervisor is held, and sent before it
+    /// is let go: of an install's renew and a removal's, the one that looked
+    /// last reaches the engine last.
+    fn renew(&self) {
+        let Some(files) = &self.files else {
+            return;
+        };
+        let held = self.supervisor();
+        if let Some(supervisor) = held.as_ref() {
+            let env = spec(
+                files,
+                PathBuf::new(),
+                self.device.clone(),
+                self.audio.clone(),
+                self.rustc(),
+            )
+            .env;
+            supervisor.renew(env);
+        }
+    }
+
+    /// Whether a take is being recorded or a transport rolls, as the engine
+    /// says in its `audio` line: a restart for the compiler waits for that.
+    /// An engine that is not running, or cannot say, is not waited for.
+    fn taking(&self) -> bool {
+        match self.status().status {
+            EngineStatus::Running { patch, .. } => audio::ask(Path::new(&patch), "audio")
+                .and_then(|lines| audio::in_use(&lines))
+                .is_ok_and(|now| now.recording > 0 || now.rolling > 0),
+            _ => false,
+        }
+    }
+
+    /// [`CoreState::renew`] now, unless a take is being recorded or a
+    /// transport rolls ([`CoreState::taking`]): then nothing is done, and the
+    /// answer is false.
+    fn renew_unless_taking(&self) -> bool {
+        if self.taking() {
+            return false;
+        }
+        self.renew();
+        true
     }
 
     /// Stop the engine; the app is closing.
@@ -377,6 +447,7 @@ pub fn setup(app: &tauri::App, launch: &Launch) -> CoreState {
     let on_status: OnStatus = Arc::new(move |status| {
         let _ = handle.emit(EVENT, status);
     });
+    let rust = rust_setup(app);
     let unavailable = |files: Option<locate::CoreFiles>, found: bool, reason: String| {
         tracing::error!(target: "core", "core mode has no engine: {reason}");
         CoreState {
@@ -390,6 +461,7 @@ pub fn setup(app: &tauri::App, launch: &Launch) -> CoreState {
             policy: Policy::default(),
             device: std::env::var_os(DEVICE_ENV),
             audio: audio_at.clone(),
+            rust: rust.clone(),
         }
     };
     let mut files = match locate::find_core(&places) {
@@ -410,6 +482,10 @@ pub fn setup(app: &tauri::App, launch: &Launch) -> CoreState {
             Ok(home) => files.oj_home = Some(home),
             Err(reason) => return unavailable(None, true, reason),
         }
+    }
+    // Whether the compiler is fenced in here is the engine's answer.
+    if let Some(rust) = &rust {
+        rust.learn_confined(&files.oj);
     }
     let patch = match first_patch(launch, remember_at.as_deref(), &documents) {
         Ok(patch) => patch,
@@ -433,11 +509,73 @@ pub fn setup(app: &tauri::App, launch: &Launch) -> CoreState {
         policy: Policy::default(),
         device: std::env::var_os(DEVICE_ENV),
         audio: audio_at,
+        rust,
     };
     if let Err(reason) = state.serve(patch) {
         tracing::error!(target: "core", "core mode has no engine: {reason}");
     }
     state
+}
+
+/// The app's Rust: in its local data folder, its remembered no in its config
+/// folder. Each change is told to the page ([`rust::EVENT`]); an install or a
+/// removal starts the engine again with the compiler as it is now.
+fn rust_setup(app: &tauri::App) -> Option<Arc<rust::Rust>> {
+    let data = app.path().app_local_data_dir().ok()?;
+    let config = app.path().app_config_dir().ok()?;
+    let tell_to = app.handle().clone();
+    let renew_in = app.handle().clone();
+    // Whether a restart waits for a take or a transport to end: it reads
+    // the compiler when it restarts, so one waiting is enough.
+    let waiting = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let rust = rust::Rust::new(
+        data,
+        config,
+        Arc::new(move |shown| {
+            let _ = tell_to.emit(rust::EVENT, shown);
+        }),
+        Arc::new(move || renew_when_free(&renew_in, &waiting)),
+    );
+    // What an app that stopped mid-install left.
+    rust.tidy();
+    Some(rust)
+}
+
+/// Start the engine again for the compiler, now, or once no take is being
+/// recorded and no transport rolls: a restart ends a take and a render. Any
+/// number of asks while one waits are that one.
+fn renew_when_free(app: &tauri::AppHandle, waiting: &Arc<std::sync::atomic::AtomicBool>) {
+    use std::sync::atomic::Ordering;
+    if waiting.load(Ordering::SeqCst) {
+        return;
+    }
+    let Some(core) = app.try_state::<CoreState>() else {
+        return;
+    };
+    if core.renew_unless_taking() || waiting.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    tracing::info!(target: "core", "the engine starts again with the compiler once the take or transport ends");
+    let (app, still) = (app.clone(), waiting.clone());
+    let spawned = std::thread::Builder::new()
+        .name("oj-rust-renew".into())
+        .spawn(move || loop {
+            std::thread::sleep(Duration::from_secs(1));
+            let Some(core) = app.try_state::<CoreState>() else {
+                still.store(false, Ordering::SeqCst);
+                return;
+            };
+            if !core.taking() {
+                // Let go first: an ask from now on is not taken for this one.
+                still.store(false, Ordering::SeqCst);
+                core.renew();
+                return;
+            }
+        });
+    if spawned.is_err() {
+        waiting.store(false, Ordering::SeqCst);
+        core.renew();
+    }
 }
 
 /// The patch a launch serves: the one named on the command line, else the
@@ -478,6 +616,7 @@ fn spec(
     patch: PathBuf,
     device: Option<OsString>,
     audio: Option<PathBuf>,
+    rustc: Option<PathBuf>,
 ) -> EngineSpec {
     let (args, audio) = match device.filter(|d| !d.is_empty()) {
         Some(device) => (vec!["--device".into(), device], None),
@@ -492,6 +631,11 @@ fn spec(
     }
     if let Some(prebuilt) = &files.prebuilt {
         env.push(("OJ_PREBUILT".into(), prebuilt.clone().into_os_string()));
+    }
+    // Only the compiler the app installed; without one the engine finds the
+    // `rustc` on its path, as before.
+    if let Some(rustc) = rustc {
+        env.push(("OJ_RUSTC".into(), rustc.into_os_string()));
     }
     EngineSpec {
         oj: files.oj.clone(),
@@ -783,6 +927,255 @@ fn copy_render(from: &Path, to: &Path) -> Result<(), String> {
     Ok(())
 }
 
+/// The system's own dialog: drawn by the system, over the app's window, where
+/// no script in the webview can draw or click.
+struct NativeAsk {
+    app: tauri::AppHandle,
+    /// The two buttons' words.
+    yes: &'static str,
+    no: &'static str,
+}
+
+impl NativeAsk {
+    fn allow(app: &tauri::AppHandle) -> Self {
+        NativeAsk {
+            app: app.clone(),
+            yes: "Allow",
+            no: "Not now",
+        }
+    }
+}
+
+impl allow::Ask for NativeAsk {
+    fn ask(&self, dialog: &allow::Dialog) -> bool {
+        use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
+        let mut shown = self
+            .app
+            .dialog()
+            .message(dialog.message())
+            .title(&dialog.title)
+            .kind(MessageDialogKind::Warning)
+            .buttons(MessageDialogButtons::OkCancelCustom(
+                self.yes.into(),
+                self.no.into(),
+            ));
+        if let Some(window) = self.app.get_webview_window("main") {
+            shown = shown.parent(&window);
+        }
+        shown.blocking_show()
+    }
+}
+
+/// Allow a generator (a worker kind) the served engine has, after the person
+/// said yes in the system's dialog. The page names only the kind and the
+/// patch its engine serves; both are checked against the engine this app
+/// started, and the dialog's words come from `oj grant --show --json`. The
+/// answer is `"yes"` (the person said yes to this dialog), `"already"` (no
+/// dialog: allowed already) or `"no"`.
+#[tauri::command]
+pub async fn core_allow_worker(
+    app: tauri::AppHandle,
+    kind: String,
+    patch: String,
+) -> Result<allow::Said, String> {
+    let state = app
+        .try_state::<CoreState>()
+        .ok_or("the app is not in core mode")?;
+    let files = state
+        .files
+        .clone()
+        .ok_or_else(|| state.unavailable.clone().unwrap_or_default())?;
+    let served = state.served();
+    // The environment the engine is started with: the same kinds, the same grants.
+    let env = spec(&files, PathBuf::new(), None, None, state.rustc()).env;
+    let ask = NativeAsk::allow(&app);
+    tauri::async_runtime::spawn_blocking(move || {
+        let oj = allow::Oj {
+            program: &files.oj,
+            env: &env,
+        };
+        allow::allow(
+            &oj,
+            served.as_deref(),
+            &patch,
+            &kind,
+            &ask,
+            allow::QUICKEST_YES,
+        )
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// Allow a written kind (`made.<name>`) beside the served patch, after the
+/// person said yes in the system's dialog. The page names only the kind; the
+/// patch is the one this app's engine serves. The answer is `"yes"`,
+/// `"already"` (no dialog: allowed already) or `"no"`.
+#[tauri::command]
+pub async fn core_allow_written(
+    app: tauri::AppHandle,
+    kind: String,
+) -> Result<allow::Said, String> {
+    let state = app
+        .try_state::<CoreState>()
+        .ok_or("the app is not in core mode")?;
+    let files = state
+        .files
+        .clone()
+        .ok_or_else(|| state.unavailable.clone().unwrap_or_default())?;
+    let served = state.served();
+    // The environment the engine is started with: the same kinds, the same grants.
+    let env = spec(&files, PathBuf::new(), None, None, state.rustc()).env;
+    let ask = NativeAsk::allow(&app);
+    tauri::async_runtime::spawn_blocking(move || {
+        let oj = allow::Oj {
+            program: &files.oj,
+            env: &env,
+        };
+        allow::allow_written(&oj, served.as_deref(), &kind, &ask, allow::QUICKEST_YES)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// Write a written kind beside the served patch: `ports` as its `kind.oj`
+/// and `source` as its `kind.sig`, or its `kind.rs` when `language` is
+/// `"rust"` (`"sig"` when not said), in `<the patch's folder>/kinds/<kind>/`,
+/// and nothing else ([`write::write_kind`]). The page names no path. It
+/// starts no process and allows nothing: the engine sees the folder change by
+/// itself, and the kind runs once the person allowed this version
+/// ([`core_allow_written`]). The answer is nothing, or why the write stopped:
+/// before the source was renamed nothing changed; after it, the new source
+/// may stand beside the old `kind.oj` (or alone, in a new folder). A kind's
+/// language is never changed: a `kind.sig` kind written as Rust (or the other
+/// way round) is refused whole. One write at a time ([`write::write_kind`]).
+#[tauri::command]
+pub async fn core_write_kind(
+    app: tauri::AppHandle,
+    kind: String,
+    ports: String,
+    source: String,
+    language: Option<write::Language>,
+) -> Result<(), String> {
+    let state = app
+        .try_state::<CoreState>()
+        .ok_or("the app is not in core mode")?;
+    let served = state.served();
+    tauri::async_runtime::spawn_blocking(move || {
+        write::write_kind(
+            served.as_deref(),
+            &kind,
+            language.unwrap_or_default(),
+            &ports,
+            &source,
+        )
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// Read a written kind beside the served patch, for its source view: its
+/// `kind.oj`, its source and which language that is ([`write::read_kind`]). The page names only the
+/// kind (a `made.` id); the folder is the served patch's, never a path the
+/// page named. It reads nothing else, starts nothing and allows nothing.
+#[tauri::command]
+pub async fn core_read_kind(
+    app: tauri::AppHandle,
+    kind: String,
+) -> Result<write::KindText, String> {
+    let state = app
+        .try_state::<CoreState>()
+        .ok_or("the app is not in core mode")?;
+    let served = state.served();
+    tauri::async_runtime::spawn_blocking(move || write::read_kind(served.as_deref(), &kind))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+fn rust_of(app: &tauri::AppHandle) -> Result<Arc<rust::Rust>, String> {
+    app.try_state::<CoreState>()
+        .ok_or("the app is not in core mode")?
+        .rust
+        .clone()
+        .ok_or_else(|| "the app has no folder to install Rust in".into())
+}
+
+/// Whether the Rust compiler for nodes the assistant writes is installed,
+/// being installed, failed or absent, and whether it is fenced in on this
+/// system (`confined`); the page asks once and then follows the
+/// `core-rust-progress` event, which carries the same.
+#[tauri::command]
+pub fn core_rust_state(app: tauri::AppHandle) -> rust::RustShown {
+    match rust_of(&app) {
+        Ok(rust) => rust.shown(),
+        Err(sentence) => rust::RustShown {
+            state: rust::RustState::Failed { sentence },
+            confined: false,
+        },
+    }
+}
+
+async fn rust_install(
+    app: tauri::AppHandle,
+    from_settings: bool,
+) -> Result<rust::RustSaid, String> {
+    let rust = rust_of(&app)?;
+    let ask = NativeAsk {
+        app: app.clone(),
+        yes: "Install",
+        no: "Not now",
+    };
+    tauri::async_runtime::spawn_blocking(move || {
+        rust.begin(from_settings, &ask, allow::QUICKEST_YES)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// Install the Rust compiler in the app's own folder, as the assistant asks
+/// for it: the person is asked in the system's dialog, whose words are the
+/// app's. After a no, the answer is `"declined"` and no dialog is shown,
+/// until the person starts it from Settings
+/// ([`core_rust_install_from_settings`]). `"yes"`: the install runs, and
+/// says how it goes as `core-rust-progress` events.
+#[tauri::command]
+pub async fn core_rust_install(app: tauri::AppHandle) -> Result<rust::RustSaid, String> {
+    rust_install(app, false).await
+}
+
+/// The same install, started by the person in Settings: the dialog is shown
+/// even after a no. A command of its own, never a flag of the assistant's
+/// call: the page's assistant tools reach only `core_rust_install`.
+#[tauri::command]
+pub async fn core_rust_install_from_settings(
+    app: tauri::AppHandle,
+) -> Result<rust::RustSaid, String> {
+    rust_install(app, true).await
+}
+
+/// Stop the install under way; what it made is removed. `"too-late"`: it
+/// is being put in place already, and ends installed; `"nothing"`: no
+/// install runs.
+#[tauri::command]
+pub fn core_rust_cancel(app: tauri::AppHandle) -> Result<rust::RustCancel, String> {
+    Ok(rust_of(&app)?.cancel())
+}
+
+/// Remove the installed Rust after the person confirmed it in the system's
+/// dialog; the engine starts again without it.
+#[tauri::command]
+pub async fn core_rust_remove(app: tauri::AppHandle) -> Result<rust::RustSaid, String> {
+    let rust = rust_of(&app)?;
+    let ask = NativeAsk {
+        app: app.clone(),
+        yes: "Remove",
+        no: "Keep",
+    };
+    tauri::async_runtime::spawn_blocking(move || rust.remove(&ask, allow::QUICKEST_YES))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
 /// Which project to serve next, as the page asks for it.
 #[derive(Debug, Clone, Copy, serde::Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
@@ -926,6 +1319,7 @@ mod tests {
             PathBuf::from("/p/song.oj"),
             None,
             remembered.clone(),
+            None,
         );
         assert_eq!(played.audio, remembered, "the choice is read at each start");
         assert_eq!(played.args, vec![OsString::from("--play")]);
@@ -949,6 +1343,7 @@ mod tests {
             PathBuf::from("/p/song.oj"),
             Some("null".into()),
             remembered,
+            None,
         );
         assert_eq!(null.audio, None, "the device named overrides the choice");
         assert_eq!(
@@ -961,11 +1356,15 @@ mod tests {
             prebuilt: None,
             ..files
         };
-        assert!(
-            spec(&bare, PathBuf::from("/p/song.oj"), Some("".into()), None)
-                .env
-                .is_empty()
-        );
+        assert!(spec(
+            &bare,
+            PathBuf::from("/p/song.oj"),
+            Some("".into()),
+            None,
+            None
+        )
+        .env
+        .is_empty());
     }
 
     #[test]
@@ -1034,6 +1433,7 @@ mod tests {
             },
             device: Some("null".into()),
             audio: Some(dir.join("config/core-audio.json")),
+            rust: None,
         })
     }
 
@@ -1130,6 +1530,7 @@ mod tests {
             policy: Policy::default(),
             device: None,
             audio: None,
+            rust: None,
         };
         assert_eq!(
             state.status().status,
@@ -1169,6 +1570,7 @@ mod tests {
             policy: Policy::default(),
             device: None,
             audio: None,
+            rust: None,
         };
         assert_eq!(
             state.status().status,
@@ -1309,6 +1711,210 @@ mod tests {
             std::fs::read_to_string(made.join("set.oj")).unwrap(),
             "node out audio.out\n"
         );
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// The engine gets `OJ_RUSTC` only once the app's Rust is installed, and
+    /// is started again with it after an install and without it after a
+    /// removal; the grant dialogs' `oj` gets the same.
+    #[cfg(unix)]
+    #[test]
+    fn the_engine_is_given_the_installed_compiler_and_only_then() {
+        let _turn = allow::tests::TURN.lock().unwrap_or_else(|p| p.into_inner());
+        let dir = process::tests::scratch("rust-engine");
+        let log = dir.join("starts");
+        // A stand-in engine: notes the compiler it was given, then serves.
+        let engine = process::tests::script(
+            &dir,
+            "engine.sh",
+            &format!(
+                "echo \"${{OJ_RUSTC:-none}}\" >> '{}'\nprintf 'ws://127.0.0.1:1 w\\n' > \"$2.ws\"\necho \"serving $2 at ws://127.0.0.1:1\"\nexec sleep 30\n",
+                log.display()
+            ),
+        );
+        let log_dir = dir.join("installer-log");
+        std::fs::create_dir_all(&log_dir).unwrap();
+        let port = rust::tests::serve(rust::tests::routes(
+            rust::tests::fake_installer(&log_dir, "exit 0"),
+            None,
+        ));
+        // The renew hook reaches the state the way the app's does.
+        let held: Arc<Mutex<Option<Arc<CoreState>>>> = Arc::new(Mutex::new(None));
+        let reach = held.clone();
+        let rust = rust::Rust::for_tests(
+            dir.join("data"),
+            dir.join("config"),
+            true,
+            rust::Source::local(port),
+            Arc::new(|_| {}),
+            Arc::new(move || {
+                if let Some(core) = reach.lock().unwrap().as_ref() {
+                    core.renew();
+                }
+            }),
+        );
+        let state = Arc::new(CoreState {
+            supervisor: Mutex::new(None),
+            files: Some(locate::CoreFiles {
+                oj: engine,
+                plughost: None,
+                oj_home: None,
+                prebuilt: None,
+            }),
+            unavailable: None,
+            found: true,
+            remember: None,
+            documents: dir.join("Documents"),
+            on_status: Arc::new(|_| {}),
+            policy: Policy {
+                first_delay: Duration::from_millis(50),
+                max_delay: Duration::from_millis(200),
+                max_attempts: 3,
+                healthy_after: Duration::from_secs(10),
+                stop_patience: Duration::from_millis(200),
+            },
+            device: Some("null".into()),
+            audio: None,
+            rust: Some(rust.clone()),
+        });
+        *held.lock().unwrap() = Some(state.clone());
+        let starts = || -> Vec<String> {
+            std::fs::read_to_string(&log)
+                .unwrap_or_default()
+                .lines()
+                .map(String::from)
+                .collect()
+        };
+        let wait_starts = |n: usize| {
+            let until = std::time::Instant::now() + Duration::from_secs(30);
+            while starts().len() < n && std::time::Instant::now() < until {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            starts()
+        };
+
+        let patch = a_patch(&dir, "song", "");
+        state.serve(patch).unwrap();
+        assert_eq!(wait_starts(1), ["none"], "no compiler before an install");
+        let files = state.files.clone().unwrap();
+        let env = |s: &CoreState| spec(&files, PathBuf::new(), None, None, s.rustc()).env;
+        assert!(!env(&state).iter().any(|(k, _)| k == "OJ_RUSTC"));
+
+        rust.begin(false, &rust::tests::answer(true), Duration::ZERO)
+            .unwrap();
+        assert!(matches!(
+            rust::tests::settled(&rust),
+            rust::RustState::Installed { .. }
+        ));
+        let rustc = rust.rustc().unwrap();
+        assert_eq!(
+            wait_starts(2),
+            ["none".to_string(), rustc.display().to_string()],
+            "started again with the compiler"
+        );
+        assert!(env(&state)
+            .iter()
+            .any(|(k, v)| k == "OJ_RUSTC" && *v == rustc.clone().into_os_string()));
+
+        rust.remove(&rust::tests::answer(true), Duration::ZERO)
+            .unwrap();
+        assert_eq!(
+            wait_starts(3).last().map(String::as_str),
+            Some("none"),
+            "started again without it"
+        );
+        assert!(!env(&state).iter().any(|(k, _)| k == "OJ_RUSTC"));
+        *held.lock().unwrap() = None;
+        state.stop();
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// A restart for the compiler waits while a take is recorded or a
+    /// transport rolls, as the engine says, and happens once it ends.
+    #[cfg(unix)]
+    #[test]
+    fn a_restart_for_the_compiler_waits_for_a_take_to_end() {
+        use std::io::{BufRead, BufReader, Write};
+        use std::sync::atomic::{AtomicU32, Ordering};
+        let dir = process::tests::scratch("renew-take");
+        let log = dir.join("starts");
+        let engine = process::tests::script(
+            &dir,
+            "engine.sh",
+            &format!(
+                "echo start >> '{}'\nprintf 'ws://127.0.0.1:1 w\\n' > \"$2.ws\"\necho \"serving $2 at ws://127.0.0.1:1\"\nexec sleep 30\n",
+                log.display()
+            ),
+        );
+        let state = CoreState {
+            supervisor: Mutex::new(None),
+            files: Some(locate::CoreFiles {
+                oj: engine,
+                plughost: None,
+                oj_home: None,
+                prebuilt: None,
+            }),
+            unavailable: None,
+            found: true,
+            remember: None,
+            documents: dir.join("Documents"),
+            on_status: Arc::new(|_| {}),
+            policy: Policy {
+                first_delay: Duration::from_millis(50),
+                max_delay: Duration::from_millis(200),
+                max_attempts: 3,
+                healthy_after: Duration::from_secs(10),
+                stop_patience: Duration::from_millis(200),
+            },
+            device: Some("null".into()),
+            audio: None,
+            rust: None,
+        };
+        let starts = || {
+            std::fs::read_to_string(&log)
+                .unwrap_or_default()
+                .lines()
+                .count()
+        };
+        let patch = a_patch(&dir, "song", "");
+        state.serve(patch.clone()).unwrap();
+        let running = wait_for(&state, |s| matches!(s, EngineStatus::Running { .. }));
+        assert!(
+            matches!(running, EngineStatus::Running { .. }),
+            "{running:?}"
+        );
+        // The engine's meeting point, saying how many takes are recorded.
+        let recording = Arc::new(AtomicU32::new(1));
+        let says = recording.clone();
+        let listener =
+            std::os::unix::net::UnixListener::bind(format!("{}.sock", patch.display())).unwrap();
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(stream) = stream else { continue };
+                let mut out = stream.try_clone().unwrap();
+                let mut lines = BufReader::new(stream).lines();
+                let _hello = lines.next();
+                let _ask = lines.next();
+                let _ = write!(
+                    out,
+                    "ok oj 1\naudio off sounding=no recording={} rolling=0\nok\n",
+                    says.load(Ordering::SeqCst)
+                );
+            }
+        });
+        assert!(state.taking());
+        assert!(!state.renew_unless_taking(), "a take is cut off");
+        std::thread::sleep(Duration::from_millis(500));
+        assert_eq!(starts(), 1, "started again during a take");
+        recording.store(0, Ordering::SeqCst);
+        assert!(!state.taking());
+        assert!(state.renew_unless_taking());
+        let until = std::time::Instant::now() + Duration::from_secs(30);
+        while starts() < 2 && std::time::Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert_eq!(starts(), 2, "not started again once the take ended");
+        state.stop();
         std::fs::remove_dir_all(dir).unwrap();
     }
 

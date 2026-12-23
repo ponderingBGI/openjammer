@@ -75,3 +75,16 @@
     background: color-mix(in oklab, var(--accent-danger) 12%, var(--bg-tertiary));
     color: var(--danger-ink);
 }
+
+/* On the core: the engine's own outputs, with the reason under the picker when one is refused. */
+.speaker-route__pick {
+    display: flex;
+    flex: 1;
+    min-width: 0;
+    flex-direction: column;
+    gap: var(--space-xs);
+}
+
+.speaker-route__pick .oj-device-select {
+    min-width: 0;
+}

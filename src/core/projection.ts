@@ -122,6 +122,8 @@ export function connectionTypeOf(port: KindPort | undefined): ConnectionType {
 }
 
 const title = (name: string) => name.charAt(0).toUpperCase() + name.slice(1);
+/** An output's name on its socket: a `keys.in`'s `row1` is "Row 1", as the old keyboard's was. */
+const outputTitle = (name: string) => title(name.replace(/^row(\d)$/, 'row $1'));
 
 /** Whether an input holds a number a face can turn. */
 export function isNumberInput(port: KindPort): boolean {
@@ -200,7 +202,7 @@ export function portsOf(model: CoreModel, id: string): PortDefinition[] {
                 const follows = followedOutput(model, id, port);
                 return { id: port.name, name: title(port.name), type: connectionTypeOf(port), direction: 'input', ...(follows ? { follows } : {}) };
             }),
-            ...outputs.map((port): PortDefinition => ({ id: outputSocketId(port.name, inputs), name: title(port.name), type: connectionTypeOf(port), direction: 'output' })),
+            ...outputs.map((port): PortDefinition => ({ id: outputSocketId(port.name, inputs), name: outputTitle(port.name), type: connectionTypeOf(port), direction: 'output' })),
         ];
     }
     const ins = new Set<string>();

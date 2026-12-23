@@ -70,7 +70,7 @@ use crate::play::Player;
 use crate::sound::{self, Sound};
 use crate::BLOCK;
 use oj_core::{compile, diff, Clock, Const, Doc, Kinds, Op, Patch, Slot, Stamped};
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
@@ -208,6 +208,104 @@ fn live_writer(back: Sender<Said>) -> Option<Sender<LiveWrite>> {
         })
         .ok()?;
     Some(tx)
+}
+
+/// Where this computer writes down which `audio.out` nodes play on a sound
+/// device of their own (`audio route`): `OJ_ROUTES`, or
+/// `~/.config/openjammer/routes`. One line each: the node, a tab, the
+/// device as the engine listed it, a tab, and the full path of its patch.
+/// As with [`live_file`], a patch never says where its nodes play: devices
+/// are this computer's, so a copy of the patch, or a person editing it from
+/// another computer, never moves a node to a device.
+pub fn routes_file() -> PathBuf {
+    match (std::env::var_os("OJ_ROUTES"), std::env::var_os("HOME")) {
+        (Some(file), _) => PathBuf::from(file),
+        (None, Some(home)) => Path::new(&home).join(".config/openjammer/routes"),
+        (None, None) => PathBuf::from("openjammer-routes"),
+    }
+}
+
+/// The routes of the patch at `patch` on this computer, by node.
+fn read_routes(patch: &Path) -> Vec<(String, String)> {
+    let name = live_name(patch);
+    let text = std::fs::read_to_string(routes_file()).unwrap_or_default();
+    (text.lines())
+        .filter_map(route_line)
+        .filter(|(node, device, of)| *of == name && !node.is_empty() && !device.is_empty())
+        .map(|(node, device, _)| (node.to_string(), device.to_string()))
+        .collect()
+}
+
+/// A line of the routes file: the node, its device, and the patch, which is
+/// the rest of the line, tabs and all.
+fn route_line(line: &str) -> Option<(&str, &str, &str)> {
+    let mut parts = line.splitn(3, '\t');
+    Some((parts.next()?, parts.next()?, parts.next()?))
+}
+
+/// The routes file `text` without the lines of the patch named `name`.
+fn routes_but(text: &str, name: &str) -> Vec<String> {
+    (text.lines())
+        .filter(|line| route_line(line).is_none_or(|(_, _, of)| of != name))
+        .map(str::to_string)
+        .collect()
+}
+
+/// Write down the routes of the patch at `patch`, in place of the ones it
+/// had: in a turn of its own and replaced in one step, as the live nodes are.
+fn write_routes(patch: &Path, routes: &[(String, String)]) -> Result<(), String> {
+    let file = routes_file();
+    let fail = |e: std::io::Error| format!("{}: {e}", file.display());
+    file.parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .map_or(Ok(()), std::fs::create_dir_all)
+        .map_err(fail)?;
+    let _turn = crate::turn(&file).map_err(fail)?;
+    let name = live_name(patch);
+    let text = match std::fs::read_to_string(&file) {
+        Ok(text) => text,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(e) => return Err(fail(e)),
+    };
+    let mut lines = routes_but(&text, &name);
+    lines.extend((routes.iter()).map(|(node, device)| format!("{node}\t{device}\t{name}")));
+    let mut text = lines.join("\n");
+    if !text.is_empty() {
+        text.push('\n');
+    }
+    crate::replace(&file, &text).map_err(fail)
+}
+
+/// The routes of a patch to write down: the patch, and each node with its
+/// device.
+type RoutesWrite = (PathBuf, Vec<(String, String)>);
+
+/// The thread that writes the routes down, and where to send it a set.
+type RoutesWriter = (Sender<RoutesWrite>, std::thread::JoinHandle<()>);
+
+/// How long a stopping service waits for the routes asked for to be
+/// written down: another engine may hold the file's turn meanwhile.
+const ROUTES_PATIENCE: Duration = Duration::from_secs(3);
+
+/// Start the thread that writes the routes down, off the engine's thread,
+/// one set at a time in the order asked. What could not be written comes
+/// back as a problem to say. A service that stops waits for it a while
+/// ([`ROUTES_PATIENCE`]).
+fn routes_writer(back: Sender<Said>) -> std::io::Result<RoutesWriter> {
+    let (tx, rx) = std::sync::mpsc::channel::<RoutesWrite>();
+    let thread = std::thread::Builder::new()
+        .name("oj routes".into())
+        .spawn(move || {
+            for (patch, routes) in rx {
+                if let Err(e) = write_routes(&patch, &routes) {
+                    let line = format!("problem the routes could not be kept: {e}");
+                    if back.send(Said::Problem(line)).is_err() {
+                        break;
+                    }
+                }
+            }
+        })?;
+    Ok((tx, thread))
 }
 
 /// The jobs one press reached, each with what it came to so far.
@@ -488,13 +586,23 @@ enum Said {
     /// The kinds on disk changed, or the pins or the grants did: the
     /// library read, the problems found, when the reading began, and the
     /// worker kinds allowed then (hashed on the watching thread, so that
-    /// the engine's never does).
-    Kinds(Box<Library>, Vec<String>, Instant, BTreeSet<String>),
+    /// the engine's never does), and the written kinds' versions and
+    /// whether they build (`None`: only the grants changed, so they did not).
+    Kinds(
+        Box<Library>,
+        Vec<String>,
+        Instant,
+        BTreeSet<String>,
+        Option<BTreeMap<String, kinds::WrittenVersion>>,
+    ),
     /// A change of the live nodes was written down, or could not be: its
     /// number, the node, whether it is live, and why not.
     LiveKept(u64, String, bool, Result<(), String>),
     /// A scan for plugins that a client asked for is done.
     Scanned(Result<crate::plugins::Scanned, String>),
+    /// A problem found off the engine's thread, to say to every client as
+    /// it is: the routes could not be written down.
+    Problem(String),
     /// The sound devices were listed off the engine's thread, for the
     /// clients that asked `devices` meanwhile: which listing it was, and the
     /// outputs and inputs, or why they could not be listed.
@@ -825,9 +933,10 @@ struct Client {
     /// Whether it came in at the WebSocket door: a page, which may be
     /// closed while a key is down.
     page: bool,
-    /// The keys a page played that are still down: node, channel and key.
+    /// The keys a page played that are still down: node, channel, key and
+    /// row (0 for none), as a key one row lets go of may be down on another.
     /// They are let go when it leaves.
-    down: Vec<(String, u8, u8)>,
+    down: Vec<(String, u8, u8, u8)>,
     /// The answers it waits for that are made off the engine's thread, in
     /// the order it asked, each with what was said to it after it.
     waiting: std::collections::VecDeque<Waiting>,
@@ -960,6 +1069,14 @@ struct Service {
     /// [`live_writer`]), once one was asked for; and how many were.
     live_writes: Option<Sender<LiveWrite>>,
     live_asked: u64,
+    /// The `audio.out` nodes heard on a sound device of their own, and
+    /// those devices (see [`crate::side`]).
+    sides: crate::side::Sides,
+    /// The outputs the last `devices` listing named: a route names one.
+    listed_outputs: Vec<String>,
+    /// Where changes of the routes go to be written down (see
+    /// [`routes_writer`]), once one was made.
+    routes_writes: Option<RoutesWriter>,
     /// The fetches that wait for their turn on the fetching thread.
     fetch_queue: FetchQueue,
     /// Where fetches go to the thread that reads and writes out their
@@ -1027,6 +1144,12 @@ struct Service {
     /// were read from began to be read.
     allowed: BTreeSet<String>,
     allowed_at: Instant,
+    /// Each written kind's version on disk and whether it builds, and when
+    /// the files they were read from began to be read: the `kinds` answer
+    /// says them, so a client that comes later knows what one that heard
+    /// the `problem` line knows.
+    written: BTreeMap<String, kinds::WrittenVersion>,
+    written_at: Instant,
     /// The answer to `kinds`, kept until the kinds, the pins or the grants
     /// change (see [`KindsAnswer`]).
     kinds_answer: KindsAnswer,
@@ -1037,12 +1160,18 @@ struct Service {
 
 /// What clients were last told of a running job's progress.
 struct JobTold {
-    at: Instant,
-    amount: f32,
+    progress: crate::worker::Updates<f32>,
     word: Option<String>,
-    /// A change not told yet, because the last was told less than
-    /// [`JOB_PROGRESS`] ago.
-    due: bool,
+}
+
+/// How a preview is named in a job's news and in the answer to `jobs`.
+fn preview_name(picture: &crate::worker::Preview) -> String {
+    format!(
+        "{}x{} {}",
+        picture.width,
+        picture.height,
+        crate::hash::hex(picture.hash())
+    )
 }
 
 /// How often clients are told how far a job is, at most, for each job.
@@ -1074,14 +1203,16 @@ impl KindsAnswer {
 }
 
 /// The lines that answer `kinds`: each kind as JSON, the ones the patch
-/// pins (`pinned`) and the worker kinds allowed (`allowed`) marked. It
-/// hashes nothing and reads no file.
+/// pins (`pinned`) and the worker kinds allowed (`allowed`) marked, each
+/// written kind with its version and its build error (`written`). It hashes
+/// nothing and reads no file.
 fn kinds_lines(
     library: &Library,
     pinned: &BTreeSet<String>,
     allowed: &BTreeSet<String>,
+    written: &BTreeMap<String, kinds::WrittenVersion>,
 ) -> Vec<String> {
-    (library.json_with(pinned, allowed).lines())
+    (library.json_with(pinned, allowed, written).lines())
         .filter(|l| l.trim_start().starts_with('{'))
         .map(|l| format!("kind {}", l.trim().trim_end_matches(',')))
         .collect()
@@ -1238,7 +1369,7 @@ pub fn serve(
     sandbox.keep_news = true;
     let mut player = Player::with_sandbox(program, &loaded.library, sample_rate, sandbox)
         .map_err(|e| vec![e])?;
-    player.sandbox.results.dir = crate::results_dir();
+    player.sandbox.results.open(false);
     // A node's earlier results lie beside the patch: going back to one is
     // answered from there when the shared folder does not hold it.
     player.sandbox.results.history = Some(crate::history::dir(path));
@@ -1340,6 +1471,9 @@ pub fn serve(
     );
     let allowed_at = Instant::now();
     let allowed = loaded.library.allowed_workers();
+    // Built here once, so that the first `kinds` answer says already which
+    // written kind does not build.
+    let written = loaded.library.written_versions();
     let mut service = Service {
         history: crate::history::History::open(path),
         kept_pictures: std::sync::mpsc::channel(),
@@ -1349,6 +1483,8 @@ pub fn serve(
         job_told: HashMap::new(),
         allowed,
         allowed_at,
+        written,
+        written_at: allowed_at,
         kinds_answer: KindsAnswer::default(),
         path: path.clone(),
         text,
@@ -1402,6 +1538,9 @@ pub fn serve(
         held_said: Default::default(),
         live_writes: None,
         live_asked: 0,
+        sides: crate::side::Sides::new(sample_rate),
+        listed_outputs: Vec::new(),
+        routes_writes: None,
         fetch_queue: FetchQueue::default(),
         fetcher: None,
         discovering: None,
@@ -1421,6 +1560,17 @@ pub fn serve(
         _serving: serving,
     };
     service.want_midi();
+    // The nodes this computer played on a device of their own: never
+    // what the patch says. They are taken up before the ring is first
+    // filled, so that not one block of them is heard on the main output.
+    // A device that is not there now is looked for, and its nodes are
+    // silent until it is back. With no route, nothing is done.
+    for (node, device) in read_routes(path) {
+        service.sides.set(&node, Some(device));
+    }
+    if service.sides.in_use() {
+        service.follow_main();
+    }
     sound::start_as_tests_ask();
     // The ring is filled before the device starts, so that it starts with
     // sound and not with an underrun.
@@ -1464,6 +1614,16 @@ pub fn serve(
     ready(&at.display().to_string(), playing.as_deref());
     service.started = Instant::now();
     service.run(&rx);
+    // The side devices fade out and stop, each on its own thread.
+    service.sides.end();
+    // The routes asked for are written down before the engine ends.
+    if let Some((writes, thread)) = service.routes_writes.take() {
+        drop(writes);
+        let patience = Instant::now() + ROUTES_PATIENCE;
+        while !thread.is_finished() && Instant::now() < patience {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
     // A render under way is cancelled, and waited for a while, so that the
     // plugin hosts it started end with it.
     if let Some(rendering) = service.rendering.take() {
@@ -1861,19 +2021,23 @@ fn look_at_files(
             let began = Instant::now();
             let library = Library::discover(&roots);
             let mut problems = library.problems.clone();
+            // The written kinds are built with their version noted, the
+            // others as they are.
+            let written = (!grants_only).then(|| library.written_versions());
+            let said = written.iter().flat_map(|w| w.values());
+            problems.extend(said.filter_map(|version| version.problem.clone()));
             for (id, found) in library.kinds.iter().filter(|_| !grants_only) {
                 let built = found.dir.is_some()
                     && found.spec.worker.is_empty()
-                    && found.spec.patch.is_none();
+                    && found.spec.patch.is_none()
+                    && !found.written();
                 if let Some(problem) = built.then(|| library.wasm(id).err()).flatten() {
                     problems.push(problem);
                 }
             }
             let allowed = library.allowed_workers();
-            if tx
-                .send(Said::Kinds(Box::new(library), problems, began, allowed))
-                .is_err()
-            {
+            let kinds = Said::Kinds(Box::new(library), problems, began, allowed, written);
+            if tx.send(kinds).is_err() {
                 return;
             }
         }
@@ -2813,6 +2977,7 @@ impl Service {
                     printed.extend(self.block());
                     // Nobody listens: the sound is let go.
                     self.player.sandbox.output.clear();
+                    self.player.sandbox.buses.iter_mut().for_each(Vec::clear);
                 }
                 printed
             };
@@ -2884,7 +3049,15 @@ impl Service {
                 .input
                 .as_mut()
                 .is_some_and(crate::input::Input::take_changed);
-            if output || input {
+            // A patch with no route makes no side device and pays nothing
+            // for them here: a route asked for follows the main output
+            // first ([`Service::route`]).
+            if self.sides.in_use() {
+                self.follow_main();
+            }
+            let (said, sides) = self.sides.news();
+            news.extend(said);
+            if output || input || sides {
                 news.push("audio changed".to_string());
             }
             for line in news {
@@ -3039,8 +3212,13 @@ impl Service {
             let sandbox = &mut self.player.sandbox;
             if let Some(sound) = &mut self.sound {
                 sound.push(&sandbox.output, sandbox.channels, BLOCK);
+                // The nodes routed to a device of their own, after the
+                // main output, so that it has its block first.
+                let muted = sound.muted();
+                (self.sides).push(&sandbox.buses, sandbox.channels, BLOCK, muted);
             }
             sandbox.output.clear();
+            sandbox.buses.iter_mut().for_each(Vec::clear);
         }
         printed
     }
@@ -3216,7 +3394,7 @@ impl Service {
         words: &[&str],
         at: Instant,
     ) -> Result<Vec<String>, Vec<String>> {
-        let (node, play, when) = crate::notes::parse(words).map_err(|e| vec![e])?;
+        let (node, play, when, row) = crate::notes::parse_row(words).map_err(|e| vec![e])?;
         if self.source(&node).map_err(|e| vec![e])? {
             // A track sounds the note on its instrument from the next block:
             // a person hears what they draw. Not recorded, not said to others.
@@ -3235,11 +3413,10 @@ impl Service {
         };
         let inbox = &mut self.player.sandbox.notes;
         let to = To::Node(node.clone());
-        match when {
-            When::Now => inbox.put_arrived(frame, to, play),
-            When::At(_) => inbox.put(frame, to, play),
-        }
-        .map_err(|e| vec![e])?;
+        let arrived = when == When::Now;
+        inbox
+            .put_row(frame, to, play, row, arrived)
+            .map_err(|e| vec![e])?;
         if !self.binding.is_empty() {
             self.catch_binding(Some(&node), None, play);
         }
@@ -3248,16 +3425,25 @@ impl Service {
         if let Some(found) = self.clients.get_mut(&client).filter(|c| c.page) {
             let down = &mut found.down;
             match play {
-                Play::On(c, key, _) if !down.contains(&(node.clone(), c, key)) => {
-                    down.push((node.clone(), c, key));
+                Play::On(c, key, _) if !down.contains(&(node.clone(), c, key, row)) => {
+                    down.push((node.clone(), c, key, row));
                 }
-                Play::Off(c, key) => down.retain(|d| *d != (node.clone(), c, key)),
+                // A key-up with a row lets go of that row's key; one with
+                // none, of every row's (`oj_notes`).
+                Play::Off(c, key) => {
+                    down.retain(|d| (&d.0, d.1, d.2) != (&node, c, key) || (row != 0 && d.3 != row))
+                }
                 Play::Release => down.retain(|d| d.0 != node),
                 _ => {}
             }
         }
         if matches!(play, Play::On(..) | Play::Off(..) | Play::Release) {
-            let line = format!("played {node} {}", play.words());
+            // The row goes with the note, so another canvas lights that row.
+            let row = match (row, play) {
+                (1.., Play::On(..) | Play::Off(..)) => format!(" row={row}"),
+                _ => String::new(),
+            };
+            let line = format!("played {node} {}{row}", play.words());
             let others: Vec<u64> = self
                 .clients
                 .iter()
@@ -3994,10 +4180,17 @@ impl Service {
     }
 
     /// A client left: the keys it holds down are let go now.
-    fn let_go(&mut self, down: Vec<(String, u8, u8)>) {
+    fn let_go(&mut self, down: Vec<(String, u8, u8, u8)>) {
         let now = self.due(Instant::now());
         let notes = &mut self.player.sandbox.notes;
-        for (node, channel, key) in down {
+        // A key-up with no row lets go of every row's key: once a key.
+        let mut keys: Vec<(String, u8, u8)> = Vec::new();
+        for (node, channel, key, _) in down {
+            if !keys.contains(&(node.clone(), channel, key)) {
+                keys.push((node, channel, key));
+            }
+        }
+        for (node, channel, key) in keys {
             // A key that is to go down later, at a frame of its own, comes
             // up after that: a page that left leaves nothing sounding.
             let frame = notes
@@ -4357,6 +4550,10 @@ impl Service {
                 if self.discovering == Some(id) {
                     self.discovering = None;
                 }
+                // A route names a device by the name listed here.
+                if let Ok((outputs, _)) = &listed {
+                    self.listed_outputs = outputs.iter().map(|d| d.name.clone()).collect();
+                }
                 // Each client that waits for it hears it; one that was given
                 // up on is not answered twice.
                 let waiting: Vec<u64> = (self.clients.iter())
@@ -4423,6 +4620,7 @@ impl Service {
             }
             Said::Scanned(scanned) => self.scanned(scanned),
             Said::LiveKept(id, node, on, kept) => self.live_kept(id, &node, on, kept),
+            Said::Problem(line) => self.tell_all(&line),
             Said::Fetched(client, id, answer) => {
                 let lines = match answer {
                     Ok(mut lines) => {
@@ -4460,17 +4658,21 @@ impl Service {
             // Read before the kinds were last read here (an `expose` right
             // after another, say), it would put back the ports from before;
             // but what it found allowed is newer than what is known.
-            Said::Kinds(_, _, began, allowed)
+            Said::Kinds(_, _, began, allowed, written)
                 if self.kinds_read.is_some_and(|read| began < read) =>
             {
                 self.take_allowed(allowed, began);
+                self.take_written(written, began);
+                // The grants may have changed all the same.
+                self.player.sandbox.withhold_revoked();
             }
-            Said::Kinds(library, mut problems, began, allowed) => {
+            Said::Kinds(library, mut problems, began, allowed, written) => {
                 self.specs = library.specs();
                 self.library = *library;
                 // A kind the person allowed meanwhile (`oj grant`, or the
                 // desktop app for them) runs from now on, without a restart.
                 self.take_allowed(allowed, began);
+                self.take_written(written, began);
                 // The patch as it runs is built again on the new kinds: a
                 // changed kind takes the place of the old one here.
                 if let Err(more) = self.rebuild() {
@@ -4497,10 +4699,37 @@ impl Service {
         self.kinds_answer.forget();
     }
 
+    /// Take the written kinds' versions found from files read from `at` on,
+    /// unless what is known was read later.
+    fn take_written(
+        &mut self,
+        written: Option<BTreeMap<String, kinds::WrittenVersion>>,
+        at: Instant,
+    ) {
+        let Some(written) = written.filter(|_| at >= self.written_at) else {
+            return;
+        };
+        if written != self.written {
+            self.written = written;
+            self.kinds_answer.forget();
+        }
+        self.written_at = at;
+    }
+
     /// Compile the patch as it stands and run it from now on. Whatever
     /// changed the kinds or the pins comes here (or to [`Self::find_kinds`]),
     /// so the kept answer to `kinds` is made again after it.
+    ///
+    /// Whatever comes of it, a written kind whose grant was taken back
+    /// stops in the plan that runs: a revoke never waits for the patch to
+    /// build again.
     fn rebuild(&mut self) -> Result<(), Vec<String>> {
+        let rebuilt = self.rebuild_plan();
+        self.player.sandbox.withhold_revoked();
+        rebuilt
+    }
+
+    fn rebuild_plan(&mut self) -> Result<(), Vec<String>> {
         self.kinds_answer.forget();
         let untrusted = crate::trust::hold(&self.path, &self.patch, &mut self.library);
         if !untrusted.is_empty() {
@@ -4813,6 +5042,13 @@ impl Service {
                 (Fetched::File(file), cost)
             }
         };
+        // A local file may be larger than a transfer, even when the
+        // running patch already holds its bytes.
+        if cost > FETCH_BYTES {
+            return Err(vec![format!(
+                "blob {hex} is {cost} bytes, more than is fetched ({FETCH_BYTES} bytes): copy the file locally"
+            )]);
+        }
         self.wait_for_bytes(client, hex, hash, bytes, cost, Asked::Bytes)
     }
 
@@ -4957,6 +5193,7 @@ impl Service {
     fn audio_lines(&self) -> Vec<String> {
         let mut lines = vec![self.audio_line()];
         lines.extend(self.input.as_ref().map(crate::input::Input::describe));
+        lines.extend(self.sides.describe());
         lines
     }
 
@@ -4979,7 +5216,7 @@ impl Service {
             })
             .count();
         let (said, sounding) = match &self.sound {
-            Some(sound) => (sound.describe(), sound.sounding()),
+            Some(sound) => (sound.describe(), sound.sounding() || self.sides.sounding()),
             None => ("audio off".to_string(), false),
         };
         format!(
@@ -5034,6 +5271,80 @@ impl Service {
             Ok(_) => self.discovering = Some(id),
             Err(e) => self.end_listing(client, Err(e.to_string())),
         }
+    }
+
+    /// Tell the side devices where the main output plays, at what rate,
+    /// latency and period, and route the patch's `audio.out` nodes to the
+    /// buses of the side devices that are open. Cheap when nothing changed.
+    fn follow_main(&mut self) {
+        // Borrowed, not made: this runs each turn while a node is routed.
+        let main = self.sound.as_ref().map(|sound| {
+            let name = sound.device();
+            // A stand-in keeps the place of the device it names.
+            name.strip_suffix(" (away)").unwrap_or(name)
+        });
+        let (latency_ms, period) = self.sound.as_ref().map_or((sound::LATENCY_MS, 0), |sound| {
+            (sound.settings().latency_ms, sound.format().period)
+        });
+        self.sides.follow_main(main, self.rate, latency_ms, period);
+        if self.sides.take_placed() {
+            let (routes, buses) = self.sides.buses();
+            self.player.sandbox.route(routes, buses);
+        }
+    }
+
+    /// Play the `audio.out` node `node` on a sound device of its own, named
+    /// as the last `devices` listing named it, or with no device back on
+    /// the main output. Only on this computer: it is written down beside
+    /// the live nodes, never in the patch, and a linked page cannot ask it.
+    fn route(&mut self, node: &str, device: &str) -> Result<Vec<String>, Vec<String>> {
+        if self.sound.is_none() {
+            return Err(vec![
+                "nothing is played: serve the patch with --play or --device to choose where"
+                    .to_string(),
+            ]);
+        }
+        if self.kind_of(node) != Some("audio.out") {
+            return Err(vec![format!(
+                "{node} is not an audio.out node of the patch"
+            )]);
+        }
+        let device = (!device.is_empty()).then(|| crate::sound::unquote(device));
+        if let Some(device) = &device {
+            // Only a device as the engine listed it, whole: never a part of
+            // a name, nor a path to something else.
+            if !self.listed_outputs.iter().any(|listed| listed == device) {
+                return Err(vec![format!(
+                    "{device:?} is not an output the engine listed: ask devices, and name one as \
+                     it is listed"
+                )]);
+            }
+        }
+        // Where the main output plays now, as nothing follows it in turn
+        // while no node is routed.
+        self.follow_main();
+        let changed = self.sides.set(node, device);
+        if changed {
+            self.follow_main();
+        }
+        // Written down each time it is asked, also when it is as it was: a
+        // write that failed is made again when the route is asked again.
+        let routes: Vec<(String, String)> = (self.sides.routes().iter())
+            .map(|(node, device)| (node.clone(), device.clone()))
+            .collect();
+        if self.routes_writes.is_none() {
+            match routes_writer(self.back.clone()) {
+                Ok(writer) => self.routes_writes = Some(writer),
+                Err(e) => self.tell_all(&format!("problem the routes could not be kept: {e}")),
+            }
+        }
+        if let Some((writes, _)) = &self.routes_writes {
+            let _ = writes.send((self.path.clone(), routes));
+        }
+        if changed {
+            self.tell_all("audio changed");
+        }
+        Ok(self.audio_lines())
     }
 
     /// Move the patch to another sound device, input, rate or latency while
@@ -5185,6 +5496,12 @@ impl Service {
                 }
             }
         }
+        // The routes follow the new card before its ring is filled: a node
+        // routed to the old one, heard in its mix, goes to a side device of
+        // its own now, and is not heard on the new card for one ring.
+        if self.sides.in_use() {
+            self.follow_main();
+        }
         self.fill_started(before);
         // Only now is the old card done with: its capture is written.
         let let_go = halted.and_then(|()| old.sink.stop());
@@ -5275,7 +5592,7 @@ impl Service {
         let Some(sound) = self.sound.as_mut() else {
             return "nothing plays".to_string();
         };
-        let name = old.sink.name();
+        let name = old.sink.name().to_string();
         // The card that did not start is let go; its settings are not kept.
         let mut failed = sound.replace(old.sink, old.settings);
         let _ = failed.sink.stop();
@@ -5446,13 +5763,20 @@ impl Service {
             },
             ["jobs"] => {
                 let sandbox = &self.player.sandbox;
-                let mut lines: Vec<String> = (sandbox.jobs_running().into_iter())
-                    .map(|(node, running)| match running {
-                        Some((amount, Some(word))) => format!("running {node} {amount:.3} {word}"),
-                        Some((amount, None)) => format!("running {node} {amount:.3}"),
-                        None => format!("waiting {node}"),
-                    })
-                    .collect();
+                let mut lines = Vec::new();
+                for (node, running) in sandbox.jobs_running() {
+                    let Some((amount, word)) = running else {
+                        lines.push(format!("waiting {node}"));
+                        continue;
+                    };
+                    lines.push(match word {
+                        Some(word) => format!("running {node} {amount:.3} {word}"),
+                        None => format!("running {node} {amount:.3}"),
+                    });
+                    if let Some(picture) = sandbox.previews.get(&node) {
+                        lines.push(format!("preview {node} {}", preview_name(picture)));
+                    }
+                }
                 let lacking = sandbox.jobs_lacking().into_iter();
                 lines.extend(lacking.map(|node| format!("waiting {node} missing")));
                 let held = sandbox.jobs_held().into_iter();
@@ -5468,7 +5792,12 @@ impl Service {
                 .map(|op| format!("is {op}"))
                 .collect()),
             ["kinds"] => Ok(self.kinds_answer.lines(|| {
-                kinds_lines(&self.library, &crate::trust::pinned(&self.path), &self.allowed)
+                kinds_lines(
+                    &self.library,
+                    &crate::trust::pinned(&self.path),
+                    &self.allowed,
+                    &self.written,
+                )
             })),
             ["check"] => self.check(),
             ["audio"] => Ok(self.audio_lines()),
@@ -5480,6 +5809,12 @@ impl Service {
                 let rest = line.trim_start().trim_start_matches("audio").trim_start();
                 let value = rest.trim_start_matches(what).trim();
                 self.change_audio(what, value)
+            }
+            ["audio", "route", node, ..] => {
+                let rest = line.trim_start().trim_start_matches("audio").trim_start();
+                let device = rest.trim_start_matches("route").trim_start();
+                let device = device.trim_start_matches(node).trim();
+                self.route(node, device)
             }
             ["audio", word @ ("mute" | "unmute")] => {
                 let muted = *word == "mute";
@@ -6992,28 +7327,30 @@ impl Service {
                     self.job_told.insert(
                         node.clone(),
                         JobTold {
-                            at: now,
-                            amount: 0.0,
+                            progress: crate::worker::Updates::new(now + JOB_PROGRESS),
                             word: None,
-                            due: false,
                         },
                     );
                     self.tell_all(&format!("job {node} started"));
                 }
                 JobNews::Progress { node, amount, word } => {
                     let told = self.job_told.entry(node.clone()).or_insert(JobTold {
-                        at: now - JOB_PROGRESS,
-                        amount: 0.0,
+                        progress: crate::worker::Updates::new(now),
                         word: None,
-                        due: false,
                     });
-                    let new_word = told.word != word;
-                    told.amount = amount;
-                    told.word = word;
-                    told.due = true;
+                    told.progress.pending = Some(amount);
                     // A new word is told at once; a number alone waits its turn.
-                    if new_word {
-                        told.at = now - JOB_PROGRESS;
+                    if told.word != word {
+                        told.word = word;
+                        told.progress.next = now;
+                    }
+                }
+                JobNews::Preview { node, picture } => {
+                    // An edit can remove the node between blocks, before
+                    // its queued news reaches the clients.
+                    let latest = self.player.sandbox.previews.get(&node);
+                    if latest.is_some_and(|p| oj_core::Blob::ptr_eq(&p.bytes, &picture.bytes)) {
+                        self.tell_all(&format!("job {node} preview {}", preview_name(&picture)));
                     }
                 }
                 JobNews::Finished(record) => {
@@ -7051,14 +7388,12 @@ impl Service {
             }
         }
         let due: Vec<String> = (self.job_told.iter_mut())
-            .filter(|(_, told)| told.due && now.duration_since(told.at) >= JOB_PROGRESS)
-            .map(|(node, told)| {
-                told.due = false;
-                told.at = now;
-                match &told.word {
-                    Some(word) => format!("job {node} progress {:.3} {word}", told.amount),
-                    None => format!("job {node} progress {:.3}", told.amount),
-                }
+            .filter_map(|(node, told)| {
+                let amount = told.progress.take(now, JOB_PROGRESS)?;
+                Some(match &told.word {
+                    Some(word) => format!("job {node} progress {amount:.3} {word}"),
+                    None => format!("job {node} progress {amount:.3}"),
+                })
             })
             .collect();
         for line in due {
@@ -7286,32 +7621,29 @@ impl Service {
             Some(Ok(most)) if (1..=1024).contains(&most) => most,
             Some(_) => return Err(vec!["the longest side is a number from 1 to 1024".into()]),
         };
-        // A picture a result of this patch holds, by its hash (`results`).
+        // A picture a job showed or a result of this patch holds, by hash.
         let hash = crate::hash::parse_hex(port);
-        if let Some(hash) = hash {
+        let previews = &self.player.sandbox.previews;
+        let preview = hash.and_then(|hash| previews.values().find(|p| p.hash() == &hash));
+        let result = hash.filter(|_| preview.is_none());
+        let picture = if let Some(hash) = result {
             if let Some(said) = self.thumbs.borrow().get(&(hash, most)) {
                 // Only while a result still names it.
                 if self.history.names(&hash) {
                     return Ok(said.clone());
                 }
             }
-        }
-        let earlier = match hash {
-            Some(hash) => Some(self.history.file(&hash).map_err(|e| vec![e])?),
-            None => None,
-        };
-        let now = match &earlier {
-            Some(_) => None,
-            None => {
-                let (slot, ty) = self.output(port)?;
-                if ty != "picture" {
-                    return Err(vec![format!("{port} has the type '{ty}', not picture")]);
-                }
-                self.player.engine().blob(slot).cloned()
+            Some(self.history.file(&hash).map_err(|e| vec![e])?)
+        } else if let Some(preview) = preview {
+            Some(preview.bytes.clone())
+        } else {
+            let (slot, ty) = self.output(port)?;
+            if ty != "picture" {
+                return Err(vec![format!("{port} has the type '{ty}', not picture")]);
             }
+            self.player.engine().blob(slot).cloned()
         };
-        let blob = earlier.as_ref().or(now.as_ref());
-        let blob = blob.map(|b| &b[..]).unwrap_or_default();
+        let blob = picture.as_deref().unwrap_or_default();
         let (width, height) = crate::sandbox::picture_size(blob)
             .ok_or_else(|| vec![format!("{port} does not hold a picture that can be shown")])?;
         if width == 0 || height == 0 {
@@ -7328,7 +7660,7 @@ impl Service {
             }
         }
         let said = format!("pixels {port} {wide}x{high} {}", crate::ws::base64(&small));
-        if let Some(hash) = hash.filter(|_| most <= THUMB_SIDE) {
+        if let Some(hash) = result.filter(|_| most <= THUMB_SIDE) {
             let mut thumbs = self.thumbs.borrow_mut();
             if thumbs.len() >= THUMBS {
                 thumbs.clear();
@@ -7614,6 +7946,19 @@ mod tests {
     use super::*;
 
     #[test]
+    fn the_routes_of_a_patch_whose_path_holds_a_tab_are_replaced_whole() {
+        let odd = "/songs/a\tb.oj";
+        let text = format!("click\tHeadphones\t{odd}\nmain\tSpeakers\t/songs/c.oj\n");
+        assert_eq!(
+            text.lines().filter_map(route_line).next(),
+            Some(("click", "Headphones", odd))
+        );
+        // Written again with no route, its line goes; the other patch's stays.
+        assert_eq!(routes_but(&text, odd), ["main\tSpeakers\t/songs/c.oj"]);
+        assert_eq!(routes_but(&text, "b.oj"), text.lines().collect::<Vec<_>>());
+    }
+
+    #[test]
     fn the_answer_to_kinds_is_made_once_and_reads_nothing_after() {
         let root = std::env::temp_dir().join(format!("oj-kept-kinds-{}", std::process::id()));
         let dir = root.join("kinds/test.work");
@@ -7642,7 +7987,12 @@ mod tests {
         let mut ask = |kept: &mut KindsAnswer| {
             kept.lines(|| {
                 reads += 1;
-                kinds_lines(&library, &crate::trust::pinned(&patch), &allowed)
+                kinds_lines(
+                    &library,
+                    &crate::trust::pinned(&patch),
+                    &allowed,
+                    &BTreeMap::new(),
+                )
             })
         };
         let first = ask(&mut kept);

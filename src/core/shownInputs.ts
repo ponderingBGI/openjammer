@@ -12,6 +12,10 @@
  * controller can be wired to one that is about to be of use
  * (`NodeWrapper.tsx`). A hidden input is still the kind's: it can be set,
  * and the live panel may draw it as a control of its own.
+ *
+ * Outputs have the same rule in `coreControllers.ts` (`OUTPUTS_WHEN_WIRED`):
+ * a `keys.in`'s rows show once wired, or while a wire from an input is
+ * dragged.
  */
 
 import { useCallback, useSyncExternalStore } from 'react';

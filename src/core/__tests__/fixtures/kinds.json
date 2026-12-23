@@ -2513,6 +2513,24 @@
         "type": "number",
         "default": 0,
         "fail": "hold"
+      },
+      {
+        "name": "row1",
+        "flow": "event",
+        "type": "note",
+        "fail": "zero"
+      },
+      {
+        "name": "row2",
+        "flow": "event",
+        "type": "note",
+        "fail": "zero"
+      },
+      {
+        "name": "row3",
+        "flow": "event",
+        "type": "note",
+        "fail": "zero"
       }
     ],
     "shipped": true

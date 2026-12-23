@@ -9,7 +9,7 @@
  */
 
 import { spawn, type ChildProcess } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
@@ -19,7 +19,8 @@ import { attachCoreGraph, type CoreGraphBinding } from '../../core/coreGraph';
 import { CoreSession } from '../../core/CoreSession';
 import { docFromLines } from '../../core/protocol';
 import { NodeSocket } from '../../core/__tests__/nodeSocket';
-import { _resetCoreToolRuns, AUTHOR_ON_CORE, coreBinding, runCoreTool } from '../coreTools';
+import { _resetCoreToolRuns, AUTHOR_ON_CORE, coreBinding, runCoreTool, WRITE_OFF_DESKTOP, WRITE_OVER_LINK, WRITTEN } from '../coreTools';
+import { useCoreRemote } from '../../core/coreRemoteStore';
 import { bridgeAnswer } from '../bridgeListener';
 import type { AgentToolCall } from '../types';
 
@@ -364,4 +365,109 @@ describe.skipIf(!OJ)('the agent\'s tools on a served patch', () => {
         await until('the track taken back', () => ![...(songFile()?.nodes.values() ?? [])].some((n) => n.kind === 'track' && n.sets.get('name') === '"Bass"'));
         expect(history().cursor).toBe(steps - 1);
     }, 30_000);
+
+    describe('write_node', () => {
+        /** What the fake app was asked, command by command. */
+        let asked: Array<{ command: string; args?: Record<string, unknown> }> = [];
+
+        /**
+         * The desktop app as the page sees it: `core_write_kind` puts the two
+         * files in `kinds/<kind>/` beside the served patch, as the app does
+         * (`kind.sig` first); any other command is refused, and recorded.
+         */
+        const app = () => {
+            (window as unknown as { __TAURI__?: unknown }).__TAURI__ = {
+                core: {
+                    invoke: async (command: string, args?: Record<string, unknown>) => {
+                        asked.push({ command, args });
+                        if (command !== 'core_write_kind') throw 'not offered here';
+                        const folder = join(dir, 'kinds', String(args!.kind));
+                        mkdirSync(folder, { recursive: true });
+                        writeFileSync(join(folder, 'kind.sig'), String(args!.source));
+                        writeFileSync(join(folder, 'kind.oj'), String(args!.ports));
+                        return null;
+                    },
+                },
+                event: { listen: async () => () => {} },
+            };
+        };
+
+        beforeEach(() => {
+            asked = [];
+            app();
+        });
+
+        afterAll(() => {
+            delete (window as unknown as { __TAURI__?: unknown }).__TAURI__;
+            useCoreRemote.setState({ status: 'off' });
+        });
+
+        const tremolo = { name: 'trem', ports: 'kind anything\nin audio stream\nin rate value default=4 min=0.1 max=20\nout audio stream fail=bypass', source: 'audio = audio * (0.5 + 0.5 * sine(rate))' };
+
+        it('writes the kind through the app, places one node of it in one step of undo, and allows nothing', async () => {
+            const done = await tool({ name: 'write_node', args: tremolo }, 'bridge');
+            expect(done.summary).toBe(WRITTEN);
+            expect(done.ok).toBe(true);
+            // Written once, through the app's write alone: no path, no allow.
+            expect(asked.map((a) => a.command)).toEqual(['core_write_kind']);
+            expect(asked[0]!.args).toEqual({ kind: 'made.trem', ports: 'kind made.trem\nin audio stream\nin rate value default=4 min=0.1 max=20\nout audio stream fail=bypass\n', source: `${tremolo.source}\n`, language: 'sig' });
+            expect(readdirSync(join(dir, 'kinds', 'made.trem')).sort()).toEqual(['kind.oj', 'kind.sig']);
+            // One node of it, in the patch file, as one step of undo labelled as add_node labels one.
+            const placed = await until('the node in the patch file', () => [...patchNow().nodes].find(([, n]) => n.kind === 'made.trem')?.[0]);
+            expect(done.nodeId).toBe(placed);
+            expect(binding.model().kinds.get('made.trem')).toMatchObject({ written: true, allowed: false });
+            expect(history().entries.map((e) => e.label)).toEqual(['Agent: add made.trem']);
+            // Again: a new version, and no second node.
+            const again = await tool({ name: 'write_node', args: { ...tremolo, source: 'audio = audio * (0.25 + 0.75 * sine(rate))' } }, 'bridge');
+            expect(again).toMatchObject({ ok: true, summary: WRITTEN, nodeId: placed });
+            expect([...patchNow().nodes.values()].filter((n) => n.kind === 'made.trem')).toHaveLength(1);
+            expect(history().entries).toHaveLength(1);
+            expect(asked.map((a) => a.command)).toEqual(['core_write_kind', 'core_write_kind']);
+            // Ctrl+Z takes the node away; the folder stays.
+            history().undo();
+            await until('the node taken back', () => ![...patchNow().nodes.values()].some((n) => n.kind === 'made.trem'));
+            expect(existsSync(join(dir, 'kinds', 'made.trem', 'kind.sig'))).toBe(true);
+        }, 30_000);
+
+        it('answers with the compiler\'s error, and places nothing', async () => {
+            const broken = await tool({ name: 'write_node', args: { name: 'half', ports: 'in audio stream\nout audio stream', source: 'audio = audio *\n' } }, 'bridge');
+            expect(broken.ok).toBe(false);
+            expect(broken.summary).toMatch(/^write_node: made\.half does not build: kind\.sig line \d+, column \d+: /);
+            expect(broken.data).toMatchObject({ kind: 'made.half', error: { line: expect.any(Number), column: expect.any(Number) } });
+            expect([...patchNow().nodes.values()].some((n) => n.kind === 'made.half')).toBe(false);
+            expect(history().entries).toHaveLength(0);
+            const unknown = await tool({ name: 'write_node', args: { name: 'half', ports: 'in audio stream\nout audio stream', source: 'audio = audio * cutof\n' } }, 'bridge');
+            expect(unknown.summary).toContain("there is no 'cutof'");
+            expect(asked.map((a) => a.command)).toEqual(['core_write_kind', 'core_write_kind']);
+        }, 30_000);
+
+        it('places one node when two calls for one new kind come at once, and answers each for its own version', async () => {
+            const twice = { name: 'twice', ports: 'in audio stream\nout audio stream fail=bypass', source: 'audio = audio * 0.5' };
+            const [first, second] = await Promise.all([
+                tool({ name: 'write_node', args: twice }, 'bridge'),
+                tool({ name: 'write_node', args: { ...twice, source: 'audio = audio * 0.25 +' } }, 'bridge'),
+            ]);
+            expect(first).toMatchObject({ ok: true, summary: WRITTEN });
+            // The second is the engine's verdict on its own version, not the first's.
+            expect(second).toMatchObject({ ok: false, summary: expect.stringMatching(/^write_node: made\.twice does not build: kind\.sig line 1, /) });
+            const third = await tool({ name: 'write_node', args: { ...twice, source: 'audio = audio * 0.75' } }, 'bridge');
+            expect(third).toMatchObject({ ok: true, summary: WRITTEN, nodeId: first.nodeId });
+            await until('the node in the patch file', () => [...patchNow().nodes.values()].some((n) => n.kind === 'made.twice'));
+            expect([...patchNow().nodes.values()].filter((n) => n.kind === 'made.twice')).toHaveLength(1);
+            expect(history().entries.map((e) => e.label)).toEqual(['Agent: add made.twice']);
+        }, 30_000);
+
+        it('refuses in a page outside the desktop app, and while the patch is linked with another person\'s', async () => {
+            delete (window as unknown as { __TAURI__?: unknown }).__TAURI__;
+            expect(await tool({ name: 'write_node', args: tremolo }, 'bridge')).toMatchObject({ ok: false, summary: WRITE_OFF_DESKTOP });
+            app();
+            useCoreRemote.setState({ status: 'linked' });
+            expect(await tool({ name: 'write_node', args: tremolo }, 'bridge')).toMatchObject({ ok: false, summary: WRITE_OVER_LINK });
+            useCoreRemote.setState({ status: 'off' });
+            expect(asked).toEqual([]);
+            expect(await tool({ name: 'write_node', args: { ...tremolo, name: '../x' } }, 'bridge')).toMatchObject({ ok: false, summary: expect.stringMatching(/^write_node: a name is /) });
+            expect(asked).toEqual([]);
+            expect(history().entries).toHaveLength(0);
+        });
+    });
 });

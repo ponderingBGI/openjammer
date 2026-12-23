@@ -10,7 +10,8 @@
 
 import { create } from 'zustand';
 import type { CoreSession } from './CoreSession';
-import { parseAudioLine, parseInputLine, parseMissingLine, parseNote, type CoreAudio, type CoreInput, type CorePlugin, type MissingBlob } from './coreLive';
+import { parseAudioLine, parseInputLine, parseMissingLine, parseNote, routesOf, type CoreAudio, type CoreInput, type CorePlugin, type CoreRoute, type MissingBlob } from './coreLive';
+import { keysOfHolds, nextHolds } from './keysModes';
 
 /** A take a recorder kept beside the patch, as `recorded` said it. */
 export interface CoreTake {
@@ -29,8 +30,10 @@ export interface CoreLiveState {
     audioKnown: boolean;
     /** Blobs the patch names whose bytes are not here, by hash. */
     missing: ReadonlyMap<string, MissingBlob>;
-    /** Keys others hold down, by node: what `played` lines say. */
+    /** Keys others hold down, by node, each once: what `played` lines say. */
     heldByOthers: Readonly<Record<string, readonly number[]>>;
+    /** The same with their rows (`keysModes.holdOf`): a key-up for one row leaves another's. */
+    holdsByOthers: Readonly<Record<string, readonly number[]>>;
     /** Hashes whose bytes this page is sending, with the bytes sent so far. */
     sending: Readonly<Record<string, { sent: number; size: number }>>;
     /** The sound input `audio.in` nodes hear, or `null` when the engine was given none. */
@@ -39,9 +42,11 @@ export interface CoreLiveState {
     takes: Readonly<Record<string, readonly CoreTake[]>>;
     /** How each node of a plugin kind runs, by node (`plugins`). */
     plugins: Readonly<Record<string, CorePlugin>>;
+    /** The `audio.out` nodes routed to a device of their own, by node: what `audio` says of them. */
+    routes: Readonly<Record<string, CoreRoute>>;
 }
 
-const EMPTY: CoreLiveState = { audio: null, audioKnown: false, missing: new Map(), heldByOthers: {}, sending: {}, input: null, takes: {}, plugins: {} };
+const EMPTY: CoreLiveState = { audio: null, audioKnown: false, missing: new Map(), heldByOthers: {}, holdsByOthers: {}, sending: {}, input: null, takes: {}, plugins: {}, routes: {} };
 
 export const useCoreLive = create<CoreLiveState>(() => EMPTY);
 
@@ -60,7 +65,7 @@ export function attachCoreLive(session: CoreSession): () => void {
         if (!alive || answer.gone) return;
         const line = answer.lines.find((l) => l.head === 'audio');
         const input = answer.lines.find((l) => l.head === 'input');
-        useCoreLive.setState({ audio: line ? parseAudioLine(line.rest) : null, input: input ? parseInputLine(input.rest) : null, audioKnown: true });
+        useCoreLive.setState({ audio: line ? parseAudioLine(line.rest) : null, input: input ? parseInputLine(input.rest) : null, routes: routesOf(answer.lines), audioKnown: true });
     };
     const hasPlugins = () => [...session.patch.nodes.values()].some((node) => session.kinds.get(node.kind)?.plugin);
     const readPlugins = async () => {
@@ -93,7 +98,7 @@ export function attachCoreLive(session: CoreSession): () => void {
             } else if (status !== 'connecting') {
                 // Keys others held are let go by the engine when they leave;
                 // a lost connection hears none of it, so start clean.
-                useCoreLive.setState({ heldByOthers: {} });
+                useCoreLive.setState({ heldByOthers: {}, holdsByOthers: {} });
             }
         }),
         session.on('loaded', () => {
@@ -132,13 +137,15 @@ export function attachCoreLive(session: CoreSession): () => void {
         session.on('played', (node, words) => {
             const note = parseNote(words.split(/\s+/));
             if (!note) return;
-            const held = useCoreLive.getState().heldByOthers;
-            const keys = held[node] ?? [];
-            let next: readonly number[] = keys;
-            if (note.what === 'on' && note.key !== undefined && !keys.includes(note.key)) next = [...keys, note.key];
-            else if (note.what === 'off') next = keys.filter((k) => k !== note.key);
-            else if (note.what === 'all') next = [];
-            if (next !== keys) useCoreLive.setState({ heldByOthers: { ...held, [node]: next } });
+            if (note.what !== 'on' && note.what !== 'off' && note.what !== 'all') return;
+            const { heldByOthers, holdsByOthers } = useCoreLive.getState();
+            const holds = holdsByOthers[node] ?? [];
+            const next = nextHolds(holds, note.what, note.key, note.row);
+            if (next === holds) return;
+            useCoreLive.setState({
+                heldByOthers: { ...heldByOthers, [node]: keysOfHolds(next) },
+                holdsByOthers: { ...holdsByOthers, [node]: next },
+            });
         }),
     ];
     if (session.status === 'live') {

@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, test } from 'bun:test';
-import { copyFileSync, existsSync, readFileSync } from 'node:fs';
+import { copyFileSync, existsSync, readdirSync, readFileSync } from 'node:fs';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -40,6 +40,38 @@ function parentOf(pid: number): number {
     return Number(stat.slice(stat.lastIndexOf(')') + 1).trim().split(/\s+/)[1]);
 }
 
+/** The processes `pid` started that still run. Linux only. */
+function childrenOf(pid: number): number[] {
+    const children: number[] = [];
+    for (const entry of readdirSync('/proc')) {
+        const child = Number(entry);
+        if (!Number.isInteger(child)) continue;
+        try {
+            if (parentOf(child) === pid && alive(child)) children.push(child);
+        } catch { /* it ended while being read */ }
+    }
+    return children;
+}
+
+/**
+ * End the session and then tauri-driver. WebKitWebDriver ends the app only after it has
+ * answered the delete, and tauri-driver kills WebKitWebDriver outright: killed before
+ * the app is gone, it leaves the app running, orphaned, with its engine.
+ */
+async function endDriver(browser: TauriWebDriver, driver: ReturnType<typeof Bun.spawn> | null) {
+    const apps = driver ? childrenOf(driver.pid).flatMap(childrenOf) : [];
+    try {
+        await browser.quit();
+        await until('the app to close with its session', () => (apps.some(alive) ? undefined : true), 10_000);
+    } finally {
+        // Also when the app did not close: the driver never outlives the test.
+        if (driver) {
+            driver.kill();
+            await driver.exited;
+        }
+    }
+}
+
 async function until<T>(what: string, read: () => Promise<T | undefined> | T | undefined, ms = 60_000): Promise<T> {
     const end = Date.now() + ms;
     for (;;) {
@@ -55,9 +87,11 @@ let driver: ReturnType<typeof Bun.spawn> | null = null;
 const browser = new TauriWebDriver();
 
 afterAll(async () => {
-    await browser.quit();
-    driver?.kill();
-    if (dir) await rm(dir, { recursive: true, force: true });
+    try {
+        await endDriver(browser, driver);
+    } finally {
+        if (dir) await rm(dir, { recursive: true, force: true });
+    }
 });
 
 // Under OJ_REQUIRED=1 (CI's "App on the core" job), an enabled run without a
@@ -130,11 +164,7 @@ describe.skipIf(!enabled || process.platform !== 'linux' || skipWithoutOj())('th
         // The runner's own choice of engine is not the default this test is about.
         const { OPENJAMMER_CORE: _runnerChoice, ...base } = process.env;
         const launch = async (env: Record<string, string>, args: string[] = []) => {
-            await browser.quit();
-            if (driver) {
-                driver.kill();
-                await driver.exited;
-            }
+            await endDriver(browser, driver);
             driver = Bun.spawn(['tauri-driver'], {
                 cwd: root,
                 env: {
@@ -179,4 +209,26 @@ describe.skipIf(!enabled || process.platform !== 'linux' || skipWithoutOj())('th
             await rm(home, { recursive: true, force: true });
         }
     }, 360_000);
+});
+
+// Needs no app: a stand-in driver whose "app" (its child's child) never closes.
+describe.skipIf(process.platform !== 'linux')('ending the driver', () => {
+    test('kills and reaps the driver even when the app does not close', async () => {
+        const stand = Bun.spawn(['sh', '-c', 'sh -c "sleep 60 & wait" & wait'], { stdout: 'ignore', stderr: 'ignore' });
+        const apps = await until('the stand-in app', () => {
+            const found = childrenOf(stand.pid).flatMap(childrenOf);
+            return found.length ? found : undefined;
+        }, 5_000);
+        try {
+            const ended = await endDriver(new TauriWebDriver(), stand).then(() => 'closed', (e: Error) => e.message);
+            expect(ended).toBe('timed out waiting for the app to close with its session');
+            expect(alive(stand.pid)).toBe(false);
+            expect(stand.exitCode ?? stand.signalCode).not.toBeNull();
+        } finally {
+            stand.kill();
+            for (const app of apps) {
+                try { process.kill(app, 'SIGKILL'); } catch { /* gone */ }
+            }
+        }
+    }, 30_000);
 });

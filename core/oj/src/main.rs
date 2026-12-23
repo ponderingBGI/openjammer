@@ -29,7 +29,7 @@ oj: run Openjammer patches
                                          nodes read; --input-file is what
                                          audio.in hears; --takes keeps what
                                          audio.recorder took
-  oj make <kind> [<port>=<value> ...] [<port>=@<file>] --out DIR [--takes N] [--json]
+  oj make <kind> [<port>=<value> ...] [<port>=@<file>] --out DIR [--takes N] [--pins FILE] [--json]
                                        run one kind once, a kind made of a patch
                                          too, with no patch written, and keep
                                          its outputs in DIR (<port>.png for a
@@ -38,8 +38,11 @@ oj: run Openjammer patches
                                          --takes N makes N takes, its take input
                                          set from 1 to N, into DIR/take-<n>/;
                                          --json prints progress as JSON lines
-                                         and a report at the end
-  oj make <kind> [<port>=<value> ...] --plan [--json]
+                                         and a report at the end; --pins FILE
+                                         holds its kinds to the pins in FILE
+                                         (pin <kind> <hash> lines) in place of
+                                         DIR/make.oj.pins, which it never writes
+  oj make <kind> [<port>=<value> ...] --plan [--pins FILE] [--json]
                                        run nothing: say which jobs would run,
                                          what each needs, sends and costs,
                                          whether it is allowed here and whether
@@ -60,11 +63,15 @@ oj: run Openjammer patches
                                          the kinds as they are edited again
   oj grant <kind> [<patch>] [--show] [--json] [--version HASH]
                                        allow this version of a kind to run its worker
-                                         program with what its manifest needs;
+                                         program with what its manifest needs, or
+                                         a written kind (made.*, kind.sig or
+                                         kind.rs) to run;
                                          --show only says what it would allow,
                                          --json says it as JSON (for an app's
                                          dialog), --version allows it only when
                                          the kind is still the version shown
+  oj grant --revoke <kind> [--json]    take back every grant of a kind: a served
+                                         patch stops its nodes at once
   oj build [patch] [--out DIR]         build every kind that changed, with the
                                          patch's own kinds/ when a patch is named;
                                          --out fills a folder with what a page
@@ -175,6 +182,8 @@ struct Args {
     plan: bool,
     /// `oj grant --show`: say, allow nothing.
     show: bool,
+    /// `oj grant --revoke`: take a kind's grants back.
+    revoke: bool,
     /// `oj grant --version HASH`: the version that was shown.
     version: Option<String>,
     clocks: bool,
@@ -183,6 +192,8 @@ struct Args {
     values: Option<PathBuf>,
     pictures: Option<PathBuf>,
     takes: Option<PathBuf>,
+    /// `oj make --pins FILE`: the pins to hold its kinds to.
+    pins: Option<PathBuf>,
     seconds: f32,
     /// What `oj render` is asked for beyond `--seconds` and `--rate`, as
     /// `(setting, value)` in the words of a served patch's `render`.
@@ -214,6 +225,7 @@ fn parse_args() -> Result<Args, String> {
         json: false,
         plan: false,
         show: false,
+        revoke: false,
         version: None,
         clocks: false,
         formats: false,
@@ -221,6 +233,7 @@ fn parse_args() -> Result<Args, String> {
         values: None,
         pictures: None,
         takes: None,
+        pins: None,
         seconds: 2.0,
         render: Vec::new(),
         rate: 48_000,
@@ -269,6 +282,7 @@ fn parse_args() -> Result<Args, String> {
             "--values" => args.values = Some(value("--values")?.into()),
             "--pictures" => args.pictures = Some(value("--pictures")?.into()),
             "--takes" => args.takes = Some(value("--takes")?.into()),
+            "--pins" => args.pins = Some(value("--pins")?.into()),
             "--tcp" => args.tcp = Some(value("--tcp")?),
             "--ws" => args.ws = Some(value("--ws")?),
             "--listen" => {
@@ -300,6 +314,7 @@ fn parse_args() -> Result<Args, String> {
             "--json" => args.json = true,
             "--plan" => args.plan = true,
             "--show" => args.show = true,
+            "--revoke" => args.revoke = true,
             "--version" => args.version = Some(value("--version")?),
             "--clocks" => args.clocks = true,
             "--formats" => args.formats = true,
@@ -1164,6 +1179,7 @@ fn make(kind: &str, values: &[&str], args: &Args) -> ExitCode {
         plan: args.plan,
         takes,
         kinds: args.kinds.clone(),
+        pins: args.pins.clone(),
         rate: args.rate,
     };
     let ended = oj::make::make(&ask);
@@ -1233,20 +1249,49 @@ fn grant_json(kind: &str, found: &kinds::Found, library: &Library, version: &str
         fields + "}"
     });
     format!(
-        "{{\"kind\":{},\"version\":{},\"dir\":{},\"program\":{},\"needs\":{},\"sends\":{},\"costs\":{},\"allowed\":{},\"grants\":{}}}",
+        "{{\"kind\":{},\"worker\":{},\"written\":{},\"version\":{},\"dir\":{},\"program\":{},\"needs\":{},\"sends\":{},\"costs\":{}{},\"allowed\":{},\"grants\":{}}}",
         quote(kind),
+        !found.spec.worker.is_empty(),
+        found.written(),
         quote(version),
         quote(&found.dir.as_ref().map_or_else(String::new, |d| d.display().to_string())),
         quote(&found.spec.worker.join(" ")),
         list(needs.collect()),
         list(found.spec.sends.iter().map(|s| quote(s)).collect()),
         found.spec.costs.as_deref().map_or("null".to_string(), quote),
+        if found.spec.resume { ",\"resume\":true" } else { "" },
         library.allowed(kind).unwrap_or(false),
         quote(&kinds::grants_file().display().to_string())
     )
 }
 
 fn grant(kind: &str, patch: Option<&Path>, args: &Args) -> Outcome {
+    // Taking back allows nothing, so it is done in every trust mode, and
+    // for a kind that is no longer there too.
+    if args.revoke {
+        if args.show || args.version.is_some() {
+            return Err(vec![
+                "--revoke takes a kind's grants back: it goes with neither --show nor --version"
+                    .to_string(),
+            ]);
+        }
+        let gone = kinds::revoke_grants(kind).map_err(|e| vec![e])?;
+        let file = kinds::grants_file();
+        match args.json {
+            true => println!(
+                "{{\"kind\":{},\"revoked\":{gone},\"grants\":{}}}",
+                oj_core::json::quote(kind),
+                oj_core::json::quote(&file.display().to_string())
+            ),
+            false if gone == 0 => println!("{kind} was not allowed in {}", file.display()),
+            false => println!(
+                "{kind} is no longer allowed: {gone} grant{} taken out of {}",
+                if gone == 1 { "" } else { "s" },
+                file.display()
+            ),
+        }
+        return Ok(());
+    }
     if oj::trust::mode().map_err(|e| vec![e])? == oj::trust::Mode::Locked {
         return Err(vec![format!(
             "in locked mode this computer does not allow a worker: what is allowed is the list in {}",
@@ -1286,10 +1331,10 @@ fn grant(kind: &str, patch: Option<&Path>, args: &Args) -> Outcome {
         );
         return Ok(());
     }
-    if found.spec.worker.is_empty() {
+    if found.spec.worker.is_empty() && !found.written() {
         match args.json {
             true => println!(
-                "{{\"kind\":{},\"worker\":false,\"allowed\":true}}",
+                "{{\"kind\":{},\"worker\":false,\"written\":false,\"allowed\":true}}",
                 oj_core::json::quote(kind)
             ),
             false => println!(
@@ -1317,6 +1362,32 @@ fn grant(kind: &str, patch: Option<&Path>, args: &Args) -> Outcome {
         }
         let library = Library::discover(&kinds::roots(patch, &args.kinds));
         println!("{}", grant_json(kind, found, &library, &version));
+        return Ok(());
+    }
+    if found.written() {
+        println!(
+            "{kind} was written in {}, in {}: it runs in the sandbox, with no network and no files",
+            found.body(),
+            found
+                .dir
+                .as_ref()
+                .map_or_else(String::new, |d| d.display().to_string())
+        );
+        println!("  version {version}");
+        if args.show {
+            println!(
+                "not allowed now (--show): allow it with oj grant {kind}{}",
+                patch.map_or(String::new(), |p| format!(" {}", p.display()))
+            );
+            return Ok(());
+        }
+        library
+            .allow_version(kind, &identity)
+            .map_err(|e| vec![e])?;
+        println!(
+            "allowed, for this version of the kind only, in {}",
+            kinds::grants_file().display()
+        );
         return Ok(());
     }
     println!(
@@ -1367,6 +1438,9 @@ fn grant(kind: &str, patch: Option<&Path>, args: &Args) -> Outcome {
     }
     if let Some(costs) = &found.spec.costs {
         println!("  costs an {costs} each time it runs");
+    }
+    if found.spec.resume {
+        println!("  can resume with a work folder it may read and write for each set of inputs");
     }
     println!("  version {version}");
     if args.show {
@@ -1735,7 +1809,11 @@ fn layout(path: &Path) -> Outcome {
 }
 
 fn build(patch: Option<&Path>, args: &Args) -> Outcome {
-    let library = Library::discover(&kinds::roots(patch, &args.kinds));
+    let mut library = Library::discover(&kinds::roots(patch, &args.kinds));
+    // Each source is read once: the version whose grant is looked up is
+    // the text that is built and written out.
+    let ids: Vec<String> = library.kinds.keys().cloned().collect();
+    library.hold_sources(ids.iter().map(String::as_str));
     let mut errors = library.problems.clone();
     // With --out, a folder gets what a page needs to run the kinds: each
     // kind's manifest, its module, and the patch a kind is made of.
@@ -1788,10 +1866,36 @@ fn build(patch: Option<&Path>, args: &Args) -> Outcome {
         if found.dir.is_none() || !found.spec.worker.is_empty() || found.spec.patch.is_some() {
             continue;
         }
+        // A written kind goes to a page only once it is allowed here: a
+        // page has no grants of its own to ask.
+        let withheld =
+            args.out.is_some() && found.written() && !library.allowed(id).unwrap_or(false);
         let built = library.wasm(id).and_then(|(bytes, took)| {
-            put(format!("{id}.wasm"), &bytes)?;
+            if !withheld {
+                put(format!("{id}.wasm"), &bytes)?;
+            }
             Ok((bytes, took))
         });
+        if withheld || (found.written() && built.is_err()) {
+            // A module an earlier build left in the folder goes too, also
+            // when this version does not compile: a page runs what is there,
+            // and for a written kind only what `oj` compiled from the version
+            // allowed may be there.
+            if let Some(dir) = &args.out {
+                let file = dir.join(format!("{id}.wasm"));
+                match std::fs::remove_file(&file) {
+                    Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+                        errors.push(format!("{}: {e}", file.display()));
+                    }
+                    _ => {}
+                }
+            }
+        }
+        if withheld && built.is_ok() {
+            println!(
+                "{id:<16} not written to --out: it is a written kind and this version is not allowed here (oj grant {id})"
+            );
+        }
         match built {
             Ok((bytes, took)) if took.is_zero() => {
                 println!("{id:<16} up to date ({} bytes)", bytes.len())

@@ -1,0 +1,10 @@
+kind dataset.add
+clock job
+limit memory 1088
+in  dataset value dataset.images
+in  image   value picture
+in  caption value text default=""
+in  size    value default=1024 min=256 max=2048 unit=px
+out dataset value dataset.images
+out count   value fail=zero
+out said    value text

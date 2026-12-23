@@ -295,6 +295,95 @@ jobs:
           projectPath: "."
           args: ${{ matrix.args }}
 
+  # The headless core for servers and agents' containers (`oj make`). Built
+  # beside the installers; added to the release once the installers made it.
+  headless:
+    name: Build the headless core (x86_64-unknown-linux-musl)
+    needs: prepare
+    if: ${{ needs.prepare.outputs.mode == 'publish' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.prepare.outputs.tag }}
+
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+      - name: Rust stable (+ musl, and wasm32 for the kinds built ahead of time)
+        uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable
+        with:
+          toolchain: stable
+          targets: x86_64-unknown-linux-musl,wasm32-unknown-unknown
+      - name: Rust cache
+        uses: Swatinem/rust-cache@f0d9c3887740aee45f6153b24b3a6b815192ec16 # v2
+        with:
+          workspaces: core -> target
+          key: headless-x86_64-unknown-linux-musl
+      # wasmtime's build script compiles a small C helper: for musl it needs
+      # musl-gcc. The program is linked statically, so it runs on Alpine and
+      # on any glibc Linux alike.
+      - name: musl C compiler
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y musl-tools
+
+      # oj alone, without sound cards, MIDI or the plugin host, with the
+      # shipped kinds and their prebuilt modules beside it:
+      # dist-headless/oj-<version>-x86_64-unknown-linux-musl.tar.xz and its .sha256.
+      - name: Build the headless core
+        run: bun run build:core-bundle --headless --target x86_64-unknown-linux-musl --version "${{ needs.prepare.outputs.version }}"
+
+      - name: Attest build provenance
+        continue-on-error: true
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: |
+            dist-headless/oj-*.tar.xz
+            dist-headless/oj-*.tar.xz.sha256
+
+      - name: Preserve the headless core for the release
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: headless-x86_64-unknown-linux-musl
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
+          path: |
+            dist-headless/oj-*.tar.xz
+            dist-headless/oj-*.tar.xz.sha256
+
+  headless-publish:
+    name: Add the headless core to the release
+    needs: [prepare, release, headless]
+    if: ${{ needs.prepare.outputs.mode == 'publish' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download the headless core
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: headless-x86_64-unknown-linux-musl
+          path: headless
+
+      - name: Check its hash and upload it
+        env:
+          GH_TOKEN: ${{ secrets.OJ_RELEASE_TOKEN || secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+        shell: bash
+        working-directory: headless
+        run: |
+          set -euo pipefail
+          archive="oj-${VERSION}-x86_64-unknown-linux-musl.tar.xz"
+          sha256sum -c "${archive}.sha256"
+          for asset in "$archive" "${archive}.sha256"; do
+            gh release upload "$TAG" "$asset" --repo "$GITHUB_REPOSITORY" --clobber
+          done
+
   bake-manifest:
     name: Bake download manifest
     needs: [prepare, release]

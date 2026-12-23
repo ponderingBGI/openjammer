@@ -16,6 +16,9 @@ import { useIsAgentPending } from '../../store/agentSessionStore';
 import { Button, Chip, EditableLabel, Kbd, NodeShell, PortRow } from '@openjammer/oj-ui';
 import { NodeFeedback } from './NodeFeedback';
 import { useNodeRefusal } from './nodeControls';
+import { useCoreRuntime } from '../../core/coreRuntime';
+import { coreParts } from '../../core/coreParts';
+import { CORE_KIND_KEY } from '../../core/nodeKeys';
 import './ContainerNode.css';
 
 interface ContainerNodeProps {
@@ -57,6 +60,9 @@ export function ContainerNode({
     const isRefusing = useNodeRefusal(node.id);
     const isAgentPending = useIsAgentPending(node.id);
     const [editing, setEditing] = useState(false);
+    // On the core, a group's outputs are picked up as one from a handle under them (`docs/bundled-cables.md`).
+    const coreKindId = (node.data as Record<string, unknown>)[CORE_KIND_KEY];
+    const coreKind = useCoreRuntime((s) => (typeof coreKindId === 'string' ? s.binding?.session.kinds.get(coreKindId) : undefined));
 
     const displayName = (node.data.displayName as string) || 'Untitled';
 
@@ -112,6 +118,12 @@ export function ContainerNode({
         />
     );
 
+    const cableParts = coreKind ? coreParts()?.cables : undefined;
+    const bundled = cableParts && coreKind ? cableParts.bundleOutputs(coreKind) : [];
+    const bundleHandle = cableParts && bundled.length > 1
+        ? <cableParts.BundleHandle key=":bundle" nodeId={node.id} outputs={bundled} kind={cableParts.bundleColour(coreKind, bundled)} />
+        : null;
+
     return (
         <NodeShell
             className={`schematic-node container-node${isRefusing ? ' deletion-attempted' : ''}${isHoveredWithConnections ? ' hover-connecting' : ''}`}
@@ -149,7 +161,7 @@ export function ContainerNode({
             onMouseEnter={handleNodeMouseEnter}
             onMouseLeave={handleNodeMouseLeave}
             inputs={inputPorts.map((port) => portRow(port, 'input'))}
-            outputs={outputPorts.map((port) => portRow(port, 'output'))}
+            outputs={bundleHandle ? [...outputPorts.map((port) => portRow(port, 'output')), bundleHandle] : outputPorts.map((port) => portRow(port, 'output'))}
         >
             {inputPorts.length === 0 && outputPorts.length === 0 && (
                 <div className="oj-node__meta container-empty">
