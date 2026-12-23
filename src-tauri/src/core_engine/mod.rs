@@ -25,6 +25,7 @@ pub mod locate;
 pub mod plugin;
 pub mod process;
 pub mod rust;
+pub mod starters;
 pub mod supervisor;
 pub mod write;
 
@@ -800,6 +801,17 @@ pub fn core_open_recent(
     patch: String,
 ) -> Result<String, String> {
     state.open_recent(&patch)
+}
+
+/// Make a new project of a starter set in `<Documents>/OpenJammer`, and serve it.
+#[tauri::command]
+pub fn core_new_starter(
+    state: tauri::State<'_, CoreState>,
+    starter: String,
+) -> Result<String, String> {
+    let projects = locate::default_project(&state.documents);
+    let projects = projects.parent().unwrap_or(&state.documents);
+    state.switch(starters::make(&starter, projects)?)
 }
 
 /// Copy the served project into a new folder inside one the person picks in

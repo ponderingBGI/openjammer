@@ -252,6 +252,12 @@ export function AppMenuBar() {
         },
     ];
 
+    const exampleItems: MenuItemOrSeparator[] = examples.length ? [{
+        id: 'new-from-example',
+        label: 'New from Example',
+        submenu: examples.map(({ id, name, open }) => ({ id: `example-${id}`, label: name, onClick: open })),
+    }] : [];
+
     // Menu definitions
     const fileMenuItems: MenuItemOrSeparator[] = webCore ? [
         // The engine in the page: no folders and no Save; every edit is kept as it is made.
@@ -262,11 +268,7 @@ export function AppMenuBar() {
                 shortcut: `${cmdKey}+Shift+N`,
                 onClick: handleNewProject,
             },
-            ...(examples.length ? [{
-                id: 'new-from-example',
-                label: 'New from Example',
-                submenu: examples.map(({ id, name, open }) => ({ id: `example-${id}`, label: name, onClick: open })),
-            }] : []),
+            ...exampleItems,
             { type: 'separator' as const },
             {
                 id: 'recent-projects',
@@ -290,6 +292,7 @@ export function AppMenuBar() {
                 shortcut: `${cmdKey}+Shift+N`,
                 onClick: handleNewProject,
             },
+            ...exampleItems,
             {
                 id: 'open-project',
                 label: 'Open Project Folder...',
