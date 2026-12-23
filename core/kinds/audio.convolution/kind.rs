@@ -5,6 +5,9 @@ const N: usize = 256;
 const M: usize = 2 * N;
 /// The bins of a real sound's spectrum that are kept: the rest mirror them.
 const BINS: usize = N + 1;
+/// A spectrum: the real parts of its bins, then the imaginary ones. Kept
+/// apart, four bins are multiplied at a time.
+type Spectrum = [[f32; BINS]; 2];
 /// The most partitions an impulse has: 524,288 frames, 10.9 s at 48 kHz.
 const MOST_PARTS: usize = 2048;
 /// Partitions of a new impulse made ready in one run, so a long one is
@@ -18,10 +21,21 @@ const LOUDEST: f32 = 1.0e6;
 /// of the last `MOST_PARTS` blocks of sound that came in.
 pub struct State {
     /// The spectrum of each partition of each channel of the impulse.
-    impulse: [[[f32; 2]; BINS * MOST_PARTS]; 2],
+    impulse: [[Spectrum; MOST_PARTS]; 2],
     /// The spectrum of each block that came in, for each channel, in a
     /// ring that `head` goes round.
-    blocks: [[[f32; 2]; BINS * MOST_PARTS]; 2],
+    blocks: [[Spectrum; MOST_PARTS]; 2],
+    /// Whether that block held any sound; the spectrum of one that did not
+    /// is not kept, and nothing is worked out from it.
+    sounded: [[u32; MOST_PARTS]; 2],
+    /// The spectrum of the next block of sound out as far as it is worked
+    /// out, for each channel, and whether there is any sound in it.
+    sum: [Spectrum; 2],
+    summed: [u32; 2],
+    /// Partitions of the impulse that are in `sum`. The first needs the
+    /// block that is still coming in, so it is added last, and this is
+    /// at least 1.
+    added: u32,
     /// The last two partitions of sound in, for each channel: the one
     /// before and the one being filled.
     sound: [[f32; M]; 2],
@@ -237,58 +251,118 @@ impl State {
                 };
             }
             transform(&mut a, &self.twiddles);
-            self.impulse[c][part * BINS..(part + 1) * BINS].copy_from_slice(&a[..BINS]);
+            keep(&mut self.impulse[c][part], &a);
         }
     }
 
+    /// Add partitions of the impulse to the next block of sound out, up to
+    /// `end`. Only the first needs the block that is still coming in, so the
+    /// others are added while it does: a long impulse is the same small piece
+    /// of work in every run, not a big one each time a block is full.
+    fn add(&mut self, ins: usize, end: usize) {
+        let end = end.min(self.ready as usize);
+        for p in self.added as usize..end {
+            self.add_part(ins, p);
+        }
+        self.added = self.added.max(end as u32);
+    }
+
+    /// Add partition `p` of the impulse to the next block of sound out.
+    fn add_part(&mut self, ins: usize, p: usize) {
+        let slot = (self.head as usize + MOST_PARTS - p) % MOST_PARTS;
+        for c in 0..ins {
+            if self.sounded[c][slot] == 0 {
+                continue;
+            }
+            self.summed[c] = 1;
+            for i in sides(ins, self.channels as usize, c).0 {
+                multiply(&mut self.sum[c], &self.blocks[c][slot], &self.impulse[i][p]);
+            }
+        }
+    }
+
+    /// Forget what is worked out of the next block of sound out.
+    fn start_over(&mut self) {
+        self.sum = [[[0.0; BINS]; 2]; 2];
+        self.summed = [0; 2];
+        self.added = 1;
+    }
+
     /// A block of `N` frames has come in: put its spectrum in the ring and
-    /// work out the next block of sound for each channel out.
+    /// finish the next block of sound for each channel out.
     fn work(&mut self, ins: usize) {
         let head = self.head as usize;
         for c in 0..ins {
-            let mut a = [[0.0f32; 2]; M];
-            for (a, x) in a.iter_mut().zip(self.sound[c].iter()) {
-                a[0] = *x;
+            let sounded = self.sound[c].iter().any(|x| *x != 0.0);
+            self.sounded[c][head] = sounded as u32;
+            if sounded {
+                let mut a = [[0.0f32; 2]; M];
+                for (a, x) in a.iter_mut().zip(self.sound[c].iter()) {
+                    a[0] = *x;
+                }
+                transform(&mut a, &self.twiddles);
+                keep(&mut self.blocks[c][head], &a);
             }
-            transform(&mut a, &self.twiddles);
-            self.blocks[c][head * BINS..(head + 1) * BINS].copy_from_slice(&a[..BINS]);
             self.sound[c].copy_within(N.., 0);
         }
-        let impulses = self.channels as usize;
+        self.add(ins, MOST_PARTS);
+        if self.ready > 0 {
+            self.add_part(ins, 0);
+        }
         for c in 0..ins {
-            // A mono sound through a stereo impulse hears both sides.
-            let (first, last, weight) = match (ins, impulses) {
-                (_, 0) => (0, 0, 0.0),
-                (1, 2) => (0, 2, 0.5),
-                _ => (c.min(impulses - 1), c.min(impulses - 1) + 1, 1.0),
-            };
-            let mut sum = [[0.0f32; 2]; M];
-            for i in first..last {
-                for p in 0..self.ready as usize {
-                    let slot = (head + MOST_PARTS - p) % MOST_PARTS;
-                    let x = &self.blocks[c][slot * BINS..(slot + 1) * BINS];
-                    let h = &self.impulse[i][p * BINS..(p + 1) * BINS];
-                    for ((s, x), h) in sum.iter_mut().zip(x).zip(h) {
-                        s[0] += x[0] * h[0] - x[1] * h[1];
-                        s[1] += x[0] * h[1] + x[1] * h[0];
-                    }
-                }
+            if self.summed[c] == 0 {
+                self.out[c] = [0.0; N];
+                continue;
             }
             // The rest of the spectrum mirrors the first half; the inverse
             // transform is the transform of the conjugate, scaled.
+            let [re, im] = &self.sum[c];
+            let mut a = [[0.0f32; 2]; M];
+            for k in 0..BINS {
+                a[k] = [re[k], -im[k]];
+            }
             for k in 1..N {
-                sum[M - k] = [sum[k][0], -sum[k][1]];
+                a[M - k] = [re[k], im[k]];
             }
-            for s in sum.iter_mut() {
-                s[1] = -s[1];
-            }
-            transform(&mut sum, &self.twiddles);
-            let scale = weight / M as f32;
-            for (out, s) in self.out[c].iter_mut().zip(&sum[N..]) {
-                *out = s[0] * scale;
+            transform(&mut a, &self.twiddles);
+            let scale = sides(ins, self.channels as usize, c).1 / M as f32;
+            for (out, a) in self.out[c].iter_mut().zip(&a[N..]) {
+                *out = a[0] * scale;
             }
         }
+        self.start_over();
         self.head = ((head + 1) % MOST_PARTS) as u32;
+    }
+}
+
+/// The channels of the impulse that channel `c` of the sound goes through,
+/// and the level of each. A mono sound through a stereo impulse hears both.
+fn sides(ins: usize, impulses: usize, c: usize) -> (core::ops::Range<usize>, f32) {
+    match (ins, impulses) {
+        (_, 0) => (0..0, 0.0),
+        (1, 2) => (0..2, 0.5),
+        _ => (c.min(impulses - 1)..c.min(impulses - 1) + 1, 1.0),
+    }
+}
+
+/// Keep the first half of a real sound's transform.
+fn keep(spectrum: &mut Spectrum, a: &[[f32; 2]; M]) {
+    let [re, im] = spectrum;
+    for (k, a) in a[..BINS].iter().enumerate() {
+        (re[k], im[k]) = (a[0], a[1]);
+    }
+}
+
+/// Add the product of two spectra to a third, bin by bin. A function of its
+/// own, never inlined: that is how the compiler knows that the three do not
+/// overlap, and takes four bins at a time.
+#[inline(never)]
+fn multiply(sum: &mut Spectrum, x: &Spectrum, h: &Spectrum) {
+    let [sum_re, sum_im] = sum;
+    let ([x_re, x_im], [h_re, h_im]) = (x, h);
+    for k in 0..BINS {
+        sum_re[k] += x_re[k] * h_re[k] - x_im[k] * h_im[k];
+        sum_im[k] += x_re[k] * h_im[k] + x_im[k] * h_re[k];
     }
 }
 
@@ -298,7 +372,7 @@ pub fn process(state: &mut State, p: &Ports) {
             let (sin, cos) = turn(k as f64 / M as f64);
             *w = [cos as f32, -sin as f32];
         }
-        state.made = 1;
+        (state.made, state.added) = (1, 1);
     }
     let bytes = p.bytes(IN_IMPULSE);
     let wav = wav(bytes);
@@ -312,10 +386,11 @@ pub fn process(state: &mut State, p: &Ports) {
     let rate = p.sample_rate.to_bits();
     if rate != state.rate {
         state.rate = rate;
-        state.blocks = [[[0.0; 2]; BINS * MOST_PARTS]; 2];
+        state.sounded = [[0; MOST_PARTS]; 2];
         state.sound = [[0.0; M]; 2];
         state.out = [[0.0; N]; 2];
         (state.fill, state.head) = (0, 0);
+        state.start_over();
     }
     if print != state.print {
         state.print = print;
@@ -329,6 +404,7 @@ pub fn process(state: &mut State, p: &Ports) {
             None => (0, 0),
         };
         (state.parts, state.ready, state.channels) = (parts as u32, 0, channels as u32);
+        state.start_over();
     }
     if let Some(wav) = &wav {
         let end = (state.ready as usize + PREPARE).min(state.parts as usize);
@@ -342,30 +418,45 @@ pub fn process(state: &mut State, p: &Ports) {
     // A side that comes back starts from silence, not from what it heard
     // before it went.
     for c in state.heard as usize..ins {
-        state.blocks[c].fill([0.0; 2]);
+        state.sounded[c].fill(0);
         state.sound[c] = [0.0; M];
         state.out[c] = [0.0; N];
     }
-    state.heard = ins as u32;
-    for frame in 0..p.frames {
+    if state.heard as usize != ins {
+        state.heard = ins as u32;
+        state.start_over();
+    }
+    let mut start = 0;
+    while start < p.frames {
         let fill = state.fill as usize;
+        let run = (N - fill).min(p.frames - start);
         for c in 0..ins {
-            let x = p.input_channel(IN_AUDIO, c)[frame];
-            let x = if x.is_nan() {
-                0.0
-            } else {
-                x.clamp(-LOUDEST, LOUDEST)
-            };
-            state.sound[c][N + fill] = x;
+            let input = &p.input_channel(IN_AUDIO, c)[start..start + run];
+            let output = &mut p.output_channel(OUT_AUDIO, c)[start..start + run];
+            let (before, now) = state.sound[c].split_at_mut(N);
+            for (now, x) in now[fill..fill + run].iter_mut().zip(input) {
+                *now = if x.is_nan() {
+                    0.0
+                } else {
+                    x.clamp(-LOUDEST, LOUDEST)
+                };
+            }
             // What came in a partition ago, and what it was convolved into.
-            let dry = state.sound[c][fill];
-            let wet = state.out[c][fill];
-            p.output_channel(OUT_AUDIO, c)[frame] = (1.0 - mix) * dry + mix * level * wet;
+            let past = before[fill..fill + run]
+                .iter()
+                .zip(&state.out[c][fill..fill + run]);
+            for (out, (dry, wet)) in output.iter_mut().zip(past) {
+                *out = (1.0 - mix) * dry + mix * level * wet;
+            }
         }
-        state.fill += 1;
+        state.fill += run as u32;
+        start += run;
         if state.fill as usize == N {
             state.fill = 0;
             state.work(ins);
+        } else {
+            // As much of the impulse as there is of the block.
+            state.add(ins, 1 + state.parts as usize * state.fill as usize / N);
         }
     }
     let seconds = match &wav {

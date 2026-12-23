@@ -1424,6 +1424,8 @@ oj prebuilt check prebuilt    # which shipped kinds the folder lacks or holds st
 
 A kind's Rust is compiled with WebAssembly's vector instructions, so a plain loop over whole slices works on four samples at a time: `for (out, x) in output.iter_mut().zip(input)`. Indexing (`input[i]`) checks a bound for each sample and keeps the compiler from doing that. So does carrying a value from one sample to the next; a kind whose value is at rest can take a plain loop for that block, as `audio.gain` does.
 
+An instrument asks first whether it has anything to do: with no events in the block and no voice sounding, it fills its output with silence and returns, before it reads its other inputs. In a large set most instruments wait most of the time. On a shared 4-core cloud machine, 100 `audio.sampler` nodes that hold samples and play nothing took about half of one core without that, and take about 3% with it.
+
 ## Layout
 
 | Path | What |

@@ -369,6 +369,27 @@ fn a_reverb_tail_is_stereo_bounded_and_dies_away() {
 }
 
 #[test]
+fn a_reverb_that_has_rested_sounds_as_it_did_at_first() {
+    let scratch = Scratch::new("reverb-rest");
+    // A click at the start and one 20 s later, long after the first one's
+    // tail has died away.
+    let out = scratch.render(
+        "node beat ctl.pulse rate=0.05\nnode steps note.steps s1=60 s2=60\n\
+         node voice audio.pluck decay=0.05\nnode fx audio.reverb size=0 damping=1 mix=1\n\
+         node out audio.out\nwire beat.tick -> steps.step\nwire steps.notes -> voice.notes\n\
+         wire voice.audio -> fx.audio\nwire fx.audio -> out.audio\n",
+        "40",
+    );
+    let again = 20 * 48_000 * 2;
+    assert!(peak(&out[..again]) > 1e-3, "the first is heard");
+    assert_eq!(peak(&out[again - 48_000..again]), 0.0, "its tail ends");
+    assert!(
+        out[..again] == out[again..],
+        "the second sounds as the first did, sample for sample"
+    );
+}
+
+#[test]
 fn every_effect_gives_finite_sound_whatever_it_is_given() {
     let scratch = Scratch::new("wild");
     for fx in [
