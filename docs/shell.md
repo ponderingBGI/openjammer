@@ -157,7 +157,7 @@ control in another and fold its label into the key's own name.
 cardinality, so grabbing a connected output starts a **new** cable and every cable already
 leaving it stays — one voice can feed the speaker and the looper at once. An **input** is
 where a cable is taken in hand, so grabbing a connected input **picks its cable up** (of several,
-the last one plugged in): drop it on another
+the one under the pointer; by keyboard, the last one plugged in): drop it on another
 input and the cable's destination moves (announced "Moved cable from X to Y", one `Ctrl+Z`);
 drop it on an output and the cable's *source* changes instead. Dropping onto an occupied
 input adds up where it takes sound or notes, and replaces what was there where it takes a value
@@ -177,8 +177,9 @@ that side leans, so moving a wired patch around joins nothing. What goes where i
 (`src/core/cables.ts`): sound, notes and pictures, and with notes the bend and the pedal of the
 same name. Never another number, because that is somebody's dial.
 
-There is no cable-**body** drag. `Cable`'s hit path is a *select* target (then `Delete`), not a
-handle; the way to move a cable is its input end.
+**A cable can be taken anywhere.** Pressed and pulled a few pixels, it comes out of its input as if it
+had been taken there; a click only chooses it (then `Delete`). Cables that add up in one input lie
+side by side in its socket (`sharedSocket.ts`), so each can be seen and taken on its own.
 
 ---
 
