@@ -39,6 +39,10 @@ pub const MAX_BLOCK: u32 = 8192;
 /// kept as a blob, and a blob holds at most this (`oj_core::abi::MAX_BLOB`).
 pub const MAX_STATE: usize = 1 << 28;
 
+/// The host's word for a plugin whose sound has not been numbers for a while
+/// and will not be again until it starts anew.
+pub const LOST: u32 = 1;
+
 const INS_AT: usize = 8;
 const OUTS_AT: usize = 12;
 const BLOCK_AT: usize = 16;
@@ -297,12 +301,12 @@ impl Region {
         self.get(LATENCY_AT)
     }
 
-    /// Whether the plugin refused the last block (0 when it took it).
+    /// Say how the plugin does: 0 when it does well, or [`LOST`].
     pub fn set_status(&self, status: u32) {
         self.put(STATUS_AT, status);
     }
 
-    /// What the host said of the last block: 0 when the plugin took it.
+    /// What the host last said of the plugin.
     pub fn status(&self) -> u32 {
         self.get(STATUS_AT)
     }

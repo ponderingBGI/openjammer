@@ -1,7 +1,7 @@
 /**
  * What the outputs behind the canvas's cables say, for `cableSignal.ts` to
  * show: which output of the engine a cable comes from, and its `value` lines
- * read as what they are (`core/README.md`, `watch`).
+ * read as what they are (`core/docs/service.md`, `watch`).
  */
 
 import type { CableFeed, CableReading } from '../components/Canvas/cableSignal';

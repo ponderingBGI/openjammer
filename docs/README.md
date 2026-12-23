@@ -7,7 +7,7 @@
 
 ## The engine
 
-- [core/README.md](../core/README.md): the engine, `oj`: patches, kinds, the service, sound, plugins, the timeline.
+- [core/README.md](../core/README.md): the engine, `oj`, with one file for each subject in `core/docs/`: patches, kinds, the service, sound, plugins, the timeline.
 - [core/SKILL.md](../core/SKILL.md): the same for coding agents, shorter.
 - [ARCHITECTURE.md](ARCHITECTURE.md): the parts of the repository, how to build and test them, how it is released.
 - [BOUNDARY.md](BOUNDARY.md): what goes in the engine, in a kind, in the desktop shell and in the page.

@@ -1,6 +1,6 @@
 # Plugins
 
-The desktop app hosts plugins that are installed on the computer. A plugin is a node like any other: its sound is wired, and each of its parameters is an input. How it works, in full: [core/README.md, "Plugins"](../core/README.md#plugins).
+The desktop app hosts plugins that are installed on the computer. A plugin is a node like any other: its sound is wired, and each of its parameters is an input. How it works, in full: [core/docs/plugins.md, "Plugins"](../core/docs/plugins.md).
 
 | Format | Where | State |
 |---|---|---|

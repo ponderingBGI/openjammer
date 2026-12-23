@@ -5,7 +5,7 @@
 
 import { beforeEach, describe, expect, it } from 'vitest';
 import { emptySong } from '../emptySong';
-import { PHRASE_GAP_MS, phraseEdit, phraseWindow, shownPhrase, useInk, wetPhrases, type InkPlace } from '../ink';
+import { PHRASE_GAP_MS, PHRASE_NOTES, phraseEdit, phraseWindow, shownPhrase, useInk, wetPhrases, type InkPlace } from '../ink';
 import type { Arrangement, ArrangementClip } from '../types';
 import { applyVerbs, type Verb } from '../verbs';
 
@@ -45,6 +45,11 @@ describe('a phrase', () => {
             { tick: 0, durTick: 960, pitch: 60, vel: 100 },
             { tick: 960, durTick: 480, pitch: 64, vel: 100 },
         ]);
+    });
+
+    it('goes on in another when it is played for ever, each where it was heard', () => {
+        for (let i = 0; i <= PHRASE_NOTES; i++) strike(60, i * 100, rolling(i * 192), 50);
+        expect(phrases().map(({ startTick, notes }) => [startTick, notes.length])).toEqual([[0, PHRASE_NOTES], [PHRASE_NOTES * 192, 1]]);
     });
 
     it('ends when the hands are off the keys for a while, not while one is held', () => {
