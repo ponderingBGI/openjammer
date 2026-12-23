@@ -21,7 +21,7 @@
 
 |  ▶ Play now in your browser  |  ⬇ Download the desktop app  |  📖 Read the docs  |
 |---|---|---|
-| Zero install — open it and start. The latency is what your browser gives. | The full instrument, with CLAP / VST3 / AU plugins. The engine runs **10 ms** ahead of the sound card, and further only when the computer needs it. | A living reference: guides, the node catalog, audio setup, and the architecture. |
+| Zero install — open it and start. The latency is what your browser gives. | The full instrument, with CLAP / VST3 / AU plugins. The engine runs **5 ms** ahead of the sound card, and further only when the computer needs it. | A living reference: guides, the node catalog, audio setup, and the architecture. |
 | **[→ openjammer.app](https://openjammer.app)** | **[→ Download](https://openjammer.app/download)** · [all builds on GitHub](https://github.com/ponderingBGI/openjammer/releases/latest) | **[→ ponderingbgi.github.io/openjammer](https://ponderingbgi.github.io/openjammer/)** |
 
 > New here? **Play in the browser first** — it's the whole instrument with nothing to
