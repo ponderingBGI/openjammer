@@ -6,6 +6,7 @@
 //! page talks to that engine itself, over the door the shell hands it; the
 //! commands below are what only the app can do (projects, updates, the agent).
 
+mod agent_program;
 mod ai;
 mod auth;
 mod backup;
@@ -298,6 +299,8 @@ pub fn run() {
             updater::update_status,
             update_backup,
             update_rollback,
+            agent_program::agent_program,
+            agent_program::agent_extension_open,
             core_engine::core_engine_status,
             core_engine::core_engine_restart,
             core_engine::core_project,

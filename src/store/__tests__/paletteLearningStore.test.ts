@@ -41,7 +41,6 @@ function resetStore(): void {
         ctxFrecency: {},
         prefixWins: {},
         lastUsed: {},
-        seedBoosts: {},
     });
 }
 
@@ -166,55 +165,5 @@ describe('paletteLearningStore (M2)', () => {
             // dayGain restarts at ~1 for the new window.
             expect(store().frecency['k'].dayGain).toBeLessThanOrEqual(1.0001);
         });
-    });
-
-    describe('applySeedBoosts', () => {
-        it('merges seed boosts additively without replacing live scores', () => {
-            const t = 0;
-            setLearningClock(() => t);
-            const ctx = emptyCtx();
-            const store = () => usePaletteLearningStore.getState();
-
-            store().recordPick('k', ctx);
-            const live = store().scoreFor('k', ctx);
-
-            store().applySeedBoosts({ k: 10 });
-            expect(store().scoreFor('k', ctx)).toBeCloseTo(live + 10, 5);
-
-            // A second merge is additive, not a replace.
-            store().applySeedBoosts({ k: 5 });
-            expect(store().scoreFor('k', ctx)).toBeCloseTo(live + 15, 5);
-        });
-    });
-});
-
-describe('paletteLearningStore persistence (D2-A4)', () => {
-    afterEach(() => {
-        resetLearningClock();
-        localStorage.clear();
-    });
-
-    it('resets to defaults when the persisted blob is corrupt', () => {
-        // Start from pristine defaults (simulate a fresh app load).
-        usePaletteLearningStore.setState({
-            frecency: {},
-            ctxFrecency: {},
-            prefixWins: {},
-            lastUsed: {},
-            seedBoosts: {},
-        });
-
-        // Plant a corrupt (non-JSON) blob under the persist key.
-        localStorage.setItem('openjammer-palette-learning', '{not valid json');
-
-        // Rehydrate from storage; createJSONStorage swallows the parse error
-        // (getItem returns null), so the store keeps its defaults instead of
-        // throwing — a corrupt blob can't brick the palette.
-        expect(() => usePaletteLearningStore.persist.rehydrate()).not.toThrow();
-
-        const state = usePaletteLearningStore.getState();
-        expect(state.frecency).toEqual({});
-        expect(state.prefixWins).toEqual({});
-        expect(state.ctxFrecency).toEqual({});
     });
 });

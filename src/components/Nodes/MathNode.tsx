@@ -13,7 +13,7 @@
 import { useCallback } from 'react';
 import type { GraphNode, NodeType } from '../../engine/types';
 import { useGraphStore } from '../../store/graphStore';
-import { useIsAgentPending } from '../../store/agentSessionStore';
+import { useIsAgentPending } from '../../store/askStore';
 import { NodeShell, PortRow, SegmentedControl } from '@openjammer/oj-ui';
 import { NodeFeedback } from './NodeFeedback';
 import { useNodeRefusal } from './nodeControls';

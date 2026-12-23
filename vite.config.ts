@@ -227,6 +227,8 @@ export default defineConfig({
         // and engine together (the page also checks the index's hash).
         // Only when it is staged: a pattern that matches nothing is a build warning.
         globPatterns: ['**/*.{js,css,html,ico,png,svg,woff2,wasm}', ...(CORE_WEB_STAGED ? ['core-web/*.json', 'core-web/**/*.oj', 'core-web/examples/*.blobs/*'] : [])],
+        // The recogniser's runtime is only for who talks: the browser keeps it when it is first used.
+        globIgnores: ['**/node_modules/**/*', '**/ort-wasm-*', '**/recogniser.worker-*'],
         // Allow larger files (audio samples can be big)
         maximumFileSizeToCacheInBytes: 50 * 1024 * 1024, // 50MB
         // The static /download page is NOT the SPA. Without this, the SW's
@@ -234,7 +236,8 @@ export default defineConfig({
         // /download navigation — so the welcome screen re-renders instead of the
         // download page ("looks like a refresh"). Excluding it lets the request
         // hit the network/host, which serves public/download/index.html.
-        navigateFallbackDenylist: [/^\/download/],
+        // Nor are the downloads for outside agents (`scripts/build-door.ts`).
+        navigateFallbackDenylist: [/^\/download/, /^\/agent\//, /^\/signed-in\.html/],
         runtimeCaching: [
           // Audio files - CacheFirst with long expiration
           {
@@ -272,6 +275,9 @@ export default defineConfig({
   ],
   resolve: {
     alias: {
+      // The recogniser runs on the processor. The build the library asks for by
+      // name brings the graphics card's runtime too, 27 MB that nobody would use.
+      'onnxruntime-web/webgpu': fileURLToPath(new URL('./node_modules/onnxruntime-web/dist/ort.wasm.min.mjs', import.meta.url)),
       '@': '/src',
       // The design-token SSOT (themes + engine). Aliased so the bare workspace
       // specifier resolves to the source file without a build step (mirrors the
@@ -284,8 +290,8 @@ export default defineConfig({
     }
   },
   build: {
-    // Default 500 kB is too tight for an app that bundles a markdown stack and
-    // its own engine page; 900 kB is the honest ceiling AFTER the split below. We do
+    // Default 500 kB is too tight for an app that bundles its own engine
+    // page; 900 kB is the honest ceiling AFTER the split below. We do
     // NOT raise it to paper over a fat entry — the manualChunks split keeps the
     // entry under it (see below).
     chunkSizeWarningLimit: 900,
@@ -295,10 +301,8 @@ export default defineConfig({
         // into vendor chunks caused production-only circular ESM init crashes
         // (white screen before React mounted). So this split is deliberately
         // NARROW: it only peels off a few LEAF third-party libraries that have
-        // no import edge back into app code or React internals — the markdown
-        // renderer stack (react-markdown/remark/micromark/unified — large but
-        // isolated, only pulled in by the command bar), and the toast and
-        // IndexedDB leaves. React, react-dom, zustand, cmdk and ALL src/ stay in the
+        // no import edge back into app code or React internals — the toast and
+        // IndexedDB leaves. React, react-dom, zustand and ALL src/ stay in the
         // entry chunk untouched, so the load-order that React's mount depends on
         // is byte-for-byte what Rollup already proved safe. Anything that is not
         // one of these explicit leaves falls through to Rollup's default
@@ -322,12 +326,6 @@ export default defineConfig({
             )
           )
             return 'react-vendor'
-          if (
-            /\/node_modules\/(react-markdown|remark-[^/]+|remark|rehype-[^/]+|micromark[^/]*|mdast-[^/]+|hast-[^/]+|unist-[^/]+|unified|vfile[^/]*|property-information|space-separated-tokens|comma-separated-tokens|decode-named-character-reference|character-entities[^/]*|trim-lines|trough|bail|is-plain-obj|ccount|markdown-table|zwitch|longest-streak|html-url-attributes|estree-util-[^/]+|devlop|html-void-elements|web-namespaces)\//.test(
-              path,
-            )
-          )
-            return 'markdown'
           // The toast layer (sonner) is a self-contained leaf used only by a
           // few panels — split so it does not weigh the entry.
           if (path.includes('/node_modules/sonner/')) return 'sonner'
