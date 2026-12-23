@@ -220,7 +220,9 @@ export const NodeWrapper = memo(function NodeWrapper({ node }: NodeWrapperProps)
     const handleCardClick = useCallback((e: React.MouseEvent) => {
         e.stopPropagation();
         // A button pressed with the mouse gives the keys back: Record, then Space, plays the song.
-        if (document.activeElement instanceof HTMLButtonElement) releaseChromeFocus(e);
+        // One of a row to choose from keeps them: the arrows go on from it.
+        const pressed = document.activeElement;
+        if (pressed instanceof HTMLButtonElement && !pressed.hasAttribute('role')) releaseChromeFocus(e);
         if (moved.current || e.shiftKey) return;
         if ((e.target as Element).closest('button, input, select, textarea, a, label, [role="slider"], [role="button"], [data-port-id], [contenteditable]')) return;
         if (!useGraphStore.getState().selectedNodeIds.has(node.id)) selectNode(node.id);
