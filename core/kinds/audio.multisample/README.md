@@ -16,7 +16,7 @@ wire piano.audio -> out.audio
 - **`tone`** makes it darker below 0 and brighter above, by up to 12 dB.
 - **`attack`** fades notes in; at 0 a recording starts at its first sample, on the frame of the note. **`release`** makes notes die away faster or slower than the instrument lets them.
 - **`pedal`**, **`bend`**, **`range`** and **`transpose`** are as in `audio.soundfont`.
-- No key is silent: up to seven semitones outside the keys it was recorded for the last recording is stretched, further out the nearest octave plays. Drums, whose keys are each another thing, play only the keys they have.
+- No key is silent: up to seven semitones outside the keys it was recorded for the last recording is stretched, further out the nearest octave plays. A kit, whose recordings are each for one key, plays only the keys it has.
 - 64 notes sound at once. When it gets crowded the quietest fade out first, in 5 ms, so nothing clicks and no new note waits.
 - The recordings are decoded while they play and take no memory beyond their bytes. A silent instrument costs next to nothing.
 

@@ -8,6 +8,7 @@ import type { GraphNode, Position } from '../../engine/types';
 import { useGraphStore } from '../../store/graphStore';
 import { useCanvasStore } from '../../store/canvasStore';
 import { makeRoomFor } from '../Canvas/cardRoom';
+import { asideOf } from '../Canvas/stepAside';
 import { useIsAgentPending } from '../../store/askStore';
 import { beginConnectionFrom, completeConnectionAt } from './connectionVerbs';
 import { announce } from '../../a11y/announce';
@@ -254,6 +255,11 @@ export const NodeWrapper = memo(function NodeWrapper({ node }: NodeWrapperProps)
             if (!gestureStarted) {
                 gestureStarted = true;
                 moved.current = true;
+                // One that has stepped aside is taken from where it is seen.
+                for (const [id, start] of nodeStarts.current) {
+                    const by = asideOf(id);
+                    nodeStarts.current.set(id, { x: start.x + by.x, y: start.y + by.y });
+                }
                 setIsDragging(true);
                 setCanvasDragging(true);
                 beginGesture();

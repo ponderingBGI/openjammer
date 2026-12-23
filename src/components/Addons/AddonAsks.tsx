@@ -2,12 +2,14 @@
  * Dropped files that wait on the canvas for an add-on: the file's name, where
  * it was let go, still an outline, with Add and Always. Either makes it the
  * node it is about to become. Esc or a press on the canvas lets it go; a file
- * nothing opens shakes its head and falls away by itself.
+ * nothing opens shakes its head and falls away by itself. A plugin on its way
+ * fills up as it comes, and can be stopped.
  */
 
-import { useEffect, useRef } from 'react';
-import { Button, NodeFrame } from '@openjammer/oj-ui';
-import { acceptAsk, dismissAsk, useAddonAsks, type AddonAsk } from '../../core/dropFiles';
+import { useEffect, useRef, type CSSProperties } from 'react';
+import { Button, IconButton, IconClose, NodeFrame } from '@openjammer/oj-ui';
+import { dismissAsk, useAddonAsks, type AddonAsk } from '../../core/addonAsks';
+import { acceptAsk } from '../../core/dropFiles';
 import { useCanvasNavigationStore } from '../../store/canvasNavigationStore';
 import { HINTS } from '../../hints';
 import './AddonAsks.css';
@@ -44,8 +46,8 @@ function Ask({ ask }: { ask: AddonAsk }) {
         return () => document.removeEventListener('mousedown', elsewhere, true);
     }, [ask.id, ask.state]);
 
-    const name = ask.files.length === 1 ? ask.files[0]!.name : `${ask.files.length} ${ending(ask.files[0]!.name)}`;
-    const says = ask.state === 'unknown' ? `Nothing opens ${ending(ask.files[0]!.name)} yet` : ask.state === 'failed' ? `${name}: ${ask.why ?? 'not taken'}` : name;
+    const name = ask.names.length === 1 ? ask.names[0]! : `${ask.names.length} ${ending(ask.names[0]!)}`;
+    const says = ask.state === 'unknown' ? `Nothing opens ${ending(ask.names[0]!)} yet` : ask.state === 'failed' ? `${name}: ${ask.why ?? 'not taken'}` : name;
     return <NodeFrame position={ask.at} className="addon-ask__frame">
         <div
             ref={root}
@@ -53,13 +55,15 @@ function Ask({ ask }: { ask: AddonAsk }) {
             data-state={ask.state}
             role="group"
             aria-label={ask.state === 'asking' ? `${name}: add ${ask.needs.map((addon) => addon.title).join(', ')}?` : says}
+            data-filling={ask.done !== undefined || undefined}
+            style={{ '--done': ask.done } as CSSProperties}
             aria-busy={ask.state === 'adding'}
             aria-live="polite"
             onMouseDown={(event) => event.stopPropagation()}
             onKeyDown={(event) => {
                 // Enter and Space press what has the focus; no canvas shortcut hears them (nor do the notes: `coreKeys.ts`).
                 if (['Enter', ' ', 'Escape'].includes(event.key)) event.stopPropagation();
-                if (event.key === 'Escape') dismissAsk(ask.id);
+                if (event.key === 'Escape') (ask.stop ?? (() => dismissAsk(ask.id)))();
             }}
         >
             <span className="addon-ask__name">{says}</span>
@@ -67,6 +71,7 @@ function Ask({ ask }: { ask: AddonAsk }) {
                 <Button ref={first} variant="primary" loading={ask.state === 'adding'} onClick={() => void acceptAsk(ask.id)}>Add</Button>
                 <Button variant="ghost" disabled={ask.state === 'adding'} hint={HINTS.addonAlways} onClick={() => void acceptAsk(ask.id, true)}>Always</Button>
             </>}
+            {ask.stop && <IconButton label={`Stop fetching ${name}`} onClick={ask.stop}><IconClose /></IconButton>}
             {ask.state === 'desktop' && <a className="oj-btn oj-btn--secondary" href={RELEASES} target="_blank" rel="noreferrer">Get the app</a>}
         </div>
     </NodeFrame>;

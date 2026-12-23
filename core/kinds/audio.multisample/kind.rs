@@ -129,8 +129,8 @@ struct Sound {
     samples: (usize, usize),
     gain: f32,
     id: u64,
-    /// The lowest and highest key it was recorded for; none for drums, where
-    /// each key is another thing.
+    /// The lowest and highest key it was recorded for; none for a kit, whose
+    /// recordings are each for a key of their own.
     keys: Option<(u32, u32)>,
 }
 
@@ -186,16 +186,17 @@ fn sound(bytes: &[u8]) -> Option<Sound> {
         (start >= HEAD && end <= bytes.len()).then_some((start, count))
     };
     let zones = table(8, ZONE)?;
-    let (mut low, mut high) = (127, 0);
+    let (mut low, mut high, mut spread) = (127, 0, false);
     for z in bytes[zones.0..][..zones.1 * ZONE].as_chunks::<ZONE>().0 {
-        if z[20] != 1 && z[21] == 100 {
+        if z[20] != 1 {
             low = low.min(z[0]);
             high = high.max(z[1]);
+            spread |= z[1] > z[0];
         }
     }
     Some(Sound {
         zones,
-        keys: (low <= high && high < 128).then_some((low as u32, high as u32)),
+        keys: (spread && low <= high && high < 128).then_some((low as u32, high as u32)),
         samples: table(16, SAMPLE)?,
         id: word(bytes, 24) as u64 | (word(bytes, 28) as u64) << 32 | 1,
         gain: gain_of(signed(bytes, 32) * 0.1),

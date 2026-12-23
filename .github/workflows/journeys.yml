@@ -54,6 +54,10 @@ jobs:
     name: Journeys (${{ matrix.engine }}, shard ${{ matrix.shard }}/3)
     needs: stage-core
     runs-on: ubuntu-latest
+    # Each takes 4 to 7 minutes. Where a browser cannot do what every test starts
+    # with, each test waits until its own limit: on 2026-12-23 WebKit held three
+    # machines for an hour that way, and every newer run waited behind it.
+    timeout-minutes: 30
     # Match the Playwright package exactly and give every engine its supported,
     # reproducible Linux runtime. J7 also uses the container's ordinary eth0
     # interface, exposed by the explicit preview host in playwright.config.ts.

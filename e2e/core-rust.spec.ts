@@ -83,6 +83,8 @@ async function open(page: Page, dir: string, start: RustState) {
             for (const heard of w.__rustHeard) heard({ payload: state });
         };
         const invoke = async (command: string, args?: Record<string, unknown>) => {
+            // Asked once as the page starts, whatever is done here.
+            if (command === 'core_plugin_list') return [];
             w.__asked.push({ command, args });
             switch (command) {
                 case 'core_rust_state':

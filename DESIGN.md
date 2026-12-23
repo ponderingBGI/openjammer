@@ -739,7 +739,8 @@ components** (48 named + 12 icons).
   face and the sockets in use, without their labels. One click unfolds the rest in place
   (`.is-open`, `--motion-unfold`): every socket, the rarely turned dials, the numbers. It
   says each input once: where there is a control, the socket is at it (`Jack`). A cable coming near opens the sockets, and keyboard focus inside opens it too. One
-  card is open at a time, and the canvas slides to keep it clear of the dock. What a person
+  card is open at a time, and the canvas slides to keep it clear of the dock. It pushes the
+  cards beside it out of its way as it unfolds, and covers none. What a person
   needs while playing belongs on the face; everything else goes in a `NodeFold`.
 - **States:**
   - `.is-selected` — `border-color: var(--accent-primary)` plus
@@ -890,6 +891,10 @@ the rope but not the wave, so a cable stays easy to grab while it plays.
   dropped together, each a pad with its wave, eight to a card, the kick first. A pad gives under
   the finger and rings to its end; a sound dropped on one takes its place. Opened, the card names
   them and keeps the two dials that change a pad.
+- **On its way** (`.addon-ask`, `src/components/Addons/AddonAsks.tsx`) — a plugin that is fetched
+  waits as an outline where it will stand and fills with `--accent-primary` as it comes, an × to
+  stop it. In the field what would be fetched first comes last, with a small arrow into a tray.
+  The card of a plugin a song uses that is not here has one button, with that arrow, that gets it.
 - **Track face** (`.track-face`, `src/components/Nodes/TrackFace.tsx`) — a sound of the song on
   the canvas: its wave in `--timeline-waveform-fill` on 14% of the track's colour, as its clips
   are, with the playhead in `--accent-primary` and the socket at the end of the wave. At 40%
