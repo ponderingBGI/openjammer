@@ -5,7 +5,6 @@
 //! holds what comes back and gives it to every node that reads the file.
 
 use super::Stage;
-use oj_core::abi::{PICTURE_HEAD, RGBA8};
 use oj_core::{Blob, Io, Step};
 
 /// How many photos are held for nodes that no longer read them.
@@ -96,16 +95,9 @@ impl Stage {
         let mut side = || words.next()?.parse::<u32>().ok();
         let size = side().zip(side());
         let (width, height) = size.ok_or("expected: photo <width> <height> <what was read>")?;
-        if width as u64 * height as u64 * 4 != body.len() as u64 {
-            return Err("the pixels are not as many as the size says".to_string());
-        }
-        let mut blob = Vec::with_capacity(PICTURE_HEAD + body.len());
-        for word in [width, height, RGBA8, 0] {
-            blob.extend_from_slice(&word.to_le_bytes());
-        }
-        blob.extend_from_slice(body);
+        let picture = super::picture_of(width, height, body)?;
         let what = words.next().unwrap_or_default().as_bytes();
-        *read = Read::Picture(Blob::from(blob), Blob::from(what));
+        *read = Read::Picture(picture, Blob::from(what));
         Ok(())
     }
 }

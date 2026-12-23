@@ -7,7 +7,9 @@
 
 import { WebEngine, modulesFor, type Photo, type WebKind } from './webEngine';
 import type { FromPictures, ToPictures } from './pictureLink';
+import type { CameraGives, CameraWant } from './webCameras';
 import { pixelsAnswer, shrinkPicture } from './webPixels';
+import { unquoteText } from '../protocol';
 
 /** From the page: a picture to follow, by a number of its own, or a request to answer; and a file's bytes. */
 export type PageAsks =
@@ -16,17 +18,30 @@ export type PageAsks =
     | { type: 'seen'; id: number }
     | { type: 'leave'; id: number }
     | { type: 'ask'; id: number; line: string }
-    | { type: 'give'; hash: string; bytes: Uint8Array };
+    | { type: 'give'; hash: string; bytes: Uint8Array }
+    | CameraGives;
 /** And back. A picture of no size is an output that holds none. */
 export type PageHears =
     | { type: 'picture'; id: number; width: number; height: number; rgba: Uint8ClampedArray<ArrayBuffer>; mark: number }
     | { type: 'answer'; id: number; text: string }
-    | { type: 'lacking'; hashes: string[] };
+    | { type: 'lacking'; hashes: string[] }
+    /** The nodes that want a camera, all of them, when one of them changed. */
+    | { type: 'cameras'; wants: CameraWant[] }
+    /** The last frame of this node was taken. */
+    | { type: 'took'; node: string };
 
 interface Ends {
     sound(message: FromPictures, transfer?: Transferable[]): void;
     page(message: PageHears, transfer?: Transferable[]): void;
     photo(file: Uint8Array<ArrayBuffer>): Promise<Photo>;
+    /** The pixels of a camera's frame, its longest side at most `side`. */
+    camera(frame: ImageBitmap, side: number): Pixels;
+}
+
+interface Pixels {
+    width: number;
+    height: number;
+    rgba: Uint8Array;
 }
 
 /** A picture somebody looks at. */
@@ -39,11 +54,17 @@ interface Followed {
     waits: boolean;
 }
 
+/** How long after an edit it is asked which nodes still want a camera. */
+const LOOK_MS = 100;
+
 export class PictureEngine {
     private readonly engine: WebEngine;
     private readonly ends: Ends;
     private readonly followed = new Map<number, Followed>();
     private reading = false;
+    /** What the nodes last wanted of the cameras. */
+    private wanted = 'ok';
+    private look: ReturnType<typeof setTimeout> | undefined;
     /** Questions of the page that came before the patch did, or null once it is here. */
     private early: Extract<PageAsks, { type: 'ask' }>[] | null = [];
 
@@ -60,8 +81,11 @@ export class PictureEngine {
             this.ends.sound(gave ? gave.buffer : { lost: true }, gave ? [gave.buffer] : []);
             this.passOn();
             for (const [id, one] of this.followed) this.show(id, one);
-        } else if ('say' in said) this.engine.say(said.say);
-        else if ('hash' in said) this.engine.give(said.hash, said.bytes);
+        } else if ('say' in said) {
+            this.engine.say(said.say);
+            // A camera is shut with its last node, though no tick may come then.
+            if (this.wanted !== 'ok') this.look ??= setTimeout(() => this.cameras(), LOOK_MS);
+        } else if ('hash' in said) this.engine.give(said.hash, said.bytes);
         else {
             this.engine.say(`own load\n${said.own}`);
             this.engine.say(`load\n${said.patch}`);
@@ -74,7 +98,10 @@ export class PictureEngine {
 
     /** From the page. */
     ask(asked: PageAsks): void {
-        if (asked.type === 'give') this.engine.give(asked.hash, asked.bytes);
+        if (asked.type === 'camera') {
+            this.engine.cameraGave(asked.node, 'said' in asked ? asked.said : this.ends.camera(asked.frame, asked.side));
+            if ('frame' in asked) this.ends.page({ type: 'took', node: asked.node });
+        } else if (asked.type === 'give') this.engine.give(asked.hash, asked.bytes);
         else if (asked.type === 'ask' && this.early) this.early.push(asked);
         else if (asked.type === 'ask') this.ends.page({ type: 'answer', id: asked.id, text: pixelsAnswer(this.engine, asked.line) });
         else if (asked.type === 'leave') this.followed.delete(asked.id);
@@ -102,6 +129,16 @@ export class PictureEngine {
         this.ends.page({ type: 'picture', id, width: small.width, height: small.height, rgba, mark: one.mark }, [rgba.buffer]);
     }
 
+    /** Say what the nodes want of the page's cameras, when that changed. */
+    private cameras(): void {
+        clearTimeout(this.look);
+        this.look = undefined;
+        const wanted = this.engine.cameras();
+        if (wanted === this.wanted) return;
+        this.wanted = wanted;
+        this.ends.page({ type: 'cameras', wants: wantsIn(wanted) });
+    }
+
     /** What the ticks said of their nodes, the bytes they lack, and the photos to decode. */
     private passOn(): void {
         const lines = this.engine.say('told').split('\n').slice(0, -1);
@@ -111,12 +148,19 @@ export class PictureEngine {
             const told = lines.filter((line) => /^(print|failed|problem) /.test(line));
             if (told.length) this.ends.sound({ told });
         }
+        this.cameras();
         if (this.reading) return;
         const file = this.engine.photoWanted();
         if (!file) return;
         this.reading = true;
         void readPhoto(this.engine, file, this.ends.photo).then(() => (this.reading = false));
     }
+}
+
+/** The engine's `cameras` answer, read. */
+function wantsIn(answer: string): CameraWant[] {
+    const lines = [...answer.matchAll(/^camera (\S+) live=([01]) side=(\S+) from=(.*)$/gm)];
+    return lines.map(([, node, live, side, from]) => ({ node: node!, live: live === '1', side: Number(side), from: unquoteText(from!) }));
 }
 
 /** Decode the file the engine wants and give it the picture, or why there is none. */
@@ -149,4 +193,21 @@ export async function decodePhoto(file: Uint8Array<ArrayBuffer>): Promise<Photo>
     const said = `${bitmap.width}x${bitmap.height}${by < 1 ? `, made ${width}x${height} to fit ${PHOTO_SIDE}` : ''}`;
     bitmap.close();
     return { width, height, rgba: new Uint8Array(brush.getImageData(0, 0, width, height).data.buffer), said };
+}
+
+/** What frames are drawn on to be read, kept from one to the next. */
+let paper: OffscreenCanvasRenderingContext2D | null = null;
+
+/** The pixels of a camera's frame. */
+export function cameraPixels(frame: ImageBitmap, side: number): Pixels {
+    const by = Math.min(1, side / Math.max(frame.width, frame.height));
+    const width = Math.max(1, Math.round(frame.width * by));
+    const height = Math.max(1, Math.round(frame.height * by));
+    paper ??= new OffscreenCanvas(width, height).getContext('2d', { willReadFrequently: true, alpha: false });
+    if (!paper) throw new Error('this browser gives a worker nothing to draw on');
+    const { canvas } = paper;
+    if (canvas.width !== width || canvas.height !== height) Object.assign(canvas, { width, height });
+    paper.drawImage(frame, 0, 0, width, height);
+    frame.close();
+    return { width, height, rgba: new Uint8Array(paper.getImageData(0, 0, width, height).data.buffer) };
 }

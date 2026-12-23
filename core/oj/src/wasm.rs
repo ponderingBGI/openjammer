@@ -1,0 +1,545 @@
+//! The kinds that are WebAssembly, loaded and run.
+//!
+//! One module instance per kind serves every node of that kind, in a store
+//! of the thread that runs them: the engine's ([`crate::sandbox`]) or the one
+//! that makes pictures beside it ([`crate::beside`]).
+
+use oj_core::abi::{Layout, Placed, Shelf, PAGE};
+use oj_core::{Io, KindSpec, Slot, Step};
+use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use std::time::Duration;
+use wasmtime::{Config, Engine, Instance, Memory, Module, Store, TypedFunc};
+
+/// Seconds one run of a node may take unless its kind says otherwise.
+const PATIENCE: f32 = 0.1;
+/// Seconds one run of a node that gives or reads a picture may take where
+/// no sound waits for it: beside the engine, and in a render.
+pub const PICTURE_PATIENCE: f32 = 1.0;
+/// Seconds a job may take unless its kind says otherwise: ten minutes.
+const JOB_PATIENCE: f32 = 600.0;
+/// Mebibytes a kind may use for all its nodes unless it says otherwise.
+const MEMORY: u32 = 256;
+
+/// How long one run of a node of this kind may take, in seconds: its
+/// `limit time`, else the host's. `OJ_JOB_SECONDS` overrides both for a job.
+pub fn time_limit(spec: &KindSpec) -> f32 {
+    if spec.job {
+        job_seconds(spec, std::env::var("OJ_JOB_SECONDS").ok().as_deref())
+    } else {
+        spec.time_limit.unwrap_or(PATIENCE)
+    }
+}
+
+pub(crate) fn job_seconds(spec: &KindSpec, override_seconds: Option<&str>) -> f32 {
+    override_seconds
+        .and_then(|s| s.parse::<f32>().ok())
+        .filter(|s| s.is_finite() && *s > 0.0)
+        .or(spec.time_limit)
+        .unwrap_or(JOB_PATIENCE)
+}
+
+/// Whether a kind gives or reads a picture.
+pub fn pictures(spec: &KindSpec) -> bool {
+    let mut ports = spec.ins.iter().chain(&spec.outs);
+    ports.any(|port| port.ty == "picture")
+}
+
+/// How long one run of a node of a kind that is not a job may take where no
+/// sound waits for it: its `limit time`, else [`PICTURE_PATIENCE`].
+pub fn unhurried(spec: &KindSpec) -> f32 {
+    spec.time_limit.unwrap_or(PICTURE_PATIENCE)
+}
+
+/// What a store holds its kinds to. Every growth of a kind's memory,
+/// by the host or by the kind, is checked against the kind in turn.
+pub struct Limits {
+    /// Bytes the memory of the kind in turn may reach.
+    memory: usize,
+    /// Whether a growth was refused since this was last cleared.
+    refused: bool,
+}
+
+impl wasmtime::ResourceLimiter for Limits {
+    fn memory_growing(
+        &mut self,
+        _current: usize,
+        desired: usize,
+        _maximum: Option<usize>,
+    ) -> wasmtime::Result<bool> {
+        self.refused |= desired > self.memory;
+        Ok(desired <= self.memory)
+    }
+
+    fn table_growing(
+        &mut self,
+        _current: usize,
+        desired: usize,
+        _maximum: Option<usize>,
+    ) -> wasmtime::Result<bool> {
+        Ok(desired <= 65_536)
+    }
+}
+
+/// Seconds a kind may take to load.
+const LOADING: f32 = 0.05;
+
+/// How often the watchdog ticks: a run is stopped within one tick of its
+/// time running out. Fine enough for [`WRITTEN_PATIENCE`].
+const WATCH: Duration = Duration::from_millis(5);
+
+/// Seconds one run of a node of a written kind may take: a `kind.sig` or a
+/// `kind.rs` whose id starts with `made.`. This deadline, not the language,
+/// is what stops a slow one: a `kind.rs` may loop for ever, and the
+/// watchdog stops it here. A `kind.sig`'s loops are bounded when it is
+/// compiled, so an honest one takes well under a millisecond (see the test
+/// `a_program_at_the_loop_caps_runs_well_inside_a_written_kinds_time`).
+pub const WRITTEN_PATIENCE: f32 = 0.005;
+
+/// The engine every module is compiled for, and the thread that counts the
+/// time their runs may take. It counts for as long as one of its clones is
+/// held, so a run on any thread is stopped.
+#[derive(Clone)]
+pub struct Watched {
+    pub engine: Engine,
+    stop: Arc<Stop>,
+}
+
+struct Stop(Arc<AtomicBool>);
+
+impl Drop for Stop {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::Relaxed);
+    }
+}
+
+impl Watched {
+    pub fn new() -> Result<Watched, String> {
+        let mut config = Config::new();
+        config.epoch_interruption(true);
+        let engine =
+            Engine::new(&config).map_err(|e| format!("cannot start the sandbox engine: {e}"))?;
+        let stop = Arc::new(AtomicBool::new(false));
+        let (ticker, flag) = (engine.clone(), stop.clone());
+        std::thread::spawn(move || {
+            while !flag.load(Ordering::Relaxed) {
+                std::thread::sleep(WATCH);
+                ticker.increment_epoch();
+            }
+        });
+        Ok(Watched {
+            engine,
+            stop: Arc::new(Stop(stop)),
+        })
+    }
+
+    /// Set once no clone is held any more.
+    pub fn stopped(&self) -> Arc<AtomicBool> {
+        self.stop.0.clone()
+    }
+}
+
+/// The watchdog's ticks a run of `seconds` may take. The first tick may be
+/// nearly over when the run starts, so one more makes sure a run is never
+/// stopped early.
+fn ticks(seconds: f32) -> u64 {
+    (seconds / WATCH.as_secs_f32()).ceil() as u64 + 1
+}
+
+/// A kind to load: its module, and what it is.
+pub struct Source {
+    /// Its kind.
+    pub kind: String,
+    pub module: Module,
+    pub spec: KindSpec,
+    /// The hash of everything the kind is built from. A job's results are
+    /// kept under it, so a changed kind never answers with an old result.
+    pub identity: [u8; 32],
+    /// Whether its kind is written (see [`crate::kinds::Found::written`]):
+    /// this version runs only while it is allowed here.
+    pub written: bool,
+}
+
+/// A kind that is loaded.
+pub struct Loaded {
+    pub from: Arc<Source>,
+    pub memory: Memory,
+    process: TypedFunc<(i32, i32, i32, f32), ()>,
+    /// `oj_kept(state)`, which a module may export: called on a node's
+    /// state when it is the state the module this one replaced left.
+    kept: Option<TypedFunc<i32, ()>>,
+    /// Where its ports lie in its memory.
+    pub layout: Layout,
+    /// The input blobs runs left in memory. A run that reads one that is
+    /// there does not copy it again.
+    shelf: Shelf,
+    /// Where the blobs of the run under way lie, kept so that a run makes
+    /// no new memory.
+    placed: Placed,
+    pub state_bytes: usize,
+    next_state: usize,
+    /// The module this one took the place of when the kind's files changed.
+    replaces: Option<usize>,
+    /// States of nodes that are gone, to be given to new ones.
+    pub free: Vec<usize>,
+    /// Bytes the kind's memory may reach, and the same in mebibytes.
+    room: usize,
+    mebibytes: u32,
+    /// Seconds one run of a node may take.
+    seconds: f32,
+}
+
+/// Loaded kinds and the states of their nodes, in one store.
+pub struct Wasm {
+    pub store: Store<Limits>,
+    /// Tells the time their runs may take.
+    _watched: Watched,
+    max_block: usize,
+    pub loaded: Vec<Loaded>,
+    by_kind: HashMap<String, usize>,
+    /// Which loaded kind each node's state is of, and where it lies.
+    states: HashMap<String, (usize, usize)>,
+}
+
+impl Wasm {
+    /// For blocks of up to `max_block` frames.
+    pub fn new(watched: &Watched, max_block: usize) -> Wasm {
+        let limits = Limits {
+            memory: 0,
+            refused: false,
+        };
+        let mut store = Store::new(&watched.engine, limits);
+        store.limiter(|limits| limits);
+        Wasm {
+            store,
+            _watched: watched.clone(),
+            max_block,
+            loaded: Vec::new(),
+            by_kind: HashMap::new(),
+            states: HashMap::new(),
+        }
+    }
+
+    /// The version of a kind that new nodes of it get.
+    pub fn of(&self, kind: &str) -> Option<usize> {
+        self.by_kind.get(kind).copied()
+    }
+
+    /// Load a kind, whose nodes may each run for `seconds` at a time. One
+    /// that is loaded already is replaced: a node of it keeps its state when
+    /// the new source lays it out in as many bytes.
+    pub fn add(&mut self, from: Arc<Source>, seconds: f32) -> Result<usize, String> {
+        let kind = from.kind.clone();
+        let mut loaded = self.load(from, seconds)?;
+        loaded.replaces = self.of(&kind);
+        self.loaded.push(loaded);
+        self.by_kind.insert(kind, self.loaded.len() - 1);
+        Ok(self.loaded.len() - 1)
+    }
+
+    /// Take back the states of the nodes that are not `here`, so that a node
+    /// added later under its id starts new and a long session does not grow.
+    pub fn keep(&mut self, here: &HashSet<&str>) {
+        let loaded = &mut self.loaded;
+        self.states.retain(|node, (kind, at)| {
+            let stays = here.contains(node.as_str());
+            if !stays {
+                loaded[*kind].free.push(*at);
+            }
+            stays
+        });
+    }
+
+    /// Give a node a state of nothing, as a job starts from every time.
+    pub fn clear(&mut self, k: usize, state: usize) {
+        let loaded = &self.loaded[k];
+        let state = state..state + loaded.state_bytes;
+        loaded.memory.data_mut(&mut self.store)[state].fill(0);
+    }
+
+    fn load(&mut self, from: Arc<Source>, seconds: f32) -> Result<Loaded, String> {
+        let (id, module, spec) = (from.kind.as_str(), &from.module, &from.spec);
+        if let Some(import) = module.imports().next() {
+            return Err(format!(
+                "kind '{id}' imports '{}.{}': a kind may not import anything",
+                import.module(),
+                import.name()
+            ));
+        }
+        self.store.set_epoch_deadline(ticks(LOADING));
+        let mebibytes = spec.memory_limit.unwrap_or(MEMORY);
+        let room = mebibytes as usize * (1 << 20);
+        self.store.data_mut().memory = room;
+        let full = |what: &str| {
+            format!(
+                "kind '{id}' needs more than the {mebibytes} MiB it may use for {what} \
+                 (a 'limit memory' line in its kind.oj sets another size)"
+            )
+        };
+        let instance =
+            Instance::new(&mut self.store, module, &[]).map_err(|e| match e.to_string() {
+                e if e.contains("memory") => full("what it starts with"),
+                e => format!("kind '{id}': {e}"),
+            })?;
+        let missing = |what: &str| format!("kind '{id}' does not export {what}");
+        let memory = instance
+            .get_memory(&mut self.store, "memory")
+            .ok_or_else(|| missing("its memory"))?;
+        let state_bytes = instance
+            .get_typed_func::<(), i32>(&mut self.store, "oj_state_bytes")
+            .map_err(|_| missing("oj_state_bytes"))?
+            .call(&mut self.store, ())
+            .map_err(|e| format!("kind '{id}': {e}"))? as usize;
+        let process = instance
+            .get_typed_func(&mut self.store, "oj_process")
+            .map_err(|_| missing("oj_process"))?;
+        let kept = match instance.get_func(&mut self.store, "oj_kept") {
+            Some(kept) => Some(kept.typed(&self.store).map_err(|_| {
+                format!("kind '{id}' exports oj_kept, which must take a state and give nothing")
+            })?),
+            None => None,
+        };
+        // Layout, placed after everything the module brought with it.
+        let table = memory.data_size(&self.store);
+        let layout = Layout::new(spec, table, self.max_block);
+        let next = layout.end;
+        let grow = (next - table).div_ceil(PAGE) as u64;
+        memory
+            .grow(&mut self.store, grow)
+            .map_err(|_| full("its ports"))?;
+        layout.write_table(memory.data_mut(&mut self.store), 0);
+        Ok(Loaded {
+            memory,
+            process,
+            kept,
+            layout,
+            replaces: None,
+            free: Vec::new(),
+            shelf: Shelf::default(),
+            placed: Placed::default(),
+            state_bytes,
+            next_state: next,
+            room,
+            mebibytes,
+            seconds,
+            from,
+        })
+    }
+
+    /// The address of a node's state, allocating zeroed memory the first time.
+    pub fn state_for(&mut self, node: &str, kind: usize) -> Result<usize, String> {
+        // What the node's state held under the module this one replaced.
+        let mut kept = None;
+        if let Some(&(k, at)) = self.states.get(node) {
+            if k == kind {
+                return Ok(at);
+            }
+            let old = &self.loaded[k];
+            if self.loaded[kind].replaces == Some(k)
+                && old.state_bytes == self.loaded[kind].state_bytes
+            {
+                kept = Some(old.memory.data(&self.store)[at..at + old.state_bytes].to_vec());
+            }
+        }
+        let loaded = &mut self.loaded[kind];
+        let reused = loaded.free.pop();
+        let at = reused.unwrap_or(loaded.next_state.next_multiple_of(16));
+        let end = at + loaded.state_bytes;
+        let have = loaded.memory.data_size(&self.store);
+        if end > have {
+            let pages = (end - have).div_ceil(PAGE) as u64;
+            self.store.data_mut().memory = loaded.room;
+            loaded.memory.grow(&mut self.store, pages).map_err(|_| {
+                format!(
+                    "node '{node}' does not fit: its kind may use {} MiB for all its nodes \
+                     (a 'limit memory' line in its kind.oj sets another size)",
+                    loaded.mebibytes
+                )
+            })?;
+        }
+        // Every node starts with a zeroed state. The memory past the last
+        // state may have held the texts of an earlier run; what was added
+        // just now is zero as it comes, and writing a looper's megabytes
+        // again would hold the engine longer than the card waits.
+        let state = &mut loaded.memory.data_mut(&mut self.store)[at..end];
+        let told = match kept {
+            Some(bytes) => {
+                state.copy_from_slice(&bytes);
+                loaded.kept.clone()
+            }
+            None => {
+                state[..have.clamp(at, end) - at].fill(0);
+                None
+            }
+        };
+        loaded.next_state = loaded.next_state.max(end);
+        self.states.insert(node.to_string(), (kind, at));
+        // The module is told that the state is another's, so that what it
+        // does once for a node it does again.
+        if let Some(kept) = told {
+            let seconds = self.loaded[kind].seconds;
+            self.store.set_epoch_deadline(ticks(seconds));
+            kept.call(&mut self.store, at as i32)
+                .map_err(|e| format!("node '{node}': its kind's oj_kept failed: {e}"))?;
+        }
+        Ok(at)
+    }
+    /// Run one node of a loaded kind: lay out its inputs, call it, and check
+    /// and publish what it wrote. The outputs of a `fresh` run start clean.
+    /// When it fails it says why, and has published nothing it may not.
+    pub fn run(
+        &mut self,
+        (k, state): (usize, usize),
+        fresh: bool,
+        step: &Step,
+        io: &mut Io<'_>,
+    ) -> Result<(), String> {
+        let loaded = &mut self.loaded[k];
+        self.store.data_mut().memory = loaded.room;
+        // Blobs go after the last node state, and stay there while
+        // something reads them. The kind writes its own after them.
+        let arena = loaded.next_state.next_multiple_of(16);
+        loaded.placed.end = arena;
+        if loaded.layout.has_blobs {
+            let blobs = step
+                .ins
+                .iter()
+                .filter(|i| matches!(i.slot, Slot::Blob(_)))
+                .map(|i| io.blob(i));
+            if loaded.layout.publishes_blobs {
+                loaded.shelf.clear();
+            }
+            let mut grown = false;
+            // Blobs kept for other nodes may leave no room to grow into:
+            // then this run's blobs are placed again, alone.
+            for compact in [false, true] {
+                if compact {
+                    loaded.shelf.clear();
+                }
+                let have = loaded.memory.data_size(&self.store);
+                let fits =
+                    loaded
+                        .shelf
+                        .place(arena, blobs.clone(), loaded.room, &mut loaded.placed);
+                let pages = loaded.placed.end.saturating_sub(have).div_ceil(PAGE) as u64;
+                grown = fits && (pages == 0 || loaded.memory.grow(&mut self.store, pages).is_ok());
+                if grown || !fits {
+                    break;
+                }
+            }
+            if !grown {
+                loaded.shelf.clear();
+                let reason = format!(
+                    "it was given more than the {} MiB its kind may use",
+                    loaded.mebibytes
+                );
+                return Err(reason);
+            }
+        } else {
+            loaded.placed.at.clear();
+            loaded.placed.copy.clear();
+        }
+        let loaded = &self.loaded[k];
+        let data = loaded.memory.data_mut(&mut self.store);
+        loaded.layout.clear_outputs(step, io, data, 0, fresh);
+        loaded
+            .layout
+            .write_inputs(step, io, data, 0, &loaded.placed);
+        self.store.data_mut().refused = false;
+        self.store.set_epoch_deadline(ticks(loaded.seconds));
+        let call = (
+            state as i32,
+            loaded.layout.table as i32,
+            io.frames as i32,
+            io.sample_rate,
+        );
+        if let Err(trap) = loaded.process.call(&mut self.store, call) {
+            let reason = match trap.downcast_ref::<wasmtime::Trap>() {
+                Some(wasmtime::Trap::Interrupt) => format!(
+                    "it ran for longer than the {} s one run may take",
+                    loaded.seconds
+                ),
+                _ if self.store.data().refused => format!(
+                    "it needs more than the {} MiB its kind may use",
+                    loaded.mebibytes
+                ),
+                _ => {
+                    let reason = trap.to_string();
+                    let reason = reason.lines().next().unwrap_or("trap");
+                    format!("its kind failed ({reason})")
+                }
+            };
+            // A kind that failed may have written over the blobs it holds.
+            self.loaded[k].shelf.clear();
+            return Err(reason);
+        }
+        // Every number a kind produces is checked before anything else sees it.
+        let data = loaded.memory.data(&self.store);
+        let bytes = |start: usize, len: usize| data.get(start..start.checked_add(len)?);
+        // Nothing of a call is published unless all of it fits: an output
+        // that holds its value on failure holds the last good one.
+        let fits = loaded.layout.fits(step, data, 0, &bytes)
+            && !loaded.layout.read_outputs(step, io, data, 0, fresh, &bytes);
+        match fits {
+            true => Ok(()),
+            false => {
+                Err("it published a text, picture or bytes that do not fit what it said".into())
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::kinds::Library;
+
+    #[test]
+    fn a_node_starts_from_nothing_where_another_was() {
+        let library = Library::discover(&[crate::kinds::shipped_root()]);
+        let watched = Watched::new().unwrap();
+        let mut wasm = Wasm::new(&watched, 64);
+        let (bytes, _) = library.wasm("audio.delay").unwrap();
+        let source = Source {
+            kind: "audio.delay".into(),
+            module: Module::new(&watched.engine, &*bytes).unwrap(),
+            spec: library.kinds["audio.delay"].spec.clone(),
+            identity: [0; 32],
+            written: false,
+        };
+        wasm.add(Arc::new(source), PATIENCE).unwrap();
+        let bytes = wasm.loaded[0].state_bytes;
+        let held = |wasm: &Wasm, at: usize| {
+            let data = wasm.loaded[0].memory.data(&wasm.store);
+            data[at..at + bytes].iter().any(|b| *b != 0)
+        };
+        let first = wasm.state_for("a", 0).unwrap();
+        assert!(!held(&wasm, first));
+        // All of its memory is used: the state, and texts past it.
+        let memory = wasm.loaded[0].memory;
+        memory.data_mut(&mut wasm.store)[first..].fill(7);
+        // One past it, partly in memory that was there, starts from nothing.
+        let second = wasm.state_for("b", 0).unwrap();
+        assert!(second >= first + bytes);
+        assert!(!held(&wasm, second));
+        // And one in the place of a node that is gone.
+        wasm.loaded[0].free.push(first);
+        assert_eq!(wasm.state_for("c", 0).unwrap(), first);
+        assert!(!held(&wasm, first));
+    }
+
+    #[test]
+    fn a_workers_time_limit_overrides_the_ten_minute_default() {
+        let manifest = "kind test.long\nclock job\nworker ./work\n";
+        let job = oj_core::parse_kind(manifest).unwrap();
+        let default = Duration::from_secs_f32(job_seconds(&job, None));
+        assert_eq!(default, Duration::from_secs(600));
+        for limit in ["6h", "360m", "21600"] {
+            let spec = oj_core::parse_kind(&format!("{manifest}limit time {limit}")).unwrap();
+            let patience = Duration::from_secs_f32(job_seconds(&spec, None));
+            assert_eq!(patience, Duration::from_secs(21_600));
+            assert_eq!(job_seconds(&spec, Some("0.25")), 0.25);
+        }
+    }
+}

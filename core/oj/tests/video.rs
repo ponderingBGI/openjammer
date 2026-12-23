@@ -121,7 +121,7 @@ fn a_camera_is_a_picture_and_a_picture_reaches_another_program() {
     stage.until("it is sent again", || stage.dir.join("again").exists());
     assert_eq!(stage.read("sent"), sent);
     let started = String::from_utf8(stage.read("started")).unwrap();
-    assert!(started.contains("in 640 Cam\n"), "{started}");
+    assert!(started.contains("in 1280 Cam\n"), "{started}");
     assert!(started.contains("out Stage left\n"), "{started}");
 }
 
@@ -136,7 +136,7 @@ fn another_source_is_taken_and_a_frame_held() {
     stage.tell("set cam.from \"Cam\"");
     stage.until("the first is started again", || {
         String::from_utf8_lossy(&stage.read("started"))
-            .matches("in 640 Cam\n")
+            .matches("in 1280 Cam\n")
             .count()
             == 2
     });
