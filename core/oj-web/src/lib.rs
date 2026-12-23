@@ -2340,6 +2340,36 @@ mod tests {
     }
 
     #[test]
+    fn a_lane_of_the_song_moves_an_input_of_a_group() {
+        let mut s = song_session();
+        // The clock of the patch is inside a group, and its tempo is the
+        // group's `tempo`.
+        for request in [
+            "kind\nkind group.1\nin tempo value default=120 min=10 max=999 -> t.bpm\n\
+             out beat event trigger <- t.beat\nout bpm value <- t.bpm",
+            "inside group.1\nnode t ctl.transport autoplay=0",
+            "load\nnode clock group.1 tempo=100\nnode bass timeline.track\nnode out audio.out\n\
+             wire clock.beat -> bass.clock\nwire bass.audio -> out.audio",
+        ] {
+            assert_eq!(s.say(request, 0), "ok", "{request}");
+        }
+        let tempo = |s: &mut Session| {
+            block(s);
+            block(s);
+            s.say("watch clock.bpm", 0)
+        };
+        assert_eq!(tempo(&mut s), "value clock.bpm 100\nok");
+        let song = "node song song ppq=960\n\
+                    node lane automation target=\"clock.tempo\" points=\"0:90\"";
+        let said = s.say(&format!("song load\n{song}"), 0);
+        assert!(said.ends_with("ok") && !said.contains("problem"), "{said}");
+        assert_eq!(tempo(&mut s), "value clock.bpm 90\nok");
+        // Taken away, the tempo is what the patch sets again.
+        assert!(s.say("song del lane", 0).ends_with("ok"));
+        assert_eq!(tempo(&mut s), "value clock.bpm 100\nok");
+    }
+
+    #[test]
     fn a_transport_is_played_and_said_as_on_a_served_engine() {
         let mut s = song_session();
         block(&mut s);

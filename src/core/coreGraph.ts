@@ -89,6 +89,7 @@ import {
     type Refusal,
 } from './projection';
 import { recordedOf, VOICE, type Choice } from './recorded';
+import { trackParamsChanged } from '../song/automation';
 import { afterStrip, throughTrack } from './backstage';
 import { cardsOn, leftToDo, patchAfter, tidyLines, withJoints } from './joins';
 import { isOpLine, parseOp, quoteText, songOpGroups, splitRef } from './protocol';
@@ -551,6 +552,8 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
                 settleNoted();
                 readGroups();
                 schedule();
+                // The dials of its card are told by what is inside: they are what a lane can move.
+                trackParamsChanged();
             }
             return inside !== null;
         } finally {

@@ -2508,47 +2508,208 @@ fn a_lane_of_a_tracks_gain_moves_its_strip_on_a_bus_and_the_strip_does_not_fight
     close(got[12_000], 0.5 / 2.0 + b);
 }
 
-#[test]
-fn a_lane_of_an_input_of_a_group_moves_nothing_and_oj_check_says_so() {
-    // A group (a kind made of a patch) plays as the nodes inside it, so its
-    // own input `cut` is no input that runs: a lane of it moves nothing.
-    let scratch = Scratch::new("lane-group");
-    std::fs::create_dir_all(scratch.0.join("kinds/group.1")).unwrap();
+/// A patch whose track `b` plays a steady 1 through `g`, a group in a group:
+/// its `loud` leads to the `gain` of the group inside, and that to two gain
+/// stages one after the other, so the output is `loud` squared.
+fn grouped(scratch: &Scratch) -> PathBuf {
+    let kinds = [
+        (
+            "group.1",
+            "in audio stream audio -> a.audio\n\
+             in gain value number default=0.5 min=0 max=4 -> a.gain b.gain\n\
+             out audio stream audio <- b.audio\n",
+            "node a audio.gain\nnode b audio.gain\nwire a.audio -> b.audio\n",
+        ),
+        (
+            "group.2",
+            "in audio stream audio -> in.audio\n\
+             in loud value number default=0.5 min=0 max=4 -> in.gain\n\
+             out audio stream audio <- in.audio\n",
+            "node in group.1\n",
+        ),
+    ];
+    for (id, ports, patch) in kinds {
+        std::fs::create_dir_all(scratch.0.join("kinds").join(id)).unwrap();
+        scratch.write(
+            &format!("kinds/{id}/kind.oj"),
+            &format!("kind {id}\n{ports}"),
+        );
+        scratch.write(&format!("kinds/{id}/patch.oj"), patch);
+        scratch.write(&format!("kinds/{id}/README.md"), &format!("# {id}\n"));
+    }
     scratch.write(
-        "kinds/group.1/kind.oj",
-        "kind group.1\nin audio stream audio -> lp.audio\n\
-         in cut value number default=1000 min=20 max=20000 -> lp.cutoff\n\
-         out audio stream audio <- lp.audio\n",
-    );
-    scratch.write("kinds/group.1/patch.oj", "node lp audio.lowpass\n");
-    scratch.write("kinds/group.1/README.md", "# group.1\n\nA low-pass.\n");
-    let path = scratch.write(
         "p.oj",
-        "node t ctl.transport bpm=120\nnode saw audio.saw freq=110\nnode g group.1\n\
-         node out audio.out\nnode b timeline.track\n\
-         wire saw.audio -> g.audio\nwire g.audio -> out.audio\nwire t.beat -> b.clock\n",
-    );
-    let render = |song: &str| {
-        scratch.write("p.oj.song", song);
-        let loaded = oj::load(&path, &[]).unwrap();
-        oj::render(&loaded, 0.25, RATE).unwrap().samples
-    };
-    let plain = render("node song song ppq=960\nnode b track\n");
-    let laned = render(
+        "node t ctl.transport bpm=120\nnode g group.2 loud=0.4\nnode b timeline.track\n\
+         node out audio.out\nwire t.beat -> b.clock\n\
+         wire b.audio -> g.audio\nwire g.audio -> out.audio\n",
+    )
+}
+
+/// The song of [`grouped`]: a second of a steady 1 on `b`, and `lane`.
+fn grouped_song(one: &str, lane: &str) -> String {
+    format!(
         "node song song ppq=960\nnode b track\n\
-         node lane automation track=\"b\" target=\"g.cut\" points=\"0:100\"\n",
-    );
-    assert_eq!(laned, plain);
-    let output = std::process::Command::new(env!("CARGO_BIN_EXE_oj"))
-        .arg("check")
-        .arg(&path)
-        .env("OJ_STORE", "")
-        .output()
-        .unwrap();
-    let text = String::from_utf8_lossy(&output.stdout);
-    assert!(output.status.success(), "{text}");
+         node s audio sound={one} frames=48000 rate=48000 channels=1\n\
+         node c clip track=\"b\" source=\"s\" at=0 len=1920\n{lane}"
+    )
+}
+
+const LOUD_FALLS: &str =
+    "node lane automation track=\"b\" target=\"g.loud\" interp=\"Linear\" points=\"0:1 960:0\"\n";
+
+#[test]
+fn a_lane_of_an_input_of_a_group_moves_every_input_inside_it_leads_to() {
+    let scratch = Scratch::new("lane-group");
+    let path = grouped(&scratch);
+    let one = steady(&path, 1.0);
+    let render = |lane: &str| -> Vec<f32> {
+        scratch.write("p.oj.song", &grouped_song(&one, lane));
+        let done = oj::render(&oj::load(&path, &[]).unwrap(), 0.6, RATE).unwrap();
+        assert!(done.notes.is_empty(), "{:?}", done.notes);
+        done.samples.iter().step_by(2).copied().collect()
+    };
+    let check = || {
+        let output = std::process::Command::new(env!("CARGO_BIN_EXE_oj"))
+            .arg("check")
+            .arg(&path)
+            .env("OJ_STORE", "")
+            .output()
+            .unwrap();
+        let text = String::from_utf8_lossy(&output.stdout).into_owned();
+        assert!(output.status.success(), "{text}");
+        text
+    };
+    // With no lane, and with one that is off: what the patch sets, 0.4.
+    let close = |got: f32, want: f32| assert!((got - want).abs() < 1e-5, "{got} is not {want}");
+    for lane in ["", &LOUD_FALLS.replace("interp", "state=\"Off\" interp")] {
+        let got = render(lane);
+        close(got[0], 0.16);
+        close(got[28_000], 0.16);
+    }
+    // From 1 to 0 over the first beat, 24,000 frames: both stages follow it,
+    // each block with the value of its first frame.
+    let got = render(LOUD_FALLS);
+    for block in [0usize, 1, 100, 187, 300, 374] {
+        let frame = block * oj::BLOCK;
+        let loud = 1.0 - frame as f32 / 24_000.0;
+        close(got[frame], loud * loud);
+        assert_eq!(got[frame + oj::BLOCK - 1], got[frame]);
+    }
+    close(got[24_064], 0.0);
+    let text = check();
     assert!(
-        text.contains("lane lane moves g.cut, an input of a group: a lane cannot move one yet"),
+        text.contains("1 lanes") && !text.contains("lane lane"),
         "{text}"
     );
+    // A wire into the group's input wins over the lane, as of any input.
+    let patch = std::fs::read_to_string(&path).unwrap();
+    scratch.write(
+        "p.oj",
+        &format!("{patch}node k ctl.scale low=0.3 high=0.3\nwire k.value -> g.loud\n"),
+    );
+    close(render(LOUD_FALLS)[12_000], 0.09);
+    let text = check();
+    assert!(
+        text.contains("lane lane moves g.loud, which is wired: the wire wins"),
+        "{text}"
+    );
+    // An input the group does not have moves nothing, and is said.
+    scratch.write("p.oj", &patch);
+    close(
+        render(&LOUD_FALLS.replace("g.loud", "g.soft"))[12_000],
+        0.16,
+    );
+    let text = check();
+    assert!(
+        text.contains("lane lane moves g.soft, which is no number value input of the patch"),
+        "{text}"
+    );
+}
+
+#[test]
+fn a_lane_of_a_group_taken_away_while_it_plays_gives_its_inputs_back() {
+    let scratch = Scratch::new("lane-group-gone");
+    let path = grouped(&scratch);
+    let one = steady(&path, 1.0);
+    scratch.write("p.oj.song", &grouped_song(&one, ""));
+    let loaded = oj::load(&path, &[]).unwrap();
+    let program = oj_core::compile(&loaded.patch, &loaded.library.specs()).unwrap();
+    let song = |lane: &str| {
+        let text = grouped_song(&one, lane);
+        oj::timeline::Song::from_patch(&oj_core::Patch::parse(&text).unwrap())
+    };
+    let mut player = oj::play::Player::new(program, &loaded.library, RATE).unwrap();
+    player.sandbox.set_song(song(""));
+    let hash = player.sandbox.timeline.sounds_wanted()[0];
+    let sound = oj_timeline::conduct::Sound {
+        samples: vec![1.0f32; 48_000].into(),
+        channels: 1,
+        rate: RATE as f32,
+    };
+    player.sandbox.timeline.give_sound(hash, sound);
+    player.prime();
+    let mut level = |lane: &str| {
+        player.sandbox.set_song(song(lane));
+        player.sandbox.output.clear();
+        for _ in 0..4 {
+            player.advance(oj::BLOCK, &mut |_, _| {});
+        }
+        *player.sandbox.output.last().unwrap()
+    };
+    let steady_lane = LOUD_FALLS.replace("960:0", "960:1");
+    for (lane, want) in [
+        ("", 0.16),
+        (&*steady_lane, 1.0),
+        ("", 0.16),
+        (&*steady_lane, 1.0),
+    ] {
+        let got = level(lane);
+        assert!((got - want).abs() < 1e-5, "{lane:?}: {got} is not {want}");
+    }
+}
+
+#[test]
+fn a_lane_turns_a_recorded_piano_down() {
+    // The piano that ships is made of a patch: its `level` is the player's.
+    let scratch = Scratch::new("lane-piano");
+    let path = scratch.write(
+        "p.oj",
+        "node t ctl.transport bpm=120\nnode b timeline.track\nnode piano instrument.piano\n\
+         node out audio.out\nwire t.beat -> b.clock\nwire b.notes -> piano.notes\n\
+         wire piano.audio -> out.audio\n",
+    );
+    let render = |lane: &str| {
+        let song = format!(
+            "node song song ppq=960\nnode b track\nnode m midi len=3840\n\
+             node m.n1 note of=\"m\" at=0 len=3840 key=60 vel=100\n\
+             node c clip track=\"b\" source=\"m\" at=0 len=3840\n{lane}"
+        );
+        scratch.write("p.oj.song", &song);
+        let done = oj::render(&oj::load(&path, &[]).unwrap(), 1.5, RATE).unwrap();
+        assert!(done.notes.is_empty(), "{:?}", done.notes);
+        done.samples
+    };
+    // How loud a tenth of a second from `at` seconds on is.
+    let loud = |samples: &[f32], at: f32| {
+        let from = (at * RATE as f32) as usize * 2;
+        let part = &samples[from..from + RATE as usize / 5];
+        (part.iter().map(|s| s * s).sum::<f32>() / part.len() as f32).sqrt()
+    };
+    let plain = render("");
+    let falls = render(
+        "node lane automation track=\"b\" target=\"piano.level\" interp=\"Linear\" \
+         points=\"0:1 1920:0\"\n",
+    );
+    // From 1 to 0 over the first second, and nothing after it but the room's
+    // tail, against the same note with no lane.
+    let kept = |at: f32| loud(&falls, at) / loud(&plain, at);
+    for (at, least, most) in [
+        (0.0, 0.9, 1.0),
+        (0.45, 0.45, 0.55),
+        (0.7, 0.2, 0.3),
+        (1.3, 0.0, 0.02),
+    ] {
+        let kept = kept(at);
+        assert!((least..=most).contains(&kept), "at {at} s: {kept}");
+    }
 }

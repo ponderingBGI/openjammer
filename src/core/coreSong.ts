@@ -1826,7 +1826,7 @@ export function attachCoreSong(session: CoreSession, passOver?: (line: string, u
     setSongTransportDriver(driver);
     const levelsOff = attachCoreMixerLevels(session);
     // What a lane can move is the patch's: the inputs a track's sound reaches.
-    setTrackParamSource((_arr, track) => coreTrackParams(session.patch, session.kinds, track, followedNames()));
+    setTrackParamSource((_arr, track) => coreTrackParams(session.patch, session.kinds, track, followedNames(), session.insides));
 
     let positionOff: (() => void) | null = null;
     const followPosition = () => {
@@ -1870,6 +1870,11 @@ export function attachCoreSong(session: CoreSession, passOver?: (line: string, u
             void read();
         }),
         session.on('songReloaded', () => void read()),
+        // A port of a group came or went, or what it leads to inside: the dials its card has are what a lane can move.
+        session.on('kinds', () => trackParamsChanged()),
+        session.on('inside', (_kind, line) => {
+            if (!/^(set|unset|layout) /.test(line)) trackParamsChanged();
+        }),
         session.on('took', (track, clip, source) => {
             tookWaiting.push({ track, clip, source, made: soundsMade.has(source) || !source.startsWith('src_3aaudio_3a') });
             soundsMade.clear();
