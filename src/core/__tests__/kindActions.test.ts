@@ -63,7 +63,8 @@ describe('kind actions', () => {
         registerAll(kindActions(kinds, add));
         const ctx = buildMenuCtx({ point: { x: 120, y: 80 } });
         const offered = firstCommands(ctx).map(({ action }) => action);
-        expect(offered).toHaveLength(kinds.length - JOINT_KINDS.size - 1);
+        // Not one that another replaced, nor the timeline's own tracks.
+        expect(offered).toHaveLength(kinds.length - JOINT_KINDS.size - 2);
         offered.find((action) => action.title === 'Add Filter')!.run(ctx);
         expect(add).toHaveBeenCalledWith('audio.filter', expect.objectContaining({ point: { x: 120, y: 80 } }));
     });

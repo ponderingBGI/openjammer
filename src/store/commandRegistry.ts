@@ -83,6 +83,8 @@ export interface Action {
     keywords?: string[];
     /** Other names people have for it: said, they mean it as its title does. */
     aka?: readonly string[];
+    /** The kind it adds, for its picture. */
+    kind?: string;
     /** Stable key for frecency learning (defaults to `id` on normalisation). */
     frecencyKey?: string;
     /** Target kinds this action applies to (must intersect the context's). */

@@ -111,6 +111,7 @@
 }
 
 .ask-field__fitting li {
+    position: relative;
     display: flex;
     gap: var(--space-md);
     align-items: baseline;
@@ -128,6 +129,148 @@
 
 .ask-field__fitting li[aria-selected='true'] {
     background: var(--bg-tertiary);
+}
+
+/* In front of its name, under the string. */
+.ask-field__picture {
+    position: absolute;
+    top: 50%;
+    left: 8px;
+    width: 28px;
+    height: 18px;
+    translate: 0 -50%;
+}
+
+/* ---- the shelf: what can be added, each as a picture of itself ---- */
+
+.ask-field__inside:has(.ask-shelf) {
+    width: 424px;
+}
+
+.ask-shelf {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 4px;
+    /* Three rows and a half: the half one says there is more. */
+    max-height: 330px;
+    padding: 0 10px 10px;
+    margin: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    list-style: none;
+    scrollbar-width: none;
+}
+
+.ask-shelf li {
+    display: grid;
+    gap: 6px;
+    justify-items: center;
+    padding: 10px 6px 7px;
+    cursor: grab;
+    border-radius: 14px;
+    touch-action: none;
+    user-select: none;
+}
+
+.ask-shelf li[aria-selected='true'] {
+    background: var(--bg-tertiary);
+}
+
+.ask-shelf__picture {
+    width: 80px;
+    height: 46px;
+    transition: scale var(--motion-spring);
+}
+
+.ask-shelf li[aria-selected='true'] .ask-shelf__picture {
+    scale: 1.08;
+}
+
+.ask-shelf__name {
+    max-width: 100%;
+    overflow: hidden;
+    font-size: var(--text-sm);
+    line-height: 16px;
+    color: var(--text-secondary);
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.ask-shelf li[aria-selected='true'] .ask-shelf__name {
+    color: var(--text-primary);
+}
+
+/* With one of them in the hand the field is out of its way. */
+.ask-field:has(.ask-shelf.is-pulled) {
+    pointer-events: none;
+    opacity: 0;
+    transition: opacity var(--motion-fast);
+}
+
+.ask-hand {
+    position: fixed;
+    top: 0;
+    left: 0;
+    z-index: var(--z-drag, 60);
+    pointer-events: none;
+    transform-origin: 0 0;
+}
+
+.ask-hand__card {
+    position: relative;
+    width: 260px;
+    font-family: var(--font-sans);
+    background: var(--bg-node);
+    border-radius: var(--radius-lg);
+    box-shadow: var(--shadow-overlay);
+    animation: ask-hand-comes 0.22s ease-out;
+}
+
+/* Over a cable it is in it: the cable goes in at one side and out at the other. */
+.ask-hand__card::before,
+.ask-hand__card::after {
+    position: absolute;
+    top: 50px;
+    width: 14px;
+    height: 14px;
+    content: '';
+    background: var(--audio-connection);
+    border-radius: 50%;
+    scale: 0;
+    transition: scale var(--motion-spring);
+}
+
+.ask-hand__card::before {
+    left: -7px;
+}
+
+.ask-hand__card::after {
+    right: -7px;
+}
+
+.ask-hand__card.is-in::before,
+.ask-hand__card.is-in::after {
+    scale: 1;
+}
+
+@keyframes ask-hand-comes {
+    from {
+        opacity: 0;
+        scale: 0.4;
+    }
+}
+
+.ask-hand__name {
+    padding: 11px 14px;
+    font-size: var(--text-lg);
+    font-weight: 600;
+    line-height: 18px;
+    color: var(--text-primary);
+}
+
+.ask-hand__picture {
+    height: 104px;
+    margin: 0 14px 14px;
 }
 
 /* ---- who does the asking ---- */

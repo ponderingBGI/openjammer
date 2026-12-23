@@ -5,6 +5,7 @@
  */
 
 import { kindActionId } from '../../core/kindActions';
+import { instrumentActionId } from '../../core/kindWords';
 import { PASTE } from '../Canvas/canvasVerbs';
 import { queryActions, type Action, type ActionCtx } from '../../store/commandRegistry';
 import { usePaletteLearningStore } from '../../store/paletteLearningStore';
@@ -13,6 +14,18 @@ import { tempoSaid } from './songCommands';
 
 /** How many are shown at once. */
 const MOST = 5;
+
+/**
+ * What can be pulled off the shelf, four to a row: what is played, what else
+ * sounds and where it goes, and what is done to it. Always at the same places,
+ * so the hand learns them, and also while the add-on it comes with is not on:
+ * picking it brings that.
+ */
+const SHELF = [
+    ...['keys.in', 'audio.poly'].map(kindActionId), instrumentActionId(1), kindActionId('audio.drums'),
+    ...['audio.sampler', 'audio.in', 'audio.looper', 'audio.out'].map(kindActionId),
+    ...['audio.filter', 'audio.distortion', 'audio.delay', 'audio.reverb'].map(kindActionId),
+];
 
 export interface Fitting {
     action: Action;
@@ -50,32 +63,30 @@ export function fittingCommands(query: string, ctx: ActionCtx): Fitting[] {
             const fits = score(said, `${action.title} ${action.group} ${(action.keywords ?? []).join(' ')}`);
             const named = names(said, action.title);
             const called = isCalled(said, action);
-            const adds = action.surfaces?.includes('menu');
-            // A name beats another name for it, that a habit, a habit what can be added, and that what the app does.
-            return { action, named: named > 0 || called, worth: named * 1e6 + (called ? 5e5 : 0) + (key === winner ? 1e5 : 0) + (adds ? 5e4 : 0) + fits + learned.scoreFor(key, ctx) };
+            const adds = action.kind !== undefined;
+            // A name beats another name for it, that a habit, a habit what can be added, what is on the shelf first, and that what the app does.
+            return { action, named: named > 0 || called, worth: named * 1e6 + (called ? 5e5 : 0) + (key === winner ? 1e5 : 0) + (adds ? 5e4 : 0) + (SHELF.includes(action.id) ? 2e4 : 0) + fits + learned.scoreFor(key, ctx) };
         })
         .sort((a, b) => b.worth - a.worth)
         .slice(0, MOST)
         .map(({ action, named }) => ({ action, named }));
 }
 
-/** What a first patch is made of, offered until the person has habits of their own. */
-const FIRST = ['keys.in', 'audio.poly', 'audio.sampler', 'audio.looper', 'audio.reverb'].map(kindActionId);
+/** What it is called where it is clear that a press adds it. */
+export const nameOf = (action: Action): string => action.title.replace(/^Add /, '');
 
 /**
- * What can be added before a word is typed: what was copied, then a handful
- * (what the person adds most, then what most begin with), and further down
- * everything else, like by like.
+ * What can be added before a word is typed: what was copied, the shelf, and
+ * under it what else the person adds, most of all first, and what their
+ * add-ons and plugins bring.
  */
 export function firstCommands(ctx: ActionCtx): Fitting[] {
     const { scoreFor } = usePaletteLearningStore.getState();
-    const early = (action: Action) => (FIRST.indexOf(action.id) + FIRST.length + 1) % (FIRST.length + 1);
-    const all = queryActions(ctx, { surface: 'menu' })
-        .filter((action) => !action.disabledReason && action.id !== PASTE)
-        .map((action) => ({ action, habit: scoreFor(action.frecencyKey ?? action.id, ctx) }));
-    const handful = [...all].sort((a, b) => b.habit - a.habit || early(a.action) - early(b.action)).slice(0, MOST);
-    const paste = queryActions(ctx, { surface: 'menu' }).filter((action) => action.id === PASTE);
-    return [...paste, ...handful.map(({ action }) => action), ...all.filter((one) => !handful.includes(one)).map(({ action }) => action)].map((action) => ({ action, named: false }));
+    const all = new Map(queryActions(ctx, { surface: 'palette' }).filter((action) => !action.disabledReason).map((action) => [action.id, action]));
+    const habit = (action: Action) => scoreFor(action.frecencyKey ?? action.id, ctx);
+    const first = [PASTE, ...SHELF].flatMap((id) => all.get(id) ?? []);
+    const more = [...all.values()].filter((action) => !first.includes(action) && (action.surfaces?.includes('menu') || (action.title.startsWith('Add ') && habit(action) > 0)));
+    return [...first, ...more.sort((a, b) => habit(b) - habit(a))].map((action) => ({ action, named: false }));
 }
 
 /** The command somebody said the name of, however the recogniser spelt it: "Undo." */

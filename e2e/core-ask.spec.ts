@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import type { Page } from '@playwright/test';
+import type { Locator, Page } from '@playwright/test';
 import { expect, test } from './helpers/coreTest';
 
 /**
@@ -23,6 +23,12 @@ const turn = (...output: unknown[]) => ({
 
 const tool = (page: Page, name: string, args: unknown) =>
     page.evaluate(([name, args]) => (window as unknown as { __openjammerE2E: { agentTool(name: string, args: unknown): Promise<{ ok: boolean; text: string }> } }).__openjammerE2E.agentTool(name, args), [name, args] as const);
+
+/** It has come to rest: the field grows as it opens. */
+async function stands(one: Locator): Promise<void> {
+    let last = '';
+    await expect.poll(async () => last === (last = JSON.stringify(await one.boundingBox())), { intervals: [120] }).toBe(true);
+}
 
 /** The nodes whose cards lie under something. */
 const cardsUnder = (page: Page, over: string) =>
@@ -144,22 +150,67 @@ test('an ask at the timeline opens just above it and is about the clip that is c
     await expect.poll(async () => (await tool(page, 'look', { what: 'patch' })).text).toContain('notes lead 1 C4 E4 G4 C5');
 });
 
-test('opened at a place, the empty field has all there is to add there, a handful first, and a word narrows it', async ({ page }) => {
+test('the empty field is a shelf of what can be added: by a press, by the arrows, or pulled out by hand', async ({ page }) => {
     await page.goto('/?core=web');
     await expect(node(page, 'synth')).toBeVisible({ timeout: 30_000 });
-    const before = await page.locator('[data-canvas-node-root]').count();
-    // What the canvas's + and right-click call (`openAsk`).
-    await page.evaluate(() => window.dispatchEvent(new CustomEvent('openjammer:ask', { detail: { at: { x: 420, y: 620 } } })));
-    await expect.poll(() => page.getByRole('option').count()).toBeGreaterThan(5);
-    await expect(page.getByRole('option').first()).toHaveText('Keys');
-    await expect(page.locator('[role="option"][aria-selected="true"]')).toHaveCount(0);
+    const all = page.locator('[data-canvas-node-root]');
+    const before = await all.count();
+    const things = page.getByRole('option');
+    const chosen = page.locator('[role="option"][aria-selected="true"]');
+    // What the canvas's right-click calls (`openAsk`).
+    const open = () => page.evaluate(() => window.dispatchEvent(new CustomEvent('openjammer:ask', { detail: { at: { x: 420, y: 420 } } })));
+    await open();
+    await expect(things).toHaveText(['Keys', 'Synth', 'Piano', 'Drums', 'Sampler', 'Sound in', 'Looper', 'Speaker', 'Filter', 'Distortion', 'Delay', 'Reverb']);
+    await expect(chosen).toHaveCount(0);
+    // A word looks through everything there is.
     await page.keyboard.type('gain');
-    await expect(page.getByRole('option').first()).toHaveText('Gain');
+    await expect(things.first()).toHaveText('Gain');
     await field(page).fill('');
+    // Down is a row, right the next one, and up from the first row the words again.
+    for (const [key, name] of [['ArrowDown', 'Keys'], ['ArrowRight', 'Synth'], ['ArrowDown', 'Sound in'], ['ArrowLeft', 'Sampler'], ['ArrowUp', 'Keys']] as const) {
+        await page.keyboard.press(key);
+        await expect(chosen).toHaveText(name);
+    }
+    await page.keyboard.press('ArrowUp');
+    await expect(chosen).toHaveCount(0);
     await page.keyboard.press('ArrowDown');
     await page.keyboard.press('Enter');
-    await expect(page.locator('[data-canvas-node-root]')).toHaveCount(before + 1);
+    await expect(all).toHaveCount(before + 1);
     await expect(field(page)).toHaveCount(0);
+    await page.keyboard.press('ControlOrMeta+z');
+    await expect(all).toHaveCount(before);
+
+    // Let go beside the canvas, nothing is added.
+    const pull = async (name: string, to: { x: number; y: number }) => {
+        await open();
+        const tile = things.filter({ hasText: name });
+        await expect(tile).toBeVisible();
+        await stands(tile);
+        await tile.hover();
+        await page.mouse.down();
+        await page.mouse.move(to.x + 40, to.y + 20, { steps: 6 });
+        await page.mouse.move(to.x, to.y, { steps: 4 });
+        await expect(page.locator('.ask-hand')).toContainText(name);
+    };
+    const lane = (await page.locator('.arrangement-surface').boundingBox())!;
+    await pull('Reverb', { x: lane.x + lane.width / 2, y: lane.y + lane.height - 20 });
+    await page.mouse.up();
+    await expect(page.locator('.ask-hand')).toHaveCount(0);
+    await expect(all).toHaveCount(before);
+    await page.keyboard.press('Escape');
+
+    // Into the cable between the synth and the speaker, a little beside it.
+    const middle = await page.locator('.oj-cable-group:has([data-wire]) .oj-cable--audio').first().evaluate((path) => {
+        const line = path as SVGPathElement;
+        const at = line.getPointAtLength(line.getTotalLength() / 2).matrixTransform(line.getScreenCTM()!);
+        return { x: at.x, y: at.y };
+    });
+    const between = { x: middle.x, y: middle.y + 18 };
+    await pull('Reverb', between);
+    await expect(page.locator('.ask-hand__card')).toHaveClass(/is-in/);
+    await page.mouse.up();
+    await expect(node(page, 'reverb')).toBeVisible();
+    await expect.poll(async () => (await tool(page, 'look', { what: 'patch' })).text).toMatch(/synth\.audio -> reverb\.audio[\s\S]*reverb\.audio -> out\.audio/);
 });
 
 test('"save it as a file" downloads the song when the page runs its own engine', async ({ page }) => {

@@ -80,6 +80,6 @@ test('on the paper the right button opens the field with what can be added, and 
     const field = page.getByRole('dialog', { name: 'Ask' });
     await expect(ring(page)).toHaveCount(0);
     await expect.poll(() => field.getByRole('option').count()).toBeGreaterThan(5);
-    await field.getByRole('option', { name: 'Gain' }).click();
+    await field.getByRole('option', { name: 'Delay' }).click();
     await expect(cards(page)).toHaveCount(4);
 });

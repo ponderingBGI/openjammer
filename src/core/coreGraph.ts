@@ -498,7 +498,7 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
             group: 'Groups',
             keywords: ['group', 'container', 'empty', 'node', 'add', 'create'],
             targets: ['global', 'canvasPoint', 'selection'] as const,
-            surfaces: ['palette', 'menu'] as const,
+            surfaces: ['palette'] as const,
             run: (ctx?: { point?: Position }) => {
                 const id = replacement.addNode('container', ctx?.point ?? { x: 200, y: 200 }, viewed());
                 if (id) void binding.idle().then(() => {

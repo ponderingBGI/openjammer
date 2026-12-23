@@ -964,6 +964,11 @@ do not restate them here.
 - **The meter and the position readout never re-render.** They are written straight onto
   the DOM from one shared animation frame via `--oj-meter-signal`. A rolling transport
   costs zero React renders.
+- **The shelf** (`src/components/Ask/Shelf.tsx`) — what can be added, as small pictures in four
+  columns with the name under each in `--text-secondary`. A picture is the kind's own face, small
+  (`Nodes/drawn/toys.ts`): sound in the colour of sound, the rest in ink. It moves only under the
+  hand. What is pulled out hangs from the hand and swings, lifted by `--shadow-overlay`, and shows its two
+  plugs in the colour of sound over a cable it goes into. No category, no search box, no list.
 - **No first run.** The app opens on a patch that plays, and nothing covers it.
 - **No shortcut on the chrome.** Keys are shown by the hover hint and the Explain mode only.
 

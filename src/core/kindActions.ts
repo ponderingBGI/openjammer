@@ -54,6 +54,9 @@ const rank = (kind: string) => {
     return at < 0 ? order.length : at;
 };
 
+/** The timeline makes its own tracks. */
+const TRACK = 'timeline.track';
+
 /** Whether a kind can go on a sound wire: it takes a sound in and gives one out. */
 export const goesOnAWire = (kind: Kind): boolean => [kind.in, kind.out].every((ports) => ports.some((port) => port.flow === 'stream'));
 
@@ -65,7 +68,8 @@ const shipped = (kind: Kind) => Boolean(kind.comfyui && !kind.comfyui.file);
  * by name. `add` runs with the surface's context (the clicked canvas point).
  * One that another replaced is not offered.
  * A kind of an add-on that is not on (`on`) is found by searching and is in no
- * menu: choosing it adds it.
+ * menu: choosing it adds it. So are the parts every patch is made of, which
+ * come with the app: few people look for a gain.
  */
 export function kindActions(kinds: Iterable<Kind>, add: (kind: string, ctx?: ActionCtx) => void, on: (kind: Kind) => boolean = () => true): Action[] {
     // Two cables in one socket add up by themselves: what does it is no card to pick.
@@ -74,12 +78,13 @@ export function kindActions(kinds: Iterable<Kind>, add: (kind: string, ctx?: Act
         const group = kindGroup(kind.id);
         return {
             id: kindActionId(kind.id),
+            kind: kind.id,
             title: `Add ${kindTitle(kind)}`,
             group,
             keywords: [...(shipped(kind) ? [] : [kind.id, kindPrefix(kind.id)]), ...(kind.plugin ? [kind.plugin.name, kind.plugin.vendor, 'plugin', ...(kind.plugin.features ?? [])] : []), ...(kind.comfyui && !shipped(kind) ? ['comfyui', 'workflow'] : []), ...kind.in.map((port) => port.name), ...kind.out.map((port) => port.name), 'add', 'node', 'create'],
             aka: wordsForKind(kind.id),
             targets: ['global', 'canvasPoint', 'selection'],
-            surfaces: on(kind) ? ['palette', 'menu'] : ['palette'],
+            surfaces: on(kind) && kind.addon !== 'core' && kind.id !== TRACK ? ['palette', 'menu'] : ['palette'],
             run: (ctx) => add(kind.id, ctx),
         };
     });

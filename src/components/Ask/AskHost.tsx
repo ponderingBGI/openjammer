@@ -36,7 +36,7 @@ interface Open extends FieldPlace {
     id: number;
     start: 'words' | 'who';
     words: string;
-    offer: boolean;
+    offer: 'now' | 'soon' | false;
     /** Where on the canvas it is about. */
     at?: Position;
     /** The node it is about. */
@@ -60,11 +60,11 @@ const SLIP = 46;
 const nodeUnder = (x: number, y: number): string | undefined => document.elementFromPoint(x, y)?.closest<HTMLElement>('[data-canvas-node-root]')?.dataset.canvasNodeRoot;
 
 /** Within the canvas, with room to grow down. */
-function within(x: number, y: number, width: number): { x: number; y: number } {
+function within(x: number, y: number, width: number, height = 0): { x: number; y: number } {
     const canvas = canvasBox();
     return {
         x: Math.max(canvas.x + EDGE, Math.min(canvas.x + canvas.width - width - EDGE, x)),
-        y: Math.max(canvas.y + EDGE, Math.min(canvas.y + canvas.height - GROWS, y)),
+        y: Math.max(canvas.y + EDGE, Math.min(canvas.y + canvas.height - Math.max(GROWS, height + EDGE), y)),
     };
 }
 
@@ -127,14 +127,14 @@ export function AskHost() {
         const place: FieldPlace['place'] = ({ width, height }) => {
             const box = node ? nodeOnScreen(node) : null;
             // Its string comes to lie under the pointer.
-            return box ? besideNode(node!, box, width, height) : within(at.x - 28, at.y - 24, width);
+            return box ? besideNode(node!, box, width, height) : within(at.x - 28, at.y - 24, width, height);
         };
         setOpen({
             id: ++openings.current,
             start: more.start ?? 'words',
             words: more.words ?? '',
             // About a node there is something to say, and nothing to add.
-            offer: (more.offer ?? false) && !node,
+            offer: !node && (more.offer ?? 'soon'),
             from: more.from ?? { x: at.x - 6, y: at.y - 6, width: 12, height: 12 },
             place,
             at: inside ? useCanvasStore.getState().screenToCanvas(inside) : undefined,
@@ -154,7 +154,7 @@ export function AskHost() {
                 const above = canvas.y + canvas.height - BESIDE - height;
                 return { x, y: above >= canvas.y + EDGE ? above : Math.min(window.innerHeight - GROWS, point.y + BESIDE * 4) };
             };
-            setOpen((now) => now && { ...now, from, place });
+            setOpen((now) => now && { ...now, from, place, offer: false });
         },
         [openAt],
     );
@@ -212,7 +212,7 @@ export function AskHost() {
         const ask = (event: Event) => {
             const { at, over, words, who } = (event as CustomEvent<OpenAsk>).detail;
             if (over) return openOver(over, words);
-            openAt(at ? useCanvasStore.getState().canvasToScreen(at) : null, { words, start: who ? 'who' : 'words', offer: at !== undefined });
+            openAt(at ? useCanvasStore.getState().canvasToScreen(at) : null, { words, start: who ? 'who' : 'words', offer: at ? 'now' : 'soon' });
         };
         window.addEventListener('openjammer:ask', ask);
         return () => window.removeEventListener('openjammer:ask', ask);

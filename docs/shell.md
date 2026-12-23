@@ -64,6 +64,24 @@ press elsewhere gives the name, Escape leaves it, and an empty one gives the car
 what it is. An instrument and the one track that plays it are renamed together while they are called
 the same (`src/core/names.ts`).
 
+## The shelf
+
+`src/components/Ask/Shelf.tsx`, `src/components/Nodes/drawn/toys.ts` (the pictures), `commands.ts`
+in `Ask` (what is on it).
+
+What can be added is a shelf of small things, not a list of words. It is there where the field opens
+over the paper, until a word is typed.
+
+- **Each is its card, small**: drawn by the same lines as the card's own face, and what it does is
+  seen when the hand is on it. The delay repeats, the kit is hit, the loop goes round.
+- **Each has its place**, for the hand to learn: what makes sound, what brings it in and out, what
+  changes it. Behind them comes what else the person adds, the most used first, and what their
+  add-ons and plugins bring. The small parts of the core, a gain or a mixer, are found by name.
+- **It is pulled out by hand.** The card hangs from the hand, as large as it will be, and lies where
+  it is let go. Over a cable for sound an effect shows its two plugs, and let go there it goes into
+  that cable. A press adds it where the field was opened. Both are one undo.
+- Down goes to the shelf, the arrows go along it, Enter adds.
+
 ## Going inside
 
 `src/components/Canvas/flight.ts` (the way), `camera.ts` (its arithmetic), `miniature.ts` and
@@ -122,8 +140,8 @@ right-click menu. Clips and notes have the same ring, with tools of their own
   will be.
 - **A hand that goes on past the ring moves the canvas**, as it does from the paper.
 - **The menu key** opens it on the chosen card; the arrows go to the tool that lies that way.
-- **On the paper, the right button asks there**: the field opens under the hand with all that can
-  be added, what was copied first.
+- **On the paper, the right button asks there**: the field opens under the hand with
+  [the shelf](#the-shelf) in it.
 - The same verbs are found by name in that field, and by voice.
 - So is what a hand does to the song all the time (`src/components/Ask/songCommands.ts`): "undo",
   "play", "metronome", "90 bpm", "import". It is done at once, and no AI is asked.

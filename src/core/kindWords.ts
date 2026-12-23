@@ -82,6 +82,9 @@ const FAMILY_WORDS: Readonly<Record<string, string>> = {
     Pad: 'pads, choir, ambient',
 };
 
+/** The action that adds an instrument, by its family. */
+export const instrumentActionId = (family: number) => `node.add.instrument.${family}`;
+
 /**
  * One action per instrument the engine plays by itself, named after it: "Add
  * Piano". Found by the name of every instrument the catalogue has that it
@@ -92,7 +95,8 @@ export function instrumentActions(add: (kind: string, sets: ReadonlyMap<string, 
     const played = VOICE_FAMILIES.map((): string[] => []);
     for (const definition of INSTRUMENT_DEFINITIONS) played[familyOf(definition)]!.push(definition.name.toLowerCase());
     return VOICE_FAMILIES.map((name, family): Action => ({
-        id: `node.add.instrument.${family}`,
+        id: instrumentActionId(family),
+        kind: VOICE,
         title: `Add ${name}`,
         group: 'Instruments',
         aka: [...listed(FAMILY_WORDS[name] ?? name), ...played[family]!],
