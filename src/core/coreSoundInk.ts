@@ -90,7 +90,7 @@ export function attachSoundInk(session: Pick<CoreSession, 'status' | 'patch' | '
     const hearings = new Map<string, Hearing>();
     /** How many frames the engine is ahead of what is heard. */
     let ahead = 0;
-    let asked = 0;
+    let asked = -Infinity;
     let gone = false;
 
     const ticksPerBeat = () => useArrangementStore.getState().arrangement?.ppq ?? PPQ;
