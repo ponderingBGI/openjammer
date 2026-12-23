@@ -165,7 +165,7 @@ jobs:
           echo "Merge gate expects:"
           sed 's/^/  - /' ci-gate-selection/expected-jobs.txt
       - name: Upload merge-gate selection
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ci-gate-selection
           path: ci-gate-selection/expected-jobs.txt
@@ -193,7 +193,7 @@ jobs:
         run: |
           rustup toolchain install || rustup show
           rustup target list --installed
-      - uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32 # v2
+      - uses: Swatinem/rust-cache@df37377b3192c40600c03a34012e0a8131f55926 # v2
         with:
           workspaces: core
       - name: Format
