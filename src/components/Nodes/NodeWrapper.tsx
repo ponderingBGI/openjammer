@@ -20,8 +20,8 @@ import { announce } from '../../a11y/announce';
 // happen to be imported below would mean a harmless reorder of that list
 // silently restyles the canvas. So the cascade is pinned here instead, above
 // every component import, in the exact order these blocks had inside the former
-// single SchematicNodes.css. `SchematicBase.css` is first (it also pulls
-// `_sockets.css`) because every family may override its single-class rules.
+// single SchematicNodes.css. `SchematicBase.css` is first because every family
+// may override its single-class rules.
 import './SchematicBase.css';
 import './SpeakerNode.css';
 import './MicrophoneNode.css';
@@ -40,8 +40,7 @@ import { CardTitle } from './CardTitle';
 import { AutoParamPanel } from '../params/AutoParamPanel';
 import { manifestFor, manifestForDynamic } from '../../engine/manifest';
 import { resolveNodeDefinition } from '../../engine/registry';
-import { getDynamicPlugin, HOSTED_PLUGIN_DESCRIPTOR_KEY, type HostedPluginDescriptor } from '../../engine/dynamicRegistry';
-import { getInvoke, isTauri } from '../../ai/tauri';
+import { getDynamicPlugin } from '../../engine/dynamicRegistry';
 import { Jack, NodeFrame, NodeShell, PortRow, Hint, StatusPill, NodeRestContext } from '@openjammer/oj-ui';
 import { CORE_DRIVEN_KEY, CORE_KIND_KEY, CORE_PLUGIN_PREFIX, corePortName } from '../../core/nodeKeys';
 import { outputShownAtRest } from '../../core/shownOutputs';
@@ -81,11 +80,10 @@ const SCHEMATIC_TYPES = [
 const NONE: ReadonlySet<string> = new Set();
 
 /** The ends of a group, seen from inside: their sockets are all they are. */
-const ALWAYS_OPEN: ReadonlySet<string> = new Set(['input-panel', 'output-panel', 'canvas-input', 'canvas-output']);
+const ALWAYS_OPEN: ReadonlySet<string> = new Set(['input-panel', 'output-panel']);
 
 export const NodeWrapper = memo(function NodeWrapper({ node }: NodeWrapperProps) {
     const [isDragging, setIsDragging] = useState(false);
-    const [pluginWindowOpen, setPluginWindowOpen] = useState(false);
     const dragStart = useRef<Position>({ x: 0, y: 0 });
     const nodeStarts = useRef<Map<string, Position>>(new Map());
 
@@ -382,13 +380,8 @@ export const NodeWrapper = memo(function NodeWrapper({ node }: NodeWrapperProps)
 
     /** What makes a socket the canvas's: what it carries, whether a cable is in it, and the gestures. */
     function socketProps(port: GraphNode['ports'][number], side: 'input' | 'output') {
-        // Universal ports (e.g. the Multiplier's in/out) render violet and adopt
-        // the resolved wire color once typed; audio is blue, everything else grey.
+        // A port of no known type renders violet; audio is teal, everything else grey.
         const portKind = port.type === 'audio' ? 'audio' : port.type === 'universal' ? 'universal' : 'control';
-        const resolved =
-            (node.data as { resolvedType?: 'audio' | 'control' | null }).resolvedType ??
-            port.resolvedType ??
-            undefined;
         /*
          * An input that FOLLOWS another node's output with no wire (a core
          * metronome's click, a looper's beat, both from the patch's transport)
@@ -403,7 +396,6 @@ export const NodeWrapper = memo(function NodeWrapper({ node }: NodeWrapperProps)
             : undefined;
         return {
             kind: portKind,
-            ...(port.type === 'universal' && resolved ? { resolvedKind: resolved } : {}),
             ...(followsText ? { title: followsText, 'aria-label': followsText, 'data-port-follows': follows } : {}),
             connected: hasConnection(port.id) || Boolean(follows),
             'data-node-id': node.id,
@@ -534,8 +526,6 @@ export const NodeWrapper = memo(function NodeWrapper({ node }: NodeWrapperProps)
     const coreHeld = corePlugin?.state === 'held';
     const coreStopped = corePlugin?.state === 'stopped' || corePlugin?.state === 'missing' || coreHeld;
     const pluginDegraded = (node.data as { pluginLoadError?: boolean }).pluginLoadError === true || (coreStopped && !coreHeld);
-    const hostedDescriptor = (node.data as Record<string, unknown>)[HOSTED_PLUGIN_DESCRIPTOR_KEY] as HostedPluginDescriptor | undefined;
-    const bypassed = (node.data as Record<string, unknown>).pluginBypassed === true || (node.data as Record<string, unknown>).pluginFaultKind === 'AutoBypassed';
     const degradedWhy = hosted && corePlugin
         ? corePlugin.state === 'missing'
             ? `${hosted.name} is not on this computer: the node keeps its values and ${hosted.instrument ? 'is silent' : 'lets its sound through'}.`
@@ -712,7 +702,7 @@ export const NodeWrapper = memo(function NodeWrapper({ node }: NodeWrapperProps)
             data-canvas-node-root={node.id}
             position={node.position}
             dragging={isDragging}
-            className={`node ${node.type}${bypassed ? ' is-bypassed' : ''}${(node.data as Record<string, unknown>).pluginFaultKind === 'AutoBypassed' || coreStopped ? ' is-watchdog-bypassed' : ''}${pluginWindowOpen || corePlugin?.editor ? ' is-window-open' : ''}`}
+            className={`node ${node.type}${coreStopped ? ' is-watchdog-bypassed' : ''}${corePlugin?.editor ? ' is-window-open' : ''}`}
             data-plugin-state={corePlugin?.state}
             onDoubleClick={hosted ? (event) => {
                 // A double-click on the card opens the plugin's own editor, or brings it
@@ -741,7 +731,7 @@ export const NodeWrapper = memo(function NodeWrapper({ node }: NodeWrapperProps)
                     disabled={corePlugin !== undefined && corePlugin.state !== 'running'}
                     onMouseDown={(event) => event.stopPropagation()}
                     onClick={(event) => { event.stopPropagation(); void toggleEditor(node.id); }}
-                ><span aria-hidden="true">↗</span></button></Hint> : hostedDescriptor?.has_gui ? <button type="button" className="oj-node__window" aria-label={`${pluginWindowOpen ? 'Close' : 'Open'} ${hostedDescriptor.name} window`} aria-pressed={pluginWindowOpen} onMouseDown={(event) => event.stopPropagation()} onClick={(event) => { event.stopPropagation(); if (!isTauri()) return; if (pluginWindowOpen) void getInvoke()?.('plugin_window_shell_close', { label: `plugin-${node.id.replace(/[^a-zA-Z0-9]/g, '-')}` }); else void getInvoke()?.('plugin_window_shell_open', { nodeId: node.id, projectId: 'current', pluginName: hostedDescriptor.name, owner: headerTitle, hasGui: hostedDescriptor.has_gui }); setPluginWindowOpen(!pluginWindowOpen); }}><span aria-hidden="true">↗</span></button> : undefined}
+                ><span aria-hidden="true">↗</span></button></Hint> : undefined}
                 </>}
                 selected={isSelected}
                 dragging={isDragging}

@@ -1,9 +1,8 @@
 // src/song/spec.ts — the graph half of an Arrangement, as an old song saved it.
 
 import { migrateLegacyInstrumentNode } from '../engine/nodeTypeMigrations';
-import { getNodeDefinition } from '../engine/registry';
+import { oldNodeType } from '../engine/oldNodeTypes';
 import { currentPortName } from '../engine/portVocabulary';
-import type { NodeType, PortDefinition } from '../engine/types';
 
 /** A node in the friendly spec: a symbolic `ref`, a registry `type`, optional data. */
 export interface SpecNode {
@@ -58,12 +57,7 @@ export function migrateSpecPortNames(spec: GraphSpec): GraphSpec {
         const name = endpoint.slice(colon + 1).trim();
         const type = types.get(ref);
         if (type === undefined) return endpoint;
-        let ports: PortDefinition[];
-        try {
-            ports = getNodeDefinition(type as NodeType).defaultPorts.filter((port) => port.direction === direction);
-        } catch {
-            return endpoint;
-        }
+        const ports = (oldNodeType(type)?.ports ?? []).filter((port) => port.direction === direction);
         if (ports.some((port) => port.name === name)) return endpoint;
         const port = ports.find((candidate) => currentPortName(candidate.id, name, direction) === candidate.name);
         return port ? `${ref}:${port.name}` : endpoint;

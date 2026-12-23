@@ -13,8 +13,7 @@ import {
 } from '../nodeTypeMigrations';
 import { INSTRUMENT_DEFINITIONS } from '../../audio/instrumentCatalog';
 import { resolveVoiceFamily } from '../../audio/voiceFamily';
-import { KNOWN_PLUGIN_IDS } from '../types';
-import { nodeDefinitions } from '../registry';
+import { OLD_NODE_TYPES } from '../oldNodeTypes';
 
 describe('LEGACY_INSTRUMENT_ALIASES', () => {
     it('covers exactly the five deleted fixed-voice types', () => {
@@ -23,13 +22,12 @@ describe('LEGACY_INSTRUMENT_ALIASES', () => {
         );
     });
 
-    it('names only types that are GONE from the registry (else the map is dead weight)', () => {
+    it('names only types that are GONE from the old types (else the map is dead weight)', () => {
         for (const legacy of Object.keys(LEGACY_INSTRUMENT_ALIASES)) {
-            expect(KNOWN_PLUGIN_IDS as readonly string[]).not.toContain(legacy);
-            expect(nodeDefinitions).not.toHaveProperty(legacy);
+            expect(OLD_NODE_TYPES).not.toHaveProperty(legacy);
         }
         // …and the type they all become is still real.
-        expect(nodeDefinitions).toHaveProperty('instrument');
+        expect(OLD_NODE_TYPES).toHaveProperty('instrument');
     });
 
     it('points at real catalogue instruments', () => {
