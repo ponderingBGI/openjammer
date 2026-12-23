@@ -321,7 +321,7 @@ Stop, so the ordinary gesture still works.
 ### The meter
 
 `packages/oj-ui/src/components/Meter`: bars whose fill scales from one custom property,
-`--oj-meter-signal`, written from the engine's own levels. It stands on a speaker's card and in
-the mixer. The value is on a **dB scale** (−60 to 0 dBFS as 0 to 1), because a comfortably loud
+`--oj-meter-signal`, written from the engine's own levels. It stands on a speaker's card.
+The value is on a **dB scale** (−60 to 0 dBFS as 0 to 1), because a comfortably loud
 held note is about 0.02 RMS, which on a linear bar cannot be told from silence. Above `0.99` it
 turns `--accent-danger` and stays so for 1.2 s.

@@ -49,7 +49,6 @@ interface TrackLaneViewStore {
     /** By track: the lane of the clip one is inside of, and those still on their way back. */
     openLanes: Record<string, OpenLaneClip>;
     automationLaneByTrack: Record<string, string>;
-    mixerOpen: boolean;
     headerWidth: number;
     rememberPitchRange: (trackId: string, range: PitchRange) => void;
     setLaneHeight: (trackId: string, height: number) => void;
@@ -60,7 +59,6 @@ interface TrackLaneViewStore {
     /** Other pitches or rows in the clip one is inside of. */
     lookInside: (look: Pick<OpenLaneClip, 'pitches' | 'drums'>) => void;
     showAutomationLane: (trackId: string, laneId: string | null) => void;
-    toggleMixer: () => void;
 }
 
 export const useTrackLaneViewStore = create<TrackLaneViewStore>((set) => ({
@@ -69,7 +67,6 @@ export const useTrackLaneViewStore = create<TrackLaneViewStore>((set) => ({
     inside: null,
     openLanes: {},
     automationLaneByTrack: {},
-    mixerOpen: false,
     headerWidth: 148,
     rememberPitchRange: (trackId, range) => {
         set((state) => {
@@ -100,5 +97,4 @@ export const useTrackLaneViewStore = create<TrackLaneViewStore>((set) => ({
         else automationLaneByTrack[trackId] = laneId;
         return { automationLaneByTrack };
     }),
-    toggleMixer: () => set((state) => ({ mixerOpen: !state.mixerOpen })),
 }));

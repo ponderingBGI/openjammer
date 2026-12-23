@@ -10,6 +10,9 @@
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { getHintState } from '@openjammer/oj-ui';
+import { useArrangementStore } from '../../../store/arrangementStore';
+import { useEditingContextStore } from '../../../store/editingContextStore';
+import { laneTools } from '../laneTools';
 import { TrackLaneView } from '../TrackLaneView';
 import type { Arrangement } from '../../../song/types';
 
@@ -54,17 +57,19 @@ describe('an unbound track', () => {
     });
 
     /*
-     * Mute, Solo and Automation act on a voice. There isn't one. Offering them
-     * is a control for nothing.
+     * Mute, solo, level and automation act on a voice. There isn't one. Offering
+     * them is a control for nothing.
      */
     it('offers no controls for a voice that does not exist', () => {
         lane(false);
         expect(screen.queryByRole('button', { name: /^Mute/ })).toBeNull();
         expect(screen.queryByRole('button', { name: /^Solo/ })).toBeNull();
-        expect(screen.queryByRole('button', { name: /automation for/i })).toBeNull();
-        // Arm survives: the empty state's "Record something" arms a track before
-        // it has an instrument.
-        expect(screen.getByRole('button', { name: /Arm Track 1/ })).toBeInTheDocument();
+        expect(screen.queryByRole('slider')).toBeNull();
+        // Its ring has what a track without a voice can do: be recorded into, before it has an instrument, and go.
+        useArrangementStore.setState({ arrangement: song(false) });
+        useEditingContextStore.getState().setSelection('arrangement', { trackIds: ['track-1'] });
+        expect(laneTools().map((tool) => tool.id)).toEqual(['arm', 'remove']);
+        useArrangementStore.setState({ arrangement: null });
     });
 
     it('goes to its card on the canvas, where an instrument is wired', async () => {
@@ -89,5 +94,7 @@ describe('a bound track', () => {
         expect(screen.queryByText('Choose instrument')).toBeNull();
         expect(screen.getByRole('button', { name: /^Mute/ })).toBeInTheDocument();
         expect(screen.getByRole('button', { name: /^Solo/ })).toBeInTheDocument();
+        expect(screen.getByRole('slider', { name: 'Track 1 level' })).toBeInTheDocument();
+        expect(screen.getByRole('slider', { name: 'Track 1 pan' })).toBeInTheDocument();
     });
 });

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
-import { Hint, IconDownload, IconMixer } from '@openjammer/oj-ui';
+import { Hint, IconDownload } from '@openjammer/oj-ui';
 import { useArrangementStore } from '../../store/arrangementStore';
 import { gridTicks, snapTimeline, useEditingContextStore, type GridUnit } from '../../store/editingContextStore';
 import { laneId, LANE_HEIGHT, useTrackLaneViewStore } from '../../store/trackLaneViewStore';
@@ -35,7 +35,6 @@ import './ArrangementSurface.css';
 import './DragGhost.css';
 import './gestureHandles.css';
 import { DragGhostLayer } from './DragGhost';
-import { MixerDrawer } from './MixerDrawer';
 import { AUTOMATION_LANE_HEIGHT } from './AutomationLaneView';
 import { chosenSpans } from '../PianoRoll/actions';
 import { boxBetween, type Box } from '../PianoRoll/geometry';
@@ -114,7 +113,6 @@ export function ArrangementSurface({ active, visible = active, songNodeId }: { a
     const openClips = useTrackLaneViewStore((state) => state.openLanes);
     const inside = useTrackLaneViewStore((state) => state.inside);
     const automationLaneByTrack = useTrackLaneViewStore((state) => state.automationLaneByTrack);
-    const mixerOpen = useTrackLaneViewStore((state) => state.mixerOpen);
     const loopEnabled = useArrangementStore((state) => state.loopEnabled);
     const headerWidth = useTrackLaneViewStore((state) => state.headerWidth);
     const dragActive = useEditingContextStore((state) => state.dragActive);
@@ -413,10 +411,7 @@ export function ArrangementSurface({ active, visible = active, songNodeId }: { a
                         onZoom={zoomBy} onFit={fitAll}
                         corner={<>
                             <HandMarks />
-                            {hasClips && <>
-                            <Hint {...HINTS.mixer}><button type="button" className="arrangement-corner__button" aria-label="Mixer" aria-pressed={mixerOpen} onClick={() => useTrackLaneViewStore.getState().toggleMixer()}><IconMixer size={15} /></button></Hint>
-                            <Hint {...HINTS.exportSong}><button type="button" className="arrangement-corner__button" aria-label="Export song" onClick={() => window.dispatchEvent(new CustomEvent('openjammer:export-song'))}><IconDownload size={15} /></button></Hint>
-                            </>}
+                            {hasClips && <Hint {...HINTS.exportSong}><button type="button" className="arrangement-corner__button" aria-label="Export song" onClick={() => window.dispatchEvent(new CustomEvent('openjammer:export-song'))}><IconDownload size={15} /></button></Hint>}
                         </>}
                     />
                     <div className="arrangement-grid-anchor" style={{ transform: `translate3d(${view.left}px,${view.top}px,0)`, '--lanes-end': `${Math.max(0, lanesEnd - view.top)}px` } as CSSProperties}>
@@ -452,7 +447,6 @@ export function ArrangementSurface({ active, visible = active, songNodeId }: { a
                     <DragGhostLayer bounds={{ left: headerWidth, top: ruler, right: headerWidth + field, bottom: ruler + fieldHeight }} />
                 </div>
             </div>
-            {mixerOpen && song && <MixerDrawer />}
             {ring}
             {timePrompt && <form className="arrangement-time-prompt" aria-label={`${timePrompt === 'insert' ? 'Insert' : 'Delete'} time`} onSubmit={(event) => {
                 event.preventDefault();

@@ -50,9 +50,6 @@ export const STRIP_GAIN_KIND = 'audio.gain';
 export const STRIP_GLIDE = 0.01;
 const TRACK_KIND = 'timeline.track';
 
-/** The address of the whole patch's level among the timeline's levels. */
-export const MASTER_LEVEL = '__master__';
-
 /**
  * The patch's wires read once, by where they come from, each in the patch's
  * order: what the meters ask of every track is looked up, not found by
@@ -426,19 +423,18 @@ export function meterOutputs(patch: CoreDoc, arr: Arrangement | null, names?: So
     return outs;
 }
 
-/** Every `audio.out` at the top of the patch: what the master level is the loudest of. */
+/** Every `audio.out` at the top of the patch. */
 function patchOutputs(patch: CoreDoc): string[] {
     return [...patch.nodes].filter(([, n]) => n.kind === STRIP_OUT_KIND).map(([id]) => id);
 }
 
 /**
- * Give the timeline's levels (the mixer's meters, the lanes' level beads and
- * the transport pill's master meter) from the engine: each `audio.out`'s
- * `peak_left` and `peak_right`, and the end of each track's strip that goes on
- * with others, watched through the value hub, so they come
- * at most 30 times a second and only while something shows them. A level is
- * the louder side's peak, keyed by the output's id, by the ids of the tracks
- * whose sound it is, and as {@link MASTER_LEVEL} the loudest output's.
+ * Give the timeline's levels (what runs along the heads of its lanes) from the
+ * engine: each `audio.out`'s `peak_left` and `peak_right`, and the end of each
+ * track's strip that goes on with others, watched through the value hub, so
+ * they come at most 30 times a second and only while something shows them. A
+ * level is the louder side's peak, keyed by the output's id and by the ids of
+ * the tracks whose sound it is.
  * Returns the function that stops it.
  */
 export function attachCoreMixerLevels(session: CoreSession): () => void {
@@ -453,15 +449,11 @@ export function attachCoreMixerLevels(session: CoreSession): () => void {
         const peak = (out: string) => Math.max(read(`${out}.peak_left`), read(`${out}.peak_right`));
         const give = () => {
             const levels = new Map<string, number>();
-            let master = 0;
             for (const out of outs) {
-                const level = peak(out);
-                levels.set(out, level);
-                master = Math.max(master, level);
+                levels.set(out, peak(out));
             }
             for (const stream of streams) levels.set(stream, read(stream));
             for (const [id, found] of byTrack) levels.set(id, Math.max(0, ...found.map((out) => levels.get(out) ?? 0)));
-            levels.set(MASTER_LEVEL, master);
             deliver(levels);
         };
         // The levels are given once for all the peaks one flush of values

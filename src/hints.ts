@@ -35,7 +35,6 @@ export const HINTS = {
     transportPosition: { hint: 'Position', explain: 'Click to type where to jump.' },
 
     // ── Arrangement and piano roll ──────────────────────────────────────────
-    mixer: { hint: 'Mixer' },
     exportSong: { hint: 'Export' },
     markTool: { hint: 'Back to the hand', keys: 'V' },
     markRipple: { hint: 'Later clips move along', keys: 'R' },
@@ -64,6 +63,10 @@ export const HINTS = {
     clipMute: { hint: 'Mute' },
     clipUnmute: { hint: 'Let it be heard' },
     splitHere: { hint: 'Split here' },
+    laneLevel: { hint: 'Level', explain: 'Drag the head of the track sideways; Shift for fine steps, double-click here for 0 dB. All chosen tracks go along.' },
+    laneArm: { hint: 'Record into it', explain: 'Then press Record beside Play.' },
+    laneDisarm: { hint: 'No longer record into it' },
+    laneAutomation: { hint: 'Automation', explain: 'A line below the track, for its level or another dial to follow through the song.' },
     notesOnGrid: { hint: 'Onto the grid' },
 
     // ── Nodes and library ───────────────────────────────────────────────────
@@ -74,7 +77,6 @@ export const HINTS = {
     recorderSaved: { hint: 'Saved to project', explain: 'Kept beside the patch, and in the library.' },
     clipGain: { hint: 'Gain', explain: 'Drag up or down; Shift for fine steps; double-click for 0 dB.' },
     clipFade: { hint: 'Fade', explain: 'Drag along the clip; double-click for the next curve.' },
-    mixerMasterPeak: { hint: 'Loudest peak', explain: 'The loudest output. Outputs that play together can add up louder.' },
     samplerRoot: { hint: 'Root note', explain: 'The key that plays the sample at its own pitch. Scroll a semitone, click to type a MIDI number; -1 leaves it to the file.' },
     samplerClip: { hint: 'Drag to copy', explain: 'Drag onto the canvas, a track or another sampler. Drop another file here to replace it.' },
     samplerDrop: { hint: 'Drop to replace', explain: 'Drop another file here to play it instead.' },

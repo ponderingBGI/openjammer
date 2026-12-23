@@ -942,8 +942,10 @@ clip stays on it: the clip grows into its notes where it is, and goes back. The 
 - **Notes** in `--timeline-note-fill` in a clip's picture and in their track's colour inside it,
   the fuller the harder they were played; waveforms in `--timeline-waveform-fill`, automation in violet
   (`--timeline-automation-line`), the playhead and selection in accent.
-- **`Meter`, `TimeRuler` and `LaneButton`** are oj-ui components, so a track header's
-  M / S / ● reads exactly like the rest of the instrument.
+- **A lane's head is a glass filled with its colour**, as far as the track is loud, and what sounds
+  runs along its foot. Pulled sideways it is louder or quieter. There is no panel of faders.
+- **`Meter`, `TimeRuler` and `LaneButton`** are oj-ui components, so a lane's M and S read exactly
+  like the rest of the instrument.
 
 The gestures, keys, snap behaviour and editing contracts are **[docs/timeline.md](docs/timeline.md)** —
 do not restate them here.
