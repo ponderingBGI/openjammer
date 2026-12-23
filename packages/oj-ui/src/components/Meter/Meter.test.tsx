@@ -67,11 +67,28 @@ describe('Meter', () => {
 
     it('gives each bar its own coefficient so the row arches', () => {
         const { root } = mount({ bars: 5 });
-        const ks = [...root.querySelectorAll<HTMLElement>('.oj-meter__bar')].map((bar) =>
+        const ks = [...root.querySelectorAll<HTMLElement>('.oj-meter__fill')].map((bar) =>
             Number(bar.style.getPropertyValue('--oj-meter-k')),
         );
         expect(ks).toHaveLength(5);
         expect(ks[2]).toBeGreaterThan(ks[0]!);
         expect(ks[0]).toBeCloseTo(ks[4]!, 3);
+    });
+
+    it('is not drawn while it is out of sight, and shows the level it has once it is back', () => {
+        let see: (inSight: boolean) => void = () => {};
+        vi.stubGlobal('IntersectionObserver', class {
+            constructor(tell: (entries: Array<{ isIntersecting: boolean }>) => void) { see = (isIntersecting) => tell([{ isIntersecting }]); }
+            observe() {}
+            disconnect() {}
+        });
+        const { ref, root } = mount();
+        see(false);
+        act(() => ref.current?.setSignal(0.5));
+        act(() => ref.current?.setSignal(0.75));
+        expect(root.style.getPropertyValue('--oj-meter-signal')).toBe('');
+        see(true);
+        expect(root.style.getPropertyValue('--oj-meter-signal')).toBe('0.750');
+        vi.unstubAllGlobals();
     });
 });
