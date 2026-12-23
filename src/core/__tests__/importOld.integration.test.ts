@@ -27,7 +27,7 @@ import { collectProject } from '../coreExport';
 import { applyImport, planImport } from '../coreImport';
 import { readWav, writeWav } from '../coreSamples';
 import { sha256Hex } from '../coreLive';
-import { fileFor, relinkBlob } from '../coreRelink';
+import { filesFor, relinkBlob } from '../coreRelink';
 import { importOldProject, type CoreImport } from '../importOld';
 import { docFromLines, type CoreDoc, type Kind } from '../protocol';
 import { NodeSocket } from './nodeSocket';
@@ -215,14 +215,14 @@ describe.skipIf(SKIP)('importing into a served patch', () => {
         expect(missing?.map((m) => m.name).sort()).toEqual(['hit.wav', 'lost.wav']);
         const byName = (name: string) => missing!.find((m) => m.name === name)!;
         const files = [new File([same as BlobPart], 'hit.wav'), new File([other as BlobPart], 'lost.wav'), new File([other as BlobPart], 'unrelated.wav')];
-        expect(fileFor(byName('hit.wav'), files)?.name).toBe('hit.wav');
+        expect(filesFor(byName('hit.wav'), files)[0]?.name).toBe('hit.wav');
 
-        const supplied = await relinkBlob(binding, byName('hit.wav'), fileFor(byName('hit.wav'), files)!);
+        const supplied = await relinkBlob(binding, byName('hit.wav'), [filesFor(byName('hit.wav'), files)[0]!]);
         expect(supplied.how).toBe('supplied');
         expect(patch().nodes.get('hit')?.sets.get('sample')).toBe(`blob:${hash}:hit.wav`);
         expect(existsSync(join(`${patchFile}.blobs`, hash))).toBe(true);
 
-        const replaced = await relinkBlob(binding, byName('lost.wav'), fileFor(byName('lost.wav'), files)!);
+        const replaced = await relinkBlob(binding, byName('lost.wav'), [filesFor(byName('lost.wav'), files)[0]!]);
         await binding.idle();
         expect(replaced.how).toBe('replaced');
         expect(patch().nodes.get('lost')?.sets.get('sample')).toBe(`blob:${await sha256Hex(other)}:lost.wav`);

@@ -15,7 +15,7 @@ import { useCoreValue } from '../../core/useCoreValue';
 import { useCorePicture, useOnScreen } from '../../core/useCorePicture';
 import { claimFailures } from '../../core/corePictures';
 import { replacePhoto } from '../../core/corePhotos';
-import { PHOTO_FILE, PHOTO_PICTURE, PHOTO_SAID, photoFiles } from '../../core/pictureRefs';
+import { PHOTO_ACCEPT, PHOTO_FILE, PHOTO_PICTURE, PHOTO_SAID, photoFiles } from '../../core/pictureRefs';
 import { unquoteText } from '../../core/protocol';
 import { HINTS } from '../../hints';
 import { PictureCanvas } from './CorePicture';
@@ -136,7 +136,7 @@ export const CorePhotoCard = memo(function CorePhotoCard({ node, sockets }: { no
         <input
             ref={picker}
             type="file"
-            accept="image/png,image/jpeg,.png,.jpg,.jpeg"
+            accept={PHOTO_ACCEPT}
             hidden
             data-photo-picker={node.id}
             onChange={(event) => {

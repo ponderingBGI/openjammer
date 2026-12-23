@@ -58,7 +58,7 @@ import type { PluginManifest } from '../../engine/manifest';
 import { useOnScreen } from '../../core/useCorePicture';
 import { generatorKinds, type Generator } from '../../core/corePictures';
 import { splitStoreId } from '../../core/coreGroups';
-import { photoFiles } from '../../core/pictureRefs';
+import { PHOTO_ACCEPT, photoFiles } from '../../core/pictureRefs';
 import { portWords, type Kind, type WorkflowHolds } from '../../core/protocol';
 import { useUiViewStore } from '../../store/uiViewStore';
 import { HINTS } from '../../hints';
@@ -218,7 +218,7 @@ export function PhotoPicker({ maker, id }: { maker: Pick<PictureMaker, 'picker' 
     return <input
         ref={picker}
         type="file"
-        accept="image/png,image/jpeg,.png,.jpg,.jpeg"
+        accept={PHOTO_ACCEPT}
         multiple
         hidden
         data-picture-picker={id}
