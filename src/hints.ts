@@ -115,6 +115,8 @@ export const HINTS = {
 
     // ── The Picture card (generator kinds) ──────────────────────────────────
     pictureEmpty: { hint: 'No picture yet', explain: 'Describe a picture below and press Make.' },
+    workflowEmpty: { hint: 'Nothing made yet', explain: 'Press Make. It runs in your ComfyUI.' },
+    workflowMissing: { hint: 'Missing in ComfyUI', explain: 'Open this workflow in ComfyUI, which offers to get them.' },
     picturePrompt: { hint: 'What to make', keys: 'Enter', explain: 'Enter makes the picture. Shift+Enter starts a new line.' },
     // A wired prompt's link mark: `{from}` is the output the words come from.
     pictureWired: { hint: 'Words from {from}', explain: 'A wire brings these words. Change them where they come from; Enter here makes the picture.' },

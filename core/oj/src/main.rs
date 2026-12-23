@@ -158,6 +158,7 @@ oj: run Openjammer patches
                                          name and what it binds; set workflow=
                                          to the name and allow the copy with
                                          oj grant picture.comfyui <patch>
+  oj comfyui scan                     make kinds of the workflows in your ComfyUI
   oj plugins scan [--dir DIR ...]      find plugins in $CLAP_PATH, $VST3_PATH and
                                          the standard folders (or only in --dir, or
                                          only in $OJ_CLAP_DIRS),
@@ -363,6 +364,10 @@ fn main() -> ExitCode {
         Some(word) if word == oj::worker::WORKER_WORD => {
             return ExitCode::from(oj::confine::worker_helper(raw).clamp(0, 255) as u8);
         }
+        Some(word) if word == oj::comfy::RUN_WORD => {
+            let found = raw.next().unwrap_or_default();
+            return ExitCode::from(oj::comfy::run::worker(Path::new(&found)).clamp(0, 255) as u8);
+        }
         _ => {}
     }
     if let Ok(me) = std::env::current_exe() {
@@ -451,6 +456,7 @@ fn main() -> ExitCode {
         ["blob", "check", patch] => blob_check(Path::new(patch), &args),
         ["blob", "gc", patch] => blob_gc(Path::new(patch)),
         ["workflow", "add", patch, file] => workflow_add(Path::new(patch), Path::new(file)),
+        ["comfyui", "scan"] => comfyui_scan(),
         ["plugins", "scan"] => plugins_scan(&args),
         ["plugins"] => list_plugins(),
         ["plugins", "keep", patch] => plugins_keep(Path::new(patch), &args),
@@ -1038,6 +1044,28 @@ fn list_addons(args: &Args) -> Outcome {
         println!("{:<12} {on:<3}  {}: {}", addon.id, addon.title, addon.says);
     }
     println!("always {}", if state.always { "yes" } else { "no" });
+    Ok(())
+}
+
+/// Make kinds of the workflows in this computer's ComfyUI.
+fn comfyui_scan() -> Outcome {
+    let index = oj::comfy::index_dir().ok_or_else(|| {
+        vec!["there is no HOME: there is nowhere to keep what a scan finds".to_string()]
+    })?;
+    let mut scanner = oj::comfy::scan::Scanner::new(index);
+    let shelf = scanner.look().map_err(|e| vec![e])?;
+    for (id, on) in &shelf.kinds {
+        let lacks = match on.missing.is_empty() {
+            true => String::new(),
+            false => format!(", which lacks {}", on.missing.join(", ")),
+        };
+        println!("{id:<48} {}{lacks}", on.title);
+    }
+    println!(
+        "{} workflows of the ComfyUI at {}",
+        shelf.kinds.len(),
+        shelf.address
+    );
     Ok(())
 }
 

@@ -1449,6 +1449,8 @@ fn a_photo_kept_beside_the_patch_is_a_reference_and_every_take_can_be_brought_ba
         .next()
         .unwrap()
         .to_string();
+    let bytes = serving.tell(&place, &format!("fetch {hash}"));
+    assert!(bytes.ok && bytes.out.starts_with(&format!("blob {hash} ")));
     let listening = serving.listen(&place, &format!("results keep {hash}"), 2.0);
     let kept = heard(listening);
     assert!(kept.contains(&format!("keeping {hash}")), "{kept}");
