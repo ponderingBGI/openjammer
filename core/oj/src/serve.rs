@@ -3036,12 +3036,13 @@ impl Service {
             name: format!("{local}.state"),
         };
         let op = [format!("set {local}.state {constant}")];
+        // Before the op, as in `save_plugin`.
+        let plugins = &mut self.stage.player.sandbox.plugins;
+        plugins.holds(&node, kept.instance, kept.bytes);
         match kind {
             None => self.ops_in_turn(&op)?,
             Some(kind) => self.change_inside(&kind, &op)?,
         };
-        let plugins = &mut self.stage.player.sandbox.plugins;
-        plugins.holds(&node, kept.instance, kept.bytes);
         Ok(None)
     }
 
@@ -5205,13 +5206,14 @@ impl Service {
             hash,
             name: format!("{node}.state"),
         };
+        // Said before the op: the sound goes on while the patch is written,
+        // and the plugin is not given back what it holds.
         let held = self.store.held(&hash);
-        let undo = self.ops_in_turn(&[format!("set {node}.state {constant}")])?;
         let plugins = &mut self.stage.player.sandbox.plugins;
         if let (Some(instance), Some(state)) = (plugins.instance(node), held) {
             plugins.holds(node, instance, state);
         }
-        Ok(undo)
+        self.ops_in_turn(&[format!("set {node}.state {constant}")])
     }
 
     /// Give the running patch the bytes read beside the engine since. Bytes
@@ -8935,9 +8937,13 @@ mod tests {
             "node mic audio.in\nnode out audio.out\nwire mic.audio -> out.audio\n",
         )
         .unwrap();
-        let free = || {
-            let held = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-            held.local_addr().unwrap().to_string()
+        // Below the ports a system gives out by itself, so that no test that
+        // runs beside this one is given them in between.
+        let mut ports = (20_000 + (std::process::id() % 5_000) as u16 * 2)..32_000;
+        let mut free = || {
+            let address = |port| format!("127.0.0.1:{port}");
+            let is = |a: &String| std::net::TcpListener::bind(a.as_str()).is_ok();
+            ports.by_ref().map(address).find(is).expect("a free port")
         };
         let (tcp, ws) = (free(), free());
         let options = Options {
