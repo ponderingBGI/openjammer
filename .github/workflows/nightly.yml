@@ -62,9 +62,9 @@ jobs:
       - name: Full real-world scan → lifecycle → render → state matrix
         # The host lives in the core's workspace (core/oj-hosting).
         run: cargo test --manifest-path core/Cargo.toml -p oj-hosting --features clap-host --test realworld -- --nocapture
-      - name: N4 against the cached real synth (Dexed)
+      - name: N4 against the cached real synth (Surge XT)
         run: |
-          plugin=$(find "$OJ_PLUGIN_CACHE/plugins/dexed" -name Dexed.clap -print -quit)
+          plugin=$(find "$OJ_PLUGIN_CACHE/plugins/surge-xt" -name "Surge XT.clap" -print -quit)
           OJ_N4_PLUGIN="$plugin" cargo test --manifest-path core/Cargo.toml -p oj-hosting --features clap-host --test native_journeys n4_timeline_synth_automation_state_reload_and_export -- --nocapture
 
   juce-vst3-parity:
@@ -82,30 +82,30 @@ jobs:
         with:
           # The host and its tests build in the core's workspace.
           cache-workspaces: core -> target
-      - name: Restore the verified Dexed artifact
+      - name: Restore the verified Surge XT artifact
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .cache/oj-plugins
           key: p4-plugins-linux-${{ hashFiles('core/oj-hosting/tests/fixtures/realworld-plugins.toml') }}
-      - name: Fetch Dexed when the cache is cold
+      - name: Fetch Surge XT when the cache is cold
         env:
-          OJ_PLUGIN_IDS: dexed
+          OJ_PLUGIN_IDS: surge-xt
         run: scripts/ci/fetch-plugins.sh
       # JUCE is the one pinned in core/oj-hosting/cpp/CMakeLists.txt. The Rust
       # cache drops workspace crates' build output, JUCE's CMake tree with it.
       - name: JUCE scan + instantiate + activate + process + destroy VST3 smoke
         # Honest gap: clap-juce-extensions creates CLAP plugins but explicitly
         # does not implement JUCE CLAP hosting. A JUCE-wrapped VST3 probe is not
-        # vendored here, so the fallback required by P4 uses Dexed's OSS VST3.
+        # vendored here, so the fallback required by P4 uses Surge XT's OSS VST3.
         run: |
-          plugin=$(find "$OJ_PLUGIN_CACHE/plugins/dexed" -name Dexed.vst3 -print -quit)
+          plugin=$(find "$OJ_PLUGIN_CACHE/plugins/surge-xt" -name "Surge XT.vst3" -print -quit)
           OJHOST_JUCE_TEST_PLUGIN="$plugin" cargo test --manifest-path core/Cargo.toml -p oj-hosting --features juce --test conformance juce_vst3_oss_scan_and_lifecycle_smoke -- --nocapture
       - name: The same VST3 as a node of the core, through oj-plughost with JUCE
         # Scan, then render it silent with no notes and sounding with them, at
         # two rates. `oj-plughost --features juce` is the host the release
         # ships when JUCE is on (core/README.md, VST3 and AU).
         run: |
-          plugin=$(find "$OJ_PLUGIN_CACHE/plugins/dexed" -name Dexed.vst3 -print -quit)
+          plugin=$(find "$OJ_PLUGIN_CACHE/plugins/surge-xt" -name "Surge XT.vst3" -print -quit)
           cargo build --manifest-path core/Cargo.toml -p oj-plughost --features juce
           # The test builds oj-plughost without JUCE into the same target
           # folder first, over this one: it runs a copy.
