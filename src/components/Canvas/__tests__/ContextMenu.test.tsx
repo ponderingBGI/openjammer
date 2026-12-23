@@ -495,6 +495,18 @@ describe('ContextMenu (M4)', () => {
         spy.mockRestore();
     });
 
+    it('takes its place by the size it is laid out with, not the smaller one it is drawn with as it comes in', () => {
+        const height = window.innerHeight - POSITION.y - 4;
+        const laidOut = vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(height);
+        try {
+            render(<ContextMenu position={POSITION} onClose={() => {}} />);
+            const host = document.querySelector<HTMLElement>('.context-menu-host')!;
+            expect(host.style.top).not.toBe(`${POSITION.y}px`);
+        } finally {
+            laidOut.mockRestore();
+        }
+    });
+
     // ── W4-P5: UI-031 reduced motion ──────────────────────────────────────
 
     it('holds every menu animation still under prefers-reduced-motion (UI-031)', () => {
