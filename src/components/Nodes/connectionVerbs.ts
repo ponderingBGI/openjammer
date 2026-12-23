@@ -11,7 +11,7 @@
  */
 
 import type { GraphNode } from '../../engine/types';
-import { canConnect, resolveNodeDefinition } from '../../engine/registry';
+import { canConnect, nodeName } from '../../engine/registry';
 import { useCanvasStore } from '../../store/canvasStore';
 import { useGraphStore } from '../../store/graphStore';
 
@@ -29,16 +29,16 @@ type ConnectionResult =
 /** The words on a card, for a sentence about it. */
 function cardName(nodeId: string): string {
     const node = useGraphStore.getState().nodes.get(nodeId);
-    return node ? resolveNodeDefinition(node).name : 'a card';
+    return node ? nodeName(node) : 'a card';
 }
 
 /**
  * Pick up a cable at `portId`, or start a new one there.
  *
  * U5 — OUTPUTS FAN OUT. The pending-disconnect lookup is ASYMMETRIC, and that is
- * the topology rather than a special case: a cable is uniquely identified by its
- * INPUT end (an input holds exactly one, as the engine keeps it), while an output end is a fan-out point with no
- * cardinality at all. It used to be symmetric, so grabbing an output always
+ * the topology rather than a special case: an input end is where a cable is
+ * taken in hand (of several that add up there, the last one plugged in), while
+ * an output end is a fan-out point with no cardinality at all. It used to be symmetric, so grabbing an output always
  * MOVED its cable and never added a second one — measured on the shipping build
  * as six connections before and six after, with the speaker silently unfed. One
  * output feeding two places is not an advanced trick; it is how a player sends
@@ -51,9 +51,9 @@ export function beginConnectionFrom(node: GraphNode, portId: string): void {
     const port = node.ports.find((p) => p.id === portId);
     let pendingDisconnectId: string | undefined;
     if (port && port.direction !== 'output') {
-        const existing = Array.from(useGraphStore.getState().connections.values()).find(
+        const existing = Array.from(useGraphStore.getState().connections.values()).filter(
             (conn) => conn.targetNodeId === node.id && conn.targetPortId === portId,
-        );
+        ).at(-1);
         if (existing) pendingDisconnectId = existing.id;
     }
     canvas.startConnecting(node.id, portId, pendingDisconnectId);

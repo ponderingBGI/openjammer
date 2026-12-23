@@ -4,6 +4,7 @@ import { exportForAgentOnCore } from '../../components/Export/coreSongExport';
 import { safeExportFilename } from '../../components/Export/exportSpec';
 import type { BounceSpec } from '../../components/Export/types';
 import type { CoreGraphBinding } from '../../core/coreGraph';
+import { inWebCore } from '../../core/coreSwitch';
 import { useArrangementStore } from '../../store/arrangementStore';
 import type { Found } from './runTool';
 
@@ -27,13 +28,14 @@ export async function exportSong(binding: CoreGraphBinding, args: Record<string,
         tail: tail.mode === 'fixed' ? { mode: 'fixed', seconds } : { mode: 'auto' },
     };
     const name = safeExportFilename(useArrangementStore.getState().arrangement?.name);
+    const inPage = inWebCore();
     try {
-        const data = await exportForAgentOnCore({ session: binding.session, idle: binding.idle ? () => binding.idle() : undefined }, spec, name);
+        const data = await exportForAgentOnCore({ session: binding.session, idle: binding.idle ? () => binding.idle() : undefined }, spec, name, {}, inPage);
         const notes = data.notes.length ? ` The engine said: ${data.notes.join(' ')}` : '';
         const peak = Number.isFinite(data.maxSamplePeakDbfs) ? `${data.maxSamplePeakDbfs.toFixed(2)} dBFS` : 'silence';
         return {
             ok: true,
-            summary: `Exported the song: ${(data.frames / data.sampleRate).toFixed(2)} s, peak ${peak}, ${data.clippedSampleCount} clipped sample(s), at ${data.path}.${notes}`,
+            summary: `Exported the song: ${(data.frames / data.sampleRate).toFixed(2)} s, peak ${peak}, ${data.clippedSampleCount} clipped sample(s), ${inPage ? `downloaded as ${data.path}` : `at ${data.path}`}.${notes}`,
             data,
         };
     } catch (error) {

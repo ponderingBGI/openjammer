@@ -298,6 +298,9 @@ export interface GraphNode {
      */
     pluginId?: string;
 
+    /** What somebody called it, where that says more than its kind does ("Bass", not "Voice"). */
+    name?: string;
+
     position: Position;  // Position relative to parent's coordinate space
     data: NodeData;
     ports: PortDefinition[];

@@ -2296,17 +2296,18 @@ fn a_lane_sweeps_a_filter_and_the_render_hears_it() {
 
 /// Two tracks on one bus: each through its own `audio.pan` and an
 /// `audio.gain` its node's `level` drives, then together through an
-/// `audio.mix` (one channel) into one `audio.out`, which neither track's mix
-/// touches.
+/// `audio.mix` into one `audio.out`, which neither track's mix
+/// touches. One channel leaves the bus, so a sample is a frame.
 const BUSED: &str = "node t ctl.transport bpm=120\n\
      node a timeline.track\nnode a-mono audio.mono\nnode a-pan audio.pan\nnode a-gain audio.gain glide=0.01\n\
      node b timeline.track\nnode b-pan audio.pan\nnode b-gain audio.gain glide=0.01\n\
-     node bus audio.mix\nnode out audio.out\n\
+     node bus audio.mix\nnode bus-mono audio.mono\nnode out audio.out\n\
      wire a.audio -> a-mono.audio\nwire a-mono.audio -> a-pan.audio\nwire a-pan.audio -> a-gain.audio\n\
      wire a.pan -> a-pan.pan\nwire a.level -> a-gain.gain\n\
      wire b.audio -> b-pan.audio\nwire b-pan.audio -> b-gain.audio\n\
      wire b.pan -> b-pan.pan\nwire b.level -> b-gain.gain\n\
-     wire a-gain.audio -> bus.a\nwire b-gain.audio -> bus.b\nwire bus.audio -> out.audio\n";
+     wire a-gain.audio -> bus.a\nwire b-gain.audio -> bus.b\n\
+     wire bus.audio -> bus-mono.audio\nwire bus-mono.audio -> out.audio\n";
 
 /// Render [`BUSED`] with track `a` playing a steady 0.5 and `b` a steady
 /// 0.25, as [`mixed`] renders [`MIXED`], and give the bus half a second in.
