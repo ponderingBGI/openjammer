@@ -26,12 +26,14 @@ import { drawnSize, touched, type Sent } from '../midi/learn';
 import { logger } from '../utils/log';
 import { stepBackForCards } from '../utils/stepBack';
 import { useCanvasNavigationStore } from '../store/canvasNavigationStore';
+import { useEditingContextStore } from '../store/editingContextStore';
 import { useGraphStore } from '../store/graphStore';
 import type { CoreGraphBinding } from './coreGraph';
 import { scopeOf, splitStoreId } from './coreGroups';
 import { midiLine } from './coreLive';
 import { showPlayed } from './coreLiveStore';
 import { useCoreRuntime } from './coreRuntime';
+import { songId } from './coreSongNotes';
 import { inWebCore } from './coreSwitch';
 import { arriveLines, takeDials, textOf } from './deviceEdits';
 import { emptyOverlay, type CoreModel } from './projection';
@@ -146,16 +148,21 @@ export function attachDevices(binding: CoreGraphBinding): () => void {
         const name = keptName(port);
         const face = faceFor(useDevices.getState(), name);
         let node: string | null = null;
+        let cards: string[] = [];
         const answer = await binding.applyEdit((model, reserved) => {
             const { nodes, selectedNodeIds } = useGraphStore.getState();
+            const chosen = new Set([...selectedNodeIds, ...useEditingContextStore.getState().viewports.arrangement.selection.trackIds.map((track) => songId(track))]);
             // Where the cards are on screen: some have no place in the song yet.
             const overlay = { ...emptyOverlay(), positions: new Map([...nodes].filter(([id]) => splitStoreId(id).holder === null).map(([id, { position }]) => [id, position])) };
             const { here } = useDevices.getState();
             const known = new Map(midiNodes(binding)
                 .filter((one) => one.name && splitStoreId(one.id).holder === null)
                 .map((one) => [one.id, { face: faceFor(useDevices.getState(), one.name), gone: !here.some((other) => nameMatches(one.name, other)) }]));
-            const made = arriveLines(model, overlay, name, face, selectedNodeIds, reserved, known);
+            const made = arriveLines(model, overlay, name, face, chosen, reserved, known);
             node = made?.node ?? null;
+            // What stands between two cables has no place, and no card.
+            const placed = new Set(made?.lines.flatMap((line) => /^layout node (\S+) place /.exec(line)?.[1] ?? []));
+            cards = made?.lines.flatMap((line) => /^node (\S+) /.exec(line)?.[1] ?? []).filter((id) => placed.has(id)) ?? [];
             return made?.lines ?? null;
         }, `Plug in ${face?.name ?? name}`, { together: true });
         coming.delete(port);
@@ -166,7 +173,7 @@ export function attachDevices(binding: CoreGraphBinding): () => void {
             log.warn(`${name} could not be put into the patch: ${answer.reasons.join('; ')}`);
             return;
         }
-        if (node && useCanvasNavigationStore.getState().currentViewNodeId === null) stepBackForCards([node]);
+        if (node && useCanvasNavigationStore.getState().currentViewNodeId === null) stepBackForCards([...new Set([node, ...cards])]);
         // The keys that brought it are still down: they sound now.
         if (node) for (const [key, bytes] of held) {
             if (!passes(port)) void session.note(midiLine(node, bytes)!);

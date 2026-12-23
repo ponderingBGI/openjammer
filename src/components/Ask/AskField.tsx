@@ -7,7 +7,7 @@
  * in, and what was asked goes off by itself afterwards.
  */
 
-import { dismissHint } from '@openjammer/oj-ui';
+import { dismissHint, IconDownload } from '@openjammer/oj-ui';
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { subscribe, type ActionCtx } from '../../store/commandRegistry';
 import type { Position } from '../../engine/types';
@@ -202,6 +202,7 @@ function Words({ text, level, offer, onText, context, onAsk, onClose }: { text: 
                             <span>{nameOf(fit.action)}</span>
                             {/* Said only where two have one name. */}
                             {fitting.some((other) => other !== fit && other.action.title === fit.action.title) && <small>{fit.action.group}</small>}
+                            {fit.action.away && <IconDownload size={13} aria-label="not here yet" />}
                         </li>
                     ))}
                 </ul>

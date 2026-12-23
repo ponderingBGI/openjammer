@@ -127,6 +127,14 @@
     color: var(--text-muted);
 }
 
+/* Not on this computer yet: picked, it is fetched. */
+.ask-field__fitting svg {
+    flex: none;
+    align-self: center;
+    margin-left: auto;
+    color: var(--text-muted);
+}
+
 .ask-field__fitting li[aria-selected='true'] {
     background: var(--bg-tertiary);
 }

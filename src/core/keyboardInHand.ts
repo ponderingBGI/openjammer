@@ -26,8 +26,8 @@ import { splitRef, type Kind, type KindPort } from './protocol';
 export const isSound = (port: KindPort) => port.flow === 'stream' && port.type === 'audio';
 export const isNotes = (port: KindPort) => port.flow === 'event' && port.type === 'note';
 
-/** Whether notes go in and a sound of its own comes out. A track plays an instrument, or sounds, and is none itself. */
-export const isInstrument = (kind: Kind | undefined): boolean => Boolean(kind && kind.id !== TRACK_KIND && kind.in.some(isNotes) && kind.out.some(isSound) && !kind.in.some(isSound));
+/** Whether notes go in and a sound of its own comes out. A plugin says itself that it is one: some take a sound in too. A track plays an instrument, or sounds, and is none itself. */
+export const isInstrument = (kind: Kind | undefined): boolean => Boolean(kind && kind.id !== TRACK_KIND && kind.in.some(isNotes) && kind.out.some(isSound) && (kind.plugin?.instrument || !kind.in.some(isSound)));
 
 export const kindOf = (model: CoreModel, node: string): Kind | undefined => model.kinds.get(model.patch.nodes.get(node)?.kind ?? '');
 
@@ -102,6 +102,15 @@ export function handedOn(model: CoreModel, lines: readonly string[]): string[] {
     if (!lost || !after.patch.nodes.has(player) || !plays(model, player) || plays(after, player)) return [...lines];
     const next = [...after.patch.nodes.keys()].filter((node) => isInstrument(kindOf(after, node))).at(-1);
     return next ? [...lines, ...handLines(after, player, next, true)] : [...lines];
+}
+
+/** `lines` with the keyboard joined to the instrument they bring, where it plays nothing yet. */
+export function givenToNew(model: CoreModel, lines: readonly string[]): string[] {
+    const player = lines.length ? playerOf(model) : undefined;
+    if (!player || plays(model, player)) return [...lines];
+    const after = { ...model, patch: patchAfter(model.patch, lines) };
+    const next = [...after.patch.nodes.keys()].filter((node) => !model.patch.nodes.has(node) && isInstrument(kindOf(after, node))).at(-1);
+    return next && after.patch.nodes.has(player) ? [...lines, ...handLines(after, player, next, true)] : [...lines];
 }
 
 /** The instrument that was just chosen: by its track alone, or by its card alone, but for one that is played on the card itself. */

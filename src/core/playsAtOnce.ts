@@ -52,7 +52,7 @@ function joinsOf(model: CoreModel, id: string, beside?: string, byHand?: boolean
     return waits(spec) ? toSpeaker(model, id, spec) : [];
 }
 
-const isEffect = (kind: Kind) => kind.in.filter(isSound).length === 1 && kind.out.filter(isSound).length === 1 && !kind.in.some(isNotes);
+const isEffect = (kind: Kind) => kind.in.filter(isSound).length === 1 && kind.out.filter(isSound).length === 1 && (kind.plugin ? !kind.plugin.instrument : !kind.in.some(isNotes));
 /** Makes a sound, and nothing else, only when it is told to, by a trigger that nothing gives it by itself. */
 const waits = (kind: Kind) => kind.out.length > 0 && kind.out.every(isSound) && kind.in.some((port) => port.flow === 'event' && !port.from) && !kind.in.some((port) => isSound(port) || isNotes(port));
 
