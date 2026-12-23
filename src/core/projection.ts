@@ -335,13 +335,15 @@ export function givenName(layout: CoreDoc, id: string): string | undefined {
     }
 }
 
+/** What a card of this kind is called while nobody named it. A generator's is a Picture; its mark says which. A workflow has a name of its own. */
+const cardName = (kind: Kind): string => (generatorOf(kind) && !kind.comfyui ? 'Picture' : kindTitle(kind));
+
 /** The definition a generic face is registered with: `AutoParamPanel` over the kind's number inputs. */
 export function genericDefinition(kind: Kind): NodeDefinition {
     return {
         type: 'effect',
         category: categoryOf(kind),
-        // On the canvas the card is a Picture; its mark says which generator. A workflow has a name of its own.
-        name: generatorOf(kind) && !kind.comfyui ? 'Picture' : kindTitle(kind),
+        name: cardName(kind),
         ui: 'auto',
         params: kindParams(kind),
         dimensions: { width: 200, height: genericHeight(kind) },
@@ -657,8 +659,8 @@ function projectNode(
     };
     if (pluginId) projected.pluginId = pluginId;
     const given = (node.kind === TRACK_KIND && trackName(model.song, id)) || givenName(model.layout, id);
-    // A voice nobody named is called by what it plays.
-    const name = given || (chosenName(model.kinds, kind, id) ?? (node.kind === 'audio.voice' ? VOICE_FAMILIES[voiceFamilyOf(Number(data.family))] : undefined));
+    // A voice nobody named is called by what it plays, anything else by what it is, also a plugin that is not here.
+    const name = given || (chosenName(model.kinds, kind, id) ?? (node.kind === 'audio.voice' ? VOICE_FAMILIES[voiceFamilyOf(Number(data.family))] : pluginId && (kind ? cardName(kind) : kindLabel(node.kind))));
     if (name) projected.name = name;
     if (given) projected.named = true;
     return projected;
