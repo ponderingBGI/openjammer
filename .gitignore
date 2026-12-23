@@ -34,18 +34,11 @@ dist-ssr
 *.sln
 *.sw?
 
-# Rust / Cargo (ojcore workspace)
+# Rust / Cargo (the desktop shell; core/ has its own .gitignore)
 /target
 
 # Generated native sidecars/resources (rebuilt by bun run build:pi-runtime)
 /src-tauri/binaries
-
-# cargo-fuzz build + run artifacts (Lane B)
-/fuzz/target
-/fuzz/corpus
-/fuzz/artifacts
-/fuzz/coverage
-/fuzz/Cargo.lock
 
 # Claude Code agent worktrees (transient)
 .claude/worktrees/

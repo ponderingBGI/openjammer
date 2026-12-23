@@ -1,7 +1,5 @@
 /**
- * PluginManifest (TS) — the ONE manifest model, mirrored from the Rust
- * `ojcore::PluginManifest` and the frozen v1 JSON Schema
- * (`schemas/oj-plugin-v1.json`).
+ * PluginManifest — the ONE manifest model of the interface's node types.
  *
  * "Everything is a plugin": every node type — built-in DSP, a Faust node, an
  * AI-WASM node, a hosted plugin — is described by this same shape. `id` is the
@@ -26,14 +24,12 @@ import {
 import type { PrimitiveKind } from '../core/wire';
 
 // ============================================================================
-// Manifest types (mirror crates/ojcore/src/manifest.rs + oj-plugin-v1.json)
+// Manifest types
 // ============================================================================
 
 /**
  * CLOSED PrimitiveKind the RT loop lowers a manifest `id` to. DERIVED from
- * `PRIMITIVE_KINDS` (`src/core/wire.ts`, pinned to `schemas/primitive-kinds.json`
- * by `primitive-kinds-parity.test.ts`) and
- * re-exported here — NEVER a fourth hand-written copy. The previous hand copy
+ * `PRIMITIVE_KINDS` (`src/core/wire.ts`) and re-exported here — NEVER a fourth hand-written copy. The previous hand copy
  * silently omitted `Looper`/`Recorder`, which is exactly what lowered the looper
  * node to a `Delay`; deriving the type makes that class of drift impossible.
  */

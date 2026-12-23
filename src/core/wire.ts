@@ -42,8 +42,7 @@ export interface TempoMap {
 }
 
 /**
- * The primitive kinds an old node manifest can name (`src/engine/manifest.ts`),
- * in the order `schemas/primitive-kinds.json` lists them.
+ * The primitive kinds an old node manifest can name (`src/engine/manifest.ts`).
  */
 export const PRIMITIVE_KINDS = [
     'Osc',

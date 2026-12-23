@@ -1,24 +1,20 @@
-# clippy.toml — DSP floating-point determinism guard (plan §4.1; the policy is
-# documented at the docs site /reference/floating-point/).
+# clippy.toml — for both Cargo workspaces: clippy looks for this file from the
+# crate's folder upward, so it also holds for `core/`, which has none of its own.
 #
-# The SAME Rust DSP must produce the same audio natively and compiled to wasm.
-# std's transcendental functions dispatch to the platform libm, whose results
-# differ bit-for-bit across OS/arch — so the engine routes EVERY transcendental
-# through the `libm` crate (one implementation everywhere). This guard turns a
-# std transcendental METHOD call into a clippy error (the CI clippy runs with
-# `-D warnings`), so the libm-only discipline can't silently regress.
+# DSP floating-point determinism guard. The SAME Rust DSP must produce the same
+# audio natively and compiled to wasm. std's transcendental functions dispatch to
+# the platform libm, whose results differ bit-for-bit across OS/arch, so the core
+# routes every one through the `libm` crate (one implementation everywhere). This
+# guard turns a std transcendental METHOD call into a clippy error (CI's clippy
+# runs with `-D warnings`), so the discipline can't silently regress.
 #
-# NOT banned: `sqrt` (IEEE-754 correctly-rounded → deterministic across
-# platforms) and ordinary arithmetic. Non-DSP reference/test code that wants a
-# std transcendental opts out locally with `#[allow(clippy::disallowed_methods)]`.
+# NOT banned: `sqrt` (IEEE-754 correctly rounded, so the same on every platform)
+# and ordinary arithmetic. Reference or test code that wants a std
+# transcendental opts out locally with `#[allow(clippy::disallowed_methods)]`.
 
-# Test-code exemption for the `oj-tauri` scoped panic guard (Phase 4). That crate
-# sets `[lints.clippy] unwrap_used/expect_used = "deny"` so a panic can't slip into
-# the stage path. But CI runs `clippy --workspace --all-targets`, which lints test
-# targets with `cfg(test)` TRUE — and in a test an `unwrap()`/`expect()` IS the
-# assertion. These two keys exempt every `#[cfg(test)]` block workspace-wide, so the
-# deny fires only on production code (its intent) and the required CI clippy gate
-# stays green. clippy.toml is per-workspace, so this is the only place to set them.
+# `oj-tauri` denies `unwrap_used`/`expect_used`, so a panic can't slip into the
+# stage path. In a test an `unwrap()` IS the assertion: these two keys exempt
+# every `#[cfg(test)]` block, and the deny fires only on production code.
 allow-unwrap-in-tests = true
 allow-expect-in-tests = true
 
