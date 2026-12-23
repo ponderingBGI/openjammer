@@ -46,8 +46,8 @@ import { attachCorePlugins, useCorePlugins } from './corePlugins';
 import { attachCoreWritten } from './coreWritten';
 import { attachCoreTransport } from './coreTransport';
 import { attachCoreSong, doubleTracks, takeOutTracks, TRACK_KIND } from './coreSong';
-import { doorsNow, installCoreKeys, playedNode, setKeysInside, setKeysModes } from './coreKeys';
-import { KEYS_KIND, keysModes, newKeysMode, playsRowsAt } from './keysModes';
+import { installCoreKeys, setKeysModes, setKeysRows, useCoreKeys } from './coreKeys';
+import { KEYS_KIND, keptMode, keysModes, newKeysMode, rowsOf, rowsWith } from './keysModes';
 import { CoreValueHub } from './coreValues';
 import { attachDevices, controlsOf } from './coreDevices';
 import { controlWire } from './deviceEdits';
@@ -312,6 +312,8 @@ export interface CoreGraphBinding {
      * called by itself. With `record: false` the step of undo is the caller's.
      */
     rename(nodeId: string, name: string, record: boolean, sets?: Readonly<Record<string, number>>): Promise<CoreEditResult & { lines: string[] }>;
+    /** Choose a row (1 to 3) of the computer's keyboard for the `keys.in` `nodeId`, or leave it out. One step of undo. */
+    turnRow(nodeId: string, row: number): Promise<CoreEditResult & { lines: string[] }>;
     /**
      * Take back one step of this page's history (`entry`), as any undo is
      * (held back when another page changed what it would take back), only
@@ -358,11 +360,6 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
     const isNodeHere = (id: string): boolean => {
         const { holder, local } = splitStoreId(id);
         return scope(holder)?.model.patch.nodes.has(local) ?? false;
-    };
-    /** The kind of the node of a store id. */
-    const kindAt = (id: string): string | undefined => {
-        const { holder, local } = splitStoreId(id);
-        return scope(holder)?.model.patch.nodes.get(local)?.kind;
     };
     const levelOf = (level: Scope) => level.kind ?? '';
     /** The holder the canvas shows now. */
@@ -414,11 +411,14 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
         const started = performance.now();
         const state = store.getState();
         const slice = keepUnchanged(state, projectAll(model(), view));
-        // The number keys follow the keyboards of the top level (`keysModes.ts`).
-        setKeysModes(keysModes(model()));
-        const inside = (kind: string) => [...slice.nodes.values()].filter((node) => node.parentId && node.pluginId === `${CORE_PLUGIN_PREFIX}${kind}`).map((node) => node.id);
-        const keyboards = inside(KEYS_KIND);
-        setKeysInside(keyboards.length ? keyboards : inside('midi.in'));
+        // The number keys follow the keyboards, inside groups too (`keysModes.ts`).
+        const keyboards = [...slice.nodes.values()].flatMap(({ id, pluginId }) => {
+            const { holder, local } = splitStoreId(id);
+            const level = pluginId === `${CORE_PLUGIN_PREFIX}${KEYS_KIND}` ? scope(holder) : null;
+            return level ? [{ id, holder, rows: rowsOf(level, local), kept: keptMode(level.model, local) }] : [];
+        });
+        setKeysModes(keysModes(model(), keyboards.filter(({ holder }) => holder !== null)));
+        setKeysRows(new Map(keyboards.flatMap(({ id, rows }) => (rows ? [[id, rows] as const] : []))));
         const changed = slice.nodes !== state.nodes || slice.connections !== state.connections || slice.rootNodeIds !== state.rootNodeIds;
         if (changed) {
             const keep = <T,>(set: Set<T>, has: (item: T) => boolean) => ([...set].every(has) ? set : new Set([...set].filter(has)));
@@ -626,43 +626,7 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
         attachCoreTransport(session),
         attachCoreSong(session, (line, undo) => passOver(line, undo)),
         attachCoreInk(session),
-        installCoreKeys(
-            session,
-            // Inside a group too: a keys.in there is `<holder>/<name>`, as the engine runs it.
-            () => playedNode(store.getState().selectedNodeIds, kindAt, viewed()),
-            (listener) => {
-                // Going into a group lets go of the choice, then changes the view: heard once, after both, so a held note goes on.
-                let heard = true;
-                let gone = false;
-                const hear = () => {
-                    if (!heard) return;
-                    heard = false;
-                    queueMicrotask(() => {
-                        heard = true;
-                        if (!gone) listener();
-                    });
-                };
-                const offChosen = store.subscribe((state, before) => {
-                    if (state.selectedNodeIds !== before.selectedNodeIds) hear();
-                });
-                const offViewed = useCanvasNavigationStore.subscribe((state, before) => {
-                    if (state.currentViewNodeId !== before.currentViewNodeId) hear();
-                });
-                return () => {
-                    gone = true;
-                    offChosen();
-                    offViewed();
-                };
-            },
-            () => useAudioStore.getState().defaultVelocity,
-            // Played as the old keyboard's three rows once a row output is wired, or leads out of its group.
-            (id) => {
-                const { holder, local } = splitStoreId(id);
-                const level = scope(holder);
-                return level ? playsRowsAt(level, local) : false;
-            },
-            () => doorsNow(store.getState().selectedNodeIds, kindAt, viewed()),
-        ),
+        installCoreKeys(session, () => useAudioStore.getState().defaultVelocity),
         session.on('loaded', (snapshot) => {
             settleNoted();
             for (const kind of [...reservedKinds]) if (session.kinds.has(kind)) reservedKinds.delete(kind);
@@ -1151,22 +1115,28 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
         return [...kept, ...lines];
     };
 
-    /** Call a node by a name, which is the text of its place; by none, it is called what it is by itself. */
-    const rename = (nodeId: string, name: string, record: boolean, sets: Readonly<Record<string, number>> = {}) => new Promise<CoreEditResult & { lines: string[] }>((resolve) => {
+    /** Write what a node's place keeps, `lines` made from it as it then is, and the numbers `sets` it holds from then on. */
+    const keep = (nodeId: string, label: string, record: boolean, kept: (level: Scope, local: string) => string, sets: Readonly<Record<string, number>> = {}) => new Promise<CoreEditResult & { lines: string[] }>((resolve) => {
         const { holder, local } = splitStoreId(nodeId);
         enqueue({
             build: () => {
                 const level = scope(holder);
                 if (!level?.model.patch.nodes.has(local)) return [];
                 const places = hasPlace(level.model, local) ? [] : moveLines(level.model, overlayOf(levelOf(level)), new Map());
-                return scopedLines(level.kind, [...Object.entries(sets).map(([port, value]) => `set ${local}.${port} ${value}`), ...places, `layout set ${local}.text ${quoteText(name)}`]);
+                return scopedLines(level.kind, [...Object.entries(sets).map(([port, value]) => `set ${local}.${port} ${value}`), ...places, `layout set ${local}.${kept(level, local)}`]);
             },
             record,
             batch: null,
-            label: 'Rename',
+            label,
             answered: (result, lines) => resolve({ ...result, lines }),
         });
     });
+
+    /** Call a node by a name, which is the text of its place; by none, it is called what it is by itself. */
+    const rename = (nodeId: string, name: string, record: boolean, sets?: Readonly<Record<string, number>>) => keep(nodeId, 'Rename', record, () => `text ${quoteText(name)}`, sets);
+
+    /** Choose a row of the computer's keyboard for a `keys.in`, or leave it out (`keysModes.rowsOf`). */
+    const turnRow = (nodeId: string, row: number) => keep(nodeId, 'Rows', true, (level, local) => `rows ${rowsWith(rowsOf(level, local), row)}`);
 
     /** Make a copy again, moved, as one edit and one undo step; the copies are chosen. */
     const again = (from: CoreClip & { from?: string | null }, holder: string | null, dx: number, dy: number, label: string) => {
@@ -1524,7 +1494,7 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
             const numbered = (): string[] => {
                 if (kind !== KEYS_KIND) return lines;
                 const fresh = scope(holder)?.model ?? level.model;
-                return lines.map((line) => (line.startsWith(`layout node ${id} place `) ? line.replace(/ key=\d+$/, ` key=${newKeysMode(fresh)}`) : line));
+                return lines.map((line) => (line.startsWith(`layout node ${id} place `) ? line.replace(/ key=\d+$/, ` key=${newKeysMode(fresh, useCoreKeys.getState().modes.values())}`) : line));
             };
             enqueue({ build: () => scopedLines(level.kind, keepPlaces(level, numbered())), record: true, label: `Add ${kind}` });
             await this.idle();
@@ -1758,6 +1728,7 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
             });
         },
         rename,
+        turnRow,
         takeBackStep(entry) {
             return new Promise<boolean>((done) => {
                 if (detached) return done(false);

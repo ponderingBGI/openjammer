@@ -72,18 +72,6 @@ describe('explain mode', () => {
         expect(getHintState().explain).toBe(!open);
     });
 
-    it('keeps the unassigned-mode warning on screen, in one line', async () => {
-        const { useAudioStore } = await import('../../../store/audioStore');
-        const before = useAudioStore.getState();
-        useAudioStore.setState({ currentMode: 3, isModeUnassigned: true });
-        localStorage.removeItem('openjammer:help-dismissed');
-        render(<HelpPanel />);
-        act(() => { window.dispatchEvent(new Event('openjammer:toggle-help')); });
-        if (!getHintState().explain) act(() => { window.dispatchEvent(new Event('openjammer:toggle-help')); });
-        expect(screen.getByText('Nothing on 3: add a Keyboard node, or press 1.')).toBeTruthy();
-        useAudioStore.setState(before, true);
-    });
-
     it('rises over an open dialog, so the words stay readable above its scrim', () => {
         localStorage.setItem('openjammer:help-dismissed', 'false');
         const view = render(<HelpPanel />);

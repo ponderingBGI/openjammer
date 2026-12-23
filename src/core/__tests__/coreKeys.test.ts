@@ -1,13 +1,8 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import type { CoreSession } from '../CoreSession';
 import { registerBindingSet } from '../../keymap/registry';
-import { doorsNow, installCoreKeys, keyForCode, labelForKey, modeNode, playedNode, pressPedal, releasePedal, rowKeyForCode, setKeysInside, setKeysMode, setKeysModes, togglePlaying, useCoreKeys } from '../coreKeys';
-import { useArrangementStore } from '../../store/arrangementStore';
+import { installCoreKeys, keyForCode, labelForKey, modeNode, pressPedal, releasePedal, rowKeyForCode, setKeysMode, setKeysModes, setKeysRows, toggleKeys, useCoreKeys } from '../coreKeys';
 import { useAudioStore } from '../../store/audioStore';
-import { emptySelection, useEditingContextStore, type ObjectSelection } from '../../store/editingContextStore';
-import { useKeybindingsStore, type KeyCombo } from '../../store/keybindingsStore';
-import { useTrackLaneViewStore } from '../../store/trackLaneViewStore';
-import { useUiViewStore } from '../../store/uiViewStore';
 
 function fakeSession(sent: string[]): CoreSession {
     return { note: async (line: string) => (sent.push(line), { ok: true, lines: [], reasons: [] }) } as unknown as CoreSession;
@@ -19,21 +14,18 @@ const press = (code: string, type: 'keydown' | 'keyup' = 'keydown', extra: Keybo
     return event;
 };
 
-/** Choose things in the timeline, and nothing else there. */
-const choose = (selection: Partial<ObjectSelection>) => useEditingContextStore.setState((state) => ({
-    viewports: { ...state.viewports, arrangement: { ...state.viewports.arrangement, selection: { ...emptySelection(), ...selection } } },
-}));
-
 describe('the keys of the computer', () => {
     let off: (() => void) | null = null;
+    /** A session whose keyboards have these numbers, with one of them on. */
+    const play = (sent: string[], modes: Record<string, number>, on = 1, velocity?: () => number) => {
+        off = installCoreKeys(fakeSession(sent), velocity);
+        setKeysModes(new Map(Object.entries(modes)));
+        setKeysMode(on);
+    };
     afterEach(() => {
-        useTrackLaneViewStore.getState().leaveClip();
         off?.();
         off = null;
         useAudioStore.getState().setCurrentMode(1);
-        useUiViewStore.setState({ surface: 'canvas' });
-        useArrangementStore.setState({ isRecording: false });
-        choose({});
     });
 
     it('lays the piano out by where the keys lie', () => {
@@ -47,11 +39,9 @@ describe('the keys of the computer', () => {
         expect(labelForKey(50, 0)).toBe('X');
     });
 
-    it('plays the chosen keys.in node, moves the octave, and lets every key go on blur and when the choice changes', () => {
+    it('plays the keyboard that is on, moves the octave, and lets every key go on blur and when another takes over', () => {
         const sent: string[] = [];
-        let chosen: string | null = 'keys';
-        const listeners = new Set<() => void>();
-        off = installCoreKeys(fakeSession(sent), () => chosen, (listener) => (listeners.add(listener), () => listeners.delete(listener)));
+        play(sent, { keys: 2, other: 3 }, 2);
 
         const taken = press('KeyZ');
         expect(taken.defaultPrevented).toBe(true);
@@ -68,18 +58,17 @@ describe('the keys of the computer', () => {
         expect(useCoreKeys.getState().down).toEqual({});
 
         press('KeyX');
-        chosen = 'other';
-        for (const listener of listeners) listener();
+        setKeysMode(3);
         expect(sent.at(-1)).toBe('note keys off 62');
 
-        // Nothing chosen: the letters are the page's again.
-        chosen = null;
+        // Switched off: the letters are the page's again.
+        setKeysMode(1);
         expect(press('KeyX').defaultPrevented).toBe(false);
     });
 
     it('leaves a focused chooser and an open picker their keys, and still lets a held note go', () => {
         const sent: string[] = [];
-        off = installCoreKeys(fakeSession(sent), () => 'keys', () => () => undefined);
+        play(sent, { keys: 2 }, 2);
         // A device list's typeahead: B finds a device, it plays no note.
         const combo = document.createElement('button');
         combo.setAttribute('role', 'combobox');
@@ -100,7 +89,7 @@ describe('the keys of the computer', () => {
 
     it('plays on while the other hand has a card’s ring open', () => {
         const sent: string[] = [];
-        off = installCoreKeys(fakeSession(sent), () => 'keys', () => () => undefined);
+        play(sent, { keys: 2 }, 2);
         const ring = document.createElement('div');
         ring.setAttribute('role', 'menu');
         ring.className = 'tool-ring';
@@ -113,8 +102,7 @@ describe('the keys of the computer', () => {
 
     it('leaves Enter, Space and Esc to a dropped file that asks, in a keyboard mode too, and still plays the letters', () => {
         const sent: string[] = [];
-        off = installCoreKeys(fakeSession(sent), () => 'keys', () => () => undefined);
-        setKeysMode(2);
+        play(sent, { keys: 2 }, 2);
         const ask = document.createElement('div');
         ask.className = 'addon-ask';
         const add = ask.appendChild(document.createElement('button'));
@@ -139,7 +127,7 @@ describe('the keys of the computer', () => {
     it('presses the keys of the computer as hard as the velocity says', () => {
         const sent: string[] = [];
         let velocity = 0.5;
-        off = installCoreKeys(fakeSession(sent), () => 'keys', () => () => undefined, () => velocity);
+        play(sent, { keys: 2 }, 2, () => velocity);
         press('KeyZ');
         press('KeyZ', 'keyup');
         velocity = 1;
@@ -147,189 +135,48 @@ describe('the keys of the computer', () => {
         expect(sent).toEqual(['note keys on 48 0.5', 'note keys off 48', 'note keys on 50 1']);
     });
 
-    it('the one keys.in of a patch plays with nothing chosen, on the canvas', () => {
-        const kindOf = (id: string) => ({ a: 'keys.in', b: 'keys.in' } as Record<string, string>)[id];
-        const none = new Set<string>();
-        setKeysModes(new Map([['a', 2]]));
-        expect(playedNode(none, kindOf)).toBe('a');
-        // A hand on another card does not silence it, a group's neither.
-        const more = (id: string) => ({ a: 'keys.in', s: 'audio.poly', g: 'group.1' } as Record<string, string>)[id];
-        expect(playedNode(new Set(['s']), more)).toBe('a');
-        expect(playedNode(new Set(['s', 'a']), more)).toBe('a');
-        expect(playedNode(new Set(['g']), more)).toBe('a');
-        setKeysModes(new Map());
-    });
-
-    it('a second keyboard takes nothing from the hands: of several, the one played last plays on, else the first', () => {
-        const kindOf = (id: string) => (id === 'synth' ? 'audio.poly' : 'keys.in');
-        let selected = new Set<string>();
-        const listeners = new Set<() => void>();
-        const choose = (...ids: string[]) => {
-            selected = new Set(ids);
-            for (const listener of listeners) listener();
-        };
+    it('plays no keyboard that is not switched on, and never a device: every key is a shortcut', () => {
         const sent: string[] = [];
-        setKeysModes(new Map([['a', 2]]));
-        off = installCoreKeys(fakeSession(sent), () => playedNode(selected, kindOf), (listener) => (listeners.add(listener), () => listeners.delete(listener)));
-        press('KeyZ');
-        // Somebody else adds one while a key is down.
-        setKeysModes(new Map([['b', 3], ['a', 2]]));
-        expect(sent).toEqual(['note a on 48 0.8']);
-        choose('b');
-        choose('synth');
-        expect(useCoreKeys.getState().played).toBe('b');
-        // The one in hand goes.
-        setKeysModes(new Map([['a', 2]]));
-        expect(useCoreKeys.getState().played).toBe('a');
-        setKeysModes(new Map());
+        play(sent, { keys: 2, 'g/keys': 3 });
+        for (const code of ['KeyE', 'KeyQ', 'KeyZ', 'Digit2', 'Space', 'Minus']) expect(press(code).defaultPrevented).toBe(false);
+        expect(sent).toEqual([]);
+        toggleKeys('lab');
+        expect(press('KeyE').defaultPrevented).toBe(false);
+        // The card's button is the number.
+        toggleKeys('keys');
+        expect(useAudioStore.getState().currentMode).toBe(2);
+        expect(press('KeyE').defaultPrevented).toBe(true);
+        toggleKeys('keys');
+        expect(useAudioStore.getState().currentMode).toBe(1);
+        expect(sent).toEqual(['note keys on 64 0.8', 'note keys off 64']);
+        // One in a group too.
+        toggleKeys('g/keys');
+        expect(useCoreKeys.getState().played).toBe('g/keys');
     });
 
-    it('goes on playing in the timeline, unless something there is chosen or the piano roll is open, and always for a take', () => {
-        const kindOf = (id: string) => (id === 'a' ? 'keys.in' : undefined);
-        const played = () => playedNode(new Set(), kindOf);
-        setKeysModes(new Map([['a', 2]]));
-        useUiViewStore.setState({ surface: 'arrangement' });
-        expect(played()).toBe('a');
-        const chosen: Array<Partial<ObjectSelection>> = [
-            { clipIds: ['c'] }, { noteIds: ['n'] }, { sectionIds: ['s'] }, { timeRange: { fromTick: 0, toTick: 960, trackIds: [] } },
-        ];
-        for (const selection of chosen) {
-            choose(selection);
-            expect(played()).toBeNull();
-            // A choice in the timeline is no matter on the canvas.
-            useUiViewStore.setState({ surface: 'canvas' });
-            expect(played()).toBe('a');
-            useUiViewStore.setState({ surface: 'arrangement' });
-            useArrangementStore.setState({ isRecording: true });
-            expect(played()).toBe('a');
-            useArrangementStore.setState({ isRecording: false });
-        }
-        choose({});
-        expect(played()).toBe('a');
-        // Inside a clip the letters are for its notes.
-        useTrackLaneViewStore.getState().enterClip('t', 'c');
-        expect(played()).toBeNull();
-        useArrangementStore.setState({ isRecording: true });
-        expect(played()).toBe('a');
-        setKeysModes(new Map());
-    });
-
-    it('lets a held key go when a clip is chosen, and plays again once it is not', () => {
+    it('with the keyboard that is on gone, or none on a number, the keys are shortcuts', () => {
         const sent: string[] = [];
-        const kindOf = (id: string) => (id === 'a' ? 'keys.in' : undefined);
-        setKeysModes(new Map([['a', 2]]));
-        useUiViewStore.setState({ surface: 'arrangement' });
-        off = installCoreKeys(fakeSession(sent), () => playedNode(new Set(), kindOf), () => () => undefined);
+        play(sent, { a: 2, b: 3 });
+        setKeysMode(7);
+        expect(useAudioStore.getState().currentMode).toBe(1);
+        setKeysMode(3);
         press('KeyZ');
-        choose({ clipIds: ['c'] });
-        expect(sent).toEqual(['note a on 48 0.8', 'note a off 48']);
+        // A device takes its seat, or it is deleted.
+        setKeysModes(new Map([['a', 2]]));
+        expect(useAudioStore.getState().currentMode).toBe(1);
         expect(press('KeyX').defaultPrevented).toBe(false);
-        choose({});
-        press('KeyX');
-        expect(sent.at(-1)).toBe('note a on 50 0.8');
+        expect(sent).toEqual(['note b on 48 0.8', 'note b off 48']);
     });
 
-    it('a keyboard in a group plays on, from outside and inside; of several, one in the group chosen or on view', () => {
-        const kindOf = (id: string) => (id.endsWith('keys') ? 'keys.in' : id === 'g' || id === 'h' ? 'group.1' : 'audio.poly');
-        const none = new Set<string>();
-        setKeysInside(['g/keys']);
-        for (const [selected, viewed] of [[none, null], [new Set(['g']), null], [new Set(['s']), null], [none, 'g'], [new Set(['g/synth']), 'g']] as const) {
-            expect(playedNode(selected, kindOf, viewed)).toBe('g/keys');
-        }
-        setKeysInside(['g/keys', 'h/keys']);
-        expect(playedNode(none, kindOf)).toBe('g/keys');
-        expect(playedNode(new Set(['h']), kindOf)).toBe('h/keys');
-        expect(playedNode(none, kindOf, 'g')).toBe('g/keys');
-        // The one at the top is meant where no group with one is chosen or on view.
-        setKeysModes(new Map([['keys', 2]]));
-        expect(playedNode(none, kindOf)).toBe('keys');
-        expect(playedNode(none, kindOf, 'g')).toBe('g/keys');
-        expect(playedNode(new Set(['h']), kindOf)).toBe('h/keys');
-        setKeysModes(new Map());
-        setKeysInside([]);
-    });
-
-    it('E still opens the group chosen and Q still leaves the one on view; the letters of the piano say where their notes are', () => {
-        const kindOf = (id: string) => (id === 'g/keys' ? 'keys.in' : id === 'g' ? 'group.1' : undefined);
+    it('only the rows chosen sound, and the letters of the others are shortcuts', () => {
         const sent: string[] = [];
-        let selected = new Set(['g']);
-        let viewed: string | null = null;
-        const listeners = new Set<() => void>();
-        off = installCoreKeys(fakeSession(sent), () => 'g/keys', (listener) => (listeners.add(listener), () => listeners.delete(listener)), undefined, undefined, () => doorsNow(selected, kindOf, viewed));
-        const letters = () => [60, 64].map((key) => labelForKey(key, 0, useCoreKeys.getState().doors));
-        expect(press('KeyE', 'keydown', { key: 'e' }).defaultPrevented).toBe(false);
-        expect(letters()).toEqual(['Q', '/']);
-        press('KeyQ', 'keydown', { key: 'q' });
-        expect(sent).toEqual(['note g/keys on 60 0.8']);
-        // Inside: a note held on the way in goes on.
-        selected = new Set();
-        viewed = 'g';
-        for (const listener of listeners) listener();
-        expect(letters()).toEqual([',', 'E']);
-        press('KeyE', 'keydown', { key: 'e' });
-        // Q is the way out now, but this one began as a note: held on, it does not leave the group.
-        expect(press('KeyQ', 'keydown', { key: 'q', repeat: true }).defaultPrevented).toBe(true);
-        press('KeyQ', 'keyup', { key: 'q' });
-        expect(press('KeyQ', 'keydown', { key: 'q' }).defaultPrevented).toBe(false);
-        expect(sent.slice(1)).toEqual(['note g/keys on 64 0.8', 'note g/keys off 60']);
-        // The keyboard itself chosen: every letter is a note.
-        selected = new Set(['g/keys']);
-        for (const listener of listeners) listener();
-        expect(letters()).toEqual(['Q', 'E']);
-        expect(press('KeyQ', 'keydown', { key: 'q' }).defaultPrevented).toBe(true);
-    });
-
-    it('a key held while another keyboard takes over is let go, and its repeats are still not the canvas\'s', () => {
-        const sent: string[] = [];
-        let chosen = 'keys';
-        let doors: KeyCombo[] = [];
-        const listeners = new Set<() => void>();
-        off = installCoreKeys(fakeSession(sent), () => chosen, (listener) => (listeners.add(listener), () => listeners.delete(listener)), undefined, undefined, () => doors);
-        press('KeyQ', 'keydown', { key: 'q' });
-        chosen = 'g/keys';
-        doors = [{ key: 'q' }];
-        for (const listener of listeners) listener();
-        expect(press('KeyQ', 'keydown', { key: 'q', repeat: true }).defaultPrevented).toBe(true);
-        press('KeyQ', 'keyup', { key: 'q' });
-        expect(sent).toEqual(['note keys on 60 0.8', 'note keys off 60']);
-        expect(press('KeyQ', 'keydown', { key: 'q' }).defaultPrevented).toBe(false);
-    });
-
-    it('the piano\'s letters follow a way in or out that is bound anew; one with Shift leaves the letter a note', () => {
-        const kindOf = (id: string) => (id === 'g' ? 'group.1' : undefined);
-        off = installCoreKeys(fakeSession([]), () => 'g/keys', () => () => undefined, undefined, undefined, () => doorsNow(new Set(['g']), kindOf, null));
-        const letters = () => [48, 64].map((key) => labelForKey(key, 0, useCoreKeys.getState().doors));
-        try {
-            expect(letters()).toEqual(['Z', '/']);
-            useKeybindingsStore.getState().setBinding('canvas.enterNode', { key: 'z' });
-            expect(letters()).toEqual([undefined, 'E']);
-            useKeybindingsStore.getState().setBinding('canvas.enterNode', { key: 'z', shift: true });
-            expect(letters()).toEqual(['Z', 'E']);
-        } finally {
-            useKeybindingsStore.getState().resetBinding('canvas.enterNode');
-        }
-    });
-
-    it('Play on a face wins over the choice, and Esc stops it', () => {
-        const kinds = new Map([['a', 'keys.in'], ['b', 'midi.in'], ['c', 'audio.poly']]);
-        const kindOf = (id: string) => kinds.get(id);
-        expect(playedNode(new Set(['a']), kindOf)).toBe('a');
-        expect(playedNode(new Set(['c']), kindOf)).toBeNull();
-        expect(playedNode(new Set(['a', 'c']), kindOf)).toBeNull();
-        togglePlaying('b');
-        expect(playedNode(new Set(['a']), kindOf)).toBe('b');
-
-        const sent: string[] = [];
-        off = installCoreKeys(fakeSession(sent), () => playedNode(new Set(), kindOf), () => () => undefined);
-        press('KeyC');
-        press('Escape');
-        expect(useCoreKeys.getState().playing).toBeNull();
-        expect(sent).toEqual(['note b on 52 0.8', 'note b off 52']);
+        play(sent, { a: 2 }, 2);
+        setKeysRows(new Map([['a', '13']]));
+        expect([press('KeyQ'), press('KeyA'), press('KeyZ')].map((event) => event.defaultPrevented)).toEqual([true, false, true]);
+        expect(sent).toEqual(['note a on 72 0.8 row=1', 'note a on 48 0.8 row=3']);
     });
 
     it('plays the keyboard of a number from anywhere: 2 to 9 choose, 1 and Esc let go, Shift and a number change at once', () => {
-        const kinds = new Map([['bass', 'keys.in'], ['lead', 'keys.in'], ['picked', 'keys.in'], ['syn', 'audio.poly']]);
-        const kindOf = (id: string) => kinds.get(id);
         const sent: string[] = [];
         // The app's `mode.<n>` binding, which a number reaches when no node is played.
         const appMode = (event: KeyboardEvent) => {
@@ -337,13 +184,9 @@ describe('the keys of the computer', () => {
             if (n && !event.defaultPrevented) useAudioStore.getState().setCurrentMode(Number(n[1]));
         };
         window.addEventListener('keydown', appMode);
-        let selected = new Set<string>();
-        off = installCoreKeys(fakeSession(sent), () => playedNode(selected, kindOf), () => () => undefined, undefined, undefined, () => doorsNow(selected, kindOf, null));
+        off = installCoreKeys(fakeSession(sent));
         setKeysModes(new Map([['bass', 2], ['lead', 3], ['picked', 4]]));
         try {
-            // Mode 1 and nothing chosen: the number of a keyboard is the way to it, and says so on no key.
-            expect(labelForKey(61, 0, useCoreKeys.getState().doors)).toBe('L');
-            expect(labelForKey(66, 0, useCoreKeys.getState().doors)).toBe('5');
             press('Digit2', 'keydown', { key: '2' });
             expect(useAudioStore.getState().currentMode).toBe(2);
             expect(sent).toEqual([]);
@@ -361,25 +204,12 @@ describe('the keys of the computer', () => {
             press('KeyX', 'keyup');
             press('KeyC');
             press('KeyC', 'keyup');
-            // A choice does not take the keys from a mode.
-            selected = new Set(['picked']);
-            expect(playedNode(selected, kindOf)).toBe('lead');
-            // 1 is mode 1 again: the chosen keys.in plays.
+            // 1 is mode 1 again: nothing plays.
             press('Digit1');
             expect(useAudioStore.getState().currentMode).toBe(1);
-            expect(playedNode(selected, kindOf)).toBe('picked');
-            // A number no keyboard holds plays nothing, and the help says so.
-            selected = new Set();
-            setKeysMode(7);
-            expect(useAudioStore.getState().isModeUnassigned).toBe(true);
-            expect(press('KeyZ').defaultPrevented).toBe(false);
-            // Esc there is mode 1 again too.
-            expect(press('Escape').defaultPrevented).toBe(true);
-            expect(useAudioStore.getState().currentMode).toBe(1);
-            expect(useAudioStore.getState().isModeUnassigned).toBe(false);
+            expect(modeNode()).toBeNull();
             // Esc in a mode lets go.
             setKeysMode(2);
-            expect(useAudioStore.getState().isModeUnassigned).toBe(false);
             press('Escape');
             expect(useAudioStore.getState().currentMode).toBe(1);
             expect(sent).toEqual([
@@ -405,12 +235,9 @@ describe('the keys of the computer', () => {
     });
 
     it('a keys.in with a row wired is played as rows, each note with its row; the numbers are modes and Space the pedal', () => {
-        const kinds = new Map([['split', 'keys.in'], ['plain', 'keys.in']]);
-        const kindOf = (id: string) => kinds.get(id);
         const sent: string[] = [];
-        off = installCoreKeys(fakeSession(sent), () => playedNode(new Set(), kindOf), () => () => undefined, () => 0.8, (node) => node === 'split');
-        setKeysModes(new Map([['split', 2], ['plain', 3]]));
-        setKeysMode(2);
+        play(sent, { split: 2, plain: 3 }, 2);
+        setKeysRows(new Map([['split', '123']]));
         press('KeyQ');
         press('KeyA');
         press('KeyZ');
@@ -449,9 +276,8 @@ describe('the keys of the computer', () => {
 
     it('a key two rows hold is pressed on each and let go on each: the other row keeps it', () => {
         const sent: string[] = [];
-        off = installCoreKeys(fakeSession(sent), () => 'split', () => () => undefined, () => 0.8, () => true);
-        setKeysModes(new Map([['split', 2]]));
-        setKeysMode(2);
+        play(sent, { split: 2 }, 2);
+        setKeysRows(new Map([['split', '123']]));
         // Q is 72 on row 1; an octave up, A is 72 on row 2.
         press('KeyQ');
         press('Equal');
@@ -464,33 +290,11 @@ describe('the keys of the computer', () => {
         expect(sent).toEqual(['note split on 72 0.8 row=1', 'note split on 72 0.8 row=2', 'note split off 72 row=2', 'note split off 72 row=1']);
     });
 
-    it('in mode 1 Space is not the pedal: the transport keeps it', () => {
-        const sent: string[] = [];
-        off = installCoreKeys(fakeSession(sent), () => 'keys', () => () => undefined);
-        expect(press('Space').defaultPrevented).toBe(false);
-        expect(sent).toEqual([]);
-    });
-
     it('a mode two keyboards share follows the first of them when their order changes', () => {
         setKeysModes(new Map([['a', 2], ['i', 2]]));
         setKeysMode(2);
         expect(modeNode()).toBe('a');
         setKeysModes(new Map([['i', 2], ['a', 2]]));
         expect(modeNode()).toBe('i');
-    });
-
-    it('a number takes over from Play', () => {
-        const kinds = new Map([['bass', 'keys.in'], ['m', 'midi.in']]);
-        const kindOf = (id: string) => kinds.get(id);
-        const sent: string[] = [];
-        off = installCoreKeys(fakeSession(sent), () => playedNode(new Set(), kindOf), () => () => undefined);
-        setKeysModes(new Map([['bass', 2]]));
-        togglePlaying('m');
-        press('KeyZ');
-        press('Digit2', 'keydown', { shiftKey: true });
-        expect(useCoreKeys.getState().playing).toBeNull();
-        press('KeyZ', 'keyup');
-        press('KeyZ');
-        expect(sent).toEqual(['note m on 48 0.8', 'note m off 48', 'note bass on 48 0.8']);
     });
 });

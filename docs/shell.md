@@ -6,7 +6,7 @@ way. The rules, in the order they win:
 1. **The canvas is always there.** Nothing replaces it. The timeline is an add-on docked below
    it; the canvas runs on behind the dock and slides up to stay in view.
 2. **A bare start.** A new project is a keyboard, a synth and a speaker, an empty timeline, and
-   nothing to answer first. The first key pressed is a note.
+   nothing to answer first. `2` switches its keyboard on, and the letters are notes.
 3. **Show, then say.** A thing teaches by moving. Words and shortcuts live in one place, the
    hover hint and the Explain mode (`src/hints.ts`), never on the chrome.
 4. **What is fine says nothing.** Status shows only when something is wrong, or when there is
@@ -17,9 +17,11 @@ way. The rules, in the order they win:
 ## The first patch
 
 `core/examples/start.oj`, opened by the page (`FIRST_EXAMPLE` in `src/core/web/webCore.ts`) and
-by the desktop app (`src-tauri/src/core_engine/mod.rs`) alike, as "Untitled". The keys of
-the computer play its `keys.in` whichever card is chosen, and of several the one played last
-(`playedNode`, `src/core/coreKeys.ts`). A browser starts sound on a person's first touch, and that key is one.
+by the desktop app (`src-tauri/src/core_engine/mod.rs`) alike, as "Untitled". The letters of
+the computer are shortcuts. They are notes only while a Keyboard card (`keys.in`) is switched on, by
+its number (`2` to `9`) or a press on that number on the card, and only in the rows chosen on it;
+`Esc` or `1` switches it off (`src/core/coreKeys.ts`). A browser starts sound on a person's first
+touch, and that number is one.
 
 ## A card at rest
 
@@ -95,8 +97,8 @@ right-click menu. Clips and notes have the same ring, with tools of their own
 
 - **On a card, the right button opens a ring around the hand.** Hold and flick: the tool that
   lies that way is done as the button comes up. Press and let go: the ring stays, and any press
-  in a tool's direction does it. It lies on the canvas then and goes where that goes, and the
-  computer's keys keep playing.
+  in a tool's direction does it. It lies on the canvas then and goes where that goes, and a
+  keyboard that is on keeps playing.
 - **A way never changes.** Up asks about the card, right makes another, down removes it, left
   pulls its cables out. What only some cards have lies between those: its inside or a plugin's
   window up and to the right, grouping up and to the left, learning a control down and to the

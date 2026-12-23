@@ -1,6 +1,7 @@
 import type { Locator, Page } from '@playwright/test';
 import { expect, test } from './helpers/coreTest';
 import { activateCore, bootCore, loudness, needsPageCore } from './journeys/coreSupport';
+import { keyboardOn } from './helpers/keyboardOn';
 
 /**
  * Sounds let go over the timeline: each has its track there and its card on the
@@ -145,6 +146,7 @@ test('an instrument taken off the canvas leaves the song with its track, and the
         await page.keyboard.press('Enter');
         await expect(page.locator('.arrangement-lane').nth(lane).locator('.arrangement-clip')).toHaveCount(1);
     };
+    await keyboardOn(page);
     await keep(0);
     const bass = page.locator('[data-canvas-node-root]').filter({ hasText: 'Bass' });
     await add('bass');
@@ -186,6 +188,7 @@ test('a phrase undone with its instrument and brought back is played by it again
     await page.keyboard.press('Enter');
     const bass = page.locator('[data-canvas-node-root]').filter({ hasText: 'Bass' });
     await expect(bass).toBeVisible();
+    await keyboardOn(page);
     await page.keyboard.press('KeyZ', { delay: 150 });
     await page.keyboard.press('Enter');
     const clips = page.locator('.arrangement-clip');
