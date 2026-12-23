@@ -400,6 +400,7 @@ fn side(both: &[f32], side: usize) -> Vec<f32> {
 }
 
 /// Decibels from one level to another.
+#[allow(clippy::disallowed_methods)] // To measure with, not to make sound.
 fn decibels(from: f32, to: f32) -> f32 {
     20.0 * (to / from).log10()
 }
