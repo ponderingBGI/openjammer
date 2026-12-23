@@ -414,8 +414,57 @@ describe('WebHub', () => {
     });
 
     it('reads a snapshot as text the engine loads', () => {
-        const table = engine({ patch: 'is node osc audio.saw\nis set osc.level 0.4\nok', layout: 'at node osc place x=1 y=2\nok', song: 'at node t track\nok' });
-        expect(snapshotOf(table)).toEqual({ patch: 'node osc audio.saw\nset osc.level 0.4\n', layout: 'node osc place x=1 y=2\n', song: 'node t track\n' });
+        const table = engine({ patch: 'is node osc audio.saw\nis set osc.level 0.4\nok', layout: 'at node osc place x=1 y=2\nok', song: 'at node t track\nok', own: 'own group.1\nown group.1 node a audio.saw\nok' });
+        expect(snapshotOf(table)).toEqual({
+            patch: 'node osc audio.saw\nset osc.level 0.4\n',
+            layout: 'node osc place x=1 y=2\n',
+            song: 'node t track\n',
+            own: 'group.1\ngroup.1 node a audio.saw\n',
+        });
+    });
+
+    it('tells every client what a group did, in order, keeps what is to be kept, and answers with the undo', () => {
+        const kept: Stamped[] = [];
+        let before = 0;
+        const said = [
+            'own group.1',
+            'own group.1 node osc audio.saw',
+            'kinds changed group.1',
+            'undo del g',
+            'undo layout del g',
+            'op del osc',
+            'stamped 1@p del osc',
+            'layout node g place x=1 y=2',
+            'layout stamped 2@p node g place x=1 y=2',
+            'ok',
+        ].join('\n');
+        const table = engine({ group: said, inside: 'undo inside group.1 node osc audio.saw\ninside group.1 del osc\nown group.1 del osc\nok' });
+        const hub = new WebHub(table, 'w', () => SOUND, { keep: (s) => kept.push(s), before: () => before++ });
+        const a = client(hub);
+        const b = client(hub);
+        a.say('group group.1 g osc');
+        const told = ['kinds changed group.1', 'op del osc', 'layout node g place x=1 y=2'];
+        expect(b.heard.slice(1)).toEqual(told);
+        expect(a.heard.slice(1)).toEqual([...told, 'undo del g', 'undo layout del g', 'ok']);
+        expect(kept).toEqual([{ patch: ['1@p del osc'], layout: ['2@p node g place x=1 y=2'], own: ['group.1', 'group.1 node osc audio.saw'] }]);
+        expect(before).toBe(0);
+        // Taking something away inside is a step the versions keep the project from before.
+        a.say('inside group.1 del osc');
+        expect(before).toBe(1);
+        expect(b.heard.slice(4)).toEqual(['inside group.1 del osc']);
+        expect(kept[1]).toEqual({ patch: [], layout: [], own: ['group.1 del osc'] });
+    });
+
+    it('asks for the sounds inside a group when a node of it comes back', () => {
+        const lacking: string[][] = [];
+        const hash = 'a'.repeat(64);
+        const table = engine({ node: 'undo del g\nok', own: `own group.1\nown group.1 node s audio.sample sample=blob:${hash}\nok`, missing: `missing blob:${hash} g/s.sample\nok` });
+        const hub = new WebHub(table, 'w', () => SOUND, { lacking: (hashes) => lacking.push(hashes) });
+        const a = client(hub);
+        a.say('node osc audio.saw');
+        expect(lacking).toEqual([]);
+        a.say('node g group.1');
+        expect(lacking).toEqual([[hash]]);
     });
 
     it('answers blob requests aside, in order with what the client says after them', async () => {

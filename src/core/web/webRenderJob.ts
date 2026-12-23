@@ -17,6 +17,8 @@ import { WebEngine, reasons, type WebKind } from './webEngine';
 /** What a render is made of. */
 export interface RenderJob {
     kinds: WebKind[];
+    /** The project's own kinds (its groups), as `own` lines without the word; none for a project without. */
+    own?: string;
     /** The patch as the engine that plays holds it (`snapshotOf`). */
     patch: string;
     song: string;
@@ -59,6 +61,8 @@ export function runRender(engine: WebEngine, job: RenderJob, post: (news: Render
     const fail = (why: string) => post({ type: 'failed', why, notes });
     // A kind the page cannot run is silent here as it is when the page plays.
     notes.push(...engine.loadKinds(job.kinds));
+    // The groups before the nodes of them. One that cannot be taken is said by the patch, which needs it.
+    if (job.own?.trim()) engine.say(`own load\n${job.own}`);
     const loaded = engine.say(`load\n${job.patch}`);
     if (!loaded.endsWith('ok')) return fail(`the patch did not load: ${reasons(loaded).join('; ')}`);
     if (job.song.trim()) {
