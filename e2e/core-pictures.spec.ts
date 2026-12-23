@@ -112,7 +112,8 @@ test('a photo dropped on the canvas is there, and goes behind a picture on a Scr
 test('a sound put into the size of a circle makes it pulse, and notes put into its colour give each chord one', async ({ page }) => {
     await open(page);
     const made = await edit(page, ['node dot picture.shape size=0.2 width=160 height=90', 'node screen picture.out', 'wire dot.picture -> screen.picture']);
-    expect(made.ok, made.text).toBe(true);
+    // The assistant is told of a Screen that stays empty: this one is none, though its picture is still being made.
+    expect(made).toMatchObject({ ok: true, text: 'Done.' });
     const cards = page.locator('[data-canvas-node-root]');
     const before = await cards.count();
     /** How much of the Screen the shape fills. */

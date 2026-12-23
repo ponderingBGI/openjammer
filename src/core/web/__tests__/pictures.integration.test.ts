@@ -192,6 +192,17 @@ describe.skipIf(skip)('the pictures of a page', () => {
         }
     });
 
+    it('answer a question that comes before the patch once it is there', async () => {
+        const bundle = await loadBundle('', 'wobble', files);
+        const said: PageHears[] = [];
+        const pictures = new PictureEngine(bundle.engine, bundle.kinds, { sound: () => {}, page: (message) => said.push(message), photo });
+        pictures.ask({ type: 'ask', id: 7, line: 'pixels art.picture 8' });
+        expect(said).toEqual([]);
+        pictures.hear({ patch: 'node art picture.plasma\n', own: '', rate: RATE });
+        // Not made yet, which is no reason to say that it cannot be shown.
+        expect(said).toEqual([{ type: 'answer', id: 7, text: 'pixels art.picture 0x0\nok' }]);
+    });
+
     it('follow a number made with the sound, and give one back to it', async () => {
         const patch = [
             'node lfo ctl.lfo rate=2',
