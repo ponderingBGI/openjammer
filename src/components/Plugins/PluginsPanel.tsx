@@ -11,6 +11,7 @@ import { useCoreRuntime } from '../../core/coreRuntime';
 import { scanPlugins, useCorePlugins } from '../../core/corePlugins';
 import { useCanvasStore } from '../../store/canvasStore';
 import { coreBrowserItems } from './coreBrowser';
+import { useAddons } from '../../core/addons';
 import { KIND_DRAG_TYPE } from '../../core/nodeKeys';
 
 /** The input a single chosen sound wire leads to: where Insert puts a plugin. */
@@ -132,7 +133,10 @@ export function PluginsPanel({ initiallyOpen = false, context = 'browse' }: { in
     useEffect(() => { if (open) void scan(); }, [open, scan]);
     useEffect(() => { if (open) queueMicrotask(() => searchRef.current?.focus()); }, [open]);
 
-    const items = useMemo(() => coreBrowserItems(coreKinds, browserContext), [browserContext, coreKinds]);
+    const addons = useAddons((state) => state.addons);
+    const searching = query.trim() !== '';
+    // `addons`: what is on changed.
+    const items = useMemo(() => addons && coreBrowserItems(coreKinds, browserContext).filter((item) => !item.off || searching), [addons, browserContext, coreKinds, searching]);
     const isScanning = coreScan.running;
     const shownQuarantine: QuarantineEntry[] = (coreScan.result?.leftOut ?? []).map((entry) => ({ path: entry.file, reason: entry.why, crash_count: 1, benched: true }));
     const pluginCount = items.filter((item) => item.source === 'installed').length;
@@ -226,7 +230,7 @@ export function PluginsPanel({ initiallyOpen = false, context = 'browse' }: { in
                                         if (event.dataTransfer.dropEffect !== 'none') close();
                                     } : undefined}
                                     title={item.coreKind ? `${action} ${item.name}, or drag it onto the canvas` : undefined}
-                                    className={`plugin-browser__row${item.benched ? ' is-benched' : ''}`}
+                                    className={`plugin-browser__row${item.benched ? ' is-benched' : ''}${item.off ? ' is-off' : ''}`}
                                     role="option"
                                     aria-selected={index === focused}
                                     aria-label={[item.name, item.vendor, item.format, item.benched ? 'benched' : ''].filter(Boolean).join(', ')}

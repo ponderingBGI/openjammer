@@ -15,6 +15,8 @@ export interface BrowserItem {
     families?: readonly PluginFamily[];
     /** On the core: the kind this item adds (`audio.filter`, `clap.<id>`). */
     coreKind?: string;
+    /** Its add-on is not on, so it is found by searching only. */
+    off?: boolean;
     /** On the core: what the kind takes and gives, for the row's detail. */
     detail?: string;
 }
