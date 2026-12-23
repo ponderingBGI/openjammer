@@ -1073,11 +1073,12 @@ pub extern "C" fn oj_failed(why: u32) {
     SESSION.with_borrow_mut(|session| session.stage.failed(why));
 }
 
-/// Where the samples of the last block of sound are: for each frame one
-/// `f32` per channel. [`oj_heard_len`] says how many there are.
+/// Where the samples of the last block of sound are, as the speakers take
+/// them ([`Stage::card`]): for each frame one `f32` per channel.
+/// [`oj_heard_len`] says how many there are.
 #[no_mangle]
 pub extern "C" fn oj_heard() -> *const f32 {
-    SESSION.with_borrow(|session| session.stage.heard().as_ptr())
+    SESSION.with_borrow_mut(|session| session.stage.card().as_ptr())
 }
 
 /// How many samples the last block of sound has, all channels together.

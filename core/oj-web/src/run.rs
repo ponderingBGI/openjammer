@@ -198,6 +198,8 @@ pub struct Stage {
     stale: bool,
     /// Samples of the last audio block: for each frame one per channel.
     heard: Vec<f32>,
+    /// The same as it reaches the speakers, see [`Stage::card`].
+    card: Vec<f32>,
     /// The fader and the meter of each `audio.out` node.
     outlets: BTreeMap<String, oj_core::level::Outlet>,
     /// Lines for the page, in the words of a service: `print` and `failed`.
@@ -1269,6 +1271,15 @@ impl Stage {
     /// The samples of the last block of sound: for each frame one per channel.
     pub fn heard(&self) -> &[f32] {
         &self.heard
+    }
+
+    /// [`Stage::heard`] as the speakers take it: held to full scale by the
+    /// soft ceiling of `oj serve`. A render writes what was heard.
+    pub fn card(&mut self) -> &[f32] {
+        self.card.clear();
+        self.card
+            .extend(self.heard.iter().map(|s| oj_core::level::clip(*s)));
+        &self.card
     }
 
     /// What happened since this was last asked, in the words of a service:
