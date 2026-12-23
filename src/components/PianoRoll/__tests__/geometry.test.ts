@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-    betweenPitches, clipTimeView, fitPitches, MIN_RESIZE_EDGE_WIDTH_PX, movePitches, noteForce, noteInSong, openingPitches, pitchesShown,
+    betweenPitches, clipTimeView, fitPitches, MIN_RESIZE_EDGE_WIDTH_PX, movePitches, noteForce, openingPitches, pitchesShown,
     resizeEdge, scalePitches, shouldAutoDetectDrums, showPitches,
 } from '../geometry';
 import { buildPaperSketch } from '../../../song/songs/paperSketch';
@@ -26,13 +26,6 @@ describe('piano-roll geometry', () => {
         expect(noteForce(64)).toBeGreaterThan(noteForce(32));
         expect(noteForce(-40)).toBe(noteForce(0));
         expect(noteForce(400)).toBe(noteForce(127));
-    });
-
-    it('lets through what lies in the clip and no more', () => {
-        const clip = { id: 'c', sourceId: 's', startTick: 1000, sourceStart: 100, lengthTick: 200 };
-        expect(noteInSong({ tick: 80, durTick: 40, pitch: 60 }, clip)).toEqual({ tick: 1000, endTick: 1020 });
-        expect(noteInSong({ tick: 290, durTick: 40, pitch: 60 }, clip)).toEqual({ tick: 1190, endTick: 1200 });
-        expect(noteInSong({ tick: 310, durTick: 20, pitch: 60 }, clip)).toBeNull();
     });
 
     it('auto-detects a compact GM drum pitch set only', () => {

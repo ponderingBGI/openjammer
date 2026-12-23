@@ -17,6 +17,21 @@ type Core = { __ojCore: { session: { patch: { nodes: Map<string, unknown> }; edi
 const card = (page: Page, id: string) => page.locator(`[data-canvas-node-root="${id}"]`);
 const drum = (page: Page, name: string) => card(page, 'kit').locator(`[data-drum="${name}"]`);
 const lit = (page: Page, name: string) => drum(page, name).evaluate((group) => Number(getComputedStyle(group).getPropertyValue('--lit')));
+/** How bright a drum gets while something is done: its light is gone again in a moment. */
+async function brightest(page: Page, name: string, act: () => Promise<void>): Promise<number> {
+    const seen = await drum(page, name).evaluateHandle((group) => {
+        const light = { most: 0 };
+        const look = () => {
+            light.most = Math.max(light.most, Number(getComputedStyle(group).getPropertyValue('--lit')));
+            requestAnimationFrame(look);
+        };
+        look();
+        return light;
+    });
+    await act();
+    await expect.poll(() => seen.evaluate(({ most }) => most)).toBeGreaterThan(0);
+    return seen.evaluate(({ most }) => most);
+}
 
 async function withKit(page: Page, ...lines: string[]): Promise<void> {
     await page.goto('/');
@@ -39,14 +54,12 @@ test('a drum that is hit sounds, with no keyboard wired to it, and the card stay
     const before = (await card(page, 'kit').boundingBox())!;
     const [x, y] = await middle(page, 'Crash');
     await page.mouse.move(x, y);
-    await page.mouse.down();
-    expect(await lit(page, 'Crash')).toBeGreaterThan(0.3);
+    expect(await brightest(page, 'Crash', () => page.mouse.down())).toBeGreaterThan(0.3);
     expect(await lit(page, 'Kick')).toBe(0);
     await expect.poll(() => loudness(page)).toBeGreaterThan(0.005);
     // The hand slides on over the kit and strikes what it comes to.
     const [kx, ky] = await middle(page, 'Kick');
-    await page.mouse.move(kx, ky);
-    expect(await lit(page, 'Kick')).toBeGreaterThan(0.3);
+    expect(await brightest(page, 'Kick', () => page.mouse.move(kx, ky))).toBeGreaterThan(0.3);
     await page.mouse.up();
     expect(await card(page, 'kit').boundingBox()).toEqual(before);
     // It comes to rest by itself.

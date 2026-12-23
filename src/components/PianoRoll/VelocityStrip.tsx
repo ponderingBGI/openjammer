@@ -7,6 +7,8 @@ import { useEditingContextStore } from '../../store/editingContextStore';
 import { dragEdit } from './dragEdit';
 
 interface StripNote {
+    /** This time it is heard: a note of a loop has a stem each time. */
+    key: string;
     id: string;
     left: number;
     velocity: number;
@@ -63,7 +65,7 @@ export function VelocityStrip({ notes, selected, height }: { notes: readonly Str
 
     return (
         <div ref={ref} className="piano-roll__velocity" style={{ height }} aria-hidden="true" onPointerDown={paint}>
-            {notes.map((note) => <i key={note.id} data-velocity-of={note.id} className={selected.has(note.id) ? 'is-selected' : undefined} style={{ left: note.left, height: `${note.velocity / 127 * 100}%` }} onPointerDown={(event) => pull(event, note)} />)}
+            {notes.map((note) => <i key={note.key} data-velocity-of={note.id} className={selected.has(note.id) ? 'is-selected' : undefined} style={{ left: note.left, height: `${note.velocity / 127 * 100}%` }} onPointerDown={(event) => pull(event, note)} />)}
         </div>
     );
 }

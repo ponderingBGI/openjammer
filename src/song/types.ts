@@ -67,6 +67,10 @@ export interface ArrangementClip {
     lengthTick: number;
     /** Ticks for MIDI, frames for audio. Absent means zero. */
     sourceStart?: number;
+    /** A loop: this many ticks from `sourceStart`, played again and again for its length (`rounds.ts`). */
+    round?: number;
+    /** How many ticks into the first round it begins. */
+    into?: number;
     domain?: 'beats' | 'samples';
     opaque?: boolean;
     layerIndex?: number;
