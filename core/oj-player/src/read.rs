@@ -52,7 +52,8 @@ impl Kernel {
                     false => sine / (core::f64::consts::PI * x),
                 };
                 let turned = if crossing % 2 == 1 { -sinc } else { sinc };
-                let inside = libm::sqrt((1.0 - (x / SIDE as f64).powi(2)).max(0.0));
+                let inside = x / SIDE as f64;
+                let inside = libm::sqrt((1.0 - inside * inside).max(0.0));
                 *value = (turned * bessel(SHAPE * inside) / whole) as f32;
             }
         }

@@ -168,8 +168,8 @@ fn the_first_downbeat_falls_on_the_bar() {
 
 #[test]
 fn it_follows_for_ten_minutes_without_drifting() {
-    // At 123.45 BPM, following 128, through a glide.
-    let mut rig = Rig::new(128.0, "keylock=0 repeat=0");
+    // At 123.45 BPM, following 126.3, which no 32 bits hold exactly.
+    let mut rig = Rig::new(126.3, "keylock=0");
     let frames = RATE as usize * 60 * 11;
     // One frame a beat stands out.
     let long = 60.0 * RATE as f64 / 123.45;
@@ -188,8 +188,8 @@ fn it_follows_for_ten_minutes_without_drifting() {
     rig.fire("press", 1.0);
     rig.seconds(600.0);
     let mut worst = 0.0f64;
-    let beat = 60.0 * RATE as f64 / 128.0;
-    for n in 1..1270 {
+    let beat = 60.0 * RATE as f64 / 126.3;
+    for n in 1..1255 {
         let ideal = n as f64 * beat;
         let near = ideal as usize - 60..ideal as usize + 60;
         let (mut sum, mut mass) = (0.0, 0.0);
@@ -338,7 +338,7 @@ fn it_starts_before_it_is_read_and_waits_for_its_beats_to_follow() {
     for following in [false, true] {
         let mut rig = Rig::new(120.0, "start=1");
         rig.run(128);
-        assert_eq!(rig.players().wanted(), [SONG]);
+        assert_eq!(rig.players().wanted(), [SONG].into());
         rig.players().begin(SONG, head);
         assert!(rig.players().wanted().is_empty());
         if following {
@@ -379,7 +379,7 @@ fn a_song_that_cannot_be_played_is_asked_for_once() {
     assert!(rig.players().forget().is_empty());
     rig.name(Some(SONG));
     rig.run(128);
-    assert_eq!(rig.players().wanted(), [SONG]);
+    assert_eq!(rig.players().wanted(), [SONG].into());
 }
 
 #[test]

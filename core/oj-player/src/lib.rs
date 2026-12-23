@@ -3,10 +3,10 @@
 //!
 //! [`Players`] holds the players of a patch by node, so that they play on
 //! across an edit, and the songs they play, each once however many play it.
-//! It reads no file and starts no thread: a host asks what is wanted
-//! ([`Players::wanted`]), reads it off the audio thread (`oj-sound`) and
-//! gives it part by part ([`Players::begin`], [`Players::part`],
-//! [`Players::end`]), so that a song can start before it is read to its end.
+//! It starts no thread: a host asks what is wanted ([`Players::wanted`]),
+//! reads it off the audio thread ([`Reading`]) and gives it part by part
+//! ([`Players::begin`], [`Players::part`], [`Players::end`]), so that a song
+//! can start before it is read to its end.
 //!
 //! A player follows the transport by its beats, not by its tempo alone:
 //! where the song should be is worked out anew from the transport's beat in
@@ -17,15 +17,19 @@
 #![warn(missing_docs)]
 
 mod deck;
+mod find;
 mod read;
+mod reading;
 mod song;
 
+pub use find::{Finder, Found};
+pub use reading::{find, Reading};
 pub use song::{Grid, Head, Key, Song, PART};
 
 use deck::{Act, Deck, Turn};
 use oj_core::{Event, Io, Step, EVENTS_PER_BLOCK};
 use read::Kernel;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// The kind's manifest.
 pub const KIND: &str = include_str!("../kind.oj");
@@ -130,13 +134,16 @@ impl Players {
         std::mem::take(&mut self.news)
     }
 
-    /// The songs players name that are not here.
-    pub fn wanted(&self) -> Vec<Key> {
-        let mut wanted: Vec<Key> = self.decks.values().filter_map(Deck::names).collect();
-        wanted.sort_unstable();
-        wanted.dedup();
-        wanted.retain(|key| !self.songs.contains_key(key) && !self.failed.contains(key));
-        wanted
+    /// The songs players name that are not here, nor failed.
+    pub fn wanted(&self) -> BTreeSet<Key> {
+        let named = self.decks.values().filter_map(Deck::names);
+        let lacks = |key: &Key| !self.songs.contains_key(key) && !self.failed.contains(key);
+        named.filter(lacks).collect()
+    }
+
+    /// Whether a player names this song, or still plays it.
+    pub fn holds(&self, key: &Key) -> bool {
+        self.decks.values().any(|deck| deck.holds(key))
     }
 
     /// A song wanted begins to come.
