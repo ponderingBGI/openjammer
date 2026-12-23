@@ -1304,19 +1304,22 @@ fn a_tap_keeps_what_a_stream_carried_though_its_buffer_is_used_again() {
 
 #[test]
 fn a_steady_wave_stands_still_in_its_tap_and_is_the_same_run_step_by_step() {
-    struct Sine(usize);
-    impl Runner for Sine {
+    struct Round(usize);
+    impl Runner for Round {
         fn run(&mut self, step: &Step, io: &mut Io<'_>) {
             if let Some(&slot) = step.outs.first() {
                 for s in io.stream_out(slot) {
-                    *s = (self.0 as f32 * core::f32::consts::TAU / 256.0).sin() * 0.8;
+                    // Two parabolas, one up and one down: round like a sine.
+                    let x = (self.0 % 256) as f32 / 128.0;
+                    let x = if x > 1.0 { x - 2.0 } else { x };
+                    *s = 4.0 * x * (1.0 - x.abs()) * 0.8;
                     self.0 += 1;
                 }
             }
         }
     }
     let program = || compile(&Patch::parse("node c const").unwrap(), &kinds()).unwrap();
-    let (mut whole, mut stepped) = (Sine(0), Sine(0));
+    let (mut whole, mut stepped) = (Round(0), Round(0));
     let mut a = Engine::new(program(), 48_000.0, 100);
     let mut b = Engine::new(program(), 48_000.0, 100);
     a.listen(0, 0, false).unwrap();
