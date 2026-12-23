@@ -83,9 +83,6 @@ interface AudioStore {
     // Mode Switching (key 1 = config mode, 2-9 = keyboard nodes)
     currentMode: number; // 1 = config, 2-9 = keyboard node modes
     setCurrentMode: (mode: number) => void;
-
-    // Tracks if current mode has no keyboard assigned (for warning display)
-    isModeUnassigned: boolean;
 }
 
 export const useAudioStore = create<AudioStore>((set) => ({
@@ -147,7 +144,5 @@ export const useAudioStore = create<AudioStore>((set) => ({
 
     // Mode Switching
     currentMode: 1, // Start in config mode
-    // Whether a node holds the number is the core's to say (`coreKeys.settleUnassigned`).
-    setCurrentMode: (mode) => set({ currentMode: mode, isModeUnassigned: mode >= 2 && mode <= 9 }),
-    isModeUnassigned: false,
+    setCurrentMode: (mode) => set({ currentMode: mode }),
 }));

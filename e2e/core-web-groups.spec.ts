@@ -5,6 +5,7 @@ import { expect, test } from './helpers/coreTest';
 import { newFromExample } from './helpers/newFromExample';
 import { openCard } from './helpers/openCard';
 import { touchPage } from './journeys/coreSupport';
+import { keyboardOn } from './helpers/keyboardOn';
 
 /**
  * Groups in a page with no engine on the computer (`?core=web`): two nodes
@@ -140,15 +141,16 @@ test('undoing the group from inside it brings its nodes back and the person out'
 test('the keys and the synth of a new project play on as a group, from outside and inside it, and the group is called Synth', async ({ page }, testInfo) => {
     await page.goto('/?core=web');
     await expect(node(page, 'synth')).toBeVisible({ timeout: 30_000 });
+    await keyboardOn(page);
     await groupTwo(page, 'keys', 'synth');
     await expect(header(page, 'group')).toContainText('Synth');
 
-    // The group stays chosen after grouping: a key is still a note.
+    // The keyboard that was on is on still: its number went into the group with it.
     await page.keyboard.down('KeyZ');
     await expect.poll(() => loudness(page), { timeout: 10_000 }).toBeGreaterThan(0.01);
 
-    // In with E, the note held all the way, and lit on the keys inside.
-    await page.keyboard.press('e');
+    // In by its window, as E is a note now: this one is held all the way, and lit on the keys inside.
+    await node(page, 'group').locator('.porthole').click();
     const c3 = node(page, 'group/keys').locator('[data-core-key="48"]');
     await expect(c3).toHaveAttribute('aria-pressed', 'true');
     expect(await loudness(page)).toBeGreaterThan(0.01);
@@ -157,25 +159,27 @@ test('the keys and the synth of a new project play on as a group, from outside a
     await expect(c3).toHaveAttribute('aria-pressed', 'false');
     await expect.poll(() => loudness(page), { timeout: 10_000 }).toBeLessThan(0.001);
 
-    // Out with Q, and with nothing chosen it plays as before.
+    // Switched off, Q is the way out again and E the way in, and neither is heard.
+    await page.keyboard.press('Escape');
     await page.keyboard.press('q');
     await expect(node(page, 'out')).toBeVisible();
+    await header(page, 'group').click();
+    await page.keyboard.press('e');
+    await expect(node(page, 'group/keys')).toBeVisible();
+    expect(await loudness(page)).toBeLessThan(0.001);
+    await page.keyboard.press('q');
+    await expect(node(page, 'out')).toBeVisible();
+
+    // A keyboard that comes beside the group takes the next number, and the one inside keeps its own.
+    const session = (line: string) => page.evaluate((said) => (window as unknown as { __ojCore: { session: { request(line: string): Promise<unknown> } } }).__ojCore.session.request(said), line);
+    await session('node other keys.in');
+    await session('layout node other place x=0 y=600 key=3');
+    await expect(node(page, 'other').locator('[data-core-keys-on]')).toHaveText('3');
+    await page.keyboard.press('2');
     await page.keyboard.down('KeyZ');
     await expect.poll(() => loudness(page), { timeout: 10_000 }).toBeGreaterThan(0.01);
     await page.keyboard.up('KeyZ');
-
-    // With another keyboard beside the group, the chosen group's note goes on through the way in, where its own plays.
-    const session = (line: string) => page.evaluate((said) => (window as unknown as { __ojCore: { session: { request(line: string): Promise<unknown> } } }).__ojCore.session.request(said), line);
-    await session('node other keys.in');
-    await expect(node(page, 'other')).toBeVisible();
-    await header(page, 'group').click();
-    await page.keyboard.down('KeyZ');
-    await page.keyboard.press('e');
-    await expect(c3).toHaveAttribute('aria-pressed', 'true');
-    expect(await loudness(page)).toBeGreaterThan(0.01);
-    await page.keyboard.up('KeyZ');
-    await page.keyboard.press('q');
-    await expect(node(page, 'out')).toBeVisible();
+    await page.keyboard.press('Escape');
     await session('del other');
     await expect(node(page, 'other')).toHaveCount(0);
 
@@ -183,6 +187,7 @@ test('the keys and the synth of a new project play on as a group, from outside a
     await saved(page);
     await page.reload();
     await expect(header(page, 'group')).toContainText('Synth', { timeout: 30_000 });
+    await page.keyboard.press('2');
     await page.keyboard.down('KeyZ');
     await expect.poll(() => loudness(page), { timeout: 10_000 }).toBeGreaterThan(0.01);
 });

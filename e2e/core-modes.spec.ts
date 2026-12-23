@@ -8,7 +8,7 @@ import { OJ, skipWithoutOj } from '../src/core/__tests__/ojBinary';
 /**
  * Keyboard modes 1 to 9 on a served patch (`src/core/keysModes.ts`): two
  * `keys.in` nodes, one numbered 2 in its place and one numbered by the page.
- * With nothing chosen, `2` puts the keys of the computer on the first and `3`
+ * None is on at first and a letter plays nothing; `2` puts the keys of the computer on the first and `3`
  * (after `1`) on the second, and a second client of the engine hears the same
  * key arrive as a note of each in turn.
  */
@@ -45,8 +45,8 @@ test('the number keys choose which keyboard the keys of the computer play', asyn
     await page.goto(`/?core=1&engine=${url.replace(/^ws:\/\//, '')}#${word}`);
     const bass = page.locator('[data-canvas-node-root="bass"]');
     const lead = page.locator('[data-canvas-node-root="lead"]');
-    await expect(bass.locator('[data-core-keys-mode="2"]')).toBeVisible({ timeout: 30_000 });
-    await expect(lead.locator('[data-core-keys-mode="3"]')).toBeVisible();
+    await expect(bass.locator('[data-core-keys-on]')).toHaveText('2', { timeout: 30_000 });
+    await expect(lead.locator('[data-core-keys-on]')).toHaveText('3');
 
     // A second client of the engine: it hears the notes this page plays.
     await page.evaluate(([door, secret]) => {
@@ -65,34 +65,33 @@ test('the number keys choose which keyboard the keys of the computer play', asyn
     // Greeted, not only open: the engine tells what is played to greeted clients only.
     await expect.poll(() => page.evaluate(() => (window as unknown as { __greeted: boolean }).__greeted)).toBe(true);
 
-    // Nothing is chosen: the first keyboard is under the hands. 2 is bass's mode.
+    // None is on: a letter is no note, with a keyboard chosen neither. 2 is bass's mode.
     await page.keyboard.press('z');
-    const first = [expect.stringMatching(/^played bass on 48 /), 'played bass off 48'];
-    await expect.poll(heard).toEqual(first);
+    await bass.locator('.oj-node__header').click();
+    await page.keyboard.press('z');
     await page.keyboard.press('2');
-    await expect(bass.locator('[data-core-keys-mode="2"]')).toHaveClass(/is-on/);
-    await expect(lead.locator('[data-core-keys-mode="3"]')).not.toHaveClass(/is-on/);
+    await expect(bass.locator('[data-core-keys-on]')).toHaveAttribute('aria-pressed', 'true');
+    await expect(lead.locator('[data-core-keys-on]')).toHaveAttribute('aria-pressed', 'false');
     await page.keyboard.down('z');
-    await expect.poll(heard).toEqual([...first, expect.stringMatching(/^played bass on 48 /)]);
+    await expect.poll(heard).toEqual([expect.stringMatching(/^played bass on 48 /)]);
     await page.keyboard.up('z');
     await page.screenshot({ path: testInfo.outputPath('mode-2.png') });
 
     // 1 lets go, 3 is lead's: the same key is now a note of the other keyboard.
     await page.keyboard.press('1');
     await page.keyboard.press('3');
-    await expect(lead.locator('[data-core-keys-mode="3"]')).toHaveClass(/is-on/);
-    await expect(bass.locator('[data-core-keys-mode="2"]')).not.toHaveClass(/is-on/);
+    await expect(lead.locator('[data-core-keys-on]')).toHaveAttribute('aria-pressed', 'true');
+    await expect(bass.locator('[data-core-keys-on]')).toHaveAttribute('aria-pressed', 'false');
     await page.keyboard.down('z');
     await page.keyboard.up('z');
     // Shift and 2, with the hands on the notes: bass at once.
     await page.keyboard.press('Shift+Digit2');
-    await expect(bass.locator('[data-core-keys-mode="2"]')).toHaveClass(/is-on/);
+    await expect(bass.locator('[data-core-keys-on]')).toHaveAttribute('aria-pressed', 'true');
     await page.keyboard.down('x');
     await page.keyboard.up('x');
     await page.screenshot({ path: testInfo.outputPath('mode-3.png') });
 
     await expect.poll(heard).toEqual([
-        ...first,
         expect.stringMatching(/^played bass on 48 /),
         'played bass off 48',
         expect.stringMatching(/^played lead on 48 /),
@@ -102,5 +101,5 @@ test('the number keys choose which keyboard the keys of the computer play', asyn
     ]);
     // Esc goes back to mode 1.
     await page.keyboard.press('Escape');
-    await expect(bass.locator('[data-core-keys-mode="2"]')).not.toHaveClass(/is-on/);
+    await expect(bass.locator('[data-core-keys-on]')).toHaveAttribute('aria-pressed', 'false');
 });

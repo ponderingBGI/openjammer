@@ -4,6 +4,7 @@ import { newFromExample } from './helpers/newFromExample';
 import { openCard } from './helpers/openCard';
 import { expect, test } from './helpers/coreTest';
 import { touchPage } from './journeys/coreSupport';
+import { keyboardOn } from './helpers/keyboardOn';
 
 /**
  * The engine in the page (`?core=web`, plan step A13): no engine on the
@@ -50,7 +51,7 @@ async function loudness(page: import('@playwright/test').Page): Promise<number> 
     });
 }
 
-test('the first key pressed is a note, on the page\'s own engine; a change is heard and undone', async ({ page }, testInfo) => {
+test('with the keyboard on a key is a note, on the page\'s own engine; a change is heard and undone', async ({ page }, testInfo) => {
     const errors: string[] = [];
     page.on('pageerror', (error) => errors.push(error.message));
     const sockets: string[] = [];
@@ -60,7 +61,8 @@ test('the first key pressed is a note, on the page\'s own engine; a change is he
     const node = (id: string) => page.locator(`[data-canvas-node-root="${id}"]`);
     for (const id of START) await expect(node(id)).toBeVisible({ timeout: 30_000 });
 
-    // Nothing is clicked or chosen first: a key held down is the touch a browser asks for, and the note.
+    // Nothing is clicked first: a key pressed is the touch a browser asks for.
+    await keyboardOn(page);
     await page.keyboard.down('KeyZ');
     await expect.poll(() => loudness(page), { timeout: 10_000 }).toBeGreaterThan(0.01);
     // While all is well nothing is said about the sound.
@@ -243,6 +245,7 @@ test('with no files for the page, it still plays and says once that it cannot sa
     const pill = page.getByTestId('web-save-pill');
     await expect(pill).toHaveText('Not saved');
     await expect(pill).toHaveAccessibleDescription(/may keep no files/);
+    await keyboardOn(page);
     await page.keyboard.down('KeyZ');
     await expect.poll(() => loudness(page), { timeout: 10_000 }).toBeGreaterThan(0.01);
     await quieten(page);
@@ -401,6 +404,7 @@ test('@journey J5 offline on the page engine: the installed page plays, keeps ed
 
     await page.reload();
     await opened(page);
+    await keyboardOn(page);
     await page.keyboard.down('KeyZ');
     await expect.poll(() => loudness(page), { timeout: 10_000 }).toBeGreaterThan(0.01);
     await quieten(page);
@@ -485,6 +489,21 @@ test('a controller plugged in where another was takes its place, and one undo gi
     await plug('Minilab3 MIDI');
     const minilab = node(page, 'keys').getByRole('group', { name: 'Arturia MiniLab 3' });
     await expect(minilab).toBeVisible();
+
+    // `E` brings the device up to fill the canvas, and plays nothing; `Q` goes back.
+    await page.setViewportSize({ width: 1600, height: 1200 });
+    await openCard(page, 'keys');
+    const wide = async () => (await node(page, 'keys').boundingBox())!.width;
+    await expect.poll(wide).toBeGreaterThan(0);
+    await page.waitForTimeout(500);
+    const before = await wide();
+    await page.keyboard.press('e');
+    await expect.poll(wide).toBeGreaterThan(before * 1.2);
+    await page.screenshot({ path: test.info().outputPath('minilab-close.png') });
+    await page.keyboard.press('q');
+    await expect.poll(async () => Math.abs((await wide()) - before)).toBeLessThan(2);
+    await page.keyboard.press('Escape');
+
     await plug();
     await plug('Launchkey Mini MK3 MIDI Port');
     await expect(node(page, 'keys').getByText('Novation Launchkey Mini MK3')).toBeVisible();
@@ -732,6 +751,7 @@ test('an engine that stops is said as No engine and plays silence', async ({ pag
     page.on('console', (message) => said.push(message.text()));
     await page.goto('/?core=web');
     await opened(page);
+    await keyboardOn(page);
     await page.keyboard.down('KeyZ');
     await expect.poll(() => loudness(page), { timeout: 10_000 }).toBeGreaterThan(0.01);
 

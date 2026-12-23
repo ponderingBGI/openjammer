@@ -117,6 +117,11 @@ describe('SettingsPanel dialog contract', () => {
         opener.remove();
     });
 
+    it('opens on the tab it is asked for', () => {
+        render(<SettingsPanel tab="audio" onClose={vi.fn()} />);
+        expect(screen.getByRole('tab', { name: 'Audio' })).toHaveAttribute('aria-selected', 'true');
+    });
+
     it('traps Tab inside the dialog', () => {
         render(<SettingsPanel onClose={vi.fn()} />);
 

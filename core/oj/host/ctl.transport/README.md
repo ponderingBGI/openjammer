@@ -46,7 +46,7 @@ The first tempo is at beat 0. A tempo may end in `frame=<n>` to pin the frame it
 |---|---|
 | `beat` | a trigger on each beat of the meter while playing, carrying its number in the bar (1 for the first) |
 | `bar` | a trigger on the first beat of each bar while playing, carrying the bar's number (1 for the first) |
-| `click` | a trigger on each beat while playing and while counting in, carrying its number in the bar: what a metronome follows |
+| `click` | a trigger on each beat while playing and while counting in, carrying its number in the bar: what a metronome follows. Silent in a render of the song |
 | `playing`, `counting` | 1 or 0, on the first frame of the block |
 | `position` | where the playhead is, in beats, on the first frame of the block, after a `seek`, `stop` or request that acts on that frame, and after the wrap of a loop whose `loop_to` the playhead is on there: a play at `loop_to` says `loop_from`, where that frame plays. A number of the engine has 24 bits, so past about 16,000 beats it is exact to a thousandth of a beat only; the triggers and `phase` are exact |
 | `bpm` | the tempo at the playhead, on the first frame of the block |

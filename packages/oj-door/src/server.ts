@@ -12,6 +12,7 @@ const INSTRUCTIONS = [
     'They are making something right now. Do what they asked, keep what they have, and do not stop the sound unless they want that.',
     'Call `open` first: it answers at once when you are in already. Look at the patch before you change it (`look`), and do a whole request in one `edit`. Every change shows on their canvas at once and is one step of their undo.',
     'Only what is wired to an `audio.out` is heard.',
+    '`look` also says what they have chosen: that is what "this" means. Music goes in the same `edit`: a `track` for an instrument, and `notes` on it. `export_song` gives them the finished file, with the loop and the metronome left out.',
 ].join(' ');
 
 const OPEN: Tool = {

@@ -1,6 +1,7 @@
 import {
     useEffect,
     useId,
+    useImperativeHandle,
     useRef,
     useState,
     type HTMLAttributes,
@@ -46,6 +47,8 @@ export interface TransportTempo {
     /** No song, no tempo. Dimmed and inert, with a reason instead of a shrug. */
     disabled?: boolean;
     disabledReason?: string;
+    /** Opens the number to be typed, as a double click does. */
+    openRef?: RefObject<(() => void) | null>;
 }
 
 /** Loop toggle. Omit to hide. */
@@ -185,6 +188,8 @@ function TempoZone({ tempo, words }: { tempo: TransportTempo; words: HintEntry }
         setDraft(String(Math.round(tempo.value)));
         setEditing(true);
     };
+
+    useImperativeHandle(tempo.openRef, () => openEditor);
 
     const commitEditor = () => {
         const parsed = Number.parseFloat(draft);

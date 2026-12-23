@@ -215,6 +215,18 @@ export function TransportPillHost() {
                 : undefined,
         [arrangement, playheadTick, transportPending],
     );
+    // By name (`songCommands.ts`): the tempo said, or its number opened to be typed.
+    const openTempo = useRef<(() => void) | null>(null);
+    const setTempo = tempo?.onCommit;
+    useEffect(() => {
+        const heard = (event: Event) => {
+            const bpm = (event as CustomEvent<number | undefined>).detail;
+            if (bpm) setTempo?.(bpm);
+            else openTempo.current?.();
+        };
+        window.addEventListener('openjammer:tempo', heard);
+        return () => window.removeEventListener('openjammer:tempo', heard);
+    }, [setTempo]);
     // A place typed here is put there by hand, so it is the song's: Stop returns to it.
     const position = (coreClock && songPosition ? { ...coreClock.position, onSeek: songPosition.onSeek } : coreClock?.position ?? songPosition) ?? (holdsSound ? undefined : { display: readout(blank, playheadTick) });
     const looped = arrangement?.locations?.some((location) => location.kind === 'loop' && location.endTick !== undefined);
@@ -242,7 +254,7 @@ export function TransportPillHost() {
                 } : undefined}
                 position={position}
                 positionRef={positionRef}
-                tempo={tempo}
+                tempo={tempo && { ...tempo, openRef: openTempo }}
                 loop={looped ? { on: loopEnabled, onToggle: () => useArrangementStore.getState().setLoopEnabled(!loopEnabled) } : undefined}
                 metronome={
                     arrangement

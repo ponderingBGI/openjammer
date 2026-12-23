@@ -7,9 +7,7 @@ import { flushSync } from 'react-dom';
 import type { Position, Connection, GraphNode } from '../../engine/types';
 import { useGraphStore, getNodeDimensions, type NodeBounds } from '../../store/graphStore';
 import { useCanvasStore } from '../../store/canvasStore';
-import { useAudioStore } from '../../store/audioStore';
 import { useCanvasNavigationStore } from '../../store/canvasNavigationStore';
-import { useUIFeedbackStore } from '../../store/uiFeedbackStore';
 import { nodeName } from '../../engine/registry';
 import { attachStage, land, pinchThrough } from './flight';
 import { getPortPosition as calculatePortPosition } from '../../utils/portPositions';
@@ -32,10 +30,12 @@ import { nearestCable } from './nearestCable';
 import { endIn, nearestIn, shareSockets } from './sharedSocket';
 import { LiveBundle, LiveCable, LooseCable } from './LiveCable';
 import type { CableFeed } from './cableSignal';
+import { comeClose, stepBack } from './cardRoom';
 import { leanWhileCarried, tilt, useLean } from './leanIn';
 import { PresenceOverlay } from '../Collab/PresenceOverlay';
 import { registerBindingSet } from '../../keymap/registry';
 import { runHistory } from '../../keymap/history';
+import { setKeysMode } from '../../core/coreKeys';
 import { useCorePresence } from '../../core/corePresenceStore';
 import './NodeCanvas.css';
 import { HINTS } from '../../hints';
@@ -188,9 +188,6 @@ export function NodeCanvas() {
             surfaceRoot?.removeEventListener('animationend', updateRect);
         };
     }, [refreshCanvasRect]);
-
-    // Audio store for mode switching
-    const setCurrentMode = useAudioStore((s) => s.setCurrentMode);
 
     // Presence: publish the local cursor / selection / view level to the people
     // of the other pages on the same engine (`corePresence.ts`). No-ops when
@@ -631,14 +628,11 @@ export function NodeCanvas() {
                 return;
             }
 
-            // Get current mode from audio store
-            const currentMode = useAudioStore.getState().currentMode;
-
-            // 1-9 Keys - Mode switching (always works)
+            // 1 to 9: that keyboard on, or none.
             const keyNum = parseInt(e.key, 10);
             if (!isNaN(keyNum) && keyNum >= 1 && keyNum <= 9) {
                 e.preventDefault();
-                setCurrentMode(keyNum);
+                setKeysMode(keyNum);
                 return;
             }
 
@@ -663,26 +657,8 @@ export function NodeCanvas() {
                 return;
             }
 
-            /*
-             * Editing commands work in EVERY mode.
-             *
-             * Modes 2–9 are keyboard modes: the bare letters belong to the notes,
-             * which is why note keys stay gated below. But `Ctrl`/`Cmd` is exactly
-             * the modifier that says "this is not a note" — a chord carrying it can
-             * never collide with a key the player is holding, which is why
-             * `edit.delete` has always sat outside the gate too.
-             *
-             * Leaving these inside the gate is what made `Ctrl+Z` dead for every
-             * first-run player: installing a rig switches the app into that rig's
-             * keyboard mode so typing plays immediately, and from that moment the
-             * player's first edit was un-undoable until they pressed `1`. A rig
-             * that promises "one Ctrl+Z away from gone" has to mean it.
-             *
-             * The `currentMode === 1` half of the condition keeps config mode
-             * behaving as before for anyone who has REBOUND one of these actions
-             * onto a bare key — the mode gate is what keeps that rebinding safe.
-             */
-            if (COMMAND_ACTIONS.has(actionId ?? '') && (e.ctrlKey || e.metaKey || currentMode === 1)) {
+            // While a keyboard is on, `core/coreKeys.ts` takes its notes before this: what arrives here is a shortcut in every mode.
+            if (COMMAND_ACTIONS.has(actionId ?? '')) {
                 // History is the same handler Studio binds (`keymap/history.ts`).
                 if (runHistory(actionId ?? '', e, true)) return;
 
@@ -711,16 +687,10 @@ export function NodeCanvas() {
                 }
             }
 
-            /*
-             * §4's LEVEL GRAMMAR — `E` goes in, `Q` comes out — and it reads the
-             * same way on all three surfaces, in EVERY mode. In a keyboard mode
-             * the letters are notes (`core/coreKeys.ts` takes them first while a
-             * node is played), so there these two consume their key only when
-             * there is a level to change.
-             */
+            // The level grammar, the same on all three surfaces: `E` goes in, `Q` comes out.
             if (actionId === 'canvas.exitLevel') {
                 // Out of a written node's source first, as out of a group.
-                if (leaveInside()) {
+                if (leaveInside() || stepBack()) {
                     e.preventDefault();
                     return;
                 }
@@ -729,9 +699,8 @@ export function NodeCanvas() {
                     exitToParent();
                     return;
                 }
-                // At the root there is nowhere to go. In config mode Q still owns
-                // the key (silently); in a keyboard mode it is the note Q.
-                if (currentMode === 1) e.preventDefault();
+                // At the root there is nowhere to go, silently.
+                e.preventDefault();
                 return;
             }
 
@@ -760,170 +729,162 @@ export function NodeCanvas() {
                     e.preventDefault();
                     return;
                 }
-                // Nothing in there. While the letters are notes it may be one the player did want; else say so.
-                if (currentMode === 1 && selectedNode) useUIFeedbackStore.getState().flashNode(selectedNode.id);
-                if (currentMode === 1) e.preventDefault();
+                // Nothing in there: the card itself, as large as it fits.
+                if (selectedNode) comeClose(selectedNode.id);
+                e.preventDefault();
                 return;
             }
 
-            // Mode 1 only shortcuts (config mode)
-            if (currentMode === 1) {
-                // Spacebar in config mode - toggle global play/pause for continuous sources
-                if (actionId === 'canvas.transport' && !e.repeat) {
+            if (actionId === 'canvas.transport' && !e.repeat) {
+                e.preventDefault();
+                toggleTransport();
+                return;
+            }
+
+            if (actionId === 'view.ghostMode') {
+                e.preventDefault();
+                toggleGhostMode();
+                return;
+            }
+
+            if (actionId === 'view.zoomIn' || actionId === 'view.zoomOut') {
+                e.preventDefault();
+                const state = useCanvasStore.getState();
+                state.zoomTo(state.zoom * (actionId === 'view.zoomIn' ? 1.1 : 0.9), {
+                    x: state.canvasRect.width / 2,
+                    y: state.canvasRect.height / 2,
+                });
+                return;
+            }
+
+            if (actionId === 'view.resetView') {
+                e.preventDefault();
+                useCanvasStore.getState().resetView();
+                return;
+            }
+
+            if (actionId === 'canvas.multiConnect') {
+                // Ctrl+A while hovering over a port - select all ports of same type on that node
+                const hoverTarget = useCanvasStore.getState().hoverTarget;
+
+                if (e.ctrlKey && hoverTarget?.portId && hoverTarget?.portType && hoverTarget?.portDirection) {
                     e.preventDefault();
-                    toggleTransport();
-                    return;
-                }
 
-                if (actionId === 'view.ghostMode') {
-                    e.preventDefault();
-                    toggleGhostMode();
-                    return;
-                }
+                    const graphNodes = useGraphStore.getState().nodes;
+                    const node = graphNodes.get(hoverTarget.nodeId);
+                    if (!node) return;
 
-                // Undo/redo, copy/paste, select-all and duplicate are handled
-                // ABOVE the gate — they carry Ctrl/Cmd and must survive a keyboard
-                // mode.
+                    // Find all ports matching type AND direction on this node
+                    const matchingPorts = node.ports.filter(
+                        p => p.type === hoverTarget.portType &&
+                             p.direction === hoverTarget.portDirection
+                    );
 
-                if (actionId === 'view.zoomIn' || actionId === 'view.zoomOut') {
-                    e.preventDefault();
-                    const state = useCanvasStore.getState();
-                    state.zoomTo(state.zoom * (actionId === 'view.zoomIn' ? 1.1 : 0.9), {
-                        x: state.canvasRect.width / 2,
-                        y: state.canvasRect.height / 2,
-                    });
-                    return;
-                }
-
-                if (actionId === 'view.resetView') {
-                    e.preventDefault();
-                    useCanvasStore.getState().resetView();
-                    return;
-                }
-
-                if (actionId === 'canvas.multiConnect') {
-                    // Ctrl+A while hovering over a port - select all ports of same type on that node
-                    const hoverTarget = useCanvasStore.getState().hoverTarget;
-
-                    if (e.ctrlKey && hoverTarget?.portId && hoverTarget?.portType && hoverTarget?.portDirection) {
-                        e.preventDefault();
-
-                        const graphNodes = useGraphStore.getState().nodes;
-                        const node = graphNodes.get(hoverTarget.nodeId);
-                        if (!node) return;
-
-                        // Find all ports matching type AND direction on this node
-                        const matchingPorts = node.ports.filter(
-                            p => p.type === hoverTarget.portType &&
-                                 p.direction === hoverTarget.portDirection
+                    if (matchingPorts.length > 0) {
+                        // Start connecting with all matching ports
+                        startConnecting(
+                            matchingPorts.map(p => ({ nodeId: node.id, portId: p.id }))
                         );
-
-                        if (matchingPorts.length > 0) {
-                            // Start connecting with all matching ports
-                            startConnecting(
-                                matchingPorts.map(p => ({ nodeId: node.id, portId: p.id }))
-                            );
-                        }
-                        return;
                     }
+                    return;
+                }
 
-                    // If already dragging a connection, expand to include all empty ports of same type/direction
-                    const { isConnecting, connectingFrom } = useCanvasStore.getState();
-                    if (isConnecting && connectingFrom && connectingFrom.length > 0) {
-                        e.preventDefault();
+                // If already dragging a connection, expand to include all empty ports of same type/direction
+                const { isConnecting, connectingFrom } = useCanvasStore.getState();
+                if (isConnecting && connectingFrom && connectingFrom.length > 0) {
+                    e.preventDefault();
 
-                        const graphNodes = useGraphStore.getState().nodes;
-                        const graphConnections = useGraphStore.getState().connections;
-
-                        // Build set of already-connected port keys
-                        const existingKeys = new Set(connectingFrom.map(s => `${s.nodeId}:${s.portId}`));
-
-                        // Get unique source nodes and their port types from current selection
-                        const nodePortInfo = new Map<string, { type: string; direction: string }>();
-                        for (const source of connectingFrom) {
-                            const node = graphNodes.get(source.nodeId);
-                            if (!node) continue;
-                            const port = node.ports.find(p => p.id === source.portId);
-                            if (port) {
-                                nodePortInfo.set(source.nodeId, { type: port.type, direction: port.direction });
-                            }
-                        }
-
-                        // Expand: add all other empty ports of same type/direction from those nodes
-                        const expandedSources = [...connectingFrom];
-                        for (const [nodeId, portInfo] of nodePortInfo) {
-                            const node = graphNodes.get(nodeId);
-                            if (!node) continue;
-
-                            const matchingPorts = node.ports.filter(
-                                p => p.type === portInfo.type && p.direction === portInfo.direction
-                            );
-
-                            for (const port of matchingPorts) {
-                                const key = `${nodeId}:${port.id}`;
-                                if (existingKeys.has(key)) continue; // Already included
-
-                                // Check if port is empty (not connected)
-                                const hasConnection = Array.from(graphConnections.values()).some(conn =>
-                                    (portInfo.direction === 'output'
-                                        ? conn.sourceNodeId === nodeId && conn.sourcePortId === port.id
-                                        : conn.targetNodeId === nodeId && conn.targetPortId === port.id)
-                                );
-
-                                if (!hasConnection) {
-                                    expandedSources.push({ nodeId, portId: port.id });
-                                    existingKeys.add(key);
-                                }
-                            }
-                        }
-
-                        if (expandedSources.length > connectingFrom.length) {
-                            startConnecting(expandedSources);
-                        }
-                        return;
-                    }
-
-                    // Fallback: Get all selected nodes (original behavior)
-                    const selectedIds = useGraphStore.getState().selectedNodeIds;
                     const graphNodes = useGraphStore.getState().nodes;
                     const graphConnections = useGraphStore.getState().connections;
 
-                    if (selectedIds.size >= 1) {
-                        e.preventDefault();
+                    // Build set of already-connected port keys
+                    const existingKeys = new Set(connectingFrom.map(s => `${s.nodeId}:${s.portId}`));
 
-                        // Build array of all empty output ports from all selected nodes
-                        const allSources: { nodeId: string; portId: string }[] = [];
+                    // Get unique source nodes and their port types from current selection
+                    const nodePortInfo = new Map<string, { type: string; direction: string }>();
+                    for (const source of connectingFrom) {
+                        const node = graphNodes.get(source.nodeId);
+                        if (!node) continue;
+                        const port = node.ports.find(p => p.id === source.portId);
+                        if (port) {
+                            nodePortInfo.set(source.nodeId, { type: port.type, direction: port.direction });
+                        }
+                    }
 
-                        for (const nodeId of selectedIds) {
-                            const node = graphNodes.get(nodeId);
-                            if (!node) continue;
+                    // Expand: add all other empty ports of same type/direction from those nodes
+                    const expandedSources = [...connectingFrom];
+                    for (const [nodeId, portInfo] of nodePortInfo) {
+                        const node = graphNodes.get(nodeId);
+                        if (!node) continue;
 
-                            // Get all output ports (both audio and control)
-                            const outputPorts = node.ports.filter(p => p.direction === 'output');
+                        const matchingPorts = node.ports.filter(
+                            p => p.type === portInfo.type && p.direction === portInfo.direction
+                        );
 
-                            // Filter to only empty (unconnected) ports
-                            const emptyOutputs = outputPorts.filter(port => {
-                                const hasConnection = Array.from(graphConnections.values()).some(
-                                    conn => conn.sourceNodeId === nodeId && conn.sourcePortId === port.id
-                                );
-                                return !hasConnection;
-                            });
+                        for (const port of matchingPorts) {
+                            const key = `${nodeId}:${port.id}`;
+                            if (existingKeys.has(key)) continue; // Already included
 
-                            for (const port of emptyOutputs) {
-                                allSources.push({ nodeId, portId: port.id });
+                            // Check if port is empty (not connected)
+                            const hasConnection = Array.from(graphConnections.values()).some(conn =>
+                                (portInfo.direction === 'output'
+                                    ? conn.sourceNodeId === nodeId && conn.sourcePortId === port.id
+                                    : conn.targetNodeId === nodeId && conn.targetPortId === port.id)
+                            );
+
+                            if (!hasConnection) {
+                                expandedSources.push({ nodeId, portId: port.id });
+                                existingKeys.add(key);
                             }
                         }
+                    }
 
-                        if (allSources.length > 0) {
-                            startConnecting(allSources);
-                        }
+                    if (expandedSources.length > connectingFrom.length) {
+                        startConnecting(expandedSources);
                     }
                     return;
                 }
 
-                // `canvas.enterNode` (`E`) and `canvas.exitLevel` (`Q`) are handled
-                // ABOVE the gate — §4's level grammar is not a config-mode feature.
+                // Fallback: Get all selected nodes (original behavior)
+                const selectedIds = useGraphStore.getState().selectedNodeIds;
+                const graphNodes = useGraphStore.getState().nodes;
+                const graphConnections = useGraphStore.getState().connections;
+
+                if (selectedIds.size >= 1) {
+                    e.preventDefault();
+
+                    // Build array of all empty output ports from all selected nodes
+                    const allSources: { nodeId: string; portId: string }[] = [];
+
+                    for (const nodeId of selectedIds) {
+                        const node = graphNodes.get(nodeId);
+                        if (!node) continue;
+
+                        // Get all output ports (both audio and control)
+                        const outputPorts = node.ports.filter(p => p.direction === 'output');
+
+                        // Filter to only empty (unconnected) ports
+                        const emptyOutputs = outputPorts.filter(port => {
+                            const hasConnection = Array.from(graphConnections.values()).some(
+                                conn => conn.sourceNodeId === nodeId && conn.sourcePortId === port.id
+                            );
+                            return !hasConnection;
+                        });
+
+                        for (const port of emptyOutputs) {
+                            allSources.push({ nodeId, portId: port.id });
+                        }
+                    }
+
+                    if (allSources.length > 0) {
+                        startConnecting(allSources);
+                    }
+                }
+                return;
             }
+
+            // `canvas.enterNode` (`E`) and `canvas.exitLevel` (`Q`) are handled
+            // ABOVE the gate — §4's level grammar is not a config-mode feature.
         }
 
         const actions = [
@@ -949,7 +910,7 @@ export function NodeCanvas() {
         });
         return unregister;
         // eslint-disable-next-line react-hooks/exhaustive-deps -- stable window listeners by design: selectionBox (frequently-changing local state read via closure) intentionally omitted so the handlers are not torn down/re-added mid-keystroke; clearSelection/stopConnecting are stable Zustand actions
-    }, [toggleGhostMode, startConnecting, setCurrentMode, exitToParent, allNodes, currentViewNodeId, openRing]);
+    }, [toggleGhostMode, startConnecting, exitToParent, allNodes, currentViewNodeId, openRing]);
 
     // Collaboration presence (U23): publish current view level + node selection
     // whenever they change. No-op when no session is active.
