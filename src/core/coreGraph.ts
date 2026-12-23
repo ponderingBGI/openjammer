@@ -631,7 +631,7 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
         attachCorePlugins(session),
         attachCoreWritten(session),
         attachCoreTransport(session),
-        attachCoreSong(session, (line, undo) => passOver(line, undo)),
+        attachCoreSong(session, (line, undo) => passOver(line, undo, true)),
         attachCoreInk(session),
         attachSoundInk(session),
         ...(inWebCore() ? [attachPageInput(session)] : []),
@@ -720,11 +720,19 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
         for (const verb of coreVerbs(verbs)) expected.set(verb, noted);
         if (unsettled(noted)) waitingToSettle.add(noted);
     };
+    /** What a step expects of the patch without the song's own nodes, from the moment the song first came between (`underSong.ts`). */
+    const beforeSong = new WeakMap<Map<string, string>, Map<string, string>>();
     /** A line the app asked for by itself, answered: no step of undo stops at it. */
-    const passOver = (line: string, undo: readonly string[]) => {
+    const passOver = (line: string, undo: readonly string[], ofSong = false) => {
         const { entries } = useHistoryStore.getState();
         const steps = new Set(entries.flatMap((entry) => coreVerbs([...entry.verbs, ...entry.inverse])).map((verb) => expected.get(verb)));
-        for (const noted of steps) if (noted) notePassed(guardModel(), noted, line, undo);
+        for (const noted of steps) {
+            if (!noted) continue;
+            const before = beforeSong.get(noted);
+            if (ofSong && !before) beforeSong.set(noted, new Map(noted));
+            else if (!ofSong && before) notePassed(guardModel(), before, line, undo);
+            notePassed(guardModel(), noted, line, undo);
+        }
     };
     /** A line of this page's answered: noted into what its step will expect, now. */
     const taken = (item: Item, line: string, undo: string[]) => {
@@ -1008,14 +1016,16 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
             const under = new Set<object>();
             for (const verb of verbs) {
                 const noted = expected.get(verb);
+                const before = noted && beforeSong.get(noted);
                 const changed = noted ? changedSince(guardModel(), noted) : null;
-                if (!changed) continue;
+                if (!changed && !before) continue;
                 const song = movesUnderSong(verb.lines) && useArrangementStore.getState().arrangement;
                 const patch = song ? withoutSong(session, song, followedNames()) : null;
-                if (patch && !changedSince({ ...guardModel(), patch }, noted!)) {
+                if (patch && !changedSince({ ...guardModel(), patch }, before ?? noted!)) {
                     under.add(verb);
                     continue;
                 }
+                if (!changed) continue;
                 if (!looked) {
                     waitingMoves.unshift(next);
                     songFirst = true;
