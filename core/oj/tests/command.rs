@@ -786,6 +786,67 @@ fn an_arpeggio_plays_a_chord_in_time() {
 }
 
 #[test]
+fn steps_keep_time_with_the_song_unless_something_else_steps_them() {
+    let scratch = Scratch::new("steps");
+    let play = |clock: &str, steps: &str, more: &str| {
+        let patch = format!("{clock}node n note.steps s1=57 s2=60 s4=64 length=4 {steps}\n{more}");
+        notes_of(&scratch, &patch, "2.05", "8000")
+    };
+    let keys = |notes: &[(f32, u8)]| -> Vec<u8> { notes.iter().map(|note| note.1).collect() };
+    let on = "node clock ctl.transport bpm=120\n";
+    let near = |notes: &[(f32, u8)], times: &[f32]| {
+        assert_eq!(notes.len(), times.len(), "{notes:?}");
+        for (note, time) in notes.iter().zip(times) {
+            assert!((note.0 - time).abs() < 0.011, "{notes:?}");
+        }
+    };
+
+    // An eighth is a quarter of a second; the third step is a rest.
+    let song = play(on, "beats=0.5", "");
+    assert_eq!(keys(&song), [57, 60, 64, 57, 60, 64, 57]);
+    near(&song, &[0.0, 0.25, 0.75, 1.0, 1.25, 1.75, 2.0]);
+    // Round a loop as long as the steps no note comes twice.
+    let round = play(
+        "node clock ctl.transport bpm=120 loop=1 loop_from=0 loop_to=2\n",
+        "beats=0.5",
+        "",
+    );
+    near(&round, &[0.0, 0.25, 0.75, 1.0, 1.25, 1.75, 2.0]);
+
+    // It is silent while the song stands, with none, and where no length of a step is given.
+    let still = "node clock ctl.transport bpm=120 autoplay=0\n";
+    assert_eq!(play(still, "beats=0.5", ""), []);
+    assert_eq!(play("", "beats=0.5", ""), []);
+    assert_eq!(play(on, "", ""), []);
+
+    // What is wired into `step` is all that steps it, with a song or without.
+    let wired = "node beat ctl.pulse rate=2\nwire beat.tick -> n.step\n";
+    for clock in [on, ""] {
+        for beats in ["", "beats=0.5"] {
+            let notes = play(clock, beats, wired);
+            assert_eq!(keys(&notes), [57, 60, 64, 57], "{clock}{beats}");
+            near(&notes, &[0.0, 0.5, 1.5, 2.0]);
+        }
+    }
+}
+
+#[test]
+fn the_steps_say_which_one_is_played() {
+    let scratch = Scratch::new("steps-at");
+    let look = |name: &str, clock: &str| {
+        let text = format!(
+            "{clock}node n note.steps s2=60 length=4 beats=0.5\nnode look ctl.probe rate=100\nwire n.at -> look.a\n"
+        );
+        let rows = probed(&scratch, &scratch.write(name, &text), "1.2", "8000");
+        [10, 35, 60, 85, 110].map(|at| rows[at][1])
+    };
+    let plays = look("plays.oj", "node clock ctl.transport bpm=120\n");
+    assert_eq!(plays, [1.0, 2.0, 3.0, 4.0, 1.0]);
+    let still = look("still.oj", "node clock ctl.transport autoplay=0\n");
+    assert_eq!(still, [0.0; 5]);
+}
+
+#[test]
 fn a_hummed_melody_becomes_notes() {
     let scratch = Scratch::new("sing");
     // A low voice on A and D in turn, half a second each; a whistle; a slide; and noise.
@@ -5540,4 +5601,76 @@ fn a_node_that_fails_in_a_served_patch_is_started_again() {
         assert!(Instant::now() < until, "it never started from nothing");
     }
     runs(before);
+}
+
+#[test]
+fn a_node_whose_sound_breaks_for_good_is_started_again() {
+    let scratch = Scratch::new("breaks");
+    // An echo of its own that keeps what it is given: one bad number stays.
+    scratch.kind(
+        "test.echo",
+        "kind test.echo\nin audio stream\nin bad value default=0\nout audio stream\nout broken value\n",
+        "pub struct State { last: f32 }\n\
+         pub fn process(s: &mut State, p: &Ports) {\n    \
+             if p.value(IN_BAD) == 1.0 { s.last = f32::NAN; }\n    \
+             for (out, x) in p.output(OUT_AUDIO).iter_mut().zip(p.input(IN_AUDIO)) {\n        \
+                 s.last = x + s.last * 0.5;\n        *out = s.last;\n    }\n    \
+             p.set(OUT_BROKEN, s.last.is_nan() as u32 as f32);\n}\n",
+    );
+    let patch = scratch.write(
+        "echo.oj",
+        "node osc audio.sine\nnode echo test.echo\nnode out audio.out\n\
+         wire osc.audio -> echo.audio\nwire echo.audio -> out.audio\n",
+    );
+    let _serving = Serving::start(&patch, &[]);
+    watched(&patch, "echo.broken");
+    let ran = oj(&["tell", &patch, "set echo.bad 1", "--listen", "0.3"]);
+    let why = "node 'echo' is started again: its sound broke";
+    assert!(ran.out.contains(why), "{}", ran.out);
+    oj(&["tell", &patch, "set echo.bad 0"]);
+    let until = Instant::now() + Duration::from_secs(20);
+    while watched(&patch, "echo.broken") != 0.0 {
+        assert!(Instant::now() < until, "it stays broken");
+    }
+}
+
+/// On a disk of its own that is full, in a namespace of its own: where the
+/// system gives none, there is nothing to test with.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_full_disk_refuses_no_edit_and_what_was_changed_is_saved_later() {
+    let script = r#"
+        set -e
+        mount -t tmpfs -o size=256k tmpfs "$DIR" || exit 77
+        cd "$DIR"
+        echo 'node osc audio.sine freq=220' > p.oj
+        "$OJ" serve p.oj > /dev/null 2>&1 &
+        for _ in $(seq 100); do [ -S p.oj.sock ] && break; sleep 0.1; done
+        dd if=/dev/zero of=junk bs=1k 2> /dev/null || true
+        "$OJ" tell p.oj 'set osc.freq 330'
+        grep -q 330 p.oj && exit 3
+        "$OJ" tell p.oj 'set osc.level 0.5'
+        rm junk
+        for _ in $(seq 100); do grep -q 330 p.oj && break; sleep 0.1; done
+        cat p.oj
+        "$OJ" tell p.oj stop
+    "#;
+    let scratch = Scratch::new("full");
+    let ran = Command::new("unshare")
+        .args(["-rm", "sh", "-c", script])
+        .env("DIR", &scratch.0)
+        .env("OJ", env!("CARGO_BIN_EXE_oj"))
+        .output();
+    let Ok(ran) = ran else { return };
+    let out = String::from_utf8_lossy(&ran.stdout);
+    let err = String::from_utf8_lossy(&ran.stderr);
+    if ran.status.code() == Some(77) || err.contains("unshare") {
+        eprintln!("not tested here: {err}");
+        return;
+    }
+    assert!(ran.status.success(), "{out}{err}");
+    assert_eq!(out.matches("problem The disk is full").count(), 1, "{out}");
+    assert!(out.contains("op set osc.level 0.5"), "{out}");
+    let saved = "node osc audio.sine freq=220\nset osc.freq 330\nset osc.level 0.5\n";
+    assert!(out.contains(saved), "{out}");
 }

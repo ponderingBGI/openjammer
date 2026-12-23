@@ -1411,6 +1411,25 @@ fn a_plugin_that_crashes_stops_its_node_and_the_rest_plays_on() {
     );
 }
 
+#[test]
+fn a_plugin_whose_sound_breaks_for_good_is_stopped_and_not_left_silent() {
+    let s = Scratch::new("breaks");
+    s.scan();
+    let patch = s.write(
+        "breaks.oj",
+        "node quiet audio.sine freq=440\nnode c clap.org.openjammer.test.crash after=10\n\
+         node out audio.out\nwire quiet.audio -> c.audio\nwire c.audio -> out.audio\n",
+    );
+    let out = format!("{patch}.wav");
+    let render = ["render", &patch, "--seconds", "1", "--out", &out];
+    let (ok, said) = s.oj_with(&render, &[("OJ_TEST_BREAKS", "1")]);
+    assert!(!ok, "{said}");
+    assert!(
+        said.contains("node 'c' stopped: its sound broke: it gave no numbers any more"),
+        "{said}"
+    );
+}
+
 const HANG: &str = "clap.org.openjammer.test.hang";
 
 /// A sine through the plugin that hangs in its tenth block, beside a saw.

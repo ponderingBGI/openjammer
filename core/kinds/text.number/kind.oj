@@ -1,4 +1,4 @@
 kind text.number
 in  value  value
-in  digits value default=2 min=0 max=6
+in  digits value default=2 min=0 max=6 step=1
 out text   value text

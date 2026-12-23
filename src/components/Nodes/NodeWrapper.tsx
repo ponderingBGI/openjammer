@@ -8,6 +8,7 @@ import type { GraphNode, Position } from '../../engine/types';
 import { useGraphStore } from '../../store/graphStore';
 import { useCanvasStore } from '../../store/canvasStore';
 import { makeRoomFor } from '../Canvas/cardRoom';
+import { asideOf } from '../Canvas/stepAside';
 import { useIsAgentPending } from '../../store/askStore';
 import { beginConnectionFrom, completeConnectionAt } from './connectionVerbs';
 import { announce } from '../../a11y/announce';
@@ -46,12 +47,13 @@ import { CORE_DRIVEN_KEY, CORE_KIND_KEY, CORE_PLUGIN_PREFIX, corePortName } from
 import { outputShownAtRest } from '../../core/shownOutputs';
 import { isMappedOutput, outputsOf } from '../../midi/controls';
 import { useFace } from '../../midi/deviceStore';
+import { refWords } from '../../core/portWords';
 import { panelShows } from '../../core/liveFaces';
 import { restSockets } from '../../core/restSockets';
 import { useCoreRuntime } from '../../core/coreRuntime';
 import { coreParts } from '../../core/coreParts';
 import { useCoreWritten } from '../../core/coreWritten';
-import { useInputShown } from '../../core/shownInputs';
+import { inputShown } from '../../core/shownInputs';
 import { SocketContext } from './sockets';
 import { generatorOf, JOB_OUTPUTS } from '../../core/corePictures';
 
@@ -151,7 +153,7 @@ export const NodeWrapper = memo(function NodeWrapper({ node }: NodeWrapperProps)
     const deviceName = device?.name;
     const drawnOutputs = useMemo(() => new Set(device ? outputsOf(device.controls, new Map()).flat() : []), [device]);
     // Inputs a kind shows only while they are of use (a looper's mute of a layer it has), or wired where its card sets them.
-    const inputOfUse = useInputShown(coreKind?.id, node.id, coreKind);
+    const inputOfUse = useCallback((input: string) => inputShown(coreKind?.id, input, coreKind), [coreKind]);
 
     // Check if this node is being hovered while connections are active
     const isHoveredWithConnections = isConnecting && hoverTarget?.nodeId === node.id;
@@ -254,6 +256,11 @@ export const NodeWrapper = memo(function NodeWrapper({ node }: NodeWrapperProps)
             if (!gestureStarted) {
                 gestureStarted = true;
                 moved.current = true;
+                // One that has stepped aside is taken from where it is seen.
+                for (const [id, start] of nodeStarts.current) {
+                    const by = asideOf(id);
+                    nodeStarts.current.set(id, { x: start.x + by.x, y: start.y + by.y });
+                }
                 setIsDragging(true);
                 setCanvasDragging(true);
                 beginGesture();
@@ -395,7 +402,7 @@ export const NodeWrapper = memo(function NodeWrapper({ node }: NodeWrapperProps)
          */
         const follows = side === 'input' && !hasConnection(port.id) ? port.follows : undefined;
         const followsText = follows
-            ? `${port.name} follows ${follows} with no wire. Drag a cable here to drive it from somewhere else.`
+            ? `${port.name} follows ${refWords(follows)} with no wire. Drag a cable here to drive it from somewhere else.`
             : undefined;
         return {
             kind: portKind,
@@ -497,7 +504,7 @@ export const NodeWrapper = memo(function NodeWrapper({ node }: NodeWrapperProps)
         useGraphStore.getState().nodes.get(from.nodeId)?.ports.find((port) => port.id === from.portId)?.direction === 'input');
     // What a device's own controls send starts at the control, on its drawing (`DeviceFace.tsx`).
     const onDevice = (portId: string) => isMappedOutput(coreKind?.id, portId) || (drawnOutputs.has(portId) && coreKind?.id === 'midi.in');
-    const outputOnFace = (portId: string) => wireFromInput || hasConnection(portId) || outputShownAtRest(coreKind?.id, portId);
+    const outputOnFace = (portId: string) => wireFromInput || hasConnection(portId) || outputShownAtRest(coreKind?.id, corePortName(portId), coreKind?.clock === 'job');
     const outputPorts = node.ports.filter(p => p.direction === 'output' && !onPictureRow(p.id) && !onDevice(p.id) && outputOnFace(p.id));
     // The outputs the old app bundled (a keyboard's rows), picked up as one from a handle under the sockets.
     const cableParts = coreKind ? coreParts()?.cables : undefined;

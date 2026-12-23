@@ -310,16 +310,16 @@ describe('the Picture card', () => {
         expect(more.textContent).toContain('7.00');
         expect(more.textContent).not.toMatch(/20\.00|600\.00|512\.00/);
         // The inputs kept for older patches stay out of the way at their defaults.
-        for (const name of ['seed', 'width', 'height']) expect(within(more).queryByText(name, { exact: true }), name).toBeNull();
+        for (const name of ['Seed', 'Width', 'Height']) expect(within(more).queryByText(name, { exact: true }), name).toBeNull();
     });
 
     it('shows an older patch\'s seed and size under More, since it sets them', async () => {
         const { container } = await card(['node gen picture.comfyui prompt="a red kite" seed=7 width=768']);
         fireEvent.click(screen.getByRole('button', { name: 'More settings' }));
         const more = container.querySelector<HTMLElement>('[data-picture-more]')!;
-        expect(within(more).queryByText('seed', { exact: true })).toBeTruthy();
-        expect(within(more).queryByText('width', { exact: true })).toBeTruthy();
-        expect(within(more).queryByText('height', { exact: true })).toBeNull();
+        expect(within(more).queryByText('Seed', { exact: true })).toBeTruthy();
+        expect(within(more).queryByText('Width', { exact: true })).toBeTruthy();
+        expect(within(more).queryByText('Height', { exact: true })).toBeNull();
         // Rows, each on one line, as with five inputs: More looks the same at any number.
         expect(more.querySelector('.auto-param-panel--rows')).not.toBeNull();
         expect(more.querySelectorAll('.oj-param-row')).toHaveLength(7);

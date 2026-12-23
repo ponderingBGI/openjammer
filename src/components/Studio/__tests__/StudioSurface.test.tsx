@@ -708,14 +708,14 @@ describe('Studio on ComfyUI and the images API', () => {
         const hints = [...container.querySelectorAll('.oj-hint-desc')].map((hint) => hint.textContent ?? '');
         for (const words of ['This computer\'s unless set', 'Sampler steps', 'The shape gives the long side']) expect(hints.some((hint) => hint.includes(words)), words).toBe(true);
         // The inputs kept for older patches stay out of the way at their defaults.
-        for (const name of ['seed', 'width', 'height']) expect(within(more()).queryByText(name, { exact: true }), name).toBeNull();
+        for (const name of ['Seed', 'Width', 'Height']) expect(within(more()).queryByText(name, { exact: true }), name).toBeNull();
         cleanup();
 
         await studio(['node comfy picture.comfyui prompt="a red kite" seed=7 width=768'], ALLOWED());
         fireEvent.click(screen.getByRole('button', { name: 'More settings' }));
-        expect(within(more()).queryByText('seed', { exact: true })).toBeTruthy();
-        expect(within(more()).queryByText('width', { exact: true })).toBeTruthy();
-        expect(within(more()).queryByText('height', { exact: true })).toBeNull();
+        expect(within(more()).queryByText('Seed', { exact: true })).toBeTruthy();
+        expect(within(more()).queryByText('Width', { exact: true })).toBeTruthy();
+        expect(within(more()).queryByText('Height', { exact: true })).toBeNull();
         expect(more().querySelectorAll('.oj-param-row')).toHaveLength(7);
     });
 

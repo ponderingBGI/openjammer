@@ -3,13 +3,14 @@
  *
  * Global canvas/app shortcuts must not call `preventDefault()` for these targets:
  * Backspace/Delete should edit text, not delete graph nodes, and Ctrl+S should
- * remain browser/editor-native while the user is typing.
+ * remain browser/editor-native while the user is typing. A switch takes no text:
+ * once flipped, the keys go on playing.
  */
 export function isEditableTarget(target: EventTarget | null): boolean {
     if (!(target instanceof Element)) return false;
     const tag = target.tagName;
     return (
-        tag === 'INPUT' ||
+        (tag === 'INPUT' && (target as HTMLInputElement).type !== 'checkbox') ||
         tag === 'TEXTAREA' ||
         tag === 'SELECT' ||
         isContentEditableElement(target)
