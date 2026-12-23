@@ -24,19 +24,19 @@ describe('words moved into hints stay reachable', () => {
     });
 
     it('a settings row keeps its label on sight and its explanation one hover away', () => {
-        render(<RowLabel words={HINTS.setClick}>Click level</RowLabel>);
+        render(<RowLabel words={HINTS.transportClick}>Click level</RowLabel>);
         const label = screen.getByText('Click level');
         expect(label.className).toContain('is-hinted');
         fireEvent.pointerEnter(label, { pointerType: 'mouse' });
-        expect(getHintState().target?.explain).toBe(HINTS.setClick.explain);
-        expect(screen.getByText(HINTS.setClick.explain!).className).toBe('sr-only');
+        expect(getHintState().target?.explain).toBe(HINTS.transportClick.explain);
+        expect(screen.getByText(HINTS.transportClick.explain!).className).toBe('sr-only');
     });
 
     it('a settings row says its explanation when the keyboard reaches its control, with no tab stop on the label', () => {
         render(
             <div className="oj-set-row">
                 <div className="oj-set-row__text">
-                    <RowLabel words={HINTS.setClick}>Click level</RowLabel>
+                    <RowLabel words={HINTS.transportClick}>Click level</RowLabel>
                 </div>
                 <div className="oj-set-row__control">
                     <SegmentedControl
@@ -53,10 +53,10 @@ describe('words moved into hints stay reachable', () => {
         const choice = screen.getByRole('tab', { name: 'Dabbled' });
         tabTo(choice);
         expect(getHintState().target?.element).toBe(choice);
-        expect(getHintState().target?.explain).toBe(HINTS.setClick.explain);
+        expect(getHintState().target?.explain).toBe(HINTS.transportClick.explain);
         // Read once: the words are in the row for a screen reader, not described again on the control.
         expect(choice.hasAttribute('aria-describedby')).toBe(false);
-        expect(screen.getAllByText(HINTS.setClick.explain!)).toHaveLength(1);
+        expect(screen.getAllByText(HINTS.transportClick.explain!)).toHaveLength(1);
         choice.blur();
         expect(getHintState().target).toBeNull();
     });

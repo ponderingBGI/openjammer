@@ -60,17 +60,12 @@
 }
 
 /*
- * Two places where the drawn size IS the target, and a pad would steal a gesture
- * that matters more than the cable:
- *   - `KeyTile` — the TILE is the playable surface and the socket sits on it. A
- *     24px pad over a 12px well on a 34px key eats the note.
- *   - the MiniLab device panel — a dense hardware map whose control sockets sit
- *     directly under their knob/fader. A pad there reaches the dial.
- * Both class names are declared by the components that own them, so this is a
- * stated contract rather than a guess about someone's markup.
+ * The one place where the drawn size IS the target, and a pad would steal a
+ * gesture that matters more than the cable: on a `KeyTile` the TILE is the
+ * playable surface and the socket sits on it. A 24px pad over a 12px well on a
+ * 34px key eats the note.
  */
-.oj-port.oj-key-tile__port,
-.oj-port.minilab3-control-port {
+.oj-port.oj-key-tile__port {
     --oj-port-hit: 0px;
 }
 

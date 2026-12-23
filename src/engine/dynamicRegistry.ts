@@ -47,7 +47,7 @@ export function shortHash(input: string): string {
 }
 
 /** Namespace prefix for AI-authored DSP node ids: `"ai.dsp." + shortHash(src)`. */
-export const AI_DSP_ID_PREFIX = 'ai.dsp.';
+const AI_DSP_ID_PREFIX = 'ai.dsp.';
 
 /** Namespace prefix for hosted native plugins: `host.plugin.<format>.<hash>`. */
 export const HOSTED_PLUGIN_ID_PREFIX = 'host.plugin.';
@@ -163,7 +163,7 @@ const EFFECT_DYNAMIC_PORTS: readonly PortDefinition[] = [
 ];
 
 /** The data fields an AI-authored DSP node carries (a subset of NodeData). */
-export interface DspNodeDescriptor {
+interface DspNodeDescriptor {
     /** Display name (becomes the dynamic def's `name`). */
     name: string;
     /** The Faust DSP source — the node's KERNEL and identity content key. */
@@ -249,11 +249,6 @@ export function unregisterDynamicPlugin(id: string): void {
 /** Look up a dynamic plugin definition by open id. */
 export function getDynamicPlugin(id: string): NodeDefinition | undefined {
     return plugins.get(id);
-}
-
-/** Whether an open id resolves to a registered dynamic plugin. */
-export function hasDynamicPlugin(id: string): boolean {
-    return plugins.has(id);
 }
 
 /** Test-only: drop every registered dynamic plugin. Not used by app code. */

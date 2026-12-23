@@ -42,7 +42,7 @@ export const PRESENCE_BYTES = 1024;
  * a second; a page says at most about 16, so a pointer that moves all the time
  * never meets the limit, and the last place is always said.
  */
-export const PRESENCE_EVERY_MS = 60;
+const PRESENCE_EVERY_MS = 60;
 
 /** How many chosen ids a page tells at most; the rest are left out. */
 const CHOSEN_LIMIT = 64;
@@ -113,7 +113,7 @@ function round(n: number): number {
     return Math.round(n * 10) / 10;
 }
 
-export interface PresenceOptions {
+interface PresenceOptions {
     /** The store to keep current (default: the page's own). */
     store?: CorePresenceStore;
     /** How another page joins the engine this session talks to, or null. */

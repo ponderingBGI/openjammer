@@ -128,10 +128,10 @@ export async function readCoreFacts(session: CoreSession, engine?: DesktopEngine
     return facts;
 }
 
-export type HealthStatus = 'ok' | 'warn' | 'bad' | 'idle';
+type HealthStatus = 'ok' | 'warn' | 'bad' | 'idle';
 
 /** One row of Audio health: the thing, its value, how healthy, and a line of why. */
-export interface HealthRow {
+interface HealthRow {
     label: string;
     value: string;
     status: HealthStatus;
@@ -139,7 +139,7 @@ export interface HealthRow {
 }
 
 /** The sentence before the rows. */
-export interface HealthVerdict {
+interface HealthVerdict {
     variant: 'info' | 'success' | 'warning' | 'danger';
     title: string;
     subtitle: string;
@@ -155,7 +155,7 @@ function latencyStatus(c: LatencyClassification): HealthStatus {
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
 /** Whether the desktop app runs the engine in Safe Mode. */
-export function inSafeMode(engine?: DesktopEngineStatus): boolean {
+function inSafeMode(engine?: DesktopEngineStatus): boolean {
     return engine?.state === 'running' && engine.safe === true;
 }
 

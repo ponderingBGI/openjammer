@@ -21,7 +21,7 @@ import { tauriBridge, type DesktopBridge } from './desktopBridge';
 import { inDesktopCore } from './coreSwitch';
 
 /** What can be changed while the patch runs. */
-export type AudioChange = 'device' | 'input' | 'rate' | 'latency';
+type AudioChange = 'device' | 'input' | 'rate' | 'latency';
 
 /** The choice the desktop app remembers for the next start of the engine. Absent is the engine's default. */
 export interface AudioChoice {
@@ -31,7 +31,7 @@ export interface AudioChoice {
     latencyMs?: number;
 }
 
-export interface CoreAudioSettingsState {
+interface CoreAudioSettingsState {
     outputs: CoreDevice[];
     inputs: CoreDevice[];
     /** True once `devices` was answered. */

@@ -42,7 +42,7 @@ const CHOICES: Record<string, readonly string[]> = {
     'audio.voice.family': VOICE_FAMILIES,
     'audio.filter.mode': ['low-pass', 'high-pass', 'band-pass', 'notch'],
     'note.arp.order': ['up', 'down', 'up and down', 'as pressed'],
-    'ctl.cycle.shape': ['round, lowest on the beat', 'rise', 'fall', 'on then off'],
+    'ctl.cycle.shape': ['round and lowest on the beat', 'rise', 'fall', 'on then off'],
 };
 
 /** What a kind's name and ports do not say, and an agent gets wrong. */

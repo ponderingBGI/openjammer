@@ -9,7 +9,7 @@ import { buildPaperSketchForCore } from '../../song/songs/paperSketch';
 import { normalizeArrangement } from '../../song/normalize';
 import type { Arrangement } from '../../song/types';
 import { emptySong } from '../../song/emptySong';
-import { armAudioLines, armedTracks, bringSound, parseSoundLine, soundSource, armLines, arrangementFromSong, arrangementId, clickLines, clickNodes, clickOn, hiddenNodes, keepGains, keepHidden, sameSong, songFromArrangement, songHeader, songId, songNames, songOps, trackBindings, trackInputNode, trackPatchLines, trackRecorder } from '../coreSong';
+import { armAudioLines, armedTracks, bringSound, parseSoundLine, soundSource, armLines, arrangementFromSong, arrangementId, clickLines, clickNodes, clickOn, hiddenNodes, keepGains, keepHidden, sameSong, songFromArrangement, songHeader, songId, songNames, songOps, trackBindings, trackPatchLines, trackRecorder } from '../coreSong';
 import { applyOp, cloneDoc, docFromLines, parseOp } from '../protocol';
 import { trackRecordKind, trackRecordInput } from '../../song/recording';
 import { idOfName, setSongNames } from '../coreSongNotes';
@@ -382,12 +382,12 @@ describe('arming and the click on the core', () => {
         expect(lines).toEqual(['node keys keys.in', 'wire keys.notes -> bass_5f1.input', 'set bass_5f1.arm 1']);
         const armed = apply(PATCH, lines);
         expect(armedTracks(armed)).toEqual(['bass_1']);
-        expect(trackInputNode(armed, 'bass_5f1')).toBe('keys');
+        expect(armed.wires.get('bass_5f1.input')).toBe('keys.notes');
         // Armed again, the input is kept; off only disarms, the input stays.
         expect(armLines(armed, 'bass_5f1', true)).toEqual(['set bass_5f1.arm 1']);
         const off = apply(armed, armLines(armed, 'bass_5f1', false));
         expect(armedTracks(off)).toEqual([]);
-        expect(trackInputNode(off, 'bass_5f1')).toBe('keys');
+        expect(off.wires.get('bass_5f1.input')).toBe('keys.notes');
     });
 
     it('arms a track from a MIDI input before the computer keys', () => {

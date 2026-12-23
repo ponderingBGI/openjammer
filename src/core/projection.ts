@@ -37,7 +37,7 @@ import { CORE_DRIVEN_KEY, CORE_KIND_KEY, CORE_PLUGIN_PREFIX, corePortName, OUTPU
 export { CORE_DRIVEN_KEY, CORE_KIND_KEY, CORE_PLUGIN_PREFIX, corePortName };
 
 /** Which inputs a wire feeds, and from where, for every node at once: one pass over the wires. */
-export function drivenByNode(model: CoreModel): Map<string, Record<string, string>> {
+function drivenByNode(model: CoreModel): Map<string, Record<string, string>> {
     const all = new Map<string, Record<string, string>>();
     for (const [to, from] of model.patch.wires) {
         const [node, port] = splitRef(to);
@@ -55,7 +55,7 @@ export const isColourInput = (port: KindPort) => port.flow === 'value' && port.t
 export const isBytesInput = (port: KindPort) => port.flow === 'value' && port.type === 'bytes';
 
 /** The colour an input holds: its constant, or the kind's default. */
-export function colourOf(model: CoreModel, overlay: CoreOverlay | undefined, id: string, port: KindPort): [number, number, number, number] {
+function colourOf(model: CoreModel, overlay: CoreOverlay | undefined, id: string, port: KindPort): [number, number, number, number] {
     const written = constantOf(model, overlay, id, port.name);
     if (written !== undefined) {
         try {
@@ -69,7 +69,7 @@ export function colourOf(model: CoreModel, overlay: CoreOverlay | undefined, id:
 }
 
 /** The text an input holds: its constant, or the kind's default. */
-export function textOf(model: CoreModel, overlay: CoreOverlay | undefined, id: string, port: KindPort): string {
+function textOf(model: CoreModel, overlay: CoreOverlay | undefined, id: string, port: KindPort): string {
     const written = constantOf(model, overlay, id, port.name);
     if (written !== undefined) {
         try {
@@ -147,7 +147,7 @@ export function triggerValue(kind: string, port: string): number | undefined {
  * patch with exactly one node of that kind (`core/README.md`, "Ports"). With
  * none it is as an unwired input; with two or more it must be wired.
  */
-export function followedOutput(model: CoreModel, id: string, port: KindPort): string | undefined {
+function followedOutput(model: CoreModel, id: string, port: KindPort): string | undefined {
     if (!port.from) return undefined;
     const node = model.patch.nodes.get(id);
     if (!node || node.sets.has(port.name) || model.patch.wires.has(`${id}.${port.name}`)) return undefined;
@@ -172,7 +172,7 @@ function outputSocketId(name: string, inputs: ReadonlySet<string>): string {
  * The ports of a node, with ids unique on the node (see {@link corePortName}).
  * A node whose kind is unknown gets the ports its wires name.
  */
-export function portsOf(model: CoreModel, id: string): PortDefinition[] {
+function portsOf(model: CoreModel, id: string): PortDefinition[] {
     const node = model.patch.nodes.get(id);
     const kind = node ? model.kinds.get(node.kind) : undefined;
     if (kind) {
@@ -207,7 +207,7 @@ function readsOutput(model: CoreModel, ref: string): boolean {
 }
 
 /** The constant text an input holds now: the overlay's, then the patch's. */
-export function constantOf(model: CoreModel, overlay: CoreOverlay | undefined, id: string, port: string): string | undefined {
+function constantOf(model: CoreModel, overlay: CoreOverlay | undefined, id: string, port: string): string | undefined {
     return overlay?.sets.get(`${id}.${port}`) ?? model.patch.nodes.get(id)?.sets.get(port);
 }
 
@@ -271,7 +271,7 @@ const KIND_NAMES: Readonly<Record<string, string>> = {
 };
 
 /** A short name a person reads: `audio.filter` -> `Filter`, `midi.in` -> `MIDI in`. */
-export function kindLabel(kind: string): string {
+function kindLabel(kind: string): string {
     const named = KIND_NAMES[kind];
     if (named) return named;
     // A group the group command made: `group.3` -> `Group 3`.
@@ -537,7 +537,7 @@ export function positionOf(model: CoreModel, overlay: CoreOverlay, id: string): 
 }
 
 /** One projected node. */
-export function projectNode(
+function projectNode(
     model: CoreModel,
     overlay: CoreOverlay,
     id: string,
@@ -622,7 +622,7 @@ export function projectGraph(model: CoreModel, overlay: CoreOverlay): GraphSlice
 }
 
 /** Structural equality for the plain data a projection makes: primitives, arrays, plain objects. */
-export function sameValue(a: unknown, b: unknown): boolean {
+function sameValue(a: unknown, b: unknown): boolean {
     if (Object.is(a, b)) return true;
     if (typeof a !== 'object' || typeof b !== 'object' || a === null || b === null) return false;
     if (Array.isArray(a) !== Array.isArray(b)) return false;
@@ -673,7 +673,7 @@ export function keepUnchanged(previous: GraphSlice, next: GraphSlice): GraphSlic
 // ============================================================================
 
 /** A refusal made before anything reaches the engine, with the reason a person reads. */
-export interface Refusal {
+interface Refusal {
     refused: string;
 }
 
@@ -773,7 +773,7 @@ export function againLines(
 }
 
 /** Clamp a number into an input's range, so a face's wider range is not refused. */
-export function clampToPort(kind: Kind | undefined, port: string, value: number): number {
+function clampToPort(kind: Kind | undefined, port: string, value: number): number {
     const spec = kind?.in.find((p) => p.name === port);
     let v = value;
     if (spec?.min !== undefined) v = Math.max(spec.min, v);

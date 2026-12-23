@@ -17,7 +17,7 @@
 import { $ } from 'bun';
 
 export type Tier = 1 | 2 | 3;
-export type OS = 'win32' | 'darwin' | 'linux';
+type OS = 'win32' | 'darwin' | 'linux';
 export type LinuxPm = 'apt' | 'dnf' | 'pacman';
 
 /** WebView2 Evergreen runtime client GUID (Microsoft-documented). */
@@ -349,7 +349,7 @@ export async function detectAll(opts: { tiers?: Tier[]; os?: OS } = {}): Promise
   return Promise.all(list.map((p) => p.detect()));
 }
 
-export interface ReadinessSummary {
+interface ReadinessSummary {
   ok: boolean;
   missing: DetectResult[];
   results: DetectResult[];

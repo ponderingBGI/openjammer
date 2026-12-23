@@ -6,7 +6,7 @@
  * do. A leaf with no imports, so the canvas need not load the core's chunk.
  */
 
-export interface NodeKeys {
+interface NodeKeys {
     /** `Enter` on the selected node: true when it did something. */
     enter?: () => boolean;
     /** `E` on the selected node: true when it showed what is inside it. */

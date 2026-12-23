@@ -8,7 +8,7 @@
 export const DEFAULT_ICE: RTCIceServer[] = [{ urls: 'stun:stun.l.google.com:19302' }];
 
 /** Actionable failure (or degraded-success warning) from non-trickle ICE gathering. */
-export class IceGatheringError extends Error {
+class IceGatheringError extends Error {
     readonly code: 'ICE_GATHERING_ABORTED' | 'ICE_GATHERING_NO_CANDIDATES' | 'ICE_GATHERING_TIMEOUT';
     readonly candidateErrorCount: number;
 
@@ -24,7 +24,7 @@ export class IceGatheringError extends Error {
     }
 }
 
-export interface IceGatheringResult {
+interface IceGatheringResult {
     candidateErrorCount: number;
     timedOut: boolean;
 }

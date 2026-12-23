@@ -12,7 +12,7 @@ import { useGraphStore } from '../store/graphStore';
 import type { BindingEntry } from './types';
 
 /** The history verbs, in the keymap's names. */
-export const HISTORY_ACTIONS = ['edit.undo', 'edit.redo'] as const;
+const HISTORY_ACTIONS = ['edit.undo', 'edit.redo'] as const;
 
 /**
  * Run `edit.undo` or `edit.redo` for a keystroke. Only a chord with

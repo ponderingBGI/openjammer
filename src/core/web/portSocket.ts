@@ -11,7 +11,7 @@ const OPEN = 1;
 const CLOSED = 3;
 
 /** The parts of a `MessagePort` this uses, so a test can hand in a `MessageChannel`'s. */
-export interface PortLike {
+interface PortLike {
     postMessage(message: unknown, transfer?: Transferable[]): void;
     onmessage: ((event: MessageEvent) => void) | null;
     start?(): void;
