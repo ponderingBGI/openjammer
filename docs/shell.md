@@ -238,6 +238,10 @@ right-click menu. Clips and notes have the same ring, with tools of their own
   behind itself, from the next bar line on. "Swing" makes every second eighth of the
   notes late, or every second sixteenth where they are played; "quantize" makes them straight again. "humanize" plays them
   as a hand does, a little beside the beat and not all as hard; asked again, looser.
+- "A minor" says what key the song is in. "Change key to d minor" moves its tunes there, the shorter way, never its drums; a
+  song in major is not moved to a minor key, for that is another tune. The key goes along with "octave up" and "semitone up".
+- "Mute everything" mutes the speakers, "unmute everything" lets them and every track be heard, and "master volume" brings the
+  speaker close. "Clear everything" begins a new project: the one before is kept.
 - In a set, a track and a part of the song answer too: "only drums" (and no other), "drums off", "drums on", "unmute
   everything"; "chorus", "next section", "loop the chorus", "double the verse", "remove chorus". Of two parts with one
   name it is the one being played, else the next. While the song plays it goes there in time (`src/song/goTo.ts`).

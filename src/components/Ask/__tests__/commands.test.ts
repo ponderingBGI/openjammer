@@ -271,6 +271,34 @@ describe('the commands that fit', () => {
         expect(commandNamed('0/4', ctx)).toBeUndefined();
     });
 
+    it('say what key the song is in, and move its tunes to another', () => {
+        registerAll(songCommands());
+        const pitches = () => Object.values(useArrangementStore.getState().arrangement!.sources!).flatMap((source) => (source.kind === 'midi' && source.id === 'line' ? source.notes.map(({ pitch }) => pitch) : []));
+        useArrangementStore.getState().setArrangement(structuredClone(SONG));
+        const were = pitches();
+        for (const [said, key] of [['a minor', 'A minor'], ['key of e flat major', 'E♭ major'], ['in bb min', 'B♭ minor'], ['f# dorian', 'F♯ dorian']] as const) {
+            expect(fitting(said)).toEqual([[`Key ${key}`, true]]);
+            commandNamed(said, buildPaletteCtx())!.run(buildPaletteCtx());
+            expect(useArrangementStore.getState().arrangement!.key).toBe(key);
+        }
+        expect(pitches()).toEqual(were);
+        commandNamed('c major', buildPaletteCtx())!.run(buildPaletteCtx());
+
+        // The shorter way: B is one below C. The same mode is meant where none is said.
+        expect(fitting('change key to b')).toEqual([['Move the song to B major', true]]);
+        commandNamed('change key to b', buildPaletteCtx())!.run(buildPaletteCtx());
+        expect(pitches()).toEqual(were.map((pitch) => pitch - 1));
+        expect(useArrangementStore.getState().arrangement!.key).toBe('B major');
+        // The key goes along with every semitone.
+        commandNamed('semitone up', buildPaletteCtx())!.run(buildPaletteCtx());
+        expect(pitches()).toEqual(were);
+        expect(useArrangementStore.getState().arrangement!.key).toBe('C major');
+        // The same notes under another name do not move, and minor is not made by moving major.
+        expect(fitting('change key to a minor')).toEqual([['Key A minor', true]]);
+        expect(fitting('change key to c minor')).toEqual([]);
+        expect(fitting('a')).not.toContainEqual([expect.stringMatching(/^Key/), true]);
+    });
+
     it('go back to the start of the song, and turn the click on or off, by either word', () => {
         registerAll(songCommands());
         const ctx = buildPaletteCtx();

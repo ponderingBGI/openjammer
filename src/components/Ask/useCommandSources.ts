@@ -218,6 +218,9 @@ export function buildAppCommands(): Array<Command | Action> {
       title: "New Project",
       group: "App",
       keywords: ["new", "project", "song", "new song", "create", "file"],
+      // The one before is kept.
+      aka: ["clear everything", "delete everything", "remove everything", "clear the canvas", "clear canvas", "empty canvas", "start fresh", "new song"],
+      targets: ["global"],
       // A direct call, not an event: `openjammer:new-project` had no listener
       // anywhere in the app, so this entry did nothing at all (UX-INV Q4).
       run: () => requestNewProject(),

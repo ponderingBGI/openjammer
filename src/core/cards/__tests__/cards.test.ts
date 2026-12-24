@@ -21,7 +21,7 @@ describe('what the interface knows of a kind, a file each', () => {
             expect(kind, id).toBeDefined();
             const ins = kind!.in.map(({ name }) => name);
             const outs = kind!.out.map(({ name }) => name);
-            for (const port of [...card.panelDials ?? [], ...card.panelInputs ?? [], ...card.folded ?? [], ...card.pictured ?? [], ...card.socketOnly ?? [], ...card.inputsWhenWired ?? [], ...(card.starts ?? []).map(([port]) => port)]) expect(ins, `${id}.${port}`).toContain(port);
+            for (const port of [...card.panelDials ?? [], ...card.panelInputs ?? [], ...card.folded ?? [], ...card.pictured ?? [], ...card.socketOnly ?? [], ...card.inputsWhenWired ?? [], ...(card.starts ?? []).map(([port]) => port), ...Object.values(card.ready ?? {}).flatMap(({ sets }) => Object.keys(sets))]) expect(ins, `${id}.${port}`).toContain(port);
             for (const port of [...card.panelOutputs ?? [], ...card.outputsWhenWired ?? []]) expect(outs, `${id}.${port}`).toContain(port);
         }
     });

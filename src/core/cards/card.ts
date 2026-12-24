@@ -32,6 +32,8 @@ export interface Card {
     playedByHand?: true;
     /** Values a new one starts with, where the kind's own defaults are not what a player wants first. */
     starts?: ReadonlyArray<readonly [input: string, value: number]>;
+    /** Ready set ones, by a name of their own: a "Low cut" is a filter. Each with what else people call it, and what it sets. */
+    ready?: Readonly<Record<string, { words: string; sets: Readonly<Record<string, number>> }>>;
 }
 
 /** What a picture of a sound (`Nodes/drawn`) adds to the height of its card. */
