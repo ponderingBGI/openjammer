@@ -48,6 +48,7 @@ export const HINTS = {
     arrangementSections: { hint: 'Sections', explain: 'Double-click to rename. Alt+double-click to add a marker.' },
     laneNoTarget: { hint: 'Nothing to move', explain: 'This lane names a control the patch does not have. Pick one.' },
     clipRoll: { hint: 'Pull to repeat', explain: 'Pull the roll out and the clip comes again and again. A press lets one more off.' },
+    loopRoll: { hint: 'Unroll what you played', explain: 'The rounds this loop has played, with what you muted, played and turned. Pull them out into the song.' },
     leaveClip: { hint: 'Out of the clip', keys: 'Esc' },
     clipCropped: { hint: 'Cropped' },
 
@@ -61,6 +62,7 @@ export const HINTS = {
     cardUnplug: { hint: 'Unplug', explain: 'Pulls all of its cables out.' },
     cardGroup: { hint: 'Group', explain: 'Puts them into one node that you can go inside.' },
     cardUngroup: { hint: 'Ungroup' },
+    morphEnd: { hint: 'Set this end', explain: 'Press it, then turn any dial: the fader takes the dial here. Press it again when done.' },
     cardLearn: { hint: 'Learn a control', explain: 'Then move a control in the plugin’s window: it comes onto the node.' },
     cardRestart: { hint: 'Start it again' },
     clipMute: { hint: 'Mute' },

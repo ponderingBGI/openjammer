@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { Hint, IconDownload } from '@openjammer/oj-ui';
 import { useArrangementStore } from '../../store/arrangementStore';
 import { gridTicks, snapTimeline, useEditingContextStore, type GridUnit } from '../../store/editingContextStore';
@@ -20,7 +20,7 @@ import { PlayheadLayer } from './PlayheadLayer';
 import { useTimelineView } from './useTimelineView';
 import { useTimelineRing } from './useTimelineRing';
 import { ABOVE_OPEN, useClipFlight } from './useClipFlight';
-import { addMarker, createClip, deleteTime, insertTime, loopRangeForEdge, nudge } from '../../song/ops';
+import { addMarker, createClip, loopRangeForEdge, nudge } from '../../song/ops';
 import { useHistoryStore } from '../../store/historyStore';
 import { useUiViewStore } from '../../store/uiViewStore';
 import { useGraphStore } from '../../store/graphStore';
@@ -38,23 +38,16 @@ import './ArrangementSurface.css';
 import './DragGhost.css';
 import './gestureHandles.css';
 import { DragGhostLayer } from './DragGhost';
+import { Seam, type Opening } from './Seam';
 import { AUTOMATION_LANE_HEIGHT } from './automationLine';
 import { chosenSpans } from '../PianoRoll/actions';
 import { boxBetween, type Box } from '../PianoRoll/geometry';
-import { copySelection, cutSelection, deleteSelection, duplicateSelection, editPoint, loopFromSelection, muteSelection, paste, splitSelectedRange, splitSelectionAt } from '../../song/editingActions';
+import { copySelection, cutSelection, deleteSelection, duplicateSelection, editPoint, loopFromSelection, makeRoom, muteSelection, paste, splitSelectedRange, splitSelectionAt, takeTimeOut } from '../../song/editingActions';
 import { virtualizationWindow } from './geometry';
 import { abortOwnedPointerGestures, ownPointerGesture, POINTER_DRAG_THRESHOLD_PX } from './pointerGestureLifetime';
 import { scrollAtEdge } from './edgeScroll';
 import { isGroup } from '../../song/groups';
 import { chosenGroup, fold, groupChosen, inSight, tracksOfLanes, ungroupChosen } from './groupLanes';
-
-function parseMusicalDuration(value: string, ticksPerBeat: number, ticksPerBar: number): number | null {
-    const match = value.trim().toLowerCase().match(/^(\d+(?:\.\d+)?)\s*(bars?|beats?)?$/);
-    if (!match) return null;
-    const amount = Number(match[1]);
-    if (!(amount > 0)) return null;
-    return Math.max(1, Math.round(amount * ((match[2]?.startsWith('beat')) ? ticksPerBeat : ticksPerBar)));
-}
 
 /** An empty timeline opens on this many bars, the width of the field. */
 const FIRST_BARS = 16;
@@ -136,10 +129,15 @@ export function ArrangementSurface({ active, visible = active, songNodeId }: { a
     const lengthTicks = arrangementLengthTicks(arrangement);
     const sections = (arrangement.locations ?? []).filter((location) => location.kind !== 'loop' && location.kind !== 'punch');
     const ruler = rulerHeight(sections);
-    const { scrollRef, originRef, view, field, onScroll, zoomBy, zoomStep, glideTo, fit, bringIntoSight } = useTimelineView({ headerWidth, rulerHeight: ruler, ticksPerBar: tb.ticksPerBar });
+    const { scrollRef, originRef, view, field, onScroll, zoomBy, zoomStep, glideTo, fit, seeAll, bringIntoSight } = useTimelineView({ headerWidth, rulerHeight: ruler, ticksPerBar: tb.ticksPerBar });
     // Ref'd for the key bindings, which are registered once and not on every zoom.
     const isBlank = song === null;
     const fitAll = () => fit(arrangement.tracks.some((track) => track.clips.length) ? lengthTicks : FIRST_BARS * tb.ticksPerBar);
+    /** All of what came out of a loop is in sight, wherever the hand that pulled it had the view, and stays with what plays. */
+    const onUnrolled = useCallback((from: number, to: number) => {
+        useEditingContextStore.setState({ followPlayhead: true });
+        seeAll(from, to);
+    }, [seeAll]);
     const live = useRef({ field, fitAll, glideTo, zoomStep, bringIntoSight });
     useEffect(() => { live.current = { field, fitAll, glideTo, zoomStep, bringIntoSight }; });
     useEffect(() => {
@@ -157,11 +155,8 @@ export function ArrangementSurface({ active, visible = active, songNodeId }: { a
         if (!depth && !(useArrangementStore.getState().isPlaying && followPlayhead)) live.current.bringIntoSight(chosenSpans());
     }, [clipIds, noteIds]);
     const [marquee, setMarquee] = useState<Box | null>(null);
-    const [timePrompt, setTimePrompt] = useState<'insert' | 'delete' | null>(null);
-    const [timeAmount, setTimeAmount] = useState('1 bar');
-    const [timeScope, setTimeScope] = useState<'selected-tracks' | 'all'>('selected-tracks');
-    const [timeError, setTimeError] = useState('');
     const [drawGhost, setDrawGhost] = useState<Box | null>(null);
+    const [opening, setOpening] = useState<Opening | null>(null);
     // From the canvas too: the hands are on the notes.
     useBindingSet(useMemo(() => ({
         id: 'timeline-ink',
@@ -226,8 +221,8 @@ export function ArrangementSurface({ active, visible = active, songNodeId }: { a
             { actionId: 'arrangement.metronome', inherit: true, fromCanvas: true, defaultBinding: { key: 'm' }, run: () => { const store = useArrangementStore.getState(); store.setClick(!store.clickEnabled); return true; } },
             { actionId: 'arrangement.addMarker', inherit: true, defaultBinding: { key: 'm', ctrl: true }, run: () => { const store = useArrangementStore.getState(); const arr = store.arrangement; if (!arr) return false; const result = addMarker(arr, store.currentTick(), store.mintId); if (result.verbs.length) store.apply(result.verbs); return result.verbs.length > 0; } },
             { actionId: 'arrangement.muteClips', defaultBinding: { key: '0' }, run: () => { muteSelection(); return true; } },
-            { actionId: 'arrangement.insertTime', defaultBinding: { key: 'e', ctrl: true }, run: () => { window.dispatchEvent(new CustomEvent('openjammer:time-prompt', { detail: { mode: 'insert' } })); return true; } },
-            { actionId: 'arrangement.deleteTime', defaultBinding: { key: 'Backspace', ctrl: true, shift: true }, run: () => { window.dispatchEvent(new CustomEvent('openjammer:time-prompt', { detail: { mode: 'delete' } })); return true; } },
+            { actionId: 'arrangement.insertTime', defaultBinding: { key: 'e', ctrl: true }, run: () => makeRoom() || true },
+            { actionId: 'arrangement.deleteTime', defaultBinding: { key: 'Backspace', ctrl: true, shift: true }, run: () => takeTimeOut() || true },
             // The same tools for clips and for notes. While letters put notes in, they are letters.
             ...([['arrangement.tool.select', 'select'], ['arrangement.tool.draw', 'draw'], ['arrangement.tool.erase', 'erase'], ['arrangement.tool.knife', 'knife']] as const).map(([actionId, tool]) => ({ actionId, inherit: true, guard: () => useEditingContextStore.getState().stepEntry.trackId === null, run: () => { useEditingContextStore.getState().setViewport('arrangement', { tool }); return true; } })),
             ...([['arrangement.gridCoarser', '[', -1], ['arrangement.gridFiner', ']', 1]] as const).map(([actionId, key, direction]) => ({ actionId, inherit: true, defaultBinding: { key }, run: () => { const units: GridUnit[] = ['none', 'bar', 'beat', '1/2', '1/4', '1/8', '1/16', '1/32']; const context = useEditingContextStore.getState(); const current = Math.max(0, units.indexOf(context.gridUnit)); context.setGridUnit(units[Math.max(0, Math.min(units.length - 1, current + direction))]!); return true; } })),
@@ -237,14 +232,6 @@ export function ArrangementSurface({ active, visible = active, songNodeId }: { a
             ...([['arrangement.selectSpatialLeft', 'ArrowLeft', 'horizontal', -1], ['arrangement.selectSpatialRight', 'ArrowRight', 'horizontal', 1], ['arrangement.selectSpatialUp', 'ArrowUp', 'vertical', -1], ['arrangement.selectSpatialDown', 'ArrowDown', 'vertical', 1]] as const).map(([actionId, key, axis, direction]) => ({ actionId, defaultBinding: { key, ctrl: true, alt: true }, run: (event: KeyboardEvent) => { const context = useEditingContextStore.getState(); const arr = useArrangementStore.getState().arrangement; if (!arr) return true; const selectedIds = context.viewports.arrangement.selection.clipIds; const located = arr.tracks.flatMap((track, trackIndex) => track.clips.filter((clip) => clip.id).map((clip) => ({ clip, trackIndex }))); const current = located.find((item) => item.clip.id === selectedIds.at(-1)) ?? located[0]; if (!current) return true; let target = current; if (axis === 'horizontal') { const same = located.filter((item) => item.trackIndex === current.trackIndex).sort((a, b) => a.clip.startTick - b.clip.startTick); const index = same.indexOf(current); target = same[Math.max(0, Math.min(same.length - 1, index + direction))] ?? current; } else { const nextTrack = current.trackIndex + direction; target = located.filter((item) => item.trackIndex === nextTrack).sort((a, b) => Math.abs(a.clip.startTick - current.clip.startTick) - Math.abs(b.clip.startTick - current.clip.startTick))[0] ?? current; } const nextId = target.clip.id!; context.setSelection('arrangement', { clipIds: event.shiftKey ? [...new Set([...selectedIds, nextId])] : [nextId] }); return true; } })),
         ],
     }), []));
-
-    useEffect(() => {
-        const prompt = (event: Event) => { const mode = (event as CustomEvent<{ mode: 'insert' | 'delete' }>).detail?.mode; if (mode) { setTimePrompt(mode); setTimeError(''); } };
-        const loopSelection = () => loopFromSelection();
-        window.addEventListener('openjammer:time-prompt', prompt);
-        window.addEventListener('openjammer:loop-from-selection', loopSelection);
-        return () => { window.removeEventListener('openjammer:time-prompt', prompt); window.removeEventListener('openjammer:loop-from-selection', loopSelection); };
-    }, []);
 
     useEffect(() => () => abortOwnedPointerGestures(), []);
 
@@ -427,7 +414,7 @@ export function ArrangementSurface({ active, visible = active, songNodeId }: { a
                         fieldWidth={field} contentWidth={contentWidth} scrollLeft={view.left} scrollRef={scrollRef} pxPerTick={viewport.pxPerTick}
                         ticksPerBar={tb.ticksPerBar} beatsPerBar={tb.beatsPerBar} gridUnit={gridUnit} snapOn={snapMode === 'magnetic'}
                         sections={sections} songEnd={lengthTicks} loop={loop} punch={punch}
-                        onZoom={zoomBy} onFit={fitAll}
+                        onZoom={zoomBy} onFit={fitAll} onUnrolled={onUnrolled} onOpening={setOpening}
                         corner={<>
                             <HandMarks />
                             {hasClips && <MasterButton />}
@@ -458,6 +445,7 @@ export function ArrangementSurface({ active, visible = active, songNodeId }: { a
                         {/* A range names itself at both edges, so it is legible without measuring. */}
                         {at === 0 && <><span>{formatBarBeat(tb, timeRange.fromTick)}</span><span>{formatBarBeat(tb, timeRange.toTick)}</span></>}
                     </div>)}
+                    {opening && <Seam opening={opening} left={headerWidth} pxPerTick={viewport.pxPerTick} height={lineHeight} timebase={tb} onGone={() => setOpening(null)} />}
                     {snapIndicatorTick !== null && <div className="arrangement-snap-indicator" aria-hidden="true" style={{ transform: `translate3d(${headerWidth + snapIndicatorTick * viewport.pxPerTick}px,0,0)`, height: lineHeight }} />}
                     <PlayheadLayer pxPerTick={viewport.pxPerTick} scrollRef={scrollRef} pageWidth={field} height={lineHeight} within={entered ? { from: entered.startTick, to: entered.startTick + entered.lengthTick } : undefined} />
                     {marquee && <div className="arrangement-marquee" aria-hidden="true" style={{ left: marquee.x, top: marquee.y, width: marquee.width, height: marquee.height }} />}
@@ -469,29 +457,6 @@ export function ArrangementSurface({ active, visible = active, songNodeId }: { a
             </div>
             {master !== undefined && <MasterLane master={master} pxPerTick={viewport.pxPerTick} scrollLeft={view.left} scrollRef={scrollRef} width={field} headerWidth={headerWidth} ppq={tb.ppq} />}
             {ring}
-            {timePrompt && <form className="arrangement-time-prompt" aria-label={`${timePrompt === 'insert' ? 'Insert' : 'Delete'} time`} onSubmit={(event) => {
-                event.preventDefault();
-                const current = useArrangementStore.getState();
-                const arr = current.arrangement;
-                if (!arr) return;
-                const timing = timebase(arr);
-                const duration = parseMusicalDuration(timeAmount, timing.ticksPerBeat, timing.ticksPerBar);
-                if (!duration) { setTimeError('Use an amount like “2 bars” or “3 beats”.'); return; }
-                const editing = useEditingContextStore.getState();
-                const selected = editing.viewports.arrangement.selection.trackIds;
-                const trackIds = timeScope === 'selected-tracks' && selected.length ? selected : arr.tracks.map((track) => track.id ?? track.ref);
-                const range = editing.viewports.arrangement.selection.timeRange;
-                const from = range?.fromTick ?? current.playheadTick;
-                const to = range?.toTick ?? from + duration;
-                current.apply(timePrompt === 'insert' ? insertTime(arr, from, duration, trackIds).verbs : deleteTime(arr, from, to, trackIds).verbs);
-                setTimePrompt(null);
-            }}>
-                <strong>{timePrompt === 'insert' ? 'Open space' : 'Close time'}</strong>
-                <label>Amount<input autoFocus value={timeAmount} onChange={(event) => setTimeAmount(event.target.value)} placeholder="1 bar" /></label>
-                <label>Tracks<select value={timeScope} onChange={(event) => setTimeScope(event.target.value as typeof timeScope)}><option value="selected-tracks">Selected tracks</option><option value="all">All tracks</option></select></label>
-                {timeError && <span role="alert">{timeError}</span>}
-                <div><button type="button" onClick={() => setTimePrompt(null)}>Cancel</button><button type="submit">{timePrompt === 'insert' ? 'Insert' : 'Delete'}</button></div>
-            </form>}
         </div>
     );
 }

@@ -4,7 +4,7 @@
  * What moves by itself is in `moving.ts`, what listens for how loud it is in `loudness.ts`.
  */
 
-import { EDGE, HEIGHT, MIDDLE, RIGHT, WHOLE, WIDTH, clamp, percent, round, seconds, steps, through, type Drawing, type Point } from './drawing';
+import { EDGE, HEIGHT, MIDDLE, RIGHT, WHOLE, WIDTH, clamp, percent, round, seconds, steps, through, type Bead, type Drawing, type Point } from './drawing';
 import { LOUDNESS } from './loudness';
 import { MOVING } from './moving';
 
@@ -61,6 +61,78 @@ const filter: Drawing = {
         x: { port: 'cutoff', value: hertzAt },
         y: { port: 'resonance', value: (y) => 10 ** (decibelsAt(y) / 20) },
         reads: ({ cutoff, resonance }) => `${hertz(cutoff!)}  Q ${resonance!.toFixed(resonance! >= 10 ? 1 : 2)}`,
+    }],
+};
+
+// ── EQ ──────────────────────────────────────────────────────────────────────
+
+/** How many pixels a decibel is: the most a band gives or takes is just in sight. */
+const PER_DECIBEL = (MIDDLE - EDGE) / 18;
+const yOfGain = (decibels: number) => MIDDLE - decibels * PER_DECIBEL;
+const gainOf = (y: number) => (MIDDLE - y) / PER_DECIBEL;
+const ACROSS = steps(117).map((t) => t * WIDTH);
+
+/** What a band of the engine's EQ (`kinds/audio.eq`) does to a frequency, in decibels: `m` is how much of the sound, its middle and its low part it gives. */
+function bandAt(hertz: number, turn: number, k: number, m: readonly [number, number, number]): number {
+    const w = Math.tan((Math.PI * Math.min(hertz, 23_900)) / 48_000) / turn;
+    const [re, im] = [1 - w * w, k * w];
+    const [up, across] = [m[0] * re + m[2], m[0] * im + m[1] * w];
+    return 10 * Math.log10((up * up + across * across) / (re * re + im * im));
+}
+
+const eq: Drawing = {
+    ports: ['low', 'low_freq', 'mid', 'mid_freq', 'mid_q', 'high', 'high_freq'],
+    pose: (values) => [
+        xOfHertz(values['low_freq']!), yOfGain(values['low']!), xOfHertz(values['mid_freq']!), yOfGain(values['mid']!),
+        xOfHertz(values['high_freq']!), yOfGain(values['high']!), Math.log2(values['mid_q']!) * WHOLE,
+    ],
+    paths: ([lowX = 0, lowY = 0, midX = 0, midY = 0, highX = 0, highY = 0, sharp = 0]) => {
+        const turn = (x: number) => Math.tan((Math.PI * Math.min(hertzAt(x), 21_600)) / 48_000);
+        const half = (y: number) => 10 ** (gainOf(y) / 40);
+        const [low, mid, high] = [half(lowY), half(midY), half(highY)];
+        const k = 1 / (2 ** (sharp / WHOLE) * mid);
+        const curve = through(ACROSS.map((x): Point => {
+            const hertz = hertzAt(x);
+            return [x, yOfGain(
+                bandAt(hertz, turn(lowX) / Math.sqrt(low), Math.SQRT2, [1, Math.SQRT2 * (low - 1), low * low - 1])
+                + bandAt(hertz, turn(midX), k, [1, k * (mid * mid - 1), 0])
+                + bandAt(hertz, turn(highX) * Math.sqrt(high), Math.SQRT2, [high * high, Math.SQRT2 * (1 - high) * high, 1 - high * high]),
+            )];
+        }));
+        return { before: `M0 ${MIDDLE}H${WIDTH}`, line: curve, body: `${curve}V${MIDDLE}H0Z` };
+    },
+    beads: ([['low', 0], ['mid', 2], ['high', 4]] as const).map(([band, at]) => ({
+        at: (pose) => [pose[at] ?? 0, pose[at + 1] ?? 0],
+        x: { port: `${band}_freq`, value: hertzAt },
+        y: { port: band, value: gainOf },
+        reads: (values) => `${hertz(values[`${band}_freq`]!)}  ${values[band]! > 0 ? '+' : ''}${values[band]!.toFixed(1).replace(/^-(?=0\.0$)/, '')} dB`,
+    })),
+};
+
+// ── Pitch shift ─────────────────────────────────────────────────────────────
+
+const MIDDLE_X = WIDTH / 2;
+const xOfShift = (shift: number) => MIDDLE_X + (shift / 24) * (RIGHT - MIDDLE_X);
+const TALL = MIDDLE - EDGE;
+/** How long a wave of the sound that comes in is drawn. */
+const PERIOD = 48;
+const NEAR = steps(465).map((t) => t * WIDTH);
+
+/** The sound as a wave, and its copy as one that is shorter the higher it is: both have a crest where the bead is. */
+const pitch: Drawing = {
+    ports: ['shift', 'fine', 'mix'],
+    pose: ({ shift, fine, mix }) => [xOfShift(shift!), MIDDLE - mix! * TALL, (fine! / 100) * WHOLE],
+    paths: ([x = 0, y = 0, fine = 0]) => {
+        const shift = ((x - MIDDLE_X) / (RIGHT - MIDDLE_X)) * 24 + fine / WHOLE;
+        const wave = (period: number, tall: number) => through(NEAR.map((at): Point => [at, MIDDLE - tall * Math.cos(((at - x) / period) * 2 * Math.PI)]));
+        const copy = wave(PERIOD / 2 ** (shift / 12), MIDDLE - y);
+        return { before: wave(PERIOD, TALL - (MIDDLE - y)), line: copy, body: `${copy}V${MIDDLE}H0Z` };
+    },
+    beads: [{
+        at: ([x = 0, y = 0]) => [x, y],
+        x: { port: 'shift', value: (x) => ((x - MIDDLE_X) / (RIGHT - MIDDLE_X)) * 24 },
+        y: { port: 'mix', value: (y) => (MIDDLE - y) / TALL },
+        reads: ({ shift, mix }) => `${shift! > 0 ? '+' : ''}${Math.round(shift!)}  ${percent(mix!)}`,
     }],
 };
 
@@ -133,6 +205,34 @@ const gain: Drawing = {
         y: { port: 'gain', value: gainAt },
         reads: ({ gain }) => decibels(gain!),
     }],
+};
+
+// ── A DJ's three bands ──────────────────────────────────────────────────────
+
+/** Where the bands meet, as in the engine (`kinds/audio.isolator`), and a place in the middle of each. */
+const MEET = [250, 2500] as const;
+const BANDS = [70, 790, 8000].map(xOfHertz);
+/** Gone is at the bottom, as it was in the middle, twice as loud at the top. */
+const yOfBand = (level: number) => HEIGHT - EDGE - (clamp(level, 0, 2) / 2) * (HEIGHT - 2 * EDGE);
+const levelOfBand = (y: number) => (2 * (HEIGHT - EDGE - y)) / (HEIGHT - 2 * EDGE);
+const bandBead = (port: 'low' | 'mid' | 'high', band: number): Bead => ({
+    at: (pose) => [BANDS[band]!, pose[band] ?? 0],
+    y: { port, value: levelOfBand },
+    reads: (values) => decibels(values[port]!),
+});
+
+const isolator: Drawing = {
+    ports: ['low', 'mid', 'high'],
+    pose: ({ low, mid, high }) => [yOfBand(low!), yOfBand(mid!), yOfBand(high!)],
+    paths: ([low = 0, mid = 0, high = 0]) => {
+        const curve = through(steps(97).map((t): Point => {
+            const x = t * WIDTH;
+            const [under, over] = MEET.map((meet) => 1 / (1 + (hertzAt(x) / meet) ** 4)) as [number, number];
+            return [x, under * low + (1 - under) * (over * mid + (1 - over) * high)];
+        }));
+        return { before: `M0 ${round(yOfBand(1))}H${WIDTH}`, line: curve, body: `${curve}V${HEIGHT}H0Z` };
+    },
+    beads: [bandBead('low', 0), bandBead('mid', 1), bandBead('high', 2)],
 };
 
 // ── Echoes, for the delay and the reverb ────────────────────────────────────
@@ -220,7 +320,10 @@ const reverb: Drawing = {
 
 export const EFFECTS: Readonly<Record<string, Drawing>> = {
     'audio.gain': gain,
+    'audio.isolator': isolator,
     'audio.filter': filter,
+    'audio.eq': eq,
+    'audio.pitch': pitch,
     'audio.distortion': distortion,
     'audio.delay': delay,
     'audio.reverb': reverb,

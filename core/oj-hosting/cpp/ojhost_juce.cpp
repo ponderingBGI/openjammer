@@ -179,22 +179,10 @@ void typesIn (AudioPluginFormat& fmt, [[maybe_unused]] OjPluginFormat format, co
     fmt.findAllTypesForFile (types, path);
 }
 
-// A plugin runs with its main buses only: a side-chain or an extra output is
-// not a port of a node yet, and a probe and a load must agree on channels.
-void mainBusesOnly (AudioPluginInstance& inst) {
-    auto layout = inst.getBusesLayout();
-    bool changed = false;
-    for (auto* buses : { &layout.inputBuses, &layout.outputBuses }) {
-        for (int i = 1; i < buses->size(); ++i) {
-            if (! buses->getReference (i).isDisabled()) {
-                buses->getReference (i) = AudioChannelSet::disabled();
-                changed = true;
-            }
-        }
-    }
-    if (changed) inst.setBusesLayout (layout);
-}
-
+// Of a plugin's inputs and outputs only the first is a port of a node: a
+// side-chain hears silence, and what goes to another output is let go. They
+// all stay on as the plugin has them, though. Many plugins read or write every
+// one they were made with, and fall when a host has turned one off.
 int mainChannels (AudioPluginInstance& inst, bool input) {
     return inst.getBusCount (input) > 0 ? inst.getChannelCountOfBus (input, 0) : 0;
 }
@@ -267,9 +255,7 @@ String identityOf (const PluginDescription& d) {
 }
 
 std::unique_ptr<AudioPluginInstance> instantiate (const PluginDescription& d, String& error) {
-    auto inst = host().formats.createPluginInstance (d, 48000.0, 512, error);
-    if (inst != nullptr) mainBusesOnly (*inst);
-    return inst;
+    return host().formats.createPluginInstance (d, 48000.0, 512, error);
 }
 
 void freeDesc (OjPluginDesc& d) {
@@ -443,7 +429,15 @@ struct HostWindow;
 
 } // namespace
 
+// Where the song is, which a plugin asks for while it makes a block.
+struct Song final : AudioPlayHead {
+    Optional<PositionInfo> at;
+    Optional<PositionInfo> getPosition() const override { return at; }
+};
+
 struct OjPlugin {
+    // Before the instance, which asks it until it is gone.
+    Song song;
     std::unique_ptr<AudioPluginInstance> instance;
     std::unique_ptr<Gestures> gestures;
     StateWatch watch;
@@ -671,7 +665,10 @@ OjProbeResult ojhost_probe (const char* path, OjPluginFormat format, const char*
         d.category = dupString (t->category);
         d.version = dupString (t->version);
         d.format = formatOf (*t);
-        d.is_instrument = (t->isInstrument || (mainChannels (*inst, true) == 0 && inst->acceptsMidi())) ? 1 : 0;
+        // One that only makes notes calls itself an instrument too, as a host
+        // may take no other on a track of notes: it is none, nothing is heard.
+        d.is_instrument = mainChannels (*inst, false) > 0
+            && (t->isInstrument || (mainChannels (*inst, true) == 0 && inst->acceptsMidi())) ? 1 : 0;
         d.accepts_midi = inst->acceptsMidi() ? 1 : 0;
         // Not `hasEditor()`: JUCE's VST3 host answers it by making the
         // editor, which some plugins cannot do without a display (Dexed
@@ -745,6 +742,7 @@ OjPlugin* ojhost_load (const char* path, OjPluginFormat format, const char* iden
     p->instance = std::move (inst);
     p->gestures = std::make_unique<Gestures> (*p->instance);
     p->instance->addListener (&p->watch);
+    p->instance->setPlayHead (&p->song);
     return p;
 }
 
@@ -796,6 +794,21 @@ void ojhost_queue_midi (OjPlugin* plugin, int32_t frame, uint8_t status, uint8_t
     const uint8_t bytes[3] = { status, data1, data2 };
     const int size = (status & 0xf0) == 0xc0 || (status & 0xf0) == 0xd0 ? 2 : 3;
     plugin->midi.addEvent (bytes, size, jlimit (0, jmax (0, plugin->maxBlock - 1), (int) frame));
+}
+
+void ojhost_song (OjPlugin* plugin, int32_t known, int32_t playing, double bpm, double beats, int64_t frame) {
+    if (plugin == nullptr) return;
+    if (known == 0) {
+        plugin->song.at = nullopt;
+        return;
+    }
+    AudioPlayHead::PositionInfo at;
+    at.setIsPlaying (playing != 0);
+    at.setBpm (bpm);
+    at.setPpqPosition (beats);
+    at.setTimeInSamples (frame);
+    at.setTimeInSeconds ((double) frame / plugin->rate);
+    plugin->song.at = at;
 }
 
 size_t ojhost_take_gestures (OjPlugin* plugin, OjGesture* out, size_t cap) {

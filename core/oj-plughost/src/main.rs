@@ -334,6 +334,11 @@ fn run(
             };
             plugin.queue_event(event);
         }
+        let song = region.song();
+        plugin.set_song(
+            song.map(|s| (s.playing, f64::from(s.bpm), f64::from(s.beats))),
+            frames,
+        );
         for (channel, buffer) in ins.iter_mut().enumerate() {
             region.read_in(channel, &mut buffer[..frames]);
         }

@@ -150,19 +150,20 @@ export function LoopTape({ node }: { node: GraphNode }) {
 /** One layer. Pressed, it is silent or heard again. */
 function Layer({ node, n, path, set, from, drop }: { node: string; n: number; path: string; set: boolean; from: string | undefined; drop: () => void }) {
     const updateNodeData = useGraphStore((state) => state.updateNodeData);
-    const brought = useCoreValue(from ?? null);
-    const muted = from ? Number(brought ?? 0) >= 0.5 : set;
+    const mute = useDialled(node, looperMute(n), from, Number(set));
+    const muted = mute.value >= 0.5;
     return <div className={`loop-tape__row${muted ? ' is-muted' : ''}`} data-looper-layer={n}>
         <Hint {...(muted ? HINTS.loopUnmute : HINTS.loopMute)}>
             <button
                 type="button"
                 className="loop-tape__layer"
                 aria-pressed={muted}
-                aria-disabled={Boolean(from)}
-                aria-label={`Layer ${n}${muted ? ', muted' : ''}${from ? `, by ${from}` : ''}`}
+                aria-disabled={mute.driven}
+                aria-label={`Layer ${n}${muted ? ', muted' : ''}${mute.driven ? `, by ${from}` : ''}`}
                 onClick={(event) => {
                     if (event.detail) event.currentTarget.blur();
-                    if (!from) updateNodeData<NodeData>(node, { [looperMute(n)]: muted ? 0 : 1 });
+                    if (mute.turn) mute.turn(muted ? 0 : 1);
+                    else if (!mute.driven) updateNodeData<NodeData>(node, { [looperMute(n)]: muted ? 0 : 1 });
                 }}
                 onKeyDown={(event) => {
                     if (event.key !== 'Delete' && event.key !== 'Backspace') return;

@@ -25,6 +25,10 @@ export function PlayheadLayer({ pxPerTick, scrollRef, pageWidth, height, within 
             const seen = x >= left && to * pxPerTick <= left + pageWidth;
             if (seen || tick < from || tick >= to) return;
         }
+        // A loop whose end is in sight comes round before the view is at its edge.
+        const { arrangement, loopOn } = useArrangementStore.getState();
+        const loop = loopOn ? arrangement?.locations?.find(({ kind }) => kind === 'loop') : undefined;
+        if (loop?.endTick !== undefined && x >= left && tick < loop.endTick && loop.endTick * pxPerTick <= left + pageWidth) return;
         const scroll = scrollRef.current;
         if (scroll && (x < left || x > left + pageWidth * 0.85)) scroll.scrollLeft = Math.max(0, x - pageWidth / 6);
     }, [pxPerTick, scrollRef, pageWidth, from, to]);

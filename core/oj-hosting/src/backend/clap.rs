@@ -47,7 +47,10 @@ use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::Arc;
 
+use clack_host::events::event_types::{TransportEvent, TransportFlags};
+use clack_host::events::EventFlags;
 use clack_host::prelude::*;
+use clack_host::utils::FixedPoint;
 
 #[cfg(feature = "juce")]
 use super::juce::Window;
@@ -58,6 +61,7 @@ use crate::descriptor::{
     HostedAudioPort, HostedParam, HostedPortConfig, PluginDescriptor, PluginFormat, PortCounts,
 };
 use crate::error::HostError;
+use crate::song::SongAt;
 
 /// A minimal CLAP host: registers no extensions and ignores every callback.
 /// Enough to scan and to render audio. A later unit can grow the handlers
@@ -378,6 +382,12 @@ pub(super) fn probe(path: &Path, format: PluginFormat) -> Result<Vec<PluginDescr
             .map(|p| p.channel_count)
             .sum::<u32>()
             .min(u16::MAX as u32) as u16;
+        // Some do not say that they are one: what makes sound of notes alone.
+        let is_instrument = is_instrument
+            || (audio_in == 0
+                && audio_out > 0
+                && note_ports.audio_in > 0
+                && !features.iter().any(|f| f.starts_with("note-")));
         out.push(PluginDescriptor {
             uid,
             name: cstr_to_string(d.name()),
@@ -718,6 +728,8 @@ fn open_from_entry(
         // block in `process`). Headroom for a dense chord + an automation burst in
         // one block so `EventBuffer::push` never has to grow.
         in_events: EventBuffer::with_capacity(256),
+        song: None,
+        steady: 0,
         // Plugins may emit gestures and NOTE_END from process. Reserve on the
         // control thread so their OutputEvents pushes do not allocate on RT.
         out_events: EventBuffer::with_capacity(256),
@@ -764,6 +776,10 @@ struct ClapBackend {
     out_scratch: Vec<Vec<f32>>,
     /// Reusable, preallocated input and plugin-output event buffers.
     in_events: EventBuffer,
+    /// Where the song is in the next block.
+    song: Option<TransportEvent>,
+    /// Frames processed so far.
+    steady: u64,
     out_events: EventBuffer,
     channels: usize,
     max_block: usize,
@@ -1366,9 +1382,10 @@ impl HostedBackend for ClapBackend {
             &mut output_buffers,
             &in_events,
             &mut out_events,
-            None,
-            None,
+            Some(self.steady),
+            self.song.as_ref(),
         );
+        self.steady += n as u64;
 
         if self.signals.tail_changed.swap(false, Ordering::AcqRel) {
             self.tail = processor
@@ -1580,6 +1597,10 @@ impl HostedBackend for ClapBackend {
         std::mem::replace(&mut self.pending_gestures, Vec::with_capacity(256))
     }
 
+    fn set_song(&mut self, song: Option<SongAt>) {
+        self.song = song.map(|song| transport(&song, f64::from(self.sample_rate)));
+    }
+
     fn take_output_events(&mut self) -> Vec<HostedEvent> {
         std::mem::replace(&mut self.pending_output_events, Vec::with_capacity(256))
     }
@@ -1737,6 +1758,32 @@ impl ClapBackend {
             &mut self.pending_output_events,
         );
         self.out_events.clear();
+    }
+}
+
+/// Where the song is, in CLAP's words. The bar is not said: the engine does
+/// not know which beat begins one.
+fn transport(song: &SongAt, rate: f64) -> TransportEvent {
+    let nothing = FixedPoint::from_int(0);
+    let mut flags = TransportFlags::HAS_TEMPO
+        | TransportFlags::HAS_BEATS_TIMELINE
+        | TransportFlags::HAS_SECONDS_TIMELINE;
+    flags.set(TransportFlags::IS_PLAYING, song.playing);
+    TransportEvent {
+        header: EventHeader::new_core(0, EventFlags::empty()),
+        flags,
+        song_pos_beats: FixedPoint::from_float(song.beats),
+        song_pos_seconds: FixedPoint::from_float(song.frame as f64 / rate),
+        tempo: song.bpm,
+        tempo_inc: 0.0,
+        loop_start_beats: nothing,
+        loop_end_beats: nothing,
+        loop_start_seconds: nothing,
+        loop_end_seconds: nothing,
+        bar_start: nothing,
+        bar_number: 0,
+        time_signature_numerator: 0,
+        time_signature_denominator: 0,
     }
 }
 

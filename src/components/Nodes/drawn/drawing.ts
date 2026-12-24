@@ -50,7 +50,7 @@ export interface Sound {
 /** All of a part that a pose has more or less of, as big as the other numbers in it, which are pixels. */
 export const WHOLE = 40;
 
-export const MOST_PORTS = 6;
+export const MOST_PORTS = 7;
 
 export interface Drawing {
     /** The number inputs it shows, at most `MOST_PORTS`. */

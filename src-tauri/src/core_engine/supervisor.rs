@@ -681,6 +681,87 @@ mod tests {
         )
     }
 
+    /// An app that crashed says nothing to its engine: its conversation ends.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_engine_of_an_app_that_is_gone_plays_on_and_is_taken_over() {
+        use std::io::{BufRead, Write};
+        let Some(oj) = real_oj() else { return };
+        let dir = scratch("come-back");
+        let patch = dir.join("song.oj");
+        std::fs::write(&patch, "node t ctl.transport bpm=120\n").unwrap();
+        // Started by hand, as an app does it, by a shell that is gone at once.
+        let start = |ask: &str| {
+            let _ = std::fs::remove_file(super::super::process::beside(&patch, ".sock"));
+            let mut shell = std::process::Command::new("sh")
+                .args([
+                    "-c",
+                    "\"$0\" serve \"$1\" --ws 127.0.0.1:0 --device null >/dev/null 2>&1 & echo $!",
+                ])
+                .args([&oj, &patch])
+                .stdout(std::process::Stdio::piped())
+                .spawn()
+                .unwrap();
+            let mut pid = String::new();
+            std::io::BufReader::new(shell.stdout.take().unwrap())
+                .read_line(&mut pid)
+                .unwrap();
+            shell.wait().unwrap();
+            let sock = super::super::process::beside(&patch, ".sock");
+            let app = loop {
+                match std::os::unix::net::UnixStream::connect(&sock) {
+                    Ok(app) => break app,
+                    Err(_) => std::thread::sleep(Duration::from_millis(20)),
+                }
+            };
+            write!(&app, "hello oj 1\n{ask}").unwrap();
+            let lines = std::io::BufReader::new(app).lines();
+            if !ask.is_empty() {
+                let mut said = lines.map(Result::unwrap);
+                let last = said.find(|l| l == "ok" || l.starts_with("refused"));
+                assert_eq!(last.as_deref(), Some("ok"), "{ask}");
+            }
+            // The app is gone here.
+            pid.trim().parse::<u32>().unwrap()
+        };
+        let pid = start("keeper 60 1\n");
+        let (_, notify) = recorder();
+        let supervisor = Supervisor::start(spec(oj.clone(), patch.clone()), quick(), notify);
+        let serves = supervisor.wait_for(Duration::from_secs(120), |s| running(s).is_some());
+        assert_eq!(running(&serves).unwrap().1, pid, "the one that plays on");
+        // It is as good as one this app started: gone, another is started.
+        unsafe_kill(pid);
+        let again = supervisor.wait_for(Duration::from_secs(120), |s| {
+            running(s).is_some_and(|(_, p)| p != pid)
+        });
+        assert!(running(&again).is_some(), "{again:?}");
+        supervisor.stop();
+
+        // Closing the app ends one that was taken over.
+        let pid = start("keeper 60 1\n");
+        let (_, notify) = recorder();
+        let supervisor = Supervisor::start(spec(oj.clone(), patch.clone()), quick(), notify);
+        supervisor.wait_for(Duration::from_secs(120), |s| running(s).is_some());
+        supervisor.stop();
+        assert!(!alive(pid));
+
+        // One that no app started is left alone.
+        let pid = start("");
+        let (_, notify) = recorder();
+        let supervisor = Supervisor::start(spec(oj, patch), quick(), notify);
+        let gave_up = supervisor.wait_for(Duration::from_secs(120), |s| {
+            matches!(s, EngineStatus::GaveUp { .. })
+        });
+        assert!(
+            matches!(gave_up, EngineStatus::GaveUp { .. }),
+            "{gave_up:?}"
+        );
+        assert!(alive(pid));
+        unsafe_kill(pid);
+        supervisor.stop();
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
     // `kill` and `alive` are Unix fixtures; Windows CI only builds this crate.
     #[cfg(unix)]
     #[test]
