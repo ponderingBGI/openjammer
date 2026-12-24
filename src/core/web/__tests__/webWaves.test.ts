@@ -65,20 +65,16 @@ describe('SongReader', () => {
         expect(workers[0]!.jobs[1]).toMatchObject({ hash: B, files: undefined });
     });
 
-    it('asks for a song again later when what reads files cannot be fetched yet', async () => {
-        let offline = true;
-        const { workers, given, songs } = reader(undefined, async () => {
-            if (offline) throw new Error('no network');
-            return new ArrayBuffer(4);
-        });
+    it('waits for what reads files, says nothing meanwhile, and then reads the song', async () => {
+        let here: (module: ArrayBuffer) => void = () => {};
+        const { workers, given, told, songs } = reader(undefined, () => new Promise((resolve) => (here = resolve)));
+        expect(await songs.answer(`wave ${B}`)).toEqual({ text: `wave ${B} waits\nok` });
         songs.play([A]);
         await turn();
-        expect(given).toEqual([[A, { lost: true }]]);
-        expect(workers).toEqual([]);
-        offline = false;
-        songs.play([A]);
+        expect([workers, given, told]).toEqual([[], [], []]);
+        here(new ArrayBuffer(4));
         await turn();
-        expect(workers[0]!.jobs).toHaveLength(1);
+        expect(workers[0]!.jobs.map((job) => job.hash)).toEqual([A]);
     });
 
     it('looks at a song nobody plays, says waved, and gives the engine nothing of it', async () => {

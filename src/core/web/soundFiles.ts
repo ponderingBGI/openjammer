@@ -8,8 +8,47 @@
 import { decodeUtf8, encodeUtf8 } from './utf8';
 import { reasons, type DecodedSound, type SongNews } from './webEngine';
 
-/** Brings the module: asked for again after a failure, and kept once it is here. */
+/** Brings the module, and keeps it once it is here. */
 export type SoundFilesModule = () => Promise<ArrayBuffer>;
+
+/** The module that could not be fetched is asked for again this long after, and as soon as the browser says it is online. */
+export const RETRY_MS = 30_000;
+
+/**
+ * The module for whoever waits until it is here, however long that is: a page
+ * that lost its network just after it opened plays its sounds once it is back.
+ * `late` hears why each time it could not be fetched.
+ */
+export function untilHere(fetched: SoundFilesModule, late: (why: string) => void): { files: SoundFilesModule; close(): void } {
+    let waiting: Promise<ArrayBuffer> | null = null;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let attempt = () => {};
+    let closed = false;
+    const online = () => {
+        if (timer !== undefined) attempt();
+    };
+    window.addEventListener('online', online);
+    return {
+        files: () =>
+            (waiting ??= new Promise((resolve) => {
+                attempt = () => {
+                    clearTimeout(timer);
+                    timer = undefined;
+                    fetched().then(resolve, (error: unknown) => {
+                        if (closed) return;
+                        timer = setTimeout(attempt, RETRY_MS);
+                        late(error instanceof Error ? error.message : String(error));
+                    });
+                };
+                attempt();
+            })),
+        close() {
+            window.removeEventListener('online', online);
+            clearTimeout(timer);
+            closed = true;
+        },
+    };
+}
 
 /** What `oj-web-files` exports. */
 interface FilesExports {

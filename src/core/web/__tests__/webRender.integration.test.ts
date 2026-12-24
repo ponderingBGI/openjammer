@@ -311,34 +311,14 @@ describe.skipIf(skip)('a render in a page', () => {
         decoder.close();
     });
 
-    it('says a sound is only absent when what reads files cannot be fetched, and decodes it once it can', async () => {
-        let offline = true;
-        const workers: { jobs: { id: number; files?: ArrayBuffer }[] }[] = [];
-        const decoder = soundDecoder(
-            async () => {
-                if (offline) throw new Error('no network');
-                return new ArrayBuffer(4);
-            },
-            () => {
-                const worker = {
-                    jobs: [] as { id: number; files?: ArrayBuffer }[],
-                    onmessage: null as ((event: MessageEvent) => void) | null,
-                    postMessage(job: { id: number; files?: ArrayBuffer }) {
-                        worker.jobs.push(job);
-                        setTimeout(() => worker.onmessage?.({ data: { type: 'decoded', id: job.id, line: 'sound', sound: {} } } as MessageEvent));
-                    },
-                    terminate() {},
-                };
-                workers.push(worker);
-                return worker as unknown as Worker;
-            },
-        );
-        expect(await decoder.decode('ab', new Uint8Array(1))).toMatchObject({ absent: true, why: expect.stringContaining('no network') });
-        expect(workers).toEqual([]);
-        offline = false;
-        // Two at once: what reads them goes with the first alone.
-        await Promise.all([decoder.decode('ab', new Uint8Array(1)), decoder.decode('cd', new Uint8Array(1))]);
-        expect(workers[0]!.jobs.map((job) => !!job.files)).toEqual([true, false]);
-        decoder.close();
+    it('without what reads files, exports a patch that reads none and fails, with why, one whose song has a sound', async () => {
+        const { engine, kinds } = await bundle();
+        const wav = tone();
+        const news: RenderNews[] = [];
+        const say = (one: RenderNews) => void news.push(one);
+        await runRender(new WebEngine(engine.slice(0)), null, { kinds, patch: 'node tone audio.sine freq=440\nnode out audio.out\nwire tone.audio -> out.audio\n', song: '', blobs: { [sha(wav)]: wav }, request: 'render 0.1' }, say);
+        expect(news.at(-1)?.type).toBe('rendered');
+        await runRender(new WebEngine(engine.slice(0)), null, { kinds, patch: WHOLE, song: song(sha(wav)), blobs: { [sha(wav)]: wav }, request: 'render song' }, say);
+        expect(news.at(-1)).toMatchObject({ type: 'failed', why: expect.stringContaining('go online') });
     });
 });

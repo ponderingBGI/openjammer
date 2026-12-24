@@ -25,8 +25,8 @@ import { fromBase64 } from '../base64';
 import { isBlobHash, type ProjectStorage } from './webStorage';
 import type { DecodedSound } from './webEngine';
 
-/** Decode a sound file off the audio thread (`webDecode.ts`): what the song says of it and its samples, or why not; `absent` when it may work once asked again. */
-export type SoundDecoder = (hash: string, bytes: Uint8Array) => Promise<{ line: string; sound: DecodedSound } | { why: string; absent?: true }>;
+/** Decode a sound file off the audio thread (`webDecode.ts`): what the song says of it and its samples, or why not. */
+export type SoundDecoder = (hash: string, bytes: Uint8Array) => Promise<{ line: string; sound: DecodedSound } | { why: string }>;
 
 /** What the engine said, when a request was asked: the patch's text, the hashes it lacks, and the songs its players lack. */
 export interface BlobContext {

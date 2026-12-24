@@ -25,7 +25,7 @@ import type { RenderJob, RenderNews } from './webRenderJob';
 interface RenderSource {
     /** The engine's module: kept here, each worker gets a copy. */
     engine: ArrayBuffer;
-    /** Brings what reads sound files: asked for when the render has any. */
+    /** Brings what reads sound files, or fails: a render does not wait for a network. */
     files: SoundFilesModule;
     kinds: WebKind[];
     /** The patch, the song and the project's own kinds the page plays now; rejects, with why, when the engine stopped. */
@@ -156,15 +156,9 @@ export function renderInPage(ask: RenderAsk, name: string, follow: RenderFollow 
             if (ended) return;
             if (bytes) blobs[hash] = bytes.slice();
         }
-        let files: ArrayBuffer | undefined;
-        if (Object.keys(blobs).length) {
-            try {
-                files = (await from.files()).slice(0);
-            } catch (error) {
-                return fail(`What reads the song’s sounds could not be loaded: ${error instanceof Error ? error.message : String(error)}`);
-            }
-            if (ended) return;
-        }
+        // Without it the render says so when it meets a sound to read: many patches have none.
+        const files = (await from.files().catch(() => undefined))?.slice(0);
+        if (ended) return;
         const kinds = from.kinds.map((kind) => (kind.module ? { ...kind, module: kind.module.slice(0) } : kind));
         const job: RenderJob = { kinds, own, patch, song, blobs, request: pageRenderLine(ask) };
         const engine = from.engine.slice(0);

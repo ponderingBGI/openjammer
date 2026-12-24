@@ -1390,11 +1390,6 @@ impl Stage {
         self.feed_sounds();
     }
 
-    /// The bytes the page gave under this hash.
-    pub fn given(&self, hash: &[u8; 32]) -> Option<&Blob> {
-        self.given.get(hash)
-    }
-
     /// The song moves along under the transport `node`, and what plays goes
     /// on where `command` has it: said before that song is given.
     pub fn along(&mut self, node: &str, command: oj_transport::Command) -> Result<(), String> {

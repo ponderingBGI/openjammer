@@ -50,12 +50,7 @@ export function soundDecoder(files: SoundFilesModule, make: WorkerMaker = makeWo
     };
     return {
         async decode(hash, bytes) {
-            let module: ArrayBuffer;
-            try {
-                module = await files();
-            } catch (error) {
-                return { why: `what reads sound files could not be loaded: ${error instanceof Error ? error.message : String(error)}`, absent: true };
-            }
+            const module = await files();
             return new Promise((resolve) => {
                 const id = ++asked;
                 let to: Worker;

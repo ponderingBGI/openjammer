@@ -56,7 +56,8 @@ function notesOf(told: string, notes: string[]): void {
 /**
  * Render a job in a fresh engine, saying each step to `post`. Never throws:
  * what goes wrong is the `failed` news. Pieces are posted with their buffer
- * to transfer. `files` reads the sounds: a job with no blobs needs none.
+ * to transfer. Without `files` a job with a sound to read fails: its file
+ * would leave that sound out.
  */
 export async function runRender(engine: WebEngine, files: SoundFiles | null, job: RenderJob, post: (news: RenderNews, transfer?: Transferable[]) => void, now: () => number = Date.now): Promise<void> {
     const notes: string[] = [];
@@ -71,6 +72,7 @@ export async function runRender(engine: WebEngine, files: SoundFiles | null, job
         const sung = engine.say(`song load\n${job.song}`);
         if (!sung.endsWith('ok')) return fail(`the song did not load: ${reasons(sung).join('; ')}`);
     }
+    const unread = 'what reads sound files could not be fetched: go online and export again';
     // The bytes the patch names, and the sounds its players and the song play, decoded here.
     const missing = engine.say('missing');
     for (const [, what, hash] of missing.matchAll(/^missing (blob|sound|wave):([0-9a-f]{64})/gm)) {
@@ -81,14 +83,16 @@ export async function runRender(engine: WebEngine, files: SoundFiles | null, job
             continue;
         }
         if (what === 'wave') {
-            if (bytes && files) for (const { news } of files.readSong(hash!, bytes)) engine.giveSong(hash!, news);
+            if (bytes && !files) return fail(unread);
+            if (bytes) for (const { news } of files!.readSong(hash!, bytes)) engine.giveSong(hash!, news);
             else engine.giveSong(hash!, { why: 'this page does not hold its bytes' });
             continue;
         }
-        if (!bytes || !files) {
+        if (!bytes) {
             engine.unplayable(hash!, 'this page does not hold its bytes');
             continue;
         }
+        if (!files) return fail(unread);
         const decoded = files.decode(hash!, bytes);
         if ('why' in decoded) {
             engine.unplayable(hash!, decoded.why);

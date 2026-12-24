@@ -132,11 +132,11 @@ export class SongReader {
         if (this.busy || !job) return;
         this.busy = true;
         const turn = ++this.turn;
-        const [bytes, files] = await Promise.all([job.bytes ?? this.bytes(job.hash), this.files().catch(() => null)]);
+        const [bytes, files] = await Promise.all([job.bytes ?? this.bytes(job.hash), this.files()]);
         // Another came before it meanwhile.
         if (turn !== this.turn) return;
         // Asked for again once they came.
-        if (!bytes || !files) return this.done({ lost: true });
+        if (!bytes) return this.done({ lost: true });
         try {
             const first = this.worker ? undefined : files.slice(0);
             this.worker ??= this.start();

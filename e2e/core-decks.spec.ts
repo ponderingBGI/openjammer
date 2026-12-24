@@ -95,6 +95,32 @@ test('a pad brings a row in, and its song plays and stops with it, in a page tha
     await expect.poll(() => said(page, 'song.playing')).toBe(0);
 });
 
+test.describe('a network that goes just after the page opened', () => {
+    test.use({ serviceWorkers: 'block' });
+    test('a song brought in meanwhile is ready once it is back', async ({ page }) => {
+        let asked = 0;
+        await page.route(/oj_web_files[^/]*\.wasm/, (route) => {
+            asked++;
+            return route.abort();
+        });
+        await page.goto('/');
+        await expect(node(page, 'synth')).toBeVisible({ timeout: 30_000 });
+        expect(await page.evaluate(() => (window as unknown as Core).__ojCore.session.edit(['node song audio.player', 'unwire out.audio', 'wire song.audio -> out.audio']).then(({ ok }) => ok))).toBe(true);
+        await page.locator('[data-core-song-input="song"]').setInputFiles({ name: 'Late_Light.wav', mimeType: 'audio/wav', buffer: madeSong(126, 20) });
+        await touchPage(page);
+        await expect.poll(() => asked).toBeGreaterThan(0);
+        const deck = node(page, 'song').locator('.song-deck');
+        await expect(deck).toBeVisible();
+        await page.waitForTimeout(1_500);
+        await expect(deck).not.toHaveAttribute('data-player-state', 'ready');
+        // Waiting is not asking over and over.
+        expect(asked).toBeLessThan(3);
+        await page.unroute(/oj_web_files[^/]*\.wasm/);
+        await page.evaluate(() => window.dispatchEvent(new Event('online')));
+        await expect(deck).toHaveAttribute('data-player-state', 'ready', { timeout: 15_000 });
+    });
+});
+
 test('a beat gives way to a song, in time and without a gap', async ({ page }) => {
     test.setTimeout(240_000);
     await page.goto('/');
