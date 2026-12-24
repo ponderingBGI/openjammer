@@ -80,10 +80,10 @@ describe('the picker of a SoundFont', () => {
     });
 
     it('offers the drum kit in bank 128 and marks the row a node plays', () => {
-        const drums = soundfontRows('drum').find((group) => group.label === 'Drums')!.rows[0]!;
+        const drums = soundfontRows('drum').find(({ label }) => label === 'Drum kit')!;
         expect(drums.sets).toEqual({ bank: DRUM_BANK, preset: 0 });
         expect(isCurrent(drums, { bank: DRUM_BANK, preset: 0 })).toBe(true);
         expect(isCurrent(drums, { bank: 0, preset: 0 })).toBe(false);
-        expect(soundfontRows('').flatMap((group) => group.rows)).toHaveLength(129);
+        expect(soundfontRows('')).toHaveLength(129);
     });
 });

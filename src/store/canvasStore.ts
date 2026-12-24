@@ -37,6 +37,8 @@ interface CanvasStore {
 
     /** The one card opened to everything it has; the others are at rest. */
     openNodeId: string | null;
+    /** The open card that was gone into: it spreads out, and the canvas is its room. */
+    roomNodeId: string | null;
 
     // Ghost Mode - reduces node opacity, disables buttons, only connections editable
     ghostMode: boolean;
@@ -94,6 +96,7 @@ export const useCanvasStore = create<CanvasStore>((set, get) => ({
     hoverTarget: null,
     pendingDisconnect: null,
     openNodeId: null,
+    roomNodeId: null,
     ghostMode: false,
 
     // Transform Actions
@@ -176,7 +179,7 @@ export const useCanvasStore = create<CanvasStore>((set, get) => ({
 
     toggleGhostMode: () => set((state) => ({ ghostMode: !state.ghostMode })),
 
-    setOpenNode: (openNodeId) => set({ openNodeId }),
+    setOpenNode: (openNodeId) => set({ openNodeId, roomNodeId: null }),
 
     // Coordinate Transforms
     screenToCanvas: (screenPos) => {
