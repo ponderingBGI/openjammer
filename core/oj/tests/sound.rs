@@ -1442,6 +1442,88 @@ fn a_song_plays_on_in_time_after_its_engine_was_killed() {
     serving.stop(&patch);
 }
 
+/// The app that started an engine crashes: the pipes the engine and its
+/// plugin hosts write to lose their reader, and nobody says `stop`.
+#[cfg(target_os = "linux")]
+#[test]
+fn an_engine_whose_app_is_gone_plays_on_until_it_is_quiet() {
+    use std::io::{BufRead, Write};
+    let _quiet = quiet::beside();
+    let scratch = Scratch::new("alone");
+    let patch = scratch.write(
+        "p.oj",
+        "node t ctl.transport bpm=120\nnode osc audio.sine freq=220 level=0.5\nnode out audio.out\nwire osc.audio -> out.audio\n",
+    );
+    let mut engine = Command::new(env!("CARGO_BIN_EXE_oj"))
+        .args(["serve", &patch, "--device", "null"])
+        .env("OJ_STORE", "")
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut out = std::io::BufReader::new(engine.stdout.take().unwrap());
+    let mut line = String::new();
+    while !line.starts_with("serving ") {
+        line.clear();
+        assert!(out.read_line(&mut line).unwrap() > 0);
+    }
+    let keep = |ask: &str| {
+        let (read, mut write) = oj::serve::connect(Path::new(&patch)).unwrap();
+        writeln!(write, "{ask}").unwrap();
+        let said: Vec<String> = read
+            .lines()
+            .map(Result::unwrap)
+            .take_while(|line| line != "ok" && line != "refused")
+            .collect();
+        (said.join("\n"), write)
+    };
+    // Nobody comes back for an engine that no app kept.
+    assert!(keep("keeper again 1").0.contains("no app kept"));
+    let (said, app) = keep("keeper 1");
+    assert!(
+        said.contains("keeper ") && said.contains("safe=no"),
+        "{said}"
+    );
+    assert!(keep("keeper again 1").0.contains("another app"));
+    // The app is gone, with its ends of the pipes.
+    drop(app);
+    drop(out);
+    drop(engine.stderr.take());
+    let before = position(&patch);
+    std::thread::sleep(Duration::from_millis(2_500));
+    assert!(engine.try_wait().unwrap().is_none(), "it ended");
+    assert!(position(&patch) > before + 4.0);
+    // Another app has it now, and it stays however quiet it is.
+    let (said, app) = keep("keeper again 1");
+    assert!(said.contains(&format!("keeper {} ", engine.id())), "{said}");
+    for ask in ["transport stop", "set osc.level 0"] {
+        let (ok, said) = oj(&["tell", &patch, ask]);
+        assert!(ok, "{said}");
+    }
+    std::thread::sleep(Duration::from_millis(4_500));
+    assert!(engine.try_wait().unwrap().is_none(), "it left its app");
+    // Alone and quiet, it ends as if it was asked to.
+    drop(app);
+    let alone = Instant::now();
+    let how = loop {
+        if let Some(how) = engine.try_wait().unwrap() {
+            break how;
+        }
+        assert!(alone.elapsed().as_secs() < 20, "it stays for ever");
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    assert!(how.success(), "{how}");
+    assert!(!Path::new(&format!("{patch}.sock")).exists());
+}
+
+/// Where the one transport of a served patch is, in beats.
+#[cfg(target_os = "linux")]
+fn position(patch: &str) -> f64 {
+    let (ok, said) = oj(&["tell", patch, "transport"]);
+    assert!(ok, "{said}");
+    transport_field(&said, "position")
+}
+
 #[test]
 fn the_rate_is_kept_while_a_take_records_or_a_transport_rolls() {
     let _quiet = quiet::beside();

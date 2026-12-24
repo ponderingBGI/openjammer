@@ -118,6 +118,26 @@ fn keep_playing(mut stage: Hold<Stage>, stop: &AtomicBool) {
 }
 
 impl Stage {
+    /// How many transports play or count in.
+    pub fn rolling(&self) -> usize {
+        use crate::transport::Motion;
+        let transports = self.player.sandbox.transports.nodes();
+        transports
+            .filter(|(_, t)| matches!(t.motion(), Motion::Playing | Motion::Counting { .. }))
+            .count()
+    }
+
+    /// Whether sound reached a card in the last two seconds.
+    pub fn sounding(&self) -> bool {
+        let sound = self.sound.as_ref();
+        sound.is_some_and(|sound| sound.sounding() || self.sides.sounding())
+    }
+
+    /// Whether somebody would miss it: it sounds, records or rolls.
+    pub fn in_use(&self) -> bool {
+        self.sounding() || self.rolling() > 0 || self.player.sandbox.recorders.recording() > 0
+    }
+
     /// Run one audio block of `frames` and every tick that falls in it.
     pub fn block(&mut self, frames: usize) {
         match &mut self.input {

@@ -28,6 +28,7 @@ pub mod history;
 mod hold;
 pub mod input;
 pub mod install;
+mod keeper;
 mod kept_takes;
 pub mod kinds;
 pub mod layout;

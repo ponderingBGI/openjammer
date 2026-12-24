@@ -6,11 +6,15 @@
 //! that file and hands the address and word to its own webview over IPC; the
 //! word never goes into a URL.
 //!
-//! The engine must not outlive the app. It is stopped politely on exit (a
-//! `stop` through its meeting point, so it tidies its files up), killed when it
-//! does not go, and on Linux it is also killed by the kernel when the thread
-//! that started it dies, so a killed app leaves no engine behind
-//! (`PR_SET_PDEATHSIG`). On Windows the process is put in a kill-on-close job.
+//! The engine ends with the app. It is stopped politely on exit (a `stop`
+//! through its meeting point, so it tidies its files up) and killed when it
+//! does not go. On Windows the process is put in a kill-on-close job.
+//!
+//! On Linux an app that crashes does not end the sound: the engine it started
+//! plays on alone, and the app takes it over when it is opened again
+//! ([`super::keeper`]). An engine nobody comes back for ends by itself. Until
+//! the engine serves, the kernel kills it when the app dies
+//! (`PR_SET_PDEATHSIG`).
 
 use std::collections::VecDeque;
 use std::ffi::OsString;
@@ -94,7 +98,11 @@ pub fn beside(patch: &Path, suffix: &str) -> PathBuf {
 
 /// A running engine. Dropping it kills the process.
 pub struct Engine {
-    child: Child,
+    /// The process, when this app started it: one it took over is another's.
+    child: Option<Child>,
+    /// The conversation that keeps the engine this app's.
+    #[cfg(target_os = "linux")]
+    keeper: Option<super::keeper::Keeper>,
     /// Where pages reach it.
     pub door: Door,
     /// The patch it serves.
@@ -120,6 +128,17 @@ impl Engine {
             patch: absolute(&spec.patch)?,
             ..spec.clone()
         };
+        #[cfg(target_os = "linux")]
+        if let Some((keeper, door)) = super::keeper::Keeper::come_back(spec) {
+            tracing::info!(target: "core", "the engine of an app that is gone plays on: taken over");
+            return Ok(Engine {
+                child: None,
+                keeper: Some(keeper),
+                door,
+                patch: spec.patch.clone(),
+                lines: Arc::default(),
+            });
+        }
         let mut command = Command::new(&spec.oj);
         command
             .arg("serve")
@@ -161,7 +180,9 @@ impl Engine {
             follow(err, lines.clone(), None, true);
         }
         let mut engine = Engine {
-            child,
+            child: Some(child),
+            #[cfg(target_os = "linux")]
+            keeper: None,
             door: Door {
                 url: String::new(),
                 word: String::new(),
@@ -203,6 +224,14 @@ impl Engine {
         match text.and_then(|t| parse_door(&t)) {
             Ok(door) => {
                 engine.door = door;
+                #[cfg(target_os = "linux")]
+                match super::keeper::Keeper::first(&spec.patch) {
+                    Ok(keeper) => engine.keeper = Some(keeper),
+                    // It ends with the app, then, as the kernel sees to.
+                    Err(e) => {
+                        tracing::warn!(target: "core", "the engine will not outlive a crash of the app: {e}");
+                    }
+                }
                 Ok(engine)
             }
             Err(e) => {
@@ -214,12 +243,23 @@ impl Engine {
 
     /// The engine's process id.
     pub fn pid(&self) -> u32 {
-        self.child.id()
+        #[cfg(target_os = "linux")]
+        if let (None, Some(keeper)) = (&self.child, &self.keeper) {
+            return keeper.pid;
+        }
+        self.child.as_ref().map_or(0, Child::id)
     }
 
     /// How the process ended, once it has.
     pub fn exited(&mut self) -> Option<String> {
-        match self.child.try_wait() {
+        let Some(child) = &mut self.child else {
+            #[cfg(target_os = "linux")]
+            if self.keeper.as_ref().is_some_and(|keeper| !keeper.ended()) {
+                return None;
+            }
+            return Some("exited".into());
+        };
+        match child.try_wait() {
             Ok(Some(status)) => Some(describe(status)),
             Ok(None) => None,
             Err(e) => Some(format!("cannot watch it: {e}")),
@@ -278,14 +318,25 @@ impl Engine {
     }
 
     fn kill(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
+        match &mut self.child {
+            Some(child) => {
+                let _ = child.kill();
+                let _ = child.wait();
+            }
+            None =>
+            {
+                #[cfg(target_os = "linux")]
+                if let Some(keeper) = &self.keeper {
+                    keeper.kill();
+                }
+            }
+        }
     }
 }
 
 impl Drop for Engine {
     fn drop(&mut self) {
-        if matches!(self.child.try_wait(), Ok(None)) {
+        if self.exited().is_none() {
             self.kill();
         }
     }
@@ -344,7 +395,7 @@ fn follow(
 /// Say `stop` to the engine serving `patch`, through its meeting point
 /// `<patch>.sock`: a socket file, or (`--tcp`, and on Windows) a file with a
 /// TCP address and the word to greet with.
-fn say_stop(patch: &Path) -> Result<(), String> {
+pub(super) fn say_stop(patch: &Path) -> Result<(), String> {
     let at = beside(patch, ".sock");
     let patience = Some(Duration::from_secs(1));
     let (mut read, mut write): (Box<dyn Read>, Box<dyn Write>);
@@ -392,7 +443,8 @@ fn say_stop(patch: &Path) -> Result<(), String> {
 
 /// On Linux, have the kernel kill the engine when the thread that started it
 /// ends, and refuse to start one whose parent is already gone. The supervisor's
-/// thread lives as long as the app does, so this is the app dying.
+/// thread lives as long as the app does, so this is the app dying. The engine
+/// lets go of this once the app keeps it ([`super::keeper`]).
 #[cfg(target_os = "linux")]
 pub(super) fn die_with_parent(command: &mut Command) {
     use std::os::unix::process::CommandExt;
@@ -680,34 +732,24 @@ pub(crate) mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
 
-    /// The kernel kills the engine when the thread that started it ends: what
-    /// happens to it when the app is killed.
+    /// The kernel kills a program when the thread that started it ends: what
+    /// happens to an engine that does not serve yet when the app is killed.
     #[cfg(target_os = "linux")]
     #[test]
-    fn on_linux_the_engine_dies_with_the_thread_that_started_it() {
-        let Some(oj) = real_oj() else { return };
-        let dir = scratch("orphan");
-        let patch = dir.join("song.oj");
-        std::fs::write(&patch, "").unwrap();
-        let spec = spec(oj, patch);
-        let (tx, rx) = mpsc::channel();
-        let starter = std::thread::spawn(move || {
-            let engine = Engine::start(&spec, &|| false).unwrap();
-            tx.send(engine.pid()).unwrap();
-            // Leak it, as a killed app would: no stop, no drop.
-            std::mem::forget(engine);
+    fn on_linux_a_start_dies_with_the_thread_that_started_it() {
+        let starter = std::thread::spawn(|| {
+            let mut slow = Command::new("sleep");
+            slow.arg("60");
+            die_with_parent(&mut slow);
+            // Left as a killed app leaves it: no stop, no kill.
+            slow.spawn().unwrap().id()
         });
-        let pid = rx.recv().unwrap();
-        starter.join().unwrap();
+        let pid = starter.join().unwrap();
         let deadline = Instant::now() + Duration::from_secs(5);
         while alive(pid) && Instant::now() < deadline {
             std::thread::sleep(Duration::from_millis(20));
         }
-        // The leaked Child is never reaped by us; a zombie counts as dead.
-        assert!(
-            !alive(pid),
-            "the engine {pid} outlived the thread that started it"
-        );
-        std::fs::remove_dir_all(dir).unwrap();
+        // Nobody collects it; a zombie counts as dead.
+        assert!(!alive(pid), "{pid} outlived the thread that started it");
     }
 }
