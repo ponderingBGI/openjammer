@@ -379,4 +379,54 @@ describe.skipIf(SKIP)('the graph store on a served patch', () => {
         const added = await until('the effect', () => [...patch().nodes].find(([node]) => !before.has(node)), 5000);
         expect(added[1].kind).toBe('audio.lowpass');
     });
+
+    it('keeps movement whole through a copy, a change of kind and a move to another dial, and undoes each', async () => {
+        const text = () => [...[...patch().nodes].map(([id, { kind, sets }]) => `${id} ${kind} ${[...sets].sort().join(' ')}`), ...[...patch().wires].map(([to, from]) => `${from} -> ${to}`)].sort();
+        const sways = () => [...patch().nodes].filter(([, { kind }]) => kind === 'ctl.sway').map(([id]) => id);
+        const undone = async (was: string[]) => {
+            useHistoryStore.getState().undo();
+            await settle();
+            expect(text()).toEqual(was);
+        };
+        const at = { x: 0, y: 3000 };
+        const [lfo, lp, osc] = await Promise.all(['ctl.lfo', 'audio.lowpass', 'audio.saw'].map((kind, i) => binding.addKind(kind, { ...at, x: i * 400 })));
+        await settle();
+        const out = [...patch().nodes].find(([, { kind }]) => kind === 'audio.out')![0];
+        store().addConnection(osc!, 'audio', lp!, 'audio');
+        store().addConnection(lp!, 'audio', out, 'audio');
+        await settle();
+        const start = text();
+        store().addConnection(lfo!, 'value', lp!, 'cutoff');
+        await settle();
+        const [sway] = sways();
+        expect(patch().wires.get(`${lp}.cutoff`)).toBe(`${sway}.move`);
+        const moved = text();
+
+        // A copy of the effect has movement of its own, and neither is a card.
+        store().selectNodes([lp!]);
+        store().duplicateSelected();
+        await settle();
+        expect(sways()).toHaveLength(2);
+        expect([...store().nodes.values()].filter((node) => node.pluginId === 'core:ctl.sway')).toEqual([]);
+        await undone(moved);
+
+        // A kind without that dial leaves no movement behind.
+        await binding.swapKind(lp!, 'audio.reverb');
+        await settle();
+        expect(sways()).toEqual([]);
+        await undone(moved);
+
+        // The other dial swings as far as this one did.
+        await session.request(`set ${sway}.depth 0.7`);
+        await settle();
+        const deeper = text();
+        store().reconnectConnection(`${sway}.by`, lfo!, 'value', osc!, 'level');
+        await settle();
+        expect(sways().map((id) => patch().nodes.get(id)!.sets.get('depth'))).toEqual(['0.7']);
+        expect(patch().wires.get(`${osc}.level`)).toBe(`${sways()[0]}.move`);
+        await undone(deeper);
+
+        await session.request(`set ${sway}.depth 0.3`);
+        await undone(start);
+    });
 });

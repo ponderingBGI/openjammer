@@ -213,6 +213,8 @@ export function PlayPanel({ node, kind, socket }: { node: GraphNode; kind: strin
     const access = useDevices((state) => state.access);
     const number = useCoreKeys((state) => state.modes.get(node.id));
     const rows = useCoreKeys((state) => state.rows.get(node.id)) ?? '';
+    /** The letters stand on the drums it hits. */
+    const onDrums = useCoreKeys((state) => state.drums.has(node.id));
     const device = useDeviceFace(node);
     const nudged = useNudge();
     const keyboard = kind === 'keys.in';
@@ -220,7 +222,7 @@ export function PlayPanel({ node, kind, socket }: { node: GraphNode; kind: strin
     const ask = (access === 'unasked' || access === 'refused') && <Button variant="secondary" onClick={() => void openWebMidi()} {...HINTS.allowMidi}>MIDI</Button>;
     const none = access === 'none' && <StatusPill status="idle" hint={HINTS.noMidi.hint} data-testid="core-midi-pill">No MIDI</StatusPill>;
     // Said, not shown: the letters on the keys show it.
-    const state = live ? `The keys of the computer play it, octave ${octave}` : '';
+    const state = live ? `The keys of the computer play it${onDrums ? '' : `, octave ${octave}`}` : '';
     return <div className="core-play" data-core-live-panel={kind} onMouseDown={(event) => event.stopPropagation()}>
         {keyboard && <div className="core-play__bar">
             <Button
@@ -237,7 +239,7 @@ export function PlayPanel({ node, kind, socket }: { node: GraphNode; kind: strin
         </div>}
         {keyboard && <NodeFold><div className="core-play__bar"><RowChoice node={node.id} rows={rows} /></div></NodeFold>}
         {!keyboard && (ask || none) && <div className="core-play__bar">{ask || none}</div>}
-        {device ? <DeviceFace node={node} device={device} socket={socket} /> : rows ? <RowKeys node={node.id} rows={rows} /> : <Piano node={node.id} live={live} />}
+        {device ? <DeviceFace node={node} device={device} socket={socket} /> : rows ? <RowKeys node={node.id} rows={rows} /> : <Piano node={node.id} live={live && !onDrums} />}
     </div>;
 }
 

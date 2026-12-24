@@ -7,13 +7,14 @@
 
 import { useSyncExternalStore } from 'react';
 import { songId } from '../../core/coreSongNotes';
-import { openLanes } from '../../song/beginSong';
+import { firstLane, laneWithoutTrack, type OpenLane } from '../../song/beginSong';
+import { playedOn, useInk, type InkState } from '../../song/ink';
 import type { ArrangementTrack } from '../../song/types';
 import { useArrangementStore } from '../../store/arrangementStore';
 import { useEditingContextStore } from '../../store/editingContextStore';
 import { useGraphStore } from '../../store/graphStore';
 import { laneId } from '../../store/trackLaneViewStore';
-import { trackTint } from './trackTint';
+import { toldApart, trackTint } from './trackTint';
 
 const idOf = (track: ArrangementTrack): string => track.id ?? track.ref;
 
@@ -36,10 +37,25 @@ const tints = once((tracks: readonly ArrangementTrack[]) => {
     return found;
 });
 
-/** Before there is a song its first lane is already there, for what the keys play. */
-const firstLane = once((connections: ReturnType<typeof useGraphStore.getState>['connections']): ArrangementTrack[] => {
-    const [lane] = openLanes({ nodes: useGraphStore.getState().nodes, connections });
-    return lane ? [{ id: laneId(lane.instrument), ref: lane.instrument, also: lane.also, clips: [] }] : [];
+/** The lanes of those of them that no track of `tracks` plays yet, each as the track it will be. */
+export function waitingLanes(tracks: readonly ArrangementTrack[], played: readonly string[]): { lane: OpenLane; track: ArrangementTrack }[] {
+    const beside = [...tracks];
+    return played.flatMap((on) => {
+        const lane = beside.some((track) => track.ref === on) ? undefined : laneWithoutTrack(on);
+        if (!lane) return [];
+        const track = toldApart({ id: laneId(lane.instrument), name: lane.name, ref: lane.instrument, also: lane.also, clips: [] }, beside);
+        beside.push(track);
+        return [{ lane, track }];
+    });
+}
+
+/** The tracks of the song with those that wait to be some: the lanes there are. Before there is a song its first is there already. */
+const lanes = once((song: readonly ArrangementTrack[] | undefined, connections: ReturnType<typeof useGraphStore.getState>['connections'], phrases: InkState['phrases'], looked: InkState['looked']) => {
+    const played = playedOn({ phrases, looked });
+    const first = song?.length ? undefined : firstLane(played, { nodes: useGraphStore.getState().nodes, connections });
+    const tracks = first ? [{ id: laneId(first.instrument), ref: first.instrument, also: first.also, clips: [] }] : song ?? [];
+    const waiting = waitingLanes(tracks, played);
+    return waiting.length ? [...tracks, ...waiting.map(({ track }) => track)] : tracks;
 });
 
 const chosenCards = once((tracks: readonly ArrangementTrack[], trackIds: readonly string[], clipIds: readonly string[]) => new Set(
@@ -47,14 +63,17 @@ const chosenCards = once((tracks: readonly ArrangementTrack[], trackIds: readonl
 ));
 
 const NONE: readonly ArrangementTrack[] = [];
-const tintOf = (card: string) => tints(useArrangementStore.getState().arrangement?.tracks ?? firstLane(useGraphStore.getState().connections)).get(card);
+const tintOf = (card: string) => {
+    const { phrases, looked } = useInk.getState();
+    return tints(lanes(useArrangementStore.getState().arrangement?.tracks, useGraphStore.getState().connections, phrases, looked)).get(card);
+};
 const isChosen = (card: string) => {
     const { trackIds, clipIds } = useEditingContextStore.getState().viewports.arrangement.selection;
     return chosenCards(useArrangementStore.getState().arrangement?.tracks ?? NONE, trackIds, clipIds).has(card);
 };
 
 const onLanes = (heard: () => void) => {
-    const offs = [useArrangementStore.subscribe(heard), useGraphStore.subscribe(heard)];
+    const offs = [useArrangementStore.subscribe(heard), useGraphStore.subscribe(heard), useInk.subscribe(heard)];
     return () => offs.forEach((off) => off());
 };
 const onChoice = (heard: () => void) => {

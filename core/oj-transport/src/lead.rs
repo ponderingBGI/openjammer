@@ -342,6 +342,13 @@ impl Transport {
                 self.origin = self.position();
                 self.wait_from(beat, self.origin);
             }
+            // It has not begun: the round begins on the clock's next bar.
+            (Command::Round(from, ..), Motion::Waiting { .. }) => {
+                let beat = led.beat;
+                self.seek(from);
+                self.origin = self.position();
+                self.wait_from(beat, self.origin);
+            }
             (Command::Retune, _) => {
                 led.glide = None;
                 led.wish = Some(self.seen.bpm as f64);
@@ -630,6 +637,41 @@ mod tests {
         assert_eq!(both.heard.jumps, jumps + 1);
         assert_eq!(both.heard.bars.last().unwrap().0, 9.0);
         assert!(both.furthest(2) < 0.1);
+    }
+
+    #[test]
+    fn a_loop_closed_by_hand_begins_on_the_clocks_bar_and_stays_on_its_beat() {
+        // Two bars played by hand while it stood, and the loop closed a
+        // little after they were over.
+        let mut both = Both::new(120.0, 120.0);
+        both.slow = -1e-4;
+        both.s.looped = Some((8.0, 16.0));
+        for command in [
+            Command::Seek(16.2),
+            Command::Play,
+            Command::Round(8.0, 16.0, true),
+        ] {
+            both.t.ask(command).unwrap();
+        }
+        both.run(12.0);
+        let (first, at) = both.heard.bars[0];
+        assert_eq!(first, 3.0);
+        assert!((at / 4.0 - (at / 4.0).round()).abs() < 1e-3, "bar at {at}");
+        assert!(
+            both.heard.ran.iter().all(|(_, frames, _)| *frames > 0),
+            "nothing is late"
+        );
+        // Closed while it plays, after its end: by whole rounds, on the beat.
+        let mut both = Both::new(120.0, 120.0);
+        both.t.ask(Command::Play).unwrap();
+        both.run(9.0);
+        both.s.looped = Some((0.0, 3.0));
+        both.t.ask(Command::Round(0.0, 3.0, false)).unwrap();
+        both.run(8.0);
+        for (beat, at) in &both.heard.beats {
+            assert!((at - at.round()).abs() < 1e-3, "beat {beat} at {at}");
+        }
+        assert!(both.t.position() < 3.0);
     }
 
     #[test]
