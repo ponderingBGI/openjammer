@@ -1,6 +1,6 @@
 import type { Page } from '@playwright/test';
 import { expect, test } from './helpers/coreTest';
-import { activateCore, bootCore, needsPageCore } from './journeys/coreSupport';
+import { bootCore, needsPageCore } from './journeys/coreSupport';
 
 /**
  * Explain mode: a hand plays what can be done with the thing under the pointer
@@ -22,7 +22,6 @@ const middle = async (page: Page, selector: string, along = 0.5, down = 0.5) => 
 
 async function explaining(page: Page, song = false): Promise<void> {
     await bootCore(page, { project: 'example' });
-    await activateCore(page);
     if (song) {
         await page.evaluate(() => (window as unknown as { __openjammerE2E: { setFixture(name: string): void } }).__openjammerE2E.setFixture('paperSketch'));
         await expect(page.locator('.arrangement-clip')).toHaveCount(3);
