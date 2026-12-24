@@ -101,6 +101,21 @@ describe('what changes notes', () => {
     });
 });
 
+describe('light', () => {
+    it('comes as a show with its lamps, whichever is asked for', () => {
+        expect(add('light.show')).toEqual(['node show light.show', 'node out2 light.out', 'wire show.picture -> out2.picture']);
+        expect(add('light.out')).toEqual(['node out2 light.out', 'node show light.show', 'wire show.picture -> out2.picture']);
+    });
+
+    it('takes what is free, and shows the picture that is chosen', () => {
+        expect(add('light.show', [...START, 'node lamps light.out'])).toEqual(['node show light.show', 'wire show.picture -> lamps.picture']);
+        expect(add('light.out', [...START, 'node show light.show'])).toEqual(['node out2 light.out', 'wire show.picture -> out2.picture']);
+        expect(add('light.out', [...START, 'node cam video.in'], 'cam')).toEqual(['node out2 light.out', 'wire cam.picture -> out2.picture']);
+        const lit = [...START, 'node show light.show', 'node lamps light.out', 'wire show.picture -> lamps.picture'];
+        expect(add('light.show', lit)).toEqual(['node show2 light.show', 'node out2 light.out', 'wire show2.picture -> out2.picture']);
+    });
+});
+
 describe('a tuner', () => {
     it('listens to the microphone, and brings one where there is none', () => {
         expect(add('audio.tuner', [...START, 'node mic audio.in'])).toEqual(['node tuner audio.tuner', 'wire mic.audio -> tuner.audio']);
@@ -304,14 +319,13 @@ describe('an arpeggiator', () => {
 });
 
 describe('a recorder', () => {
-    it('listens beside the speaker to all that goes into it, or to the card that is chosen', () => {
-        expect(add('audio.recorder')).toEqual(['node recorder audio.recorder', 'wire voice.audio -> recorder.audio']);
+    it('hears what the speaker does with no cable, or the card that is chosen', () => {
+        expect(add('audio.recorder')).toBeNull();
         const two = ['node a audio.sine', 'node b audio.sine', 'node mix audio.mix', 'node out audio.out', 'wire a.audio -> mix.a', 'wire b.audio -> mix.b', 'wire mix.audio -> out.audio'];
-        expect(add('audio.recorder', two)!.slice(1)).toEqual(['wire a.audio -> recorder.audio', 'wire b.audio -> recorder.audio']);
+        expect(add('audio.recorder', two)).toBeNull();
+        expect(add('audio.recorder', two, 'out')).toBeNull();
         expect(add('audio.recorder', two, 'b')!.slice(1)).toEqual(['wire b.audio -> recorder.audio']);
     });
-
-    it('stays loose where nothing goes into a speaker', () => expect(add('audio.recorder', ['node out audio.out'])).toBeNull());
 });
 
 describe('a copy', () => {

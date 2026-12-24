@@ -190,7 +190,9 @@ stays as it was left. In a loop each round goes over the one before.
 
 **A dial the song moves turns by itself**, on its card and on the head of a lane. A hand on it is
 written over its line for as long as it holds on, then the line has it again. While the song stands
-still the hand moves the whole line up or down. With the wheel or the keys the hand is there until a
+still the hand moves the whole line up or down. **A choice among words** (the look of a `light.show`,
+the kit of a drum machine) is made with one press, on the beat it came a little late for, and stays
+until the line chooses again, also while the song stands still. With the wheel or the keys the hand is there until a
 moment after the last turn. Only a hand writes: what the assistant sets, an undo or a cable from
 another node does not.
 

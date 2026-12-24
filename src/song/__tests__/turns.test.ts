@@ -11,7 +11,7 @@ import type { AutomationLane, AutomationPoint } from '../types';
 
 const CUTOFF = 'f.cutoff';
 const dial = (ref: string, min: number, max: number): AddressableParam => ({ ref, id: 0, name: ref.split('.')[1]!, min, max, default: min, label: { group: 'Filter', name: ref } });
-const PARAMS = [dial(CUTOFF, 20, 20_000), dial('f.q', 0, 1), dial('f.q2', 0, 1), { ...dial('f.wired', 0, 1), status: 'Wired: the wire wins' }];
+const PARAMS = [dial(CUTOFF, 20, 20_000), dial('f.q', 0, 1), dial('f.q2', 0, 1), { ...dial('f.mode', 0, 5), choices: ['a', 'b', 'c', 'd', 'e', 'f'] }, { ...dial('f.wired', 0, 1), status: 'Wired: the wire wins' }];
 
 /** 960 ticks a beat at 125 bpm: two ticks a millisecond. */
 const PER_MS = 2;
@@ -151,6 +151,43 @@ describe('a dial the song moves', () => {
         expect(at(2100)).toBe(0.5);
         expect(at(2400)).toBe(0);
         expect(at(6000)).toBe(1);
+    });
+
+    describe('a choice', () => {
+        const LOOKS: AutomationLane = { id: 'm', ref: 'f.mode', param: 0, points: [{ tick: 0, value: 1 }, { tick: 3840, value: 4 }, { tick: 4100, value: 4 }, { tick: 7680, value: 2 }] };
+        const choose = (value: number) => {
+            hand('pointerdown');
+            turnInSong('f.mode', value);
+            passes(60);
+            hand('pointerup');
+        };
+
+        it('stays until the line chooses again, from the beat it was meant for', () => {
+            song([LOOKS]);
+            tick = 3840 + 960 + 150;
+            choose(3);
+            expect([100, 4799, 4801, 7600, 7681].map((when) => at(when, 'm'))).toEqual([1, 4, 3, 3, 2]);
+            expect(undos()).toBe(1);
+        });
+
+        it('is made for where the song stands, and leaves the others alone', () => {
+            song([LOOKS]);
+            useArrangementStore.setState({ isPlaying: false });
+            tick = 3840;
+            choose(0);
+            expect([100, 3900, 7000, 7681].map((when) => at(when, 'm'))).toEqual([1, 0, 0, 2]);
+        });
+
+        it('is a move with one press', () => {
+            song([]);
+            tick = 1000;
+            hand('pointerdown');
+            dialTurned('f', { mode: 4 }, { mode: 1 });
+            hand('pointerup');
+            const [id] = keepMove();
+            tick = 0;
+            expect([900, 961, 5000].map((when) => at(when, id))).toEqual([1, 4, 4]);
+        });
     });
 
     it('a wheel lets go by itself', () => {

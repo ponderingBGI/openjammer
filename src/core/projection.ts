@@ -28,6 +28,7 @@ import { MACHINE } from './machines';
 import { DRUM_KITS, RECORDED, recordedOf, type Choice } from './recorded';
 import { hiddenOutputCount } from './shownOutputs';
 import { hiddenInputCount } from './shownInputs';
+import { LAMPS } from './lamps';
 import { familyOf, generatorOf, JOB_OUTPUTS, shapeRatio } from './corePictures';
 import { isPluginParam, paramLabel, pluginFaceParams } from './corePlugins';
 import type { Connection, ConnectionType, GraphNode, NodeCategory, NodeDefinition, NodeType, PortDefinition, Position } from '../engine/types';
@@ -164,7 +165,8 @@ export function triggerInputs(kind: Kind): KindPort[] {
  * The output an input follows without a wire, as `node.port`: an input whose
  * kind says `from=<kind>.<output>`, with nothing wired or set into it, in a
  * patch with exactly one node of that kind (`core/docs/kinds.md`, "Ports"). With
- * none it is as an unwired input; with two or more it must be wired.
+ * none it is as an unwired input; with two or more it must be wired. Where the
+ * name is an input of that node, what goes into it is followed.
  */
 function followedOutput(model: CoreModel, id: string, port: KindPort): string | undefined {
     if (!port.from) return undefined;
@@ -281,7 +283,7 @@ export function kindParams(kind: Kind): ParamDecl[] {
 /** A category for a kind, by what it does with sound. */
 export function categoryOf(kind: Kind | undefined): NodeCategory {
     if (!kind) return 'utility';
-    if (kind.id === 'audio.out' || kind.id === 'audio.recorder' || kind.id === 'video.out') return 'output';
+    if (kind.id === 'audio.out' || kind.id === 'audio.recorder' || kind.id === 'video.out' || kind.id === LAMPS) return 'output';
     if (kind.id === 'audio.in' || kind.id === 'keys.in' || kind.id === 'midi.in' || kind.id === 'video.in') return 'input';
     // A control kind gives numbers and triggers: the transport's `phase` is a
     // stream, but it is a clock to follow, not a sound to hear.

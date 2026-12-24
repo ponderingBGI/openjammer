@@ -4,6 +4,8 @@
 <dict>
 	<key>NSCameraUsageDescription</key>
 	<string>For live video in your set.</string>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>To light your lamps, and to play in time with other programs.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>To record what you play, and to hear what you ask for.</string>
 </dict>

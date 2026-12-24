@@ -34,6 +34,7 @@ import { useCoreLive } from "../../core/coreLiveStore";
 import { heldLoopers, loopersIn, toggleLoopers } from "../../core/coreLoopers";
 import { useCoreRuntime } from "../../core/coreRuntime";
 import { inDesktopCore } from "../../core/coreSwitch";
+import { besideNow, stepSong } from "../../core/setList";
 import { useCanvasStore } from "../../store/canvasStore";
 import { useCoreRelink } from "../Dialogs/coreRelinkStore";
 import { useSettingsPanel, type SettingsPart } from "../Settings/settingsOpen";
@@ -300,6 +301,8 @@ export function projectCommands(others: OtherProject[], examples: OtherProject[]
     command("clear", "Empty the canvas", ["remove everything", "blank"], newCanvas, { aka: ["new canvas", "clear", "clear the canvas", "start over"] }),
     command("old", "Bring in an old project…", ["import", "workflow", "json", "load"], pickOldProject, { aka: ["old project", "import old project", "import an old project", "import workflow"] }),
     command("old-song", "Bring in your old song", ["import", "last"], () => void bringDesktopSong(), { aka: ["old song", "import old song"], enabled: () => useDesktopOldSong.getState().waiting }),
+    command("next", "Next song", ["set list", "setlist"], () => void stepSong(1), { aka: ["next track", "skip"], enabled: () => !!besideNow(1) }),
+    command("before", "Previous song", ["set list", "setlist"], () => void stepSong(-1), { aka: ["song before", "last song", "previous track"], enabled: () => !!besideNow(-1) }),
     ...others.map(({ id, name, open }) => command(`open.${id}`, `Open ${name}`, ["open", "recent", "project", "song", "next song", "set list", "setlist", "load"], () => void open())),
     ...examples.map(({ id, name, open }) => command(`example.${id}`, `New from ${name}`, ["example", "demo", "template", "start", "new", "project"], () => void open())),
     ...thrown.map(({ id, name, bringBack }) => command(`back.${id}`, `Bring back ${name}`, ["restore", "thrown away", "deleted", "bin", "trash", "song", "project"], bringBack)),

@@ -114,6 +114,40 @@ describe('a card, by its name', () => {
         }
     });
 
+    it('records all that is heard, with a recorder that hears the speaker, or with a new one', async () => {
+        registerAll(songCommands());
+        const said = new Map<string, string>();
+        const fire = vi.fn((_ref: string) => Promise.resolve({ ok: true, lines: [], reasons: [] }));
+        const tape = (id: string) => {
+            const [key, node] = card(id, 'audio.recorder', 'Recorder');
+            return [key, { ...node, ports: [{ id: 'audio', follows: 'out.audio' }] } as unknown as GraphNode] as const;
+        };
+        const wires = new Map<string, string>();
+        const addWanted = vi.fn(() => {
+            useGraphStore.setState({ nodes: new Map([...nodes, tape('new')]), getNodesAtLevel: () => [...nodes.values(), tape('new')[1]] });
+            return Promise.resolve('new');
+        });
+        useCoreRuntime.setState({ hub: { get: (ref: string) => said.get(ref) } as never, binding: { session: { patch: { nodes: new Map(), wires }, fire, kinds: new Map() }, model: () => undefined, addWanted } as never });
+        const recorded = async () => {
+            say('record my set');
+            await vi.waitFor(() => expect(fire).toHaveBeenCalled());
+            return fire.mock.calls.splice(0).map(([ref]) => ref);
+        };
+        try {
+            expect(await recorded()).toEqual(['new.start']);
+            expect(await recorded()).toEqual(['new.start']);
+            expect(addWanted).toHaveBeenCalledOnce();
+            said.set('new.recording', '1');
+            expect(fitting('record my set')).toEqual([]);
+            // One with a cable takes only what comes through that.
+            wires.set('new.audio', 'piano.audio');
+            expect(await recorded()).toEqual(['new.start']);
+            expect(addWanted).toHaveBeenCalledTimes(2);
+        } finally {
+            useCoreRuntime.setState({ hub: null, binding: null });
+        }
+    });
+
     it('comes after a command of just that name', () => {
         register({ id: 'other', title: 'Open Piano', group: 'Projects', targets: ['global'], run: vi.fn() });
         expect(fittingCommands('open piano', buildPaletteCtx())[0]!.action.id).toBe('other');

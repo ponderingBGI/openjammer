@@ -9,7 +9,8 @@
       "formats": [
         "1",
         "2"
-      ]
+      ],
+      "from": "audio.out.audio"
     },
     {
       "name": "start",
