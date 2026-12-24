@@ -15,9 +15,14 @@
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
 
+#[cfg(feature = "lead")]
+mod lead;
+#[cfg(not(feature = "lead"))]
+#[path = "alone.rs"]
 mod lead;
 pub mod tempo;
 
+#[cfg(feature = "lead")]
 pub use lead::Lead;
 
 use oj_core::{Blob, Event, Io, Slot, Step, EVENTS_PER_BLOCK};
@@ -82,7 +87,7 @@ pub enum Motion {
         /// Beats of the meter in a bar.
         per_bar: u32,
     },
-    /// Waiting for the bar of the clock it follows ([`Lead`]), to play from
+    /// Waiting for the bar of the clock it follows (`Lead`), to play from
     /// where it stands: as [`Motion::Counting`], it goes on by itself.
     Waiting {
         /// The beat of that clock it starts on.
@@ -129,7 +134,7 @@ pub enum Command {
     /// a tempo map, a bar is not a fixed number of beats.
     SeekBar(i64, u32),
     /// Play, as another program does from this beat of the clock that both
-    /// follow ([`Lead`]) on; as [`Command::Play`] when it follows none.
+    /// follow (`Lead`) on; as [`Command::Play`] when it follows none.
     PlayOn(f64),
     /// Take the tempo of its input, also one it has said before: a clock it
     /// followed may have left it at another.
@@ -270,7 +275,7 @@ pub trait Sink {
     ///
     /// `between` is how far past frame `from` the playhead really is, from
     /// -0.5 to 0.5 of a frame: other than 0 only while the transport
-    /// follows another clock ([`Lead`]), which runs a hair faster or slower
+    /// follows another clock (`Lead`), which runs a hair faster or slower
     /// than the sound card. Now and then a frame of the map is then left out
     /// or played twice. A beat falls on a whole frame all the same; a
     /// recorded sound is read this much further on, so that it does not skip.
@@ -819,7 +824,7 @@ impl Transport {
                 self.seek(at + beats);
                 self.moved = moved;
                 if let Some(led) = &mut self.led {
-                    led.apart -= beats;
+                    led.went(-beats);
                 }
                 if !matches!(motion, Motion::Playing) {
                     self.origin = self.position();
@@ -954,7 +959,7 @@ impl Transport {
         }
         self.next = Some(tick);
         if stop > t {
-            let between = self.led.as_ref().map_or(0.0, |led| led.between);
+            let between = self.led.as_ref().map_or(0.0, lead::Led::between);
             sink.ran(t, &self.map, self.frame, stop - t, self.moved, between);
             self.moved = false;
         }
@@ -979,7 +984,7 @@ impl Transport {
         self.seek(from);
         let now = self.position();
         if let Some(led) = &mut self.led {
-            led.apart += at - now;
+            led.went(at - now);
         }
     }
 
@@ -1036,7 +1041,7 @@ impl Transports {
         let first = nodes.first().map(|node| node.to_string());
         if first != self.first {
             if let Some(was) = self.first() {
-                was.lead(None);
+                was.let_go();
             }
             self.first = first;
         }

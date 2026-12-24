@@ -63,9 +63,9 @@ pub(crate) struct Led {
     elsewhere: usize,
     /// The clock's beat less the playhead's, but for whole bars: 0 after a
     /// start on a bar, something else once a loop of an odd length went round.
-    pub(crate) apart: f64,
+    apart: f64,
     /// How far past its frame the playhead is, from -0.5 to 0.5 of a frame.
-    pub(crate) between: f64,
+    between: f64,
     /// A place to go to, and the beat of the clock to go on.
     jump: Option<(f64, f64)>,
     glide: Option<Glide>,
@@ -91,6 +91,16 @@ impl Led {
     /// The same clock, for a transport that starts anew at another rate.
     pub(crate) fn anew(self) -> Led {
         Led::new(self.lead)
+    }
+
+    /// How far past its frame the playhead is, in frames.
+    pub(crate) fn between(&self) -> f64 {
+        self.between
+    }
+
+    /// The playhead was put so many beats back, and the clock went on.
+    pub(crate) fn went(&mut self, back: f64) {
+        self.apart += back;
     }
 }
 
@@ -120,6 +130,11 @@ impl Transport {
             (None, None) => {}
             (None, lead) => self.led = Some(Led::new(lead)),
         }
+    }
+
+    /// Another transport follows the clock from now on.
+    pub(crate) fn let_go(&mut self) {
+        self.lead(None);
     }
 
     /// The tempo it would like the clock it follows to have, said once: what
