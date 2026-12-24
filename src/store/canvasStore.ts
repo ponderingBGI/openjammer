@@ -84,6 +84,21 @@ export function setCanvasCovered(more: Partial<typeof covered>): void {
 
 export const canvasCovered = (): Readonly<typeof covered> => covered;
 
+/** The view in which `bounds` are seen whole, between what covers the canvas, and never larger than life. */
+export function wholeView(bounds: NodeBounds, viewportWidth: number, viewportHeight: number): { pan: Position; zoom: number } {
+    const padding = 40; // px padding around nodes
+    const usable = Math.max(1, viewportHeight - covered.top - covered.bottom);
+    const fits = Math.min(viewportWidth / (bounds.width + padding * 2), usable / (bounds.height + padding * 2));
+    const zoom = Math.min(Math.max(fits, MIN_ZOOM), 1);
+    return {
+        zoom,
+        pan: {
+            x: viewportWidth / 2 - bounds.centerX * zoom,
+            y: covered.top + usable / 2 - bounds.centerY * zoom,
+        },
+    };
+}
+
 export const useCanvasStore = create<CanvasStore>((set, get) => ({
     // Initial State
     pan: { ...HOME },
@@ -199,21 +214,5 @@ export const useCanvasStore = create<CanvasStore>((set, get) => ({
     },
 
     // Navigation
-    fitToNodes: (bounds, viewportWidth, viewportHeight) => {
-        const padding = 40; // px padding around nodes
-
-        // Calculate zoom to fit bounds
-        const scaleX = viewportWidth / (bounds.width + padding * 2);
-        const usable = Math.max(1, viewportHeight - covered.top - covered.bottom);
-        const scaleY = usable / (bounds.height + padding * 2);
-        const newZoom = Math.min(Math.max(Math.min(scaleX, scaleY), MIN_ZOOM), 1);
-
-        // Calculate pan to center bounds
-        const newPan = {
-            x: (viewportWidth / 2) - (bounds.centerX * newZoom),
-            y: covered.top + (usable / 2) - (bounds.centerY * newZoom)
-        };
-
-        set({ zoom: newZoom, pan: newPan });
-    }
+    fitToNodes: (bounds, viewportWidth, viewportHeight) => set(wholeView(bounds, viewportWidth, viewportHeight)),
 }));

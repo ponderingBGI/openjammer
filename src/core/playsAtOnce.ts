@@ -19,6 +19,8 @@
  *   a drum kit is played by the pads of a controller. A `midi.out` takes the
  *   keyboard too, and the one machine that is plugged in.
  * - A sound that waits to be started (a sample, a song) goes to the speaker the same way.
+ * - A Decks takes what goes on by itself as its first row, and leaves what is
+ *   played by hand beside it.
  * - The first sound on a canvas brings its speaker ({@link playsOnCanvas}), and
  *   the first speaker hears what is there. A keyboard plays the instrument nothing plays yet.
  * - What changes notes on their way (a chord for each key, an arpeggio) goes
@@ -41,6 +43,7 @@
 import { afterStrip, backstage, TRACK_KIND } from './backstage';
 import { LOOPER, turnedLike } from './effectsLike';
 import { mixesOf } from './faderLast';
+import { playsAlone, tracksToCome } from './decks';
 import { controllerWithPads } from './drumPads';
 import { hears as hearing, jointsOf, ownMixLines, patchAfter, wiresInto } from './joins';
 import { handLines, hasPlayer, isEmptySampler, isInstrument, isPlayer, playerOf, plays } from './keyboardInHand';
@@ -60,6 +63,7 @@ const RECORDER = 'audio.recorder';
 export const PLAYER = 'audio.player';
 const STEPS = 'note.steps';
 const TUNER = 'audio.tuner';
+const DECKS = 'audio.decks';
 const MICROPHONE = 'audio.in';
 
 /** What a new sequencer plays, in sixteenths, a rest where there is none: a melody on white keys, or a beat where it plays drums. */
@@ -169,6 +173,7 @@ function joinsOf(model: CoreModel, id: string, beside?: string): string[] {
     if (!spec) return [];
     if (spec.id === MASTER) return masterJoins(model, id);
     if (spec.id === TUNER) return tunerJoins(model, id, spec, beside);
+    if (spec.id === DECKS) return decksJoins(model, id, spec, beside);
     if (effectOf(spec)) return effectJoins(model, id, spec, beside);
     if (noteEffectOf(spec)) return noteJoins(model, id, spec, beside);
     if (spec.id === MACHINE) return machineJoins(model, id, beside);
@@ -245,6 +250,29 @@ function besideDrums(model: CoreModel, drums: string, place: SoundPlace): SoundP
     const others = sides.filter(([, from]) => !comesFrom(model, splitRef(from)[0], drums));
     const other = others.length < sides.length ? only(others) : undefined;
     return other ? { from: other[1], to: [other[0]] } : place;
+}
+
+/**
+ * What goes on by itself, a song or a beat, is its first row, so that the next
+ * song comes after that. What is played by hand stays beside it, straight to
+ * the speaker: in a row it would be silent as soon as a song comes in. So does
+ * a looper, which lets the hand through, and a track that hands play into,
+ * whatever it has of them already.
+ */
+function decksJoins(model: CoreModel, id: string, spec: Kind, beside: string | undefined): string[] {
+    const { from, to } = soundAt(model, beside);
+    const heard = toSpeaker(model, id, spec);
+    if (!from || !to.length) return heard;
+    const songs = [...model.patch.nodes].flatMap(([node, { kind }]) => (kind === PLAYER ? [node] : []));
+    const tracks = model.song ? tracksToCome(model.song, 0, true).filter((track) => !model.patch.wires.has(`${track}.input`)) : [];
+    const sounding = new Set([...songs, ...tracks]);
+    const goesOn = (source: string) => playsAlone(model, source, sounding);
+    const [input] = to;
+    const sources = to.length === 1 ? wiresInto(model.patch, input!, jointsOf(model.patch)).map((wire) => wire.from) : [from];
+    const rows = sources.filter(goesOn);
+    if (!rows.length) return heard;
+    if (rows.length === sources.length) return [`wire ${from} -> ${id}.in1`, ...to.map((input) => `wire ${id}.audio -> ${input}`)];
+    return [...rows.map((source) => `wire ${source} -> ${id}.in1`), ...rows.map((source) => `unwire ${source} -> ${input}`), `wire ${id}.audio -> ${input}`];
 }
 
 /** A string goes in by the microphone; an instrument of the app is in tune. */

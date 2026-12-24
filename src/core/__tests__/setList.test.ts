@@ -6,7 +6,7 @@ import { useCoreRuntime } from '../coreRuntime';
 import { setSongTransportDriver, useArrangementStore } from '../../store/arrangementStore';
 import type { Arrangement } from '../../song/types';
 import { useKeybindingsStore } from '../../store/keybindingsStore';
-import { addSong, attachSetList, goToSong, moveSong, removeSong, songBeside, stepSong, useSetList } from '../setList';
+import { addSong, attachSetList, comesOn, goToSong, moveSong, removeSong, songBeside, stepSong, useSetList } from '../setList';
 
 const song = (id: string) => ({ id: `/${id}.oj`, name: id });
 const [a, b, c] = ['a', 'b', 'c'].map(song) as [ReturnType<typeof song>, ReturnType<typeof song>, ReturnType<typeof song>];
@@ -100,6 +100,27 @@ describe('the engine and the set', () => {
         await settled();
         expect(now.lines()[2]).toBe('next go "/c.oj"');
         expect(useSetList.getState().songs).toEqual([a, b, c]);
+    });
+
+    it('says whether another project came: a new one that plays did, one that cannot be read did not', async () => {
+        const now = engine();
+        ({ stop } = now);
+        const gone = comesOn(c);
+        now.says('opens "/c.oj"');
+        await now.asked[0]!.ok();
+        now.says('failed "/c.oj" "no such file"');
+        expect(await gone).toBe(false);
+        expect(useSetList.getState().failed).toMatchObject({ id: c.id, pressed: true });
+
+        const comes = comesOn(b);
+        expect(now.lines().at(-1)).toBe('next "/b.oj"');
+        now.says('opens "/b.oj"');
+        await now.asked.at(-1)!.ok();
+        now.says('ready "/b.oj"');
+        await settled();
+        expect(now.lines().at(-1)).toBe('next go "/b.oj"');
+        plays(b.id);
+        expect(await comes).toBe(true);
     });
 
     it('leaves the next song to another program that chose one, until it is pressed', async () => {

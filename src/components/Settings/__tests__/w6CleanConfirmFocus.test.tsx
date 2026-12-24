@@ -171,8 +171,7 @@ describe('W6-CLEAN — one grammar for the consequential choice', () => {
  *
  * Neither had a handler, so Escape fell through to the Settings modal
  * underneath: answering "no" to "Reset every shortcut?" — or backing out of a
- * conflict — closed ALL of Settings. Four other inline confirms in the app
- * already did this right (`AppMenuBar`); these copy that shape.
+ * conflict — closed ALL of Settings.
  */
 describe('HA-23 — Escape cancels the confirm, not the panel behind it', () => {
     /** Fire Escape at `element` and report whether it escaped to the document. */

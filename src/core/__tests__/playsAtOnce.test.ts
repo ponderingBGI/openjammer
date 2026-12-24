@@ -4,7 +4,8 @@ import { afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { loadLibrary, useDevices } from '../../midi/deviceStore';
 import shipped from './fixtures/kinds';
 import { goesOnAWire } from '../kindActions';
-import { jointsOf, patchAfter } from '../joins';
+import { planEdit } from '../../ai/ask/patchText';
+import { jointsOf, patchAfter, wiresInto } from '../joins';
 import { copyBehind, firstSets, heardToo, joinLines, playsAtOnce, playsOnCanvas } from '../playsAtOnce';
 import { padHasJob } from '../drumPads';
 import { handLines } from '../keyboardInHand';
@@ -363,6 +364,36 @@ describe('a canvas somebody emptied', () => {
         expect(onto('audio.drums', [])).toEqual(['node drums audio.drums', 'node out audio.out', 'wire drums.audio -> out.audio']);
         expect(onto('audio.string', ['node keys keys.in'])).toEqual(['node string audio.string', 'node out audio.out', 'wire keys.notes -> string.notes', 'wire keys.sustain -> string.pedal', 'wire string.audio -> out.audio']);
         expect(onto('audio.sample', [])).toEqual(['node sample audio.sample', 'node out audio.out', 'wire sample.audio -> out.audio']);
+    });
+
+    it('has a Decks take what goes on by itself as its first row, and be heard where nothing does', () => {
+        const beat = ['node beat note.steps', 'node kit instrument.drum-machine', 'node out audio.out', 'wire beat.notes -> kit.notes', 'wire kit.audio -> out.audio'];
+        expect(onto('audio.decks', beat)).toEqual(['node decks audio.decks', 'wire kit.audio -> decks.in1', 'wire decks.audio -> out.audio']);
+        expect(onto('audio.decks', ['node song audio.player', 'node out audio.out', 'wire song.audio -> out.audio'])).toEqual(['node decks audio.decks', 'wire song.audio -> decks.in1', 'wire decks.audio -> out.audio']);
+        expect(onto('audio.decks', [])).toEqual(['node decks audio.decks', 'node out audio.out', 'wire decks.audio -> out.audio']);
+    });
+
+    it('has a Decks leave what is played by hand beside it, where no song that comes in makes it silent', () => {
+        const heard = (patch: string[], beside?: string, song: string[] = []) => {
+            const model = { kinds: KINDS, patch: docFromLines(patch), layout: docFromLines([]), song: docFromLines(song) };
+            const plan = planEdit(model, new Set(), playsOnCanvas(model, new Set(), 'audio.decks', undefined, beside)!.join('\n'), { placeOf: () => ({ x: 0, y: 0 }) });
+            if ('refused' in plan) throw new Error(plan.refused);
+            const after = patchAfter(model.patch, plan.lines);
+            const at = (input: string) => wiresInto(after, input).map(({ from }) => from).sort();
+            return { speaker: at('out.audio'), row: at('decks.in1') };
+        };
+        expect(heard(START)).toEqual({ speaker: ['decks.audio', 'voice.audio'], row: [] });
+        expect(heard(START, 'voice')).toEqual({ speaker: ['decks.audio', 'voice.audio'], row: [] });
+        // Also where its notes are kept on a track.
+        const kept = [...START.slice(0, 3), 'node lead timeline.track', 'wire keys.notes -> lead.input', 'wire lead.notes -> voice.notes', 'wire voice.audio -> out.audio'];
+        expect(heard(kept)).toEqual({ speaker: ['decks.audio', 'voice.audio'], row: [] });
+        const clip = ['node song song ppq=960', 'node lead track', 'node c clip track="lead" at=0 len=3840'];
+        expect(heard(kept, undefined, clip)).toEqual({ speaker: ['decks.audio', 'voice.audio'], row: [] });
+        // A clip on a track that no hand plays into gives way to a song as a beat does.
+        expect(heard(kept.filter((line) => !line.endsWith('lead.input')), undefined, clip)).toEqual({ speaker: ['decks.audio'], row: ['voice.audio'] });
+        // With a beat, only that is what the next song comes after.
+        const both = [...START.slice(0, 4), 'node beat note.steps', 'node kit instrument.drum-machine', 'wire beat.notes -> kit.notes', 'node mix audio.mix', 'wire voice.audio -> mix.a', 'wire kit.audio -> mix.b', 'wire mix.audio -> out.audio'];
+        expect(heard(both)).toEqual({ speaker: ['decks.audio', 'voice.audio'], row: ['kit.audio'] });
     });
 
     it('gets none with what is loose or makes no sound, nor a second one', () => {

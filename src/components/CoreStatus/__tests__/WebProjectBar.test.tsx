@@ -12,7 +12,7 @@ import { WebProjectBar } from '../WebProjectBar';
 import { useWebProject, type WebProjectActions } from '../../../core/web/webProjectStore';
 
 const refuse = () => Promise.reject(new Error('not in this test'));
-const actions: WebProjectActions = { create: refuse, open: refuse, rename: vi.fn(refuse), importOld: refuse, createFrom: refuse };
+const actions: WebProjectActions = { create: refuse, open: refuse, rename: vi.fn(refuse), throwAway: refuse, bringBack: refuse, importOld: refuse, createFrom: refuse, look: refuse, lookAtExample: refuse };
 
 afterEach(() => {
     cleanup();

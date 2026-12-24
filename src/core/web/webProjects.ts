@@ -25,7 +25,9 @@ import type { WebExample } from './webAssets';
 import type { ProjectStart } from './webBoot';
 import { exampleTitle } from './webProjectStore';
 import { stepsFromVersions } from '../../steps/fromVersions';
+import { readNotes, Recipe } from '../../steps/recipe';
 import { logText, readLog, wholeLog, type Stamped } from './webLog';
+import { keptIn, type KeptSong } from '../sheetLook';
 import { byOpened, isProjectId, type ProjectMeta, type ProjectStorage } from './webStorage';
 
 /** What the page says of its project's saving. */
@@ -141,6 +143,8 @@ interface StartNote {
     song?: string;
     /** The requests that make the old containers groups again (`CoreImport.groups`). */
     groups?: string[];
+    /** Made of a shipped example, not of anything of a person's own. */
+    example?: true;
     /** Made of this browser's old song (`webImportOld.ts`): kept with the project, so it holds where local storage cannot. */
     oldSong?: true;
 }
@@ -168,7 +172,7 @@ export function exampleProjectName(example: string, all: readonly ProjectMeta[])
 export async function projectFromExample(storage: ProjectStorage, example: WebExample, name?: string): Promise<ProjectMeta> {
     const meta = await storage.create(name ?? exampleProjectName(example.name, await storage.list()));
     for (const blob of example.blobs) await storage.writeBlob(meta.id, blob.hash, blob.bytes);
-    await storage.writeNote(meta.id, 'start.json', startText({ patch: example.patch, layout: example.layout, song: example.song }));
+    await storage.writeNote(meta.id, 'start.json', startText({ patch: example.patch, layout: example.layout, song: example.song, example: true }));
     return meta;
 }
 
@@ -183,6 +187,7 @@ export function readStart(text: string): StartNote | null {
         const groups = Array.isArray(note.groups) ? note.groups.filter((line) => typeof line === 'string' && /^(group|inside|layout|set|wire) [^\n\r]+$/.test(line)) : [];
         if (groups.length) start.groups = groups;
         if (note.oldSong === true) start.oldSong = true;
+        if (note.example === true) start.example = true;
         return start;
     } catch {
         return null;
@@ -192,6 +197,8 @@ export function readStart(text: string): StartNote | null {
 function unsavedExample(options: ChooseOptions, error: unknown): ProjectChoice {
     return { storage: null, meta: null, start: { patch: options.example.patch }, readOnly: false, recent: [], steps: '', unsaved: reason(error) };
 }
+
+const lockOf = (id: string) => `openjammer-core-project-${id}`;
 
 /**
  * Hold this tab's lock on a project for as long as the tab lives. Resolves
@@ -203,7 +210,7 @@ export function lockProject(id: string): Promise<boolean> {
     if (!locks) return Promise.resolve(true);
     return new Promise((resolve) => {
         locks
-            .request(`openjammer-core-project-${id}`, { ifAvailable: true }, (lock) => {
+            .request(lockOf(id), { ifAvailable: true }, (lock) => {
                 if (!lock) {
                     resolve(false);
                     return undefined;
@@ -214,6 +221,42 @@ export function lockProject(id: string): Promise<boolean> {
             })
             .catch(() => resolve(true));
     });
+}
+
+/** Whether a tab has the project open, this one or another. */
+export async function projectInUse(id: string): Promise<boolean> {
+    const locks = (globalThis.navigator as Navigator | undefined)?.locks;
+    return locks ? locks.request(lockOf(id), { ifAvailable: true }, (lock) => lock === null) : false;
+}
+
+/** How long a project that was thrown away can be brought back. */
+export const KEPT_THROWN_MS = 30 * 24 * 60 * 60 * 1000;
+
+/** Erase the projects that were thrown away so long ago. */
+export async function forgetThrown(storage: ProjectStorage, now = Date.now()): Promise<void> {
+    for (const { id, thrown } of await storage.thrown()) if (now - thrown! > KEPT_THROWN_MS && !(await projectInUse(id))) await storage.erase(id);
+}
+
+/**
+ * Whether a new project was only looked at: it was made from an example and
+ * nobody did a step in it since, it has the name it was given, and holds no
+ * sound that came in since.
+ */
+export async function isUntouched(storage: ProjectStorage, meta: ProjectMeta, { steps, startName }: Pick<Recipe, 'steps' | 'startName'>): Promise<boolean> {
+    if (meta.named || startName || steps.some(({ quiet }) => !quiet)) return false;
+    const start = await storage.readNote(meta.id, 'start.json');
+    return readStart(start)?.example === true && [...(await storage.listBlobs(meta.id)).keys()].every((hash) => start.includes(hash));
+}
+
+/** A project as it was left, from the steps it came by; one nobody changed is what it was made of. Null when nothing says. */
+export async function lookAtProject(storage: ProjectStorage, id: string): Promise<KeptSong | null> {
+    const steps = await storage.readSteps(id);
+    const lines = steps ? steps.split('\n') : stepsFromVersions(await storage.readVersions(id));
+    const recipe = new Recipe();
+    for (const note of readNotes(lines).notes) recipe.add(note);
+    if (recipe.begun) return recipe.now();
+    const start = readStart(await storage.readNote(id, 'start.json'));
+    return start && keptIn(start);
 }
 
 /** The tab's project, then the browser's last; and remembering one for both. */

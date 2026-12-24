@@ -12,7 +12,7 @@
  *   Those there when a person allows a page its devices arrive then.
  * - Arriving is one edit (`deviceEdits.ts`), so one undo sends it away again,
  *   and it stays away until it is plugged in anew or the canvas is
- *   (File > New Canvas).
+ *   (`newCanvas.ts`).
  * - A control no one knows is learned as it is touched (`midi/learn.ts`).
  * - Where a hand left a knob is written into the map once it rests, so a song
  *   sounds the same when it is opened again. That is playing, not editing:

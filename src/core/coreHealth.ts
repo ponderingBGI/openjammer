@@ -15,7 +15,7 @@ import { classifyLatency, type LatencyClassification } from './latency';
 import { detectLowLatencyDevice } from '../utils/audioDeviceDetection';
 import { type CoreSession, type CoreStatus } from './CoreSession';
 import { inWebCore } from './coreSwitch';
-import { describeLosses, formatRate, parseAudioLine, parseInputLine, type CoreAudio, type CoreInput, type CorePlugin } from './coreLive';
+import { describeJob, describeLosses, formatRate, parseAudioLine, parseInputLine, type CoreAudio, type CoreInput, type CorePlugin } from './coreLive';
 import type { DesktopEngineStatus } from './desktopEngine';
 import { unquoteText, type Kind } from './protocol';
 
@@ -222,7 +222,7 @@ export function coreHealthView(facts: CoreFacts, version: string): { verdict: He
             label: 'Dropouts',
             value: audio.underruns === 0 ? 'none' : `${audio.underruns} (${silentMs} ms of silence)`,
             status: audio.underruns === 0 ? 'ok' : 'warn',
-            hint: 'Times the card was given silence because the engine was late.',
+            hint: `Times the card was given silence because the engine was late.${audio.job ? ` ${describeJob(audio.job)}` : ''}`,
         });
         if (audio.losses) {
             const lost = describeLosses(audio.losses);
@@ -298,6 +298,14 @@ export function coreHealthView(facts: CoreFacts, version: string): { verdict: He
         if (audio.losses) {
             const lost = describeLosses(audio.losses);
             return { variant: 'warning', title: lost.title, subtitle: 'Everything else works.', detail: lost.detail };
+        }
+        if (audio.job) {
+            return {
+                variant: 'warning',
+                title: `The sound stopped while ${audio.job.name} ran`,
+                subtitle: describeJob(audio.job),
+                detail: 'This computer starts it by itself, by the clock. It can hold up everything else for a moment.',
+            };
         }
         if (latencyHealth === 'warn' || audio.underruns > 0) {
             return {

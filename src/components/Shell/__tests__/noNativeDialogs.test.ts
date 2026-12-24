@@ -1,5 +1,5 @@
 /**
- * The menus and the topbar never raise a native dialog: it blocks the main
+ * The topbar and the songs never raise a native dialog: it blocks the main
  * thread, cannot be styled or Escaped like the rest of the app, and takes the
  * keyboard away from an instrument that may be sounding.
  */
@@ -20,9 +20,7 @@ function sourceFiles(dir: string): string[] {
 }
 
 describe('W6-CLEAN — UI-021 is closed for the topbar', () => {
-    // `AppMenuBar` lives beside the Topbar it renders into; `Toolbar/` holds the
-    // menu primitives it is built from. Neither may reach for a native dialog.
-    const roots = ['src/components/Toolbar', 'src/components/Shell'];
+    const roots = ['src/components/Toolbar', 'src/components/Shell', 'src/components/Songs'];
 
     it.each(roots)('has no native confirm()/alert()/prompt() in %s', (root) => {
         const offenders: string[] = [];

@@ -242,6 +242,8 @@ pub struct Stats {
     pub silent: AtomicU64,
     /// The longest run of silence, in frames.
     pub longest: AtomicU64,
+    /// When the last one began to be filled, as `called_at`; none is 0.
+    dropped_at: AtomicU64,
     /// A stand-in takes the sound: nobody hears what it misses, so that is
     /// not counted.
     unheard: AtomicBool,
@@ -276,6 +278,7 @@ impl Default for Stats {
             underruns: AtomicU64::new(0),
             silent: AtomicU64::new(0),
             longest: AtomicU64::new(0),
+            dropped_at: AtomicU64::new(0),
             unheard: AtomicBool::new(false),
             maker: Default::default(),
             fade: AtomicBool::new(false),
@@ -335,6 +338,8 @@ impl Feed {
                 _ => missing,
             };
             stats.longest.fetch_max(self.gap, Ordering::Relaxed);
+            let now = stats.epoch.elapsed().as_nanos() as u64;
+            stats.dropped_at.store(now, Ordering::Relaxed);
         } else {
             self.gap = 0;
         }
@@ -1214,6 +1219,14 @@ impl Sound {
         s.underruns.store(before[1], Ordering::Relaxed);
         s.silent.store(before[2], Ordering::Relaxed);
         s.longest.store(before[3], Ordering::Relaxed);
+        s.dropped_at.store(0, Ordering::Relaxed);
+    }
+
+    /// When the card was last given silence, once for each time it is asked
+    /// after one.
+    pub fn take_dropped(&self) -> Option<Instant> {
+        let at = self.stats.dropped_at.swap(0, Ordering::Relaxed);
+        (at != 0 && !self.pending).then(|| self.stats.epoch + Duration::from_nanos(at))
     }
 
     /// Play on `sink`, opened with `settings`, in place of the device that
