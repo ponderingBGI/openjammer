@@ -258,7 +258,8 @@ const THINGS: ReadonlyArray<readonly [selector: string, shows: (element: HTMLEle
     ['.keyboard-picture__key.does:not([data-key="Escape"])', (element) => {
         const at = middle(boxOf(element));
         const others = [...element.parentElement!.querySelectorAll<HTMLElement>('[data-key]:not([data-key="Escape"])')].filter((one) => one !== element);
-        const goal = others.map((one) => ({ to: middle(boxOf(one)), taken: one.matches('.does') ? 1e4 : 0 })).filter(({ to }) => far(at, to) > PULL / 2)
+        const panel = element.closest('.oj-beside');
+        const goal = others.map((one) => ({ to: middle(boxOf(one)), taken: one.matches('.does') ? 1e4 : 0 })).filter(({ to }) => far(at, to) > PULL / 2 && (!panel || holds(boxOf(panel), to)))
             .sort((a, b) => a.taken + far(at, a.to) - b.taken - far(at, b.to))[0];
         return goal ? [{ says: 'shownKey', at, to: goal.to, carries: element }] : [];
     }],
