@@ -119,8 +119,13 @@
     background: var(--bg-tertiary);
 }
 
+/* Only its tick goes round. */
 .oj-shown__turns {
-    animation-name: oj-shown-turn;
+    animation-name: oj-shown-there;
+}
+
+.oj-shown__turns .oj-knob::after {
+    animation: oj-shown-turn var(--shown-time) linear both;
 }
 
 /* Into the card: it comes until it is all there is. */
@@ -231,10 +236,14 @@
 }
 
 @keyframes oj-shown-turn {
-    0%, 14% { opacity: 0; rotate: 0deg; }
-    20% { opacity: 1; rotate: 0deg; animation-timing-function: var(--shown-pull); }
-    62%, 82% { opacity: 1; rotate: var(--shown-by); }
-    100% { opacity: 0; rotate: var(--shown-by); }
+    0%, 20% { rotate: 0deg; animation-timing-function: var(--shown-pull); }
+    62%, 100% { rotate: var(--shown-by); }
+}
+
+@keyframes oj-shown-there {
+    0%, 14% { opacity: 0; }
+    20%, 82% { opacity: 1; }
+    100% { opacity: 0; }
 }
 
 @keyframes oj-shown-open {
@@ -253,8 +262,8 @@
 
 /* Without motion it is a picture: the hand where it lets go, and what it has done. */
 @media (prefers-reduced-motion: reduce) {
-    .oj-shown__play,
-    .oj-shown__play * {
+    .oj-shown__play *,
+    .oj-shown__play *::after {
         animation: none !important;
     }
 
@@ -270,7 +279,7 @@
         translate: var(--shown-x) var(--shown-y);
     }
 
-    .oj-shown__turns {
+    .oj-shown__turns .oj-knob::after {
         rotate: var(--shown-by);
     }
 

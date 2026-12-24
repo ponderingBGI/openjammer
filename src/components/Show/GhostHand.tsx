@@ -18,6 +18,8 @@ const REST_MS = 260;
 const TURN_MS = 2400;
 
 const place = ({ x, y, width, height }: Box): CSSProperties => ({ left: x, top: y, width, height });
+/** What a thing has from what it stands in, which its twin does not. */
+const GIVEN = ['--track-tint', '--oj-knob-size', '--oj-knob-tick-w'];
 /** So many things stand on the picture of the shelf. */
 const THINGS = 8;
 
@@ -34,7 +36,8 @@ function Twin({ of, className, style }: { of: HTMLElement; className: string; st
         twin.querySelectorAll('canvas').forEach((canvas, i) => { if (canvas.width && canvas.height) canvas.getContext('2d')?.drawImage(drawn[i]!, 0, 0); });
         const box = of.getBoundingClientRect();
         Object.assign(twin.style, { position: 'relative', left: 0, top: 0, margin: 0, width: `${of.offsetWidth}px`, transformOrigin: '0 0', transform: `scale(${box.width / (of.offsetWidth || 1)})` });
-        twin.style.setProperty('--track-tint', getComputedStyle(of).getPropertyValue('--track-tint'));
+        const looks = getComputedStyle(of);
+        for (const name of GIVEN) twin.style.setProperty(name, looks.getPropertyValue(name));
         Object.assign(ref.current!.style, { left: `${box.x}px`, top: `${box.y}px`, width: `${box.width}px`, height: `${box.height}px` });
         ref.current!.replaceChildren(twin);
     }, [of]);
