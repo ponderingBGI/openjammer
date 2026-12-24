@@ -35,7 +35,7 @@ import { formatNumber, parseConst, printConst, quoteText, splitRef, type CoreDoc
 import { isKey, leastWord, portWords } from './portWords';
 import { backstage, isSoundTrack, throughCables, trackHearing, TRACK_KIND } from './backstage';
 import { mixesOf, wayTo } from './faderLast';
-import { jointsOf, SWAY_KIND, tidyLines, wireLines } from './joins';
+import { holdOf, jointsOf, SWAY_KIND, tidyLines, wireLines } from './joins';
 import { AUDIO_IN_KIND, CORE_DRIVEN_KEY, CORE_KIND_KEY, CORE_MIC_TRACK_KEY, CORE_PLUGIN_PREFIX, CORE_SWAYS_KEY, corePortName, OUTPUT_SOCKET_SUFFIX, type Sway } from './nodeKeys';
 
 export { CORE_DRIVEN_KEY, CORE_KIND_KEY, CORE_PLUGIN_PREFIX, corePortName };
@@ -53,7 +53,7 @@ export function drivenByNode(model: CoreModel): Map<string, Record<string, strin
 }
 
 /** What moves the dials of a node around where they are, by input, out of what is wired into it. */
-function swaysOf(model: CoreModel, overlay: CoreOverlay, kind: string, driven: Record<string, string>): Record<string, Sway> | null {
+function swaysOf(model: CoreModel, overlay: CoreOverlay, kind: string, driven: Readonly<Record<string, string>>): Record<string, Sway> | null {
     const sways = Object.entries(driven).flatMap(([port, from]) => {
         const [node] = splitRef(from);
         if (model.patch.nodes.get(node)?.kind !== SWAY_KIND) return [];
@@ -691,9 +691,14 @@ function projectNode(
     const kind = model.kinds.get(node.kind);
     const face = faceForKind(node.kind);
     const number = (port: string) => numberOf(model, overlay, id, port);
-    const data: Record<string, unknown> = { [CORE_KIND_KEY]: node.kind, [CORE_DRIVEN_KEY]: driven.get(id) ?? {} };
-    const sways = swaysOf(model, overlay, node.kind, driven.get(id) ?? {});
-    if (sways) data[CORE_SWAYS_KEY] = sways;
+    const wired = driven.get(id) ?? {};
+    const data: Record<string, unknown> = { [CORE_KIND_KEY]: node.kind, [CORE_DRIVEN_KEY]: wired };
+    const sways = swaysOf(model, overlay, node.kind, wired);
+    if (sways) {
+        data[CORE_SWAYS_KEY] = sways;
+        // What moves a dial leaves it to the cable that turns it, where there is one.
+        data[CORE_DRIVEN_KEY] = Object.fromEntries(Object.entries(wired).map(([port, from]) => [port, (port in sways && model.patch.wires.get(holdOf(model.patch, `${id}.${port}`))) || from]));
+    }
     let type: NodeType = 'effect';
     let pluginId: string | undefined;
     let category: NodeCategory = categoryOf(kind);

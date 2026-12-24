@@ -107,8 +107,8 @@ test('@journey J3 Editor\'s Hour on the core — every edit family converges wit
     const beforeCopy = await documentClipCount(page);
     await pointerDrag(page, clips.nth(4), 85, 0, ['Alt']);
     await expect.poll(() => documentClipCount(page)).toBe(beforeCopy + 1);
-    // One the copy does not lie over.
-    await clickClip(clips.nth(7));
+    // The copy: it lies on top, and with the split clip it covers all of the one before it.
+    await clickClip(clips.nth(6));
     await page.keyboard.press('Control+x');
     await page.keyboard.press('Control+v');
     await page.keyboard.press('Control+v');

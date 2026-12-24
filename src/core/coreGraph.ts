@@ -106,7 +106,7 @@ import {
 import { recordedOf, type Choice } from './recorded';
 import { trackParamsChanged } from '../song/automation';
 import { afterStrip, throughTrack } from './backstage';
-import { cardsOn, leftToDo, patchAfter, tidyLines, withJoints } from './joins';
+import { cardsOn, holdOf, leftToDo, patchAfter, tidyLines, withJoints } from './joins';
 import { isOpLine, linesAhead, parseOp, quoteText, songOpGroups, splitRef } from './protocol';
 import { changedSince, describeThing, keepOnly, noteHolds, notePassed, noteTaken, settle, touchedBy, unreadSince, unsettled, type GuardModel } from './coreUndoGuard';
 import {
@@ -1431,7 +1431,7 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
             // What a fader holds shows what the fader gives: that comes back from the engine.
             const going = () => queue.some((item) => sets.some((set) => item.sets?.includes(set)));
             for (const [port, value] of Object.entries(fields)) {
-                const from = level.model.patch.wires.get(`${local}.${port}`);
+                const from = level.model.patch.wires.get(holdOf(level.model.patch, `${local}.${port}`));
                 if (typeof value === 'number' && morphAt(level.model, from)) hub.turned(`${level.prefix}${from}`, value, going);
             }
             const swap = asked.lines.some((line) => line.startsWith('kind '));

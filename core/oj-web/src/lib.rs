@@ -2517,17 +2517,31 @@ mod tests {
 
     #[test]
     fn a_knob_has_an_input_while_it_moves_and_its_lane_goes_on_when_it_rests() {
+        knob_and_lane(&["wire m.k1 -> clock.bpm"]);
+    }
+
+    #[test]
+    fn a_knob_and_a_lane_share_an_input_that_something_moves_too() {
+        // What moves it stands still here, and the knob goes in through it.
+        knob_and_lane(&[
+            "node sway ctl.sway",
+            "wire m.k1 -> sway.at",
+            "wire sway.move -> clock.bpm",
+        ]);
+    }
+
+    fn knob_and_lane(wires: &[&str]) {
         let mut s = song_session();
+        let sway = include_str!("../../kinds/ctl.sway/kind.oj");
+        assert_eq!(s.say(&format!("kind\n{sway}"), 0), "ok");
         let midi = include_str!("../../oj/host/midi.in/kind.oj");
         assert_eq!(s.say(&format!("kind\n{midi}"), 0), "ok");
         let song = "node song song ppq=960\n\
                     node lane automation target=\"clock.bpm\" points=\"0:90\"";
         assert!(s.say(&format!("song load\n{song}"), 0).ends_with("ok"));
-        for edit in [
-            "node m midi.in map=\"k1=74:60..120\"",
-            "wire m.k1 -> clock.bpm",
-        ] {
-            assert!(s.say(edit, 0).ends_with("ok"), "{edit}");
+        for edit in ["node m midi.in map=\"k1=74:60..120\""].iter().chain(wires) {
+            let said = s.say(edit, 0);
+            assert!(said.ends_with("ok"), "{edit}: {said}");
         }
         let bpm = |s: &mut Session, blocks: usize| {
             for _ in 0..blocks {

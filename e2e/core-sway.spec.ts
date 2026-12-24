@@ -2,6 +2,7 @@ import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Page } from '@playwright/test';
 import { expect, test } from './helpers/coreTest';
+import { installWebMidiShim } from './helpers/midi';
 import { openCard } from './helpers/openCard';
 import { showCanvas } from './journeys/coreSupport';
 
@@ -92,4 +93,65 @@ test('a wave pulled onto a filter swings it around where the hand has it', async
     await page.keyboard.press('Control+z');
     await expect.poll(() => wire(page, 'filter.cutoff')).toBeUndefined();
     await expect.poll(() => holds(page, 'lfo-sway', 'depth')).toBeNaN();
+});
+
+test('a wave swings a dial around where a fader of a device has it', async ({ page }) => {
+    await installWebMidiShim(page, { name: 'Minilab3 MIDI', granted: true });
+    const slide = (to: number) => page.evaluate((to) => (window as unknown as { __e2eMidi: { send(bytes: number[]): void } }).__e2eMidi.send([0xb0, 14, to]), to);
+    /** What an output gives now, read off the engine. */
+    const gives = (ref: string) => page.evaluate((ref) => {
+        const { session } = (window as unknown as { __ojCore: { session: { watch(ref: string): unknown; values: Map<string, string> } } }).__ojCore;
+        void session.watch(ref);
+        return Number(session.values.get(ref));
+    }, ref);
+    // Room for the opened card and the wave above the timeline.
+    await page.setViewportSize({ width: 1440, height: 1400 });
+    await page.goto('/?core=web');
+    await expect(card(page, 'synth')).toBeVisible({ timeout: 30_000 });
+    // A click: a browser plays nothing before one.
+    await page.mouse.click(5, 450);
+    // A device that was there before the page comes with its first word.
+    await slide(127);
+    await expect.poll(() => wire(page, 'synth.level')).toBe('keys.f1');
+    await page.keyboard.press('Control+k');
+    await page.keyboard.type('lfo');
+    await page.keyboard.press('Enter');
+    await expect(card(page, 'lfo')).toBeVisible();
+    await showCanvas(page);
+    await openCard(page, 'synth');
+    const dial = card(page, 'synth').getByRole('slider', { name: 'Level', exact: true });
+    await still(page, async () => [await card(page, 'lfo').boundingBox(), await dial.boundingBox()]);
+
+    // Pulled onto the dial, the wave stands beside the fader's cable.
+    const jack = (await card(page, 'lfo').locator('[data-port-id="value"]').last().boundingBox())!;
+    await page.mouse.move(jack.x + jack.width / 2, jack.y + jack.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(jack.x, jack.y + 60, { steps: 4 });
+    await still(page, () => dial.boundingBox());
+    const box = (await dial.boundingBox())!;
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2, { steps: 10 });
+    await page.mouse.up();
+    await expect.poll(() => wire(page, 'synth.level')).toBe('lfo-sway.move');
+    expect(await wire(page, 'lfo-sway.at')).toBe('keys.f1');
+    await expect(card(page, 'synth').getByRole('slider', { name: 'Level, movement' })).toHaveAttribute('aria-valuenow', '30');
+
+    // The dial goes with the fader, and not with the wave.
+    const at = async () => Number(await dial.getAttribute('aria-valuenow'));
+    await slide(100);
+    await slide(50);
+    await expect.poll(() => gives('keys.f1')).toBeCloseTo(0.5, 2);
+    await expect.poll(at).toBeCloseTo(0.5, 2);
+    const by = await gives('lfo-sway.move');
+    await expect.poll(async () => Math.abs((await gives('lfo-sway.move')) - by)).toBeGreaterThan(0.05);
+    expect(await at()).toBeCloseTo(0.5, 2);
+
+    // Turned on the screen, it turns what the fader turns.
+    await dial.focus();
+    await page.keyboard.press('ArrowUp');
+    await expect.poll(() => gives('keys.f1')).toBeGreaterThan(0.505);
+
+    // The wave taken away, the fader has the dial alone again.
+    await page.keyboard.press('Control+z');
+    await expect.poll(() => wire(page, 'synth.level')).toBe('keys.f1');
+    expect(await wire(page, 'lfo-sway.at')).toBeUndefined();
 });
