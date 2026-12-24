@@ -11,10 +11,10 @@ test.skip(!existsSync(STAGED), 'the engine for a page is not staged: run `bun ru
 
 /** Songs of 200, 240 and 180 seconds, each with a pause after it, over a groove that begins after a second. */
 const LONG = [200, 240, 180];
-function side(): Buffer {
+function side(songs: readonly number[]): Buffer {
     const rate = 8000;
     const pause = 2;
-    const frames = (5 + LONG.reduce((sum, seconds) => sum + seconds + pause, 0)) * rate;
+    const frames = (5 + songs.reduce((sum, seconds) => sum + seconds + pause, 0)) * rate;
     const wav = Buffer.alloc(44 + frames * 2);
     wav.write('RIFF', 0);
     wav.writeUInt32LE(36 + frames * 2, 4);
@@ -28,11 +28,11 @@ function side(): Buffer {
     wav.writeUInt16LE(16, 34);
     wav.write('data', 36);
     wav.writeUInt32LE(frames * 2, 40);
-    const ends = LONG.map((_, n) => 5 + LONG.slice(0, n + 1).reduce((sum, seconds) => sum + seconds + pause, 0) - pause);
+    const ends = songs.map((_, n) => 5 + songs.slice(0, n + 1).reduce((sum, seconds) => sum + seconds + pause, 0) - pause);
     for (let n = rate, song = 0; n < frames; n++) {
         const at = n / rate;
-        while (song < LONG.length - 1 && at >= ends[song]! + pause) song++;
-        const sounds = at >= ends[song]! - LONG[song]! && at < ends[song]!;
+        while (song < songs.length - 1 && at >= ends[song]! + pause) song++;
+        const sounds = at >= ends[song]! - songs[song]! && at < ends[song]!;
         const beat = Math.exp(-((at * 2) % 1) * 4);
         wav.writeInt16LE(Math.round((Math.random() - 0.5) * 60 + (sounds ? Math.sin(at * 6.283 * (180 + song * 60)) * (4000 + 9000 * beat) * (0.6 + 0.4 * Math.sin(at / 17)) : 0)), 44 + n * 2);
     }
@@ -52,7 +52,7 @@ test('the side of a record becomes songs with their names, cut in its pauses', a
     await page.route('https://musicbrainz.org/**', (route) => route.fulfill({ json: route.request().url().includes('/fog-1?') ? { ...release, media: [{ position: 1, tracks }] } : { releases: [release] } }));
     await page.goto('/');
     await openShelf(page);
-    await page.locator('[data-core-library-files]').setInputFiles({ name: 'Record.wav', mimeType: 'audio/wav', buffer: side() });
+    await page.locator('[data-core-library-files]').setInputFiles({ name: 'Record.wav', mimeType: 'audio/wav', buffer: side(LONG) });
     await expect(row(page, 'Record')).toBeVisible({ timeout: 15_000 });
     await row(page, 'Record').click();
     await page.getByRole('button', { name: 'Split into songs' }).click();
@@ -106,4 +106,15 @@ test('the side of a record becomes songs with their names, cut in its pauses', a
         await expect(row(page, name)).toContainText('Lea');
         await expect(row(page, name)).toContainText(length);
     }
+});
+
+test('a single is split from the library too, where its recorder no longer knows its take', async ({ page }) => {
+    await page.goto('/');
+    await openShelf(page);
+    await page.locator('[data-core-library-files]').setInputFiles([{ name: 'Single.wav', mimeType: 'audio/wav', buffer: side([160, 170]) }, { name: 'Song.wav', mimeType: 'audio/wav', buffer: side([240]) }]);
+    const split = page.getByRole('button', { name: 'Split into songs' });
+    await row(page, 'Single').click();
+    await expect(split).toBeVisible();
+    await row(page, 'Song').click();
+    await expect(split).toHaveCount(0);
 });

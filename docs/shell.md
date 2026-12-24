@@ -374,8 +374,8 @@ same key closes it.
 A playlist or a set list names songs and holds none (`src/songs/lists.ts`, kept by `src/store/listStore.ts`). Let go on
 the shelf or the canvas, chosen with +, or pasted onto the shelf as lines of `Artist - Title`, it stands among the tags.
 Pressed, it shows its songs in their order: those that are here, and those that are not, with the shops that sell them
-(`src/songs/shops.ts`: their own search, Bandcamp first). `not here` leaves only these. A file that comes into a folder
-takes its place in the list by itself.
+(`src/songs/shops.ts`: the artist's own shop first where `placesOf` is sure of it, then the shops' own searches). `not
+here` leaves only these. A file that comes into a folder takes its place in the list by itself.
 
 - **Read are** M3U, PLS, XSPF, tables as services and DJ programs write them (CSV, or with tabs), and plain lines.
 - **A person's own export of YouTube Music** (Google Takeout, the zip or its files, in any language) gives lists only:

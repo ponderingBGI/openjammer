@@ -131,8 +131,12 @@ const NOBODY: ReadonlySet<string> = new Set();
 const LIST_ACCEPT = '.m3u,.m3u8,.pls,.xspf,.csv,.tsv,.txt,.json,.html,.zip';
 /** So many lists stand among the tags; the others are found by their names. */
 const LISTS = 4;
-/** Longer than this, in seconds, a recording may be a side of a record. */
-const SIDE = 600;
+/**
+ * From here on, in seconds, a recording may be a side of a record. A sound of
+ * the project may be a short one that was recorded here, a single; a file in a
+ * folder is more likely one long song.
+ */
+const SIDE = { project: 300, folder: 600 };
 /** The add-on that looks for songs on the web. Nothing typed here leaves this computer before it is added. */
 const SONGS = 'songs';
 
@@ -189,7 +193,7 @@ function CoreLibraryPanel({ binding }: { binding: CoreGraphBinding }) {
     const some = useMemo(() => rows.filter(({ id }) => chosen.has(id)), [rows, chosen]);
 
     /** The chosen ones when they are a side of a record: recordings, together longer than a song. */
-    const side = useMemo(() => (some.every(({ kept, file }) => /\.wav$/i.test(file?.sound.path ?? (kept ? endingOf(kept.blob) : ''))) && some.reduce((sum, { seconds = 0 }) => sum + seconds, 0) >= SIDE ? some : []), [some]);
+    const side = useMemo(() => (some.every(({ kept, file }) => /\.wav$/i.test(file?.sound.path ?? (kept ? endingOf(kept.blob) : ''))) && some.reduce((sum, { seconds = 0 }) => sum + seconds, 0) >= (some.every(({ kept }) => kept) ? SIDE.project : SIDE.folder) ? some : []), [some]);
 
     // The card that waits for a sound stays in sight beside it.
     useEffect(() => { if (card) stepBackForCards([card]); }, [card]);
