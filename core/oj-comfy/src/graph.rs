@@ -307,10 +307,10 @@ impl<'a> Reader<'a> {
                 continue;
             };
             let origin = Origin { node, slot: from };
-            if at(3, "target_id").and_then(Value::as_i64) == Some(TO_OUTSIDE) {
-                if let Some(out) = slot(at(4, "target_slot")) {
-                    leaves.insert(out, origin.clone());
-                }
+            if at(3, "target_id").and_then(Value::as_i64) == Some(TO_OUTSIDE)
+                && let Some(out) = slot(at(4, "target_slot"))
+            {
+                leaves.insert(out, origin.clone());
             }
             links.insert(id, origin);
         }
@@ -864,7 +864,10 @@ pub fn type_of(spec: &Value) -> &str {
 }
 
 /// The inputs of a group (`required` or `optional`), in the server's order.
-fn described<'a>(inputs: &'a Value, group: &str) -> impl Iterator<Item = (&'a String, &'a Value)> {
+fn described<'a>(
+    inputs: &'a Value,
+    group: &str,
+) -> impl Iterator<Item = (&'a String, &'a Value)> + use<'a> {
     inputs
         .get(group)
         .and_then(Value::as_object)

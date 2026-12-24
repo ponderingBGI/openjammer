@@ -1,0 +1,2 @@
+# How the code is laid out stays as it was before the 2024 edition: the new one sorts every import anew.
+style_edition = "2021"

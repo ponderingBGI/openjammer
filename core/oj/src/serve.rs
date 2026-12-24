@@ -1579,11 +1579,11 @@ fn open_input(
     rate: u32,
     period: usize,
 ) -> Result<Input, String> {
-    if let (Some(sound), None) = (sound, &wanted.file) {
-        if let Some((name, format)) = sound.hears(wanted.device.as_deref()) {
-            sound.hear(true)?;
-            return Ok(Input::of(name, format, wanted));
-        }
+    if let (Some(sound), None) = (sound, &wanted.file)
+        && let Some((name, format)) = sound.hears(wanted.device.as_deref())
+    {
+        sound.hear(true)?;
+        return Ok(Input::of(name, format, wanted));
     }
     Input::open(wanted, rate, period)
 }
@@ -3063,19 +3063,19 @@ impl Service {
                 port => port,
             };
             // Learning: the first control touched that has no port gets one.
-            if let Param::Index(index) = param {
-                if self.learning.remove(&edit.node) {
-                    match self.expose(&edit.node, &index.to_string()) {
-                        Ok(port) => {
-                            self.tell_all(&format!("learned {}.{port}", edit.node));
-                            param = Param::Port(port);
+            if let Param::Index(index) = param
+                && self.learning.remove(&edit.node)
+            {
+                match self.expose(&edit.node, &index.to_string()) {
+                    Ok(port) => {
+                        self.tell_all(&format!("learned {}.{port}", edit.node));
+                        param = Param::Port(port);
+                    }
+                    Err(problems) => {
+                        for problem in problems {
+                            self.tell_all(&format!("problem {problem}"));
                         }
-                        Err(problems) => {
-                            for problem in problems {
-                                self.tell_all(&format!("problem {problem}"));
-                            }
-                            continue;
-                        }
+                        continue;
                     }
                 }
             }
@@ -3262,11 +3262,11 @@ impl Service {
         self.editing
             .retain(|(node, _), e| e.held || e.made_one || e.sound.is_none() || !given(node));
         for op in ops {
-            if let Op::Set { port, .. } | Op::Unset { port } = op {
-                if port.port == "state" {
-                    self.unkept.gives(&port.node);
-                    self.to_load.remove(&port.node);
-                }
+            if let Op::Set { port, .. } | Op::Unset { port } = op
+                && port.port == "state"
+            {
+                self.unkept.gives(&port.node);
+                self.to_load.remove(&port.node);
             }
         }
         if self.editing.is_empty() {
@@ -3318,11 +3318,11 @@ impl Service {
         let plugins = self.stage.player.sandbox.plugins.names();
         let mut here: Vec<(String, String)> = Vec::new();
         for node in plugins {
-            if let Some((Some(of), _, local)) = self.written(&node) {
-                if of == kind {
-                    let local = local.to_string();
-                    here.push((node, local));
-                }
+            if let Some((Some(of), _, local)) = self.written(&node)
+                && of == kind
+            {
+                let local = local.to_string();
+                here.push((node, local));
             }
         }
         let sets = |local: &str, name: Option<&str>| {
@@ -3343,10 +3343,10 @@ impl Service {
         };
         // Another state takes the place of what a sound was still moving.
         for (node, local) in &here {
-            if let Some(inner) = self.inner_values.get_mut(node) {
-                if sets(local, Some("state")) {
-                    inner.given.retain(|_, turned| !turned.sounds);
-                }
+            if let Some(inner) = self.inner_values.get_mut(node)
+                && sets(local, Some("state"))
+            {
+                inner.given.retain(|_, turned| !turned.sounds);
             }
         }
         self.inner_values.retain(|_, inner| !inner.given.is_empty());
@@ -5652,11 +5652,11 @@ impl Service {
             // The number the track's `start` gave its recorder for it.
             // The pass is bound to the recorder that `start` reached as it
             // began: its sound is that one's, whatever is wired after.
-            if let oj_timeline::Mark::Begin { pass: number, .. } = mark {
-                if let Some(id) = self.takes.open_id(&track) {
-                    let recorder = crate::sounds::recorder_of(&self.patch, &track);
-                    self.sound_takes.begun(id, number, recorder);
-                }
+            if let oj_timeline::Mark::Begin { pass: number, .. } = mark
+                && let Some(id) = self.takes.open_id(&track)
+            {
+                let recorder = crate::sounds::recorder_of(&self.patch, &track);
+                self.sound_takes.begun(id, number, recorder);
             }
         }
         // How far each pass has got, a few times a second: a take cut short
@@ -6442,10 +6442,10 @@ impl Service {
             Said::Addons(now) => self.take_addons(now),
             Said::ComfyUi(at) => {
                 self.comfyui = at;
-                if let (Some(gate), Some(at)) = (&self.gate, &self.comfyui) {
-                    if let Ok(server) = crate::comfy::server::Server::at(at) {
-                        gate.lead_to(server);
-                    }
+                if let (Some(gate), Some(at)) = (&self.gate, &self.comfyui)
+                    && let Ok(server) = crate::comfy::server::Server::at(at)
+                {
+                    gate.lead_to(server);
                 }
                 self.tell_all(&self.comfyui_line());
             }
@@ -7192,13 +7192,13 @@ impl Service {
         }
         let id = self.fetches + 1;
         // A hash holds the bytes the output has now until it is made.
-        if let (Asked::Hash(port), Fetched::Read(blob)) = (&asked, &bytes) {
-            if !self.fetch_queue.hash(id, port, blob.clone()) {
-                return Err(vec![format!(
+        if let (Asked::Hash(port), Fetched::Read(blob)) = (&asked, &bytes)
+            && !self.fetch_queue.hash(id, port, blob.clone())
+        {
+            return Err(vec![format!(
                     "the hashes asked for hold {} MiB that wait to be made: ask again once they are answered",
                     HASHING >> 20
                 )]);
-            }
         }
         self.fetches = id;
         let wanted = Arc::new(std::sync::atomic::AtomicBool::new(true));
@@ -9431,13 +9431,11 @@ impl Service {
             if let Some(before) = pinned {
                 why.extend(crate::trust::unpin(&service.path, before).err());
             }
-            if fresh {
-                if let Err(e) = std::fs::remove_dir_all(&folder) {
-                    why.push(format!(
-                        "{}: the new kind's folder could not be taken away: {e}",
-                        folder.display()
-                    ));
-                }
+            if fresh && let Err(e) = std::fs::remove_dir_all(&folder) {
+                why.push(format!(
+                    "{}: the new kind's folder could not be taken away: {e}",
+                    folder.display()
+                ));
             }
             service.find_kinds();
             let _ = service.rebuild();
@@ -10403,11 +10401,11 @@ impl Service {
             let Ok(now) = self.read(&port) else { continue };
             let watches = self.clients.get_mut(&client).map(|c| &mut c.watches);
             let entry = watches.and_then(|w| w.iter_mut().find(|(name, _)| *name == port));
-            if let Some((_, last)) = entry {
-                if last.as_deref() != Some(now.as_str()) {
-                    lines.push((client, format!("value {port} {now}")));
-                    *last = Some(now);
-                }
+            if let Some((_, last)) = entry
+                && last.as_deref() != Some(now.as_str())
+            {
+                lines.push((client, format!("value {port} {now}")));
+                *last = Some(now);
             }
         }
         for (client, line) in lines {
@@ -10999,7 +10997,6 @@ mod tests {
 
     #[test]
     fn an_input_that_does_not_start_leaves_its_addresses_free() {
-        std::env::set_var(sound::TEST_DEVICES, "1");
         let root = std::env::temp_dir().join(format!("oj-unstarted-{}", std::process::id()));
         std::fs::create_dir_all(&root).unwrap();
         let patch = root.join("p.oj");
@@ -11053,7 +11050,6 @@ mod tests {
 
     #[test]
     fn with_or_default_a_card_that_does_not_start_gives_way_at_the_start() {
-        std::env::set_var(sound::TEST_DEVICES, "1");
         let default = null(sound::NULL);
         // Without it, the card that does not start is found later, when it
         // is started, and the service ends then.

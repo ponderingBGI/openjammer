@@ -396,12 +396,12 @@ impl Unkept {
     pub fn follow(&mut self, running: impl Fn(&str) -> Option<(u32, Option<Instant>)>) {
         self.nodes.retain(|node, n| {
             let (instance, given) = running(node).unzip();
-            if let (Some((_, last)), Some(given)) = (n.changed, given.flatten()) {
-                if last < given {
-                    n.changed = None;
-                    n.pick = None;
-                    n.owes = false;
-                }
+            if let (Some((_, last)), Some(given)) = (n.changed, given.flatten())
+                && last < given
+            {
+                n.changed = None;
+                n.pick = None;
+                n.owes = false;
             }
             instance == Some(n.instance) && !n.done()
         });

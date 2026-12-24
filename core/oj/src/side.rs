@@ -1107,7 +1107,6 @@ mod tests {
 
     #[test]
     fn a_device_that_opens_again_and_again_does_not_start_is_said_away_each_time() {
-        std::env::set_var(sound::TEST_DEVICES, "1");
         let (end, ended) = mpsc::channel();
         let (mut give, feeds) = Feeds::new(FEEDS);
         let (says, heard) = mpsc::channel();

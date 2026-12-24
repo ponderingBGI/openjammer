@@ -543,10 +543,10 @@ pub fn setup(app: &tauri::App, launch: &Launch) -> CoreState {
     );
     // An app that crashed left its engine playing: this one plays instead.
     #[cfg(target_os = "linux")]
-    if let Some(last) = remember_at.as_deref().and_then(last_served) {
-        if last != patch {
-            keeper::Keeper::end_left(&last);
-        }
+    if let Some(last) = remember_at.as_deref().and_then(last_served)
+        && last != patch
+    {
+        keeper::Keeper::end_left(&last);
     }
     let state = CoreState {
         supervisor: Mutex::new(None),

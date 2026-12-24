@@ -231,9 +231,7 @@ pub fn open(settings: &Settings, rate: u32) -> Result<Box<dyn Source>, String> {
             Format::new(rate, 2, latency),
             None,
         ))),
-        Some(crate::sound::UNSTARTABLE)
-            if std::env::var_os(crate::sound::TEST_DEVICES).is_some() =>
-        {
+        Some(crate::sound::UNSTARTABLE) if crate::sound::testing() => {
             Ok(Box::new(Unstartable(Format::new(rate, 2, latency))))
         }
         name => card::open(name, settings, rate),

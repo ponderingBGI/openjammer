@@ -21,6 +21,8 @@ const CLEAR = 16;
 const LEAST = 0.6;
 /** How near it comes to a card at most: as a hand can. */
 const NEAREST = 2;
+/** And at least: where the dock leaves no room at all, the size that fits is below nothing. */
+export const LEAST_NEAR = 0.1;
 
 interface View {
     pan: { x: number; y: number };
@@ -73,7 +75,7 @@ function closeTo(card: HTMLElement): View {
     const covered = canvasCovered();
     const box = card.getBoundingClientRect();
     const [width, height] = [canvasRect.width - 2 * CLEAR, canvasRect.height - covered.top - covered.bottom - 2 * CLEAR];
-    const near = Math.min(NEAREST, (width * zoom) / box.width, (height * zoom) / box.height);
+    const near = Math.max(LEAST_NEAR, Math.min(NEAREST, (width * zoom) / box.width, (height * zoom) / box.height));
     return {
         zoom: near,
         pan: {

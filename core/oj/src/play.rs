@@ -211,10 +211,8 @@ impl Player {
                 let small = (store.locate(&hash)).is_some_and(|(file, _)| {
                     std::fs::metadata(file).is_ok_and(|m| m.len() <= most)
                 });
-                if small {
-                    if let Ok(blob) = store.get(&hash) {
-                        player.give(&hash, &blob);
-                    }
+                if small && let Ok(blob) = store.get(&hash) {
+                    player.give(&hash, &blob);
                 }
             }
         })

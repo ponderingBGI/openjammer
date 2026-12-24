@@ -140,12 +140,12 @@ pub fn run() {
             // control thread + this panic hook); the audio callback never touches
             // it. Best-effort: if the log dir is unavailable we skip the file sink
             // rather than fail startup.
-            if let Ok(log_dir) = app.path().app_log_dir() {
-                if std::fs::create_dir_all(&log_dir).is_ok() {
-                    let guard = logging::init_logging(&log_dir);
-                    app.manage(LogGuard(guard));
-                    install_panic_hook();
-                }
+            if let Ok(log_dir) = app.path().app_log_dir()
+                && std::fs::create_dir_all(&log_dir).is_ok()
+            {
+                let guard = logging::init_logging(&log_dir);
+                app.manage(LogGuard(guard));
+                install_panic_hook();
             }
 
             let core = core_engine::setup(app, &launch);
@@ -240,10 +240,10 @@ pub fn run() {
             // The engine ends with the app: stopped politely here (it tidies
             // its files up). Only an app that crashes never gets here, and
             // on Linux the engine then plays on until the app is back.
-            if let tauri::RunEvent::Exit = event {
-                if let Some(core) = app.try_state::<core_engine::CoreState>() {
-                    core.stop();
-                }
+            if let tauri::RunEvent::Exit = event
+                && let Some(core) = app.try_state::<core_engine::CoreState>()
+            {
+                core.stop();
             }
         });
 }

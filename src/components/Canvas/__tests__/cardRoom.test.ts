@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { comeClose, makeRoomFor, stepBack } from '../cardRoom';
+import { comeClose, LEAST_NEAR, makeRoomFor, stepBack } from '../cardRoom';
 import { useCanvasStore } from '../../../store/canvasStore';
 
 /** A card where the canvas puts it, 100 wide and as high as `height` says. */
@@ -105,6 +105,29 @@ describe('room for an opened card', () => {
         vi.advanceTimersByTime(500);
         expect(tall.getBoundingClientRect().top).toBeGreaterThanOrEqual(0);
         expect(useCanvasStore.getState().zoom).toBeCloseTo(0.6);
+    });
+
+    it('only ever comes closer when the first frame was stamped long before the card was opened, as on a busy computer', () => {
+        card('a', () => 100);
+        vi.advanceTimersByTime(1000);
+        const frame = requestAnimationFrame;
+        const late = vi.spyOn(globalThis, 'requestAnimationFrame').mockImplementation((step) => frame((now) => step(now - 400)));
+        const zooms: number[] = [];
+        const unsubscribe = useCanvasStore.subscribe(({ zoom }) => zooms.push(zoom));
+        comeClose('a');
+        vi.advanceTimersByTime(1000);
+        unsubscribe();
+        late.mockRestore();
+        expect(Math.min(...zooms)).toBe(1);
+        expect(useCanvasStore.getState().zoom).toBeCloseTo(2);
+    });
+
+    it('keeps a card in sight where the dock leaves no room', () => {
+        card('a', () => 100);
+        useCanvasStore.setState({ canvasRect: { left: 0, top: 0, width: 800, height: 60 } as DOMRect });
+        comeClose('a');
+        vi.advanceTimersByTime(500);
+        expect(useCanvasStore.getState().zoom).toBeCloseTo(LEAST_NEAR);
     });
 
     it('comes close to a card until it fills the canvas, and steps back to where it was', () => {
