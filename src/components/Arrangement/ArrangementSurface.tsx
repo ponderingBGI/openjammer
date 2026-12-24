@@ -146,7 +146,7 @@ export function ArrangementSurface({ active, visible = active, songNodeId }: { a
     const master = useMaster();
     const tb = useMemo(() => timebase(arrangement), [arrangement]);
     const lengthTicks = arrangementLengthTicks(arrangement);
-    const sections = (arrangement.locations ?? []).filter((location) => location.kind !== 'loop' && location.kind !== 'punch');
+    const sections = useMemo(() => (arrangement.locations ?? []).filter((location) => location.kind !== 'loop' && location.kind !== 'punch'), [arrangement.locations]);
     const ruler = rulerHeight(sections);
     const { scrollRef, originRef, view, field, onScroll, zoomBy, zoomStep, glideTo, showNow, fit, seeAll, bringIntoSight } = useTimelineView({ headerWidth, rulerHeight: ruler, ticksPerBar: tb.ticksPerBar });
     // Ref'd for the key bindings, which are registered once and not on every zoom.

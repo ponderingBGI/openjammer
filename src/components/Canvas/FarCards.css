@@ -5,6 +5,13 @@
     opacity: 0;
     transition: none;
 }
+/* Nothing in them is painted or goes anywhere by itself: WebKit puts the window together again for every meter that
+   does, seen or not. What is being typed into stays: it would lose the keys. */
+.node-canvas-content[data-tiles] .nodes-layer > [data-canvas-node-root]:not([data-as-drawn]) > .oj-node:not(:focus-within) * {
+    visibility: hidden;
+    transition: none;
+    animation: none;
+}
 /* All of a card is one thing to press, and nothing on it. */
 .node-canvas-content[data-tiles] .oj-node::after {
     content: '';

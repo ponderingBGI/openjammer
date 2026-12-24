@@ -94,15 +94,51 @@ export function nextLive(call: (now: number) => void, after = 0): () => void {
     };
 }
 
+/** Whether the cards are seen too small to show what moves in them, and what waits there until they are near again. */
+let cardsRest = false;
+const resting = new Set<() => void>();
+
+export function restCards(rest: boolean): void {
+    if (rest === cardsRest) return;
+    cardsRest = rest;
+    if (rest) return;
+    const all = [...resting];
+    resting.clear();
+    for (const goOn of all) goOn();
+}
+
+/** {@link everyLive} for what is drawn in a card: it rests while the cards do, and goes on from there. */
+export function everyLiveInCard(draw: Draw): () => void {
+    let stop = () => {};
+    const go = () => {
+        stop = everyLive((seconds) => {
+            const said = draw(seconds);
+            if (said === true || !cardsRest) return said;
+            resting.add(go);
+            return true;
+        });
+    };
+    if (cardsRest) resting.add(go);
+    else go();
+    return () => {
+        resting.delete(go);
+        stop();
+    };
+}
+
+/** Says whether it is done, or in how many milliseconds something will have moved. */
+type Draw = (seconds: number) => boolean | number;
+
 /** Call `draw` with the seconds since the last time, with each picture, until it says it is done. Returns how to stop it. */
-export function everyLive(draw: (seconds: number) => boolean): () => void {
+export function everyLive(draw: Draw): () => void {
     let before = performance.now();
     let longest = FIRST_STEP;
     let stop = nextLive(function again(now) {
         const seconds = Math.min(longest, Math.max(0, now - before) / 1000);
         before = now;
         longest = Infinity;
-        if (!draw(seconds)) stop = nextLive(again);
+        const said = draw(seconds);
+        if (said !== true) stop = nextLive(again, said || 0);
     });
     return () => stop();
 }

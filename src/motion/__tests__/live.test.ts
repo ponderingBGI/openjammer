@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { everyLive, liveAmong, MANY_CARDS, nextLive } from '../live';
+import { everyLive, everyLiveInCard, liveAmong, MANY_CARDS, nextLive, restCards } from '../live';
 
 /** Frames of a screen that shows `hertz` pictures a second. Returns how many of them were asked for. */
 let frames = new Map<number, (now: number) => void>();
@@ -25,6 +25,7 @@ beforeEach(() => {
 });
 afterEach(() => {
     liveAmong(0);
+    restCards(false);
     vi.useRealTimers();
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
@@ -71,5 +72,45 @@ describe('the clock of what moves with the sound', () => {
         run(200);
         expect(late).toHaveBeenCalledTimes(1);
         expect(never).not.toHaveBeenCalled();
+    });
+
+    it('lets what is drawn in cards rest while they are seen from far away, and go on from there', () => {
+        let [inCard, beside, longest] = [0, 0, 0];
+        const stops = [
+            everyLiveInCard((seconds) => { inCard++; longest = Math.max(longest, seconds); return false; }),
+            everyLive(() => { beside++; return false; }),
+        ];
+        run(200);
+        restCards(true);
+        run(100);
+        const [before, was] = [inCard, beside];
+        run(3000);
+        expect(inCard).toBe(before);
+        expect(beside).toBeGreaterThan(was + 100);
+        restCards(false);
+        run(200);
+        expect(inCard).toBeGreaterThan(before + 5);
+        // The time it rested is not made up for at once.
+        expect(longest).toBeLessThan(0.1);
+        for (const stop of stops) stop();
+        expect(run(500)).toBe(0);
+    });
+
+    it('does not wake what was called off while the cards rested', () => {
+        let drawn = 0;
+        restCards(true);
+        everyLiveInCard(() => { drawn++; return false; })();
+        restCards(false);
+        expect(run(300)).toBe(0);
+        expect(drawn).toBe(0);
+    });
+
+    it('waits as long as it is told to until something will have moved', () => {
+        let drawn = 0;
+        const stop = everyLive(() => { drawn++; return 200; });
+        run(2000);
+        stop();
+        expect(drawn).toBeGreaterThan(7);
+        expect(drawn).toBeLessThan(12);
     });
 });

@@ -156,9 +156,12 @@ export class Pose {
     private how = { response: 0.4, damping: 1, rest: 0.05 };
     private stopFrames: (() => void) | null = null;
     private readonly draw: (at: readonly number[]) => void;
+    private readonly frames: typeof everyFrame;
 
-    constructor(draw: (at: readonly number[]) => void) {
+    /** What moves with the sound and not with a hand brings its own `frames` (`live.ts`). */
+    constructor(draw: (at: readonly number[]) => void, frames: typeof everyFrame = everyFrame) {
         this.draw = draw;
+        this.frames = frames;
     }
 
     to(target: readonly number[], { response = 0.4, damping = 1, rest = 0.05 }: Pick<SpringOptions, 'response' | 'damping' | 'rest'> = {}): void {
@@ -167,7 +170,7 @@ export class Pose {
         this.target = target;
         this.how = { response, damping, rest };
         // What already moves only heads elsewhere: a goal that changes with every frame would never be reached from a new start.
-        this.stopFrames ??= everyFrame((seconds) => {
+        this.stopFrames ??= this.frames((seconds) => {
             const { response, damping, rest } = this.how;
             let moving = false;
             for (let i = 0; i < this.at.length; i++) {

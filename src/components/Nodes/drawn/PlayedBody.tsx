@@ -9,7 +9,7 @@ import type { GraphNode } from '../../../engine/types';
 import { pressKey, releaseKey } from '../../../core/coreKeys';
 import { CORE_DRIVEN_KEY } from '../../../core/nodeKeys';
 import { useStruck } from '../../../core/useStruck';
-import { everyLive } from '../../../motion/live';
+import { everyLiveInCard } from '../../../motion/live';
 import { prefersReducedMotion } from '../../../motion/spring';
 import { BodyMotion, type Body, type Grip, type Touch } from './body';
 import { HEIGHT, WIDTH } from './drawing';
@@ -31,7 +31,7 @@ export function PlayedBody({ node, body }: { node: GraphNode; body: Body }) {
     const paths = useMemo(() => shapesOf(body, new BodyMotion(body)), [body]);
     const stop = useRef<(() => void) | null>(null);
     const show = useCallback(() => {
-        stop.current ??= everyLive((seconds) => {
+        stop.current ??= everyLiveInCard((seconds) => {
             const moving = motion.step(seconds);
             drawShapes(svgRef.current, shapesOf(body, motion));
             if (!moving) stop.current = null;

@@ -144,8 +144,7 @@
    would draw the cards coarse when far out; only WebKit knows this property. */
 @supports (-webkit-hyphens: none) {
     .connections-layer,
-    .far-cards,
-    .nodes-layer > [data-canvas-node-root] {
+    .far-cards {
         will-change: transform;
     }
 }
