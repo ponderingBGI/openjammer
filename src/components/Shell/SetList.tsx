@@ -12,6 +12,7 @@ import { HINTS } from '../../hints';
 import { inDesktopCore } from '../../core/coreSwitch';
 import { useCoreRuntime } from '../../core/coreRuntime';
 import { addSong, goToSong, isPatch, moveSong, removeSong, songBeside, useSetList, type SetSong } from '../../core/setList';
+import { usePressedBy } from './usePressedBy';
 import { useOtherProjects } from './otherProjects';
 import './SetList.css';
 
@@ -47,9 +48,11 @@ function NextSong({ song }: { song: SetSong }) {
     const pressed = useSetList((s) => s.pressed?.id === song.id);
     const waits = useSetList((s) => s.waits);
     const failed = useSetList((s) => (s.failed?.id === song.id ? s.failed : null));
+    const pad = usePressedBy().next;
+    const hint = { ...HINTS.setNext, keys: [HINTS.setNext.keys, pad].filter(Boolean).join(' · ') };
     const is = failed ? 'failed' : pressed && waits ? 'waits' : pressed ? 'pressed' : ready?.id === song.id && !ready.opens ? 'ready' : 'opens';
     return (
-        <Hint {...(failed ? { ...HINTS.setNext, explain: failed.why } : HINTS.setNext)}>
+        <Hint {...(failed ? { ...hint, explain: failed.why } : hint)}>
             <button
                 type="button"
                 className={`oj-set__next is-${is}`}
@@ -57,6 +60,7 @@ function NextSong({ song }: { song: SetSong }) {
                 aria-label={`Next song: ${song.name}`}
                 aria-pressed={pressed}
                 data-testid="set-next"
+                data-press="next"
                 onClick={() => goToSong(song)}
             >
                 <Arrow />

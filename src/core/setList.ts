@@ -15,6 +15,7 @@ import { create } from 'zustand';
 import type { CoreSession } from './CoreSession';
 import { useCoreRuntime } from './coreRuntime';
 import { firstTransport, parseTransportLine } from './coreTransport';
+import { takePadsAlong } from './padsAlong';
 import { formatNumber, quoteText, unquoteText } from './protocol';
 import { nextPhrase } from './songGrid';
 import { matchesKeyCombo, UNBOUND_KEY, useKeybindingsStore } from '../store/keybindingsStore';
@@ -210,6 +211,7 @@ async function go(on: CoreSession, song: SetSong): Promise<void> {
         const from = performance.now();
         useSetList.setState({ waits: { from, until: from + at.ms } });
     }
+    takePadsAlong(on, inSet);
     // It says which one is meant: another program may have changed what comes next.
     const { ok, reasons, gone } = await on.request(`next go ${quoteText(asked?.path ?? song.id)}${at ? ` play at ${formatNumber(at.beat)}` : ''}`);
     if (!ok && !gone && useSetList.getState().pressed?.id === song.id) fails(song.id, reasons.join('; '));

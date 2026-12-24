@@ -10,6 +10,7 @@ import { tapTempo } from '../song/tapTempo';
 import { useArrangementStore } from '../store/arrangementStore';
 import type { Does } from '../midi/does';
 import { useCoreTransport, transportRolling } from './coreTransport';
+import { stepSong } from './setList';
 import { toggleTransport } from './toggleTransport';
 
 const rolling = () => useArrangementStore.getState().isPlaying || transportRolling(useCoreTransport.getState());
@@ -33,6 +34,8 @@ const PRESSES: Readonly<Record<string, (does: Does, about: string) => void>> = {
         if (arrangement) setClick(!clickEnabled);
     },
     tap: () => tapTempo(),
+    /** On in the set, or not after all while the song waits for its line. */
+    next: () => void stepSong(1),
 };
 
 /** Press a button by its word, and what it is about where it says so: `section.chorus`. */

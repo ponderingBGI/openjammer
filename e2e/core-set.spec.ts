@@ -47,6 +47,8 @@ async function open(page: Page, dir: string): Promise<string[]> {
         window.WebSocket = class extends Real {
             constructor(url: string | URL, protocols?: string | string[]) {
                 super(url, protocols);
+                // The engine's: the page looks for other programs too, which do not answer.
+                this.addEventListener('open', () => Object.assign(window, { __say: (line: string) => this.dispatchEvent(new MessageEvent('message', { data: line })) }));
                 this.addEventListener('message', (event: MessageEvent) => {
                     const on = typeof event.data === 'string' && /^next on "(.*?)"/.exec(event.data);
                     if (on) void w.__status(on[1]).then((payload) => tell({ payload }));
@@ -116,4 +118,37 @@ test('a set', async ({ page }, testInfo) => {
     // Back again, which nothing had made ready.
     await page.keyboard.press('PageUp');
     await expect(name(page)).toHaveText('Noon', { timeout: 20_000 });
+});
+
+test('a pad', async ({ page }, testInfo) => {
+    await open(page, testInfo.outputPath('p'));
+    // What the engine would say of a controller: there is none here.
+    const says = (line: string) => page.evaluate((said) => (window as unknown as { __say(line: string): void }).__say(said), line);
+    const pad = async () => { await says('heard "Minilab3 MIDI" 99 28 5a'); await says('heard "Minilab3 MIDI" 89 28 00'); };
+    await name(page).click();
+    for (const song of ['Noon', 'Dusk']) await page.getByTestId('set-add').filter({ hasText: song }).click();
+    await page.keyboard.press('Escape');
+    await expect(next(page)).toHaveClass(/is-ready/, { timeout: 15_000 });
+    await says('midi opened 1 "Minilab3 MIDI"');
+    await expect(page.getByRole('group', { name: 'Arturia MiniLab 3' })).toBeVisible({ timeout: 10_000 });
+
+    // Held while pad 5 is hit, the button is the pad's: to let go of it changes no song.
+    await next(page).hover();
+    await page.mouse.down();
+    await pad();
+    await page.waitForTimeout(150);
+    await page.mouse.up();
+    await page.mouse.move(5, 300);
+    await next(page).hover();
+    await expect(page.getByRole('tooltip', { includeHidden: true })).toContainText('Pad 5');
+    await page.screenshot({ path: testInfo.outputPath('pad.png') });
+    await expect(name(page)).toHaveText('Dawn');
+
+    // It goes on, also in a song that has never seen the controller.
+    await pad();
+    await expect(name(page)).toHaveText('Noon', { timeout: 15_000 });
+    await expect(next(page)).toHaveClass(/is-ready/, { timeout: 15_000 });
+    await says('midi here 1 "Minilab3 MIDI"');
+    await pad();
+    await expect(name(page)).toHaveText('Dusk', { timeout: 15_000 });
 });

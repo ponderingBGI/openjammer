@@ -77,7 +77,8 @@ describe('the engine and the set', () => {
         const asked: Array<{ line: string; ok: () => Promise<void> }> = [];
         const session = {
             status: 'live',
-            patch: { nodes: new Map(transport ? [['t', { kind: 'ctl.transport' }]] : []) },
+            patch: { nodes: new Map(transport ? [['t', { kind: 'ctl.transport' }]] : []), wires: new Map() },
+            insides: new Map(),
             on: (event: string, tell: (rest: string) => void) => { heard.set(event, tell); return () => heard.delete(event); },
             transport: async () => ({ ok: true, lines: [{ head: 'transport', rest: transport }], reasons: [], gone: false }),
             request: (line: string) => new Promise((done) => {
