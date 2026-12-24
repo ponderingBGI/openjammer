@@ -378,6 +378,12 @@ pub(super) fn probe(path: &Path, format: PluginFormat) -> Result<Vec<PluginDescr
             .map(|p| p.channel_count)
             .sum::<u32>()
             .min(u16::MAX as u32) as u16;
+        // Some do not say that they are one: what makes sound of notes alone.
+        let is_instrument = is_instrument
+            || (audio_in == 0
+                && audio_out > 0
+                && note_ports.audio_in > 0
+                && !features.iter().any(|f| f.starts_with("note-")));
         out.push(PluginDescriptor {
             uid,
             name: cstr_to_string(d.name()),
