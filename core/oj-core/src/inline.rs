@@ -257,6 +257,12 @@ fn check(spec: &KindSpec, body: &Patch, kinds: &Kinds, errors: &mut Vec<Error>) 
                 ),
             );
         }
+        if port.offset && !found.offset {
+            fail(
+                &port.name,
+                format!("says as=offset and {target} gives a value: lead it through a ctl.sway"),
+            );
+        }
         if let Some(v) = port.default.number().filter(|_| is_in) {
             if v < found.min || v > found.max {
                 fail(

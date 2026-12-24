@@ -40,5 +40,9 @@ describe('movement on a dial', () => {
     it('leaves the dial to a line of the song', () => {
         expect(laneTrouble(model.patch, kinds, 'lp.cutoff')).toBeNull();
         expect(laneTrouble(model.patch, kinds, 'lp.resonance')).toContain('Wired');
+        // So does any kind whose output says that it only moves.
+        const mine = new Map(kinds).set('my.wobble', { ...kinds.get('ctl.sway')!, id: 'my.wobble' });
+        const patch = docFromLines(['node w my.wobble', 'node lp audio.filter', 'wire w.move -> lp.cutoff']);
+        expect(laneTrouble(patch, mine, 'lp.cutoff')).toBeNull();
     });
 });

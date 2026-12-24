@@ -57,6 +57,25 @@ pub struct Input {
     pub channels: u8,
 }
 
+impl Input {
+    /// Every slot it reads: its own, and that of what moves it. Who works
+    /// out which node needs what another gives has to look at both.
+    pub fn slots(&self) -> impl Iterator<Item = Slot> {
+        core::iter::once(self.slot).chain(self.offset.map(|offset| offset.slot))
+    }
+
+    /// The number of a value input, with what moves it, within the kind's
+    /// range. `held` gives what a slot holds.
+    pub(crate) fn number(&self, held: impl Fn(Slot) -> f32) -> f32 {
+        let own = held(self.slot);
+        let value = match &self.offset {
+            Some(offset) => offset.moves(own, held(offset.slot)),
+            None => own,
+        };
+        value.clamp(self.min, self.max)
+    }
+}
+
 /// One node in running order.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Step {

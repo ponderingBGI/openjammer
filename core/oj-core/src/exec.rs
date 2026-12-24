@@ -123,14 +123,7 @@ impl Io<'_> {
     /// to the kind's range.
     pub fn value(&self, input: &Input) -> f32 {
         match input.slot {
-            Slot::Value(v) => {
-                let own = self.values[v as usize];
-                let value = match &input.offset {
-                    Some(offset) => offset.moves(own, self.held(offset.slot)),
-                    None => own,
-                };
-                value.clamp(input.min, input.max)
-            }
+            Slot::Value(_) => input.number(|slot| self.held(slot)),
             _ => 0.0,
         }
     }

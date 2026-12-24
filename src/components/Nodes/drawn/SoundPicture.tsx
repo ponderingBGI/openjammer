@@ -204,9 +204,12 @@ export function SoundPicture({ node, kind }: { node: GraphNode; kind: string }) 
 function useMovement(node: GraphNode, drawing: Drawing, values: Values, away: RefObject<readonly number[]>, pose: Pose): void {
     const hub = useCoreRuntime((state) => state.hub);
     const latest = useRef({ data: node.data, values });
+    const show = useRef(() => {});
     useEffect(() => {
         latest.current = { data: node.data, values };
-    });
+        // A hand on the dial moves what the movement goes around, also while that stands still.
+        show.current();
+    }, [node.data, values]);
     const { holder } = splitStoreId(node.id);
     const moved = drawing.ports.flatMap((port) => {
         const sway = swayOf(node.data, port);
@@ -219,7 +222,7 @@ function useMovement(node: GraphNode, drawing: Drawing, values: Values, away: Re
             pose.again();
         });
         const by = new Map<string, number>();
-        const show = () => {
+        show.current = () => {
             const { data, values } = latest.current;
             const now = Object.fromEntries(Object.entries(values).map(([port, own]) => {
                 const sway = swayOf(data, port);
@@ -232,13 +235,14 @@ function useMovement(node: GraphNode, drawing: Drawing, values: Values, away: Re
             const [port, ref] = one.split(' ') as [string, string];
             const take = (said: string | undefined) => {
                 by.set(port, Number(said) || 0);
-                show();
+                show.current();
             };
             take(hub.get(ref));
             return hub.subscribe(ref, take);
         });
         return () => {
             for (const off of offs) off();
+            show.current = () => {};
             swing.stop();
             away.current = [];
             pose.again();

@@ -32,7 +32,27 @@ describe('movement on a control', () => {
         expect(container.querySelector<HTMLElement>('.oj-swing-line__band')!.style.cssText).toContain('left: 40%');
         fireEvent.keyDown(band, { key: 'ArrowUp' });
         expect(moved.onDepth).toHaveBeenCalledWith(0.22);
+        // A key that is held is one step of undo.
+        fireEvent.keyDown(band, { key: 'ArrowUp', repeat: true });
+        expect(moved.onDone).not.toHaveBeenCalled();
+        fireEvent.keyUp(band, { key: 'ArrowUp' });
         expect(moved.onDone).toHaveBeenCalledTimes(1);
+    });
+
+    it('pulled to nothing is still there to be pulled', () => {
+        render(<Knob label="Cutoff" value={50} min={0} max={100} onChange={() => {}} swing={swing({ ends: [50, 50], depth: 0 })} />);
+        expect(screen.getByRole('slider', { name: 'Cutoff, movement' }).getAttribute('d')).toMatch(/^M \S+ \S+ l 0\.01 0$/);
+    });
+
+    it('is seen on a dial that is switched off, and cannot be pulled', () => {
+        const moved = swing();
+        render(<Knob label="Volume" disabled value={50} min={0} max={100} onChange={() => {}} swing={moved} />);
+        const band = screen.getByRole('slider', { name: 'Volume, movement' });
+        expect(band.getAttribute('tabindex')).toBe('-1');
+        fireEvent.keyDown(band, { key: 'ArrowUp' });
+        fireEvent.pointerDown(band, { button: 0, pointerId: 1, clientY: 100 });
+        fireEvent.pointerMove(band, { pointerId: 1, clientY: 50 });
+        expect(moved.onDepth).not.toHaveBeenCalled();
     });
 
     it('is not there where nothing moves it', () => {

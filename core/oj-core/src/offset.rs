@@ -23,9 +23,9 @@ pub struct Offset {
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Way {
     /// So much is added over all of it.
-    Added(f32),
+    Added(f64),
     /// By equal ratios, as a frequency is heard: so many doublings.
-    Doublings(f32),
+    Doublings(f64),
 }
 
 impl Offset {
@@ -36,9 +36,9 @@ impl Offset {
         let way = if !min.is_finite() || !max.is_finite() {
             Way::Added(1.0)
         } else if min > 0.0 && max / min >= 100.0 {
-            Way::Doublings(log2(max as f64 / min as f64) as f32)
+            Way::Doublings(log2(max as f64 / min as f64))
         } else {
-            Way::Added(max - min)
+            Way::Added(max as f64 - min as f64)
         };
         Offset {
             slot,
@@ -54,12 +54,12 @@ impl Offset {
         if by == 0.0 || by.is_nan() {
             return own;
         }
-        let by = by.clamp(-1.0, 1.0);
+        let (own, by) = (own as f64, by.clamp(-1.0, 1.0) as f64);
         let at = match self.way {
             Way::Added(all) => own + by * all,
-            Way::Doublings(all) => own * exp2((by * all) as f64) as f32,
+            Way::Doublings(all) => own * exp2(by * all),
         };
-        at.clamp(self.ends.0, self.ends.1)
+        (at as f32).clamp(self.ends.0, self.ends.1)
     }
 }
 
@@ -109,6 +109,11 @@ mod tests {
         assert!((up - 6324.555).abs() < 0.01, "{up}");
         let down = moved(20.0, 20_000.0, up, -0.5);
         assert!((down - 200.0).abs() < 0.001, "{down}");
+        // From end to end of what a number can be, with no overflow on the way.
+        let wide = moved(-3e38, 3e38, 0.0, 0.25);
+        assert!((wide / 1.5e38 - 1.0).abs() < 1e-3, "{wide}");
+        let far = moved(1e-30, 1e30, 1e-30, 0.75);
+        assert!((far / 1e15 - 1.0).abs() < 1e-3, "{far}");
         // Without an end.
         assert_eq!(moved(f32::NEG_INFINITY, f32::INFINITY, 3.0, 0.5), 3.5);
     }

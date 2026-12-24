@@ -368,7 +368,7 @@ export function Knob({
             style={{ ...style, '--oj-knob-size': `${size}px` } as CSSProperties}
             {...wrapRest}
         >
-            {swing && <SwingArc swing={swing} label={label} norm={(at) => knobNorm(at, min, max, log)} size={size} dragRange={dragRange} />}
+            {swing && <SwingArc swing={swing} disabled={disabled} label={label} norm={(at) => knobNorm(at, min, max, log)} size={size} dragRange={dragRange} />}
             <div
                 ref={dialRef}
                 className={dragging ? 'oj-knob is-dragging' : 'oj-knob'}

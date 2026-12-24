@@ -84,11 +84,11 @@ function swayLine(port: KindPort & { min: number; max: number }, held: string | 
     return `${SWAY_KIND} rest=${rest} depth=${room ? depth : -depth}`;
 }
 
-/** What `from` is at rest where it moves by itself, else nothing. A wave told where to go says so in the dial's own numbers. */
+/** What `from` is at rest where it moves by itself, else nothing. A wave told where to go, by a number or a cable, says so in the dial's own numbers. */
 function restOf(patch: CoreDoc, from: string): number | undefined {
     const [id, output] = splitRef(from);
     const node = patch.nodes.get(id);
-    return node && !['low', 'high'].some((end) => node.sets.has(end)) ? MOVES.get(`${node.kind}.${output}`) : undefined;
+    return node && !['low', 'high'].some((end) => node.sets.has(end) || patch.wires.has(`${id}.${end}`)) ? MOVES.get(`${node.kind}.${output}`) : undefined;
 }
 
 /** Whether an output of one sort is turned into what an input of another needs. */
@@ -202,13 +202,14 @@ export function wireLines(
         if (rest !== undefined) {
             const id = name(`${splitRef(from)[0]}-sway`);
             const level = loud ? name(`${splitRef(from)[0]}-level`) : null;
-            return [
+            const lines = [
                 ...(level ? [`node ${level} audio.level`, `wire ${from} -> ${level}.audio`] : []),
                 `node ${id} ${swayLine(target, patch.nodes.get(splitRef(to)[0])?.sets.get(splitRef(to)[1]), rest, loud)}`,
                 `wire ${level ? `${level}.level` : from} -> ${id}.by`,
                 ...(there.length ? [`unwire ${to}`] : []),
                 `wire ${id}.move -> ${to}`,
             ];
+            return [...lines, ...tidyLines(patch, lines)];
         }
     }
     const turn = source && target && TURNS[`${source.flow} ${source.type} > ${target.flow} ${target.type}`];
@@ -342,7 +343,8 @@ export function tidyLines(patch: CoreDoc, lines: readonly string[], made: readon
 /**
  * Nodes to be put in a group, with the joints that belong inside: those that
  * add up only what is chosen, and those between something chosen and an
- * input that is chosen too.
+ * input that is chosen too. Movement stays at the dial it moves: that is
+ * where how far it goes is seen and pulled.
  */
 export function withJoints(patch: CoreDoc, chosen: Iterable<string>): string[] {
     const inside = new Set(chosen);
@@ -351,7 +353,8 @@ export function withJoints(patch: CoreDoc, chosen: Iterable<string>): string[] {
         const feeds = endsOf(patch, id).flatMap((end) => wiresInto(patch, end, joints)).map(({ from }) => inside.has(splitRef(from)[0]));
         let [hears] = splitRef(joints.get(id)!);
         for (const seen = new Set<string>(); joints.has(hears) && !seen.has(hears); [hears] = splitRef(joints.get(hears)!)) seen.add(hears);
-        return feeds.length > 0 && (feeds.every(Boolean) || (feeds.some(Boolean) && inside.has(hears)));
+        const alone = feeds.every(Boolean) && patch.nodes.get(id)?.kind !== SWAY_KIND;
+        return feeds.length > 0 && (alone || (feeds.some(Boolean) && inside.has(hears)));
     });
     return [...new Set([...inside, ...added])];
 }

@@ -19,12 +19,12 @@ const holds = (page: Page, node: string, port: string) =>
     page.evaluate(([node, port]) => Number((window as unknown as Core).__ojCore.session.patch.nodes.get(node!)?.sets.get(port!) ?? NaN), [node, port]);
 const wire = (page: Page, to: string) => page.evaluate((to) => (window as unknown as Core).__ojCore.session.patch.wires.get(to), to);
 
-/** A new card has landed: nothing moves under the pointer. */
-async function still(page: Page, id: string): Promise<void> {
+/** What `read` gives stands still. */
+async function still(page: Page, read: () => Promise<unknown>): Promise<void> {
     await expect.poll(async () => {
-        const was = JSON.stringify(await card(page, id).boundingBox());
+        const was = JSON.stringify(await read());
         await page.waitForTimeout(120);
-        return JSON.stringify(await card(page, id).boundingBox()) === was;
+        return JSON.stringify(await read()) === was;
     }).toBe(true);
 }
 
@@ -39,7 +39,9 @@ test('a wave pulled onto a filter swings it around where the hand has it', async
         await expect(card(page, name)).toBeVisible();
     }
     expect((await page.evaluate(() => (window as unknown as Core).__ojCore.session.edit(['set filter.cutoff 600', 'set lfo.rate 2']))).ok).toBe(true);
-    await still(page, 'lfo');
+    // The new card has landed, and the filter is drawn where it was set.
+    await still(page, () => card(page, 'lfo').boundingBox());
+    await still(page, () => card(page, 'filter').locator('[data-bead="0"]').getAttribute('transform'));
 
     // Let go anywhere on the card, it goes to the cutoff. There is no card between.
     const jack = (await card(page, 'lfo').locator('[data-port-id="value"]').last().boundingBox())!;
