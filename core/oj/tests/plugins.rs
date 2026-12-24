@@ -2602,6 +2602,43 @@ fn a_sound_is_a_step_of_the_client_that_asked_for_it_once_it_is_there() {
 }
 
 #[test]
+fn a_sound_right_after_another_is_a_step_of_its_own() {
+    let s = Scratch::new("editor-sounds");
+    s.scan();
+    let patience = Duration::from_secs(20);
+    let two = |patch: &str, node: &str| {
+        let served = Serving::start(&s, patch, &["--latency", "40"]);
+        served.wait_for("plugins", "running", patience);
+        let mut mine = Listener::join(patch);
+        mine.ask(&format!("sound {node} \"\" \"warm\""));
+        mine.until(&format!("sounded {node} \"\" \"warm\""), patience);
+        // Long before what the first one left would be named by itself.
+        mine.ask(&format!("sound {node} \"\" \"wide\""));
+        let before = mine.until(&format!("sounded {node} \"\" \"wide\""), patience);
+        let step = mine.until(&format!("edited {node} set {node}.state "), patience);
+        (before, step)
+    };
+    let (before, step) = two(&gain_patch(&s, "two.oj", false), "g");
+    let left = (before.iter()).find_map(|l| l.strip_prefix("op set g.state "));
+    let left = left.unwrap_or_else(|| panic!("the first is not named: {before:#?}"));
+    assert!(step.contains(&"step g 1 owes".to_string()), "{step:#?}");
+    assert_eq!(
+        step.last().unwrap(),
+        &format!("edited g set g.state {left}")
+    );
+    // One that takes long to say what it holds is not waited for: both are one step.
+    let (before, step) = two(&preset_patch(&s), "p");
+    assert!(
+        !before.iter().any(|l| l.starts_with("op set p.state ")),
+        "{before:#?}"
+    );
+    assert!(
+        step.contains(&"step p 1 more owes bare=state".to_string()),
+        "{step:#?}"
+    );
+}
+
+#[test]
 fn a_value_outside_its_range_stays_in_the_plugin_and_is_no_trouble() {
     let s = Scratch::new("editor-sound-wide");
     s.scan();
