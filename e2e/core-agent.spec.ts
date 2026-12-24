@@ -94,6 +94,15 @@ test('an outside agent opens the page, is let in, builds a sound, and the person
     await expect(node(page, 'synth')).toBeVisible({ timeout: 30_000 });
     await expect.poll(() => doorState(page)).toMatchObject({ state: 'open', asking: null });
     await expect.poll(async () => (await call('look', { what: 'patch' })).ok).toBe(true);
+
+    // The tracks it writes in one go are told apart.
+    const parts = ['one', 'two', 'three'];
+    const band = parts.flatMap((id) => [`node ${id} audio.poly`, `wire ${id}.audio -> out.audio`, `track part-${id} -> ${id}`, `notes part-${id} 1 C4:4`]);
+    expect((await call('edit', { lines: band.join('\n') })).text).toContain('Done.');
+    const lanes = page.locator('.arrangement-track:has(.arrangement-clip)');
+    await expect(lanes).toHaveCount(3);
+    const tints = await lanes.evaluateAll((all) => all.map((lane) => getComputedStyle(lane).getPropertyValue('--track-tint')));
+    expect(new Set(tints).size).toBe(3);
 });
 
 test('a page that is open already takes the agent over from the one it opened', async ({ page, context }) => {

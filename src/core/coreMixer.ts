@@ -35,6 +35,7 @@
 import { songId, type SongNames } from './coreSongNotes';
 import { holdOf } from './joins';
 import { mixesOf, wayTo } from './faderLast';
+import { MASTER } from './master';
 import { playedBy } from './passes';
 import { splitRef, type CoreDoc, type Kind } from './protocol';
 import type { Arrangement, ArrangementClip, ArrangementTrack } from '../song/types';
@@ -213,6 +214,8 @@ export function sharedOut(patch: CoreDoc, node: string, out: string, kinds?: Rea
         if (seen.has(at)) continue;
         seen.add(at);
         if (at !== out && !own.has(at)) return true;
+        // Behind the master nothing is one track's.
+        if (patch.nodes.get(at)?.kind === MASTER) return true;
         if (at !== out && starts.has(at)) continue;
         for (const [to, from] of patch.wires) {
             if (splitRef(to)[0] !== at || !carriesSound(patch, from, kinds)) continue;

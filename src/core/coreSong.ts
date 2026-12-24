@@ -68,6 +68,7 @@ import { stepBackForCards } from '../utils/stepBack';
 import { useCanvasNavigationStore } from '../store/canvasNavigationStore';
 import { chosenName, kindTitle, restingSize, SOUND_TRACK_CARD } from './projection';
 import { jointsOf, patchAfter, tidyLines, wireLines } from './joins';
+import { heardThrough, masterOf } from './master';
 import { firstTransport, isRolling, parseTransportLine, TRANSPORT_KIND, type CoreTransportState, type CoreTransportStatus } from './coreTransport';
 import { COUNTING_IN } from '../song/transportFrame';
 import { useCoreRuntime } from './coreRuntime';
@@ -932,7 +933,7 @@ function heardLines(patch: CoreDoc, node: string, from: string, kinds: ReadonlyM
     const out = speaker ?? freeId(patch, 'out', taken);
     const mix = mixLines(patch, node, from, taken);
     const lines = [...(speaker ? [] : [`node ${out} ${TRACK_OUT_KIND}`]), ...mix.lines];
-    return [...lines, ...wireLines(patchAfter(patch, lines), kinds, mix.after, `${out}.audio`, (base) => freeId(patch, base, taken))];
+    return [...lines, ...wireLines(patchAfter(patch, lines), kinds, mix.after, heardThrough(patch, out), (base) => freeId(patch, base, taken))];
 }
 
 /** Whether `lines` still go into the patch as it is: what they make is not there, and what they wire is, with nothing else in its place. */
@@ -1023,7 +1024,11 @@ function cardPlaces(patch: CoreDoc, was: CoreDoc, nodes: readonly string[], { wi
     }
     const stand: CardBox[] = [...cards.values()];
     const apart = width + BESIDE * 2;
-    const [out, speaker] = [...cards].find(([id]) => patch.nodes.get(id)?.kind === TRACK_OUT_KIND) ?? [undefined, { x: apart, y: 0, width: 0, height: 0 }];
+    const end = [...cards].find(([id]) => patch.nodes.get(id)?.kind === TRACK_OUT_KIND);
+    // What is new goes into the master where there is one, so it stands before that.
+    const master = end && masterOf(patch, end[0]);
+    const through = master === undefined ? undefined : cards.get(master);
+    const [out, speaker] = through ? [master, through] : end ?? [undefined, { x: apart, y: 0, width: 0, height: 0 }];
     const instrument = stand.filter((card) => card.x + card.width <= speaker.x && card.y < speaker.y + speaker.height && speaker.y < card.y + card.height).sort((a, b) => b.x - a.x)[0];
     const x = instrument && instrument.x + width <= speaker.x ? instrument.x : speaker.x - apart;
     const placeless = nodes.filter((node) => (patch.nodes.get(node)?.kind !== TRACK_KIND || isSoundTrack(patch, node)) && !layout.nodes.has(node));

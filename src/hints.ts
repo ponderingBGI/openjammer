@@ -22,7 +22,7 @@ export const HINTS = {
     settings: { hint: 'Settings', explain: 'Light or dark, sound, shortcuts and updates.' },
     project: { hint: 'Project', explain: 'The project this patch is saved in.' },
     set: { hint: 'Set', explain: 'The songs you play one after another. Drag them into order.' },
-    setNext: { hint: 'Next song', keys: 'PageDown', explain: 'Starts on the next line of eight bars while something plays, else at once. What you hold rings on. Press again to call it off.' },
+    setNext: { hint: 'Next song', keys: 'PageDown', explain: 'Starts where this part of the song or its next eight bars end, or at once while nothing plays. What you hold rings on. Press again to call it off.' },
     offline: { hint: 'Offline', explain: 'Everything still works without the internet.' },
 
     // ── The dock below the canvas ───────────────────────────────────────────
@@ -41,6 +41,9 @@ export const HINTS = {
 
     // ── Arrangement and piano roll ──────────────────────────────────────────
     exportSong: { hint: 'Export' },
+    master: { hint: 'Master', explain: 'One level for the whole song, and a ceiling it never gets past. Press again to go without.' },
+    masterGain: { hint: 'How loud', explain: 'Drag the line up or down; Shift for fine steps; double-click for 0 dB.' },
+    masterLoudness: { hint: 'How loud the song is', explain: 'Of what was played so far. Streaming services play songs at about −14.' },
     markTool: { hint: 'Back to the hand', keys: 'V' },
     markRipple: { hint: 'Later clips move along', keys: 'R' },
     markStep: { hint: 'Letters put notes in', keys: 'Esc' },
@@ -90,7 +93,7 @@ export const HINTS = {
     lineOn: { hint: 'Turn the dial again' },
     linePutAway: { hint: 'Put away', explain: 'The song still follows it.' },
     notesOnGrid: { hint: 'Onto the grid' },
-    notesChord: { hint: 'A chord on it', explain: 'Again for a seventh, a ninth, and the one note. Shift turns it over.' },
+    notesChord: { hint: 'A chord on it', explain: 'Again to turn it over, for a seventh, a ninth, and the one note.' },
     notesChop: { hint: 'Chop along the grid' },
     notesJoin: { hint: 'Join', explain: 'The same note again and again becomes one. A tune is held from note to note.' },
     notesStretch: { hint: 'Slower or faster' },
@@ -129,7 +132,7 @@ export const HINTS = {
     speakerRoute: { hint: 'Plays on', explain: 'Main follows the Audio settings. Another output plays this node alone, on this computer only.' },
     speakerAway: { hint: 'Its output is unplugged', explain: 'This node is silent until the device is back. The rest plays on.' },
     speakerLatency: { hint: 'Output delay', explain: 'How much later this output is heard than the patch is made.' },
-    loopRecord: { hint: 'Record', explain: 'Round after round, each a layer of its own, until you press again. A round in which you play nothing is not kept.' },
+    loopRecord: { hint: 'Record', explain: 'Round after round, each a layer of its own, until you press again. A round in which you play nothing is not kept. Two quick presses stop the loop.' },
     loopWaiting: { hint: 'Waiting for the beat', explain: 'It begins on the next beat of the song. Press again to call it off.' },
     loopClose: { hint: 'Stop recording', explain: 'What was played goes round from here.' },
     loopFull: { hint: 'No room for another layer', explain: 'Take one away to record again.' },

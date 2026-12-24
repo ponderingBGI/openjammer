@@ -76,9 +76,18 @@ export const levelsOf = (patch: CoreDoc, track: string): string[] => [...patch.w
     return from === `${track}.level` && port === 'gain' && patch.nodes.get(node)?.kind === 'audio.gain' ? [node] : [];
 });
 
-/** Whether `id` is a track other tracks go through: what comes into it has been through their mix. A microphone's hears that alone. */
+/** Whether `id` is a track other tracks go through: what comes into it has been through their mix, and maybe through effects behind it. A microphone's hears that alone. */
 export function isGroupNode(patch: CoreDoc, id: string): boolean {
-    return patch.nodes.get(id)?.kind === TRACK_KIND && wiresInto(patch, `${id}.sound`).some(({ from }) => isStrip(patch, splitRef(from)[0]));
+    if (patch.nodes.get(id)?.kind !== TRACK_KIND) return false;
+    const seen = new Set<string>();
+    const mixed = (to: string): boolean => wiresInto(patch, to).some(({ from }) => {
+        const [node] = splitRef(from);
+        if (isStrip(patch, node)) return true;
+        if (seen.has(node) || patch.nodes.get(node)?.kind === TRACK_KIND) return false;
+        seen.add(node);
+        return mixed(`${node}.audio`);
+    });
+    return mixed(`${id}.sound`);
 }
 
 /** Whether the input `to` is where a group takes its tracks in. */

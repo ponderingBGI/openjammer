@@ -297,6 +297,17 @@ describe('a second instrument the keys play', () => {
         expect(lines.filter((line) => line.startsWith('layout '))).toHaveLength(1);
     });
 
+    it('stands before the master it goes into, not under it', () => {
+        const patch = docFromLines([...PLAYED.slice(0, 4), 'node master audio.master', 'wire synth.audio -> master.audio', 'wire master.audio -> out.audio']);
+        useGraphStore.setState({ nodes: cards(patch).nodes });
+        onTestFinished(() => useGraphStore.setState(useGraphStore.getInitialState(), true));
+        change(patch, trackPatchLines(song({ id: 'low', ref: 'low', name: 'Low end', voice: 'audio.voice' }), patch, new Set(), undefined, KINDS).lines);
+        const lines = instrumentLines(patch, docFromLines([]), [{ node: 'low', name: 'Low end', voice: 'audio.voice' }], KINDS);
+        const x = (id: string) => Number(/ x=(-?\d+)/.exec(lines.find((line) => line.startsWith(`layout node ${id} place`))!)![1]);
+        expect(x('low-end')).toBeLessThan(x('master'));
+        expect(x('low-end')).toBe(x('synth'));
+    });
+
     it('is heard where the one it was taken from is, and turned by what turns that', () => {
         const patch = track(docFromLines([...PLAYED.slice(0, 4), 'node filter audio.lowpass', 'node wave ctl.lfo', 'wire synth.audio -> filter.audio', 'wire filter.audio -> out.audio', 'wire wave.value -> synth.release']));
         const own = { id: 'own', ref: 'own', name: 'Synth', voice: 'audio.poly attack=0.2' };

@@ -2,7 +2,7 @@
 
 Records a phrase, plays it round and round, and lays more takes over it. Every take keeps time with the first one, so the layers stay locked together.
 
-- `press` is the one pedal: each trigger does what a player means next. Empty, it records. While the loop plays, it records over it. Stopped or held by a pause, it plays. Pressed again before the beat it waits for, it takes the wait back.
+- `press` is the one pedal: each trigger does what a player means next. Empty, it records. While the loop plays, it records over it. Stopped or held by a pause, it plays. Pressed again before the beat it waits for, it takes the wait back. Pressed twice within half a second (in a short loop, half of its length) while the loop plays, it stops the loop: a layer the first of the two began is let go, and a take it ended is kept. So one foot switch does it all.
 - What `press` began goes on round after round, each round a layer of its own, until the next `press`, which keeps what was played so far and plays on. A first take with a `length` rolls on into the next round in the same way; one without a `length` is ended by `press`, which sets how long the loop is. A press up to 0.3 s after a round has ended is meant for that round, so the few moments of the new one are let go.
 - A round in which nothing was played (nothing above 0.003) is not kept, so there is time to think. With a `length`, a silent first take begins again.
 - Where the loop jumps (round its end, at the edge of a layer, on a stop, an undo or a clear) it fades over 4 ms, so a held note does not click there.

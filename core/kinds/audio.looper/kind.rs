@@ -24,6 +24,10 @@ const SEAM_SECONDS: f32 = 0.004;
 /// seconds; in a short loop, a quarter of the way round.
 const LATE_SECONDS: f32 = 0.3;
 
+/// Two presses this close mean stop, in seconds; in a short loop, half of
+/// the way round.
+const TWICE_SECONDS: f32 = 0.5;
+
 /// A round no louder than this (50 dB under full) is one in which nothing
 /// was played: recording that goes on by itself keeps none of it.
 const NOTHING: f32 = 0.003;
@@ -59,6 +63,8 @@ const PAUSED: u32 = 6;
 const CLOSE: u32 = 1;
 /// And then start a layer.
 const THEN_LAYER: u32 = 2;
+/// `pending`: the loop stops as soon as the first take has closed.
+const THEN_STOP: u32 = 4;
 
 /// The first take was recorded to beats, and began on the first of a bar or
 /// has met one.
@@ -132,6 +138,8 @@ pub struct State {
     keeping: u32,
     /// Frames in which a press only ends the take that has just ended.
     late: u32,
+    /// Frames in which one more press stops the loop.
+    twice: u32,
     /// Frames left in which a `resume` waits for the first layer, and the
     /// frame the loop would play by now.
     coming: u32,
@@ -271,6 +279,9 @@ impl State {
         if self.pending & THEN_LAYER != 0 {
             self.start_layer();
         }
+        if self.pending & THEN_STOP != 0 {
+            self.mode = STOPPED;
+        }
         self.pending = 0;
     }
 
@@ -401,9 +412,35 @@ impl State {
             })
     }
 
-    /// The one pedal: whatever a player means next. Recording it starts goes
-    /// on, a layer each time round, until it is pressed again.
-    fn press(&mut self, timed: bool, channels: usize) {
+    /// The one pedal: whatever a player means next, or stop when it is
+    /// pressed twice, without the layer that the first of the two began.
+    fn press(&mut self, timed: bool, channels: usize, rate: f32) {
+        if core::mem::take(&mut self.twice) != 0 {
+            match self.mode {
+                // The take still waits for its beat, and the stop with it.
+                RECORDING => self.pending |= THEN_STOP,
+                PLAYING | OVERDUBBING => {
+                    (self.mode, self.rolling, self.late) = (PLAYING, 0, 0);
+                    self.stop(timed);
+                }
+                _ => {}
+            }
+            return;
+        }
+        // One that begins the first take, or lets a held loop go on, is not
+        // the first of two.
+        let held = self.pausing != 0 || self.keeping != 0;
+        let first = !held && matches!(self.mode, PLAYING | RECORDING | OVERDUBBING);
+        self.step(timed, channels);
+        if first {
+            let around = if self.mode == RECORDING { self.at } else { self.length };
+            self.twice = ((TWICE_SECONDS * rate) as u32).min(around / 2);
+        }
+    }
+
+    /// What one press does. Recording it starts goes on, a layer each time
+    /// round, until the next.
+    fn step(&mut self, timed: bool, channels: usize) {
         if core::mem::take(&mut self.late) != 0 {
             // It was meant to end the take that has just ended by itself.
             if self.mode == OVERDUBBING && self.rolling != 0 {
@@ -868,6 +905,7 @@ pub fn process(state: &mut State, p: &Ports) {
         // Whether the loop jumps here.
         let mut jumps = core::mem::take(&mut arrived);
         state.late = state.late.saturating_sub(1);
+        state.twice = state.twice.saturating_sub(1);
         let timed = state.beaten != 0 && state.since_beat < beat_frames;
         for (port, next) in ports.iter().zip(next.iter_mut()) {
             let events = p.events(*port);
@@ -886,8 +924,9 @@ pub fn process(state: &mut State, p: &Ports) {
                     IN_DROP => state.drop_layer(named.wrapping_sub(1)),
                     IN_BACK => state.bring_back(named.wrapping_sub(1)),
                     IN_PLAY => state.play(timed),
-                    IN_PRESS => state.press(timed, ins),
+                    IN_PRESS => state.press(timed, ins, rate),
                     _ => {
+                        state.twice = 0;
                         state.go_on();
                         state.rolling = 0;
                         match *port {
