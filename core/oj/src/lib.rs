@@ -23,6 +23,7 @@ mod direct;
 pub mod flac;
 pub mod freeze;
 pub use oj_group as group;
+pub mod clock;
 pub mod hash;
 pub mod history;
 mod hold;

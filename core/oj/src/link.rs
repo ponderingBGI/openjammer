@@ -90,6 +90,18 @@ impl Session {
     }
 }
 
+/// The tempo as it was set. Link counts whole microseconds a beat, so 126
+/// comes back as 126.000126; a sound at the song's own tempo is played
+/// untouched only while it is exactly that.
+fn said(bpm: f64) -> f64 {
+    let near = (bpm * 100.0).round() / 100.0;
+    let doubt = bpm * bpm / 60e6;
+    match (near - bpm).abs() <= doubt {
+        true => near,
+        false => bpm,
+    }
+}
+
 /// From one moment to another, in seconds, back as well as on.
 fn seconds(from: Instant, to: Instant) -> f64 {
     match to.checked_duration_since(from) {
@@ -262,8 +274,8 @@ impl Link {
         };
         let leads = session.peers > 0;
         if leads || self.leads {
-            let beat = session.beat_at(heard);
-            let bpm = session.bpm;
+            let beat = Some(session.beat_at(heard));
+            let bpm = said(session.bpm);
             transport.lead(leads.then_some(Lead { bpm, beat }));
             self.leads = leads;
         }

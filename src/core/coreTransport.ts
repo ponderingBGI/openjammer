@@ -30,13 +30,14 @@ import { TRANSPORT_KIND } from './backstage';
 import { AUDIO_IN_KIND } from './nodeKeys';
 import { settledOps } from './settledOps';
 import { HINTS } from '../hints';
+import { leader, machineName, nextWay, setCoreClock, useCoreClock } from './coreClock';
 import { setCoreLink, useCoreLink } from './coreLink';
 import { songTransportDriven, transportAwaitingEngine, useArrangementStore } from '../store/arrangementStore';
 import { useEditingContextStore } from '../store/editingContextStore';
 import { openLanes } from '../song/beginSong';
 import { playSong, showsInk } from '../song/playInk';
 import { writeText } from '../utils/writeText';
-import type { TransportTempo } from '@openjammer/oj-ui';
+import type { TransportInTime, TransportTempo } from '@openjammer/oj-ui';
 
 export { TRANSPORT_KIND };
 
@@ -315,6 +316,8 @@ export function seekCoreTransport(session: CoreSession | null, text: string): vo
 export function setCoreTempo(binding: CoreGraphBinding | null, bpm: number): Promise<boolean> {
     const node = useCoreTransport.getState().node;
     if (!binding || !node || !Number.isFinite(bpm)) return Promise.resolve(false);
+    // A machine leads: its tempo is set on it, and this one would only change unheard.
+    if (leader(useCoreClock.getState().machines)) return Promise.resolve(false);
     // The patch has it already, and those it plays in time with do not.
     if (useCoreLink.getState().others > 0 && Number(binding.session.patch.nodes.get(node)?.sets.get('bpm') ?? 120) === bpm) {
         return binding.session.transport(`tempo ${formatNumber(bpm)}`, node).then((answer) => answer.ok);
@@ -376,22 +379,36 @@ export function usePillTransport(readout: RefObject<HTMLElement | null>): PillTr
     const watched = Number(useCoreValue(node ? `${node}.bpm` : null) ?? Number.NaN);
     const bpm = Number.isFinite(watched) && watched > 0 ? watched : status?.bpm;
     const { can, on, others } = useCoreLink();
-    const inTime = useMemo(() => (can && session ? [{
-        name: 'Ableton Link',
-        words: HINTS.transportLink,
-        on,
-        others,
-        onToggle: (): void => void setCoreLink(session, !on),
-    }] : []), [can, on, others, session]);
+    const machines = useCoreClock((state) => state.machines);
+    const inTime = useMemo((): TransportInTime[] => {
+        if (!session) return [];
+        const link = can ? [{ name: 'Ableton Link', words: HINTS.transportLink, on, others, onToggle: (): void => void setCoreLink(session, !on) }] : [];
+        return [...link, ...machines.flatMap((machine) => {
+            const name = machineName(machine);
+            if (!name) return [];
+            const { port, leads, follows, waits } = machine;
+            const way = leads === 'on' || (leads === 'off' && follows !== 'on') ? 'from' as const : 'to' as const;
+            return [{
+                name,
+                words: way === 'from' ? HINTS.transportLeads : HINTS.transportFollows,
+                on: leads === 'on' || follows === 'on',
+                way,
+                waits,
+                onToggle: (): void => void setCoreClock(session, port, nextWay(machine)),
+            }];
+        })];
+    }, [can, on, others, session, machines]);
+    const led = leader(machines) !== undefined;
     const tempo = useMemo(() => ({
         value: bpm ?? 120,
         inTime,
+        led,
         min: range?.min ?? 10,
         max: range?.max ?? 999,
         onCommit: (next: number): void => {
             void setCoreTempo(binding, Math.round(next * 100) / 100);
         },
-    }), [bpm, range, binding, inTime]);
+    }), [bpm, range, binding, inTime, led]);
     const bar = status?.bar;
     const beat = status?.beat;
     const waiting = status?.state === 'waiting';
