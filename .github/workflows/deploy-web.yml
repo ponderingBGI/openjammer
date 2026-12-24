@@ -213,8 +213,8 @@ jobs:
             echo "### Deploy web skipped: $SHA is not main's head ($head)" >> "$GITHUB_STEP_SUMMARY"
           fi
       - name: Deploy prebuilt
-        id: up
         if: steps.fresh.outputs.current == 'true'
+        id: up
         env:
           VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
           PROD: ${{ needs.ready.outputs.production == 'true' && '--prod' || '' }}
