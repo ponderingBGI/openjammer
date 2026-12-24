@@ -1,0 +1,110 @@
+{
+  "id": "caption.codex",
+  "dir": "core/kinds/caption.codex",
+  "in": [
+    {
+      "name": "image",
+      "flow": "value",
+      "type": "picture",
+      "default": null,
+      "formats": [
+        "rgba8"
+      ]
+    },
+    {
+      "name": "subject",
+      "flow": "value",
+      "type": "text",
+      "default": ""
+    },
+    {
+      "name": "trigger",
+      "flow": "value",
+      "type": "text",
+      "default": ""
+    },
+    {
+      "name": "style",
+      "flow": "value",
+      "type": "text",
+      "default": "training",
+      "choices": [
+        "training",
+        "alt"
+      ]
+    },
+    {
+      "name": "take",
+      "flow": "value",
+      "type": "number",
+      "default": 1,
+      "min": 0,
+      "max": 16777215,
+      "step": 1
+    },
+    {
+      "name": "model",
+      "flow": "value",
+      "type": "text",
+      "default": ""
+    },
+    {
+      "name": "wait",
+      "flow": "value",
+      "type": "number",
+      "default": 300,
+      "min": 1,
+      "max": 590,
+      "unit": "s"
+    }
+  ],
+  "out": [
+    {
+      "name": "caption",
+      "flow": "value",
+      "type": "text",
+      "default": "",
+      "fail": "hold"
+    },
+    {
+      "name": "said",
+      "flow": "value",
+      "type": "text",
+      "default": "",
+      "fail": "hold"
+    },
+    {
+      "name": "busy",
+      "flow": "value",
+      "type": "number",
+      "default": 0,
+      "min": 0,
+      "max": 1,
+      "fail": "zero"
+    },
+    {
+      "name": "progress",
+      "flow": "value",
+      "type": "number",
+      "default": 0,
+      "min": 0,
+      "max": 1,
+      "fail": "zero"
+    }
+  ],
+  "clock": "job",
+  "sends": [
+    "openai"
+  ],
+  "costs": "attempt",
+  "worker": "python3 -B -E -s worker.py",
+  "needs": [
+    "net",
+    "program codex",
+    "files write ~/.codex",
+    "env OJ_CODEX"
+  ],
+  "allowed": false,
+  "shipped": true,
+  "addon": "codex"
+}

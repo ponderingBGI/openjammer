@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import fixture from './fixtures/arrangement-v1.json';
 import { arrangementForExport, readArrangement } from '../project';
-import kindsJson from '../../core/__tests__/fixtures/kinds.json';
+import kindsJson from '../../core/__tests__/fixtures/kinds';
 import { importOldProject } from '../../core/importOld';
 import { docFromLines, type Kind } from '../../core/protocol';
 

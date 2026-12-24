@@ -1,0 +1,35 @@
+{
+  "id": "audio.subtract",
+  "dir": "core/kinds/audio.subtract",
+  "in": [
+    {
+      "name": "a",
+      "flow": "stream",
+      "type": "audio",
+      "formats": [
+        "1"
+      ]
+    },
+    {
+      "name": "b",
+      "flow": "stream",
+      "type": "audio",
+      "formats": [
+        "1"
+      ]
+    }
+  ],
+  "out": [
+    {
+      "name": "audio",
+      "flow": "stream",
+      "type": "audio",
+      "formats": [
+        "1"
+      ],
+      "fail": "zero"
+    }
+  ],
+  "shipped": true,
+  "addon": "effects"
+}

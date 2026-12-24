@@ -12,7 +12,7 @@ import { getHintState, resetHints } from '@openjammer/oj-ui';
 import { formatParam, isWholeParam, seededParamIds, togglePinnedParam } from '../paramModel';
 import { kindParams } from '../../../core/projection';
 import type { Kind } from '../../../core/protocol';
-import shipped from '../../../core/__tests__/fixtures/kinds.json';
+import shipped from '../../../core/__tests__/fixtures/kinds';
 import type { PluginManifest } from '../../../engine/manifest';
 import type { GraphNode } from '../../../engine/types';
 import { useGraphStore } from '../../../store/graphStore';

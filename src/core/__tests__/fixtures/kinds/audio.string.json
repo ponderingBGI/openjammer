@@ -1,0 +1,81 @@
+{
+  "id": "audio.string",
+  "dir": "core/kinds/audio.string",
+  "in": [
+    {
+      "name": "notes",
+      "flow": "event",
+      "type": "note"
+    },
+    {
+      "name": "transpose",
+      "flow": "value",
+      "type": "number",
+      "default": 0,
+      "min": -48,
+      "max": 48,
+      "unit": "semitones",
+      "step": 1
+    },
+    {
+      "name": "damping",
+      "flow": "value",
+      "type": "number",
+      "default": 0.999,
+      "min": 0.99,
+      "max": 1
+    },
+    {
+      "name": "attack",
+      "flow": "value",
+      "type": "number",
+      "default": 0.001,
+      "min": 0,
+      "max": 1,
+      "unit": "s"
+    },
+    {
+      "name": "release",
+      "flow": "value",
+      "type": "number",
+      "default": 0.01,
+      "min": 0,
+      "max": 2,
+      "unit": "s"
+    },
+    {
+      "name": "pedal",
+      "flow": "value",
+      "type": "number",
+      "default": 0,
+      "min": 0,
+      "max": 1,
+      "choices": [
+        "off",
+        "on"
+      ]
+    },
+    {
+      "name": "level",
+      "flow": "value",
+      "type": "number",
+      "default": 0.5,
+      "min": 0,
+      "max": 4,
+      "unit": "x"
+    }
+  ],
+  "out": [
+    {
+      "name": "audio",
+      "flow": "stream",
+      "type": "audio",
+      "formats": [
+        "1"
+      ],
+      "fail": "zero"
+    }
+  ],
+  "shipped": true,
+  "addon": "synths"
+}

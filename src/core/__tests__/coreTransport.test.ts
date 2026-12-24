@@ -23,7 +23,7 @@ import {
 } from '../coreTransport';
 import { applyOp, docFromLines, parseOp, type Kind } from '../protocol';
 import type { CoreGraphBinding } from '../coreGraph';
-import shipped from './fixtures/kinds.json';
+import shipped from './fixtures/kinds';
 
 const KINDS = new Map((shipped as Kind[]).map((kind) => [kind.id, kind]));
 

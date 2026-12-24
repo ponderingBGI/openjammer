@@ -1,0 +1,70 @@
+{
+  "id": "audio.chorus",
+  "dir": "core/kinds/audio.chorus",
+  "in": [
+    {
+      "name": "audio",
+      "flow": "stream",
+      "type": "audio",
+      "formats": [
+        "1",
+        "2"
+      ]
+    },
+    {
+      "name": "rate",
+      "flow": "value",
+      "type": "number",
+      "default": 0.6,
+      "min": 0.02,
+      "max": 10,
+      "unit": "Hz"
+    },
+    {
+      "name": "depth",
+      "flow": "value",
+      "type": "number",
+      "default": 0.25,
+      "min": 0,
+      "max": 1
+    },
+    {
+      "name": "delay",
+      "flow": "value",
+      "type": "number",
+      "default": 0.012,
+      "min": 0.0005,
+      "max": 0.04,
+      "unit": "s"
+    },
+    {
+      "name": "feedback",
+      "flow": "value",
+      "type": "number",
+      "default": 0,
+      "min": 0,
+      "max": 0.9
+    },
+    {
+      "name": "mix",
+      "flow": "value",
+      "type": "number",
+      "default": 0.5,
+      "min": 0,
+      "max": 1
+    }
+  ],
+  "out": [
+    {
+      "name": "audio",
+      "flow": "stream",
+      "type": "audio",
+      "formats": [
+        "2"
+      ],
+      "fail": "bypass"
+    }
+  ],
+  "shipped": true,
+  "addon": "effects"
+}

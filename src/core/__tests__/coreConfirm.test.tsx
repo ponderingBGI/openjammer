@@ -18,7 +18,7 @@ import { downstreamJobs, isWorkerJob } from '../coreConfirm';
 import { _forgetJobsForTests, jobsOf, parseJobNews, readMaking } from '../coreJobs';
 import { CORE_PLUGIN_PREFIX, emptyOverlay, genericDefinition, projectGraph, type CoreModel } from '../projection';
 import { applyOp, docFromLines, type Kind } from '../protocol';
-import shipped from './fixtures/kinds.json';
+import shipped from './fixtures/kinds';
 
 const GROUP: Kind = { id: 'group.box', dir: '/song/kinds/group.box', patch: true, in: [{ name: 'prompt', flow: 'value', type: 'text' }], out: [] };
 /** A group whose words go out through an exposed output; and a group with that group inside, whose output is the inner one's. */

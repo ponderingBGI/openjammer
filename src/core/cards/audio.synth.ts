@@ -1,0 +1,10 @@
+import { PICTURE_HEIGHT, type Card } from './card';
+
+export default {
+    name: 'Synthesizer',
+    words: 'oscillators, ladder filter, analog synth',
+    remark: 'to build a sound from its waves and filter; for a lead, bass, pad or pluck that is good at once take an instrument.synth-*',
+    panel: { extraHeight: PICTURE_HEIGHT, width: 258 },
+    folded: ['pedal', 'bend', 'range', 'transpose', 'touch', 'width', 'unison', 'detune', 'spread', 'first', 'second', 'interval', 'sub', 'noise', 'resonance', 'tone', 'follow', 'drive', 'sweep', 'filter_attack', 'filter_decay', 'filter_sustain', 'vibrato', 'wobble', 'rate', 'onset', 'glide', 'mono'],
+    pictured: ['attack', 'decay', 'sustain', 'release', 'level', 'wave', 'cutoff'],
+} satisfies Card;

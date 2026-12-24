@@ -18,7 +18,7 @@ import { heldLoopers, loopersIn, readAllInsides, toggleLoopers, unreadInsides } 
 import { attachLooperTakes, goesIntoLoop } from '../looperTakes';
 import { CORE_PLUGIN_PREFIX, emptyOverlay, genericDefinition, projectGraph, type CoreModel } from '../projection';
 import { applyOp, docFromLines, parseOp, type Kind } from '../protocol';
-import shipped from './fixtures/kinds.json';
+import shipped from './fixtures/kinds';
 
 const KINDS = new Map((shipped as Kind[]).map((kind) => [kind.id, kind]));
 // Two groups, one inside the other, each holding a looper.

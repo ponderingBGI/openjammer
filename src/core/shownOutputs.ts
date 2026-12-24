@@ -1,5 +1,6 @@
 /** Which outputs of a kind its card lists as sockets, and when. */
 
+import { fromCards } from './cards';
 import { isMappedOutput } from '../midi/controls';
 import { ROW_OUTPUTS } from './keysModes';
 import { MORPH_OUTPUTS } from './liveFaces';
@@ -14,17 +15,14 @@ import type { Kind } from './protocol';
  * its card stays as short as it was until a row is wired.
  */
 export const OUTPUTS_WHEN_WIRED: Readonly<Record<string, readonly string[]>> = {
+    ...fromCards((card) => card.outputsWhenWired),
     'keys.in': ROW_OUTPUTS,
     // They play what the keys play until they have drums of their own.
     'midi.in': [PADS],
     // A dial that has joined is a line on its card.
     'ctl.morph': ['now', ...MORPH_OUTPUTS],
-    // For what is told the meter, as a plugin is, with no cable.
-    'ctl.transport': ['bar_start', 'per_bar', 'unit'],
     // The tape shows them.
     'audio.looper': ['state', 'layers', 'kept', 'position', 'loop', 'level'],
-    // The wave shows them.
-    'audio.player': ['playing', 'waiting', 'position', 'length', 'rate', 'beat', 'line'],
 };
 
 /** Whether an output of a kind shows on the card with no wire on it and none being dragged. How far a job is (`job`) does not. */

@@ -1,0 +1,25 @@
+{
+  "id": "ctl.pulse",
+  "dir": "core/kinds/ctl.pulse",
+  "in": [
+    {
+      "name": "rate",
+      "flow": "value",
+      "type": "number",
+      "default": 2,
+      "min": 0.01,
+      "max": 1000,
+      "unit": "Hz"
+    }
+  ],
+  "out": [
+    {
+      "name": "tick",
+      "flow": "event",
+      "type": "trigger",
+      "fail": "zero"
+    }
+  ],
+  "shipped": true,
+  "addon": "patterns"
+}

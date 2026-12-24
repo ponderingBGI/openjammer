@@ -1,0 +1,55 @@
+{
+  "id": "audio.delay",
+  "dir": "core/kinds/audio.delay",
+  "in": [
+    {
+      "name": "audio",
+      "flow": "stream",
+      "type": "audio",
+      "formats": [
+        "1",
+        "2"
+      ]
+    },
+    {
+      "name": "time",
+      "flow": "value",
+      "type": "number",
+      "default": 0.25,
+      "min": 0.001,
+      "max": 2,
+      "unit": "s"
+    },
+    {
+      "name": "feedback",
+      "flow": "value",
+      "type": "number",
+      "default": 0.4,
+      "min": 0,
+      "max": 0.9
+    },
+    {
+      "name": "mix",
+      "flow": "value",
+      "type": "number",
+      "default": 0.3,
+      "min": 0,
+      "max": 1
+    }
+  ],
+  "out": [
+    {
+      "name": "audio",
+      "flow": "stream",
+      "type": "audio",
+      "formats": [
+        "1",
+        "2"
+      ],
+      "as": "audio",
+      "fail": "bypass"
+    }
+  ],
+  "shipped": true,
+  "addon": "effects"
+}

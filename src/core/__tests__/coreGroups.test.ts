@@ -4,7 +4,7 @@ import { projectAll } from '../coreGroups';
 import { groupDialName, groupDials } from '../faceInputs';
 import { emptyOverlay, restingSize } from '../projection';
 import { docFromLines, type Kind, type KindPort } from '../protocol';
-import shipped from './fixtures/kinds.json';
+import shipped from './fixtures/kinds';
 
 /** A group kind whose one output, if any, comes from `from`. */
 const group = (id: string, from?: string): Kind => ({ id, patch: true, in: [], out: from ? [{ name: 'audio', flow: 'stream', type: 'audio', inside: [from] }] : [] }) as unknown as Kind;
