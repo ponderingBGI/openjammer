@@ -186,7 +186,8 @@ describe('a cable between two sorts of signal', () => {
         expect(replaced.nodes.size).toBe(PATCH.nodes.size + 1);
         for (const id of ['bass', 'dot']) expect(jointsOf(edited(loud, deleteLines(model(loud), [id]))).size).toBe(0);
         // And the other way round: a sound in the place of a number.
-        expect(seen(connect(connect(PATCH, 'lfo.value', 'dot.size'), 'bass.audio', 'dot.size'))).toEqual(['bass -> dot.size', 'keys -> bass.notes']);
+        const waved = connect(PATCH, 'lfo.value', 'dot.size');
+        expect(seen(edited(waved, connectLines(model(waved), 'bass.audio', 'dot.size')))).toEqual(['bass -> dot.size', 'keys -> bass.notes']);
     });
 
     it('goes into a group and into a copy with what it joins', () => {

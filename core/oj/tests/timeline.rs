@@ -2295,6 +2295,33 @@ fn a_lane_of_an_input_a_devices_knob_turns_is_heard_while_the_knob_rests() {
 }
 
 #[test]
+fn a_lane_of_an_input_that_something_moves_sets_what_it_moves_around() {
+    // The movement stands still at a tenth of the gain's way, which ends at 4.
+    let scratch = Scratch::new("lane-sway");
+    let path = scratch.write(
+        "p.oj",
+        &format!("{GAINED}node m ctl.scale value=1 high=0.5\nnode sway ctl.sway depth=0.2\nwire m.value -> sway.by\nwire sway.move -> g.gain\n"),
+    );
+    let one = steady(&path, 1.0);
+    let render = |lane: &str| {
+        let song = format!(
+            "node b track\nnode s audio sound={one} frames=48000 rate=48000 channels=1\n\
+             node c clip track=\"b\" source=\"s\" at=0 len=1920\n{lane}"
+        );
+        scratch.write("p.oj.song", &song);
+        let loaded = oj::load(&path, &[]).unwrap();
+        let song = oj_core::Patch::parse(&song).unwrap();
+        let notes = oj::timeline::lane_notes(&loaded.patch, &loaded.library.specs(), &song);
+        assert!(notes.is_empty(), "{notes:?}");
+        oj::render(&loaded, 0.25, RATE).unwrap().samples[10_000]
+    };
+    // It is set to 0.5, and 0.4 is added.
+    assert!((render("") - 0.9).abs() < 1e-5);
+    let lane = "node lane automation track=\"b\" target=\"g.gain\" points=\"0:0.25\"\n";
+    assert!((render(lane) - 0.65).abs() < 1e-5);
+}
+
+#[test]
 fn a_lane_of_a_tracks_gain_is_heard_in_decibels() {
     // From -60 dB (silence) up to 0 dB over the first beat, through the
     // track's strip: its output's fader follows, at its steady pace.
