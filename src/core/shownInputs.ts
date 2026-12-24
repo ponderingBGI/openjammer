@@ -8,12 +8,14 @@
  * Outputs have the same rule in `shownOutputs.ts` (`OUTPUTS_WHEN_WIRED`).
  */
 
+import { fromCards } from './cards';
 import { LOOPER_LAYERS, looperMute, MORPH_INPUTS, STEPS_CLOCK } from './liveFaces';
 import { generatorOf, generatorShowsInput } from './corePictures';
 import type { Kind } from './protocol';
 import { RECORDED } from './recorded';
 
 const HIDDEN: Readonly<Record<string, readonly string[]>> = {
+    ...fromCards((card) => card.inputsWhenWired),
     // `press` shows: it is the one a pedal or a pad goes to.
     'audio.looper': ['record', 'play', 'stop', 'pause', 'clear', 'undo', 'drop', 'back', 'beat', ...Array.from({ length: LOOPER_LAYERS }, (_, i) => looperMute(i + 1))],
     'audio.sampler': Array.from({ length: 8 }, (_, i) => [`zone${i + 1}`, `root${i + 1}`]).flat(),
