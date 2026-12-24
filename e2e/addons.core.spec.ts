@@ -1,5 +1,6 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { expect, test, type Page } from '@playwright/test';
+import { strToU8, zipSync } from 'fflate';
 import { writeWav } from '../src/core/coreSamples';
 import { midiBytes, track } from '../src/song/__tests__/midiBytes';
 import { activateCore, loudness, needsPageCore } from './journeys/coreSupport';
@@ -164,6 +165,32 @@ test('a MIDI file goes into the song: onto the instrument it is let go on, else 
     // One step back takes the whole file out again.
     await page.keyboard.press('Control+z');
     await expect(clips).toHaveCount(1);
+});
+
+test('a project of another program opens as the song, at its tempo, and one undo takes it back', async ({ page }) => {
+    await activateCore(page);
+    const tone = writeWav([Float32Array.from({ length: 48_000 }, (_, n) => Math.sin(n / 20) / 2)], 48_000);
+    const project = Buffer.from(zipSync({
+        'project.xml': strToU8(`<Project version="1.0"><Application name="Other" version="5"/><Transport><Tempo unit="bpm" value="149"/></Transport>
+            <Structure><Track id="g" name="Band" contentType="tracks"><Channel id="gc" role="submix"/>
+                <Track id="b" name="Bass" color="#a2eabf"><Channel id="bc" role="regular"/></Track>
+                <Track id="t" name="Tone"><Channel id="tc" role="regular"/></Track></Track></Structure>
+            <Arrangement><Lanes timeUnit="beats">
+                <Lanes track="b"><Clips><Clip time="0" duration="4" playStart="0"><Notes><Note time="0" duration="4" channel="0" key="41" vel="0.8"/></Notes></Clip></Clips></Lanes>
+                <Lanes track="t"><Clips><Clip time="4" duration="1" contentTimeUnit="seconds" playStart="0"><Audio duration="1" sampleRate="48000" channels="1"><File path="audio/tone.wav"/></Audio></Clip></Clips></Lanes>
+            </Lanes></Arrangement></Project>`),
+        'audio/tone.wav': tone,
+    })).toString('base64');
+    await drop(page, 'Song.dawproject', { x: 420, y: 200 }, project);
+    await expect(page.locator('.arrangement-clip')).toHaveCount(2);
+    await expect(page.locator('.addon-ask')).toHaveCount(0);
+    await expect(page.locator('.oj-transport__tempo')).toContainText('149');
+    const kinds = () => page.evaluate(() => [...window.__ojCore!.session.patch.nodes.values()].map(({ kind }) => kind));
+    await expect.poll(kinds).toContain('instrument.bass');
+    await page.keyboard.press('Control+z');
+    await expect(page.locator('.arrangement-clip')).toHaveCount(0);
+    // The speaker stays, as after any first sound.
+    await expect.poll(kinds).toEqual(['audio.out']);
 });
 
 test('a WebP is a picture like any other, and one the browser cannot read says so', async ({ page }) => {
