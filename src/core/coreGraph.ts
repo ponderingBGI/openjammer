@@ -26,6 +26,7 @@ import { registerDynamicPlugin } from '../engine/dynamicRegistry';
 import { registerAll, type ActionCtx } from '../store/commandRegistry';
 import { planEdit, type PlannedEdit } from '../ai/ask/patchText';
 import type { NodeType, Position } from '../engine/types';
+import { useLibraryStore } from '../store/libraryStore';
 import { useGraphStore } from '../store/graphStore';
 import { useCanvasNavigationStore } from '../store/canvasNavigationStore';
 import { useAudioStore } from '../store/audioStore';
@@ -650,6 +651,8 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
         // An add-on added or removed: its kinds come into the menus, or leave them.
         useAddons.subscribe(() => registerKinds()),
         // What a look for plugins left out can be tried again.
+        // A card is called like the sound it plays, and the shelf is where that is named.
+        useLibraryStore.subscribe((now, before) => { if (now.items !== before.items) schedule(); }),
         useCorePlugins.subscribe((now, before) => {
             if (now.scan.result !== before.scan.result) registerKinds();
         }),

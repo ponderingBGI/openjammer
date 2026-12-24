@@ -91,7 +91,9 @@ test('a dropped song begins the set in its own tempo, has its bars pulled right 
     const card = node(page, 'player');
     const deck = card.locator('.song-deck');
     await expect(deck).toHaveAttribute('data-player-state', 'ready', { timeout: 30_000 });
-    await expect(deck.locator('.song-deck__name')).toHaveText('Long Way Home');
+    // The card is called like its song, once.
+    await expect(card.locator('.oj-node__title')).toHaveText('Long Way Home');
+    await expect(deck.locator('.song-deck__name')).toHaveCount(0);
     const patch = async () => (await askEngine(page, 'patch')).join('\n');
     expect(await patch()).toMatch(/node player audio\.player song=blob:[0-9a-f]{64}:Long_Way_Home\.wav start=3/);
     // The wave is drawn.
@@ -149,7 +151,7 @@ test('a dropped song begins the set in its own tempo, has its bars pulled right 
     await editsSaved(page);
     await page.reload();
     await expect(deck).toHaveAttribute('data-player-state', 'ready', { timeout: 30_000 });
-    await expect(deck.locator('.song-deck__name')).toHaveText('Long Way Home');
+    await expect(card.locator('.oj-node__title')).toHaveText('Long Way Home');
     await expect.poll(inked).toBeGreaterThan(1000);
     expect(await patch()).toMatch(/loop=4/);
 });

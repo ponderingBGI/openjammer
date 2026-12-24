@@ -108,6 +108,11 @@ test('two bars of a beat stand on the canvas as a loop of exactly two bars', asy
     await expect(state(page, id)).not.toHaveAttribute('data-player-state', /playing|waiting/);
     await card(page, id).locator('[data-player-press]').click();
     await expect(state(page, id)).toHaveAttribute('data-player-state', 'playing');
+    // Its place on a Decks is a step, and the loop itself is one.
+    await expect(card(page, 'decks')).toBeVisible();
+    await page.keyboard.press('Control+z');
+    await expect(card(page, 'decks')).toHaveCount(0);
+    await expect(card(page, id)).toBeVisible();
     await page.keyboard.press('Control+z');
     await expect(card(page, id)).toHaveCount(0);
 });

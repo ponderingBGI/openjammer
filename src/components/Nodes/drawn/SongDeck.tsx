@@ -1,7 +1,7 @@
 /**
  * The card of `audio.player`: a song that runs into its one button. The wave
  * comes from the right and is heard where it meets the button's line; under
- * it lies the whole song. A start that waits is a ring that closes on the
+ * it lies the whole song, or, where the head says its name, beside the tempo. A start that waits is a ring that closes on the
  * line it waits for. Pulled to the right while the beat goes, the button
  * brings the song in over as many bars (`BringCurve.tsx`). The wave is dragged as a record is to say where the song
  * begins, and a bar line is pulled onto the beat it missed
@@ -10,6 +10,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent, type KeyboardEvent, type MouseEvent, type PointerEvent } from 'react';
 import { Hint, NodeFold, useNodeRest } from '@openjammer/oj-ui';
+import { nodeName } from '../../../engine/registry';
 import type { GraphNode, NodeData } from '../../../engine/types';
 import { songCalled } from '../../../core/coreLibrary';
 import { parseBlobRef } from '../../../core/coreLive';
@@ -89,6 +90,8 @@ export function SongDeck({ node }: { node: GraphNode }) {
     const ref = parseBlobRef(String(data.song ?? ''));
     // As the shelf calls it.
     const called = useLibraryStore((state) => (ref ? songCalled(state.items, ref) : ''));
+    // The head says it already: then the whole song has the line, and the card is lower.
+    const alike = nodeName(node) === called;
     const missing = useCoreLive((state) => Boolean(ref && state.missing.has(ref.hash)));
     const read = useSong(session, ref?.hash, !missing);
     const song = read && !('why' in read) ? read : null;
@@ -197,10 +200,10 @@ export function SongDeck({ node }: { node: GraphNode }) {
             to.globalAlpha = 1;
         }
         const along = seconds > 0 ? Math.min(1, Math.max(0, at / seconds)) : 0;
-        placeRef.current?.style.setProperty('transform', `translateX(${(along * WIDTH).toFixed(2)}px)`);
+        placeRef.current?.style.setProperty('transform', `translateX(${(along * 100).toFixed(3)}%)`);
         if (loopRef.current) {
             loopRef.current.hidden = !round;
-            if (round) loopRef.current.style.cssText = `left:${((round[0] / seconds) * WIDTH).toFixed(1)}px;width:${Math.max(2, ((round[1] - round[0]) / seconds) * WIDTH).toFixed(1)}px`;
+            if (round) loopRef.current.style.cssText = `left:${((round[0] / seconds) * 100).toFixed(2)}%;width:max(2px, ${(((round[1] - round[0]) / seconds) * 100).toFixed(2)}%)`;
         }
     }, [colours, tiles]);
 
@@ -266,7 +269,7 @@ export function SongDeck({ node }: { node: GraphNode }) {
         if (!to) return;
         to.clearRect(0, 0, WIDTH * SHARP, WHOLE * SHARP);
         if (song && colours) paintWave(to, song.bands, 0, WIDTH * SHARP, song.bands.length / 3 / (WIDTH * SHARP), WHOLE * SHARP, loudest(song.bands), colours.wave);
-    }, [song, colours]);
+    }, [song, colours, alike]);
 
     // The ring closes with the transport.
     useClosing(seen && waits, lineBeats(start, perBar), useCallback((share: number) => ringRef.current?.style.setProperty('stroke-dashoffset', (ROUND * (1 - share)).toFixed(2)), []));
@@ -438,13 +441,13 @@ export function SongDeck({ node }: { node: GraphNode }) {
         if (event.button !== 0 || !song) return;
         event.currentTarget.setPointerCapture(event.pointerId);
         begin();
-        goTo((xIn(event) / WIDTH) * song.seconds);
+        goTo((xIn(event) / event.currentTarget.offsetWidth) * song.seconds);
     };
     const seekMove = (event: PointerEvent<HTMLElement>) => {
         if (!event.currentTarget.hasPointerCapture(event.pointerId) || !song) return;
         // Heard at most ten times a second: each is a jump.
         if (goes && performance.now() - moved.current < 100) return;
-        goTo((xIn(event) / WIDTH) * song.seconds);
+        goTo((xIn(event) / event.currentTarget.offsetWidth) * song.seconds);
     };
 
     const problem = load?.stage === 'refused' ? load.reason : read && 'why' in read ? read.why : refused;
@@ -454,6 +457,31 @@ export function SongDeck({ node }: { node: GraphNode }) {
     const empty = !ref || missing;
     const keepKeys = (event: KeyboardEvent) => { if (event.key === ' ' || event.key === 'Enter') event.stopPropagation(); };
     const canvases = { width: AHEAD * SHARP, height: HIGH * SHARP };
+
+    const whole = <div
+        className="song-deck__whole"
+        role="slider"
+        tabIndex={0}
+        aria-label={`${node.id}: ${HINTS.songPlace.hint}`}
+        aria-valuemin={0}
+        aria-valuemax={Math.round(song?.seconds ?? 0)}
+        aria-valuenow={Math.round(begins)}
+        onPointerDown={seekDown}
+        onPointerMove={seekMove}
+        onPointerUp={() => { moved.current = performance.now() - OLD / 2; end(); }}
+        onPointerCancel={end}
+        onKeyDown={(event) => {
+            const by = event.key === 'ArrowRight' ? 1 : event.key === 'ArrowLeft' ? -1 : 0;
+            if (!by) return;
+            event.preventDefault();
+            event.stopPropagation();
+            goTo(head.current.at + by * (bpm > 0 ? (60 * BAR) / bpm : 2));
+        }}
+    >
+        <canvas ref={wholeRef} width={WIDTH * SHARP} height={WHOLE * SHARP} aria-hidden="true" />
+        <span ref={loopRef} className="song-deck__round" hidden />
+        <span ref={placeRef} className="song-deck__place" />
+    </div>;
 
     return <div
         ref={root}
@@ -474,7 +502,7 @@ export function SongDeck({ node }: { node: GraphNode }) {
         onDrop={drop}
     >
         {!empty && <div className="song-deck__top">
-            <span className="song-deck__name" title={called}>{called}</span>
+            {alike ? whole : <span className="song-deck__name" title={called}>{called}</span>}
             {open && bpm > 0 && !fixed && <span className="song-deck__scale">
                 {SCALE.map(([label, by, hint]) => <Hint key={label} {...hint}><button type="button" aria-label={`${node.id}: ${hint.hint}`} onClick={() => updateNodeData<NodeData>(node.id, { bpm: Number((bpm * by).toFixed(3)) })}>{label}</button></Hint>)}
             </span>}
@@ -503,30 +531,7 @@ export function SongDeck({ node }: { node: GraphNode }) {
                     </Hint>
                 </>}
         </div>
-        {!empty && <div
-            className="song-deck__whole"
-            role="slider"
-            tabIndex={0}
-            aria-label={`${node.id}: ${HINTS.songPlace.hint}`}
-            aria-valuemin={0}
-            aria-valuemax={Math.round(song?.seconds ?? 0)}
-            aria-valuenow={Math.round(begins)}
-            onPointerDown={seekDown}
-            onPointerMove={seekMove}
-            onPointerUp={() => { moved.current = performance.now() - OLD / 2; end(); }}
-            onPointerCancel={end}
-            onKeyDown={(event) => {
-                const by = event.key === 'ArrowRight' ? 1 : event.key === 'ArrowLeft' ? -1 : 0;
-                if (!by) return;
-                event.preventDefault();
-                event.stopPropagation();
-                goTo(head.current.at + by * (bpm > 0 ? (60 * BAR) / bpm : 2));
-            }}
-        >
-            <canvas ref={wholeRef} width={WIDTH * SHARP} height={WHOLE * SHARP} aria-hidden="true" />
-            <span ref={loopRef} className="song-deck__round" hidden />
-            <span ref={placeRef} className="song-deck__place" />
-        </div>}
+        {!empty && !alike && whole}
         {!empty && bpm > 0 && <NodeFold><div className="song-deck__loops" role="group" aria-label={`${node.id} loop`}>
             {LOOPS.map((beats) => <Hint key={beats} hint={`${HINTS.songLoop.hint}, ${beats} ${beats === 1 ? 'beat' : 'beats'}`} explain={HINTS.songLoop.explain}><button
                 type="button"
