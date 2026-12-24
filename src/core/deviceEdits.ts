@@ -13,6 +13,7 @@ import { faceForKind } from './faces';
 import { jointsOf } from './joins';
 import { ROW_OUTPUTS } from './keysModes';
 import { folded, panelDraws, pictured } from './liveFaces';
+import { isSwitch } from './passes';
 import { addNodeLines, connectLines, moveLines, nodeSize, numberOf, positionOf, type CoreModel, type CoreOverlay } from './projection';
 import { applyOp, cloneDoc, formatNumber, parseConst, parseOp, quoteText, splitRef, type CoreDoc, type Kind, type KindPort } from './protocol';
 
@@ -74,7 +75,7 @@ export function controlWire(model: CoreModel, controls: readonly Control[], firs
 /** The dials of an instrument a new device's knobs and faders take: the ones on its card's face or in its picture, each with a range. */
 function dialsOf(model: CoreModel, id: string, kind: Kind): KindPort[] {
     if (kind.plugin) return [];
-    return kind.in.filter((port) => port.flow === 'value' && port.type === 'number' && port.min !== undefined && port.max !== undefined
+    return kind.in.filter((port) => !isSwitch(kind, port.name) && port.flow === 'value' && port.type === 'number' && port.min !== undefined && port.max !== undefined
         && (pictured(kind.id, port.name) || (!folded(kind.id, port.name) && !panelDraws(kind.id, port.name))) && !model.patch.wires.has(`${id}.${port.name}`));
 }
 

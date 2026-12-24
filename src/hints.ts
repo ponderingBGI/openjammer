@@ -59,6 +59,7 @@ export const HINTS = {
     addNode: { hint: 'Add a node', keys: 'Right click', explain: 'Right click anywhere on the canvas adds one there.' },
     cardName: { hint: 'Rename', explain: 'Double-click it.' },
     cardAsk: { hint: 'Ask about it', explain: 'Type or say what it should do.' },
+    effectSwitch: { hint: 'Switch it off or on', keys: '0', explain: 'Off, the sound goes past it.' },
     cardDuplicate: { hint: 'Duplicate' },
     cardRemove: { hint: 'Remove', explain: 'Undo brings it back.' },
     cardUnplug: { hint: 'Unplug', explain: 'Pulls all of its cables out.' },

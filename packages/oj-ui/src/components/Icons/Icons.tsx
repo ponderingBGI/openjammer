@@ -154,6 +154,16 @@ export function IconMute(props: IconProps) {
     );
 }
 
+/** Switched on or off, as on a pedal or an amplifier. */
+export function IconPower(props: IconProps) {
+    return (
+        <Icon {...props}>
+            <path d="M18.4 6.6a9 9 0 1 1-12.8 0" />
+            <line x1="12" y1="2" x2="12" y2="12" />
+        </Icon>
+    );
+}
+
 /** A speaker emitting sound — the live output state. */
 export function IconSpeaker(props: IconProps) {
     return (

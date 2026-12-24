@@ -137,6 +137,7 @@ export {
     IconChevronDown,
     IconChevronRight,
     IconMute,
+    IconPower,
     IconSpeaker,
     IconDownload,
     IconCompare,

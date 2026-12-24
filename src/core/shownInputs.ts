@@ -10,6 +10,7 @@
 
 import { LOOPER_LAYERS, looperMute, STEPS_CLOCK } from './liveFaces';
 import { generatorOf, generatorShowsInput } from './corePictures';
+import { SWITCH } from './passes';
 import type { Kind } from './protocol';
 import { RECORDED } from './recorded';
 
@@ -37,6 +38,7 @@ const HIDDEN: Readonly<Record<string, readonly string[]>> = {
  */
 function hiddenBy(kind: string | undefined, spec?: Kind): readonly string[] {
     const listed = kind && HIDDEN[kind];
+    if (spec?.switched) return [...listed ?? [], SWITCH];
     if (listed) return listed;
     const generator = spec && spec.id === kind ? generatorOf(spec) : null;
     return generator ? spec!.in.flatMap(({ name }) => (generatorShowsInput(generator, name) ? [] : [name])) : [];

@@ -139,7 +139,7 @@ export function CorePluginFace({ node, kind, driven }: { node: GraphNode; kind: 
     const session = useCoreRuntime((state) => state.binding?.session);
     const face = pluginFaceParams(kind, session?.patch.nodes.get(node.id)?.sets.keys() ?? [], driven, pinned, dropped);
     // Before `params` is read, the kind's own ports past the face are known.
-    const others = listed ? listed.filter((param) => !face.has(param.name)).length : kind.in.filter((port) => isPluginParam(port) && !face.has(port.name)).length;
+    const others = listed ? listed.filter((param) => !face.has(param.name)).length : kind.in.filter((port) => isPluginParam(kind, port) && !face.has(port.name)).length;
     const updateNodeData = useGraphStore((state) => state.updateNodeData);
     const [open, setOpen] = useState(false);
     // Learn pressed again: waiting for the engine to take it back.

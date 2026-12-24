@@ -435,7 +435,7 @@ function genericHeight(kind: Kind, wired: Iterable<string> = []): number {
     const params = kind.plugin ? pluginFaceParams(kind, [], {}) : null;
     const drawn = faceInputs(kind, params);
     // Of the others a fresh node hides those its kind shows only once they are of use (`shownInputs.ts`); a wired one shows.
-    const more = params ? kind.in.filter((port) => isPluginParam(port) && !params.has(port.name)).length : 0;
+    const more = params ? kind.in.filter((port) => isPluginParam(kind, port) && !params.has(port.name)).length : 0;
     const sockets = kind.in.length - more - drawn.size - hiddenInputCount(kind.id, wired, kind);
     const face = kind.in.filter((port) => onGenericFace(kind, port, params));
     const dials = (inFold: boolean) => paramsHeight(face.filter((port) => isDial(port) && folded(kind.id, port.name) === inFold).length);

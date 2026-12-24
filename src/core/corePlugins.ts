@@ -23,6 +23,7 @@ import { useAddons, type AddonsState } from './addons';
 import { useCoreLive } from './coreLiveStore';
 import { useCoreRuntime } from './coreRuntime';
 import { inWebCore } from './coreSwitch';
+import { isSwitch } from './passes';
 import type { Kind, KindPort } from './protocol';
 
 interface CorePluginsState {
@@ -310,8 +311,8 @@ export const PLUGIN_OWN: ReadonlySet<string> = new Set(['ramp', 'more', 'state']
 export const FACE_FIRST = 6;
 
 /** Whether an input of a plugin kind is one of the plugin's parameters. */
-export function isPluginParam(port: KindPort): boolean {
-    return port.flow === 'value' && port.type === 'number' && !PLUGIN_OWN.has(port.name);
+export function isPluginParam(kind: Kind, port: KindPort): boolean {
+    return !isSwitch(kind, port.name) && port.flow === 'value' && port.type === 'number' && !PLUGIN_OWN.has(port.name);
 }
 
 /**
@@ -323,7 +324,7 @@ export function isPluginParam(port: KindPort): boolean {
  * in More, one press from the face.
  */
 export function pluginFaceParams(kind: Kind, sets: Iterable<string>, driven: Readonly<Record<string, string>>, pinned: readonly string[] = [], dropped: readonly string[] = []): Set<string> {
-    const params = kind.in.filter(isPluginParam).map((port) => port.name);
+    const params = kind.in.filter((port) => isPluginParam(kind, port)).map((port) => port.name);
     const known = new Set(params);
     const face = new Set(params.slice(0, FACE_FIRST).filter((name) => !dropped.includes(name)));
     for (const name of [...sets, ...Object.keys(driven), ...pinned]) if (known.has(name)) face.add(name);

@@ -42,6 +42,7 @@ import { ContainerNode } from './ContainerNode';
 import { MathNode } from './MathNode';
 import { releaseChromeFocus } from '../Shell/chromeFocus';
 import { CardTitle } from './CardTitle';
+import { EffectSwitch } from './EffectSwitch';
 import { useCardLane } from '../Arrangement/cardLanes';
 import { AutoParamPanel } from '../params/AutoParamPanel';
 import { manifestFor, manifestForDynamic } from '../../engine/manifest';
@@ -475,7 +476,7 @@ export const NodeWrapper = memo(function NodeWrapper({ node }: NodeWrapperProps)
         const port = coreKind.in.find((p) => p.name === portId);
         if (!port) return true;
         if (PLUGIN_OWN.has(port.name)) return false;
-        return !isPluginParam(port) || faceParams.has(port.name);
+        return !isPluginParam(coreKind, port) || faceParams.has(port.name);
     };
     // A Picture card draws its picture's sockets (the picture, `said`) on the picture's own row, not above it,
     // and its references' sockets as its slots, above the words. A Photo's sockets sit on its frame's edge too.
@@ -732,6 +733,7 @@ export const NodeWrapper = memo(function NodeWrapper({ node }: NodeWrapperProps)
                         Picture card has its own Make. */}
                     {nodePill}
                     {downstreamMake}
+                    {coreKind?.switched && <EffectSwitch node={node} />}
                     {hosted ? <Hint {...HINTS.pluginWindow} hint={corePlugin?.editor ? 'Close plugin window' : 'Open plugin window'}><button
                     type="button"
                     className="oj-node__window"
