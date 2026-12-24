@@ -34,15 +34,16 @@ export function tauriBridge(): DesktopBridge | null {
 }
 
 /**
- * Ask the app to serve another project: the person chooses its folder in the
- * system's chooser (the page never names a path). Resolves to the patch it serves now,
- * or null when the person cancelled; rejects with the app's reason (a folder
- * without a patch, one with several). The page reloads once the app says the
- * engine serves the new patch.
+ * Ask the app for another project: the person chooses its folder in the
+ * system's chooser. Resolves to its patch, or null when the person cancelled;
+ * rejects with the app's reason (a folder without a patch, one with several).
+ * With `serve` the app starts an engine for it, which cuts what plays; without,
+ * the engine that runs is to go on to it. The page reloads once the app says
+ * the engine serves the new patch.
  */
-export function askDesktopProject(bridge: DesktopBridge | null = tauriBridge()): Promise<string | null> {
+export function askDesktopProject(serve: boolean, bridge: DesktopBridge | null = tauriBridge()): Promise<string | null> {
     if (!bridge) return Promise.reject(new Error('projects are opened this way in the desktop app only'));
-    return bridge.invoke<string | null>('core_project');
+    return bridge.invoke<string | null>('core_project', { serve });
 }
 
 /** A project the app served before, one of the sheets among the songs. */
@@ -77,10 +78,10 @@ export function openRecentDesktopProject(patch: string, bridge: DesktopBridge | 
 /** The starter sets the app makes a project of (`src-tauri/src/core_engine/starters.rs`). */
 export const DESKTOP_STARTERS: readonly string[] = ['beat', 'loop-station', 'lofi'];
 
-/** Make a new project of a starter, or a plain one (`song`), in a folder of its own beside the default one, and serve it. */
-export function newDesktopStarter(starter: string, bridge: DesktopBridge | null = tauriBridge()): Promise<string> {
+/** Make a new project of a starter, or a plain one (`song`), in a folder of its own beside the default one. `serve` as in {@link askDesktopProject}. */
+export function newDesktopStarter(starter: string, serve: boolean, bridge: DesktopBridge | null = tauriBridge()): Promise<string> {
     if (!bridge) return Promise.reject(new Error('projects are made this way in the desktop app only'));
-    return bridge.invoke<string>('core_new_starter', { starter });
+    return bridge.invoke<string>('core_new_starter', { starter, serve });
 }
 
 /** The files of a project the app's list names, as they are kept, to draw it without serving it. */

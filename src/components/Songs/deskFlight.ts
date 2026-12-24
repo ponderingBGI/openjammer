@@ -9,6 +9,7 @@
  * window. One spring moves it, from wherever it is and with the speed it has.
  */
 
+import { nextPageAfter } from '../../core/nextPage';
 import { Spring } from '../../motion/spring';
 import { between, css, drawPaper, STILL, through, type Camera } from '../Canvas/camera';
 
@@ -29,6 +30,8 @@ let stage: HTMLElement | null = null;
 let desk: Desk | null = null;
 /** The sheet the camera goes into, or came out of. */
 let into: HTMLElement | null = null;
+/** It is where it was going. */
+let landed = (): void => {};
 /** Where it looks from when it is not in a sheet. */
 let away: Camera = STILL;
 
@@ -62,6 +65,8 @@ function draw(t: number): void {
     const camera = into?.isConnected ? between(inside(into), away, t) : away;
     desk.world.style.transform = css(camera);
     drawPaper(desk.paper, camera);
+    // The rest of the way is not seen.
+    if (t < 0.02) landed();
     // The corners are gone by the time a sheet is the window.
     const round = ROUND * Math.min(1, t / 0.3);
     desk.world.style.setProperty('--sheet-round', `${round}px`);
@@ -86,6 +91,7 @@ export function stepBackToDesk(next: Desk): () => void {
     spring.to(1);
     return () => {
         spring.stop();
+        landed();
         desk = null;
         into = null;
         if (!stage) return;
@@ -101,6 +107,7 @@ export function stepBackToDesk(next: Desk): () => void {
 export function flyInto(sheet: HTMLElement | null): void {
     if (!desk) return;
     if (!sheet) {
+        landed();
         away = STILL;
         spring.to(1);
         return;
@@ -111,6 +118,7 @@ export function flyInto(sheet: HTMLElement | null): void {
         spring.jump(1);
     }
     into = sheet;
+    nextPageAfter(new Promise((over) => { landed = over; }));
     spring.to(0);
 }
 

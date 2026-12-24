@@ -264,8 +264,9 @@ export async function followDesktopEngine(bridge: DesktopBridge, options: Deskto
         }
         const { seq: _seq, ...rest } = stamped;
         const status = rest as DesktopEngineStatus;
-        useCoreRuntime.setState({ engine: status });
-        if (patch !== undefined && status.patch && status.patch !== patch) {
+        const leaving = patch !== undefined && Boolean(status.patch) && status.patch !== patch;
+        useCoreRuntime.setState({ engine: status, leaving });
+        if (leaving) {
             // Another patch: a fresh page, with its own history.
             stopped = true;
             reload();

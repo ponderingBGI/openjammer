@@ -15,7 +15,7 @@
  */
 
 import { newTracks } from '../song/beginSong';
-import { useInk } from '../song/ink';
+import { phraseEnd, useInk } from '../song/ink';
 import { DEFAULT_PPQ } from '../song/time';
 import type { Arrangement, ArrangementTrack } from '../song/types';
 import { bringSound, dropSounds, useArrangementStore } from '../store/arrangementStore';
@@ -35,6 +35,9 @@ export interface Stretch {
     at: number;
     /** Only the transport stopped it. */
     goesOn: boolean;
+    /** When it was heard, on the clock of the page in milliseconds. */
+    since: number;
+    until: number;
 }
 
 /** A word of the engine is late: a song that is this far from where it was, in beats, has moved. */
@@ -53,13 +56,15 @@ const ONE = 0.02;
 const READS = 120_000;
 /** The stretches that wait for something to be kept beside them. */
 const MOST = 50;
+/** What was played further than this from a song, in milliseconds, was not played to it: the words of both are late by less. */
+const LATE = 1000;
 
 /** Where a song lies on the beats of the transport, told from both places as they come. A Player that follows keeps beat on beat. */
 export class Following {
     private readonly grid: Grid;
     private readonly tell: (stretch: Stretch) => void;
     /** By how many beats the transport is ahead of the song, from which beat of the song on, and the last beat that was heard so. */
-    private run: { ahead: number; from: number; last: number } | null = null;
+    private run: { ahead: number; from: number; last: number; since: number } | null = null;
     private strays = 0;
 
     constructor(grid: Grid, tell: (stretch: Stretch) => void) {
@@ -83,7 +88,7 @@ export class Following {
         // It went round, or somewhere else: what was before ends right there, whatever a late word said.
         if (run && Math.abs(from + ahead - run.last) < SEAM) run.last = from + ahead;
         this.end();
-        this.run = { ahead, from, last: beat };
+        this.run = { ahead, from, last: beat, since: performance.now() };
     }
 
     /** It ends here; `goesOn` when only the transport stopped. */
@@ -94,7 +99,7 @@ export class Following {
         if (!run) return;
         const from = run.from + run.ahead;
         const early = Math.max(0, -from);
-        if (run.last - from - early >= LEAST) this.tell({ from: from + early, to: run.last, at: Math.max(0, timeOf(this.grid, run.from + early)), goesOn });
+        if (run.last - from - early >= LEAST) this.tell({ from: from + early, to: run.last, at: Math.max(0, timeOf(this.grid, run.from + early)), goesOn, since: run.since, until: performance.now() });
     }
 }
 
@@ -126,8 +131,11 @@ export function goneRound<One extends Pick<Played, 'from' | 'to' | 'at' | 'goesO
 
 const overlap = (a: { from: number; to: number }, b: { from: number; to: number }) => a.from < b.to && b.from < a.to;
 
+/** Whether what was played from `began` to `ended` was played to this stretch, and not to another song that was at the same bars before or after. */
+export const playedTo = ({ since, until }: Pick<Stretch, 'since' | 'until'>, began: number, ended: number): boolean => began < until + LATE && since < ended + LATE;
+
 /** Of what each Player played, the last at each place: a loop of the timeline is one place, heard again and again. */
-export function lastHeard<One extends Stretch & { node: string }>(all: readonly One[]): One[] {
+export function lastHeard<One extends Pick<Stretch, 'from' | 'to'> & { node: string }>(all: readonly One[]): One[] {
     return [...all].reverse().reduce<One[]>((kept, one) => (kept.some((later) => later.node === one.node && overlap(later, one)) ? kept : [...kept, one]), []);
 }
 
@@ -188,7 +196,7 @@ export function attachSongsAlong(session: CoreSession, hub: CoreValueHub): () =>
             const one: Played = { ...stretch, ...(leaves === null ? {} : { to: Math.max(leaves, Math.round(stretch.to)), goesOn: false }), node, blob, gain: Number(sets.get('level') ?? 1), bpm, came: Math.round(came), leaves };
             const last = played.filter((before) => before.node === node && before.blob === blob).at(-1);
             const round = last && goneRound(last, one);
-            played = [...(round ? played.filter((before) => before !== last) : played), round ?? one].slice(-MOST);
+            played = [...(round ? played.filter((before) => before !== last) : played), round ? { ...round, until: one.until } : one].slice(-MOST);
         });
         let bpm = own.bpm;
         let following = followed(bpm);
@@ -236,7 +244,10 @@ export function attachSongsAlong(session: CoreSession, hub: CoreValueHub): () =>
         const { arrangement, isPlaying } = useArrangementStore.getState();
         if (!arrangement || !played.length) return;
         const ppq = arrangement.ppq ?? DEFAULT_PPQ;
-        const beside = (one: Played) => useInk.getState().phrases.some(({ kept, along, lies }) => kept && along && lies && overlap(one, { from: lies[0] / ppq, to: lies[1] / ppq }));
+        const beside = (one: Played) => useInk.getState().phrases.some((phrase) => {
+            const { kept, along, lies, startedAt } = phrase;
+            return kept && along && lies && overlap(one, { from: lies[0] / ppq, to: lies[1] / ppq }) && playedTo(one, startedAt, phraseEnd(phrase, performance.now()));
+        });
         const ready = played.filter((one) => !(isPlaying && playing.has(one.node)) && beside(one));
         if (!ready.length) return;
         // The later first: each lies there up to the next.

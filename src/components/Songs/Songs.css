@@ -34,7 +34,7 @@
     will-change: transform;
 }
 
-.songs ul { margin: 0; padding: 0; list-style: none; }
+:where(.songs) ul { margin: 0; padding: 0; list-style: none; }
 
 .songs__all {
     position: relative;

@@ -178,8 +178,9 @@ There are no menus. One step further out than the top of a song lie all the song
 - **Going in is one zoom into a sheet**, with a press, `E` or `Enter`, or a pinch into it; back into the open one
   with `Escape`. A page opens another song with a reload: the picture that filled the window stays until the
   song's own canvas is drawn (`nextPage.ts`). One that does not open says why, and you are back among them.
+  In the app a song of the set comes on its line: the table stays until then, and another press calls it off.
 - **At the foot lies what a new one begins from**: an empty one and the starter sets, and on the desktop a folder
-  of your own. None of it asks anything first.
+  of your own. None of it asks anything first, and what plays is not cut: it rings out.
 - **The open song's name is changed where it stands**, and beside it are its export and a copy.
 - **A song is thrown off the table**: pull its sheet and let go in a flick, or over the edge of the window; `Delete`
   and the bin beside its name do the same. Let go with a still hand it lies back. Nothing asks first: its place
