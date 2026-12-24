@@ -308,6 +308,13 @@ the lane of the microphone, an `audio.in`.
 **Record** is for a take with a count-in, a punch, loop passes, or sound from a microphone (see
 "Recording"). Its button stands in the transport once a track is armed.
 
+## The colours of the tracks
+
+A track wears its own colour, or one by its instrument, so that it is the same each time the song is
+opened. One that comes into a song where another wears it already is given the colour worn least, and
+keeps it in the song (`trackTint.ts`). There are eight; red and grey are not among them, for they say
+that something records or is silent.
+
 ## A part of the song in the hand
 
 A stretch of time is marked by a drag over empty lanes, and over clips by a drag in their upper part:

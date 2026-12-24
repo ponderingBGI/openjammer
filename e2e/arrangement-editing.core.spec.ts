@@ -120,14 +120,16 @@ test.describe('Wave 4b clipboard and range editing on the core', () => {
         await page.keyboard.press('Space');
         await expect.poll(playhead).toBeCloseTo(pointed, 0);
 
+        /** The view goes along with what is put down, so not every clip is in sight: the engine has them all. */
+        const inSong = async () => (await askEngine(page, 'song')).filter((line) => / clip .*\bat=/.test(line)).length;
         const chosen = () => page.locator('.arrangement-clip.is-selected').first().evaluate((element) => Number.parseFloat((element as HTMLElement).style.left));
         await page.keyboard.press('Control+c');
         await page.keyboard.press('Control+v');
-        await expect(page.locator('.arrangement-clip')).toHaveCount(4);
+        await expect.poll(inSong).toBe(4);
         expect(await chosen()).toBeGreaterThanOrEqual(start + width - 1);
         expect(await chosen()).toBeLessThan(start + width * 1.5);
         await page.keyboard.press('Control+z');
-        await expect(page.locator('.arrangement-clip')).toHaveCount(3);
+        await expect.poll(inSong).toBe(3);
 
         // A stretch of time in the lanes: Play starts where it does.
         const lane = (await page.locator('.arrangement-lane').nth(2).boundingBox())!;
