@@ -365,6 +365,7 @@ describe.skipIf(SKIP)('the sounds of plugins, in the field', () => {
         expect(steps()).toBe(at + 1);
         history().undo();
         await until('the value before', () => !sets(node).gain);
+        // The name goes back a line after the values.
         await until('the name before', () => called(node) !== 'Deep "one"');
         expect(conflicts()).toEqual([]);
     }, 90_000);

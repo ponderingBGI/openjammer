@@ -357,6 +357,7 @@ function audioLines(f: ReportFacts): string[] {
             const silentMs = audio.rate ? (audio.silent / audio.rate) * 1000 : 0;
             lines.push(
                 `- Dropouts: ${audio.underruns} (${ms(silentMs)} of silence, longest ${audio.longest} frames); longest request ${ms(audio.heldMs)}`,
+                ...(audio.job ? [`- Dropouts while ${audio.job.name} ran: ${audio.job.gaps}`] : []),
                 `- Muted: ${yes(audio.muted)}; sounding: ${audio.sounding === null ? 'unknown' : yes(audio.sounding)}; recording ${audio.recording}; transports rolling ${audio.rolling}`,
             );
         }

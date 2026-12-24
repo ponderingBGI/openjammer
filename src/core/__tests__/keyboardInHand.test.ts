@@ -1,6 +1,8 @@
 /** One keyboard for the whole song: its cable goes to the instrument in hand, and to nobody else's patch. */
 
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { useDevices } from '../../midi/deviceStore';
+import { MINILAB_3 } from '../../midi/minilab3';
 import shipped from './fixtures/kinds';
 import { patchAfter } from '../joins';
 import { chosenInstrument, givenToNew, handedOn, handLines, isEmptySampler, isInstrument, playerOf } from '../keyboardInHand';
@@ -72,5 +74,50 @@ describe('the keyboard in hand', () => {
         expect(handedOn(model(SONG), ['del bass'])).toEqual(['del bass', 'wire keys.notes -> lane.input', 'wire keys.bend -> synth.bend', 'wire keys.sustain -> synth.sustain']);
         for (const lines of [['unwire bass.notes'], ['del out'], ['del keys'], []]) expect(handedOn(model(SONG), lines)).toEqual(lines);
         expect(handedOn(model(['node keys keys.in', 'node bass audio.voice', 'wire keys.notes -> bass.notes']), ['del bass'])).toEqual(['del bass']);
+    });
+
+    describe('of a controller takes its knobs and faders along', () => {
+        beforeEach(() => useDevices.setState({ library: [MINILAB_3], learned: {}, drawn: {} }));
+        afterEach(() => useDevices.setState({ library: [] }));
+
+        /** A MiniLab that plays a synth, its first knobs and its first fader where the app put them, turned a little. */
+        const PLAYED = [
+            'node keys midi.in name="Minilab3 MIDI" map="k1=74|86:0.001..5x~0.02 k2=71|87:0.001..10x~0.3 f1=82|14~0.4"', 'node synth audio.poly', 'node piano instrument.piano', 'node echo audio.delay', 'node out audio.out',
+            'wire keys.notes -> synth.notes', 'wire keys.f1 -> synth.level', 'wire keys.k1 -> synth.attack', 'wire keys.k2 -> synth.release',
+        ];
+        const turns = (patch: string[], more: string[] = []) => [...model(patch, more).patch.wires].filter(([, from]) => /^keys\.[kf]\d/.test(from)).map(([to]) => to);
+
+        it('to the instrument the keys play now, with every dial it leaves where the hand had it', () => {
+            const lines = handLines(model(PLAYED), 'keys', 'piano');
+            const { nodes } = model(PLAYED, lines).patch;
+            expect(turns(PLAYED, lines)).toContain('piano.level');
+            expect(turns(PLAYED, lines).every((to) => to.startsWith('piano.'))).toBe(true);
+            expect(['level', 'attack', 'release'].map((port) => nodes.get('synth')!.sets.get(port))).toEqual(['0.4', '0.02', '0.3']);
+            // And back, each as it stands there.
+            const back = handLines(model(PLAYED, lines), 'keys', 'synth');
+            expect(turns(PLAYED, [...lines, ...back])).toEqual(expect.arrayContaining(['synth.level', 'synth.attack', 'synth.release']));
+            expect(turns(PLAYED, [...lines, ...back]).every((to) => to.startsWith('synth.'))).toBe(true);
+            expect(model(PLAYED, [...lines, ...back]).patch.nodes.get('keys')!.sets.get('map')).toContain('f1=82|14~0.4');
+        });
+
+        it('but never a knob somebody gave to something by hand', () => {
+            const mine = PLAYED.map((line) => line.replace('~0.3', '~0.3 k2!'));
+            const lines = handLines(model(mine), 'keys', 'piano');
+            expect(turns(mine, lines)).toContain('synth.release');
+            expect(turns(mine, lines)).not.toContain('synth.attack');
+            expect(model(mine, lines).patch.wires.get('synth.release')).toBe('keys.k2');
+            const away = ['set keys.map "k1=74|86:0..2~1 k1! k2=71|87:0.001..10x~0.3 f1=82|14~0.4"', 'unwire synth.attack', 'wire keys.k1 -> echo.time'];
+            expect(turns(PLAYED, [...away, ...handLines(model(PLAYED, away), 'keys', 'piano')])).toContain('echo.time');
+        });
+
+        it('to what comes next when the instrument in hand is taken away', () => {
+            const lines = handedOn(model(PLAYED), ['del synth']);
+            expect(turns(PLAYED, lines)).toContain('piano.level');
+        });
+
+        it('and leaves them where they are while nobody knows the device', () => {
+            useDevices.setState({ library: [] });
+            expect(turns(PLAYED, handLines(model(PLAYED), 'keys', 'piano'))).toEqual(['synth.level', 'synth.attack', 'synth.release']);
+        });
     });
 });

@@ -1,25 +1,19 @@
 /**
- * "Pause loopers" on the core: View, Pause loopers holds every looper of the
- * served patch where it is, and Resume loopers lets the held ones go on from
- * there. The old app's menu item held its engine's continuous sources; on the
- * core each `audio.looper` holds itself, on its `pause` trigger, and goes on
- * with `play` (`kinds/audio.looper/README.md`).
+ * "Pause loopers" holds every looper of the served patch where it is, and
+ * "Resume loopers" lets the held ones go on from there. Each `audio.looper`
+ * holds itself, on its `pause` trigger, and goes on with `play`
+ * (`kinds/audio.looper/README.md`).
  *
- * As in the old app, this is a performer's gesture and not an edit: triggers
- * are fired (`fire <node>.pause`), nothing is written into the patch and
- * nothing goes into undo. What is held is the engine's to say: a looper held
- * says `state` 6, so a second canvas, a controller wired into `pause` or the
- * looper's own button all show here.
- *
- * Types only from the session, so the always-loaded menu bar can import this.
+ * This is a performer's gesture and not an edit: triggers are fired
+ * (`fire <node>.pause`), nothing is written into the patch and nothing goes
+ * into undo. What is held is the engine's to say: a looper held says `state`
+ * 6, so a second canvas, a controller wired into `pause` or the looper's own
+ * button all show here. `looperTakes.ts` keeps those states heard.
  */
 
-import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
 import type { CoreAnswer, CoreSession } from './CoreSession';
 import type { CoreDoc } from './protocol';
-import { useCoreRuntime } from './coreRuntime';
 import { LOOPER_HELD } from './kindPorts';
-import { useGraphStore } from '../store/graphStore';
 
 /** The kind that loops. */
 export const LOOPER_KIND = 'audio.looper';
@@ -92,7 +86,7 @@ export function heldLoopers(session: Walked & Pick<CoreSession, 'values'>): stri
 }
 
 /**
- * The menu's one gesture: with a looper held, let every held one go on;
+ * One gesture: with a looper held, let every held one go on;
  * otherwise hold them all, inside groups too. Says what the engine refused,
  * or nothing.
  */
@@ -102,35 +96,4 @@ export async function toggleLoopers(session: Loopers): Promise<string[]> {
     const [ids, port] = held.length ? [held, 'play'] : [loopersIn(session), 'pause'];
     const answers: CoreAnswer[] = await Promise.all(ids.map((id) => session.fire(`${id}.${port}`)));
     return answers.flatMap((answer) => (answer.ok || answer.gone ? [] : answer.reasons));
-}
-
-/**
- * How many loopers the served patch has and how many are held, kept up to
- * date from their `state` outputs. Watches only while mounted.
- */
-export function useLoopers(): { count: number; held: number } {
-    const session = useCoreRuntime((state) => state.binding?.session ?? null);
-    const hub = useCoreRuntime((state) => state.hub);
-    // The graph changes with every edit; the ids of the loopers seldom do.
-    const ids = useGraphStore(() => (session ? loopersIn(session).join(' ') : ''));
-    // An inside not read yet may hold loopers: read it, and look again once it is.
-    const unread = useGraphStore(() => (session ? unreadInsides(session).join(' ') : ''));
-    const [, readNow] = useState(0);
-    useEffect(() => {
-        if (!session || !unread || session.status !== 'live') return;
-        let live = true;
-        void readAllInsides(session).then(() => {
-            if (live) readNow((n) => n + 1);
-        });
-        return () => {
-            live = false;
-        };
-    }, [session, unread]);
-    const subscribe = useCallback((changed: () => void) => {
-        if (!hub || !ids) return () => {};
-        const offs = ids.split(' ').map((id) => hub.subscribe(`${id}.state`, changed));
-        return () => offs.forEach((off) => off());
-    }, [hub, ids]);
-    const held = useSyncExternalStore(subscribe, () => (session && ids ? heldLoopers(session).length : 0));
-    return { count: ids ? ids.split(' ').length : 0, held };
 }

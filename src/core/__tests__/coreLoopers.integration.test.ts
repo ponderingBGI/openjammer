@@ -1,5 +1,5 @@
 /**
- * A looper's layer mutes and View, Pause loopers against a real engine:
+ * A looper's layer mutes and "Pause loopers" against a real engine:
  * `oj serve` on a patch where a sine plays into an `audio.looper` and an
  * `audio.envelope` hears only the loop, on the null device. Layers are laid
  * with the face's trigger (`fire loop.record`); a mute goes through the graph

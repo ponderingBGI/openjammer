@@ -28,6 +28,7 @@ wire click.audio -> out.audio
 | `loop`, `loop_from`, `loop_to` | with `loop` at 1 and `loop_to` above `loop_from`, the playhead goes back to `loop_from` on the frame it reaches `loop_to`, and a tempo glide goes on across the wrap. A playhead on `loop_to` goes back at once; one already past it plays on, as does a loop whose ends fall on one frame |
 | `autoplay` | 1 (the default) plays from the node's first block, so a render plays from frame 0; 0 waits for `play` |
 | `map` | a tempo map as text; empty for none. While it is given it sets the tempo, and the meter when it has meter lines (without them `per_bar` and `unit` give the meter); `bpm` and `ramp` are not heard |
+| `given` | not heard: the tempo a song gave the patch as it began. While `bpm` is still that, nobody chose it, and the next song that begins the set gives its own; one set by hand stays |
 
 A tempo map has one change a line, or a part between `;`:
 

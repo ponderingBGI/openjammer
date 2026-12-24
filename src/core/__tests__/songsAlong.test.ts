@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { Following, goneRound, lastHeard, type Stretch } from '../songsAlong';
+import { Following, goneOn, goneRound, lastHeard, playedTo, type Stretch } from '../songsAlong';
 
 /** 120 BPM: two beats a second, the first downbeat half a second in. */
 const GRID = { bpm: 120, first: 0.5 };
@@ -60,6 +60,18 @@ describe('a song that is played along with the timeline', () => {
         }
     });
 
+    it('is there with what was played to it, and not with what was played to another song at the same bars later', () => {
+        const { told, following } = follow();
+        plays(following, { beat: 0, seconds: 0.5, long: 10 });
+        following.end(true);
+        const [song] = told;
+        expect(playedTo(song!, song!.since, song!.until)).toBe(true);
+        // A note just before the first word of the song, and one that began before its end and is held on.
+        expect(playedTo(song!, song!.since - 400, song!.since - 200)).toBe(true);
+        expect(playedTo(song!, song!.until - 10, song!.until + 9000)).toBe(true);
+        expect(playedTo(song!, song!.until + 4000, song!.until + 6000)).toBe(false);
+    });
+
     it('is nothing when it was only touched', () => {
         const { told, following } = follow();
         plays(following, { beat: 8, seconds: 0.5, long: 0.3 });
@@ -71,6 +83,24 @@ describe('a song that is played along with the timeline', () => {
         const rounds = [0, 1, 2].map((round) => ({ node: 'deck', from: 0, to: 16, at: round * 8, goesOn: false }));
         const other = { node: 'other', from: 4, to: 8, at: 0, goesOn: false };
         expect(lastHeard([...rounds, other])).toEqual([other, rounds[2]]);
+    });
+
+    it('is one part where a busy page heard its words late, with the fade and the level it has now', () => {
+        const part = { bpm: 120, leaves: null as number | null, heard: 1, came: 0, gain: 1 };
+        const one = { ...part, from: 8, to: 34.5, at: 0.5, since: 0, until: 13_250, came: 32 };
+        const next = { ...part, from: 38, to: 60, at: 15.5, since: 15_000, until: 26_000, came: 38, gain: 0.5 };
+        expect(goneOn(one, next)).toEqual({ ...next, from: 8, at: 0.5, since: 0 });
+        expect(goneOn({ ...one, leaves: 30 }, { ...next, leaves: 30 })).toMatchObject({ from: 8, to: 60, leaves: 30 });
+        // Another part of the song, a longer rest, another tempo.
+        expect(goneOn(one, { ...next, at: 16 })).toBeNull();
+        expect(goneOn(one, { ...next, from: 40, at: 16.5 })).toBeNull();
+        expect(goneOn(one, { ...next, bpm: 60 })).toBeNull();
+        // A cut on a Decks took it away and brought it back on the beat.
+        expect(goneOn(one, { ...next, heard: 2 })).toBeNull();
+        expect(goneOn({ ...one, leaves: 30 }, next)).toBeNull();
+        // The timeline went round: the same place again, or the beats after it a round later.
+        expect(goneOn(one, { ...one, since: 13_300, until: 26_000 })).toBeNull();
+        expect(goneOn(one, { ...next, since: 31_000 })).toBeNull();
     });
 
     it('is one clip that goes round where a loop played, also one that came in half way', () => {

@@ -17,6 +17,12 @@ async function learn(page: Page, words = 'midi learn'): Promise<void> {
     await page.keyboard.press('Enter');
 }
 
+/** What is pressed waits only once it is on: the list of devices is read first. */
+async function learning(page: Page): Promise<void> {
+    await learn(page);
+    await expect(page.locator('[data-learning]')).toHaveCount(1);
+}
+
 test('a dial and a button wait for a control of the device, one after the other, and do nothing else', async ({ page }) => {
     await installWebMidiShim(page, { name: 'Minilab3 MIDI', granted: true });
     const midi = new VirtualMidiInput(page);
@@ -108,7 +114,7 @@ test('a pad records on a looper, and hit again while its button waits it does no
     const loop = page.locator('[data-looper-state]');
     await expect(loop).toHaveAttribute('data-looper-state', '0');
 
-    await learn(page);
+    await learning(page);
     const record = page.locator('[data-looper-press]');
     await record.click();
     await expect(page.locator('[data-dial="press"][data-waits]')).toHaveCount(1);
@@ -127,7 +133,7 @@ test('a pad records on a looper, and hit again while its button waits it does no
     await midi.note(38, 100, 60, 9);
     await expect(loop).not.toHaveAttribute('data-looper-state', '2');
 
-    await learn(page);
+    await learning(page);
     await record.click();
     await midi.note(38, 100, 60, 9);
     await expect.poll(wired).toBe(false);
@@ -148,7 +154,7 @@ test('a pad has one job: given another it leaves the first, and one undo gives t
     const wired = () => page.evaluate(() => [...(window as unknown as Core).__ojCore.session.patch.wires.values()].includes('keys.p3'));
 
     // First the metronome, then the looper's record.
-    await learn(page);
+    await learning(page);
     const click = page.getByRole('button', { name: 'Metronome', exact: true });
     await click.click();
     await midi.note(38, 100, 60, 9);
@@ -167,10 +173,13 @@ test('a pad has one job: given another it leaves the first, and one undo gives t
     await expect.poll(wired).toBe(true);
 
     // And back: the cable goes with the button it pressed.
-    await learn(page);
+    await learning(page);
     await click.click();
     await midi.note(38, 100, 60, 9);
     await expect.poll(() => does(page)).toMatch(/click=n38/);
     await expect.poll(wired).toBe(false);
+    // The hit still came to the looper by its old cable: that take is called off.
+    await expect(state).toHaveAttribute('data-looper-state', '0');
+    await page.waitForTimeout(400);
     await expect(state).toHaveAttribute('data-looper-state', '0');
 });

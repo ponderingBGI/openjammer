@@ -7,7 +7,7 @@ import { CORE, OJ, skipWithoutOj } from '../src/core/__tests__/ojBinary';
 import { docFromLines } from '../src/core/protocol';
 
 /**
- * File > New Canvas on a real engine: the canvas is empty at once, without a
+ * "Empty the canvas" on a real engine: it is empty at once, without a
  * question, and one Ctrl+Z brings the patch back with its wires and values.
  * The page's own engine has New Project instead, so this is a served patch.
  */
@@ -44,7 +44,7 @@ test.afterAll(() => {
     if (dir) rmSync(dir, { recursive: true, force: true });
 });
 
-test('New Canvas empties the canvas, and Ctrl+Z brings all of it back', async ({ page }, testInfo) => {
+test('the canvas is emptied by its name, and Ctrl+Z brings all of it back', async ({ page }, testInfo) => {
     const errors: string[] = [];
     page.on('pageerror', (error) => errors.push(error.message));
     await page.goto(`/?core=1&engine=${door.address}#${door.word}`);
@@ -53,8 +53,10 @@ test('New Canvas empties the canvas, and Ctrl+Z brings all of it back', async ({
     const before = patch();
     await page.screenshot({ path: testInfo.outputPath('before.png') });
 
-    await page.getByRole('button', { name: /^File/ }).click();
-    await page.getByText('New Canvas', { exact: true }).click();
+    await page.keyboard.press('Control+k');
+    await page.keyboard.type('new canvas');
+    await expect(page.getByRole('option', { selected: true })).toContainText('Empty the canvas');
+    await page.keyboard.press('Enter');
     await expect(cards).toHaveCount(0);
     await expect(page.getByRole('alertdialog')).toHaveCount(0);
     await expect.poll(patch).toEqual({ nodes: {}, wires: {} });

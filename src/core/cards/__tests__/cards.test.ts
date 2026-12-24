@@ -21,9 +21,16 @@ describe('what the interface knows of a kind, a file each', () => {
             expect(kind, id).toBeDefined();
             const ins = kind!.in.map(({ name }) => name);
             const outs = kind!.out.map(({ name }) => name);
-            for (const port of [...card.panelDials ?? [], ...card.panelInputs ?? [], ...card.folded ?? [], ...card.pictured ?? [], ...card.socketOnly ?? [], ...card.inputsWhenWired ?? [], ...(card.starts ?? []).map(([port]) => port)]) expect(ins, `${id}.${port}`).toContain(port);
+            for (const port of [...card.panelDials ?? [], ...card.panelInputs ?? [], ...card.folded ?? [], ...card.pictured ?? [], ...card.socketOnly ?? [], ...card.inputsWhenWired ?? [], ...(card.starts ?? []).map(([port]) => port), ...Object.values(card.ready ?? {}).flatMap(({ sets }) => Object.keys(sets))]) expect(ins, `${id}.${port}`).toContain(port);
             for (const port of [...card.panelOutputs ?? [], ...card.outputsWhenWired ?? []]) expect(outs, `${id}.${port}`).toContain(port);
         }
+    });
+
+    it('gives no dial and no row to what follows the song by itself', () => {
+        const card = fromCards((card) => card);
+        const following = kinds.flatMap(({ id, in: ins }) => ins.filter(({ flow, from }) => flow !== 'event' && from?.startsWith('ctl.transport.')).map(({ name }) => ({ id, name })));
+        expect(following.length).toBeGreaterThan(15);
+        for (const { id, name } of following) expect([...card[id]?.socketOnly ?? [], ...card[id]?.panelInputs ?? [], ...card[id]?.folded ?? []], `${id}.${name}`).toContain(name);
     });
 
     it('gives a panel its room, and no two kinds one name', () => {
