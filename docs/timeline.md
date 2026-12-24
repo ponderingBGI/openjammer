@@ -321,7 +321,9 @@ the lane of the microphone, an `audio.in`.
 - A microphone that hears the speakers draws the song as ink. Headphones keep it to the voice.
 
 **Record** is for a take with a count-in, a punch, loop passes, or sound from a microphone (see
-"Recording"). Its button stands in the transport once a track is armed.
+"Recording"). Its button stands in the transport once a track is armed. With none armed by hand, a take goes where the
+hands are (`src/song/recordNow.ts`): into the track the keyboard plays now, or a new one for an instrument that has none,
+never over the part of another. "Record piano" records that instrument, with the keyboard on it.
 
 ## The whole song at its foot
 

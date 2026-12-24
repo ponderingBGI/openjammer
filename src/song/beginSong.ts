@@ -134,6 +134,12 @@ export function instrumentPlayed(keys: string, pads = false): string {
     return track?.ref ?? openLanes().find((lane) => lane.keys === keys && Boolean(lane.pads) === pads)?.instrument ?? keys;
 }
 
+/** What the keyboards of the patch play now, with their keys and with their drum pads. */
+export function inHands(): string[] {
+    const keyboards = [...useGraphStore.getState().nodes.values()].filter((node) => !node.parentId && PLAYED.has(String((node.data as Record<string, unknown>)[CORE_KIND_KEY])));
+    return [...new Set(keyboards.flatMap(({ id }) => [instrumentPlayed(id), instrumentPlayed(id, true)].filter((instrument) => instrument !== id)))];
+}
+
 /** Whether `keys` is one of the keyboards that play the track `trackId`, or its drum pads do. */
 export function playsTrack(keys: string, trackId: string, pads = false): boolean {
     const id = songId(trackId);

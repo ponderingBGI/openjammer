@@ -1,15 +1,41 @@
 import { useArrangementStore } from '../store/arrangementStore';
-import { beginSong } from './beginSong';
+import { beginSong, inHands, laneOf, laneTrack } from './beginSong';
+import { useInk } from './ink';
+
+/** The tracks Record armed by itself: the next take asks anew what the hands play. */
+let own: ReadonlySet<string> = new Set();
 
 /**
- * Record, whatever is there: with no song it starts one, with no track armed
- * it arms the first. Pressed while recording, it ends the take.
+ * Record, whatever is there. With no song it starts one. A track armed by hand
+ * is the one that is meant; with none, the take goes where the hands are: into
+ * the tracks the keyboards play now, or into a new one for an instrument that
+ * has none, never over the part of another. `instrument` is recorded alone.
+ * Pressed while recording, it ends the take.
  */
-export function recordNow(): void {
-    const store = useArrangementStore.getState();
-    if (!store.isRecording && store.armedTrackIds.length === 0) {
-        const first = beginSong().tracks[0]!;
-        if (!store.armTrack(first.id ?? first.ref, true).ok) return;
+export function recordNow(instrument?: string): void {
+    const { isRecording, armedTrackIds, armTrack } = useArrangementStore.getState();
+    if (!isRecording && (instrument !== undefined || armedTrackIds.every((id) => own.has(id)))) {
+        const into = takesOf(instrument === undefined ? inHands() : [instrument]);
+        for (const id of armedTrackIds) if (!into.includes(id)) armTrack(id, false);
+        if (!into.map((id) => armedTrackIds.includes(id) || armTrack(id, true).ok).some(Boolean)) return;
+        own = new Set(into);
     }
     void useArrangementStore.getState().record();
+}
+
+/** The tracks a take of `instruments` goes into. One track at most is made for it: what else is played stays in sight as ink. */
+function takesOf(instruments: readonly string[]): string[] {
+    const last = useInk.getState().phrases.at(-1)?.on;
+    const [first] = beginSong().tracks;
+    const lanes = instruments.map((on) => ({ on, lane: laneOf(on) }));
+    const tracks = lanes.flatMap(({ lane }) => (typeof lane === 'string' ? [lane] : []));
+    const fresh = lanes.filter(({ lane }) => typeof lane === 'object');
+    const without = fresh.find(({ on }) => on === last) ?? (tracks.length ? undefined : fresh[0]);
+    if (without) {
+        const { apply, mintId } = useArrangementStore.getState();
+        const { trackId, verbs } = laneTrack(without.lane, mintId);
+        apply(verbs);
+        tracks.push(trackId);
+    }
+    return tracks.length ? [...new Set(tracks)] : [first!.id ?? first!.ref];
 }

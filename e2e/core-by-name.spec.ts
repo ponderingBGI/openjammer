@@ -290,3 +290,36 @@ test('dark for a stage and light again', async ({ page }) => {
     await byName(page, 'light', 'Light');
     await expect.poll(ground).toBe(light);
 });
+
+test('what is recorded goes into the track of the instrument the keyboard plays, not over another part', async ({ page }) => {
+    await bootCore(page, { project: 'example' });
+    await byName(page, 'piano');
+    await keyboardOn(page);
+    for (const key of ['KeyZ', 'KeyV']) await page.keyboard.press(key, { delay: 180 });
+    await page.keyboard.press('Escape');
+    await byName(page, 'quantize');
+    const all = page.locator('.arrangement-clip[data-clip-id]');
+    await expect(all).toHaveCount(1);
+
+    await byName(page, 'strings');
+    // The keyboard goes to it once its sound is there.
+    type Drawn = { __openjammerE2E: { graphSnapshot(): { connections: { sourceNodeId: string; sourcePortId: string; targetNodeId: string }[] } } };
+    await expect.poll(() => page.evaluate(() => (window as unknown as Drawn).__openjammerE2E.graphSnapshot().connections
+        .filter((cable) => cable.sourceNodeId === 'keys' && cable.sourcePortId === 'notes').map((cable) => cable.targetNodeId)), { timeout: 30_000 }).toEqual(['strings']);
+    await byName(page, 'record');
+    await expect(pill(page, 'Stop')).toBeVisible();
+    await keyboardOn(page);
+    await page.waitForTimeout(2_300);
+    for (const key of ['KeyZ', 'KeyV']) await page.keyboard.press(key, { delay: 250 });
+    await page.keyboard.press('Escape');
+    await byName(page, 'stop');
+    await expect(all).toHaveCount(2);
+    const heights = await all.evaluateAll((found) => found.map((clip) => Math.round(clip.getBoundingClientRect().y)));
+    expect(new Set(heights).size).toBe(2);
+
+    await byName(page, 'record piano');
+    await expect(pill(page, 'Stop')).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Disarm Piano for MIDI recording' })).toBeVisible();
+    await expect(page.getByRole('button', { name: /^Disarm/ })).toHaveCount(1);
+    await byName(page, 'stop');
+});

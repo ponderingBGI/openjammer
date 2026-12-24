@@ -56,7 +56,7 @@ const FAMILIES: ReadonlyArray<{ label: string; dies: boolean; rows: readonly Row
             ['acoustic-guitar', 'Acoustic guitar', [38, 90], 6, 'steel guitar, folk guitar, plucked, mandolin'],
             ['nylon-guitar', 'Nylon guitar', [38, 90], 6, 'classical guitar, spanish guitar, ukulele'],
             ['guitar', 'Electric guitar', [36, 90], 6, 'clean guitar, strat, telecaster'],
-            ['bass', 'Bass', [23, 72], 7, 'bass guitar, electric bass'],
+            ['bass', 'Bass', [23, 72], 7, 'bass guitar, electric bass, bassline, bass line'],
             ['double-bass', 'Double bass', [23, 67], 7, 'upright bass, contrabass, stand-up bass, standup bass, acoustic bass, jazz bass'],
         ],
     },
@@ -97,7 +97,7 @@ const FAMILIES: ReadonlyArray<{ label: string; dies: boolean; rows: readonly Row
     {
         label: 'Synths', dies: false, rows: [
             ['synth', 'Synth', ALL, 0, 'synthesizer, synthesiser, analog synth, poly synth'],
-            ['synth-bass', 'Synth bass', ALL, 7, 'acid bass, sub bass, moog'],
+            ['synth-bass', 'Synth bass', ALL, 7, 'acid bass, sub bass, 808 bass, bassline, bass line, moog'],
             ['synth-lead', 'Lead', ALL, 12, 'synth lead'],
             ['synth-pad', 'Pad', ALL, 13, 'pads, ambient, synth pad'],
             ['synth-pluck', 'Synth pluck', ALL, 6, 'pluck'],
@@ -107,8 +107,8 @@ const FAMILIES: ReadonlyArray<{ label: string; dies: boolean; rows: readonly Row
     },
     {
         label: 'Drums', dies: true, rows: [
-            ['drums', 'Drums', [22, 81], 14, 'drum kit, acoustic drums, kick, snare, hi hat, hihat, beat, percussion, cymbal, congas, bongos'],
-            ['drum-machine', 'Drum machine', ALL, 14, '808, 909, electronic drums, synth drums, clap, techno, trap'],
+            ['drums', 'Drums', [22, 81], 14, 'drum kit, acoustic drums, kick, snare, hi hat, hihat, beat, drum loop, percussion, cymbal, congas, bongos'],
+            ['drum-machine', 'Drum machine', ALL, 14, '808, 909, beat maker, make a beat, electronic drums, synth drums, clap, techno, trap'],
         ],
     },
 ];
