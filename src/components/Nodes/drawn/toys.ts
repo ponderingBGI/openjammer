@@ -7,7 +7,6 @@
 
 import type { Kind } from '../../../core/protocol';
 import { HEIGHT, WIDTH, clamp, steps, type Values } from './drawing';
-import { ALL_OUT, BARS, BARS_WIDTH, CAP, COLUMN as BAR, HEIGHT as BARS_HEIGHT, NOTCH, RAIL } from './organ';
 import { DRAWINGS } from './drawings';
 import { KIT, KIT_HEIGHT, KIT_WIDTH } from './kit';
 import { PADS_WIDTH, padsLaid, wavePath } from './pads';
@@ -164,18 +163,15 @@ const sequencer: Toy = {
     },
 };
 
-/** The drawbars as a new organ has them, and a hand that goes over them. */
-const OUT = [8, 8, 8, 3, 0, 0, 0, 0, 2];
+/** Five of an organ's drawbars, seen from afar, and a hand that goes over them. */
+const OUT = [0.95, 0.95, 0.6, 0.15, 0.4];
 const organ: Toy = {
-    width: BARS_WIDTH,
-    height: BARS_HEIGHT,
-    shapes: (time, alive) => [
-        ...BARS.flatMap(({ make }, i): Shape[] => {
-            const out = clamp(OUT[i]! + alive * (ALL_OUT * sway(time + i * 0.09, 0.5) - OUT[i]!), 0, ALL_OUT) * NOTCH;
-            return [{ make: 'body', d: box(i * BAR + 5, 0, BAR - 10, RAIL + out + 3, 2) }, { make: make === 'white' ? 'white' : 'black', d: box(i * BAR + 1.5, RAIL + out, BAR - 3, CAP, 4) }];
-        }),
-        { make: 'pad', d: box(0, 0, BARS_WIDTH, RAIL, 5) },
-    ],
+    width: 160,
+    height: HEIGHT,
+    shapes: (time, alive) => OUT.flatMap((rest, i): Shape[] => {
+        const out = (rest + alive * (sway(time + i * 0.14, 0.5) - rest)) * (HEIGHT - 28);
+        return [{ make: 'solid', d: box(i * 32 + 9, 0, 14, out + 6, 3) }, { make: 'white', d: box(i * 32 + 2, out + 2, 28, 24, 7) }];
+    }),
 };
 
 const speaker: Toy = {
