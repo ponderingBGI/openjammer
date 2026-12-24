@@ -520,7 +520,7 @@ mod tests {
                     ("debian-binary", b"2.0".to_vec()),
                     ("data.tar.xz/", packed("tar.xz")),
                 ] {
-                    write!(deb, "{name:<48}{:<10}`\n", is.len()).unwrap();
+                    writeln!(deb, "{name:<48}{:<10}`", is.len()).unwrap();
                     deb.extend(&is);
                     deb.resize(deb.len().next_multiple_of(2), b'\n');
                 }
