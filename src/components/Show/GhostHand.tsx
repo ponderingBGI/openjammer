@@ -9,6 +9,7 @@
 
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
 import { Kbd } from '@openjammer/oj-ui';
+import { pointerNow } from '../../utils/pointer';
 import { shownOn, type Box, type Shown } from './shown';
 import './GhostHand.css';
 
@@ -85,13 +86,15 @@ function Drawing({ shown }: { shown: Shown }) {
 
 export function GhostHand({ onShow }: { onShow: (shown: Shown | null) => void }) {
     const [now, setNow] = useState<{ shown: Shown; turn: number } | null>(null);
-    const pointer = useRef({ x: 0, y: 0 });
     /** What the pointer is on, and how many times something was shown there. */
     const on = useRef<{ thing: Element | null; turn: number }>({ thing: null, turn: 0 });
 
     const show = () => {
-        const found = shownOn(document.elementFromPoint(pointer.current.x, pointer.current.y), pointer.current);
-        const shown = found?.thing === on.current.thing ? found?.shows[on.current.turn % found.shows.length] : undefined;
+        const pointer = pointerNow();
+        const found = pointer && shownOn(document.elementFromPoint(pointer.x, pointer.y), pointer);
+        // Something else has come to be under a pointer that rests.
+        if ((found?.thing ?? null) !== on.current.thing) on.current = { thing: found?.thing ?? null, turn: 0 };
+        const shown = found?.shows[on.current.turn % found.shows.length];
         setNow(shown ? { shown, turn: on.current.turn++ } : null);
         onShow(shown ?? null);
     };
@@ -104,7 +107,8 @@ export function GhostHand({ onShow }: { onShow: (shown: Shown | null) => void })
     }, [now]);
 
     useEffect(() => {
-        let resting: ReturnType<typeof setTimeout> | undefined;
+        // The pointer may rest on something already.
+        let resting = setTimeout(() => showNow.current(), REST_MS);
         const stop = (thing: Element | null) => {
             clearTimeout(resting);
             on.current = { thing, turn: 0 };
@@ -112,9 +116,8 @@ export function GhostHand({ onShow }: { onShow: (shown: Shown | null) => void })
             onShow(null);
         };
         const move = (event: PointerEvent) => {
-            pointer.current = { x: event.clientX, y: event.clientY };
             if (event.pointerType === 'touch' || event.buttons) return;
-            const thing = shownOn(event.target as Element, pointer.current)?.thing ?? null;
+            const thing = shownOn(event.target as Element, { x: event.clientX, y: event.clientY })?.thing ?? null;
             if (thing === on.current.thing) return;
             stop(thing);
             if (thing) resting = setTimeout(() => showNow.current(), REST_MS);
