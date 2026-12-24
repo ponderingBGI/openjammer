@@ -18,7 +18,8 @@ import { buildTempoMap, sampleToTick, tickToSample } from '../song/tempoMap';
 import { applyVerbs, type Verb } from '../song/verbs';
 import { unboundTracks } from '../song/trackBinding';
 import type { Arrangement, AudioSource } from '../song/types';
-import type { CapturedNote } from '../core/wire';
+import type { CapturedNote, TempoMap } from '../core/wire';
+import { framesPerTick } from '../song/loopTempo';
 import type { RecordTrackBinding } from '../song/recording';
 import { logger } from '../utils/log';
 import { isApplyingHistory, registerHistoryDriver, useHistoryStore, type EditVerb, type TransportSnapshot } from './historyStore';
@@ -175,6 +176,8 @@ export interface SongTransportDriver {
      * words for the player. Absent: sounds cannot be dropped in.
      */
     bringSound?: (what: SoundDrop) => Promise<AudioSource | string>;
+    /** The beats a minute of a sound that is a loop, 0 for any other. */
+    soundBpm?: (source: AudioSource) => Promise<number>;
     /**
      * Sound a key on the instrument a track plays, or let it go: the piano
      * roll's audition of a drawn or clicked note. Not recorded, not an edit.
@@ -235,6 +238,23 @@ export async function bringSound(sound: SoundDrop): Promise<AudioSource | string
     }
 }
 
+/** The tempo of a sound that is a loop, 0 for any other or when nothing here can say. */
+export async function loopTempo(source: AudioSource): Promise<number> {
+    return (await songTransport?.soundBpm?.(source).catch(() => 0)) ?? 0;
+}
+
+/** A loop's length in ticks: its last beat ends where the next begins, whatever rings on. */
+function wholeBeats(ticks: number, ppq = 960): number {
+    const whole = Math.round(ticks / ppq) * ppq;
+    return Math.abs(ticks - whole) < ppq * 0.15 ? whole : Math.round(ticks);
+}
+
+/** How many ticks a sound lasts from `startTick` on at its own speed. */
+function playedTicks(map: TempoMap, startTick: number, source: AudioSource, lead: number): number {
+    const seconds = (source.frames - lead) / Math.max(1, source.sampleRate);
+    return sampleToTick(map, tickToSample(map, startTick) + seconds * map.sample_rate) - startTick;
+}
+
 /** Where sounds go: one after the other on a track of the song, or, by their names, each on a track of its own that `verbs` make. */
 export type SoundPlace = string | ((names: string[]) => { trackIds: string[]; verbs: Verb[] });
 
@@ -258,7 +278,9 @@ export async function dropSounds(on: SoundPlace, tick: number, sounds: readonly 
         const source = await bringSound(sound);
         if (typeof source === 'string') problems.push(`${soundName(sound)} could not go into the song: ${source}`);
         else {
-            sources.push(source);
+            // What was sung or played here is as it was played; a loop goes with the song.
+            const bpm = 'lead' in sound ? 0 : await loopTempo(source);
+            sources.push(bpm ? { ...source, naturalBpm: bpm } : source);
             cuts.push({ lead: 0, layer: 0, ...sound });
         }
     }
@@ -271,14 +293,17 @@ export async function dropSounds(on: SoundPlace, tick: number, sounds: readonly 
     const store = useArrangementStore.getState();
     const arr = store.arrangement;
     if (!arr || (typeof on === 'string' && !arr.tracks.some((item) => (item.id ?? item.ref) === on))) return { clipIds: [], problems: [...problems, 'That track is gone.'] };
-    const map = buildTempoMap(arr);
+    // A song with nothing in it yet goes as its first loop does.
+    const first = arr.tracks.some((track) => track.clips.length) ? undefined : sources.find((source) => source.naturalBpm)?.naturalBpm;
+    if (first) verbs.push({ kind: 'setTempo', tempoBpm: first });
+    const map = buildTempoMap(first ? { ...arr, tempoBpm: first } : arr);
     const known = new Set(Object.keys(arr.sources ?? {}));
     let startTick = Math.max(0, Math.round(tick));
-    const clipIds = sources.map((source, at) => {
+    const clipIds = sources.map((brought, at) => {
         const { lead, layer } = cuts[at]!;
-        const seconds = (source.frames - lead) / Math.max(1, source.sampleRate);
-        const endTick = sampleToTick(map, tickToSample(map, startTick) + seconds * map.sample_rate);
-        const lengthTick = Math.max(1, Math.round(endTick - startTick));
+        const here = arr.sources?.[brought.id];
+        const source = here?.kind === 'audio' ? here : brought;
+        const lengthTick = Math.max(1, source.naturalBpm ? wholeBeats((source.frames - lead) / framesPerTick(source, arr), arr.ppq) : Math.round(playedTicks(map, startTick, source, lead)));
         const id = store.mintId('clip');
         if (!known.has(source.id)) verbs.push({ kind: 'addSource', source });
         known.add(source.id);

@@ -62,6 +62,32 @@ export function IconCompare(props: IconProps) {
     );
 }
 
+/** A sound that goes with the beat: its wave between two bar lines, pulled to them. */
+export function IconFollowTempo(props: IconProps) {
+    return (
+        <Icon {...props}>
+            <line x1="3" y1="4" x2="3" y2="20" />
+            <line x1="21" y1="4" x2="21" y2="20" />
+            <polyline points="9 9 6 12 9 15" />
+            <polyline points="15 9 18 12 15 15" />
+            <line x1="6" y1="12" x2="18" y2="12" />
+        </Icon>
+    );
+}
+
+/** A sound that goes at its own speed, whatever the bars do. */
+export function IconOwnSpeed(props: IconProps) {
+    return (
+        <Icon {...props}>
+            <line x1="3" y1="4" x2="3" y2="20" opacity=".45" />
+            <line x1="21" y1="4" x2="21" y2="20" opacity=".45" />
+            <line x1="8" y1="10" x2="8" y2="14" />
+            <line x1="12" y1="7" x2="12" y2="17" />
+            <line x1="16" y1="10" x2="16" y2="14" />
+        </Icon>
+    );
+}
+
 /** Takes: one over the other, and what is heard goes from one to the next. */
 export function IconTakes(props: IconProps) {
     return (

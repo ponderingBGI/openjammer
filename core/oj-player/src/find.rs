@@ -100,11 +100,24 @@ pub struct Finder {
     notes: Vec<f32>,
 }
 
+/// The frames the strong attacks of a sound begin on, in order: what a splice
+/// keeps away from.
+pub fn attacks(rate: u32, channels: usize, samples: &[f32]) -> Vec<u32> {
+    let mut finder = Finder::new(rate, channels);
+    finder.push(samples);
+    strong(&finder.attacks(&steps(&finder.loud)))
+}
+
 /// An attack: the frame it begins on and how strong it is.
 #[derive(Debug, Clone, Copy)]
 struct Attack {
     at: f64,
     strong: f32,
+}
+
+fn strong(attacks: &[Attack]) -> Vec<u32> {
+    let strong = attacks.iter().filter(|a| a.strong > 1.0);
+    strong.map(|a| a.at as u32).collect()
 }
 
 impl Finder {
@@ -186,14 +199,13 @@ impl Finder {
         let steps = steps(&self.loud);
         let attacks = self.attacks(&steps);
         let (grid, sure) = self.beat(&steps, &attacks).unwrap_or_default();
-        let strong = attacks.iter().filter(|a| a.strong > 1.0);
         Found {
             rate: self.rate,
             channels: self.channels,
             frames: self.frames,
             grid,
             sure,
-            onsets: strong.map(|a| a.at as u32).collect(),
+            onsets: strong(&attacks),
             bands: self.bands,
         }
     }

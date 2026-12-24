@@ -145,6 +145,8 @@ export {
     IconDownload,
     IconCompare,
     IconFlatten,
+    IconFollowTempo,
+    IconOwnSpeed,
     IconTakes,
     IconMaster,
     IconShare,

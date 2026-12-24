@@ -154,17 +154,16 @@ describe('BlobDesk', () => {
         const { bytes: b, hash } = await blob(64);
         await world.storage.writeBlob(meta.id, hash, b);
         const decoded: string[] = [];
-        const samples = new Float32Array(2);
         const d = new BlobDesk(world.storage, meta.id, true, () => {}, () => {}, async (h, bytes) => {
             decoded.push(`${h} ${bytes.length}`);
-            return bytes[0] === 0xff ? { why: 'no RIFF' } : { line: `sound ${h} frames=2 rate=48000 channels=1 peaks="0"`, sound: { rate: 48000, channels: 1, samples } };
+            return bytes[0] === 0xff ? { why: 'no RIFF' } : { line: `sound ${h} frames=2 rate=48000 channels=1 peaks="0"`, sound: { rate: 48000, channels: 1, frames: 2, body: new Uint8Array(8) } };
         });
         await d.open();
         const context = { patch: '', lacking: [] };
         const sound = (await d.answer(`song sound ${hash}`, context))!;
         expect(decoded).toEqual([`${hash} 64`]);
         expect(sound.text).toBe(`sound ${hash} frames=2 rate=48000 channels=1 peaks="0"\nok`);
-        expect(sound.sound).toEqual({ hash, sound: { rate: 48000, channels: 1, samples } });
+        expect(sound.sound).toEqual({ hash, sound: { rate: 48000, channels: 1, frames: 2, body: new Uint8Array(8) } });
         expect(sound.give).toBeUndefined();
         const odd = new Uint8Array(8).fill(0xff);
         const oddHash = await sha256Hex(odd);

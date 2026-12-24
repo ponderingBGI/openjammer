@@ -1,4 +1,4 @@
-import { useArrangementStore } from '../store/arrangementStore';
+import { loopTempo, useArrangementStore } from '../store/arrangementStore';
 import { useClipboardStore, captureCutBuffer, pasteOffset } from '../store/clipboardStore';
 import { gridTicks, useEditingContextStore } from '../store/editingContextStore';
 import { useTrackLaneViewStore } from '../store/trackLaneViewStore';
@@ -10,7 +10,7 @@ import { sectionSpans } from './sections';
 import { keepHeard, stepTake, takeHeard, takesIn } from './takes';
 import { buildTempoMap, sampleToTick } from './tempoMap';
 import { arrangementLengthTicks, timebase } from './time';
-import type { Arrangement, ArrangementClip, ArrangementTrack } from './types';
+import type { Arrangement, ArrangementClip, ArrangementTrack, AudioSource } from './types';
 import type { Verb } from './verbs';
 
 export function copySelection(cut = false): boolean {
@@ -349,6 +349,36 @@ export function muteSelection(): boolean {
     if (!clips.length) return false;
     useArrangementStore.getState().apply(clips.map((clip) => ({ kind: 'setClipMute' as const, clipId: clip.id, mute: !clip.mute })));
     return true;
+}
+
+/** The sounds the chosen clips play. */
+function chosenSources(): AudioSource[] {
+    const sources = useArrangementStore.getState().arrangement?.sources;
+    const sounds = chosenClips().flatMap(({ sourceId }) => (sources?.[sourceId]?.kind === 'audio' ? [sources[sourceId]] : []));
+    return [...new Set(sounds)];
+}
+
+/** Whether every chosen clip is a sound, and all of them follow the song's tempo already; null where one is not a sound. */
+export function followsTempo(): boolean | null {
+    const sounds = chosenSources();
+    const { sources } = useArrangementStore.getState().arrangement ?? {};
+    if (!sounds.length || chosenClips().some(({ sourceId }) => sources?.[sourceId]?.kind !== 'audio')) return null;
+    return sounds.every((sound) => sound.naturalBpm);
+}
+
+/**
+ * The chosen sounds follow the song's tempo from now on, a loop at once from
+ * its own and any other from the one it is heard at now; or, when all of them
+ * do, each plays at its own speed again.
+ */
+export async function toggleFollowsTempo(): Promise<void> {
+    const off = followsTempo();
+    if (off === null) return;
+    const sounds = chosenSources().filter((sound) => off || !sound.naturalBpm);
+    const found = off ? [] : await Promise.all(sounds.map(loopTempo));
+    const { arrangement, apply } = useArrangementStore.getState();
+    const verbs = sounds.flatMap(({ id }, at) => (arrangement?.sources?.[id] ? [{ kind: 'setSourceBpm' as const, sourceId: id, bpm: off ? undefined : found[at] || arrangement.tempoBpm }] : []));
+    if (verbs.length) apply(verbs);
 }
 
 /** The stretch of time takes are chosen for: the one that is chosen, or where the chosen clips lie. */

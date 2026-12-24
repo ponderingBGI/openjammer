@@ -6,6 +6,7 @@
 
 import type { Arrangement } from './types';
 import { PPQ } from '../core/wire';
+import { framesPerTick } from './loopTempo';
 import { buildTempoMap, tickToSample, tickToSeconds as mapTickToSeconds } from './tempoMap';
 
 /** Resolved timing constants for an arrangement (defaults applied). */
@@ -92,11 +93,13 @@ export function arrangementLengthTicks(arr: Arrangement): number {
  * How far into its source a clip's window moves when the window's start
  * moves `deltaTick` from `fromTick`, in the unit `sourceStart` holds: ticks
  * for MIDI, the sound's own frames for audio (as the conductor and the core
- * read it), through the tempo map between the two places.
+ * read it), through the tempo map between the two places, or by its own beats
+ * where it follows the song's tempo.
  */
 export function sourceDelta(arr: Arrangement, sourceId: string, fromTick: number, deltaTick: number): number {
     const source = arr.sources?.[sourceId];
     if (source?.kind !== 'audio' || deltaTick === 0) return deltaTick;
+    if (source.naturalBpm) return Math.round(deltaTick * framesPerTick(source, arr));
     const map = buildTempoMap(arr);
     const seconds = (tickToSample(map, fromTick + deltaTick) - tickToSample(map, fromTick)) / map.sample_rate;
     return Math.round(seconds * source.sampleRate);

@@ -29,6 +29,7 @@ export interface AudioSource {
     frames: number;
     sampleRate: number;
     channels: number;
+    /** The beats a minute of what is played in it, where they are known. */
     naturalBpm?: number;
     derivedFrom?: SourceAncestry;
     /** On the core: the song's `blob:<hash>:<name>` constant that names the bytes. */

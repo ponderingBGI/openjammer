@@ -57,6 +57,8 @@ import { afterStrip, backstage, isGroupNode, isSoundTrack, TRACK_KIND } from './
 import { groupLines } from './trackGroups';
 import { goesAlong } from '../song/show';
 import { goneTo } from '../song/shiftTime';
+import { LONGEST_LOOP, loopBpm } from '../song/loopTempo';
+import { findSong } from './coreSongs';
 import { isGroup, removeTracks } from '../song/groups';
 import { AUDIO_IN_KIND } from './nodeKeys';
 import { givenToNew, handedOn } from './keyboardInHand';
@@ -165,6 +167,7 @@ export function songFromArrangement(arr: Arrangement, names?: SongNames, header?
                 ['frames', int(source.frames)],
                 ['rate', int(source.sampleRate)],
                 ['channels', int(source.channels)],
+                ['bpm', source.naturalBpm ? formatNumber(source.naturalBpm) : null],
                 ['peaks', source.peaks ? quoteText(source.peaks) : null],
             ]));
             continue;
@@ -339,6 +342,8 @@ export function arrangementFromSong(song: CoreDoc, context: SongContext, keep?: 
         };
         const peaks = text(n, 'peaks');
         if (peaks) source.peaks = peaks;
+        const bpm = num(n, 'bpm', 0);
+        if (bpm > 0) source.naturalBpm = bpm;
         sounds.set(id, source);
     }
     const notes = of('note').map(([id, n]) => ({ id, n, of: text(n, 'of'), at: num(n, 'at', 0), key: num(n, 'key', 60) }));
@@ -1292,6 +1297,12 @@ export async function bringSound(session: CoreSession, what: SoundDrop): Promise
     return soundSource(facts, file, name);
 }
 
+/** The beats a minute of a sound that is a loop, looked for in its name and in what the engine hears in it; 0 for any other. */
+async function soundBpm(session: CoreSession, source: AudioSource): Promise<number> {
+    if (source.frames > LONGEST_LOOP * source.sampleRate) return 0;
+    return loopBpm(source, 0) || loopBpm(source, (await findSong(session, source.assetId, 3000))?.bpm ?? 0);
+}
+
 // ---- following the engine ------------------------------------------------------------
 
 /** A transport's position in beats as the sample the arrangement's own tempo map puts it on. */
@@ -1909,6 +1920,7 @@ export function attachCoreSong(session: CoreSession, passOver?: (line: string, u
         },
         lacks: (feature) => CORE_SONG_LACKS[feature],
         bringSound: (what) => bringSound(session, what),
+        soundBpm: (source) => soundBpm(session, source),
         // The track's own node sounds the key on whatever it plays: the
         // engine never records it, and it is no edit.
         audition: (trackId, pitch, velocity, on) => {

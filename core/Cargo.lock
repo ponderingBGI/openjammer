@@ -1498,6 +1498,7 @@ dependencies = [
  "libm",
  "oj-core",
  "oj-notes",
+ "oj-player",
  "oj-sound",
  "oj-transport",
 ]

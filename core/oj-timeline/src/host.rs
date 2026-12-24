@@ -487,7 +487,9 @@ pub fn kept_of(hash: [u8; 32], file_name: &str, sound: &Sound) -> Kept {
 /// than two channels the first two are played.
 pub fn decode(bytes: &[u8]) -> Result<Sound, String> {
     let sound = oj_sound::decode(bytes, 2)?;
+    let rate = sound.rate as u32;
     Ok(Sound {
+        attacks: oj_player::attacks(rate, sound.channels, &sound.samples),
         channels: sound.channels,
         samples: sound.samples.into(),
         rate: sound.rate as f32,

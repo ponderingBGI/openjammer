@@ -31,6 +31,8 @@ export type Verb =
     | { kind: 'compound'; verbs: Verb[]; shift?: Moved }
     | { kind: 'addSource'; source: Source }
     | { kind: 'removeSource'; sourceId: string }
+    /** A sound made at `bpm` follows the song's tempo in its own key; without one it plays at its own speed. */
+    | { kind: 'setSourceBpm'; sourceId: string; bpm?: number }
     | { kind: 'addTrack'; index: number; track: ArrangementTrack }
     | { kind: 'removeTrack'; trackId: string }
     | { kind: 'moveTrack'; trackId: string; index: number }
@@ -235,6 +237,13 @@ export function applyVerb(arr: Arrangement, verb: Verb): { next: Arrangement; in
             if (Object.keys(sources).length > 0) next.sources = sources;
             else delete next.sources;
             return { next, inverse: { kind: 'addSource', source } };
+        }
+        case 'setSourceBpm': {
+            const source = locateSource(arr, verb.sourceId);
+            if (source.kind !== 'audio') fail('only a sound has a tempo of its own');
+            if (verb.bpm !== undefined && !(verb.bpm >= 10 && verb.bpm <= 999)) fail('a tempo is from 10 to 999');
+            const sources = { ...arr.sources, [verb.sourceId]: withOptional(source, 'naturalBpm', verb.bpm) };
+            return { next: { ...arr, sources }, inverse: { kind: 'setSourceBpm', sourceId: verb.sourceId, bpm: source.naturalBpm } };
         }
         case 'addTrack': {
             if (!verb.track.id) fail('addTrack needs an id');

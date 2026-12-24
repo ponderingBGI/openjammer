@@ -1,0 +1,47 @@
+import { describe, expect, it } from 'vitest';
+import { framesPerTick, loopBpm } from '../loopTempo';
+import { emptySong } from '../emptySong';
+import { sourceDelta } from '../time';
+import type { Arrangement, AudioSource } from '../types';
+
+const sound = (seconds: number, name = 'Loop'): AudioSource => ({ id: 'a', kind: 'audio', name, assetId: 'a', frames: Math.round(seconds * 48_000), sampleRate: 48_000, channels: 1 });
+
+describe('the tempo of a loop', () => {
+    it('is what its length says, where it is whole beats of four at about the tempo found', () => {
+        // Two bars at 96.
+        expect(loopBpm(sound(5), 96.03)).toBe(96);
+        expect(loopBpm(sound(5), 0)).toBe(0);
+    });
+
+    it('is what its name says before what was found', () => {
+        expect(loopBpm(sound(5, 'dusty_96bpm_Am'), 143)).toBe(96);
+        expect(loopBpm(sound(5, 'dusty 96 BPM'), 0)).toBe(96);
+        expect(loopBpm(sound(5, 'take 96'), 0)).toBe(0);
+        // A name that does not fit its length is not believed.
+        expect(loopBpm(sound(5, 'dusty 110bpm'), 96)).toBe(96);
+    });
+
+    it('allows a tail, and nothing else', () => {
+        expect(loopBpm(sound(5.05), 96)).toBe(96);
+        expect(loopBpm(sound(5.5), 96)).toBe(0);
+        expect(loopBpm(sound(4.9), 96)).toBe(0);
+    });
+
+    it('is none for a hit and none for a song', () => {
+        expect(loopBpm(sound(0.4), 120)).toBe(0);
+        expect(loopBpm(sound(180), 120)).toBe(0);
+    });
+});
+
+describe('a sound that follows the tempo', () => {
+    it('goes by in the same ticks at any tempo of the song', () => {
+        const own = sound(5);
+        const follows = { ...own, naturalBpm: 96 };
+        // At 120 a beat of 960 ticks is 24,000 frames; the loop's own is 30,000.
+        expect([120, 90].map((tempoBpm) => Math.round(framesPerTick(own, { tempoBpm }) * 960))).toEqual([24_000, 32_000]);
+        expect([120, 90].map((tempoBpm) => Math.round(framesPerTick(follows, { tempoBpm }) * 960))).toEqual([30_000, 30_000]);
+        const song = (source: AudioSource): Arrangement => ({ ...emptySong(), tempoBpm: 120, sources: { a: source } });
+        expect(sourceDelta(song(own), 'a', 0, 960)).toBe(24_000);
+        expect(sourceDelta(song(follows), 'a', 0, 960)).toBe(30_000);
+    });
+});

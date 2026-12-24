@@ -44,6 +44,7 @@
 
 use crate::song::{Curve, Lane, Note, Song, Target};
 use oj_core::Event;
+use oj_player::{Stretcher, Warp};
 use oj_transport::tempo::Map;
 use oj_transport::Follower;
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -100,6 +101,28 @@ pub struct Sound {
     pub channels: usize,
     /// Frames a second.
     pub rate: f32,
+    /// The frames its strong attacks begin on ([`oj_player::attacks`]): they
+    /// stay whole where it is played at another tempo.
+    pub attacks: Vec<u32>,
+}
+
+/// A sound a track plays, and the same as a clip reads it that follows the
+/// song's tempo.
+#[derive(Debug)]
+struct Held {
+    sound: Sound,
+    song: oj_player::Song,
+}
+
+/// Where a sound that follows the song's tempo is by the song's beats.
+#[derive(Debug, Clone, Copy)]
+struct Course {
+    /// Beats from its origin to the first frame of a stretch.
+    beat: f64,
+    /// Beats a frame.
+    per: f64,
+    /// The beats a minute it was made at.
+    bpm: f64,
 }
 
 /// A stretch of sound to play in this block.
@@ -115,6 +138,8 @@ struct Segment {
     /// The frame of the sound heard at its origin.
     start: f64,
     sound: [u8; 32],
+    /// None for a sound that plays at its own speed.
+    course: Option<Course>,
     /// The clip's gain.
     gain: f32,
     /// The frames of the patch from its origin to where the clip begins and
@@ -164,6 +189,58 @@ impl Segment {
         };
         Some([side(0), side(1)])
     }
+
+    /// Add to both sides what is heard of a sound that follows the song's
+    /// tempo, at the clip's gain and through its fades. What it begins with,
+    /// unless that is the sound's own first frame, and what it would go on
+    /// with; none when nothing of the sound is left.
+    fn follow(
+        &self,
+        course: Course,
+        song: &oj_player::Song,
+        level: &mut Level,
+        with: &mut Stretcher,
+        rate: f64,
+        (left, right): (&mut [f32], &mut [f32]),
+    ) -> Option<(Option<[f32; 2]>, [f32; 2])> {
+        const GO: usize = 128;
+        // Frames of the sound in a beat, and for each frame that is heard.
+        let long = 60.0 * song.rate() / course.bpm;
+        let (goal, moves) = (self.start + course.beat * long, course.per * long);
+        let over = libm::ceil((song.length() as f64 - goal) / moves.max(1e-9)).max(0.0);
+        let frames = left.len().min(over as usize);
+        if frames == 0 {
+            level.warp = None;
+            return None;
+        }
+        let mut warp = level.warp.unwrap_or_else(|| Warp::new(goal));
+        let (mut first, mut last) = ([0.0; 2], [0.0; 2]);
+        let mut sound = [[0.0f32; 2]; GO];
+        for from in (0..frames).step_by(GO) {
+            let sound = &mut sound[..GO.min(frames - from)];
+            warp.read(with, song, (goal + from as f64 * moves, moves), rate, sound);
+            for (k, frame) in sound.iter().enumerate() {
+                level.step(self.gain);
+                let at = from + k;
+                let gain = level.now * self.fade(self.offset + at as f64);
+                last = frame.map(|side| side * gain);
+                if at == 0 {
+                    first = last;
+                }
+                left[at] += last[0];
+                right[at] += last[1];
+            }
+        }
+        level.warp = Some(warp);
+        // Where the sound is over it stays where it was.
+        let mut next = last;
+        if frames as f64 != over {
+            let gain = level.now + (self.gain - level.now).clamp(-GAIN_STEP, GAIN_STEP);
+            let gain = gain * self.fade(self.offset + frames as f64);
+            next = warp.next(with, song, rate).map(|side| side * gain);
+        }
+        Some(((goal >= moves).then_some(first), next))
+    }
 }
 
 /// How long a step in a track's sound takes to die away to a third, in
@@ -188,6 +265,8 @@ pub const GAIN_STEP: f32 = 1.0 / 256.0;
 struct Level {
     clip: u64,
     now: f32,
+    /// Where its sound is, for one that follows the song's tempo.
+    warp: Option<Warp>,
     /// Whether it played in this block: one that did not starts at its
     /// own gain when it plays again.
     heard: bool,
@@ -631,7 +710,10 @@ pub struct Conductor {
     /// for the host to say.
     stopped: bool,
     /// The sounds the host decoded, by the hash of their bytes.
-    sounds: BTreeMap<[u8; 32], Sound>,
+    sounds: BTreeMap<[u8; 32], Held>,
+    /// What sounds that follow the song's tempo are read with: made with the
+    /// first sound there is.
+    stretcher: Option<Box<Stretcher>>,
     /// The marks of tracks that went while they recorded, their passes
     /// ended, for the host to read.
     orphans: Vec<(String, Mark)>,
@@ -859,7 +941,14 @@ impl Conductor {
     /// A sound its song plays, decoded, by the hash of its bytes. Not
     /// called while a block runs.
     pub fn give_sound(&mut self, hash: [u8; 32], sound: Sound) {
-        self.sounds.insert(hash, sound);
+        self.stretcher.get_or_insert_default();
+        let song = oj_player::Song::whole_of(
+            sound.rate as u32,
+            sound.channels,
+            sound.samples.clone(),
+            sound.attacks.clone(),
+        );
+        self.sounds.insert(hash, Held { sound, song });
     }
 
     /// Let go of the sounds its song no longer plays, and give them, so
@@ -871,7 +960,7 @@ impl Conductor {
             .copied()
             .collect();
         gone.iter()
-            .filter_map(|hash| self.sounds.remove(hash))
+            .filter_map(|hash| Some(self.sounds.remove(hash)?.sound))
             .collect()
     }
 
@@ -914,7 +1003,7 @@ impl Conductor {
             steps.push((0, std::mem::take(due)));
         }
         for segment in segments.drain(..) {
-            let Some(sound) = self.sounds.get(&segment.sound) else {
+            let Some(Held { sound, song }) = self.sounds.get(&segment.sound) else {
                 continue;
             };
             let level = match levels.iter().position(|l| l.clip == segment.clip) {
@@ -923,6 +1012,7 @@ impl Conductor {
                     levels.push(Level {
                         clip: segment.clip,
                         now: segment.gain,
+                        warp: None,
                         heard: false,
                     });
                     levels.len() - 1
@@ -933,6 +1023,22 @@ impl Conductor {
             level.heard = true;
             let ratio = sound.rate as f64 / rate.max(1.0) as f64;
             let end = (segment.at as usize + segment.frames as usize).min(block);
+            if let (Some(course), Some(with)) = (segment.course, &mut self.stretcher) {
+                let from = segment.at as usize;
+                let sides = (&mut left[from..end], &mut right[from..end]);
+                let edges = segment.follow(course, song, level, with, rate as f64, sides);
+                let Some((first, next)) = edges else { continue };
+                if let Some(first) = first {
+                    steps.push((segment.at, first.map(|side| -side)));
+                }
+                if end < block {
+                    steps.push((end as u32, next));
+                } else {
+                    *due = [due[0] + next[0], due[1] + next[1]];
+                }
+                continue;
+            }
+            level.warp = None;
             let mut last = None;
             for at in segment.at as usize..end {
                 level.step(segment.gain);
@@ -1505,7 +1611,17 @@ impl Follower for Conductor {
                     if last <= first || player.segments.len() == SEGMENTS {
                         continue;
                     }
+                    let course = (audio.bpm > 0.0).then(|| {
+                        let beat = map.beat_at(first as f64 + between);
+                        let to = map.beat_at(last as f64 + between);
+                        Course {
+                            beat: beat - audio.origin,
+                            per: (to - beat) / (last - first) as f64,
+                            bpm: audio.bpm,
+                        }
+                    });
                     player.segments.push(Segment {
+                        course,
                         at: (at as i64 + first - from) as u32,
                         frames: (last - first) as u32,
                         offset: (first - origin) as f64 + between,

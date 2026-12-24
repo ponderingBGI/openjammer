@@ -76,6 +76,8 @@ export const HINTS = {
     cardRestart: { hint: 'Start it again' },
     clipMute: { hint: 'Mute' },
     clipUnmute: { hint: 'Let it be heard' },
+    clipFollows: { hint: 'Follow the tempo', explain: 'It goes faster or slower with the song and keeps its key.' },
+    clipOwnSpeed: { hint: 'Its own speed' },
     clipTakes: { hint: 'Takes', explain: 'All of them lie open below: swipe over one to hear it there. The keys . and , go from take to take.' },
     takesKeep: { hint: 'Keep what is heard', explain: 'The rest of the takes goes.' },
     splitHere: { hint: 'Split here' },

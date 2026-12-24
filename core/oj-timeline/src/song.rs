@@ -97,6 +97,7 @@ in sound value bytes
 in frames value default=0 min=0 max=1000000000
 in rate value default=48000 min=1 max=1000000
 in channels value default=1 min=1 max=2
+in bpm value default=0 min=0 max=1000
 in peaks value text",
     "kind note
 in of value text
@@ -514,6 +515,9 @@ pub struct Audio {
     pub from: f64,
     /// Where its clip ends, in beats: where its fade out ends.
     pub end: f64,
+    /// The beats a minute the sound was made at, for one that follows the
+    /// song's tempo and keeps its key; 0 for one that plays at its own speed.
+    pub bpm: f64,
     /// The clip's gain: 1 plays the sound as it is.
     pub gain: f32,
     /// How long the clip's fade in lasts from `from`, in beats (0 for
@@ -994,7 +998,10 @@ impl Song {
                     (from, from + number(other, "len", 3840.0))
                 })
                 .collect();
-            if let Some(sound) = sources.get(source).and_then(|n| blob(n, "sound")) {
+            if let Some((n, sound)) =
+                (sources.get(source)).and_then(|n| Some((n, blob(n, "sound")?)))
+            {
+                let bpm = number(n, "bpm", 0.0);
                 // A fade lasts at most as long as its clip.
                 let fade = |port: &str, curve: &str| {
                     let ticks = number(clip, port, 0.0).clamp(0.0, len);
@@ -1010,6 +1017,7 @@ impl Song {
                             start: start.max(0.0),
                             from: at / ppq,
                             end: (at + len) / ppq,
+                            bpm,
                             gain,
                             fade_in: fade("fade_in", "fade_in_curve"),
                             fade_out: fade("fade_out", "fade_out_curve"),

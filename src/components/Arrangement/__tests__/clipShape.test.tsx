@@ -7,6 +7,7 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Arrangement, ArrangementClip, AudioSource, MidiSource } from '../../../song/types';
+import { followsTempo, toggleFollowsTempo } from '../../../song/editingActions';
 import { dropSounds, setSongTransportDriver, songTakesSounds, useArrangementStore, type SongTransportDriver } from '../../../store/arrangementStore';
 import { useHistoryStore } from '../../../store/historyStore';
 import { soundTracks } from '../../../song/beginSong';
@@ -331,6 +332,56 @@ describe('a sound dropped on a track', () => {
         useArrangementStore.setState({ arrangement: null });
         await dropSounds((names) => soundTracks(names, useArrangementStore.getState().mintId), 0, [{ blob: SOUND.blob! }, { blob: SOUND.blob! }]);
         expect(useArrangementStore.getState().arrangement!.tracks.map((track) => [track.name, track.clips.length])).toEqual([['Loop', 1], ['Loop', 1]]);
+    });
+
+    describe('that is a loop', () => {
+        // Two bars at 96 last five seconds.
+        const LOOP: AudioSource = { ...SOUND, id: `src:audio:${'ef'.repeat(32)}`, assetId: 'ef'.repeat(32), name: 'Dusty', frames: 240_000, blob: `blob:${'ef'.repeat(32)}:dusty.wav` };
+        const loops = { ...driver(async (what) => ('blob' in what && what.blob === LOOP.blob ? LOOP : SOUND)), soundBpm: async (source: AudioSource) => (source.id === LOOP.id ? 96 : 0) };
+
+        it('lands on its bars and follows the tempo of the song', async () => {
+            setSongTransportDriver(loops);
+            await dropSounds('track-2', 960, [{ blob: LOOP.blob! }]);
+            const arr = useArrangementStore.getState().arrangement!;
+            expect(arr.tempoBpm).toBe(120);
+            expect(arr.sources?.[LOOP.id]).toEqual({ ...LOOP, naturalBpm: 96 });
+            expect(arr.tracks[1]!.clips[0]).toMatchObject({ startTick: 960, lengthTick: 8 * 960 });
+        });
+
+        it('gives its tempo to a song with nothing in it, and one undo takes both back', async () => {
+            setSongTransportDriver(loops);
+            const empty = { ...ARRANGEMENT, sources: undefined, tracks: ARRANGEMENT.tracks.map((track) => ({ ...track, clips: [] })) };
+            act(() => useArrangementStore.getState().setArrangement(empty, { history: 'keep' }));
+            await dropSounds('track-2', 0, [{ blob: LOOP.blob! }, { blob: SOUND.blob! }]);
+            const arr = () => useArrangementStore.getState().arrangement!;
+            expect(arr().tempoBpm).toBe(96);
+            // The sound after it lasts a second: 1.6 beats at the new tempo.
+            expect(arr().tracks[1]!.clips.map((clip) => [clip.startTick, clip.lengthTick])).toEqual([[0, 7_680], [7_680, 1_536]]);
+            act(() => useArrangementStore.getState().undo());
+            expect(arr().tempoBpm).toBe(120);
+            expect(arr().tracks[1]!.clips).toEqual([]);
+        });
+
+        it('is as it was played when it was played here', async () => {
+            setSongTransportDriver(loops);
+            await dropSounds('track-2', 0, [{ blob: LOOP.blob!, lead: 0 } as never]);
+            expect(useArrangementStore.getState().arrangement!.sources?.[LOOP.id]).toEqual(LOOP);
+        });
+    });
+
+    it('follows the tempo from now on when it is told to, and goes at its own speed again', async () => {
+        setSongTransportDriver(driver(async () => SOUND));
+        const { clipIds } = await dropSounds('track-2', 0, [{ blob: SOUND.blob! }]);
+        const bpm = () => (useArrangementStore.getState().arrangement!.sources?.[SOUND.id] as AudioSource).naturalBpm;
+        useEditingContextStore.getState().setSelection('arrangement', { clipIds });
+        expect(followsTempo()).toBe(false);
+        await toggleFollowsTempo();
+        expect(bpm()).toBe(120);
+        expect(followsTempo()).toBe(true);
+        await toggleFollowsTempo();
+        expect(bpm()).toBeUndefined();
+        act(() => useArrangementStore.getState().undo());
+        expect(bpm()).toBe(120);
     });
 
     it('brings in the ones it can, and says which it could not', async () => {

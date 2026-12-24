@@ -293,7 +293,7 @@ describe.skipIf(skip)('a render in a page', () => {
         const wav = tone();
         const decoded = await decoder.decode(sha(wav), wav);
         expect('why' in decoded ? decoded.why : decoded.line).toMatch(new RegExp(`^sound ${sha(wav)} frames=9600 rate=48000 channels=1 peaks=`));
-        if (!('why' in decoded)) expect(decoded.sound.samples.length).toBe(9600);
+        if (!('why' in decoded)) expect(decoded.sound.frames).toBe(9600);
         expect(await decoder.decode(sha(wav), new Uint8Array([1, 2]))).toHaveProperty('why');
         decoder.close();
     });

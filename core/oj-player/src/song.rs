@@ -34,6 +34,8 @@ pub struct Grid {
 pub struct Song {
     head: Head,
     parts: Vec<Arc<[f32]>>,
+    /// Frames in each part but the last.
+    part: usize,
     frames: usize,
     /// Every part is here, and it was looked at.
     whole: bool,
@@ -50,11 +52,27 @@ impl Song {
             head,
             // Made here, so that a part that comes makes no room.
             parts: Vec::with_capacity(parts + 1),
+            part: PART,
             frames: 0,
             whole: false,
             grid: Grid::default(),
             onsets: Vec::new(),
         }
+    }
+
+    /// A song that is here as a whole, in one part, with the frames its
+    /// attacks begin on.
+    pub fn whole_of(rate: u32, channels: usize, samples: Arc<[f32]>, onsets: Vec<u32>) -> Song {
+        let frames = samples.len() / channels.max(1);
+        let mut song = Song::new(Head {
+            rate,
+            channels,
+            frames: 0,
+        });
+        song.part = frames.max(1);
+        song.add(samples);
+        song.end(Grid::default(), onsets);
+        song
     }
 
     /// The next part: for each frame one sample per channel.
@@ -70,7 +88,8 @@ impl Song {
         self.onsets = onsets;
     }
 
-    pub(crate) fn rate(&self) -> f64 {
+    /// Frames a second.
+    pub fn rate(&self) -> f64 {
         self.head.rate as f64
     }
 
@@ -91,7 +110,7 @@ impl Song {
     }
 
     /// How many frames it has, as far as is known.
-    pub(crate) fn length(&self) -> usize {
+    pub fn length(&self) -> usize {
         match self.whole {
             true => self.frames,
             false => self.frames.max(self.head.frames as usize),
@@ -115,7 +134,7 @@ impl Song {
                     run
                 }
                 _ if at < length => {
-                    let (part, from) = (at as usize / PART, at as usize % PART);
+                    let (part, from) = (at as usize / self.part, at as usize % self.part);
                     self.frames_of(part, from, &mut out[done..])
                 }
                 _ if round && length > 0 => {

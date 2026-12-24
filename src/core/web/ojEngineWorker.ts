@@ -86,7 +86,7 @@ scope.onmessage = async (event) => {
         if (data.type === 'decode') {
             const decoded = engineOf(data.engine).decode(data.hash, data.bytes);
             if ('why' in decoded) scope.postMessage({ type: 'decoded', id: data.id, why: decoded.why } satisfies Decoded);
-            else scope.postMessage({ type: 'decoded', id: data.id, ...decoded } satisfies Decoded, [decoded.sound.samples.buffer]);
+            else scope.postMessage({ type: 'decoded', id: data.id, ...decoded } satisfies Decoded, [decoded.sound.body.buffer]);
         } else if (data.type === 'wave') {
             for (const { news, lines } of engineOf(data.engine).readSong(data.hash, data.bytes)) {
                 const part = 'part' in news ? news.part : null;

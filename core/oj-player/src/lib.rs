@@ -22,10 +22,12 @@ mod read;
 mod reading;
 mod song;
 mod stretch;
+mod warp;
 
-pub use find::{Finder, Found};
+pub use find::{attacks, Finder, Found};
 pub use reading::{find, Reading};
 pub use song::{Grid, Head, Key, Song, PART};
+pub use warp::{Stretcher, Warp};
 
 use deck::{Act, Deck, Turn};
 use oj_core::{Event, Io, Step, EVENTS_PER_BLOCK};

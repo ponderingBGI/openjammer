@@ -33,7 +33,7 @@ export function ClipPicture({ clip, source, width, height, part, range, above, b
 }) {
     const canvasRef = useRef<HTMLCanvasElement>(null);
     // A sound carries its own picture in the song.
-    const peaks = useMemo(() => (source.kind === 'audio' ? clipPeaks(source, clip, 60 / tempoBpm / ppq) : null), [source, clip, ppq, tempoBpm]);
+    const peaks = useMemo(() => (source.kind === 'audio' ? clipPeaks(source, clip, { tempoBpm, ppq }) : null), [source, clip, ppq, tempoBpm]);
     const own = useMemo(() => pitchesOf(source), [source]);
     const pitches = range ?? own;
     const { left, width: wide } = part;

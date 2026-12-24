@@ -649,7 +649,7 @@ describe.skipIf(skip)('the sounds of a project in a page', () => {
         const long = wav([...fmt, ...id('data'), ...u32(0xffffffff), 0, 64, 0, 192]);
         const read = decoder.decode(await sha256Hex(long), long);
         if ('why' in read) throw new Error(read.why);
-        expect(Array.from(read.sound.samples)).toEqual([0.5, -0.5]);
+        expect(Array.from(new Float32Array(read.sound.body.buffer, 0, read.sound.frames))).toEqual([0.5, -0.5]);
         const junk = wav([...id('JUNK'), ...u32(0xfffffff8)]);
         expect(decoder.decode(await sha256Hex(junk), junk)).toHaveProperty('why');
         // The engine still decodes after both.

@@ -5,6 +5,7 @@
  */
 
 import { describe, expect, it } from 'vitest';
+import { applyVerb } from '../../song/verbs';
 import { buildPaperSketchForCore } from '../../song/songs/paperSketch';
 import { normalizeArrangement } from '../../song/normalize';
 import { arrangementLengthTicks } from '../../song/time';
@@ -466,6 +467,16 @@ describe('recorded sound on the core', () => {
         // Moved, only the clip changes; deleted, the clip goes and the sound stays for undo.
         const moved = { ...arr, tracks: arr.tracks.map((t) => ({ ...t, clips: t.clips.map((c) => ({ ...c, startTick: 3840 })) })) };
         expect(songOps(SOUNDED, keepHidden(songFromArrangement(moved, undefined, 'song'), SOUNDED))).toEqual(['set t1.sound.at 3840']);
+    });
+
+    it('keeps the tempo a sound was made at, and takes it away again', () => {
+        const follows = apply(SOUNDED, [`set ${SOURCE}.bpm 96.5`]);
+        const arr = arrangementFromSong(follows, { patch: PATCH });
+        expect(arr.sources![`src:audio:${HEX}`]).toMatchObject({ naturalBpm: 96.5 });
+        const lines = (next: typeof arr) => songOps(follows, keepHidden(songFromArrangement(next, undefined, 'song'), follows));
+        expect(lines(arr)).toEqual([]);
+        const { next } = applyVerb(arr, { kind: 'setSourceBpm', sourceId: `src:audio:${HEX}` });
+        expect(arrangementFromSong(apply(follows, lines(next)), { patch: PATCH })).toEqual(arrangementFromSong(SOUNDED, { patch: PATCH }));
     });
 
     it('keeps the round of a clip that repeats, and takes it away with the repeats', () => {

@@ -2108,6 +2108,7 @@ fn a_change_of_the_mix_while_it_plays_does_not_click() {
             samples: vec![1.0f32; 480_000].into(),
             channels: 1,
             rate: RATE as f32,
+            attacks: Vec::new(),
         },
     );
     player.prime();
@@ -2551,6 +2552,7 @@ fn a_change_of_a_tracks_level_on_a_bus_does_not_click() {
             samples: vec![1.0f32; 480_000].into(),
             channels: 1,
             rate: RATE as f32,
+            attacks: Vec::new(),
         },
     );
     player.prime();
@@ -2823,6 +2825,7 @@ fn a_lane_of_a_group_taken_away_while_it_plays_gives_its_inputs_back() {
         samples: vec![1.0f32; 48_000].into(),
         channels: 1,
         rate: RATE as f32,
+        attacks: Vec::new(),
     };
     player.sandbox.timeline.give_sound(hash, sound);
     player.prime();
