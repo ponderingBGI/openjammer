@@ -5,7 +5,7 @@
  */
 
 import { afterEach, describe, expect, it } from 'vitest';
-import shipped from './fixtures/kinds.json';
+import shipped from './fixtures/kinds';
 import { docFromLines, type Kind, type KindPort } from '../protocol';
 import { coreTrackParams, laneRef, laneRefsToFollow, laneSets, laneTarget, laneTrouble, readPoints, writePoints } from '../coreAutomation';
 import { arrangementFromSong, hiddenNodes, keepHidden, songFromArrangement } from '../coreSong';

@@ -1,7 +1,7 @@
 /** What only passes a signal on: seen through, and closed behind when it goes. */
 
 import { describe, expect, it } from 'vitest';
-import shipped from './fixtures/kinds.json';
+import shipped from './fixtures/kinds';
 import { patchAfter } from '../joins';
 import { handLines } from '../keyboardInHand';
 import { closedLines, effectOf, noteEffectOf, notesInto, notesReach, wiresOut } from '../passes';

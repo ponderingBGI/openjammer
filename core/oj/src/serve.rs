@@ -2716,7 +2716,8 @@ impl Service {
     /// edit; and, when a person lets go of a control (or a change settles),
     /// one `edited <node> <undo op>` line, so that a client can undo the
     /// whole gesture at once. A parameter that is wired keeps its wire: its
-    /// change is not an op, and the wire's value comes back.
+    /// change is not an op, and the wire's value comes back. One that is only
+    /// moved around where it is set takes the change, and is moved from there.
     fn take_edits(&mut self) {
         use crate::plugins::{Edited, Param};
         let now = Instant::now();
@@ -2802,11 +2803,7 @@ impl Service {
                 .specs
                 .get(self.kind_of(&edit.node).unwrap_or_default())
                 .is_some_and(|spec| spec.ins.iter().any(|p| p.name == port));
-            let wired = self
-                .patch
-                .wires
-                .iter()
-                .any(|w| w.to.node == edit.node && w.to.port == port);
+            let wired = self.held_by_wire(&edit.node, &port);
             // A plugin may load a preset and say no more of it than the
             // values that moved.
             let keeps = !wired && self.unkept.changed(&edit.node, now);
@@ -2873,16 +2870,12 @@ impl Service {
         due.sort_by(|a, b| (&a.0, &a.1).cmp(&(&b.0, &b.1)));
         // A wire a client made since the value came keeps its input: the
         // value is not set behind it.
-        let patch = &self.patch;
         due.retain(|(node, param, _)| {
             let port = match param {
                 Param::Port(port) => port.as_str(),
                 Param::Index(_) => "more",
             };
-            !patch
-                .wires
-                .iter()
-                .any(|w| w.to.node == *node && w.to.port == port)
+            !self.held_by_wire(node, port)
         });
         let made: Vec<(String, Param)> =
             due.iter().map(|(n, p, _)| (n.clone(), p.clone())).collect();
@@ -3329,6 +3322,27 @@ impl Service {
         for hash in self.states_made.difference(&used) {
             let _ = std::fs::remove_file(own.join(crate::hash::hex(hash)));
         }
+    }
+
+    /// Whether what is wired into an input says what it is. What only moves
+    /// it around the value it is set to does not (an output that says
+    /// `as=offset`), unless something is wired in there that says where.
+    fn held_by_wire(&self, node: &str, port: &str) -> bool {
+        let into = |node: &str, port: &str| {
+            let mut wires = self.patch.wires.iter();
+            wires
+                .find(|w| w.to.node == node && w.to.port == port)
+                .map(|w| &w.from)
+        };
+        into(node, port).is_some_and(|from| {
+            let kind = self.kind_of(&from.node);
+            let Some(spec) = kind.and_then(|kind| self.specs.get(kind)) else {
+                return true;
+            };
+            let mut own = spec.ins.iter().filter(|p| p.own);
+            !spec.outs.iter().any(|p| p.offset && p.name == from.port)
+                || own.any(|p| into(&from.node, &p.name).is_some())
+        })
     }
 
     /// The constant a node's input has in the patch.

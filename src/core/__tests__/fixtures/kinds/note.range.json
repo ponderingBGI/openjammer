@@ -1,0 +1,49 @@
+{
+  "id": "note.range",
+  "dir": "core/kinds/note.range",
+  "in": [
+    {
+      "name": "notes",
+      "flow": "event",
+      "type": "note"
+    },
+    {
+      "name": "low",
+      "flow": "value",
+      "type": "number",
+      "default": 0,
+      "min": 0,
+      "max": 127,
+      "step": 1
+    },
+    {
+      "name": "high",
+      "flow": "value",
+      "type": "number",
+      "default": 127,
+      "min": 0,
+      "max": 127,
+      "step": 1
+    },
+    {
+      "name": "transpose",
+      "flow": "value",
+      "type": "number",
+      "default": 0,
+      "min": -48,
+      "max": 48,
+      "unit": "semitones",
+      "step": 1
+    }
+  ],
+  "out": [
+    {
+      "name": "notes",
+      "flow": "event",
+      "type": "note",
+      "fail": "zero"
+    }
+  ],
+  "shipped": true,
+  "addon": "patterns"
+}

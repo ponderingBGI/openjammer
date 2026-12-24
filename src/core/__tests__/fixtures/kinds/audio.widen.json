@@ -1,0 +1,32 @@
+{
+  "id": "audio.widen",
+  "dir": "core/kinds/audio.widen",
+  "in": [
+    {
+      "name": "audio",
+      "flow": "stream",
+      "type": "audio",
+      "formats": [
+        "1"
+      ]
+    }
+  ],
+  "out": [
+    {
+      "name": "audio",
+      "flow": "stream",
+      "type": "audio",
+      "formats": [
+        "2"
+      ],
+      "fail": "bypass"
+    }
+  ],
+  "converts": [
+    "audio",
+    "1",
+    "2"
+  ],
+  "shipped": true,
+  "addon": "core"
+}

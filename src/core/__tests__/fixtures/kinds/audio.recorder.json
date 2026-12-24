@@ -1,0 +1,76 @@
+{
+  "id": "audio.recorder",
+  "dir": null,
+  "in": [
+    {
+      "name": "audio",
+      "flow": "stream",
+      "type": "audio",
+      "formats": [
+        "1",
+        "2"
+      ]
+    },
+    {
+      "name": "start",
+      "flow": "event",
+      "type": "trigger"
+    },
+    {
+      "name": "stop",
+      "flow": "event",
+      "type": "trigger"
+    },
+    {
+      "name": "gate",
+      "flow": "value",
+      "type": "number",
+      "default": 0,
+      "min": 0,
+      "max": 1,
+      "choices": [
+        "off",
+        "on"
+      ]
+    },
+    {
+      "name": "seconds",
+      "flow": "value",
+      "type": "number",
+      "default": 0,
+      "min": 0,
+      "max": 600,
+      "unit": "s"
+    }
+  ],
+  "out": [
+    {
+      "name": "take",
+      "flow": "value",
+      "type": "bytes",
+      "default": null,
+      "fail": "hold"
+    },
+    {
+      "name": "recording",
+      "flow": "value",
+      "type": "number",
+      "default": 0,
+      "choices": [
+        "off",
+        "on"
+      ],
+      "fail": "hold"
+    },
+    {
+      "name": "length",
+      "flow": "value",
+      "type": "number",
+      "default": 0,
+      "unit": "s",
+      "fail": "hold"
+    }
+  ],
+  "shipped": true,
+  "addon": "recorder"
+}

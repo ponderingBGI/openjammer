@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { controlFor, deviceOf, keptName, nameMatches, readMessage } from '../devices';
 import { followGamepads, GAME_CONTROLLER, portOf, readPad } from '../gamepads';
 import { takeDials } from '../../core/deviceEdits';
-import kinds from '../../core/__tests__/fixtures/kinds.json';
+import kinds from '../../core/__tests__/fixtures/kinds';
 import { docFromLines, type Kind } from '../../core/protocol';
 
 const pad = (down: Record<number, number> = {}, axes = [0, 0, 0, 0], id = 'Xbox 360 Controller (XInput STANDARD GAMEPAD)', mapping = 'standard') =>

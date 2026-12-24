@@ -1,0 +1,103 @@
+{
+  "id": "picture.sheet",
+  "dir": "core/kinds/picture.sheet",
+  "in": [
+    {
+      "name": "image",
+      "flow": "value",
+      "type": "picture",
+      "default": null,
+      "formats": [
+        "rgba8"
+      ]
+    },
+    {
+      "name": "image2",
+      "flow": "value",
+      "type": "picture",
+      "default": null,
+      "formats": [
+        "rgba8"
+      ]
+    },
+    {
+      "name": "image3",
+      "flow": "value",
+      "type": "picture",
+      "default": null,
+      "formats": [
+        "rgba8"
+      ]
+    },
+    {
+      "name": "image4",
+      "flow": "value",
+      "type": "picture",
+      "default": null,
+      "formats": [
+        "rgba8"
+      ]
+    },
+    {
+      "name": "height",
+      "flow": "value",
+      "type": "number",
+      "default": 512,
+      "min": 1,
+      "max": 1024,
+      "unit": "px",
+      "step": 1
+    },
+    {
+      "name": "gap",
+      "flow": "value",
+      "type": "number",
+      "default": 16,
+      "min": 0,
+      "max": 128,
+      "unit": "px",
+      "step": 1
+    }
+  ],
+  "out": [
+    {
+      "name": "picture",
+      "flow": "value",
+      "type": "picture",
+      "default": null,
+      "formats": [
+        "rgba8"
+      ],
+      "fail": "hold"
+    },
+    {
+      "name": "count",
+      "flow": "value",
+      "type": "number",
+      "default": 0,
+      "fail": "zero"
+    },
+    {
+      "name": "busy",
+      "flow": "value",
+      "type": "number",
+      "default": 0,
+      "min": 0,
+      "max": 1,
+      "fail": "zero"
+    },
+    {
+      "name": "progress",
+      "flow": "value",
+      "type": "number",
+      "default": 0,
+      "min": 0,
+      "max": 1,
+      "fail": "zero"
+    }
+  ],
+  "clock": "job",
+  "memory": 288,
+  "shipped": true,
+  "addon": "pictures"
+}

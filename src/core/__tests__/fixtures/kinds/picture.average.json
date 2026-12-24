@@ -1,0 +1,38 @@
+{
+  "id": "picture.average",
+  "dir": "core/kinds/picture.average",
+  "in": [
+    {
+      "name": "picture",
+      "flow": "value",
+      "type": "picture",
+      "default": null,
+      "formats": [
+        "rgba8"
+      ]
+    }
+  ],
+  "out": [
+    {
+      "name": "colour",
+      "flow": "value",
+      "type": "colour",
+      "default": [
+        0,
+        0,
+        0,
+        1
+      ],
+      "fail": "hold"
+    },
+    {
+      "name": "brightness",
+      "flow": "value",
+      "type": "number",
+      "default": 0,
+      "fail": "hold"
+    }
+  ],
+  "shipped": true,
+  "addon": "pictures"
+}

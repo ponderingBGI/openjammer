@@ -1,0 +1,37 @@
+{
+  "id": "ctl.scale",
+  "dir": "core/kinds/ctl.scale",
+  "in": [
+    {
+      "name": "value",
+      "flow": "value",
+      "type": "number",
+      "default": 0,
+      "min": 0,
+      "max": 1
+    },
+    {
+      "name": "low",
+      "flow": "value",
+      "type": "number",
+      "default": 0
+    },
+    {
+      "name": "high",
+      "flow": "value",
+      "type": "number",
+      "default": 1
+    }
+  ],
+  "out": [
+    {
+      "name": "value",
+      "flow": "value",
+      "type": "number",
+      "default": 0,
+      "fail": "hold"
+    }
+  ],
+  "shipped": true,
+  "addon": "modulation"
+}

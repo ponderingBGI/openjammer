@@ -2,9 +2,9 @@
 
 import { beforeAll, describe, expect, it } from 'vitest';
 import { loadLibrary } from '../../midi/deviceStore';
-import shipped from './fixtures/kinds.json';
+import shipped from './fixtures/kinds';
 import { goesOnAWire } from '../kindActions';
-import { patchAfter } from '../joins';
+import { jointsOf, patchAfter } from '../joins';
 import { copyBehind, firstSets, heardToo, joinLines, playsAtOnce } from '../playsAtOnce';
 import { padHasJob } from '../drumPads';
 import { handLines } from '../keyboardInHand';
@@ -187,6 +187,18 @@ describe('a sequencer', () => {
         expect(add('note.steps', [...START, 'node kit audio.drums'])).toEqual(add('note.steps'));
     });
 
+    it('plays what is heard in the effect or the looper that is chosen, where that is one instrument', () => {
+        const drums = [...START.slice(0, -1), 'node kit audio.drums', 'node room audio.reverb', 'node loop audio.looper', 'node mix audio.mix',
+            'wire kit.audio -> room.audio', 'wire room.audio -> loop.audio', 'wire voice.audio -> mix.a', 'wire loop.audio -> mix.b', 'wire mix.audio -> out.audio'];
+        for (const beside of ['kit', 'room', 'loop']) {
+            const lines = add('note.steps', drums, beside)!;
+            expect(lines.at(-1), beside).toBe('wire steps.notes -> kit.notes');
+            expect(lines[0], beside).toContain('s1=36');
+        }
+        // The speaker hears both: the keyboard's own, as ever.
+        expect(add('note.steps', drums, 'out')).toEqual(add('note.steps'));
+    });
+
     it('has its pattern where it stays loose too', () => {
         expect([...firstSets('note.steps')].map(([port, value]) => `${port}=${value}`).join(' ')).toBe(PATTERN);
         expect(firstSets('note.arp').size).toBe(0);
@@ -250,6 +262,18 @@ describe('a copy', () => {
         const model = (patch: string[]) => ({ kinds: KINDS, patch: docFromLines(patch), layout: docFromLines([]) });
         expect(copyBehind(model(room), new Set(), 'room')).toEqual(['node reverb audio.reverb size=0.9', 'wire room.audio -> reverb.audio', 'wire reverb.audio -> out.audio', 'wire lfo.value -> reverb.mix']);
         expect(copyBehind(model(START), new Set(), 'voice')).toBeNull();
+    });
+
+    it('of an effect is moved by a wave as the original is, and each has movement of its own', () => {
+        const room = [...START.slice(0, 4), 'node room audio.reverb', 'node lfo ctl.lfo', 'node hand ctl.scale', 'node s ctl.sway rest=0.5 depth=0.4', 'wire voice.audio -> room.audio', 'wire lfo.value -> s.by', 'wire hand.value -> s.at', 'wire s.move -> room.mix', 'wire room.audio -> out.audio'];
+        const patch = docFromLines(room);
+        const after = patchAfter(patch, copyBehind({ kinds: KINDS, patch, layout: docFromLines([]) }, new Set(), 'room')!);
+        const joints = [...jointsOf(after)].filter(([id]) => after.nodes.get(id)!.kind === 'ctl.sway');
+        expect(joints.map(([, to]) => to).sort()).toEqual(['reverb.mix', 'room.mix']);
+        for (const [id] of joints) {
+            expect([after.wires.get(`${id}.by`), after.wires.get(`${id}.at`)]).toEqual(['lfo.value', 'hand.value']);
+            expect([...after.nodes.get(id)!.sets]).toEqual([['rest', '0.5'], ['depth', '0.4']]);
+        }
     });
 
     it('of what nobody hears is heard by nobody', () => {

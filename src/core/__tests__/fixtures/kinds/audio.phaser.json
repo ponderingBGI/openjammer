@@ -1,0 +1,61 @@
+{
+  "id": "audio.phaser",
+  "dir": "core/kinds/audio.phaser",
+  "in": [
+    {
+      "name": "audio",
+      "flow": "stream",
+      "type": "audio",
+      "formats": [
+        "1",
+        "2"
+      ]
+    },
+    {
+      "name": "rate",
+      "flow": "value",
+      "type": "number",
+      "default": 0.4,
+      "min": 0.02,
+      "max": 10,
+      "unit": "Hz"
+    },
+    {
+      "name": "depth",
+      "flow": "value",
+      "type": "number",
+      "default": 0.6,
+      "min": 0,
+      "max": 1
+    },
+    {
+      "name": "feedback",
+      "flow": "value",
+      "type": "number",
+      "default": 0.4,
+      "min": 0,
+      "max": 0.9
+    },
+    {
+      "name": "mix",
+      "flow": "value",
+      "type": "number",
+      "default": 0.5,
+      "min": 0,
+      "max": 1
+    }
+  ],
+  "out": [
+    {
+      "name": "audio",
+      "flow": "stream",
+      "type": "audio",
+      "formats": [
+        "2"
+      ],
+      "fail": "bypass"
+    }
+  ],
+  "shipped": true,
+  "addon": "effects"
+}
