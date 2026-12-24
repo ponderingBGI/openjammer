@@ -1,19 +1,25 @@
 /**
  * What is done to a card by its name: "remove the piano", "open drums", "mute
- * mic". Read from the words, and not offered while only the name is typed:
+ * mic", "reverb on drums". Read from the words, and not offered while only the name is typed:
  * that adds one.
  */
 
 import { nodeName } from '../../engine/registry';
 import type { GraphNode, NodeData } from '../../engine/types';
 import { wordsForKind } from '../../core/kindWords';
+import { goesOnAWire } from '../../core/kindActions';
+import { playInstrument } from '../../core/names';
 import { CORE_KIND_KEY } from '../../core/nodeKeys';
+import { recordedOf } from '../../core/recorded';
+import { useCoreRuntime } from '../../core/coreRuntime';
 import { useCanvasNavigationStore } from '../../store/canvasNavigationStore';
 import type { Action } from '../../store/commandRegistry';
 import { useGraphStore } from '../../store/graphStore';
 import { canvasVerbs } from '../Canvas/canvasVerbs';
 import { comeClose } from '../Canvas/cardRoom';
 import { goInside } from '../Canvas/goInside';
+import { joining } from '../Canvas/leanIn';
+import { nameCard } from '../Nodes/naming';
 
 const graph = () => useGraphStore.getState();
 const kindOf = (node: GraphNode) => String((node.data as Record<string, unknown>)[CORE_KIND_KEY]);
@@ -24,8 +30,10 @@ const MUTES: Readonly<Record<string, { is: (data: Record<string, unknown>) => bo
     'audio.out': { is: ({ isMuted }) => isMuted === true, to: (isMuted) => ({ isMuted }) as Partial<NodeData> },
 };
 
-const VERBS: Readonly<Record<'Remove' | 'Open' | 'Mute' | 'Unmute', { said: string; run: (node: GraphNode) => void; can?: (node: GraphNode) => boolean }>> = {
+const VERBS: Readonly<Record<'Remove' | 'Duplicate' | 'Rename' | 'Open' | 'Mute' | 'Unmute', { said: string; run: (node: GraphNode) => void; can?: (node: GraphNode) => boolean }>> = {
     Remove: { said: 'remove|delete|erase|throw away|get rid of', run: ({ id }) => { graph().selectNodes([id]); canvasVerbs.remove(); } },
+    Duplicate: { said: 'duplicate|copy|double', run: ({ id }) => { graph().selectNodes([id]); canvasVerbs.duplicate(); } },
+    Rename: { said: 'rename|name', run: ({ id }) => nameCard(id) },
     Open: { said: 'open|show|go to|look at|find|zoom to|zoom in on', run: (node) => { graph().selectNodes([node.id]); if (!goInside(node)) comeClose(node.id); } },
     Mute: { said: 'mute', run: (node) => graph().updateNodeData(node.id, MUTES[kindOf(node)]!.to(true)), can: (node) => MUTES[kindOf(node)]?.is(node.data as Record<string, unknown>) === false },
     Unmute: { said: 'unmute', run: (node) => graph().updateNodeData(node.id, MUTES[kindOf(node)]!.to(false)), can: (node) => MUTES[kindOf(node)]?.is(node.data as Record<string, unknown>) === true },
@@ -45,19 +53,29 @@ export interface CardSaid {
     whole: boolean;
 }
 
-/** What the words do to a card that is in sight: of two with one name the chosen one, else the last that was added. */
+/** The card that is meant, of those in sight: of two with one name the chosen one, else the last that was added. */
+function cardNamed(name: string, can?: (node: GraphNode) => boolean): { node: GraphNode; worth: number } | undefined {
+    const { getNodesAtLevel, selectedNodeIds } = graph();
+    let best: { node: GraphNode; worth: number } | undefined;
+    for (const node of getNodesAtLevel(useCanvasNavigationStore.getState().currentViewNodeId)) {
+        const fits = can?.(node) === false ? 0 : called(name, node);
+        const worth = fits && fits + (selectedNodeIds.has(node.id) ? 0.5 : 0);
+        if (worth && worth >= (best?.worth ?? 0)) best = { node, worth };
+    }
+    return best;
+}
+const cardCalled = (name: string): GraphNode | undefined => {
+    const best = cardNamed(name);
+    return best && best.worth >= 2 ? best.node : undefined;
+};
+
+/** What the words do to a card that is in sight. */
 export function cardSaid(words: string): CardSaid | undefined {
     const said = words.trim().toLowerCase().replace(/\s+/g, ' ');
     for (const [does, { said: verbs, run, can }] of Object.entries(VERBS)) {
         const name = new RegExp(`^(?:${verbs}) (?:the |my )?(.+)$`).exec(said)?.[1];
         if (!name) continue;
-        const { getNodesAtLevel, selectedNodeIds } = graph();
-        let best: { node: GraphNode; worth: number } | undefined;
-        for (const node of getNodesAtLevel(useCanvasNavigationStore.getState().currentViewNodeId)) {
-            const fits = can?.(node) === false ? 0 : called(name, node);
-            const worth = fits && fits + (selectedNodeIds.has(node.id) ? 0.5 : 0);
-            if (worth && worth >= (best?.worth ?? 0)) best = { node, worth };
-        }
+        const best = cardNamed(name, can);
         if (!best) continue;
         const { node, worth } = best;
         return {
@@ -65,5 +83,52 @@ export function cardSaid(words: string): CardSaid | undefined {
             action: { id: `card.${does.toLowerCase()}`, title: `${does} ${nodeName(node)}`, group: 'Canvas', ...(worth >= 2 && { aka: [said] }), targets: ['global'], surfaces: ['palette'], run: () => run(graph().nodes.get(node.id) ?? node) },
         };
     }
+    return undefined;
+}
+
+const THE = '(?:(?:the|a|an|some|my) )?';
+const PUT = new RegExp(`^(?:(?:put|add) )?${THE}(.+?) (?:on|onto|to|after|behind) ${THE}(.+)$`);
+const REPLACE = new RegExp(`^(?:replace|swap|change|turn) ${THE}(.+?) (?:with|for|to|into) ${THE}(.+)$`);
+const JOIN = new RegExp(`^(?:connect|plug|wire|patch|send|route) ${THE}(.+?) (?:to|into|through|with) ${THE}(.+)$`);
+
+/**
+ * What the words do with a card and another thing: "put reverb on the drums",
+ * "replace synth with piano", "connect synth to looper". Only whole names are
+ * meant. `adding` finds what a name adds.
+ */
+export function pairSaid(words: string, adding: (name: string) => Action | undefined): Action | undefined {
+    const said = words.trim().toLowerCase().replace(/\s+/g, ' ');
+    const command = (id: string, title: string, run: Action['run']): Action => ({ id: `card.${id}`, title, group: 'Canvas', aka: [said], targets: ['global'], surfaces: ['palette'], run });
+    const kinds = useCoreRuntime.getState().binding?.session.kinds;
+    const plain = (action: Action) => action.title.replace(/^Add /, '');
+
+    const [, one, other] = JOIN.exec(said) ?? [];
+    const [from, to] = [one && cardCalled(one), other && cardCalled(other)];
+    if (from && to && from !== to) {
+        const pairs = joining(from, to, [...graph().connections.values()], true);
+        if (pairs.length) return command('connect', `Connect ${nodeName(from)} to ${nodeName(to)}`, () => {
+            graph().beginGesture();
+            try {
+                for (const [output, input] of pairs) graph().addConnection(from.id, output, to.id, input);
+            } finally {
+                graph().endGesture();
+            }
+        });
+    }
+
+    const [, old, fresh] = REPLACE.exec(said) ?? [];
+    const card = old && cardCalled(old);
+    const instead = card && fresh ? adding(fresh) : undefined;
+    if (card && instead?.kind && instead.plays && instead.kind !== kindOf(card) && kinds?.get(kindOf(card))?.in.some(({ name }) => name === 'notes')) {
+        const { kind } = instead;
+        return command('replace', `Replace ${nodeName(card)} with ${plain(instead)}`, () => void playInstrument(card.id, recordedOf(kind) ?? { kind, name: plain(instead), sets: {} }));
+    }
+
+    const [, what, where] = PUT.exec(said) ?? [];
+    const under = where && cardCalled(where);
+    const effect = under && what ? adding(what) : undefined;
+    const spec = effect?.kind && kinds?.get(effect.kind);
+    // It goes behind the card that is chosen, as when it is added by hand.
+    if (under && effect && spec && goesOnAWire(spec)) return command('put', `${plain(effect)} on ${nodeName(under)}`, (ctx) => effect.run({ targetKinds: [], ...ctx, selectedIds: [under.id], node: under }));
     return undefined;
 }

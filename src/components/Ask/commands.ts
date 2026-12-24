@@ -9,7 +9,7 @@ import { PASTE } from '../Canvas/canvasVerbs';
 import { queryActions, type Action, type ActionCtx } from '../../store/commandRegistry';
 import { usePaletteLearningStore } from '../../store/paletteLearningStore';
 import { score } from '../../store/paletteScore';
-import { cardSaid } from './cardCommands';
+import { cardSaid, pairSaid } from './cardCommands';
 import { timeSaid } from './songCommands';
 
 /** How many are shown at once. */
@@ -132,7 +132,10 @@ function commandsFor(query: string, ctx: ActionCtx): Fitting[] {
         .filter((one) => shown.has(one))
         .map(({ action, named }) => ({ action, named }));
     const card = cardSaid(said);
-    if (!card) return fitting;
+    if (!card) {
+        const pair = fitting.length ? undefined : pairSaid(plain(said), (name) => queryActions(ctx, { surface: 'palette' }).find((action) => action.kind && !action.away && !action.disabledReason && whole(name, action)));
+        return pair ? [{ action: pair, named: true }] : fitting;
+    }
     // The whole name of a card is meant before how another command begins, and a command's own name before that.
     const first = card.whole && !fitting.some(({ action }) => whole(said, action));
     const one = { action: card.action, named: true };
