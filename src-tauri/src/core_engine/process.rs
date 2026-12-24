@@ -129,7 +129,6 @@ impl Engine {
             patch: absolute(&spec.patch)?,
             ..spec.clone()
         };
-        #[cfg(target_os = "linux")]
         let went_on = WentOn::default();
         #[cfg(target_os = "linux")]
         if let Some((keeper, door)) = super::keeper::Keeper::come_back(spec, &went_on) {
