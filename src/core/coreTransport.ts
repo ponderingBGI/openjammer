@@ -347,9 +347,14 @@ export function setCoreTempo(binding: CoreGraphBinding | null, bpm: number): Pro
     if (!binding || !node || !Number.isFinite(bpm)) return Promise.resolve(false);
     // A machine leads: its tempo is set on it, and this one would only change unheard.
     if (leader(useCoreClock.getState().machines)) return Promise.resolve(false);
-    // The patch has it already, and those it plays in time with do not.
-    if (useCoreLink.getState().others > 0 && Number(binding.session.patch.nodes.get(node)?.sets.get('bpm') ?? 120) === bpm) {
+    const { arrangement, setTempo } = useArrangementStore.getState();
+    // The patch has it already, and those it plays in time with do not. A song that changes its tempo keeps its own, and they are asked.
+    if (useCoreLink.getState().others > 0 && (arrangement?.tempos || Number(binding.session.patch.nodes.get(node)?.sets.get('bpm') ?? 120) === bpm)) {
         return binding.session.transport(`tempo ${formatNumber(bpm)}`, node).then((answer) => answer.ok);
+    }
+    if (arrangement?.tempos) {
+        setTempo(bpm);
+        return Promise.resolve(true);
     }
     return binding.setInput(node, 'bpm', formatNumber(bpm), 'Set tempo');
 }

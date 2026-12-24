@@ -15,7 +15,7 @@ function pitchesOf(source: Source): PitchRange {
 }
 
 /** What a clip holds, its notes or its wave: in its lane, and in the hand that moves it. */
-export function ClipPicture({ clip, source, width, height, part, range, above, below, named, timebase: { ppq, tempoBpm }, name }: {
+export function ClipPicture({ clip, source, width, height, part, range, above, below, named, timebase: { ppq, tempoBpm, tempos }, name }: {
     clip: ArrangementClip;
     source: Source;
     width: number;
@@ -34,7 +34,7 @@ export function ClipPicture({ clip, source, width, height, part, range, above, b
 }) {
     const canvasRef = useRef<HTMLCanvasElement>(null);
     // A sound carries its own picture in the song.
-    const peaks = useMemo(() => (source.kind === 'audio' ? clipPeaks(source, clip, { tempoBpm, ppq }) : null), [source, clip, ppq, tempoBpm]);
+    const peaks = useMemo(() => (source.kind === 'audio' ? clipPeaks(source, clip, { tempoBpm, tempos, ppq }) : null), [source, clip, ppq, tempoBpm, tempos]);
     const { gain, envelope, lengthTick } = clip;
     const loud = useMemo(() => (envelope ? (at: number) => (gain ?? 1) * swellAt(envelope, at * lengthTick) : gain), [gain, envelope, lengthTick]);
     const own = useMemo(() => pitchesOf(source), [source]);

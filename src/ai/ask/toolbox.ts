@@ -50,6 +50,7 @@ export const ASK_TOOLS: readonly AskTool[] = [
             'clear <track> [<first bar> <last bar>]',
             'del <track>',
             'tempo <bpm>',
+            'tempo <bar.beat>=<bpm> <bar.beat>=<bpm> ...   (a song that changes its tempo: straight from one to the next, and it holds the last. A song of 32 bars that slows down over its last two: tempo 1=120 31=120 33=80. Two at one place are a jump: tempo 1=90 9=90 9=140, and with `steps` at the end all of them are. The line takes the place of the old one; `tempo 100` alone makes the whole song faster or slower with its changes, and `tempo 1=100` is one tempo again. Never stretch notes to slow a song down)',
             'meter 3/4',
             'loop <first bar> <last bar>   (or: loop off)',
             'section <first bar> <last bar> <Name>   (names a part of the song: section 9 16 Chorus. Give a whole song its sections, for they can jump between them live; or: section <Name> off)',

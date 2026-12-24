@@ -173,3 +173,26 @@ describe('asked for as an operation', () => {
         expect(moveTime(song(), BAR, 3 * BAR, BAR).verbs).toEqual([]);
     });
 });
+
+describe('a part carried elsewhere in a song that changes its tempo', () => {
+    // Slows down over the chorus, and the verse is faster.
+    const slows = (): Arrangement => ({ ...song(), tempoBpm: 120, tempos: [{ tick: 0, bpm: 120 }, { tick: BAR, bpm: 140 }, { tick: 3 * BAR, bpm: 120, glide: true }, { tick: 4 * BAR, bpm: 60 }] });
+    const tempos = (arr: Arrangement) => arr.tempos?.map(({ tick, bpm, glide }) => [Math.round((tick / BAR) * 100) / 100, Math.round(bpm), ...(glide ? ['glides'] : [])]);
+
+    it('takes its tempo along, and an undo brings each back', () => {
+        const { next, inverse } = carry(slows(), 1, 3, 4);
+        expect(tempos(next)).toEqual([[0, 120], [1, 120, 'glides'], [2, 60], [2, 140], [4, 60]]);
+        expect(applyVerb(next, inverse).next).toEqual(slows());
+        expect(tempos(carry(slows(), 1, 3, 0).next)).toEqual([[0, 140], [2, 120], [3, 120, 'glides'], [4, 60]]);
+    });
+
+    it('cuts a glide it ends in where that had come to', () => {
+        const long: Arrangement = { ...song(), tempoBpm: 120, tempos: [{ tick: 0, bpm: 120, glide: true }, { tick: 4 * BAR, bpm: 60 }] };
+        const { next } = carry(long, 1, 2, 0);
+        expect(tempos(next)).toEqual([[0, 105, 'glides'], [1, 90], [1, 120, 'glides'], [2, 105], [2, 90, 'glides'], [4, 60]]);
+    });
+
+    it('is there twice at its own tempo', () => {
+        expect(tempos(carry(slows(), 3, 4, 1, true).next)).toEqual([[0, 120], [1, 120, 'glides'], [2, 60], [2, 140], [4, 120, 'glides'], [5, 60]]);
+    });
+});
