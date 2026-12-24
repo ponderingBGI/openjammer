@@ -94,4 +94,39 @@ describe('stepping back', () => {
         expect([inView(card), inView(made)]).toEqual([true, true]);
         vi.useRealTimers();
     });
+
+    it('goes on to what was made when a card is opened on the way there', () => {
+        vi.useFakeTimers({ toFake: ['requestAnimationFrame', 'cancelAnimationFrame', 'performance'] });
+        vi.stubGlobal('matchMedia', () => ({ matches: false }));
+        const card = put(100, 60);
+        const made = { x: 1500, y: 100, width: 900, height: 300 };
+        stepBackFor(made);
+        vi.advanceTimersByTime(100);
+        expect(inView(made)).toBe(false);
+        // Taller than the screen, so opening it moves the canvas too.
+        const opened = document.body.appendChild(Object.assign(document.createElement('div'), { innerHTML: '<div></div>' }));
+        opened.dataset.canvasNodeRoot = 'a';
+        opened.firstElementChild!.getBoundingClientRect = () => {
+            const { pan, zoom, canvasRect } = canvas();
+            return { left: canvasRect.left + pan.x + card.x * zoom, top: canvasRect.top + pan.y + card.y * zoom, width: card.width * zoom, height: 1200 * zoom } as DOMRect;
+        };
+        makeRoomFor('a');
+        vi.advanceTimersByTime(5000);
+        expect([inView(card), inView(made)]).toEqual([true, true]);
+        opened.remove();
+        vi.useRealTimers();
+    });
+
+    it('stops where a hand takes the canvas on the way there', () => {
+        vi.useFakeTimers({ toFake: ['requestAnimationFrame', 'cancelAnimationFrame', 'performance'] });
+        vi.stubGlobal('matchMedia', () => ({ matches: false }));
+        put(100, 60);
+        stepBackFor({ x: 200, y: 700, width: 1500, height: 500 });
+        vi.advanceTimersByTime(100);
+        const pan = { x: 5, y: 5 };
+        useCanvasStore.setState({ pan });
+        vi.advanceTimersByTime(5000);
+        expect(canvas().pan).toBe(pan);
+        vi.useRealTimers();
+    });
 });

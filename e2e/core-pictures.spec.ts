@@ -128,6 +128,8 @@ test('a sound put into the size of a circle makes it pulse, and notes put into i
 
     // The cable by hand: from the synth's sound into the circle's size.
     await openCard(page, 'dot');
+    // Whole in the window, though a card was opened while the view made room for it: out of sight it would not be drawn.
+    await expect(page.locator('[data-picture-out="screen"]')).toBeInViewport({ ratio: 0.99 });
     const at = async (node: string, port: string) => {
         const box = (await page.locator(`[data-node-id="${node}"][data-port-id="${port}"]`).boundingBox())!;
         return [box.x + box.width / 2, box.y + box.height / 2] as const;
