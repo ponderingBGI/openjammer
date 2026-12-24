@@ -17,6 +17,10 @@ use crate::{Io, Step};
 
 /// How much is held, in seconds.
 pub const SECONDS: f32 = 60.0;
+/// The most speakers of a patch that are held: a minute of one takes about
+/// 23 MB at 48 kHz, and a song may have a speaker for each of a hundred
+/// tracks, which is more than the memory of a page can be.
+pub const SPEAKERS: usize = 8;
 /// The channels held: a sound of one channel is on both, as a speaker plays it.
 pub const SIDES: usize = 2;
 /// How many frames one point of the drawing stands for.
