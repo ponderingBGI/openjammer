@@ -449,6 +449,13 @@ describe.skipIf(!OJ)('the agent\'s tools on a served patch', () => {
         await binding.idle();
     }, 30_000);
 
+    it('says nothing is unheard that a tuner listens to, and what the tuner reads', async () => {
+        const tuned = await edit('node guitar audio.sine freq=110', 'node tuner audio.tuner', 'wire guitar.audio -> tuner.audio');
+        expect(tuned).toMatchObject({ ok: true, text: 'Done.' });
+        expect((await edit('node loose audio.sine')).text).toContain('Not heard, since it reaches no audio.out: loose');
+        expect((await tool('look', { what: 'node', of: 'tuner' })).text).toMatch(/^tuner makes no sound, it reads key \S+, cents \S+\./);
+    });
+
     it('wires what a new track of any name gives, in the order it was asked', async () => {
         const start = ['node kit audio.drums', 'node box audio.out', 'node light colour.hsv', 'wire kit.audio -> box.audio', 'track kick_line -> kit', 'notes kick_line 1 kick'];
         const both = await edit(...start, 'wire kick_line.notes -> light.hue', 'automate light.hue 1=0 2=1');

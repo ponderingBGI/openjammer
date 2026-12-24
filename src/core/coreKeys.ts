@@ -11,9 +11,14 @@
  *   row, so while a node is played they play, `4` and `8` (between them) do
  *   nothing, `1` is mode 1 again, and `Shift` with a number changes the mode
  *   at once.
+ * - **None on.** A letter that is a note, and does nothing else on the page,
+ *   is counted (`missed`): the numbers on the cards answer it with a nudge.
  * - **Which keys.** Found by where they lie (`event.code`), as a tracker does:
  *   `Z S X D C ...` from C3 and `Q 2 W 3 E ...` an octave up; `-` and `=` move
  *   the octave. Only those keys are taken; everything else keeps its meaning.
+ *   `L` is not one of them: it loops the song, and its C#4 is on `2`.
+ * - **Shift.** With Shift a letter is never a note, but its shortcut
+ *   (`keymap/arbiter.ts`); {@link keysNow} says so where a shortcut is shown.
  * - **Rows.** A `keys.in` with rows chosen on its card, or with a row output
  *   wired (`row1` to `row3`), is played as the old app's keyboard: `Q` to `P`
  *   row 1 from C5, `A` to `L` row 2 from C4, `Z` to `/` row 3 from C3, a
@@ -41,9 +46,9 @@ import { holdOf, keyOfHold, keysOfHolds, nextHolds, nodeOfMode } from './keysMod
 export const PLAYABLE_KINDS: ReadonlySet<string> = new Set(['keys.in', 'midi.in']);
 
 /** The lower row from C3 (48), by physical key. */
-const LOWER: readonly string[] = [
+const LOWER: readonly (string | null)[] = [
     'KeyZ', 'KeyS', 'KeyX', 'KeyD', 'KeyC', 'KeyV', 'KeyG', 'KeyB', 'KeyH', 'KeyN', 'KeyJ', 'KeyM',
-    'Comma', 'KeyL', 'Period', 'Semicolon', 'Slash',
+    'Comma', null, 'Period', 'Semicolon', 'Slash',
 ];
 /** The upper row from C4 (60), by physical key. `-` and `=` are the octave, so F#5 has no key. */
 const UPPER: readonly string[] = [
@@ -80,6 +85,24 @@ export function rowKeyForCode(code: string): { row: number; key: number } | unde
     return undefined;
 }
 
+/** What a physical key plays on the keyboard that is on, at octave shift 0: `row` 0 is a piano. Nothing with none on, and on a row that is not chosen. */
+function playedBy(code: string): { row: number; key: number } | undefined {
+    const node = modeNode();
+    if (!node) return undefined;
+    const rows = useCoreKeys.getState().rows.get(node);
+    if (rows) {
+        const on = rowKeyForCode(code);
+        return on && rows.includes(String(on.row)) ? on : undefined;
+    }
+    const key = keyForCode(code);
+    return key === undefined ? undefined : { row: 0, key };
+}
+
+/** A shortcut as it is pressed now: a letter that is a note on the keyboard that is on needs Shift. */
+export function keysNow(keys: string): string {
+    return /^[A-Z]$/.test(keys) && ROW_CODES.flat().some((code) => capOf(code) === keys && playedBy(code)) ? `Shift+${keys}` : keys;
+}
+
 /** The letter a physical key shows, for the hint on a piano key. */
 export function labelForKey(key: number, octave: number): string | undefined {
     const at = key - 12 * octave;
@@ -102,9 +125,11 @@ interface CoreKeysState {
     rows: ReadonlyMap<string, string>;
     /** The node whose sustain pedal this page holds down (Space, or the face's Space key), or `null`. */
     pedal: string | null;
+    /** How often a letter was pressed that would be a note, had a keyboard been on. */
+    missed: number;
 }
 
-const NOTHING: CoreKeysState = { played: null, octave: 0, down: {}, holds: {}, modes: new Map(), rows: new Map(), pedal: null };
+const NOTHING: CoreKeysState = { played: null, octave: 0, down: {}, holds: {}, modes: new Map(), rows: new Map(), pedal: null, missed: 0 };
 
 export const useCoreKeys = create<CoreKeysState>(() => NOTHING);
 
@@ -248,6 +273,13 @@ function typing(event: KeyboardEvent): boolean {
     return Boolean(element.closest('input:not([type="checkbox"], [type="range"]), textarea, select, [contenteditable=""], [contenteditable="true"], [role="dialog"], [role="combobox"], [role="listbox"]:not(.sound-shelf__list), [role="menu"]:not(.tool-ring)'));
 }
 
+/** Count a letter no keyboard was on for, once the page is done with it: one that was a shortcut is not missed. */
+function missedNote(event: KeyboardEvent): void {
+    const { modes, missed } = useCoreKeys.getState();
+    if (event.defaultPrevented || modes.size === 0 || modeNode()) return;
+    useCoreKeys.setState({ missed: missed + 1 });
+}
+
 /** Enter and Esc answer a dropped file that has the focus (`AddonAsks`), and Space a button on it; the letters still play. */
 function answersAsk(event: KeyboardEvent): boolean {
     if (!(event.target instanceof Element) || !event.target.closest('.addon-ask')) return false;
@@ -301,7 +333,10 @@ export function installCoreKeys(
             return;
         }
         const node = modeNode();
-        if (!node) return;
+        if (!node) {
+            if (!event.repeat && !event.shiftKey && !number && keyForCode(event.code) !== undefined) setTimeout(() => missedNote(event));
+            return;
+        }
         const rows = useCoreKeys.getState().rows.get(node) ?? '';
         const asRows = rows !== '';
         // The rows have a pedal on the card; else Space is the transport's.
@@ -325,10 +360,8 @@ export function installCoreKeys(
             event.stopImmediatePropagation();
             return;
         }
-        const tracked = keyForCode(event.code);
-        const played = asRows ? rowKeyForCode(event.code) : tracked === undefined ? undefined : { row: 0, key: tracked };
-        // A row that is not chosen is not taken: its letters are shortcuts still.
-        if (played === undefined || event.shiftKey || (asRows && !rows.includes(String(played.row)))) return;
+        const played = playedBy(event.code);
+        if (!played || event.shiftKey) return;
         // Taken from everything else on the page: a played Z is not a shortcut.
         event.preventDefault();
         event.stopImmediatePropagation();

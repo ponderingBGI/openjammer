@@ -6,7 +6,7 @@
  * (the sample, dropped or chosen, and a missing one supplied), `audio.in`
  * (what the engine hears), `audio.recorder` (record, and the takes kept),
  * `text.lyrics` (the words, with the line that is sung), `video.in` and `video.out` (the live picture, and where from or as what),
- * and `audio.looper` (`drawn/LoopRing.tsx`). A plugin kind has none: its editor,
+ * and `audio.looper` (`drawn/LoopTape.tsx`). A plugin kind has none: its editor,
  * learn, its other parameters and a restart are part of its face
  * (`CorePluginFace.tsx`) and its header.
  *
@@ -56,7 +56,7 @@ import { PictureOutPanel } from './CorePicture';
 import { LyricsPanel } from './CoreLyrics';
 import { TunerPanel } from './CoreTuner';
 import { DrumKit } from './drawn/DrumKit';
-import { LoopRing } from './drawn/LoopRing';
+import { LoopTape } from './drawn/LoopTape';
 import { StepGrid } from './drawn/StepGrid';
 import { SoundPicture } from './drawn/SoundPicture';
 import { VideoInPanel, VideoOutPanel } from './CoreVideo';
@@ -176,6 +176,25 @@ function RowChoice({ node, rows }: { node: string; rows: string }) {
     })}</>;
 }
 
+/** The number that switches a keyboard on, nudged by each letter played while none is on. */
+function useNudge() {
+    const button = useRef<HTMLButtonElement>(null);
+    const missed = useCoreKeys((state) => state.missed);
+    const seen = useRef(missed);
+    useEffect(() => {
+        // A card that comes later has missed nothing, and another patch counts from 0 again.
+        const more = missed > seen.current;
+        seen.current = missed;
+        if (!more) return;
+        const still = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+        button.current?.animate?.(
+            still ? [{ opacity: 1 }, { opacity: 0.4, offset: 0.3 }, { opacity: 1 }] : [{ scale: 1 }, { scale: 1.3, offset: 0.3 }, { scale: 1 }],
+            { duration: 260, easing: 'ease-out' },
+        );
+    }, [missed]);
+    return button;
+}
+
 /**
  * `keys.in` and `midi.in`: a piano, or the device it hears as it is. Where a
  * device takes the keyboard's seat its card grows into the device: the keys
@@ -189,6 +208,7 @@ export function PlayPanel({ node, kind, socket }: { node: GraphNode; kind: strin
     const number = useCoreKeys((state) => state.modes.get(node.id));
     const rows = useCoreKeys((state) => state.rows.get(node.id)) ?? '';
     const device = useDeviceFace(node);
+    const nudged = useNudge();
     const keyboard = kind === 'keys.in';
     // A page has to ask for the devices once; where that was allowed, or on the desktop, there is nothing to press.
     const ask = (access === 'unasked' || access === 'refused') && <Button variant="secondary" onClick={() => void openWebMidi()} {...HINTS.allowMidi}>MIDI</Button>;
@@ -198,6 +218,7 @@ export function PlayPanel({ node, kind, socket }: { node: GraphNode; kind: strin
     return <div className="core-play" data-core-live-panel={kind} onMouseDown={(event) => event.stopPropagation()}>
         {keyboard && <div className="core-play__bar">
             <Button
+                ref={nudged}
                 variant={live ? 'primary' : 'secondary'}
                 aria-pressed={live}
                 aria-label={`Play ${node.id} with the keys of the computer`}
@@ -564,7 +585,7 @@ export function CoreLivePanel({ kind, node, plugin = false, socket, sockets }: {
         case 'audio.recorder':
             return <RecorderPanel node={node} />;
         case 'audio.looper':
-            return <LoopRing node={node} />;
+            return <LoopTape node={node} />;
         case 'picture.out':
             return <PictureOutPanel node={node} />;
         case 'text.lyrics':

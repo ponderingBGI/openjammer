@@ -240,10 +240,12 @@ describe.skipIf(SKIP)('the graph store on a served patch', () => {
         expect(patch().nodes.get('osc2')).toMatchObject({ kind: 'audio.saw' });
         expect(patch().wires.get('lp2.audio')).toBe('osc2.audio');
         expect(patch().wires.get('lp2.cutoff')).toBe('sweep.value');
-        // A step from where the original is drawn, written down as a place.
-        const at = store().nodes.get('lp')!.position;
-        expect(layout().nodes.get('lp2')!.sets.get('x')).toBe(String(Math.round(at.x + 24)));
-        expect(store().nodes.get('lp2')!.position).toEqual({ x: Math.round(at.x + 24), y: Math.round(at.y + 24) });
+        // Clear of the originals, as far from each other as they are, written down as a place.
+        const place = (id: string) => store().nodes.get(id)!.position;
+        expect(layout().nodes.get('lp2')!.sets.get('x')).toBe(String(place('lp2').x));
+        expect(place('lp2').x - place('osc2').x).toBeCloseTo(place('lp').x - place('osc').x, 0);
+        expect(place('lp2').y - place('osc2').y).toBeCloseTo(place('lp').y - place('osc').y, 0);
+        expect(Math.min(place('lp2').y, place('osc2').y)).toBeGreaterThan(Math.max(place('lp').y, place('osc').y) + 40);
         expect([...store().selectedNodeIds].sort()).toEqual(['lp2', 'osc2']);
         expect(useHistoryStore.getState().entries.length).toBe(entries + 1);
 

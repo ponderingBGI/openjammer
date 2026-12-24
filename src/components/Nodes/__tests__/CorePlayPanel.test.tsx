@@ -18,6 +18,30 @@ describe('the Play panel', () => {
         useAudioStore.getState().setCurrentMode(1);
     });
 
+    it('nudges the number that switches it on for a letter no keyboard was on for', () => {
+        const nudged: Element[] = [];
+        const had = Element.prototype.animate;
+        Element.prototype.animate = function (this: Element) {
+            nudged.push(this);
+            return {} as Animation;
+        };
+        useCoreKeys.setState({ missed: 3 });
+        try {
+            const { getByRole } = render(<PlayPanel node={node('a', 'keys.in')} kind="keys.in" />);
+            expect(nudged).toEqual([]);
+            act(() => useCoreKeys.setState({ missed: 4 }));
+            expect(nudged).toEqual([getByRole('button', { name: /Play a/ })]);
+            // Another patch counts from the start.
+            act(() => useCoreKeys.setState({ missed: 0 }));
+            expect(nudged).toHaveLength(1);
+            act(() => useCoreKeys.setState({ missed: 1 }));
+            expect(nudged).toHaveLength(2);
+        } finally {
+            Element.prototype.animate = had;
+            useCoreKeys.setState({ missed: 0 });
+        }
+    });
+
     it('shows the letters on the keyboard they play, and on no other', () => {
         const a = node('a', 'keys.in');
         const b = node('b', 'keys.in');

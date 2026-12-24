@@ -268,7 +268,7 @@ the lane of the microphone, an `audio.in`.
 - **The ruler.** Press to put the playhead there, drag along to scrub, drag up or down to zoom
   round the pointer, double-click for the whole song and again for where you were. The strip on
   its top edge is the loop: drag across it to loop a stretch, press the loop to turn it off or
-  on, drag its ends. `L` loops what is chosen, or the whole song, and again turns it off and on. Sections have a row above the bars once the song has one.
+  on, drag its ends. `L` loops what is chosen, or the whole song, and again turns it off and on, and so does the loop beside Play, which is there once a song has a clip. Sections have a row above the bars once the song has one.
 - **The corner** left of the ruler has the export once there are clips. What the
   hand would do differently now stands there too, only while it is so: a tool other than the
   hand, ripple, snapping turned off, a chosen grid. Press it and it is as before
