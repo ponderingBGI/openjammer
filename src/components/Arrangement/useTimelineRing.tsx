@@ -19,18 +19,19 @@ import { openAsk } from '../Ask/openAsk';
 import { noteTools } from '../PianoRoll/noteTools';
 import { ToolRing, type OpenRing, type RingTool } from '../Ring/ToolRing';
 import { clipTools } from './clipTools';
+import { stretchTools } from './stretchTools';
 import { laneTools, lineTools } from './laneTools';
 
 type By = OpenRing['by'];
 
-/** What a thing on the timeline is, and which one: a note, a clip, the line of a dial, or a track by its lane. */
-function named(thing: HTMLElement): { kind: 'noteIds' | 'clipIds' | 'trackIds' | 'line'; id: string } {
-    const { noteId, clipId, trackId, laneId } = thing.dataset;
-    return laneId ? { kind: 'line', id: laneId } : noteId ? { kind: 'noteIds', id: noteId } : clipId ? { kind: 'clipIds', id: clipId } : { kind: 'trackIds', id: trackId! };
+/** What a thing on the timeline is, and which one: a note, a clip, the line of a dial, a marked stretch of time, or a track by its lane. */
+function named(thing: HTMLElement): { kind: 'noteIds' | 'clipIds' | 'trackIds' | 'line' | 'marked'; id: string } {
+    const { noteId, clipId, trackId, laneId, marked } = thing.dataset;
+    return marked ? { kind: 'marked', id: marked } : laneId ? { kind: 'line', id: laneId } : noteId ? { kind: 'noteIds', id: noteId } : clipId ? { kind: 'clipIds', id: clipId } : { kind: 'trackIds', id: trackId! };
 }
 
-/** The clip, the note, the line or, on its head, the lane a press is on. Over a clip of sound lie its fades, which are its own too. */
-function thingUnder(target: EventTarget | null): HTMLElement | null {
+/** The clip, the note, the line, the marked stretch or, on its head, the lane a press is on. Over a clip of sound lie its fades, which are its own too. */
+function thingUnder({ target, clientX }: MouseEvent): HTMLElement | null {
     if (!(target instanceof Element)) return null;
     const note = target.closest<HTMLElement>('[data-note-id]');
     if (note) return note;
@@ -38,6 +39,9 @@ function thingUnder(target: EventTarget | null): HTMLElement | null {
     if (line) return line.closest('[data-track-id]')?.querySelector<HTMLElement>('[data-lane-id]') ?? null;
     const head = target.closest('.arrangement-track__header:not(.is-blank)');
     if (head) return head.closest<HTMLElement>('[data-track-id]');
+    const marked = target.closest('.arrangement-lane')?.querySelector<HTMLElement>('.arrangement-marked');
+    const box = marked?.getBoundingClientRect();
+    if (marked && box && clientX >= box.left && clientX <= box.right) return marked;
     const clip = target.closest('.arrangement-clip, .arrangement-clip-shape');
     return (clip?.matches('.arrangement-clip-shape') ? clip.previousElementSibling : clip)?.closest<HTMLElement>('[data-clip-id]') ?? null;
 }
@@ -55,6 +59,13 @@ function ticksAt(thing: HTMLElement, clientX: number): number[] {
 }
 
 const chosenIds = () => useEditingContextStore.getState().viewports.arrangement.selection;
+
+/** What of `kind` is chosen, or for a line there: it is shown, there is nothing to choose. */
+function chosenOf(kind: ReturnType<typeof named>['kind']): (string | null)[] {
+    if (kind === 'line') return Object.values(useTrackLaneViewStore.getState().automationLaneByTrack);
+    const { timeRange, ...ids } = chosenIds();
+    return kind === 'marked' ? (timeRange ? [`${timeRange.fromTick}-${timeRange.toTick}`] : []) : ids[kind];
+}
 
 /** The view goes with the hand until the button comes up. */
 function holdView(view: HTMLElement, from: Position): void {
@@ -87,13 +98,13 @@ export function useTimelineRing(scrollRef: RefObject<HTMLElement | null>): { rin
     /** What the hand points at is chosen, unless it is among what is. */
     const open = useCallback((thing: HTMLElement, at: Position, by: By) => {
         const { kind, id } = named(thing);
-        // A line is there while it is shown; there is nothing to choose.
-        const chosen = () => (kind === 'line' ? Object.values(useTrackLaneViewStore.getState().automationLaneByTrack) : chosenIds()[kind]);
-        if (kind !== 'line' && !chosen().includes(id)) useEditingContextStore.getState().setSelection('arrangement', { [kind]: [id] });
+        const chosen = () => chosenOf(kind);
+        if (kind !== 'line' && kind !== 'marked' && !chosen().includes(id)) useEditingContextStore.getState().setSelection('arrangement', { [kind]: [id] });
         useEditingContextStore.setState({ followPlayhead: false });
         const ticks = () => (by === 'key' ? [editPoint()] : ticksAt(thing, at.x));
-        const own = kind === 'noteIds' ? noteTools(ticks()) : kind === 'clipIds' ? clipTools(ticks()) : kind === 'line' ? lineTools(id) : laneTools();
+        const own = kind === 'noteIds' ? noteTools(ticks()) : kind === 'clipIds' ? clipTools(ticks()) : kind === 'line' ? lineTools(id) : kind === 'marked' ? stretchTools() : laneTools();
         if (!own.length) return;
+        const song = useArrangementStore.getState().arrangement;
         // Up asks, as on a card.
         const tools: RingTool[] = [{ id: 'ask', way: 0, icon: <IconAsk />, hint: { ...HINTS.cardAsk, keys: keysOf('commandBar.toggle') }, run: () => openAsk({ over: at }) }, ...own];
         setRing({
@@ -113,7 +124,8 @@ export function useTimelineRing(scrollRef: RefObject<HTMLElement | null>): { rin
                     const stops = [
                         // Zoomed, or what it is about not chosen any more: it was for another view.
                         useEditingContextStore.subscribe((now) => (now.viewports.arrangement.pxPerTick !== pxPerTick || !chosen().includes(id)) && moved(null)),
-                        useArrangementStore.subscribe((now, was) => now.arrangement !== was.arrangement && moved(null)),
+                        // A tool that shows what it would do puts the song back as it was.
+                        useArrangementStore.subscribe(({ arrangement: now, isGestureOpen }) => !isGestureOpen() && (now?.tracks !== song?.tracks || now?.locations !== song?.locations) && moved(null)),
                     ];
                     return () => {
                         view?.removeEventListener('scroll', onScroll);
@@ -133,9 +145,9 @@ export function useTimelineRing(scrollRef: RefObject<HTMLElement | null>): { rin
             actionId: 'arrangement.tools',
             inherit: true,
             run: () => {
-                const { noteIds, clipIds, trackIds } = chosenIds();
+                const { noteIds, clipIds, trackIds, timeRange } = chosenIds();
                 const [kind, last] = noteIds.length ? ['note', noteIds.at(-1)] : clipIds.length ? ['clip', clipIds.at(-1)] : ['track', trackIds.at(-1)];
-                const thing = document.querySelector<HTMLElement>(`${kind === 'track' ? '.arrangement-track' : ''}[data-${kind}-id="${CSS.escape(last ?? '')}"]`);
+                const thing = document.querySelector<HTMLElement>(timeRange ? '.arrangement-marked' : `${kind === 'track' ? '.arrangement-track' : ''}[data-${kind}-id="${CSS.escape(last ?? '')}"]`);
                 if (!thing) return true;
                 const { left, top, width, height } = (thing.querySelector('.arrangement-track__header') ?? thing).getBoundingClientRect();
                 open(thing, { x: left + width / 2, y: top + height / 2 }, 'key');
@@ -150,7 +162,7 @@ export function useTimelineRing(scrollRef: RefObject<HTMLElement | null>): { rin
             if (event.button !== 2 || (event.target as Element).closest('input, select')) return;
             event.preventDefault();
             const at = { x: event.clientX, y: event.clientY };
-            const thing = thingUnder(event.target);
+            const thing = thingUnder(event);
             if (thing) open(thing, at, 'hold');
             else if (scrollRef.current?.contains(event.target as Node)) pan(at);
         },
@@ -158,7 +170,7 @@ export function useTimelineRing(scrollRef: RefObject<HTMLElement | null>): { rin
         onContextMenu: (event) => {
             if ((event.target as Element).closest('input, select')) return;
             event.preventDefault();
-            const thing = (event.nativeEvent as PointerEvent).pointerType === 'touch' && thingUnder(event.target);
+            const thing = (event.nativeEvent as PointerEvent).pointerType === 'touch' && thingUnder(event);
             if (thing) open(thing, { x: event.clientX, y: event.clientY }, 'press');
         },
     };
