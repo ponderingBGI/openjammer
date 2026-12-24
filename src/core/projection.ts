@@ -625,8 +625,9 @@ export function settle(model: CoreModel, auto: Map<string, Position>, hidden: Re
         if (known !== undefined) return known;
         if (seen.has(id)) return 0;
         seen.add(id);
-        const feeds = Object.values(driven.get(id) ?? {}).map((from) => splitRef(from)[0]).filter((from) => unplaced.has(from));
-        const d = feeds.length ? 1 + Math.max(...feeds.map((from) => deep(from, seen))) : 0;
+        // What is not shown, such as the level of a track, takes no column: what feeds it does.
+        const feeds = Object.values(driven.get(id) ?? {}).map((from) => splitRef(from)[0]).filter((from) => unplaced.has(from) || hidden.has(from));
+        const d = Math.max(-1, ...feeds.map((from) => deep(from, seen))) + (hidden.has(id) ? 0 : 1);
         depth.set(id, d);
         return d;
     };

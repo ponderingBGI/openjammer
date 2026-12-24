@@ -452,6 +452,21 @@ impl Unkept {
         }
     }
 
+    /// A node's plugin cannot be asked now, and nothing waits for it: what
+    /// changed in it is kept once it can be.
+    pub fn later(&mut self, node: &str) {
+        if let Some(n) = self.nodes.get_mut(node) {
+            n.now = false;
+        }
+    }
+
+    /// The state that a node's last pick left could not be kept.
+    pub fn still_owes(&mut self, node: &str) {
+        if let Some(n) = self.nodes.get_mut(node) {
+            n.owes = true;
+        }
+    }
+
     /// The node whose instance was asked, and what it had been given then.
     pub fn node_of(&self, instance: u32) -> Option<(String, Given)> {
         self.nodes.iter().find_map(|(node, n)| match n.asked {
@@ -605,6 +620,28 @@ mod tests {
         unkept.answered("synth");
         unkept.perhaps("synth", at(310));
         assert_eq!(unkept.due(at(311)), ["synth"]);
+    }
+
+    #[test]
+    fn what_cannot_be_kept_yet_is_not_forgotten_and_not_waited_for() {
+        let mut unkept = Unkept::default();
+        let start = Instant::now();
+        let at = |ms: u64| start + Duration::from_millis(ms);
+        unkept.opened("synth", 3);
+        unkept.changed("synth", at(0));
+        unkept.picked("synth", || None);
+        assert!(unkept.told("synth", None).is_some());
+        // The patch is in the middle of an edit as the service ends.
+        unkept.all();
+        unkept.later("synth");
+        assert!(unkept.waiting().is_empty());
+        assert_eq!(unkept.due(at(1000)), ["synth"]);
+        // It could not be written: it is a pick when it is tried again.
+        unkept.asked("synth", 3, Given::default());
+        assert!(unkept.answered("synth"));
+        assert!(!unkept.is_pick("synth"));
+        unkept.still_owes("synth");
+        assert!(unkept.is_pick("synth"));
     }
 
     #[test]
