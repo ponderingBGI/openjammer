@@ -247,7 +247,7 @@ fn compare(path: &Path) -> bool {
     assert_eq!(page.say(&format!("load\n{text}")), "ok", "{name}");
     // The page gives the bytes the patch names, as it fetched them.
     let mut store = oj::blobs::Store::beside(path);
-    for hash in oj::blobs::named(&loaded.patch).keys() {
+    for hash in oj::blobs::named_within(&loaded.patch, &loaded.library.specs()).keys() {
         let hex = oj::hash::hex(hash);
         assert!(page.say("missing").contains(&hex), "{name}");
         let bytes = store.get(hash).unwrap();

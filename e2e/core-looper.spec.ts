@@ -4,8 +4,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Page } from '@playwright/test';
 import { expect, test } from './helpers/coreTest';
+import { keyboardOn } from './helpers/keyboardOn';
 import { openCard } from './helpers/openCard';
-import { loudness, showCanvas } from './journeys/coreSupport';
+import { clipCount, isRolling, loudness, showArrangement, showCanvas } from './journeys/coreSupport';
 import { OJ, skipWithoutOj } from '../src/core/__tests__/ojBinary';
 
 /**
@@ -249,4 +250,31 @@ test.describe('on the computer’s own engine', () => {
         await state(page, '3');
         expect((await files(page)).sort()).toEqual(named);
     });
+});
+
+test('what is played into the looper is heard from it alone: Play does not take it into the song too', async ({ page }) => {
+    await withLooper(page);
+    expect(await edit(page, 'unwire loop.audio', 'wire synth.audio -> loop.audio')).toBe(true);
+    await keyboardOn(page);
+    const press = page.locator('[data-looper-press]');
+    const strike = async () => { await page.keyboard.down('z'); await page.waitForTimeout(150); await page.keyboard.up('z'); };
+    await press.click();
+    await state(page, '2');
+    await strike();
+    await press.click();
+    await state(page, '3');
+    await showArrangement(page);
+    const ink = page.getByTestId('ink');
+    await expect(ink).toBeVisible();
+    await expect(ink).toHaveClass(/is-looped/);
+    await page.keyboard.press('Space');
+    await expect.poll(() => isRolling(page)).toBe(true);
+    await expect(ink).toBeVisible();
+    expect(await clipCount(page)).toBe(0);
+    await page.keyboard.press('Space');
+    await expect.poll(() => isRolling(page)).toBe(false);
+    // Wanted in the song all the same, it is a press away.
+    await page.keyboard.press('Enter');
+    await expect.poll(() => clipCount(page)).toBe(1);
+    await expect(ink).toHaveCount(0);
 });

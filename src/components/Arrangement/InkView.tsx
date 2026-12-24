@@ -103,7 +103,7 @@ export function InkView({ phrase, on, track, pxPerTick, ticksPerBar, laneHeight,
     const what = phrase.take ? 'what was heard' : phrase.notes.length === 1 ? 'the note you played' : `the ${phrase.notes.length} notes you played`;
 
     return (
-        <div ref={boxRef} className={`arrangement-ink${inside && !phrase.take ? ' is-inside' : ''}${phrase.keeping ? ' is-keeping' : ''}`} style={{ left: from * pxPerTick, top: y, width: (to - from) * pxPerTick, height }} data-testid="ink" onPointerDown={(event) => event.stopPropagation()} onClick={(event) => { if (inside && (event.target as Element).closest('.arrangement-ink__notes')) void keepPhrase(phrase, on); }} onDoubleClick={(event) => event.stopPropagation()}>
+        <div ref={boxRef} className={`arrangement-ink${inside && !phrase.take ? ' is-inside' : ''}${phrase.keeping ? ' is-keeping' : ''}${phrase.looped ? ' is-looped' : ''}`} style={{ left: from * pxPerTick, top: y, width: (to - from) * pxPerTick, height }} data-testid="ink" onPointerDown={(event) => event.stopPropagation()} onClick={(event) => { if (inside && (event.target as Element).closest('.arrangement-ink__notes')) void keepPhrase(phrase, on); }} onDoubleClick={(event) => event.stopPropagation()}>
             <Hint {...HINTS.keepInk}>
                 <button type="button" className="arrangement-ink__keep" aria-label={`Keep ${what}`} onClick={() => void keepPhrase(phrase, on)} />
             </Hint>

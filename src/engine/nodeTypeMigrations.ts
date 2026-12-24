@@ -6,22 +6,20 @@
  * aliases of the generic `instrument` node: the same sampler
  * underneath, the same internal structure, the same rules for
  * its ports and notes, the same faceplate. They
- * differed only by a `defaultData.offsets` integer and by which keyword
- * `resolveVoiceFamily` happened to hit on the TYPE STRING — both of which the
- * generic node already expresses better through `data.instrumentId`
- * (`defaultInstrument.familyForNode` keys on `instrumentId` and ignores the type
- * whenever one is present). Covenant #7/#8: the aliases are gone; nothing is
+ * differed only by a `defaultData.offsets` integer and by the voice their TYPE
+ * STRING named, both of which the generic node already expresses better through
+ * `data.offsets` and `data.instrumentId`. Covenant #7/#8: the aliases are gone; nothing is
  * left behind but this migration.
  *
  * A saved session must never go silent, so every seam that reads a persisted
  * document rewrites those types to `instrument` on the way in and seeds the
- * catalogue id that reproduces the SAME voice family:
+ * catalogue id of the instrument the type was named after:
  *
- *   piano         -> gm-acoustic-grand-piano  (family `piano`)
- *   cello         -> gm-cello                 (family `strings`)
- *   electricCello -> gm-cello                 (family `strings`)
- *   violin        -> gm-violin                (family `strings`)
- *   saxophone     -> gm-alto-sax              (family `reed`)
+ *   piano         -> gm-acoustic-grand-piano
+ *   cello         -> gm-cello
+ *   electricCello -> gm-cello
+ *   violin        -> gm-violin
+ *   saxophone     -> gm-alto-sax
  *
  * This map lives HERE, once, and there is no second copy to drift. Every caller of
  * `migrateLegacyInstrumentNode` is a door old documents come in by: the importer
@@ -30,12 +28,10 @@
  */
 
 /**
- * Legacy fixed-voice node type -> the catalogue `instrumentId` that reproduces
- * its timbre on the generic `instrument` node.
+ * Legacy fixed-voice node type -> the catalogue `instrumentId` of what it was.
  *
- * The ids are the ones in `audio/instrumentCatalog.ts`; each was chosen so
- * `resolveVoiceFamily` lands on the family the old TYPE STRING used
- * to resolve to, so a migrated node sounds like it always did.
+ * The ids are the ones in `audio/instrumentCatalog.ts`; what plays each is in
+ * `core/recorded.ts`.
  */
 export const LEGACY_INSTRUMENT_ALIASES: Readonly<Record<string, string>> = {
     piano: 'gm-acoustic-grand-piano',

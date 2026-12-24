@@ -16,12 +16,12 @@
 //! the plugin at the start of the block it came in, not on its frame: JUCE's
 //! hosting gives a host no frame for one.
 
-use std::ffi::{c_char, c_float, c_int, CStr, CString};
+use std::ffi::{c_char, c_float, c_int, c_void, CStr, CString};
 use std::path::Path;
 use std::ptr;
 use std::sync::Arc;
 
-use super::{EditorBackend, HostedBackend, HostedEvent, MainSide, ParamGesture};
+use super::{EditorBackend, HostedBackend, HostedEvent, MainSide, ParamGesture, Place};
 use crate::descriptor::{
     juce_features, juce_uid, HostedAudioPort, HostedParam, PluginDescriptor, PluginFormat,
     PortCounts,
@@ -32,6 +32,11 @@ use crate::error::HostError;
 
 #[repr(C)]
 struct OjPlugin {
+    _opaque: [u8; 0],
+}
+
+#[repr(C)]
+struct OjWindow {
     _opaque: [u8; 0],
 }
 
@@ -131,10 +136,21 @@ extern "C" {
     fn ojhost_editor_open(
         plugin: *mut OjPlugin,
         title: *const c_char,
+        at: *const Place,
         err: *mut *const c_char,
     ) -> i32;
+    fn ojhost_editor_place(plugin: *mut OjPlugin, out: *mut Place) -> i32;
     fn ojhost_editor_close(plugin: *mut OjPlugin);
     fn ojhost_editor_was_closed(plugin: *mut OjPlugin) -> i32;
+    fn ojhost_window_make(title: *const c_char, err: *mut *const c_char) -> *mut OjWindow;
+    fn ojhost_window_parent(window: *mut OjWindow) -> *mut c_void;
+    fn ojhost_window_scale(window: *mut OjWindow) -> f64;
+    fn ojhost_window_fit(window: *mut OjWindow, width: u32, height: u32, resizable: i32);
+    fn ojhost_window_show(window: *mut OjWindow, at: *const Place);
+    fn ojhost_window_size(window: *mut OjWindow, width: *mut u32, height: *mut u32);
+    fn ojhost_window_place(window: *mut OjWindow, out: *mut Place) -> i32;
+    fn ojhost_window_closed(window: *mut OjWindow) -> i32;
+    fn ojhost_window_free(window: *mut OjWindow);
     fn ojhost_idle() -> i32;
     fn ojhost_unload(plugin: *mut OjPlugin);
 
@@ -389,31 +405,117 @@ unsafe impl Send for JuceEditor {}
 
 impl JuceEditor {
     fn show(&mut self, title: &str) -> Result<(), String> {
-        editor_open(self.plugin, title)
+        editor_open(self.plugin, title, None)
     }
 }
 
-fn editor_open(plugin: *mut OjPlugin, title: &str) -> Result<(), String> {
+/// A place as C takes one: NULL for none.
+fn at_ptr(at: &Option<Place>) -> *const Place {
+    at.as_ref().map_or(ptr::null(), ptr::from_ref)
+}
+
+fn editor_open(plugin: *mut OjPlugin, title: &str, at: Option<Place>) -> Result<(), String> {
     let title = CString::new(title.replace('\0', " ")).unwrap_or_default();
     let mut err: *const c_char = ptr::null();
-    // SAFETY: a live plugin, a valid title and an error slot.
-    match unsafe { ojhost_editor_open(plugin, title.as_ptr(), &mut err) } {
-        0 => Err({
-            // SAFETY: `err` is NULL or the C++ side's string for this thread.
-            let why = unsafe { text(err) };
-            if why.is_empty() {
-                "the plugin's editor would not open".into()
-            } else {
-                why
-            }
-        }),
+    // SAFETY: a live plugin, a valid title, a place or NULL and an error slot.
+    match unsafe { ojhost_editor_open(plugin, title.as_ptr(), at_ptr(&at), &mut err) } {
+        // SAFETY: `err` is as the call above left it.
+        0 => Err(unsafe { not_opened(err) }),
         _ => Ok(()),
     }
 }
 
+/// Why an editor did not open.
+///
+/// # Safety
+/// `err` is NULL or the C++ side's string for this thread.
+unsafe fn not_opened(err: *const c_char) -> String {
+    // SAFETY: as the caller promises.
+    let why = unsafe { text(err) };
+    match why.is_empty() {
+        true => "the plugin's editor would not open".into(),
+        false => why,
+    }
+}
+
+/// The window a plugin's editor is in, for a backend whose plugins draw in
+/// one they are given: a CLAP's. The same as this backend's own editors have.
+/// Made, used and dropped on the main thread.
+pub(super) struct Window(*mut OjWindow);
+
+impl Window {
+    /// Make one, not shown yet.
+    pub(super) fn make(title: &str) -> Result<Window, String> {
+        let title = CString::new(title.replace('\0', " ")).unwrap_or_default();
+        let mut err: *const c_char = ptr::null();
+        // SAFETY: a valid title and an error slot.
+        let window = unsafe { ojhost_window_make(title.as_ptr(), &mut err) };
+        match window.is_null() {
+            // SAFETY: `err` is as the call above left it.
+            true => Err(unsafe { not_opened(err) }),
+            false => Ok(Window(window)),
+        }
+    }
+
+    /// The native window to draw in, asked for once it has its size.
+    pub(super) fn parent(&self) -> *mut c_void {
+        // SAFETY: a live window, here and below.
+        unsafe { ojhost_window_parent(self.0) }
+    }
+
+    /// Pixels to a point.
+    pub(super) fn scale(&self) -> f64 {
+        unsafe { ojhost_window_scale(self.0) }
+    }
+
+    /// Give it the editor's size in pixels, and whether a person may change it.
+    pub(super) fn fit(&self, (width, height): (u32, u32), resizable: bool) {
+        unsafe { ojhost_window_fit(self.0, width, height, resizable as i32) }
+    }
+
+    /// Show it, where it was when that is known, and bring it forward.
+    pub(super) fn show(&self, at: Option<Place>) {
+        unsafe { ojhost_window_show(self.0, at_ptr(&at)) }
+    }
+
+    /// The size there is for the editor, in pixels.
+    pub(super) fn size(&self) -> (u32, u32) {
+        let mut size = (0, 0);
+        unsafe { ojhost_window_size(self.0, &mut size.0, &mut size.1) };
+        size
+    }
+
+    pub(super) fn place(&self) -> Option<Place> {
+        placed(|out| unsafe { ojhost_window_place(self.0, out) })
+    }
+
+    /// Whether the person closed it, which hides it.
+    pub(super) fn closed(&self) -> bool {
+        unsafe { ojhost_window_closed(self.0) != 0 }
+    }
+}
+
+impl Drop for Window {
+    fn drop(&mut self) {
+        // SAFETY: a live window, let go of once.
+        unsafe { ojhost_window_free(self.0) }
+    }
+}
+
+/// What C answers about a window's place.
+fn placed(ask: impl FnOnce(*mut Place) -> i32) -> Option<Place> {
+    let mut place = Place {
+        x: 0,
+        y: 0,
+        width: 0,
+        height: 0,
+    };
+    (ask(&mut place) != 0).then_some(place)
+}
+
 impl EditorBackend for JuceEditor {
     fn focus(&mut self) {
-        let _ = editor_open(self.plugin, "");
+        let _ = editor_open(self.plugin, "", None);
     }
 
     fn close(&mut self) {
@@ -454,8 +556,13 @@ impl Loaded {
 }
 
 impl MainSide for Arc<Loaded> {
-    fn editor_open(&self, title: &str) -> Result<(), String> {
-        editor_open(self.0, title)
+    fn editor_open(&self, title: &str, at: Option<Place>) -> Result<(), String> {
+        editor_open(self.0, title, at)
+    }
+
+    fn editor_place(&self) -> Option<Place> {
+        // SAFETY: a live plugin and a place to write.
+        placed(|out| unsafe { ojhost_editor_place(self.0, out) })
     }
 
     fn editor_close(&self) {

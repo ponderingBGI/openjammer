@@ -1,0 +1,11 @@
+# A warm polyphonic synth, in a room.
+node player audio.synth wave=2 unison=3 detune=11 spread=0.75 sub=0.35 cutoff=1050 resonance=0.14 follow=0.45 drive=0.35 sweep=2.8 filter_decay=1.1 filter_sustain=0.36 decay=2.2 sustain=0.72 level=0.16
+node late   ctl.add b=0.002
+node tail   ctl.multiply b=0.35
+node space  audio.reverb size=0.55 damping=0.6
+node loud   audio.gain glide=0.02
+
+wire late.value   -> player.attack
+wire tail.value   -> player.release
+wire player.audio -> space.audio
+wire space.audio  -> loud.audio

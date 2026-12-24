@@ -7,7 +7,7 @@
 node transport ctl.transport autoplay=0 bpm=92
 
 node keys  keys.in
-node piano audio.voice  family=2 release=0.3
+node piano instrument.electric-piano level=1.6
 node room  audio.reverb size=0.6 mix=0.2
 node loop  audio.looper
 wire keys.notes   -> piano.notes
@@ -17,7 +17,7 @@ wire piano.audio  -> room.audio
 wire room.audio   -> loop.audio
 
 node beat note.steps beats=0.5 s1=36 s2=42 s3=37 s4=42 s5=42 s6=36 s7=37 s8=42 velocity=0.6
-node kit  audio.drums level=0.8
+node kit  instrument.drums level=1.8
 wire beat.notes -> kit.notes
 
 node both audio.mix

@@ -33,6 +33,9 @@ export interface BlobContext {
     lacking: readonly string[];
 }
 
+/** The sounds that ship with Openjammer, as the desk asks after them (`shippedSounds.ts`). */
+type Shipped = { has(hash: string): boolean; kept(hash: string): Promise<Uint8Array | null> };
+
 /** An answer: its text (last line `ok` or `refused`), bytes for the engine, and lines for every client. */
 export interface BlobAnswer {
     text: string;
@@ -120,6 +123,8 @@ export class BlobDesk {
     private readonly caughtUp: () => void;
     /** Decodes a sound of the song off the audio thread; without one the engine reads the bytes itself. */
     private readonly decode: SoundDecoder | null;
+    /** The sounds that came with the page, which no project holds. */
+    private readonly shipped: Shipped | null;
 
     constructor(
         storage: ProjectStorage | null,
@@ -128,6 +133,7 @@ export class BlobDesk {
         failed: (why: string) => void = () => {},
         caughtUp: () => void = () => {},
         decode: SoundDecoder | null = null,
+        shipped: Shipped | null = null,
     ) {
         this.storage = storage;
         this.id = id;
@@ -135,6 +141,7 @@ export class BlobDesk {
         this.failed = failed;
         this.caughtUp = caughtUp;
         this.decode = decode;
+        this.shipped = shipped;
     }
 
     /** Whether a blob or the library's list failed to be written and was not written since. */
@@ -306,7 +313,7 @@ export class BlobDesk {
         const all = new Set<string>([...named.keys(), ...this.stored.keys(), ...this.held.keys()]);
         const lines = [...all].sort().map((hash) => {
             const size = this.stored.get(hash) ?? this.held.get(hash)?.length ?? 0;
-            const where = this.has(hash) ? 'here' : 'missing';
+            const where = this.has(hash) ? 'here' : this.shipped?.has(hash) ? 'shipped' : 'missing';
             const of = named.get(hash);
             const name = of ? ([...of.names][0] ?? '') : '';
             const readers = of?.readers.length ? of.readers.join(',') : '-';
@@ -375,7 +382,8 @@ export class BlobDesk {
     private async fetch(hash: string, context: BlobContext): Promise<BlobAnswer> {
         if (!isBlobHash(hash)) return refuse(`'${hash}' is not a hash: 64 small hex digits`);
         if (!namedBlobs(context.patch).has(hash)) return refuse(`the patch names no blob ${hash}`);
-        const bytes = await this.bytes(hash);
+        // A shipped sound still on its way is not waited for: the client's next requests, its edits too, wait behind this answer.
+        const bytes = (await this.bytes(hash)) ?? (await this.shipped?.kept(hash));
         if (!bytes) return refuse(`the bytes of blob ${hash} are not here either`);
         return ok(...blobLines(hash, bytes));
     }

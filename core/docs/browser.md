@@ -109,7 +109,7 @@ function block(frames, input, channels) {
 | `pixels <what> since <number>` | the same with a number after the size that tells this picture from others, or `pixels <what> same` while it is still the one of that number |
 | `photo` | a file a `picture.file` reads that is not decoded yet, at `oj_bytes()`; no bytes when there is none |
 | `photo <width> <height> <words>`, with the pixels after the first line, or `photo unreadable`, with why | the picture of the file asked for last; the words are what the node's `said` gives |
-| `blob <hash>`, with the bytes after the first line | the bytes a `blob:` constant names. They are checked against the hash and answered `ok`, or `refused` when they are not those bytes |
+| `blob <hash>`, with the bytes after the first line | the bytes a `blob:` constant names. They are checked against the hash and answered `ok`, or `refused` when they are not those bytes. `blob <hash> checked` says the page has checked them itself and they are taken as they are: hashing 16 MB in the module takes over a tenth of a second, so a page does it off its audio thread |
 | `blob <hash> <size> <offset>`, with some of the bytes after the first line | the same a piece at a time, in order from 0. The last piece checks them all, and until then nothing reads them |
 | `made <node> <hash>` | the sound the node made is kept under this hash, see [sound made in a page](#sound-made-in-a-page). Once something reads it from the node, `told` says `missing take:<hash>` and `blob` gives its bytes |
 | `missing` | `missing blob:<hash>[:name]` for each blob the patch names whose bytes the page has not given |

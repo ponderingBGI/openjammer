@@ -26,6 +26,8 @@ import { looperSets, loopersIn } from './coreLoopers';
 import { readWav } from './coreSamples';
 import type { CoreSession } from './CoreSession';
 import type { CoreValueHub } from './coreValues';
+import { soundReaches } from './coreMixer';
+import { useCoreRuntime } from './coreRuntime';
 import { LOOPER_LAYERS, looperLayer } from './liveFaces';
 import { alongLoop, layersIn, LoopMemory, LOOPING, type LooperNow } from './loopMemory';
 
@@ -114,6 +116,20 @@ export function freeLayer(hub: CoreValueHub | null, node: string): number | null
     if (!one) return null;
     const free = Array.from({ length: LOOPER_LAYERS }, (_, i) => i + 1).filter((n) => !((one.kept ?? 0) & (1 << (n - 1))) && !one.files.has(n));
     return free.find((n) => !one.takes.has(n)) ?? free[0] ?? null;
+}
+
+/** The node of the served patch that has `path` in it: itself, or the group it is in. */
+const outermost = (path: string) => path.split('/')[0]!;
+
+/**
+ * Whether what `node` sounds like now goes into a loop: a looper records, and
+ * hears it. The loop plays it from then on.
+ */
+export function goesIntoLoop({ patch, kinds }: Pick<CoreSession, 'patch' | 'kinds'>, node: string): boolean {
+    const { hub } = useCoreRuntime.getState();
+    const loopers = (hub && followed.get(hub)) ?? new Map<string, Followed>();
+    const recording = new Set([...loopers].filter(([, { state }]) => records(state)).map(([path]) => outermost(path)));
+    return recording.size > 0 && soundReaches(patch, outermost(node), recording, kinds);
 }
 
 /** Follow the loopers of a session. `edit` changes the patch with no step in the history. `stopTake` calls off what is being recorded, if that is the newest thing done. */

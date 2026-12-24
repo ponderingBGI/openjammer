@@ -2702,6 +2702,10 @@ impl Service {
                     self.unkept.changed(&edit.node, now);
                     continue;
                 }
+                Edited::Perhaps => {
+                    self.unkept.perhaps(&edit.node, now);
+                    continue;
+                }
                 Edited::Opened => {
                     if let Some(instance) = self.stage.player.sandbox.plugins.instance(&edit.node) {
                         self.unkept.opened(&edit.node, instance);
@@ -5562,9 +5566,9 @@ impl Service {
         all.extend(crate::blobs::listed(&self.store.own));
         let lines = all.into_iter().map(|hash| {
             let (size, lies) = match self.store.locate(&hash) {
-                Some((file, shared)) => {
+                Some((file, lies)) => {
                     let size = std::fs::metadata(&file).map_or(0, |m| m.len());
-                    (size, if shared { "shared" } else { "here" })
+                    (size, lies.word())
                 }
                 None => (0, "missing"),
             };

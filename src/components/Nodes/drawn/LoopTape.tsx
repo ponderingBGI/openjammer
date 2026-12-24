@@ -180,9 +180,12 @@ export function LoopTape({ node }: { node: GraphNode }) {
 /** One layer. Pressed, it is silent or heard again; dragged, it is a sound for anything that plays one. */
 function Layer({ node, n, path, set, from, file, drop }: { node: string; n: number; path: string; set: boolean; from: string | undefined; file: string; drop: () => void }) {
     const updateNodeData = useGraphStore((state) => state.updateNodeData);
-    const brought = useCoreValue(from ?? null);
-    const muted = from ? Number(brought ?? 0) >= 0.5 : set;
-    const press = () => { if (!from) updateNodeData<NodeData>(node, { [looperMute(n)]: muted ? 0 : 1 }); };
+    const mute = useDialled(node, looperMute(n), from, Number(set));
+    const muted = mute.value >= 0.5;
+    const press = () => {
+        if (mute.turn) mute.turn(muted ? 0 : 1);
+        else if (!mute.driven) updateNodeData<NodeData>(node, { [looperMute(n)]: muted ? 0 : 1 });
+    };
     return <div className={`loop-tape__row${muted ? ' is-muted' : ''}`} data-looper-layer={n}>
         <Hint {...(muted ? HINTS.loopUnmute : HINTS.loopMute)}>
             {/* Not a <button>: Firefox drags none. */}
@@ -196,8 +199,8 @@ function Layer({ node, n, path, set, from, file, drop }: { node: string; n: numb
                     event.dataTransfer.effectAllowed = 'copy';
                 }}
                 aria-pressed={muted}
-                aria-disabled={Boolean(from)}
-                aria-label={`Layer ${n}${muted ? ', muted' : ''}${from ? `, by ${from}` : ''}`}
+                aria-disabled={mute.driven}
+                aria-label={`Layer ${n}${muted ? ', muted' : ''}${mute.driven ? `, by ${from}` : ''}`}
                 onClick={(event) => {
                     if (event.detail) event.currentTarget.blur();
                     press();

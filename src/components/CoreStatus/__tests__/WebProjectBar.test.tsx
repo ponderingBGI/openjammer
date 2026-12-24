@@ -4,7 +4,7 @@
  */
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 
 vi.mock('../../../core/coreSwitch', () => ({ inWebCore: () => true }));
 
@@ -17,7 +17,7 @@ const actions: WebProjectActions = { create: refuse, open: refuse, rename: vi.fn
 
 afterEach(() => {
     cleanup();
-    useWebProject.setState({ name: null, save: null, actions: null, versions: [] });
+    useWebProject.setState({ name: null, save: null, actions: null, versions: [], update: null });
     useArrangementStore.setState({ isRecording: false });
 });
 
@@ -34,6 +34,16 @@ describe('WebProjectBar', () => {
         expect(screen.queryByTestId('web-project-name')).toBeNull();
         expect(screen.getByText('Wobble')).toBeTruthy();
         expect(screen.getByTestId('web-save-pill').textContent).toContain('Read only');
+    });
+
+    it('shows a new version that waits, and takes it on a click', () => {
+        const update = vi.fn();
+        useWebProject.setState({ name: 'Wobble', save: 'saved', actions });
+        render(<WebProjectBar />);
+        expect(screen.queryByTestId('web-update')).toBeNull();
+        act(() => { useWebProject.setState({ update }); });
+        fireEvent.click(screen.getByRole('button', { name: 'Update' }));
+        expect(update).toHaveBeenCalledTimes(1);
     });
 
     it('never names one version with a name begun for another', () => {

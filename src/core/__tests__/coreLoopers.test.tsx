@@ -15,7 +15,7 @@ import { useHistoryStore } from '../../store/historyStore';
 import { useCoreRuntime } from '../coreRuntime';
 import { CoreValueHub } from '../coreValues';
 import { heldLoopers, loopersIn, readAllInsides, toggleLoopers, unreadInsides } from '../coreLoopers';
-import { attachLooperTakes } from '../looperTakes';
+import { attachLooperTakes, goesIntoLoop } from '../looperTakes';
 import { CORE_PLUGIN_PREFIX, emptyOverlay, genericDefinition, projectGraph, type CoreModel } from '../projection';
 import { applyOp, docFromLines, parseOp, type Kind } from '../protocol';
 import shipped from './fixtures/kinds.json';
@@ -73,7 +73,7 @@ function attach(model: CoreModel) {
         status: 'live',
     };
     const hub = new CoreValueHub(session as unknown as ConstructorParameters<typeof CoreValueHub>[0], (flush) => void frames.push(flush));
-    useCoreRuntime.setState({ hub, binding: { session } as never, status: 'live' });
+    useCoreRuntime.setState({ hub, binding: { session, model: () => model } as never, status: 'live' });
     return session;
 }
 
@@ -124,6 +124,15 @@ describe('the looper card on the core', () => {
         tell({ 'wired.kept': '1', 'wired.state': '3', 'pad.value': '1' });
         fireEvent.click(screen.getByRole('button', { name: 'Layer 1, muted, by pad.value' }));
         expect(updateNodeData).not.toHaveBeenCalled();
+    });
+
+    it('lets a hand mute a layer that a fader between two moods holds', () => {
+        const held = modelOf(['node loop audio.looper', 'node mood ctl.morph', 'wire mood.v1 -> loop.mute1']);
+        attach(held);
+        render(<CoreLivePanel kind="audio.looper" node={projectGraph(held, emptyOverlay()).nodes.get('loop')!} />);
+        tell({ 'loop.kept': '1', 'loop.state': '3', 'mood.v1': '1' });
+        fireEvent.click(screen.getByRole('button', { name: 'Layer 1, muted' }));
+        expect(updateNodeData).toHaveBeenCalledWith('loop', { mute1: 0 });
     });
 
     it('takes a layer away by its number, with the cross or the Delete key', () => {
@@ -196,6 +205,34 @@ describe('the looper card on the core', () => {
         render(<CoreFace node={nodes.get('loop')!} manifest={manifestForDynamic(`${CORE_PLUGIN_PREFIX}${kind.id}`, genericDefinition(kind))} kind={kind} />);
         expect(screen.getAllByRole('slider').map((dial) => dial.getAttribute('aria-label'))).toEqual(['Wet', 'Dry']);
         expect(screen.queryByRole('button', { name: /fire/ })).toBeNull();
+    });
+});
+
+describe('what is played while a looper records', () => {
+    let takes: ReturnType<typeof attachLooperTakes> | null = null;
+    afterEach(() => { takes?.detach(); takes = null; });
+
+    it('goes into the loop when the looper hears it', () => {
+        const session = attach(modelOf([
+            'node keys keys.in', 'node synth audio.poly', 'node room audio.reverb', 'node loop audio.looper', 'node drums audio.drums', 'node mic audio.in',
+            'wire keys.notes -> synth.notes', 'wire synth.audio -> room.audio', 'node both audio.mix', 'wire room.audio -> both.a', 'wire mic.audio -> both.b', 'wire both.audio -> loop.audio',
+        ]));
+        takes = attachLooperTakes(session as never, useCoreRuntime.getState().hub!, async () => ({ ok: true, lines: [], undo: [], reasons: [] }));
+        tell({ 'loop.kept': '0' });
+        const heard = () => ['keys', 'synth', 'drums', 'mic'].filter((node) => goesIntoLoop(session, node));
+        for (const [state, nodes] of [['0', []], ['1', ['synth', 'mic']], ['2', ['synth', 'mic']], ['3', []], ['4', ['synth', 'mic']], ['5', []]] as const) {
+            tell({ 'loop.state': state });
+            expect(heard()).toEqual(nodes);
+        }
+    });
+
+    it('is heard by a looper inside a group too', async () => {
+        const session = attach(modelOf(['node synth audio.poly', 'node other audio.poly', 'node box group.1', 'wire synth.audio -> box.audio']));
+        await readAllInsides(session as never);
+        takes = attachLooperTakes(session as never, useCoreRuntime.getState().hub!, async () => ({ ok: true, lines: [], undo: [], reasons: [] }));
+        tell({ 'box/deeper/deepest.kept': '0', 'box/deeper/deepest.state': '2' });
+        expect(goesIntoLoop(session, 'synth')).toBe(true);
+        expect(goesIntoLoop(session, 'other')).toBe(false);
     });
 });
 
