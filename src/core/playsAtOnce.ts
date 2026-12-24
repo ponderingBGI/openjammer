@@ -284,8 +284,11 @@ function instrumentJoins(model: CoreModel, id: string, spec: Kind, beside: strin
     const pads = PLAYED_BY_HAND.has(spec.id) && player === undefined ? controllerWithPads(model) : undefined;
     const notes = pads !== undefined ? [`wire ${pads}.${PADS} -> ${notesInto(model, id)}`] : player === undefined ? [] : handLines(model, player, id, true);
     // Played by nobody, it would only seem to work.
-    return notes.length || empty || playedByHand(model.patch.nodes.get(id)!) ? [...notes, ...toSpeaker(model, id, spec, looperIn(model, id))] : [];
+    return notes.length || empty || playedByHand(model.patch.nodes.get(id)!) ? [...notes, ...instrumentHeard(model, id)] : [];
 }
+
+/** The cable that lets a new instrument be heard beside the others. */
+export const instrumentHeard = (model: CoreModel, id: string): string[] => toSpeaker(model, id, kindOf(model, id)!, looperIn(model, id));
 
 /** Where a looper takes in what is played: the only one that loops an instrument, and lets it be heard at the speaker as it is played. */
 function looperIn(model: CoreModel, id: string): string | undefined {

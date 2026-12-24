@@ -116,7 +116,8 @@ const newest = (): HistoryEntry | undefined => {
 /** The layers that have a file: a bit for each. */
 const named = (one: Followed) => [...one.files.keys()].reduce((bits, n) => bits | (1 << (n - 1)), 0);
 
-const records = (state: number) => state === LOOPING.waiting || state === LOOPING.firstTake || state === LOOPING.layer;
+/** Whether a take goes on, or waits for the beat to begin. */
+export const records = (state: number) => state === LOOPING.waiting || state === LOOPING.firstTake || state === LOOPING.layer;
 
 /** Play a looper as soon as it has something to play: a file is on its way into it. */
 export function playWhenLoaded(hub: CoreValueHub | null, node: string): void {

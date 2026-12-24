@@ -64,7 +64,7 @@ import { inWebCore } from './coreSwitch';
 import { AUDIO_IN_KIND } from './nodeKeys';
 import { givenToNew, handedOn } from './keyboardInHand';
 import { unkeptMode } from './keysModes';
-import { effectOf, isNotes, isSound, notesInto, notesReach, playedBy, wiresOut } from './passes';
+import { effectOf, isNotes, isSound, notesInto, notesReach, playedBy, RANGE_KIND, wiresOut } from './passes';
 import { effectsAlone, nodeLine, turnedLike } from './effectsLike';
 import { attachSends, sendLines, sendsOf, withoutSends } from './sends';
 import { mixesOf, wayTo } from './faderLast';
@@ -644,6 +644,17 @@ function freeId(patch: CoreDoc, base: string, taken: Set<string>): string {
     return id;
 }
 
+/** The input behind the card that lets a part of the keys through: the track of one hand holds what that hand played. */
+function handOf(patch: CoreDoc, to: string): string {
+    for (let at = to, seen = new Set<string>(); ;) {
+        const [node] = splitRef(at);
+        const next = [...patch.wires].filter(([, from]) => from === `${node}.notes`).map(([input]) => input);
+        if (patch.nodes.get(node)?.kind !== RANGE_KIND || seen.has(node) || next.length !== 1 || !patch.wires.has(at)) return at;
+        seen.add(node);
+        at = next[0]!;
+    }
+}
+
 /**
  * Where a new track goes in: before the `notes` input `to` it plays, taking
  * what plays into it already (`from`, the keys mostly), so it records what is
@@ -657,7 +668,7 @@ export function playedInstrument(patch: CoreDoc, ref?: string, kinds?: ReadonlyM
     const heard = (node: string) => playedBy(wiresOut(patch), node)[0] ?? node;
     if (named) {
         const by = heard(ref!);
-        const to = notesInto({ patch, kinds }, ref!);
+        const to = handOf(patch, notesInto({ patch, kinds }, ref!));
         const from = patch.wires.get(to);
         if (from) return patch.nodes.get(splitRef(from)[0])?.kind === TRACK_KIND ? null : { from, to, by };
         return kinds?.get(named.kind)?.in.some((port) => port.name === 'notes' && port.flow === 'event') ? { to, by } : null;

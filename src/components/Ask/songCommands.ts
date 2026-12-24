@@ -52,6 +52,8 @@ const onAll = (run: () => void) => () => {
     run();
 };
 const justPlayed = () => !chosenInSong() && shownNotes().length > 0;
+/** Whether there are notes to move up or down: those that are chosen, or the tunes of the song. */
+export const hasTunes = () => notesChosen() || tunesInHand().length > 0 || (!chosenInSong() && tunesJustPlayed());
 const hasNotes = () => notesChosen() || notesToQuantize().length > 0 || justPlayed();
 /** The tempos that can be said, in beats a minute. */
 const [SLOWEST, FASTEST] = [20, 300];
@@ -234,7 +236,7 @@ export function songCommands(): Action[] {
             ['Octave down', -12, ['down an octave', 'octave lower']],
         ] as const).map(([title, by, aka]) =>
             command(`song.transpose.${by}`, title, onAll(() => (notesChosen() ? transposeChosenNotes : transposeTunes)(by)), {
-                aka: [...aka], keywords: ['transpose', 'key change', 'change key', 'pitch'], enabled: () => notesChosen() || tunesInHand().length > 0 || (!chosenInSong() && tunesJustPlayed()),
+                aka: [...aka], keywords: ['transpose', 'key change', 'change key', 'pitch'], enabled: hasTunes,
             })),
         ...(['in', 'out'] as const).map((edge) =>
             command(`clip.fade-${edge}`, `Fade ${edge}`, () => fadeSelection(edge), { enabled: () => clipsChosen() && chosenSounds().length > 0 })),

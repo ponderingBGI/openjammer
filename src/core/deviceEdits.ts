@@ -5,7 +5,7 @@
  */
 
 import { PEDAL, readDoes, writeDoes } from '../midi/does';
-import { entryFor, isMappedOutput, joined, outputsOf, readMap, writeMap, type Entry } from '../midi/controls';
+import { entryFor, isMappedOutput, joined, mapBack, outputsOf, readMap, writeMap, type Entry } from '../midi/controls';
 import { controlName, hasDrumPads, nameMatches, readSource, sameSource, type Control, type ControlType } from '../midi/devices';
 import { drawnSize, type Face } from '../midi/learn';
 import { backstage, throughTrack, TRACK_KIND, TRANSPORT_KIND } from './backstage';
@@ -247,6 +247,44 @@ export function nodesHearingInput(patch: CoreDoc, inputs: readonly MidiInput[], 
 export function takeDials(model: CoreModel, id: string, face: Pick<Face, 'controls' | 'guessed'>): string[] {
     const plays = playedFrom(model, id);
     return plays.length === 1 ? dialLines(model, id, readMap(textOf(model, id, 'map')), face, plays[0]!) : [];
+}
+
+/**
+ * A device's knobs and faders go on with its keys, from the instruments `left`
+ * to another: only those the app gave them. What somebody gave a knob to by
+ * hand it goes on turning, and each dial that is let go of stays where it is.
+ */
+export function dialsAlong(model: CoreModel, id: string, face: Pick<Face, 'controls' | 'guessed'>, left: ReadonlySet<string>, to: string): string[] {
+    const written = textOf(model, id, 'map');
+    const map = readMap(written);
+    const lines: string[] = [];
+    for (const [input, from] of model.patch.wires) {
+        const [node, output] = splitRef(from);
+        const entry = node === id ? map.get(output) : undefined;
+        const dial = dialOf(model.patch, input);
+        if (!entry || entry.byHand || !left.has(splitRef(dial)[0])) continue;
+        lines.push(`unwire ${input}`, ...(entry.start === null ? [] : [`set ${dial} ${formatNumber(entry.start)}`]));
+    }
+    const now = { ...model, patch: patchAfter(model.patch, lines) };
+    for (const [output, { byHand }] of [...map]) if (!byHand && !reads(now, `${id}.${output}`)) map.delete(output);
+    const taken = dialLines(now, id, map, face, to);
+    return [...lines, ...(taken.length || writeMap(map) === written ? taken : [`set ${id}.map ${quoteText(writeMap(map))}`])];
+}
+
+/** The lines of a step back, its maps with what became of their other controls since: `after` is what the step did (`mapBack`). */
+export function mapsBack(patch: CoreDoc, lines: readonly string[], after: readonly string[]): string[] {
+    const mapIn = (line: string) => {
+        const op = /^set \S+\.map /.test(line) ? parseOp(line) : null;
+        const value = op?.op === 'set' ? parseConst(op.value) : null;
+        return op?.op === 'set' && value?.type === 'text' ? { ref: op.ref, text: value.value } : null;
+    };
+    return lines.map((line) => {
+        const back = mapIn(line);
+        const node = back && splitRef(back.ref)[0];
+        if (!back || !node || patch.nodes.get(node)?.kind !== MIDI) return line;
+        const left = after.map(mapIn).filter((one) => one?.ref === back.ref).at(-1);
+        return left ? `set ${back.ref} ${quoteText(mapBack(textOf({ patch }, node, 'map'), left.text, back.text))}` : line;
+    });
 }
 
 /** Whether a kind is played: notes go into it. */

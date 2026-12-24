@@ -177,8 +177,8 @@ describe('a device that is plugged in', () => {
 describe('a cable from a control', () => {
     it('writes the range of the input, and as far as the dial of a face goes', () => {
         const at = model(['node m midi.in name="Box"', 'node f audio.filter', 'node out audio.out']);
-        expect(controlWire(at, controls, -1, 'm.k1', 'f.cutoff')).toEqual({ from: 'm.k1', lines: ['set m.map "k1=74:20..20000x~1000"'] });
-        expect(controlWire(at, controls, -1, 'm.k1', 'out.volume').lines).toEqual(['set m.map "k1=74~1"']);
+        expect(controlWire(at, controls, -1, 'm.k1', 'f.cutoff')).toEqual({ from: 'm.k1', lines: ['set m.map "k1=74:20..20000x~1000 k1!"'] });
+        expect(controlWire(at, controls, -1, 'm.k1', 'out.volume').lines).toEqual(['set m.map "k1=74~1 k1!"']);
         // What is made for the input needs no map.
         expect(controlWire(at, controls, -1, 'm.notes', 'f.cutoff')).toEqual({ from: 'm.notes', lines: [] });
     });
@@ -208,7 +208,7 @@ describe('controls an agent joins', () => {
     const patch = ['node m midi.in name="Box"', 'node f audio.filter', 'node out audio.out', 'node lfo ctl.lfo', 'wire lfo.value -> f.cutoff'];
     it('are called by name or by what they send, and take the place of what was there', () => {
         const lines = joinLines(model(patch), 'm', controls, [{ control: 'knob 1', to: 'f.cutoff' }, { control: controls[1]![2], to: 'out.volume' }]);
-        expect(lines).toEqual(['unwire f.cutoff', 'set m.map "k1=74:20..20000x~1000"', 'wire m.k1 -> f.cutoff', expect.stringMatching(/^set m\.map "k1=74:20\.\.20000x~1000 \w\d=\S+"$/), expect.stringMatching(/ -> out\.volume$/)]);
+        expect(lines).toEqual(['unwire f.cutoff', 'set m.map "k1=74:20..20000x~1000 k1!"', 'wire m.k1 -> f.cutoff', expect.stringMatching(/^set m\.map "k1=74:20\.\.20000x~1000 k1! (\w\d)=\S+ \1!"$/), expect.stringMatching(/ -> out\.volume$/)]);
     });
     it('are refused where there is no such control or input', () => {
         expect(joinLines(model(patch), 'm', controls, [{ control: 'Knob 99', to: 'f.cutoff' }])).toEqual({ refused: 'm has no control Knob 99 to join' });
@@ -223,7 +223,7 @@ describe('a control taken to another dial', () => {
         expect([...after.wires]).toEqual([['synth.level', 'm.k2'], ['f.cutoff', 'm.k1']]);
         expect(after.nodes.get('synth')?.sets.get('attack')).toBe('0.005');
         expect(after.nodes.get('f')?.sets.get('resonance')).toBe('0.3');
-        expect(after.nodes.get('m')?.sets.get('map')).toMatch(/^"k1=74:20\.\.20000x~\d+ k2=71~0\.5"$/);
+        expect(after.nodes.get('m')?.sets.get('map')).toMatch(/^"k1=74:20\.\.20000x~\d+ k1! k2=71~0\.5"$/);
     });
     it('takes out what stood between it and a button it pressed', () => {
         const pressing = [...patch.filter((line) => !line.includes('m.k3 ->')), 'node p audio.player', 'node t ctl.trigger', 'wire m.k3 -> t.value', 'wire t.trigger -> p.play'];

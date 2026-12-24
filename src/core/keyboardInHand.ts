@@ -10,6 +10,8 @@
  * a split or a second keyboard is somebody's own patch, and stays.
  */
 
+import { isMappedOutput } from '../midi/controls';
+import { faceFor, useDevices } from '../midi/deviceStore';
 import { trackOfClips } from '../song/chosen';
 import { useArrangementStore } from '../store/arrangementStore';
 import { useEditingContextStore } from '../store/editingContextStore';
@@ -21,6 +23,7 @@ import { patchAfter } from './joins';
 import type { CoreGraphBinding } from './coreGraph';
 import type { CoreSession } from './CoreSession';
 import { songId } from './coreSongNotes';
+import { dialsAlong, textOf } from './deviceEdits';
 import { freePads } from './drumPads';
 import { PADS } from './kindPorts';
 import { PLAYED_BY_HAND } from './liveFaces';
@@ -56,7 +59,7 @@ export function playerOf(model: CoreModel): string | undefined {
 }
 
 /** The cables `player` has into `instrument`, or into the track that plays it: as {@link joinOf} gives them, whatever is wired there now. */
-function joins(model: CoreModel, player: string, instrument: string): string[] {
+export function joins(model: CoreModel, player: string, instrument: string): string[] {
     const { wires, nodes } = model.patch;
     // Its notes go into what changes them first, such as the chords of one finger.
     const into = (input: string) => (input === 'notes' ? notesInto(model, instrument) : `${instrument}.${input}`);
@@ -75,6 +78,12 @@ function joins(model: CoreModel, player: string, instrument: string): string[] {
     });
 }
 
+/** The knobs and faders of a controller go where its keys go. One that nothing is known of keeps what it turns. */
+export function dials(model: CoreModel, player: string, left: ReadonlySet<string>, instrument: string): string[] {
+    const face = faceFor(useDevices.getState(), textOf(model, player, 'name'));
+    return face?.controls.length ? dialsAlong(model, player, face, left, instrument) : [];
+}
+
 /**
  * The lines that give `instrument` the cable of the keyboard `player`, taken
  * from what it plays now. None where it has it, or where the keyboard's cables
@@ -90,15 +99,19 @@ export function handLines(model: CoreModel, player: string, instrument: string, 
     const heads = [...model.patch.wires].filter(([, from]) => outputs.has(from)).map(([to]) => splitRef(to)[0]).filter(sounds);
     const mine = joins(model, player, instrument);
     const head = only(heads);
-    if (!head) return beside ? mine : [];
+    if (!head) return beside ? [...mine, ...(heads.length ? [] : dials(model, player, new Set(), instrument))] : [];
     const { on, ends } = notesReach(wiresOut(model.patch), head);
     const left = new Set([head, ...on, ...ends]);
     if (!mine.length || left.has(instrument)) return [];
-    const gone = [...model.patch.wires].flatMap(([to, from]) => (splitRef(from)[0] === player && splitRef(from)[1] !== PADS && left.has(splitRef(to)[0]) ? [`unwire ${to}`] : []));
+    const kind = kindOf(model, player)?.id;
+    const gone = [...model.patch.wires].flatMap(([to, from]) => {
+        const [node, output] = splitRef(from);
+        return node === player && output !== PADS && !isMappedOutput(kind, output) && left.has(splitRef(to)[0]) ? [`unwire ${to}`] : [];
+    });
     // The keys go on from the drums; the pads stay on them.
     const drums = PLAYED_BY_HAND.has(kindOf(model, only([...ends]) ?? head)?.id ?? '') && freePads(model, player);
     const stay = drums ? [...model.patch.wires].flatMap(([to, from]) => (from === `${player}.notes` && left.has(splitRef(to)[0]) ? [`wire ${player}.${PADS} -> ${to}`] : [])) : [];
-    return [...gone, ...mine, ...stay];
+    return [...gone, ...mine, ...stay, ...dials(model, player, left, instrument)];
 }
 
 /**

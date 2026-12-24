@@ -73,8 +73,8 @@ import { installCoreKeys, setKeysDrums, setKeysModes, setKeysRows, useCoreKeys }
 import { drumsUnder } from './keysOnDrums';
 import { KEYS_KIND, keptMode, keysModes, newKeysMode, rowsOf, rowsWith } from './keysModes';
 import { CoreValueHub } from './coreValues';
-import { attachDevices, controlsOf } from './coreDevices';
-import { controlWire } from './deviceEdits';
+import { attachDevices, controlsOf, settleKnobs } from './coreDevices';
+import { controlWire, mapsBack } from './deviceEdits';
 import { useDevices } from '../midi/deviceStore';
 import { inDesktopCore, inWebCore, type CoreTarget } from './coreSwitch';
 import { attachCorePresence, pageLink } from './corePresence';
@@ -93,6 +93,7 @@ import { addTrack } from '../song/beginSong';
 import { chosenClipIds, chosenLane } from '../song/chosen';
 import { effectOnClips, namesTaken, sameClipsAs, type OnClips } from './clipEffects';
 import { closedLines, effectOf } from './passes';
+import { sharedLines, type Part } from './sharedKeys';
 import { copyBehind, firstSets, heardToo, playsAtOnce } from './playsAtOnce';
 import { corePortName } from './nodeKeys';
 import {
@@ -286,6 +287,8 @@ export interface CoreGraphBinding {
      * null when refused.
      */
     addWanted(kind: string, ctx?: ActionCtx): Promise<string | null>;
+    /** The keyboard plays these and nothing else, at once or each a part of the keys ({@link sharedLines}), as one step of undo. Resolves to whether it does. */
+    shareKeys(parts: readonly Part[], label: string): Promise<boolean>;
     /**
      * What a plugin changed by itself after this page asked something of it,
      * and what takes it back: one step of undo called `label`,
@@ -760,7 +763,7 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
         }, label, { holder });
         if (!planned || !answer.ok) return null;
         if (planned.room && viewed() === holder) stepBackFor(planned.room);
-        return holder ? `${holder}/${planned.added[0]}` : planned.added[0]!;
+        return holder ? `${holder}/${planned.added[0]}` : planned.added[0] ?? '';
     };
 
     const offs = [
@@ -1102,6 +1105,7 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
             item.answered?.({ ok: false, undo: [], reasons: ['the patch was let go before the edit was asked for'], gone: true }, []);
             return;
         }
+        if (item.record || item.aside || item.history) settleKnobs(binding);
         const owner = item.record ? (item.batch !== undefined ? item.batch : batch) : null;
         const last = queue[queue.length - 1];
         if (item.key && last && !last.started && last.key === item.key && last.batch === owner && last.record === item.record) {
@@ -1322,7 +1326,7 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
                     ...edit,
                     build: () => {
                         choosing = there ??= new Set(session.patch.nodes.keys());
-                        return leftToDo(session.patch, lines);
+                        return leftToDo(session.patch, mapsBack(session.patch, lines, back.length === asked.length ? back[n]!.lines : []));
                     },
                     answered: (result) => {
                         if (result.ok && back.length === asked.length) back[n]!.lines = result.undo;
@@ -1866,6 +1870,11 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
             return !detached && scope(holder)?.model.patch.nodes.has(id) ? `${level.prefix}${id}` : null;
         },
         addWanted: addAndChoose,
+        async shareKeys(parts, label) {
+            const taken = await addPlanned((model, claimed) => sharedLines(model, claimed, parts), viewed(), label);
+            for (const { on } of parts) if (typeof on !== 'string') bring(on.kind);
+            return taken !== null;
+        },
         changedByPlugin(lines, undo, label) {
             if (label) recordEntry([...lines], [...undo], label);
             else for (const line of lines) passOver(line, undo);

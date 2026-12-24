@@ -29,6 +29,8 @@ export interface InkNote {
     /** How long it is held; so far, while it is `down`. */
     durTick: number;
     pitch: number;
+    /** While it is `down`: the key that is held, where that is not the note it plays. */
+    key?: number;
     vel: number;
     /** Held by a finger, or by the pedal alone. */
     down?: 'key' | 'pedal';
@@ -45,6 +47,8 @@ export interface Phrase {
     /** The instrument it was played on, whose lane it stays in when the keyboard moves on; a microphone is its own. */
     on: string;
     startTick: number;
+    /** Where it goes when it is kept, if that is not free in every lane it was played in at once. */
+    room?: number;
     /** Played along with the rolling song, so its place in time is meant. */
     along: boolean;
     /** Played from inside a clip, with the playhead in it and at rest. */
@@ -77,6 +81,10 @@ export interface InkPlace {
     inside?: boolean;
     looped?: boolean;
     ticksPerMs: number;
+    /** All that the keys play now, where they play more than one instrument: it is one performance. */
+    together?: readonly string[];
+    /** Where all of those have room, when one of them has none here: what is played together stays together. */
+    room?: number;
 }
 
 /** What is struck this little before a beat is meant on it. */
@@ -92,13 +100,22 @@ export const PHRASE_NOTES = 4000;
 /** The most samples that wait to be kept, of all phrases together. */
 const SAMPLES_KEPT = 2 * MOST_SAMPLES;
 
+/** An instrument a key is heard on, and the note it is there. */
+export interface Heard {
+    instrument: string;
+    pitch: number;
+    /** A looper takes it: {@link InkPlace.looped}. */
+    looped?: boolean;
+}
+
 export interface InkState {
     phrases: Phrase[];
     /** For an instrument whose earlier phrase is looked at: which. */
     looked: Record<string, number>;
     pedals: Record<string, boolean>;
-    press: (node: string, pitch: number, vel: number, at: number, place: InkPlace, on?: string, channel?: number) => void;
-    release: (node: string, pitch: number | null, at: number, channel?: number) => void;
+    /** A key goes down on `node`, and what it plays (`on`) hears it: more than one where sounds are layered. */
+    press: (node: string, key: number, vel: number, at: number, place: InkPlace, on?: string | readonly Heard[], channel?: number) => void;
+    release: (node: string, key: number | null, at: number, channel?: number) => void;
     pedal: (node: string, on: boolean, at: number) => void;
     /** A phrase begins to sound at a microphone, at `place` in the song. */
     sound: (node: string, take: Take, at: number, place: InkPlace) => void;
@@ -142,6 +159,7 @@ function lift(phrases: Phrase[], node: string, at: number, which: (note: InkNote
         return changed ? { ...phrase, notes } : phrase;
     });
 }
+const keyOf = (note: InkNote): number => note.key ?? note.pitch;
 const ended = ({ tick, durTick, pitch, vel }: InkNote): InkNote => ({ tick, durTick, pitch, vel });
 
 let lastId = 0;
@@ -160,28 +178,36 @@ export const useInk = create<InkState>((set) => ({
     phrases: [],
     looked: {},
     pedals: {},
-    press: (node, pitch, vel, at, place, on = node, channel) => set((state) => {
+    press: (node, key, vel, at, place, on = node, channel) => set((state) => {
         // Struck again while it still sounds, the old one ends there.
-        const phrases = lift(state.phrases, node, at, (note) => (note.pitch === pitch && note.channel === channel ? ended(note) : null));
-        const last = phrases.filter((phrase) => phrase.node === node && phrase.on === on).at(-1);
-        const phrase = last && goesOn(last, at, place) ? last : null;
-        const { [on]: _looked, ...looked } = state.looked;
-        if (phrase) {
-            const note: InkNote = { tick: ticksAt(phrase, at), durTick: 1, pitch, vel, down: 'key', channel };
-            return { looked, phrases: phrases.map((item) => (item === phrase ? { ...item, notes: [...item.notes, note] } : item)) };
+        let phrases = lift(state.phrases, node, at, (note) => (keyOf(note) === key && note.channel === channel ? ended(note) : null));
+        const looked = { ...state.looked };
+        for (const { instrument, pitch, looped = place.looped } of typeof on === 'string' ? [{ instrument: on, pitch: key }] as Heard[] : on) {
+            const here = { ...place, looped };
+            const going = (which: (phrase: Phrase) => boolean) => {
+                const last = phrases.filter((phrase) => phrase.node === node && which(phrase)).at(-1);
+                return last && goesOn(last, at, here) ? last : null;
+            };
+            const phrase = going(({ on: own }) => own === instrument);
+            // The other hand of a split keyboard comes in where it does, and not where the first began.
+            const first = place.rolling ? null : going(({ on: own }) => place.together?.includes(own) ?? false);
+            const begun = phrase ?? first;
+            const note: InkNote = { tick: begun ? ticksAt(begun, at) : 0, durTick: 1, pitch, ...(pitch !== key && { key }), vel, down: 'key', channel };
+            delete looked[instrument];
+            if (phrase) phrases = phrases.map((item) => (item === phrase ? { ...item, notes: [...item.notes, note] } : item));
+            else phrases = latest([...phrases, { id: ++lastId, node, on: instrument, startTick: Math.round(place.tick), ...(place.room !== undefined && { room: place.room }), along: place.rolling, inside: place.inside, looped, startedAt: first?.startedAt ?? at, ticksPerMs: place.ticksPerMs, notes: [note] }]);
         }
-        const fresh: Phrase = { id: ++lastId, node, on, startTick: Math.round(place.tick), along: place.rolling, inside: place.inside, looped: place.looped, startedAt: at, ticksPerMs: place.ticksPerMs, notes: [{ tick: 0, durTick: 1, pitch, vel, down: 'key', channel }] };
-        return { looked, phrases: latest([...phrases, fresh]) };
+        return { looked, phrases };
     }),
     sound: (node, take, at, { tick, rolling, looped, ticksPerMs }) => set((state) => {
         const { [node]: _looked, ...looked } = state.looked;
         return { looked, phrases: latest([...state.phrases, { id: ++lastId, node, on: node, startTick: Math.round(tick), along: rolling, looped, startedAt: at, ticksPerMs, notes: [], take }]) };
     }),
     turned: (id, how) => set((state) => ({ phrases: state.phrases.map((phrase) => (phrase.id === id ? { ...phrase, ...how } : phrase)) })),
-    release: (node, pitch, at, channel) => set((state) => {
+    release: (node, key, at, channel) => set((state) => {
         const phrases = lift(state.phrases, node, at, (note) => {
-            if (note.down !== 'key' || (pitch !== null && (note.pitch !== pitch || note.channel !== channel))) return null;
-            return state.pedals[node] && pitch !== null ? { ...note, down: 'pedal' } : ended(note);
+            if (note.down !== 'key' || (key !== null && (keyOf(note) !== key || note.channel !== channel))) return null;
+            return state.pedals[node] && key !== null ? { ...note, down: 'pedal' } : ended(note);
         });
         return { phrases };
     }),
@@ -288,7 +314,7 @@ function landings(phrase: Phrase, clips: readonly ArrangementClip[], tb: Timebas
     });
     if (!phrase.along && !phrase.inside) {
         // Its place is only where the playhead stood: with no room there, it goes on after what is.
-        let from = phrase.startTick;
+        let from = phrase.room ?? phrase.startTick;
         const long = phraseTicks(phrase, at);
         /** Whole bars from where it begins. */
         const sizeAt = (tick: number) => (phrase.take ? long : wholeBars(tb, tick, long));
@@ -330,6 +356,14 @@ function landings(phrase: Phrase, clips: readonly ArrangementClip[], tb: Timebas
         else found.push({ from: Math.max(barStart(tb, note.tick), ...before), to: Math.min(end, next), notes: [note] });
     }
     return found;
+}
+
+/** Where there is room on all these tracks, if one of them has a clip after `tick`. */
+export function roomOnAll(trackIds: readonly string[], tick: number): number | undefined {
+    const { arrangement } = useArrangementStore.getState();
+    const ends = (arrangement?.tracks ?? []).flatMap((track) => (trackIds.includes(track.id ?? track.ref) ? track.clips.map(clipEnd) : []));
+    const last = Math.max(...ends);
+    return arrangement && last > tick ? barEnd(timebase(arrangement), last) : undefined;
 }
 
 /** From where to where a phrase goes when it is kept, and where its first note is. */
@@ -422,8 +456,8 @@ async function keepSound(phrase: Phrase, take: Take, on: string | OpenLane | und
 interface Keeping {
     /** Its held notes end then. */
     at?: number;
-    /** It is chosen, as when a hand kept it. */
-    choose?: boolean;
+    /** It is chosen, as when a hand kept it, or `too`, beside what is chosen. */
+    choose?: boolean | 'too';
     /** A take that was recorded is heard in place of what lies there. Else both are. */
     over?: boolean;
 }
@@ -431,7 +465,7 @@ interface Keeping {
 /** Keep a phrase: its ink dries into its track, which an instrument that has none gets with it. A sound takes a moment. */
 export async function keepPhrase(phrase: Phrase, on: string | OpenLane | undefined, { at = performance.now(), choose = true, over = false }: Keeping = {}): Promise<void> {
     if (phrase.keeping) return;
-    if (phrase.take) return keepSound(phrase, phrase.take, on, choose, over);
+    if (phrase.take) return keepSound(phrase, phrase.take, on, choose !== false, over);
     const { mintId } = useArrangementStore.getState();
     const { song, trackId, verbs } = laneTrack(on, mintId);
     const tb = timebase(song);
@@ -446,12 +480,14 @@ export async function keepPhrase(phrase: Phrase, on: string | OpenLane | undefin
         useHistoryStore.getState().commit();
     }
     useInk.getState().setKept(phrase.id, true, { made: made.selectedNoteIds, lies });
-    if (choose) chooseKept(phrase, made.selectedClipIds);
+    if (choose) chooseKept(phrase, made.selectedClipIds, choose === 'too');
 }
 
 /** What a hand kept is chosen, so that the next word or key is about it: again, in time, louder. Inside a clip the clip is open already. */
-function chooseKept(phrase: Phrase, clipIds: readonly string[] = []): void {
-    if (!phrase.inside && clipIds.length) useEditingContextStore.getState().setSelection('arrangement', { clipIds: [...clipIds] });
+function chooseKept(phrase: Phrase, clipIds: readonly string[] = [], too = false): void {
+    if (phrase.inside || !clipIds.length) return;
+    const { viewports, setSelection } = useEditingContextStore.getState();
+    setSelection('arrangement', { clipIds: [...new Set([...(too ? viewports.arrangement.selection.clipIds : []), ...clipIds])] });
 }
 
 /** Keep what was played last, wherever it belongs, if it went on after `since`. Whether there was something to keep. */
@@ -459,8 +495,16 @@ export function keepLatest(since = -Infinity): boolean {
     const state = useInk.getState();
     const last = state.phrases.at(-1);
     const phrase = last && shownPhrase(state, last.on);
-    const on = phrase && laneOf(phrase.on);
-    if (!phrase || !on || phraseEnd(phrase, performance.now()) < since) return false;
-    void keepPhrase(phrase, on);
+    if (!phrase || !laneOf(phrase.on) || phraseEnd(phrase, performance.now()) < since) return false;
+    // Both hands of a split keyboard, and both sounds of a layer, are one performance.
+    const along = phrase.take ? [] : state.phrases.filter((other) => other !== phrase && !other.take && other.node === phrase.node && other.along === phrase.along
+        && other.startedAt <= phraseEnd(phrase, performance.now()) && phraseEnd(other, performance.now()) >= phrase.startedAt && shownPhrase(state, other.on) === other);
+    const history = useHistoryStore.getState();
+    history.begin('Keep what was played', 'arrangement');
+    try {
+        for (const one of [phrase, ...along]) void keepPhrase(one, laneOf(one.on), { choose: one === phrase || 'too' });
+    } finally {
+        history.commit();
+    }
     return true;
 }

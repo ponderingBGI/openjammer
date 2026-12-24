@@ -302,6 +302,10 @@ the timeline, not in the song. **What is drawn is heard**: the song never plays 
   tempo that was set, or to 105. The song goes on from where the hand is, however long the engine
   took. More than two seconds after the last stroke L is no beat: the loop is laid down in whole bars
   of the song's tempo, and nothing starts by itself. All of it is one step of undo.
+- **What the keys play at once is kept at once.** Each instrument under the keys gets what it was heard
+  playing: both of a layer the same notes, each hand of a split keyboard its own (`playedFrom` in
+  `src/song/beginSong.ts`). They go to one place, also where only one of their lanes is full there, and
+  `Enter` keeps them all as one step of undo.
 - **What a looper records is the looper's.** Played while a looper behind the instrument records, it
   is drawn paler, and Play and a loop's next round leave it out: it is heard from the looper, and
   would be heard twice. A press or `Enter` still makes it a clip.
