@@ -43,7 +43,9 @@ import type { PictureSource } from './corePictureFeed';
 import { CoreSession, type CoreAnswer, type CoreEditResult, type CoreStatus, type OpenInput, type SocketFactory } from './CoreSession';
 import { useCoreRuntime } from './coreRuntime';
 import { attachCoreInk } from './coreInk';
-import { attachPageInput, inputFor } from './coreInput';
+import { attachPageInput, inputFor, openInput } from './coreInput';
+import { guitarLines, hearLines, hearYourself, takesInTheRoom } from './hearYourself';
+import { useCoreLive } from './coreLiveStore';
 import { attachSoundInk } from './coreSoundInk';
 import { attachTakeNames } from './coreLibrary';
 import { attachKeep } from './keepHeard';
@@ -543,7 +545,7 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
         for (const kind of session.kinds.values()) registered.push(registerDynamicPlugin(`${CORE_PLUGIN_PREFIX}${kind.id}`, genericDefinition(kind)));
         // One action per kind, offered on the canvas and found by name.
         registered.push(registerAll(kindActions([...session.kinds.values()].filter(works), (kind, ctx) => void addAndChoose(kind, ctx), isOn, knownFor(useMorePlugins.getState().offered))));
-        registered.push(registerAll(groupActions()));
+        registered.push(registerAll([...groupActions(), ...inputActions()]));
         registered.push(registerAll(addonActions(useAddons.getState(), inWebCore(), useCorePlugins.getState().scan.result?.leftOut)));
         if (!app) return;
         const { offered } = useMorePlugins.getState();
@@ -551,6 +553,36 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
         registered.push(registerAll(ownPluginActions(own, offered, (plugin, ctx) => void bringOwn(binding, plugin, ctx))));
         registered.push(registerAll(morePluginActions(offered, session.kinds.values(), (plugin, ctx) => void fetchPlugin(binding, plugin, app, ctx), own)));
     };
+    /** A guitar in the sound input, and hearing what goes into it while one plays or sings. */
+    const inputActions = () => [
+        {
+            id: 'input.guitar',
+            title: 'Add Guitar input',
+            group: 'Sound',
+            aka: ['guitar in', 'plug in guitar', 'plug in my guitar', 'my guitar', 'live guitar', 'real guitar', 'instrument input', 'audio interface', 'di'],
+            targets: ['global', 'canvasPoint', 'selection'] as const,
+            surfaces: ['palette'] as const,
+            run: async (ctx?: ActionCtx) => {
+                await openInput(session);
+                const { input } = useCoreLive.getState();
+                const id = await addPlanned((model, claimed) => guitarLines(model, claimed, input !== null && !takesInTheRoom(input.device)), viewed(), 'Add guitar', ctx?.point);
+                if (id && !detached) store.setState({ selectedNodeIds: new Set([id]), selectedConnectionIds: new Set() });
+            },
+        },
+        {
+            id: 'input.hear',
+            title: 'Hear yourself',
+            group: 'Sound',
+            aka: ['hear myself', 'hear me', 'monitor', 'input monitoring', 'hear my voice', 'hear my guitar', 'hear the microphone', 'listen to myself'],
+            targets: ['global', 'node', 'selection'] as const,
+            surfaces: ['palette'] as const,
+            enabled: () => viewed() === null && hearLines(model(), new Set()) !== null,
+            run: async (ctx: ActionCtx) => {
+                await openInput(session);
+                await hearYourself(binding, ctx.selectedIds.length === 1 ? ctx.selectedIds[0] : undefined);
+            },
+        },
+    ];
     /** An empty node, and grouping what is chosen and taking it apart. */
     const groupActions = () => [
         {

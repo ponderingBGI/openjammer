@@ -42,6 +42,8 @@ export const swayOf = (data: unknown, port: string): Sway | undefined => (data a
 
 /** On a microphone with a track in the song: that track, and whether what is sung now is heard with it ({@link MicTrack}). */
 export const CORE_MIC_TRACK_KEY = 'coreMicTrack';
+/** On a microphone with no track that nobody hears live. */
+export const CORE_MIC_UNHEARD_KEY = 'coreMicUnheard';
 export interface MicTrack {
     id: string;
     live: boolean;

@@ -36,7 +36,7 @@ import { parseBlobRef } from '../../core/coreLive';
 import { whenKept } from '../../core/keptDrag';
 import { carriesFiles } from '../../utils/droppedFiles';
 import { formatClock } from '../../utils/audioMetadata';
-import { BLOB_DRAG_TYPE, CORE_MIC_TRACK_KEY, type MicTrack } from '../../core/nodeKeys';
+import { BLOB_DRAG_TYPE, CORE_MIC_TRACK_KEY, CORE_MIC_UNHEARD_KEY, type MicTrack } from '../../core/nodeKeys';
 import { loadSample, peaksOf, sampleProblem, SOUND_ACCEPT, soundLetGo, type SampleLoad } from '../../core/coreSamples';
 import { asSample } from '../../core/playerSongs';
 import { useCoreRelink } from '../Dialogs/coreRelinkStore';
@@ -45,6 +45,7 @@ import { useGraphStore } from '../../store/graphStore';
 import { useHeld, useHeldOnRow, notesSourceOf } from '../../core/useHeldKeys';
 import { listDevices, useCoreAudioSettings } from '../../core/coreAudioSettings';
 import { chooseInput, openInput, openInputFor } from '../../core/coreInput';
+import { hearYourself } from '../../core/hearYourself';
 import { InputString } from './drawn/InputString';
 import { MuteButton } from './MuteButton';
 import { Piano } from './Piano';
@@ -331,6 +332,11 @@ function InputPanel({ node }: { node: GraphNode }) {
     // What the engine hears now, as it said it: the device list is for the choices, and may be older.
     const heard = input?.device;
     const track = node.data[CORE_MIC_TRACK_KEY] as MicTrack | undefined;
+    const hear = async () => {
+        setAsked(true);
+        const { binding } = useCoreRuntime.getState();
+        if (binding && await openInput(binding.session)) await hearYourself(binding, node.id);
+    };
     const updateNodeData = useGraphStore((state) => state.updateNodeData);
     const items = useMemo<DeviceSelectItem[]>(() => [
         { id: 'off', label: 'No input' },
@@ -367,6 +373,9 @@ function InputPanel({ node }: { node: GraphNode }) {
         </div></Hint>
         {track && <div onMouseDown={(event) => event.stopPropagation()}>
             <Toggle label="Hear yourself" hint={HINTS.inputLive} checked={track.live} disabled={!session} onChange={(live) => void useCoreRuntime.getState().binding?.setInput(track.id, 'monitor', live ? '1' : '0', live ? 'Hear yourself' : 'Stop hearing yourself')} />
+        </div>}
+        {node.data[CORE_MIC_UNHEARD_KEY] === true && <div onMouseDown={(event) => event.stopPropagation()}>
+            <Hint {...HINTS.inputLive}><Button variant="node" disabled={!session} onClick={() => void hear()}>Hear yourself</Button></Hint>
         </div>}
         </NodeFold>
     </div>;
@@ -634,6 +643,7 @@ export function CoreLivePanel({ kind, node, plugin = false, socket, sockets }: {
         case 'audio.eq':
         case 'audio.pitch':
         case 'audio.distortion':
+        case 'audio.crush':
         case 'audio.delay':
         case 'audio.reverb':
         case 'audio.chorus':
