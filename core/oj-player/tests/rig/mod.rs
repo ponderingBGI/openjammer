@@ -20,7 +20,10 @@ struct Hosts {
 impl Runner for Hosts {
     fn run(&mut self, step: &Step, io: &mut Io<'_>) {
         match step.outs.len() {
-            8 => self.players.run("p", self.key, step, io),
+            8 => {
+                self.players.name("p", self.key);
+                self.players.run("p", step, io);
+            }
             _ => self.transports.run("t", step, io),
         }
     }

@@ -121,6 +121,11 @@ impl Players {
         }
     }
 
+    /// Whether this node has a player.
+    pub fn has(&self, node: &str) -> bool {
+        self.decks.contains_key(node)
+    }
+
     /// A node goes on under another name, playing.
     pub fn rename(&mut self, from: &str, to: &str) {
         if let Some(deck) = self.decks.remove(from) {
@@ -195,9 +200,16 @@ impl Players {
             .collect()
     }
 
-    /// Run one `audio.player` node for a block. `key` names the song its
-    /// `song` input holds, or none when it holds none.
-    pub fn run(&mut self, node: &str, key: Option<Key>, step: &Step, io: &mut Io<'_>) {
+    /// The song the `song` input of this node holds from now on, none when
+    /// it holds none: said before each [`Players::run`].
+    pub fn name(&mut self, node: &str, key: Option<Key>) {
+        if let Some(deck) = self.decks.get_mut(node) {
+            self.news |= deck.name(key) | deck.left();
+        }
+    }
+
+    /// Run one `audio.player` node for a block.
+    pub fn run(&mut self, node: &str, step: &Step, io: &mut Io<'_>) {
         let (Some(deck), Some(kernel)) = (self.decks.get_mut(node), &mut self.kernel) else {
             return;
         };
@@ -223,7 +235,6 @@ impl Players {
             tempo: value(IN_TEMPO) as f64,
             beats: value(IN_BEATS),
         };
-        self.news |= deck.name(key);
         // What was asked, copied so that the outputs can be written meanwhile:
         // in frame order, and on one frame a bar before what is to wait for it.
         let mut acts = [(0u32, Act::Play); ACTS];

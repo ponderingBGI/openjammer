@@ -42,6 +42,7 @@ pub mod sandbox;
 pub mod serve;
 pub mod side;
 pub mod sig;
+pub mod songs;
 pub mod sound;
 pub mod sounds;
 mod stage;

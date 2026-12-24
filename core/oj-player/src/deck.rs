@@ -256,6 +256,8 @@ pub(crate) struct Deck {
     level: Option<f32>,
     /// The song it names cannot be played.
     failed: bool,
+    /// It played the last of a song it does not name any more.
+    left: bool,
 }
 
 impl Deck {
@@ -272,6 +274,11 @@ impl Deck {
             None => self.halt(),
         }
         true
+    }
+
+    /// Whether it let go of a song since this was asked last.
+    pub(crate) fn left(&mut self) -> bool {
+        std::mem::take(&mut self.left)
     }
 
     pub(crate) fn names(&self) -> Option<Key> {
@@ -666,6 +673,7 @@ impl Deck {
                 if let Some(voice) = tail {
                     voice.make(turn, &mut out[done..done + run]);
                     if voice.fall >= 1.0 {
+                        self.left |= self.named != Some(voice.key);
                         *tail = None;
                     }
                 }
