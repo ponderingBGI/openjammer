@@ -21,6 +21,7 @@ const WORDS: Readonly<Record<string, string>> = {
     'audio.pan': 'panning, balance, left, right',
     'audio.crossfade': 'crossfader, dj, fader, blend, transition',
     'audio.isolator': 'isolator, kill, bass kill, three band',
+    'audio.tune': 'autotune, auto-tune, pitch correction, sing in tune, vocal tuning, melodyne, t-pain',
     'audio.vocoder': 'robot voice, talkbox, talking synth, daft punk',
     'audio.width': 'stereo, wide',
     'audio.delay': 'echo, dub, slapback, tape echo',
