@@ -6,7 +6,7 @@
  * (the sample, dropped or chosen, and a missing one supplied), `audio.in`
  * (what the engine hears), `audio.recorder` (record, and the takes kept),
  * `text.lyrics` (the words, with the line that is sung), `video.in` and `video.out` (the live picture, and where from or as what),
- * and `audio.looper` (`drawn/LoopTape.tsx`). A plugin kind has none: its editor,
+ * `audio.looper` (`drawn/LoopTape.tsx`) and `audio.player` (`drawn/SongDeck.tsx`). A plugin kind has none: its editor,
  * learn, its other parameters and a restart are part of its face
  * (`CorePluginFace.tsx`) and its header.
  *
@@ -30,7 +30,6 @@ import { pressKey, releaseKey, toggleKeys, useCoreKeys, ROW_CODES, ROW_BASES, pr
 import { capOf, useKeyCaps } from '../../core/keyCaps';
 import { sentShare, useCoreLive } from '../../core/coreLiveStore';
 import { useCoreRuntime } from '../../core/coreRuntime';
-import { inWebCore } from '../../core/coreSwitch';
 import { parseBlobRef } from '../../core/coreLive';
 import { BLOB_DRAG_TYPE, CORE_MIC_TRACK_KEY, type MicTrack } from '../../core/nodeKeys';
 import { loadSample, peaksOf, sampleProblem, SOUND_ACCEPT, soundLetGo, type SampleLoad } from '../../core/coreSamples';
@@ -62,6 +61,7 @@ import { LoopTape } from './drawn/LoopTape';
 import { SampleSlices } from './drawn/SampleSlices';
 import { pieces } from './drawn/slices';
 import { MorphFader } from './drawn/MorphFader';
+import { SongDeck } from './drawn/SongDeck';
 import { StepGrid } from './drawn/StepGrid';
 import { SoundPicture } from './drawn/SoundPicture';
 import { VideoInPanel, VideoOutPanel } from './CoreVideo';
@@ -394,12 +394,6 @@ function RecorderPanel({ node }: { node: GraphNode }) {
             if (!answer.ok && !answer.gone) setSaid(answer.reasons.join('; ') || `the engine refused to ${port}`);
         });
     };
-    // A take is made by an engine, which keeps it beside the patch: a page records nothing.
-    if (inWebCore()) {
-        return <div className="core-recorder recorder-node" data-core-live-panel="audio.recorder">
-            <StatusPill status="idle" hint={HINTS.pageNoRecord}>No takes</StatusPill>
-        </div>;
-    }
     return <div className="core-recorder recorder-node" data-core-live-panel="audio.recorder" onMouseDown={(event) => event.stopPropagation()} onKeyDown={(event) => {
         if (event.target instanceof HTMLButtonElement && (event.key === ' ' || event.key === 'Enter')) event.stopPropagation();
     }}>
@@ -616,6 +610,8 @@ export function CoreLivePanel({ kind, node, plugin = false, socket, sockets }: {
             return <RecorderPanel node={node} />;
         case 'audio.looper':
             return <LoopTape node={node} />;
+        case 'audio.player':
+            return <SongDeck node={node} />;
         case 'picture.out':
             return <PictureOutPanel node={node} />;
         case 'text.lyrics':

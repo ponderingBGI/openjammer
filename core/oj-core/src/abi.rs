@@ -21,6 +21,7 @@ use alloc::borrow::Cow;
 use alloc::string::{String, ToString};
 use alloc::sync::Arc;
 use alloc::vec::Vec;
+use core::ops::Range;
 
 /// Bytes of one page of a module's memory.
 pub const PAGE: usize = 65536;
@@ -166,8 +167,9 @@ impl Layout {
     /// Lay out the inputs of one run of a node, the address where its blobs
     /// end and the channels of each port.
     ///
-    /// The input blobs lie where [`Shelf::place`] put them. They are not
-    /// written here: [`Placed::copy_into`] does it, or the host's own way.
+    /// The input blobs lie where [`Shelf::place`] put them; one that is not
+    /// all there yet is empty for the kind. They are not written here:
+    /// [`Placed::copy_into`] does it, or the host's own way.
     pub fn write_inputs(
         &self,
         step: &Step,
@@ -205,10 +207,9 @@ impl Layout {
                     }
                 }
                 Slot::Blob(_) => {
-                    let blob = io.blob(input);
-                    let place = places.next().copied().unwrap_or(placed.end);
+                    let (place, len) = places.next().copied().unwrap_or((placed.end, 0));
                     data[at..at + 4].copy_from_slice(&(place as u32).to_le_bytes());
-                    data[at + 4..at + 8].copy_from_slice(&(blob.len() as u32).to_le_bytes());
+                    data[at + 4..at + 8].copy_from_slice(&(len as u32).to_le_bytes());
                 }
                 Slot::Event(_) => {
                     let events = io.events(input);
@@ -507,21 +508,60 @@ impl<'a> Parts<'a> {
 /// the next node of its kind that reads the same bytes. A host empties the
 /// shelf when a run fails, since a kind that failed may have written over
 /// them.
+///
+/// Where the sound waits, a large blob comes in pieces, one a run, and is
+/// empty for the kind until it is all there: a song dropped in while others
+/// play costs no block more than a piece.
 #[derive(Debug, Clone, Default)]
 pub struct Shelf {
     /// Where the shelf starts: the first address after the node states.
     start: usize,
-    /// Each blob with its address, in the order of their addresses.
-    held: Vec<(Blob, usize)>,
+    /// Each blob, in the order of their addresses.
+    held: Vec<Held>,
 }
+
+/// A blob on the shelf.
+#[derive(Debug, Clone)]
+struct Held {
+    blob: Blob,
+    at: usize,
+    /// How many of its bytes are copied.
+    there: usize,
+    /// It was all there before the shelf was emptied: something may be
+    /// playing it, so it is not left empty again.
+    whole: bool,
+}
+
+impl Held {
+    fn new(blob: &Blob, at: usize) -> Held {
+        Held {
+            blob: blob.clone(),
+            at,
+            there: 0,
+            whole: false,
+        }
+    }
+
+    fn end(&self) -> usize {
+        self.at + self.blob.len().next_multiple_of(16)
+    }
+}
+
+/// A blob up to this large is copied in one run, whoever waits.
+const AT_ONCE: usize = 1 << 20;
+
+/// How much of a larger one is copied in a run that the sound waits for.
+pub const PIECE: usize = 512 << 10;
 
 /// Where the input blobs of one run lie, from [`Shelf::place`].
 #[derive(Debug, Clone, Default)]
 pub struct Placed {
-    /// The address of each blob input of the run, in the order of its inputs.
-    pub at: Vec<usize>,
-    /// The blobs to copy in before the run, each with its address.
-    pub copy: Vec<(usize, Blob)>,
+    /// The address and length of each blob input of the run, in the order of
+    /// its inputs. The length is 0 while the blob is not all there.
+    pub at: Vec<(usize, usize)>,
+    /// What to copy in before the run: the address, the blob, and which of
+    /// its bytes go there.
+    pub copy: Vec<(usize, Blob, Range<usize>)>,
     /// The first address after the shelf: the kind makes its own blobs from
     /// here.
     pub end: usize,
@@ -531,10 +571,17 @@ impl Placed {
     /// Write the blobs the run needs that are not there from an earlier one
     /// into the kind's memory.
     pub fn copy_into(&self, memory: &mut [u8]) {
-        for (at, blob) in &self.copy {
-            memory[*at..*at + blob.len()].copy_from_slice(blob);
+        for (at, blob, part) in &self.copy {
+            memory[*at..*at + part.len()].copy_from_slice(&blob[part.clone()]);
         }
     }
+}
+
+/// Whether the node of `step` can wait for a large blob that is new, where the
+/// sound waits: not when a note came for it. That note would start nothing and
+/// be lost, so it gets the whole blob at once.
+pub fn can_wait(step: &Step, io: &Io<'_>) -> bool {
+    step.ins.iter().all(|input| io.events(input).is_empty())
 }
 
 impl Shelf {
@@ -545,9 +592,7 @@ impl Shelf {
 
     /// The first address after everything on the shelf.
     fn end(&self) -> usize {
-        self.held.last().map_or(self.start, |(blob, at)| {
-            at + blob.len().next_multiple_of(16)
-        })
+        self.held.last().map_or(self.start, Held::end)
     }
 
     /// Find a place for each of `blobs`, the blob inputs of one run, with
@@ -555,70 +600,90 @@ impl Shelf {
     /// that are there keep their place. When the shelf would end past
     /// `room`, it is emptied and holds this run's blobs alone. False when
     /// even those end past `room`. A run whose blobs are all there makes no
-    /// new memory, so a kind on the audio clock may read blobs.
+    /// new memory, so a kind on the audio clock may read blobs. With
+    /// `hurry`, a large blob that is new comes in pieces.
     pub fn place<'a>(
         &mut self,
         start: usize,
         blobs: impl Iterator<Item = &'a Blob> + Clone,
         room: usize,
+        hurry: bool,
         placed: &mut Placed,
     ) -> bool {
         // What the run before copied is let go first, so that it does not
         // count as read.
         placed.at.clear();
         placed.copy.clear();
-        if start != self.start {
-            self.clear();
-            self.start = start;
-        }
         let used = |blob: &Blob| blobs.clone().any(|b| Blob::ptr_eq(b, blob));
         // Only the shelf holds it: no input reads it any more.
         self.held
-            .retain(|(blob, _)| Arc::strong_count(blob) > 1 || used(blob));
+            .retain(|held| Arc::strong_count(&held.blob) > 1 || used(&held.blob));
+        if start != self.start {
+            // The states grew: everything moves up, in the same order.
+            self.start = start;
+            let mut at = start;
+            for held in &mut self.held {
+                held.whole |= held.there == held.blob.len();
+                (held.at, held.there) = (at, 0);
+                at = held.end();
+            }
+        }
         for blob in blobs.clone() {
-            if let Some((_, at)) = self.held.iter().find(|(b, _)| Blob::ptr_eq(b, blob)) {
-                placed.at.push(*at);
+            if self.held.iter().any(|h| Blob::ptr_eq(&h.blob, blob)) {
                 continue;
             }
             let size = blob.len().next_multiple_of(16);
             // The first gap it fits in, or the end.
             let mut at = self.start;
             let mut index = 0;
-            for (b, place) in &self.held {
-                if *place >= at + size {
+            for held in &self.held {
+                if held.at >= at + size {
                     break;
                 }
-                at = place + b.len().next_multiple_of(16);
+                at = held.end();
                 index += 1;
             }
-            self.held.insert(index, (blob.clone(), at));
-            placed.at.push(at);
-            if !blob.is_empty() {
-                placed.copy.push((at, blob.clone()));
-            }
+            self.held.insert(index, Held::new(blob, at));
         }
         if self.end() > room {
-            self.clear();
+            // This run's alone, with what is there of each.
+            let had = core::mem::take(&mut self.held);
             let mut at = start;
-            placed.at.clear();
-            placed.copy.clear();
-            for blob in blobs {
-                if let Some((_, was)) = self.held.iter().find(|(b, _)| Blob::ptr_eq(b, blob)) {
-                    placed.at.push(*was);
+            for blob in blobs.clone() {
+                if self.held.iter().any(|h| Blob::ptr_eq(&h.blob, blob)) {
                     continue;
                 }
-                self.held.push((blob.clone(), at));
-                placed.at.push(at);
-                if !blob.is_empty() {
-                    placed.copy.push((at, blob.clone()));
-                }
-                at += blob.len().next_multiple_of(16);
+                let mut held = Held::new(blob, at);
+                let was = had.iter().find(|h| Blob::ptr_eq(&h.blob, blob));
+                held.whole = was.is_some_and(|h| h.whole || h.there == blob.len());
+                at = held.end();
+                self.held.push(held);
             }
             if at > room {
                 self.clear();
-                placed.copy.clear();
                 return false;
             }
+        }
+        let mut piece = PIECE;
+        for blob in blobs {
+            let Some(held) = self.held.iter_mut().find(|h| Blob::ptr_eq(&h.blob, blob)) else {
+                continue;
+            };
+            let left = blob.len() - held.there;
+            if left > 0 {
+                let slowly = hurry && !held.whole && blob.len() > AT_ONCE;
+                let now = if slowly { left.min(piece) } else { left };
+                if slowly {
+                    piece -= now;
+                }
+                if now > 0 {
+                    let part = held.there..held.there + now;
+                    placed.copy.push((held.at + part.start, blob.clone(), part));
+                    held.there += now;
+                }
+            }
+            let all = held.there == blob.len();
+            placed.at.push((held.at, if all { blob.len() } else { 0 }));
         }
         placed.end = self.end();
         true
@@ -660,8 +725,9 @@ mod tests {
         let mut placed = Placed::default();
         let (a, b) = (Blob::from(&[1u8; 20][..]), Blob::from(&[2u8; 40][..]));
         let mut place = |shelf: &mut Shelf, start, blobs: &[&Blob], room| {
-            let fits = shelf.place(start, blobs.iter().copied(), room, &mut placed);
-            fits.then(|| (placed.at.clone(), placed.copy.len(), placed.end))
+            let fits = shelf.place(start, blobs.iter().copied(), room, false, &mut placed);
+            let at: Vec<usize> = placed.at.iter().map(|(at, _)| *at).collect();
+            fits.then_some((at, placed.copy.len(), placed.end))
         };
         assert_eq!(
             place(&mut shelf, 1000, &[&a], 10_000),
@@ -693,6 +759,40 @@ mod tests {
             place(&mut shelf, 2000, &[&b], 10_000),
             Some((vec![2000], 1, 2048))
         );
+    }
+
+    #[test]
+    fn a_large_blob_comes_in_pieces_where_the_sound_waits() {
+        let mut shelf = Shelf::default();
+        let mut placed = Placed::default();
+        let small = Blob::from(&[1u8; 40][..]);
+        let song = Blob::from(vec![2u8; AT_ONCE + 10]);
+        let room = 1 << 30;
+        let runs = (AT_ONCE + 10).div_ceil(PIECE);
+        let mut copied = 0;
+        for run in 1..=runs {
+            assert!(shelf.place(0, [&small, &song].into_iter(), room, true, &mut placed));
+            // The small one is there from the first run on.
+            assert_eq!(placed.at[0], (0, 40));
+            let song_now = placed.copy.iter().find(|(_, b, _)| Blob::ptr_eq(b, &song));
+            let (at, _, part) = song_now.unwrap();
+            assert_eq!((*at, part.start), (48 + copied, copied));
+            assert!(part.len() <= PIECE);
+            copied = part.end;
+            let there = if run == runs { song.len() } else { 0 };
+            assert_eq!(placed.at[1], (48, there));
+        }
+        assert_eq!(copied, song.len());
+        assert!(shelf.place(0, [&small, &song].into_iter(), room, true, &mut placed));
+        assert!(placed.copy.is_empty());
+        // What plays does not fall silent when it has to move.
+        assert!(shelf.place(64, [&song].into_iter(), room, true, &mut placed));
+        assert_eq!(placed.at, [(64 + 48, song.len())]);
+        assert_eq!(placed.copy.len(), 1);
+        // A render waits for all of it.
+        let mut shelf = Shelf::default();
+        assert!(shelf.place(0, [&song].into_iter(), room, false, &mut placed));
+        assert_eq!(placed.at, [(0, song.len())]);
     }
 
     #[test]
