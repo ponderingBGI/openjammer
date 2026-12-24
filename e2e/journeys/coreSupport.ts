@@ -129,10 +129,9 @@ interface CoreBootOptions {
     /** Click the page once, so its sound may start. Default `true`. */
     touch?: boolean;
     /**
-     * Which project the journey plays in. `empty` (the default) makes a new
-     * project first (File ▸ New Project) and empties it, so the canvas holds only what
-     * the journey puts there, as the old engine's empty canvas did; `example`
-     * stays on the patch the app starts with, whose keyboard plays.
+     * What the journey starts from. `empty` (the default) takes out what the
+     * app's first project begins with, so the canvas holds only what the
+     * journey puts there; `example` leaves it, and its keyboard plays.
      */
     project?: 'empty' | 'example';
 }
@@ -148,10 +147,7 @@ export async function bootCore(page: Page, options: CoreBootOptions = {}): Promi
     listenForAudioWords(page);
     await page.goto(CORE_PAGE);
     await pageCoreReady(page);
-    if (project === 'empty') {
-        if (await pageKeepsFiles(page)) await openEmptyCoreProject(page);
-        else await emptyThePatch(page);
-    }
+    if (project === 'empty') await emptyThePatch(page);
     if (touch) await touchPage(page);
 }
 

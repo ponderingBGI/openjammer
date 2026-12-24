@@ -257,6 +257,23 @@
       "flow": "value",
       "type": "bytes",
       "default": null
+    },
+    {
+      "name": "waits",
+      "flow": "value",
+      "type": "number",
+      "default": 0,
+      "min": 0,
+      "max": 1,
+      "choices": [
+        "off",
+        "on"
+      ]
+    },
+    {
+      "name": "resume",
+      "flow": "event",
+      "type": "trigger"
     }
   ],
   "out": [
@@ -312,6 +329,14 @@
       "flow": "value",
       "type": "number",
       "default": 0,
+      "fail": "hold"
+    },
+    {
+      "name": "resume",
+      "flow": "value",
+      "type": "number",
+      "default": 0,
+      "unit": "s",
       "fail": "hold"
     }
   ],
