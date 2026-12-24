@@ -19,6 +19,7 @@
  *   a drum kit is played by the pads of a controller. A `midi.out` takes the
  *   keyboard too, and the one machine that is plugged in.
  * - A sound that waits to be started (a sample, a song) goes to the speaker the same way.
+ * - A Decks takes what plays as its first row.
  * - The first sound on a canvas brings its speaker ({@link playsOnCanvas}), and
  *   the first speaker hears what is there. A keyboard plays the instrument nothing plays yet.
  * - What changes notes on their way (a chord for each key, an arpeggio) goes
@@ -60,6 +61,7 @@ const RECORDER = 'audio.recorder';
 export const PLAYER = 'audio.player';
 const STEPS = 'note.steps';
 const TUNER = 'audio.tuner';
+const DECKS = 'audio.decks';
 const MICROPHONE = 'audio.in';
 
 /** What a new sequencer plays, in sixteenths, a rest where there is none: a melody on white keys, or a beat where it plays drums. */
@@ -169,6 +171,7 @@ function joinsOf(model: CoreModel, id: string, beside?: string): string[] {
     if (!spec) return [];
     if (spec.id === MASTER) return masterJoins(model, id);
     if (spec.id === TUNER) return tunerJoins(model, id, spec, beside);
+    if (spec.id === DECKS) return decksJoins(model, id, spec, beside);
     if (effectOf(spec)) return effectJoins(model, id, spec, beside);
     if (noteEffectOf(spec)) return noteJoins(model, id, spec, beside);
     if (spec.id === MACHINE) return machineJoins(model, id, beside);
@@ -245,6 +248,12 @@ function besideDrums(model: CoreModel, drums: string, place: SoundPlace): SoundP
     const others = sides.filter(([, from]) => !comesFrom(model, splitRef(from)[0], drums));
     const other = others.length < sides.length ? only(others) : undefined;
     return other ? { from: other[1], to: [other[0]] } : place;
+}
+
+/** What plays is its first row, so that the next song comes after that. */
+function decksJoins(model: CoreModel, id: string, spec: Kind, beside: string | undefined): string[] {
+    const { from, to } = soundAt(model, beside);
+    return from && to.length ? [`wire ${from} -> ${id}.in1`, ...to.map((input) => `wire ${id}.audio -> ${input}`)] : toSpeaker(model, id, spec);
 }
 
 /** A string goes in by the microphone; an instrument of the app is in tune. */

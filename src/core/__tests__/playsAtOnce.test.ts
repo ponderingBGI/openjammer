@@ -365,6 +365,11 @@ describe('a canvas somebody emptied', () => {
         expect(onto('audio.sample', [])).toEqual(['node sample audio.sample', 'node out audio.out', 'wire sample.audio -> out.audio']);
     });
 
+    it('has a Decks take what plays as its first row, and be heard where nothing does', () => {
+        expect(onto('audio.decks', START)).toEqual(['node decks audio.decks', 'wire voice.audio -> decks.in1', 'wire decks.audio -> out.audio']);
+        expect(onto('audio.decks', [])).toEqual(['node decks audio.decks', 'node out audio.out', 'wire decks.audio -> out.audio']);
+    });
+
     it('gets none with what is loose or makes no sound, nor a second one', () => {
         for (const kind of ['audio.sine', 'audio.in', 'keys.in', 'audio.reverb']) expect(onto(kind, []), kind).toBeNull();
         expect(onto('audio.drums', START)).toEqual(add('audio.drums'));

@@ -26,6 +26,13 @@ describe('what the interface knows of a kind, a file each', () => {
         }
     });
 
+    it('gives no dial and no row to what follows the song by itself', () => {
+        const card = fromCards((card) => card);
+        const following = kinds.flatMap(({ id, in: ins }) => ins.filter(({ flow, from }) => flow !== 'event' && from?.startsWith('ctl.transport.')).map(({ name }) => ({ id, name })));
+        expect(following.length).toBeGreaterThan(15);
+        for (const { id, name } of following) expect([...card[id]?.socketOnly ?? [], ...card[id]?.panelInputs ?? [], ...card[id]?.folded ?? []], `${id}.${name}`).toContain(name);
+    });
+
     it('gives a panel its room, and no two kinds one name', () => {
         expect(Object.keys(FACES).filter((id) => !(id in fromCards((card) => card.panel)))).toEqual([]);
         const all = Object.values(KIND_NAMES);
