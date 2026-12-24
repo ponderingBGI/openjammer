@@ -118,7 +118,7 @@
 
 /* Songs on the web. */
 /* Its name, and under it who made it and what that artist does not allow. */
-.sound-row__name.is-two { display: grid; line-height: 1.2; }
+.sound-row__name.is-two { display: grid; grid-template-columns: minmax(0, 1fr); line-height: 1.2; }
 .sound-row__under { display: flex; gap: var(--space-sm); font-size: var(--text-sm); color: var(--text-secondary); }
 .sound-row__title, .sound-row__by { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .sound-row__not { flex: none; color: var(--warning-ink); }
