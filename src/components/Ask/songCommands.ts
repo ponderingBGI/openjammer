@@ -16,7 +16,7 @@ import { openFiles } from '../Canvas/filesToCanvas';
 import { showAll } from '../Canvas/showWhole';
 import { turnUp } from '../Arrangement/laneLevel';
 import { nameCard } from '../Nodes/naming';
-import { duplicateNotes, notesToQuantize, quantizeChosenNotes, quantizeClips, splitChosenNotes, swingTunes, transposeChosenNotes, transposeTunes, tunesInHand } from '../PianoRoll/actions';
+import { duplicateNotes, loosenTunes, notesToQuantize, quantizeChosenNotes, quantizeClips, splitChosenNotes, swingTunes, transposeChosenNotes, transposeTunes, tunesInHand } from '../PianoRoll/actions';
 
 const song = () => useArrangementStore.getState();
 const loops = () => song().arrangement?.locations?.some(({ kind, endTick }) => kind === 'loop' && endTick !== undefined) ?? false;
@@ -76,6 +76,7 @@ export function songCommands(): Action[] {
         ]),
         command('song.quantize', 'Quantize', quantizeClips, { aka: ['tighten', 'on the grid', 'timing'], enabled: () => !notesChosen() && !clipsChosen() && notesToQuantize().length > 0 }),
         command('song.swing', 'Swing notes', swingTunes, { aka: ['swing', 'shuffle', 'groove'], enabled: () => notesChosen() || notesToQuantize().length > 0 }),
+        command('song.humanize', 'Humanize', loosenTunes, { aka: ['loosen', 'less robotic', 'less like a machine', 'more human'], enabled: () => notesChosen() || notesToQuantize().length > 0 }),
         ...([
             ['Semitone up', 1, ['half step up', 'key up', 'transpose up']],
             ['Semitone down', -1, ['half step down', 'key down', 'transpose down']],

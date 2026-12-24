@@ -8,6 +8,7 @@ import { PASTE } from '../../Canvas/canvasVerbs';
 import { projectCommands } from '../useCommandSources';
 import { songCommands, trackCommands } from '../songCommands';
 import { SONG } from '../../PianoRoll/__tests__/inside';
+import { useHistoryStore } from '../../../store/historyStore';
 import { useArrangementStore } from '../../../store/arrangementStore';
 import { useEditingContextStore } from '../../../store/editingContextStore';
 import { useTrackLaneViewStore } from '../../../store/trackLaneViewStore';
@@ -209,6 +210,20 @@ describe('the commands that fit', () => {
         useTrackLaneViewStore.getState().enterClip('bass', 'line-1');
         commandNamed('down an octave', buildPaletteCtx())!.run(buildPaletteCtx());
         expect(pitches().filter((pitch, i) => pitch === before[i]!)).toHaveLength(1);
+    });
+
+    it('play the notes of the song as a hand does: near their places, none before its clip, in one step', () => {
+        registerAll(songCommands());
+        useArrangementStore.getState().setArrangement(structuredClone(SONG));
+        const notes = () => (useArrangementStore.getState().arrangement!.sources!.line as unknown as { notes: Array<{ tick: number; vel?: number }> }).notes;
+        const [before, steps] = [notes(), useHistoryStore.getState().entries.length];
+        commandNamed('humanize', buildPaletteCtx())!.run(buildPaletteCtx());
+        const off = notes().map(({ tick }, i) => tick - before[i]!.tick);
+        expect(notes()).not.toEqual(before);
+        // 15 ms at 120 beats a minute, of 960 ticks each.
+        expect(Math.max(...off.map(Math.abs))).toBeLessThanOrEqual((0.03 * SONG.ppq!));
+        expect(Math.min(...notes().map(({ tick }) => tick))).toBeGreaterThanOrEqual(0);
+        expect(useHistoryStore.getState().entries).toHaveLength(steps + 1);
     });
 
     it('make the notes of the song swing, and leave them there when asked twice', () => {

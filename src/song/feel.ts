@@ -40,3 +40,23 @@ export function wander(tick: number, pitch: number, nth: number): number {
     };
     return next() - next();
 }
+
+/**
+ * Notes as a hand plays them: up to `ticks` beside their places in the song,
+ * and up to `hard` softer or harder. None comes before `from`, where its clip
+ * begins and it would not be heard, unless it lies there already. What comes
+ * early cuts off the same key before it, and never runs into it.
+ */
+export function loosened<N extends { at: number; durTick: number; pitch: number; vel?: number }>(notes: readonly N[], { ticks, hard, from }: { ticks: number; hard: number; from: number }): N[] {
+    const next = new Map<number, number>();
+    const played = notes.map((note) => ({
+        ...note,
+        at: Math.max(note.at + Math.round(wander(note.at, note.pitch, 0) * ticks), Math.min(note.at, from)),
+        vel: Math.max(1, Math.min(127, Math.round((note.vel ?? 96) + wander(note.at, note.pitch, 1) * hard))),
+    }));
+    for (const note of [...played].sort((a, b) => b.at - a.at)) {
+        note.durTick = Math.max(1, Math.min(note.durTick, (next.get(note.pitch) ?? Infinity) - note.at));
+        next.set(note.pitch, note.at);
+    }
+    return played;
+}

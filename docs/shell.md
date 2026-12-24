@@ -192,7 +192,8 @@ right-click menu. Clips and notes have the same ring, with tools of their own
   "play", "from the top", "rewind", "metronome off", "90 bpm", "half time", "3/4", "mute drums",
   "solo bass", "marker", "import", "full screen". What is chosen on the timeline answers to "duplicate", "remove", "split", "quantize",
   "mute", "fade in" and "fade out", a chosen card to "rename". "Swing" makes every second eighth of the
-  notes late, or every second sixteenth where they are played; "quantize" makes them straight again.
+  notes late, or every second sixteenth where they are played; "quantize" makes them straight again. "humanize" plays them
+  as a hand does, a little beside the beat and not all as hard; asked again, looser.
   It is done at once, and no AI is asked.
 - **A copy of a card is heard** (`Ctrl+D`, or "duplicate"): it stands under the first, hears what that
   hears and goes where that goes. One of an effect goes behind its own (`copyBehind`, `heardToo`).

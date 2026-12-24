@@ -1,7 +1,7 @@
 import type { Arrangement, ArrangementClip, ArrangementNote, AutomationPoint, MidiSource } from './types';
 import type { Verb } from './verbs';
 import { descriptorForLane, evaluateAutomation, thinAutomationPoints } from './automation';
-import { swung } from './feel';
+import { loosened, swung } from './feel';
 import { heardOf, lengthOfRound, partOf, roundsOf, tickInSource, windowOf, wrap } from './rounds';
 import { sourceDelta } from './time';
 import type { CutBuffer } from '../store/clipboardStore';
@@ -918,6 +918,13 @@ export function swingNotes(arrangement: Arrangement, noteIds: readonly string[],
         const [tick, durTick] = [at(note.tick), at(note.tick + note.durTick) - at(note.tick)];
         return tick === note.tick && durTick === note.durTick ? [] : [{ kind: 'editNote', noteId: note.id!, patch: { tick, durTick: Math.max(1, durTick) } }];
     })) };
+}
+
+/** Notes as a hand plays them (`loosened`). `position` is where the notes' own ticks begin in the song, `from` where they are first heard there. */
+export function loosenNotes(arrangement: Arrangement, noteIds: readonly string[], { position, from, ticks, hard }: { position: number; from: number; ticks: number; hard: number }): OpResult {
+    const found = noteIds.map((id) => findNote(arrangement, id)).filter((item): item is LocatedNote => Boolean(item));
+    const played = loosened(found.map(({ note }) => ({ id: note.id!, at: note.tick + position, durTick: note.durTick, pitch: note.pitch, vel: note.vel })), { ticks, hard, from });
+    return { verbs: takePlace(arrangement, played.map(({ id, at, durTick, vel }): Verb => ({ kind: 'editNote', noteId: id, patch: { tick: Math.max(0, at - position), durTick, vel } }))) };
 }
 
 /** BC-37, re-derived from Ardour: length uses fully quantized edges, never strength. */

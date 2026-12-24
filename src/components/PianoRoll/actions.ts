@@ -2,7 +2,7 @@ import { announce } from '../../a11y/announce';
 import { InstrumentLoader } from '../../audio/instrumentCatalog';
 import { chosenInSong } from '../../song/chosen';
 import { chosenClips, stepBehind } from '../../song/editingActions';
-import { chopNotes, copyNotes, drawNotes, eraseNotes, joinNotes, noteDragFloor, placeNotes, quantizeNotes, splitNotes, struckTogether, swingNotes, transposeNotes } from '../../song/ops';
+import { chopNotes, copyNotes, drawNotes, eraseNotes, joinNotes, loosenNotes, noteDragFloor, placeNotes, quantizeNotes, splitNotes, struckTogether, swingNotes, transposeNotes } from '../../song/ops';
 import { SHUFFLE, swingIn } from '../../song/feel';
 import { heardOf, roundsOf, tickInSource } from '../../song/rounds';
 import { timebase } from '../../song/time';
@@ -247,6 +247,19 @@ export function swingTunes(): void {
     const { step, late } = swingIn(places, timebase(arrangement).ticksPerBeat);
     // Asked twice, it is the same swing.
     if (!late) editClips(clips, (song, noteIds, clip) => swingNotes(song, chosen ? [...chosen] : noteIds, { step, share: SHUFFLE, position: gridOf(song, clip).shift }));
+}
+
+/** How far beside the beat a hand is, in milliseconds, and how much softer or harder. */
+const LOOSE = { ms: 15, hard: 12 };
+
+/** The chosen notes, else all that is meant, as a hand plays them. Asked again, looser. */
+export function loosenTunes(): void {
+    const hand = notesInHand();
+    const chosen = hand && hand.noteIds.length > 0 ? hand.noteIds : null;
+    editClips(chosen ? [hand!.clip] : notesToQuantize(), (song, noteIds, clip) => {
+        const { tempoBpm, ppq } = timebase(song);
+        return loosenNotes(song, chosen ?? noteIds, { position: gridOf(song, clip).shift, from: clip.startTick, ticks: (LOOSE.ms * tempoBpm * ppq) / 60_000, hard: LOOSE.hard });
+    });
 }
 
 /**
