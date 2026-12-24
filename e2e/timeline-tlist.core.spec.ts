@@ -1030,6 +1030,36 @@ test.describe('W6-E2E §8 — feedback (core)', () => {
         expect(errors).toEqual([]);
     });
 
+    test('T53 — with a keyboard on, L loops the song and Shift is the way to every other shortcut', async ({ page }) => {
+        await bootCore(page, { project: 'example' });
+        await keyboardOn(page);
+        const loop = page.getByRole('button', { name: 'Loop', exact: true });
+        await expect(loop).toHaveCount(0);
+        await page.keyboard.down('z');
+        await page.waitForTimeout(80);
+        await page.keyboard.up('z');
+        await page.keyboard.press('Enter');
+        await expect.poll(() => clipCount(page)).toBe(1);
+        await expect(loop).toHaveAttribute('aria-pressed', 'false');
+        await page.keyboard.press('Space');
+        await expect.poll(() => isRolling(page)).toBe(true);
+        await page.keyboard.press('l');
+        await expect(loop).toHaveAttribute('aria-pressed', 'true');
+        await expect.poll(async () => (await askEngine(page, 'song')).some((line) => /location\b.*type="loop"/.test(line))).toBe(true);
+        // It was no note: nothing is written in the lane.
+        await expect(page.getByTestId('ink')).toHaveCount(0);
+
+        // M is a B on this keyboard, and the metronome with Shift, which its hint says.
+        const click = page.getByRole('button', { name: /metronome|click/i }).first();
+        await page.keyboard.press('Shift+M');
+        await expect(click).toHaveAttribute('aria-pressed', 'true');
+        await expect(page.getByTestId('ink')).toHaveCount(0);
+        await page.keyboard.press('Shift+M');
+        await expect(click).toHaveAttribute('aria-pressed', 'false');
+        await page.keyboard.press('l');
+        await expect(loop).toHaveAttribute('aria-pressed', 'false');
+    });
+
     test('T32c — what is played goes behind what is there, and is seen there, played and kept', async ({ page }) => {
         const strike = async (key: string) => { await page.keyboard.down(key); await page.waitForTimeout(80); await page.keyboard.up(key); };
         await bootCore(page, { project: 'example' });

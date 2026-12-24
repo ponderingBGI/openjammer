@@ -314,7 +314,10 @@ export function keysOf(actionId: string): string | undefined {
     return combo ? keyComboToString(combo) : undefined;
 }
 
-export function matchesKeyCombo(e: KeyboardEvent, combo: KeyCombo): boolean {
+/** What of a key press says which shortcut it is. */
+export type Pressed = Pick<KeyboardEvent, 'key' | 'code' | 'ctrlKey' | 'metaKey' | 'shiftKey' | 'altKey'>;
+
+export function matchesKeyCombo(e: Pressed, combo: KeyCombo): boolean {
     // Check modifiers (convert to boolean to handle undefined)
     const ctrlOrMeta = e.ctrlKey || e.metaKey;
     const wantsCtrlOrMeta = Boolean(combo.ctrl || combo.meta);

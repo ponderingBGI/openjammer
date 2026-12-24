@@ -6,7 +6,9 @@ way. The rules, in the order they win:
 1. **The canvas is always there.** Nothing replaces it. The timeline is an add-on docked below
    it; the canvas runs on behind the dock and slides up to stay in view.
 2. **A bare start.** A new project is a keyboard, a synth and a speaker, an empty timeline, and
-   nothing to answer first. `2` switches its keyboard on, and the letters are notes.
+   nothing to answer first. `2` switches its keyboard on, and the letters are notes: those its
+   keys show, and not `L`, which loops the song. With Shift a letter is never a note and always its
+   shortcut (`Shift+E` goes inside), and a hint shows it so while the keyboard is on.
 3. **Show, then say.** A thing teaches by moving. Words and shortcuts live in one place, the
    hover hint and the Explain mode (`src/hints.ts`), never on the chrome.
 4. **What is fine says nothing.** Status shows only when something is wrong, or when there is
