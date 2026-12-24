@@ -135,7 +135,7 @@ const PANEL_INPUTS: Readonly<Record<string, ReadonlySet<string>>> = {
     'audio.organ': new Set(['pedal', 'bend', 'transpose', ...ORGAN]),
     'instrument.organ': new Set(['pedal', 'bend', 'transpose', ...ORGAN]),
     'audio.sampler': new Set([...SAMPLER_PORTS, ...PANEL_DIALS['audio.sampler']!]),
-    'audio.looper': new Set(['press', 'record', 'play', 'stop', 'pause', 'clear', 'undo', 'drop', 'back', 'length', 'playing', 'position', 'bpm', ...Array.from({ length: LOOPER_LAYERS }, (_, i) => [looperMute(i + 1), looperLayer(i + 1)]).flat()]),
+    'audio.looper': new Set(['press', 'record', 'play', 'stop', 'pause', 'clear', 'undo', 'drop', 'back', 'length', 'playing', 'position', 'bpm', 'waits', 'resume', ...Array.from({ length: LOOPER_LAYERS }, (_, i) => [looperMute(i + 1), looperLayer(i + 1)]).flat()]),
     'note.steps': new Set([...STEP_INPUTS, ...STEPS_CLOCK]),
     'ctl.morph': new Set(['at', ...MORPH_INPUTS]),
 };
@@ -155,7 +155,7 @@ export function panelDraws(kind: string, port: string): boolean {
  */
 const PANEL_OUTPUTS: Readonly<Record<string, ReadonlySet<string>>> = {
     ...portsFromCards((card) => card.panelOutputs),
-    'audio.looper': new Set(['state', 'layers', 'kept', 'position', 'loop', 'level']),
+    'audio.looper': new Set(['state', 'layers', 'kept', 'position', 'loop', 'level', 'resume']),
     'keys.in': new Set(['bend', 'wheel', 'sustain', 'control']),
     'midi.in': new Set(['bend', 'wheel', 'sustain', 'control']),
     'note.steps': new Set(['at']),

@@ -21,7 +21,7 @@ export const OUTPUTS_WHEN_WIRED: Readonly<Record<string, readonly string[]>> = {
     // A dial that has joined is a line on its card.
     'ctl.morph': ['now', ...MORPH_OUTPUTS],
     // The tape shows them.
-    'audio.looper': ['state', 'layers', 'kept', 'position', 'loop', 'level'],
+    'audio.looper': ['state', 'layers', 'kept', 'position', 'loop', 'level', 'resume'],
 };
 
 /** Whether an output of a kind shows on the card with no wire on it and none being dragged. How far a job is (`job`) does not. */

@@ -158,6 +158,11 @@
       "flow": "event",
       "type": "trigger",
       "from": "ctl.transport.bar"
+    },
+    {
+      "name": "resume",
+      "flow": "event",
+      "type": "trigger"
     }
   ],
   "out": [
@@ -228,6 +233,14 @@
       "flow": "event",
       "type": "trigger",
       "fail": "zero"
+    },
+    {
+      "name": "resume",
+      "flow": "value",
+      "type": "number",
+      "default": 0,
+      "unit": "s",
+      "fail": "hold"
     }
   ],
   "shipped": true,
