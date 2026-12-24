@@ -265,6 +265,9 @@
     color: var(--accent-ink);
 }
 
+/* Another's number: there is nothing to drag. */
+.oj-transport__tempo.is-led { cursor: pointer; }
+
 .oj-transport__tempo-zone {
     display: inline-flex;
     align-items: center;
@@ -283,6 +286,9 @@
 }
 
 .oj-transport__in-time-name {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
     padding: 4px 10px;
     border: none;
     border-radius: var(--radius-pill);
@@ -302,6 +308,15 @@
 .oj-transport__in-time-name.is-on {
     background: var(--bg-tertiary);
     color: var(--accent-ink);
+}
+
+/* Chosen, and not there yet: it lights when it comes. */
+.oj-transport__in-time-name.is-waiting { color: var(--text-secondary); }
+
+.oj-transport__in-time-name > span {
+    max-width: 16ch;
+    overflow: hidden;
+    text-overflow: ellipsis;
 }
 
 .oj-transport__in-time-name:focus-visible {

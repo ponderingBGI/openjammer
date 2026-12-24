@@ -178,7 +178,7 @@ describe('TransportPill', () => {
             fireEvent.click(name);
             expect(onToggle).toHaveBeenCalledTimes(1);
             rerender(pill(true));
-            expect(name.getAttribute('aria-pressed')).toBe('true');
+            expect(name.closest('button')).toHaveAttribute('aria-pressed', 'true');
             act(() => { vi.advanceTimersByTime(1000); });
             vi.useRealTimers();
             // It closed by itself, onto the number they share, to the hundredth.
@@ -186,6 +186,25 @@ describe('TransportPill', () => {
             expect(tempo).toHaveClass('is-in-time');
             expect(tempo).toHaveAccessibleDescription(/With Ableton Link, 1 other/);
             expect(onCommit).not.toHaveBeenCalled();
+        });
+
+        it('shows the number of a machine that leads, and takes none', () => {
+            const onCommit = vi.fn();
+            const onToggle = vi.fn();
+            const machine = { name: 'Rhythm', words: { hint: 'Leads' }, on: true, way: 'from' as const, onToggle };
+            const { rerender } = render(<TransportPill playing={false} tempo={{ value: 126, onCommit, led: true, inTime: [machine] }} />);
+            const tempo = screen.getByRole('button', { name: 'Tempo 126 BPM' });
+            expect(tempo).toHaveAccessibleDescription(/With Rhythm/);
+            fireEvent.keyDown(tempo, { key: 'ArrowUp' });
+            drag(60);
+            const field = screen.getByRole('spinbutton');
+            expect(field).toHaveAttribute('readonly');
+            fireEvent.keyDown(field, { key: 'ArrowUp' });
+            fireEvent.keyDown(field, { key: 'Enter' });
+            expect(onCommit).not.toHaveBeenCalled();
+            // Chosen and not there: the song has its own tempo.
+            rerender(<TransportPill playing={false} tempo={{ value: 126, onCommit, inTime: [{ ...machine, waits: true }] }} />);
+            expect(screen.getByRole('button', { name: 'Tempo 126 BPM' })).not.toHaveClass('is-in-time');
         });
 
         it('steps with the arrow keys and clamps there too', () => {
