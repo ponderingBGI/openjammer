@@ -161,6 +161,9 @@ over the paper, until a word is typed.
   about the song itself, such as `L` for its loop, answer from the canvas too while the dock is open.
 - **The empty timeline** is already the timeline, a low strip with the instrument's lane that grows
   once there is a song ([timeline.md](timeline.md)).
+- **What floats rides on its edge**: the transport, the Ask button and short messages. With the dock
+  all the way up the first two are in the top bar, and a message stands at the foot of the song.
+  None of them lies on a track (`e2e/core-corners.spec.ts`).
 - **A shut dock is `hidden` and `inert`**, so it never holds the tab order.
 - Going inside a clip raises a low dock, and going out gives the height back.
 - Reduced motion: it arrives at once.
@@ -189,10 +192,11 @@ right-click menu. Clips and notes have the same ring, with tools of their own
 - The same verbs are found by name in that field, and by voice. Words that only point at something may stay in: "mute the
   drums", "delete this", "quantize selected notes".
 - So is what a hand does to the song all the time (`src/components/Ask/songCommands.ts`): "undo",
-  "play", "metronome", "90 bpm", "half time", "3/4", "mute drums", "solo bass", "marker", "import",
-  "full screen". What is chosen on the timeline answers to "duplicate", "remove", "split", "quantize",
+  "play", "from the top", "rewind", "metronome off", "90 bpm", "half time", "3/4", "mute drums",
+  "solo bass", "marker", "import", "full screen". What is chosen on the timeline answers to "duplicate", "remove", "split", "quantize",
   "mute", "fade in" and "fade out", a chosen card to "rename". "Swing" makes every second eighth of the
-  notes late, or every second sixteenth where they are played; "quantize" makes them straight again.
+  notes late, or every second sixteenth where they are played; "quantize" makes them straight again. "humanize" plays them
+  as a hand does, a little beside the beat and not all as hard; asked again, looser.
   It is done at once, and no AI is asked.
 - **A copy of a card is heard** (`Ctrl+D`, or "duplicate"): it stands under the first, hears what that
   hears and goes where that goes. One of an effect goes behind its own (`copyBehind`, `heardToo`).

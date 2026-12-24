@@ -4,12 +4,12 @@ export default {
     words: 'song, track, deck, dj, playback, backing track, play along, music file, loop, turntable, cdj, mp3, flac',
     panel: { extraHeight: 216, width: 384 },
     tallAtRest: 218,
-    panelInputs: ['song', 'press', 'play', 'stop', 'seek', 'loop', 'cue', 'bpm', 'first'],
-    panelOutputs: ['playing', 'waiting', 'position', 'length', 'rate'],
+    panelInputs: ['song', 'press', 'play', 'stop', 'seek', 'loop', 'cue', 'bpm', 'first', 'resume'],
+    panelOutputs: ['playing', 'waiting', 'position', 'length', 'rate', 'resume'],
     folded: ['speed', 'follow', 'keylock', 'start', 'repeat', 'level'],
     socketOnly: ['clock', 'tempo', 'beats', 'bar'],
     // Its panel sets them, so each socket is only a way to wire one.
-    inputsWhenWired: ['song', 'play', 'stop', 'seek', 'loop', 'cue', 'bpm', 'first', 'clock', 'tempo', 'beats', 'bar'],
+    inputsWhenWired: ['song', 'play', 'stop', 'seek', 'loop', 'cue', 'bpm', 'first', 'clock', 'tempo', 'beats', 'bar', 'resume'],
     // The wave shows them.
-    outputsWhenWired: ['playing', 'waiting', 'position', 'length', 'rate', 'beat', 'line'],
+    outputsWhenWired: ['playing', 'waiting', 'position', 'length', 'rate', 'beat', 'line', 'resume'],
 } satisfies Card;

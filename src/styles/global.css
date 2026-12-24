@@ -156,6 +156,13 @@ textarea:focus {
     outline: none;
 }
 
+/* A message rides on the dock. With the song up to the top it stands at its foot, where the tracks end. */
+.oj-toasts {
+    --toast-foot: clamp(var(--space-md), 12 * (100vh - 280px - var(--oj-dock-rise)), max(var(--oj-dock-rise), var(--oj-dock-lip)) + var(--space-md));
+
+    display: contents;
+}
+
 /* Sonner inserts its theme sheet at runtime, so these semantic values need
    explicit priority to remain the toast contract in both app themes. */
 [data-sonner-toaster][data-sonner-theme] {

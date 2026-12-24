@@ -29,6 +29,7 @@ export function onCanvas({ x, y }: { x: number; y: number }): boolean {
 export const onDock = ({ x, y }: { x: number; y: number }): boolean =>
     Boolean(document.elementFromPoint(x, y)?.closest('.oj-dock-edge, [data-surface-root]:not([data-surface-root="canvas"])'));
 
+/** As in `Ask.css`. */
 const PEBBLE = 46;
 const FROM_EDGE = { x: 20, y: 12 };
 

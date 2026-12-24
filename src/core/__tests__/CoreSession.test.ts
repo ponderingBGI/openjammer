@@ -327,6 +327,21 @@ describe('CoreSession', () => {
         expect(settled).toHaveBeenCalledTimes(2);
     });
 
+    it('hears what the engine makes of an ungroup as the word of that edit, and nothing after it', async () => {
+        const engine = new FakeEngine();
+        const session = new CoreSession({ url: 'ws://x', word: 'secret', socket: engine.open });
+        await session.connect();
+        const answer = engine.answer.bind(engine);
+        engine.answer = (line) => (line === 'ungroup g' ? ['op del g', 'op node osc audio.sine', 'layout node osc place', 'ok'] : answer(line));
+        const echoes: boolean[] = [];
+        session.on('op', (_op, _line, echoOfEdit) => echoes.push(echoOfEdit));
+        session.on('layout', (_op, _line, echoOfEdit) => echoes.push(echoOfEdit));
+        expect((await session.edit(['ungroup g'])).ok).toBe(true);
+        expect(echoes).toEqual([true, true, true]);
+        engine.doors[0]!.say('op node lp audio.lowpass');
+        expect(echoes).toEqual([true, true, true, false]);
+    });
+
     it('lets one edit be read, written and answered before the next is written', async () => {
         const engine = new FakeEngine();
         const session = new CoreSession({ url: 'ws://x', word: 'secret', socket: engine.open });

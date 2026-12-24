@@ -111,6 +111,7 @@ function App() {
   const CoreStatusHost = coreParts()?.CoreStatusHost;
   // On the core the engine keeps the samples: its own library.
   const CoreLibraryHost = coreParts()?.CoreLibraryHost;
+  const toasts = useFollowsDock<HTMLDivElement>();
   const [toastTheme, setToastTheme] = useState<'light' | 'dark'>(() =>
     getSavedThemeId() === 'dark' ? 'dark' : 'light',
   );
@@ -296,15 +297,18 @@ function App() {
       {/* The one hover bubble every control's hint shows in. */}
       <HintLayer keysNow={keysNow} />
 
-      {/* Toast Notifications */}
-      <Toaster
-        theme={toastTheme}
-        position="top-left"
-        expand={true}
-        visibleToasts={5}
-        gap={12}
-        offset="80px"
-      />
+      {/* Short messages, over the dock's right end (`global.css`): never on a track or under the hand. */}
+      <div ref={toasts} className="oj-toasts">
+        <Toaster
+          theme={toastTheme}
+          position="bottom-right"
+          expand={true}
+          visibleToasts={5}
+          gap={12}
+          offset={{ bottom: 'var(--toast-foot)', right: 'var(--space-md)' }}
+          mobileOffset={{ bottom: 'calc(var(--toast-foot) + 60px)' }}
+        />
+      </div>
     </>
   );
 }

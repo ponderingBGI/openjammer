@@ -128,7 +128,7 @@ const files = (page: Page) => page.evaluate(() => {
     return [...sets].filter(([port]) => port.startsWith('layer')).map(([port, constant]) => `${port} ${constant.replace(/[0-9a-f]{64}/, '#')}`);
 });
 
-test('a loop is there again when the project is opened, silent until it is played', async ({ page }) => {
+test('a loop is there again when the project is opened, silent until it or the song is played', async ({ page }) => {
     await withLooper(page, 'length=0');
     const press = page.locator('[data-looper-press]');
     await press.click();
@@ -147,10 +147,13 @@ test('a loop is there again when the project is opened, silent until it is playe
     // Written to the project's log.
     await page.waitForTimeout(1500);
 
-    await page.reload();
-    await expect(card(page)).toBeVisible({ timeout: 30_000 });
-    await showCanvas(page);
-    await page.mouse.click(5, 300);
+    const reopen = async () => {
+        await page.reload();
+        await expect(card(page)).toBeVisible({ timeout: 30_000 });
+        await showCanvas(page);
+        await page.mouse.click(5, 300);
+    };
+    await reopen();
     await state(page, '5');
     await expect(card(page).locator('.loop-tape__length')).toHaveText(length!);
     // Drawn from its file: a tone, all the way along.
@@ -160,6 +163,24 @@ test('a loop is there again when the project is opened, silent until it is playe
     await state(page, '3');
     await expect.poll(() => loudness(page)).toBeGreaterThan(0.005);
     expect(await files(page)).toEqual(['layer1 blob:#:loop-1.wav']);
+
+    // With a song in the project, a loop that played last waits for it.
+    expect(await edit(page, 'node clock ctl.transport autoplay=0 bpm=240')).toBe(true);
+    await page.waitForTimeout(1500);
+    await reopen();
+    await state(page, '6');
+    await page.keyboard.press('Space');
+    await state(page, '3');
+    await expect.poll(() => loudness(page)).toBeGreaterThan(0.005);
+    // Stopped by hand, it stays stopped.
+    await card(page).getByRole('button', { name: /Stop the loop/ }).click();
+    await state(page, '5');
+    await page.waitForTimeout(1500);
+    await reopen();
+    await state(page, '5');
+    await page.keyboard.press('Space');
+    await page.waitForTimeout(800);
+    await state(page, '5');
 });
 
 test('a layer is dragged onto the canvas as a sound, and a sound let go on an empty looper plays round', async ({ page }) => {

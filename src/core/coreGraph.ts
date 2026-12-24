@@ -433,6 +433,8 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
     const stats = { reprojects: 0, reprojectMs: 0, maxReprojectMs: 0 };
     /** Set while the echoes of an edit under way wait to be drawn (see `echo`). */
     let echoed: ReturnType<typeof setTimeout> | null = null;
+    /** The nodes there were before an edit under way whose cards are to be in the hand (see `chooseNew`). */
+    let choosing: ReadonlySet<string> | null = null;
     const reproject = () => {
         scheduled = false;
         // What waited for the end of an edit is drawn now too.
@@ -455,12 +457,14 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
         setKeysDrums(new Map(keyboards.flatMap(({ id, drums, beside }) => (drums ? [[id, { ...drums, card: `${beside}${drums.card}` }] as const] : []))));
         const changed = slice.nodes !== state.nodes || slice.connections !== state.connections || slice.rootNodeIds !== state.rootNodeIds;
         if (changed) {
+            const come = choosing ? [...slice.nodes.keys()].filter((id) => splitStoreId(id).holder === null && !choosing!.has(id)) : [];
             const keep = <T,>(set: Set<T>, has: (item: T) => boolean) => ([...set].every(has) ? set : new Set([...set].filter(has)));
             store.setState({
                 ...slice,
                 connectionsByNode: slice.connections === state.connections ? state.connectionsByNode : state._rebuildConnectionIndex(slice.connections),
-                selectedNodeIds: keep(state.selectedNodeIds, (id) => slice.nodes.has(id)),
-                selectedConnectionIds: keep(state.selectedConnectionIds, (id) => slice.connections.has(id)),
+                // Chosen as they are drawn, for the next key may come before the engine's answer does.
+                selectedNodeIds: come.length ? new Set(come) : keep(state.selectedNodeIds, (id) => slice.nodes.has(id)),
+                selectedConnectionIds: come.length ? new Set() : keep(state.selectedConnectionIds, (id) => slice.connections.has(id)),
                 version: state.version + 1,
             });
         }
@@ -1159,6 +1163,7 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
         let there: ReadonlySet<string> | undefined;
         const answered = (result: CoreEditResult) => {
             if (result.ok && there) chooseNew(there);
+            choosing = null;
             moved(step, result, noted);
         };
         // The other way is what the engine says takes this back, not what was asked for once: what came to a
@@ -1172,7 +1177,7 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
                 enqueue({
                     ...edit,
                     build: () => {
-                        there ??= new Set(session.patch.nodes.keys());
+                        choosing = there ??= new Set(session.patch.nodes.keys());
                         return leftToDo(session.patch, lines);
                     },
                     answered: (result) => {
@@ -1186,7 +1191,7 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
             enqueue({
                 ...edit, together: true,
                 build: () => {
-                    there ??= new Set(session.patch.nodes.keys());
+                    choosing = there ??= new Set(session.patch.nodes.keys());
                     const under = stepUnderSong(session, lines, arr, followedNames());
                     left = under.left;
                     return under.lines;
@@ -1843,19 +1848,23 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
             reservedKinds.add(kind);
             reserved.add(id);
             let made = false;
+            let there: ReadonlySet<string> = new Set();
             enqueue({
                 // Each member keeps where it is seen: the group's places come from theirs.
-                build: () => [...moveLines(model(), overlay, new Map()), `group ${kind} ${id} ${withJoints(session.patch, chosen).join(' ')}`],
+                build: () => {
+                    choosing = there = new Set(session.patch.nodes.keys());
+                    return [...moveLines(model(), overlay, new Map()), `group ${kind} ${id} ${withJoints(session.patch, chosen).join(' ')}`];
+                },
                 record: true,
                 label: 'Group',
                 after: (ok) => {
                     made = ok;
+                    if (ok) chooseNew(there);
+                    choosing = null;
                 },
             });
             await this.idle();
-            if (detached || !made || !session.patch.nodes.has(id)) return null;
-            store.setState({ selectedNodeIds: new Set([id]), selectedConnectionIds: new Set() });
-            return id;
+            return !detached && made && session.patch.nodes.has(id) ? id : null;
         },
         async ungroupSelected() {
             const chosen = [...store.getState().selectedNodeIds];
@@ -1865,10 +1874,21 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
                 return false;
             }
             let done = false;
-            const there = new Set(session.patch.nodes.keys());
-            enqueue({ build: () => [`ungroup ${id}`], record: true, label: 'Ungroup', after: (ok) => (done = ok) });
+            let there: ReadonlySet<string> = new Set();
+            enqueue({
+                build: () => {
+                    choosing = there = new Set(session.patch.nodes.keys());
+                    return [`ungroup ${id}`];
+                },
+                record: true,
+                label: 'Ungroup',
+                after: (ok) => {
+                    done = ok;
+                    if (ok) chooseNew(there);
+                    choosing = null;
+                },
+            });
             await this.idle();
-            if (done) chooseNew(there);
             return !detached && done;
         },
         claimed: () => reserved,

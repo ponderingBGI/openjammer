@@ -156,7 +156,7 @@ jobs:
           cargo test -p oj-hosting
 
   app-core:
-    name: App on the core
+    name: App on the core (${{ matrix.part }})
     # The React app against a real new-core engine: the src/core integration
     # files and the e2e/core-* Playwright specs. Every one of them finds `oj` in
     # core/target (src/core/__tests__/ojBinary.ts) and skips without it;
@@ -165,9 +165,14 @@ jobs:
     # engine says a kind cannot run here, so kinds really run: the engines
     # build them with the toolchain of rust-toolchain.toml.
     # Chosen by "Quick checks" (the `app` output) and then required by
-    # the Merge gate.
+    # the Merge gate. The browser specs are three quarters of the time, so two
+    # machines share them.
     needs: quick
     if: needs.quick.outputs.app == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2]
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     env:
@@ -202,6 +207,7 @@ jobs:
       - name: Check the staged core against its index
         run: bun run check:core-web
       - name: Integration tests on the real engine (none may skip)
+        if: matrix.part == 1
         shell: bash
         env:
           # Bun sets gigabytes of address space aside for each module's memory,
@@ -232,7 +238,7 @@ jobs:
           PLAYWRIGHT_JSON_OUTPUT_FILE: ${{ runner.temp }}/core-e2e.json
         run: |
           set -o pipefail
-          bun run test:e2e -- e2e/core-*.spec.ts e2e/arrangement-editing.core.spec.ts e2e/living-cables.core.spec.ts e2e/pwa-smoke.core.spec.ts e2e/timeline-preview.core.spec.ts --project=chromium --workers=2 --trace off --reporter=line,json
+          bun run test:e2e -- e2e/core-*.spec.ts e2e/arrangement-editing.core.spec.ts e2e/living-cables.core.spec.ts e2e/pwa-smoke.core.spec.ts e2e/timeline-preview.core.spec.ts --project=chromium --shard=${{ matrix.part }}/2 --workers=2 --trace off --reporter=line,json
           jq -e '.stats.expected > 0 and .stats.skipped == 0 and .stats.unexpected == 0' "$PLAYWRIGHT_JSON_OUTPUT_FILE" > /dev/null || {
             echo "::error::Every core e2e spec must run and pass:"
             jq '.stats' "$PLAYWRIGHT_JSON_OUTPUT_FILE"
