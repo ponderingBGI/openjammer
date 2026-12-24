@@ -10,7 +10,6 @@
 //! one tab at a time.
 
 use crate::{texts, Answer, Session};
-use oj_core::order::gathered;
 use oj_core::{check_layout, parse_kind, KindSpec, Kinds, Op, Patch};
 use oj_timeline::host::undos_line;
 use std::collections::{BTreeMap, BTreeSet};
@@ -120,9 +119,8 @@ impl Session {
                 .flat_map(|(id, own)| own.lines(id))
                 .collect()),
             ["own", "load"] => Ok(self.own_load(body.unwrap_or_default())),
-            ["own", "only"] => Ok(self.own_only(body.unwrap_or_default())),
             _ => Err(vec![
-                "expected: inside <kind> [<change>], own, own load or own only".to_string(),
+                "expected: inside <kind> [<change>], own or own load".to_string()
             ]),
         }
     }
@@ -344,21 +342,6 @@ impl Session {
         }
         lines.extend(refused.iter().map(|p| format!("problem {p}")));
         lines
-    }
-
-    /// `own only`: as `own load`, and the kinds its lines do not name go: the
-    /// project's kinds are again what they were when `own` said the lines.
-    fn own_only(&mut self, body: &str) -> Vec<String> {
-        let named: BTreeSet<&str> =
-            gathered((body.lines()).filter_map(|l| l.split_whitespace().next()));
-        let gone: Vec<String> = (self.own.keys())
-            .filter(|kind| !named.contains(kind.as_str()))
-            .cloned()
-            .collect();
-        for kind in &gone {
-            self.install(kind, None);
-        }
-        self.own_load(body)
     }
 }
 
@@ -686,10 +669,6 @@ mod tests {
         assert_eq!(said(&lines, "own").join("\n"), then);
         assert!(taken(&mut s, "inside group.1").contains(&"is node osc audio.saw freq=110".into()));
         assert_eq!(taken(&mut s, "inside group.2"), Vec::<String>::new());
-        // Only these: the others go.
-        taken(&mut s, &format!("own only\n{then}"));
-        assert_eq!(said(&taken(&mut s, "own"), "own").join("\n"), then);
-        assert!(s.say("inside group.2", 3).ends_with("\nrefused"));
         // A line that cannot be taken is left out and said.
         let lines = taken(
             &mut s,

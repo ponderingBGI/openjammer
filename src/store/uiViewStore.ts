@@ -2,11 +2,11 @@ import { create } from 'zustand';
 
 /** The places that edit with a selection and a viewport of their own. */
 export type EditingSurfaceId = 'canvas' | 'arrangement';
-/** Every place a hand can be: the editing ones, and those that cover the canvas: Studio, ComfyUI's own page, and the words of the song. */
-export type SurfaceId = EditingSurfaceId | 'studio' | 'comfyui' | 'words';
+/** Every place a hand can be: the editing ones, and those that take their place: Studio, ComfyUI's own page, the words of the song, and all the songs, where this one is a sheet among the others. */
+export type SurfaceId = EditingSurfaceId | 'studio' | 'comfyui' | 'words' | 'songs';
 
-/** Whether a surface covers the canvas and its dock whole. */
-export const coversCanvas = (surface: SurfaceId): boolean => surface === 'studio' || surface === 'comfyui' || surface === 'words';
+/** Whether a surface takes the place of the canvas and its dock. */
+export const coversCanvas = (surface: SurfaceId): boolean => surface !== 'canvas' && surface !== 'arrangement';
 
 /** The dock's height when it opens, and the least one wants inside a clip, as parts of the window. */
 export const DOCK_SIZE = 0.38;

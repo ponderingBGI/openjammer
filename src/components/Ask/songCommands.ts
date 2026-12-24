@@ -36,10 +36,12 @@ import { isAddonOn } from '../../core/addons';
 import { useDevices } from '../../midi/deviceStore';
 import { useTrackLaneViewStore } from '../../store/trackLaneViewStore';
 import { useUiViewStore } from '../../store/uiViewStore';
-import { cardsTaking, endTakes } from './cardCommands';
+import { cardsTaking, endTakes, muteSpeakers, openSpeaker, speakerIs } from './cardCommands';
+import { INTERVALS, type Mode } from '../../music/scale';
+import { findKey, keyName, MODE_NAMES, type Key } from '../../music/key';
 import { endMidiLearn, midiLearn } from './midiLearn';
 import { openAsk } from './openAsk';
-import { duplicateNotes, loosenTunes, notesToQuantize, quantizeChosenNotes, quantizeClips, reverseTunes, splitChosenNotes, swingTunes, transposeChosenNotes, transposeTunes, tunesInHand, tunesJustPlayed } from '../PianoRoll/actions';
+import { duplicateNotes, loosenTunes, notesToQuantize, quantizeChosenNotes, quantizeClips, reverseTunes, songKey, splitChosenNotes, swingTunes, transposeChosenNotes, transposeTunes, tunesInHand, tunesJustPlayed } from '../PianoRoll/actions';
 
 const song = () => useArrangementStore.getState();
 /** Something to loop: a song, or what was just played. */
@@ -53,6 +55,8 @@ const onAll = (run: () => void) => () => {
     run();
 };
 const justPlayed = () => !chosenInSong() && shownNotes().length > 0;
+/** Whether there are notes to move up or down: those that are chosen, or the tunes of the song. */
+export const hasTunes = () => notesChosen() || tunesInHand().length > 0 || (!chosenInSong() && tunesJustPlayed());
 const hasNotes = () => notesChosen() || notesToQuantize().length > 0 || justPlayed();
 /** The tempos that can be said, in beats a minute. */
 const [SLOWEST, FASTEST] = [20, 300];
@@ -115,17 +119,21 @@ const fadeOut = () => {
     }
 };
 const hasSections = () => song().arrangement?.locations?.some(({ kind }) => kind === 'section') ?? false;
-/** Every track is heard again, in one step to undo. */
-const allIn = () => song().apply(song().arrangement!.tracks.flatMap(({ id, ref, mute, solo }): Verb[] => [
-    ...(mute ? [{ kind: 'setTrackMute' as const, trackId: id ?? ref, mute: false }] : []),
-    ...(solo ? [{ kind: 'setTrackSolo' as const, trackId: id ?? ref, solo: false }] : []),
-]));
+const trackOut = () => song().arrangement?.tracks.some(({ mute, solo }) => mute || solo) ?? false;
+/** Every track is heard again, and every speaker. */
+const allIn = () => {
+    if (speakerIs(true)) muteSpeakers(false);
+    if (trackOut()) song().apply(song().arrangement!.tracks.flatMap(({ id, ref, mute, solo }): Verb[] => [
+        ...(mute ? [{ kind: 'setTrackMute' as const, trackId: id ?? ref, mute: false }] : []),
+        ...(solo ? [{ kind: 'setTrackSolo' as const, trackId: id ?? ref, solo: false }] : []),
+    ]));
+};
 const command = (id: string, title: string, run: () => void, more: Pick<Action, 'aka' | 'enabled' | 'keywords'> = {}): Action =>
     ({ id, title, group: 'Song', targets: ['global'], surfaces: ['palette'], run, ...more });
 
 export function songCommands(): Action[] {
     return [
-        command('edit.undo', 'Undo', () => useGraphStore.getState().undo(), { keywords: ['back'] }),
+        command('edit.undo', 'Undo', () => useGraphStore.getState().undo(), { aka: ['cancel', 'cancel that', 'oops', 'take that back', 'never mind'], keywords: ['back'] }),
         command('edit.redo', 'Redo', () => useGraphStore.getState().redo()),
         command('transport.play', 'Play', toggleTransport, { aka: ['start'], enabled: () => !song().isPlaying }),
         command('transport.stop', 'Stop', toggleTransport, { aka: ['pause'], enabled: () => song().isPlaying }),
@@ -159,8 +167,10 @@ export function songCommands(): Action[] {
         command('section.previous', 'Previous section', () => goBySections(-1), { aka: ['previous part', 'last section', 'back a section'], enabled: hasSections }),
         command('track.all-in', 'Unmute all', allIn, {
             aka: ['unmute everything', 'everything in', 'all in', 'everybody in', 'solo off', 'unsolo', 'no solo', 'unsolo all'],
-            enabled: () => song().arrangement?.tracks.some(({ mute, solo }) => mute || solo) ?? false,
+            enabled: () => trackOut() || speakerIs(true),
         }),
+        command('speaker.volume', 'Master volume', openSpeaker, { aka: ['main volume', 'overall volume', 'output volume', 'volume'], enabled: () => speakerIs(true) || speakerIs(false) }),
+        command('speaker.mute-all', 'Mute everything', () => muteSpeakers(true), { aka: ['mute all', 'mute the song', 'mute master', 'mute speakers', 'mute output'], enabled: () => speakerIs(false) }),
         command('song.stay', 'Stay here', () => { if (!staying()) stayHere(); }, {
             aka: ['stay', 'hold this part', 'loop this part', 'repeat this part', 'stay in this part'],
             enabled: hasSections,
@@ -177,7 +187,7 @@ export function songCommands(): Action[] {
         command('heard.pad', 'Keep on a pad', () => void coreParts()?.keepLast(0), { aka: ['sample that', 'keep that', 'resample', 'skip back'], keywords: ['sampler', 'phrase', 'heard'] }),
         ...[1, 2, 4, 8].map((bars) => command(`heard.bars${bars}`, bars === 1 ? 'Keep the last bar' : `Keep the last ${bars} bars`, () => void coreParts()?.keepLast(bars), { aka: [`loop ${bars === 1 ? 'that bar' : `the last ${bars} bars`}`], keywords: ['loop', 'heard', 'resample', 'skip back'] })),
         ...([['half', 'Half time', 0.5], ['double', 'Double time', 2]] as const).map(([id, title, by]) =>
-            command(`transport.${id}-time`, title, () => tempo(bpm() * by), { enabled: () => bpm() * by >= SLOWEST && bpm() * by <= FASTEST })),
+            command(`transport.${id}-time`, title, () => tempo(bpm() * by), { aka: [`${id} speed`, `${id} tempo`], enabled: () => bpm() * by >= SLOWEST && bpm() * by <= FASTEST })),
         // A track is what something plays: which is asked for next.
         command('song.track', 'New track', () => openAsk({ track: true }), { aka: ['track', 'add track', 'add a track', 'another track', 'new instrument', 'add instrument', 'add an instrument'] }),
         command('song.marker', 'Add marker', () => {
@@ -235,7 +245,7 @@ export function songCommands(): Action[] {
             ['Octave down', -12, ['down an octave', 'octave lower']],
         ] as const).map(([title, by, aka]) =>
             command(`song.transpose.${by}`, title, onAll(() => (notesChosen() ? transposeChosenNotes : transposeTunes)(by)), {
-                aka: [...aka], keywords: ['transpose', 'key change', 'change key', 'pitch'], enabled: () => notesChosen() || tunesInHand().length > 0 || (!chosenInSong() && tunesJustPlayed()),
+                aka: [...aka], keywords: ['transpose', 'key change', 'change key', 'pitch'], enabled: hasTunes,
             })),
         ...(['in', 'out'] as const).map((edge) =>
             command(`clip.fade-${edge}`, `Fade ${edge}`, () => fadeSelection(edge), { enabled: () => clipsChosen() && chosenSounds().length > 0 })),
@@ -341,6 +351,35 @@ export function timeSaid(words: string): Action | undefined {
     }
     const bpm = bpmSaid(said);
     return bpm ? command('transport.tempo-said', `Tempo ${bpm}`, () => tempo(bpm), { aka: [said] }) : undefined;
+}
+
+const MODES = Object.entries({ ...MODE_NAMES, maj: 'maj', min: 'min' }).map(([mode, name]) => [name, mode === 'maj' ? 'major' : mode === 'min' ? 'minor' : mode] as [string, Mode]);
+const KEY = new RegExp(`^(?:(change (?:the )?key to|transpose (?:it |the song |everything )?to|move (?:it |the song )?to) |(?:(?:set (?:the )?)?key(?: to| of)?|(?:the )?song is in|in) )?(?:the key of )?([a-g])( ?(?:#|♯|sharp)| ?(?:b|♭|flat))?(?: (${MODES.map(([name]) => name).join('|')}))?$`);
+const inIt = ({ root, mode }: Key) => INTERVALS[mode].map((step) => (step + root) % 12).sort((a, b) => a - b).join();
+
+/** The key of the song, else of what was just played. */
+const keyNow = () => (song().arrangement && songKey(song().arrangement!)) ?? findKey(tunesJustPlayed() ? shownNotes().flatMap(({ notes }) => notes) : []);
+
+/** "a minor", "key of e flat major": what the song is in. "Change key to d minor" moves its tunes there. */
+export function keySaid(words: string): Action | undefined {
+    const [, moves, letter, bent = '', scale] = KEY.exec(words.trim().toLowerCase()) ?? [];
+    if (!letter || !(moves || scale)) return undefined;
+    const now = keyNow();
+    const mode = MODES.find(([name]) => name === scale)?.[1] ?? now?.mode;
+    if (!mode) return undefined;
+    const root = { c: 0, d: 2, e: 4, f: 5, g: 7, a: 9, b: 11 }[letter]! + (/[#♯]|sharp/.test(bent) ? 1 : bent ? -1 : 0);
+    const key: Key = { root: (root + 12) % 12, mode };
+    const setKey: Verb = { kind: 'setKey', key: keyName(key) };
+    if (!moves || !now || inIt(now) === inIt(key)) return command('song.key', `Key ${keyName(key)}`, () => {
+        if (!song().arrangement) beginSong();
+        song().apply(setKey);
+    }, { aka: [words] });
+    // Another scale is another tune: moving the notes does not make it.
+    if (now.mode !== mode || !hasTunes()) return undefined;
+    return command('song.key-move', `Move the song to ${keyName(key)}`, onAll(() => {
+        // The shorter way there.
+        transposeTunes(((key.root - (keyNow() ?? now).root + 18) % 12) - 6);
+    }), { aka: [words] });
 }
 
 /** How far further to a side one goes at once, by how it is said. */

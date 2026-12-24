@@ -39,6 +39,38 @@ describe('a phrase', () => {
         expect(shownPhrase(useInk.getState(), 'drums')!.notes[0]).toMatchObject({ pitch: 36 });
     });
 
+    describe('on two instruments at once', () => {
+        const both = (pitch: number) => ['synth', 'strings'].map((instrument) => ({ instrument, pitch }));
+
+        it('is in the lane of each, and one key up ends both', () => {
+            press('keys', 60, 100, 5000, held(), both(60));
+            release('keys', 60, 5500);
+            expect(phrases().map(({ on, notes }) => [on, notes])).toEqual([['synth', [{ tick: 0, durTick: 960, pitch: 60, vel: 100 }]], ['strings', [{ tick: 0, durTick: 960, pitch: 60, vel: 100 }]]]);
+        });
+
+        it('comes in where the second hand does, not where the first began', () => {
+            const place = { ...held(), together: ['bass', 'synth'] };
+            press('keys', 40, 100, 5000, place, [{ instrument: 'bass', pitch: 40 }]);
+            press('keys', 72, 100, 5500, place, [{ instrument: 'synth', pitch: 72 }]);
+            expect(phrases().map(({ on, startTick, notes }) => [on, startTick, notes[0]!.tick])).toEqual([['bass', 0, 0], ['synth', 0, 960]]);
+        });
+
+        it('lets go of the key that was pressed where another note is heard', () => {
+            press('keys', 60, 100, 5000, held(), [{ instrument: 'bass', pitch: 48 }]);
+            release('keys', 48, 5100);
+            expect(phrases()[0]!.notes[0]!.down).toBe('key');
+            release('keys', 60, 5500);
+            expect(phrases()[0]!.notes).toEqual([{ tick: 0, durTick: 960, pitch: 48, vel: 100 }]);
+        });
+
+        it('is kept at one place, also where only one of them has no room', () => {
+            press('keys', 60, 100, 5000, { ...held(), together: ['synth', 'strings'], room: 2 * BAR }, both(60));
+            release('keys', 60, 5500);
+            const full = { clips: [{ id: 'c', sourceId: 's', startTick: 0, lengthTick: 2 * BAR }] };
+            expect([full, { clips: [] }].map((track, i) => phraseWindow(phrases()[i]!, track, IN_FOUR).from)).toEqual([2 * BAR, 2 * BAR]);
+        });
+    });
+
     it('holds a key while a pad of the same pitch is hit', () => {
         press('keys', 36, 100, 5000, held(), 'synth', 1);
         press('keys', 36, 100, 5100, held(), 'drums', 10);

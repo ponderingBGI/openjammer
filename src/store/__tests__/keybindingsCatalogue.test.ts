@@ -45,6 +45,9 @@ const GENERATED: Record<string, string[]> = {
     'mode.<n>': Array.from({ length: 9 }, (_, index) => `mode.${index + 1}`),
 };
 
+/** Registered, and in the catalogue, in the desktop app only: a browser keeps their keys for itself (`newProject.test.ts`). */
+const DESKTOP = new Set(['file.new', 'file.open']);
+
 function read(relative: string): string {
     return readFileSync(join(process.cwd(), relative), 'utf8');
 }
@@ -83,7 +86,7 @@ describe('keybindings catalogue completeness', () => {
     it('catalogues every action id registered by a binding set', () => {
         const missing = SOURCES.flatMap((file) =>
             idsIn(read(file))
-                .filter((id) => !catalogued.has(id))
+                .filter((id) => !catalogued.has(id) && !DESKTOP.has(id))
                 .map((id) => `${id} (${file})`),
         );
         expect(missing).toEqual([]);

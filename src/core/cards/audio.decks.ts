@@ -2,7 +2,7 @@ import type { Card } from './card';
 
 const rows = (port: string) => Array.from({ length: 8 }, (_, i) => `${port}${i + 1}`);
 /** The transport, followed with no wire. */
-const CLOCK = ['clock', 'tempo', 'beats', 'bar'];
+const CLOCK = ['clock', 'tempo', 'beats', 'bar', 'counting'];
 
 export default {
     words: 'dj mixer, dj, crossfader, transition, blend, mix songs, next song',

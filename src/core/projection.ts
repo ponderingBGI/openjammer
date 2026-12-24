@@ -18,6 +18,7 @@
  */
 
 import { fromCards } from './cards';
+import { isKeptFree } from './keptFree';
 import { KEYS_KIND, keysModes, newKeysMode, unkeptMode } from './keysModes';
 import { faceInputs, onGenericFace } from './faceInputs';
 import { LIVE_FACES, PICTURE_HEIGHT, VOICE_FAMILIES, folded, isSocketOnly, liveFaceOf, panelShows, voiceFamilyOf } from './liveFaces';
@@ -112,6 +113,8 @@ export interface CoreModel {
     layout: CoreDoc;
     /** The song beside the patch, for what its tracks are called. */
     song?: CoreDoc;
+    /** The kind this is the inside of; none at the top. */
+    within?: string;
 }
 
 /** What this screen holds that the files do not. */
@@ -302,7 +305,7 @@ export const KIND_NAMES: Readonly<Record<string, string>> = {
 };
 
 /** A short name a person reads: `audio.filter` -> `Filter`, `midi.in` -> `MIDI in`. */
-function kindLabel(kind: string): string {
+export function kindLabel(kind: string): string {
     const named = KIND_NAMES[kind] ?? recordedOf(kind)?.name;
     if (named) return named;
     // A group the group command made: `group.3` -> `Group 3`.
@@ -827,7 +830,7 @@ export function freeId(model: CoreModel, kind: string, reserved: ReadonlySet<str
  * `base`, then `base2`, `base3` and so on (`freeId` in `canvas.js`).
  */
 export function freeName(model: CoreModel, base: string, reserved: ReadonlySet<string> = new Set()): string {
-    const taken = (id: string) => model.patch.nodes.has(id) || model.layout.nodes.has(id) || reserved.has(id);
+    const taken = (id: string) => model.patch.nodes.has(id) || model.layout.nodes.has(id) || reserved.has(id) || isKeptFree(id, model.within);
     let id = base;
     for (let n = 2; taken(id); n++) id = `${base}${n}`;
     return id;
@@ -941,8 +944,9 @@ export function addNodeLines(
     sets: ReadonlyMap<string, number> = new Map(),
     reserved: ReadonlySet<string> = new Set(),
     texts: ReadonlyMap<string, string> = new Map(),
+    called = kind,
 ): { id: string; lines: string[] } {
-    const id = freeId(model, kind, reserved);
+    const id = freeId(model, called, reserved);
     const spec = model.kinds.get(kind);
     const words = [
         ...[...startSets(kind, sets)].map(([port, value]) => `${port}=${formatNumber(clampToPort(spec, port, value))}`),

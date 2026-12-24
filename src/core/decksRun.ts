@@ -21,6 +21,7 @@ import { useHistoryStore, type HistoryEntry } from '../store/historyStore';
 import { useLibraryStore } from '../store/libraryStore';
 import { placesOnCanvas } from '../utils/canvasInSight';
 import { stepBackFor } from '../utils/stepBack';
+import { askNow, numberIn } from './askNow';
 import { tempoIsShared } from './coreClock';
 import type { CoreGraphBinding } from './coreGraph';
 import type { CoreAnswer, CoreSession } from './CoreSession';
@@ -46,7 +47,6 @@ const [ASK_AGAIN, ASKED] = [40, 60];
 const READS = 6000;
 
 const wait = (ms: number) => new Promise((resolve) => { setTimeout(resolve, ms); });
-const numberIn = (value: string | undefined) => Number(value ?? 0) || 0;
 
 /** The player each Decks was made for in this visit. A redo makes the same one again. */
 const madeFor = new WeakMap<CoreSession, Map<string, string>>();
@@ -69,12 +69,6 @@ const isUndone = (entry: HistoryEntry): boolean | null => {
     const at = entries.indexOf(entry);
     return at < 0 ? null : at >= cursor;
 };
-
-/** What an output says now. */
-async function askNow(session: CoreSession, ref: string): Promise<number> {
-    const said = await session.watch(ref);
-    return numberIn(said.lines.find(({ head, rest }) => head === 'value' && rest.startsWith(`${ref} `))?.rest.split(' ')[1] ?? session.values.get(ref));
-}
 
 const saidBy = (session: CoreSession, decks: string): DecksSaid => {
     const [front, coming, waiting, progress] = SAYS.map((port) => numberIn(session.values.get(`${decks}.${port}`)));
@@ -313,7 +307,7 @@ export function attachDecks(binding: CoreGraphBinding): () => void {
                 if (tempoIsShared()) return;
                 this.before ||= status.bpm;
                 this.moved.set(player, { from: this.before, to: target });
-                void takeTempo(binding, target, { beats, aside: true });
+                void takeTempo(binding, target, { beats, aside: true, given: true });
             };
             if (glide.after) this.later = { row, go: () => go(glide.beats) };
             else go(glide.beats);
@@ -373,7 +367,7 @@ export function attachDecks(binding: CoreGraphBinding): () => void {
                     const { node } = useCoreTransport.getState();
                     if (back.tempo && node && !tempoIsShared()) {
                         this.moved.set(one.player, back.tempo);
-                        void binding.applyEdit(() => [`set ${node}.bpm ${back.tempo!.to}`], '', { record: false, aside: true });
+                        void binding.applyEdit(() => [`set ${node}.given ${back.tempo!.to}`, `set ${node}.bpm ${back.tempo!.to}`], '', { record: false, aside: true });
                     }
                     this.settle();
                 } else if (one.played && !beginsSet(Number(session.patch.nodes.get(one.player)?.sets.get('follow') ?? 1) >= 0.5)) void bringIn(binding, one.player);

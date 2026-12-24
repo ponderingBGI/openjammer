@@ -107,6 +107,23 @@ test('Space plays a song let go in a fresh project, in its own tempo, and stops 
     await expect(deck).toHaveAttribute('data-player-state', 'playing', { timeout: 15_000 });
 });
 
+test('Stop stops a song that was put into a group while it played', async ({ page }) => {
+    await page.goto('/');
+    await expect(node(page, 'synth')).toBeVisible({ timeout: 30_000 });
+    await letGo(page, clicks(20), 'Long_Way_Home.wav');
+    const deck = node(page, 'player').locator('.song-deck');
+    await expect(deck).toHaveAttribute('data-player-state', 'ready', { timeout: 30_000 });
+    await page.keyboard.press('Space');
+    await expect.poll(() => loudness(page), { timeout: 15_000 }).toBeGreaterThan(0.01);
+    await page.keyboard.press('ControlOrMeta+g');
+    await expect(node(page, 'player')).toHaveCount(0);
+    await expect.poll(() => loudness(page), { timeout: 15_000 }).toBeGreaterThan(0.01);
+    await page.keyboard.press('Space');
+    await expect.poll(async () => (await askEngine(page, 'transport')).join()).toContain(' paused ');
+    await page.waitForTimeout(700);
+    expect(await loudness(page)).toBeLessThan(0.0001);
+});
+
 test('a song that was played to goes into the timeline with what was played, and Play has both', async ({ page }) => {
     await page.goto('/');
     await expect(node(page, 'synth')).toBeVisible({ timeout: 30_000 });
@@ -209,7 +226,7 @@ test('two songs that were played to lie on the timeline as the Decks brought the
 test('a dropped song begins the set in its own tempo, has its bars pulled right and goes round', async ({ page }) => {
     await page.goto('/');
     await expect(node(page, 'synth')).toBeVisible({ timeout: 30_000 });
-    expect(await page.evaluate(() => (window as unknown as Core).__ojCore.session.edit(['node clock ctl.transport bpm=100 autoplay=0', 'layout node clock place x=-900 y=-900']).then(({ ok }) => ok))).toBe(true);
+    expect(await page.evaluate(() => (window as unknown as Core).__ojCore.session.edit(['node clock ctl.transport autoplay=0', 'layout node clock place x=-900 y=-900']).then(({ ok }) => ok))).toBe(true);
     await letGo(page, clicks(30), 'Long_Way_Home.wav');
 
     // Its bytes as they are, wired to the speaker, in with a phrase.

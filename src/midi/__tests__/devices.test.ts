@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import library from '../library.json';
-import { entryFor, joined, outputsOf, readMap, widened, writeMap } from '../controls';
+import { entryFor, joined, mapBack, outputsOf, readMap, widened, writeMap } from '../controls';
 import { controlFor, deviceOf, keptName, nameMatches, playedPorts, readMessage, readSource, shownName, type Control, type Device, type Drawing } from '../devices';
 import { MINILAB_3 } from '../minilab3';
 import { drawnSize, faceOf, learn, touched, type Sent } from '../learn';
@@ -64,7 +64,7 @@ describe('the map', () => {
         const map = readMap('k1=74~0.5');
         const second = joined({ controls, map, output: 'k1', first: -1, input: { name: 'cutoff', min: 20, max: 20000, now: 1000 }, read: (output) => output === 'k1' })!;
         expect(second.output).toBe('k2');
-        expect(writeMap(second.map)).toBe('k1=74~0.5 k2=74:20..20000x~1000');
+        expect(writeMap(second.map)).toBe('k1=74~0.5 k2=74:20..20000x~1000 k2!');
     });
 
     it('joins the two numbers of one control in a map that knew only one', () => {
@@ -129,5 +129,21 @@ describe('learning a device by the hands on it', () => {
         expect(drawnSize(face).width).toBe(650);
         // What was learned before the drawing knew the other mode goes, and leaves no room behind.
         expect(faceOf(minilab, 'Minilab3 MIDI', [['knob', '', '14'], ['knob', '', '116'], ['button', '', '118']])).toEqual(faceOf(minilab, 'Minilab3 MIDI', []));
+    });
+});
+
+describe('a step back over a map', () => {
+    it('takes back the controls the step changed, and leaves the others with what they turn by now', () => {
+        // Knob 1 was given to a cutoff by hand; since then the fader went on to another instrument, and knob 2 was turned.
+        const [before, after] = ['k1=74~0.1 k2=71~0.2 f1=82~1', 'k1=74:20..20000x~1000 k1! k2=71~0.2 f1=82~1'];
+        const now = 'k1=74:20..20000x~400 k1! k2=71~0.7 f1=82:0..8~3';
+        expect(mapBack(now, after, before)).toBe('k1=74~0.1 k2=71~0.7 f1=82:0..8~3');
+        expect(mapBack(before, before, after)).toBe(after);
+    });
+
+    it('leaves a dial where the hand turned it since it came back by itself, and puts back one the step turned', () => {
+        expect(mapBack('f1=82~0.3', 'f1=82:0..8~3', 'f1=82~1')).toBe('f1=82~0.3');
+        expect(mapBack('f1=82~0.3', 'f1=82~0.3', 'f1=82~1')).toBe('f1=82~1');
+        expect(mapBack('f1=82~1', 'f1=82~1', '')).toBe('');
     });
 });

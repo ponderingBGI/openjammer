@@ -252,7 +252,7 @@ line says.
 
 ### An old project's song (on the core)
 
-File, Import Workflow brings an old project's song into the song beside the patch
+"Bring in an old project" in the field brings an old project's song into the song beside the patch
 (`src/core/importOldSong.ts`), in the same step of undo as its nodes. Each track becomes a
 `timeline.track` node with its name, colour, order, mute, solo, gain and pan; its instrument
 takes the track's notes, and its sound goes through a strip of its own (`audio.pan` into
@@ -310,6 +310,10 @@ the timeline, not in the song. **What is drawn is heard**: the song never plays 
   tempo that was set, or to 105. The song goes on from where the hand is, however long the engine
   took. More than two seconds after the last stroke L is no beat: the loop is laid down in whole bars
   of the song's tempo, and nothing starts by itself. All of it is one step of undo.
+- **What the keys play at once is kept at once.** Each instrument under the keys gets what it was heard
+  playing: both of a layer the same notes, each hand of a split keyboard its own (`playedFrom` in
+  `src/song/beginSong.ts`). They go to one place, also where only one of their lanes is full there, and
+  `Enter` keeps them all as one step of undo.
 - **What a looper records is the looper's.** Played while a looper behind the instrument records, it
   is drawn paler, and Play and a loop's next round leave it out: it is heard from the looper, and
   would be heard twice. A press or `Enter` still makes it a clip.
@@ -1158,7 +1162,7 @@ batch of the same operations the interface uses: track and clip edits, grid and 
 editing, notes, mixer and automation, loop and punch, and recording controls.
 `addMarker { atTick, name? }` is the marker operation shared with Ctrl+M and ruler
 double-click. One bad operation lands none of the batch, and a batch is one Ctrl+Z step.
-`export_song` renders the song as File, Export does.
+`export_song` renders the song as Export does.
 
 ## Honest gaps
 

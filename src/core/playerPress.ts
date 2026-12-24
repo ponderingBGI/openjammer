@@ -2,8 +2,8 @@
  * The one button of an `audio.player`, and its song's tempo as the set's.
  *
  * Where nothing plays yet, the song leads: the transport, made with an empty
- * song where the patch has none, takes its tempo (unless other programs play in
- * time with it) and begins to play, and the
+ * song where the patch has none, takes its tempo (unless somebody set one, or
+ * other programs play in time with it) and begins to play, and the
  * press follows in the same breath, so the first beat of the song is the first beat of the set.
  * While a transport plays, the press waits for its line there
  * (`core/oj/host/audio.player/README.md`).
@@ -31,9 +31,10 @@ const MADE = 2000;
  * (or `beats`) while it plays. `aside` is one the app takes by itself, which is
  * no step of undo: a tempo that others share is not the app's to take. A song
  * whose tempo changes keeps its own, unless somebody asks for this one `byHand`:
- * then all of it is as much faster or slower as makes it this one here.
+ * then all of it is as much faster or slower as makes it this one here. One that
+ * a song brings by itself is `given`: the next song that begins the set brings its own.
  */
-export async function takeTempo(binding: CoreGraphBinding, bpm: number, { beats = GLIDE, aside = false, byHand = false }: { beats?: number; aside?: boolean; byHand?: boolean } = {}): Promise<boolean> {
+export async function takeTempo(binding: CoreGraphBinding, bpm: number, { beats = GLIDE, aside = false, byHand = false, given = false }: { beats?: number; aside?: boolean; byHand?: boolean; given?: boolean } = {}): Promise<boolean> {
     const view = useCoreTransport.getState();
     const { node, status } = view;
     if (useArrangementStore.getState().arrangement?.tempos) return byHand && bpm > 0 && setCoreTempo(binding, bpm);
@@ -44,11 +45,18 @@ export async function takeTempo(binding: CoreGraphBinding, bpm: number, { beats 
     const other = Number(before ?? 0) !== glide;
     const tempo = formatNumber(Math.round(bpm * 1000) / 1000);
     const taken = aside
-        ? (await binding.applyEdit(() => [...(other ? [`set ${node}.ramp ${glide}`] : []), `set ${node}.bpm ${tempo}`], '', { record: false, together: true, aside })).ok
-        : await binding.setInput(node, 'bpm', tempo, 'Take the song\'s tempo', other ? { ramp: String(glide) } : {});
+        ? (await binding.applyEdit(() => [...(other ? [`set ${node}.ramp ${glide}`] : []), ...(given ? [`set ${node}.given ${tempo}`] : []), `set ${node}.bpm ${tempo}`], '', { record: false, together: true, aside })).ok
+        : await binding.setInput(node, 'bpm', tempo, 'Take the song\'s tempo', { ...(other && { ramp: String(glide) }), ...(given && { given: tempo }) });
     // Every other change of tempo is as it was set to be.
     if (taken && other) setTimeout(() => void binding.applyEdit(() => [before === null ? `unset ${node}.ramp` : `set ${node}.ramp ${before}`], '', { record: false, aside }), LANDED);
     return taken;
+}
+
+/** Whether nobody chose the tempo the patch has: it is the one it was made with, or one a song gave it. */
+function isGiven({ session }: CoreGraphBinding): boolean {
+    const sets = session.patch.nodes.get(useCoreTransport.getState().node ?? '')?.sets;
+    const tempo = (input: string) => Number(sets?.get(input) ?? 120);
+    return tempo('bpm') === tempo('given');
 }
 
 /** Whether a press would begin the set: the transport stands, or is made for it, and the song is to be in time with it. */
@@ -82,8 +90,8 @@ export async function pressPlayer(binding: CoreGraphBinding, node: string, { bpm
     const fire = (port: string) => session.fire(`${node}.${port}`);
     if (on) return fire('stop');
     if (!beginsSet(follow) || !(await haveTransport())) return withSound(session, () => fire('play'));
-    // Others who play in time with this have a tempo already: the song goes along with it.
-    if (!tempoIsShared()) await takeTempo(binding, bpm);
+    // One that somebody set stays, and others who play in time with this have one already: the song goes along with it.
+    if (!tempoIsShared() && isGiven(binding)) await takeTempo(binding, bpm, { given: true });
     const { node: transport, status } = useCoreTransport.getState();
     if (status) {
         const from = phraseBegins(status.position, status.meter[0]);

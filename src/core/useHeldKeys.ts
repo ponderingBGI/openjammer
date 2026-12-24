@@ -19,6 +19,13 @@ export function useHeld(node: string): ReadonlySet<number> {
     return useMemo(() => new Set([...mine, ...others]), [mine, others]);
 }
 
+/** Whether keys are down on a keyboard that leads `nowhere`: only then does it say so, and only then is a card drawn anew for it. */
+export function usePlayedForNobody(node: string, nowhere: boolean): boolean {
+    const mine = useCoreKeys((state) => nowhere && Boolean(state.down[node]?.length));
+    const others = useCoreLive((state) => nowhere && Boolean(state.heldByOthers[node]?.length));
+    return mine || others;
+}
+
 /**
  * The keys a node sounds on one row of the computer's keyboard (1 to 3), this
  * page's and everyone else's, as its `row<n>` output gives them; every key

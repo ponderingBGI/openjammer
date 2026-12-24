@@ -2,7 +2,7 @@
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { CoreGraphBinding } from '../coreGraph';
-import { attachDevices, turnedBy } from '../coreDevices';
+import { attachDevices, settleKnobs, turnedBy } from '../coreDevices';
 import { useCoreLive } from '../coreLiveStore';
 import { docFromLines } from '../protocol';
 import { loadLibrary, useDevices } from '../../midi/deviceStore';
@@ -126,6 +126,13 @@ describe('a device the engine hears', () => {
         vi.advanceTimersByTime(1000);
         expect(made.written.slice(1)).toEqual(['set m.map "k1=74~0.8"']);
         expect(made.listening.size).toBe(0);
+        // An edit that comes before the hand rests finds where it is; nothing is written after it.
+        made.written.length = 0;
+        turnedBy(made.binding, 'synth', 'm.k1')!.turn(0.3);
+        settleKnobs(made.binding);
+        expect(made.written).toEqual(['set m.map "k1=74~0.3"']);
+        vi.advanceTimersByTime(1000);
+        expect(made.written).toHaveLength(1);
         turned.mockRestore();
         vi.useRealTimers();
     });

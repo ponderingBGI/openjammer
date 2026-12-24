@@ -112,7 +112,7 @@ export function AskHost() {
     const { held: keyHeld, press } = useHold();
     const [pebbleHeld, setPebbleHeld] = useState(false);
     // ComfyUI's page has its own things in the corners, and the words of the song have the screen to themselves.
-    const aside = useUiViewStore((state) => state.surface === 'comfyui' || state.surface === 'words');
+    const aside = useUiViewStore((state) => state.surface === 'comfyui' || state.surface === 'words' || state.surface === 'songs');
 
     useEffect(drawUnknownDevices, []);
 

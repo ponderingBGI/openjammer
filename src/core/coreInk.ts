@@ -9,8 +9,8 @@ import { tempoNow, useArrangementStore } from '../store/arrangementStore';
 import { useGraphStore } from '../store/graphStore';
 import { useHistoryStore, type HistoryEntry } from '../store/historyStore';
 import { useTrackLaneViewStore } from '../store/trackLaneViewStore';
-import { instrumentPlayed, playerOf, playsTrack } from '../song/beginSong';
-import { useInk, type InkPlace } from '../song/ink';
+import { playedFrom, playerOf, type Played } from '../song/beginSong';
+import { roomOnAll, useInk, type InkPlace } from '../song/ink';
 import { followLeft } from '../song/inkLeft';
 import { followSong } from '../song/playInk';
 import { followShow } from '../song/show';
@@ -18,9 +18,11 @@ import { followHands } from '../song/turns';
 import { DEFAULT_PPQ as PPQ, meterAt, timebase } from '../song/time';
 import { COUNTING_IN } from '../song/transportFrame';
 import type { Verb } from '../song/verbs';
+import { splitStoreId } from './coreGroups';
 import type { CoreSession } from './CoreSession';
 import { parseNote, type CoreNote } from './coreLive';
 import { padHasJob, padIsJoining } from './drumPads';
+import { NOTE_OUTPUTS } from './keysModes';
 import { PADS } from './kindPorts';
 import { inputNamed, nodesHearingInput, type MidiInput } from './deviceEdits';
 import { takenDown, takenUp } from '../song/takenNotes';
@@ -54,13 +56,13 @@ export function inkPlace(now: number, countedFrom: number): InkPlace {
     return { rolling: false, tick, ticksPerMs, ...(clip && tick >= clip.startTick && tick < clip.startTick + clip.lengthTick && { inside: true }) };
 }
 
-/** The tracks the engine records what `keyboard` plays at `tick` into: those that are armed, and inside the punch. */
-function takenBy(keyboard: string, tick: number, pads: boolean): string[] {
+/** What the engine records of a key that is `heard` at `tick`: on the tracks that are armed, and inside the punch. */
+function takenBy<T extends { track?: string }>(heard: readonly T[], tick: number): (T & { track: string })[] {
     const { arrangement, isRecording, armedTrackIds, punchEnabled } = useArrangementStore.getState();
     if (!isRecording) return [];
     const punch = punchEnabled ? arrangement?.locations?.find((location) => location.kind === 'punch') : undefined;
     if (punch?.endTick !== undefined && (tick < punch.startTick || tick >= punch.endTick)) return [];
-    return armedTrackIds.filter((track) => playsTrack(keyboard, track, pads));
+    return heard.filter((one): one is T & { track: string } => one.track !== undefined && armedTrackIds.includes(one.track));
 }
 
 /** The ids of the notes and clips a step of the history wrote into the song. */
@@ -110,6 +112,12 @@ export function attachCoreInk(session: CoreSession): () => void {
         const node = useGraphStore.getState().nodes.get(from);
         return KEYBOARDS.has(String(node?.data[CORE_KIND_KEY])) ? [from] : [];
     };
+    /** Whether nothing is wired to a keyboard. Asked of the patch: the key that brought a device is here before its card is. */
+    const nowhere = (node: string): boolean => {
+        const { holder, local } = splitStoreId(node);
+        const reads = new Set(session.patch.wires.values());
+        return holder === null && session.patch.nodes.has(local) && !NOTE_OUTPUTS.some((output) => reads.has(`${local}.${output}`));
+    };
     const hear = (from: string, words: readonly string[]) => {
         const note = noteOf(words);
         if (!note) return;
@@ -125,12 +133,22 @@ export function attachCoreInk(session: CoreSession): () => void {
             // Drums of their own are a performance of their own.
             const pads = drum && [...useGraphStore.getState().connections.values()].some((wire) => wire.sourceNodeId === node && wire.sourcePortId === PADS);
             if (note.what === 'on' && note.key !== undefined) {
+                // With no cable to anything nobody heard it, so there is nothing to keep.
+                if (!hit && nowhere(node)) continue;
                 const place = inkPlace(at, countedFrom);
-                const on = hit ? from : instrumentPlayed(node, pads);
-                if (goesIntoLoop(session, on)) place.looped = true;
-                const taken = hit ? [] : takenBy(node, place.tick, pads);
-                if (taken.length) takenDown(taken, note.key, place.tick);
-                else press(node, note.key, Math.max(1, Math.round((note.velocity ?? 0.8) * 127)), at, place, on, channel);
+                const { key } = note;
+                const played: Played[] = hit ? [{ instrument: from, hears: () => key }] : playedFrom(node, pads);
+                if (played.length > 1 && !place.rolling && !place.inside) {
+                    place.together = played.map(({ instrument }) => instrument);
+                    place.room = roomOnAll(played.flatMap(({ track }) => track ?? []), place.tick);
+                }
+                const heard = (played.length ? played : [{ instrument: node, hears: () => key }]).flatMap(({ instrument, track, hears }) => {
+                    const pitch = hears(key);
+                    return pitch === undefined ? [] : [{ instrument, track, pitch, looped: goesIntoLoop(session, instrument) || undefined }];
+                });
+                const taken = hit ? [] : takenBy(heard, place.tick);
+                for (const { track, pitch } of taken) takenDown([track], pitch, place.tick, key);
+                if (!taken.length && heard.length) press(node, key, Math.max(1, Math.round((note.velocity ?? 0.8) * 127)), at, place, heard, channel);
             } else if (note.what === 'off' && note.key !== undefined) {
                 release(node, note.key, at, channel);
                 takenUp(note.key, inkPlace(at, countedFrom).tick);

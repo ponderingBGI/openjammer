@@ -12,6 +12,7 @@ import { liveBinding } from '../../core/liveBinding';
 import { useCanvasNavigationStore } from '../../store/canvasNavigationStore';
 import { nodeName } from '../../engine/registry';
 import { attachStage, land, pinchThrough } from './flight';
+import { openSongs } from '../Songs/door';
 import { attachTouch } from './touch';
 import { carriesFiles } from '../../utils/droppedFiles';
 import { getPortPosition as calculatePortPosition } from '../../utils/portPositions';
@@ -60,6 +61,7 @@ import { leaveInside, nodeKeys } from '../Nodes/selectedNodeKeys';
 /** A take dragged out of a Picture card (`core/corePhotos.ts`, where it is made). */
 const TAKE_DRAG_TYPE = 'application/x-oj-take';
 import { useCoreRuntime } from '../../core/coreRuntime';
+import { useSteps } from '../../steps/view';
 import { useCoreLibraryPanel } from '../../core/coreLibraryPanel';
 import { BLOB_DRAG_TYPE } from '../../core/nodeKeys';
 import { whenKept } from '../../core/keptDrag';
@@ -653,8 +655,8 @@ export function NodeCanvas() {
                     return;
                 }
 
-                // Priority 5: the library, if it is open, then the help panel
-                if (taken) return;
+                // Priority 5: the line of steps, the library, whichever is open, then the help panel
+                if (taken || useSteps.getState().stepOut()) return;
                 if (useCoreLibraryPanel.getState().open) useCoreLibraryPanel.getState().close();
                 else if (getHintState().explain) window.dispatchEvent(new CustomEvent('openjammer:toggle-help'));
                 return;
@@ -738,7 +740,8 @@ export function NodeCanvas() {
                     exitToParent();
                     return;
                 }
-                // At the root there is nowhere to go, silently.
+                // One step further back is all the songs.
+                openSongs();
                 e.preventDefault();
                 return;
             }

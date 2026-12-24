@@ -1,6 +1,6 @@
 import type { Page } from '@playwright/test';
 import { expect, test } from './helpers/coreTest';
-import { bootCore, needsPageCore } from './journeys/coreSupport';
+import { bootCore, loudness, needsPageCore } from './journeys/coreSupport';
 import { keyboardOn } from './helpers/keyboardOn';
 
 /** What a hand does to the song all the time, done by its name in the field (`src/components/Ask/songCommands.ts`). */
@@ -446,4 +446,47 @@ test('a part of the song is looped, doubled and taken out by its name', async ({
     await parts(['Verse', 'Chorus']);
     await byName(page, 'loop the chorus', 'loop chorus');
     await expect.poll(async () => [await clock(page, 'loop'), await clock(page, 'loop_from'), await clock(page, 'loop_to')]).toEqual(['1', '16', '32']);
+});
+
+test('an effect comes ready set under the name of its sound, and all is muted and heard again', async ({ page }) => {
+    await bootCore(page, { project: 'example' });
+    const node = (id: string) => page.evaluate((id) => {
+        const found = (window as unknown as Core).__ojCore.session.patch.nodes.get(id);
+        return found && [found.kind, ...[...found.sets].map(([port, value]) => `${port}=${value}`).sort()].join(' ');
+    }, id);
+    const card = (name: string) => page.locator('[data-canvas-node-root]').filter({ hasText: name });
+
+    await byName(page, 'cut the lows', 'Low cut');
+    await expect.poll(() => node('low-cut')).toBe('audio.filter cutoff=100 mode=1');
+    await expect(card('Low cut')).toHaveCount(1);
+    await byName(page, 'radio voice', 'Telephone');
+    await expect.poll(() => node('telephone')).toBe('audio.filter cutoff=1400 mode=2 resonance=1');
+    await expect(card('Telephone')).toHaveCount(1);
+    await byName(page, 'remove telephone');
+    await expect.poll(() => node('telephone')).toBeUndefined();
+
+    const muted = () => page.evaluate(() => [...document.querySelectorAll('[data-canvas-node-root] [aria-pressed="true"][aria-label^="Unmute"], [data-canvas-node-root] [aria-label^="Unmute"]')].length > 0);
+    await byName(page, 'mute everything');
+    await expect.poll(muted).toBe(true);
+    await byName(page, 'unmute everything', 'Unmute all');
+    await expect.poll(muted).toBe(false);
+});
+
+test('on an emptied canvas an instrument and a keyboard are heard, whichever comes first', async ({ page }) => {
+    await bootCore(page, { project: 'example' });
+    const cards = page.locator('[data-canvas-node-root]');
+    for (const order of [['synth', 'keyboard'], ['keyboard', 'synth']]) {
+        await page.mouse.click(5, 450);
+        await page.keyboard.press('ControlOrMeta+a');
+        await page.keyboard.press('Delete');
+        await expect(cards).toHaveCount(0);
+        for (const word of order) await byName(page, word, word === 'keyboard' ? 'Keys' : word);
+        // The speaker came by itself.
+        await expect(cards).toHaveCount(3);
+        await keyboardOn(page);
+        await page.keyboard.down('KeyZ');
+        await expect.poll(() => loudness(page), order.join(', then ')).toBeGreaterThan(0.01);
+        await page.keyboard.up('KeyZ');
+        await page.keyboard.press('Escape');
+    }
 });

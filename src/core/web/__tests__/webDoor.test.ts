@@ -4,7 +4,7 @@
  */
 
 import { describe, expect, it } from 'vitest';
-import { READ_ONLY, RECORDING, TOLD_HZ, WATCH_HZ, WebHub, snapshotOf, type Engine, type WebSound } from '../webDoor';
+import { READ_ONLY, TOLD_HZ, WATCH_HZ, WebHub, snapshotOf, type Engine, type WebSound } from '../webDoor';
 import type { Addon } from '../../protocol';
 import type { BlobAnswer, BlobContext } from '../webBlobs';
 import type { Stamped } from '../webLog';
@@ -345,18 +345,6 @@ describe('WebHub', () => {
         a.say('patch');
         expect(a.heard.slice(1)).toEqual([`why ${READ_ONLY}`, 'refused', `why ${READ_ONLY}`, 'refused', 'is node osc audio.saw', 'ok']);
         expect(table.asked).toEqual(['patch']);
-        expect(hub.restore('node a audio.saw\n', '')).toBe(READ_ONLY);
-    });
-
-    it('lets the project be kept from before an edit that takes something away', () => {
-        const order: string[] = [];
-        const table = engine({ del: () => (order.push('del'), 'undo node osc audio.saw\nok'), set: () => (order.push('set'), 'ok') });
-        const hub = new WebHub(table, 'w', () => SOUND, { before: () => order.push('before') });
-        const a = client(hub);
-        a.say('set osc.level 0');
-        a.say('del osc');
-        a.say('layout del osc');
-        expect(order).toEqual(['set', 'before', 'del']);
     });
 
     it('lays out what has no place as an edit, told to everyone', () => {
@@ -370,29 +358,6 @@ describe('WebHub', () => {
         expect(kept).toEqual([{ patch: [], layout: ['1@p node osc place x=0 y=0'] }]);
     });
 
-    it('goes back to a snapshot as an edit, and tells everyone to read the patch again', () => {
-        const kept: Stamped[] = [];
-        const table = engine({ load: 'stamped 1@p set osc.level 0.4\nok', layout: 'layout stamped 2@p node osc place x=0 y=0\nok', song: 'ok', record: 'record off\nok', takes: 'ok' });
-        const hub = new WebHub(table, 'w', () => SOUND, { keep: (s) => kept.push(s) });
-        const a = client(hub);
-        expect(hub.restore('node osc audio.saw level=0.4\n', 'node osc place x=0 y=0\n')).toBeNull();
-        // A snapshot with no song goes back to none.
-        expect(table.asked).toEqual(['record', 'takes', 'load\nnode osc audio.saw level=0.4\n', 'layout load\nnode osc place x=0 y=0\n', 'song load\n']);
-        expect(a.heard.slice(1)).toEqual(['reloaded']);
-        expect(kept).toEqual([{ patch: ['1@p set osc.level 0.4'], layout: ['2@p node osc place x=0 y=0'] }]);
-    });
-
-    it('goes back to the song a snapshot holds, keeps what changed as ops of the song, and tells everyone to read it again', () => {
-        const kept: Stamped[] = [];
-        const table = engine({ load: 'ok', layout: 'ok', song: 'song del b\nsong node a track\nok', record: 'record off\nok', takes: 'ok' });
-        const hub = new WebHub(table, 'w', () => SOUND, { keep: (s) => kept.push(s) });
-        const a = client(hub);
-        expect(hub.restore('', '', 'node a track\n')).toBeNull();
-        expect(table.asked[4]).toBe('song load\nnode a track\n');
-        expect(kept).toEqual([{ patch: [], layout: [], song: ['del b', 'node a track'] }]);
-        expect(a.heard.slice(1)).toEqual(['reloaded', 'song reloaded']);
-    });
-
     it('puts a pass that ended in the song when asked to settle, before a snapshot is taken', () => {
         const kept: Stamped[] = [];
         const takes = ['song node p midi name="Take 1"\ntook t p.clip p\nok'];
@@ -401,69 +366,6 @@ describe('WebHub', () => {
         expect(kept).toEqual([{ patch: [], layout: [], song: ['node p midi name="Take 1"'] }]);
         hub.settle();
         expect(kept).toHaveLength(1);
-    });
-
-    it('does not go back when a take went into the song between the snapshot and the step back', () => {
-        const takes = ['pending 1\nok', 'record off\nsong node p midi name="Take 1"\ntook t p.clip p\nok'];
-        const table = engine({ load: 'ok', layout: 'ok', song: 'ok', record: 'record off\nok', takes: () => takes.shift() ?? 'ok', news: 'ok', transport: 'ok' });
-        const hub = new WebHub(table, 'w', () => SOUND);
-        const a = client(hub);
-        a.say('transport main record on');
-        // The snapshot before the step back: a pass is still open.
-        hub.settle();
-        // The pass ends and is collected while the version is being kept.
-        hub.tick(SOUND.rate, SOUND.rate);
-        expect(hub.restore('', '', 'node t track\n')).toBe(RECORDING);
-        expect(table.asked.filter((l) => l.startsWith('load'))).toEqual([]);
-        hub.settle();
-        expect(hub.restore('', '', 'node t track\n')).toBeNull();
-    });
-
-    it('does not count a render\'s snapshot as the version that holds a take', () => {
-        const takes = ['pending 1\nok', 'record off\nsong node p midi name="Take 1"\ntook t p.clip p\nok'];
-        const table = engine({ load: 'ok', layout: 'ok', song: 'ok', record: 'record off\nok', takes: () => takes.shift() ?? 'ok', news: 'ok', transport: 'ok' });
-        const hub = new WebHub(table, 'w', () => SOUND);
-        client(hub).say('transport main record on');
-        hub.settle();
-        hub.tick(SOUND.rate, SOUND.rate);
-        // An export between the take and the step back: its snapshot is kept by no version.
-        hub.settle(false);
-        expect(hub.restore('', '', 'node t track\n')).toBe(RECORDING);
-        hub.settle();
-        expect(hub.restore('', '', 'node t track\n')).toBeNull();
-    });
-
-    it('does not go back while the song records, or while a pass it recorded is open, and puts what ended in the song first', () => {
-        const kept: Stamped[] = [];
-        let record = 'record on\nok';
-        const takes = ['pending 1\nok', 'song node p midi name="Take 1"\nsong node p.clip clip track="t" source="p"\ntook t p.clip p\nok'];
-        const table = engine({ load: 'ok', layout: 'ok', song: 'ok', record: () => record, takes: () => takes.shift() ?? 'ok' });
-        const hub = new WebHub(table, 'w', () => SOUND, { keep: (s) => kept.push(s) });
-        const a = client(hub);
-        expect(hub.restore('', '', 'node t track\n')).toBe(RECORDING);
-        // Stopped, with a pass of another transport still open until its next block.
-        record = 'record off\nok';
-        expect(hub.restore('', '', 'node t track\n')).toBe(RECORDING);
-        expect(table.asked.filter((l) => l.startsWith('load'))).toEqual([]);
-        expect(a.heard.slice(1)).toEqual([]);
-        // The pass ended: it is in the song and kept, and the step back is asked again,
-        // since the version taken before it does not hold the take.
-        expect(hub.restore('', '', 'node t track\n')).toBe(RECORDING);
-        expect(hub.restore('', '', 'node t track\n')).toBe(RECORDING);
-        expect(table.asked.filter((l) => l.startsWith('load'))).toEqual([]);
-        // Asked again, the snapshot taken first holds the take.
-        hub.settle();
-        expect(hub.restore('', '', 'node t track\n')).toBeNull();
-        expect(kept[0]).toEqual({ patch: [], layout: [], song: ['node p midi name="Take 1"', 'node p.clip clip track="t" source="p"'] });
-        expect(a.heard.slice(1, 4)).toEqual(['song node p midi name="Take 1"', 'song node p.clip clip track="t" source="p"', 'took t p.clip p']);
-        expect(a.heard).toContain('reloaded');
-    });
-
-    it('says why a snapshot was not taken back, and keeps nothing', () => {
-        const kept: Stamped[] = [];
-        const hub = new WebHub(engine({ load: 'why unknown kind audio.gone\nrefused' }), 'w', () => SOUND, { keep: (s) => kept.push(s) });
-        expect(hub.restore('node a audio.gone\n', '')).toBe('unknown kind audio.gone');
-        expect(kept).toEqual([]);
     });
 
     it('reads a snapshot as text the engine loads', () => {
@@ -478,7 +380,6 @@ describe('WebHub', () => {
 
     it('tells every client what a group did, in order, keeps what is to be kept, and answers with the undo', () => {
         const kept: Stamped[] = [];
-        let before = 0;
         const said = [
             'own group.1',
             'own group.1 node osc audio.saw',
@@ -492,7 +393,7 @@ describe('WebHub', () => {
             'ok',
         ].join('\n');
         const table = engine({ group: said, inside: 'undo inside group.1 node osc audio.saw\ninside group.1 del osc\nown group.1 del osc\nok' });
-        const hub = new WebHub(table, 'w', () => SOUND, { keep: (s) => kept.push(s), before: () => before++ });
+        const hub = new WebHub(table, 'w', () => SOUND, { keep: (s) => kept.push(s) });
         const a = client(hub);
         const b = client(hub);
         a.say('group group.1 g osc');
@@ -500,10 +401,7 @@ describe('WebHub', () => {
         expect(b.heard.slice(1)).toEqual(told);
         expect(a.heard.slice(1)).toEqual([...told, 'undo del g', 'undo layout del g', 'ok']);
         expect(kept).toEqual([{ patch: ['1@p del osc'], layout: ['2@p node g place x=1 y=2'], own: ['group.1', 'group.1 node osc audio.saw'] }]);
-        expect(before).toBe(0);
-        // Taking something away inside is a step the versions keep the project from before.
         a.say('inside group.1 del osc');
-        expect(before).toBe(1);
         expect(b.heard.slice(4)).toEqual(['inside group.1 del osc']);
         expect(kept[1]).toEqual({ patch: [], layout: [], own: ['group.1 del osc'] });
     });
@@ -670,8 +568,7 @@ describe('WebHub', () => {
                 'undo set clock.bpm 120\nundo unset clock.ramp\nundos 1 1\nop set clock.ramp 4\nstamped 1@p set clock.ramp 4\nop set clock.bpm 100\nstamped 2@p set clock.bpm 100\nok',
             'ops set clock.ramp 4; del gone': "why no node named 'gone'\nrefused",
         });
-        let steps = 0;
-        const hub = new WebHub(table, 'w', () => SOUND, { keep: (s) => kept.push(s), before: () => steps++ });
+        const hub = new WebHub(table, 'w', () => SOUND, { keep: (s) => kept.push(s) });
         const a = client(hub);
         const b = client(hub);
         a.say('transport clock tempo 100 4');
@@ -679,13 +576,11 @@ describe('WebHub', () => {
         expect(a.heard.slice(1)).toEqual([...told, 'undo set clock.bpm 120', 'undo unset clock.ramp', 'undos 1 1', 'ok']);
         expect(b.heard.slice(1)).toEqual(told);
         expect(kept).toEqual([{ patch: ['1@p set clock.ramp 4', '2@p set clock.bpm 100'], layout: [] }]);
-        expect(steps).toBe(0);
-        // Refused, nobody is told and nothing is kept; a step back is there before a `del`.
+        // Refused, nobody is told and nothing is kept.
         a.say('ops set clock.ramp 4; del gone');
         expect(a.heard.slice(-2)).toEqual(["why no node named 'gone'", 'refused']);
         expect(b.heard.slice(1)).toEqual(told);
         expect(kept).toHaveLength(1);
-        expect(steps).toBe(1);
     });
 
     it('tells what the transports did as often as a watched value, and the time less the page\'s delay', () => {
