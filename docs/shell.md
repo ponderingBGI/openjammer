@@ -333,7 +333,8 @@ can never disagree.
 **Tap tempo.** `T` in time, four times, and the song has that tempo; each tap after that makes it truer
 (`src/song/tapTempo.ts`). The number beats with the hand, so one sees that it is heard.
 
-**Lost.** `Alt+0` glides to where every card is seen, from wherever the canvas was left (`showAll`).
+**Lost.** `Alt+0` glides to where every card is seen, from wherever the canvas was left (`showAll`). A
+control reached with `Tab` off the screen or under the dock is panned to, card and all (`showFocused`).
 
 **Panic.** `Ctrl+.` anywhere, or "panic" in the field, stops the song, holds the loops and lets go of
 every key a keyboard says is down (`src/core/stopAllSound.ts`): the cable of a controller that falls
