@@ -133,6 +133,17 @@ A `midi.out` sends notes, knobs and the number of a sound to a synthesizer, a dr
 - **`oj devices`** lists the sources too, each after `video`.
 - **What it costs.** Passing frames on costs next to nothing. Kinds that work on every pixel run beside the sound (see [Pictures beside the sound](browser.md#pictures-beside-the-sound)): when they take longer than a frame lasts, fewer frames come, and no sound is lost. Measured on a shared 4-core cloud machine, one `picture.blend` takes 3 ms at 640x360 and 13 ms at 1280x720.
 
+## Light
+
+[`light.show`](../kinds/light.show/README.md) makes light that moves with the song, a picture with a pixel for each lamp, and [`light.out`](../oj/host/light.out/README.md) sends a picture to lamps over the network, as sACN (E1.31) or Art-Net. Any picture will do: a video lights the stage in its colours. Nothing here knows a lamp but `light.out`; a look of one's own is a kind like any other.
+
+- **The sound never waits for it.** A node runs on a clock of its own, 40 times a second, and leaves its picture and numbers for one thread that sends for the whole program (`oj/src/light.rs`). While that thread looks at them, the node leaves out a look.
+- **It finds its way by itself.** Without an address sACN goes to the group of its universe and Art-Net to everybody, on every network the computer is on, looked up again every 3 seconds: the cable may come later. Without a network, programs on the same computer still hear it.
+- **A look that stands is said again** every 0.8 seconds, and a new one at least three times, for a packet may be lost and lamps take a sender for gone after 2.5 seconds.
+- **The lamps do not go dark between two songs.** The thread belongs to the program: a look stays for 5 seconds after its node is gone, or until the next song has one for that universe. Then the lamps are told to go dark, and that it is over.
+- **What fails holds.** When a kind before it traps, the last picture stays, as every value does.
+- **A light desk or a light program goes along by MIDI**: a track of the timeline whose notes start its cues, or lines of automation on `k1` to `k8`, into a [`midi.out`](#playing-machines).
+
 ## A node on a device of its own
 
 Each `audio.out` node can play on an output of its own: a click or a cue on the headphones while the mix plays on the speakers. A node with no route plays on the main output, the device the patch is served on, exactly as before.

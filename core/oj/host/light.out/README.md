@@ -9,7 +9,7 @@ Sends a picture to lamps over the network, live: each pixel across is a lamp. Th
 - **`to`** is the address of the node, such as `192.168.1.50`. Empty, it goes to everybody on every network this computer is on, which needs nothing set up with a cable. Over wireless, give the address.
 - Universe 1 is the first in both. Art-Net itself calls that one 0.
 - **`said`** is why nothing gets out, or empty. Lamps do not answer, so that one is dark is not known here.
-- **Lamps keep their look** when a kind before this one fails, and from one song of a set to the next. After this node is gone they keep it for 5 seconds and then go dark, unless another one lights the same universe.
+- **Lamps keep their look** from one song of a set to the next, and when a kind before this one fails. After this node is gone they keep it for 5 seconds and then go dark, unless another one lights the same universe.
 - Two of these on the same channels: the one that came later wins. A light desk that sends the same universe over sACN with a priority above 100 takes over.
 - **`level` at 0** is dark on the whole stage.
 - **`oj render`** and the version in a browser send nothing.
