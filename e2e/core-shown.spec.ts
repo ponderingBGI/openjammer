@@ -32,7 +32,8 @@ async function explaining(page: Page, song = false): Promise<void> {
 
 /** Point there, wait until the hand does this, and do as it does. */
 async function doAsShown(page: Page, at: { x: number; y: number }, says: string): Promise<void> {
-    await page.mouse.move(at.x - 2, at.y);
+    // From nowhere: a thing that was just used shows nothing until the pointer comes back to it.
+    await page.mouse.move(1, 1);
     await page.mouse.move(at.x, at.y);
     const play = page.locator(`.oj-shown__play[data-shown="${says}"]`);
     await expect(play).toBeAttached({ timeout: 9_000 });
@@ -62,11 +63,15 @@ test('a cable is pulled, and pulled out, as the hand shows it', async ({ page })
     await expect.poll(() => wires(page)).toContain(cable);
 
     const [from, to] = [await middle(page, '[data-node-id="synth"][data-port-id="audio"]'), await middle(page, '[data-node-id="out"][data-port-id="audio"]')];
-    const under = await page.evaluate(({ x, y }) => {
-        for (let down = -10; down < 60; down++) if (document.elementFromPoint(x, y + down)?.closest('[data-cable]')) return { x, y: y + down };
+    const x = Math.round((from.x + to.x) / 2);
+    const under = () => page.evaluate(([x, y]) => {
+        for (let down = -10; down < 60; down++) if (document.elementFromPoint(x!, y! + down)?.closest('[data-cable]')) return y! + down;
         return null;
-    }, { x: Math.round((from.x + to.x) / 2), y: from.y });
-    await doAsShown(page, under!, 'shownOut');
+    }, [x, from.y]);
+    // It swings until it hangs.
+    let hangs = await under();
+    await expect.poll(async () => { const was = hangs; hangs = await under(); return hangs !== null && hangs === was; }, { intervals: [300] }).toBe(true);
+    await doAsShown(page, { x, y: hangs! + 5 }, 'shownOut');
     await expect.poll(() => wires(page)).not.toContain(cable);
 });
 
@@ -117,7 +122,7 @@ test('the song is moved, opened, played from and pulled apart as the hand shows 
     await expect.poll(async () => Math.abs((await left()) - before)).toBeGreaterThan(20);
 
     const position = page.locator('.oj-transport__position').first();
-    const [ruler, at] = [await middle(page, '.arrangement-ruler-viewport', 0.3, 0.8), await position.textContent()];
+    const [ruler, at] = [await middle(page, '.arrangement-ruler-viewport', 0.05, 0.8), await position.textContent()];
     await doAsShown(page, ruler, 'shownJump');
     await expect.poll(() => position.textContent()).not.toBe(at);
 
