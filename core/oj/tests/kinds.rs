@@ -977,7 +977,7 @@ fn a_master_holds_the_loudest_under_its_ceiling_and_leaves_the_rest() {
     // Pushed 12 decibels up it stays under -1, and is a tone still: the sound
     // is turned down, not cut off.
     // A thousandth of a decibel is what the kind works a decibel out to.
-    let ceiling = 10f32.powf(-0.999 / 20.0);
+    let ceiling = 0.891_354_f32;
     let loud = through("audio.sine freq=440 level=0.5", "gain=12");
     assert!(peak(&loud) <= ceiling, "{}", peak(&loud));
     let late = &loud[24_000..];
