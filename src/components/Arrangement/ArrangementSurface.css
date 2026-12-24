@@ -70,6 +70,8 @@
     position: relative;
     flex: 1;
     overflow: auto;
+    /* What is brought into sight is not under the heads or the ruler. */
+    scroll-padding: var(--arrangement-ruler-height, 0px) 0 0 var(--arrangement-header-width, 148px);
     scrollbar-color: transparent transparent;
     scrollbar-width: auto;
     background: var(--timeline-bg);
