@@ -202,6 +202,12 @@ describe('a control taken to another dial', () => {
         expect(after.nodes.get('f')?.sets.get('resonance')).toBe('0.3');
         expect(after.nodes.get('m')?.sets.get('map')).toMatch(/^"k1=74:20\.\.20000x~\d+ k2=71~0\.5"$/);
     });
+    it('lets go of an input that it turned with no place kept for it', () => {
+        const old = patch.map((line) => line.replace(/k1=74\S*/, 'k1=74'));
+        expect(old).not.toEqual(patch);
+        const after = patchAfter(model(old).patch, takenTo(model(old), 'm', controls, controls[0]!, 'f.cutoff') as string[]);
+        expect([...after.wires]).toEqual([['synth.level', 'm.k2'], ['f.cutoff', 'm.k1']]);
+    });
     it('takes the place of the control that turned the dial until now', () => {
         const after = patchAfter(model(patch).patch, takenTo(model(patch), 'm', controls, controls[0]!, 'synth.level') as string[]);
         expect([...after.wires]).toEqual([['synth.level', 'm.k1']]);

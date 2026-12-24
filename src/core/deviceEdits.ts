@@ -134,15 +134,15 @@ export function joinLines(model: CoreModel, id: string, controls: readonly Contr
 
 /**
  * A control taken to another input: what it turned until now goes back to
- * where it stood, and it turns `to` alone. Refused as {@link joinLines} is.
+ * where it stood, if that was kept, and it turns `to` alone. Refused as {@link joinLines} is.
  */
 export function takenTo(model: CoreModel, id: string, controls: readonly Control[], control: Control, to: string): string[] | { refused: string } {
     const map = readMap(textOf(model, id, 'map'));
     const lines: string[] = [];
     for (const [output, { source, start }] of [...map]) {
-        if (start === null || !sameSource(source, control[2])) continue;
+        if (!sameSource(source, control[2])) continue;
         const reading = [...model.patch.wires].filter(([, from]) => from === `${id}.${output}`).map(([input]) => input);
-        for (const input of reading) lines.push(`unwire ${input}`, ...(input === to ? [] : [`set ${input} ${formatNumber(start)}`]));
+        for (const input of reading) lines.push(`unwire ${input}`, ...(input === to || start === null ? [] : [`set ${input} ${formatNumber(start)}`]));
         map.delete(output);
     }
     if (lines.length) lines.push(`set ${id}.map ${quoteText(writeMap(map))}`);

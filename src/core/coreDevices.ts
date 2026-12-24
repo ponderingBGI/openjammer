@@ -308,13 +308,16 @@ export function attachDevices(binding: CoreGraphBinding): () => void {
         const now = level.model.patch.wires.get(`${splitStoreId(dial.node).local}.${dial.port}`);
         if (!outputs.length || outputs.some((output) => now === `${local}.${output}`)) return;
         const to = `${splitStoreId(dial.node).local}.${dial.port}`;
+        let taken = false;
         void binding.applyEdit((model) => {
             const lines = takenTo(model, local, controls, controls[control]!, to);
+            taken = !('refused' in lines);
             return 'refused' in lines ? null : lines;
-        }, 'Connect', { together: true, holder }).then(() => {
+        }, 'Connect', { together: true, holder }).then(({ ok }) => {
+            if (!ok || !taken) return;
             // What it gave on its way here was for the dial it left.
-            turned.delete(id);
             for (const output of outputs) {
+                turned.get(id)?.delete(output);
                 moving.get(`${id}.${output}`)?.off();
                 moving.delete(`${id}.${output}`);
             }
