@@ -11,7 +11,7 @@
  * - events the engine says to every client at any time: `op`, `layout`,
  *   `value`, `failed`, `print`, `problem`, `reloaded`, `audio muted|unmuted`,
  *   `underrun`, `played`, `midi here|opened|closed`, `heard`, `missing`, `recorded` (a
- *   recorder's take), `record on|off` and `took` (the timeline's recording), and for plugins `stopped`, `note`, `editor`, `edited`,
+ *   recorder's take), `record on|off` and `took` (the timeline's recording), and for plugins `stopped`, `note`, `editor`, `edited`, `step`, `named`,
  *   `exposed`, `hidden`, `learned`, `unlearned`; `kept` (bytes kept for the library), `waved` (a song was looked at),
  *   `transport <node> ...` when a transport
  *   moves; after `sync`, `stamped` / `layout stamped`; for groups, `inside <kind> ...`
@@ -38,7 +38,6 @@ import {
     printOp,
     editRequests,
     songOpsRequest,
-    splitRef,
     quoteText,
     unquoteText,
     type Addon,
@@ -146,10 +145,9 @@ export interface CoreSessionEvents {
     /**
      * An op on the patch, from anyone (ourselves included). `echo` is true
      * for an op this session asked for in an {@link CoreSession.edit} that
-     * is still under way: the engine's word that it took it. `had` is the
-     * value a `set` or `unset` took the place of.
+     * is still under way: the engine's word that it took it.
      */
-    op: (op: CoreOp, line: string, echo: boolean, had?: string) => void;
+    op: (op: CoreOp, line: string, echo: boolean) => void;
     /** An op on the layout, from anyone; `echo` as for `op`. */
     layout: (op: CoreOp, line: string, echo: boolean) => void;
     /** No {@link CoreSession.edit} is under way any more. */
@@ -212,6 +210,14 @@ export interface CoreSessionEvents {
     editor: (node: string, open: boolean) => void;
     /** A person changed a plugin in its editor: the op that undoes the whole gesture. */
     edited: (node: string, undo: string) => void;
+    /**
+     * The next `count` `edited` lines of this node are one step of the person here, whose window it was done in:
+     * `more` of the step before, when that is the newest. `owes`: the state it left is named soon ({@link CoreSessionEvents.named}).
+     * `bare`: the inputs the patch gave nothing before.
+     */
+    step: (node: string, count: number, how: { more: boolean; owes: boolean; bare: string[] }) => void;
+    /** The state of a node's plugin was named in the patch by itself, or did not have to be. */
+    named: (node: string) => void;
     /**
      * A plugin kind's ports changed (`exposed`, `hidden`, `learned`). The
      * kinds are read again by the session itself, so faces get the new port.
@@ -458,7 +464,7 @@ export class CoreSession {
         failed: new Set(), print: new Set(), problem: new Set(), next: new Set(), allowed: new Set(), reloaded: new Set(),
         stamped: new Set(), layoutStamped: new Set(), muted: new Set(), audioChanged: new Set(), addonsChanged: new Set(), videosChanged: new Set(), underrun: new Set(),
         played: new Set(), noted: new Set(), midi: new Set(), heard: new Set(), missing: new Set(), recorded: new Set(), record: new Set(), took: new Set(), stopped: new Set(),
-        note: new Set(), editor: new Set(), edited: new Set(), ports: new Set(), transport: new Set(), link: new Set(), clock: new Set(),
+        note: new Set(), editor: new Set(), edited: new Set(), step: new Set(), named: new Set(), ports: new Set(), transport: new Set(), link: new Set(), clock: new Set(),
         waved: new Set(), taken: new Set(),
         scanned: new Set(), soundsRead: new Set(), sounded: new Set(), found: new Set(), unlearned: new Set(), inside: new Set(), kinds: new Set(), kindsRead: new Set(),
         kept: new Set(), here: new Set(), gone: new Set(), render: new Set(), job: new Set(), live: new Set(),
@@ -748,10 +754,8 @@ export class CoreSession {
             case 'op': {
                 const op = safeOp(rest);
                 if (!op) return;
-                const [node, port] = op.op === 'set' || op.op === 'unset' ? splitRef(op.ref) : [];
-                const had = node && this.patch.nodes.get(node)?.sets.get(port!);
                 applyOp(this.patch, op);
-                this.emit('op', op, rest, this.isEcho(rest), had);
+                this.emit('op', op, rest, this.isEcho(rest));
                 return;
             }
             case 'layout': {
@@ -922,6 +926,15 @@ export class CoreSession {
                 if (node) this.emit('editor', node, state === 'open');
                 return;
             }
+            case 'step': {
+                const [node, count, ...how] = rest.split(' ');
+                const bare = how.find((word) => word.startsWith('bare='))?.slice(5).split(',') ?? [];
+                if (node && Number(count) > 0) this.emit('step', node, Number(count), { more: how.includes('more'), owes: how.includes('owes'), bare });
+                return;
+            }
+            case 'named':
+                if (rest) this.emit('named', rest);
+                return;
             case 'edited': {
                 const gap = rest.indexOf(' ');
                 if (gap > 0) this.emit('edited', rest.slice(0, gap), rest.slice(gap + 1));

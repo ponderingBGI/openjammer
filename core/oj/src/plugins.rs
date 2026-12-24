@@ -2158,9 +2158,11 @@ pub enum Edited {
     Closed,
     /// The plugin took the sound it was asked to load, or did not, and why.
     Sound(Result<(), String>),
-    /// The plugin said its state changed, beyond its parameters: a preset, a
-    /// sample.
-    State,
+    /// The plugin said its state changed: a preset, a sample.
+    State {
+        /// It may only be the value a parameter was just given.
+        follows: bool,
+    },
     /// It said so soon after it was given a state ([`GIVEN`]): a person may
     /// have picked another, or it speaks late of the one it was given.
     Perhaps,
@@ -2256,6 +2258,9 @@ struct Node {
     /// The patch let go of a value, so that the default went over what the
     /// state says: the state is to be kept again.
     owes: bool,
+    /// When a parameter was last given another value, by the patch or by a
+    /// hand in the plugin's window.
+    moved: Option<Instant>,
     events: Vec<WireEvent>,
     scratch: Vec<f32>,
     /// Blocks run, and blocks that were late.
@@ -2594,6 +2599,7 @@ impl Hosts {
                     let_go: [0; 16],
                     made: Made::default(),
                     owes: false,
+                    moved: None,
                     loose: vec![true; plugin.params.len()],
                     events: Vec::with_capacity(oj_wire::MAX_EVENTS),
                     scratch: vec![0.0; self.max_block],
@@ -2922,6 +2928,9 @@ impl Hosts {
                         None => (Param::Index(index), None),
                     })
                 };
+                if matches!(words[0], "param" | "gesture") {
+                    n.moved = Some(Instant::now());
+                }
                 let what = match words.as_slice() {
                     ["param", _, index, value, was @ ..] => {
                         let (Some((param, port)), Ok(value)) = (param(index), value.parse::<f64>())
@@ -2981,7 +2990,9 @@ impl Hosts {
                         // It is still taking it, or has just taken it.
                         Some(ago) if n.since.is_some() || ago < TOLD => continue,
                         Some(ago) if ago < GIVEN => Edited::Perhaps,
-                        _ => Edited::State,
+                        _ => Edited::State {
+                            follows: n.moved.is_some_and(|moved| moved.elapsed() < TOLD),
+                        },
                     },
                     // What the plugin has now, which is news only where the
                     // patch has the last word on it with another value: a
@@ -3664,6 +3675,10 @@ impl Hosts {
                 // Read only when it changes, which an edit does.
                 let (wanted, unknown) = read_more(&n.plugin, given);
                 n.wanted = wanted;
+                // What it says no more is the plugin's own from now on.
+                let wanted = &n.wanted;
+                n.more_sent
+                    .retain(|index, _| wanted.iter().any(|(i, _)| i == index));
                 n.more = Some(given.clone());
                 if !unknown.is_empty() {
                     self.notes.push(format!(
@@ -3679,6 +3694,9 @@ impl Hosts {
                     n.more_sent.insert(*index, *value);
                 }
             }
+        }
+        if !n.changes.is_empty() {
+            n.moved = Some(Instant::now());
         }
         let let_go: u32 = n.let_go.iter().map(|keys| keys.count_ones()).sum();
         let notes = n.ports.notes.map_or(0, |at| io.events(&step.ins[at]).len());

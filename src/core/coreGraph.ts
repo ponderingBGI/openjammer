@@ -246,6 +246,16 @@ export interface CoreNotice {
     node?: string;
 }
 
+/** A step a person made in a plugin's own window. */
+export interface PluginStep {
+    lines: string[];
+    undo: string[];
+    /** The inputs the patch gave nothing before: taking the step back gives them what the plugin had, and no step before it stops at that. */
+    bare: string[];
+    /** The state it left the plugin in is not in the patch yet. */
+    owes: boolean;
+}
+
 export interface CoreGraphBinding {
     readonly session: CoreSession;
     /** The model the projection reads: what the engine said. */
@@ -274,10 +284,12 @@ export interface CoreGraphBinding {
      * What a plugin changed by itself after this page asked something of it,
      * and what takes it back: one step of undo called `label`,
      * or with none part of the steps before it, which do not stop at it.
-     * With `onto` it goes into that step while that is the newest.
-     * Resolves to the step it is in.
      */
-    changedByPlugin(lines: readonly string[], undo: readonly string[], label?: string, onto?: HistoryEntry): HistoryEntry | undefined;
+    changedByPlugin(lines: readonly string[], undo: readonly string[], label?: string): void;
+    /** What a person did in a plugin's own window, as a step: part of `onto` while that is the newest. */
+    recordPluginStep(step: PluginStep, onto?: HistoryEntry): HistoryEntry;
+    /** The state such a step left is in the patch: it can be done again once it was taken back. */
+    pluginStepWhole(step: HistoryEntry): void;
     /** Resolves once every asked edit has been answered and the store shows the result. */
     idle(): Promise<void>;
     /**
@@ -716,7 +728,11 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
         }),
         attachCorePlugins(session),
         attachPluginSounds(session),
-        attachPluginEdits(session, (...change) => binding.changedByPlugin(...change)),
+        attachPluginEdits(session, {
+            changedByPlugin: (...change) => binding.changedByPlugin(...change),
+            recordPluginStep: (...step) => binding.recordPluginStep(...step),
+            pluginStepWhole: (step) => binding.pluginStepWhole(step),
+        }),
         attachCoreWritten(session),
         attachCoreTransport(session),
         ...(inDesktopCore() ? [attachSetList(session)] : []),
@@ -815,8 +831,7 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
     /** What a step expects of the patch without the song's own nodes, from the moment the song first came between (`underSong.ts`). */
     const beforeSong = new WeakMap<Map<string, string>, Map<string, string>>();
     /** A line the app asked for by itself, answered: no step of undo stops at it. */
-    const passOver = (line: string, undo: readonly string[], ofSong = false) => {
-        const { entries } = useHistoryStore.getState();
+    const passOver = (line: string, undo: readonly string[], ofSong = false, entries: readonly HistoryEntry[] = useHistoryStore.getState().entries) => {
         const steps = new Set(entries.flatMap((entry) => coreVerbs([...entry.verbs, ...entry.inverse])).map((verb) => expected.get(verb)));
         for (const noted of steps) {
             if (!noted) continue;
@@ -837,6 +852,10 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
         noteTaken(guardModel(), noted, line, undo);
         if (unsettled(noted)) waitingToSettle.add(noted);
     };
+
+    /** What is known of the steps made in plugins' own windows. */
+    const pluginSteps = new WeakMap<HistoryEntry, { bare: Set<string>; owes: boolean }>();
+    const linesOf = (verbs: readonly EditVerb[] = []): string[] => coreVerbs(verbs).flatMap((verb) => verb.lines);
 
     const recordEntry = (doLines: string[], undoLines: string[], label: string, noted?: Map<string, string>) => {
         const verbs: EditVerb[] = [{ domain: 'core', verb: { lines: doLines } }];
@@ -1157,6 +1176,14 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
         const { entry, move } = step;
         if (result.ok) {
             expect(move === 'undo' ? entry.verbs : entry.inverse, noted ?? new Map());
+            const plugin = move === 'undo' && pluginSteps.get(entry);
+            if (plugin) {
+                const { entries, cursor } = useHistoryStore.getState();
+                const at = entries.indexOf(entry);
+                for (const line of linesOf(entry.inverse)) if (plugin.bare.has(line.split(' ', 2)[1]!)) passOver(line, [], false, entries.slice(0, Math.max(at, 0)));
+                // Nobody has what it left: done again it would be half of it.
+                if (plugin.owes && at >= 0 && cursor === at) useHistoryStore.setState({ entries: entries.slice(0, at) });
+            }
             if (step.done) {
                 // Taken back for good: it is no step to redo.
                 const history = useHistoryStore.getState();
@@ -1765,17 +1792,24 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
             return !detached && scope(holder)?.model.patch.nodes.has(id) ? `${level.prefix}${id}` : null;
         },
         addWanted: addAndChoose,
-        changedByPlugin(lines, undo, label, onto) {
-            if (!label) {
-                for (const line of lines) passOver(line, undo);
-                return undefined;
-            }
-            const { takeOut } = useHistoryStore.getState();
-            const linesOf = (verbs: readonly EditVerb[] = []) => coreVerbs(verbs).flatMap((verb) => verb.lines ?? []);
-            const into = onto && takeOut(onto) ? onto : undefined;
-            recordEntry(lastPerInput([...linesOf(into?.verbs), ...lines]), lastPerInput([...undo, ...linesOf(into?.inverse)]), label);
-            const { entries, cursor, open } = useHistoryStore.getState();
-            return open ? undefined : entries[cursor - 1];
+        changedByPlugin(lines, undo, label) {
+            if (label) recordEntry([...lines], [...undo], label);
+            else for (const line of lines) passOver(line, undo);
+        },
+        recordPluginStep({ lines, undo, bare, owes }, onto) {
+            const into = onto && useHistoryStore.getState().takeOut(onto) ? onto : undefined;
+            const had = into && pluginSteps.get(into);
+            recordEntry(lastPerInput([...linesOf(into?.verbs), ...lines]), lastPerInput([...undo, ...linesOf(into?.inverse)]), 'Change the plugin');
+            const { entries, cursor } = useHistoryStore.getState();
+            const entry = entries[cursor - 1]!;
+            // What the step it goes into gave first is not bare for being given again.
+            const given = new Set(linesOf(into?.inverse).map((line) => line.split(' ', 2)[1]!));
+            pluginSteps.set(entry, { bare: new Set([...(had?.bare ?? []), ...bare.filter((ref) => !given.has(ref))]), owes: owes || !!had?.owes });
+            return entry;
+        },
+        pluginStepWhole(step) {
+            const plugin = pluginSteps.get(step);
+            if (plugin) plugin.owes = false;
         },
         async insertKind(kind, wire, position) {
             // A wire at the level it is on: `g/lp.audio` is the wire into lp.audio inside g.

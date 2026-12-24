@@ -141,15 +141,6 @@ async function ask(line: string, session = sessionNow()): Promise<boolean> {
     return answer.ok;
 }
 
-/** The nodes whose editors were opened from this page: what is done in them is the doing of the person here. */
-const opened = new Set<string>();
-export const openedHere = (node: string): boolean => opened.has(node);
-
-const openEditor = (node: string, session = sessionNow()): Promise<boolean> => {
-    opened.add(node);
-    return ask(`editor-open ${node}`, session);
-};
-
 /** Whether a plugin node's editor is open, as the engine last said. */
 function editorOpen(node: string): boolean {
     return useCoreLive.getState().plugins[node]?.editor === true;
@@ -157,12 +148,12 @@ function editorOpen(node: string): boolean {
 
 /** Open a plugin node's editor, or close it when it is open: the ↗ on its header. */
 export function toggleEditor(node: string): Promise<boolean> {
-    return editorOpen(node) ? ask(`editor-close ${node}`) : openEditor(node);
+    return ask(`${editorOpen(node) ? 'editor-close' : 'editor-open'} ${node}`);
 }
 
 /** Open a plugin node's editor, or bring it forward when it is open: a double-click on the node. */
 export function focusEditor(node: string): Promise<boolean> {
-    return openEditor(node);
+    return ask(`editor-open ${node}`);
 }
 
 /**
@@ -174,7 +165,7 @@ export async function learnControl(node: string): Promise<boolean> {
     if (!session) return false;
     if (!(await ask(`learn ${node}`, session))) return false;
     useCorePlugins.setState({ learning: { ...useCorePlugins.getState().learning, [node]: true } });
-    if (!editorOpen(node)) await openEditor(node, session);
+    if (!editorOpen(node)) await ask(`editor-open ${node}`, session);
     return true;
 }
 

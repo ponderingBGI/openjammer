@@ -2368,6 +2368,11 @@ impl Listener {
         }
     }
 
+    /// Say a line, whose answer is heard like all else.
+    fn ask(&mut self, line: &str) {
+        writeln!(self.write, "{line}").expect("the engine is there");
+    }
+
     /// What is heard in the next while.
     fn during(&self, time: Duration) -> Vec<String> {
         let began = Instant::now();
@@ -2497,6 +2502,99 @@ fn a_control_only_the_plugins_state_set_goes_back_to_where_it_was() {
         "{last}"
     );
     assert!(!last.contains("0.75"), "{last}");
+}
+
+#[test]
+fn a_step_is_told_to_the_client_whose_window_it_was_done_in() {
+    let s = Scratch::new("editor-whose");
+    s.scan();
+    let patch = s.write(
+        "whose.oj",
+        &format!(
+            "node osc audio.sine freq=440\nnode g {GAIN}\nnode p {PRESET}\nnode out audio.out\n\
+             wire osc.audio -> g.audio\nwire g.audio -> p.audio\nwire p.audio -> out.audio\n"
+        ),
+    );
+    let served = Serving::start(&s, &patch, &["--latency", "300"]);
+    served.wait_for("plugins", "running", Duration::from_secs(20));
+    let patience = Duration::from_secs(20);
+    let mut mine = Listener::join(&patch);
+    let other = Listener::join(&patch);
+    mine.ask("editor-open g");
+    let heard = mine.until("edited g ", patience);
+    let from = heard.iter().position(|l| l.starts_with("step ")).unwrap();
+    assert_eq!(heard[from], "step g 1 bare=gain");
+    // Its state follows by itself, which is said to be nobody's doing.
+    mine.until("op set g.state blob:", patience);
+    mine.until("named g", patience);
+    let heard = other.until("named g", patience);
+    assert!(heard.iter().any(|l| l.starts_with("edited g ")));
+    assert!(!heard.iter().any(|l| l.starts_with("step ")), "{heard:#?}");
+    // A preset is its values and the state from before, at once, and what
+    // state it left is told as its own only to who picked it.
+    mine.ask("editor-open p");
+    let heard = mine.until("edited p set p.state blob:", patience);
+    assert!(
+        heard.contains(&"step p 2 owes bare=gain,state".to_string()),
+        "{heard:#?}"
+    );
+    mine.until("op set p.state blob:", patience);
+    mine.until("named p", patience);
+    other.until("op set p.state blob:", patience);
+    let heard = other.during(Duration::from_millis(500));
+    assert!(!heard.contains(&"named p".to_string()), "{heard:#?}");
+}
+
+#[test]
+fn a_sound_a_client_loads_is_no_pick_in_the_window() {
+    let s = Scratch::new("editor-sound");
+    s.scan();
+    let patch = preset_patch(&s);
+    let served = Serving::start(&s, &patch, &["--latency", "300"]);
+    served.wait_for("plugins", "running", Duration::from_secs(20));
+    let patience = Duration::from_secs(20);
+    let mut mine = Listener::join(&patch);
+    mine.ask("editor-open p");
+    mine.until("named p", patience);
+    served.tell(&["unset", "p.gain"]);
+    mine.during(Duration::from_secs(2));
+    mine.ask("sound p \"\" \"warm\"");
+    mine.until("sounded p", patience);
+    let heard = mine.during(Duration::from_secs(4));
+    assert!(
+        !heard
+            .iter()
+            .any(|l| l.starts_with("step ") || l.starts_with("edited ") || l.starts_with("named ")),
+        "{heard:#?}"
+    );
+}
+
+#[test]
+fn what_another_client_sets_just_after_a_window_is_no_part_of_its_step() {
+    let s = Scratch::new("editor-after");
+    s.scan();
+    let patch = preset_patch(&s);
+    let served = Serving::start(&s, &patch, &["--latency", "300"]);
+    served.wait_for("plugins", "running", Duration::from_secs(20));
+    let mut mine = Listener::join(&patch);
+    mine.ask("editor-open p");
+    let patience = Duration::from_secs(20);
+    // The preset's value is not still for long enough to be told yet.
+    mine.until("op set p.gain 0.25", patience);
+    served.tell(&["set", "p.gain", "0.9"]);
+    let mut heard = mine.until("op set p.gain 0.9", patience);
+    heard.extend(mine.during(Duration::from_secs(4)));
+    let at = |line: &str| heard.iter().position(|l| l == line);
+    let theirs = at("op set p.gain 0.9").unwrap();
+    // Told before it, or, if the rest of the step was not known yet, not at all.
+    assert!(
+        at("edited p unset p.gain").is_none_or(|told| told < theirs),
+        "{heard:#?}"
+    );
+    assert!(
+        heard.iter().any(|l| l.starts_with("edited p set p.state ")),
+        "{heard:#?}"
+    );
 }
 
 #[test]
@@ -2656,8 +2754,8 @@ fn a_preset_picked_in_a_plugin_is_kept_by_itself_and_costs_no_block() {
     assert!(after.iter().all(|l| !l.starts_with("op ")), "{after:#?}");
     // What takes the pick back is told as well, though the patch named
     // nothing before: what the plugin held as its window opened.
-    let undo = (after.iter()).find_map(|l| l.strip_prefix("edited p set "));
-    let first = named_state(&patch, undo.unwrap_or_else(|| panic!("{after:#?}")));
+    let undo = (heard.iter()).find_map(|l| l.strip_prefix("edited p set "));
+    let first = named_state(&patch, undo.unwrap_or_else(|| panic!("{heard:#?}")));
     assert!(first.starts_with("ojtest1 value=1 shape=0 "), "{first}");
     let said = served.tell(&["editor-close", "p"]);
     assert!(said.trim_end().ends_with("ok"), "{said}");
