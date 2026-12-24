@@ -17,8 +17,8 @@ import { useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { Banner, Button, Hint, Input } from '@openjammer/oj-ui';
 import { changeAudio, useCoreAudioSettings } from '../../core/coreAudioSettings';
-import { describeLosses } from '../../core/coreLive';
-import { useCoreLive } from '../../core/coreLiveStore';
+import { NO_CARD, describeLosses } from '../../core/coreLive';
+import { setCoreLevel, useCoreLive } from '../../core/coreLiveStore';
 import { useCoreRuntime } from '../../core/coreRuntime';
 import { SAFE_MODE_HINT, desktopEngineView, noticeToast, parseDoor, statusView } from '../../core/coreStatusView';
 import { restartDesktopEngine } from '../../core/desktopEngine';
@@ -30,6 +30,8 @@ import { FAILURE_WORDS, failureKind, failuresClaimed, grantCommand, swapping } f
 import { buildClaimed, failureClaimed } from '../../core/coreWritten';
 import './CoreStatusHost.css';
 
+/** How long after a move to the system's output the level is said: the engine follows the system's volume for three seconds. */
+const LEVEL_SETTLES_MS = 4000;
 /** What the engine says of a card that went away, which `audio` counts too. */
 const CARD_WENT = /^the sound device .* (was lost|stopped asking for sound)/;
 
@@ -116,6 +118,45 @@ export function CoreStatusHost() {
             toast.dismiss('core-card-back');
         };
     }, [back]);
+
+    // The sound went to another output, and the engine turned the patch down there so that it is not louder than it was.
+    const device = useCoreLive((state) => state.audio?.device);
+    const direct = useCoreLive((state) => state.audio?.direct ?? false);
+    const card = device && !away && device !== NO_CARD ? device.replace(/ \d+\+\d+$/, '') : undefined;
+    const level = useRef<{ card: string; due: boolean; said?: string } | null>(null);
+    useEffect(() => {
+        if (!card) return undefined;
+        const id = 'core-card-level';
+        if (level.current?.card !== card) {
+            toast.dismiss(id);
+            // A card played directly has the level somebody gave it. One that came in its place is said to a page that comes later, too.
+            level.current = { card, due: level.current !== null || !direct };
+        }
+        const now = level.current;
+        if (!now.due) return undefined;
+        const timer = setTimeout(() => {
+            now.due = false;
+            const at = useCoreLive.getState().audio?.level ?? 1;
+            const title = `${card} plays at ${Math.round(at * 100)}%`;
+            const known = now.said === title;
+            now.said = at < 1 ? title : undefined;
+            if (at >= 1 || known) return;
+            toast(title, {
+                id,
+                description: 'So that nothing is suddenly louder. Its volume is in Settings, Audio.',
+                duration: 12000,
+                action: {
+                    label: 'Full volume',
+                    onClick: () => {
+                        const session = useCoreRuntime.getState().binding?.session;
+                        if (session) void setCoreLevel(session, 1);
+                    },
+                },
+            });
+        }, direct ? 1000 : LEVEL_SETTLES_MS);
+        // It is still due when the card drops out meanwhile.
+        return () => clearTimeout(timer);
+    }, [card, direct]);
 
     const start = (safe: boolean) => {
         restartDesktopEngine(undefined, safe).catch((error: unknown) => {

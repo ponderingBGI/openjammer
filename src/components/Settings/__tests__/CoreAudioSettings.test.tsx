@@ -55,6 +55,35 @@ describe('the Audio tab on the core', () => {
         expect(asked).toEqual(['latency 5']);
     });
 
+    it('has a volume where the one of the system does not reach, and asks only for the last place of a drag', async () => {
+        const asked: number[] = [];
+        let answer: () => void = () => undefined;
+        const session = {
+            devices: async () => ({ outputs: [], inputs: [] }),
+            level: (level: number) => {
+                asked.push(level);
+                return new Promise((done) => {
+                    answer = () => done({ audio: { ...AUDIO, direct: true, level }, answer: { ok: true, lines: [], reasons: [] } });
+                });
+            },
+        };
+        useCoreRuntime.setState({ status: 'live', binding: { session } as never });
+        useCoreLive.setState({ audio: { ...AUDIO, level: 1 }, input: null, audioKnown: true });
+        render(<CoreAudioSettings />);
+        expect(screen.queryByRole('slider', { name: 'Volume' })).toBeNull();
+        act(() => useCoreLive.setState({ audio: { ...AUDIO, direct: true, level: 0.42 } }));
+        const slider = screen.getByRole('slider', { name: 'Volume' });
+        expect(screen.getByText('42%')).toBeInTheDocument();
+        for (const value of ['0.5', '0.6', '0.7']) fireEvent.change(slider, { target: { value } });
+        expect(asked).toEqual([0.5]);
+        expect(screen.getByText('70%')).toBeInTheDocument();
+        await act(async () => answer());
+        expect(screen.getByText('70%')).toBeInTheDocument();
+        await act(async () => answer());
+        expect(asked).toEqual([0.5, 0.7]);
+        expect(useCoreLive.getState().audio?.level).toBe(0.7);
+    });
+
     it('shows the latency asked for, not the longer one the card made of it', () => {
         live([], { ...AUDIO, device: 'Built-in Output', latencyMs: 16, askedMs: 5 });
         render(<CoreAudioSettings />);

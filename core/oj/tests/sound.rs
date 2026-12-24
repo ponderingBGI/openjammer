@@ -160,7 +160,9 @@ impl Drop for Serving {
 fn audio(patch: &str) -> std::collections::HashMap<String, String> {
     let (ok, said) = oj(&["tell", patch, "audio"]);
     assert!(ok, "{said}");
-    let line = said.lines().find(|l| l.starts_with("audio ")).unwrap();
+    // Every client may be told `audio changed` just before the answer.
+    let answer = |l: &&str| l.starts_with("audio ") && l.contains('=');
+    let line = said.lines().find(answer).unwrap();
     line.split_whitespace()
         .skip(1)
         .filter_map(|word| word.split_once('='))
@@ -556,6 +558,61 @@ fn a_muted_engine_runs_on_in_silence_until_it_is_unmuted() {
     let (ok, said) = oj(&["tell", &quiet, "audio", "mute"]);
     assert!(!ok && said.contains("--play"), "{said}");
     serving.stop(&quiet);
+}
+
+#[test]
+fn a_patch_turned_down_on_its_card_stays_so_after_its_engine_was_killed() {
+    let scratch = Scratch::new("level");
+    let patch = scratch.write(
+        "p.oj",
+        "node osc audio.sine freq=220 level=0.5\nnode out audio.out\nwire osc.audio -> out.audio\n",
+    );
+    let (capture, levels) = (scratch.path("level.wav"), scratch.path("levels"));
+    let env = [("OJ_LEVELS", levels.as_str())];
+    let null = ["--device", "null", "--latency", "40", "--capture", &capture];
+    let serving = Serving::start_with(&patch, &null, "1", &env);
+    assert_eq!(audio(&patch)["level"], "1.00");
+    std::thread::sleep(Duration::from_millis(300));
+    for wrong in ["2", "-0.1", "NaN", "loud"] {
+        let (ok, said) = oj(&["tell", &patch, "audio", "level", wrong]);
+        assert!(!ok && said.contains("a number from 0 to 1"), "{said}");
+    }
+    let (ok, said) = oj(&["tell", &patch, "audio", "level", "0.3"]);
+    assert!(ok && said.contains("level=0.30"), "{said}");
+    std::thread::sleep(Duration::from_millis(3_000));
+    // -37 dB, and in use all the same.
+    assert_eq!(audio(&patch)["sounding"], "yes");
+    serving.stop(&patch);
+
+    let (_, heard) = wav(&capture);
+    let left: Vec<f32> = heard.chunks(2).map(|f| f[0]).collect();
+    let peak = |of: &[f32]| of.iter().fold(0.0f32, |most, s| most.max(s.abs()));
+    assert!((peak(&left[..12_000]) - 0.5).abs() < 0.01);
+    let end = peak(&left[left.len() - 24_000..left.len() - 4_800]);
+    assert!((end - 0.5 * 0.027).abs() < 0.001, "{end}");
+    // It glides: no two samples are further apart than in the loudest sine.
+    let step = |w: &[f32]| (w[1] - w[0]).abs();
+    let steepest = left[..left.len() - 4_800].windows(2).map(step);
+    assert!(steepest.fold(0.0f32, f32::max) < 0.5 * 0.03);
+
+    // Kept by card. A killed engine that starts again is not louder.
+    let other = ["--device", "null-44100", "--latency", "40"];
+    let serving = Serving::start_with(&patch, &other, "1", &env);
+    assert_eq!(audio(&patch)["level"], "1.00");
+    let (ok, said) = oj(&["tell", &patch, "audio", "level", "0.42"]);
+    assert!(ok, "{said}");
+    until("the level is written", || {
+        std::fs::read_to_string(&levels).is_ok_and(|kept| kept == "0.42\tnull-44100\n")
+    });
+    drop(serving);
+    // A killed engine leaves its socket.
+    let _ = std::fs::remove_file(format!("{patch}.sock"));
+    let serving = Serving::start_with(&patch, &other, "1", &env);
+    assert_eq!(audio(&patch)["level"], "0.42");
+    // Nor is the same card at another latency.
+    let (ok, said) = oj(&["tell", &patch, "audio", "latency", "60"]);
+    assert!(ok && said.contains("level=0.42"), "{said}");
+    serving.stop(&patch);
 }
 
 #[test]

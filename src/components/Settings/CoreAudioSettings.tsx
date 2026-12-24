@@ -41,7 +41,7 @@ import { useAudioStore, type LatencyClassification } from '../../store/audioStor
 import { inWebCore } from '../../core/coreSwitch';
 import { classifyLatency } from '../../core/latency';
 import { detectLowLatencyDevice } from '../../utils/audioDeviceDetection';
-import { useCoreLive } from '../../core/coreLiveStore';
+import { setCoreLevel, useCoreLive } from '../../core/coreLiveStore';
 import { useCoreRuntime } from '../../core/coreRuntime';
 import { formatRate, type CoreAudio } from '../../core/coreLive';
 import {
@@ -126,6 +126,8 @@ export function CoreAudioSettings() {
     const playingSong = useArrangementStore((s) => s.isPlaying);
     const [outputOpen, setOutputOpen] = useState(false);
     const [inputOpen, setInputOpen] = useState(false);
+    /** The output turned here: its volume stays in reach at full, too. */
+    const [turned, setTurned] = useState<string | null>(null);
 
     const live = status === 'live' && session !== null;
     const isUsb = audio ? detectLowLatencyDevice(audio.device) : false;
@@ -366,6 +368,17 @@ export function CoreAudioSettings() {
                 </div>
                 {/* Said on screen only while it matters: with the song playing, everyone hears the pause. */}
                 {(changing === 'device' || (playingSong && audio)) && <p className="oj-set-note">Switching pauses the sound for a moment.</p>}
+
+                {/* Where the system's own volume does not reach the card, or the patch is turned down on top of it. */}
+                {live && audio?.level !== undefined && audio.device !== NULL && (audio.direct || audio.level < 1 || turned === audio.device) && (
+                    <div className="oj-set-row">
+                        <RowLabel words={HINTS.setLevel}>Volume</RowLabel>
+                        <div className="oj-set-row__control oj-aud-slider">
+                            <Slider aria-label="Volume" min={0} max={1} step={0.01} value={audio.level} onChange={(level) => { setTurned(audio.device); void setCoreLevel(session, level); }} />
+                            <output className="oj-set-value">{Math.round(audio.level * 100)}%</output>
+                        </div>
+                    </div>
+                )}
 
                 <div className="oj-set-row oj-aud-pick">
                     <RowLabel words={HINTS.setInput}>Input</RowLabel>

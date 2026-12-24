@@ -11,6 +11,7 @@ pub mod background;
 mod beside;
 pub mod blobs;
 pub mod canvas;
+mod card_level;
 mod card_watch;
 #[cfg(any(test, all(feature = "cpal", target_os = "linux")))]
 mod cards;

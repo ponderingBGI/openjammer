@@ -155,7 +155,7 @@ export const ASK_TOOLS: readonly AskTool[] = [
     },
     {
         name: 'settings',
-        description: 'Read the settings, or change some with `patch`: outputDevice (a name from the answer), latencyMs, sampleRate, themeId. Without a patch it changes nothing.',
+        description: 'Read the settings, or change some with `patch`: outputDevice (a name from the answer), outputLevel (0 to 1, how loud it plays; a new output starts no louder than the one before, or low where that is not known), latencyMs, sampleRate, themeId. Without a patch it changes nothing.',
         parameters: { type: 'object', properties: { patch: { type: 'object' } }, additionalProperties: false },
     },
     {
