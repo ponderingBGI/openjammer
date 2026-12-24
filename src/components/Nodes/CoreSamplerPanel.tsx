@@ -401,6 +401,8 @@ const DIALS: ReadonlyArray<{ port: string; label: string; min: number; max: numb
     { port: 'release', label: 'RELEASE', min: 0.001, max: 10, log: true, fallback: 0.12, format: (v) => (v < 1 ? `${Math.round(v * 1000)} ms` : `${v.toFixed(2)} s`) },
 ];
 
+/** What a keyboard's one cable carries. */
+const WITH_KEYS: ReadonlySet<string> = new Set(['notes', 'bend', 'pedal']);
 /** The dials that change a pad: with its pedal down and its level held, the others do nothing one hears. */
 const PAD_DIALS: ReadonlySet<string> = new Set(['level', 'attack']);
 
@@ -460,8 +462,8 @@ export function SamplerPanel({ node, children }: { node: GraphNode; children?: R
     const speaker = useCoreRuntime((state) => (hit || fresh) && state.binding ? speakerFor(state.binding, node.id) : null);
     const rows = hit ? pads : shownMore;
     const zoneOf = useCallback((key: number) => zoneForKey(zones, key, transpose), [zones, transpose]);
-    /** A cable into what is folded is seen where it ends; a sample that is missing is asked for. */
-    const inUse = Object.keys(driven).some((port) => port !== 'notes') || zones.some((zone) => missing.has(parseBlobRef(zone.constant)?.hash ?? ''));
+    /** A cable into what is folded is seen where it ends, but for those that come along with the keys; a sample that is missing is asked for. */
+    const inUse = Object.keys(driven).some((port) => !WITH_KEYS.has(port)) || zones.some((zone) => missing.has(parseBlobRef(zone.constant)?.hash ?? ''));
     const rest = <>
         {!hit && <MainSlot node={node} zone={first} info={firstInfo} loader={loader} from={driven[zonePort(1)]} />}
         {(first.constant || shownMore.length > 0) && <section className="core-sampler__zones" aria-label={`${node.id} zones`}>
