@@ -1892,7 +1892,7 @@ impl Sandbox {
     /// Run one node of a loaded kind, and silence it when it fails.
     fn run_wasm(&mut self, k: usize, plan: Plan, step: &Step, io: &mut Io<'_>) {
         // A job is a function of its inputs: it waits for all of them.
-        let hurry = self.live && !self.fresh;
+        let hurry = self.live && !self.fresh && oj_core::abi::can_wait(step, io);
         if let Err(reason) = (self.wasm).run((k, plan.state), (self.fresh, hurry), step, io) {
             self.fault(step, io, &reason);
         }

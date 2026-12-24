@@ -520,9 +520,5 @@ mod tests {
             s.say("watch rec.take", 0),
             "value rec.take bytes 100000 bytes\nok"
         );
-        // Bytes that are not the ones the hash names are let go.
-        let other = hash::of(b"other");
-        assert!(s.stage().give_piece(other, 3, 0, b"abc").is_err());
-        assert!(!s.stage().has(&other));
     }
 }

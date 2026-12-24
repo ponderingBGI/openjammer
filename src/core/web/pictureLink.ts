@@ -20,8 +20,12 @@ export type FromPictures = ArrayBuffer | { lost: true } | { told: string[] };
 /** What the pictures' engine needs not hear: it changes neither the patch, nor a kind. */
 const ELSE = /^(layout|song|record|takes|made|transport|news|time|told|note|watch|pixels|missing|kinds|parts|leave|patch$|own$|log$|check$)/;
 
-/** Bytes a block's sound waits for at most, when a blob is given while the page sounds: a tenth of what a block lasts. */
-const PIECE = 64 * 1024;
+/**
+ * Bytes a block's sound waits for at most, when a blob is given while the page
+ * sounds. They are only copied, not checked, so a grand piano of 17 MB is there
+ * in a tenth of a second.
+ */
+const PIECE = 512 * 1024;
 
 /** The parts of a `MessagePort` used here. */
 interface Port {
@@ -58,6 +62,8 @@ export class PictureLink implements Engine {
     }
 
     say(text: string): string {
+        // A note that is played waits for no piece: it would start nothing, and be lost.
+        if (this.coming.length && text.startsWith('note ')) while (this.coming.length) this.feed();
         const answer = this.engine.say(text);
         if (!ELSE.test(text) && answer.endsWith('ok')) {
             this.look = 2;
@@ -80,9 +86,9 @@ export class PictureLink implements Engine {
 
     /**
      * Bytes only pictures are made of go on to the worker, not into this
-     * engine. The engine checks each byte, which takes longer than many
-     * blocks last, so while the page sounds it is given them in pieces: `ok`
-     * then says that they are on their way.
+     * engine. To copy megabytes takes longer than a block lasts, so while the
+     * page sounds the engine is given them in pieces: `ok` then says that they
+     * are on their way.
      */
     give(hash: string, bytes: Uint8Array): string {
         if (this.engine.say(`leave ${hash}`) !== 'ok') {
