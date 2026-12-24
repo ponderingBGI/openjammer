@@ -26,6 +26,7 @@ import { BLOB_MAX, blobName, parseBlobRef, sha256Hex, type StoredBlob } from './
 import { asWav, SOUND_FILE } from './coreSamples';
 import { keptName } from './keptName';
 import { asSample, songOf } from './playerSongs';
+import { songName } from './songGrid';
 import { splitRef } from './protocol';
 
 /** The library the core's blobs are items of, in `libraryStore`. */
@@ -121,6 +122,12 @@ export function namedKept(constant: string): string {
 export function shownName({ fileName, relativePath }: LibraryItem): string {
     const name = fileName.replace(SOUND_FILE, '');
     return fileName === relativePath ? name.replace(/[-_]+/g, ' ').trim() || name : name;
+}
+
+/** What the song of a constant is called on its cards: as a person called it on the shelf, else by its file. */
+export function songCalled(items: Readonly<Record<string, LibraryItem>>, { hash, name }: { hash: string; name: string }): string {
+    const item = items[itemIdOf(hash)];
+    return item && item.fileName !== item.relativePath ? shownName(item) : songName(name);
 }
 
 /** The tags a person gave a sound. */

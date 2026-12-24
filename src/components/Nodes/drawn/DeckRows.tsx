@@ -10,6 +10,7 @@ import { useCallback, useContext, useEffect, useMemo, useRef, type KeyboardEvent
 import { Hint, NodeFold, useNodeRest } from '@openjammer/oj-ui';
 import type { GraphNode, NodeData } from '../../../engine/types';
 import { readCable } from '../../../core/cableFeed';
+import { songCalled } from '../../../core/coreLibrary';
 import type { FoundSong } from '../../../core/coreSongs';
 import { parseBlobRef } from '../../../core/coreLive';
 import { useCoreLive } from '../../../core/coreLiveStore';
@@ -20,7 +21,7 @@ import { BARS, DECK_ROWS, LENGTHS, namesRow, rowGo, rowInput, rowLevel } from '.
 import { callRow } from '../../../core/decksRun';
 import { CORE_DRIVEN_KEY } from '../../../core/nodeKeys';
 import { PLAYER } from '../../../core/playsAtOnce';
-import { lineBeats, songName } from '../../../core/songGrid';
+import { lineBeats } from '../../../core/songGrid';
 import { useCoreValue } from '../../../core/useCoreValue';
 import { useOnScreen } from '../../../core/useCorePicture';
 import { nodeName } from '../../../engine/registry';
@@ -28,6 +29,7 @@ import { HINTS } from '../../../hints';
 import { everyFrame } from '../../../motion/spring';
 import { useCanvasStore } from '../../../store/canvasStore';
 import { useGraphStore } from '../../../store/graphStore';
+import { useLibraryStore } from '../../../store/libraryStore';
 import { atOnce, useGestureBracket } from '../nodeControls';
 import { SocketContext } from '../sockets';
 import { useDialled } from '../useDialled';
@@ -114,10 +116,11 @@ function Strip({ node, row, state, waits, colours, seen, open, level, levelFrom 
     const session = useCoreRuntime((store) => store.binding?.session);
     const names = session ? namesRow(session, `${node}.${rowInput(row)}`) : [];
     const songs = names.filter((name) => session?.patch.nodes.get(name)?.kind === PLAYER);
+    const kept = useLibraryStore((state) => state.items);
     const name = useGraphStore((store) => names.map((id) => {
         const source = store.nodes.get(id);
         const song = songs.includes(id) && parseBlobRef(String((source?.data as Record<string, unknown> | undefined)?.song ?? ''));
-        return song ? songName(song.name) : source ? nodeName(source) : id;
+        return song ? songCalled(kept, song) : source ? nodeName(source) : id;
     }).join(' + '));
     const player = songs.length === 1 ? songs[0]! : null;
     const from = session?.patch.wires.get(`${node}.${rowInput(row)}`);
