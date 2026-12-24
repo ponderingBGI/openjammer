@@ -209,6 +209,9 @@ pub struct Loaded {
     /// `oj_sound(state, number)`, which a kind that holds sound exports:
     /// where one of its sounds lies, or 0.
     sound: Option<TypedFunc<(i32, i32), i32>>,
+    /// `oj_beats(state, number)`, which one that knows them exports: how many
+    /// beats that sound has, or 0.
+    beats: Option<TypedFunc<(i32, i32), f32>>,
     /// Where its ports lie in its memory.
     pub layout: Layout,
     /// The input blobs runs left in memory. A run that reads one that is
@@ -330,6 +333,21 @@ impl Wasm {
         (said != 0 && there && sound).then_some(held)
     }
 
+    /// How many beats the sound `number` (from 0) of a node has, 0 when that
+    /// is not known.
+    pub fn beats(&mut self, node: &str, number: usize) -> f32 {
+        let Some(&(k, state)) = self.states.get(node) else {
+            return 0.0;
+        };
+        let (Some(beats), Ok(number)) = (self.loaded[k].beats.clone(), i32::try_from(number))
+        else {
+            return 0.0;
+        };
+        self.allow(self.loaded[k].seconds);
+        let said = beats.call(&mut self.store, (state as i32, number));
+        said.ok().filter(|beats| beats.is_finite()).unwrap_or(0.0)
+    }
+
     /// Read on in a sound a node holds, at most `most` samples, behind what
     /// is in `samples` already. False when it is not the same sound any more.
     pub fn read_sound(
@@ -446,6 +464,12 @@ impl Wasm {
             })?),
             None => None,
         };
+        let beats = match instance.get_func(&mut self.store, "oj_beats") {
+            Some(beats) => Some(beats.typed(&self.store).map_err(|_| {
+                format!("kind '{id}' exports oj_beats, which must take a state and a number")
+            })?),
+            None => None,
+        };
         // Layout, placed after everything the module brought with it.
         let table = memory.data_size(&self.store);
         let layout = Layout::new(spec, table, self.max_block);
@@ -460,6 +484,7 @@ impl Wasm {
             process,
             kept,
             sound,
+            beats,
             layout,
             replaces: None,
             free: Vec::new(),
