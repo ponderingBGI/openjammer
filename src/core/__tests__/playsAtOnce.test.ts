@@ -374,8 +374,8 @@ describe('a canvas somebody emptied', () => {
     });
 
     it('has a Decks leave what is played by hand beside it, where no song that comes in makes it silent', () => {
-        const heard = (patch: string[], beside?: string) => {
-            const model = { kinds: KINDS, patch: docFromLines(patch), layout: docFromLines([]) };
+        const heard = (patch: string[], beside?: string, song: string[] = []) => {
+            const model = { kinds: KINDS, patch: docFromLines(patch), layout: docFromLines([]), song: docFromLines(song) };
             const plan = planEdit(model, new Set(), playsOnCanvas(model, new Set(), 'audio.decks', undefined, beside)!.join('\n'), { placeOf: () => ({ x: 0, y: 0 }) });
             if ('refused' in plan) throw new Error(plan.refused);
             const after = patchAfter(model.patch, plan.lines);
@@ -387,6 +387,10 @@ describe('a canvas somebody emptied', () => {
         // Also where its notes are kept on a track.
         const kept = [...START.slice(0, 3), 'node lead timeline.track', 'wire keys.notes -> lead.input', 'wire lead.notes -> voice.notes', 'wire voice.audio -> out.audio'];
         expect(heard(kept)).toEqual({ speaker: ['decks.audio', 'voice.audio'], row: [] });
+        const clip = ['node song song ppq=960', 'node lead track', 'node c clip track="lead" at=0 len=3840'];
+        expect(heard(kept, undefined, clip)).toEqual({ speaker: ['decks.audio', 'voice.audio'], row: [] });
+        // A clip on a track that no hand plays into gives way to a song as a beat does.
+        expect(heard(kept.filter((line) => !line.endsWith('lead.input')), undefined, clip)).toEqual({ speaker: ['decks.audio'], row: ['voice.audio'] });
         // With a beat, only that is what the next song comes after.
         const both = [...START.slice(0, 4), 'node beat note.steps', 'node kit instrument.drum-machine', 'wire beat.notes -> kit.notes', 'node mix audio.mix', 'wire voice.audio -> mix.a', 'wire kit.audio -> mix.b', 'wire mix.audio -> out.audio'];
         expect(heard(both)).toEqual({ speaker: ['decks.audio', 'voice.audio'], row: ['kit.audio'] });

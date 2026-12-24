@@ -14,7 +14,7 @@ import { parseBlobRef } from './coreLive';
 import { keptBars } from './keptName';
 import { isInstrument } from './keyboardInHand';
 import { PLAYABLE_KINDS } from './coreKeys';
-import { effectOf, isSound, kindOf, only } from './passes';
+import { effectOf, isNotes, isSound, kindOf, only } from './passes';
 import { PLAYER, silentAlone, waitsForSong } from './playsAtOnce';
 import { freeId, type CoreModel } from './projection';
 import { splitRef, type CoreDoc } from './protocol';
@@ -132,15 +132,20 @@ export function rowOf(patch: CoreDoc, node: string): { decks: string; row: numbe
 /**
  * Whether a sound goes on with no hand on it. `sounding` are the nodes that
  * play now of those whose kind does not say it: players, loopers that hold a
- * loop, tracks of the song with something still to come. The clock of a track,
- * which has its phase as a sound, is none.
+ * loop, tracks of the song with something still to come. The clock counts where
+ * it strikes something, and not for the tracks that go by it.
  */
 export function playsAlone(model: CoreModel, from: string, sounding: ReadonlySet<string>): boolean {
-    return [...behind(model.patch, from)].some((node) => {
+    const all = behind(model.patch, from);
+    const strikes = (clock: string) => [...model.patch.wires].some(([to, by]) => {
+        const struck = splitRef(to)[0];
+        return splitRef(by)[0] === clock && all.has(struck) && model.patch.nodes.get(struck)!.kind !== TRACK_KIND && !kindOf(model, struck)?.in.some(isNotes);
+    });
+    return [...all].some((node) => {
         const id = model.patch.nodes.get(node)!.kind;
         const kind = kindOf(model, node);
         if (id === PLAYER || id === LOOPER || id === TRACK_KIND) return sounding.has(node);
-        if (id === TRANSPORT_KIND) return false;
+        if (id === TRANSPORT_KIND) return strikes(node);
         if (waitsForSong(kind)) return true;
         const tone = kind?.out.some(isSound) && !kind.in.some(isSound) && !isInstrument(kind);
         return Boolean(tone && id !== MICROPHONE && !PLAYABLE_KINDS.has(id) && !silentAlone(kind));

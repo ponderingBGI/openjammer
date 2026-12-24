@@ -40,6 +40,9 @@ describe('the first song after a beat', () => {
         const into = (sounding: string[]) => plan(track, 'song', { sounding })!.lines.filter((line) => line.endsWith('in1'));
         expect(into([])).toEqual(['wire kit.audio -> decks.in1']);
         expect(into(['t'])).toEqual(['wire kit.audio -> decks.in1', 'wire synth.audio -> decks.in1']);
+        // A sample that the clock strikes goes on without a hand.
+        const struck = ['node clock ctl.transport', 'node hit audio.sample', 'wire clock.beat -> hit.play', 'node song audio.player song=x', 'node m audio.mix', 'node out audio.out', 'wire hit.audio -> m.a', 'wire song.audio -> m.b', 'wire m.audio -> out.audio'];
+        expect(plan(struck)!.lines).toContain('wire hit.audio -> decks.in1');
         // A phrase in bar 2 is over in bar 3, and comes again only where the song goes round.
         const song = docFromLines(['node song song ppq=960', 'node t track', 'node c clip track="t" at=3840 len=3840']);
         expect([tracksToCome(song, 0, false), tracksToCome(song, 7, false), tracksToCome(song, 8, false), tracksToCome(song, 8, true)]).toEqual([['t'], ['t'], [], ['t']]);
