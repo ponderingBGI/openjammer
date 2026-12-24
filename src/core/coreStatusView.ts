@@ -191,20 +191,24 @@ export function parseDoor(text: string): { url?: string; word: string } | null {
     return /^[A-Za-z0-9]+$/.test(said) ? { word: said } : null;
 }
 
-/** A toast for a notice, or null for one that goes to the log only (a print). */
-export function noticeToast(notice: CoreNotice): { kind: 'error' | 'warning'; id: string; title: string; description: string } | null {
-    const where = notice.node ? ` (${notice.node})` : '';
+/**
+ * A toast for a notice, or null for one that goes to the log only (a print).
+ * `called` is what a node's card is called: a person never sees its name in the patch.
+ */
+export function noticeToast(notice: CoreNotice, called: (node: string) => string | undefined = () => undefined): { kind: 'error' | 'warning'; id: string; title: string; description: string } | null {
+    const where = notice.node ? ` (${called(notice.node) ?? notice.node})` : '';
+    const text = capital(notice.text.replace(/\bnode '([^']+)'/g, (said, node: string) => called(node) ?? said));
     switch (notice.level) {
         case 'refused':
             // One slot per reason: the same refusal again does not stack.
-            return { kind: 'error', id: `core-refused:${notice.text}`, title: `The engine refused that edit${where}`, description: capital(notice.text) };
+            return { kind: 'error', id: `core-refused:${notice.text}`, title: `The engine refused that edit${where}`, description: text };
         case 'conflict':
             // This page held its own undo back: nothing was asked of the engine.
-            return { kind: 'warning', id: `core-conflict:${notice.text}`, title: `Changed elsewhere since${where}`, description: capital(notice.text) };
+            return { kind: 'warning', id: `core-conflict:${notice.text}`, title: `Changed elsewhere since${where}`, description: text };
         case 'failed':
-            return { kind: 'warning', id: `core-failed:${notice.node ?? notice.text}`, title: `A node is failing${where}`, description: capital(notice.text) };
+            return { kind: 'warning', id: `core-failed:${notice.node ?? notice.text}`, title: `A node is failing${where}`, description: text };
         case 'problem':
-            return { kind: 'warning', id: `core-problem:${notice.text}`, title: 'The engine says', description: capital(notice.text) };
+            return { kind: 'warning', id: `core-problem:${notice.text}`, title: 'The engine says', description: text };
         // A stopped plugin has its card on the Bench and on its node, with Restart.
         case 'stopped':
         case 'print':

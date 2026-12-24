@@ -23,6 +23,8 @@ import { SAFE_MODE_HINT, desktopEngineView, noticeToast, parseDoor, statusView }
 import { restartDesktopEngine } from '../../core/desktopEngine';
 import { inWebCore } from '../../core/coreSwitch';
 import { READ_ONLY } from '../../core/web/webDoor';
+import { nodeName } from '../../engine/registry';
+import { useGraphStore } from '../../store/graphStore';
 import { FAILURE_WORDS, failureKind, failuresClaimed, grantCommand, swapping } from '../../core/corePictures';
 import { buildClaimed, failureClaimed } from '../../core/coreWritten';
 import './CoreStatusHost.css';
@@ -50,7 +52,11 @@ export function CoreStatusHost() {
             if (notice.level === 'failed' && failureClaimed(notice.text)) return;
             // A card that went away has a toast of its own, below.
             if (notice.level === 'problem' && CARD_WENT.test(notice.text) && useCoreLive.getState().audio) return;
-            const shown = noticeToast(notice);
+            const { nodes } = useGraphStore.getState();
+            const shown = noticeToast(notice, (id) => {
+                const node = nodes.get(id);
+                return node && nodeName(node);
+            });
             if (!shown) return;
             const show = shown.kind === 'error' ? toast.error : toast.warning;
             // A worker not allowed yet (a generator added from the menu): the command to allow it, one press away.
