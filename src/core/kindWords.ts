@@ -57,7 +57,7 @@ const WORDS: Readonly<Record<string, string>> = {
     'note.chord': 'chords, harmony, harmonizer, one finger chords, triad, chord player',
     'note.sing': 'hum, voice to notes, audio to midi',
     'note.range': 'split, split keyboard, keyboard split, zone, octave, octave up, octave down, transpose, capo, pitch up, pitch down',
-    'ctl.transport': 'tempo, bpm, clock, metronome',
+    'ctl.transport': 'clock',
     'ctl.scale': 'scale, map',
     'ctl.lfo': 'modulation, wobble',
     'ctl.pulse': 'beat, trigger',

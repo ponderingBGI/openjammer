@@ -31,7 +31,7 @@ export const HINTS = {
     transportRecord: { hint: 'Record', explain: 'Records what you play, from the playhead.' },
     transportLoop: { hint: 'Loop', explain: 'Plays the loop range over and over.' },
     transportClick: { hint: 'Click', explain: 'The metronome. Hold or right-click it for a count-in.' },
-    transportTempo: { hint: 'Tempo', explain: 'Drag up or down to change it; double-click to type.' },
+    transportTempo: { hint: 'Tempo', explain: 'Drag up or down to change it, double-click to type, or tap T in time.' },
     transportPosition: { hint: 'Position', explain: 'Click to type where to jump.' },
 
     // ── Arrangement and piano roll ──────────────────────────────────────────

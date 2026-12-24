@@ -51,6 +51,7 @@ import { setKeysMode } from './core/coreKeys';
 import { coreParts } from './core/coreParts';
 import { isAddonOn } from './core/addons';
 import { silence } from './core/toggleTransport';
+import { tapTempo } from './song/tapTempo';
 import { getInvoke } from './ai/tauri';
 import './styles/global.css';
 
@@ -186,6 +187,7 @@ function App() {
           return true;
         },
       },
+      { actionId: 'transport.tap', guard: (event: KeyboardEvent) => !event.repeat, run: (event) => { tapTempo(event.timeStamp); return true; } },
       { actionId: 'transport.silence', run: () => { silence(); return true; } },
       ...Array.from({ length: 9 }, (_, index) => ({
         actionId: `mode.${index + 1}`,

@@ -129,6 +129,7 @@ export const keybindingActions: KeybindingAction[] = [
     { id: 'canvas.selectAll', label: 'Select All Nodes', category: 'Canvas', defaultBinding: { key: 'a', ctrl: true }, scope: 'surface', surface: 'canvas' },
     { id: 'canvas.duplicate', label: 'Duplicate Nodes', category: 'Canvas', defaultBinding: { key: 'd', ctrl: true }, scope: 'surface', surface: 'canvas' },
     { id: 'view.toggleArrangement', label: 'Timeline', category: 'View', defaultBinding: { key: 'Tab' }, scope: 'global' },
+    { id: 'transport.tap', label: 'Tap the Tempo', category: 'View', defaultBinding: { key: 't' }, scope: 'global' },
     { id: 'transport.silence', label: 'Stop All Sound', category: 'View', defaultBinding: { key: '.', ctrl: true }, scope: 'global' },
     { id: 'timeline.keepInk', label: 'Keep What You Played', category: 'Arrangement', defaultBinding: { key: 'Enter' }, scope: 'global' },
     { id: 'window.focusHost', label: 'Return to OpenJammer', category: 'View', defaultBinding: { key: 'F6' }, scope: 'global' },
