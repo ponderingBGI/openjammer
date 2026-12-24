@@ -22,6 +22,7 @@ import { noteLabel } from '../../components/controls/noteNames';
 import { recordedOf } from '../../core/recorded';
 import { fromCards } from '../../core/cards';
 import { restSockets, sidePort } from '../../core/restSockets';
+import { isAsideOutput } from '../../core/shownOutputs';
 import { BELOW, cableBetween, freePlace, isBehind, type Behind, type CardBox, type CardSize } from '../../utils/spawnPlacement';
 import { colourOfHex } from '../../core/colourLight';
 import { formatNumber, parseOp, printOp, quoteText, splitRef, type CoreDoc, type CoreOp, type Kind, type KindPort } from '../../core/protocol';
@@ -413,8 +414,8 @@ function placeNew(model: CoreModel, after: CoreDoc, added: readonly string[], pl
         const wish = !wishes.length ? start : { x: (heard.length ? Math.max : Math.min)(...wishes.map(({ x }) => x)), y: Math.min(...wishes.map(({ y }) => y)) };
         const before = Math.max(...heard.map(({ box }) => box.x + box.width));
         const next = Math.min(...fed.map(({ box }) => box.x));
-        // In the middle of a wire that goes to the right.
-        const between = heard.length > 0 && fed.length > 0 && before < next;
+        // In the middle of a wire: what it feeds makes room, also where it stood left of what is heard.
+        const between = heard.length > 0 && fed.length > 0;
         if (between) {
             // What of the group stands between the two; the rest of it may lie elsewhere.
             const wide = Math.max(...fed.map(({ from }) => spots.get(from)!.x + spots.get(from)!.width)) - Math.min(...heard.map(({ to }) => spots.get(to)!.x));
@@ -528,7 +529,7 @@ function socketsSeen(model: CoreModel, patch: CoreDoc): (id: string) => { in: Re
     }
     return (id) => {
         const kind = model.kinds.get(patch.nodes.get(id)?.kind ?? '');
-        const shown = (side: 'in' | 'out') => restSockets(side, (kind?.[side] ?? []).map((port) => sidePort(port.name, port)), ends[side].get(id) ?? new Map()).shown;
+        const shown = (side: 'in' | 'out') => restSockets(side, (kind?.[side] ?? []).map((port) => sidePort(port.name, port, side === 'out' && isAsideOutput(kind, port.name))), ends[side].get(id) ?? new Map()).shown;
         return { in: shown('in'), out: shown('out') };
     };
 }

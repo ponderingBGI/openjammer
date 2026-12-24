@@ -25,7 +25,11 @@ vi.mock('../../../core/web/webRender', async (original) => ({
 }));
 
 import type { Arrangement } from '../../../song/types';
+import { useInk } from '../../../song/ink';
 import { useArrangementStore } from '../../../store/arrangementStore';
+import { useGraphStore } from '../../../store/graphStore';
+import { useUiViewStore } from '../../../store/uiViewStore';
+import type { GraphNode } from '../../../engine/types';
 import { ExportHost } from '../ExportHost';
 
 const arrangement = {
@@ -101,6 +105,25 @@ describe('Export', () => {
         await ask('openjammer:export-as');
         expect(renders).toEqual([]);
         expect(await screen.findByRole('dialog', { name: 'Export song as' })).toBeTruthy();
+    });
+
+    it('writes what was just played, which is seen on the timeline and is no clip yet', async () => {
+        useArrangementStore.setState({ arrangement: null });
+        useUiViewStore.setState({ dockOpen: true, surface: 'canvas' });
+        const { press, release, clear } = useInk.getState();
+        press('keys', 60, 100, performance.now(), { tick: 0, rolling: false, ticksPerMs: 1.92 }, 'keys');
+        release('keys', 60, performance.now() + 200);
+        useGraphStore.setState({ nodes: new Map([['keys', { id: 'keys', type: 'core-kind', data: {}, ports: [], position: { x: 0, y: 0 } } as unknown as GraphNode]]) });
+        window.history.replaceState(null, '', '/?core=web');
+        render(<ExportHost />);
+        act(() => { window.dispatchEvent(new Event('openjammer:export-song')); });
+        await settle();
+        expect(useArrangementStore.getState().arrangement!.tracks.map(({ clips }) => clips.length)).toEqual([1]);
+        expect(renders).toHaveLength(1);
+        renders[0]!.end({ status: 'cancelled' });
+        await settle();
+        clear();
+        useGraphStore.setState({ nodes: new Map() });
     });
 
     it('says so when there is no song', () => {

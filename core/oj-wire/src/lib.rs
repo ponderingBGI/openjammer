@@ -28,7 +28,7 @@ use std::time::{Duration, Instant};
 /// The first word of every region: "OJPW".
 pub const MAGIC: u32 = 0x4f4a_5057;
 /// The layout of the region. A host built for another one refuses it.
-pub const VERSION: u32 = 3;
+pub const VERSION: u32 = 4;
 /// The most events one block carries to the plugin, and the most notes it
 /// carries back.
 pub const MAX_EVENTS: usize = 256;
@@ -59,6 +59,10 @@ const SONG_AT: usize = 268;
 const BPM_AT: usize = 272;
 const BEAT_AT_FRAME_0: usize = 276;
 const NOTES_AT: usize = 280;
+const BAR_AT: usize = 284;
+const BAR_START_AT: usize = 288;
+const PER_BAR_AT: usize = 292;
+const UNIT_AT: usize = 296;
 const EVENTS_AT: usize = 320;
 const EVENT_BYTES: usize = 24;
 const MADE_AT: usize = EVENTS_AT + MAX_EVENTS * EVENT_BYTES;
@@ -101,6 +105,14 @@ pub struct Song {
     pub bpm: f32,
     /// Quarter notes since its start.
     pub beats: f32,
+    /// The bar it is in, 1 for the first.
+    pub bar: f32,
+    /// Where that bar starts, in quarter notes since the song's start.
+    pub bar_start: f32,
+    /// Beats of the meter in that bar: the 3 of 3/4.
+    pub per_bar: f32,
+    /// The note a beat of the meter is: the 4 of 3/4.
+    pub unit: f32,
 }
 
 /// How many channels go in and out, and the longest block.
@@ -382,18 +394,32 @@ impl Region {
         self.put(SONG_AT, 1 + u32::from(song.playing));
         self.put(BPM_AT, song.bpm.to_bits());
         self.put(BEAT_AT_FRAME_0, song.beats.to_bits());
+        self.put(BAR_AT, song.bar.to_bits());
+        self.put(BAR_START_AT, song.bar_start.to_bits());
+        self.put(PER_BAR_AT, song.per_bar.to_bits());
+        self.put(UNIT_AT, song.unit.to_bits());
     }
 
     /// Where the song is in the posted block. `None` too for a tempo or a
     /// place no song has.
     pub fn song(&self) -> Option<Song> {
         let state = self.get(SONG_AT);
+        let number = |at| f32::from_bits(self.get(at));
         let song = Song {
             playing: state == 2,
-            bpm: f32::from_bits(self.get(BPM_AT)),
-            beats: f32::from_bits(self.get(BEAT_AT_FRAME_0)),
+            bpm: number(BPM_AT),
+            beats: number(BEAT_AT_FRAME_0),
+            bar: number(BAR_AT),
+            bar_start: number(BAR_START_AT),
+            per_bar: number(PER_BAR_AT),
+            unit: number(UNIT_AT),
         };
-        let fits = song.bpm.is_finite() && song.bpm > 0.0 && song.beats.is_finite();
+        let places = [song.beats, song.bar, song.bar_start];
+        let fits = song.bpm.is_finite()
+            && song.bpm > 0.0
+            && places.iter().all(|x| x.is_finite())
+            && song.per_bar >= 1.0
+            && song.unit >= 1.0;
         (state != 0 && fits).then_some(song)
     }
 

@@ -1,0 +1,192 @@
+/**
+ * Keeping what was just heard: the last bars as a loop that stands on the
+ * canvas and goes on in time, the last phrase as a pad to hit. Each is one step
+ * of undo; the sound itself stays in the library.
+ */
+
+import { useCanvasNavigationStore } from '../store/canvasNavigationStore';
+import { useGraphStore } from '../store/graphStore';
+import { useLibraryStore } from '../store/libraryStore';
+import { stepBackForCards } from '../utils/stepBack';
+import type { CoreGraphBinding } from './coreGraph';
+import { splitStoreId } from './coreGroups';
+import { useCoreRuntime } from './coreRuntime';
+import { giveKeyboard } from './keyboardInHand';
+import type { CoreSession, HeardWhat, KeptPast } from './CoreSession';
+import { freePad, freeZone, padsOf, rootPort, zonePort, zonesOf, type Zone } from './coreSampler';
+import { itemIdOf, namedKept } from './coreLibrary';
+import { parseBlobRef } from './coreLive';
+import { playsByItself, transportNow, type CoreTransportStatus } from './coreTransport';
+import { tempoOfBars } from './keptName';
+import { choose, freeNear, placeNodes } from './placeNodes';
+import { addNodeLines, connectLines, restingSize } from './projection';
+import { PLAYER } from './playsAtOnce';
+import { formatNumber, splitRef, type CoreDoc } from './protocol';
+
+export const SPEAKER_KIND = 'audio.out';
+/** How tall a speaker's card is until it is opened. */
+const SPEAKER_TALL = 234;
+const SAMPLER_KIND = 'audio.sampler';
+
+/** How a kept loop is played: bars follow the transport and come in on its bar, a phrase goes round by itself. The one place that names the kind. */
+const loopCard = ({ constant, seconds }: KeptPast, bars: number) => ({
+    kind: PLAYER,
+    // As loud as it was heard.
+    set: `song=${constant} level=1 repeat=1 ${bars ? `bpm=${formatNumber(Math.round(tempoOfBars(bars, seconds) * 1000) / 1000)} first=0` : 'start=0 follow=0'}`,
+});
+
+/** The speaker a card is heard on: the first its cables lead to, else the first there is. */
+export function speakerOf(patch: CoreDoc, node?: string): string | null {
+    const ahead = node ? [node] : [];
+    const seen = new Set(ahead);
+    for (let id = ahead.shift(); id !== undefined; id = ahead.shift()) {
+        if (patch.nodes.get(id)?.kind === SPEAKER_KIND) return id;
+        for (const [to, from] of patch.wires) {
+            const next = splitRef(to)[0];
+            if (splitRef(from)[0] !== id || seen.has(next)) continue;
+            seen.add(next);
+            ahead.push(next);
+        }
+    }
+    for (const [id, { kind }] of patch.nodes) if (kind === SPEAKER_KIND) return id;
+    return null;
+}
+
+/** Keep a stretch of what a speaker played, called as it is on the shelf. */
+export async function keepSound(binding: CoreGraphBinding, speaker: string, what: HeardWhat): Promise<KeptPast | null> {
+    const kept = await binding.session.keepPast(speaker, what);
+    return kept && { ...kept, constant: namedKept(kept.constant) };
+}
+
+/** The bar of the transport that so many bars began with which ended `ended` seconds ago, on a bar line. */
+export function barKept({ state, position, bpm, meter: [beats] }: CoreTransportStatus, ended: number, bars: number): number {
+    // One that stands is still in the bar that began with that line.
+    const line = state === 'playing' ? Math.round((position - (ended * bpm) / 60) / beats) : Math.floor(position / beats);
+    return line - bars;
+}
+
+/**
+ * Say on the shelf with which bar of the transport kept bars began: there they
+ * go on when they come in for what they were kept from, on whichever page.
+ * The transport is asked as the engine tells of them, ahead of all that a
+ * page asks to place them, so it is said by the time a loop is there.
+ */
+async function sayWhere(session: CoreSession, constant: string, ended: number | undefined): Promise<void> {
+    const bars = Number(/:(\d+)-bars?\.wav$/.exec(constant)?.[1] ?? 0);
+    const now = bars && ended !== undefined ? await transportNow(session) : null;
+    if (now) useLibraryStore.getState().updateItem(itemIdOf(parseBlobRef(constant)!.hash), { bar: barKept(now, ended!, bars) });
+}
+
+/**
+ * Let what was kept go round into the speaker it was heard on. What was played
+ * by hand has ended, so its loop comes in on the next bar at once; what plays
+ * by itself is still heard and would be doubled, so its loop stands ready, and
+ * a press on its button brings it in, in place of that (`decksRun.ts`).
+ */
+async function placeLoop(binding: CoreGraphBinding, speaker: string, kept: KeptPast, bars: number): Promise<void> {
+    const byHand = !(await playsByItself(binding.session));
+    const from = useGraphStore.getState().nodes.get(speaker)?.position ?? { x: 400, y: 200 };
+    const card = loopCard(kept, bars);
+    let id = '';
+    const result = await binding.applyEdit((model, claimed) => {
+        const reserved = new Set(claimed);
+        const size = restingSize(model, card.kind);
+        // Before the speaker and under what else goes into it.
+        const at = freeNear({ x: from.x - size.width - 40, y: from.y + SPEAKER_TALL + 40 }, size, null);
+        const made = addNodeLines(model, card.kind, at, new Map(), reserved);
+        id = made.id;
+        reserved.add(id);
+        made.lines[0] += ` ${card.set}`;
+        return [...made.lines, ...connectLines(model, `${id}.audio`, `${speaker}.audio`, reserved)];
+    }, 'Keep a loop');
+    if (!result.ok) return;
+    if (byHand) void binding.session.fire(`${id}.press`);
+    if (useCanvasNavigationStore.getState().currentViewNodeId !== null) return;
+    choose([id], null);
+    stepBackForCards([id, speaker]);
+}
+
+/** Keep `bars` whole bars, or the last phrase with none, as a loop on the canvas. */
+export async function keepLoop(binding: CoreGraphBinding, speaker: string, bars: number): Promise<void> {
+    const kept = await keepSound(binding, speaker, bars ? { bars } : 'phrase');
+    if (kept) await placeLoop(binding, speaker, kept, bars);
+}
+
+/** The zone and the key a next pad gets, if there is room. */
+function nextPad(zones: readonly Zone[], pedal: unknown, driven: Readonly<Record<string, string>>): { n: number; root: number; first: boolean } | null {
+    const pads = padsOf(zones, pedal);
+    // Samples spread over the keys are one instrument, and no pads.
+    if (!pads.length && zones.some(({ n, constant }) => constant || driven[zonePort(n)])) return null;
+    const n = freeZone(zones, driven);
+    const root = freePad(pads);
+    return n === null || root === undefined ? null : { n, root, first: !pads.length };
+}
+
+/** What makes a sampler's zones pads: a hit is heard to its end, and begins as sharp as it was played. */
+export const AS_PADS = { attack: '0', sustain: '1', pedal: '1' };
+
+/** Put what was kept on the next pad of a sampler. */
+async function placeOnPad(binding: CoreGraphBinding, sampler: string, { constant }: KeptPast): Promise<boolean> {
+    // Read once the sound is there: two fingers fill two pads.
+    const pad = nextPadOf(binding, sampler);
+    if (pad === null || !await binding.setInput(sampler, zonePort(pad.n), constant, 'Keep on a pad', { [rootPort(pad.n)]: String(pad.root), ...(pad.first ? AS_PADS : {}) })) return false;
+    // What was played for it is played on: the keys pitch the first sound.
+    if (pad.first) giveKeyboard(binding.session, binding, { node: sampler });
+    return true;
+}
+
+function nextPadOf({ session }: CoreGraphBinding, sampler: string): ReturnType<typeof nextPad> {
+    const { holder, local } = splitStoreId(sampler);
+    const data = useGraphStore.getState().nodes.get(sampler)?.data as (Record<string, unknown> & { coreDriven?: Record<string, string> }) | undefined;
+    // One in a group is that group's own, on every card of it.
+    if (!data || (holder === null && session.patch.nodes.get(local)?.kind !== SAMPLER_KIND)) return null;
+    return nextPad(zonesOf(data), data.pedal, data.coreDriven ?? {});
+}
+
+/** Keep a stretch of what was heard and put it on the next pad of a sampler. */
+export async function keepOnPad(binding: CoreGraphBinding, sampler: string, what: HeardWhat): Promise<boolean> {
+    const speaker = speakerFor(binding, sampler);
+    const kept = speaker && await keepSound(binding, speaker, what);
+    return kept ? placeOnPad(binding, sampler, kept) : false;
+}
+
+/** The speaker a card on the canvas is heard on, by the store's name for it. */
+export function speakerFor(binding: CoreGraphBinding, node?: string): string | null {
+    // What is in a group is heard where the group is.
+    return speakerOf(binding.session.patch, node?.split('/')[0]);
+}
+
+const chosen = (): string[] => [...useGraphStore.getState().selectedNodeIds];
+
+/** Put the last phrase on the next empty pad: of the card that is chosen, else of any that has room, else of a new one. */
+async function placePhrase(binding: CoreGraphBinding, speaker: string, kept: KeptPast): Promise<void> {
+    const { nodes } = useGraphStore.getState();
+    const sampler = [...chosen(), ...[...nodes.keys()].reverse()].find((id) => splitStoreId(id).holder === null && nextPadOf(binding, id));
+    if (sampler) return void await placeOnPad(binding, sampler, kept);
+    const at = nodes.get(speaker)?.position ?? { x: 400, y: 200 };
+    const set = Object.entries({ [zonePort(1)]: kept.constant, [rootPort(1)]: '60', ...AS_PADS }).map(([port, value]) => `${port}=${value}`).join(' ');
+    await placeNodes(binding, () => ({ wanted: [{ kind: SAMPLER_KIND, set }] }), 'Keep on a pad', { x: at.x - 340, y: at.y + 60 }, null);
+}
+
+/** What was kept goes where a hand finds it: bars as a loop, a phrase on a pad. */
+const place = (binding: CoreGraphBinding, speaker: string, kept: KeptPast, bars: number): Promise<void> => (bars ? placeLoop(binding, speaker, kept, bars) : placePhrase(binding, speaker, kept));
+
+/** Keep the last bars, or with none the last phrase, wherever the hands are: of the speaker that is chosen, or of the one the chosen card is heard on. */
+export async function keepLast(bars: number): Promise<void> {
+    const { binding } = useCoreRuntime.getState();
+    if (!binding) return;
+    const { patch } = binding.session;
+    const [first] = chosen();
+    const speaker = chosen().find((id) => patch.nodes.get(id)?.kind === SPEAKER_KIND) ?? speakerFor(binding, first);
+    const kept = speaker && await keepSound(binding, speaker, bars ? { bars } : 'phrase');
+    if (kept) await place(binding, speaker, kept, bars);
+}
+
+/** Say where each stretch that is kept began, and place one that a press on a speaker's `keep` input asked for, from a pad, a pedal or a key: the engine has kept it already. Returns what stops listening. */
+export const attachKeep = (session: CoreSession): (() => void) => session.on('recorded', (node, constant, seconds, _past, ended, bars) => {
+    void sayWhere(session, constant, ended).then(() => {
+        const { binding } = useCoreRuntime.getState();
+        const speaker = binding && bars !== undefined && speakerFor(binding, node);
+        return speaker ? place(binding, speaker, { constant: namedKept(constant), seconds }, bars!) : undefined;
+    });
+});

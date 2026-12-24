@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Page } from '@playwright/test';
+import { unpackKinds } from '../src/core/web/webAssets';
 import { expect, test } from './helpers/coreTest';
 import { assertAudiblePeak, decodeWav } from './helpers/audio';
 import { keyboardOn } from './helpers/keyboardOn';
@@ -19,16 +20,12 @@ const STAGED = existsSync(join(FOLDER, 'index.json'));
 test.skip(!STAGED, 'the engine for a page is not staged: run `bun run build:core-web`');
 
 type Staged = { file: string; sha256: string };
-type Index = { sounds: Staged[]; kinds: Array<{ id: string; manifest: Staged; inside?: Staged }> };
-const index: Index = STAGED ? JSON.parse(readFileSync(join(FOLDER, 'index.json'), 'utf8')) : { sounds: [], kinds: [] };
+type Index = { sounds: Staged[]; kinds: { file: string; parts: Parameters<typeof unpackKinds>[1] } };
+const index: Index | null = STAGED ? JSON.parse(readFileSync(join(FOLDER, 'index.json'), 'utf8')) : null;
+const kinds = index ? await unpackKinds(new Uint8Array(readFileSync(join(FOLDER, index.kinds.file))).buffer, index.kinds.parts) : [];
 
-const read = ({ file }: Staged) => readFileSync(join(FOLDER, file), 'utf8');
 /** The first instrument made of a patch that names a sound that ships: played by notes, heard at `audio`. */
-const instrument = index.kinds.find(({ manifest, inside }) => {
-    if (!inside || !index.sounds.some(({ sha256 }) => read(inside).includes(sha256))) return false;
-    const ports = read(manifest);
-    return /^in\s+notes\b/m.test(ports) && /^out\s+audio\b/m.test(ports);
-})?.id;
+const instrument = kinds.find(({ manifest, inside }) => index!.sounds.some(({ sha256 }) => inside?.includes(sha256)) && /^in\s+notes\b/m.test(manifest) && /^out\s+audio\b/m.test(manifest))?.id;
 test.skip(!instrument, 'no shipped instrument names a sound yet');
 
 type Core = { __ojCore: { session: { edit(lines: string[]): Promise<{ ok: boolean }> } } };

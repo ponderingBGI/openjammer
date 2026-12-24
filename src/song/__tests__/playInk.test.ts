@@ -4,12 +4,17 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { commandNamed } from '../../components/Ask/commands';
+import { laneCommands, songCommands, trackCommands } from '../../components/Ask/songCommands';
 import { attachCoreInk } from '../../core/coreInk';
 import type { CoreSession } from '../../core/CoreSession';
 import { CORE_KIND_KEY } from '../../core/nodeKeys';
 import { docFromLines } from '../../core/protocol';
 import type { Connection, GraphNode } from '../../engine/types';
 import { setSongTransportDriver, useArrangementStore, type SongTransportDriver } from '../../store/arrangementStore';
+import { buildPaletteCtx } from '../../store/actionContext';
+import { _resetForTests, registerAll } from '../../store/commandRegistry';
+import { useEditingContextStore } from '../../store/editingContextStore';
 import { useGraphStore } from '../../store/graphStore';
 import { useHistoryStore } from '../../store/historyStore';
 import { useUiViewStore } from '../../store/uiViewStore';
@@ -363,4 +368,47 @@ it('a jump back while the song plays hears what was played there', () => {
     expect(clips()).toHaveLength(0);
     store().seek(BAR / 2);
     expect(clips()).toHaveLength(1);
+});
+
+describe('what was just played is the song for what is done to it by name', () => {
+    const say = (words: string) => {
+        registerAll([...songCommands(), ...trackCommands(store().arrangement?.tracks ?? []), ...laneCommands()]);
+        const action = commandNamed(words, buildPaletteCtx());
+        action?.run(buildPaletteCtx());
+        return action?.title;
+    };
+    beforeEach(() => useEditingContextStore.setState(useEditingContextStore.getInitialState(), true));
+    afterEach(() => _resetForTests());
+
+    it('is put on the grid, and in another key', () => {
+        strike(60, 500);
+        now += 60;
+        strike(64, 500);
+        expect(say('quantize')).toBe('Quantize');
+        expect(notes().map(([pitch, tick]) => [pitch, tick! % 240])).toEqual([[60, 0], [64, 0]]);
+        now += 5000;
+        strike(36, 100, 'pads');
+        expect(say('octave up')).toBe('Octave up');
+        expect(notes()[0]![0]).toBe(72);
+    });
+
+    it('is played from the start', () => {
+        strike(60);
+        expect(say('from the top')).toBe('Play from the start');
+    });
+
+    it('has a lane that can be named, and is a track from then on', () => {
+        store().setArrangement(songWith());
+        strike(36, 100, 'pads');
+        const { nodes } = useGraphStore.getState();
+        useGraphStore.setState({ nodes: new Map(nodes).set('drums', { ...nodes.get('drums')!, name: 'Drums' }) });
+        expect(say('turn up drums')).toBe('Turn up Drums');
+        expect(store().arrangement!.tracks.map(({ ref, gainDb }) => [ref, gainDb ?? 0])).toEqual([['synth', 0], ['drums', 3]]);
+    });
+
+    it('is not there while the timeline is closed', () => {
+        strike(60);
+        useUiViewStore.setState({ dockOpen: false });
+        for (const words of ['quantize', 'from the top', 'octave up', 'mute synth']) expect([words, say(words)]).toEqual([words, undefined]);
+    });
 });

@@ -29,7 +29,7 @@ wire deck.audio -> out.audio
 | `press` | the one button: it starts what stands still, stops what plays, and takes a start back that still waits |
 | `play`, `stop` | start when it does not play; stop, back to the cue |
 | `seek` | a trigger whose number is a place in seconds: go there, on the trigger's frame. While it follows the transport it goes to the nearest place on the beat. While it stands still, the next start is from there |
-| `start` | when a start is heard while the transport plays: at once, on the next beat, on the next bar, or on the next phrase (8 bars, counted from the transport's first). A press up to a beat after such a line (half a beat for `beat`) is not too late: the song starts at once where it would be by then |
+| `start` | when a start is heard while the transport plays: at once, on the next beat, on the next bar, or on the next phrase (8 bars, counted from the transport's first). A press up to a beat after such a line (half a beat for `beat`) is not too late: the song starts at once where it would be by then. A start that waits when the transport stops is called off |
 | `follow` | on: with a transport that plays, the song takes its tempo and its beats lie on the transport's, for as long as both play, through a glide, a jump and a loop of the transport. Where the half or the double of its tempo is nearer, it takes that. Off, or with no transport that plays: its own tempo times `speed` |
 | `speed` | the tempo when it does not follow, 1 as it was made. A song whose transport stops goes on at the tempo it had, until `speed` is moved |
 | `keylock` | on: another tempo keeps the key. Off: faster is higher, as on a turntable |
@@ -37,7 +37,7 @@ wire deck.audio -> out.audio
 | `loop` | above 0: so many beats, from the one it is on, go round until it is 0 again; then the song goes on from there |
 | `cue` | where it starts and where `stop` puts it, in seconds; -1 is the first downbeat, or the file's start when no beat was found |
 | `bpm`, `first` | the song's tempo and its first downbeat in seconds, in place of what was found; 0 and -1 use what was found |
-| `level` | how loud, 0 to 4. It moves smoothly |
+| `level` | how loud, 0 to 4. It moves smoothly. Openjammer sets it once for a song that is let go on the canvas, so that every song plays at -14 LUFS (`src/core/autoGain.ts`) |
 | `resume` | a trigger whose number is a place in seconds: play on from there as soon as the song is read that far, on the transport's beats again when it follows. What the reading takes is left out, and after 30 seconds it is given up. The engine asks this after a crash |
 | `clock`, `tempo`, `beats`, `bar` | the transport, followed by themselves; wire them when the patch has more than one |
 

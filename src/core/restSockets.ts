@@ -18,10 +18,12 @@ export interface SidePort {
     /** A picture: no dial sets one, so a cable is the only way in. */
     picture?: boolean;
     notes?: boolean;
+    /** Not what the card is for (`isAsideOutput`): shown only once a cable is in it. */
+    aside?: boolean;
 }
 
 /** A port as the rule here reads it, by the id it has on the card. */
-export const sidePort = (id: string, port: Pick<KindPort, 'flow' | 'type'> | undefined): SidePort => ({ id, value: port?.flow === 'value', picture: port?.type === 'picture', notes: port?.type === 'note' });
+export const sidePort = (id: string, port: Pick<KindPort, 'flow' | 'type'> | undefined, aside = false): SidePort => ({ id, aside, value: port?.flow === 'value', picture: port?.type === 'picture', notes: port?.type === 'note' });
 
 /** What is shown on one side, and for each other wired port the one its cable goes in at. `ends` are the nodes at the other end of each port's cables. */
 export function restSockets(side: 'in' | 'out', ports: readonly SidePort[], ends: ReadonlyMap<string, ReadonlySet<string>>): { shown: Set<string>; goesIn: Map<string, string> } {
@@ -35,7 +37,8 @@ export function restSockets(side: 'in' | 'out', ports: readonly SidePort[], ends
         if (main) goesIn.set(id, main[0]);
         else places.set(id, to);
     }
-    const main = ports.find(({ notes }) => notes) ?? ports.find(({ value, picture }) => !value || picture) ?? (side === 'out' && !places.size ? ports[0] : undefined);
+    const free = ports.filter(({ aside }) => !aside);
+    const main = free.find(({ notes }) => notes) ?? free.find(({ value, picture }) => !value || picture) ?? (side === 'out' && !places.size ? free[0] : undefined);
     // Another way in for sound or notes speaks for the card as well, and then the first one can stay tucked away.
     const spoken = ports.some(({ id, value }) => !value && places.has(id));
     return { shown: new Set([...places.keys(), ...(main && !spoken ? [main.id] : [])]), goesIn };

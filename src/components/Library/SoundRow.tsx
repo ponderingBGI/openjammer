@@ -1,88 +1,114 @@
-/** One sound of the library: its wave, its name, how long it is. A press plays it. */
+/** One sound of the shelf: its wave, its name, its tempo and how long it is. A press plays it. */
 
-import { memo, useEffect, useRef, useState, type KeyboardEvent } from 'react';
-import { Hint, IconWarning, Input, ListRow } from '@openjammer/oj-ui';
+import { memo, useEffect, useRef, useState, type CSSProperties, type MouseEvent } from 'react';
+import { Hint, IconWarning, ListRow } from '@openjammer/oj-ui';
 import { HINTS } from '../../hints';
-import { heardOf, keptInfo, readySound, useHearing } from '../../core/audition';
+import { heardOf, isShort, keptInfo, readyFile, readySound, useHearing } from '../../core/audition';
 import type { CoreSession } from '../../core/CoreSession';
-import { constantOf, inUse, placesOf, shownName, wordsOf, type CoreLibraryRow } from '../../core/coreLibrary';
-import type { Shape } from '../../core/coreSamples';
-import { BLOB_DRAG_TYPE } from '../../core/nodeKeys';
+import { inUse, placesOf } from '../../core/coreLibrary';
+import { lacksTempo, tempoInSight, waveInSight } from '../../folders/waves';
 import { everyFrame } from '../../motion/spring';
-import { formatSampleDuration } from '../../utils/audioMetadata';
+import { fileOfSound } from '../../store/folderStore';
+import { formatClock, formatSampleDuration } from '../../utils/audioMetadata';
 import { wavePath } from '../Nodes/drawn/pads';
+import { heardAs, type ShelfRow } from './shelf';
 
 const WAVE = { x: 0, y: 0, width: 72, height: 24 };
+/** A sound this long is judged by its middle too: a press along its wave starts there. In seconds. */
+const LONG = 10;
 
 interface SoundRowProps {
     session: CoreSession;
-    row: CoreLibraryRow;
+    row: ShelfRow;
     current: boolean;
-    naming: boolean;
-    /** Said in place of its length: why it stays. */
+    chosen: boolean;
+    /** Said in place of its length: why it stays, or why it is not heard. */
     said: string | null;
-    onPress: (row: CoreLibraryRow) => void;
-    onName: (row: CoreLibraryRow) => void;
-    /** What was typed, or null when it stays as it was. */
-    onNamed: (row: CoreLibraryRow, words: string | null) => void;
+    style: CSSProperties;
+    /** `part`: how far along the wave of a long sound the press was, 0 to 1. */
+    onPress: (row: ShelfRow, event: MouseEvent, part?: number) => void;
+    onUse: (row: ShelfRow) => void;
+    onHold: (row: ShelfRow, transfer: DataTransfer) => void;
 }
 
-export const SoundRow = memo(function SoundRow({ session, row, current, naming, said, onPress, onName, onNamed }: SoundRowProps) {
-    const { item, blob } = row;
-    const missing = blob.where === 'missing';
+export const SoundRow = memo(function SoundRow({ session, row, current, chosen, said, style, onPress, onUse, onHold }: SoundRowProps) {
+    const { kept, file } = row;
+    const missing = kept?.blob.where === 'missing';
+    const hash = missing ? undefined : kept?.blob.hash;
     const ref = useRef<HTMLDivElement>(null);
-    const [shape, setShape] = useState<Shape | null>(null);
-    const heard = useHearing((state) => state.hash === blob.hash);
+    const wave = useRef<HTMLSpanElement>(null);
+    const [shape, setShape] = useState<{ peaks: readonly number[]; seconds?: number } | null>(null);
+    const heard = useHearing((state) => state.id === heardAs(row));
+    const folder = file?.folder;
+    const sound = file?.sound;
+    const drawn = shape !== null;
 
-    // Read once it comes into sight.
+    // Read once it comes into sight; a file is read once it rests there, or is heard.
     useEffect(() => {
-        if (missing) return;
-        let alive = true;
-        const read = () => void keptInfo(session, blob.hash).then((info) => { if (alive && info) setShape(info.shape); });
-        const sight = new IntersectionObserver((entries) => {
-            if (!entries.some((entry) => entry.isIntersecting)) return;
-            sight.disconnect();
-            read();
+        if (drawn || (!hash && !sound)) return;
+        return whileInSight(ref.current!, (inSight) => {
+            const read = hash ? keptInfo(session, hash).then((info) => info?.shape) : waveInSight(folder!, sound!, inSight, heard).then((peaks) => peaks && { peaks });
+            void read.then((found) => { if (found && inSight()) setShape(found); });
         });
-        sight.observe(ref.current!);
-        return () => {
-            alive = false;
-            sight.disconnect();
-        };
-    }, [session, blob.hash, missing]);
+    }, [session, hash, folder, sound, drawn, heard]);
+    useEffect(() => (folder && sound && lacksTempo(sound) ? whileInSight(ref.current!, (inSight) => void tempoInSight(folder, sound, inSight)) : undefined), [folder, sound]);
 
-    const hint = missing ? HINTS.libraryMissing : inUse(blob) ? { ...HINTS.librarySound, hint: placesOf(blob) } : HINTS.librarySound;
+    const seconds = row.seconds ?? shape?.seconds;
+    const ready = () => {
+        if (hash) {
+            if (isShort({ seconds, size: kept!.blob.size })) void readySound(session, hash);
+        } else if (file && isShort(file.sound)) void readyFile(row.id, () => fileOfSound(file.folder, file.sound.path, false));
+    };
+    const partOf = (event: MouseEvent) => {
+        const box = wave.current!.getBoundingClientRect();
+        return seconds && seconds > LONG && box.width && event.clientX <= box.right ? Math.max(0, (event.clientX - box.left) / box.width) : undefined;
+    };
+
+    const hint = missing ? HINTS.libraryMissing : kept && inUse(kept.blob) ? { ...HINTS.librarySound, hint: placesOf(kept.blob) } : HINTS.librarySound;
     return <ListRow
         ref={ref}
         role="option"
         tabIndex={current ? 0 : -1}
-        selected={current}
+        selected={chosen}
         className={`sound-row${missing ? ' is-missing' : ''}${heard ? ' is-heard' : ''}`}
-        data-sound={blob.hash}
-        aria-label={naming ? undefined : shownName(item)}
-        draggable={!naming && !missing}
-        onPointerEnter={() => { if (!missing) void readySound(session, blob.hash); }}
-        onClick={() => { if (!naming) onPress(row); }}
-        onDragStart={(event) => {
-            const constant = constantOf(row);
-            event.dataTransfer.setData(BLOB_DRAG_TYPE, constant);
-            event.dataTransfer.setData('text/plain', shownName(item));
-            event.dataTransfer.effectAllowed = 'copy';
-        }}
+        style={style}
+        data-sound={row.id}
+        aria-label={row.artist ? `${row.name}, ${row.artist}` : row.name}
+        draggable={!missing}
+        onPointerEnter={() => { if (!missing) ready(); }}
+        onClick={(event) => onPress(row, event, partOf(event))}
+        onDoubleClick={() => onUse(row)}
+        onDragStart={(event) => onHold(row, event.dataTransfer)}
     >
         {/* On the wave only: a bubble under the whole row would cover the next one as the keys walk along. */}
-        <Hint {...hint} describe={false}><span className="sound-row__wave"><svg viewBox={`0 0 ${WAVE.width} ${WAVE.height}`} width={WAVE.width} height={WAVE.height} aria-hidden="true">
-            {shape && <path d={wavePath(shape.peaks, WAVE, 0, 1)} />}
+        <Hint {...hint} describe={false}><span ref={wave} className="sound-row__wave"><svg viewBox={`0 0 ${WAVE.width} ${WAVE.height}`} width={WAVE.width} height={WAVE.height} aria-hidden="true">
+            {shape ? <path d={wavePath(shape.peaks, WAVE, 0, 1)} /> : !missing && <path d={`M0 11.4H${WAVE.width}V12.6H0Z`} />}
             {shape && heard && <HeardPart d={wavePath(shape.peaks, WAVE, 0, 1)} />}
         </svg></span></Hint>
-        {naming
-            ? <NameField words={wordsOf(item)} onDone={(words) => onNamed(row, words)} />
-            : <span className="sound-row__name" onDoubleClick={() => onName(row)}>{shownName(item)}</span>}
-        {!naming && <span className={`sound-row__length${said ? ' is-said' : ''}`} role={said ? 'status' : undefined}>
-            {said ?? (missing ? <IconWarning size={14} /> : shape || item.duration ? formatSampleDuration(shape?.seconds ?? item.duration) : null)}
-        </span>}
+        <span className="sound-row__name">{row.name}{row.artist && <span className="sound-row__artist">{row.artist}</span>}</span>
+        {said
+            ? <span className="sound-row__said" role="status">{said}</span>
+            : missing ? <span className="sound-row__said"><IconWarning size={14} /></span>
+                : <>
+                    {row.bpm && <span className="sound-row__tempo" aria-label={`${Math.round(row.bpm)} BPM`}>{Math.round(row.bpm)}</span>}
+                    <span className="sound-row__length">{seconds ? (seconds < 60 ? formatSampleDuration(seconds) : formatClock(seconds)) : null}</span>
+                </>}
     </ListRow>;
 });
+
+/** Begin something each time an element comes into sight; `inSight` says whether it is there still. */
+function whileInSight(element: Element, begin: (inSight: () => boolean) => void): () => void {
+    let turn = 0;
+    const sight = new IntersectionObserver((entries) => {
+        const mine = ++turn;
+        if (entries.at(-1)!.isIntersecting) begin(() => mine === turn);
+    });
+    sight.observe(element);
+    return () => {
+        turn++;
+        sight.disconnect();
+    };
+}
 
 /** As much of the wave as has been heard, drawn past React on every frame. */
 function HeardPart({ d }: { d: string }) {
@@ -92,32 +118,4 @@ function HeardPart({ d }: { d: string }) {
         return false;
     }), []);
     return <path ref={ref} className="sound-row__heard" d={d} style={{ clipPath: 'inset(0 100% 0 0)' }} />;
-}
-
-function NameField({ words, onDone }: { words: string; onDone: (words: string | null) => void }) {
-    const [typed, setTyped] = useState(words);
-    const done = useRef(false);
-    const end = (said: string | null) => {
-        if (done.current) return;
-        done.current = true;
-        onDone(said);
-    };
-    return <Input
-        autoFocus
-        className="sound-row__field"
-        aria-label="Name and #tags"
-        value={typed}
-        onChange={(event) => setTyped(event.target.value)}
-        onFocus={(event) => {
-            // The name is chosen, its tags are not.
-            const tags = words.search(/\s#/);
-            event.target.setSelectionRange(0, tags < 0 ? words.length : tags);
-        }}
-        onBlur={() => end(typed)}
-        onKeyDown={(event: KeyboardEvent) => {
-            event.stopPropagation();
-            if (event.key === 'Enter') end(typed);
-            if (event.key === 'Escape') end(null);
-        }}
-    />;
 }

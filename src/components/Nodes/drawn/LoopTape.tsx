@@ -19,6 +19,7 @@ import { looperNow, looperSeen } from '../../../core/looperTakes';
 import { BLOB_DRAG_TYPE, CORE_DRIVEN_KEY } from '../../../core/nodeKeys';
 import { useCoreValue } from '../../../core/useCoreValue';
 import { HINTS } from '../../../hints';
+import { carriesFiles } from '../../../utils/droppedFiles';
 import { useScrollCapture } from '../../../hooks/useScrollCapture';
 import { everyFrame } from '../../../motion/spring';
 import { useGraphStore } from '../../../store/graphStore';
@@ -107,7 +108,7 @@ export function LoopTape({ node }: { node: GraphNode }) {
     const sounds = state === LOOPING.playing;
     const seconds = Number(useCoreValue(first || !kept ? null : `${node.id}.loop`) ?? 0);
 
-    const carries = (event: DragEvent) => event.dataTransfer.types.includes('Files') || event.dataTransfer.types.includes(BLOB_DRAG_TYPE);
+    const carries = (event: DragEvent) => carriesFiles(event.dataTransfer) || event.dataTransfer.types.includes(BLOB_DRAG_TYPE);
     const drop = (event: DragEvent) => {
         setOver(false);
         const sound = soundLetGo(event.dataTransfer);

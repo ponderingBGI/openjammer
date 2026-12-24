@@ -1,0 +1,23 @@
+# From a beat into a song, in time: a bass line of this patch, and a loop from
+# a sound file as the song. The change begins on the third bar and takes four:
+# the song rises without its lows, the basses change hands half way, the bass
+# line falls away. In a served patch, 'oj tell <patch> fire decks.go 1' goes
+# back to the bass line.
+# Render it:  oj render examples/decks.oj --seconds 16 --out decks.wav
+node clock ctl.transport bpm=124
+node steps note.steps    beats=0.5 s1=33 s2=-1 s3=33 s4=45 s5=-1 s6=33 s7=36 s8=-1
+node bass  audio.string  level=0.6
+node song  audio.player  song=blob:63d1b91bc90933e2c58d79b2bcccbe602581d7c71bfb5804be82c6bc165a9e3d:loop.flac repeat=1 start=2 level=0.8
+node late  ctl.multiply  b=0.07
+node now   ctl.trigger
+node decks audio.decks   bars=4 start=2
+node out   audio.out
+
+wire clock.position -> late.a
+wire late.value     -> now.value
+wire now.press      -> song.play
+wire now.press      -> decks.go2
+wire steps.notes    -> bass.notes
+wire bass.audio     -> decks.in1
+wire song.audio     -> decks.in2
+wire decks.audio    -> out.audio
