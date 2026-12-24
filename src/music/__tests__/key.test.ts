@@ -36,10 +36,14 @@ describe('the key of a song', () => {
 });
 
 describe('a chord on a note', () => {
-    it('grows by thirds of the key, and is the one note again', () => {
+    it('goes round: turned over twice, a seventh, a ninth, and the one note again', () => {
         const chords: number[][] = [[62]];
-        for (let i = 0; i < 4; i++) chords.push(nextChord(chords.at(-1)!, C)!);
-        expect(chords).toEqual([[62], [62, 65, 69], [62, 65, 69, 72], [62, 65, 69, 72, 76], [62]]);
+        for (let i = 0; i < 6; i++) {
+            const held = chords.at(-1)!;
+            const next = nextChord(held, C)!;
+            chords.push(next === 'turn' ? [...invertChord(held, C).values()].sort((a, b) => a - b) : next);
+        }
+        expect(chords).toEqual([[62], [62, 65, 69], [65, 69, 74], [69, 74, 77], [62, 65, 69, 72], [62, 65, 69, 72, 76], [62]]);
         expect(nextChord([57], Am)).toEqual([57, 60, 64]);
     });
 
@@ -48,9 +52,9 @@ describe('a chord on a note', () => {
         expect(nextChord([57], { root: 9, mode: 'minorPentatonic' })).toEqual([57, 60, 64]);
     });
 
-    it('leaves a chord alone that is none of these', () => {
-        expect(nextChord([60, 65, 67], C)).toBeNull();
-        expect(nextChord([60, 64], C)).toBeNull();
+    it('only turns over a chord that is none of these', () => {
+        expect(nextChord([60, 65, 67], C)).toBe('turn');
+        expect(nextChord([60, 64], C)).toBe('turn');
         expect(nextChord([], C)).toBeNull();
     });
 

@@ -129,7 +129,7 @@ const NO_KEY: Key = { root: 0, mode: 'major' };
 
 const chordsOf = ({ notes, arrangement }: NotesInHand) => struckTogether(notes, arrangement.ppq ?? 960);
 
-/** On each chosen note a chord of the song's key: a triad, then the seventh, the ninth, and the one note again. */
+/** On each chosen note a chord of the song's key, and on each chosen chord the next one: turned over, with a seventh, a ninth, and the one note again. */
 export function buildChords(): void {
     const hand = notesInHand();
     if (!hand?.notes.length || hand.drums) return;
@@ -137,31 +137,26 @@ export function buildChords(): void {
     const { mintId, apply } = useArrangementStore.getState();
     const gone: string[] = [];
     const more: { tick: number; durTick: number; pitch: number; vel?: number }[] = [];
+    const moved = new Map<string, number>();
     for (const held of chordsOf(hand)) {
-        const next = nextChord(held.map((note) => note.pitch), key);
+        const pitches = held.map((note) => note.pitch);
+        const next = nextChord(pitches, key);
         if (!next) continue;
+        if (next === 'turn') {
+            const to = invertChord(pitches, key);
+            for (const note of held) if (to.has(note.pitch)) moved.set(note.id, to.get(note.pitch)!);
+            continue;
+        }
         const [root] = held;
         gone.push(...held.filter((note) => !next.includes(note.pitch)).map((note) => note.id));
-        for (const pitch of next) if (!held.some((note) => note.pitch === pitch)) more.push({ tick: root!.tick, durTick: root!.durTick, pitch, vel: root!.vel });
+        for (const pitch of next) if (!pitches.includes(pitch)) more.push({ tick: root!.tick, durTick: root!.durTick, pitch, vel: root!.vel });
     }
     const drawn = drawNotes(hand.arrangement, hand.clip.id!, more, mintId);
-    const verbs = [...eraseNotes(hand.arrangement, { noteIds: gone }).verbs, ...drawn.verbs];
+    const verbs = [...eraseNotes(hand.arrangement, { noteIds: gone }).verbs, ...placeNotes(hand.arrangement, moved).verbs, ...drawn.verbs];
     if (!verbs.length) return;
     apply(verbs);
     useEditingContextStore.getState().setSelection('arrangement', { noteIds: [...hand.noteIds.filter((id) => !gone.includes(id)), ...(drawn.selectedNoteIds ?? [])] });
     announce('Chord changed.');
-}
-
-/** The lowest note of each chosen chord goes on top; once round, the chord is where it was. */
-export function invertChords(): void {
-    const hand = notesInHand();
-    if (!hand || hand.drums) return;
-    const key = songKey(hand.arrangement) ?? NO_KEY;
-    const to = new Map(chordsOf(hand).flatMap((held) => {
-        const pitches = invertChord(held.map((note) => note.pitch), key);
-        return held.flatMap((note) => (pitches.has(note.pitch) ? [[note.id, pitches.get(note.pitch)!] as const] : []));
-    }));
-    if (to.size) useArrangementStore.getState().apply(placeNotes(hand.arrangement, to).verbs);
 }
 
 /** The chosen notes in pieces as long as the square of the grid one sees. */

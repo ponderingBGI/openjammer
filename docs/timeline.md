@@ -639,9 +639,9 @@ octave of keys and the scales to set it, which the song keeps (`key` on its `son
 back to what the notes say. Stay in key holds the hand: a note goes up and down by the key's steps,
 all that is chosen with it by as many, and a new one lands on the nearest of them.
 
-**`C` makes a chord on every chosen note**: the key's triad, again for the seventh, the ninth, and
-the one note. `Shift+C` puts its lowest note on top, and once round it is where it was. A chord of
-another build is left alone.
+**`C` makes a chord on every chosen note**: the key's triad, then the same turned over (its lowest
+note goes on top) twice, the seventh, the ninth, and the one note again. A chord of the player's own
+only turns over, and once round it is where it was.
 
 **Several notes are taken as one.** A frame stands round them (`HandFrame.tsx`). The grip at its end
 draws them apart or together in time, on the grid; the leaning one at its lower corner strums the

@@ -255,7 +255,6 @@ export const keybindingActions: KeybindingAction[] = [
     { id: 'pianoroll.quantize', label: 'Quantize Notes', category: 'Inside a Clip', defaultBinding: { key: 'q', ctrl: true }, scope: 'surface', surface: 'pianoroll' },
 
     { id: 'pianoroll.chord', label: 'Build a Chord on Notes', category: 'Inside a Clip', defaultBinding: { key: 'c' }, scope: 'surface', surface: 'pianoroll' },
-    { id: 'pianoroll.invert', label: 'Turn the Chord Over', category: 'Inside a Clip', defaultBinding: { key: 'c', shift: true }, scope: 'surface', surface: 'pianoroll' },
     { id: 'pianoroll.chop', label: 'Chop Notes Along the Grid', category: 'Inside a Clip', defaultBinding: { key: 'u' }, scope: 'surface', surface: 'pianoroll' },
     { id: 'pianoroll.join', label: 'Join Notes', category: 'Inside a Clip', defaultBinding: { key: 'j' }, scope: 'surface', surface: 'pianoroll' },
     { id: 'pianoroll.ghosts', label: 'Show Notes of Other Tracks', category: 'Inside a Clip', defaultBinding: { key: 'v', alt: true }, scope: 'surface', surface: 'pianoroll' },

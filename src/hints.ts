@@ -80,7 +80,7 @@ export const HINTS = {
     lineOn: { hint: 'Turn the dial again' },
     linePutAway: { hint: 'Put away', explain: 'The song still follows it.' },
     notesOnGrid: { hint: 'Onto the grid' },
-    notesChord: { hint: 'A chord on it', explain: 'Again for a seventh, a ninth, and the one note. Shift turns it over.' },
+    notesChord: { hint: 'A chord on it', explain: 'Again to turn it over, for a seventh, a ninth, and the one note.' },
     notesChop: { hint: 'Chop along the grid' },
     notesJoin: { hint: 'Join', explain: 'The same note again and again becomes one. A tune is held from note to note.' },
     notesStretch: { hint: 'Slower or faster' },
