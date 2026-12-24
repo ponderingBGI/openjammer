@@ -255,9 +255,8 @@ export function AppMenuBar() {
         {
             id: 'export-song',
             label: 'Export Song...',
-            shortcut: shortcutFor('file.export'),
             disabled: !hasSong,
-            onClick: () => window.dispatchEvent(new CustomEvent('openjammer:export-song')),
+            onClick: () => window.dispatchEvent(new CustomEvent('openjammer:export-as')),
         },
         {
             id: 'save-copy',
