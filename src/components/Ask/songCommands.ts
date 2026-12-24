@@ -20,6 +20,7 @@ import { useGraphStore } from '../../store/graphStore';
 import { openFiles } from '../Canvas/filesToCanvas';
 import { showAll } from '../Canvas/showWhole';
 import { turnUp } from '../Arrangement/laneLevel';
+import { applyTheme, getSavedThemeId, saveThemeId, themes } from '@openjammer/oj-tokens';
 import { nameCard } from '../Nodes/naming';
 import { openAsk } from './openAsk';
 import { duplicateNotes, loosenTunes, notesToQuantize, quantizeChosenNotes, quantizeClips, splitChosenNotes, swingTunes, transposeChosenNotes, transposeTunes, tunesInHand, tunesJustPlayed } from '../PianoRoll/actions';
@@ -101,6 +102,11 @@ export function songCommands(): Action[] {
         command('view.show-all', 'Show everything', showAll, { aka: ['zoom to fit', 'zoom out', 'fit', 'reset view', 'show all'], keywords: ['lost', 'where'] }),
         command('view.zoom-in', 'Zoom in', () => zoomBy(1.5), { aka: ['closer', 'bigger', 'nearer'] }),
         command('view.full-screen', 'Full screen', () => void (document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen()).catch(() => {}), { aka: ['fullscreen'], enabled: () => document.fullscreenEnabled }),
+        // For a dark stage, or a bright day.
+        ...themes.map((theme) => command(`view.theme.${theme.id}`, theme.name, () => {
+            applyTheme(theme);
+            saveThemeId(theme.id);
+        }, { aka: [`${theme.name} mode`, `${theme.name} theme`], enabled: () => getSavedThemeId() !== theme.id })),
         ...([
             ['duplicate', 'Duplicate', duplicateSelection, duplicateNotes, ['copy', 'repeat', 'twice']],
             ['remove', 'Remove', deleteSelection, deleteSelection, ['delete', 'erase']],

@@ -141,7 +141,7 @@ export function buildAppCommands(): Array<Command | Action> {
       surfaces: ["palette"],
       run: () => useCoreLibraryPanel.getState().show(),
     },
-    settings("Settings", "appearance", ["preferences", "theme", "dark mode", "light mode", "colours", "colors"]),
+    settings("Settings", "appearance", ["preferences", "theme", "colours", "colors"]),
     settings("Audio settings", "audio", ["sound card", "audio device", "output device", "input device", "audio interface", "buffer size", "latency"]),
     settings("Shortcuts", "keybindings", ["keybindings", "hotkeys", "remap", "change shortcut"], ["keyboard shortcuts"]),
     settings("Updates", "updates", ["check for updates", "new version", "version"]),
