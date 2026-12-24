@@ -1129,15 +1129,16 @@ impl Library {
             .ok_or_else(|| format!("unknown kind '{id}'"))?;
         let read =
             |path: &Path| std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()));
-        if let Some(dir) = &found.dir {
-            if found.spec.patch.is_none() && found.spec.worker.is_empty() {
-                return Ok(version(found, found.source(dir)?.as_bytes()));
-            }
+        if let Some(dir) = &found.dir
+            && found.spec.patch.is_none()
+            && found.spec.worker.is_empty()
+        {
+            return Ok(version(found, found.source(dir)?.as_bytes()));
         }
-        if let (Some(_), Some(text), false) = (&found.dir, &found.inner, found.frozen) {
-            if found.spec.patch.is_some() {
-                return Ok(patch_identity(&found.manifest, text));
-            }
+        if let (Some(_), Some(text), false) = (&found.dir, &found.inner, found.frozen)
+            && found.spec.patch.is_some()
+        {
+            return Ok(patch_identity(&found.manifest, text));
         }
         let mut hash = crate::hash::Sha256::default();
         // A frozen kind made of a patch is its manifest and that patch: it

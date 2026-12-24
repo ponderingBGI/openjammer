@@ -857,17 +857,17 @@ impl Deck {
         let (mut done, mut mark) = (0, None);
         while done < out.len() {
             let mut run = out.len() - done;
-            if let (true, Some(key)) = (self.waits, self.named) {
-                if let Some(song) = turn.songs.get(&key) {
-                    let beats = Deck::beats(&turn.settings, song);
-                    if self.back.is_some() {
-                        self.come_back(turn, key, song, &beats);
-                    } else {
-                        match self.due(turn, song, &beats) {
-                            Due::Now(late) => self.start(turn, key, song, &beats, late),
-                            Due::In(frames) => run = run.min(frames.max(1)),
-                            Due::Not => {}
-                        }
+            if let (true, Some(key)) = (self.waits, self.named)
+                && let Some(song) = turn.songs.get(&key)
+            {
+                let beats = Deck::beats(&turn.settings, song);
+                if self.back.is_some() {
+                    self.come_back(turn, key, song, &beats);
+                } else {
+                    match self.due(turn, song, &beats) {
+                        Due::Now(late) => self.start(turn, key, song, &beats, late),
+                        Due::In(frames) => run = run.min(frames.max(1)),
+                        Due::Not => {}
                     }
                 }
             }

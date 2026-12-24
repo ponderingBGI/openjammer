@@ -456,10 +456,10 @@ fn follow(
             } else {
                 tracing::info!(target: "core", "oj: {line}");
             }
-            if line.starts_with("serving ") {
-                if let Some(tx) = ready.take() {
-                    let _ = tx.send(());
-                }
+            if line.starts_with("serving ")
+                && let Some(tx) = ready.take()
+            {
+                let _ = tx.send(());
             }
             // Only what it says on standard error explains a failure.
             if !errors {

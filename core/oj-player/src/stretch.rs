@@ -244,10 +244,10 @@ impl Plan {
                 continue;
             }
             let found = search.roughly(song, place, self, at);
-            if let Some(found) = found.filter(|found| found.cost < self.most) {
-                if self.best.is_none_or(|best| found.cost < best.cost) {
-                    self.best = Some(found);
-                }
+            if let Some(found) = found.filter(|found| found.cost < self.most)
+                && self.best.is_none_or(|best| found.cost < best.cost)
+            {
+                self.best = Some(found);
             }
         }
     }

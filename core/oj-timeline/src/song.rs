@@ -202,14 +202,14 @@ pub fn check_part(part: &Patch, heads: &[&str]) -> Result<(), Vec<String>> {
     for node in song.nodes.iter().filter(|n| n.kind == "clip") {
         for port in ["fade_in_curve", "fade_out_curve"] {
             let set = node.sets.iter().rev().find(|(name, _)| name == port);
-            if let Some((_, Const::Text(name))) = set {
-                if Curve::parse(name).is_none() {
-                    problems.push(format!(
-                        "{}.{port} is \"{name}\": a fade's curve is one of {}",
-                        node.id,
-                        Curve::NAMES.join(", ")
-                    ));
-                }
+            if let Some((_, Const::Text(name))) = set
+                && Curve::parse(name).is_none()
+            {
+                problems.push(format!(
+                    "{}.{port} is \"{name}\": a fade's curve is one of {}",
+                    node.id,
+                    Curve::NAMES.join(", ")
+                ));
             }
         }
         let wrong = match parse_points(text(node, "gain_points")) {
@@ -789,7 +789,7 @@ struct Round {
 /// The rounds of the clip `clip`. One of no `round` plays its source once,
 /// from `start` for its length. One that repeats plays the `round` ticks from
 /// `start` again and again for its length, and begins `into` the first.
-fn rounds(clip: &Node) -> impl Iterator<Item = Round> {
+fn rounds(clip: &Node) -> impl Iterator<Item = Round> + use<> {
     let at = number(clip, "at", 0.0);
     let end = at + number(clip, "len", 3840.0);
     let round = number(clip, "round", 0.0);

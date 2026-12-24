@@ -291,16 +291,16 @@ fn check(spec: &KindSpec, body: &Patch, kinds: &Kinds, errors: &mut Vec<Error>) 
                 format!("says as=offset and {target} gives a value: lead it through a ctl.sway"),
             );
         }
-        if let Some(v) = port.default.number().filter(|_| is_in) {
-            if v < found.min || v > found.max {
-                fail(
-                    &port.name,
-                    format!(
-                        "has the default {v}, outside the {}..{} of {target}",
-                        found.min, found.max
-                    ),
-                );
-            }
+        if let Some(v) = port.default.number().filter(|_| is_in)
+            && (v < found.min || v > found.max)
+        {
+            fail(
+                &port.name,
+                format!(
+                    "has the default {v}, outside the {}..{} of {target}",
+                    found.min, found.max
+                ),
+            );
         }
         if !is_in {
             continue;

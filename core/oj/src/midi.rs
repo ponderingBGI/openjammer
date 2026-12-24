@@ -313,10 +313,8 @@ fn look(mut backend: Box<dyn Backend>, epoch: Instant, tell: &Sender<Change>, as
                 say(e);
             }
         }
-        if !no_system {
-            if let Err(e) = outs.look(backend.as_mut(), tell, asked) {
-                say(e);
-            }
+        if !no_system && let Err(e) = outs.look(backend.as_mut(), tell, asked) {
+            say(e);
         }
         // A computer with no MIDI system is unlikely to get one soon: it is
         // looked at less often, since the system may print its own errors.

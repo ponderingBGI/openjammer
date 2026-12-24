@@ -150,16 +150,16 @@ fn scheduled_render(plugin: &mut HostedPlugin, desc: &PluginDescriptor) -> Vec<f
                 _ => {}
             }
         }
-        if block % 6 == 3 {
-            if let Some(&index) = seeded_param_ids(desc).get((block / 6) % 10) {
-                let param = &desc.params[index];
-                let value = param.min + (param.max - param.min) * ((block % 17) as f64 / 16.0);
-                plugin.queue_event(HostedEvent::Param {
-                    at_frame: 17,
-                    id: index as u16,
-                    value,
-                });
-            }
+        if block % 6 == 3
+            && let Some(&index) = seeded_param_ids(desc).get((block / 6) % 10)
+        {
+            let param = &desc.params[index];
+            let value = param.min + (param.max - param.min) * ((block % 17) as f64 / 16.0);
+            plugin.queue_event(HostedEvent::Param {
+                at_frame: 17,
+                id: index as u16,
+                value,
+            });
         }
         let inputs: Vec<Vec<f32>> = (0..in_channels)
             .map(|channel| {

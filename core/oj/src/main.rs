@@ -408,7 +408,8 @@ fn main() -> ExitCode {
     // through the environment, where the helpers that confine look for it.
     match oj::trust::mode() {
         Ok(oj::trust::Mode::Open) => {}
-        Ok(_) => std::env::set_var(oj::confine::REQUIRE, "1"),
+        // SAFETY: no other thread was started yet.
+        Ok(_) => unsafe { std::env::set_var(oj::confine::REQUIRE, "1") },
         Err(e) => return fail(&[e]),
     }
     let words: Vec<&str> = args.words.iter().map(String::as_str).collect();
@@ -1455,12 +1456,12 @@ fn grant(kind: &str, patch: Option<&Path>, args: &Args) -> Outcome {
     let version = oj::hash::hex(&identity);
     // The version the person was shown is the one allowed, or none: the
     // kind's files may have changed since the dialog showed them.
-    if let Some(shown) = &args.version {
-        if *shown != version {
-            return Err(vec![format!(
+    if let Some(shown) = &args.version
+        && *shown != version
+    {
+        return Err(vec![format!(
                 "{kind} is no longer the version that was shown ({shown}): it is {version} now, so nothing was allowed. Show it again"
             )]);
-        }
     }
     if args.json {
         if !args.show {

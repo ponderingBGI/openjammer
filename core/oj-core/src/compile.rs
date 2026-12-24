@@ -60,7 +60,7 @@ pub struct Input {
 impl Input {
     /// Every slot it reads: its own, and that of what moves it. Who works
     /// out which node needs what another gives has to look at both.
-    pub fn slots(&self) -> impl Iterator<Item = Slot> {
+    pub fn slots(&self) -> impl Iterator<Item = Slot> + use<> {
         core::iter::once(self.slot).chain(self.offset.map(|offset| offset.slot))
     }
 
@@ -218,13 +218,13 @@ impl Program {
         });
         let steps = self.steps.iter_mut().chain(&mut self.main).chain(ticks);
         for input in steps.flat_map(|step| &mut step.ins) {
-            if let Slot::Value(wired) = input.slot {
-                if values.contains(&wired) {
-                    let own = self.values.len() as u32;
-                    self.values.push(self.values[wired as usize]);
-                    self.parted.push((own, wired));
-                    input.slot = Slot::Value(own);
-                }
+            if let Slot::Value(wired) = input.slot
+                && values.contains(&wired)
+            {
+                let own = self.values.len() as u32;
+                self.values.push(self.values[wired as usize]);
+                self.parted.push((own, wired));
+                input.slot = Slot::Value(own);
             }
         }
     }

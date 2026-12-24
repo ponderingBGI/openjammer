@@ -1173,7 +1173,7 @@ thread_local! {
 }
 
 /// Make room for a request of `len` bytes and say where to write it.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn oj_request(len: usize) -> *mut u8 {
     REQUEST.with_borrow_mut(|request| {
         request.clear();
@@ -1184,7 +1184,7 @@ pub extern "C" fn oj_request(len: usize) -> *mut u8 {
 
 /// Answer the request that was written. `now` is `Date.now()`. Returns the
 /// length of the answer, which is at [`oj_answer`] until the next request.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn oj_say(now: f64) -> usize {
     // The body of `blob <hash>` and of `sound <hash> ...` is bytes, not
     // text, and is taken as it is.
@@ -1233,7 +1233,7 @@ pub extern "C" fn oj_say(now: f64) -> usize {
 /// Where to write what the page's microphone took for the next block: for
 /// each of [`BLOCK`] frames one `f32` per channel. It is heard once, so a
 /// block it is not called for hears silence. See [`Stage::input`].
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn oj_input(channels: usize) -> *mut f32 {
     SESSION.with_borrow_mut(|session| session.stage.input(channels).as_mut_ptr())
 }
@@ -1241,7 +1241,7 @@ pub extern "C" fn oj_input(channels: usize) -> *mut f32 {
 /// Start a block of `frames` frames of sound, at most [`BLOCK`], for the
 /// patch that `run <sample rate>` started. Then ask [`oj_next`] until it
 /// says 0.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn oj_run(frames: usize) {
     SESSION.with_borrow_mut(|session| session.run(frames));
 }
@@ -1249,7 +1249,7 @@ pub extern "C" fn oj_run(frames: usize) {
 /// Words for the engine that makes the pictures, or none: the ticks that
 /// are due there. [`oj_message_len`] says how many bytes; they stay until
 /// the next of these calls. See [`Stage::asks`].
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn oj_asks() -> *const u8 {
     message(Stage::asks)
 }
@@ -1257,21 +1257,21 @@ pub extern "C" fn oj_asks() -> *const u8 {
 /// Start the ticks that the engine that sounds asks for, its words written
 /// at [`oj_request`]. Then ask [`oj_next`] until it says 0. 0 when the two
 /// do not hold the same patch. See [`Stage::tick`].
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn oj_tick() -> u32 {
     let asked = REQUEST.with_borrow(Vec::clone);
     SESSION.with_borrow_mut(|session| session.tick(&asked) as u32)
 }
 
 /// What the ticks gave, for the engine that sounds. See [`Stage::gives`].
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn oj_gives() -> *const u8 {
     message(Stage::gives)
 }
 
 /// Take what the engine that makes the pictures gave, written at
 /// [`oj_request`]. See [`Stage::take`].
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn oj_take() {
     REQUEST.with_borrow(|given| SESSION.with_borrow_mut(|session| session.stage.take(given)));
 }
@@ -1279,13 +1279,13 @@ pub extern "C" fn oj_take() {
 /// The next piece of sound a node handed over in the last block, or none:
 /// a line `<node> <number> <channels> <rate> more|end|gone`, then its samples
 /// as `f32`. Ask after each block until there is none. See [`Stage::made`].
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn oj_made() -> *const u8 {
     message(Stage::made)
 }
 
 /// How many bytes the last [`oj_asks`], [`oj_gives`] or [`oj_made`] said.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn oj_message_len() -> usize {
     MESSAGE.with(std::cell::Cell::get)
 }
@@ -1300,7 +1300,7 @@ fn message(say: impl FnOnce(&mut Stage) -> &[u8]) -> *const u8 {
 
 /// What to do next for the block, or 0 when it is done: the address of six
 /// words, which are described at [`Todo`].
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn oj_next() -> *const u32 {
     SESSION.with_borrow_mut(|session| match session.stage.todo() {
         Some(todo) => todo.as_ptr(),
@@ -1311,7 +1311,7 @@ pub extern "C" fn oj_next() -> *const u32 {
 /// The page could not do what [`oj_next`] last said: 1 when the kind
 /// failed while it ran, 2 when its memory would not grow, 3 when the bytes
 /// to read are not inside its memory. The node is silenced.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn oj_failed(why: u32) {
     SESSION.with_borrow_mut(|session| session.stage.failed(why));
 }
@@ -1319,13 +1319,13 @@ pub extern "C" fn oj_failed(why: u32) {
 /// Where the samples of the last block of sound are, as the speakers take
 /// them ([`Stage::card`]): for each frame one `f32` per channel.
 /// [`oj_heard_len`] says how many there are.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn oj_heard() -> *const f32 {
     SESSION.with_borrow_mut(|session| session.stage.card().as_ptr())
 }
 
 /// How many samples the last block of sound has, all channels together.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn oj_heard_len() -> usize {
     SESSION.with_borrow_mut(|session| session.stage.card().len())
 }
@@ -1334,13 +1334,13 @@ pub extern "C" fn oj_heard_len() -> usize {
 /// four bytes a pixel, red, green, blue and alpha, rows from the top, as a
 /// canvas takes them. [`oj_pixels_len`] says how many bytes. They stay
 /// until the next `pixels` request.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn oj_pixels() -> *const u8 {
     SESSION.with_borrow(|session| session.stage.pixels().as_ptr())
 }
 
 /// How many bytes the pixels at [`oj_pixels`] are.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn oj_pixels_len() -> usize {
     SESSION.with_borrow(|session| session.stage.pixels().len())
 }
@@ -1348,19 +1348,19 @@ pub extern "C" fn oj_pixels_len() -> usize {
 /// Where the bytes the last request left are: the samples of a sound
 /// decoded (`sound <hash>`), or a piece of a render's file (`render next`).
 /// [`oj_bytes_len`] says how many. They stay until the next request.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn oj_bytes() -> *const u8 {
     SESSION.with_borrow(|session| session.bytes().as_ptr())
 }
 
 /// How many bytes are at [`oj_bytes`].
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn oj_bytes_len() -> usize {
     SESSION.with_borrow(|session| session.bytes().len())
 }
 
 /// Where the last answer is, as UTF-8.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn oj_answer() -> *const u8 {
     ANSWER.with_borrow(|answer| answer.as_ptr())
 }

@@ -144,10 +144,10 @@ pub async fn chatgpt_token<R: Runtime>(
     state: State<'_, ChatGpt>,
 ) -> Result<Option<String>, String> {
     let mut session = state.session.lock().await;
-    if let Some(session) = session.as_ref() {
-        if session.until.saturating_duration_since(Instant::now()) > NEARLY_OVER {
-            return Ok(Some(session.access.clone()));
-        }
+    if let Some(session) = session.as_ref()
+        && session.until.saturating_duration_since(Instant::now()) > NEARLY_OVER
+    {
+        return Ok(Some(session.access.clone()));
     }
     let folder = folder(&app)?;
     let Some(client) = read_who(&folder).registered.map(|known| known.client) else {
