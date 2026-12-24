@@ -13,6 +13,7 @@
  */
 
 import { readPhoto } from './pictureEngine';
+import type { SoundFiles } from './soundFiles';
 import { WebEngine, reasons, type WebKind } from './webEngine';
 
 /** What a render is made of. */
@@ -55,9 +56,10 @@ function notesOf(told: string, notes: string[]): void {
 /**
  * Render a job in a fresh engine, saying each step to `post`. Never throws:
  * what goes wrong is the `failed` news. Pieces are posted with their buffer
- * to transfer.
+ * to transfer. Without `files` a job with a sound to read fails: its file
+ * would leave that sound out.
  */
-export async function runRender(engine: WebEngine, job: RenderJob, post: (news: RenderNews, transfer?: Transferable[]) => void, now: () => number = Date.now): Promise<void> {
+export async function runRender(engine: WebEngine, files: SoundFiles | null, job: RenderJob, post: (news: RenderNews, transfer?: Transferable[]) => void, now: () => number = Date.now): Promise<void> {
     const notes: string[] = [];
     const fail = (why: string) => post({ type: 'failed', why, notes });
     // A kind the page cannot run is silent here as it is when the page plays.
@@ -70,6 +72,7 @@ export async function runRender(engine: WebEngine, job: RenderJob, post: (news: 
         const sung = engine.say(`song load\n${job.song}`);
         if (!sung.endsWith('ok')) return fail(`the song did not load: ${reasons(sung).join('; ')}`);
     }
+    const unread = 'what reads sound files could not be fetched: go online and export again';
     // The bytes the patch names, and the sounds its players and the song play, decoded here.
     const missing = engine.say('missing');
     for (const [, what, hash] of missing.matchAll(/^missing (blob|sound|wave):([0-9a-f]{64})/gm)) {
@@ -80,7 +83,8 @@ export async function runRender(engine: WebEngine, job: RenderJob, post: (news: 
             continue;
         }
         if (what === 'wave') {
-            if (bytes) for (const { news } of engine.readSong(hash!, bytes)) engine.giveSong(hash!, news);
+            if (bytes && !files) return fail(unread);
+            if (bytes) for (const { news } of files!.readSong(hash!, bytes)) engine.giveSong(hash!, news);
             else engine.giveSong(hash!, { why: 'this page does not hold its bytes' });
             continue;
         }
@@ -88,9 +92,15 @@ export async function runRender(engine: WebEngine, job: RenderJob, post: (news: 
             engine.unplayable(hash!, 'this page does not hold its bytes');
             continue;
         }
-        const decoded = engine.decode(hash!, bytes);
-        if ('why' in decoded) engine.unplayable(hash!, decoded.why);
-        else engine.giveSound(hash!, decoded.sound);
+        if (!files) return fail(unread);
+        const decoded = files.decode(hash!, bytes);
+        if ('why' in decoded) {
+            engine.unplayable(hash!, decoded.why);
+            continue;
+        }
+        // One there is no room for is said with the file, as one that cannot be read is.
+        const given = engine.giveSound(hash!, decoded.sound);
+        if (given !== 'ok') engine.unplayable(hash!, reasons(given).join('; ') || given);
     }
 
     const started = engine.say(job.request);

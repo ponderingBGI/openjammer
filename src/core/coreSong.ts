@@ -48,8 +48,8 @@
 
 import { setSongTransportDriver, songTransportDriven, useArrangementStore, type SongTransportDriver, type SoundDrop } from '../store/arrangementStore';
 import type { Verb } from '../song/verbs';
-import { buildTempoMap, readTempos, tempoAt, tempoText, tickToSample, tidyTempos } from '../song/tempoMap';
-import type { Arrangement, ArrangementClip, ArrangementTrack, AudioSource, AutomationLane, ClipFade, FadeShape, Location, LocationKind, MidiSource, SongTempo, Source } from '../song/types';
+import { buildTempoMap, mapText, readMap, tempoAt, tickToSample, tidyMeters, tidyTempos } from '../song/tempoMap';
+import type { Arrangement, ArrangementClip, ArrangementTrack, AudioSource, AutomationLane, ClipFade, FadeShape, Location, LocationKind, MidiSource, SongMeter, SongTempo, Source } from '../song/types';
 import type { CoreAnswer, CoreEditResult, CoreSession } from './CoreSession';
 import { cloneDoc, EDIT_LINES_AHEAD, emptyDoc, formatNumber, parseConst, quoteText, songOpGroups, splitRef, type CoreConst, type CoreDoc, type CoreNode, type Kind } from './protocol';
 import { afterStrip, backstage, isGroupNode, isSoundTrack, TRACK_KIND } from './backstage';
@@ -306,6 +306,7 @@ interface SongContext {
     tempoBpm?: number;
     tempos?: SongTempo[];
     timeSignature?: [number, number];
+    meters?: SongMeter[];
 }
 
 /**
@@ -442,6 +443,7 @@ export function arrangementFromSong(song: CoreDoc, context: SongContext, keep?: 
     const key = head && text(head, 'key');
     if (key) arr.key = key;
     if (context.tempos) arr.tempos = context.tempos;
+    if (context.meters) arr.meters = context.meters;
     if (all.length) arr.sources = Object.fromEntries(all.map((source) => [source.id, source]));
     if (locations.length) arr.locations = locations;
     return arr;
@@ -699,7 +701,7 @@ export function whyNoTrack(patch: CoreDoc, ref: string, kinds: ReadonlyMap<strin
 /** The op that adds a transport, held until played, at the song's tempo and meter. */
 function transportLine(id: string, arr: Arrangement): string {
     const [perBar, unit] = arr.timeSignature ?? [4, 4];
-    return `node ${id} ${TRANSPORT_KIND} autoplay=0 bpm=${formatNumber(arr.tempoBpm)} per_bar=${int(perBar)} unit=${int(unit)}${arr.tempos ? ` map=${quoteText(tempoText(arr))}` : ''}`;
+    return `node ${id} ${TRANSPORT_KIND} autoplay=0 bpm=${formatNumber(arr.tempoBpm)} per_bar=${int(perBar)} unit=${int(unit)}${arr.tempos || arr.meters ? ` map=${quoteText(mapText(arr))}` : ''}`;
 }
 
 /**
@@ -1397,7 +1399,7 @@ export function attachCoreSong(session: CoreSession, passOver?: (line: string, u
     const coming = new Set<string>();
     let status: CoreTransportStatus | null = null;
     let tempoSent: number | null = null;
-    /** The tempos of the song that are on their way into the patch, and how many edits of them. */
+    /** The tempos and meters of the song that are on their way into the patch, and how many edits of them. */
     let mapSent: string | null = null;
     let mapInflight = 0;
     /** The transport was made for this song and has not said its time yet. */
@@ -1437,13 +1439,17 @@ export function attachCoreSong(session: CoreSession, passOver?: (line: string, u
         return transport ? text(transport, 'map') : '';
     };
 
-    /** The tempo, its changes and the meter of the song: the patch's, but for what is on its way there. */
-    const songTime = (): Pick<SongContext, 'tempoBpm' | 'tempos' | 'timeSignature'> => {
+    /** The tempo and the meter of the song and where they change: the patch's, but for what is on its way there. */
+    const songTime = (): Omit<SongContext, 'patch'> => {
         const { arrangement: arr } = store.getState();
-        const timeSignature = status?.meter ?? arr?.timeSignature;
-        const tempos = mapSent === null && transportNode() ? tidyTempos(readTempos(mapThere(), arr?.ppq) ?? []) : arr?.tempos;
-        // What the transport says is the tempo at the playhead, which is the song's where it has only one.
-        return { tempoBpm: tempos?.[0]!.bpm ?? (mapSent === null ? status?.bpm : undefined) ?? arr?.tempoBpm, tempos, timeSignature };
+        if (mapSent !== null || !transportNode()) return { tempoBpm: arr?.tempoBpm, tempos: arr?.tempos, timeSignature: status && !arr?.meters && mapSent === null ? status.meter : arr?.timeSignature, meters: arr?.meters };
+        const { tempos, meters } = readMap(mapThere(), arr?.ppq) ?? { tempos: [], meters: [] };
+        const [first] = meters;
+        // What the transport says is the tempo and the meter at the playhead, which are the song's where it has only one.
+        return {
+            tempoBpm: tempos[0]?.bpm ?? status?.bpm ?? arr?.tempoBpm, tempos: tidyTempos(tempos),
+            timeSignature: first ? [first.beats, first.unit] : status?.meter ?? arr?.timeSignature, meters: tidyMeters(meters, arr?.ppq),
+        };
     };
 
     const context = (): SongContext => ({ patch: session.patch, ...songTime() });
@@ -1452,12 +1458,12 @@ export function attachCoreSong(session: CoreSession, passOver?: (line: string, u
     const adoptTime = () => {
         const arr = store.getState().arrangement;
         if (!arr || adopting) return;
-        const { tempos, tempoBpm = arr.tempoBpm, timeSignature = [4, 4] } = songTime();
-        if (tempoBpm === arr.tempoBpm && timeSignature.join('/') === (arr.timeSignature ?? [4, 4]).join('/') && tempoText({ ...arr, tempos }) === tempoText(arr)) return;
-        const { tempos: _, ...rest } = arr;
+        const { tempos, meters, tempoBpm = arr.tempoBpm, timeSignature = [4, 4] } = songTime();
+        if (tempoBpm === arr.tempoBpm && timeSignature.join('/') === (arr.timeSignature ?? [4, 4]).join('/') && mapText({ ...arr, tempos, meters }) === mapText(arr)) return;
+        const { tempos: _tempos, meters: _meters, ...rest } = arr;
         adopting = true;
         try {
-            store.getState().adoptArrangement({ ...rest, tempoBpm, timeSignature, ...(tempos && { tempos }) });
+            store.getState().adoptArrangement({ ...rest, tempoBpm, timeSignature, ...(tempos && { tempos }), ...(meters && { meters }) });
         } finally {
             adopting = false;
         }
@@ -1638,15 +1644,22 @@ export function attachCoreSong(session: CoreSession, passOver?: (line: string, u
 
     /** Tell the transport the tempo and meter of the song, where they are others than it said. */
     const tellTime = (arr: Arrangement, node: string) => {
-        const map = tempoText(arr);
+        const map = mapText(arr);
+        const [perBar, unit] = arr.timeSignature ?? [4, 4];
+        const meter = `${perBar}/${unit}`;
         const there = mapSent ?? mapThere();
         // A map written by hand that the song cannot show stays until the song has changes of its own.
-        if (map !== there && (map || mapSent !== null || readTempos(there, arr.ppq))) {
+        if (map !== there && (map || mapSent !== null || readMap(there, arr.ppq))) {
             mapSent = map;
             mapInflight += 1;
             tempoSent = arr.tempoBpm;
-            const bpm = `set ${node}.bpm ${formatNumber(arr.tempoBpm)}`;
-            patchEdit(() => (map ? [`set ${node}.map ${quoteText(map)}`, bpm] : mapThere() ? [`unset ${node}.map`, bpm] : [bpm]), undefined, () => {
+            const begins = [`set ${node}.bpm ${formatNumber(arr.tempoBpm)}`];
+            // The first meter goes with the others, and is the one there is without them.
+            if (arr.meters || readMap(there, arr.ppq)?.meters.length) {
+                meterSent = meter;
+                begins.push(`set ${node}.per_bar ${int(perBar)}`, `set ${node}.unit ${int(unit)}`);
+            }
+            patchEdit(() => [...(map ? [`set ${node}.map ${quoteText(map)}`] : mapThere() ? [`unset ${node}.map`] : []), ...begins], undefined, () => {
                 mapInflight -= 1;
                 if (mapInflight) return;
                 mapSent = null;
@@ -1657,8 +1670,8 @@ export function attachCoreSong(session: CoreSession, passOver?: (line: string, u
             tempoSent = arr.tempoBpm;
             void session.transport(`tempo ${formatNumber(arr.tempoBpm)}`, node);
         }
-        const meter = (arr.timeSignature ?? [4, 4]).join('/');
-        if (status && meter !== status.meter.join('/') && meter !== meterSent) {
+        // In a song that changes its meter, the transport says the one at the playhead.
+        if (!arr.meters && status && meter !== status.meter.join('/') && meter !== meterSent) {
             meterSent = meter;
             void session.transport(`meter ${meter}`, node);
         }
@@ -1703,10 +1716,11 @@ export function attachCoreSong(session: CoreSession, passOver?: (line: string, u
             for (const id of returning) wasThere.delete(id);
             if (!kept || kept.with.length !== returning.length || !kept.with.every((id) => returning.includes(id)) || !fits(session.patch, kept.lines)) return [];
             // The transport that comes back with them went at another tempo, when the same step had changed that.
-            const { tempoBpm, tempos, timeSignature } = store.getState().arrangement ?? arr;
-            const [perBar, unit] = timeSignature ?? [4, 4];
+            const now = store.getState().arrangement ?? arr;
+            const [perBar, unit] = now.timeSignature ?? [4, 4];
+            const map = mapText(now);
             const transport = kept.lines.find((line) => line.startsWith('node ') && line.split(' ')[2] === TRANSPORT_KIND)?.split(' ')[1];
-            return transport ? [...kept.lines, `set ${transport}.bpm ${formatNumber(tempoBpm)}`, `set ${transport}.per_bar ${int(perBar)}`, `set ${transport}.unit ${int(unit)}`, ...(tempos ? [`set ${transport}.map ${quoteText(tempoText({ tempos, ppq: arr.ppq }))}`] : kept.lines.some((line) => line.startsWith(`set ${transport}.map `) || (line.startsWith(`node ${transport} `) && line.includes(' map='))) ? [`unset ${transport}.map`] : [])] : kept.lines;
+            return transport ? [...kept.lines, `set ${transport}.bpm ${formatNumber(now.tempoBpm)}`, `set ${transport}.per_bar ${int(perBar)}`, `set ${transport}.unit ${int(unit)}`, ...(map ? [`set ${transport}.map ${quoteText(map)}`] : kept.lines.some((line) => line.startsWith(`set ${transport}.map `) || (line.startsWith(`node ${transport} `) && line.includes(' map='))) ? [`unset ${transport}.map`] : [])] : kept.lines;
         });
         const askedBefore = new Set(asked);
         const made = trackPatchLines(arr, session.patch, askedBefore, names, session.kinds);

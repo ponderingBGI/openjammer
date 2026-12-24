@@ -10,6 +10,7 @@ import type {
     ClipEnvelopePoint,
     ClipFade,
     Location,
+    SongMeter,
     SongTempo,
     Source,
 } from './types';
@@ -19,7 +20,7 @@ import { groupsOf } from './groups';
 import { partOf, shorter } from './rounds';
 import { moveTime, type MoveTime } from './moveTime';
 import { markShift, movedIn, shiftTime, undone, type Moved } from './shiftTime';
-import { tidyTempos } from './tempoMap';
+import { tidyMeters, tidyTempos } from './tempoMap';
 import { throughOn } from './through';
 
 export interface NotePatch {
@@ -87,6 +88,7 @@ export type Verb =
     | { kind: 'setTempo'; tempoBpm: number }
     | { kind: 'setTempos'; tempos: SongTempo[] }
     | { kind: 'setTimeSignature'; timeSignature: [number, number] }
+    | { kind: 'setMeters'; meters: SongMeter[] }
     | { kind: 'setKey'; key?: string }
     | { kind: 'addAutomationLane'; trackId: string; index: number; lane: AutomationLane }
     | { kind: 'removeAutomationLane'; laneId: string }
@@ -216,7 +218,7 @@ function restoreLocationsInverse(before: Arrangement, after: Arrangement): Verb[
 /** All of the song as it was before `moved` came over its times. */
 function restoreSongInverse(before: Arrangement, after: Arrangement, trackIds: string[], moved: Moved): Verb {
     const { verbs } = restoreTracksInverse(before, after, trackIds);
-    return { kind: 'compound', verbs: [...verbs, ...restoreLinesInverse(before, after), ...restoreLocationsInverse(before, after), ...(before.tempos && after.tempos !== before.tempos ? [{ kind: 'setTempos' as const, tempos: before.tempos }] : [])], shift: undone(moved) };
+    return { kind: 'compound', verbs: [...verbs, ...restoreLinesInverse(before, after), ...restoreLocationsInverse(before, after), ...(before.meters && after.meters !== before.meters ? [{ kind: 'setMeters' as const, meters: before.meters }] : []), ...(before.tempos && after.tempos !== before.tempos ? [{ kind: 'setTempos' as const, tempos: before.tempos }] : [])], shift: undone(moved) };
 }
 
 export function applyVerb(arr: Arrangement, verb: Verb): { next: Arrangement; inverse: Verb } {
@@ -641,7 +643,18 @@ export function applyVerb(arr: Arrangement, verb: Verb): { next: Arrangement; in
             return { next: withOptional(arr, 'key', verb.key), inverse: { kind: 'setKey', key: arr.key } };
         case 'setTimeSignature': {
             const previous = arr.timeSignature ?? [4, 4];
+            // In a song that changes its meter, that is the one it begins in.
+            if (arr.meters) return applyVerb(arr, { kind: 'setMeters', meters: [{ tick: 0, beats: verb.timeSignature[0], unit: verb.timeSignature[1] }, ...arr.meters.slice(1)] });
             return { next: { ...arr, timeSignature: verb.timeSignature }, inverse: { kind: 'setTimeSignature', timeSignature: previous } };
+        }
+        case 'setMeters': {
+            const [beats, unit] = arr.timeSignature ?? [4, 4];
+            const meters = tidyMeters(verb.meters, arr.ppq);
+            const first = meters?.[0] ?? verb.meters[0] ?? { beats, unit };
+            return {
+                next: { ...withOptional(arr, 'meters', meters), timeSignature: [first.beats, first.unit] },
+                inverse: { kind: 'setMeters', meters: arr.meters ?? [{ tick: 0, beats, unit }] },
+            };
         }
         case 'addAutomationLane': {
             if (!verb.lane.id) fail('addAutomationLane needs an id');

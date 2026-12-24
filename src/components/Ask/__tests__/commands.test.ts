@@ -179,6 +179,34 @@ describe('the commands that fit', () => {
         expect(commandNamed('drums from here', ctx)).toBeUndefined();
     });
 
+    it('change the meter along the song, for one bar, and make it one again', () => {
+        registerAll(songCommands());
+        const ctx = buildPaletteCtx();
+        const store = () => useArrangementStore.getState();
+        const say = (words: string) => commandNamed(words, ctx)!.run(ctx);
+        const meters = () => store().arrangement!.meters?.map(({ tick, beats, unit }) => `${tick / 960} ${beats}/${unit}`);
+        store().setArrangement({ ...structuredClone(SONG), timeSignature: [4, 4] });
+        store().seek(9 * 3840 + 500);
+        say('7/8 from here');
+        expect(meters()).toEqual(['0 4/4', '36 7/8']);
+        say('In 3 from bar 5.');
+        expect(meters()).toEqual(['0 4/4', '16 3/4', '37 7/8']);
+        store().undo();
+        // The bar the song stands in, and the bars behind it are what they were.
+        say('one bar of 2/4');
+        expect(meters()).toEqual(['0 4/4', '36 2/4', '38 7/8']);
+        store().undo();
+        expect(meters()).toEqual(['0 4/4', '36 7/8']);
+        // With more than one, a meter from the list is the one where the song stands.
+        say('3/4');
+        expect(meters()).toEqual(['0 4/4', '36 3/4']);
+        say('6/8 all through');
+        expect([meters(), store().arrangement!.timeSignature]).toEqual([undefined, [6, 8]]);
+        say('a bar of 5 at bar 2');
+        expect(meters()).toEqual(['0 6/8', '3 5/8', '5.5 6/8']);
+        for (const words of ['0/4 from here', '7/7 from here', 'in 3', 'in 40 from here', 'bar 7']) expect(commandNamed(words, ctx)?.title ?? '', words).not.toContain('/');
+    });
+
     it('loop when it is said, and only the word for it ends the loop', () => {
         registerAll(songCommands());
         const ctx = buildPaletteCtx();

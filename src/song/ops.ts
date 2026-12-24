@@ -8,7 +8,7 @@ import { replaceInLine } from './lines';
 import { withTakes } from './takes';
 import { sectionSpans } from './sections';
 import { throughOn } from './through';
-import { arrangementLengthTicks, sourceDelta, timebase } from './time';
+import { arrangementLengthTicks, barEnd, sourceDelta, timebase } from './time';
 import type { CutBuffer } from '../store/clipboardStore';
 
 export interface OpResult { verbs: Verb[]; selectedClipIds?: string[]; selectedNoteIds?: string[]; skipped?: string[]; rejected?: string }
@@ -681,7 +681,7 @@ function placeInLoop(arrangement: Arrangement, sourceId: string): ((tick: number
  * off, whatever else happens to it.
  */
 export function withRoom(arrangement: Arrangement, verbs: Verb[], into?: string): Verb[] {
-    const { ticksPerBar } = timebase(arrangement);
+    const tb = timebase(arrangement);
     const grown = new Map<string, number>();
     const reach = (clip: ArrangementClip, note: Pick<ArrangementNote, 'tick' | 'durTick'>) => {
         const end = clip.startTick - (clip.sourceStart ?? 0) + note.tick + note.durTick;
@@ -703,7 +703,7 @@ export function withRoom(arrangement: Arrangement, verbs: Verb[], into?: string)
     }
     return [...[...grown].flatMap(([clipId, end]) => {
         const { clip } = findClip(arrangement, clipId)!;
-        const to = Math.min(roomOf(arrangement, clip), Math.ceil(end / ticksPerBar) * ticksPerBar);
+        const to = Math.min(roomOf(arrangement, clip), barEnd(tb, end));
         return to > clip.startTick + clip.lengthTick ? trimClip(arrangement, [clipId], 'end', to).verbs : [];
     }), ...verbs];
 }

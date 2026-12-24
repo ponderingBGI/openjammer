@@ -171,6 +171,13 @@ export interface SongTempo {
     glide?: boolean;
 }
 
+/** A meter of a song, from the bar line at `tick` on: 7/8 is seven beats, each an eighth. */
+export interface SongMeter {
+    tick: number;
+    beats: number;
+    unit: number;
+}
+
 export interface Arrangement {
     name: string;
     schemaVersion?: number;
@@ -183,7 +190,10 @@ export interface Arrangement {
     ppq?: number;
     /** The key it is set to, such as `C minor` (`music/key.ts`). Absent, it is found from the notes. */
     key?: string;
+    /** The meter it begins in. */
     timeSignature?: [number, number];
+    /** Where its meter changes, from the beginning on. Absent, it keeps the one it begins in. */
+    meters?: SongMeter[];
     sampleRate?: number;
     blockSize?: number;
     sources?: Record<SourceId, Source>;

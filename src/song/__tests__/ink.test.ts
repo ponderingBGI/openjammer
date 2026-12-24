@@ -7,10 +7,12 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { emptySong } from '../emptySong';
 import { PHRASE_GAP_MS, PHRASE_NOTES, phraseEdit, phraseLies, phraseWindow, shownPhrase, useInk, wetPhrases, type InkPlace } from '../ink';
 import type { Arrangement, ArrangementClip } from '../types';
+import { timebase } from '../time';
 import { applyVerbs, type Verb } from '../verbs';
 
 /** 120 bpm at 960 ticks a beat: 1.92 ticks a millisecond, a bar in 2 s. */
 const BAR = 3840;
+const IN_FOUR = timebase({ ppq: 960, tempoBpm: 120 });
 const TICKS_PER_MS = 1.92;
 const held = (tick = 0): InkPlace => ({ tick, rolling: false, ticksPerMs: TICKS_PER_MS });
 const rolling = (tick: number): InkPlace => ({ tick, rolling: true, ticksPerMs: TICKS_PER_MS });
@@ -162,24 +164,24 @@ describe('where a phrase stands', () => {
 
     it('is where the playhead stands, in whole bars', () => {
         strike(60, 0, held(960), 2500);
-        expect(phraseWindow(phrases()[0]!, undefined, BAR)).toEqual({ from: 960, to: 960 + 2 * BAR, notesAt: 960 });
+        expect(phraseWindow(phrases()[0]!, undefined, IN_FOUR)).toEqual({ from: 960, to: 960 + 2 * BAR, notesAt: 960 });
     });
 
     it('is after what is there already, when it does not fit', () => {
         strike(60, 0, held(0));
         const phrase = phrases()[0]!;
-        expect(phraseWindow(phrase, { clips: [clip(0, BAR), clip(BAR, 1000)] }, BAR).from).toBe(2 * BAR);
-        expect(phraseWindow(phrase, { clips: [clip(2 * BAR, BAR)] }, BAR).from).toBe(0);
-        expect(phraseLies(phrase, { clips: [clip(0, 2 * BAR)] }, BAR)[0]).toBe(2 * BAR);
+        expect(phraseWindow(phrase, { clips: [clip(0, BAR), clip(BAR, 1000)] }, IN_FOUR).from).toBe(2 * BAR);
+        expect(phraseWindow(phrase, { clips: [clip(2 * BAR, BAR)] }, IN_FOUR).from).toBe(0);
+        expect(phraseLies(phrase, { clips: [clip(0, 2 * BAR)] }, IN_FOUR)[0]).toBe(2 * BAR);
     });
 
     it('is where it was heard, played along: the bars round it, cut to the room there is', () => {
         strike(60, 0, rolling(BAR + 1000), 500);
         const phrase = phrases()[0]!;
-        expect(phraseWindow(phrase, undefined, BAR)).toEqual({ from: BAR, to: 2 * BAR, notesAt: BAR + 1000 });
-        expect(phraseWindow(phrase, { clips: [clip(0, BAR + 500), clip(BAR + 3000, BAR)] }, BAR)).toEqual({ from: BAR + 500, to: BAR + 3000, notesAt: BAR + 1000 });
+        expect(phraseWindow(phrase, undefined, IN_FOUR)).toEqual({ from: BAR, to: 2 * BAR, notesAt: BAR + 1000 });
+        expect(phraseWindow(phrase, { clips: [clip(0, BAR + 500), clip(BAR + 3000, BAR)] }, IN_FOUR)).toEqual({ from: BAR + 500, to: BAR + 3000, notesAt: BAR + 1000 });
         // The clip begins with its bar, what was played where it was heard.
-        expect(phraseLies(phrase, undefined, BAR)).toEqual([BAR + 1000, BAR + 1960]);
+        expect(phraseLies(phrase, undefined, IN_FOUR)).toEqual([BAR + 1000, BAR + 1960]);
     });
 });
 
@@ -190,7 +192,7 @@ describe('what a phrase becomes in the song', () => {
     it('has its notes where they were played, in one step', () => {
         strike(60, 0, rolling(BAR + 960), 500);
         strike(67, 500, rolling(BAR + 1920), 500);
-        const made = phraseEdit(emptySong('Piano'), 'track-1', phrases()[0]!, BAR, 1000, mint);
+        const made = phraseEdit(emptySong('Piano'), 'track-1', phrases()[0]!, IN_FOUR, 1000, mint);
         expect(made.verbs).toHaveLength(1);
         const [source, clip] = (made.verbs[0] as Extract<Verb, { kind: 'compound' }>).verbs;
         expect(source).toMatchObject({ kind: 'addSource', source: { kind: 'midi', name: 'Piano', lengthTick: BAR, notes: [{ tick: 960, durTick: 960, pitch: 60, vel: 100 }, { tick: 1920, durTick: 960, pitch: 67 }] } });
@@ -200,7 +202,7 @@ describe('what a phrase becomes in the song', () => {
 
     it('ends a note still held where it is kept', () => {
         press('keys', 60, 100, 0, held());
-        const made = phraseEdit(emptySong(), 'track-1', phrases()[0]!, BAR, 500, mint);
+        const made = phraseEdit(emptySong(), 'track-1', phrases()[0]!, IN_FOUR, 500, mint);
         expect(JSON.stringify(made.verbs)).toContain('"durTick":960');
         expect(JSON.stringify(made.verbs)).not.toContain('down');
     });
@@ -213,7 +215,7 @@ describe('what a phrase becomes in the song', () => {
         return song;
     };
     const verbsOf = (song: Arrangement) => {
-        const made = phraseEdit(song, 'track-1', phrases()[0]!, BAR, 500, mint);
+        const made = phraseEdit(song, 'track-1', phrases()[0]!, IN_FOUR, 500, mint);
         return { made, verbs: (made.verbs[0] as Extract<Verb, { kind: 'compound' }>).verbs };
     };
 
@@ -321,6 +323,6 @@ describe('what a phrase becomes in the song', () => {
 
     it('is nothing on a track that is not there', () => {
         strike(60, 0);
-        expect(phraseEdit(emptySong(), 'gone', phrases()[0]!, BAR, 500, mint)).toMatchObject({ verbs: [], rejected: expect.any(String) });
+        expect(phraseEdit(emptySong(), 'gone', phrases()[0]!, IN_FOUR, 500, mint)).toMatchObject({ verbs: [], rejected: expect.any(String) });
     });
 });

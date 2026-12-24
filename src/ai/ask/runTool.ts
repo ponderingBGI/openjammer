@@ -13,6 +13,7 @@ import { barBeat, seekPlace, rollCoreTransport, setCoreTempo, useCoreTransport }
 import { useArrangementStore } from '../../store/arrangementStore';
 import { useCanvasNavigationStore } from '../../store/canvasNavigationStore';
 import { useGraphStore } from '../../store/graphStore';
+import { partsOfDeed, useHistoryStore } from '../../store/historyStore';
 import { nodeName } from '../../engine/registry';
 import { useCoreRuntime } from '../../core/coreRuntime';
 import { sendsOf } from '../../core/sends';
@@ -38,9 +39,9 @@ import type { Arrangement } from '../../song/types';
 import { heldOf } from './chosen';
 import { isCalled, printChosen, printMusic, splitMusic, type MusicOp } from './music';
 import { printPlayed, takePlayed } from './played';
-import { editSong, readSong, whyNoMusic, writeMusic } from './song';
+import { EDIT_SONG, editSong, readSong, whyNoMusic, writeMusic } from './song';
 import { isAskToolName } from './toolbox';
-import { writeNode } from './writeNode';
+import { WRITE, writeNode } from './writeNode';
 
 export interface ToolAnswer {
     ok: boolean;
@@ -80,18 +81,23 @@ const MOST_TEXT = 24_000;
 
 const no = (text: string): ToolAnswer => ({ ok: false, text });
 
-/** Carry out one call. Never throws. */
+/** Carry out one call. Never throws. What it changes is taken back by one undo, together with what other calls of the same `place` changed. */
 export async function runAskTool(name: string, args: unknown, place: ToolPlace = {}): Promise<ToolAnswer> {
     const { binding } = useCoreRuntime.getState();
     if (!binding) return no('Openjammer is still starting; try again in a moment.');
     if (!isAskToolName(name)) return no(`There is no tool ${name}.`);
     const given = args && typeof args === 'object' && !Array.isArray(args) ? (args as Record<string, unknown>) : null;
     if (!given) return no(`${name}: the arguments are not an object.`);
+    const before = new Set(useHistoryStore.getState().entries);
     try {
         const answer = await run(binding, name, given, place);
         return answer.text.length > MOST_TEXT ? { ...answer, text: `${answer.text.slice(0, MOST_TEXT)}\n(the rest is left out: ask for less)` } : answer;
     } catch (error) {
         return no(`${name}: ${error instanceof Error ? error.message : String(error)}`);
+    } finally {
+        // What the person did meanwhile is their own step.
+        const ours = (label: string) => label === (place.label ?? 'Ask') || label === EDIT_SONG || label.startsWith(WRITE);
+        partsOfDeed(useHistoryStore.getState().entries.filter((entry) => !before.has(entry) && ours(entry.label)), place);
     }
 }
 

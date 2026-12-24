@@ -11,6 +11,7 @@
  *
  *   public/core-web/index.json            what is here, with hashes
  *   public/core-web/oj_web.wasm           the engine (`core/oj-web`)
+ *   public/core-web/oj_web_files.wasm     what reads sound files in the page's workers (`core/oj-web-files`)
  *   public/core-web/addons.json           the add-ons (`oj addons --json`), on as on a first run
  *   public/core-web/kinds.pack            every kind: its manifest, the patch it holds if it is made of
  *                                         one, and its module, one after another, compressed (gzip)
@@ -63,11 +64,13 @@ function run(command: string, args: string[], env: NodeJS.ProcessEnv = process.e
 
 // Cargo runs in core/, so a relative target folder is core/'s.
 const targetDir = process.env.CARGO_TARGET_DIR ? resolve(core, process.env.CARGO_TARGET_DIR) : join(core, 'target');
-run('cargo', ['build', '--release', '-p', 'oj-web', '--target', 'wasm32-unknown-unknown']);
+run('cargo', ['build', '--release', '-p', 'oj-web', '-p', 'oj-web-files', '--target', 'wasm32-unknown-unknown']);
 run('cargo', ['build', '-p', 'oj', ...(debug ? [] : ['--release'])]);
-const engine = join(targetDir, 'wasm32-unknown-unknown', 'release', 'oj_web.wasm');
+const wasm = join(targetDir, 'wasm32-unknown-unknown', 'release');
+const engine = join(wasm, 'oj_web.wasm');
+const files = join(wasm, 'oj_web_files.wasm');
 const oj = join(targetDir, debug ? 'debug' : 'release', process.platform === 'win32' ? 'oj.exe' : 'oj');
-if (!existsSync(engine) || !existsSync(oj)) fail(`cargo did not leave ${engine} and ${oj}`);
+for (const made of [engine, files, oj]) if (!existsSync(made)) fail(`cargo did not leave ${made}`);
 
 // An empty home: no kinds, plugins or trust mode of this computer.
 const home = mkdtempSync(join(tmpdir(), 'oj-core-web-'));
@@ -167,7 +170,7 @@ try {
 }
 const addons = join(home, 'addons.json');
 writeFileSync(addons, run(oj, ['addons', '--json'], env));
-const index = { version: 2, engine: put(engine, 'oj_web.wasm'), addons: put(addons, 'addons.json'), kinds, examples, sounds };
+const index = { version: 2, engine: put(engine, 'oj_web.wasm'), files: put(files, 'oj_web_files.wasm'), addons: put(addons, 'addons.json'), kinds, examples, sounds };
 writeFileSync(join(out, 'index.json'), `${JSON.stringify(index, null, 2)}\n`);
 rmSync(home, { recursive: true, force: true });
 
