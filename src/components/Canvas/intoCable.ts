@@ -155,10 +155,11 @@ export function letGoIntoCable(join: boolean): boolean {
     }
     standBetween(into);
     const [{ holder, local }, wire] = [splitStoreId(into.card), splitStoreId(into.wire.id)];
-    // It is drawn in the cable until it is in it.
+    // It is drawn in the cable until it is in it, or could not go in.
+    const settled = () => { if (useIntoCable.getState().into === into) useIntoCable.setState({ into: null }); };
     void binding.applyEdit((model) => parts.spliceLines(model, local, wire.local), 'Put into a cable', { holder, inGesture: true })
         .then(() => binding.idle())
-        .then(() => { if (useIntoCable.getState().into === into) useIntoCable.setState({ into: null }); });
+        .then(settled, settled);
     const node = useGraphStore.getState().nodes.get(into.card);
     if (node) announce(`${nodeName(node)} is in the cable`);
     return true;
