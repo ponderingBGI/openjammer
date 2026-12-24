@@ -122,7 +122,8 @@ the root of how many they are, so a song of ten parts is about as loud as one in
 
 **A project of another program into the song** (`src/song/dropProject.ts`,
 `src/song/files/readDawproject.ts`). A DAWproject, the open format Bitwig Studio, Studio One and Cubase
-save, is let go like a MIDI file: on the canvas or on the timeline. Its tracks come in the groups they
+save, is let go like a MIDI file: on the canvas or on the timeline. So is a set of Ableton Live, with the
+folder of its project or a zip of that, because its sounds lie beside it. Its tracks come in the groups they
 are in, with their names, colours, levels and pan, the lines that move those, their clips with loops,
 fades and levels, their notes, their sounds and the marks. A track of notes is played by the instrument
 its name says (`playsOld` in `src/core/recorded.ts`), and by a piano when it says none. In a song with no
@@ -133,8 +134,15 @@ along. All of it is one step of undo.
 What stays behind is said on the timeline: a sound that was stretched more in one place than in
 another is stretched evenly, one that is played at two paces keeps the one most of it has,
 and a sound that is not in the file is missing. Plugins,
-sends, the clip launcher and tracks with nothing on them are left out. Pro Tools and Ableton Live
-do not write this format: bring their songs as one sound file per track and a MIDI file.
+sends, the clip launcher and tracks with nothing on them are left out. Pro Tools does not write a
+format others read: bring its songs as one sound file per track and a MIDI file.
+
+A set of Live (`src/song/files/readLiveSet.ts`) is said again as a DAWproject and read as one, so both
+end up the same. A clip that is tuned there becomes a sound of its own, at that pitch. When nothing is
+on the arrangement, the scenes of the Session View come one after another, each with a mark. In a
+folder with several sets the newest at the top opens; Live's own `Backup` folder is not looked in
+(`src/song/files/liveFolders.ts`). The files are read when they are wanted, one at a time
+(`src/utils/fileSet.ts`), so a zip of a gigabyte opens too.
 
 **A track of sound has a card** on the canvas (`src/components/Nodes/TrackFace.tsx`): its clips as
 one wave on the track's colour, with the playhead; a press or a drag on the wave moves the song
