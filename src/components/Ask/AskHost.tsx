@@ -234,7 +234,7 @@ export function AskHost() {
     }, [held, isOpen, openAt]);
 
     /** What an ask is about, besides its words. */
-    const about = () => ({ at: open?.at, inside: useCanvasNavigationStore.getState().currentViewNodeId, pointing: open?.pointing, chosen: [...useGraphStore.getState().selectedNodeIds], inSong: open?.pointing ? undefined : chosenInSong() });
+    const about = () => ({ at: open?.at, inside: useCanvasNavigationStore.getState().currentViewNodeId, pointing: open?.pointing, chosen: [...useGraphStore.getState().selectedNodeIds], inSong: open?.pointing ? undefined : chosenInSong(), asked: performance.now() });
     /** Its slip stays where it was asked; one asked at the pebble hangs above it. */
     const placeOf = (from: Box) => ({ spot: useCanvasStore.getState().screenToCanvas({ x: from.x, y: from.y - (open?.byPebble ? ABOVE_PEBBLE : 0) }), from });
 

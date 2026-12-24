@@ -3,8 +3,9 @@
 import { silence, toggleTransport } from '../../core/toggleTransport';
 import { beginSong } from '../../song/beginSong';
 import { chosenInSong } from '../../song/chosen';
-import { chosenClips, chosenSounds, deleteSelection, duplicateSelection, editPoint, fadeSelection, muteSelection, splitSelectionAt } from '../../song/editingActions';
+import { chosenClips, chosenSounds, deleteSelection, duplicateSelection, editPoint, fadeSelection, loopFromSelection, muteSelection, splitSelectionAt } from '../../song/editingActions';
 import { removeTracks } from '../../song/groups';
+import { useInk } from '../../song/ink';
 import { addMarker } from '../../song/ops';
 import { recordNow } from '../../song/recordNow';
 import { tapTempo } from '../../song/tapTempo';
@@ -19,7 +20,8 @@ import { nameCard } from '../Nodes/naming';
 import { duplicateNotes, notesToQuantize, quantizeChosenNotes, quantizeClips, splitChosenNotes, transposeChosenNotes, transposeTunes, tunesInHand } from '../PianoRoll/actions';
 
 const song = () => useArrangementStore.getState();
-const loops = () => song().arrangement?.locations?.some(({ kind, endTick }) => kind === 'loop' && endTick !== undefined) ?? false;
+/** Something to loop: a song, or what was just played. */
+const loops = () => song().arrangement !== null || useInk.getState().phrases.length > 0;
 const oneCard = () => useGraphStore.getState().selectedNodeIds.size === 1;
 const notesChosen = () => 'noteIds' in (chosenInSong() ?? {});
 const clipsChosen = () => !notesChosen() && chosenClips().length > 0;
@@ -44,7 +46,13 @@ export function songCommands(): Action[] {
             if (!song().arrangement) beginSong();
             song().setClick(!song().clickEnabled);
         }, { aka: ['click track'] }),
-        command('transport.loop', 'Loop', () => song().setLoopEnabled(!song().loopEnabled), { enabled: loops }),
+        command('transport.loop', 'Loop', () => {
+            const now = performance.now();
+            loopFromSelection(now, now);
+            // The key turns a loop off that is on already; the word never does.
+            if (!song().loopEnabled) song().setLoopEnabled(true);
+        }, { aka: ['loop what i played', 'loop what i just played', 'make a loop'], enabled: loops }),
+        command('transport.loop-off', 'Loop off', () => song().setLoopEnabled(false), { aka: ['stop looping', 'stop the loop', 'stop loop', 'no loop', 'end the loop', 'unloop'], enabled: () => song().loopEnabled }),
         command('transport.tempo', 'Tempo', () => tempo(), { aka: ['bpm', 'speed', 'slower', 'faster', 'slow down', 'speed up'] }),
         command('transport.tap', 'Tap tempo', () => tapTempo(), { aka: ['tap the tempo'] }),
         ...([['half', 'Half time', 0.5], ['double', 'Double time', 2]] as const).map(([id, title, by]) =>
