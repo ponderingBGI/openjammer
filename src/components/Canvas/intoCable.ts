@@ -97,8 +97,8 @@ function cableUnder(node: GraphNode, has: IntoCable | null): IntoCable | null {
     return best && { card: node.id, input: found.input, output: found.output, wire: best.wire, cable: best.cable };
 }
 
-/** What the hand holds now, and how it was shaken. */
-let held: { card: string; shake: Shake } | null = null;
+/** What the hand holds now, how it was shaken, and whether that took it out of its cable. */
+let held: { card: string; shake: Shake; out: boolean } | null = null;
 
 const hop = (card: HTMLElement) => {
     const spring = new Spring(0, {
@@ -128,12 +128,16 @@ function comeOut(node: GraphNode): boolean {
 export function carriedTo(id: string): { into: IntoCable | null } | null {
     const node = useGraphStore.getState().nodes.get(id);
     if (!node) return { into: null };
-    if (held?.card !== id) held = { card: id, shake: new Shake() };
+    if (held?.card !== id) held = { card: id, shake: new Shake(), out: false };
     const { zoom } = useCanvasStore.getState();
     const now = performance.now();
     const at = { x: node.position.x * zoom, y: node.position.y * zoom };
-    if (held.shake.to(at, now) && comeOut(node)) held.shake.cameLoose(at, now);
-    if (held.shake.justLoose(at, now)) return null;
+    if (held.shake.to(at, now) && comeOut(node)) {
+        held.shake.cameLoose(at, now);
+        held.out = true;
+    }
+    // Until the engine has said so, it is in its cable still.
+    if (held.shake.justLoose(at, now) || (held.out && inACable(node))) return null;
     return { into: cableUnder(node, useIntoCable.getState().into) };
 }
 

@@ -40,13 +40,18 @@ async function take(page: Page, id: string) {
     return (x: number, y: number, steps = 6) => page.mouse.move(from.x + x, from.y + y, { steps });
 }
 
+/** To and fro as quickly as a hand does it, also where the computer is slow: few places on each stroke. */
+async function shake(hand: Awaited<ReturnType<typeof take>>): Promise<void> {
+    for (const x of [50, -45, 50, -45]) await hand(x, 0, 2);
+}
+
 test('a shaken effect comes out of its cable, goes into another, and one undo puts it back', async ({ page }) => {
     await twoCables(page);
     const before = (await wires(page)).sort();
     const [stood, two, tone] = [await card(page, 'verb'), await card(page, 'two'), await card(page, 'tone')];
     const [x, y] = [(two.x + two.width + tone.x - stood.width) / 2 - stood.x, two.y - stood.y];
     const hand = await take(page, 'verb');
-    for (const x of [50, -45, 50, -45]) await hand(x, 0);
+    await shake(hand);
     // At once over the cable below, where the hand rests: it is drawn in it already, and nothing is wired yet.
     await hand(x, y, 3);
     await expect(page.locator('.is-parted')).toHaveCount(1);
@@ -84,7 +89,8 @@ test('a card that is moved, or no effect, keeps its cables', async ({ page }) =>
     for (const [x, y] of [[90, 40], [60, 160], [80, 150]] as const) await hand(x, y);
     await page.mouse.up();
     hand = await take(page, 'synth');
-    for (const x of [50, -45, 50, -45, 0]) await hand(x, 0);
+    await shake(hand);
+    await hand(0, 0);
     await page.mouse.up();
     // The engine has answered everything there was to ask.
     expect(await edit(page, ['layout set keys.y 61'])).toBe(true);
