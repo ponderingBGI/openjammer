@@ -14,19 +14,26 @@ import { useCoreRuntime } from './coreRuntime';
 import { giveKeyboard } from './keyboardInHand';
 import type { CoreSession, HeardWhat, KeptPast } from './CoreSession';
 import { freePad, freeZone, padsOf, rootPort, zonePort, zonesOf, type Zone } from './coreSampler';
-import { itemIdOf, namedKept } from './coreLibrary';
+import { callBars, itemIdOf, namedKept } from './coreLibrary';
 import { parseBlobRef } from './coreLive';
-import { playsByItself, transportNow, type CoreTransportStatus } from './coreTransport';
+import { playsByItself, transportNow, transportRolling, useCoreTransport, type CoreTransportStatus } from './coreTransport';
 import { tempoOfBars } from './keptName';
 import { choose, freeNear, placeNodes } from './placeNodes';
 import { addNodeLines, connectLines, restingSize } from './projection';
+import { pressPlayer } from './playerPress';
 import { PLAYER } from './playsAtOnce';
 import { formatNumber, splitRef, type CoreDoc } from './protocol';
+import { useInk } from '../song/ink';
+import { roundByHand } from '../song/loopInk';
 
 export const SPEAKER_KIND = 'audio.out';
 /** How tall a speaker's card is until it is opened. */
 const SPEAKER_TALL = 234;
 const SAMPLER_KIND = 'audio.sampler';
+/** How far from where a hand struck its first note its sound may begin, in seconds. */
+const NEAR = 0.06;
+/** How long after its end a stretch has surely been played, in milliseconds. */
+const PLAYED = 30;
 
 /** How a kept loop is played: bars follow the transport and come in on its bar, a phrase goes round by itself. The one place that names the kind. */
 const loopCard = ({ constant, seconds }: KeptPast, bars: number) => ({
@@ -83,7 +90,7 @@ async function sayWhere(session: CoreSession, constant: string, ended: number | 
  * by itself is still heard and would be doubled, so its loop stands ready, and
  * a press on its button brings it in, in place of that (`decksRun.ts`).
  */
-async function placeLoop(binding: CoreGraphBinding, speaker: string, kept: KeptPast, bars: number): Promise<void> {
+async function placeLoop(binding: CoreGraphBinding, speaker: string, kept: KeptPast, bars: number, begins?: (id: string) => void): Promise<void> {
     const byHand = !(await playsByItself(binding.session));
     const from = useGraphStore.getState().nodes.get(speaker)?.position ?? { x: 400, y: 200 };
     const card = loopCard(kept, bars);
@@ -100,10 +107,43 @@ async function placeLoop(binding: CoreGraphBinding, speaker: string, kept: KeptP
         return [...made.lines, ...connectLines(model, `${id}.audio`, `${speaker}.audio`, reserved)];
     }, 'Keep a loop');
     if (!result.ok) return;
-    if (byHand) void binding.session.fire(`${id}.press`);
+    if (begins) begins(id);
+    else if (byHand) void binding.session.fire(`${id}.press`);
     if (useCanvasNavigationStore.getState().currentViewNodeId !== null) return;
     choose([id], null);
     stepBackForCards([id, speaker]);
+}
+
+/**
+ * Keep what was just played while the transport stood, as the loop its beat
+ * makes of it, `bars` long at the most. It begins the set: the transport takes
+ * its tempo and plays with it. Resolves to whether there was such a beat.
+ */
+async function keepByHand(binding: CoreGraphBinding, speaker: string, most: number): Promise<boolean> {
+    const { session } = binding;
+    const round = transportRolling(useCoreTransport.getState()) ? null : roundByHand();
+    const past = round && await session.past(speaker);
+    if (!round || !past) return false;
+    const { bpm, beats } = round;
+    const bar = (beats * 60 * past.rate) / bpm;
+    const bars = Math.min(most, round.bars);
+    // The sound says to the frame where it began, the hand only about where.
+    const struck = past.to - ((performance.now() - round.since) / 1000) * past.rate;
+    const began = past.phrase && Math.abs(past.phrase[0] - struck) < NEAR * past.rate ? past.phrase[0] : struck;
+    const from = Math.round(began + (round.bars - bars) * bar);
+    const to = Math.round(from + bars * bar);
+    if (from < past.from) return false;
+    // The round is played to its end.
+    if (to > past.to) await new Promise((resolve) => { setTimeout(resolve, ((to - past.to) / past.rate) * 1000 + PLAYED); });
+    const kept = await session.keepPast(speaker, { from, to });
+    if (!kept) return false;
+    callBars(kept.constant, bars, kept.seconds);
+    await placeLoop(binding, speaker, { ...kept, constant: namedKept(kept.constant) }, bars, (id) => {
+        // The loop plays it from here on, and the song does not as well.
+        for (const phrase of round.phrases) useInk.getState().turned(phrase, { looped: true });
+        void pressPlayer(binding, id, { bpm, on: false, follow: true });
+    });
+    return true;
 }
 
 /** Keep `bars` whole bars, or the last phrase with none, as a loop on the canvas. */
@@ -178,8 +218,14 @@ export async function keepLast(bars: number): Promise<void> {
     const { patch } = binding.session;
     const [first] = chosen();
     const speaker = chosen().find((id) => patch.nodes.get(id)?.kind === SPEAKER_KIND) ?? speakerFor(binding, first);
-    const kept = speaker && await keepSound(binding, speaker, bars ? { bars } : 'phrase');
-    if (kept) await place(binding, speaker, kept, bars);
+    if (!speaker || (bars && await keepByHand(binding, speaker, bars))) return;
+    // As many of them as were played.
+    const whole = bars && ((await binding.session.past(speaker))?.whole ?? 0);
+    const most = [8, 4, 2, 1].find((n) => n <= Math.min(bars, whole)) ?? 0;
+    // Where there are none, what was played goes round by itself; beside a song that plays it would be out of time.
+    if (bars && !most && transportRolling(useCoreTransport.getState())) return;
+    const kept = await keepSound(binding, speaker, most ? { bars: most } : 'phrase');
+    if (kept) await (bars ? placeLoop(binding, speaker, kept, most) : placePhrase(binding, speaker, kept));
 }
 
 /** Say where each stretch that is kept began, and place one that a press on a speaker's `keep` input asked for, from a pad, a pedal or a key: the engine has kept it already. Returns what stops listening. */

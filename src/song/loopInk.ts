@@ -208,6 +208,22 @@ export function roundHeard(all: readonly Played[], at: number): { bpm: number; b
     return beatHeard(strokesOf(all, at), ticksPerBar / ppq, tempo);
 }
 
+/**
+ * The round that was played by hand last while the song stood: when it began, its tempo, its bars and their beats, and the phrases it
+ * is made of. In a song that has a tempo already it is whole bars of that. Null for what a microphone heard, or where no beat is found.
+ */
+export function roundByHand(at = performance.now()): { since: number; bpm: number; bars: number; beats: number; phrases: number[] } | null {
+    const all = freshlyPlayed(at);
+    if (!all.length || all.some(({ phrase }) => phrase.along || phrase.take)) return null;
+    const { arrangement } = useArrangementStore.getState();
+    const { ticksPerBar, ppq } = timebase(arrangement ?? { tempoBpm: 120 });
+    const beats = ticksPerBar / ppq;
+    const set = tempoIsShared() || arrangement?.tracks.some((track) => track.clips.length) ? arrangement?.tempoBpm : undefined;
+    const last = Math.max(...strokesOf(all, at).map(({ ms }) => ms));
+    const heard = set ? { bpm: set, bars: Math.max(1, Math.ceil(((last * set) / 60_000 - ON_THE_LINE) / beats)) } : roundHeard(all, at);
+    return heard && { ...heard, beats, since: Math.min(...all.map(({ phrase }) => phrase.startedAt)), phrases: all.map(({ phrase }) => phrase.id) };
+}
+
 /** Close the loop around what was played while the song stands: the first beat there is sets the tempo. */
 function closeFree(all: readonly Played[], at: number, said: boolean): boolean {
     const { arrangement } = useArrangementStore.getState();
