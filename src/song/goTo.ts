@@ -8,7 +8,7 @@
 import { goToSong, useSetList } from '../core/setList';
 import { nextLine } from '../core/songGrid';
 import { useArrangementStore } from '../store/arrangementStore';
-import { sectionSpans, type SectionSpan } from './sections';
+import { partsOf, sectionSpans, type SectionSpan } from './sections';
 import { arrangementLengthTicks, timebase } from './time';
 import type { Location } from './types';
 
@@ -35,11 +35,7 @@ export function goTo(id: string, now = false): number | null {
         return span.fromTick;
     }
     const at = currentTick();
-    const loop = loopEnabled ? arrangement.locations?.find(({ kind }) => kind === 'loop') : undefined;
-    const parts = spans.map(({ fromTick: from, toTick: to }) => ({ from, to }));
-    // The end of a loop is a line too.
-    if (loop?.endTick !== undefined && loop.startTick <= at) parts.push({ from: loop.startTick, to: loop.endTick });
-    const line = nextLine(at, timebase(arrangement).ticksPerBar, parts, now);
+    const line = nextLine(at, timebase(arrangement).ticksPerBar, partsOf(arrangement, loopEnabled), now);
     bound = id;
     // Of the next song and another part of this one, what was pressed last comes.
     const { pressed } = useSetList.getState();
