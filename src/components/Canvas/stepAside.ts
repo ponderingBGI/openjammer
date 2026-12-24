@@ -165,11 +165,10 @@ export function stepAside(follow: () => void): () => void {
 
     const step = (seconds: number): boolean => {
         const calm = prefersReducedMotion();
-        const passed = Math.min(0.064, Math.max(0, seconds));
         let moving = false;
         for (const [id, one] of pushed) {
             for (const axis of ['x', 'y'] as const) {
-                const [left, speed] = calm ? [0, 0] : stepSpring(one.at[axis] - one.to[axis], one.speed[axis], passed, RESPONSE, DAMPING);
+                const [left, speed] = calm ? [0, 0] : stepSpring(one.at[axis] - one.to[axis], one.speed[axis], seconds, RESPONSE, DAMPING);
                 const still = Math.abs(left) < 0.2 && Math.abs(speed) < 4;
                 one.at[axis] = one.to[axis] + (still ? 0 : left);
                 one.speed[axis] = still ? 0 : speed;
