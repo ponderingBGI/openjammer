@@ -443,7 +443,15 @@ struct HostWindow;
 
 } // namespace
 
+// Where the song is, which a plugin asks for while it makes a block.
+struct Song final : AudioPlayHead {
+    Optional<PositionInfo> at;
+    Optional<PositionInfo> getPosition() const override { return at; }
+};
+
 struct OjPlugin {
+    // Before the instance, which asks it until it is gone.
+    Song song;
     std::unique_ptr<AudioPluginInstance> instance;
     std::unique_ptr<Gestures> gestures;
     StateWatch watch;
@@ -745,6 +753,7 @@ OjPlugin* ojhost_load (const char* path, OjPluginFormat format, const char* iden
     p->instance = std::move (inst);
     p->gestures = std::make_unique<Gestures> (*p->instance);
     p->instance->addListener (&p->watch);
+    p->instance->setPlayHead (&p->song);
     return p;
 }
 
@@ -796,6 +805,21 @@ void ojhost_queue_midi (OjPlugin* plugin, int32_t frame, uint8_t status, uint8_t
     const uint8_t bytes[3] = { status, data1, data2 };
     const int size = (status & 0xf0) == 0xc0 || (status & 0xf0) == 0xd0 ? 2 : 3;
     plugin->midi.addEvent (bytes, size, jlimit (0, jmax (0, plugin->maxBlock - 1), (int) frame));
+}
+
+void ojhost_song (OjPlugin* plugin, int32_t known, int32_t playing, double bpm, double beats, int64_t frame) {
+    if (plugin == nullptr) return;
+    if (known == 0) {
+        plugin->song.at = nullopt;
+        return;
+    }
+    AudioPlayHead::PositionInfo at;
+    at.setIsPlaying (playing != 0);
+    at.setBpm (bpm);
+    at.setPpqPosition (beats);
+    at.setTimeInSamples (frame);
+    at.setTimeInSeconds ((double) frame / plugin->rate);
+    plugin->song.at = at;
 }
 
 size_t ojhost_take_gestures (OjPlugin* plugin, OjGesture* out, size_t cap) {
