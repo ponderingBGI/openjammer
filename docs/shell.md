@@ -296,8 +296,10 @@ right-click menu. Clips and notes have the same ring, with tools of their own
   darker", "more cutoff on synth". The card that is named or chosen is meant, else the only one that has it.
   "Louder", "turn it down a bit" and "volume up" are the level of the chosen card, else of the speaker; "everything
   louder" is always the speaker. Each time is one step, and one step of undo.
+- A complaint is taken as the wish it is (`wishOf` in `commands.ts`): "the drums are too loud" is "drums quieter", "too much
+  reverb" is "less reverb", "the piano needs more reverb" is "more reverb on piano", "it's too fast" is "slower".
 - And the parts of the app: "library" or "samples", "audio settings", "keyboard shortcuts", "updates", "history",
-  "versions" or "go back", "rename project", "save a copy".
+  "versions" or "go back", "rename project", "save a copy", "what can I do" for the help.
 - One slip of the finger still finds a name: "revreb", "distorsion".
   It is done at once, and no AI is asked.
 - **A copy of a card is heard** (`Ctrl+D`, or "duplicate"): it stands under the first, hears what that
@@ -372,8 +374,8 @@ same key closes it.
 A playlist or a set list names songs and holds none (`src/songs/lists.ts`, kept by `src/store/listStore.ts`). Let go on
 the shelf or the canvas, chosen with +, or pasted onto the shelf as lines of `Artist - Title`, it stands among the tags.
 Pressed, it shows its songs in their order: those that are here, and those that are not, with the shops that sell them
-(`src/songs/shops.ts`: their own search, Bandcamp first). `not here` leaves only these. A file that comes into a folder
-takes its place in the list by itself.
+(`src/songs/shops.ts`: the artist's own shop first where `placesOf` is sure of it, then the shops' own searches). `not
+here` leaves only these. A file that comes into a folder takes its place in the list by itself.
 
 - **Read are** M3U, PLS, XSPF, tables as services and DJ programs write them (CSV, or with tabs), and plain lines.
 - **A person's own export of YouTube Music** (Google Takeout, the zip or its files, in any language) gives lists only:
@@ -382,6 +384,21 @@ takes its place in the list by itself.
 - **A song is the same** (`src/songs/sameSong.ts`) when its title and one of its artists are, however they are written.
   A remaster, a radio edit or an extended mix is the same song, a remix or a live take is another. The name of its file
   counts too, where the list says it.
+
+### A record becomes songs
+
+`src/side/`, and `SideSplit.tsx` beside the canvas. A long take of the Recorder says `Split into songs`, and so do long
+WAVs chosen on the shelf, in the order they stand there. A side that filled several takes is one side again.
+
+- **Its songs begin where its pauses are** (`pauses.ts`), told from the groove's own noise, without its clicks and rumble.
+- **Artist and album name them** (`sleeves.ts`, [MusicBrainz](https://musicbrainz.org), no account). How long the songs of
+  each side are says which side this is, and finds the songs that run into each other.
+- **By hand**: a line is dragged to where a song begins and heard from there, a double press on the wave makes one,
+  `Delete` takes one away. The speaker beside a song plays it, and pressed again it is quiet. `Ctrl+Z` in the panel is
+  the step before of the side, not of the canvas. Closed and opened again, a side is as it was left, until the app is
+  closed.
+- **Kept, each song is a file in the folder `Songs`** with its title, artist, album and number: 24 bits, as loud as it was
+  recorded, without the groove after it. The take stays.
 
 ### The artists played most
 
@@ -582,7 +599,8 @@ behind its card and holds only what that hand played ([timeline.md](timeline.md)
 "Next sound" and "previous sound" go through the instruments with the card that is chosen, else with the one the keys
 play. The arrows on its picture do the same, and each takes a pad: hold it and hit one. By a pad the new sound comes
 without a note to hear it by, for a room would hear that too. "Different drums" or "change the bass" takes the
-next of its sort. The card keeps its place, its cables and its track.
+next of its sort. The card keeps its place, its cables and its track. A plugin that lists its sounds goes through
+those, with arrows at the foot of its card, on a pad and as "next preset"; one it has not loaded yet counts as passed.
 
 **The letters stand on what they strike.** Drums and pads need no piano. While the keys of the
 computer play only such a card, a column of letters is one drum, the kick first, and each drum wears
@@ -603,7 +621,9 @@ later ("record my set" adds one and begins; behind a chosen card it hears that c
 (`src/core/playsAtOnce.ts`). A press on a take plays it, Space ends it, and the button beside it saves
 it as a WAV (`Nodes/TakeRow.tsx`); "play the recording" and "save the recording" mean the newest.
 "Cue" sends the chosen card to the Headphones card, taken before its fader, and once more takes it off
-(`src/core/cue.ts`). That card plays only on an output of its own and says "Silent" until it has one:
+(`src/core/cue.ts`). A song's card has a button for it once there are headphones: the song is heard
+there at once and in time, while the one for the room stands at its start, and when that comes in the
+headphones let go of it. The Headphones card plays only on an output of its own and says "Silent" until it has one:
 only an output that is called headphones is taken by itself, for any other may be the room's. The first sound on a canvas somebody emptied brings a speaker, a keyboard
 plays the instrument nothing plays yet, and the first speaker hears what is there: they join in whatever
 order they come. The card and its cables are one `Ctrl+Z`. Where two answers are
@@ -636,10 +656,20 @@ in steps (`farness.ts`), and the cables get wider with them. No card changes its
 moves. What could not be read any more, the names of the dials, goes.
 
 **From further away it is a tile** (`FarCards.tsx`, below a zoom of 0.22): the picture of what it is, in the
-colour of its lane, and its name wherever that lies on nothing else, those with a lane first
-(`farNames.ts`). The one pointed at always says its name, and its picture moves. Any part of it is its
+colour of its lane, and its name: above it, or else below or beside it, wherever that lies on nothing else
+and under no cable. Those with a lane come first, then those that make a sound (`farNames.ts`). The one pointed at always says its name, and its picture moves. Any part of it is its
 handle, and pressed the canvas flies to it. The card itself is still there, only not seen, so a cable
 finds it. A device drawn by hand, a picture and a video are seen as they are.
+
+**The cards turn one after the other** (`turnCards.ts`), a few with each frame and those nearest to the hand
+first: louder names, tiles, and back. All at once would be a picture that stands still while a hand zooms. How a card is seen
+stands on it (`data-afar`), so a rule for it says `[data-afar='2']` and nothing of the canvas.
+
+**The way from the tiles to a card is one movement** (`flight` in `canvasStore.ts`, `glideTo` in
+`showWhole.ts`). The cards that will be in sight at its near end are drawn before it begins, behind their
+tiles, and it begins once they are on the screen (`oncePainted`); half way the tiles let them be seen. All
+others stay tiles until it ends, and turn where nobody sees it. So nothing that costs time to draw happens
+while it moves, and the way back is the same the other way round.
 
 **A cable can be taken anywhere.** Pressed and pulled a few pixels, it comes out of its input as if it
 had been taken there; a click only chooses it (then `Delete`). Cables that add up in one input lie
@@ -678,6 +708,13 @@ the wheel, a pinch, fingers, the keys and words.
 **Lost.** `Alt+0` glides to where every card is seen, from wherever the canvas was left (`showAll`), and
 pressed again there, back to that place. A
 control reached with `Tab` off the screen or under the dock is panned to, card and all (`showFocused`).
+
+**Tidied up.** "Tidy up" gives every card a new place (`placeAll`, `src/utils/blocks.ts`): what a card hears stands
+before it, one row under the other, and the rows go on in another column where all of it is then seen larger in this
+window. The canvas flies to it. **A card that gets another place, by anything but a hand, glides there**
+(`stepAside.ts`): tidied, a step back or forward, the assistant, another page. Twelve or more that go at once let go of
+their cables and their names until they are there, and where all were in sight before, all are in sight after.
+A step back draws its cards where they belong before the engine has answered (`placesIn` in `coreGraph.ts`).
 
 **Panic.** `Ctrl+.` anywhere, or "panic" in the field, stops the song, holds the loops and lets go of
 every key a keyboard says is down (`src/core/stopAllSound.ts`): the cable of a controller that falls

@@ -55,7 +55,7 @@ import { MACHINE, machineMeant } from './machines';
 import { heardThrough, MASTER, masterOf } from './master';
 import { MORPH_KIND } from './morph';
 import { leavesKeys, playedByHand } from './playedByHand';
-import { effectOf, endOf, isNotes, isSound, kindOf, noteEffectOf, only, playedBy, SWITCH, wiresOut } from './passes';
+import { EARS, effectOf, endOf, isNotes, isSound, kindOf, noteEffectOf, only, outForEars, playedBy, SWITCH, wiresOut } from './passes';
 import { chosenName, connectLines, freeId, freeName, givenName, startSets, type CoreModel } from './projection';
 import { parseOp, quoteText, splitRef, type Kind } from './protocol';
 
@@ -119,7 +119,7 @@ export function heardToo(model: CoreModel, claimed: ReadonlySet<string>, names: 
     const lines: string[] = [];
     let patch = model.patch;
     for (const [node, copy] of names) {
-        for (const { name } of kindOf(model, node)?.out.filter(isSound) ?? []) {
+        for (const { name } of kindOf(model, node)?.out.filter((port) => isSound(port) && port.name !== EARS) ?? []) {
             const heard = afterStrip(model.patch, `${node}.${name}`);
             const inputs = [...model.patch.wires].flatMap(([to, from]) => (from === heard ? [endOf(joints, to)] : []));
             for (const to of new Set(inputs)) {
@@ -308,8 +308,8 @@ function tunerJoins(model: CoreModel, id: string, spec: Kind, beside: string | u
 
 /** The headphones hear the chosen card, before any fader. */
 function cueJoins(model: CoreModel, id: string, spec: Kind, beside: string | undefined): string[] {
-    const out = beside === undefined ? undefined : kindOf(model, beside)?.out.find(isSound);
-    return out ? [`wire ${beside}.${out.name} -> ${id}.${spec.in.find(isSound)!.name}`] : [];
+    const out = beside === undefined ? undefined : outForEars(kindOf(model, beside));
+    return out ? [`wire ${beside}.${out} -> ${id}.${spec.in.find(isSound)!.name}`] : [];
 }
 
 /** The sound an effect goes on, and the inputs that hear it. */

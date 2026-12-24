@@ -34,6 +34,8 @@ export interface CoreAudio {
     heldMs: number;
     /** Whether the card is given silence while the patch runs on. */
     muted: boolean;
+    /** How loud the patch is on the card, from 0 to 1 as a slider shows it. Absent from an engine that does not say. */
+    level?: number;
     /** Whether the engine plays the card itself, with nothing in between: such a card can run at a few turns of sound. */
     direct: boolean;
     /**
@@ -112,6 +114,7 @@ export function parseAudioLine(rest: string): CoreAudio | null {
         heldMs: number('held_ms'),
         // An engine from before muting has no such field, and always plays.
         muted: s.get('muted') === 'yes',
+        ...(s.has('level') ? { level: number('level') } : {}),
         direct: s.get('direct') === 'yes',
         sounding: s.has('sounding') ? s.get('sounding') === 'yes' : null,
         recording: number('recording'),
@@ -467,6 +470,9 @@ export function parseBlobRef(text: string): BlobRef | null {
 export function printBlobRef(ref: BlobRef): string {
     return ref.name ? `blob:${ref.hash}:${ref.name}` : `blob:${ref.hash}`;
 }
+
+/** What a sound is called on the screen: never by its address. */
+export const soundCalled = ({ hash, name }: BlobRef): string => name || `Sound ${hash.slice(0, 4)}`;
 
 /** A file name as a blob's name may hold it: letters, digits, `.`, `_` and `-`. */
 export function blobName(fileName: string): string {

@@ -112,6 +112,17 @@ describe('the way of a cable', () => {
         }
     });
 
+    it('is somewhere also where the cards of a row stand a hair apart, as they are measured while the canvas moves', () => {
+        // The height it goes back at is the first card's, a hair from the edge of the two it passes.
+        for (const hair of [0.000009, -0.000009, 0.009, -0.009]) {
+            const cards = { first: card(0, 40 + hair), to: card(330, 40), from: card(660, 40), last: card(990, 293) };
+            const cable = run(cards, 'from', 'to');
+            const way = ways(cards, cable).get(cable.key)!;
+            expect(way.every(({ x, y }) => Number.isFinite(x) && Number.isFinite(y)), `${hair}: ${JSON.stringify(way)}`).toBe(true);
+            expect(behind(cards, cable, way)).toEqual([]);
+        }
+    });
+
     it('is looked for again when one of its own cards grows, and minds no card in a hand', () => {
         const cards = { a: card(0, 0), b: card(0, 260) };
         const cable = run(cards, 'a', 'b');

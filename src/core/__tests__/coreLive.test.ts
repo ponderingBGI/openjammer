@@ -9,6 +9,7 @@ import {
     noteLine,
     parseAudioLine,
     parseBlobRef,
+    soundCalled,
     parseDeviceLine,
     parseRouteLine,
     routesOf,
@@ -100,6 +101,8 @@ describe('the live lines', () => {
         expect(parseBlobRef(`blob:${HASH}:kick.wav`)).toEqual({ hash: HASH, name: 'kick.wav' });
         expect(parseBlobRef(`blob:${HASH}`)).toEqual({ hash: HASH, name: '' });
         expect(parseBlobRef('blob:abc')).toBeNull();
+        expect(soundCalled({ hash: HASH, name: 'kick.wav' })).toBe('kick.wav');
+        expect(soundCalled({ hash: HASH, name: '' })).toBe(`Sound ${HASH.slice(0, 4)}`);
         expect(printBlobRef({ hash: HASH, name: 'kick.wav' })).toBe(`blob:${HASH}:kick.wav`);
         expect(parseConst(`blob:${HASH}:kick.wav`)).toEqual({ type: 'blob', hash: HASH, name: 'kick.wav' });
         expect(printConst({ type: 'blob', hash: HASH, name: '' })).toBe(`blob:${HASH}`);

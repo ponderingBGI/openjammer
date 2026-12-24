@@ -78,7 +78,7 @@ export function attachCoreLive(session: CoreSession): () => void {
         if (!alive || answer.gone) return;
         const line = answer.lines.find((l) => l.head === 'audio');
         const input = answer.lines.find((l) => l.head === 'input');
-        useCoreLive.setState({ audio: line ? parseAudioLine(line.rest) : null, input: input ? parseInputLine(input.rest) : null, routes: routesOf(answer.lines), audioKnown: true });
+        useCoreLive.setState({ audio: atAskedLevel(line ? parseAudioLine(line.rest) : null), input: input ? parseInputLine(input.rest) : null, routes: routesOf(answer.lines), audioKnown: true });
     };
     const hasPlugins = () => [...session.patch.nodes.values()].some((node) => session.kinds.get(node.kind)?.plugin);
     const readPlugins = async () => {
@@ -217,4 +217,50 @@ export async function holdCoreSound(session: CoreSession, muted: boolean): Promi
     if (said) useCoreLive.setState({ audio: said });
     else if (!answer.ok) useCoreLive.setState({ audio });
     return answer;
+}
+
+/** The level that is on its way to the engine, and the engine's session. */
+let wanted: { level: number; session: CoreSession } | null = null;
+let sending: Promise<unknown> | null = null;
+
+/** What to wait for before the patch moves to another output, if anything: a level on its way was meant for this one. */
+export function coreLevelsSent(): Promise<unknown> | null {
+    return sending;
+}
+
+/** What the engine says, at the level that is on its way to it: a slider that is drawn does not jump back. */
+function atAskedLevel(audio: CoreAudio | null): CoreAudio | null {
+    return audio && wanted ? { ...audio, level: wanted.level } : audio;
+}
+
+/**
+ * Play the patch this loud on its card, from 0 to 1. Shown at once; of a
+ * slider that is drawn, only the last place waits for the engine. Resolves to
+ * the engine's answer, or `null` when an earlier call asks for it.
+ */
+export async function setCoreLevel(session: CoreSession, level: number): Promise<CoreAnswer | null> {
+    const asking = wanted !== null;
+    wanted = { level, session };
+    useCoreLive.setState({ audio: atAskedLevel(useCoreLive.getState().audio) });
+    if (asking) return null;
+    const sent = sendLevels();
+    sending = sent.catch(() => undefined);
+    return sent;
+}
+
+async function sendLevels(): Promise<CoreAnswer | null> {
+    try {
+        while (wanted) {
+            const now: { level: number; session: CoreSession } = wanted;
+            const { audio, answer } = await now.session.level(now.level);
+            if (wanted !== now) continue;
+            wanted = null;
+            if (audio) useCoreLive.setState({ audio });
+            return answer;
+        }
+        return null;
+    } finally {
+        wanted = null;
+        sending = null;
+    }
 }

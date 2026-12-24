@@ -67,5 +67,7 @@ export function placesOnCanvas(at?: Position, level: string | null = null): Edit
     });
     // What they see is of the level they are at.
     const view = level === useCanvasNavigationStore.getState().currentViewNodeId ? canvasInSight() : undefined;
-    return { at, placeOf: (id) => nodes.get(prefix + id)?.position, sizeOf: (id) => sizes.get(prefix + id), view, kept: [...pebbleCorner(view), ...panels] };
+    const zoom = useCanvasStore.getState().zoom || 1;
+    const lifeSize = view && { width: (view.right - view.left) * zoom, height: (view.bottom - view.top) * zoom };
+    return { at, lifeSize, placeOf: (id) => nodes.get(prefix + id)?.position, sizeOf: (id) => sizes.get(prefix + id), view, kept: [...pebbleCorner(view), ...panels] };
 }

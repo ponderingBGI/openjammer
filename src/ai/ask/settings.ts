@@ -4,6 +4,7 @@ import { getSavedThemeId } from '@openjammer/oj-tokens';
 import { changeTheme } from '../../components/Settings/changeTheme';
 import { changeAudio, listDevices, useCoreAudioSettings } from '../../core/coreAudioSettings';
 import type { CoreGraphBinding } from '../../core/coreGraph';
+import { useCoreLive } from '../../core/coreLiveStore';
 import { useAudioStore } from '../../store/audioStore';
 import type { Found } from './runTool';
 
@@ -11,6 +12,8 @@ import type { Found } from './runTool';
 export interface AskSettingsPatch {
     /** The output to play on, by a name from `outputs` (`default`, `null`). */
     outputDevice?: string;
+    /** How loud the patch is on that output, from 0 to 1. */
+    outputLevel?: number;
     /** `off` only: opening a sound input is the person's own choice. */
     inputDevice?: string;
     /** How far the engine runs ahead of the card, in ms (3 to 2000). */
@@ -28,6 +31,7 @@ async function settingsData(binding: CoreGraphBinding) {
     const devices = useCoreAudioSettings.getState();
     return {
         outputDevice: audio?.device ?? null,
+        outputLevel: audio?.level ?? null,
         sampleRate: audio?.rate ?? null,
         latencyMs: audio?.askedMs ?? audio?.latencyMs ?? null,
         muted: audio?.muted ?? null,
@@ -61,6 +65,17 @@ export async function changeSettings(binding: CoreGraphBinding, patch: AskSettin
         else refused.push(`${key}: ${useCoreAudioSettings.getState().refused ?? 'the engine refused it'}`);
     };
     if (device !== undefined && device !== audio?.device) await move('device', device, 'outputDevice');
+    const level = patch.outputLevel;
+    if (level !== undefined && refused.length > 0) {
+        // Meant for that output: the one that plays on may be far louder at it.
+        refused.push('outputLevel: the output did not change');
+    } else if (level !== undefined) {
+        const answer = level >= 0 && level <= 1 ? await session.level(level) : null;
+        if (answer?.audio) {
+            useCoreLive.setState({ audio: answer.audio });
+            applied.push('outputLevel');
+        } else refused.push(`outputLevel: ${answer?.answer.reasons.join(' ') || 'a number from 0 to 1'}`);
+    }
     if (input !== undefined) {
         if (input === 'off') await move('input', 'off', 'inputDevice');
         else refused.push('inputDevice: opening a sound input is the person\'s own choice (Settings, Audio); the agent may only turn it off');

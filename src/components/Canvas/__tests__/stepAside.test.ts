@@ -91,7 +91,7 @@ describe('a song that opens with one card on the edge of another', () => {
             return root;
         });
         useGraphStore.setState({ nodes: new Map(Object.entries(laid).map(([id, x]) => [id, { id, type: 'effect', position: { x, y: 0 }, data: {}, ports: [] } as unknown as GraphNode])) });
-        stop = stepAside(() => {});
+        stop = stepAside(() => {}, () => {});
         // The first frame reads the cards, and none has come yet that moves them.
         frames.shift()!(0);
         expect(asideOf('next')).toEqual({ x: 80, y: 0 });

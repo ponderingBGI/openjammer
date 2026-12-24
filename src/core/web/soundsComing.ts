@@ -30,3 +30,18 @@ export function soundComing({ coming, ofKind }: SoundsComing, kind: string, own:
     const waits = [...(ofKind[kind] ?? []), ...own].map((hash) => coming[hash]);
     return waits.includes('failed') ? 'failed' : waits.includes('loading') ? 'loading' : null;
 }
+
+/** Do something once the sounds of a kind are here, at once where they are, and not at all when they cannot be fetched. Returns what calls it off. */
+export function onceHere(kind: string, then: () => void): () => void {
+    if (!soundComing(useSoundsComing.getState(), kind)) {
+        then();
+        return () => {};
+    }
+    const off = useSoundsComing.subscribe((state) => {
+        const now = soundComing(state, kind);
+        if (now === 'loading') return;
+        off();
+        if (!now) then();
+    });
+    return off;
+}

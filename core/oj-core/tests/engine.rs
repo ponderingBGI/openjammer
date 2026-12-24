@@ -1469,6 +1469,30 @@ fn an_effect_that_sounded_is_known_to_have_been_on_when_it_gets_a_switch() {
 }
 
 #[test]
+fn a_source_with_headphones_beside_it_is_switched_for_the_room_alone() {
+    let kinds: Kinds = [
+        "kind deck\nout ears stream audio\nout audio stream",
+        "kind two\nout audio stream\nout other stream audio",
+        "kind hear\nin audio stream",
+        "kind audio.switch\nin audio stream\nin on value default=1 min=0 max=1\nin was value default=-1 min=-1 max=1\nout audio stream\nout past stream",
+        "kind audio.mix\nin a stream\nin b stream\nout audio stream",
+    ]
+    .iter()
+    .map(|text| parse_kind(text).unwrap())
+    .map(|kind| (kind.id.clone(), kind))
+    .collect();
+    assert!(kinds["deck"].switched && !kinds["two"].switched);
+    let patch = "node d deck on=0\nnode room hear\nnode phones hear\nwire d.audio -> room.audio\nwire d.ears -> phones.audio";
+    let program = compile(&Patch::parse(patch).unwrap(), &kinds).unwrap();
+    let from = |node: &str| {
+        let mut steps = program.steps.iter();
+        let step = steps.find(|s| program.nodes[s.node as usize] == node);
+        program.nodes[step.unwrap().from[0].unwrap() as usize].as_str()
+    };
+    assert_eq!((from("room"), from("phones")), ("d/~on", "d"));
+}
+
+#[test]
 fn a_whole_sound_is_heard_piece_by_piece_with_nothing_left_out() {
     // Counts the frames, so that every sample says which one it is.
     struct Count(f32);

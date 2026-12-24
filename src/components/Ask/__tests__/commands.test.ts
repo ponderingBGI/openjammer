@@ -478,6 +478,19 @@ describe('the commands that fit', () => {
         expect(getState().arrangement!.tracks.map(({ name }) => name)).toEqual(['Bass']);
     });
 
+    it('take a complaint as what helps against it', () => {
+        const { getState } = useArrangementStore;
+        getState().setArrangement({ ...structuredClone(SONG), tempoBpm: 120 });
+        registerAll([...songCommands(), ...trackCommands(getState().arrangement!.tracks)]);
+        const ctx = buildPaletteCtx();
+        const does = (words: string) => commandNamed(words, ctx)?.title;
+        for (const words of ['the drums are too loud', 'Drums too loud.', 'too much drums', 'the drums sound way too loud']) expect(does(words), words).toBe('Turn down Drums');
+        for (const words of ['the bass is too quiet', 'not enough bass', 'can you give me more bass', 'I need more bass']) expect(does(words), words).toBe('Turn up Bass');
+        expect(does("it's too slow")).toBe(does('faster'));
+        expect(does('this is a bit too fast')).toBe(does('slower'));
+        expect(does('too late')).toBeUndefined();
+    });
+
     it('do to the chosen clips or notes what their tools do', () => {
         registerAll(songCommands());
         useArrangementStore.getState().setArrangement(structuredClone(SONG));
@@ -726,6 +739,12 @@ describe('the parts of the app, by the names people have for them', () => {
         useCoreLibraryPanel.setState({ open: false });
         pick('library');
         expect(useCoreLibraryPanel.getState().open).toBe(true);
+    });
+
+    it('the help answers to the question', () => {
+        for (const words of ['help', 'What can I do?', 'how does this work']) expect([words, meant(words)]).toEqual([words, 'Help']);
+        // Typed as said aloud.
+        expect(fitting('What can I do?')).toEqual([['Help', true]]);
     });
 
     it('a keyboard is the card to play on, not the page of its shortcuts', () => {

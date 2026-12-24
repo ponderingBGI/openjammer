@@ -331,7 +331,9 @@ describe('a recorder', () => {
 describe('headphones', () => {
     it('hear the chosen card before its fader, and the room hears what it did', () => {
         const song = ['node song audio.player', 'node low audio.gain', 'node out audio.out', 'wire song.audio -> low.audio', 'wire low.audio -> out.audio'];
-        expect(add('audio.cue', song, 'song')).toEqual(['node cue audio.cue', 'wire song.audio -> cue.audio']);
+        expect(add('audio.cue', song, 'low')).toEqual(['node cue audio.cue', 'wire low.audio -> cue.audio']);
+        // A song by the output it has for them.
+        expect(add('audio.cue', song, 'song')).toEqual(['node cue audio.cue', 'wire song.ears -> cue.audio']);
         expect(add('audio.cue', song)).toBeNull();
         expect(add('audio.cue', song, 'out')).toBeNull();
     });
@@ -346,6 +348,10 @@ describe('a copy', () => {
         const all = patchAfter(after, heardToo({ ...model, patch: after }, new Set(), names));
         return [...all.wires].map(([to, from]) => `${from} -> ${to}`).filter((wire) => !patch.includes(`wire ${wire}`)).sort();
     };
+
+    it('of a song that somebody listened to is not in the headphones', () => {
+        expect(copied(['node song audio.player', 'node cue audio.cue', 'wire song.ears -> cue.audio'], 'song')).toEqual([]);
+    });
 
     it('of an instrument plays beside it, into the same place', () => {
         expect(copied(START, 'voice')).toEqual(['keys.notes -> voice2.notes', 'mix.audio -> out.audio', 'voice.audio -> mix.a', 'voice2.audio -> mix.b']);

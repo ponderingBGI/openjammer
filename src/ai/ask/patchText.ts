@@ -24,6 +24,7 @@ import { recordedOf } from '../../core/recorded';
 import { fromCards } from '../../core/cards';
 import { restSockets, sidePort } from '../../core/restSockets';
 import { isAsideOutput } from '../../core/shownOutputs';
+import { inBlocks } from '../../utils/blocks';
 import { BELOW, freePlace, JOINED, nextColumn, overlap, push, type CardBox, type CardSize } from '../../utils/spawnPlacement';
 import { colourOfHex } from '../../core/colourLight';
 import { formatNumber, parseOp, printOp, quoteText, splitRef, type CoreDoc, type CoreOp, type Kind, type KindPort } from '../../core/protocol';
@@ -151,6 +152,8 @@ export interface EditPlace {
     sizeOf?: (id: string) => { width: number; height: number } | undefined;
     /** The part of the canvas the person sees: new nodes land there when there is room. */
     view?: { left: number; top: number; right: number; bottom: number };
+    /** How much of it they would see at life size: what is tidied up fits in there, if it can. */
+    lifeSize?: CardSize;
     /** What else no node may lie under. */
     kept?: readonly CardBox[];
 }
@@ -472,8 +475,8 @@ function placeNew(model: CoreModel, after: CoreDoc, added: readonly string[], pl
 
 /**
  * A place for every node, the canvas tidied up: what is wired together stands
- * together, sound going from left to right, one such group under the other, and
- * what is wired to nothing in a row below. What stood higher stays higher.
+ * together, sound going from left to right, as large as the window can show all
+ * of it (`inBlocks`). What stood higher stays higher.
  */
 function placeAll(model: CoreModel, after: CoreDoc, place: EditPlace): Places {
     const placed = new Map<string, CardBox>();
@@ -486,22 +489,11 @@ function placeAll(model: CoreModel, after: CoreDoc, place: EditPlace): Places {
         return one.y === other.y ? (one.x === other.x ? 0 : one.x - other.x) : one.y - other.y;
     };
     const ids = [...after.nodes.keys()].filter((id) => !hidden.has(id)).sort(byHeight);
-    const joins = joinsSeen(after);
-    const groups = groupsOf(ids, joins).map((group) => group.sort(byHeight));
     const corner = ids.map(spotOf).filter(({ x }) => x !== Infinity);
     const left = corner.length ? Math.min(...corner.map(({ x }) => x)) : 40;
-    let y = corner.length ? Math.min(...corner.map((spot) => spot.y)) : 40;
-    const put = (id: string, box: CardBox) => (model.patch.nodes.has(id) ? pushed : placed).set(id, box);
-    for (const group of groups.filter(({ length }) => length > 1)) {
-        const { spots, size } = layOut(group, joins, new Map(group.map((id) => [id, sizeOf(id)])));
-        for (const [id, spot] of spots) put(id, { ...spot, x: left + spot.x, y: y + spot.y });
-        y += size.height + 2 * BELOW;
-    }
-    let x = left;
-    for (const id of groups.filter(({ length }) => length === 1).flat()) {
-        const size = sizeOf(id);
-        put(id, { x, y, ...size });
-        x += size.width + BELOW;
+    const top = corner.length ? Math.min(...corner.map(({ y }) => y)) : 40;
+    for (const [id, spot] of inBlocks(ids, joinsSeen(after), sizeOf, place.lifeSize ?? { width: 1500, height: 800 })) {
+        (model.patch.nodes.has(id) ? pushed : placed).set(id, { ...spot, x: left + spot.x, y: top + spot.y });
     }
     return { placed, pushed };
 }

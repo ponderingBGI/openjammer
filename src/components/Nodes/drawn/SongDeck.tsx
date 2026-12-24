@@ -19,7 +19,9 @@ import { useCoreRuntime } from '../../../core/coreRuntime';
 import { whenKept } from '../../../core/keptDrag';
 import { SOUND_ACCEPT, soundLetGo, type SampleLoad } from '../../../core/coreSamples';
 import { useSong } from '../../../core/coreSongs';
+import { inWebCore } from '../../../core/coreSwitch';
 import { transportRolling, useCoreTransport } from '../../../core/coreTransport';
+import { cue as cueCard, hasPhones } from '../../../core/cue';
 import { isKept, LENGTHS, lengthAt, rowOf } from '../../../core/decks';
 import { bringIn, pressSong } from '../../../core/decksRun';
 import { BLOB_DRAG_TYPE, CORE_DRIVEN_KEY } from '../../../core/nodeKeys';
@@ -108,6 +110,9 @@ export function SongDeck({ node }: { node: GraphNode }) {
     const rowIs = (port: string) => useCoreValue(place && `${place.decks}.${port}`) === String(place?.row); // eslint-disable-line react-hooks/rules-of-hooks -- always the same three
     const [front, coming, next] = [rowIs('front'), rowIs('coming'), rowIs('waiting')];
     const heard = !place || front || coming;
+    // The headphones are at the top of the patch, as this card must be then.
+    const phones = useGraphStore(({ nodes }) => !node.parentId && !inWebCore() && hasPhones(nodes));
+    const listens = Number(useCoreValue(phones ? `${node.id}.listening` : null) ?? 0) >= 0.5;
     const goes = Number(useCoreValue(`${node.id}.playing`) ?? 0) >= 0.5;
     const waiting = Number(useCoreValue(`${node.id}.waiting`) ?? 0) >= 0.5;
     const playing = goes && heard;
@@ -456,7 +461,7 @@ export function SongDeck({ node }: { node: GraphNode }) {
         goTo((xIn(event) / event.currentTarget.offsetWidth) * song.seconds);
     };
 
-    const problem = load?.stage === 'refused' ? load.reason : read && 'why' in read ? read.why : refused;
+    const problem = load?.stage === 'refused' ? load.reason : !missing && read && 'why' in read ? read.why : refused;
     const on = playing || waits || asked;
     const says = playing ? HINTS.songStop : on ? HINTS.songWaits : canBring ? HINTS.songBring : HINTS.songPlay;
     const own = bpm > 0 && Math.abs(now - bpm) >= 0.05;
@@ -513,6 +518,9 @@ export function SongDeck({ node }: { node: GraphNode }) {
                 {SCALE.map(([label, by, hint]) => <Hint key={label} {...hint}><button type="button" aria-label={`${node.id}: ${hint.hint}`} onClick={() => updateNodeData<NodeData>(node.id, { bpm: Number((bpm * by).toFixed(3)) })}>{label}</button></Hint>)}
             </span>}
             {own && <Hint {...HINTS.songTempo}><button type="button" className="song-deck__own" aria-label={`${node.id}: ${HINTS.songTempo.hint}`} disabled={!transport} onClick={(event) => { event.currentTarget.blur(); if (binding) void takeTempo(binding, bpm, { byHand: true }); }}><Tempo bpm={bpm} /></button></Hint>}
+            {phones && <Hint {...HINTS.songListen}><button type="button" className="song-deck__listen" aria-label={`${node.id}: ${HINTS.songListen.hint}`} aria-pressed={listens} disabled={!song} {...atOnce(() => { if (binding) void cueCard(binding, node); })}>
+                <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" focusable="false"><path d="M4 15v-3a8 8 0 0 1 16 0v3M4 14.5h2.5v6H5.5A1.5 1.5 0 0 1 4 19zM20 14.5h-2.5v6h1A1.5 1.5 0 0 0 20 19z" /></svg>
+            </button></Hint>}
             {now > 0 && <output className="song-deck__now" aria-label={`${node.id} tempo`}><Tempo bpm={now} /></output>}
         </div>}
         <div className="song-deck__wave">

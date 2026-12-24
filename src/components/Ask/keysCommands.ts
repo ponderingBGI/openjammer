@@ -92,6 +92,11 @@ function inHand(): string | undefined {
     if (chosen !== undefined && !more.length && isInstrument(model?.kinds.get(model.patch.nodes.get(chosen)?.kind ?? ''))) return chosen;
     return played.length === 1 ? played[0] : undefined;
 }
+/** The next sound of the card that is chosen, a plugin's effect too, else of the one in hand. */
+function soundMeant(by: 1 | -1) {
+    const [chosen, ...more] = useGraphStore.getState().selectedNodeIds;
+    return (more.length ? undefined : nextSound(chosen, by)) ?? nextSound(inHand(), by);
+}
 const OCTAVE = 12;
 /** Moves what `id` plays by so many semitones, where it can. */
 const moved = (id: string | undefined, by: number): (() => void) | undefined => {
@@ -116,8 +121,8 @@ export function keysCommands(): Action[] {
         command('layer', 'Layer two sounds', () => layer(pair('instrument.strings')), { aka: ['layer', 'layer sounds', 'both', 'play both', 'two sounds at once', 'stack sounds'], enabled: () => canShare() && !(underNow() > 1) }),
         command('split', 'Split keyboard', () => split(byHand(pair('instrument.bass'))), { aka: ['split', 'split keys', 'split the keys', 'split the keyboard', 'keyboard split', 'left hand', 'two hands'], enabled: canShare }),
         command('one', 'One sound on all keys', () => layer(playedNow().slice(-1)), { aka: ['unsplit', 'no split', 'stop split', 'remove split', 'unlayer', 'stop layering', 'one sound'], enabled: () => underNow() > 1 }),
-        command('sound.next', 'Next sound', () => void goToSound(nextSound(inHand(), 1)), { aka: ['next instrument', 'another sound', 'different sound', 'change sound', 'change the sound', 'change instrument', 'try another sound'], enabled: () => nextSound(inHand(), 1) !== undefined }),
-        command('sound.previous', 'Previous sound', () => void goToSound(nextSound(inHand(), -1)), { aka: ['previous instrument', 'last sound', 'sound before'], enabled: () => nextSound(inHand(), -1) !== undefined }),
+        command('sound.next', 'Next sound', () => void goToSound(soundMeant(1)), { aka: ['next instrument', 'another sound', 'different sound', 'change sound', 'change the sound', 'change instrument', 'try another sound', 'next preset', 'next patch', 'another preset'], enabled: () => soundMeant(1) !== undefined }),
+        command('sound.previous', 'Previous sound', () => void goToSound(soundMeant(-1)), { aka: ['previous instrument', 'last sound', 'sound before', 'previous preset', 'previous patch', 'last preset'], enabled: () => soundMeant(-1) !== undefined }),
         // Where there is a tune already, that is what goes up or down (`songCommands.ts`).
         command('octave.up', 'Octave up', () => moved(inHand(), OCTAVE)?.(), { aka: ['up an octave', 'an octave up'], enabled: () => !hasTunes() && moved(inHand(), OCTAVE) !== undefined }),
         command('octave.down', 'Octave down', () => moved(inHand(), -OCTAVE)?.(), { aka: ['down an octave', 'an octave down'], enabled: () => !hasTunes() && moved(inHand(), -OCTAVE) !== undefined }),
@@ -144,7 +149,7 @@ export function keysSaid(words: string, adding: Adding): Action | undefined {
     const say = (id: string, title: string, run: () => void) => command(id, title, run, { aka: [said] });
     const changed = cardCalled(OTHER.exec(said)?.[1] ?? '');
     const to = nextSound(changed?.id, 1, true);
-    if (changed && to) return say('sound.other', `Replace ${nodeName(changed)} with ${to.choice.name}`, () => void goToSound(to));
+    if (changed && to) return say('sound.other', `Replace ${nodeName(changed)} with ${to.name}`, () => void goToSound(to));
 
     const model = level();
     if (!model || playerOf(model) === undefined) return undefined;

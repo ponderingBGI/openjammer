@@ -8,7 +8,8 @@
 //! goes, whether one is there already, and that it loads before it is put
 //! there. A plugin is a program, so no "always" of the page's answers for the
 //! person here: every new one is asked about, by the name it will have, and
-//! those dropped together in one question.
+//! those dropped together in one question. What was installed so is taken out
+//! the same way: after a yes, and by `oj plugins remove` ([`remove`]).
 
 use super::allow::{show, Ask, Dialog, Heard, Oj};
 use std::ffi::OsStr;
@@ -185,13 +186,17 @@ const NAMED: usize = 12;
 /// What a person has to know of every plugin, after "A plugin".
 pub(super) const TRUST: &str = "is a program and can do what you can on this computer. Install it only when you trust who made it.";
 
+/// Their names, the first few of many.
+fn all<S: std::borrow::Borrow<str>>(names: &[S]) -> String {
+    match names.len().saturating_sub(NAMED) {
+        0 => names.join(", "),
+        more => format!("{} and {more} more", names[..NAMED].join(", ")),
+    }
+}
+
 /// The dialog's words: one question for all of them, by name. `replaced` are
 /// those another version of is there.
 fn dialog(names: &[&str], replaced: &[&str]) -> Dialog {
-    let all = |names: &[&str]| match names.len().saturating_sub(NAMED) {
-        0 => names.join(", "),
-        more => format!("{} and {more} more", names[..NAMED].join(", ")),
-    };
     let (title, mut lines) = match names {
         [name] => (
             format!("Install {name}?"),
@@ -213,14 +218,128 @@ fn dialog(names: &[&str], replaced: &[&str]) -> Dialog {
     Dialog { title, lines }
 }
 
-/// Ask `oj` about a plugin (`--show`), or have it put it in place.
-pub(super) fn tell(oj: &Oj<'_>, plugin: &Path, option: Option<&str>) -> Result<Told, String> {
+/// What a plugin came in: its name, and a folder that came with it.
+#[derive(Clone, Copy)]
+pub(super) struct Came<'a> {
+    pub(super) named: &'a str,
+    pub(super) with: Option<&'a Path>,
+}
+
+/// Ask `oj` about a plugin (`--show`), or have it put it in place, and note
+/// what it came in.
+pub(super) fn tell(
+    oj: &Oj<'_>,
+    plugin: &Path,
+    option: Option<&str>,
+    came: Option<Came<'_>>,
+) -> Result<Told, String> {
     let words = ["plugins", "install"].map(OsStr::new);
     let options = option.into_iter().chain(["--json"]).map(OsStr::new);
-    oj.tell(
-        words.into_iter().chain([plugin.as_os_str()]).chain(options),
-        None,
-    )
+    let named = came.map(|came| [OsStr::new("--in"), OsStr::new(came.named)]);
+    let with = came.and_then(|came| came.with);
+    let with = with.map(|folder| [OsStr::new("--with"), folder.as_os_str()]);
+    let words = words.into_iter().chain([plugin.as_os_str()]).chain(options);
+    oj.tell(words.chain(named.into_iter().chain(with).flatten()), None)
+}
+
+/// A plugin that this app installed: its file, the kinds it makes, and the
+/// name of what it came in, empty for one by itself.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
+pub struct Ours {
+    pub file: String,
+    pub kinds: Vec<String>,
+    #[serde(rename = "in")]
+    pub came_in: String,
+}
+
+/// The plugins this app installed.
+pub fn ours(oj: &Oj<'_>) -> Result<Vec<Ours>, String> {
+    let words = ["plugins", "installed", "--json"];
+    oj.tell(words.map(OsStr::new), None)
+}
+
+/// The songs among `patches` with a node of one of these kinds, by name: in
+/// the patch, or in a group, whose patch lies in `kinds/` beside it.
+fn songs_with(patches: &[PathBuf], kinds: &[&str]) -> Vec<String> {
+    let has = |patch: &Path| {
+        let text = std::fs::read_to_string(patch).unwrap_or_default();
+        text.lines().any(|line| {
+            let mut words = line.split_whitespace();
+            words.next() == Some("node") && words.nth(1).is_some_and(|kind| kinds.contains(&kind))
+        })
+    };
+    let in_a_group = |patch: &Path| {
+        let groups = patch
+            .parent()
+            .map(|dir| std::fs::read_dir(dir.join("kinds")));
+        let groups = groups.into_iter().flatten().flatten().flatten();
+        groups
+            .into_iter()
+            .any(|group| has(&group.path().join("patch.oj")))
+    };
+    let songs = patches
+        .iter()
+        .filter(|patch| has(patch) || in_a_group(patch));
+    let name = |song: &PathBuf| {
+        let name = song.file_stem().unwrap_or_default().to_string_lossy();
+        name.replace(char::is_control, " ")
+    };
+    songs.map(name).collect()
+}
+
+/// Take out a plugin this app installed, and those it came with, after a yes
+/// in the system's dialog: their files are deleted, and the sounds that came
+/// with them. The dialog names those of `patches`, the person's songs, that
+/// play one. Whether they are out.
+pub fn remove(
+    oj: &Oj<'_>,
+    file: &str,
+    patches: &[PathBuf],
+    ask: &dyn Ask,
+    quickest: Duration,
+) -> Result<bool, String> {
+    let ours = ours(oj)?;
+    let one = ours.iter().find(|one| one.file == file);
+    let one = one.ok_or("it was not installed from here, so it stays")?;
+    let together = |other: &&Ours| {
+        other.file == file || (!one.came_in.is_empty() && other.came_in == one.came_in)
+    };
+    let these: Vec<&Ours> = ours.iter().filter(together).collect();
+    let stem = |one: &Ours| {
+        let stem = Path::new(&one.file).file_stem().unwrap_or_default();
+        stem.to_string_lossy().to_string()
+    };
+    let mut lines =
+        vec!["This deletes it from this computer, with the sounds that came with it.".to_string()];
+    let kinds = these.iter().flat_map(|one| &one.kinds);
+    let songs = songs_with(patches, &kinds.map(String::as_str).collect::<Vec<_>>());
+    if !songs.is_empty() {
+        lines.push(format!("It plays in {}.", all(&songs)));
+        lines.push("Its settings stay there, for when you get it again.".to_string());
+    }
+    let names: Vec<String> = these.iter().map(|one| stem(one)).collect();
+    if !one.came_in.is_empty() && names != [one.came_in.clone()] {
+        lines.insert(0, format!("{}.", all(&names)));
+    }
+    let name = match one.came_in.is_empty() {
+        true => stem(one),
+        false => one.came_in.clone(),
+    };
+    let words = Dialog {
+        title: format!("Take out {name}?"),
+        lines,
+    };
+    match show(&words, ask, quickest, "another question is open")? {
+        Heard::Yes => {}
+        Heard::Quick | Heard::No => return Ok(false),
+    }
+    // One that has to stay keeps none of the others here.
+    let out = these.into_iter().map(|one| {
+        let words = ["plugins", "remove", &one.file, "--json"];
+        oj.tell::<String>(words.map(OsStr::new), None)
+    });
+    let refused = out.collect::<Vec<_>>().into_iter().find_map(Result::err);
+    refused.map_or(Ok(true), Err)
 }
 
 /// Install what the page sent, after one yes for all of it. The same plugin
@@ -240,9 +359,9 @@ pub fn install(
             let made = Folder::new()
                 .and_then(|folder| Ok((folder.write(way.name, &way.parts)?, folder)))
                 .map_err(|e| format!("it could not be written: {e}"));
-            match made
-                .and_then(|made| tell(oj, &made.0, Some("--show")).map(|told| (made, told.there)))
-            {
+            match made.and_then(|made| {
+                tell(oj, &made.0, Some("--show"), None).map(|told| (made, told.there))
+            }) {
                 Ok((made, there)) => Some((way.name, made, there)),
                 Err(e) => {
                     why.get_or_insert((way.name.to_string(), e));
@@ -268,7 +387,7 @@ pub fn install(
         }
     }
     for (name, (plugin, _folder), _) in &ready {
-        match tell(oj, plugin, Some("--replace")) {
+        match tell(oj, plugin, Some("--replace"), None) {
             Ok(told) => done.put(told),
             Err(why) => done.refused.push((name.to_string(), why)),
         }
@@ -431,6 +550,71 @@ echo "{{\"to\":\"/own/$name\",\"there\":\"$is\",\"kinds\":[\"clap.$name\"]}}"
                 assert_eq!(words.contains("the version you have"), there == "other");
             }
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_songs_that_play_a_plugin_are_named_also_where_it_is_in_a_group() {
+        let folder = Folder::new().unwrap();
+        let song = |name: &str, patch: &str, group: &str| {
+            let dir = folder.0.join(name);
+            std::fs::create_dir_all(dir.join("kinds/group.1")).unwrap();
+            std::fs::write(dir.join("kinds/group.1/patch.oj"), group).unwrap();
+            let file = dir.join(format!("{name}.oj"));
+            std::fs::write(&file, patch).unwrap();
+            file
+        };
+        let songs = [
+            song("Night", "node p clap.a\n", ""),
+            song("Dawn", "node g group.1\n", "node p  clap.a\n"),
+            song("Other", "# node p clap.a\nnode p clap.ab\n", ""),
+            folder.0.join("Gone/Gone.oj"),
+        ];
+        assert_eq!(songs_with(&songs, &["clap.a", "clap.b"]), ["Night", "Dawn"]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn what_the_app_installed_is_taken_out_with_what_it_came_with_after_a_yes() {
+        use std::os::unix::fs::PermissionsExt;
+        let _turn = TURN.lock().unwrap_or_else(|p| p.into_inner());
+        let folder = Folder::new().unwrap();
+        let (program, log) = (folder.0.join("oj"), folder.0.join("log"));
+        let script = format!(
+            r#"#!/bin/sh
+[ $2 = installed ] && {{ cat '{}'; exit; }}
+echo "$2 $3" >> '{}'
+echo '"out"'
+"#,
+            folder.0.join("list").display(),
+            log.display()
+        );
+        let one = |name: &str, came_in: &str| {
+            format!(r#"{{"file":"/own/{name}.clap","kinds":["clap.a"],"in":"{came_in}"}}"#)
+        };
+        let list = [one("One", ""), one("Two", "Pack"), one("Three", "Pack")].join(",");
+        std::fs::write(folder.0.join("list"), format!("[{list}]")).unwrap();
+        std::fs::write(&program, script).unwrap();
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let oj = Oj {
+            program: &program,
+            env: &[],
+        };
+        let took = |file: &str, yes: bool| -> (Result<bool, String>, Vec<String>) {
+            let answer = Answer::new(yes);
+            let out = remove(&oj, file, &[], &answer, Duration::ZERO);
+            let shown = answer.seen.lock().unwrap();
+            (out, shown.iter().map(|words| words.title.clone()).collect())
+        };
+        let ask = |name: &str| vec![format!("Take out {name}?")];
+        assert!(matches!(took("/own/Other.clap", true), (Err(_), shown) if shown.is_empty()));
+        assert_eq!(took("/own/One.clap", false), (Ok(false), ask("One")));
+        assert!(!log.exists());
+        assert_eq!(took("/own/One.clap", true), (Ok(true), ask("One")));
+        assert_eq!(took("/own/Three.clap", true), (Ok(true), ask("Pack")));
+        let told = std::fs::read_to_string(&log).unwrap();
+        let out = ["One", "Two", "Three"].map(|name| format!("remove /own/{name}.clap\n"));
+        assert_eq!(told, out.concat());
     }
 
     #[cfg(unix)]

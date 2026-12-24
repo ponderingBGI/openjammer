@@ -16,7 +16,7 @@ use std::time::Duration;
 
 use super::allow::{show, Ask, Dialog, Heard, Oj};
 use super::download::{client, fetch, stopped, Hosts, Stop};
-use super::plugin::{self, Folder, Installed, TRUST};
+use super::plugin::{self, Came, Folder, Installed, TRUST};
 
 /// The event a download's progress is told with: `{"id","done"}`, `done` the
 /// share of it from 0 to 1.
@@ -298,7 +298,7 @@ fn plugins_in(folder: &Path) -> Vec<Vec<PathBuf>> {
 
 /// Install the plugins of an unpacked folder: of each the first format that
 /// can run here. One that another version of is there stays as it is.
-fn install(oj: &Oj<'_>, folder: &Path) -> Result<Installed, String> {
+fn install(oj: &Oj<'_>, folder: &Path, came: Came<'_>) -> Result<Installed, String> {
     let mut done = Installed::default();
     for ways in plugins_in(folder) {
         let mut why = None;
@@ -310,10 +310,10 @@ fn install(oj: &Oj<'_>, folder: &Path) -> Result<Installed, String> {
                 .to_string();
             let put = plugin::mark(&path)
                 .map_err(|e| e.to_string())
-                .and_then(|()| plugin::tell(oj, &path, Some("--show")))
+                .and_then(|()| plugin::tell(oj, &path, Some("--show"), None))
                 .and_then(|told| match told.there.as_str() {
                     "other" => Err("another version of it is there already".to_string()),
-                    _ => plugin::tell(oj, &path, None),
+                    _ => plugin::tell(oj, &path, None, Some(came)),
                 });
             match put {
                 Ok(told) => {
@@ -403,12 +403,19 @@ fn get_from(
     fetches.now().insert(listed.id.clone(), stop.clone());
     let done = fetched(archive, hosts, &stop, progress).and_then(|folder| {
         stopped(&stop)?;
-        if let Some(share) = &archive.share {
+        let share = archive.share.as_ref().map(|share| shares.join(share));
+        // One that was there before is the person's, and stays when the plugin goes.
+        let with = share.clone().filter(|folder| !folder.exists());
+        if let (Some(share), Some(to)) = (&archive.share, &share) {
             // Before the plugin: it looks for them once, when it is opened.
-            bring(&folder.0.join("usr/share").join(share), &shares.join(share))
+            bring(&folder.0.join("usr/share").join(share), to)
                 .map_err(|e| format!("its sounds could not be put in place: {e}"))?;
         }
-        install(oj, &folder.0)
+        let came = Came {
+            named: &listed.name,
+            with: with.as_deref(),
+        };
+        install(oj, &folder.0, came)
     });
     fetches.now().remove(&listed.id);
     done

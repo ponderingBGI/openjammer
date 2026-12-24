@@ -71,6 +71,7 @@
 
 mod next;
 
+use crate::card_level::{Levels, Place};
 use crate::card_watch::{Left, Losses, Watch};
 use crate::cost::Costs;
 use crate::group::{layout_after, same_nodes, same_ports, InputAt};
@@ -1252,10 +1253,14 @@ struct Service {
     gave_way: Vec<String>,
     /// How often the card went away while the patch played on it.
     losses: Losses,
+    /// How loud the patch is on each card.
+    levels: Levels,
     /// The card that was away when somebody chose another device.
     left: Option<Left>,
     /// Which of the computer's own jobs ran when the sound had a gap.
     timers: crate::timers::Timers,
+    /// What the engine was asked last.
+    request: crate::late::Request,
     /// Whether the sound itself says that its card is away.
     card_away: bool,
     /// Hears of a card that goes away behind PipeWire.
@@ -1573,6 +1578,12 @@ fn open_sound(
     }
 }
 
+/// What a patch plays on, as far as how loud it is goes.
+fn place_of(sound: &Sound) -> Place {
+    let device = sound.settings().device.as_deref();
+    Place::new(device, &sound.name(), sound.is_direct())
+}
+
 /// Open a sound input for a patch that plays on `sound`: the other side of
 /// that same card, when it is played directly and is the one wanted, or any
 /// device of its own. A card has one input for all: one opened before must
@@ -1653,6 +1664,13 @@ fn serve_one(
         }
         None => None,
     };
+    // One made ready in the wings has the card, and its level, from the
+    // patch before; its nodes on cards of their own are never at full first.
+    let mut levels = Levels::read();
+    if let Some(sound) = &mut sound {
+        let asked = chosen.as_ref().and_then(|chosen| chosen.device.as_deref());
+        sound.begin_at(levels.starts(place_of(sound), asked));
+    }
     let sample_rate = sound
         .as_ref()
         .map_or(options.sample_rate, |s| s.format().rate);
@@ -1896,8 +1914,10 @@ fn serve_one(
         back,
         gave_way,
         losses: Losses::default(),
+        levels,
         left: None,
         timers: Default::default(),
+        request: Default::default(),
         card_away: false,
         watch,
         nowhere,
@@ -2075,6 +2095,7 @@ fn serve_one(
     service.keep_states();
     // The side devices fade out and stop, each on its own thread.
     service.stage.sides.end();
+    service.levels.end();
     // The routes asked for are written down before the engine ends.
     if let Some((writes, thread)) = service.routes_writes.take() {
         drop(writes);
@@ -4956,14 +4977,29 @@ impl Service {
             }
             let (said, sides) = self.stage.sides.news();
             news.extend(said);
-            let losses = self.follow_losses();
-            let gap = self.stage.sound.as_ref().and_then(Sound::take_dropped);
-            if let Some(at) = gap {
-                self.timers.gap(at);
+            let losses = self.follow_losses() | self.follow_level();
+            let gap = self.stage.sound.as_mut().and_then(|sound| {
+                let gap = sound.take_gap()?;
+                sound.gaps.gap(gap, &self.request);
+                Some(gap)
+            });
+            if let Some(gap) = gap {
+                self.timers.gap(gap.at);
                 // Asking starts a thread, and the sound does not wait for that.
                 self.stage.leave();
             }
+            if (self.stage.sound.as_ref()).is_some_and(|sound| sound.gaps.is_due()) {
+                self.write_gap();
+            }
             let job = self.timers.news();
+            if job {
+                let ran = self.timers.describe();
+                let sound = self.stage.sound.as_mut();
+                if !ran.is_empty() && sound.is_some_and(|sound| sound.gaps.takes_job()) {
+                    self.stage.leave();
+                    eprintln!("note: at the last gap ran{ran}");
+                }
+            }
             let back = self.left.as_mut().is_some_and(Left::take_changed);
             if output || input || sides || losses || job || back {
                 news.push("audio changed".to_string());
@@ -5031,7 +5067,30 @@ impl Service {
             }
             self.stage.leave();
             first::now_at("");
+            self.request.end();
         }
+    }
+
+    /// Say what the engine is at, for whoever asks what held up the sound.
+    fn now_at(&mut self, what: &str) {
+        first::now_at(what);
+        self.request.begin(what);
+    }
+
+    /// Write down that the card ran dry, and what the engine was at then.
+    fn write_gap(&mut self) {
+        let Some(sound) = &mut self.stage.sound else {
+            return;
+        };
+        let ([_, underruns, silent, _], rate) = (sound.counts(), sound.format().rate);
+        let Some(line) = sound.gaps.line([underruns, silent], rate) else {
+            return;
+        };
+        let late = self.stage.player.sandbox.plugins.late();
+        let audio = self.audio_line();
+        // The sound does not wait for the disk.
+        self.stage.leave();
+        eprintln!("note: {line} late_plugins={late:?}; {audio}");
     }
 
     /// Keep what the takes started by hand hold so far on the disk.
@@ -6310,10 +6369,10 @@ impl Service {
 
     fn hear(&mut self, said: Said) {
         match &said {
-            Said::File => first::now_at("the patch file, which changed"),
-            Said::Kinds(..) | Said::Found(..) => first::now_at("kinds that changed"),
-            Said::Scanned(..) => first::now_at("plugins that were found"),
-            Said::Go(..) => first::now_at("the next song"),
+            Said::File => self.now_at("the patch file, which changed"),
+            Said::Kinds(..) | Said::Found(..) => self.now_at("kinds that changed"),
+            Said::Scanned(..) => self.now_at("plugins that were found"),
+            Said::Go(..) => self.now_at("the next song"),
             _ => {}
         }
         match said {
@@ -7815,6 +7874,7 @@ impl Service {
             true => crate::sound::open_tried,
             false => crate::sound::open,
         };
+        let level = sound.volume();
         // A card played directly holds a turn more or less, and plays on.
         let playing = self.stage.sound.as_mut();
         if what == "latency" && playing.is_some_and(|sound| sound.hold(settings.latency_ms)) {
@@ -7888,6 +7948,9 @@ impl Service {
         // as they were, a capture it keeps too. The old card plays on.
         let halted = sound.halt();
         let mut old = sound.replace(sink, settings);
+        let place = place_of(sound);
+        let level = self.levels.on_moving(&place, level);
+        sound.begin_at(level);
         let before = sound.counts();
         if let Err(why) = sound.start() {
             if let Some(mut opened) = new_input {
@@ -7930,6 +7993,10 @@ impl Service {
         // Only now is the old card done with: its capture is written. The new
         // one plays meanwhile.
         self.stage.leave();
+        self.levels.moved(place, level);
+        if self.watch.is_none() && !steady {
+            self.watch = Some(Watch::start());
+        }
         let let_go = halted.and_then(|()| old.sink.stop());
         self.say_capture(let_go);
         self.tell_all("audio changed");
@@ -8010,6 +8077,53 @@ impl Service {
             None => self.losses.back(),
         }
         true
+    }
+
+    /// Follow how loud the patch is heard, with the system's volume where
+    /// that comes on top. True when it is to play at another level.
+    fn follow_level(&mut self) -> bool {
+        let levels = &mut self.levels;
+        if self.stage.sides.in_use() {
+            let gain = |device: &str| crate::card_level::linear(levels.of_card(device));
+            self.stage.sides.turn(gain);
+        }
+        let Some(sound) = &mut self.stage.sound else {
+            return false;
+        };
+        if sound.standing_in() {
+            // It was as loud as it was before it went.
+            return false;
+        }
+        let system = self.watch.as_ref().and_then(Watch::volume);
+        let level = levels.follow(sound.volume(), system, sound.sounding());
+        if let Some(level) = level {
+            sound.set_volume(level);
+        }
+        level.is_some()
+    }
+
+    /// Play this loud on this card from now on, for `audio level`.
+    fn set_level(&mut self, asked: &str) -> Result<Vec<String>, Vec<String>> {
+        let level = (asked.parse().ok())
+            .filter(|level: &f32| (0.0..=1.0).contains(level))
+            .ok_or_else(|| {
+                vec![format!(
+                    "audio level takes a number from 0 to 1, not '{asked}'"
+                )]
+            })?;
+        let Some(sound) = &mut self.stage.sound else {
+            return Err(vec![
+                "nothing is played: serve the patch with --play or --device".to_string(),
+            ]);
+        };
+        let was = sound.volume();
+        sound.set_volume(level);
+        self.stage.leave();
+        self.levels.chosen(was, level);
+        if was != level {
+            self.tell_all("audio changed");
+        }
+        Ok(self.audio_lines())
     }
 
     /// The card chosen by its name that is away now, or was at the start.
@@ -8219,6 +8333,7 @@ impl Service {
         let name = old.sink.name().to_string();
         // The card that did not start is let go; its settings are not kept.
         let mut failed = sound.replace(old.sink, old.settings);
+        sound.begin_at(old.volume);
         let _ = failed.sink.stop();
         let before = sound.counts();
         match halted.and_then(|()| sound.start()) {
@@ -8234,13 +8349,14 @@ impl Service {
     }
 
     fn line(&mut self, client: u64, line: &str, at: Instant) {
+        let greeted = self.clients.get(&client).map(|found| found.greeted);
+        let words: Vec<&str> = line.split_whitespace().collect();
+        if greeted == Some(true) {
+            self.now_at(&words[..words.len().min(2)].join(" "));
+        }
         let Some(found) = self.clients.get_mut(&client) else {
             return;
         };
-        let words: Vec<&str> = line.split_whitespace().collect();
-        if found.greeted {
-            first::now_at(&words[..words.len().min(2)].join(" "));
-        }
         if !found.greeted {
             let greeting = matches!(words.as_slice(), ["hello", "oj", version, rest @ ..]
                 if version.parse() == Ok(VERSION) && rest.join(" ") == found.word);
@@ -8497,6 +8613,7 @@ impl Service {
                     None => return,
                 }
             }
+            ["audio", "level", level] => self.set_level(level),
             ["audio", word @ ("mute" | "unmute")] => {
                 let muted = *word == "mute";
                 match self.stage.sound.as_mut().map(|sound| sound.mute(muted)) {

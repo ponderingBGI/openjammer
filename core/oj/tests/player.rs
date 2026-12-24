@@ -223,7 +223,9 @@ fn a_served_song_is_read_beside_the_engine_and_drawn() {
     let file = include_bytes!("../../oj-sound/tests/files/tone.flac");
     let other = oj::hash::hex(&oj::hash::of(file));
     std::fs::write(scratch.0.join("p.oj.blobs").join(&other), file).unwrap();
-    let (lines, ok) = client.ask(&format!("wave {other}"));
+    let (mut lines, ok) = client.ask(&format!("wave {other}"));
+    // That the first one was looked at may be said only now.
+    lines.retain(|line| *line != format!("waved {hash}"));
     assert!(ok && lines == [format!("wave {other} waits")], "{lines:?}");
     client.until(&format!("waved {other}"), |_| true);
     let (lines, ok) = client.ask(&format!("wave {other}"));

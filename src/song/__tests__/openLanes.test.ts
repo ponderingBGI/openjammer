@@ -1,8 +1,10 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 import { emptyOverlay, projectGraph } from '../../core/projection';
 import { docFromLines, emptyDoc, type Kind } from '../../core/protocol';
 import shipped from '../../core/__tests__/fixtures/kinds';
+import { useArrangementStore } from '../../store/arrangementStore';
 import { instruments, laneWithoutTrack, openLanes, playerOf } from '../beginSong';
+import { emptySong } from '../emptySong';
 
 const KINDS = new Map((shipped as Kind[]).map((kind) => [kind.id, kind]));
 const lanes = (...patch: string[]) => openLanes(projectGraph({ kinds: KINDS, patch: docFromLines(patch), layout: emptyDoc() }, emptyOverlay())).map(({ instrument, name }) => [instrument, name]);
@@ -18,6 +20,20 @@ describe('the lane of an instrument that has no track yet', () => {
             'wire keys.notes -> low.notes', 'wire keys.notes -> high.notes', 'wire low.notes -> bass.notes', 'wire high.notes -> bell.notes',
         )).toEqual([['bass', 'Bass'], ['bell', 'Bell']]);
         expect(lanes('node keys keys.in', 'node low note.range', 'wire keys.notes -> low.notes')).toEqual([['low', 'Low']]);
+    });
+});
+
+describe('two instruments under the same keys', () => {
+    const both = ['node keys keys.in', 'node bass audio.voice', 'node bell audio.voice', 'wire keys.notes -> bass.notes', 'wire keys.notes -> bell.notes'];
+    afterEach(() => useArrangementStore.setState({ arrangement: null }));
+
+    it('have one lane while neither has a track', () => {
+        expect(lanes(...both)).toEqual([['bass', 'Bass + Bell']]);
+    });
+
+    it('have one each from when the song has a track for the first, before the engine has wired the keys through it', () => {
+        useArrangementStore.setState({ arrangement: emptySong('Bass', 'bass') });
+        expect(lanes(...both)).toEqual([['bass', 'Bass'], ['bell', 'Bell']]);
     });
 });
 

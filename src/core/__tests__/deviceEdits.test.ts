@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import shipped from './fixtures/kinds';
 import type { Control } from '../../midi/devices';
-import { arriveLines, controlWire, joinLines, takeDials, takenTo, type Known } from '../deviceEdits';
+import { arriveLines, controlWire, joinLines, takeDials, takeKeys, takenTo, type Known } from '../deviceEdits';
 import { patchAfter, wiresInto } from '../joins';
 import { emptyOverlay, type CoreModel } from '../projection';
 import { docFromLines, type CoreDoc, type Kind } from '../protocol';
@@ -146,6 +146,36 @@ describe('a device that is plugged in', () => {
         // Drums that something plays stay with it, and a device with no pads leaves them alone.
         expect(arrive(model([...START, ...kit, 'node steps note.steps', 'wire steps.notes -> kit.notes'], PLACES), [], pads)!.lines.join()).not.toContain('.pads');
         expect(arrive(model([...START, ...kit], PLACES))!.lines.join()).not.toContain('.pads');
+    });
+
+    it('plays drums where it is drums itself: the kit nobody plays, one that is played with it, or one it brings', () => {
+        const drums = { ...FACE, controls: [['pad', '', 'n38@10'], ['wheel', 'Hi-hat', '4']] as Control[] };
+        const wires = (at: CoreModel) => {
+            const { node, lines } = arrive(at, [], drums)!;
+            return { node, lines, patch: patchAfter(at.patch, lines, KINDS) };
+        };
+        // The keyboard keeps its seat and its synth, and the kit is heard at the speaker that is there.
+        const alone = wires(model(START, PLACES));
+        const brought = [...alone.patch.nodes].find(([, { kind }]) => kind === 'instrument.drums')![0];
+        expect(alone.patch.nodes.get('keys')?.kind).toBe('keys.in');
+        expect([...alone.patch.wires].filter(([, from]) => from.startsWith(`${alone.node}.`))).toEqual([[`${brought}.notes`, `${alone.node}.pads`]]);
+        expect(wiresInto(alone.patch, 'out.audio').map(({ from }) => from).sort()).toEqual([`${brought}.audio`, 'synth.audio'].sort());
+        const kit = ['node kit audio.drums', 'wire kit.audio -> out.audio'];
+        const free = wires(model([...START.slice(0, -1), ...kit], PLACES));
+        expect(free.patch.wires.get('kit.notes')).toBe(`${free.node}.pads`);
+        // Somebody's pads play the kit already: both do. A sequencer's kit is left to it.
+        const both = wires(model([...START.slice(0, -1), ...kit, 'node m midi.in name="Other"', 'wire m.pads -> kit.notes'], PLACES));
+        expect(wiresInto(both.patch, 'kit.notes').map(({ from }) => from).sort()).toEqual(['m.pads', `${both.node}.pads`].sort());
+        const steps = wires(model([...START.slice(0, -1), ...kit, 'node steps note.steps', 'wire steps.notes -> kit.notes'], PLACES));
+        expect(steps.patch.wires.get('kit.notes')).toBe('steps.notes');
+        expect([...steps.patch.nodes.values()].some(({ kind }) => kind === 'instrument.drums')).toBe(true);
+    });
+
+    it('gives the keys of a controller that a pad brought the instrument nothing plays, once they are found', () => {
+        const at = model(['node m midi.in name="Box"', 'node kit audio.drums', 'node synth instrument.synth', 'wire m.pads -> kit.notes']);
+        expect(takeKeys(at, 'm', new Set())).toEqual(expect.arrayContaining(['wire m.notes -> synth.notes', 'wire m.bend -> synth.bend']));
+        // One whose cable was taken out plays nothing by itself.
+        expect(takeKeys(model(['node m midi.in name="Box"', 'node synth instrument.synth']), 'm', new Set())).toEqual([]);
     });
 
     it('comes with its pitch wheel and pedal alone when nobody knows it yet', () => {

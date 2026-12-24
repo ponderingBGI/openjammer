@@ -168,22 +168,22 @@ jobs:
 
   app-core:
     name: App on the core (${{ matrix.part }})
-    # The React app against a real new-core engine: the src/core integration
-    # files and the e2e/core-* Playwright specs. Every one of them finds `oj` in
-    # core/target (src/core/__tests__/ojBinary.ts) and skips without it;
-    # OJ_REQUIRED=1 makes a missing engine fail them instead, and the steps
-    # below also fail on any test that was skipped. A test also fails when an
-    # engine says a kind cannot run here, so kinds really run: the engines
-    # build them with the toolchain of rust-toolchain.toml.
-    # Chosen by "Quick checks" (the `app` output) and then required by
-    # the Merge gate. The browser specs are three quarters of the time, so two
-    # machines share them.
+    # The React app against a real new-core engine, in a browser: the
+    # e2e/core-* Playwright specs. Every one of them finds `oj` in core/target
+    # (src/core/__tests__/ojBinary.ts) and skips without it; OJ_REQUIRED=1
+    # makes a missing engine fail them instead, and the last step also fails on
+    # any test that was skipped. A test also fails when an engine says a kind
+    # cannot run here, so kinds really run: the engines build them with the
+    # toolchain of rust-toolchain.toml.
+    # Chosen by "Quick checks" (the `app` output) and then required by the
+    # Merge gate. More than 400 specs of about five seconds each: three
+    # machines share them. What needs no browser runs under "Desktop app".
     needs: quick
     if: needs.quick.outputs.app == 'true'
     strategy:
       fail-fast: false
       matrix:
-        part: [1, 2]
+        part: [1, 2, 3]
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     env:
@@ -204,45 +204,16 @@ jobs:
           get() { timeout 120 bunx playwright install chromium; }
           get || get
       - uses: ./.github/actions/setup-core
-      # Debug is enough: the tests measure behaviour, not speed. The plugin
-      # host and the test plugins are what corePlugins.integration needs
-      # beside `oj`. `oj` is built by itself, as the staging below builds it:
-      # built together, its libraries get other features and are built twice.
-      - name: Build the engine (oj, oj-plughost, test plugins)
-        working-directory: core
-        run: |
-          cargo build -p oj
-          cargo build -p oj-plughost -p oj-plugtest
-      # The core for a page (`?core=web`): the engine as one WebAssembly module
-      # and every shipped kind, staged in public/core-web as the site serves
-      # them, then checked as the page checks them (every hash in index.json,
-      # nothing unlisted, the engine compiles). The page's integration file
-      # and e2e/core-web.spec.ts run on it below.
-      - name: Stage the core for a page
+      # `oj`, and the core for a page (`?core=web`): the engine as one
+      # WebAssembly module and every shipped kind, staged in public/core-web as
+      # the site serves them, then checked as the page checks them (every hash
+      # in index.json, nothing unlisted, the engine compiles).
+      # e2e/core-web.spec.ts runs on it. Debug is enough: the tests measure
+      # behaviour, not speed.
+      - name: Build the engine and stage the core for a page
         run: bun run build:core-web --debug
       - name: Check the staged core against its index
         run: bun run check:core-web
-      - name: Integration tests on the real engine (none may skip)
-        if: matrix.part == 1
-        shell: bash
-        env:
-          # Bun sets gigabytes of address space aside for each module's memory,
-          # and an engine has 52 modules: without that, the tests that start many
-          # engines take seconds and not a minute (as in package.json, `test`).
-          BUN_JSC_useWasmFastMemory: '0'
-        run: |
-          set -o pipefail
-          files=(src/core/__tests__/*.integration.test.ts src/core/web/__tests__/*.integration.test.ts)
-          log="${RUNNER_TEMP}/core-integration.log"
-          # --parallel also gives each file a process state of its own. A file
-          # that starts two engines needs more than 5 s while others run.
-          bun test --parallel --timeout 20000 "${files[@]}" 2>&1 | tee "$log"
-          if grep -qE '^[[:space:]]*[1-9][0-9]* (skip|todo)' "$log" \
-            || ! grep -qE '^[[:space:]]*[1-9][0-9]* pass' "$log" \
-            || ! grep -qF "across ${#files[@]} files" "$log"; then
-            echo "::error::Expected ${#files[@]} integration files with every test run and passed."
-            exit 1
-          fi
       - name: Wait for the browser
         wait: browser
       # The four specs named one by one are the fast browser check of the song,
@@ -254,7 +225,7 @@ jobs:
           PLAYWRIGHT_JSON_OUTPUT_FILE: ${{ runner.temp }}/core-e2e.json
         run: |
           set -o pipefail
-          bun run test:e2e -- e2e/core-*.spec.ts e2e/arrangement-editing.core.spec.ts e2e/living-cables.core.spec.ts e2e/pwa-smoke.core.spec.ts e2e/timeline-preview.core.spec.ts --project=chromium --shard=${{ matrix.part }}/2 --workers=2 --trace off --reporter=line,json
+          bun run test:e2e -- e2e/core-*.spec.ts e2e/arrangement-editing.core.spec.ts e2e/living-cables.core.spec.ts e2e/pwa-smoke.core.spec.ts e2e/timeline-preview.core.spec.ts --project=chromium --shard=${{ matrix.part }}/3 --workers=2 --trace off --reporter=line,json
           jq -e '.stats.expected > 0 and .stats.skipped == 0 and .stats.unexpected == 0' "$PLAYWRIGHT_JSON_OUTPUT_FILE" > /dev/null || {
             echo "::error::Every core e2e spec must run and pass:"
             jq '.stats' "$PLAYWRIGHT_JSON_OUTPUT_FILE"
@@ -265,8 +236,9 @@ jobs:
   desktop:
     name: Desktop app
     # The built desktop app starts a real engine and plays through it
-    # (e2e-native/core-mode.test.ts, under xvfb). Chosen like "App on the core",
-    # and like there a test that was skipped is a failure.
+    # (e2e-native/core-mode.test.ts, under xvfb), and the src/core integration
+    # files talk to a real engine without a browser. Chosen like "App on the
+    # core", and like there a test that was skipped is a failure.
     needs: quick
     if: needs.quick.outputs.app == 'true'
     # 24.04: it has the webkit2gtk-driver package this needs (newer images
@@ -342,6 +314,34 @@ jobs:
           # themselves: src/core/__tests__/kindsRun.ts, e2e/helpers/coreTest.ts.)
           if grep -F 'cannot run here' "${RUNNER_TEMP}/core-mode.log"; then
             echo "::error::The app's engine could not run a kind (see the lines above)."
+            exit 1
+          fi
+      # The plugin host and the test plugins are what corePlugins.integration
+      # needs beside `oj`, and the staged core what the page's own files need.
+      # `oj` is built by itself, above and by the staging: built together with
+      # these, its libraries get other features and are built twice.
+      - name: Build the plugin host, the test plugins and the core for a page
+        run: |
+          (cd core && cargo build -p oj-plughost -p oj-plugtest)
+          bun run build:core-web --debug
+      - name: Integration tests on the real engine (none may skip)
+        shell: bash
+        env:
+          # Bun sets gigabytes of address space aside for each module's memory,
+          # and an engine has 52 modules: without that, the tests that start many
+          # engines take seconds and not a minute (as in package.json, `test`).
+          BUN_JSC_useWasmFastMemory: '0'
+        run: |
+          set -o pipefail
+          files=(src/core/__tests__/*.integration.test.ts src/core/web/__tests__/*.integration.test.ts)
+          log="${RUNNER_TEMP}/core-integration.log"
+          # --parallel also gives each file a process state of its own. A file
+          # that starts two engines needs more than 5 s while others run.
+          bun test --parallel --timeout 20000 "${files[@]}" 2>&1 | tee "$log"
+          if grep -qE '^[[:space:]]*[1-9][0-9]* (skip|todo)' "$log" \
+            || ! grep -qE '^[[:space:]]*[1-9][0-9]* pass' "$log" \
+            || ! grep -qF "across ${#files[@]} files" "$log"; then
+            echo "::error::Expected ${#files[@]} integration files with every test run and passed."
             exit 1
           fi
 

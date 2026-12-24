@@ -172,6 +172,11 @@
       "from": "ctl.transport.counting"
     },
     {
+      "name": "listen",
+      "flow": "event",
+      "type": "trigger"
+    },
+    {
       "name": "on",
       "flow": "value",
       "type": "number",
@@ -259,6 +264,27 @@
       "type": "number",
       "default": 0,
       "unit": "s",
+      "fail": "hold"
+    },
+    {
+      "name": "ears",
+      "flow": "stream",
+      "type": "audio",
+      "formats": [
+        "2",
+        "1"
+      ],
+      "fail": "zero"
+    },
+    {
+      "name": "listening",
+      "flow": "value",
+      "type": "number",
+      "default": 0,
+      "choices": [
+        "off",
+        "on"
+      ],
       "fail": "hold"
     }
   ],

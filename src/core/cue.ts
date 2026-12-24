@@ -2,35 +2,54 @@
  * Hearing a card in the headphones before the room does: the next song, a loop
  * that is not in yet. What goes there is taken right behind the card, before
  * any fader, so a song that is still turned down is heard too.
+ *
+ * A song's card has an output of its own for this (`ears`): it is listened to
+ * in time with what the room hears, while the one for the room stands at its
+ * cue. When that comes in, the headphones let go of it.
  */
 
 import type { GraphNode } from '../engine/types';
 import { useGraphStore } from '../store/graphStore';
 import type { CoreGraphBinding } from './coreGraph';
-import { isSound, kindOf } from './passes';
+import { CORE_KIND_KEY } from './nodeKeys';
+import { EARS, kindOf, outForEars } from './passes';
 import type { CoreModel } from './projection';
+import type { CoreDoc } from './protocol';
 
 export const CUE_KIND = 'audio.cue';
 
 /** The headphones of the patch. */
-const phonesIn = ({ patch }: CoreModel) => [...patch.nodes].find(([, { kind }]) => kind === CUE_KIND)?.[0];
+const phonesIn = ({ nodes }: CoreDoc) => [...nodes].find(([, { kind }]) => kind === CUE_KIND)?.[0];
 
-/** The lines that send the sound of `card` to the headphones, in place of what they hear, or take it off again. Null when either is not there. */
+let seen: { nodes: ReadonlyMap<string, GraphNode>; there: boolean } | null = null;
+/** Whether there are headphones among these cards. Every song's card asks at every change, so it is looked up once. */
+export function hasPhones(nodes: ReadonlyMap<string, GraphNode>): boolean {
+    if (seen?.nodes !== nodes) seen = { nodes, there: [...nodes.values()].some(({ parentId, data }) => !parentId && (data as Record<string, unknown>)[CORE_KIND_KEY] === CUE_KIND) };
+    return seen.there;
+}
+
+/** The lines that send the sound of `card` to the headphones, in place of what they hear, or take it off again; the cable of a song stays. Null when nothing is to do, or either is not there. */
 export function cueLines(model: CoreModel, card: string): string[] | null {
-    const [out, phones] = [kindOf(model, card)?.out.find(isSound), phonesIn(model)];
+    const [out, phones] = [outForEars(kindOf(model, card)), phonesIn(model.patch)];
     if (!out || phones === undefined) return null;
-    const [from, input] = [`${card}.${out.name}`, `${phones}.audio`];
+    const [from, input] = [`${card}.${out}`, `${phones}.audio`];
     const now = model.patch.wires.get(input);
+    if (now === from && out === EARS) return null;
     return [...(now ? [`unwire ${input}`] : []), ...(now === from ? [] : [`wire ${from} -> ${input}`])];
 }
 
 /** Hear `card` in the headphones, or no more, as one step of undo. The first time they come beside it, joined, and the card stays the chosen one. */
-export async function cue(binding: Pick<CoreGraphBinding, 'applyEdit' | 'addWanted'>, card: GraphNode): Promise<void> {
+export async function cue(binding: Pick<CoreGraphBinding, 'applyEdit' | 'addWanted' | 'session'>, card: GraphNode): Promise<void> {
+    const { session } = binding;
     let there = true;
     await binding.applyEdit((model) => {
-        there = phonesIn(model) !== undefined;
+        there = phonesIn(model.patch) !== undefined;
         return cueLines(model, card.id);
     }, 'Headphones');
-    if (there || !(await binding.addWanted(CUE_KIND, { node: card, selectedIds: [card.id], targetKinds: ['node'] }))) return;
-    useGraphStore.setState({ selectedNodeIds: new Set([card.id]), selectedConnectionIds: new Set() });
+    if (!there) {
+        if (!(await binding.addWanted(CUE_KIND, { node: card, selectedIds: [card.id], targetKinds: ['node'] }))) return;
+        useGraphStore.setState({ selectedNodeIds: new Set([card.id]), selectedConnectionIds: new Set() });
+    }
+    // One that no headphones take any more stops by itself.
+    if (session.patch.wires.get(`${phonesIn(session.patch)}.audio`) === `${card.id}.${EARS}`) await session.fire(`${card.id}.listen`);
 }

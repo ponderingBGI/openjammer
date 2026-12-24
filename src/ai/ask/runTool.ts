@@ -29,6 +29,7 @@ import { exportSong } from './exportSong';
 import { levelOf, lookAtNode, lookAtSound, saysNow, unseen } from './listen';
 import { lookAtMix } from './mix';
 import { piecesSaid } from './pieces';
+import { flyToBox } from '../../components/Canvas/showWhole';
 import { placesOnCanvas } from '../../utils/canvasInSight';
 import { stepBackFor } from '../../utils/stepBack';
 import { planAll, printLevels } from './levels';
@@ -262,7 +263,11 @@ async function editPatch(binding: CoreGraphBinding, lines: string, music: readon
         return no(answer.unknown ? `The connection to the engine went away, so some of it may be in: look at the patch. ${why}` : `Nothing was changed: ${why}`);
     }
     changedAt = performance.now();
-    if (planned.room && (planned.roomIn ?? null) === levelInSight()) stepBackFor(planned.room);
+    if (planned.room && (planned.roomIn ?? null) === levelInSight()) {
+        // Tidied up, all of it is what they want to see.
+        if (/^\s*tidy\b/m.test(lines)) flyToBox(planned.room);
+        else stepBackFor(planned.room);
+    }
     const { renamed } = planned;
     const names = renamed.size ? ` Names that were taken: ${[...renamed].map(([asked, given]) => `${asked} -> ${given}`).join(', ')}.` : '';
     const chopped = cut?.cut.map((id) => sayPieces(binding, id)).join('') ?? '';

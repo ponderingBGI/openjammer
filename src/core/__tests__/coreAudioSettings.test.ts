@@ -1,8 +1,10 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { CoreSession } from '../CoreSession';
 import type { DesktopBridge } from '../desktopBridge';
 import { _resetCoreAudioSettings, bufferFor, changeAudio, loadRemembered, nextChoice, useCoreAudioSettings, type AudioChoice } from '../coreAudioSettings';
-import { useCoreLive } from '../coreLiveStore';
+import { setCoreLevel, useCoreLive } from '../coreLiveStore';
+import { changeSettings } from '../../ai/ask/settings';
+import type { CoreGraphBinding } from '../coreGraph';
 
 function bridge(calls: [string, unknown][], remembered: unknown = {}, fails = false): DesktopBridge {
     return {
@@ -51,6 +53,48 @@ describe('the Audio tab on the core', () => {
         expect(bufferFor(40)).toBe('balanced');
         expect(bufferFor(18)).toBe('interactive');
         expect(bufferFor(200)).toBe('playback');
+    });
+
+    it('turns the output that plays now before it moves to another, and not the other one', async () => {
+        const asked: string[] = [];
+        const answers: (() => void)[] = [];
+        const page = Object.assign(session(true, asked), {
+            level: async (level: number) => {
+                asked.push(`level ${level}`);
+                await new Promise<void>((answer) => { answers.push(answer); });
+                return { audio: null, answer: { ok: true, lines: [], reasons: [] } };
+            },
+        });
+        // A slider that is drawn, and an output chosen before the engine has its last place.
+        void setCoreLevel(page, 0.5);
+        void setCoreLevel(page, 0.7);
+        const moved = changeAudio(page, 'device', 'Card');
+        await vi.waitFor(() => expect(answers).toHaveLength(1));
+        answers[0]();
+        await vi.waitFor(() => expect(answers).toHaveLength(2));
+        answers[1]();
+        expect(await moved).toBe(true);
+        expect(asked).toEqual(['level 0.5', 'level 0.7', 'device Card']);
+    });
+
+    it('leaves the output that plays as loud as it is when the one the level was meant for does not open', async () => {
+        const asked: string[] = [];
+        const page = Object.assign(session(false, asked), {
+            audio: async () => ({ device: 'System Default', rate: 48000, latencyMs: 10 }),
+            input: async () => null,
+            level: async (level: number) => {
+                asked.push(`level ${level}`);
+                return { audio: { device: 'System Default', level }, answer: { ok: true, lines: [], reasons: [] } };
+            },
+        });
+        const binding = { session: page } as unknown as CoreGraphBinding;
+        const moved = await changeSettings(binding, { outputDevice: 'M4 (USB)', outputLevel: 1 });
+        expect(moved.ok).toBe(false);
+        expect(asked.filter((line) => line.startsWith('level'))).toEqual([]);
+        expect((await changeSettings(binding, { outputLevel: -0.004 })).ok).toBe(false);
+        expect(asked.filter((line) => line.startsWith('level'))).toEqual([]);
+        expect((await changeSettings(binding, { outputLevel: 0.5 })).ok).toBe(true);
+        expect(asked.filter((line) => line.startsWith('level'))).toEqual(['level 0.5']);
     });
 
     it('lets the browser ask about a microphone first, and asks the engine for nothing meanwhile', async () => {

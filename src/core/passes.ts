@@ -10,6 +10,10 @@ import type { CoreModel } from './projection';
 import { splitRef, type CoreDoc, type Kind, type KindPort } from './protocol';
 
 export const isSound = (port: KindPort) => port.flow === 'stream' && port.type === 'audio';
+/** What a kind plays for headphones alone, the room hears nothing of it. */
+export const EARS = 'ears';
+/** The output of a kind that headphones take: the one made for them, else its sound. */
+export const outForEars = (kind: Kind | undefined): string | undefined => (kind?.out.find(({ name }) => name === EARS) ?? kind?.out.find(isSound))?.name;
 export const isNotes = (port: KindPort) => port.flow === 'event' && port.type === 'note';
 
 /** The one item there is, or nothing. */

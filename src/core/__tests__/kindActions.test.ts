@@ -39,6 +39,9 @@ describe('kind actions', () => {
         const actions = kindActions([plugin('vst3.acme.mid', 'vst3', 'Mid', []), plugin('clap.com.acme.mid', 'clap', 'Mid', ['reverb']), ...kinds], () => {});
         // One name in two formats: the group tells them apart.
         expect(actions.filter((a) => a.title === 'Add Mid').map((a) => a.group)).toEqual(['CLAP', 'VST3']);
+        // One that a song plays without, for it is not on this computer, is no card to pick.
+        const gone = plugin('clap.com.acme.gone', 'clap', 'Gone', []);
+        expect(kindActions([{ ...gone, plugin: { ...gone.plugin!, installed: false } }], () => {})).toEqual([]);
         registerAll(actions);
         expect(searchCommands('acme').map((a) => a.title)).toEqual(['Add Mid', 'Add Mid']);
         expect(searchCommands('reverb').map((a) => a.id)).toContain(kindActionId('clap.com.acme.mid'));
@@ -75,7 +78,7 @@ describe('kind actions', () => {
         const ctx = buildMenuCtx({ point: { x: 120, y: 80 } });
         const offered = firstCommands(ctx).map(({ action }) => action);
         // Not one that another replaced, nor the parts every patch is made of, but for those on the shelf, nor the timeline's own tracks.
-        expect(kinds.map(({ id }) => id).filter((id) => !JOINT_KINDS.has(id) && !offered.some((action) => action.id === kindActionId(id)))).toEqual(['audio.drums', 'audio.gain', 'audio.mono', 'audio.out', 'audio.poly', 'audio.switch', 'audio.voice', 'audio.widen', 'ctl.print', 'ctl.probe', 'ctl.transport', 'ctl.vibrato', 'picture.comfyui', 'timeline.track']);
+        expect(kinds.map(({ id }) => id).filter((id) => !JOINT_KINDS.has(id) && !offered.some((action) => action.id === kindActionId(id)))).toEqual(['audio.cue', 'audio.drums', 'audio.gain', 'audio.mono', 'audio.out', 'audio.poly', 'audio.switch', 'audio.voice', 'audio.widen', 'ctl.print', 'ctl.probe', 'ctl.transport', 'ctl.vibrato', 'picture.comfyui', 'timeline.track']);
         for (const title of ['Add Print', 'Add Probe', 'Add Mono', 'Add Widen']) {
             expect(searchCommands(title.slice(4)).some((action) => action.title === title), title).toBe(true);
         }

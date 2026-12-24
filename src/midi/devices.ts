@@ -167,13 +167,16 @@ export function sameSource(a: string, b: string): boolean {
     return one !== null && two !== null && one.what === two.what && one.what !== 'keys' && [one.number, one.or].some((number) => number === two.number || number === two.or) && (!one.channel || !two.channel || one.channel === two.channel);
 }
 
-/** A message a device sent, read. `value` is 0 to 1; `raw` the byte it came as. */
 /** The channel drum pads send on. */
 export const DRUM_CHANNEL = 10;
 
 /** Whether a device has pads that play drums, whatever its keys play. */
 export const hasDrumPads = (controls: readonly Control[]): boolean => controls.some(([type, , source]) => type === 'pad' && readSource(source)?.channel === DRUM_CHANNEL);
 
+/** Whether a device is electronic drums, as far as it is known: it has drum pads and no keys. */
+export const isDrums = (controls: readonly Control[]): boolean => hasDrumPads(controls) && !controls.some(([type]) => type === 'keys');
+
+/** A message a device sent, read. `value` is 0 to 1; `raw` the byte it came as. */
 export interface Heard {
     what: 'cc' | 'note' | 'bend';
     number: number;

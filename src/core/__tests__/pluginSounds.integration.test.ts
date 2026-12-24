@@ -21,6 +21,7 @@ import { attachCoreGraph, type CoreGraphBinding, type CoreNotice } from '../core
 import { useCoreRuntime } from '../coreRuntime';
 import { CoreSession } from '../CoreSession';
 import { usePluginSounds } from '../pluginSounds';
+import { goToSound, nextSound } from '../nextSound';
 import { NodeSocket } from './nodeSocket';
 import { engineEnv, OJ, skipWithoutOj } from './ojBinary';
 import './kindsRun';
@@ -213,6 +214,18 @@ describe.skipIf(SKIP)('the sounds of plugins, in the field', () => {
         history().undo();
         await until('the node to go', () => !session.patch.nodes.has(node));
         expect(notices.filter(({ level }) => level === 'conflict')).toEqual([]);
+    }, 90_000);
+
+    it('come one after another, however fast they are asked for', async () => {
+        const [node] = presets()[0]!;
+        const was = called(node);
+        const at = steps();
+        for (let i = 0; i < 3; i++) void goToSound(nextSound(node, 1), true);
+        await until('the other one', () => called(node) !== was);
+        await new Promise((resolve) => setTimeout(resolve, 1500));
+        expect(new Set([was, called(node)])).toEqual(new Set(['Warm Pad', 'Deep "one"']));
+        for (let left = steps(); left > at; left--) history().undo();
+        await until('the one before', () => called(node) === was);
     }, 90_000);
 
     it('leave a card the name its person gave it', async () => {

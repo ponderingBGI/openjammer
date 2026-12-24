@@ -8,7 +8,9 @@
 //! to let go, the service is run at the sound's priority: on Linux the lock
 //! is one that lends it ([`futex::lock_pi`]), elsewhere the system does what
 //! it can. Whoever waits is next: letting go and taking hold again at once
-//! does not pass by the other.
+//! does not pass by the other. The one exception is a thread that comes first
+//! on Linux, which the kernel lets pass one that does not: so the thread that
+//! makes the sound pauses now and then without holding it (`stage.rs`).
 
 use std::cell::{Cell, OnceCell};
 use std::ops::{Deref, DerefMut};

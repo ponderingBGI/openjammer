@@ -103,8 +103,9 @@ pub struct Lane {
     smooth: Option<f64>,
     drift: f64,
     fix: f64,
-    /// The level the last block ended on: muting is a ramp over a block.
-    level: f32,
+    /// What the last block ended on was multiplied by, once there was one:
+    /// another gain is a ramp over a block.
+    level: Option<f32>,
     /// Where the patch before an edit goes over into the one after it.
     seam: Seam,
     /// Frames of the device left out because they did not fit, and because
@@ -149,7 +150,7 @@ impl Lane {
             smooth: None,
             drift: 0.0,
             fix: 0.0,
-            level: 1.0,
+            level: None,
             seam: Seam::default(),
             dropped: 0,
             skipped: 0,
@@ -210,7 +211,7 @@ impl Lane {
 
     /// Put one block of the patch on the ring: `from` as the bus has it,
     /// `channels` a frame, `frames` frames (a bus that got less is silent
-    /// for the rest). `muted` gives the device silence, with a ramp.
+    /// for the rest). `gain` is how loud it is there, 0 for silence.
     /// `since_called` is how long ago the device last took a period, as
     /// its callback says ([`Stats::since_called`]).
     pub fn push(
@@ -218,22 +219,22 @@ impl Lane {
         from: &[f32],
         channels: usize,
         frames: usize,
-        muted: bool,
+        gain: f32,
         since_called: Option<Duration>,
     ) {
         let channels = channels.max(1);
-        let to = if muted { 0.0 } else { 1.0 };
-        let step = (to - self.level) / frames.max(1) as f32;
+        let from_level = self.level.unwrap_or(gain);
+        let step = (gain - from_level) / frames.max(1) as f32;
         for n in 0..frames {
             let left = from.get(n * channels).copied().unwrap_or(0.0);
             let right = match channels {
                 1 => left,
                 _ => from.get(n * channels + 1).copied().unwrap_or(0.0),
             };
-            let gain = self.level + step * (n + 1) as f32;
+            let gain = from_level + step * (n + 1) as f32;
             self.history.extend_from_slice(&[left * gain, right * gain]);
         }
-        self.level = to;
+        self.level = Some(gain);
         let made = self.history.len() - 2 * frames;
         (self.seam).pass(&mut self.history[made..], 2, self.rate as f32);
         self.resample();
@@ -243,7 +244,7 @@ impl Lane {
         let channels = self.format.channels;
         self.laid.fill(0.0);
         sound::lay_out_at(&self.stereo, 2, &mut self.laid, channels, self.first);
-        if self.laid.iter().any(|s| s.abs() > sound::SILENCE) {
+        if self.laid.iter().any(|s| s.abs() > sound::silence_at(gain)) {
             let ring = Duration::from_secs_f64(self.target / self.format.rate as f64);
             let until = Instant::now() + sound::QUIET_AFTER + ring;
             self.quiet_at = Some(self.quiet_at.map_or(until, |at| at.max(until)));
@@ -544,6 +545,8 @@ struct Side {
     /// Whether it went away since it last played: it is said to be back
     /// when it plays again.
     gone: bool,
+    /// How loud its card is played.
+    gain: f32,
 }
 
 impl Side {
@@ -570,6 +573,7 @@ impl Side {
             state,
             failure: None,
             gone: false,
+            gain: 1.0,
         }
     }
 
@@ -760,11 +764,19 @@ impl Sides {
                 continue;
             };
             let since = lane.stats.since_called();
-            lane.push(bus, channels, frames, muted, since);
+            let gain = if muted { 0.0 } else { side.gain };
+            lane.push(bus, channels, frames, gain, since);
             if let Some(feed) = lane.ready() {
                 // Never full: one feed an opening, taken within a few ms.
                 let _ = side.feeds.push((side.opened, feed));
             }
+        }
+    }
+
+    /// Play each device as loud as its card is to be played.
+    pub fn turn(&mut self, gain_of: impl Fn(&str) -> f32) {
+        for side in &mut self.sides {
+            side.gain = gain_of(&side.name);
         }
     }
 
@@ -925,7 +937,7 @@ mod tests {
                     }
                     made += BLOCK as u64;
                     let since = called.map(|at| Duration::from_secs_f64(next_main - at));
-                    lane.push(&block, 2, BLOCK, false, since);
+                    lane.push(&block, 2, BLOCK, 1.0, since);
                     if let Some(f) = lane.ready() {
                         feed = Some(f);
                     }
@@ -1033,9 +1045,9 @@ mod tests {
         let format = Format::new(48_000, 2, sound::LATENCY_MS);
         let mut lane = Lane::new(format, 48_000, 256);
         let loud = vec![0.5f32; BLOCK * 2];
-        lane.push(&loud, 2, BLOCK, false, None);
-        lane.push(&loud, 2, BLOCK, true, None);
-        lane.push(&loud, 2, BLOCK, true, None);
+        lane.push(&loud, 2, BLOCK, 1.0, None);
+        lane.push(&loud, 2, BLOCK, 0.0, None);
+        lane.push(&loud, 2, BLOCK, 0.0, None);
         let mut feed = lane.feed.take().unwrap();
         let mut out = vec![0.0f32; BLOCK * 6];
         feed.fill(&mut out, |s| s);
@@ -1054,7 +1066,7 @@ mod tests {
         let mut lane = Lane::new(format, 48_000, 256);
         let loud = vec![0.25f32; BLOCK * 2];
         for _ in 0..lane.room / BLOCK + 4 {
-            lane.push(&loud, 2, BLOCK, false, None);
+            lane.push(&loud, 2, BLOCK, 1.0, None);
         }
         // Every block was written whole or left out whole: no part of one
         // is on the ring, and the ring is as full as whole blocks make it.
@@ -1156,6 +1168,7 @@ mod tests {
             state: State::Opening,
             failure: None,
             gone: false,
+            gain: 1.0,
         });
         let mut problems = 0;
         for number in 1..=3 {

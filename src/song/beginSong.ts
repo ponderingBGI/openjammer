@@ -67,10 +67,12 @@ const tracksBehind = (range: string, graph: Graph): string[] => [...graph.connec
 /**
  * What the keys play on the canvas without a track, in the order they were
  * joined: one lane for each output of a keyboard, and one for each hand where
- * the keys are split.
+ * the keys are split. An instrument the song has a track for shares none, also
+ * in the moment before the engine has wired the keys through that track.
  */
 export function openLanes(graph: Graph = useGraphStore.getState()): OpenLane[] {
     const lanes = new Map<string, OpenLane>();
+    const { tracks = [] } = useArrangementStore.getState().arrangement ?? {};
     for (const wire of graph.connections.values()) {
         const from = graph.nodes.get(wire.sourceNodeId);
         const to = graph.nodes.get(wire.targetNodeId);
@@ -79,8 +81,8 @@ export function openLanes(graph: Graph = useGraphStore.getState()): OpenLane[] {
         if (!PLAYED.has(kindOf(from))) continue;
         const hand = kindOf(to) === RANGE_KIND;
         if (wire.track || (hand && tracksBehind(to.id, graph).length)) continue;
-        const output = hand ? to.id : `${from.id}.${wire.sourcePortId}`;
         const heard = sounding(to, graph);
+        const output = hand ? to.id : `${from.id}.${wire.sourcePortId}${tracks.some(({ ref }) => ref === heard.id) ? ` ${heard.id}` : ''}`;
         const name = nodeName(heard);
         const lane = lanes.get(output);
         if (!lane) lanes.set(output, { keys: from.id, ...(wire.sourcePortId === PADS && { pads: true }), ...(hand && { hand: to.id }), instrument: heard.id, also: [], name });

@@ -10,7 +10,7 @@ import { useGraphStore } from '../store/graphStore';
 import { pressKey, releaseKey, useCoreKeys } from './coreKeys';
 import { CORE_KIND_KEY } from './nodeKeys';
 import { DRUM_KITS, recordedOf, type Choice } from './recorded';
-import { soundComing, useSoundsComing } from './web/soundsComing';
+import { onceHere, soundComing, useSoundsComing } from './web/soundsComing';
 
 const LASTS_MS = 420;
 const VELOCITY = 0.7;
@@ -48,11 +48,5 @@ export function tryOut(nodeId: string, choice: Choice): void {
     // A SoundFont keeps its kind whatever it plays.
     const kind = String(useGraphStore.getState().nodes.get(nodeId)?.data[CORE_KIND_KEY]);
     if (!soundComing(useSoundsComing.getState(), kind)) return sound();
-    const off = useSoundsComing.subscribe((state) => {
-        const now = soundComing(state, kind);
-        if (now === 'loading') return;
-        callOff();
-        if (!now) sound();
-    });
-    callOff = () => { off(); callOff = () => {}; };
+    callOff = onceHere(kind, sound);
 }

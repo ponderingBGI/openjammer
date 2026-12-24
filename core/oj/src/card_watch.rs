@@ -57,6 +57,9 @@ type Key = (String, String);
 
 struct Card {
     key: Key,
+    /// Whether it is one, and no output that a program made (an equalizer
+    /// for all that the computer plays), whose sound goes on to a card.
+    real: bool,
     name: String,
     level: Option<Level>,
     /// When a link of ours to it was last there.
@@ -69,7 +72,8 @@ struct Card {
 struct Graph {
     pid: u64,
     clients: HashSet<u64>,
-    streams: HashSet<u64>,
+    /// Its own streams, and how loud each is set, as the system can too.
+    streams: HashMap<u64, Option<Level>>,
     cards: HashMap<u64, Card>,
     links: HashMap<u64, (u64, u64)>,
     away: HashMap<Key, Option<Level>>,
@@ -80,7 +84,7 @@ impl Graph {
         Graph {
             pid,
             clients: HashSet::new(),
-            streams: HashSet::new(),
+            streams: HashMap::new(),
             cards: HashMap::new(),
             links: HashMap::new(),
             away: HashMap::new(),
@@ -137,7 +141,8 @@ impl Graph {
                 .as_u64()
                 .is_some_and(|client| self.clients.contains(&client))
             {
-                self.streams.insert(id);
+                let was = self.streams.get(&id).copied().flatten();
+                self.streams.insert(id, level(info).or(was));
             }
             return None;
         }
@@ -151,6 +156,7 @@ impl Graph {
         let away = self.away.get(&key).copied();
         let card = self.cards.entry(id).or_insert_with(|| Card {
             key,
+            real: !props["device.id"].is_null(),
             name: text("node.nick").unwrap_or(called).to_string(),
             level: None,
             // One that is back is ours before the links are.
@@ -193,7 +199,7 @@ impl Graph {
         let mut linked = Vec::new();
         for (from, to) in self.links.values() {
             for (ours, card) in [(from, to), (to, from)] {
-                if !self.streams.contains(ours) {
+                if !self.streams.contains_key(ours) {
                     continue;
                 }
                 if let Some(found) = self.cards.get_mut(card) {
@@ -203,6 +209,31 @@ impl Graph {
             }
         }
         linked
+    }
+}
+
+impl Graph {
+    /// How loud the system plays what this process sends it, linear: the
+    /// stream's own volume and its card's. `None` while nothing is linked.
+    /// Where a program is between, whose way on is not known, it counts as
+    /// played on the quietest card that is in use.
+    fn volume(&self) -> Option<f64> {
+        let heard = |level: Level| if level.muted { 0.0 } else { level.volume };
+        let quietest = || {
+            let played = self.links.values().filter_map(|(_, to)| self.cards.get(to));
+            let real = played
+                .filter(|card| card.real)
+                .filter_map(|card| card.level);
+            real.map(heard).reduce(f64::min).unwrap_or(1.0)
+        };
+        (self.links.values())
+            .filter_map(|(from, to)| {
+                let stream = self.streams.get(from)?;
+                let card = self.cards.get(to)?;
+                let on = if card.real { 1.0 } else { quietest() };
+                Some(stream.map_or(1.0, heard) * heard(card.level?) * on)
+            })
+            .reduce(f64::max)
     }
 }
 
@@ -338,6 +369,9 @@ pub struct Watch {
     heard: std::sync::mpsc::Receiver<Option<String>>,
     #[cfg(target_os = "linux")]
     dump: std::sync::Arc<std::sync::Mutex<Option<std::process::Child>>>,
+    /// [`Graph::volume`], as the bits of a number, which is none at first.
+    #[cfg(target_os = "linux")]
+    volume: Arc<std::sync::atomic::AtomicU64>,
 }
 
 #[cfg(not(target_os = "linux"))]
@@ -350,12 +384,18 @@ impl Watch {
     pub fn tell(&mut self, _: &mut Losses, _: bool) -> bool {
         false
     }
+
+    /// Here every way to a card goes through the system's volume.
+    pub fn volume(&self) -> Option<f32> {
+        None
+    }
 }
 
 #[cfg(target_os = "linux")]
 mod linux {
     use super::*;
     use std::process::{Child, Command, Stdio};
+    use std::sync::atomic::AtomicU64;
     use std::sync::mpsc::{channel, Sender};
     use std::sync::{Arc, Mutex};
 
@@ -365,11 +405,26 @@ mod linux {
             let (say, heard) = channel();
             let dump = Arc::new(Mutex::new(None));
             let kept = dump.clone();
+            let volume = Arc::new(AtomicU64::new(f64::NAN.to_bits()));
+            let loud = volume.clone();
             // A thread that cannot be made watches nothing.
             let _ = std::thread::Builder::new()
                 .name("card watch".into())
-                .spawn(move || watch(&say, &kept));
-            Watch { heard, dump }
+                .spawn(move || watch(&say, &kept, &loud));
+            Watch {
+                heard,
+                dump,
+                volume,
+            }
+        }
+
+        /// How loud the system plays the patch, as its slider shows it, where
+        /// it is known: 0 when it is muted there.
+        // For a slider, not for sound: it may differ in its last digit.
+        #[allow(clippy::disallowed_methods)]
+        pub fn volume(&self) -> Option<f32> {
+            let linear = f64::from_bits(self.volume.load(Ordering::Relaxed));
+            (!linear.is_nan()).then(|| linear.cbrt() as f32)
         }
 
         /// Pass on what was heard since the last time, or leave it out when
@@ -400,7 +455,10 @@ mod linux {
 
     /// Read `pw-dump` until the engine lets go; when it ends because
     /// PipeWire did, it is started again, ever more rarely while it fails.
-    fn watch(say: &Sender<Option<String>>, kept: &Arc<Mutex<Option<Child>>>) {
+    fn watch(say: &Sender<Option<String>>, kept: &Arc<Mutex<Option<Child>>>, loud: &AtomicU64) {
+        let says = |volume: Option<f64>| {
+            loud.store(volume.unwrap_or(f64::NAN).to_bits(), Ordering::Relaxed);
+        };
         let mut wait = Duration::from_secs(1);
         loop {
             let began = Instant::now();
@@ -424,7 +482,9 @@ mod linux {
                 .into_iter::<Vec<Value>>();
             for list in lists {
                 let Ok(list) = list else { break };
-                for heard in graph.hear(&list, Instant::now()) {
+                let heard = graph.hear(&list, Instant::now());
+                says(graph.volume());
+                for heard in heard {
                     let told = match heard {
                         Heard::Lost(name) => say.send(Some(name)),
                         Heard::Back => say.send(None),
@@ -438,6 +498,7 @@ mod linux {
                     }
                 }
             }
+            says(None);
             // PipeWire went: what is away now is the sound system, which the
             // engine sees for itself.
             if !graph.away.is_empty() && say.send(None).is_err() {
@@ -585,6 +646,35 @@ mod tests {
             [Heard::Set(150, LEVEL(0.1))],
             "a card that comes back louder is turned down"
         );
+    }
+
+    #[test]
+    fn how_loud_we_are_heard_is_the_stream_and_its_card() {
+        let now = Instant::now();
+        let mut graph = playing(0.343, now);
+        assert_eq!(graph.volume(), Some(0.343));
+        let stream = |volume: f64, muted: bool| {
+            json!({"id": 78, "type": "PipeWire:Interface:Node", "info": {
+                "props": {"media.class": "Stream/Output/Audio", "client.id": 86},
+                "params": {"Props": [{"mute": muted, "channelVolumes": [volume]}]}}})
+        };
+        graph.hear(&[stream(0.5, false)], now);
+        assert_eq!(graph.volume(), Some(0.1715));
+        graph.hear(&[stream(0.5, true)], now);
+        assert_eq!(graph.volume(), Some(0.0));
+        graph.hear(&[stream(1.0, false), gone(101)], now);
+        assert_eq!(graph.volume(), None, "nothing of ours is linked");
+        graph.hear(&[link(103, 78, 50)], now);
+        assert_eq!(graph.volume(), Some(0.2), "it moved to the speakers");
+        // An equalizer at full, which plays on the M4.
+        let mut real = sink(136, "alsa_output.usb-MOTU_M4", 0.343);
+        real["info"]["props"]["device.id"] = json!(160);
+        let mut equalizer = sink(60, "easyeffects_sink", 1.0);
+        equalizer["info"]["props"]["node.description"] = json!("Equalizer");
+        let now = now + Duration::from_secs(5);
+        graph.hear(&[gone(136), gone(103), equalizer, link(104, 78, 60)], now);
+        graph.hear(&[real, link(105, 61, 136)], now);
+        assert_eq!(graph.volume(), Some(0.343));
     }
 
     #[test]

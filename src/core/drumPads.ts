@@ -7,7 +7,7 @@
 import { faceFor, heldButton, heldDial, useDevices } from '../midi/deviceStore';
 import { readDoes } from '../midi/does';
 import { readMap } from '../midi/controls';
-import { DRUM_CHANNEL, hasDrumPads, readSource } from '../midi/devices';
+import { DRUM_CHANNEL, hasDrumPads, isDrums, readSource, type Control } from '../midi/devices';
 import { useGraphStore } from '../store/graphStore';
 import { throughTrack } from './backstage';
 import type { CoreSession } from './CoreSession';
@@ -21,13 +21,19 @@ import { parseConst } from './protocol';
 
 const padsFree = (model: Pick<CoreModel, 'patch'>, id: string) => ![...model.patch.wires.values()].includes(`${id}.${PADS}`);
 
-/** Whether `id` is a controller with drum pads, as far as it is known, and they have no drums of their own. */
-export function freePads(model: Pick<CoreModel, 'patch'>, id: string): boolean {
+/** The controls of the device a `midi.in` names, as far as they are known. */
+function controlsAt(model: Pick<CoreModel, 'patch'>, id: string): readonly Control[] {
     const node = model.patch.nodes.get(id);
     const written = node?.kind === 'midi.in' && node.sets.get('name');
     const name = written ? parseConst(written) : undefined;
-    return name?.type === 'text' && padsFree(model, id) && hasDrumPads(faceFor(useDevices.getState(), name.value)?.controls ?? []);
+    return (name?.type === 'text' && faceFor(useDevices.getState(), name.value)?.controls) || [];
 }
+
+/** Whether `id` is a controller with drum pads, as far as it is known, and they have no drums of their own. */
+export const freePads = (model: Pick<CoreModel, 'patch'>, id: string): boolean => padsFree(model, id) && hasDrumPads(controlsAt(model, id));
+
+/** Whether `id` is electronic drums that play drums. */
+export const hearsDrums = (model: Pick<CoreModel, 'patch'>, id: string): boolean => !padsFree(model, id) && isDrums(controlsAt(model, id));
 
 /** The one controller whose pads have no drums yet. */
 export const controllerWithPads = (model: Pick<CoreModel, 'patch'>): string | undefined => only([...model.patch.nodes.keys()].filter((id) => freePads(model, id)));

@@ -87,7 +87,7 @@ import { useHistoryStore } from '../store/historyStore';
 import { addToLibrary, itemIdOf } from './coreLibrary';
 import { useLibraryStore } from '../store/libraryStore';
 import { asSample } from './playerSongs';
-import { blobName, noteLine, parseBlobRef } from './coreLive';
+import { blobName, noteLine, parseBlobRef, soundCalled } from './coreLive';
 import { attachCoreMixerLevels, busLines, mixChanged, mixLines, onlyLevelsMoved, soundOutFrom, stripLines, STRIP_PAN_KIND } from './coreMixer';
 import { STRIPS } from '../song/strips';
 import { coreTrackParams, laneRef, laneRefsToFollow, laneSets, mixLanesChanged, readPoints, writePoints } from './coreAutomation';
@@ -1423,7 +1423,7 @@ export async function bringSound(session: CoreSession, what: SoundDrop): Promise
         if (!ref) return 'not a sound of the library';
         hash = ref.hash;
         file = ref.name || 'sound.wav';
-        name = what.name || ref.name.replace(/\.[^.]+$/, '') || `blob ${ref.hash.slice(0, 12)}`;
+        name = what.name || soundCalled(ref).replace(/\.[^.]+$/, '');
     }
     const facts = await soundFacts(session, hash);
     return typeof facts === 'string' ? facts : soundSource(facts, file, name);
