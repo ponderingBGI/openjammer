@@ -862,6 +862,7 @@ input.arrangement-section-chip { min-width: 60px; background: var(--bg-node); co
  * page to know what you selected.
  */
 .arrangement-range-selection {
+    container: arrangement-marked / inline-size;
     position: absolute;
     z-index: 5;
     top: var(--arrangement-ruler-height);
@@ -894,6 +895,11 @@ input.arrangement-section-chip { min-width: 60px; background: var(--bg-node); co
 }
 .arrangement-range-selection > span:first-child { left: 3px; }
 .arrangement-range-selection > span:last-child { right: 3px; }
+/* Too narrow for both words: they stand beside it, and what is marked stays clear. */
+@container arrangement-marked (max-width: 96px) {
+    .arrangement-range-selection > span:first-child { right: calc(100% + 3px); left: auto; }
+    .arrangement-range-selection > span:last-child { right: auto; left: calc(100% + 3px); }
+}
 
 /* A frame around clips is neutral: what it chooses is seen on the clips themselves, while it is drawn. */
 .arrangement-marquee { position: absolute; z-index: 8; border: 1px dashed var(--border-control); background: color-mix(in oklab, var(--text-primary) 5%, transparent); pointer-events: none; }
