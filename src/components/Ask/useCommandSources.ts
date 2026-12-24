@@ -18,6 +18,7 @@ import { useEffect } from "react";
 import { registerAll } from "../../store/commandRegistry";
 import type { Action, Command } from "../../store/commandRegistry";
 import { useEditingContextStore } from "../../store/editingContextStore";
+import { loopFromSelection, makeRoom, takeTimeOut } from "../../song/editingActions";
 import { useTrackLaneViewStore } from "../../store/trackLaneViewStore";
 import { toggleDrumRows, toggleStepEntry } from "../PianoRoll/actions";
 import { askDesktopProjectOrSay, requestNewProject } from "../Shell/newProjectDialog";
@@ -64,24 +65,20 @@ function buildAppCommands(): Array<Command | Action> {
     },
     {
       id: "arrangement.delete-time",
-      title: "Delete selected time",
+      title: "Take the chosen time out",
       group: "Arrangement",
-      keywords: ["delete", "time", "ripple", "close gap"],
+      keywords: ["delete", "cut", "remove", "selected", "ripple", "close gap"],
       targets: ["global"],
       surfaces: ["palette"],
       enabled: hasChosenTime,
-      run: () => {
-        window.dispatchEvent(new CustomEvent("openjammer:time-prompt", { detail: { mode: "delete" } }));
-      },
+      run: takeTimeOut,
     },
     {
       id: "arrangement.insert-time",
-      title: "Insert time at playhead",
+      title: "Make room in the song",
       group: "Arrangement",
-      keywords: ["insert", "time", "ripple", "open gap"],
-      run: () => {
-        window.dispatchEvent(new CustomEvent("openjammer:time-prompt", { detail: { mode: "insert" } }));
-      },
+      keywords: ["insert", "time", "bar", "silence", "space", "ripple", "open gap"],
+      run: makeRoom,
     },
     {
       id: "arrangement.loop-from-selection",
@@ -91,7 +88,7 @@ function buildAppCommands(): Array<Command | Action> {
       targets: ["global"],
       surfaces: ["palette"],
       enabled: hasChosenTime,
-      run: () => window.dispatchEvent(new CustomEvent("openjammer:loop-from-selection")),
+      run: loopFromSelection,
     },
     {
       id: "arrangement.export-song",

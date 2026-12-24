@@ -19,7 +19,7 @@
  *   it is in no undo.
  */
 
-import { isMappedOutput, messageFor, outputsOf, readMap, valueOf, widened, writeMap, type Entry } from '../midi/controls';
+import { isMappedOutput, outputsOf, readMap, widened, writeMap, type Entry } from '../midi/controls';
 import { controlFor, deviceOf, hears, keptName, nameMatches, namesIn, playedPorts, readMessage, readSource, type Control, type Heard } from '../midi/devices';
 import { deviceKey, faceFor, heldDial, keepLearned, loadLibrary, tellHeard, useDevices } from '../midi/deviceStore';
 import { followGamepads } from '../midi/gamepads';
@@ -39,7 +39,7 @@ import { inWebCore } from './coreSwitch';
 import { arriveLines, takeDials, textOf } from './deviceEdits';
 import { morphAt } from './morph';
 import { emptyOverlay, type CoreModel } from './projection';
-import { quoteText, type CoreDoc } from './protocol';
+import { formatNumber, quoteText, type CoreDoc } from './protocol';
 
 const log = logger('midi');
 
@@ -47,6 +47,8 @@ const log = logger('midi');
 const TOGETHER_MS = 250;
 /** How long a knob rests before where it stands is written into the patch. */
 const RESTS_MS = 900;
+/** How long after a knob's last word what it gives is still its hand's: less than the engine leaves its dial to it (`HOLDS` in `oj-timeline`'s `host.rs`). */
+const HAND_MS = 400;
 /** How deep groups inside groups are looked into for a `midi.in`. */
 const MOST_DEPTH = 8;
 
@@ -112,15 +114,14 @@ function tellTurned(binding: CoreGraphBinding, node: string, output: string, val
     if (refs.length) knobTurned(`${node}.${output}`, refs, value, before);
 }
 
-/** Turn what a device's control turns, from the screen: the message its hand would have sent, to that node alone. */
-function turnControl(binding: CoreGraphBinding, node: string, output: string, entry: Entry, value: number): void {
-    const bytes = messageFor(entry, value);
-    const line = bytes && midiLine(node, bytes);
-    if (!line) return;
-    void binding.session.note(line);
-    // As the engine hears it: a message knows 128 places.
-    const heard = readMessage(bytes);
-    tellTurned(binding, node, output, (heard && valueOf(entry, heard)) ?? value, entry.start ?? value);
+/** What follows the controls a hand moves, for each patch with devices (`attachDevices`). */
+const followed = new WeakMap<CoreGraphBinding, (node: string, output: string, start: number | null) => void>();
+
+/** Turn what a device's control turns, from the screen. The control takes it on from there, wherever it stands itself. */
+function turnControl(binding: CoreGraphBinding, node: string, output: string, { low, high, start }: Entry, value: number): void {
+    const [least, most] = low < high ? [low, high] : [high, low];
+    void binding.session.note(`note ${node} put ${output} ${formatNumber(Math.min(most, Math.max(least, value)))}`);
+    followed.get(binding)?.(node, output, start);
 }
 
 /** Ports a device has arrived by since it was plugged in: taken back, it stays away. */
@@ -235,9 +236,13 @@ export function attachDevices(binding: CoreGraphBinding): () => void {
 
     /** Knobs turned and not yet written: by node, by output, what they give. */
     const turned = new Map<string, Map<string, number>>();
+    /** Those a hand moved a moment ago, each listened to: a knob takes its dial along from where that is, so only the engine knows what it gives. */
+    const moving = new Map<string, { off: () => void; at: number }>();
     let resting: ReturnType<typeof setTimeout> | null = null;
     const writeTurned = () => {
         resting = null;
+        for (const { off } of moving.values()) off();
+        moving.clear();
         for (const [id, values] of turned) {
             const { holder, local } = splitStoreId(id);
             void binding.applyEdit((model) => {
@@ -252,20 +257,38 @@ export function attachDevices(binding: CoreGraphBinding): () => void {
         }
         turned.clear();
     };
+    const rests = () => {
+        if (resting !== null) clearTimeout(resting);
+        resting = setTimeout(writeTurned, RESTS_MS);
+    };
+    const follow = (id: string, output: string, start: number | null) => {
+        rests();
+        const ref = `${id}.${output}`;
+        const known = moving.get(ref);
+        if (known) {
+            known.at = performance.now();
+            return;
+        }
+        const control = { at: performance.now(), off: () => {} };
+        moving.set(ref, control);
+        control.off = binding.hub.subscribe(ref, (said) => {
+            const values = turned.get(id) ?? new Map<string, number>();
+            const value = Number(said);
+            const before = values.get(output) ?? start;
+            // Once the hand rests, a line of the song takes the knob along: that is no hand.
+            if (!Number.isFinite(value) || value === before || performance.now() - control.at > HAND_MS) return;
+            turned.set(id, values.set(output, value));
+            if (before !== null) tellTurned(binding, id, output, value, before);
+            rests();
+        });
+    };
+    followed.set(binding, follow);
+    offs.push(() => followed.delete(binding));
     const turn = (id: string, map: string, heard: Heard) => {
         for (const [output, entry] of readMap(map)) {
             const source = readSource(entry.source);
-            if (entry.start === null || !source || !hears(source, heard)) continue;
-            // An endless knob's value is the engine's to know: what it last said, where it is watched.
-            const value = valueOf(entry, heard) ?? Number(binding.hub.get(`${id}.${output}`));
-            if (!Number.isFinite(value)) continue;
-            const values = turned.get(id) ?? new Map<string, number>();
-            tellTurned(binding, id, output, value, values.get(output) ?? entry.start);
-            turned.set(id, values.set(output, value));
+            if (entry.start !== null && source && hears(source, heard)) follow(id, output, entry.start);
         }
-        if (!turned.size) return;
-        if (resting !== null) clearTimeout(resting);
-        resting = setTimeout(writeTurned, RESTS_MS);
     };
 
     /** How often a control moved while one dial was held: a brush past a knob is no wish. */
@@ -455,6 +478,7 @@ export function attachDevices(binding: CoreGraphBinding): () => void {
         alive = false;
         if (settle !== null) clearTimeout(settle);
         if (resting !== null) clearTimeout(resting);
+        for (const { off } of moving.values()) off();
         if (offering !== null) clearTimeout(offering);
         for (const off of offs) off();
         setHere([]);
