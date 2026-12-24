@@ -38,6 +38,14 @@ async function withFader(page: Page): Promise<void> {
 }
 
 async function pull(page: Page, id: string, inside: string, dx: number, dy = 0): Promise<void> {
+    // What the fader turned glides to its place: a hand takes it there, not on the way.
+    await expect
+        .poll(async () => {
+            const was = String(await centre(page, id, inside));
+            await page.waitForTimeout(60);
+            return String(await centre(page, id, inside)) === was;
+        })
+        .toBe(true);
     const [x, y] = await centre(page, id, inside);
     await page.mouse.move(x, y);
     await page.mouse.down();

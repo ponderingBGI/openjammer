@@ -1210,10 +1210,10 @@ impl Engine {
     /// Give a blob slot what another engine, that runs part of the same
     /// program, made of it.
     pub fn put_blob(&mut self, slot: Slot, blob: Blob) {
-        if let Slot::Blob(at) = slot {
-            if let (true, Some(held)) = (at != NO_BLOB, self.blobs.get_mut(at as usize)) {
-                *held = blob;
-            }
+        if let Slot::Blob(at) = slot
+            && let (true, Some(held)) = (at != NO_BLOB, self.blobs.get_mut(at as usize))
+        {
+            *held = blob;
         }
     }
 

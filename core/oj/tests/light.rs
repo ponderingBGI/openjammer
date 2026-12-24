@@ -60,10 +60,10 @@ fn until(what: &str, socket: &UdpSocket, mut is: impl FnMut(&[u8]) -> bool) {
     let mut packet = [0; 1500];
     let since = Instant::now();
     while since.elapsed() < Duration::from_secs(60) {
-        if let Ok(size) = socket.recv(&mut packet) {
-            if is(&packet[..size]) {
-                return;
-            }
+        if let Ok(size) = socket.recv(&mut packet)
+            && is(&packet[..size])
+        {
+            return;
         }
     }
     panic!("never: {what}");

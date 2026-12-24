@@ -834,7 +834,7 @@ mod other {
     #[cfg(windows)]
     fn windows(priority: i32) -> bool {
         #[link(name = "kernel32")]
-        extern "system" {
+        unsafe extern "system" {
             fn GetCurrentThread() -> *mut std::ffi::c_void;
             fn SetThreadPriority(thread: *mut std::ffi::c_void, priority: i32) -> i32;
         }

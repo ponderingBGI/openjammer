@@ -1,7 +1,10 @@
-import { afterEach, expect, it } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
+import type { GraphNode } from '../../engine/types';
 import type { Arrangement } from '../../song/types';
 import { useArrangementStore } from '../../store/arrangementStore';
 import { boundTo, readDoes, writeDoes } from '../../midi/does';
+import { useGraphStore } from '../../store/graphStore';
+import * as names from '../names';
 import { arrangementId, setSongNames, songId } from '../coreSongNotes';
 import { press, pressName } from '../presses';
 
@@ -43,4 +46,18 @@ it('finds a track by the name of its node, whatever that holds, once it was kept
         }
     }
     setSongNames(new Map());
+});
+
+it('goes from one sound of an instrument to the next, and back', () => {
+    const played = vi.spyOn(names, 'playInstrument').mockResolvedValue();
+    const id = 'band/low_end';
+    useGraphStore.setState({ nodes: new Map([[id, { id, type: 'core', data: { coreKind: 'instrument.bass' }, ports: [], parentId: null, position: { x: 0, y: 0 } } as unknown as GraphNode]]) });
+    const [next, before] = [...readDoes(`sound.${songId(id)}=n36@10 before.${songId(id)}=n37@10`).keys()];
+    press(next!, new Map());
+    press(before!, new Map());
+    press('sound.gone', new Map());
+    expect(played.mock.calls.map(([on, { name }]) => [on, name])).toEqual([[id, 'Double bass'], [id, 'Electric guitar']]);
+    expect(pressName(next!)).toBe('Next sound');
+    played.mockRestore();
+    useGraphStore.setState({ nodes: new Map() });
 });

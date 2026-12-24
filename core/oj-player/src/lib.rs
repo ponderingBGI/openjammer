@@ -29,6 +29,8 @@ mod loud;
 mod read;
 mod reading;
 mod song;
+// Kinds are given this file too, and they are built with the 2021 edition: no `if` with `let` and `&&`.
+#[allow(clippy::collapsible_if)]
 mod stretch;
 mod tonic;
 mod warp;

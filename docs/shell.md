@@ -272,7 +272,8 @@ right-click menu. Clips and notes have the same ring, with tools of their own
 - The same verbs are found by name in that field, and by voice. Words that only point at something may stay in: "mute the
   drums", "delete this", "quantize selected notes".
 - So is what a hand does to the song all the time (`src/components/Ask/songCommands.ts`): "undo",
-  "play", "from the top", "rewind", "metronome off", "90 bpm", "half time", "3/4", "mute drums", "pan drums left",
+  "play", "from the top", "rewind", "metronome off", "90 bpm", "faster", "a bit slower", "half time", "3/4", "mute drums", "drums out",
+  "bass up", "piano up 2", "reverb off", "keyboard on", "pan drums left",
   "solo bass", "marker", "bar 9", "next bar", "go to the end", "zoom in", "import", "full screen", "dark", "piano roll", "hide timeline", "deselect". Tracks that are chosen answer to "duplicate track", "group tracks", "automation" and "rename track". What is chosen on the timeline answers to "duplicate", "remove", "split", "quantize",
   "mute", "fade in" and "fade out", a chosen card to "rename". With nothing chosen "repeat" puts the whole song once more
   behind itself, from the next bar line on. "Swing" makes every second eighth of the
@@ -286,7 +287,7 @@ right-click menu. Clips and notes have the same ring, with tools of their own
   everything"; "chorus", "next section", "loop the chorus", "double the verse", "remove chorus". Of two parts with one
   name it is the one being played, else the next. While the song plays it goes there in time (`src/song/goTo.ts`).
 - A card answers to its name (`cardCommands.ts`): "remove piano", "open drums" or "go to drums", "mute mic", "record drums". "Record looper",
-  "stop looper", "play looper" and "clear looper" are its own buttons, "stop recording" ends its take too (`src/core/takePress.ts`). Of two
+  "stop looper", "play looper" and "clear looper" are its own buttons, "stop recording" ends its take too (`src/core/takePress.ts`), and the take of the whole set only when nothing else records. Of two
   with one name the chosen one is meant, else the last that was added. The name alone adds another. Two names do it to
   both: "reverb on drums", "replace synth with piano", "connect synth to looper". "New track" opens
   the shelf with what can play on one, and the track comes with what is taken
@@ -381,6 +382,36 @@ takes its place in the list by itself.
 - **A song is the same** (`src/songs/sameSong.ts`) when its title and one of its artists are, however they are written.
   A remaster, a radio edit or an extended mix is the same song, a remix or a live take is another. The name of its file
   counts too, where the list says it.
+
+### A record becomes songs
+
+`src/side/`, and `SideSplit.tsx` beside the canvas. A long take of the Recorder says `Split into songs`, and so do long
+WAVs chosen on the shelf, in the order they stand there. A side that filled several takes is one side again.
+
+- **Its songs begin where its pauses are** (`pauses.ts`), told from the groove's own noise, without its clicks and rumble.
+- **Artist and album name them** (`sleeves.ts`, [MusicBrainz](https://musicbrainz.org), no account). How long the songs of
+  each side are says which side this is, and finds the songs that run into each other.
+- **By hand**: a line is dragged to where a song begins and heard from there, a double press on the wave makes one,
+  `Delete` takes one away. The speaker beside a song plays it, and pressed again it is quiet. `Ctrl+Z` in the panel is
+  the step before of the side, not of the canvas. Closed and opened again, a side is as it was left, until the app is
+  closed.
+- **Kept, each song is a file in the folder `Songs`** with its title, artist, album and number: 24 bits, as loud as it was
+  recorded, without the groove after it. The take stays.
+
+### The artists played most
+
+The heart in the library shows whom a person really plays, and where each of them takes money themselves
+(`src/components/Artists`). Openjammer sees nothing of what is paid and takes no part of it: it opens the page.
+
+- **Counted is what is heard** (`src/artists/countPlays.ts`): a song in a Player that reaches a speaker, on a Decks while
+  its row is heard, and a song listened to in the library; not the song's own clips on the timeline. It is kept by month
+  in this browser or app (`src/artists/plays.ts`) and sent nowhere. Who made a song is what its file says, else its name.
+- **A page is never guessed** (`src/artists/places.ts`): it would send money to the wrong person. MusicBrainz is asked by
+  name and titles, once the view is open. An artist is known only when a song that was heard stands there under that name
+  and under nobody else's of the same name. Shown are Bandcamp, pages to give on, a home page and a shop on it; never a
+  record shop. Where nothing is known, + takes the page a person pastes, and theirs always comes first.
+- **An amount** that is typed is shared by the time played (`src/artists/ranking.ts`), among ten at most.
+- **What was heard elsewhere** stands apart: each list that says how often is a tag of its own.
 
 ### The person's own folders
 
@@ -562,6 +593,11 @@ one of them. It is no mode: the cables and the two Key range cards are those a h
 apart. What sounds at once is chosen from the cards that are there, and comes along where it is not. An instrument that
 something else plays, a sequencer or an arpeggiator, is left alone. Each hand has a lane of its own, whose track stands
 behind its card and holds only what that hand played ([timeline.md](timeline.md)).
+
+"Next sound" and "previous sound" go through the instruments with the card that is chosen, else with the one the keys
+play. The arrows on its picture do the same, and each takes a pad: hold it and hit one. By a pad the new sound comes
+without a note to hear it by, for a room would hear that too. "Different drums" or "change the bass" takes the
+next of its sort. The card keeps its place, its cables and its track.
 
 **The letters stand on what they strike.** Drums and pads need no piano. While the keys of the
 computer play only such a card, a column of letters is one drum, the kick first, and each drum wears

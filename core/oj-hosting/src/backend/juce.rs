@@ -96,6 +96,7 @@ struct OjGesture {
     kind: u32,
     index: u32,
     value: f64,
+    was: f64,
 }
 
 const OJ_FORMAT_VST2: c_int = 0;
@@ -103,7 +104,7 @@ const OJ_FORMAT_VST3: c_int = 1;
 const OJ_FORMAT_CLAP: c_int = 2;
 const OJ_FORMAT_AU: c_int = 3;
 
-extern "C" {
+unsafe extern "C" {
     fn ojhost_probe(path: *const c_char, format: c_int, err: *mut *const c_char) -> OjProbeResult;
     fn ojhost_free_probe(result: OjProbeResult);
     fn ojhost_load(
@@ -664,7 +665,11 @@ impl JuceBackend {
             into.push(match g.kind {
                 0 => ParamGesture::Begin { id },
                 2 => ParamGesture::End { id },
-                _ => ParamGesture::Adjust { id, value: g.value },
+                _ => ParamGesture::Adjust {
+                    id,
+                    value: g.value,
+                    was: Some(g.was),
+                },
             });
         }
     }
