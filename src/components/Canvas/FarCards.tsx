@@ -13,7 +13,7 @@ import { useCanvasStore } from '../../store/canvasStore';
 import { useGraphStore } from '../../store/graphStore';
 import { cardTint, useCardLane } from '../Arrangement/cardLanes';
 import { KindToy } from '../Nodes/drawn/KindToy';
-import { LINE, namesWithRoom, type FarCard } from './farNames';
+import { namesWithRoom, type FarCard } from './farNames';
 import { drawnSizes } from './levelBounds';
 import './FarCards.css';
 
@@ -60,7 +60,7 @@ export function FarCards({ nodes }: { nodes: ReadonlyMap<string, GraphNode> }) {
     }, []);
 
     return (
-        <div className="far-cards" style={{ '--px': `${1 / zoom}px`, '--line': `${LINE}` } as React.CSSProperties} aria-hidden="true">
+        <div className="far-cards" style={{ '--away': 1 / zoom } as React.CSSProperties} aria-hidden="true">
             {[...nodes.values()].map((node) => {
                 const size = sizes.get(node.id);
                 return size && !size.asDrawn && <Tile key={node.id} node={node} width={size.width} height={size.height} named={named.has(node.id)} pointed={pointed === node.id} />;

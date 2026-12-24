@@ -12,10 +12,10 @@ export interface FarCard {
 }
 
 /** A letter on the screen, and a line of them, in pixels. A name keeps one letter's room to the next. */
-const LETTER = 6.4;
-export const LINE = 15;
+const LETTER = 7.5;
+const LINE = 17;
 /** A longer name ends in dots. */
-export const LONGEST = 18;
+const LONGEST = 18;
 
 /**
  * The cards whose names are written over them at this zoom. None lies on

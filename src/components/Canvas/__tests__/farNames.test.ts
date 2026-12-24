@@ -8,7 +8,7 @@ describe('the names on a canvas seen from far away', () => {
     it('are all there where there is room, and fewer the further away it is', () => {
         const row = [card('a', 0, 0), card('b', 640, 0), card('c', 1280, 0), card('d', 1920, 0)];
         expect(named(row, 0.1)).toEqual(['a', 'b', 'c', 'd']);
-        expect(named(row, 0.04)).toEqual(['a', 'c']);
+        expect(named(row, 0.04)).toEqual(['a', 'd']);
     });
 
     it('leaves a card with a lane its name before one without', () => {
