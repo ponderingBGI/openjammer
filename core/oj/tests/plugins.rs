@@ -637,6 +637,11 @@ fn the_notes_a_plugin_makes_play_an_instrument() {
     assert!(manifest.contains("in  notes event note\n"), "{manifest}");
     assert!(manifest.ends_with("out notes event note\n"), "{manifest}");
     assert!(!manifest.contains("audio"), "{manifest}");
+    // One with a sound of its own gives both.
+    let synth = s.0.join("index/clap.org.openjammer.test.miditone/kind.oj");
+    let synth = std::fs::read_to_string(synth).unwrap();
+    assert!(synth.contains("out audio stream"), "{synth}");
+    assert!(synth.ends_with("out notes event note\n"), "{synth}");
     // One key of what comes out of `lines`, whose last node is `c`.
     let heard = |name: &str, lines: &str, key: u32| {
         let patch = s.write(

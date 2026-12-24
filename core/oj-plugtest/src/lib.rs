@@ -1089,7 +1089,7 @@ impl PluginAudioPortsImpl for Main<'_> {
 impl PluginNotePortsImpl for Main<'_> {
     fn count(&self, is_input: bool) -> u32 {
         let which = self.shared.which;
-        u32::from(which == Which::Chord || which.tone() && is_input)
+        u32::from(matches!(which, Which::Chord | Which::MidiTone) || which.tone() && is_input)
     }
 
     fn get(&self, index: u32, is_input: bool, writer: &mut NotePortInfoWriter) {

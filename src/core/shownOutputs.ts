@@ -5,6 +5,7 @@ import { ROW_OUTPUTS } from './keysModes';
 import { MORPH_OUTPUTS } from './liveFaces';
 import { JOB_OUTPUTS } from './corePictures';
 import { PADS } from './drumPads';
+import type { Kind } from './protocol';
 
 /**
  * Outputs a kind's card shows as sockets only while a wire reads them, or
@@ -28,7 +29,10 @@ export function outputShownAtRest(kind: string | undefined, output: string, job 
     return !(kind && Object.hasOwn(OUTPUTS_WHEN_WIRED, kind) && OUTPUTS_WHEN_WIRED[kind].includes(output));
 }
 
-/** How many outputs of a kind a fresh node hides: the ones a map gives of a `midi.in`, which are its controls, or a `keys.in`'s rows. */
-export function hiddenOutputCount(kind: { id: string; clock?: string; out: readonly { name: string }[] }): number {
-    return kind.out.filter((port) => isMappedOutput(kind.id, port.name) || !outputShownAtRest(kind.id, port.name, kind.clock === 'job')).length;
+/** The notes of a plugin that is played for its sound. Many a synthesizer only repeats there what it was played, so its open card shows them. */
+export const isAsideOutput = (kind: Pick<Kind, 'plugin'> | undefined, output: string): boolean => Boolean(kind?.plugin?.instrument && output === 'notes');
+
+/** How many outputs of a kind a fresh node hides: the ones a map gives of a `midi.in`, which are its controls, a `keys.in`'s rows, or the notes of an instrument. */
+export function hiddenOutputCount(kind: Pick<Kind, 'id' | 'clock' | 'plugin'> & { out: readonly { name: string }[] }): number {
+    return kind.out.filter((port) => isMappedOutput(kind.id, port.name) || isAsideOutput(kind, port.name) || !outputShownAtRest(kind.id, port.name, kind.clock === 'job')).length;
 }

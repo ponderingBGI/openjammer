@@ -162,6 +162,19 @@ it('a plugin that makes notes is wired like our own: a sequencer beside the keyb
     expect(add('audio.string', beside)).toContain('wire keys.notes -> string.notes');
 });
 
+it('a synthesizer that sends notes too is played, and plays nothing until a cable says so', () => {
+    const port = (name: string, flow: string, type: string) => ({ name, flow, type });
+    const notes = port('notes', 'event', 'note');
+    KINDS.set('clap.synth', { id: 'clap.synth', in: [notes], out: [port('audio', 'stream', 'audio'), notes], plugin: { instrument: true } } as unknown as Kind);
+    const added = add('clap.synth')!;
+    expect(added).toContain('wire keys.notes -> synth.notes');
+    expect(added.filter((line) => line.includes('synth.notes ->'))).toEqual([]);
+    // Chosen, it is what an instrument is added beside, not what plays it.
+    const chosen = ['node keys keys.in', 'node synth clap.synth', 'node out audio.out', 'wire keys.notes -> synth.notes', 'wire synth.audio -> out.audio'];
+    expect(add('audio.string', chosen, 'synth')).toContain('wire keys.notes -> string.notes');
+    expect(add('note.chord', chosen, 'synth')).toEqual(['node chord note.chord', 'wire keys.notes -> chord.notes', 'unwire synth.notes', 'wire chord.notes -> synth.notes']);
+});
+
 it('a sample, which waits to be started, goes to the speaker beside what plays', () => {
     expect(add('audio.sample', ['node out audio.out'])).toEqual(['node sample audio.sample', 'wire sample.audio -> out.audio']);
     expect(add('audio.sample', [...START, 'node out2 audio.out'])).toBeNull();

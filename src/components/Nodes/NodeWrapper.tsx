@@ -49,7 +49,7 @@ import { resolveNodeDefinition } from '../../engine/registry';
 import { getDynamicPlugin } from '../../engine/dynamicRegistry';
 import { Jack, NodeFrame, NodeShell, PortRow, Hint, StatusPill, NodeRestContext } from '@openjammer/oj-ui';
 import { CORE_DRIVEN_KEY, CORE_KIND_KEY, CORE_PLUGIN_PREFIX, corePortName } from '../../core/nodeKeys';
-import { outputShownAtRest } from '../../core/shownOutputs';
+import { isAsideOutput, outputShownAtRest } from '../../core/shownOutputs';
 import { isMappedOutput, outputsOf } from '../../midi/controls';
 import { useFace } from '../../midi/deviceStore';
 import { portWords, refWords } from '../../core/portWords';
@@ -502,7 +502,7 @@ export const NodeWrapper = memo(function NodeWrapper({ node }: NodeWrapperProps)
     const freeOutput = coreKind?.id === MORPH_KIND ? node.ports.find((port) => isMorphPlace(MORPH_KIND, port.id) && port.direction === 'output' && !hasConnection(port.id))?.id : undefined;
     const startsHere = (portId: string) => (isMorphPlace(coreKind?.id, portId) ? (portId === freeOutput && (isOpen || fit?.all.has(portId))) || rest.aimed(portId) : fit?.all.has(portId));
     // One that shows only once wired (a `keys.in`'s rows) shows too while a cable that could start there is in the hand.
-    const outputOnFace = (portId: string) => startsHere(portId) || hasConnection(portId) || outputShownAtRest(coreKind?.id, corePortName(portId), coreKind?.clock === 'job');
+    const outputOnFace = (portId: string) => startsHere(portId) || hasConnection(portId) || (outputShownAtRest(coreKind?.id, corePortName(portId), coreKind?.clock === 'job') && (isOpen || !isAsideOutput(coreKind, corePortName(portId))));
     const outputPorts = node.ports.filter(p => p.direction === 'output' && !onPictureRow(p.id) && !onDevice(p.id) && outputOnFace(p.id));
     // An output of such a fader is called what the dial it turns is, once each has a socket of its own.
     const turnedBy = coreKind?.id === MORPH_KIND ? new Map([...connections.values()].flatMap((conn) => (conn.sourceNodeId === node.id ? [[conn.sourcePortId, portWords(conn.targetPortId)] as const] : []))) : undefined;
