@@ -8,6 +8,7 @@ import { chosenClips, chosenSounds, chosenTracks, deleteSelection, duplicateSele
 import { removeTracks } from '../../song/groups';
 import { playedOn, useInk } from '../../song/ink';
 import { addMarker, duplicateClips } from '../../song/ops';
+import { fadedOut } from '../../song/fadeOut';
 import { goTo, plainName, sectionNamed, stayHere, staying } from '../../song/goTo';
 import { keepShown, playSong, shownNotes, showsInk } from '../../song/playInk';
 import { recordNow } from '../../song/recordNow';
@@ -25,7 +26,7 @@ import { useGraphStore } from '../../store/graphStore';
 import { share, SHARED } from '../Arrangement/sending';
 import { openFiles } from '../Canvas/filesToCanvas';
 import { showAll } from '../Canvas/showWhole';
-import { turnUp } from '../Arrangement/laneLevel';
+import { panOf, sayPan, setPan, turnUp } from '../Arrangement/laneLevel';
 import { laneTools } from '../Arrangement/laneTools';
 import { applyTheme, getSavedThemeId, saveThemeId, themes } from '@openjammer/oj-tokens';
 import { nameCard, nameTrack } from '../Nodes/naming';
@@ -97,6 +98,16 @@ const zoomBy = (times: number) => {
     zoomTo(zoom * times, { x: canvasRect.width / 2, y: canvasRect.height / 2 });
 };
 
+/** The song fades out, and the lines that make it are shown: there it is made longer or shorter. */
+const fadeOut = () => {
+    const verbs = fadedOut(song().arrangement!, song().mintId);
+    song().apply(verbs);
+    const lanes = new Set(verbs.flatMap((verb) => (verb.kind === 'addAutomationLane' ? [verb.lane.id] : 'laneId' in verb ? [verb.laneId] : [])));
+    for (const track of song().arrangement!.tracks) {
+        const lane = track.automation?.find(({ id }) => lanes.has(id));
+        if (lane?.id) useTrackLaneViewStore.getState().showAutomationLane(track.id ?? track.ref, lane.id);
+    }
+};
 const command = (id: string, title: string, run: () => void, more: Pick<Action, 'aka' | 'enabled' | 'keywords'> = {}): Action =>
     ({ id, title, group: 'Song', targets: ['global'], surfaces: ['palette'], run, ...more });
 
@@ -137,6 +148,9 @@ export function songCommands(): Action[] {
         command('song.slow-end', 'Slow down at the end', () => {
             song().apply(slowedAtEnd(song().arrangement!));
         }, { aka: ['ritardando', 'rit', 'slow the end down', 'slow down to the end', 'slower at the end', 'slow ending'], enabled: () => song().arrangement?.tracks.some(({ clips }) => clips.length) ?? false }),
+        command('song.fade-out', 'Fade the song out', fadeOut, {
+            aka: ['fade out at the end', 'fade the end', 'fade ending', 'end with a fade'], enabled: () => clipsOfSong().length > 0,
+        }),
         command('song.steady', 'One tempo all through', () => song().apply(steady(song().arrangement!)), { aka: ['steady tempo', 'same tempo', 'no tempo changes', 'one tempo', 'keep the tempo'], enabled: () => song().arrangement?.tempos !== undefined }),
         command('transport.tap', 'Tap tempo', () => tapTempo(), { aka: ['tap the tempo'] }),
         command('heard.pad', 'Keep on a pad', () => void coreParts()?.keepLast(0), { aka: ['sample that', 'keep that', 'resample', 'skip back'], keywords: ['sampler', 'phrase', 'heard'] }),
@@ -279,6 +293,23 @@ export function timeSaid(words: string): Action | undefined {
     }
     const bpm = bpmSaid(said);
     return bpm ? command('transport.tempo-said', `Tempo ${bpm}`, () => tempo(bpm), { aka: [said] }) : undefined;
+}
+
+/** How far further to a side one goes at once, by how it is said. */
+const ASIDE: Readonly<Record<string, number>> = { hard: 2, 'all the way': 2, 'fully': 2, 'a little': 0.15, 'a bit': 0.15, slightly: 0.15 };
+
+/** "pan drums left", "bass a bit to the right", "guitar in the middle", and "pan left" for the tracks that are chosen. */
+export function panSaid(words: string): Action | undefined {
+    const [, pan, name, far, side] = new RegExp(`^(pan |move |put )?(?:(.+?) )??(?:(${Object.keys(ASIDE).join('|')}) )?(?:(?:to|in|on) )?(?:the )?(left|right|middle|cent(?:er|re))$`).exec(words.trim().toLowerCase()) ?? [];
+    if (!side || !(pan || name)) return undefined;
+    const tracks = name ? (song().arrangement?.tracks ?? []).filter((track) => track.name?.toLowerCase() === name).slice(0, 1) : chosenTracks();
+    const ids = tracks.map((track) => track.id ?? track.ref);
+    if (!ids.length) return undefined;
+    const way = { left: -1, right: 1 }[side] ?? 0;
+    // What is on the other side comes over to this one at once.
+    const to = Math.round(way * Math.min(1, Math.max(0, panOf(ids[0]!) * way) + (ASIDE[far ?? ''] ?? 0.3)) * 100) / 100;
+    const what = tracks.length > 1 ? `${tracks.length} tracks` : tracks[0]!.name;
+    return command('track.pan-said', `Pan ${what} ${to ? sayPan(to) : 'to the middle'}`, () => setPan(ids, to), { aka: [words] });
 }
 
 /** What a meter is called: "7/8", "in 3", "a bar of 5", which are as many beats of the kind the song has there. */

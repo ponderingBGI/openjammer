@@ -15,7 +15,8 @@
  *   and goes to the speaker beside what is there already: two cables in one
  *   socket add up (`joins.ts`). One that is played on its own card (`playedByHand.ts`)
  *   leaves the keyboard to what it plays, and so does a sampler with no sound yet;
- *   a drum kit is played by the pads of a controller.
+ *   a drum kit is played by the pads of a controller. A `midi.out` takes the
+ *   keyboard too, and the one machine that is plugged in.
  * - A sound that waits to be started (a sample, a song) goes to the speaker the same way.
  * - What changes notes on their way (a chord for each key, an arpeggio) goes
  *   right before the instrument, behind its track: what is kept is what the hand did.
@@ -40,12 +41,13 @@ import { controllerWithPads, PADS } from './drumPads';
 import { hears as hearing, jointsOf, ownMixLines, patchAfter, wiresInto } from './joins';
 import { handLines, isEmptySampler, isInstrument, playerOf, plays } from './keyboardInHand';
 import { PLAYED_BY_HAND, stepInput } from './liveFaces';
+import { MACHINE, machineMeant } from './machines';
 import { heardThrough, MASTER, masterOf } from './master';
 import { MORPH_KIND } from './morph';
 import { leavesKeys, playedByHand } from './playedByHand';
-import { effectOf, endOf, isNotes, isSound, kindOf, noteEffectOf, only, playedBy, wiresOut } from './passes';
+import { effectOf, endOf, isNotes, isSound, kindOf, noteEffectOf, only, playedBy, SWITCH, wiresOut } from './passes';
 import { chosenName, connectLines, freeId, freeName, givenName, startSets, type CoreModel } from './projection';
-import { parseOp, splitRef, type Kind } from './protocol';
+import { parseOp, quoteText, splitRef, type Kind } from './protocol';
 
 const SPEAKER = 'audio.out';
 const RECORDER = 'audio.recorder';
@@ -61,8 +63,7 @@ const MELODY = [57, -1, 64, 60, -1, 67, 64, 60];
 const BEAT = [36, 42, -1, 42, 38, 42, 36, 42];
 
 /** The lines that add a node of `kind` where it plays, or null when nobody can say where that is. */
-export function playsAtOnce(model: CoreModel, claimed: ReadonlySet<string>, kind: string, sets: ReadonlyMap<string, number | string> = new Map(), beside?: string): string[] | null {
-    const id = freeId(model, kind, claimed);
+export function playsAtOnce(model: CoreModel, claimed: ReadonlySet<string>, kind: string, sets: ReadonlyMap<string, number | string> = new Map(), beside?: string, id = freeId(model, kind, claimed)): string[] | null {
     const joins = joinsOf({ ...model, patch: patchAfter(model.patch, [[`node ${id} ${kind}`, ...[...sets].map(([port, value]) => `${port}=${value}`)].join(' ')]) }, id, beside);
     if (!joins.length) return null;
     const first = parseOp(joins[0]!);
@@ -111,23 +112,25 @@ export function heardToo(model: CoreModel, claimed: ReadonlySet<string>, names: 
  * The lines that copy an effect: behind the original, for beside it the same
  * sound would only be louder. What turns the original turns the copy too, each
  * through joints of its own: one of two dials would be a card. Null for what is
- * no effect, and where the original is not heard.
+ * no effect, and where the original is not heard. `on` puts it on what plays
+ * there instead, off and under a name of its own, and `was` has the original
+ * where `model` has it no more.
  */
-export function copyBehind(model: CoreModel, claimed: ReadonlySet<string>, node: string): string[] | null {
-    const passes = effectOf(kindOf(model, node));
-    const { kind, sets } = model.patch.nodes.get(node)!;
-    const lines = passes ? playsAtOnce(model, claimed, kind, sets, node) : null;
+export function copyBehind(model: CoreModel, claimed: ReadonlySet<string>, node: string, on?: { beside: string; id: string }, was = model): string[] | null {
+    const passes = effectOf(kindOf(was, node));
+    const { kind, sets } = was.patch.nodes.get(node)!;
+    const lines = passes ? playsAtOnce(model, claimed, kind, on ? new Map<string, number | string>([...sets, [SWITCH, 0]]) : sets, on?.beside ?? node, on?.id) : null;
     if (!lines) return null;
     const copy = lines[0]!.split(' ')[1]!;
-    const joints = jointsOf(model.patch);
+    const joints = jointsOf(was.patch);
     const taken = new Set([...claimed, copy]);
-    const wires = [...model.patch.wires];
+    const wires = [...was.patch.wires];
     const into = (from: string, to: string, but?: string): string[] => wires.flatMap(([end, source]) => {
         const [target, port] = splitRef(end);
         if (target !== from || port === but) return [];
         const [id, output] = splitRef(source);
-        const joint = joints.has(id) ? model.patch.nodes.get(id) : undefined;
-        if (!joint) return [`wire ${source} -> ${to}.${port}`];
+        const joint = joints.has(id) ? was.patch.nodes.get(id) : undefined;
+        if (!joint) return !model.patch.nodes.has(id) ? [] : [`wire ${source} -> ${to}.${port}`];
         const own = freeName(model, id.replace(/\d+$/, '') || id, taken);
         taken.add(own);
         return [[`node ${own} ${joint.kind}`, ...[...joint.sets].map(([name, value]) => `${name}=${value}`)].join(' '), ...into(id, own), `wire ${own}.${output} -> ${to}.${port}`];
@@ -157,6 +160,7 @@ function joinsOf(model: CoreModel, id: string, beside?: string): string[] {
     if (spec.id === TUNER) return tunerJoins(model, id, spec, beside);
     if (effectOf(spec)) return effectJoins(model, id, spec, beside);
     if (noteEffectOf(spec)) return noteJoins(model, id, spec, beside);
+    if (spec.id === MACHINE) return machineJoins(model, id, beside);
     if (isInstrument(spec)) return instrumentJoins(model, id, spec, beside);
     if (waitsForSong(spec)) return sequencerJoins(model, id, spec, beside);
     if (spec.id === RECORDER) return recorderJoins(model, id, spec, beside);
@@ -287,6 +291,13 @@ function instrumentJoins(model: CoreModel, id: string, spec: Kind, beside: strin
     const notes = pads !== undefined ? [`wire ${pads}.${PADS} -> ${notesInto(model, id)}`] : player === undefined ? [] : handLines(model, player, id, true);
     // Played by nobody, it would only seem to work.
     return notes.length || empty || playedByHand(model.patch.nodes.get(id)!) ? [...notes, ...toSpeaker(model, id, spec)] : [];
+}
+
+/** The keyboard plays the machine that is there. Its sound comes from a socket of the sound card, and which one only a person knows. */
+function machineJoins(model: CoreModel, id: string, beside: string | undefined): string[] {
+    const player = chosenPlayer(model, beside) ?? playerOf(model);
+    const name = model.patch.nodes.get(id)!.sets.has('name') ? undefined : machineMeant();
+    return [...(player === undefined ? [] : handLines(model, player, id, true)), ...(name === undefined ? [] : [`set ${id}.name ${quoteText(name)}`])];
 }
 
 const instrumentsOf = (model: CoreModel): string[] => [...model.patch.nodes.keys()].filter((node) => isInstrument(kindOf(model, node)));

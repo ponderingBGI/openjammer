@@ -93,9 +93,14 @@ impl Decoder {
     }
 
     /// Ask for the sounds the conductor lacks, give it those decoded, and
-    /// let go of those its song no longer plays. What could not be played,
-    /// in words. Called between blocks.
-    pub fn feed(&mut self, conductor: &mut Conductor) -> Vec<String> {
+    /// let go of those its song no longer plays. One whose file is `missing`
+    /// is asked for once it is here. What could not be played, in words.
+    /// Called between blocks.
+    pub fn feed(
+        &mut self,
+        conductor: &mut Conductor,
+        missing: impl Fn(&[u8; 32]) -> bool,
+    ) -> Vec<String> {
         let mut problems = Vec::new();
         for (hash, sound) in self.rx.try_iter() {
             self.asked.remove(&hash);
@@ -115,7 +120,8 @@ impl Decoder {
         let wanted = conductor.song().sounds();
         self.failed.retain(|hash| wanted.contains(hash));
         for hash in conductor.sounds_wanted() {
-            let new = !self.asked.contains(&hash) && !self.failed.contains(&hash);
+            let new =
+                !self.asked.contains(&hash) && !self.failed.contains(&hash) && !missing(&hash);
             if new && self.tx.send(Job::Decode(hash)).is_ok() {
                 self.asked.insert(hash);
             }

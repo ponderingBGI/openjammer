@@ -1,9 +1,8 @@
 /*
  * AudioHealthPanel (§4) — inner-content layout only.
  *
- * The overlay chrome, the header strip, the verdict Callout, the status pills,
- * the rows and the action buttons are all oj-ui primitives (Modal / PanelHeader
- * / Callout / StatusPill / List / ListRow / Button), which own their tokens.
+ * The panel is `Beside`. The header strip, the verdict Callout, the status pills,
+ * the rows and the action buttons are all oj-ui primitives (PanelHeader / Callout / StatusPill / List / ListRow / Button), which own their tokens.
  * This file is the verdict slot, the rows readout, and the footer row.
  */
 

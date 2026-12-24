@@ -197,7 +197,7 @@ export class WebHub {
     /** The sound input the page has open, and those there are. */
     private input: InputNow | null = null;
     private inputs: InputDevice[] = [];
-    /** Songs of players whose file the project does not hold. */
+    /** What the song or a player plays and whose file the project does not hold. */
     private readonly lost = new Set<string>();
     private sinceWatch = 0;
     private sinceTold = 0;
@@ -407,8 +407,9 @@ export class WebHub {
         if (songs.length) this.options.songs?.(songs);
     }
 
-    /** The project does not hold the file of a song a player plays: whoever has it may give it. */
-    songLost(hash: string): void {
+    /** The project does not hold the file of a sound its song plays, or of a song a player plays: whoever has it may give it. */
+    fileLost(hash: string): void {
+        if (this.lost.has(hash)) return;
         this.lost.add(hash);
         this.tellAll(`missing blob:${hash}`);
     }
@@ -647,13 +648,13 @@ export class WebHub {
 
     /**
      * `missing`: what the patch names and the project lacks, less what the page
-     * brings itself: the sounds that ship, and a song the players lack, unless
-     * the project does not hold its file.
+     * brings itself: the sounds that ship, and what the song or a player plays,
+     * unless the project does not hold its file.
      */
     private missing(): string {
         return this.engine.say('missing').split('\n').flatMap((line) => {
-            const [song] = missingIn(line, 'wave');
-            if (song) return this.lost.has(song) ? line.replace('missing wave:', 'missing blob:') : [];
+            const [played] = [...missingIn(line, 'wave'), ...missingIn(line, 'sound')];
+            if (played) return this.lost.has(played) ? line.replace(/^missing (wave|sound):/, 'missing blob:') : [];
             return missingIn(line, 'blob').some((hash) => this.options.shipped?.has(hash)) ? [] : line;
         }).join('\n');
     }
@@ -810,6 +811,7 @@ export class WebHub {
         if (missingIn(said, 'blob').length) this.lookForLacking();
         // A sound the song came to play (a song loaded, a clip moved onto it) is said once.
         const sounds = missingIn(said, 'sound');
+        for (const hash of sounds) this.lost.delete(hash);
         if (sounds.length) this.options.sounds?.(sounds);
         const songs = missingIn(said, 'wave');
         if (songs.length) this.options.songs?.(songs);

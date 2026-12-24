@@ -719,7 +719,20 @@ describe('WebHub', () => {
         hub.tick(48000 / TOLD_HZ, 48000);
         expect(sounds).toEqual([[hash], [other]]);
         // Said to no client: it is the page's to do.
-        expect(a.heard.join('\n')).not.toMatch(/missing sound/);
+        a.say('missing');
+        expect(a.heard.join('\n')).not.toMatch(/missing/);
+        // Unless the project does not hold its file: then it is missing, said once, until it is here.
+        a.heard.length = 0;
+        hub.fileLost(hash);
+        hub.fileLost(hash);
+        a.say('missing');
+        expect(a.heard).toEqual([`missing blob:${hash}`, `missing blob:${hash}`, 'ok']);
+        a.heard.length = 0;
+        told = `missing sound:${hash}\nok`;
+        hub.tick(48000 / TOLD_HZ, 48000);
+        expect(sounds.at(-1)).toEqual([hash]);
+        a.say('missing');
+        expect(a.heard).toEqual(['ok']);
     });
 
     it('asks for the songs its players lack, and says as missing only one whose file the project does not hold', async () => {
@@ -740,7 +753,7 @@ describe('WebHub', () => {
         c.heard.length = 0;
         c.say('missing');
         expect(c.heard).toEqual([`missing blob:${b}`, 'ok']);
-        hub.songLost(a);
+        hub.fileLost(a);
         c.say('missing');
         expect(c.heard.slice(2)).toEqual([`missing blob:${a}`, `missing blob:${b}`, `missing blob:${a}`, 'ok']);
         c.heard.length = 0;

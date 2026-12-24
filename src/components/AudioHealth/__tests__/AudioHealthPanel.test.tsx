@@ -16,21 +16,18 @@ function open(): void {
 describe('AudioHealthPanel', () => {
     it('is hidden until toggled', () => {
         render(<AudioHealthPanel />);
-        expect(screen.queryByRole('dialog', { name: /audio health/i })).toBeNull();
+        expect(screen.queryByRole('region', { name: /audio health/i })).toBeNull();
         open();
-        expect(screen.getByRole('dialog', { name: /audio health/i })).toBeTruthy();
+        expect(screen.getByRole('region', { name: /audio health/i })).toBeTruthy();
     });
 
     it('closes on Escape', () => {
         render(<AudioHealthPanel />);
         open();
-        const dialog = screen.getByRole('dialog', { name: /audio health/i });
+        const dialog = screen.getByRole('region', { name: /audio health/i });
         expect(dialog).toBeTruthy();
-        // Focus is trapped inside the Modal, so a real Escape originates within
-        // the dialog and bubbles to the Modal's handler (vs the old global window
-        // listener). Fire it from the dialog to reflect that.
         act(() => { fireEvent.keyDown(dialog, { key: 'Escape' }); });
-        expect(screen.queryByRole('dialog', { name: /audio health/i })).toBeNull();
+        expect(screen.queryByRole('region', { name: /audio health/i })).toBeNull();
     });
 
     it('"Ask AI to fix" dispatches a seeded openjammer:ask event', () => {
@@ -62,7 +59,7 @@ describe('AudioHealthPanel', () => {
         try {
             render(<AudioHealthPanel />);
             open();
-            expect(screen.getByRole('dialog', { name: /audio health/i })).toBeTruthy();
+            expect(screen.getByRole('region', { name: /audio health/i })).toBeTruthy();
             expect(screen.queryByRole('button', { name: /ask ai/i })).toBeNull();
             expect(screen.getByRole('button', { name: /open settings/i })).toBeTruthy();
         } finally {
