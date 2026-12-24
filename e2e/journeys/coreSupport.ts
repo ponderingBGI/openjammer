@@ -91,6 +91,17 @@ export async function noFilesWarnings(page: Page): Promise<RegExp[]> {
 }
 
 /**
+ * What Playwright's Firefox, a Nightly, says once of each page that unpacks
+ * something with `DecompressionStream`, however the bytes go in and come out:
+ * of its own trial of promises (`dom.promise.experimental.safe_resolve`),
+ * which no released Firefox has. The page unpacks the kinds so (`webAssets.ts`).
+ */
+export function unpackingWarnings(page: Page): RegExp[] {
+    if (page.context().browser()?.browserType().name() !== 'firefox') return [];
+    return [/^\[JavaScript Warning: "The execution of microtasks on this page was reordered to avoid unsafe execution\."/];
+}
+
+/**
  * The hint a browser gives when `index.html`'s preload of the Outfit font
  * goes unused, in that browser's own words and only where it is expected:
  *
@@ -185,6 +196,22 @@ export async function touchPage(page: Page): Promise<void> {
     } catch (error) {
         throw new Error(`the page's sound did not start on a touch: ${JSON.stringify(await whyNoSound(page))}\n${(error as Error).message}`);
     }
+}
+
+/**
+ * The browser's sound output takes sound without a break. On a machine that has
+ * just started, a browser says `running` and the output then holds still for a
+ * while; a transport answers in the blocks of sound, so until then it cannot.
+ */
+export async function soundGoesOn(page: Page): Promise<void> {
+    await expect
+        .poll(() => page.evaluate(async () => {
+            const context = (window as unknown as { __ojWebCore: { context: AudioContext } }).__ojWebCore.context;
+            const from = context.currentTime;
+            await new Promise((resolve) => setTimeout(resolve, 500));
+            return context.currentTime - from;
+        }), { timeout: 30_000, message: 'the browser has no sound output that goes on' })
+        .toBeGreaterThan(0.4);
 }
 
 /** The page's audio as the browser has it: for a touch that did not start the sound. */

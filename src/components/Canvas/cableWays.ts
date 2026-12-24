@@ -3,7 +3,11 @@
  * cards or past the outermost, so that every cable is seen from socket to
  * socket. One that has nothing before it hangs as it likes (`cableHang`).
  *
- * The way runs from left to right, as sound does. What lies between the two
+ * One that has to go back, to a card that stands further left or under its own,
+ * leaves its card to the right, goes back through a gap and comes in from the
+ * left, as every cable does (`loopBack`).
+ *
+ * The others run from left to right, as sound does. What lies between the two
  * sockets is cut at the edges of the cards into slabs; at each cut the cable is
  * at one height, and within a slab it changes height only where all of the
  * heights between are free. So it touches no card, whatever the way. Of all
@@ -32,7 +36,7 @@ const NARROW = 48;
 const PAST = 18;
 /** Two cables beside each other. */
 const APART = 7;
-/** Where the sockets are nearer than this, or the cable runs back, there is no way to lay it. */
+/** Where the sockets are nearer than this, one card stands over the other: the cable has to go back. */
 const LEAST = 48;
 /** A change of height in less room than this would be a kink. */
 const TURN = 22;
@@ -124,16 +128,52 @@ function sideBySide(levels: Level[]): void {
     }
 }
 
-/** The cards before one cable and its way around them; null where it needs none or finds none. */
-function wayOf({ start, end, from, to }: CableRun, cards: ReadonlyMap<string, CardBox>): { near: CardBox[]; way: CablePoint[] } | null {
-    if (end.x - start.x < LEAST) return null;
-    const beside = [...cards].flatMap(([id, card]) => (id !== from && id !== to && card.x - CLEAR < end.x && card.x + card.width + CLEAR > start.x ? [card] : []));
-    if (!beside.length || !hangsBehind(start, end, beside)) return null;
+/** Out to the right of its card, back through a gap, and in from the left: the shortest such way; null where there is none. */
+function loopBack(start: CablePoint, end: CablePoint, own: readonly [CardBox, CardBox], others: readonly CardBox[]): CablePoint[] | null {
+    const cards = [...own, ...others];
+    const walls = cards.map((card) => ({ left: card.x - CLEAR, right: card.x + card.width + CLEAR, top: card.y - CLEAR, bottom: card.y + card.height + CLEAR }));
+    const [mine, its] = [walls[0]!, walls[1]!];
+    // No room between its own two cards, as while one is carried past the other: around both would be a long way for a short cable.
+    if (mine.left < its.right && its.left < mine.right && mine.top < its.bottom && its.top < mine.bottom) return null;
+    const free = (a: CablePoint, b: CablePoint, but?: number) => !walls.some((wall, i) => i !== but && wall.left < Math.max(a.x, b.x) - 0.01 && wall.right > Math.min(a.x, b.x) + 0.01 && wall.top < Math.max(a.y, b.y) - 0.01 && wall.bottom > Math.min(a.y, b.y) + 0.01);
+    /** Beside its own card, or past another that stands there too; the nearest first. */
+    const [outs, ins] = [
+        [...new Set(cards.map((card) => card.x + card.width + PAST))].filter((x) => x >= own[0].x + own[0].width + PAST).sort((a, b) => a - b),
+        [...new Set(cards.map((card) => card.x - PAST))].filter((x) => x <= own[1].x - PAST).sort((a, b) => b - a),
+    ];
+    let best: CablePoint[] | null = null;
+    let least = Infinity;
+    for (const y of new Set(walls.flatMap(({ top, bottom }) => [top, bottom]))) {
+        const out = outs.find((x) => free(start, { x, y: start.y }, 0) && free({ x, y: start.y }, { x, y }));
+        const back = ins.find((x) => free({ x, y: end.y }, end, 1) && free({ x, y }, { x, y: end.y }));
+        if (out === undefined || back === undefined || back >= out || !free({ x: back, y }, { x: out, y })) continue;
+        const long = Math.abs(start.y - y) + Math.abs(end.y - y) + 2 * (out - back);
+        if (long >= least) continue;
+        least = long;
+        best = [start, { x: out, y: start.y }, { x: out, y }, { x: back, y }, { x: back, y: end.y }, end];
+    }
+    return best;
+}
+
+/** The cards that count for one cable and its way around them; null where it needs none or finds none. */
+function wayOf({ start, end, from, to }: CableRun, cards: ReadonlyMap<string, CardBox>, inHand: ReadonlySet<string>): { near: readonly CardBox[]; way: CablePoint[]; back: boolean } | null {
+    const back = end.x - start.x < LEAST;
+    const [left, right] = back ? [end.x, start.x] : [start.x, end.x];
+    const beside = [...cards].flatMap(([id, card]) => (id !== from && id !== to && !inHand.has(id) && card.x - CLEAR < right + (back ? card.width : 0) && card.x + card.width + CLEAR > left - (back ? card.width : 0) ? [card] : []));
     const [low, high] = [Math.min(start.y, end.y), Math.max(start.y, end.y)];
     const far = (card: CardBox) => Math.max(0, card.y - high, low - card.y - card.height);
-    const near = beside.length > MOST ? beside.sort((a, b) => far(a) - far(b)).slice(0, MOST) : beside;
+    const nearest = () => (beside.length > MOST ? beside.sort((a, b) => far(a) - far(b)).slice(0, MOST) : beside);
+    if (back) {
+        const [mine, its] = [cards.get(from), cards.get(to)];
+        if (!mine || !its) return null;
+        const near = nearest();
+        const way = loopBack(start, end, [mine, its], near);
+        return way && { near: [mine, its, ...near], way, back };
+    }
+    if (!beside.length || !hangsBehind(start, end, beside)) return null;
+    const near = nearest();
     const way = shortest(start, end, near);
-    return way && { near, way };
+    return way && { near, way, back };
 }
 
 /** What was found the last time: while a hand drags one card, only its own cables need another way. */
@@ -142,19 +182,22 @@ export interface WaysFound {
     of: Map<string, { ends: string; found: ReturnType<typeof wayOf> }>;
 }
 
-/** The ways of the cables that have a card before them, by their keys. The others are left out. */
-export function waysAround(runs: readonly CableRun[], cards: ReadonlyMap<string, CardBox>, last: WaysFound = { cards: '', of: new Map() }): Map<string, CableWay> {
+const NONE: ReadonlySet<string> = new Set();
+
+/** The ways of the cables that have a card before them, by their keys; the others are left out. Cards in a hand are in nobody's way. */
+export function waysAround(runs: readonly CableRun[], cards: ReadonlyMap<string, CardBox>, last: WaysFound = { cards: '', of: new Map() }, inHand: ReadonlySet<string> = NONE): Map<string, CableWay> {
     const ways = new Map<string, CableWay>();
     const levels: Level[] = [];
-    const stand = [...cards].map(([id, { x, y, width, height }]) => `${id} ${x} ${y} ${width} ${height}`).join();
+    const placed = (id: string) => { const card = cards.get(id); return card ? `${id} ${card.x} ${card.y} ${card.width} ${card.height}` : id; };
+    const stand = [...cards.keys()].filter((id) => !inHand.has(id)).map(placed).join();
     const known = stand === last.cards ? last.of : new Map<string, never>();
     last.cards = stand;
     last.of = new Map();
     for (const run of runs) {
         const { key, start, end } = run;
-        const ends = `${run.from} ${start.x} ${start.y} ${run.to} ${end.x} ${end.y}`;
+        const ends = `${placed(run.from)} ${start.x} ${start.y} ${placed(run.to)} ${end.x} ${end.y}`;
         const before = known.get(key);
-        const found = before?.ends === ends ? before.found : wayOf(run, cards);
+        const found = before?.ends === ends ? before.found : wayOf(run, cards, inHand);
         last.of.set(key, { ends, found });
         if (!found) continue;
         const { near } = found;
@@ -164,9 +207,9 @@ export function waysAround(runs: readonly CableRun[], cards: ReadonlyMap<string,
             const [a, b] = [way[i - 1]!, way[i]!];
             // Its sockets stand where they are.
             if (a.y !== b.y || i === 1 || i === way.length - 1) continue;
-            const over = near.filter((card) => card.x - CLEAR < b.x && card.x + card.width + CLEAR > a.x);
+            const over = near.filter((card) => card.x - CLEAR < Math.max(a.x, b.x) && card.x + card.width + CLEAR > Math.min(a.x, b.x));
             if (over.length) levels.push({
-                key, points: [a, b], from: way[i - 2]!.y, to: way[i + 1]!.y,
+                key, points: found.back ? [b, a] : [a, b], from: way[found.back ? i + 1 : i - 2]!.y, to: way[found.back ? i - 2 : i + 1]!.y,
                 low: Math.max(-Infinity, ...over.flatMap((card) => (card.y + card.height + CLEAR <= a.y ? [card.y + card.height + CLEAR] : []))),
                 high: Math.min(Infinity, ...over.flatMap((card) => (card.y - CLEAR >= a.y ? [card.y - CLEAR] : []))),
             });
@@ -177,14 +220,13 @@ export function waysAround(runs: readonly CableRun[], cards: ReadonlyMap<string,
     return ways;
 }
 
-/** Every card where it is drawn now, in canvas units, but for those a hand holds. */
-export function cardsDrawn(content: HTMLElement, inHand: ReadonlySet<string> | null): Map<string, CardBox> {
+/** Every card where it is drawn now, in canvas units. */
+export function cardsDrawn(content: HTMLElement): Map<string, CardBox> {
     const paper = content.getBoundingClientRect();
     const scale = paper.width / content.offsetWidth || 1;
     const cards = new Map<string, CardBox>();
     for (const root of content.querySelectorAll<HTMLElement>('[data-canvas-node-root]')) {
         const id = root.dataset.canvasNodeRoot!;
-        if (inHand?.has(id)) continue;
         const box = (root.querySelector('.oj-node') ?? root).getBoundingClientRect();
         if (box.width) cards.set(id, { x: (box.left - paper.left) / scale, y: (box.top - paper.top) / scale, width: box.width / scale, height: box.height / scale });
     }

@@ -80,11 +80,60 @@ describe('the way of a cable', () => {
         expect(waysAround([cable], new Map(Object.entries({ ...cards, b: card(330, -400), c: card(330, 600) })), last).size, 'the cards went away').toBe(0);
     });
 
-    it('runs back as it hangs, and stays as it is where there is no way through', () => {
-        const back = { a: card(700, 0), b: card(0, 0), c: card(350, 0) };
-        expect(ways(back, run(back, 'a', 'b')).size).toBe(0);
+    it('goes back in a loop: out to the right, through a gap, in from the left', () => {
+        const cards = { a: card(700, 0), b: card(0, 0), c: card(350, 0) };
+        const cable = run(cards, 'a', 'b');
+        const way = ways(cards, cable).get(cable.key)!;
+        expect(behind(cards, cable, way)).toEqual([]);
+        expect(way[0]!.x, 'past the right side of its card').toBeGreaterThan(960);
+        expect(way.at(-1)!.x, 'before the left side of the other').toBeLessThan(0);
+        const under = { a: card(0, 0), b: card(0, 260) };
+        const down = run(under, 'a', 'b');
+        const [, first, second] = ways(under, down).get(down.key)!;
+        expect(first!.y, 'between a card and the one under it').toBe(second!.y);
+        expect(first!.y).toBeGreaterThan(205);
+        expect(first!.y).toBeLessThan(260);
+    });
+
+    it('goes back through a whole grid of cards, behind none of them, its own two included', () => {
+        const cards: Record<string, CardBox> = {};
+        for (let column = 0; column < 4; column++) for (let row = 0; row < 4; row++) cards[`${column}${row}`] = card(column * 330, row * 237 + (column % 2) * 40);
+        for (const from of Object.keys(cards)) {
+            for (const to of Object.keys(cards)) {
+                if (from === to || cards[to]!.x > cards[from]!.x) continue;
+                const cable = run(cards, from, to);
+                const way = ways(cards, cable).get(cable.key)!;
+                expect(behind(cards, cable, way), cable.key).toEqual([]);
+                const level = way.slice(1, -1);
+                for (const own of [cards[from]!, cards[to]!]) {
+                    expect(level.every(({ y }) => y <= own.y || y >= own.y + own.height) || level.every(({ x }) => x <= own.x || x >= own.x + own.width), cable.key).toBe(true);
+                }
+            }
+        }
+    });
+
+    it('is looked for again when one of its own cards grows, and minds no card in a hand', () => {
+        const cards = { a: card(0, 0), b: card(0, 260) };
+        const cable = run(cards, 'a', 'b');
+        const last = { cards: '', of: new Map() };
+        waysAround([cable], new Map(Object.entries(cards)), last, new Set(['a']));
+        const found = last.of.get(cable.key)!.found;
+        waysAround([cable], new Map(Object.entries({ ...cards, a: { ...cards.a, width: 400 } })), last, new Set(['a']));
+        expect(last.of.get(cable.key)!.found).not.toBe(found);
+        const before = { a: card(0, 120), held: card(330, 100), out: card(660, 120) };
+        const past = run(before, 'a', 'out');
+        expect(waysAround([past], new Map(Object.entries(before))).size).toBe(1);
+        expect(waysAround([past], new Map(Object.entries(before)), undefined, new Set(['held'])).size).toBe(0);
+    });
+
+    it('stays as it is where there is no way through', () => {
         // It ends under a card that lies on the one it goes to.
         const buried = { a: card(0, 0), b: card(700, 0), c: card(500, 0) };
         expect(ways(buried, run(buried, 'a', 'b')).size).toBe(0);
+        // Two that touch or lie on each other: no long way around both.
+        for (const b of [card(262, 0), card(100, 150), card(0, 207)]) {
+            const touching = { a: card(0, 0), b };
+            expect(ways(touching, run(touching, 'a', 'b')).size).toBe(0);
+        }
     });
 });

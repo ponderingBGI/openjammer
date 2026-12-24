@@ -98,6 +98,24 @@ describe('CoreSession', () => {
         expect(loaded).toHaveBeenCalledTimes(1);
     });
 
+    it('asks what takes long on a conversation of its own, so nothing on this one waits behind it', async () => {
+        const engine = new FakeEngine();
+        const session = new CoreSession({ url: 'ws://127.0.0.1:1', word: 'secret', socket: engine.open });
+        await session.connect();
+        const heard = engine.doors[0]!.heard.length;
+        engine.refuse.add('song sound ff');
+        expect(await session.askApart('song sound ab')).toMatchObject({ ok: true });
+        expect(await session.askApart('song sound ff')).toMatchObject({ ok: false, reasons: ['song sound ff is not allowed'] });
+        expect(engine.doors.map((door) => door.heard).slice(1)).toEqual([
+            ['hello oj 1 secret', 'song sound ab', 'bye'],
+            ['hello oj 1 secret', 'song sound ff', 'bye'],
+        ]);
+        expect(engine.doors[0]!.heard).toHaveLength(heard);
+        engine.word = 'another';
+        expect((await session.askApart('song sound ab')).ok).toBe(false);
+        expect(session.status).toBe('live');
+    });
+
     it('keeps an op that lands between the patch and the layout answers of a load', async () => {
         const engine = new FakeEngine();
         // Another canvas edits after the engine answered `patch` and before it answers `layout`.

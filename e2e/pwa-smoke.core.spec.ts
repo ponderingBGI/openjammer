@@ -1,6 +1,6 @@
 import { test, expect } from '@playwright/test';
 import { assertAudiblePeak, decodeWav } from './helpers/audio';
-import { CORE_PAGE, listenForAudioWords, loudness, needsPageCore, noFilesWarnings, openCoreStarter, pageCoreReady, touchPage } from './journeys/coreSupport';
+import { CORE_PAGE, listenForAudioWords, loudness, needsPageCore, noFilesWarnings, unpackingWarnings, openCoreStarter, pageCoreReady, touchPage } from './journeys/coreSupport';
 import { keyboardOn } from './helpers/keyboardOn';
 
 /**
@@ -70,7 +70,7 @@ test.describe('PWA shell on the core', () => {
         listenForAudioWords(page);
         await page.goto(CORE_PAGE);
         await pageCoreReady(page);
-        const allowed = [...WARN_ALLOWLIST, ...(await noFilesWarnings(page))];
+        const allowed = [...WARN_ALLOWLIST, ...(await noFilesWarnings(page)), ...unpackingWarnings(page)];
 
         // The page's sound starts on a person's touch, and the keys of the computer play once the keyboard is on.
         await touchPage(page);

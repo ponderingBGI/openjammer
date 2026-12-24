@@ -59,6 +59,8 @@ export interface CoreTransportStatus {
     map: boolean;
     /** Whether it goes round a loop. */
     loop: boolean;
+    /** Where it goes next, and the beat it goes there on. */
+    goes?: { to: number; at: number };
 }
 
 const STATES = new Set<CoreTransportState>(['playing', 'paused', 'stopped', 'counting', 'waiting']);
@@ -75,6 +77,7 @@ export function parseTransportLine(rest: string): CoreTransportStatus | null {
         const value = Number(fields.get(key));
         return fields.has(key) && Number.isFinite(value) ? value : fallback;
     };
+    const [to, at] = (fields.get('goes') ?? '').split('@').map(Number);
     const [n, d] = (fields.get('meter') ?? '4/4').split('/').map(Number);
     return {
         node,
@@ -86,6 +89,7 @@ export function parseTransportLine(rest: string): CoreTransportStatus | null {
         meter: [Number.isFinite(n) && n! > 0 ? n! : 4, Number.isFinite(d) && d! > 0 ? d! : 4],
         map: fields.get('map') === 'given',
         loop: (fields.get('loop') ?? 'off') !== 'off',
+        goes: Number.isFinite(to) && Number.isFinite(at) ? { to: to!, at: at! } : undefined,
     };
 }
 

@@ -23,18 +23,39 @@ export const sameWay = (a: readonly CablePoint[] = [], b: readonly CablePoint[] 
 /** Into how many pieces a cable is cut that is laid around something. */
 const PIECES = 96;
 
-/** The curve through these points, level at each of them, in pieces of nearly one length. */
-function laid(points: readonly CablePoint[]): CablePoint[] {
-    const parts = points.slice(1).map((end, i) => {
+/** How round a cable turns that has to go back. */
+const ROUND = 28;
+
+/** From left to right: level at each of these points, and one curve from each to the next. */
+const gliding = (points: readonly CablePoint[]): CablePoint[] =>
+    points.slice(1).flatMap((end, i) => {
         const start = points[i]!;
         const reach = Math.min((end.x - start.x) / 2, 100);
-        return { start, end, hang: { a: { x: start.x + reach, y: start.y }, b: { x: end.x - reach, y: end.y } }, long: Math.hypot(end.x - start.x, end.y - start.y) };
-    });
-    const fine = parts.flatMap(({ start, end, hang, long }) => {
-        const steps = Math.max(2, Math.ceil(long / 6));
+        const hang = { a: { x: start.x + reach, y: start.y }, b: { x: end.x - reach, y: end.y } };
+        const steps = Math.max(2, Math.ceil(Math.hypot(end.x - start.x, end.y - start.y) / 6));
         return Array.from({ length: steps }, (_, i) => cablePoint(start, end, hang, i / steps));
     });
-    fine.push({ ...points.at(-1)!, nx: 0, ny: 1 });
+
+/** Straight from point to point, each corner rounded. */
+const rounded = (points: readonly CablePoint[]): CablePoint[] =>
+    points.slice(0, -1).flatMap((corner, i) => {
+        if (i === 0) return [corner];
+        const [before, after] = [points[i - 1]!, points[i + 1]!];
+        const [came, goes] = [before, after].map((other) => Math.hypot(other.x - corner.x, other.y - corner.y));
+        const toward = (other: CablePoint, long: number, by: number) => ({ x: corner.x + ((other.x - corner.x) * by) / (long || 1), y: corner.y + ((other.y - corner.y) * by) / (long || 1) });
+        const round = Math.min(ROUND, came! / 2, goes! / 2);
+        const [a, b] = [toward(before, came!, round), toward(after, goes!, round)];
+        return Array.from({ length: 9 }, (_, i) => {
+            const t = i / 8;
+            const [p, q, r] = [(1 - t) * (1 - t), 2 * t * (1 - t), t * t];
+            return { x: p * a.x + q * corner.x + r * b.x, y: p * a.y + q * corner.y + r * b.y };
+        });
+    });
+
+/** The line past these points, in pieces of one length. */
+function laid(points: readonly CablePoint[]): CablePoint[] {
+    const fine = points.every((point, i) => i === 0 || point.x > points[i - 1]!.x) ? gliding(points) : rounded(points);
+    fine.push(points.at(-1)!);
     const far = [0];
     for (let i = 1; i < fine.length; i++) far.push(far[i - 1]! + Math.hypot(fine[i]!.x - fine[i - 1]!.x, fine[i]!.y - fine[i - 1]!.y));
     let at = 1;

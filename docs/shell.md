@@ -397,12 +397,17 @@ because it would howl.
 **A cable goes around the cards before it.** It runs through the gap between two of them, or past the
 outermost, and several in one gap lie side by side (`cableWays.ts`). So each is seen from socket to
 socket, however many cards there are. A card that is let go on a cable makes it swing aside, and one
-that has nothing before it hangs. A cable that runs back, to the left, only hangs.
+that has nothing before it hangs. One that has to go back, to a card further left or under its own,
+leaves to the right and comes in from the left all the same, in a loop with round corners.
 
 **A new card stands in line.** It takes the free place nearest to what it is wired to, and rather goes
 a little further to stand in a row or a column that is there (`freePlace`). Where one more row would
 push the canvas further away than one more column does, it begins a column, and what it feeds moves on
 to the right (`placeNew`). So eight instruments are not one long column that is seen from far away.
+
+**From far away a card says its name louder.** As on a map, the names grow while the cards get smaller,
+in three steps (`farness.ts`), and the cables get wider with them. No card changes its size, so nothing
+moves. What could not be read any more, the names of the dials, goes.
 
 **A cable can be taken anywhere.** Pressed and pulled a few pixels, it comes out of its input as if it
 had been taken there; a click only chooses it (then `Delete`). Cables that add up in one input lie
@@ -447,7 +452,9 @@ rolling transport costs zero renders.
 
 **The glyph waits for the engine.** `arrangementStore.isPlaying` is optimistic — it flips
 the instant `play()` is called, and when the engine never acknowledges, the 1.5s timeout
-raises a `transportError` and leaves `isPlaying` TRUE. The pill is the one place a
+raises a `transportError` and leaves `isPlaying` TRUE. The engine answers in the blocks of sound it makes,
+so a sound card that takes none holds every answer up: what was asked happens once it goes on, and the
+error goes then. A seek while nothing plays shows at once. The pill is the one place a
 performer looks to ask *is it running*, so a **Stop** glyph over a frozen playhead is the
 worst lie it can tell. It shows **Stop** only when the transport is playing, nothing is
 pending a start, and there is no live transport error:

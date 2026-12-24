@@ -4,7 +4,8 @@ import { descriptorForLane, evaluateAutomation, thinAutomationPoints } from './a
 import { loosened, swung } from './feel';
 import { heardOf, lengthOfRound, partOf, roundsOf, tickInSource, windowOf, wrap } from './rounds';
 import { replaceInLine } from './lines';
-import { sourceDelta } from './time';
+import { sectionSpans } from './sections';
+import { arrangementLengthTicks, sourceDelta } from './time';
 import type { CutBuffer } from '../store/clipboardStore';
 
 export interface OpResult { verbs: Verb[]; selectedClipIds?: string[]; selectedNoteIds?: string[]; skipped?: string[]; rejected?: string }
@@ -103,6 +104,22 @@ export function addMarker(arrangement: Arrangement, atTick: number, mintId: (pre
     return {
         verbs: [{ kind: 'addLocation', index: arrangement.locations?.length ?? 0, location: { id: mintId('location'), name: name?.trim() || `Marker ${markerNumber}`, kind: 'mark', startTick: Math.round(atTick) } }],
     };
+}
+
+/** A stretch of the song gets a name. What it lay in ends where it begins, and what lay in it goes. */
+export function addSection(arrangement: Arrangement, fromTick: number, toTick: number, mintId: (prefix: string) => string, name?: string): OpResult {
+    if (!(fromTick >= 0) || !(toTick > fromTick)) return { verbs: [], rejected: 'a section needs a stretch of the song' };
+    const [from, to] = [Math.round(fromTick), Math.round(toTick)];
+    const locations = arrangement.locations ?? [];
+    const verbs = sectionSpans(locations, arrangementLengthTicks(arrangement)).flatMap(({ location: { id, startTick, endTick, locked }, toTick: end }): Verb[] => {
+        if (locked || !id || end <= from || startTick >= to) return [];
+        if (startTick < from) return [{ kind: 'moveLocation', locationId: id, startTick, endTick: from }];
+        return end > to ? [{ kind: 'moveLocation', locationId: id, startTick: to, endTick }] : [{ kind: 'removeLocation', locationId: id }];
+    });
+    const gone = verbs.filter(({ kind }) => kind === 'removeLocation').length;
+    const count = locations.filter(({ kind }) => kind === 'section').length + 1;
+    const id = mintId('location');
+    return { verbs: [...verbs, { kind: 'addLocation', index: locations.length - gone, location: { id, name: name?.trim() || `Section ${count}`, kind: 'section', startTick: from, endTick: to } }] };
 }
 
 /**

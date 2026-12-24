@@ -7,7 +7,7 @@ import { usePaletteLearningStore } from '../../../store/paletteLearningStore';
 import { PASTE } from '../../Canvas/canvasVerbs';
 import { buildAppCommands, projectCommands } from '../useCommandSources';
 import { useInk } from '../../../song/ink';
-import { songCommands, trackCommands } from '../songCommands';
+import { sectionCommands, songCommands, trackCommands } from '../songCommands';
 import { SONG } from '../../PianoRoll/__tests__/inside';
 import { useCoreLibraryPanel } from '../../../core/coreLibraryPanel';
 import { useHistoryStore } from '../../../store/historyStore';
@@ -224,6 +224,18 @@ describe('the commands that fit', () => {
         registerAll(trackCommands(tracks()));
         commandNamed('unmute drums', ctx)!.run(ctx);
         expect(tracks()[1]!.mute).toBeUndefined();
+    });
+
+    it('go to a part of the song by its name, with its number or without', () => {
+        const { getState } = useArrangementStore;
+        const part = (name: string, startTick: number) => ({ id: name, name, kind: 'section' as const, startTick });
+        getState().setArrangement({ ...structuredClone(SONG), locations: [part('Verse', 0), part('Chorus 1', 3840), part('Bridge', 7680), part('Chorus 2', 11520)] });
+        registerAll(sectionCommands(getState().arrangement!.locations));
+        const ctx = buildPaletteCtx();
+        const went = (words: string) => { commandNamed(words, ctx)!.run(ctx); return getState().currentTick(); };
+        expect(['Go to the chorus.', 'back to the verse', 'chorus 2', 'chorus'].map(went)).toEqual([3840, 0, 11520, 3840]);
+        // Nothing plays yet, so there is no "now".
+        expect(fitting('chorus now').some(([, whole]) => whole)).toBe(false);
     });
 
     it('turn a track up or down, and take it away, by its name', () => {
