@@ -116,10 +116,10 @@ test('tidied up, a large song fits the window and is seen several times larger, 
     const whole = await zoom(page);
     const places = () => page.evaluate(() => Object.fromEntries([...document.querySelectorAll<HTMLElement>('[data-canvas-node-root]')].map((root) => [root.dataset.canvasNodeRoot!, root.getBoundingClientRect()] as const)
         .map(([id, { left, top, right, bottom }]) => [id, { left, top, right, bottom }])));
-    /** How far each card stands from the first one, on the canvas. */
+    /** How far each card of the song stands from its first one, on the canvas. The three that were there lie over others, and slide off them as it comes. */
     const apart = async () => {
         const [all, by] = [await places(), await zoom(page)];
-        return Object.entries(all).map(([id, { left, top }]) => [id, (left - all.n0!.left) / by, (top - all.n0!.top) / by] as const);
+        return Object.entries(all).filter(([id]) => /^n\d/.test(id)).map(([id, { left, top }]) => [id, (left - all.n0!.left) / by, (top - all.n0!.top) / by] as const);
     };
     const before = await apart();
 
