@@ -176,7 +176,7 @@ right-click menu. Clips and notes have the same ring, with tools of their own
   will be.
 - **A hand that goes on past the ring moves the canvas**, as it does from the paper.
 - **The menu key** opens it on the chosen card; the arrows go to the tool that lies that way.
-- **On the paper, the right button asks there**: the field opens under the hand with
+- **On the paper, the right button or a double click asks there**: the field opens under the hand with
   [the shelf](#the-shelf) in it.
 - The same verbs are found by name in that field, and by voice. Words that only point at something may stay in: "mute the
   drums", "delete this", "quantize selected notes".
