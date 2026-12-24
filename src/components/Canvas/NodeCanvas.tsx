@@ -32,6 +32,7 @@ import { bundleGeometry, getHintState, Hint, type CableBundleWire } from '@openj
 import { dropTargetAt, isPaper, useBundleDrag } from './bundleDrag';
 import { MoveTag } from './MoveTag';
 import { nearestCable } from './nearestCable';
+import { farness } from './farness';
 import { drawnSize } from './levelBounds';
 import { showAll, showFocused } from './showWhole';
 import { endIn, nearestIn, shareSockets } from './sharedSocket';
@@ -1774,6 +1775,7 @@ export function NodeCanvas() {
                 <div
                     ref={contentRef}
                     className="node-canvas-content"
+                    data-far={farness(zoom)}
                     style={{
                         transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})`
                     }}

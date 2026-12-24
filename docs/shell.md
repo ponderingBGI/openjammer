@@ -396,6 +396,10 @@ a little further to stand in a row or a column that is there (`freePlace`). Wher
 push the canvas further away than one more column does, it begins a column, and what it feeds moves on
 to the right (`placeNew`). So eight instruments are not one long column that is seen from far away.
 
+**From far away a card says its name louder.** As on a map, the names grow while the cards get smaller,
+in three steps (`farness.ts`), and the cables get wider with them. No card changes its size, so nothing
+moves. What could not be read any more, the names of the dials, goes.
+
 **A cable can be taken anywhere.** Pressed and pulled a few pixels, it comes out of its input as if it
 had been taken there; a click only chooses it (then `Delete`). Cables that add up in one input lie
 side by side in its socket (`sharedSocket.ts`), so each can be seen and taken on its own. Where
