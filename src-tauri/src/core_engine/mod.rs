@@ -2088,7 +2088,7 @@ mod tests {
         // Another is served meanwhile, and the list written again. Where a drive
         // is always put in the same place, that is empty without it.
         remember_recent(&file, &here);
-        assert_eq!(recent(&file), [here.clone()]);
+        assert_eq!(recent(&file), std::slice::from_ref(&here));
         std::fs::create_dir(&drive).unwrap();
         remember_recent(&file, &here);
         assert_eq!(remembered(&file), [here.clone(), away.clone()]);
