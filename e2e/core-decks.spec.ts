@@ -62,6 +62,44 @@ async function set(page: Page, songs: Record<string, number>): Promise<void> {
     await expect.poll(() => said(page, `${first}.position`)).toBeGreaterThan(1);
 }
 
+test('a tempo set by hand stays at every Play, and the song on the Decks follows it', async ({ page }) => {
+    await page.goto('/');
+    await expect(node(page, 'synth')).toBeVisible({ timeout: 30_000 });
+    expect(await page.evaluate((lines) => (window as unknown as Core).__ojCore.session.edit(lines).then(({ ok }) => ok), [
+        'node clock ctl.transport autoplay=0', 'node song audio.player start=1', 'node decks audio.decks', 'unwire out.audio', 'wire song.audio -> decks.in1', 'wire decks.audio -> out.audio',
+        'layout node clock place x=-900 y=-900', 'layout node decks place x=-900 y=-500', 'layout node song place x=0 y=300',
+    ])).toBe(true);
+    await page.locator('[data-core-song-input="song"]').setInputFiles({ name: 'song.wav', mimeType: 'audio/wav', buffer: madeSong(100, 60, 200) });
+    const deck = node(page, 'song').locator('.song-deck');
+    await expect(deck).toHaveAttribute('data-player-state', 'ready', { timeout: 30_000 });
+    await touchPage(page);
+    await hideTimeline(page);
+    const press = node(page, 'song').locator('[data-player-press]');
+    const tempo = async () => Number(/ bpm=(\S+)/.exec((await askEngine(page, 'transport')).join())?.[1]);
+    const plays = async (bpm: number) => {
+        await press.click();
+        await expect(deck).toHaveAttribute('data-player-state', 'playing', { timeout: 15_000 });
+        await expect.poll(() => said(page, 'song.position')).toBeGreaterThan(1);
+        expect(await tempo()).toBeCloseTo(bpm, 1);
+    };
+    const stops = async () => {
+        await page.keyboard.press('Space');
+        await expect(deck).toHaveAttribute('data-player-state', 'ready');
+    };
+    // The first song of a set in which nobody chose a tempo brings its own.
+    await plays(100);
+    await stops();
+
+    await page.getByRole('button', { name: /^Tempo 100/ }).click();
+    const field = page.getByRole('spinbutton', { name: 'Tempo in BPM' });
+    await field.fill('120');
+    await field.press('Enter');
+    await expect.poll(tempo).toBe(120);
+    await plays(120);
+    await stops();
+    await plays(120);
+});
+
 test('a pad brings a row in, and its song plays and stops with it, in a page that draws nothing', async ({ page }) => {
     await page.goto('/');
     await expect(node(page, 'synth')).toBeVisible({ timeout: 30_000 });
@@ -184,9 +222,11 @@ test('a beat gives way to a song, in time and without a gap', async ({ page }) =
 
     // Undo in the middle of a change, once it has moved the tempo.
     await pull(9);
-    await expect(rows.nth(1)).toHaveAttribute('data-deck-state', 'coming', { timeout: 30_000 });
+    // Other Decks than those undone, which can still come back.
+    const again = node(page, 'decks2').locator('[data-deck-row]');
+    await expect(again.nth(1)).toHaveAttribute('data-deck-state', 'coming', { timeout: 30_000 });
     await expect.poll(() => said(page, 'clock.bpm'), { timeout: 30_000 }).toBeGreaterThan(120.5);
-    await expect(rows.nth(1)).toHaveAttribute('data-deck-state', 'coming');
+    await expect(again.nth(1)).toHaveAttribute('data-deck-state', 'coming');
     await alone();
     // Nothing of the change that was called off comes after it.
     await page.waitForTimeout(1500);

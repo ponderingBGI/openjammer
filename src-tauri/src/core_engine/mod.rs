@@ -29,6 +29,8 @@ pub mod locate;
 pub mod plugin;
 pub mod process;
 pub mod rust;
+#[cfg(target_os = "linux")]
+mod scope;
 pub mod starters;
 pub mod supervisor;
 pub mod write;

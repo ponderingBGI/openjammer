@@ -14,6 +14,8 @@ type Sounding = Pick<AudioContext, 'getOutputTimestamp' | 'currentTime' | 'sampl
 const [NOTE_OFF, NOTE_ON, CONTROL, BEND] = [0x8, 0x9, 0xb, 0xe];
 /** The controllers that hold a key that was let go: the pedal, the sostenuto pedal and the second hold pedal. */
 const HOLDING = [64, 66, 69];
+/** The controller of the modulation wheel. */
+const WHEEL = 1;
 
 /** When what the context plays at `at` is heard, as `performance.now()` counts. */
 export function heardAt(context: Sounding, at: number): number {
@@ -31,7 +33,7 @@ function atRest([status = 0, first = 0, second = 0]: Uint8Array): Uint8Array | u
     return undefined;
 }
 
-/** What lets go of everything on a machine nobody knows the state of. */
+/** What lets go of everything on a machine nobody knows the state of, as `silence` there. */
 const silence = (): Uint8Array[] =>
     Array.from({ length: 16 }, (_, channel) => [Uint8Array.of(0xb0 | channel, 64, 0), Uint8Array.of(0xe0 | channel, 0, 64), Uint8Array.of(0xb0 | channel, 123, 0)]).flat();
 
@@ -78,11 +80,18 @@ export class WebMachines {
         }
     }
 
-    /** Let go of every key, pedal and bend: the sound stops, or the page goes. */
+    /** Let go of every key, pedal, bend and wheel: the sound stops, or the page goes. */
     letGo(): void {
         // Not before the key that is on its way is down.
         const time = Math.max(this.last, performance.now());
-        for (const [port, known] of this.known) for (const message of this.rest(known)) this.send(port, message, time);
+        for (const [port, known] of this.known) {
+            for (const message of this.rest(known)) this.send(port, message, time);
+            for (const [which, [status = 0, first, second = 0]] of known.set) {
+                if (status >> 4 !== CONTROL || first !== WHEEL || second === 0) continue;
+                this.send(port, Uint8Array.of(status, WHEEL, 0), time);
+                known.set.delete(which);
+            }
+        }
     }
 
     /** Nothing sounds on it any more: what says so to the machine. */

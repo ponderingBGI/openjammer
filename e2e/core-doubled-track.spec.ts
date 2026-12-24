@@ -115,3 +115,31 @@ test('doubled twice as fast as the keys go, each has an effect of its own', asyn
     await expect(page.locator('.arrangement-track')).toHaveCount(3);
     await expect.poll(() => cables(page)).toHaveLength(6);
 });
+
+test('a curve drawn for an effect turns the one of the doubled track too', async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 1000 });
+    await page.goto('/');
+    await expect(page.locator('[data-canvas-node-root="synth"]')).toBeVisible({ timeout: 30_000 });
+    expect(await edit(page, 'track riff -> synth\nnotes riff 1 x4 C3+G3:4')).toBe(true);
+    await page.locator('[data-canvas-node-root="synth"]').click({ position: { x: 20, y: 12 } });
+    await add(page, 'filter');
+    await expect.poll(async () => (await cables(page)).length).toBe(2);
+    // Next to nothing goes through until the second bar.
+    expect(await edit(page, 'automate filter.cutoff 1.1=20 1.4=20 2.1=8000')).toBe(true);
+    await showArrangement(page);
+    await settleField(page);
+    const heads = page.locator('.arrangement-track');
+    await heads.first().locator('.arrangement-track__name').click();
+    await page.keyboard.press('ControlOrMeta+d');
+    await expect(heads).toHaveCount(2);
+    await expect.poll(() => cables(page)).toHaveLength(4);
+    await atRest(page);
+
+    await heads.first().hover();
+    await heads.first().getByRole('button', { name: /^Mute/ }).click();
+    await page.keyboard.press('Home');
+    await page.locator('.oj-transport__play').click();
+    await page.waitForTimeout(500);
+    const dark = await loudness(page);
+    await expect.poll(() => loudness(page), { timeout: 8_000 }).toBeGreaterThan(Math.max(0.005, dark * 5));
+});

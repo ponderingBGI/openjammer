@@ -26,6 +26,7 @@ import { noteLabel } from '../../components/controls/noteNames';
 import { songId } from '../../core/coreSongNotes';
 import type { sendsOf } from '../../core/sends';
 import { hearsOthers } from '../../song/groups';
+import { isKeptFree } from '../../core/keptFree';
 import { DRUM_KITS } from '../../core/recorded';
 import type { ChosenInSong } from '../../song/chosen';
 import { NAME_LINE, withoutRemark } from './patchText';
@@ -657,7 +658,7 @@ export function planMusic(song: Arrangement, ops: readonly MusicOp[], players: P
     function addTrack(word: string, ref: string): string {
         const asked = plain(word);
         let id = asked;
-        for (let n = 2; players.taken(id) || now.tracks.some((track) => songId(nameOf(track)) === id); n++) id = `${asked}-${n}`;
+        for (let n = 2; players.taken(id) || now.tracks.some((track) => songId(nameOf(track)) === id) || isKeptFree(id); n++) id = `${asked}-${n}`;
         put({ kind: 'addTrack', index: now.tracks.length, track: toldApart({ id, name: titled(word), ref, clips: [] }, now.tracks) });
         return id;
     }

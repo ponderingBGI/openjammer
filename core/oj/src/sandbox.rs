@@ -1524,7 +1524,8 @@ impl Sandbox {
             .collect();
         let recorders = program.all_steps().filter_map(|step| {
             let recorder = matches!(targets[step.kind as usize], Target::Recorder);
-            recorder.then(|| program.nodes[step.node as usize].as_str())
+            let hears_input = || crate::recorder::hears_input(program, step);
+            recorder.then(|| (program.nodes[step.node as usize].as_str(), hears_input()))
         });
         self.recorders.prepare(recorders);
         self.inlets.retain(|node, _| ins.contains(&node.as_str()));

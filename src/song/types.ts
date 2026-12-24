@@ -117,6 +117,8 @@ export interface ArrangementTrack {
     voice?: string;
     /** The track a track being made was taken from: it is heard where that one is, behind effects of its own like those, and what turns its instrument turns this one's too. */
     beside?: string;
+    /** What the instrument and the effects made for it are called, by those they are like, where a curve of the song names them before they are there. */
+    called?: Record<string, string>;
     /** Optional authored identity tint; timeline headers fall back to the paper palette. */
     color?: string;
     /** Position-sorted; ties retain their existing order. */

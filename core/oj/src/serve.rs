@@ -1354,6 +1354,8 @@ struct Service {
     rendered: std::collections::HashSet<[u8; 32]>,
     /// The results its job nodes made, beside the patch.
     history: crate::history::History,
+    /// The client that writes the project's steps down (`steps.rs`).
+    pen: Option<u64>,
     /// Pictures of results being kept beside the patch as PNG files
     /// (`results keep`), made on threads of their own: for whom, the
     /// result's picture, and the blob's hash or why there is none.
@@ -1796,6 +1798,7 @@ fn serve_one(
     let written = loaded.library.written_versions();
     let mut service = Service {
         history: crate::history::History::open(path),
+        pen: None,
         kept_pictures: std::sync::mpsc::channel(),
         keeping_results: 0,
         thumbs: Default::default(),
@@ -2082,9 +2085,16 @@ fn serve_one(
     service.stage.player.sandbox.timeline.record(false, None);
     service.collect_takes();
     // A recorder recording a pass's sound hears the pass end in one more
-    // block, and its take is made with the others below.
+    // block, and its take ends a little later. It is made with the others
+    // below.
     if service.stage.player.sandbox.recorders.recording() > 0 {
-        service.stage.block(crate::BLOCK);
+        let most = crate::stage::MOST_TRIP * f64::from(service.stage.rate);
+        for _ in 0..=most as usize / crate::BLOCK + 1 {
+            service.stage.block(crate::BLOCK);
+            if !service.stage.player.sandbox.recorders.waits() {
+                break;
+            }
+        }
     }
     if let Err(problem) = service.journal.sync() {
         service.tell_all(&format!("problem {problem}"));
@@ -3866,6 +3876,8 @@ impl Service {
     /// Find the kinds again, and take them as the ones the patch is checked
     /// with, without building the patch on them yet.
     fn find_kinds(&mut self) {
+        // Every kind's files are read, those of all plugins too.
+        self.stage.leave();
         self.kinds_answer.forget();
         self.kinds_read = Some(Instant::now());
         self.library = Library::discover(&kinds::roots(Some(&self.path), &self.extra));
@@ -4558,6 +4570,7 @@ impl Service {
                 self.tell_all(&line);
             }
             self.stage.leave();
+            first::now_at("");
         }
     }
 
@@ -5508,6 +5521,45 @@ impl Service {
         Some((*client, line, at))
     }
 
+    /// The steps the project came by (`steps.rs`): `steps [<from>]` reads a
+    /// piece of them, and gives the pen to a client when nobody has it, as
+    /// `steps pen` does alone; `steps add <json>` writes one down, for the
+    /// client with the pen.
+    fn steps(&mut self, client: u64, ask: &[&str], line: &str) -> Result<Vec<String>, Vec<String>> {
+        // A file is read or written here: the sound does not wait for it.
+        self.stage.leave();
+        let from = match ask {
+            ["add", ..] if self.pen != Some(client) => {
+                return Err(vec!["another page writes the steps down".to_string()]);
+            }
+            ["add", ..] => {
+                return crate::steps::add(&self.path, line)
+                    .map(|()| Vec::new())
+                    .map_err(|e| vec![e]);
+            }
+            [] => Some(0),
+            ["pen"] => None,
+            [from] if from.parse::<u64>().is_ok() => from.parse().ok(),
+            _ => {
+                return Err(vec![
+                    "expected: steps [<from>], steps pen or steps add <json>".to_string(),
+                ]);
+            }
+        };
+        let (lines, next) = match from {
+            Some(from) => crate::steps::read(&self.path, from).map_err(|e| vec![e])?,
+            None => Default::default(),
+        };
+        let mine = *self.pen.get_or_insert(client) == client;
+        let mut said: Vec<String> = lines
+            .iter()
+            .map(|line| format!("steps-line {line}"))
+            .collect();
+        said.extend(next.map(|next| format!("steps-next {next}")));
+        said.push(format!("steps-pen {}", if mine { "yes" } else { "no" }));
+        Ok(said)
+    }
+
     /// Let a client go, and the keys it holds down.
     fn drop_client(&mut self, client: u64) {
         if self.kept_by.left(client) {
@@ -5515,6 +5567,10 @@ impl Service {
         }
         self.arriving.retain(|(from, _), _| *from != client);
         self.keeping.retain(|(from, _)| *from != client);
+        if self.pen == Some(client) {
+            self.pen = None;
+            self.tell_all("steps free");
+        }
         if self.holding.remove(&client) && self.holding.is_empty() {
             self.tell_unplayed();
         }
@@ -5789,6 +5845,13 @@ impl Service {
     }
 
     fn hear(&mut self, said: Said) {
+        match &said {
+            Said::File => first::now_at("the patch file, which changed"),
+            Said::Kinds(..) | Said::Found(..) => first::now_at("kinds that changed"),
+            Said::Scanned(..) => first::now_at("plugins that were found"),
+            Said::Go(..) => first::now_at("the next song"),
+            _ => {}
+        }
         match said {
             Said::Joined(client, out, word, page) if self.clients.len() < CLIENTS => {
                 self.clients.insert(
@@ -7212,7 +7275,9 @@ impl Service {
         }
         self.fill_started(before);
         self.hear_card();
-        // Only now is the old card done with: its capture is written.
+        // Only now is the old card done with: its capture is written. The new
+        // one plays meanwhile.
+        self.stage.leave();
         let let_go = halted.and_then(|()| old.sink.stop());
         self.say_capture(let_go);
         self.tell_all("audio changed");
@@ -7496,6 +7561,9 @@ impl Service {
             return;
         };
         let words: Vec<&str> = line.split_whitespace().collect();
+        if found.greeted {
+            first::now_at(&words[..words.len().min(2)].join(" "));
+        }
         if !found.greeted {
             let greeting = matches!(words.as_slice(), ["hello", "oj", version, rest @ ..]
                 if version.parse() == Ok(VERSION) && rest.join(" ") == found.word);
@@ -7529,6 +7597,10 @@ impl Service {
             )
         );
         let latched = edit.then(|| self.stage.player.sandbox.latched.clone());
+        if edit {
+            // It may read and write files first: the patch plays on.
+            self.stage.leave();
+        }
         let answer: Result<Vec<String>, Vec<String>> = match words.as_slice() {
             [] => return,
             ["bye"] => return self.drop_client(client),
@@ -7660,6 +7732,7 @@ impl Service {
                 "'stop' takes nothing after it and ends the engine; 'cancel <node>' stops a node's job"
                     .to_string(),
             ]),
+            ["steps", ..] => self.steps(client, &words[1..], rest_of(line, 2)),
             ["results", "keep", hash] if crate::hash::parse_hex(hash).is_some() => {
                 self.keep_result(client, hash)
             }

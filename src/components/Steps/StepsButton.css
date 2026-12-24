@@ -1,0 +1,14 @@
+/* The project stands at an earlier step: the way back is always in sight. */
+.oj-steps-now {
+    padding: 6px 12px;
+    border: 0;
+    border-radius: var(--radius-pill);
+    background: var(--text-primary);
+    color: var(--bg-canvas);
+    font: 600 var(--text-sm)/1.2 var(--font-sans);
+    white-space: nowrap;
+    cursor: pointer;
+    transition: transform var(--motion-spring);
+}
+.oj-steps-now:active { transform: scale(var(--press-scale-btn)); }
+.oj-steps-now:focus-visible { outline: none; box-shadow: var(--focus-ring); }

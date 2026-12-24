@@ -3,8 +3,8 @@
  * one folder a project, named by an id this page makes (`p` and 16 hex
  * digits), never by its name or by anything a patch says. A project's folder
  * holds `meta.json` (its name and when it was made and last opened), `log`
- * (its stamped lines, `webLog.ts`), `versions.json` (its version history,
- * `../versions.ts`), `blobs/` (the bytes of its sounds, one file each, named
+ * (its stamped lines, `webLog.ts`), `steps` (every step it came by,
+ * `webSteps.ts`), `blobs/` (the bytes of its sounds, one file each, named
  * by the SHA-256 of its bytes and checked against it when read), `library.json`
  * (the blobs kept for the library though no input names them) and, for a
  * project made from an old one, `start.json` (the patch it starts from).
@@ -41,10 +41,12 @@ export interface ProjectStorage {
     rewrite(id: string, text: string): Promise<void>;
     /** Give a project another name. */
     rename(meta: ProjectMeta, name: string): Promise<ProjectMeta>;
-    /** A project's kept versions, as text (`../versions.ts`); empty when there are none. Throws when they are there but cannot be read. */
+    /** The steps a project came by, as text; empty when there are none. Throws when they are there but cannot be read. */
+    readSteps(id: string): Promise<string>;
+    /** Add whole lines to a project's steps: all of them, or (when it throws) none. */
+    appendSteps(id: string, text: string): Promise<void>;
+    /** The versions a page kept before there were steps, as text; empty when there are none. */
     readVersions(id: string): Promise<string>;
-    /** Replace a project's kept versions, whole or (when it throws) not at all. */
-    writeVersions(id: string, text: string): Promise<void>;
     /** A small file of the project by its fixed name (`start.json`, `library.json`); empty when there is none. Throws when it is there but cannot be read. */
     readNote(id: string, name: NoteName): Promise<string>;
     writeNote(id: string, name: NoteName, text: string): Promise<void>;
@@ -59,7 +61,7 @@ export interface ProjectStorage {
     tidyBlobs(id: string): Promise<void>;
 }
 
-/** The small files a project may have besides its log and versions. */
+/** The small files a project may have besides its log and steps. */
 export type NoteName = 'start.json' | 'library.json';
 
 const HASH = /^[0-9a-f]{64}$/;
@@ -213,13 +215,12 @@ export async function opfsStorage(): Promise<ProjectStorage> {
             await write(await dir.getFileHandle('log', { create: true }), text, false);
         },
         rename: (meta, name) => putMeta({ ...meta, name: cleanName(name) }),
-        async readVersions(id) {
-            return readIfThere(await folder(id), 'versions.json');
-        },
-        async writeVersions(id, text) {
+        readSteps: async (id) => readIfThere(await folder(id), 'steps'),
+        async appendSteps(id, text) {
             const dir = await folder(id);
-            await write(await dir.getFileHandle('versions.json', { create: true }), text, false);
+            await write(await dir.getFileHandle('steps', { create: true }), text, true);
         },
+        readVersions: async (id) => readIfThere(await folder(id), 'versions.json'),
         async readNote(id, name) {
             return readIfThere(await folder(id), note(name));
         },

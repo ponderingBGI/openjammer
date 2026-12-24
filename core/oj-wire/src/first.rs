@@ -10,13 +10,17 @@
 //! condition: a real-time thread that runs [`GRANTED_MOST`] without a pause
 //! ends the process. So that this never happens, the kernel says so long
 //! before ([`RUNS_MOST`]), and the threads go on at ordinary priority for a
-//! while ([`REST`]): a late block, not a silent stage. On Windows and macOS a
-//! thread asks for itself.
+//! while ([`REST`]): a late block, not a silent stage. PipeWire's library,
+//! which cards are listed and opened through, sets the same limit for the whole
+//! process and takes that early word away, so it is looked after for as long
+//! as a thread comes first. What the engine was at when a thread ran too long
+//! ([`now_at`]) is written down. On Windows and macOS a thread asks for
+//! itself.
 
 #[cfg(target_os = "linux")]
-pub use linux::{come_first, come_first_within, come_last, have_come, start};
+pub use linux::{come_first, come_first_within, come_last, have_come, now_at, start};
 #[cfg(not(target_os = "linux"))]
-pub use other::{come_first, come_first_within, come_last, have_come, start};
+pub use other::{come_first, come_first_within, come_last, have_come, now_at, start};
 
 /// What a thread carries. A thread that the next one waits for comes before
 /// it.
@@ -36,10 +40,10 @@ mod linux {
     use super::Carries;
     use signal_hook::{consts::SIGXCPU, iterator::Signals};
     use std::cell::Cell;
-    use std::io;
+    use std::io::{self, Write};
     use std::process::{Command, Stdio};
     use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::SeqCst};
-    use std::sync::OnceLock;
+    use std::sync::{Mutex, OnceLock};
     use std::thread::{Builder, Thread};
     use std::time::{Duration, Instant};
 
@@ -55,6 +59,8 @@ mod linux {
     const ASK_AGAIN: Duration = Duration::from_secs(21);
     /// How often one thread is asked for in all.
     const ASKED_MOST: u32 = 5;
+    /// How often to look whether the kernel would still say so in time.
+    const LOOK: Duration = Duration::from_millis(250);
     /// The thread that lets the others rest comes before all of them.
     const WATCH: u32 = 14;
 
@@ -78,6 +84,8 @@ mod linux {
     }; 64];
     static RESTING: AtomicBool = AtomicBool::new(false);
     static KEEPER: OnceLock<Thread> = OnceLock::new();
+    /// What the engine is at, for whoever asks why a thread ran too long.
+    static AT: Mutex<String> = Mutex::new(String::new());
 
     /// Gives a thread's place back when the thread ends.
     struct Held(Cell<Option<&'static Place>>);
@@ -85,6 +93,7 @@ mod linux {
     impl Drop for Held {
         fn drop(&mut self) {
             if let Some(place) = self.0.get() {
+                place.raised.store(false, SeqCst);
                 place.thread.store(0, SeqCst);
             }
         }
@@ -125,8 +134,8 @@ mod linux {
             if !raised || RESTING.load(SeqCst) {
                 place.raised.store(false, SeqCst);
                 let _ = schedule(me, libc::SCHED_OTHER, 0);
-                keeper.unpark();
             }
+            keeper.unpark();
         });
     }
 
@@ -158,6 +167,14 @@ mod linux {
         unsafe { libc::setpriority(libc::PRIO_PROCESS, 0, 19) };
     }
 
+    /// Say what the thread that serves is at from now on; empty is nothing.
+    /// Not for a thread that carries sound: it takes a lock.
+    pub fn now_at(what: &str) {
+        let mut at = AT.lock().unwrap_or_else(|e| e.into_inner());
+        at.clear();
+        at.push_str(what);
+    }
+
     /// Start the threads that see to [`come_first`]. Called once, at the
     /// start of a process that carries sound; without it nothing comes first.
     pub fn start() {
@@ -176,13 +193,26 @@ mod linux {
                 RESTING.store(true, SeqCst);
                 for place in &PLACES {
                     let thread = place.thread.load(SeqCst);
-                    if place.raised.swap(false, SeqCst) {
+                    // For the kernel, 0 is the thread that asks: this one.
+                    if place.raised.swap(false, SeqCst) && thread != 0 {
                         let _ = schedule(thread, libc::SCHED_OTHER, 0);
                     }
                 }
                 if let Some(keeper) = KEEPER.get() {
                     keeper.unpark();
                 }
+                let at = AT.lock().unwrap_or_else(|e| e.into_inner()).clone();
+                let at = match at.is_empty() {
+                    true => "nothing that was asked of it".to_string(),
+                    false => format!("'{at}'"),
+                };
+                // Whoever reads it may be gone.
+                let _ = writeln!(
+                    io::stderr(),
+                    "a thread that sound waits for ran {} ms without a pause, while the engine was at {at}: sound goes on at ordinary priority for {} s",
+                    RUNS_MOST.as_millis(),
+                    REST.as_secs()
+                );
             }
         });
         if watch.is_err() {
@@ -228,10 +258,39 @@ mod linux {
             if RESTING.load(SeqCst) {
                 continue;
             }
-            match refused {
-                true => std::thread::park_timeout(ASK_AGAIN),
-                false => std::thread::park(),
+            let again = refused.then(|| Instant::now() + ASK_AGAIN);
+            while !wanted(again) {
+                if PLACES.iter().any(|p| p.raised.load(SeqCst)) {
+                    let _ = warned_in_time();
+                    std::thread::park_timeout(LOOK);
+                } else if let Some(again) = again {
+                    std::thread::park_timeout(again.saturating_duration_since(Instant::now()));
+                } else {
+                    std::thread::park();
+                }
             }
+        }
+    }
+
+    /// Whether [`keep`] has something to do: a rest, or a thread to raise. One
+    /// that was refused is asked for once more when `again` has come.
+    fn wanted(again: Option<Instant>) -> bool {
+        let again = again.is_some_and(|again| Instant::now() >= again);
+        RESTING.load(SeqCst)
+            || PLACES.iter().any(|p| {
+                let (thread, asked) = (p.thread.load(SeqCst), p.asked.load(SeqCst));
+                thread != 0
+                    && thread != u32::MAX
+                    && !p.raised.load(SeqCst)
+                    && (asked == 0 || again && asked < ASKED_MOST)
+            })
+    }
+
+    /// Set the limit anew when someone else in this process moved it up.
+    fn warned_in_time() -> io::Result<()> {
+        match limits()?.rlim_cur > RUNS_MOST.as_micros() as libc::rlim_t {
+            true => limit(None),
+            false => Ok(()),
         }
     }
 
@@ -251,24 +310,30 @@ mod linux {
     /// the process after `most`. Each time it says so it moves the first of
     /// the two up, so this is set anew before a thread is raised.
     fn limit(most: Option<Duration>) -> io::Result<()> {
+        let mut now = limits()?;
+        if let Some(most) = most {
+            now.rlim_max = now.rlim_max.min(most.as_micros() as libc::rlim_t);
+        }
+        now.rlim_cur = now.rlim_max.min(RUNS_MOST.as_micros() as libc::rlim_t);
+        // SAFETY: the call is given a limit that lives through it.
+        match unsafe { libc::setrlimit(libc::RLIMIT_RTTIME, &now) } {
+            0 => Ok(()),
+            _ => Err(io::Error::last_os_error()),
+        }
+    }
+
+    /// When the kernel says that a thread ran too long, and when it ends the
+    /// process.
+    fn limits() -> io::Result<libc::rlimit> {
         let mut now = libc::rlimit {
             rlim_cur: 0,
             rlim_max: 0,
         };
-        // SAFETY: both calls are given a limit that lives through them.
-        unsafe {
-            if libc::getrlimit(libc::RLIMIT_RTTIME, &mut now) != 0 {
-                return Err(io::Error::last_os_error());
-            }
-            if let Some(most) = most {
-                now.rlim_max = now.rlim_max.min(most.as_micros() as libc::rlim_t);
-            }
-            now.rlim_cur = now.rlim_max.min(RUNS_MOST.as_micros() as libc::rlim_t);
-            if libc::setrlimit(libc::RLIMIT_RTTIME, &now) != 0 {
-                return Err(io::Error::last_os_error());
-            }
+        // SAFETY: the call is given a limit that lives through it.
+        match unsafe { libc::getrlimit(libc::RLIMIT_RTTIME, &mut now) } {
+            0 => Ok(now),
+            _ => Err(io::Error::last_os_error()),
         }
-        Ok(())
     }
 
     /// Set how `thread` is run. What it starts itself is run as ordinary
@@ -354,6 +419,16 @@ mod linux {
                 return;
             }
             assert_eq!(policy(), libc::SCHED_RR);
+            // What PipeWire's library does on opening a card: the kernel would
+            // end this process without a word before.
+            let theirs = libc::rlimit {
+                rlim_cur: GRANTED_MOST.as_micros() as libc::rlim_t,
+                rlim_max: GRANTED_MOST.as_micros() as libc::rlim_t,
+            };
+            // SAFETY: the call is given a limit that lives through it.
+            assert_eq!(unsafe { libc::setrlimit(libc::RLIMIT_RTTIME, &theirs) }, 0);
+            let early = RUNS_MOST.as_micros() as libc::rlim_t;
+            assert!(soon(|| limits().unwrap().rlim_cur == early));
             let child = std::thread::spawn(policy).join().unwrap();
             assert_eq!(child, libc::SCHED_OTHER, "what it starts is ordinary");
             let began = Instant::now();
@@ -404,6 +479,9 @@ mod other {
         #[cfg(windows)]
         windows(-15);
     }
+
+    /// Nobody asks: only Linux ends a process over this.
+    pub fn now_at(_: &str) {}
 
     /// Nothing to start: each thread asks for itself.
     pub fn start() {}

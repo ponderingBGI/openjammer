@@ -88,7 +88,7 @@ struct Speaker {
 /// The bend of a wheel nobody touches.
 const MIDDLE: u16 = 8192;
 /// The controller of the modulation wheel.
-const WHEEL: u8 = 1;
+pub const WHEEL: u8 = 1;
 /// The controllers that hold a key that was let go: the pedal, the sostenuto
 /// pedal and the second hold pedal.
 const HOLDING: [u8; 3] = [SUSTAIN as u8, 66, 69];
@@ -104,7 +104,9 @@ pub fn at_rest([status, first, second]: [u8; 3]) -> Option<[u8; 3]> {
     }
 }
 
-/// What lets go of everything on a machine nobody knows the state of.
+/// What lets go of everything on a machine nobody knows the state of: the
+/// pedal, the bend and all keys of each channel. Two pedals that are rare stay
+/// out, as 48 messages take 46 ms of a MIDI cable.
 pub fn silence() -> impl Iterator<Item = [u8; 3]> {
     (0..16u8).flat_map(|c| {
         [
