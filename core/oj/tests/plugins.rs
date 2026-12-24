@@ -2624,7 +2624,9 @@ fn a_sound_is_a_step_of_the_client_that_asked_for_it_once_it_is_there() {
     theirs.ask("editor-open p");
     theirs.until("named p", patience);
     served.tell(&["unset", "p.gain"]);
-    theirs.during(Duration::from_secs(2));
+    // What that leaves is named too, however long it takes.
+    theirs.until("named p", patience);
+    theirs.until("op set p.state blob:", patience);
     let mut mine = Listener::join(&patch);
     mine.ask("sound p \"\" \"warm\"");
     mine.until("sounded p \"\" \"warm\"", patience);

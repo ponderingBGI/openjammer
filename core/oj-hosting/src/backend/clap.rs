@@ -1919,6 +1919,7 @@ fn capture_output_events(
                     gestures.push(ParamGesture::Adjust {
                         id: id.get(),
                         value: value.value(),
+                        was: None,
                     });
                 }
             }
