@@ -10,7 +10,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent, type KeyboardEvent, type PointerEvent } from 'react';
 import { Hint, IconButton, IconClose, IconMute, Input } from '@openjammer/oj-ui';
 import type { GraphNode, NodeData } from '../../../engine/types';
-import { openInputFor, type Unheard } from '../../../core/coreInput';
+import { LOOPER_KIND } from '../../../core/coreLoopers';
 import { useCoreLive } from '../../../core/coreLiveStore';
 import { useCoreRuntime } from '../../../core/coreRuntime';
 import { soundLetGo } from '../../../core/coreSamples';
@@ -19,6 +19,7 @@ import { loadLayer } from '../../../core/looperFiles';
 import { barsPath, layersIn, LoopMemory, LOOPING, PARTS, spanOf } from '../../../core/loopMemory';
 import { looperNow, looperSeen } from '../../../core/looperTakes';
 import { BLOB_DRAG_TYPE, CORE_DRIVEN_KEY } from '../../../core/nodeKeys';
+import { pressCard } from '../../../core/takePress';
 import { useCoreValue } from '../../../core/useCoreValue';
 import { HINTS } from '../../../hints';
 import { carriesFiles } from '../../../utils/droppedFiles';
@@ -61,7 +62,6 @@ export function LoopTape({ node }: { node: GraphNode }) {
     const memory = looperSeen(hub, node.id)?.memory ?? nothing;
     const [, setVersion] = useState(memory.version);
     const takeRef = useRef<SVGPathElement>(null);
-    const openingRef = useRef(false);
     const lineRef = useRef<HTMLSpanElement>(null);
     const clockRef = useRef<HTMLSpanElement>(null);
 
@@ -110,16 +110,10 @@ export function LoopTape({ node }: { node: GraphNode }) {
 
     /** Record, or play what is held and record over it. */
     const record = async () => {
-        // Pressed again while the browser still asks about the microphone.
-        if (openingRef.current) return;
-        const opening = session ? openInputFor(session, node.id) : null;
-        let shut: Unheard | null = null;
-        if (opening) {
-            openingRef.current = true;
-            shut = await opening;
-            openingRef.current = false;
-        }
-        if (!shut?.silent) await (state === LOOPING.stopped || state === LOOPING.held ? fire('play', 'press') : fire('press'));
+        if (!session) return;
+        setProblem('');
+        const { refused, shut } = await pressCard(session, 'Record', LOOPER_KIND, node.id);
+        setProblem(refused.join('; '));
         setClosed(shut?.why ?? '');
     };
 

@@ -133,6 +133,20 @@ describe('an instrument', () => {
         expect(add('audio.string')).toEqual(['node string audio.string', 'unwire voice.notes', 'wire keys.notes -> string.notes', 'wire keys.sustain -> string.pedal', 'wire string.audio -> out.audio']);
     });
 
+    it('goes into the looper that loops what is played already, so that it is laid over the loop', () => {
+        const loops = (...sets: string[]) => [...START.slice(0, -1), ['node loop audio.looper', ...sets].join(' '), 'wire voice.audio -> loop.audio', 'wire loop.audio -> out.audio'];
+        const sound = (patch: string[]) => add('audio.string', patch)!.at(-1);
+        expect(sound(loops())).toBe('wire string.audio -> loop.audio');
+        // Also with an effect on the way in, or on the way out.
+        const room = ['node room audio.reverb', 'wire room.audio -> out.audio', 'wire loop.audio -> room.audio'];
+        expect(sound([...loops().slice(0, -1), ...room])).toBe('wire string.audio -> loop.audio');
+        expect(sound([...loops().slice(0, -2), 'wire loop.audio -> out.audio', 'node room audio.reverb', 'wire voice.audio -> room.audio', 'wire room.audio -> loop.audio'])).toBe('wire string.audio -> loop.audio');
+        // It would not be heard while it is played, or it is not that looper's to loop, or nobody can say which.
+        expect(sound(loops('dry=0'))).toBe('wire string.audio -> out.audio');
+        expect(sound([...START, 'node loop audio.looper', 'node mic audio.in', 'wire mic.audio -> loop.audio'])).toBe('wire string.audio -> out.audio');
+        expect(sound([...loops().slice(0, -1), 'node loop2 audio.looper', 'wire loop.audio -> loop2.audio', 'wire loop2.audio -> out.audio'])).toBe('wire string.audio -> out.audio');
+    });
+
     it('sounds beside what is there, also with the metronome on, whose speaker nobody sees', () => {
         const ticking = [...START, 'node transport ctl.transport', 'node click audio.click', 'node ticks audio.out mute=1', 'wire click.audio -> ticks.audio'];
         expect(add('audio.string', ticking)).toEqual(add('audio.string'));

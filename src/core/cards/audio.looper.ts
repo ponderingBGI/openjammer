@@ -3,7 +3,7 @@ import { LOOPER_LAYERS, looperLayer, looperMute } from '../kindPorts';
 
 const LAYERS = Array.from({ length: LOOPER_LAYERS }, (_, i) => [looperMute(i + 1), looperLayer(i + 1)]).flat();
 /** The tape shows them. */
-const SHOWN = ['state', 'layers', 'kept', 'position', 'loop', 'level', 'resume'];
+const SHOWN = ['state', 'layers', 'kept', 'old', 'position', 'loop', 'level', 'resume'];
 
 export default {
     words: 'loop pedal, loop station, loops, overdub, live looping',
