@@ -29,6 +29,12 @@ test('what makes a sound is muted by its button, a key, its name and a pad', asy
 
     const card = page.locator('[data-canvas-node-root="synth"]');
     const mute = card.getByRole('button', { name: 'Synth on' });
+    // A hand that goes straight for the head of the card takes the card: what it has not seen yet it does not press.
+    await page.mouse.move(5, 5);
+    const at = (await mute.boundingBox())!;
+    await page.mouse.click(at.x + at.width / 2, at.y + at.height / 2);
+    await expect(card.locator('.oj-node')).toHaveClass(/is-selected/);
+    await expect(mute).toHaveAttribute('aria-pressed', 'true');
     await card.hover();
     await mute.click();
     await expect(mute).toHaveAttribute('aria-pressed', 'false');

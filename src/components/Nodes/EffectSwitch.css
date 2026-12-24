@@ -1,18 +1,24 @@
-/* Like the plugin's window, beside the name; seen while the card is under the
-   pointer or chosen, and for as long as the effect is off. */
+/* At the far end of the head, out of the way of a hand that takes the card. It
+   is seen while the card is under the pointer or chosen, and for as long as the
+   effect is off. What nobody has seen yet is not pressed: a hand that goes
+   straight for the head of a card silences nothing on the way. */
 .effect-switch.oj-icon-btn {
     flex: none;
     width: 28px;
     height: 28px;
     /* No taller than the name: an effect's header is as high as any. */
-    margin: -6px 0 -6px 4px;
+    margin-block: -6px;
+    margin-inline: auto -6px;
     opacity: 0;
+    pointer-events: none;
     transition: opacity var(--motion-fast), background var(--motion-fast);
 }
 
 .oj-node:is(:hover, .is-selected, :focus-within) .effect-switch,
 .effect-switch[aria-pressed='false'] {
     opacity: 1;
+    pointer-events: auto;
+    transition: opacity var(--motion-fast), background var(--motion-fast), pointer-events 1ms allow-discrete 200ms;
 }
 
 .effect-switch.oj-icon-btn[aria-pressed='false'] {

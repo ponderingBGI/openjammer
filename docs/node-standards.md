@@ -76,6 +76,8 @@ Then run `bun run kinds`: it writes the kind's ports, as the engine says them, i
 - Use design tokens only: no literal colours and no fallback in `var()`.
 - Nothing glows but live sound. No status dots. No motion rules of your own.
 - Words on hover go through `src/hints.ts` and `Hint`, never a `title`.
+- A control that comes only under the pointer takes no press before it could be seen (`EffectSwitch.css`): a hand that
+  goes straight for a card must not silence it.
 
 ## Try it
 
