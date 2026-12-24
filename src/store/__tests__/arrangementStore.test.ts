@@ -482,7 +482,6 @@ describe('arrangementStore — the timeline SSOT + command-log', () => {
         expect(store().isPlaying).toBe(false);
         expect(store().isRecording).toBe(false);
         expect(store().recordStartTick).toBeNull();
-        expect(store().recordingBindings).toEqual([]);
         expect(store().playheadTick).toBe(480);
         expect(core.stopRecording).toHaveBeenCalledTimes(1);
         // Ending the recording ends the playing: it is not paused besides.

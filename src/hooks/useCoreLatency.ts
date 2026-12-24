@@ -8,11 +8,18 @@ import type { CoreAudio } from '../core/coreLive';
 import type { CoreSession } from '../core/CoreSession';
 
 /** The latencies a sound card is tried at, from the shortest: the next one when it drops out. */
-const STEPS = [DIRECT_LATENCY_MS, 2, LOW_LATENCY_MS, 10, BUFFER_MS.interactive, ENGINE_LATENCY_MS];
+const STEPS = [DIRECT_LATENCY_MS, 2, 3, LOW_LATENCY_MS, 10, BUFFER_MS.interactive, ENGINE_LATENCY_MS];
 
 /** This many moments of silence within this long are a card that cannot keep up; one alone is a hiccup. */
 const DROPS = 3;
 const DROPS_WITHIN_MS = 20_000;
+
+/**
+ * A card played directly goes longer without stopping, with a dip as short as
+ * a dropout: so the second one in ten minutes is reason enough.
+ */
+const DIRECT_DROPS = 2;
+const DIRECT_WITHIN_MS = 10 * 60_000;
 
 /** What drops out this soon after a card opened, or an engine started, is a set being loaded. */
 const SETTLES_MS = 5_000;
@@ -75,8 +82,9 @@ export class Drops {
         if (audio.underruns === this.counted) return null;
         this.counted = audio.underruns;
         if (now - this.since < SETTLES_MS) return null;
-        this.at = [...this.at.filter((at) => now - at < DROPS_WITHIN_MS), now];
-        if (this.at.length < DROPS) return null;
+        const [most, within] = audio.direct ? [DIRECT_DROPS, DIRECT_WITHIN_MS] : [DROPS, DROPS_WITHIN_MS];
+        this.at = [...this.at.filter((at) => now - at < within), now];
+        if (this.at.length < most) return null;
         this.at = [];
         return STEPS.find((ms) => ms > askedOf(audio)) ?? null;
     }

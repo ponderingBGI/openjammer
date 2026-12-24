@@ -18,9 +18,9 @@ import { buildTempoMap, sampleToTick, tempoAt, tickToSample } from '../song/temp
 import { applyVerbs, type Verb } from '../song/verbs';
 import { unboundTracks } from '../song/trackBinding';
 import type { Arrangement, ArrangementClip, AudioSource } from '../song/types';
-import type { CapturedNote, TempoMap } from '../core/wire';
+import type { TakenNote } from '../song/takenNotes';
+import type { TempoMap } from '../core/wire';
 import { framesPerTick, playedTo } from '../song/loopTempo';
-import type { RecordTrackBinding } from '../song/recording';
 import { logger } from '../utils/log';
 import { isApplyingHistory, registerHistoryDriver, useHistoryStore, type EditVerb, type TransportSnapshot } from './historyStore';
 
@@ -462,8 +462,7 @@ interface ArrangementStore {
     punchEnabled: boolean;
     isRecording: boolean;
     recordStartTick: number | null;
-    ghostNotes: CapturedNote[];
-    recordingBindings: RecordTrackBinding[];
+    ghostNotes: readonly TakenNote[];
     recordError: string | null;
 
     // ── actions ──
@@ -640,7 +639,7 @@ export const useArrangementStore = create<ArrangementStore>((set, get) => {
         if (!state.isRecording || !state.arrangement || state.recordStartTick === null) return;
         // The engine ends the take where the transport stops and puts it in
         // the song itself; it comes back as an edit with its own undo step.
-        set({ isRecording: false, recordStartTick: null, ghostNotes: [], recordingBindings: [] });
+        set({ isRecording: false, recordStartTick: null, ghostNotes: [] });
         try {
             songTransport?.stopRecording?.();
         } catch (error) {
@@ -675,7 +674,6 @@ export const useArrangementStore = create<ArrangementStore>((set, get) => {
         isRecording: false,
         recordStartTick: null,
         ghostNotes: [],
-        recordingBindings: [],
         recordError: null,
 
         setArrangement: (arr, options) => {
@@ -724,8 +722,7 @@ export const useArrangementStore = create<ArrangementStore>((set, get) => {
                 isRecording: false,
                 recordStartTick: null,
                 ghostNotes: [],
-                recordingBindings: [],
-                recordError: null,
+                        recordError: null,
             });
             // A new document, a new transport: the old song's play origin is not
             // a reference for anything this one's engine will say.
@@ -949,7 +946,7 @@ export const useArrangementStore = create<ArrangementStore>((set, get) => {
         retryTransport: () => {
             // Belt and braces beside `transportAwaitingEngine`'s own exclusion:
             // re-entering `play()` here would re-issue the preview WITHOUT the
-            // record flag while `isRecording`, `recordingBindings` and the MIDI
+            // record flag while `isRecording` and the MIDI
             // journal still pointed at the dead session — a phantom take with no
             // way out. A recording is ended by Stop, never retried behind the
             // performer's back.
@@ -1126,9 +1123,7 @@ export const useArrangementStore = create<ArrangementStore>((set, get) => {
             }
             const generation = ++transportGeneration;
             playCommandSample = tickToSample(buildTempoMap(arr), startTick);
-            // What the ghost of the take is drawn on: each armed track.
-            const bindings: RecordTrackBinding[] = state.armedTrackIds.map((trackId) => ({ trackId, ref: arr.tracks.find((track) => (track.id ?? track.ref) === trackId)?.ref ?? trackId, node: -1, kind: 'midi', inputLabel: 'MIDI' }));
-            set({ isPlaying: true, isRecording: true, playOriginTick: state.isPlaying ? state.playOriginTick : startTick, recordStartTick: punch ? Math.max(startTick, punch.startTick) : startTick, ghostNotes: [], recordingBindings: bindings, recordError: null, transportError: null, transportAwaitedCommand: null, transportPending: 'play', });
+            set({ isPlaying: true, isRecording: true, playOriginTick: state.isPlaying ? state.playOriginTick : startTick, recordStartTick: punch ? Math.max(startTick, punch.startTick) : startTick, ghostNotes: [], recordError: null, transportError: null, transportAwaitedCommand: null, transportPending: 'play', });
             armPendingTransportTimeout(generation, 'record');
         },
 
@@ -1267,23 +1262,3 @@ useArrangementStore.subscribe(({ arrangement, docVersion, isPlaying, transportPe
     const tick = goneTo(arrangement, stands);
     if (tick !== stands) seek(tick);
 });
-
-// Playwright's production-bundle gate cannot instantiate a physical MIDI device.
-// Under browser automation only, a test's note is drawn as the take's ghost, so the
-// end-to-end test still crosses the real record/store/UI path. This listener is
-// inert for every human session.
-if (typeof window !== 'undefined' && navigator.webdriver) {
-    window.addEventListener('openjammer:test-live-note', ((event: CustomEvent<{ note: number; velocity: number; on: boolean; tick: number }>) => {
-        const state = useArrangementStore.getState();
-        if (!state.isRecording) return;
-        const binding = state.recordingBindings.find((item) => item.kind === 'midi');
-        if (!binding) return;
-        const tick = Math.max(0, Math.round(event.detail.tick));
-        const note = { node: binding.node, note: event.detail.note, velocity: event.detail.velocity, on: event.detail.on, tick };
-        useArrangementStore.setState({
-            playheadTick: Math.max(state.playheadTick, tick),
-            transportFrameAtMs: null,
-            ghostNotes: [...state.ghostNotes, note],
-        });
-    }) as EventListener);
-}
