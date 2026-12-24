@@ -22,6 +22,9 @@ pub struct Waits {
     pub ops: Vec<Op>,
 }
 
+/// The beat that something waits for, and the song from there on.
+pub type Next = Option<(f64, Song)>;
+
 /// All that waits, the nearest beat first: each edit is one of the song that
 /// those before it made.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -78,6 +81,9 @@ impl Cue {
     /// The edits that can still be made of `patch`, a sound song, each once
     /// those before it are, and why the others cannot.
     pub fn fitting(&self, patch: &Patch) -> (Cue, Vec<String>) {
+        if self.is_empty() {
+            return Default::default();
+        }
         let (mut then, mut problems) = (patch.clone(), Vec::new());
         let mut fits = |waits: &&Waits| match change_known(&mut then, &waits.ops, true) {
             Ok(_) => true,
@@ -88,6 +94,18 @@ impl Cue {
         };
         let all = self.0.iter().filter(|waits| fits(waits)).cloned().collect();
         (Cue(all), problems)
+    }
+
+    /// The beat of the edit that comes next and the song from there on, once
+    /// `playing` plays `patch`: what a host has wait with [`Conductor::cue`]
+    /// whenever it puts a song in, or that beat would bring back the song from
+    /// before. `None` when nothing waits.
+    ///
+    /// [`Conductor::cue`]: crate::Conductor::cue
+    pub fn ready(&self, patch: &mut Patch, playing: &Song) -> Result<Next, Vec<String>> {
+        let next = self.next();
+        next.map(|waits| Ok((waits.beat, waits.song(patch, playing)?)))
+            .transpose()
     }
 
     /// What waits, as every client is told it: `cue off`, for what was said

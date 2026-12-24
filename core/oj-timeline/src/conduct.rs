@@ -1392,25 +1392,24 @@ impl Conductor {
         self.cue.as_ref().is_some_and(|cue| cue.came)
     }
 
-    /// A block of `seconds` is next, in which `transport` goes on: the song
+    /// A block of `frames` is next, in which `transport` goes on: the song
     /// that waits comes with the block that holds its beat, so that its notes
     /// begin on their own frames. At the end of a loop and where the transport
     /// goes elsewhere before that beat it comes there, and at once when the
     /// transport stands or was moved back. Whether it comes now; nothing is
     /// made or freed here.
-    pub fn comes(&mut self, transport: Option<&Transport>, seconds: f64) -> bool {
+    pub fn comes(&mut self, transport: Option<&Transport>, frames: usize) -> bool {
         let Some(cue) = self.cue.as_mut().filter(|cue| !cue.came) else {
             return false;
         };
-        if let Some(transport) = transport.filter(|t| t.motion().rolls()) {
-            let here = transport.position();
-            let beats = |seconds: f64| seconds * transport.bpm() / 60.0;
+        if let Some((transport, here)) = transport.and_then(|t| Some((t, t.ahead(0)?))) {
             let line = transport.line(cue.beat);
+            let past = |frames: i64| transport.ahead(frames).is_some_and(|beat| beat > line);
             let back = cue.last.is_some_and(|last| here < last - SAME);
             cue.last = Some(here);
-            cue.opens = here + beats(seconds + OPENS) > line;
-            // A tempo that glides may be faster within the block.
-            if !back && here + beats(seconds) * 1.01 <= line {
+            let opening = (OPENS * transport.map().rate()) as i64;
+            cue.opens = past(frames as i64 + opening);
+            if !back && !past(frames as i64) {
                 return false;
             }
         }

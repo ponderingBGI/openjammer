@@ -1237,7 +1237,7 @@ struct Service {
     /// The patch changed meanwhile, and what it is now does not play yet.
     owed: bool,
     /// The song changed meanwhile, and is this now.
-    owed_song: Option<crate::timeline::Song>,
+    owed_song: Option<(crate::timeline::Song, Patch)>,
     /// The transports that edit moves along with the song.
     owed_along: Vec<(String, crate::transport::Command)>,
     /// The tracks that come in and go out on a beat to come (`cue`).
@@ -5901,7 +5901,7 @@ impl Service {
                 *known = text;
                 drop(known);
                 let playing = crate::timeline::Song::from_patch(&song);
-                self.play_song(playing);
+                self.play_song(playing, song);
                 if unseen {
                     self.tell_all("song reloaded");
                 }
@@ -6424,8 +6424,8 @@ impl Service {
                 match text.map(|text| oj_timeline::song::read(&name, &text)) {
                     None => {}
                     Some(Ok(song)) => {
-                        let song = crate::timeline::Song::from_patch(&song);
-                        self.play_song(song);
+                        let playing = crate::timeline::Song::from_patch(&song);
+                        self.play_song(playing, song);
                         self.tell_all("song reloaded");
                     }
                     Some(Err(problems)) => {
@@ -6745,53 +6745,76 @@ impl Service {
         }
     }
 
-    /// Play this song from now on, or from when the edit it is part of is whole.
-    fn play_song(&mut self, song: crate::timeline::Song) {
+    /// Play this song, which `patch` is, from now on, or from when the edit it
+    /// is part of is whole. What waits for a beat waits in it from the same
+    /// block on.
+    fn play_song(&mut self, song: crate::timeline::Song, mut patch: Patch) {
         if !self.holding.is_empty() {
-            self.owed_song = Some(song);
+            self.owed_song = Some((song, patch));
             return;
         }
         self.owed_song = None;
-        self.stage.player.sandbox.set_song(song);
+        let next = self.cue.ready(&mut patch, &song).unwrap_or_default();
+        let sandbox = &mut self.stage.player.sandbox;
+        match next {
+            // Its beat came while this song was made: it plays on, and is
+            // seen to next.
+            Some((_, coming)) if sandbox.timeline.came() => sandbox.set_song(coming),
+            next => {
+                sandbox.set_song(song);
+                sandbox.cue(next);
+            }
+        }
         self.sounds_due = true;
         self.cue_due = !self.cue.is_empty();
     }
 
     /// `cue ...`: what waits for its beat, or have this wait too.
     fn cue(&mut self, asked: &str) -> Result<Vec<String>, Vec<String>> {
-        // What came a moment ago is in the song first.
-        self.see_to_cue();
-        if asked.is_empty() {
-            return Ok(self.cue.lines());
-        }
-        let cue = self.cue.after(asked)?;
-        match self.wait_for(cue)? {
-            problems if problems.is_empty() => Ok(Vec::new()),
-            problems => Err(problems),
+        loop {
+            // What came a moment ago is in the song first.
+            self.see_to_cue();
+            if asked.is_empty() {
+                return Ok(self.cue.lines());
+            }
+            let cue = self.cue.after(asked)?;
+            match self.wait_for(cue)? {
+                Some(problems) if problems.is_empty() => return Ok(Vec::new()),
+                Some(problems) => return Err(problems),
+                None => {}
+            }
         }
     }
 
     /// Have what fits of `cue` wait for its beats, the song that its first edit
     /// makes ready, and tell everyone. Why the rest does not fit; when some of
-    /// what was asked for now does not, what waited goes on waiting.
-    fn wait_for(&mut self, cue: oj_timeline::cue::Cue) -> Result<Vec<String>, Vec<String>> {
+    /// what was asked for now does not, what waited goes on waiting. `None`
+    /// when what waited came meanwhile, which is to be seen to first. In the
+    /// middle of an edit of the song nothing is made ready until that is whole.
+    fn wait_for(&mut self, cue: oj_timeline::cue::Cue) -> Result<Option<Vec<String>>, Vec<String>> {
+        // The song is read while the sound goes on.
+        self.stage.leave();
         let (_, mut song) = crate::timeline::read_file(&crate::timeline::file(&self.path))?;
         let (fits, problems) = cue.fitting(&song);
         if !problems.is_empty() && cue != self.cue {
-            return Ok(problems);
+            return Ok(Some(problems));
         }
-        let playing = self.stage.player.sandbox.song();
-        let next = (fits.next())
-            .map(|waits| Ok::<_, Vec<String>>((waits.beat, waits.song(&mut song, playing)?)))
-            .transpose()?;
-        self.stage.player.sandbox.cue(next);
+        let sandbox = &mut self.stage.player.sandbox;
+        if sandbox.timeline.came() {
+            return Ok(None);
+        }
+        let next = match self.owed_song {
+            None => fits.ready(&mut song, sandbox.song())?,
+            Some(_) => None,
+        };
+        sandbox.cue(next);
         self.sounds_due = true;
         self.cue_due = false;
         if self.cue != fits {
             self.cue = fits;
             self.tell_cue();
         }
-        Ok(problems)
+        Ok(Some(problems))
     }
 
     fn tell_cue(&mut self) {
@@ -6806,15 +6829,26 @@ impl Service {
         let mut said = Vec::new();
         if self.stage.player.sandbox.timeline.came() {
             self.stage.player.sandbox.cue(None);
+            // The file is written while the sound goes on.
+            self.stage.leave();
             if let Some(waits) = self.cue.take_next() {
-                said.extend(self.change_song(None, &waits.ops).err());
+                if let Err(problems) = self.change_song(None, &waits.ops) {
+                    said.push(problems);
+                    // It did not go into the song, so it is not to be heard.
+                    let file = crate::timeline::file(&self.path);
+                    if let Ok((_, song)) = crate::timeline::read_file(&file) {
+                        let playing = crate::timeline::Song::from_patch(&song);
+                        self.play_song(playing, song);
+                    }
+                }
             }
             self.tell_cue();
             self.cue_due = !self.cue.is_empty();
         }
         if std::mem::take(&mut self.cue_due) {
             match self.wait_for(self.cue.clone()) {
-                Ok(problems) => said.push(problems),
+                Ok(Some(problems)) => said.push(problems),
+                Ok(None) => self.cue_due = true,
                 Err(problems) => {
                     said.push(problems);
                     self.cue = oj_timeline::cue::Cue::default();
@@ -6831,17 +6865,23 @@ impl Service {
     /// Transports go along with the song that is about to be played. One
     /// that is gone, or has no room for it, stays where it is.
     fn go_along(&mut self) {
+        let mut moved = false;
         for (node, command) in std::mem::take(&mut self.owed_along) {
             if let Ok(beats) = self.stage.player.sandbox.along(&node, command) {
                 self.cue.along(beats);
+                moved |= beats != 0.0;
             }
+        }
+        if moved && !self.cue.is_empty() {
+            self.cue_due = true;
+            self.tell_cue();
         }
     }
 
     fn play_owed(&mut self) -> Result<(), Vec<String>> {
         self.go_along();
-        if let Some(song) = self.owed_song.take() {
-            self.play_song(song);
+        if let Some((song, patch)) = self.owed_song.take() {
+            self.play_song(song, patch);
         }
         if !std::mem::take(&mut self.owed) {
             return Ok(());
@@ -8891,13 +8931,16 @@ impl Service {
         let playing = match (&changed.touched, unseen) {
             (Some((before, after)), false) => {
                 let owed = self.owed_song.take();
-                let mut playing = owed.unwrap_or_else(|| self.stage.player.sandbox.song().clone());
+                let mut playing = match owed {
+                    Some((song, _)) => song,
+                    None => self.stage.player.sandbox.song().clone(),
+                };
                 playing.update(&song, before, after);
                 playing
             }
             _ => crate::timeline::Song::from_patch(&song),
         };
-        self.play_song(playing);
+        self.play_song(playing, song);
         if unseen {
             self.tell_all("song reloaded");
         }

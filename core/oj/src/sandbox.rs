@@ -1994,10 +1994,10 @@ impl Sandbox {
         self.aims.wait(self.timeline.coming());
     }
 
-    /// A block of `seconds` is next: the song that waits for a beat in it comes.
-    pub fn song_comes(&mut self, seconds: f64) {
+    /// A block of `frames` is next: the song that waits for a beat in it comes.
+    pub fn song_comes(&mut self, frames: usize) {
         let transport = self.transports.first();
-        if self.timeline.comes(transport.as_deref(), seconds) {
+        if self.timeline.comes(transport.as_deref(), frames) {
             self.aims.comes();
         }
     }

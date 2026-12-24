@@ -673,6 +673,26 @@ fn a_track_comes_in_on_a_beat_and_that_is_in_the_song() {
         .unwrap();
     assert!((1.9..3.5).contains(&beat), "{status}");
 
+    // Its beat comes right after an edit of its own track, asked for by
+    // another client: neither is lost, to the ear or in the song.
+    let at = |line: &str| {
+        let position = line.split_once("position=").unwrap().1;
+        position.split(' ').next().unwrap().parse::<f64>().unwrap()
+    };
+    for round in 1..=5 {
+        let (lines, _) = one.ask("transport t");
+        let beat = at(lines.iter().find(|l| l.starts_with("transport t")).unwrap()) + 0.4;
+        assert!(one.ask(&format!("cue {beat} set more.pan 0.{round}")).1);
+        for edit in 0..40 {
+            assert!(one.ask(&format!("song set more.gain 0.{round}{edit:02}")).1);
+            std::thread::sleep(Duration::from_millis(8));
+        }
+        other.until(&format!("song set more.pan 0.{round}"));
+        let text = std::fs::read_to_string(&song).unwrap();
+        assert!(text.contains(&format!("set more.pan 0.{round}")), "{text}");
+        assert_eq!(other.until("cue "), "cue off");
+    }
+
     // Called off, it stays as it is; and what a track that went waited for
     // is left out, and the rest waits on.
     assert!(one.ask("cue 1000 set more.mute 1").1);

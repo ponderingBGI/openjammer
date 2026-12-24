@@ -116,8 +116,7 @@ impl Run {
     }
 
     fn block(&mut self, frames: usize, events: &[(usize, Command)]) {
-        let seconds = frames as f64 / RATE;
-        self.conductor.comes(Some(&self.transport), seconds);
+        self.conductor.comes(Some(&self.transport), frames);
         // As `oj` does: a block begins, and the track's arm is said before
         // its transport runs.
         self.conductor.begin_block(frames);
@@ -505,6 +504,35 @@ fn a_track_that_waits_comes_at_once_when_the_song_stops_or_goes_back() {
     run.conductor.cue(None);
     run.play(96_000, 64);
     assert_eq!(run.ons(), []);
+}
+
+#[test]
+fn what_waits_goes_by_where_the_transport_is_about_to_go() {
+    let off = song(&[(0, 240, 36)]) + "set t.mute 1\n";
+    // Whether it comes with the block after `command`, asked for on beat 2
+    // while it waits for beat 8.
+    let comes = |command: Option<Command>, looped| {
+        let settings = Settings {
+            looped,
+            ..settings(120.0)
+        };
+        let mut run = Run::new(&off, settings);
+        run.play(48_000, 64);
+        run.conductor.cue(cued(&off, 8.0, 0));
+        run.play(64, 64);
+        if let Some(command) = command {
+            run.transport.ask(command).unwrap();
+        }
+        run.conductor.comes(Some(&run.transport), 64)
+    };
+    assert!(!comes(None, None));
+    assert!(!comes(Some(Command::Seek(6.0)), None));
+    assert!(!comes(Some(Command::SeekAt(20.0, 4.0)), None));
+    assert!(!comes(Some(Command::Seek(6.0)), Some((0.0, 4.0))));
+    assert!(comes(Some(Command::Seek(1.0)), None));
+    assert!(comes(Some(Command::Seek(8.0)), None));
+    assert!(comes(Some(Command::SeekBar(4, 1)), None));
+    assert!(comes(Some(Command::Pause), None));
 }
 
 #[test]
