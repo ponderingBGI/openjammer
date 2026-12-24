@@ -37,6 +37,7 @@ import { BLOB_DRAG_TYPE } from '../../core/nodeKeys';
 import { songName } from '../../core/songGrid';
 import { pickFolder, takeFolder, type Picked } from '../../folders/folderSource';
 import { useCanvasNavigationStore } from '../../store/canvasNavigationStore';
+import { setCanvasCovered } from '../../store/canvasStore';
 import { addToFolder, fileOfSound, foldersOn, idOfFolder, loadFolders, lookAgain, lookThrough, putFolder, takeFolderOff, useFolderStore, type Folder } from '../../store/folderStore';
 import { useLibraryStore } from '../../store/libraryStore';
 import { recordLibraryEdit } from '../../store/libraryVerbs';
@@ -381,6 +382,13 @@ function CoreLibraryPanel({ binding }: { binding: CoreGraphBinding }) {
     // The row the keys are on stays, also out of sight: they would be lost with it.
     if (rows[at] && !drawn.some(({ n }) => n === at)) drawn.push({ row: rows[at], n: at });
     const worth = search.words.trim() !== '' || search.tags.length > 1;
+
+    // A card that is made meanwhile does not go under it; where it is most of the window, there is nowhere else.
+    useEffect(() => {
+        const width = window.innerWidth - (panel.current?.getBoundingClientRect().left ?? window.innerWidth);
+        setCanvasCovered({ right: width * 2 < window.innerWidth ? width : 0 });
+        return () => setCanvasCovered({ right: 0 });
+    }, []);
 
     return <Surface
         ref={root}

@@ -130,7 +130,7 @@ function connect(): void {
 }
 
 /** What a dock of this height covers of the canvas, the transport above it included. */
-const cover = (rise: number): void => setCanvasCovered(Math.max(rise, 20) + PILL);
+const cover = (rise: number): void => setCanvasCovered({ bottom: Math.max(rise, 20) + PILL });
 
 function head(options?: { velocity?: number; damping?: number }): void {
     const rise = restingRise();
