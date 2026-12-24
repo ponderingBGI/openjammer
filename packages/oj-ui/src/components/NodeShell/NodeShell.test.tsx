@@ -115,6 +115,17 @@ describe('NodeShell', () => {
         expect(nodeShellCss).toMatch(/\.oj-node:not\(\.is-open[^{]*\{[^]*\.oj-port-row\.is-tucked/);
     });
 
+    it('knows what folds away in it from that itself, and forgets it when the last of it goes', () => {
+        const shell = (folds: number) => <NodeShell title="t">{Array.from({ length: folds }, (_, i) => <NodeFold key={i}>x</NodeFold>)}</NodeShell>;
+        const { container, rerender } = render(shell(2));
+        const content = container.querySelector('.oj-node__content')!;
+        expect(content.getAttribute('data-folds')).toBe('2');
+        rerender(shell(1));
+        expect(content.getAttribute('data-folds')).toBe('1');
+        rerender(shell(0));
+        expect(content.hasAttribute('data-folds')).toBe(false);
+    });
+
     it('has a dial\'s socket wait on a resting card unless a cable of its own goes there', () => {
         const { container } = render(
             <NodeRestContext.Provider value={{ open: false, tucked: (port) => port !== 'cutoff', goesIn: (port) => (port === 'bend' ? 'notes' : undefined) }}>

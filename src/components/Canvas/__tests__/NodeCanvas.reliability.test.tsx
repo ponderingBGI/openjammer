@@ -11,18 +11,19 @@ import { useHistoryStore } from '../../../store/historyStore';
 
 
 const observedNodeRoots: Element[] = [];
-let resizeCallback: ResizeObserverCallback | undefined;
+const resizeCallbacks: ResizeObserverCallback[] = [];
 let nodeRenderCount = 0;
 vi.mock('../../Nodes/NodeWrapper', () => ({
     NodeWrapper: ({ node }: { node: { id: string; type: string } }) => {
         nodeRenderCount += 1;
-        return <div data-canvas-node-root={node.id}><div className={`${node.type}-node`} /></div>;
+        return <div data-canvas-node-root={node.id} style={{ display: 'contents' }}><div className={`${node.type}-node`} /></div>;
     },
 }));
 
 class ResizeObserverStub {
-    constructor(callback: ResizeObserverCallback) { resizeCallback = callback; }
+    constructor(callback: ResizeObserverCallback) { resizeCallbacks.push(callback); }
     observe(element: Element) { observedNodeRoots.push(element); }
+    unobserve() {}
     disconnect() {}
 }
 
@@ -31,7 +32,7 @@ describe('NodeCanvas reliability', () => {
         vi.stubGlobal('ResizeObserver', ResizeObserverStub);
         useCanvasStore.getState().resetView();
         observedNodeRoots.length = 0;
-        resizeCallback = undefined;
+        resizeCallbacks.length = 0;
         nodeRenderCount = 0;
     });
 
@@ -40,7 +41,7 @@ describe('NodeCanvas reliability', () => {
         render(<NodeCanvas />);
         expect(observedNodeRoots.some(element => element.classList.contains('effect-node'))).toBe(true);
         const rendersBeforeResize = nodeRenderCount;
-        act(() => resizeCallback?.([], {} as ResizeObserver));
+        act(() => resizeCallbacks.forEach((resized) => resized([], {} as ResizeObserver)));
         expect(nodeRenderCount).toBeGreaterThan(rendersBeforeResize);
     });
 

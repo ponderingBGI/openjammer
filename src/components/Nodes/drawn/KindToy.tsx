@@ -2,7 +2,8 @@
 
 import { useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import type { Kind } from '../../../core/protocol';
-import { everyFrame, prefersReducedMotion } from '../../../motion/spring';
+import { everyLive } from '../../../motion/live';
+import { prefersReducedMotion } from '../../../motion/spring';
 import { drawShapes } from './shapes';
 import { toyOf } from './toys';
 import './KindToy.css';
@@ -18,7 +19,7 @@ export function KindToy({ kind, lively = false }: { kind: Kind | undefined; live
     useEffect(() => {
         const at = now.current;
         if (prefersReducedMotion() || (!lively && !at.alive)) return;
-        return everyFrame((passed) => {
+        return everyLive((passed) => {
             at.time = at.alive ? at.time + passed : 0;
             at.alive += ((lively ? 1 : 0) - at.alive) * (1 - Math.exp(-passed / WAKES));
             const over = !lively && at.alive < 0.01;

@@ -872,6 +872,34 @@ pub fn outputs() -> Vec<Device> {
     all
 }
 
+/// Looks for an output again and again. Listing them opens each card for a
+/// moment, so on Linux it is done only when the kernel lists other cards than
+/// before, and twice more: the sound system hears of a card a moment later.
+#[derive(Default)]
+pub struct Look {
+    cards: String,
+    listed: u32,
+    found: bool,
+}
+
+impl Look {
+    /// Whether the output is there that [`Settings::device`] names so.
+    pub fn finds(&mut self, name: &str) -> bool {
+        let cards = cards_now();
+        if cards != self.cards {
+            (self.cards, self.listed) = (cards, 0);
+        }
+        if self.cards.is_empty() || self.listed < 3 || testing() {
+            self.listed += 1;
+            let names: Vec<String> = outputs().into_iter().map(|d| d.name).collect();
+            // By the names of the list only, which `audio` gives.
+            let names: Vec<_> = names.iter().map(|n| (n.as_str(), String::new())).collect();
+            self.found = wanted(&names, pair(name).0).is_some();
+        }
+        self.found
+    }
+}
+
 /// Every sound input of the computer, as cpal lists them.
 pub(crate) fn listed_inputs() -> Vec<Device> {
     card::listed(true)

@@ -741,7 +741,7 @@ export const NodeWrapper = memo(function NodeWrapper({ node }: NodeWrapperProps)
             data-canvas-node-root={node.id}
             position={node.position}
             dragging={isDragging}
-            className={`node ${node.type}${coreStopped ? ' is-watchdog-bypassed' : ''}${corePlugin?.editor ? ' is-window-open' : ''}`}
+            className={`node ${node.type}${isSelected || isOpen ? ' is-in-hand' : ''}${coreStopped ? ' is-watchdog-bypassed' : ''}${corePlugin?.editor ? ' is-window-open' : ''}`}
             data-plugin-state={corePlugin?.state}
             onDoubleClick={hosted ? (event) => {
                 // A double-click on the card opens the plugin's own editor, or brings it

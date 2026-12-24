@@ -88,3 +88,23 @@ test('a track is added in the place under the last one, with its card, and is on
     await expect(cards(page)).toHaveCount(before);
     await expect.poll(() => played(page)).toBe(first);
 });
+
+test('a sampler comes before the Speaker, and stays in sight beside the library that is opened for it', async ({ page }) => {
+    await openCore(page);
+    await page.keyboard.press('Control+k');
+    await page.keyboard.type('sampler');
+    await expect(page.getByRole('option', { name: /^Sampler/ }).first()).toBeVisible();
+    await page.keyboard.press('Enter');
+    await expect(cards(page)).toHaveCount(4);
+    const box = async (id: string) => (await page.locator(`[data-canvas-node-root="${id}"] .oj-node`).boundingBox())!;
+    const ends = async (id: string) => { const { x, width } = await box(id); return x + width; };
+    // Its sound goes on to the right, over nothing.
+    await expect.poll(async () => await ends('sampler') < (await box('out')).x).toBe(true);
+    expect((await box('sampler')).x).toBeGreaterThan(await ends('keys'));
+
+    await page.locator('[data-canvas-node-root="sampler"] .oj-node__header').click({ position: { x: 50, y: 10 } });
+    await page.locator('[data-canvas-node-root="sampler"]').getByRole('button', { name: 'Library…' }).click();
+    const library = page.getByRole('region', { name: 'Library' });
+    await expect(library).toBeVisible();
+    await expect.poll(async () => await ends('sampler') < (await library.boundingBox())!.x).toBe(true);
+});

@@ -160,64 +160,38 @@ describe('KeybindingsPanel', () => {
         });
     });
 
-    describe('conflict handling', () => {
-        it('should show conflict dialog when assigning duplicate shortcut', () => {
+    describe('keys that are another\'s already', () => {
+        const keys = (id: string) => useKeybindingsStore.getState().getBinding(id);
+        const giveDelete = (init: { key: string; ctrlKey?: boolean }) => {
+            fireEvent.click(deleteShortcutButton());
+            fireEvent.keyDown(document, init);
+            fireEvent.keyUp(document, { key: init.key });
+        };
+
+        it('are given at once, and the other gets the ones that became free', () => {
             found();
-
-            // Try to assign Ctrl+Z (already used by undo) to Delete
-            const deleteButton = deleteShortcutButton();
-            fireEvent.click(deleteButton);
-            fireEvent.keyDown(document, { key: 'z', ctrlKey: true });
-            fireEvent.keyUp(document, { key: 'z' });
-
-            // Should show conflict dialog
-            expect(screen.getByText('Shortcut Conflict')).toBeInTheDocument();
-            // Check for Undo in the conflict list specifically
-            const conflictList = screen.getByRole('list');
-            expect(conflictList).toHaveTextContent('Undo');
+            giveDelete({ key: 'z', ctrlKey: true });
+            expect(screen.queryByRole('alertdialog')).toBeNull();
+            expect(keys('edit.delete')).toEqual({ key: 'z', ctrl: true });
+            expect(keys('edit.undo')).toEqual({ key: 'Delete' });
         });
 
-        it('should close conflict dialog on cancel', () => {
+        it('are taken back with Ctrl+Z, one change after the other, and then Ctrl+Z is the song\'s again', () => {
             found();
-
-            // Create a conflict
-            const deleteButton = deleteShortcutButton();
-            fireEvent.click(deleteButton);
-            fireEvent.keyDown(document, { key: 'z', ctrlKey: true });
-            fireEvent.keyUp(document, { key: 'z' });
-
-            // Click cancel
-            fireEvent.click(screen.getByText('Cancel'));
-
-            // Dialog should close, original binding unchanged
-            expect(screen.queryByText('Shortcut Conflict')).not.toBeInTheDocument();
-            const binding = useKeybindingsStore.getState().getBinding('edit.delete');
-            expect(binding?.key).toBe('Delete'); // Still default
-        });
-
-        it('should resolve conflict and save on confirm', () => {
-            found();
-
-            // Create a conflict
-            const deleteButton = deleteShortcutButton();
-            fireEvent.click(deleteButton);
-            fireEvent.keyDown(document, { key: 'z', ctrlKey: true });
-            fireEvent.keyUp(document, { key: 'z' });
-
-            // Click replace
-            fireEvent.click(screen.getByText('Replace'));
-
-            // Dialog should close
-            expect(screen.queryByText('Shortcut Conflict')).not.toBeInTheDocument();
-
-            // Delete should now have Ctrl+Z
-            const deleteBinding = useKeybindingsStore.getState().getBinding('edit.delete');
-            expect(deleteBinding?.key).toBe('z');
-            expect(deleteBinding?.ctrl).toBe(true);
-
-            // Undo should be unbound
-            const undoBinding = useKeybindingsStore.getState().getBinding('edit.undo');
-            expect(undoBinding).toBeUndefined();
+            const song = vi.fn();
+            window.addEventListener('keydown', song);
+            giveDelete({ key: 'End' });
+            giveDelete({ key: 'Home' });
+            song.mockClear();
+            const undo = () => fireEvent.keyDown(deleteShortcutButton(), { key: 'z', ctrlKey: true });
+            undo();
+            expect(keys('edit.delete')).toEqual({ key: 'End' });
+            undo();
+            expect(useKeybindingsStore.getState().customBindings).toEqual({});
+            expect(song).not.toHaveBeenCalled();
+            undo();
+            expect(song).toHaveBeenCalledOnce();
+            window.removeEventListener('keydown', song);
         });
     });
 
@@ -236,46 +210,20 @@ describe('KeybindingsPanel', () => {
             expect(binding?.key).toBe('Delete');
         });
 
-        it('asks in the panel, never with a native confirm()', () => {
-            useKeybindingsStore.getState().setBinding('edit.delete', { key: 'x' });
+        it('resets them all without a question, and Ctrl+Z brings them back', () => {
+            const mine = { 'edit.delete': { key: 'x' }, 'edit.undo': { key: 'y' } };
+            useKeybindingsStore.setState({ customBindings: mine });
             const nativeConfirm = vi.spyOn(window, 'confirm');
-
             render(<KeybindingsPanel />);
             fireEvent.click(screen.getByText('Reset shortcuts'));
-
-            // A native dialog steals focus from a live instrument and cannot be
-            // themed or dismissed like the rest of the app. It must not be used.
-            expect(nativeConfirm).not.toHaveBeenCalled();
-            expect(
-                screen.getByRole('alertdialog', { name: 'Reset every shortcut' }),
-            ).toBeInTheDocument();
-
-            vi.restoreAllMocks();
-        });
-
-        it('should reset all bindings when confirmed in the panel', () => {
-            useKeybindingsStore.getState().setBinding('edit.delete', { key: 'x' });
-            useKeybindingsStore.getState().setBinding('edit.undo', { key: 'y' });
-
-            render(<KeybindingsPanel />);
-
-            fireEvent.click(screen.getByText('Reset shortcuts'));
-            fireEvent.click(screen.getByRole('button', { name: 'Reset all' }));
-
             expect(useKeybindingsStore.getState().customBindings).toEqual({});
+            expect(nativeConfirm).not.toHaveBeenCalled();
             expect(screen.queryByRole('alertdialog')).toBeNull();
-        });
-
-        it('should not reset when the in-panel confirm is declined', () => {
-            useKeybindingsStore.getState().setBinding('edit.delete', { key: 'x' });
-
-            render(<KeybindingsPanel />);
-
-            fireEvent.click(screen.getByText('Reset shortcuts'));
-            fireEvent.click(screen.getByRole('button', { name: 'Keep mine' }));
-
-            expect(useKeybindingsStore.getState().customBindings['edit.delete']).toBeDefined();
-            expect(screen.queryByRole('alertdialog')).toBeNull();
+            // The button is gone with them, and the keyboard is still here.
+            expect(document.querySelector('.keybindings-panel')).toHaveFocus();
+            fireEvent.keyDown(document.activeElement!, { key: 'z', ctrlKey: true });
+            expect(useKeybindingsStore.getState().customBindings).toEqual(mine);
+            vi.restoreAllMocks();
         });
     });
 
@@ -347,9 +295,54 @@ describe('KeybindingsPanel', () => {
             fireEvent.click(deleteShortcutButton());
             fireEvent.keyDown(document, { key: 'End' });
             fireEvent.keyUp(document, { key: 'End' });
-            if (screen.queryByText('Replace')) fireEvent.click(screen.getByText('Replace'));
             expect(screen.getByText('Delete Selected')).toBeInTheDocument();
             expect(key(/^End: .*Delete Selected/)).toHaveClass('is-picked', 'is-own');
+        });
+
+        describe('what a key does', () => {
+            const keys = (id: string) => useKeybindingsStore.getState().getBinding(id);
+            const at = (element: Element | null) => { document.elementFromPoint = () => element; };
+            const pull = (from: HTMLElement, to: Element | null) => {
+                fireEvent.pointerDown(from, { button: 0, clientX: 10, clientY: 10 });
+                at(to);
+                fireEvent.pointerMove(window, { clientX: 40, clientY: 40 });
+            };
+
+            it('goes with the hand to another key, and what is there comes back in its place', () => {
+                render(<KeybindingsPanel />);
+                pull(key(/^Del: /), key(/^Tab: /));
+                expect(document.querySelector('.keyboard-picture__flying')).toHaveTextContent('Delete Selected');
+                expect(key(/^Tab: /)).toHaveClass('is-under');
+                const there = keybindingActions.filter(({ defaultBinding }) => defaultBinding?.key === 'Tab' && !defaultBinding.shift)[0]!;
+                fireEvent.pointerUp(window);
+                expect(keys('edit.delete')).toEqual({ key: 'Tab' });
+                expect(keys(there.id)).toEqual({ key: 'Delete' });
+                expect(document.querySelector('.keyboard-picture__flying')).toBeNull();
+                // It was no press: the list does not open.
+                expect(screen.queryByText('Delete Selected')).toBeNull();
+            });
+
+            it('goes to keys that are held when it is let go', () => {
+                render(<KeybindingsPanel />);
+                const end = document.querySelector('[data-key="End"]');
+                pull(key(/^Del: /), end);
+                fireEvent.keyDown(window, { key: 'Control', code: 'ControlLeft', ctrlKey: true });
+                fireEvent.pointerUp(window);
+                expect(keys('edit.delete')).toEqual({ key: 'End', ctrl: true });
+            });
+
+            it('stays where it was beside the keyboard, on Escape, and when Escape is pressed', () => {
+                render(<KeybindingsPanel />);
+                pull(key(/^Del: /), document.body);
+                fireEvent.pointerUp(window);
+                pull(key(/^Del: /), document.querySelector('[data-key="Escape"]'));
+                fireEvent.pointerUp(window);
+                pull(key(/^Del: /), document.querySelector('[data-key="End"]'));
+                fireEvent.keyDown(window, { key: 'Escape', code: 'Escape' });
+                fireEvent.pointerUp(window);
+                expect(useKeybindingsStore.getState().customBindings).toEqual({});
+                expect(document.querySelector('.keyboard-picture__flying')).toBeNull();
+            });
         });
     });
 });
