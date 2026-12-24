@@ -1962,6 +1962,64 @@ fn a_client_brings_a_sound_kept_beside_the_patch_into_the_song() {
     );
 }
 
+/// A sound the song plays whose file is not here is said as missing, to
+/// everyone, once; its bytes are taken when a client has them, and it plays.
+#[test]
+fn a_sound_of_the_song_is_missing_until_its_bytes_come() {
+    let scratch = Scratch::new("song-missing");
+    let path = scratch.write(
+        "p.oj",
+        "node bass timeline.track\nnode out audio.out\nwire bass.audio -> out.audio\n",
+    );
+    let wav = oj::wav::bytes(&[0.5f32; 4_800], 1, 48_000).unwrap();
+    let hex = oj::hash::hex(&oj::hash::of(&wav));
+    scratch.write(
+        "p.oj.song",
+        &format!("node song song ppq=960\nnode bass track\nnode a audio sound=blob:{hex}:gone.wav\nnode c clip track=\"bass\" source=\"a\" at=0 len=960\n"),
+    );
+    let served = serve_here(&path);
+    let mut one = Client::new(&path);
+    let missing = [format!("missing blob:{hex}")];
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while one.ask("missing").0 != missing {
+        assert!(Instant::now() < deadline, "{:?}", one.ask("missing"));
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let other = Client::new(&path);
+    let text = oj_core::base64::encode(&wav);
+    let (lines, ok) = one.ask(&format!("blob {hex} {} 0 {text}", wav.len()));
+    assert!(ok, "{lines:?}");
+    assert_eq!(one.ask("missing").0, [] as [String; 0]);
+    // It is read now, and nothing is said against it.
+    assert!(one.ask(&format!("song sound {hex}")).1);
+    std::thread::sleep(Duration::from_millis(300));
+    // Gone from the song and back again, and one more that nobody has.
+    let lost = "e".repeat(64);
+    assert!(
+        one.ask(&format!("song node b audio sound=blob:{lost}:lost.wav"))
+            .1
+    );
+    assert!(
+        one.ask("song node d clip track=\"bass\" source=\"b\" at=960 len=960")
+            .1
+    );
+    assert_eq!(other.until("missing "), format!("missing blob:{lost}"));
+    // One that is no longer played is not looked for any more.
+    assert!(one.ask("song del d").1);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while one.ask("missing").0 != [] as [String; 0] {
+        assert!(Instant::now() < deadline, "{:?}", one.ask("missing"));
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    one.ask("stop");
+    served.join().unwrap();
+    let said: Vec<String> = other.lines.iter().collect();
+    assert!(
+        !said.iter().any(|l| l.contains("cannot be played")),
+        "{said:?}"
+    );
+}
+
 /// A patch with a transport at 120 BPM and two tracks, `a` and `b`, whose
 /// recorded sound goes through a pan of its own into an output of its own,
 /// as the page makes a track's strip: the track's `gain`, `pan` and `muted`
