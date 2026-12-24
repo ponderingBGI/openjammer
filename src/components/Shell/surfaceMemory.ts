@@ -38,7 +38,7 @@ export function chromeHidden(search: string): boolean {
 
 /** Whether the transport shows: never with `?chrome=0`, and never over pictures: Studio and ComfyUI's page. */
 export function showsTransport(surface: SurfaceId, chromeless: boolean): boolean {
-    return !chromeless && (surface === 'words' || !coversCanvas(surface));
+    return !chromeless && (surface === 'words' || surface === 'songs' || !coversCanvas(surface));
 }
 
 function storage(): Storage | null {

@@ -1,0 +1,282 @@
+/**
+ * All the songs, as sheets on a table: one step back from the canvas. The
+ * open one lies among them as it is and goes on playing; the others are drawn
+ * as they were left. Going into one is going into a node, one level further out.
+ */
+
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
+import { Hint, IconButton, IconDownload, IconDuplicate, IconFolder, IconPlus, Input } from '@openjammer/oj-ui';
+import { inDesktopCore } from '../../core/coreSwitch';
+import { saveCopy } from '../../core/saveCopy';
+import { lookAt, type SongLook } from '../../core/sheetLook';
+import { useSetList } from '../../core/setList';
+import { useWebProject } from '../../core/web/webProjectStore';
+import { HINTS } from '../../hints';
+import type { BindingSet } from '../../keymap/types';
+import { useBindingSet } from '../../keymap/useKeymap';
+import { useArrangementStore } from '../../store/arrangementStore';
+import { useUiViewStore } from '../../store/uiViewStore';
+import { pressSpace } from '../../core/toggleTransport';
+import { askDesktopProjectOrSay } from '../Shell/newProjectDialog';
+import { atDesk, drawDesk, flyInto, stepBackToDesk } from './deskFlight';
+import { deskLayout, NAME } from './deskLayout';
+import { SongPicture } from './SongPicture';
+import { useSongs, type SongSheet } from './useSongs';
+import './Songs.css';
+
+/** How wide a fresh sheet is. */
+const FRESH = 148;
+/** How long the way into a sheet takes, about, in milliseconds. */
+const FLIGHT = 620;
+
+function useWindow(): { width: number; height: number } {
+    const [size, setSize] = useState(() => ({ width: window.innerWidth, height: window.innerHeight }));
+    useEffect(() => {
+        const follow = () => setSize((was) => (was.width === window.innerWidth && was.height === window.innerHeight ? was : { width: window.innerWidth, height: window.innerHeight }));
+        window.addEventListener('resize', follow);
+        return () => window.removeEventListener('resize', follow);
+    }, []);
+    return size;
+}
+
+const backToSong = () => useUiViewStore.getState().setSurface('canvas');
+
+function Sheet({ song, width, height, view, go, held }: {
+    song: SongSheet;
+    width: number;
+    height: number;
+    view: { width: number; height: number };
+    go: (sheet: HTMLElement, song: SongSheet) => void;
+    /** It is being opened. */
+    held: boolean;
+}) {
+    const [look, setLook] = useState<SongLook | null>(null);
+    const at = song.look && ('project' in song.look ? song.look.project : song.look.example);
+    useEffect(() => {
+        if (!song.look) return undefined;
+        let here = true;
+        void lookAt(song.look).then((read) => { if (here) setLook(read); });
+        return () => { here = false; };
+        // eslint-disable-next-line react-hooks/exhaustive-deps -- `at` says which one it is; the object is made anew with every list
+    }, [at]);
+    return (
+        <button
+            type="button"
+            className={`song-sheet${held ? ' is-held' : ''}`}
+            style={{ width, height }}
+            aria-label={song.name}
+            aria-current={song.id === 'now' ? 'true' : undefined}
+            data-song={song.id}
+            onClick={(event) => go(event.currentTarget, song)}
+        >
+            {look && <SongPicture look={look} width={width} view={view} />}
+            {song.id === 'new' && <IconPlus size={28} />}
+        </button>
+    );
+}
+
+/** The name of the open song, given another in place where it is kept by the page. */
+function Name({ song }: { song: SongSheet }) {
+    const rename = useWebProject((state) => (state.save === 'readonly' ? undefined : state.actions?.rename));
+    const [text, setText] = useState<string | null>(null);
+    if (song.id !== 'now' || !rename) return <span className="songs__name">{song.name}</span>;
+    if (text === null) {
+        return (
+            <Hint {...HINTS.pageRename}>
+                <button type="button" className="songs__name" onClick={() => setText(song.name)}>{song.name}</button>
+            </Hint>
+        );
+    }
+    const done = (keep: boolean) => {
+        if (keep && text.trim() && text !== song.name) void rename(text).catch((error: unknown) => console.warn('[core] the project was not renamed:', error));
+        setText(null);
+    };
+    return (
+        <form className="songs__naming" onSubmit={(event) => { event.preventDefault(); done(true); }}>
+            <Input
+                aria-label="Name of the song"
+                autoFocus
+                value={text}
+                maxLength={80}
+                onFocus={(event) => event.target.select()}
+                onChange={(event) => setText(event.target.value)}
+                onBlur={() => done(true)}
+                onKeyDown={(event) => {
+                    event.stopPropagation();
+                    if (event.key === 'Escape') done(false);
+                }}
+            />
+        </form>
+    );
+}
+
+/** The song itself, as a file and as a project of its own. */
+function Out() {
+    const sounds = useArrangementStore((state) => state.arrangement !== null);
+    return (
+        <span className="songs__out">
+            {sounds && <IconButton label="Export song" hint={HINTS.exportSong} icon={<IconDownload />} onClick={() => window.dispatchEvent(new CustomEvent('openjammer:export-song'))} />}
+            <IconButton label="Save a copy" hint={HINTS.saveCopy} icon={<IconDuplicate />} onClick={() => void saveCopy()} />
+        </span>
+    );
+}
+
+/** The sheet next to `from` that way: the nearest whose middle lies there. */
+function sheetBeside(from: Element, key: string): HTMLElement | undefined {
+    const middle = (sheet: Element) => {
+        const { left, top, width, height } = sheet.getBoundingClientRect();
+        return { x: left + width / 2, y: top + height / 2 };
+    };
+    const at = middle(from);
+    let nearest: HTMLElement | undefined;
+    let least = Infinity;
+    for (const sheet of document.querySelectorAll<HTMLElement>('.song-sheet')) {
+        const to = middle(sheet);
+        const along = key === 'ArrowLeft' ? at.x - to.x : key === 'ArrowRight' ? to.x - at.x : key === 'ArrowUp' ? at.y - to.y : to.y - at.y;
+        const beside = Math.abs(key === 'ArrowLeft' || key === 'ArrowRight' ? to.y - at.y : to.x - at.x);
+        if (sheet === from || along < 4) continue;
+        const far = along + 3 * beside;
+        if (far < least) [least, nearest] = [far, sheet];
+    }
+    return nearest;
+}
+
+export default function Songs({ open, onGone }: {
+    /** The hands are here; else it is on its way back into the song. */
+    open: boolean;
+    onGone: () => void;
+}) {
+    const { now, others, fresh } = useSongs();
+    const view = useWindow();
+    const { columns, width, height } = useMemo(() => deskLayout(1 + others.length, view), [others.length, view]);
+    const world = useRef<HTMLDivElement>(null);
+    const paper = useRef<HTMLDivElement>(null);
+    const [going, setGoing] = useState<SongSheet | null>(null);
+    const goingTo = useRef<SongSheet | null>(null);
+    const gone = useRef(onGone);
+    useEffect(() => { gone.current = onGone; });
+    const nowSheet = useCallback(() => world.current?.querySelector<HTMLElement>('[data-song="now"]') ?? null, []);
+
+    const back = useCallback(() => {
+        goingTo.current = null;
+        setGoing(null);
+        flyInto(null);
+    }, []);
+    const openIt = useCallback((song: SongSheet) => {
+        void song.open?.().then((opened) => { if (!opened) back(); });
+    }, [back]);
+
+    useLayoutEffect(() => {
+        if (!world.current || !paper.current) return undefined;
+        return stepBackToDesk({
+            world: world.current,
+            paper: paper.current,
+            here: nowSheet,
+            onRest: (into) => {
+                if (!into) return;
+                if (into === nowSheet()) gone.current();
+                // The app opens it from the press on; a page once it is there.
+                else if (goingTo.current && !inDesktopCore()) openIt(goingTo.current);
+            },
+        });
+    }, [nowSheet, openIt]);
+    useLayoutEffect(drawDesk, [columns, width, height]);
+
+    const first = useRef(true);
+    useEffect(() => {
+        if (open) {
+            nowSheet()?.focus({ preventScroll: true });
+            if (!first.current) flyInto(null);
+        } else flyInto(nowSheet());
+        first.current = false;
+    }, [open, nowSheet]);
+
+    const go = useCallback((sheet: HTMLElement, song: SongSheet) => {
+        if (goingTo.current) return;
+        if (song.id === 'now') return backToSong();
+        goingTo.current = song;
+        setGoing(song);
+        if (!inDesktopCore()) return flyInto(sheet);
+        openIt(song);
+        // A song of the set comes on its line: until then this one is seen playing.
+        const { waits } = useSetList.getState();
+        const wait = waits ? waits.until - performance.now() - FLIGHT : 0;
+        window.setTimeout(() => { if (goingTo.current === song) flyInto(sheet); }, Math.max(0, wait));
+    }, [openIt]);
+
+    useBindingSet(useMemo<BindingSet>(() => {
+        const press = () => {
+            const at = document.activeElement;
+            (at instanceof HTMLElement && at.matches('.song-sheet') ? at : nowSheet())?.click();
+            return true;
+        };
+        return {
+            id: 'songs', scope: 'surface', surface: 'songs',
+            entries: [
+                { actionId: 'songs.back', defaultBinding: { key: 'Escape' }, run: () => { backToSong(); return true; } },
+                { actionId: 'canvas.enterNode', run: press },
+                { actionId: 'songs.enter', defaultBinding: { key: 'Enter' }, guard: () => !(document.activeElement instanceof HTMLButtonElement), run: press },
+                { actionId: 'canvas.transport', guard: (event) => !event.repeat, run: () => { pressSpace(); return true; } },
+            ],
+        };
+    }, [nowSheet]));
+
+    const onKeyDown = (event: ReactKeyboardEvent) => {
+        const from = event.target instanceof Element ? event.target.closest('.song-sheet') : null;
+        if (!from || !event.key.startsWith('Arrow') || event.ctrlKey || event.metaKey || event.altKey) return;
+        event.preventDefault();
+        event.stopPropagation();
+        sheetBeside(from, event.key)?.focus();
+    };
+    /** Space plays the song, also from a sheet: it presses none. */
+    const onKeyUp = (event: ReactKeyboardEvent) => { if (event.key === ' ' && event.target instanceof Element && event.target.closest('.song-sheet')) event.preventDefault(); };
+    /** A pinch into a sheet opens it, as a pinch out of the song came here. */
+    useEffect(() => {
+        const at = world.current;
+        if (!at) return undefined;
+        const pinch = (event: WheelEvent) => {
+            if (!event.ctrlKey && !event.metaKey) return;
+            event.preventDefault();
+            if (event.deltaY >= 0 || !atDesk()) return;
+            (event.target instanceof Element ? event.target.closest<HTMLElement>('.song-sheet') : null)?.click();
+        };
+        at.addEventListener('wheel', pinch, { passive: false });
+        return () => at.removeEventListener('wheel', pinch);
+    }, []);
+
+    const freshHeight = Math.round((FRESH * view.height) / view.width);
+    return (
+        <div className="songs" data-surface-root="songs" role="region" aria-label="Songs" inert={open ? undefined : true} onKeyDown={onKeyDown} onKeyUp={onKeyUp}>
+            <div ref={paper} className="node-canvas-grid" />
+            <div ref={world} className="songs__world">
+                <ul className="songs__all" style={{ gridTemplateColumns: `repeat(${columns}, ${width}px)` }} onScroll={drawDesk}>
+                    {[now, ...others].map((song) => (
+                        <li key={song.id} style={{ height: height + NAME }}>
+                            <Sheet song={song} width={width} height={height} view={view} go={go} held={going?.id === song.id} />
+                            <span className="songs__row">
+                                <Name song={song} />
+                                {song.id === 'now' && <Out />}
+                            </span>
+                        </li>
+                    ))}
+                </ul>
+                <ul className="songs__fresh" aria-label="Begin another">
+                    {fresh.map((song) => (
+                        <li key={song.id}>
+                            <Sheet song={song} width={FRESH} height={freshHeight} view={view} go={go} held={going?.id === song.id} />
+                            <span className="songs__name">{song.name}</span>
+                        </li>
+                    ))}
+                    {inDesktopCore() && (
+                        <li>
+                            <Hint {...HINTS.openFolder}>
+                                <button type="button" className="song-sheet song-sheet--folder" style={{ width: FRESH, height: freshHeight }} aria-label="Open a folder" onClick={askDesktopProjectOrSay}><IconFolder size={28} /></button>
+                            </Hint>
+                            <span className="songs__name">Folder</span>
+                        </li>
+                    )}
+                </ul>
+            </div>
+        </div>
+    );
+}

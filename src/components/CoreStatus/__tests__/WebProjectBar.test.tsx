@@ -15,7 +15,7 @@ import { useArrangementStore } from '../../../store/arrangementStore';
 import { getCommand } from '../../../store/commandRegistry';
 
 const refuse = () => Promise.reject(new Error('not in this test'));
-const actions: WebProjectActions = { create: refuse, open: refuse, rename: vi.fn(refuse), nameVersion: refuse, back: refuse, importOld: refuse, createFrom: refuse };
+const actions: WebProjectActions = { create: refuse, open: refuse, rename: vi.fn(refuse), nameVersion: refuse, back: refuse, importOld: refuse, createFrom: refuse, look: refuse, lookAtExample: refuse };
 
 afterEach(() => {
     cleanup();

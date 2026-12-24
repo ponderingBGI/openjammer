@@ -17,8 +17,9 @@ import { portSocketFactory } from './portSocket';
 import type { OpenInput, SocketFactory } from '../CoreSession';
 import type { PictureSource } from '../corePictureFeed';
 import { insidesText, type Stamped } from './webLog';
-import { ProjectSaving, ProjectWriter, chooseProject, lockProject, projectFromExample, rememberProject, rememberedProject, spillProject, spilledProject, unspillProject, type ProjectChoice, type SaveState } from './webProjects';
+import { ProjectSaving, ProjectWriter, chooseProject, lockProject, projectFromExample, readStart, rememberProject, rememberedProject, spillProject, spilledProject, unspillProject, type ProjectChoice, type SaveState } from './webProjects';
 import { useWebProject } from './webProjectStore';
+import { loadNextPage, showNextPage } from '../nextPage';
 import { opfsStorage, type ProjectMeta } from './webStorage';
 import { OLD_SONG_LOCK, bringOldSong, bringOldSongOnce, importOldSong, importReportFor, markImported, oldSongIn, oldSongWaiting, pageLock } from './webImportOld';
 import { useImportReport } from '../../components/Dialogs/importReportStore';
@@ -128,6 +129,7 @@ function folder(): string {
 export type BeforeOpen = (kinds: () => Promise<Map<string, Kind>>) => Promise<unknown>;
 
 export async function startWebCore(example = FIRST_EXAMPLE, before?: BeforeOpen): Promise<WebCore> {
+    showNextPage();
     const bundle: WebBundle = await loadBundle(folder(), example, undefined, corePin());
     // Copies for the engines in workers, which render (`webRender.ts`) and make pictures: the first ones go to the audio thread.
     const engineBytes = bundle.engine.slice(0);
@@ -607,7 +609,7 @@ function newName(all: readonly ProjectMeta[]): string {
     return `Song ${n}`;
 }
 
-/** Show the project, and give the File menu and the version list what they can do. Exported for its tests. */
+/** Show the project, and give the songs' sheets and the version list what they can do. Exported for its tests. */
 export function showProject(project: ProjectChoice, writer: ProjectWriter | null, keeper: VersionKeeper | null, versions: Version[] | null, examples: string[]): void {
     const { storage } = project;
     let meta = project.meta;
@@ -621,7 +623,7 @@ export function showProject(project: ProjectChoice, writer: ProjectWriter | null
         if (commit && !commit()) return;
         keeper?.stop();
         rememberProject(id);
-        window.location.reload();
+        loadNextPage();
     };
     const readOnly = () => Promise.reject(new Error('this project is open in another tab'));
     useWebProject.setState({
@@ -642,6 +644,12 @@ export function showProject(project: ProjectChoice, writer: ProjectWriter | null
                   nameVersion: (id, name) => (keeper ? keeper.name(id, name) : readOnly()),
                   back: (id) => (keeper ? keeper.back(id) : readOnly()),
                   createFrom: async (name) => go((await projectFromExample(storage, await loadExample(folder(), name, undefined, corePin()))).id),
+                  // Its newest version: one is taken soon after an edit, and when it is opened.
+                  look: async (id) => {
+                      const newest = readVersions(await storage.readVersions(id)).at(-1);
+                      return newest ?? readStart(await storage.readNote(id, 'start.json'));
+                  },
+                  lookAtExample: (name) => loadExample(folder(), name, undefined, corePin()),
                   importOld: async () => {
                       // One lock for every import in every tab; the projects are asked once it is held, so the
                       // project made already (by another tab, or while the person played) opens, and no second is made.

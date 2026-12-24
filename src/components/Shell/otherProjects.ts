@@ -1,6 +1,6 @@
 /**
- * The projects a person can go to from this one, for the File menu and the
- * field: those opened lately, and the examples to begin from.
+ * The projects a person can go to from this one, for the songs' sheets and
+ * the field: those opened lately, and the examples to begin from.
  */
 
 import { useEffect, useMemo, useState } from 'react';
@@ -9,12 +9,13 @@ import { inDesktopCore, inWebCore } from '../../core/coreSwitch';
 import { DESKTOP_STARTERS, desktopProjects, newDesktopStarter, openRecentDesktopProject, type DesktopProjects } from '../../core/desktopBridge';
 import { goesOnAlone, goToSong, useSetList, type SetSong } from '../../core/setList';
 import { exampleTitle, useWebProject } from '../../core/web/webProjectStore';
-import { notOpened } from './newProjectDialog';
+import { notOpened, opened } from './newProjectDialog';
 
 export interface OtherProject {
     id: string;
     name: string;
-    open: () => void;
+    /** False when it did not open, which has been said. */
+    open: () => Promise<boolean>;
 }
 
 /** What the desktop app remembers of the projects it served; null elsewhere, and until it answers. */
@@ -42,9 +43,10 @@ useSetList.subscribe(({ failed }, before) => {
 });
 
 /** Open a project of this computer: without a silence, where an engine runs that can go on to it. */
-function openProject(project: SetSong): void {
-    if (goesOnAlone()) goToSong(project);
-    else openRecentDesktopProject(project.id).catch(notOpened);
+function openProject(project: SetSong): Promise<boolean> {
+    if (!goesOnAlone()) return opened(openRecentDesktopProject(project.id));
+    goToSong(project);
+    return Promise.resolve(true);
 }
 
 /** The projects opened lately, the last first, without the one that is open. */
@@ -54,7 +56,7 @@ export function useOtherProjects(): OtherProject[] {
     const recent = useWebProject((s) => s.recent);
     const actions = useWebProject((s) => s.actions);
     return useMemo(() => {
-        if (inWebCore()) return actions ? recent.map(({ id, name }) => ({ id, name, open: () => { actions.open(id).catch((err: unknown) => console.warn(`[core] ${name} did not open:`, err)); } })) : [];
+        if (inWebCore()) return actions ? recent.map(({ id, name }) => ({ id, name, open: () => opened(actions.open(id)) })) : [];
         return (desktop?.recent ?? []).filter(({ patch }) => patch !== served).map(({ name, patch }) => ({
             id: patch,
             name,
@@ -68,11 +70,11 @@ export function useExamples(): OtherProject[] {
     const examples = useWebProject((s) => s.examples);
     const actions = useWebProject((s) => s.actions);
     return useMemo(() => {
-        if (inDesktopCore()) return DESKTOP_STARTERS.map((id) => ({ id, name: exampleTitle(id), open: () => { newDesktopStarter(id).catch(notOpened); } }));
+        if (inDesktopCore()) return DESKTOP_STARTERS.map((id) => ({ id, name: exampleTitle(id), open: () => opened(newDesktopStarter(id)) }));
         return (inWebCore() && actions ? examples : []).map((id) => ({
             id,
             name: exampleTitle(id),
-            open: () => { actions!.createFrom(id).catch((err: unknown) => console.warn(`[core] the example ${id} did not open:`, err)); },
+            open: () => opened(actions!.createFrom(id)),
         }));
     }, [examples, actions]);
 }

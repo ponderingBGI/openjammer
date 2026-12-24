@@ -1,12 +1,13 @@
 /**
  * What the interface shows of the page's own project (`?core=web`): its name,
  * whether its edits reach the disk, its versions, the other projects, and
- * what the File menu and the version list can do with them. Set by the engine
+ * what the songs' sheets and the version list can do with them. Set by the engine
  * in the page (`webCore.ts`); empty otherwise. No imports beyond the store, so
  * the always-loaded shell reads it without pulling in the engine.
  */
 
 import { create } from 'zustand';
+import type { KeptSong } from '../sheetLook';
 
 /**
  * `saved` and `saving` show nothing: saving is never the person's concern.
@@ -39,6 +40,9 @@ export interface WebProjectActions {
     importOld(): Promise<void>;
     /** A new project that starts from one of the page's examples, opened in this tab. */
     createFrom(example: string): Promise<void>;
+    /** What is kept of project `id`, to draw it without opening it; null when there is nothing yet. */
+    look(id: string): Promise<KeptSong | null>;
+    lookAtExample(example: string): Promise<KeptSong>;
 }
 
 export interface WebProjectState {
@@ -51,7 +55,7 @@ export interface WebProjectState {
     recent: Array<{ id: string; name: string }>;
     /** The versions kept, newest first. */
     versions: WebVersionRow[];
-    /** What the File menu and the version list do; null when there is no storage to do it in. */
+    /** What the songs' sheets and the version list do; null when there is no storage to do it in. */
     actions: WebProjectActions | null;
     /** This browser kept a song before the core, not brought in yet. */
     oldSong: boolean;

@@ -836,9 +836,8 @@ test('a recorder in a page records what is played; the take is dragged onto the 
     await page.reload();
     await opened(page);
     expect((await asked(page, 'blobs')).some((l) => l.startsWith(`stored ${hash} ${wav.length} here`))).toBe(true);
-    await page.getByRole('button', { name: 'OpenJammer', exact: true }).hover();
-    await page.getByRole('button', { name: 'View', exact: true }).click();
-    await page.getByRole('menuitem', { name: 'Library' }).click();
+    await page.getByRole('button', { name: 'Settings' }).hover();
+    await page.getByRole('button', { name: 'Library', exact: true }).click();
     await expect(page.getByText('rec', { exact: true }).first()).toBeVisible();
     if (process.env.OJ_SHOT) await page.screenshot({ path: process.env.OJ_SHOT.replace('.png', '-library.png') });
     expect(errors).toEqual([]);

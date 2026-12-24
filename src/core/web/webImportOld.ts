@@ -228,7 +228,7 @@ let bringing: Promise<ProjectMeta | null> | null = null;
 
 /**
  * One import of the old song at a time in this page: the one that comes by
- * itself (`webCoreMode.ts`), the `Old song` chip and the File menu all ask
+ * itself (`webCoreMode.ts`), and the `Old song` chip both ask
  * through here, and an ask while one is under way gets that one's project,
  * not a second. Once it ends, failed or not, the next ask runs again.
  */
@@ -279,7 +279,7 @@ export async function importOldSong(storage: ProjectStorage, kinds: ReadonlyMap<
         for (const blob of made.blobs) await storage.writeBlob(id, blob.hash, blob.bytes);
         await storage.writeNote(id, 'start.json', startText({ patch: text(made.patch), layout: text(made.layout), summary: 'Imported', ...(made.song.length ? { song: text(made.song) } : {}), ...(made.groups.length ? { groups: made.groups } : {}), oldSong: true }));
     });
-    // What did not come is said once the project opens (`importReportFor`), as the File menu's import says it.
+    // What did not come is said once the project opens (`importReportFor`), as the import of a file says it.
     if (reportHasGaps(made.report)) {
         try {
             (from.tab === undefined ? tabStore() : from.tab)?.setItem(IMPORT_REPORT, JSON.stringify({ id: meta.id, report: made.report }));

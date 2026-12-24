@@ -1,5 +1,5 @@
 /**
- * What the page's project bar and File menu can do (`showProject`): a tab
+ * What the page's project bar and the songs' sheets can do (`showProject`): a tab
  * that does not hold the project's lock writes nothing, not even its name.
  * And what writes the project (`projectSavers`): a sound that was not written
  * keeps it `Not saved` until it is.

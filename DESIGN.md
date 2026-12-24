@@ -873,8 +873,11 @@ the rope but not the wave, so a cable stays easy to grab while it plays.
   Mono 600, `--tracking-micro`, uppercase, `--text-muted`) — they name a group rather than
   carrying information, so they change FACE to stay quieter than the 14px items above them
   instead of dropping below the 13px sans floor, which §3 forbids; separators are a
-  1px `--border-subtle` line inset 8px. There is **one** menu vocabulary — the
-  File/Edit/View menus and every dropdown are this component. The canvas has no menu.
+  1px `--border-subtle` line inset 8px. There is **one** menu vocabulary: every
+  dropdown is this component. The canvas has no menu, and nor has the top bar.
+- **Song sheet** (`.song-sheet`, `src/components/Songs/`) — a whole song as a sheet of paper, one step
+  back from the canvas: the shape of the window, `--radius-lg`, `--bg-primary` on the canvas's own dotted
+  ground, `--shadow-raised`, up by 4px to the hand. The open song lies on its sheet as it is and plays on.
 - **Ring** (`.tool-ring`, `src/components/Ring/ToolRing.tsx`) — what can be done to a card, a
   clip or a note, around the hand. A 46px band of `--text-primary` with its glyphs in `--bg-node`: the one thing
   on the canvas that is ink and not paper, so it stands off anything it lies on. An accent bead

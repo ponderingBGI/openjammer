@@ -6,7 +6,7 @@
  * command bar:
  *
  * 1. App actions — trivial global toggles dispatched as the same window
- *    CustomEvents the toolbar/menus already listen for (settings, help). These
+ *    CustomEvents the toolbar already sends (settings, help). These
  *    are found by name only (`surfaces: ['palette']`): what is offered before a
  *    word is typed is what can be added.
  *
@@ -15,6 +15,7 @@
  */
 
 import { useEffect } from "react";
+import { toast } from "sonner";
 import { registerAll } from "../../store/commandRegistry";
 import type { Action, Command } from "../../store/commandRegistry";
 import { useEditingContextStore } from "../../store/editingContextStore";
@@ -22,9 +23,19 @@ import { loopFromSelection, makeRoom, takeTimeOut } from "../../song/editingActi
 import { useTrackLaneViewStore } from "../../store/trackLaneViewStore";
 import { toggleDrumRows, toggleStepEntry } from "../PianoRoll/actions";
 import { askDesktopProjectOrSay, requestNewProject } from "../Shell/newProjectDialog";
+import { keepsSongs, openSongs } from "../Songs/door";
+import { newCanvas } from "../../core/newCanvas";
+import { bringDesktopSong, pickOldProject } from "../../core/oldProjects";
+import { useDesktopOldSong } from "../../core/desktopOldSongStore";
+import { readySaveCopy, saveCopy } from "../../core/saveCopy";
 import { useExamples, useOtherProjects, type OtherProject } from "../Shell/otherProjects";
 import { useCoreLibraryPanel } from "../../core/coreLibraryPanel";
+import { useCoreLive } from "../../core/coreLiveStore";
+import { heldLoopers, loopersIn, toggleLoopers } from "../../core/coreLoopers";
+import { useCoreRuntime } from "../../core/coreRuntime";
 import { inDesktopCore } from "../../core/coreSwitch";
+import { useCanvasStore } from "../../store/canvasStore";
+import { useCoreRelink } from "../Dialogs/coreRelinkStore";
 import { useSettingsPanel, type SettingsPart } from "../Settings/settingsOpen";
 import { loadAskWork } from "../../ai/ask/loadWork";
 import { openAsk } from "./openAsk";
@@ -153,6 +164,29 @@ export function buildAppCommands(): Array<Command | Action> {
       run: () =>
         window.dispatchEvent(new CustomEvent("openjammer:toggle-help")),
     },
+    loopersCommand("pause", "Pause loopers", ["hold", "freeze"], ["hold loopers", "pause all loopers"]),
+    loopersCommand("resume", "Resume loopers", ["go on", "continue"], ["resume all loopers"]),
+    {
+      id: "app.missing-samples",
+      title: "Find missing samples…",
+      group: "App",
+      aka: ["relink", "missing files", "missing sounds"],
+      keywords: ["sound", "file", "lost", "locate"],
+      targets: ["global"],
+      surfaces: ["palette"],
+      enabled: () => useCoreLive.getState().missing.size > 0,
+      run: () => useCoreRelink.getState().show(),
+    },
+    {
+      id: "canvas.ghost",
+      title: "Ghost mode",
+      group: "Canvas",
+      aka: ["see through the cards"],
+      keywords: ["transparent", "picture", "video", "glass"],
+      targets: ["global"],
+      surfaces: ["palette"],
+      run: () => useCanvasStore.getState().toggleGhostMode(),
+    },
     {
       // The on-device structured-log surface (L4). Available in every build so
       // a performer can pull up xruns / node faults / MIDI on stage. The AI
@@ -219,7 +253,7 @@ export function buildAppCommands(): Array<Command | Action> {
       keywords: ["new", "project", "song", "new song", "create", "file"],
       // A direct call, not an event: `openjammer:new-project` had no listener
       // anywhere in the app, so this entry did nothing at all (UX-INV Q4).
-      run: () => requestNewProject(),
+      run: () => void requestNewProject(),
     },
     {
       id: "app.ai.configure",
@@ -231,14 +265,41 @@ export function buildAppCommands(): Array<Command | Action> {
   ];
 }
 
+/** Every looper at once, held or let go on: one gesture, said by what it does now. */
+function loopersCommand(id: "pause" | "resume", title: string, keywords: string[], aka: string[]): Action {
+  const session = () => useCoreRuntime.getState().binding?.session;
+  return {
+    id: `app.loopers.${id}`,
+    title,
+    group: "App",
+    aka,
+    keywords: ["looper", "loops", ...keywords],
+    targets: ["global"],
+    surfaces: ["palette"],
+    enabled: () => {
+      const now = session();
+      return now !== undefined && loopersIn(now).length > 0 && heldLoopers(now).length > 0 === (id === "resume");
+    },
+    run: () => {
+      const now = session();
+      if (now) void toggleLoopers(now).then((refused) => { if (refused.length) toast.error("A looper did not take it", { description: refused.join("; ") }); });
+    },
+  };
+}
+
 /** Going to another project, by its name. Every edit is kept by itself, so there is nothing to save. */
 export function projectCommands(others: OtherProject[], examples: OtherProject[]): Action[] {
-  const command = (id: string, title: string, keywords: string[], run: () => void): Action => ({ id: `app.project.${id}`, title, group: "Projects", keywords, targets: ["global"], surfaces: ["palette"], run });
+  const command = (id: string, title: string, keywords: string[], run: () => void, more: Pick<Action, "aka" | "enabled"> = {}): Action => ({ id: `app.project.${id}`, title, group: "Projects", keywords, targets: ["global"], surfaces: ["palette"], run, ...more });
   return [
-    ...others.map(({ id, name, open }) => command(`open.${id}`, `Open ${name}`, ["open", "recent", "project", "song", "next song", "set list", "setlist", "load"], open)),
-    ...examples.map(({ id, name, open }) => command(`example.${id}`, `New from ${name}`, ["example", "demo", "template", "start", "new", "project"], open)),
+    command("all", "Songs", ["projects", "recent", "file"], openSongs, { aka: ["all songs", "my songs", "projects", "open", "open project", "recent projects"], enabled: keepsSongs }),
+    command("copy", "Save a copy", ["backup", "folder"], () => void saveCopy(), { aka: ["save as", "save project", "download project"] }),
+    command("clear", "Empty the canvas", ["remove everything", "blank"], newCanvas, { aka: ["new canvas", "clear", "clear the canvas", "start over"] }),
+    command("old", "Import an old project…", ["workflow", "json", "load"], pickOldProject, { aka: ["import workflow"] }),
+    command("old-song", "Bring in your old song", ["import", "last"], () => void bringDesktopSong(), { aka: ["import old song"], enabled: () => useDesktopOldSong.getState().waiting }),
+    ...others.map(({ id, name, open }) => command(`open.${id}`, `Open ${name}`, ["open", "recent", "project", "song", "next song", "set list", "setlist", "load"], () => void open())),
+    ...examples.map(({ id, name, open }) => command(`example.${id}`, `New from ${name}`, ["example", "demo", "template", "start", "new", "project"], () => void open())),
     ...(inDesktopCore() ? [
-      command("folder", "Open Project Folder…", ["open", "project", "song", "load"], () => askDesktopProjectOrSay("open")),
+      command("folder", "Open Project Folder…", ["open", "project", "song", "load"], askDesktopProjectOrSay),
     ] : []),
   ];
 }
@@ -248,6 +309,7 @@ export function projectCommands(others: OtherProject[], examples: OtherProject[]
  * mounted. The registry is keyed by id, so this is safe across re-mounts.
  */
 export function useCommandSources(): void {
+  useEffect(readySaveCopy, []);
   useEffect(() => {
     return registerAll([
       ...buildAppCommands(),
