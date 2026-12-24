@@ -142,6 +142,11 @@
 .core-voice__picture--body > .core-voice__turn { top: -38px; bottom: auto; }
 .core-voice__picture--body > .core-voice__turn--back { left: calc(50% - 28px); }
 .core-voice__picture--body > .core-voice__turn--on { right: calc(50% - 28px); }
+/* In a room of its own they stand beside the name below it, and stay. */
+.is-room .core-voice__picture > .core-voice__turn { top: calc(100% + 12px); bottom: auto; width: 28px; opacity: 1; }
+.is-room .core-voice__picture > .core-voice__turn--back { left: 0; right: auto; }
+.is-room .core-voice__picture > .core-voice__turn--on { right: 0; }
+.is-room .core-voice:has(.core-voice__turn) .core-voice-picker { margin-inline: 32px; }
 .core-voice__turn svg { width: 16px; height: 16px; }
 .core-voice__turn--back svg { rotate: 180deg; }
 .core-voice__picture:hover > .core-voice__turn,

@@ -26,6 +26,7 @@ import { takenDown, takenUp } from '../song/takenNotes';
 import { goesIntoLoop } from './looperTakes';
 import { CORE_KIND_KEY } from './nodeKeys';
 import { openPatchKey } from './patchKey';
+import { isTriedOut } from './tryOut';
 
 const KEYBOARDS = new Set(['keys.in', 'midi.in']);
 const SUSTAIN = 64;
@@ -155,7 +156,7 @@ export function attachCoreInk(session: CoreSession): () => void {
     const offs = [
         session.on('noted', (line) => {
             const [, node, ...words] = line.split(/\s+/);
-            if (node) hear(node, words);
+            if (node && !isTriedOut(node)) hear(node, words);
         }),
         session.on('played', (node, words) => hear(node, words.split(/\s+/))),
         session.on('status', (status) => {

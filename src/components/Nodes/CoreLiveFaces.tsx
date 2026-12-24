@@ -27,6 +27,7 @@ import { useCoreValue } from '../../core/useCoreValue';
 import { turned } from '../../core/coreInstruments';
 import { DRUM_KITS, recordedOf } from '../../core/recorded';
 import { playInstrument } from '../../core/names';
+import { tryOut } from '../../core/tryOut';
 import type { GraphNode } from '../../engine/types';
 import { pressKey, releaseKey, toggleKeys, useCoreKeys, ROW_CODES, ROW_BASES, pressPedal, releasePedal } from '../../core/coreKeys';
 import { capOf, useKeyCaps } from '../../core/keyCaps';
@@ -304,7 +305,7 @@ function VoicePicture({ node, kind }: { node: GraphNode; kind: string }) {
                 className={`core-voice__turn core-voice__turn--${by > 0 ? 'on' : 'back'}`}
                 aria-label={`${nodeName(node)}: play ${next.name} instead`}
                 onMouseDown={(event) => event.stopPropagation()}
-                onClick={(event) => { event.stopPropagation(); void playInstrument(node.id, next); }}
+                onClick={(event) => { event.stopPropagation(); void playInstrument(node.id, next).then(() => tryOut(node.id, next)); }}
                 onDoubleClick={(event) => event.stopPropagation()}
             ><IconChevronRight /></button>
         </Hint>;

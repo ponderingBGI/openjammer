@@ -36,7 +36,7 @@ let frame = 0;
 let stay = () => {};
 /** Whether the card that fills the canvas now was open before. */
 let openBefore = false;
-/** How wide the card was that spreads out, or folds up again. */
+/** How wide the card was that spreads out, folds up again, or shows something else in its room. */
 let wide: { nodeId: string; width: number } | null = null;
 
 /** The canvas is still sliding for a card that opens or closes. */
@@ -118,7 +118,7 @@ function spread(): void {
     const card = wide && cardOf(wide.nodeId);
     if (!wide || !card || card.offsetWidth === wide.width) return;
     const from = wide.width;
-    wide = null;
+    wide = wide.nodeId === cardClose() ? { nodeId: wide.nodeId, width: card.offsetWidth } : null;
     if (!from || prefersReducedMotion()) return;
     card.animate(
         [{ width: `${from}px`, overflow: 'clip' }, { width: `${card.offsetWidth}px`, overflow: 'clip' }],

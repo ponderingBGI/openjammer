@@ -136,11 +136,6 @@ export const NodeWrapper = memo(function NodeWrapper({ node }: NodeWrapperProps)
     useEffect(() => {
         if (openedByHand && !isSelected) useCanvasStore.getState().setOpenNode(null);
     }, [openedByHand, isSelected]);
-    useEffect(() => {
-        if (!openedByHand) return;
-        makeRoomFor(node.id);
-        return () => makeRoomFor(null);
-    }, [openedByHand, isRoom, node.id]);
     // Highlighted while the AI agent's live run has just added this node.
     const isAgentPending = useIsAgentPending(node.id);
     const lane = useCardLane(node.id);
@@ -148,6 +143,12 @@ export const NodeWrapper = memo(function NodeWrapper({ node }: NodeWrapperProps)
     const coreBinding = useCoreRuntime((s) => s.binding);
     const coreKindId = (node.data as Record<string, unknown>)[CORE_KIND_KEY];
     const coreKind = typeof coreKindId === 'string' ? coreBinding?.session.kinds.get(coreKindId) : undefined;
+    // Another instrument on the card is another size.
+    useEffect(() => {
+        if (!openedByHand) return;
+        makeRoomFor(node.id);
+        return () => makeRoomFor(null);
+    }, [openedByHand, isRoom, coreKindId, node.id]);
     const isSchematic = SCHEMATIC_TYPES.includes(node.type);
     // A hosted plugin on the core: how its host runs, as the engine last said.
     const hosted = coreKind?.plugin;
