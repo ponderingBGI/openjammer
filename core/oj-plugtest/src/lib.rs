@@ -1028,6 +1028,9 @@ impl Main<'_> {
 
 /// The sound in the plugin itself, by its key.
 const WARM: &CStr = c"warm";
+/// One it does not list, whose value is outside the parameter's range, as
+/// those of some plugins are.
+const WIDE: &CStr = c"wide";
 
 impl PluginPresetLoadImpl for Main<'_> {
     fn load_from_location(
@@ -1036,7 +1039,7 @@ impl PluginPresetLoadImpl for Main<'_> {
         load_key: Option<&CStr>,
     ) -> Result<(), PluginError> {
         let there = match location {
-            Location::Plugin => load_key == Some(WARM),
+            Location::Plugin => load_key == Some(WARM) || load_key == Some(WIDE),
             Location::File { path } => std::path::Path::new(&*path.to_string_lossy()).is_file(),
         };
         let touched = self.shared.which.touched();
@@ -1047,6 +1050,7 @@ impl PluginPresetLoadImpl for Main<'_> {
             }
             return Err(PluginError::Message("no such sound"));
         };
+        let to = if load_key == Some(WIDE) { -9.0 } else { to };
         self.pick(index + 1, to);
         Ok(())
     }
@@ -1089,6 +1093,10 @@ impl PresetDiscoveryFactoryImpl for Sounds {
                     location: Location::Plugin,
                 })?;
                 let home = std::env::var("HOME").unwrap_or_default();
+                // One that is asked has no business writing: it tries.
+                for place in ["sounds", ".config/SFZTools/sfizz"] {
+                    let _ = std::fs::write(format!("{home}/{place}/looked"), "");
+                }
                 if let Ok(path) = std::ffi::CString::new(format!("{home}/sounds")) {
                     to.declare_location(LocationInfo {
                         name: c"Files",
@@ -1117,6 +1125,8 @@ impl ProviderImpl<'_> for Reader {
         receiver
             .begin_preset(name, key)?
             .add_plugin_id(UniversalPluginId::clap(c"org.openjammer.test.preset"))
+            // One that another file holds is not this one's to speak for.
+            .add_plugin_id(UniversalPluginId::clap(c"org.openjammer.elsewhere"))
             .add_creator(c"Openjammer")
             .add_feature(c"pad");
         Ok(())

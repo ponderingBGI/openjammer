@@ -2,8 +2,8 @@
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { firstCommands } from '../../components/Ask/commands';
-import { buildMenuCtx } from '../../store/actionContext';
+import { firstCommands, fittingCommands } from '../../components/Ask/commands';
+import { buildMenuCtx, buildPaletteCtx } from '../../store/actionContext';
 import { _resetForTests, registerAll, searchCommands } from '../../store/commandRegistry';
 import { JOINT_KINDS } from '../joins';
 import { goesOnAWire, kindActionId, kindActions, kindGroup } from '../kindActions';
@@ -25,7 +25,7 @@ describe('kind actions', () => {
         // Families the table does not know come last, their prefix title-cased.
         expect(groups).toEqual(['Sound', 'Instruments', 'Play', 'Notes', 'Control', 'Text', 'Colour', 'Picture', 'Video', 'Caption', 'Dataset', 'Lora']);
         expect(actions.filter((a) => a.group === 'Play').map((a) => a.title)).toEqual(['Add Keys', 'Add MIDI in', 'Add MIDI out']);
-        const sound = actions.filter((a) => a.group === 'Sound').map((a) => a.title);
+        const sound = actions.filter((a) => a.group === 'Sound' && !a.from).map((a) => a.title);
         expect(sound).toEqual([...sound].sort((a, b) => a.localeCompare(b)));
         expect(actions.find((a) => a.id === kindActionId('audio.filter'))).toMatchObject({ title: 'Add Filter', surfaces: ['palette', 'menu'] });
         expect(kindGroup('synth.fm')).toBe('Synth');
@@ -42,6 +42,18 @@ describe('kind actions', () => {
         registerAll(actions);
         expect(searchCommands('acme').map((a) => a.title)).toEqual(['Add Mid', 'Add Mid']);
         expect(searchCommands('reverb').map((a) => a.id)).toContain(kindActionId('clap.com.acme.mid'));
+    });
+
+    it('has what comes ready set by its own name, and says what it is one of', () => {
+        const add = vi.fn();
+        registerAll(kindActions(kinds, add));
+        const first = (words: string) => fittingCommands(words, buildPaletteCtx())[0]?.action;
+        expect(first('telephone')).toMatchObject({ title: 'Add Telephone', from: 'Filter', kind: 'audio.filter' });
+        expect(first('cut the lows')?.title).toBe('Add Low cut');
+        expect(first('radio voice')?.title).toBe('Add Telephone');
+        expect(first('filter')?.title).toBe('Add Filter');
+        void first('low cut')?.run({ targetKinds: [], selectedIds: [] });
+        expect(add).toHaveBeenCalledExactlyOnceWith('audio.filter', expect.anything(), expect.objectContaining({ id: 'x.low-cut', sets: { mode: 1, cutoff: 100 } }));
     });
 
     it('says which kinds go on a sound wire', () => {

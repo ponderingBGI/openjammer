@@ -2,16 +2,15 @@
  * Topbar: the few controls that are not the canvas, in its two top corners,
  * with nothing behind them. The canvas runs on underneath.
  *
- * Left is the project: the name of the app, which opens into the menus when a
- * hand comes near, and the way out of a node when inside one. Right is one
+ * Left is the project: the name of the app, which steps back to all the songs,
+ * and the way out of a node when inside one. Right is one
  * glyph, which opens the same way into the project, sharing and help. What can
  * be taken back shows once there is something, with the line of every step
  * beside it (`components/Steps`), and so does anything that is wrong. What is fine says nothing.
  */
 
 import { useEffect, useRef, useState } from 'react';
-import { Chip, IconButton } from '@openjammer/oj-ui';
-import { AppMenuBar } from './AppMenuBar';
+import { Chip, Hint, IconButton, IconFolder } from '@openjammer/oj-ui';
 import { SetList } from './SetList';
 import { Breadcrumbs } from '../Toolbar/Breadcrumbs';
 import { CoreAudioChip } from '../CoreStatus/CoreAudioChip';
@@ -26,6 +25,8 @@ import { nodeName } from '../../engine/registry';
 import { describeHistoryEntry } from '../../a11y/historyPhrase';
 import { useOnlineStatus } from '../../hooks/usePWA';
 import { HINTS } from '../../hints';
+import { useCoreLibraryPanel } from '../../core/coreLibraryPanel';
+import { openSongs } from '../Songs/door';
 import './Topbar.css';
 
 const UndoGlyph = () => (
@@ -102,9 +103,10 @@ export function Topbar() {
         <header className="oj-topbar" onClick={releaseChromeFocus}>
             <div className="oj-topbar__cluster oj-topbar__cluster--left">
                 <div className="oj-topbar__home">
-                    <button type="button" className="oj-topbar__brand">OpenJammer</button>
+                    <Hint {...HINTS.songs}>
+                        <button type="button" className="oj-topbar__brand" onClick={openSongs}>OpenJammer</button>
+                    </Hint>
                     <SetList />
-                    <AppMenuBar />
                 </div>
                 <Breadcrumbs />
             </div>
@@ -119,6 +121,13 @@ export function Topbar() {
                     </Chip>
                 )}
 
+                <IconButton
+                    className="oj-topbar__near"
+                    label="Library"
+                    hint={HINTS.library}
+                    icon={<IconFolder />}
+                    onClick={() => useCoreLibraryPanel.getState().toggle()}
+                />
                 <span className="oj-topbar__near"><CollabControl /></span>
                 <IconButton
                     className="oj-topbar__near"

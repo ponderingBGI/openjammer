@@ -63,7 +63,8 @@ test('a split keyboard plays a bass on the left, and keeps each hand in a lane o
 
     // Split elsewhere, and one sound again.
     await say(page, 'split at c3');
-    await expect.poll(async () => Object.values(await parts(page))).toEqual([{ high: '47' }, { low: '48' }]);
+    // Each stands before its track now, in whichever order the patch has them.
+    await expect.poll(async () => Object.values(await parts(page)).sort((a) => ('high' in a ? -1 : 1))).toEqual([{ high: '47' }, { low: '48' }]);
     await say(page, 'unsplit');
     await expect.poll(() => parts(page)).toEqual({});
 });

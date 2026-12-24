@@ -382,6 +382,33 @@ fn a_cut_comes_whole_on_the_next_bar_and_the_same_sound_goes_on_unbroken() {
 }
 
 #[test]
+fn a_row_comes_with_the_next_round_of_a_loop_that_holds_no_phrase() {
+    let scratch = Scratch::new("round");
+    // Bars 3 to 5 go round, or 5 to 8, asked for in the loop's first bar.
+    // A round may end within a block: 112 BPM.
+    for (from, to, bpm) in [(8, 20, 120), (16, 32, 120), (8, 20, 112)] {
+        let bar = BAR * 120 / bpm;
+        let (first, ends) = (from / 4 * bar, to / 4 * bar);
+        let patch = set(
+            "test.dc v=0.5",
+            "test.dc v=0.25",
+            "bars=0 start=3",
+            &format!("t1={} r1=2", first + bar / 2),
+        )
+        .replace(
+            "bpm=120",
+            &format!("bpm={bpm} loop=1 loop_from={from} loop_to={to}"),
+        );
+        let heard = scratch.hear(&patch, 12.0).1;
+        let comes = heard.iter().position(|x| *x != 0.5).unwrap();
+        assert!(
+            (ends - 2..ends + 260).contains(&comes),
+            "{from} to {to}: {comes}, {ends}"
+        );
+    }
+}
+
+#[test]
 fn a_stop_of_the_transport_calls_off_a_row_that_waits() {
     let scratch = Scratch::new("stop");
     // Asked for in bar 3, and stopped in bar 4: the phrase never comes.

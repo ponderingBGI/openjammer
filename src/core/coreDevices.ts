@@ -12,7 +12,7 @@
  *   Those there when a person allows a page its devices arrive then.
  * - Arriving is one edit (`deviceEdits.ts`), so one undo sends it away again,
  *   and it stays away until it is plugged in anew or the canvas is
- *   (File > New Canvas).
+ *   (`newCanvas.ts`).
  * - A control no one knows is learned as it is touched (`midi/learn.ts`).
  * - Where a hand left a knob is written into the map once it rests, so a song
  *   sounds the same when it is opened again. That is playing, not editing:
@@ -22,7 +22,7 @@
 import { isMappedOutput, outputsOf, readMap, widened, writeMap, type Entry } from '../midi/controls';
 import { boundTo, PEDAL, readDoes, writeDoes, type Does } from '../midi/does';
 import { controlFor, deviceOf, hears, keptName, nameMatches, namesIn, playedPorts, readMessage, readSource, sameSource, type Control, type Heard } from '../midi/devices';
-import { deviceKey, faceFor, followButtons, heldButton, heldDial, heldIsJoined, keepLearned, loadLibrary, tellHeard, useDevices } from '../midi/deviceStore';
+import { hearsPort, deviceKey, faceFor, followButtons, heldButton, heldDial, heldIsJoined, keepLearned, loadLibrary, tellHeard, useDevices } from '../midi/deviceStore';
 import { followGamepads } from '../midi/gamepads';
 import { drawnSize, touched, type Sent } from '../midi/learn';
 import { openWebMidi, pluggedIn, webMidi } from '../midi/webMidi';
@@ -38,8 +38,8 @@ import { midiLine } from './coreLive';
 import { showPlayed } from './coreLiveStore';
 import { songId } from './coreSongNotes';
 import { inWebCore } from './coreSwitch';
-import { arriveLines, letGo, midiNodes, takeDials, takenTo, textOf } from './deviceEdits';
-import { flips } from './flips';
+import { arriveLines, cardOf, letGo, midiNodes, takeDials, takenTo, textOf } from './deviceEdits';
+import { isOnOff } from './flips';
 import { openInputFor } from './coreInput';
 import { LOOPER_KIND } from './coreLoopers';
 import { dialOf, holdOf } from './joins';
@@ -127,7 +127,7 @@ export function attachDevices(binding: CoreGraphBinding): () => void {
 
     const setHere = (here: readonly string[]) => useDevices.setState({ here: [...new Set(here)] });
 
-    const arrive = async (port: string) => {
+    const arrive = async (port: string, byKey = false) => {
         if (arrived.has(port) || coming.has(port) || session.status !== 'live') return;
         if (midiNodes(session).some(({ name }) => nameMatches(name, port))) return;
         const held = new Map<number, number[]>();
@@ -146,7 +146,7 @@ export function attachDevices(binding: CoreGraphBinding): () => void {
             const known = new Map(midiNodes(session)
                 .filter((one) => one.name && splitStoreId(one.id).holder === null)
                 .map((one) => [one.id, { face: faceFor(useDevices.getState(), one.name), gone: !here.some((other) => nameMatches(one.name, other)) }]));
-            const made = arriveLines(model, overlay, name, face, chosen, reserved, known);
+            const made = arriveLines(model, overlay, name, face, chosen, reserved, known, byKey);
             node = made?.node ?? null;
             // What stands between two cables has no place, and no card.
             const placed = new Set(made?.lines.flatMap((line) => /^layout node (\S+) place /.exec(line)?.[1] ?? []));
@@ -162,7 +162,7 @@ export function attachDevices(binding: CoreGraphBinding): () => void {
             return;
         }
         bringPads();
-        if (node && useCanvasNavigationStore.getState().currentViewNodeId === null) stepBackForCards([...new Set([node, ...cards])]);
+        if (node && useCanvasNavigationStore.getState().currentViewNodeId === null) stepBackForCards([...new Set([node, ...cards])], new Map([[node, cardOf(face)]]));
         // The keys that brought it are still down: they sound now.
         if (node) for (const [key, bytes] of held) {
             pass(node, bytes);
@@ -239,7 +239,7 @@ export function attachDevices(binding: CoreGraphBinding): () => void {
         }
         const control = { at: performance.now(), off: () => {} };
         moving.set(ref, control);
-        control.off = binding.hub.subscribe(ref, (said) => {
+        control.off = binding.hub.heed(ref, (said) => {
             const values = turned.get(id) ?? new Map<string, number>();
             const value = Number(said);
             const before = values.get(output) ?? start;
@@ -288,7 +288,7 @@ export function attachDevices(binding: CoreGraphBinding): () => void {
         const input = level.model.kinds.get(target?.kind ?? '')?.in.find(({ name }) => name === dial.port);
         const presses = input?.flow === 'event' && input.type === 'trigger';
         // A pad that hits a switch or a button means it at once.
-        const hit = (type === 'pad' || type === 'button') && input !== undefined && (presses || flips(input));
+        const hit = (type === 'pad' || type === 'button') && input !== undefined && (presses || isOnOff(input));
         // A knob presses nothing.
         if (presses && !hit) return false;
         if (heard.what === 'note' ? !hit || heard.raw === 0 : hit && !pressed(heard)) return false;
@@ -445,7 +445,7 @@ export function attachDevices(binding: CoreGraphBinding): () => void {
     const heardFrom = (port: string, bytes: number[]) => {
         const heard = readMessage(bytes);
         if (!heard) return;
-        const nodes = midiNodes(session).filter(({ name, any }) => any || nameMatches(name, port));
+        const nodes = midiNodes(session).filter(({ name, any }) => any || hearsPort(name, port));
         for (const { id } of nodes) (passes(port) ? pass : light)(id, bytes);
         if (heard.what === 'note') {
             const keys = down.get(port) ?? new Map<number, { bytes: number[]; nodes: string[] }>();
@@ -471,7 +471,10 @@ export function attachDevices(binding: CoreGraphBinding): () => void {
                 // A pad the song before gave a button presses it here too, also with the touch that brings its device; not while a button is held for it.
                 const does = padsBefore(port);
                 const word = !arrived.has(port) && pressed(heard) && !heldButton() && [...does].find(([, source]) => hears(readSource(source)!, heard))?.[0];
-                if (!arrived.has(port) && !(heard.what === 'note' && heard.raw === 0)) void arrive(port);
+                const key = heard.what === 'note' && heard.raw > 0;
+                // Taken away, it stays away until it is played: a key is there to be heard, a brush past a knob is not.
+                if (key && !coming.has(port)) arrived.delete(port);
+                if (!arrived.has(port) && (key || heard.what !== 'note')) void arrive(port, key);
                 if (word) press(word, does);
                 const held = coming.get(port);
                 if (held && !word && heard.what === 'note') {
@@ -500,7 +503,7 @@ export function attachDevices(binding: CoreGraphBinding): () => void {
             const wider = drawnSize(face).width - drawnSize(was).width;
             if (!wider) continue;
             moveNodes(new Map([[id, { x: at.x - wider, y: at.y }]]), { record: false });
-            if (wider > 0 && splitStoreId(id).holder === useCanvasNavigationStore.getState().currentViewNodeId) requestAnimationFrame(() => stepBackForCards([id]));
+            if (wider > 0 && splitStoreId(id).holder === useCanvasNavigationStore.getState().currentViewNodeId) requestAnimationFrame(() => stepBackForCards([id], new Map([[id, cardOf(face)]])));
         }
     }));
 

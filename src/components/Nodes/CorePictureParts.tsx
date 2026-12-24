@@ -7,7 +7,7 @@
  */
 
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Button, dismissHint, getHintState, Hint, IconButton, IconCheck, Menu, MenuItem, StatusPill, Toggle } from '@openjammer/oj-ui';
+import { Button, dismissHint, getHintState, Hint, IconButton, IconCheck, StatusPill, Toggle } from '@openjammer/oj-ui';
 import type { GraphNode, NodeData } from '../../engine/types';
 import { useGraphStore } from '../../store/graphStore';
 import type { PluginManifest } from '../../engine/manifest';
@@ -117,12 +117,14 @@ export function PictureStatus({ maker, label, missing = NOTHING }: { maker: Pick
 
 // ---- the generator mark ------------------------------------------------------------------
 
-/** The generator mark: which generator, and the others to choose from. */
-export function GeneratorMark({ kind, kinds, onChoose, className }: { kind: Kind; kinds: Kind[]; onChoose: (kind: string) => void; className?: string }) {
+/**
+ * The generator mark: which generator. Pressed, the others spread out of it, over
+ * the picture in its frame, or as a row of their own in Studio's bar.
+ */
+export function GeneratorMark({ kind, kinds, onChoose }: { kind: Kind; kinds: Kind[]; onChoose: (kind: string) => void }) {
     const [open, setOpen] = useState(false);
     const trigger = useRef<HTMLButtonElement>(null);
     const box = useRef<HTMLDivElement>(null);
-    const family = familyOf(kind.id);
     const name = generatorName(kind);
     // Where the words go and what a run uses: said here, on hover, and nowhere on the card.
     const outside = outsideOf(kind);
@@ -132,15 +134,19 @@ export function GeneratorMark({ kind, kinds, onChoose, className }: { kind: Kind
             if (!box.current?.contains(event.target as Node)) setOpen(false);
         };
         document.addEventListener('pointerdown', away, true);
-        // The list takes the keyboard: its first row is focused.
-        box.current?.querySelector<HTMLElement>('.oj-menu-item')?.focus();
+        // The keyboard goes along, to the one chosen now.
+        box.current?.querySelector<HTMLElement>('[aria-pressed="true"]')?.focus({ preventScroll: true });
         return () => document.removeEventListener('pointerdown', away, true);
     }, [open]);
     const close = () => {
+        dismissHint();
         setOpen(false);
-        trigger.current?.focus();
+        trigger.current?.focus({ preventScroll: true });
     };
-    return <div ref={box} className={['core-picture-card__mark-box', className].filter(Boolean).join(' ')} onKeyDown={(event) => event.stopPropagation()}>
+    return <div ref={box} className="core-picture-card__maker" onKeyDown={(event) => {
+        event.stopPropagation();
+        if (event.key === 'Escape' && open) close();
+    }}>
         <IconButton
             ref={trigger}
             className="core-picture-card__mark"
@@ -148,34 +154,33 @@ export function GeneratorMark({ kind, kinds, onChoose, className }: { kind: Kind
             hint={{ hint: outside ? `${name}. ${outside}` : `${name} · ${kind.id}`, explain: outside ? `${outside} ${HINTS.pictureGenerator.explain}` : HINTS.pictureGenerator.explain }}
             data-outside={outside ?? undefined}
             aria-expanded={open}
-            aria-haspopup="menu"
             data-generator={kind.id}
             onClick={() => setOpen((was) => !was)}
         >
-            {FAMILY_GLYPHS[family.glyph]}
+            {FAMILY_GLYPHS[familyOf(kind.id).glyph]}
         </IconButton>
-        {open && <Menu ariaLabel="Generators" className="core-picture-card__menu" onEscape={close}>
+        {open && <div role="group" aria-label="Choose a generator" className="core-picture-card__makers oj-scroll">
             {kinds.map((other) => {
-                const named = familyOf(other.id);
                 const current = other.id === kind.id;
-                const refused = other.worker !== undefined && other.allowed === false;
-                return <MenuItem
-                    key={other.id}
-                    data-generator-choice={other.id}
-                    leadingIcon={FAMILY_GLYPHS[named.glyph]}
-                    label={<span className="core-picture-card__choice">
+                const refused = !current && other.worker !== undefined && other.allowed === false;
+                return <Hint key={other.id} {...(refused ? HINTS.pictureGrant : { hint: outsideOf(other) ?? other.id })}>
+                    <button
+                        type="button"
+                        className="core-picture-card__maker-choice"
+                        data-generator-choice={other.id}
+                        data-refused={refused || undefined}
+                        aria-pressed={current}
+                        onClick={() => {
+                            close();
+                            if (!current) onChoose(other.id);
+                        }}
+                    >
+                        {FAMILY_GLYPHS[familyOf(other.id).glyph]}
                         <span>{generatorName(other)}</span>
-                        {current && <IconCheck size={14} aria-label="Chosen" />}
-                        {refused && !current && <StatusPill status="idle" className="core-picture-card__choice-pill">Not allowed</StatusPill>}
-                    </span>}
-                    aria-current={current || undefined}
-                    onSelect={() => {
-                        close();
-                        if (!current) onChoose(other.id);
-                    }}
-                />;
+                    </button>
+                </Hint>;
             })}
-        </Menu>}
+        </div>}
     </div>;
 }
 

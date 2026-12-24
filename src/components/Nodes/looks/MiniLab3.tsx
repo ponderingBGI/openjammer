@@ -13,8 +13,8 @@
 import { memo, useEffect, useRef } from 'react';
 import { ARPEGGIO_RESTS_MS, followArpeggio } from '../../../midi/arpeggio';
 import { HEIGHT, WIDTH } from '../../../midi/minilab3';
-import { controlFor, controlName, nameMatches, readSource, type Control } from '../../../midi/devices';
-import { onHeard } from '../../../midi/deviceStore';
+import { controlFor, controlName, readSource, type Control } from '../../../midi/devices';
+import { hearsPort, onHeard } from '../../../midi/deviceStore';
 import './MiniLab3.css';
 
 const BUTTONS = ['Shift', 'Hold', 'Oct -', 'Oct +'];
@@ -54,7 +54,7 @@ export const MiniLab3 = memo(function MiniLab3({ name, controls }: { name: strin
         };
         showRest();
         const stop = onHeard((port, heard) => {
-            if (!nameMatches(name, port)) return;
+            if (!hearsPort(name, port)) return;
             const control = controls[controlFor(controls, heard)];
             // Moved by octaves, the keys play notes that are not drawn.
             if (heard.what === 'note' && control?.[0] !== 'pad') {

@@ -10,6 +10,11 @@
 declare global {
   interface Window {
     showDirectoryPicker?: (options?: { mode?: 'read' | 'readwrite'; startIn?: 'music' }) => Promise<FileSystemDirectoryHandle>;
+    /** Chrome and Edge: tells what changes in a folder. */
+    FileSystemObserver?: new (changed: (records: ReadonlyArray<{ relativePathComponents: readonly string[]; relativePathMovedFrom?: readonly string[] | null }>) => void) => {
+      observe(handle: FileSystemHandle, options?: { recursive?: boolean }): Promise<void>;
+      disconnect(): void;
+    };
   }
   interface FileSystemDirectoryHandle {
     values(): AsyncIterableIterator<FileSystemHandle>;
@@ -37,12 +42,11 @@ export async function verifyPermission(
 ): Promise<boolean> {
   const options = { mode };
 
+  // Firefox and Safari know only the page's own folders, which need no asking
+  if (!handle.queryPermission) return true;
+
   // Check if we already have permission
-  if (handle.queryPermission) {
-    if ((await handle.queryPermission(options)) === 'granted') {
-      return true;
-    }
-  }
+  if ((await handle.queryPermission(options)) === 'granted') return true;
 
   // Request permission if allowed (requires user gesture)
   if (requestIfNeeded && handle.requestPermission) {

@@ -131,12 +131,16 @@
 
 /* The generator mark, top left; the one pill, top right. Both sit on a solid
    ground so they read over any picture. */
-.core-picture-card__mark-box {
+.core-picture-card__maker { display: contents; }
+
+.core-picture-card__frame .core-picture-card__mark.oj-btn {
     position: absolute;
     top: 6px;
     left: 6px;
     z-index: 2;
 }
+
+.core-picture-card__mark.oj-btn[aria-expanded='true'] { z-index: 4; }
 
 .core-picture-card__mark.oj-btn {
     width: 26px;
@@ -194,27 +198,77 @@
     outline-offset: 1px;
 }
 
-.core-picture-card__menu {
-    position: absolute;
-    top: 30px;
-    left: 0;
-    min-width: 180px;
-    z-index: var(--z-popover);
+/* The generators to choose from: they spread out of the mark, over the picture. */
+.core-picture-card__makers {
+    display: flex;
+    flex-wrap: wrap;
+    align-content: flex-start;
+    gap: 6px;
 }
 
-.core-picture-card__choice {
+.core-picture-card__frame .core-picture-card__makers {
+    position: absolute;
+    inset: 0;
+    z-index: 3;
+    padding: 40px 6px 6px;
+    overflow-y: auto;
+    background: color-mix(in oklab, var(--bg-node) 88%, transparent);
+    animation: core-picture-makers var(--motion-unfold);
+}
+
+@keyframes core-picture-makers {
+    from { clip-path: circle(13px at 19px 19px); }
+    to { clip-path: circle(150% at 19px 19px); }
+}
+
+.core-picture-card__maker-choice {
     display: inline-flex;
     align-items: center;
-    gap: var(--space-sm);
-    width: 100%;
-}
-
-.core-picture-card__choice > :first-child {
-    flex: 1 1 auto;
-}
-
-.core-picture-card__choice-pill.oj-status-pill {
+    gap: 6px;
+    max-width: 100%;
+    height: 30px;
+    padding: 0 10px 0 8px;
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-pill);
+    background: var(--bg-primary);
+    color: var(--text-secondary);
+    font-family: var(--font-sans);
+    font-size: var(--text-sm);
     font-weight: 500;
+    white-space: nowrap;
+    cursor: pointer;
+    transition: background var(--motion-fast), color var(--motion-fast), transform var(--motion-spring);
+}
+
+.core-picture-card__maker-choice > svg { flex: none; }
+
+.core-picture-card__maker-choice > span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.core-picture-card__maker-choice:hover {
+    background: var(--bg-tertiary);
+    color: var(--text-primary);
+}
+
+.core-picture-card__maker-choice:active { transform: scale(var(--press-scale-btn)); }
+
+.core-picture-card__maker-choice:focus-visible {
+    outline: none;
+    box-shadow: var(--focus-ring);
+}
+
+.core-picture-card__maker-choice[aria-pressed='true'] {
+    border-color: transparent;
+    background: var(--text-primary);
+    color: var(--bg-primary);
+}
+
+/* One that may not run here yet: there to choose, only fainter. */
+.core-picture-card__maker-choice[data-refused] {
+    border-style: dashed;
+    background: transparent;
 }
 
 .core-picture-card__status {

@@ -52,8 +52,8 @@ export function MomentCard({ keeper, spot, turn, kept, here, left, onStep }: Mom
     const { moment, stands, cables } = useMemo(() => {
         const [then, now] = [recipe.after(at), recipe.now()];
         const moment = momentOf(then, kinds, size);
-        const today = cablesOf(now, kinds);
-        return { moment, stands: standings(now, then), cables: new Map([...moment.cables].map(([to, from]) => [to, today.get(to) === from])) };
+        const today = new Set([...cablesOf(now, kinds).values()].map(({ from, to }) => `${from} ${to}`));
+        return { moment, stands: standings(now, then), cables: new Map([...moment.cables].map(([id, { from, to }]) => [id, today.has(`${from} ${to}`)])) };
         // eslint-disable-next-line react-hooks/exhaustive-deps -- the recipe changes in place; `turn` says when
     }, [recipe, kinds, at, size, turn]);
 
@@ -81,7 +81,8 @@ export function MomentCard({ keeper, spot, turn, kept, here, left, onStep }: Mom
                     <svg width={size.width} height={moment.height} viewBox={`0 0 ${size.width} ${moment.height}`}>
                         {canvas.cables.map((cable) => {
                             const same = cables.get(cable.id) !== false;
-                            const ends = [cable.id, moment.cables.get(cable.id)!].map((ref) => splitRef(ref)[0]);
+                            const { from, to } = moment.cables.get(cable.id)!;
+                            const ends = [from, to].map((ref) => splitRef(ref)[0]);
                             // A cable of a card that is gone comes with the card.
                             const own = free && !same && ends.every((end) => stands.cards.get(end) !== 'gone');
                             const back = () => void keeper.bring(at, { cables: [cable.id] }, 'Bring back cable');
@@ -216,7 +217,7 @@ function Values({ keeper, step, turn, onStep }: { keeper: StepKeeper; step: Step
                 const again = recipe.saidAgain(step.id, step.lines[at]!);
                 return (
                     <div key={`${step.id}:${at}`}>
-                        <Dial param={param} value={value} onKeep={(to) => keeper.edit(step, step.lines.map((line, n) => (n === at ? says + formatNumber(to) : line)))} />
+                        <Dial param={param} value={value} onKeep={(to) => keeper.edit(step, at, says + formatNumber(to))} />
                         {again && <Button variant="link" className="oj-moment__again" onClick={() => onStep(again.id)}>Changed again later</Button>}
                     </div>
                 );

@@ -13,7 +13,7 @@ import { cardSaid, pairSaid } from './cardCommands';
 import { dialSaid } from './dialCommands';
 import { keysSaid } from './keysCommands';
 import { soundCommands } from './soundCommands';
-import { panSaid, timeSaid } from './songCommands';
+import { keySaid, panSaid, timeSaid } from './songCommands';
 
 /** How many are shown at once. */
 const MOST = 5;
@@ -146,7 +146,7 @@ function commandsFor(query: string, ctx: ActionCtx): Fitting[] {
     if (!said) return [];
     const learned = usePaletteLearningStore.getState();
     const winner = learned.prefixWins[said.slice(0, 3).toLowerCase()];
-    const time = timeSaid(said) ?? panSaid(said);
+    const time = timeSaid(said) ?? panSaid(said) ?? keySaid(said);
     if (time) return [{ action: time, named: true }];
     const all = queryActions(ctx, { surface: 'palette' })
         .filter((action) => !action.disabledReason && (!action.away || said.length >= AWAY_FROM || (action.keywords ?? []).includes(plain(said))) && (names(said, action.title) || calledSo(said, action) || isSuch(said, action)))
@@ -170,6 +170,8 @@ function commandsFor(query: string, ctx: ActionCtx): Fitting[] {
         .filter((one) => shown.has(one))
         .map(({ action, named }) => ({ action, named }));
     const card = cardSaid(said);
+    // A track is muted by its own name where it has the card's.
+    if (card && fitting.some(({ action }) => action.title === card.action.title)) return fitting;
     if (!card) {
         const adding = (name: string) => queryActions(ctx, { surface: 'palette' }).find((action) => action.kind && !action.away && !action.disabledReason && whole(name, action));
         const pair = fitting.length ? undefined : dialSaid(said) ?? pairSaid(plain(said), adding) ?? keysSaid(plain(said), adding);

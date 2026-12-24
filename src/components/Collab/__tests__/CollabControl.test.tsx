@@ -62,7 +62,7 @@ describe('Share on the core', () => {
     it('carries almost no prose: the panel says what it is in few words', () => {
         render(<CollabControl />);
         fireEvent.click(screen.getByRole('button', { name: /Share/ }));
-        const panel = screen.getByRole('dialog', { name: 'Share' });
+        const panel = screen.getByRole('region', { name: 'Share' });
         const visible = [...panel.querySelectorAll('*')]
             .filter((el) => !el.closest('[hidden]') && el.children.length === 0)
             .map((el) => el.textContent ?? '')
@@ -80,7 +80,7 @@ describe('Share on the core', () => {
         try {
             render(<CollabControl />);
             fireEvent.click(screen.getByRole('button', { name: /Share/ }));
-            expect(screen.getByRole('dialog', { name: 'Share' })).toBeTruthy();
+            expect(screen.getByRole('region', { name: 'Share' })).toBeTruthy();
             expect(screen.queryByRole('region', { name: 'Another computer' })).toBeNull();
         } finally {
             window.history.replaceState(null, '', address);

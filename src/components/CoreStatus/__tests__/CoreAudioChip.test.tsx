@@ -37,6 +37,13 @@ describe('CoreAudioChip', () => {
         expect(chip.textContent).toBe('M4 is gone');
     });
 
+    it("names the computer's own job that ran at the last gap", () => {
+        const audio = parseAudioLine('device="M4 (USB)" rate=48000 underruns=3 silent=480 losses=0 job="snapper-cleanup.timer" job_gaps=2 job_at=1798116404886');
+        act(() => useCoreLive.setState({ audio, audioKnown: true }));
+        render(<CoreAudioChip />);
+        expect(screen.getByRole('button', { name: /The last 2 gaps came while snapper-cleanup ran on this computer/ }).textContent).toBe('3 dropouts');
+    });
+
     it('says when there is no sound card', () => {
         act(() => useCoreLive.setState({ audio: null, audioKnown: true }));
         render(<CoreAudioChip />);

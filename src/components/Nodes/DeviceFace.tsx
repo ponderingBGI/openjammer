@@ -15,7 +15,7 @@ import { outputsOf, partOf, readMap } from '../../midi/controls';
 import { pressName } from '../../core/presses';
 import { readDoes } from '../../midi/does';
 import { controlFor, controlName, nameMatches, readSource, sameSource } from '../../midi/devices';
-import { onHeard, useDevices } from '../../midi/deviceStore';
+import { hearsPort, onHeard, useDevices } from '../../midi/deviceStore';
 import { drawnSize, type Face } from '../../midi/learn';
 import { Spring } from '../../motion/spring';
 import { MiniLab3 } from './looks/MiniLab3';
@@ -84,7 +84,7 @@ export const DeviceFace = memo(function DeviceFace({ node, device, socket }: { n
     useEffect(() => {
         const off = new Map<number, ReturnType<typeof setTimeout>>();
         const stop = onHeard((port, heard) => {
-            if (!nameMatches(name, port)) return;
+            if (!hearsPort(name, port)) return;
             const index = controlFor(device.controls, heard);
             const control = device.controls[index];
             if (!control || control[0] === 'keys') return;

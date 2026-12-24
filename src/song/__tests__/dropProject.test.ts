@@ -2,6 +2,7 @@ import { strToU8, zipSync } from 'fflate';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { writeWav } from '../../core/coreSamples';
 import { setSongTransportDriver, useArrangementStore, type SongTransportDriver } from '../../store/arrangementStore';
+import { useImportReport } from '../../components/Dialogs/importReportStore';
 import { useHistoryStore } from '../../store/historyStore';
 import { dropMusic } from '../dropProject';
 import { emptySong } from '../emptySong';
@@ -24,16 +25,21 @@ const project = (bpm = 60, voice = `<Clip time="0" duration="0.5" contentTimeUni
 
 const song = () => useArrangementStore.getState().arrangement!;
 let brought: string[] = [];
+/** Why a sound cannot be brought in. */
+let unread = '';
 
 describe('a DAWproject let go on the timeline', () => {
     beforeEach(() => {
         brought = [];
+        unread = '';
+        useImportReport.getState().close();
         useArrangementStore.getState().setArrangement(emptySong('Synth', 'synth'));
         useHistoryStore.getState().clear();
         setSongTransportDriver({
             play: () => {}, pause: () => {},
             bringSound: async (what) => {
                 const { name } = (what as { file: File }).file;
+                if (unread) return unread;
                 brought.push(name);
                 return { id: 'src:audio:aa', kind: 'audio', name, assetId: 'aa', frames: 100, sampleRate: 100, channels: 1 };
             },
@@ -103,7 +109,17 @@ describe('a DAWproject let go on the timeline', () => {
         const { problems } = await dropMusic([follows(2)], BAR, {});
         expect(song().tracks.at(-1)!.clips).toMatchObject([{ startTick: BAR, lengthTick: 1920 }]);
         expect(problems).toEqual([]);
-        expect((await dropMusic([follows(3)], BAR, {})).problems).toEqual(['voice.wav was in the song already and plays at the pace it has there.']);
+        expect(useImportReport.getState().report).toBeNull();
+        expect((await dropMusic([follows(3)], BAR, {})).problems).toEqual([]);
+        expect(useImportReport.getState().report).toMatchObject({ name: 'Song', missing: [], lost: ['voice.wav was in the song already and plays at the pace it has there.'] });
+    });
+
+    it('names each sound that did not come, with why', async () => {
+        unread = 'it is larger than 256 MiB';
+        const gone = `<Clip time="0" duration="1"><Audio duration="1" sampleRate="100" channels="1"><File path="audio/gone.wav"/></Audio></Clip>`;
+        const { clipIds, problems } = await dropMusic([project(60, `<Clip time="0" duration="1">${VOICE}</Clip>${gone}`)], 0, {});
+        expect([clipIds.length, problems]).toEqual([1, []]);
+        expect(useImportReport.getState().report).toEqual({ name: 'Song', tracks: 3, clips: 1, lost: [], missing: [{ name: 'gone.wav', why: 'Not in the file' }, { name: 'voice.wav', why: 'it is larger than 256 MiB' }] });
     });
 
     it('says what is no project', async () => {

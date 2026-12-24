@@ -6,15 +6,17 @@ import { emptySong } from '../../song/emptySong';
 import { shownNotes } from '../../song/playInk';
 import { chopNotes, copyNotes, drawNotes, eraseNotes, joinNotes, loosenNotes, noteDragFloor, placeNotes, quantizeNotes, splitNotes, struckTogether, swingNotes, transposeNotes, withRoom } from '../../song/ops';
 import { SHUFFLE, swingIn } from '../../song/feel';
-import { heardOf, roundsOf, tickInSource } from '../../song/rounds';
+import { heardOf, lengthOfRound, roundsOf, tickInSource } from '../../song/rounds';
 import { ticksPerMsAt } from '../../song/tempoMap';
 import { barStart, meterAt, timebase } from '../../song/time';
+import { loopTurnedRound, notesTurnedRound } from '../../song/turnedRound';
 import type { Arrangement, ArrangementClip, ArrangementNote, ArrangementTrack } from '../../song/types';
 import type { OpResult } from '../../song/ops';
+import type { Verb } from '../../song/verbs';
 import { songTransportAudition, useArrangementStore } from '../../store/arrangementStore';
 import { gridAt, useEditingContextStore } from '../../store/editingContextStore';
 import { useTrackLaneViewStore } from '../../store/trackLaneViewStore';
-import { findKey, invertChord, nextChord, readKey, type Key } from '../../music/key';
+import { findKey, invertChord, keyName, nextChord, readKey, type Key } from '../../music/key';
 import { PLAYED_BY_HAND } from '../../core/liveFaces';
 import { CORE_KIND_KEY } from '../../core/nodeKeys';
 import { useGraphStore } from '../../store/graphStore';
@@ -214,7 +216,7 @@ export function quantizeChosenNotes(): void {
 }
 
 /** Do something to every note of the chosen clips, in one step; what several of them play is changed once. */
-function editClips(clips: ArrangementClip[], edit: (arrangement: Arrangement, noteIds: string[], clip: ArrangementClip) => OpResult): void {
+function editClips(clips: ArrangementClip[], edit: (arrangement: Arrangement, noteIds: string[], clip: ArrangementClip) => OpResult, also: readonly Verb[] = []): void {
     const { arrangement, apply } = useArrangementStore.getState();
     if (!arrangement) return;
     const played = new Map(clips.map((clip) => [clip.sourceId, clip]));
@@ -224,7 +226,7 @@ function editClips(clips: ArrangementClip[], edit: (arrangement: Arrangement, no
     });
     // One that cannot come along holds the others back: half a song in another key is no song.
     const verbs = edits.some(({ rejected }) => rejected) ? [] : edits.flatMap((done) => done.verbs);
-    if (verbs.length) apply(verbs);
+    if (verbs.length) apply([...verbs, ...also]);
 }
 
 /** What the clips that are meant play: the chosen ones, else the one a person is inside of, else all of the song. */
@@ -259,6 +261,30 @@ export function swingTunes(): void {
     });
 }
 
+/** The chosen notes from the last to the first, in the time they take; else all that the chosen clips play. */
+export function reverseTunes(): void {
+    const hand = notesInHand();
+    if (hand && hand.noteIds.length > 0) {
+        const { verbs } = notesTurnedRound(hand.arrangement, new Set(hand.noteIds));
+        if (verbs.length) useArrangementStore.getState().apply(verbs);
+        return;
+    }
+    const { arrangement, apply } = useArrangementStore.getState();
+    const clips = notesToQuantize();
+    // Clips that play the same bars have them turned round once, and each loop then begins where it ended.
+    const parts = new Map(clips.map((clip) => {
+        const from = clip.sourceStart ?? 0;
+        const to = from + lengthOfRound(clip);
+        return [`${clip.sourceId} ${from} ${to}`, { sourceId: clip.sourceId, from, to }] as const;
+    }));
+    const verbs = [...parts.values()].flatMap(({ sourceId, from, to }) => {
+        const source = arrangement!.sources?.[sourceId];
+        const ids = source?.kind === 'midi' ? source.notes.flatMap(({ id }) => id ?? []) : [];
+        return notesTurnedRound(arrangement!, new Set(ids), [from, to]).verbs;
+    });
+    if (verbs.length) apply([...verbs, ...clips.flatMap(loopTurnedRound)]);
+}
+
 /** How far beside the beat a hand is, in milliseconds, and how much softer or harder. */
 const LOOSE = { ms: 15, hard: 12 };
 
@@ -289,7 +315,11 @@ export const tunesJustPlayed = (): boolean => {
     return shownNotes().some(({ name, notes }) => !playsDrums(song, { ref: '', name, clips: [] }, notes));
 };
 
-export const transposeTunes = (semitones: number): void => editClips(tunesInHand(), (arrangement, noteIds) => transposeNotes(arrangement, noteIds, semitones));
+/** Up or down by semitones. With all of the song goes the key it is set to. */
+export function transposeTunes(semitones: number): void {
+    const key = chosenInSong() ? null : readKey(useArrangementStore.getState().arrangement?.key);
+    editClips(tunesInHand(), (arrangement, noteIds) => transposeNotes(arrangement, noteIds, semitones), key ? [{ kind: 'setKey', key: keyName({ ...key, root: key.root + semitones }) }] : []);
+}
 
 export function transposeChosenNotes(semitones: number): void {
     const hand = notesInHand();

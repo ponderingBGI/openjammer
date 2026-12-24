@@ -121,6 +121,30 @@ fn a_press_waits_for_the_line_and_a_late_one_is_in_phase() {
     }
 }
 
+#[test]
+fn a_song_comes_with_the_next_round_of_a_loop_that_holds_no_phrase() {
+    let song = noise(RATE as usize * 60);
+    // Bars 3 to 5 of 96,000 frames, asked for in bar 3.
+    let ends = 96_000 * 5;
+    // A round ends on a block's first frame, or within a block.
+    for block in [128, 96, 110] {
+        let mut rig = Rig::new(120.0, "start=3");
+        rig.block = block;
+        rig.song(SONG, RATE, 2, &song, grid(120.0, 0.0));
+        rig.round(8.0, 20.0);
+        rig.ask(Command::Play);
+        rig.run(96_000 * 2 + 40_000);
+        rig.fire("press", 1.0);
+        rig.run(ends - 1000 - rig.frame() as usize);
+        assert!(rig.waiting() && !rig.playing(), "{block}");
+        rig.run(4000);
+        assert!(rig.playing(), "{block}");
+        // It is where it would be had it begun with the round.
+        let heard = place(&song, &rig.heard, ends + 1000);
+        assert_eq!(heard, Some(1000), "{block}");
+    }
+}
+
 const BLOCKS: usize = rig::BLOCK * 2;
 
 #[test]

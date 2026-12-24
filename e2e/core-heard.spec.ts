@@ -159,9 +159,8 @@ test('what was heard is kept on the shelf, let go there', async ({ page }) => {
     await expect(card(page, 'out')).toBeVisible({ timeout: 30_000 });
     await showCanvas(page);
     const shelf = page.locator('[data-core-library]');
-    await page.getByRole('button', { name: 'OpenJammer', exact: true }).hover();
-    await page.getByRole('button', { name: 'View', exact: true }).click();
-    await page.getByRole('menuitem', { name: 'Library' }).click();
+    await page.getByRole('button', { name: 'Settings' }).hover();
+    await page.getByRole('button', { name: 'Library', exact: true }).click();
     await expect(shelf).toBeVisible();
     await still(page, 'out');
     await card(page, 'out').getByText('Speaker').first().click();

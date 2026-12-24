@@ -35,7 +35,7 @@ shows how: the number on the cards goes down by itself, and for a moment the let
 keys they would play. A browser starts sound on a person's first
 touch, and that number is one.
 
-**Starter sets** to begin from instead, in File ▸ New from Example and in the field, in the page and in
+**Starter sets** to begin from instead, at the foot of [the songs](#the-songs) and in the field, in the page and in
 the desktop app (`src-tauri/src/core_engine/starters.rs`): Beat, Loop station and Lofi, each a patch in
 `core/examples` with its layout beside it, Lofi with its song too. Each waits for Play, opens whole and
 in sight, and has a keyboard to play over it.
@@ -163,6 +163,45 @@ over the paper, until a word is typed.
 - **The paper does not run out.** Between the dots new ones appear as you go deeper.
 - Reduced motion: you are there at once.
 
+## The songs
+
+`src/components/Songs/`: `deskFlight.ts` (the way), `deskLayout.ts` (how they lie), `SongPicture.tsx` (one that
+is not open), `throwSheet.ts` (one in the hand), `Songs.tsx`. `src/core/sheetLook.ts` reads what a picture shows.
+
+There are no menus. One step further out than the top of a song lie all the songs, as sheets on the same paper:
+`Q` at the top, a press on the name of the app, or a pinch out until the song is small.
+
+- **The open song is there itself**, not a picture of it: the canvas, the timeline and the pill are made as small
+  as their sheet, and it plays on. `Space` works there too.
+- **The others show what is in them**, drawn from their files: their cards where they stand with their cables, and
+  the clips on their tracks. A sheet has the shape of the window, so what you fly into is what you find.
+- **Going in is one zoom into a sheet**, with a press, `E` or `Enter`, or a pinch into it; back into the open one
+  with `Escape`. A page opens another song with a reload: the picture that filled the window stays until the
+  song's own canvas is drawn (`nextPage.ts`). One that does not open says why, and you are back among them.
+  In the app a song of the set comes on its line: the table stays until then, and another press calls it off.
+- **At the foot lies what a new one begins from**: an empty one and the starter sets, and on the desktop a folder
+  of your own. None of it asks anything first, and what plays is not cut: it rings out.
+- **The open song's name is changed where it stands**, and beside it are its export and a copy.
+- **A song is thrown off the table**: pull its sheet and let go in a flick, or over the edge of the window; `Delete`
+  and the bin beside its name do the same. Let go with a still hand it lies back. Nothing asks first: its place
+  stays, empty, for as long as you are here, and a press on it or `Ctrl+Z` brings the song back; later
+  "Bring back" and its name in the field do. In the page a thrown song is kept for 30 days
+  ([browser-core.md](browser-core.md)). On the desktop only its sheet goes (`src/core/putAway.ts`): the folder is
+  yours and stays, and opening it puts the song on the table again.
+  Songs on a drive that is not plugged in are not on the table, and are there again with it.
+- **The set lies on this table** (`setCables.ts`, `glide.ts`): the songs played one after another come first, in
+  their order, with a cable from each to the next. Carry a sheet beside another one and they are a set; carry it
+  beside one of the set and it comes in there, or changes its place. The place is free, and the others have made
+  room, before the hand lets go. Shake a sheet and it is out. `Alt` and an arrow do the same, and so does the
+  button left of the name. While a song that was pressed waits for its line, the cable to it fills up. The top bar
+  names the song that plays, whose name leads back here, and the next one (`src/components/Shell/SetList.tsx`,
+  [live.md](../core/docs/live.md)).
+- **A new song that was only looked at is gone once you leave it** (the page): it was never changed, named, played
+  in or put in the set.
+- What the menus held besides is a word in the field: "Save a copy", "Empty the canvas", "Bring in an old project",
+  "Ghost mode", "Pause loopers", "Find missing samples" while there are any.
+- An engine behind a door serves the one patch it was started on: there the name leads nowhere.
+
 ## The words of a song
 
 `E` on a card of words (`text.lyrics`) shows them as large as the screen (`src/components/Words`), to
@@ -238,6 +277,10 @@ right-click menu. Clips and notes have the same ring, with tools of their own
   behind itself, from the next bar line on. "Swing" makes every second eighth of the
   notes late, or every second sixteenth where they are played; "quantize" makes them straight again. "humanize" plays them
   as a hand does, a little beside the beat and not all as hard; asked again, looser.
+- "A minor" says what key the song is in. "Change key to d minor" moves its tunes there, the shorter way, never its drums; a
+  song in major is not moved to a minor key, for that is another tune. The key goes along with "octave up" and "semitone up".
+- "Mute everything" mutes the speakers, "unmute everything" lets them and every track be heard, and "master volume" brings the
+  speaker close. "Clear everything" begins a new project: the one before is kept.
 - In a set, a track and a part of the song answer too: "only drums" (and no other), "drums off", "drums on", "unmute
   everything"; "chorus", "next section", "loop the chorus", "double the verse", "remove chorus". Of two parts with one
   name it is the one being played, else the next. While the song plays it goes there in time (`src/song/goTo.ts`).
@@ -270,7 +313,7 @@ right-click menu. Clips and notes have the same ring, with tools of their own
 folders), `src/core/audition.ts` (hearing a sound).
 
 A shelf of the sounds the project keeps and of those in the person's own folders, as one list, at the right edge
-between the top bar and the dock, never over the dock. `Ctrl+B` or View > Library opens it; `Escape`, its × or the
+between the top bar and the dock, never over the dock. `Ctrl+B` or the folder in the top bar opens it; `Escape`, its × or the
 same key closes it.
 
 - **It is picked by ear.** A press on a sound plays it, a second one stops it, `Up` and `Down` walk along and
@@ -302,6 +345,42 @@ same key closes it.
   in use says where and stays. A file in a folder is never deleted.
 - **Files or a zip let go anywhere on it are kept** in the project, and `+` chooses files.
 
+### Free songs
+
+`src/songs/`; the add-on `songs` (`core/addons/songs/addon.oj`).
+
+- **The same field finds songs that artists give away**, and they stand under the person's own. Until the add-on is on,
+  a search ends with `Find free songs`, and nothing typed leaves the computer. From then on it is asked as one types;
+  words with a `#tag` or a tempo are only about the person's own sounds.
+- **A press plays one from the web.** The arrow on its row keeps it; so does putting it to use. Its best file (24-bit or
+  lossless where there is one) goes into the folder `Songs`: `OpenJammer/Songs` among the person's music on the desktop,
+  the browser's own files in a page. That is a folder like any other, there for every project and without the internet.
+- **Its row says what the artist does not allow**: `No paid shows` (NC), `No remixes` (ND). What may be played anywhere
+  comes first. Chosen, a line under the list says whom to credit, and leads to the licence and the song's page. The licence
+  and that page are written into the file (`tagSong.ts`), in the fields other programs read. This tells, and locks
+  nothing. Of the person's own files nothing is asked or said.
+- **Where they come from** (`archive.ts`): the Internet Archive, and in it only the netlabels, which give away their own
+  releases. Its [terms](https://archive.org/about/terms) let a person use what has a Creative Commons licence by that
+  licence. What anybody may upload there is left out, and so are sets longer than 20 minutes. Another place is another
+  `SongSource`, if it lets an app search and keep: Jamendo's terms forbid keeping songs offline, the Free Music Archive
+  has no door for programs, and Freesound asks for a key.
+
+### Lists of songs
+
+A playlist or a set list names songs and holds none (`src/songs/lists.ts`, kept by `src/store/listStore.ts`). Let go on
+the shelf or the canvas, chosen with +, or pasted onto the shelf as lines of `Artist - Title`, it stands among the tags.
+Pressed, it shows its songs in their order: those that are here, and those that are not, with the shops that sell them
+(`src/songs/shops.ts`: their own search, Bandcamp first). `not here` leaves only these. A file that comes into a folder
+takes its place in the list by itself.
+
+- **Read are** M3U, PLS, XSPF, tables as services and DJ programs write them (CSV, or with tabs), and plain lines.
+- **A person's own export of YouTube Music** (Google Takeout, the zip or its files, in any language) gives lists only:
+  the songs heard most, the library, and the playlists. These say no names, only ids: a song is named by the history or
+  the library, and the ones neither names are counted in a message.
+- **A song is the same** (`src/songs/sameSong.ts`) when its title and one of its artists are, however they are written.
+  A remaster, a radio edit or an extended mix is the same song, a remix or a live take is another. The name of its file
+  counts too, where the list says it.
+
 ### The person's own folders
 
 The folder button adds one, and so does a folder let go on the shelf. Its files are listed, not copied. The names of
@@ -313,18 +392,29 @@ off the shelf; what was said of its sounds is there again when it comes back.
 - **It is listed at once in the next visit**, from IndexedDB, also while its disk is away, and looked through again in
   the background: when the shelf opens, and when the window comes back after a minute. Where the browser asks again,
   the first press on a sound does that and then plays it. Firefox and Safari keep no folder: it is chosen once more.
+- **A folder is watched** once it was listed (`watch` in `folderSource.ts`: the system tells the desktop app,
+  `src-tauri/src/folder_watch.rs`; `FileSystemObserver` tells Chrome and Edge). A file that comes into it, from
+  whichever program, is on the shelf about a second after it is there whole, and is listened to at once. A long copy is
+  listed every five seconds. Nobody asks where a file came from.
+- **Tempo and key** are what the file says, in any of the usual ways to write a key (`core/songKeys.ts`), else what is
+  found by listening, as a player does (`core/oj-player`): one song at a time, those in sight first. A folder that is
+  added is listened to as its songs come into sight. `120-126` finds a tempo, `Am` or `8A` a key. A song in no clear
+  key says none.
 - **Name and tags belong to the folder and the path.** A file that was moved within its folder keeps them when one file
   alone has its name and size.
-- **Length, tempo, title and artist** come from the head of the file (`core/soundFiles.ts`: WAV, AIFF, MP3, FLAC, Ogg
+- **Length, title and artist** come from the head of the file (`core/soundFiles.ts`: WAV, AIFF, MP3, FLAC, Ogg
   and MP4), read in small parts after the list is there.
 - **A wave is drawn once** (`folders/waves.ts`), one at a time and only for a row that rests in sight or is heard, and
   kept. A file over 256 MiB, the most a project keeps of one, has none.
 - **A sound of the project is kept in a folder** by letting it go on that folder: with the name it has on the
   shelf, never over another file. The browser asks for leave to write only then. Firefox and Safari cannot.
+- **A card that takes a sound opens this shelf** ("Library…" on a sampler) and has no list of its own. Its slot shows
+  that it waits (`waits` in `core/coreLibraryPanel.ts`), and the chosen row has an arrow into it; `Enter` and a double
+  click do the same. A shelf that was opened for the card closes again.
 
 ## Beside the canvas
 
-The library and the settings stand beside the canvas (`src/components/Beside/`), one at a time, under the top bar and
+The library, the settings and Share stand beside the canvas (`src/components/Beside/`), one at a time, under the top bar and
 above the dock. Nothing behind them is dimmed or blocked: the music goes on, and what is changed is seen and heard at
 once. New cards and messages keep clear of them. `Escape` closes them, and the keys go back to where they were.
 
@@ -341,10 +431,11 @@ version. `settingsOpen.ts` opens them, at a part when one is asked for by its na
 ## The top corners
 
 `src/components/Shell/Topbar.tsx`. No band; the canvas runs underneath and takes the pointer
-between the controls. **Left:** the name of the app, which opens into File / Edit / View when a
-hand comes near, and the way out of a node when inside one. **Right:** settings, undo, redo and the clock of the
-[history](history.md) once there is something to take back, and anything that is wrong. The project, sharing and "?"
-(the Explain mode) come when a hand comes near (`.oj-topbar__near`), and stay for a finger.
+between the controls. **Left:** the name of the app, which steps back to
+[all the songs](#the-songs), and the way out of a node when inside one. **Right:** settings, undo, redo and the
+clock of the [history](history.md) once there is something to take back, and anything that is wrong. The project,
+the library, sharing and "?" (the Explain mode) come when a hand comes near (`.oj-topbar__near`), and stay for a
+finger.
 
 **Explain shows it on the thing itself.** While "?" is open, a hand plays what can be done with
 the thing under the pointer, on that thing, over and over: it pulls the cable to the card that
@@ -438,6 +529,15 @@ that side leans, so moving a wired patch around joins nothing. What goes where i
 (`src/core/cables.ts`): sound, notes and pictures, and with notes the bend and the pedal of the
 same name. Never another number, because that is somebody's dial.
 
+**An effect is shaken out of its cable, and laid on another.** Carry one and turn round three times
+with real strokes (`Canvas/shake.ts`): it comes loose, and the cable closes behind it, so what is held
+sounds on. What turns its dials stays with it. Carried over a cable, that parts and is seen to run
+through the card; let go, it is in there. The one that fits is the nearest under the card's middle: sound
+for an effect on sound, notes for a chord or an arpeggio. Only an effect with neither end in a cable goes
+into one, and one that was shaken out goes nowhere until it was carried a bit away. Where the two cards
+stand too close they make room (`roomOnCable`). The move and all of the cables are one `Ctrl+Z`
+(`Canvas/intoCable.ts`, `core/takeOut.ts`).
+
 **One keyboard plays the whole song.** Its cable goes to the instrument in hand: the one just added,
 or chosen by its card, its track or a clip of it (`src/core/keyboardInHand.ts`). A lane that has no
 track yet stands for its card. So each part is
@@ -471,7 +571,9 @@ an instrument takes the keyboard and goes to the speaker beside what is there, o
 loops an instrument already, so that what is played next is laid over the loop. A sequencer plays
 the instrument with a small pattern once Play is pressed, an arpeggiator goes between the keyboard
 and the instrument, and a recorder listens beside the speaker
-(`src/core/playsAtOnce.ts`). The card and its cables are one `Ctrl+Z`. Where two answers are
+(`src/core/playsAtOnce.ts`). The first sound on a canvas somebody emptied brings a speaker, a keyboard
+plays the instrument nothing plays yet, and the first speaker hears what is there: they join in whatever
+order they come. The card and its cables are one `Ctrl+Z`. Where two answers are
 possible it stays loose, and so does a tone, because it would sound by itself, and a microphone,
 because it would howl. A looper added behind such a microphone does go to the speaker, but only with
 what it recorded (`dry=0`): the voice as it is sung stays out. An input
@@ -520,7 +622,7 @@ way up. It shows only what is **true**:
 | Record | a track is armed, or a take runs | What is played is heard with Play, without it ([timeline.md](timeline.md)). |
 | `bar.beat` | always, but in a patch that only sounds by itself | Click to type a position. Muted while a transport command is unconfirmed. |
 | Loop | the song has a loop | |
-| Click | there is a song | Hold or right-click for the count-in. |
+| Metronome | there is a song | Its rod swings with the beat that is heard, in a count-in too. Pulled back, it counts one or two bars in: the further it leans, the more. |
 | Tempo | with `bar.beat` | Drag `Δx/3` per BPM, `Shift` fine, `Alt` coarse, clamped 20–300, ONE `setTempo` on release. |
 
 **One gesture.** The pill's play button and `Space` make the same call (`toggleTransport`), so they

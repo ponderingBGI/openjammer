@@ -18,6 +18,7 @@ import { create } from 'zustand';
 import type { SpeakerNodeData } from '../engine/types';
 import { useGraphStore } from '../store/graphStore';
 import type { CoreSession } from './CoreSession';
+import { readSound } from './readSound';
 import { fetchBlob, sampleInfoOf, setOwnBlobs, type SampleInfo } from './coreSamples';
 
 /** What the engine in the page lends: where it plays, and the project's files. */
@@ -45,11 +46,18 @@ export const keptInfo = (session: CoreSession, hash: string): Promise<SampleInfo
 const READY = 6;
 const decoded = new Map<string, Promise<AudioBuffer | null>>();
 
+/** A sound file as the page plays it. */
+async function bufferOf(bytes: Uint8Array): Promise<AudioBuffer> {
+    const { rate, channels } = await readSound(bytes, page?.context.sampleRate);
+    const buffer = new AudioBuffer({ length: channels[0]!.length, numberOfChannels: channels.length, sampleRate: rate });
+    channels.forEach((channel, n) => buffer.copyToChannel(channel, n));
+    return buffer;
+}
+
 /** Have a sound ready, by the bytes of its file, so that the press on it is heard at once. */
 function readyBytes(id: string, read: () => Promise<Uint8Array | null>): Promise<AudioBuffer | null> {
     const found = decoded.get(id) ?? read()
-        // Decoding takes the bytes away, and these may be the project's own: a copy goes.
-        .then((bytes) => bytes && new OfflineAudioContext(1, 1, page?.context.sampleRate ?? 48_000).decodeAudioData(bytes.slice().buffer))
+        .then((bytes) => bytes && bufferOf(bytes))
         .catch(() => null)
         .then((buffer) => {
             if (!buffer) decoded.delete(id);
@@ -121,20 +129,27 @@ function wholeVoice({ context, into, ended }: Hearing, buffer: AudioBuffer): Voi
     };
 }
 
-/** A song, read as it plays. */
-function streamVoice({ context, into, ended }: Hearing, file: Blob): Voice {
-    const url = URL.createObjectURL(file);
-    const element = new Audio(url);
+/** A song, read as it plays: a file, or one on the web by its address. One that the system plays none of is read whole first. Null when it cannot be had. */
+async function streamVoice({ context, into, ended }: Hearing, song: Blob | string): Promise<Voice | null> {
+    const url = typeof song === 'string' ? song : URL.createObjectURL(song);
+    const element = new Audio();
+    // Without it what comes from another site is silent here.
+    element.crossOrigin = 'anonymous';
+    element.src = url;
     element.onended = ended;
-    const known = new Promise<void>((done, failed) => {
-        element.onloadedmetadata = () => done();
-        element.onerror = () => failed(new Error('not a sound'));
+    const known = await new Promise<boolean>((said) => {
+        element.onloadedmetadata = () => said(true);
+        element.onerror = () => said(false);
     });
+    if (!known) {
+        const buffer = await fetch(url).then(async (file) => (file.ok ? bufferOf(new Uint8Array(await file.arrayBuffer())) : null)).catch(() => null);
+        if (typeof song !== 'string') URL.revokeObjectURL(url);
+        return buffer && wholeVoice({ context, into, ended }, buffer);
+    }
     new MediaElementAudioSourceNode(context, { mediaElement: element }).connect(into);
     return {
         heard: () => element.currentTime / (element.duration || 1),
         async from(part) {
-            await known;
             element.currentTime = Number.isFinite(element.duration) ? part * element.duration : 0;
             await element.play();
         },
@@ -142,7 +157,7 @@ function streamVoice({ context, into, ended }: Hearing, file: Blob): Voice {
             element.onended = element.onerror = null;
             element.pause();
             element.removeAttribute('src');
-            URL.revokeObjectURL(url);
+            if (typeof song !== 'string') URL.revokeObjectURL(url);
         },
     };
 }
@@ -214,6 +229,9 @@ export const hearFile = (id: string, short: boolean, read: () => Promise<File>, 
         const buffer = await readyFile(id, async () => file);
         return buffer && wholeVoice(hearing, buffer);
     });
+
+/** Play a song on the web, read as it plays. False when it cannot be had. */
+export const hearAddress = (id: string, address: string, part = 0): Promise<boolean> => begin(id, part, async (hearing) => streamVoice(hearing, address));
 
 /** Go on from another place in the sound that is heard. */
 export function hearFrom(part: number): void {

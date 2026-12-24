@@ -1,6 +1,6 @@
 [package]
 name = "oj-sound"
-description = "Reads a sound file as a person has it (MP3, FLAC, WAV, AIFF, M4A, Ogg Vorbis): the one decoder, shared by the song's tracks and by audio.player, on the oj host and in a page."
+description = "Reads a sound file as a person has it (MP3, FLAC, WAV, AIFF, M4A, CAF, Ogg Vorbis, Opus): the one decoder, shared by the song's tracks and by audio.player, on the oj host and in a page."
 edition.workspace = true
 version.workspace = true
 license.workspace = true
@@ -11,4 +11,7 @@ publish.workspace = true
 # without `opt-simd`, whose sums differ from one computer to another: a song
 # is analysed alike on every host. `id3v2` steps over the tag, and the cover
 # picture in it, that most MP3 files begin with.
-symphonia = { version = "0.6.1", default-features = false, features = ["aac", "aiff", "alac", "flac", "id3v2", "isomp4", "mp3", "ogg", "pcm", "vorbis", "wav"] }
+symphonia = { version = "0.6.1", default-features = false, features = ["aac", "aiff", "alac", "caf", "flac", "id3v2", "isomp4", "mp3", "ogg", "pcm", "vorbis", "wav"] }
+# Opus, which symphonia does not decode itself: a decoder for its registry, pure
+# Rust, MPL-2.0 like symphonia.
+symphonia-opus = "0.1.3"

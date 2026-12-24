@@ -583,6 +583,20 @@ describe('the arrangement following a core session', () => {
         expect(backstage(session.patch).has('transport')).toBe(true);
     });
 
+    it('asks a transport that was just made again until it runs, and only then to play', async () => {
+        const session = new HeldSession();
+        session.patch = docFromLines(['node t audio.poly']);
+        attach(session);
+        session.giveSong(SONG);
+        await flush();
+        useArrangementStore.getState().play();
+        await flush();
+        session.transports[0]!.answer({ ok: false, lines: [], reasons: ["'transport' is neither a request nor a node of the kind ctl.transport"] });
+        await vi.waitFor(() => expect(session.transports).toHaveLength(2));
+        session.transports[1]!.answer({ ok: true, lines: [], reasons: [] });
+        await vi.waitFor(() => expect(session.transports.map((t) => t.words)).toEqual(['seek 0', 'seek 0', 'play']));
+    });
+
     it('makes that transport at the tempo the song has by then', async () => {
         const session = new HeldSession();
         session.patch = docFromLines(['node t audio.poly']);
@@ -996,6 +1010,21 @@ describe('recording on a core session', () => {
         expect(session.transports.map((t) => t.words)).not.toContain('play');
     });
 
+    it('records with a transport that was only just made: it is asked again until it runs', async () => {
+        const session = armed();
+        session.patch = docFromLines(['node t timeline.track arm=1']);
+        await opened(session);
+        await useArrangementStore.getState().record();
+        await flush();
+        session.requests.at(-1)!.answer(OK);
+        await flush();
+        session.transports[0]!.answer({ ok: false, lines: [], reasons: ["'transport' is neither a request nor a node of the kind ctl.transport"] });
+        await vi.waitFor(() => expect(session.transports).toHaveLength(2));
+        session.transports[1]!.answer(OK);
+        await vi.waitFor(() => expect(session.transports.map((t) => t.words)).toEqual(['seek 0', 'seek 0', 'play']));
+        expect(useArrangementStore.getState().recordError).toBeNull();
+    });
+
     it('ends a recording whose seek the transport refused, and says so', async () => {
         const session = armed();
         await opened(session);
@@ -1100,6 +1129,41 @@ describe('recording on a core session', () => {
         useArrangementStore.getState().undo();
         const arr = useArrangementStore.getState().arrangement!;
         expect(Object.keys(arr.sources ?? {}).some((id) => id.startsWith('src:audio:'))).toBe(false);
+    });
+
+    it('holds what a hand switched until the engine answered it, whatever else changes meanwhile', async () => {
+        const session = new HeldSession();
+        attach(session);
+        session.patchOp('node t timeline.track');
+        session.giveSong(SONG);
+        await flush();
+        const answers: Array<() => void> = [];
+        const edit = session.edit.bind(session);
+        vi.spyOn(session, 'edit').mockImplementation(async (...asked) => {
+            await new Promise<void>((resolve) => answers.push(resolve));
+            return edit(...asked);
+        });
+        const store = () => useArrangementStore.getState();
+        const seen = () => [store().clickEnabled, store().armedTrackIds];
+        store().setClick(true);
+        store().armTrack('t', true);
+        // Another client's edit makes the page read the patch, which has neither yet.
+        session.patchOp('node osc audio.sine');
+        session.patchOp('node u timeline.track');
+        await flush();
+        expect(seen()).toEqual([true, ['t']]);
+        // The next press goes by what is shown, and so switches off.
+        store().setClick(!store().clickEnabled);
+        for (let i = 0; i < 3; i++) {
+            answers.shift()?.();
+            await flush();
+            expect(seen()).toEqual([false, ['t']]);
+        }
+        expect(answers).toEqual([]);
+        // From then on the patch is what counts again.
+        session.patchOp('unset t.arm');
+        await flush();
+        expect(seen()).toEqual([false, []]);
     });
 
     it('arms a track whose node came during an edit before Record asks the engine to record', async () => {

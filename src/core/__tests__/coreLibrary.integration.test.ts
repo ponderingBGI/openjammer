@@ -19,7 +19,7 @@ import { attachCoreGraph, type CoreGraphBinding } from '../coreGraph';
 import { CoreSession } from '../CoreSession';
 import { sha256Hex } from '../coreLive';
 import { writeWav } from '../coreSamples';
-import { addToLibrary, itemIdOf, libraryRows, constantOf, loadOnNode, syncCoreLibrary } from '../coreLibrary';
+import { addToLibrary, itemIdOf, libraryRows, constantOf, syncCoreLibrary } from '../coreLibrary';
 import { fetchBlob } from '../coreSamples';
 import { placeSound } from '../dropFiles';
 import { arriveLines } from '../deviceEdits';
@@ -151,9 +151,8 @@ describe.skipIf(SKIP)('the library and the controls on a served patch', () => {
         await binding.idle();
         expect(text()).toContain(`node ${id} audio.sample sample=blob:${pad.blob.hash}:pad.wav`);
         expect(useHistoryStore.getState().cursor).toBe(before + 1);
-        // Loading the kick on the new node sets its sample input.
         const kickRow = libraryRows(list, items, 'kick')[0]!;
-        expect(await loadOnNode(binding, id!, 'sample', kickRow)).toBe(true);
+        expect(await binding.setInput(id!, 'sample', constantOf(kickRow), 'Load kick')).toBe(true);
         await binding.idle();
         expect(text()).toContain(`set ${id}.sample blob:${kickHash}:kick.wav`);
         // Now the patch names the pad no more, but it is still the project's.

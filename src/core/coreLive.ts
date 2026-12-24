@@ -46,6 +46,18 @@ export interface CoreAudio {
     rolling: number;
     /** How often the card went away. Absent while it never did, or from an engine that does not say. */
     losses?: CardLosses;
+    /** The computer's own job that was at work at the last gap. Absent when there was none, or from an engine that does not say. */
+    job?: GapJob;
+}
+
+/** A job the computer starts by a timer, at work while the card was given silence. */
+export interface GapJob {
+    /** Its name, as people know it: `snapper-cleanup`. */
+    name: string;
+    /** At how many gaps in a row it was at work. */
+    gaps: number;
+    /** When the last of them was, in ms since 1970. */
+    at: number;
 }
 
 /** A card that lost its connection while the patch played on it: how often, and the last time. */
@@ -105,6 +117,7 @@ export function parseAudioLine(rest: string): CoreAudio | null {
         ...(number('losses') > 0
             ? { losses: { count: number('losses'), away: s.get('away') === 'yes', awayMs: number('away_ms'), lastMs: number('last_ms'), at: number('lost_at'), card: s.get('lost') ?? s.get('device')! } }
             : {}),
+        ...(s.has('job') ? { job: { name: s.get('job')!.replace(/\.timer$/, ''), gaps: number('job_gaps'), at: number('job_at') } } : {}),
     };
 }
 
@@ -127,6 +140,10 @@ export function describeLosses(losses: CardLosses): { short: string; title: stri
         detail: `${when} ${away ? 'It plays again as soon as it is back.' : system ? 'It came back by itself.' : 'Check its cable.'}`,
     };
 }
+
+/** What was at work at the last gap, in one sentence. */
+export const describeJob = (job: GapJob): string =>
+    `The last ${job.gaps > 1 ? `${job.gaps} gaps` : 'gap'} came while ${job.name} ran on this computer (${clock(job.at)}).`;
 
 /** What `audio` says of the sound input the patch's `audio.in` nodes hear (its `input ...` line). */
 export interface CoreInput {
@@ -320,7 +337,8 @@ export function describeAudio(audio: CoreAudio): string {
             : `${audio.underruns} dropout${audio.underruns === 1 ? '' : 's'} (${((audio.silent / audio.rate) * 1000).toFixed(0)} ms of silence)`,
     ];
     const lost = audio.losses ? ` ${audio.losses.card} went away ${audio.losses.count === 1 ? 'once' : `${audio.losses.count} times`}, last at ${clock(audio.losses.at)}.` : '';
-    return `${parts.join(', ')}.${lost}${audio.muted ? ' Held: the patch runs, the card is given silence.' : ''}`;
+    const job = audio.job ? ` ${describeJob(audio.job)}` : '';
+    return `${parts.join(', ')}.${lost}${job}${audio.muted ? ' Held: the patch runs, the card is given silence.' : ''}`;
 }
 
 /** A note as `played` says it: `on 60 0.8`, `off 60`, `off all`, with `channel=` when set. */

@@ -7,6 +7,7 @@
 import type { GraphNode } from '../engine/types';
 import { useGraphStore } from '../store/graphStore';
 import { useUiViewStore } from '../store/uiViewStore';
+import { focusSurface } from '../utils/focusSurface';
 import { CORE_KIND_KEY } from './nodeKeys';
 
 /** Set while they are open, for as long as this window is. */
@@ -22,7 +23,7 @@ export function openWords(nodeId: string): void {
 export function leaveWords(): void {
     sessionStorage.removeItem(STAY);
     useUiViewStore.getState().setSurface('canvas');
-    document.querySelector<HTMLElement>('[data-surface-root="canvas"]')?.focus({ preventScroll: true });
+    focusSurface('canvas');
 }
 
 /** They were open in the song before: once this one's cards are here, its words open too. */

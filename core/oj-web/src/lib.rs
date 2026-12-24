@@ -1550,7 +1550,9 @@ mod tests {
             lines[1],
             "kind {\"id\":\"audio.out\",\"dir\":null,\"in\":[{\"name\":\"audio\",\"flow\":\"stream\",\"type\":\"audio\",\"formats\":[\"1\"]}],\"out\":[]}"
         );
-        assert!(lines[2].starts_with("kind {\"id\":\"audio.saw\",\"dir\":null,\"in\":[{\"name\":\"freq\",\"flow\":\"value\",\"type\":\"number\",\"default\":220,\"min\":20,\"max\":20000}]"));
+        assert!(lines[2].starts_with("kind {\"id\":\"audio.saw\",\"dir\":null,\"in\":[{\"name\":\"freq\",\"flow\":\"value\",\"type\":\"number\",\"default\":220,\"min\":20,\"max\":20000},"));
+        // What makes a sound has a switch, its mute.
+        assert!(lines[2].contains("{\"name\":\"on\",") && lines[2].contains("\"switched\":true"));
         // Only the patch's own kinds are kinds: the layout has none to list.
         assert!(s.say("layout kinds", 0).ends_with("refused"));
     }

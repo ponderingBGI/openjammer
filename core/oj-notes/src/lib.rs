@@ -233,6 +233,40 @@ struct Turned {
     by_hand: bool,
     /// Whether something else than its control moved it last.
     put: bool,
+    /// How often a pad or a button went down that its output has not shown.
+    presses: u8,
+    /// How hard it went down last.
+    hit: f32,
+    /// Whether its output showed it down in the block before.
+    down: bool,
+}
+
+impl Turned {
+    /// What the output shows in this block of a pad or a button that is at
+    /// `now`. It says one thing a block, so of one that went down and up
+    /// again within a block, or up and down, nobody would hear: each press
+    /// has a block of its own, and so has the gap before it.
+    fn shows(&mut self, now: f32) -> f32 {
+        if self.presses == 0 {
+            self.down = self.stands.is_some_and(|v| pressed(self.mapped.follows, v));
+            return now;
+        }
+        self.down = !self.down;
+        if !self.down {
+            return self.mapped.at(0.0);
+        }
+        self.presses -= 1;
+        self.mapped.at(self.hit)
+    }
+}
+
+/// Whether a control at `v` is down: a key however softly, a button or a
+/// pedal from half way on.
+fn pressed(follows: Follows, v: f32) -> bool {
+    match follows {
+        Follows::Key(_) => v > 0.0,
+        _ => v >= 0.5,
+    }
 }
 
 /// How far a knob may be from what it turns and still take it at once, in
@@ -306,8 +340,30 @@ fn read_does(text: &[u8]) -> ([u128; 16], bool) {
     (keys, pedal)
 }
 
+/// Words that name a port nobody plays from: one of a driver, or the one a
+/// controller keeps for a program that draws on it or for its other sockets.
+/// `src/midi/devices.ts` has the same.
+const NOT_PLAYED: [&str; 8] = ["thru", "through", "din", "mcu", "hui", "alv", "daw", "ctrl"];
+
+/// How many words of a port's name say that nobody plays from it.
+fn not_played(name: &str) -> usize {
+    let words = name.split(|c: char| !c.is_ascii_alphanumeric());
+    let more = |word: &str| {
+        // Windows calls a device's further ports `MIDIIN2 (<name>)`.
+        let bytes = word.as_bytes();
+        bytes.len() == 7
+            && bytes[..6].eq_ignore_ascii_case(b"midiin")
+            && matches!(bytes[6], b'2'..=b'9')
+    };
+    words
+        .filter(|word| more(word) || NOT_PLAYED.iter().any(|not| word.eq_ignore_ascii_case(not)))
+        .count()
+}
+
 /// The open input a `midi.in` node's `name` chooses: the one with that
-/// name, letters' case aside, else the first listed whose name holds it.
+/// name, letters' case aside, else one whose name holds it. A controller
+/// often has several ports of nearly one name: of those the one that is
+/// played from, and of several such the first listed.
 /// Makes no memory, so it can run in a block.
 pub fn named(names: &[(u16, String)], want: &[u8]) -> Option<u16> {
     let want = want.trim_ascii();
@@ -321,7 +377,10 @@ pub fn named(names: &[(u16, String)], want: &[u8]) -> Option<u16> {
     };
     let found = names.iter().find(|(_, name)| same(name));
     found
-        .or_else(|| names.iter().find(|(_, name)| holds(name)))
+        .or_else(|| {
+            let some = names.iter().filter(|(_, name)| holds(name));
+            some.min_by_key(|(_, name)| not_played(name))
+        })
         .map(|(device, _)| *device)
 }
 
@@ -727,6 +786,9 @@ impl Held {
                 stood: was.and_then(|was| was.stood),
                 by_hand: was.is_some_and(|was| was.by_hand),
                 put: put.is_some(),
+                presses: was.map_or(0, |was| was.presses),
+                hit: was.map_or(0.0, |was| was.hit),
+                down: was.is_some_and(|was| was.down),
             });
         }
     }
@@ -742,11 +804,8 @@ impl Held {
                 continue;
             }
             // A switch waits for the next press: to let go of it is none.
-            let pressed = match moved {
-                Follows::Key(_) => v > 0.0,
-                _ => v >= 0.5,
-            };
-            if mapped.toggle && !pressed {
+            let down = pressed(moved, v);
+            if mapped.toggle && !down {
                 continue;
             }
             // A worn knob that trembles between two places is no hand.
@@ -754,6 +813,10 @@ impl Held {
             slot.by_hand |= !trembles;
             let before = slot.stands.replace(v);
             slot.stood = before;
+            let again = down && !before.is_some_and(|v| pressed(moved, v));
+            if again && i >= DEGREES && !mapped.toggle && mapped.steps.is_none() {
+                (slot.presses, slot.hit) = (slot.presses.saturating_add(1), v);
+            }
             let from = slot.place.or(mapped.start.map(|start| mapped.place(start)));
             let to = match (mapped.steps, from) {
                 _ if mapped.toggle => (from.unwrap_or(0.0) < 0.5) as u8 as f32,
@@ -800,6 +863,14 @@ impl Held {
             Some(place) => mapped.at(place),
             None => mapped.start.unwrap_or(mapped.low),
         }
+    }
+
+    /// What the output `i` of the map shows in this block.
+    fn shows(&mut self, i: usize) -> f32 {
+        let Some(now) = self.map[i].as_ref().map(|slot| self.gives(slot)) else {
+            return 0.0;
+        };
+        self.map[i].as_mut().map_or(now, |slot| slot.shows(now))
     }
 
     /// Let go of the keys in `keys` on channel `c`, whoever put them down.
@@ -1194,8 +1265,8 @@ impl Inbox {
             io.set_value(*slot, value);
         }
         if source == Source::Midi {
-            for (slot, mapped) in outs.iter().skip(5).zip(&held.map) {
-                io.set_value(*slot, mapped.as_ref().map_or(0.0, |m| held.gives(m)));
+            for (i, slot) in outs.iter().skip(5).take(MAPPED.len()).enumerate() {
+                io.set_value(*slot, held.shows(i));
             }
             for (slot, mapped) in outs.iter().skip(5).zip(&mut held.map) {
                 let moved = (mapped.as_mut()).is_some_and(|m| std::mem::take(&mut m.by_hand));
@@ -1698,6 +1769,52 @@ mod tests {
     }
 
     #[test]
+    fn a_press_is_shown_however_short_it_or_the_gap_before_it_is() {
+        // Each row is a block: what came in it, and what the pad showed.
+        let shown = |map: &str, control: Follows, blocks: &[(&[f32], f32)]| {
+            let mut held = Held::default();
+            held.read_map(map.as_bytes());
+            let i = held.map.iter().position(Option::is_some).unwrap();
+            for (n, (came, expected)) in blocks.iter().enumerate() {
+                for v in *came {
+                    if let Follows::Key(key) = control {
+                        match *v > 0.0 {
+                            true => held.down(None, DRUMS, key),
+                            false => held.up(DRUMS, 1 << key),
+                        }
+                        held.velocity[key as usize] = *v;
+                    }
+                    held.turn(DRUMS, control, *v);
+                }
+                assert_eq!(held.shows(i), *expected, "{map}, block {n}");
+            }
+        };
+        let blocks: &[(&[f32], f32)] = &[
+            (&[1.0], 1.0),
+            (&[], 1.0),
+            (&[0.0, 0.75], 0.0),
+            (&[], 0.75),
+            (&[], 0.75),
+            (&[0.0], 0.0),
+            (&[1.0, 0.0], 1.0),
+            (&[], 0.0),
+            (&[1.0, 0.0, 1.0, 0.0], 1.0),
+            (&[], 0.0),
+            (&[], 1.0),
+            (&[], 0.0),
+            (&[], 0.0),
+        ];
+        shown("p3=n38@10", Follows::Key(38), blocks);
+        shown("b1=74", Follows::Control(74), blocks);
+        // A knob that runs through is where it is: it is no press.
+        shown(
+            "k1=74",
+            Follows::Control(74),
+            &[(&[1.0, 0.0], 0.0), (&[], 0.0)],
+        );
+    }
+
+    #[test]
     fn what_a_key_does_outside_the_patch_is_read_by_channel() {
         let (keys, pedal) = read_does(b"play=107 loop=n40|48@10, next=n60; far=n200 x");
         assert_eq!(keys[DRUMS as usize], 1 << 40 | 1 << 48 | 1 << 60);
@@ -1975,5 +2092,31 @@ mod tests {
             "else a part, case aside"
         );
         assert_eq!(named(&names, b"Keystep"), None);
+    }
+
+    #[test]
+    fn of_a_devices_ports_a_part_of_the_name_finds_the_one_that_is_played() {
+        let ports = |names: &[&str]| -> Vec<(u16, String)> {
+            (0..).zip(names.iter().map(|n| n.to_string())).collect()
+        };
+        // As Linux lists them: the one with the keys comes last.
+        let linux = ports(&[
+            "Minilab3:Minilab3 ALV 28:3",
+            "Minilab3:Minilab3 MCU/HUI 28:2",
+            "Minilab3:Minilab3 DIN THRU 28:1",
+            "Minilab3:Minilab3 MIDI 28:0",
+        ]);
+        assert_eq!(named(&linux, b"Minilab3"), Some(3));
+        assert_eq!(named(&linux, b"minilab3 alv"), Some(0), "asked for by name");
+        let windows = ports(&["MIDIIN2 (Launchkey)", "Launchkey"]);
+        assert_eq!(named(&windows, b"launch"), Some(1));
+        // A word in the device's own name is in each of its ports.
+        let din = ports(&["DIN Box DAW", "DIN Box A", "DIN Box B"]);
+        assert_eq!(named(&din, b"din box"), Some(1), "the first of equals");
+        assert_eq!(
+            named(&ports(&["Keys DAW"]), b"keys"),
+            Some(0),
+            "the only one"
+        );
     }
 }
