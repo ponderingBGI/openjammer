@@ -111,6 +111,7 @@ describe.skipIf(skipWithoutOj())('a voice on a served patch', () => {
         expect(most).toBeLessThan(1e-6);
 
         // The microphone goes through its track now, and from there to where it was heard.
+        await until('the way through the track', () => patchNow().wires.has('out.audio') && patchNow().wires.get('out.audio') !== 'mic.audio');
         const wires = patchNow().wires;
         const track = [...patchNow().nodes].find(([, node]) => node.kind === 'timeline.track')![0];
         expect(wires.get(`${track}.sound`)).toBe('mic.audio');
@@ -118,8 +119,8 @@ describe.skipIf(skipWithoutOj())('a voice on a served patch', () => {
         expect(patchNow().nodes.get(track)!.sets.get('monitor')).toBeUndefined();
 
         useHistoryStore.getState().undo();
-        // It is ink again, and its lane, which came with the song, stays.
+        // It is ink again, and the track that came with it is gone.
         expect(useInk.getState().phrases.find((item) => item.id === phrase.id)).toMatchObject({ kept: false });
-        expect(useArrangementStore.getState().arrangement!.tracks.map((item) => [item.ref, item.clips.length])).toEqual([['mic', 0]]);
+        expect(useArrangementStore.getState().arrangement!.tracks).toEqual([]);
     }, 60_000);
 });

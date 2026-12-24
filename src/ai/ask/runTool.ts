@@ -15,7 +15,7 @@ import { useCanvasNavigationStore } from '../../store/canvasNavigationStore';
 import { useGraphStore } from '../../store/graphStore';
 import { nodeName } from '../../engine/registry';
 import { useCoreRuntime } from '../../core/coreRuntime';
-import type { CoreDoc, Kind } from '../../core/protocol';
+import type { CoreDoc, Kind, KindPort } from '../../core/protocol';
 import { changeAddons } from './addons';
 import { runDevices } from './devices';
 import { exportSong } from './exportSong';
@@ -247,11 +247,18 @@ function unheard(binding: CoreGraphBinding, { added, groups }: PlannedEdit): str
     }).join('');
 }
 
+const isSound = (port: KindPort) => port.flow === 'stream' && port.type === 'audio';
+
 function unheardAt({ model, prefix }: Scope, added: readonly string[], patch: CoreDoc, group: Kind | undefined): string {
-    const sounds = added.filter((id) => model.kinds.get(patch.nodes.get(id)?.kind ?? '')?.out.some((port) => port.flow === 'stream' && port.type === 'audio'));
+    const sounds = added.filter((id) => model.kinds.get(patch.nodes.get(id)?.kind ?? '')?.out.some(isSound));
     if (!sounds.length) return '';
     const outs = (group?.out ?? []).flatMap((port) => port.inside ?? []).map((lead) => lead.slice(0, lead.indexOf('.')));
-    const heard = new Set([...outs, ...[...patch.nodes].filter(([, node]) => node.kind === 'audio.out').map(([id]) => id)]);
+    // What takes a sound in and gives none is where that sound was meant to go: a speaker, a tuner, a recorder.
+    const ends = [...patch.nodes].flatMap(([id, node]) => {
+        const kind = model.kinds.get(node.kind);
+        return kind?.in.some(isSound) && !kind.out.some(isSound) ? [id] : [];
+    });
+    const heard = new Set([...outs, ...ends]);
     const wires = [...patch.wires].map(([to, from]) => [to.slice(0, to.indexOf('.')), from.slice(0, from.indexOf('.'))] as const);
     for (let grew = true; grew; ) {
         grew = false;

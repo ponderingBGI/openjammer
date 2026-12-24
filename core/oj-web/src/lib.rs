@@ -619,6 +619,7 @@ impl Session {
                 Ok(vec![format!("tap {port} {heard}")])
             }
             ["pixels", what, "since", mark] if !layout => {
+                self.settle();
                 let mark = mark.parse().unwrap_or(0);
                 let shown = self.stage.picture_since(what, mark).map_err(|why| vec![why])?;
                 Ok(match shown {
@@ -626,10 +627,12 @@ impl Session {
                     None => vec![format!("pixels {what} same")],
                 })
             }
-            ["pixels", what] if !layout && self.stage.picture_elsewhere(what) => {
-                Ok(vec![format!("pixels {what} elsewhere")])
-            }
             ["pixels", what] if !layout => {
+                // Asked right after an edit, it is about the patch as it is now.
+                self.settle();
+                if self.stage.picture_elsewhere(what) {
+                    return Ok(vec![format!("pixels {what} elsewhere")]);
+                }
                 let (width, height) = self.stage.picture(what).map_err(|why| vec![why])?;
                 Ok(vec![format!("pixels {what} {width}x{height}")])
             }
@@ -2671,6 +2674,42 @@ mod tests {
         assert_eq!(s.say(&format!("load\n{rewired}"), 0), "ok");
         s.run(BLOCK);
         assert!(s.stage().due("synth", 0).is_empty());
+    }
+
+    #[test]
+    fn a_key_held_since_before_its_track_outlasts_the_songs_note_of_that_key() {
+        let mut s = song_session();
+        assert_eq!(s.say("kind\nkind synth\nin notes event note", 0), "ok");
+        let wired = "node clock ctl.transport autoplay=0\nnode keys keys.in\nnode synth synth\n\
+                     wire keys.notes -> synth.notes";
+        assert_eq!(s.say(&format!("load\n{wired}"), 0), "ok");
+        assert_eq!(s.say("note keys on 60 0.8", 0), "ok");
+        block(&mut s);
+        // The first Play puts a track between them, with that very key in it.
+        let through = "node bass timeline.track\nwire clock.beat -> bass.clock\n\
+                       wire keys.notes -> bass.input\nwire bass.notes -> synth.notes";
+        let tracked = wired.replace("wire keys.notes -> synth.notes", through);
+        assert_eq!(s.say(&format!("load\n{tracked}"), 0), "ok");
+        let song = "song load\nnode song song ppq=960\nnode bass track\nnode m0 midi len=7680\n\
+                    node m0.n0 note of=\"m0\" at=0 len=96 key=60\n\
+                    node c0 clip track=\"bass\" source=\"m0\" at=0 start=0 len=7680";
+        assert!(s.say(song, 0).ends_with("ok"));
+        s.say("watch bass.notes", 0);
+        // Whether the cable holds the key, some blocks on.
+        let held = |s: &mut Session| {
+            for _ in 0..60 {
+                block(s);
+            }
+            let said = s.say("watch bass.notes", 0);
+            said.split([' ', '\n']).any(|word| word == "60")
+        };
+        // The song's note begins and ends, and the hand's goes on.
+        assert_eq!(s.say("transport play", 0), "ok");
+        assert!(held(&mut s));
+        assert_eq!(s.say("transport pause", 0), "ok");
+        assert!(held(&mut s));
+        assert_eq!(s.say("note keys off 60", 0), "ok");
+        assert!(!held(&mut s));
     }
 
     #[test]

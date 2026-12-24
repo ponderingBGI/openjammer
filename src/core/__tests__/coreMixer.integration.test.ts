@@ -148,7 +148,7 @@ describe.skipIf(SKIP)('the mixer on a served patch', () => {
         // The strip, on the canvas: the voice through a pan into the output, which the track's mix drives.
         const patch = await until('the strip in the patch', () => {
             const p = patchNow();
-            return p.wires.get('lead-pan.pan') === 'lead.pan' ? p : undefined;
+            return p.wires.get('lead-out.audio') === 'lead-pan.audio' ? p : undefined;
         });
         expect(patch.wires.get('lead-pan.audio')).toBe('lead-voice.audio');
         expect(patch.wires.get('lead-out.audio')).toBe('lead-pan.audio');

@@ -230,6 +230,26 @@ describe.skipIf(skip)('the pictures of a page', () => {
         expect(said).toEqual([{ type: 'answer', id: 7, text: 'pixels art.picture 0x0\nok' }]);
     });
 
+    it('answer a question about what an edit has just made, on whichever way it comes first', async () => {
+        const { session, wait, follow, workers } = await page('node art picture.fill colour=1,0,0,1');
+        follow('art.picture');
+        await wait(20);
+        // No block of sound is played in between: the audio thread has not run what it says is in the patch.
+        expect((await session.edit(['node more picture.fill colour=0,1,0,1'])).ok).toBe(true);
+        expect((await session.request('pixels more.picture 8')).ok).toBe(true);
+
+        const near = workers[0] as unknown as { pictures: PictureEngine; onmessage(event: { data: PageHears }): void };
+        const answers: PageHears[] = [];
+        near.onmessage = ({ data }) => void (data.type === 'answer' && answers.push(data));
+        near.pictures.ask({ type: 'ask', id: 901, line: 'pixels late.picture 8' });
+        near.pictures.ask({ type: 'ask', id: 902, line: 'pixels nobody.picture 8' });
+        near.pictures.hear({ say: 'node late picture.fill' });
+        await expect.poll(() => answers).toEqual([
+            { type: 'answer', id: 901, text: 'pixels late.picture 0x0\nok' },
+            { type: 'answer', id: 902, text: "why there is no node 'nobody' that runs\nrefused" },
+        ]);
+    });
+
     it('follow a number made with the sound, and give one back to it', async () => {
         const patch = [
             'node lfo ctl.lfo rate=2',

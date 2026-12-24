@@ -20,7 +20,8 @@ use crate::song::{check, check_part, Lane, Target};
 use crate::take::{peaks, Kept};
 use oj_core::order::{gathered, sort_by};
 use oj_core::{
-    Event, Io, KindSpec, Node, Op, Patch, Program, Slot, Step, EVENTS_PER_BLOCK, NO_EVENTS, SILENCE,
+    Engine, Event, Io, KindSpec, Node, Op, Patch, Program, Slot, Step, EVENTS_PER_BLOCK, NO_EVENTS,
+    SILENCE,
 };
 use std::collections::{BTreeSet, HashMap, HashSet};
 
@@ -88,6 +89,16 @@ pub fn part_hands<'k>(
     }
     if !turned.is_empty() {
         program.part(&turned);
+    }
+}
+
+/// Give the tracks the keys held down through them since before they were
+/// there: a track put between a keyboard and its instrument, as the first
+/// Play does, cuts no note. After an edit, once `engine` carried the last.
+pub fn take_held(conductor: &mut Conductor, engine: &mut Engine) {
+    // Its `input` and its `notes`.
+    for (node, channel, key) in engine.hand_over(|kind| kind == crate::TRACK_KIND, 1, 0) {
+        conductor.take(&engine.program().nodes[node as usize], channel, key);
     }
 }
 

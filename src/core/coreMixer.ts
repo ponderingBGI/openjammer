@@ -269,10 +269,10 @@ export function stripLines(patch: CoreDoc, node: string, taken: Set<string> = ne
             const pan = freeId(patch, `${node}-pan`, taken);
             lines.push(
                 `node ${pan} ${STRIP_PAN_KIND}`,
-                `unwire ${out}.audio`,
                 `wire ${into} -> ${pan}.audio`,
-                `wire ${pan}.audio -> ${out}.audio`,
                 `wire ${node}.pan -> ${pan}.pan`,
+                `unwire ${out}.audio`,
+                `wire ${pan}.audio -> ${out}.audio`,
             );
         }
     }
@@ -295,7 +295,8 @@ function busStripped(patch: CoreDoc, node: string, start: string, kinds?: Readon
 /**
  * A strip on the track's own sound, for a track whose output is a bus: for
  * each sound output of `start`, where its sound starts, an `audio.pan` and
- * an `audio.gain` put between it and everything it fed.
+ * an `audio.gain` put between it and everything it fed. The strip is whole
+ * before a cable moves over to it, so a sound that is held goes on.
  */
 export function busLines(patch: CoreDoc, node: string, start: string, taken: Set<string>, kinds?: ReadonlyMap<string, Kind>): string[] {
     // Each sound output of the start, with the inputs it feeds.
@@ -307,7 +308,7 @@ export function busLines(patch: CoreDoc, node: string, start: string, taken: Set
     const lines: string[] = [];
     for (const [from, targets] of fed) {
         const { after, lines: strip } = mixLines(patch, node, from, taken);
-        lines.push(...targets.map((to) => `unwire ${to}`), ...strip, ...targets.map((to) => `wire ${after} -> ${to}`));
+        lines.push(...strip, ...targets.flatMap((to) => [`unwire ${to}`, `wire ${after} -> ${to}`]));
     }
     return lines;
 }

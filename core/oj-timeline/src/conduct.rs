@@ -1263,6 +1263,20 @@ impl Conductor {
         }
     }
 
+    /// A key that sounds on the instrument the track node `node` plays was
+    /// put down before the track was there, and is held on its input: it is
+    /// the track's now, so a note of the song on that key does not cut it.
+    /// Not called while a block runs.
+    pub fn take(&mut self, node: &str, channel: u8, key: u8) {
+        if let Some(player) = self.player_mut(node) {
+            if player.live.len() < LIVE {
+                player.live.push((channel, key));
+                let voices = &mut player.voices[channel as usize & 0xf][key as usize & 0x7f];
+                *voices = voices.saturating_add(1);
+            }
+        }
+    }
+
     /// Sound a note on the instrument the track node `node` plays, from the
     /// first frame of the next block it runs: a person hearing a note of the
     /// track as they draw or click it. It is given on as a note played into
