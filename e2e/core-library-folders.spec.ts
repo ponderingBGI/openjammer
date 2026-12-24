@@ -134,6 +134,22 @@ test('a sound of the project is kept in the folder by dragging it there', async 
     await expect(rows(page)).toHaveCount(5);
 });
 
+test('what was just heard is kept in the folder by dragging it there from the speaker', async ({ page }) => {
+    await page.locator('.speaker-node').getByText('Speaker').first().click();
+    await page.evaluate(async () => {
+        const { session } = (window as unknown as { __ojCore: { session: { request(line: string): Promise<unknown> } } }).__ojCore;
+        await session.request('note keys on 60 0.9');
+        await new Promise((done) => { setTimeout(done, 400); });
+        await session.request('note keys off 60');
+    });
+    const strip = page.locator('.speaker-node [data-heard]');
+    await expect(strip.locator('.heard__wave')).toHaveAttribute('d', /\d/);
+    await page.waitForTimeout(1000);
+    await strip.dragTo(tag(page, 'My Samples'));
+    await expect.poll(() => inFolder(page)).toContain('Phrase.wav');
+    await expect(row(page, 'Phrase')).toHaveCount(1);
+});
+
 test('a song goes on a player with its file as it was made, and is a sound of the project like any other', async ({ page }) => {
     await putFile(page, 'Songs/Long Way.mp3', mp3(24));
     await page.reload();

@@ -208,6 +208,11 @@ same key closes it.
 - **What makes the list shorter stands over it**: the folders, and the tags that fit what is shown, most used
   first. Each press narrows it further, the same press widens it. The field finds names, artists, tags and folders;
   `120-126` finds those tempos. The bookmark in it keeps a search, which then stands before the tags.
+- **What a speaker just played is taken off its card's strip** (`src/core/keepHeard.ts`): a press puts the last bars on
+  the canvas as a loop, a drag puts them on the shelf, a folder or a pad. `Alt+1`, `2`, `4` and `8` keep bars, `Alt+P`
+  the last phrase on the next empty pad; so does a trigger wired into the speaker's `keep`, from a pad or a pedal.
+  Played by hand, a loop comes in on the next bar at once. While something plays by itself it would sound twice, so it
+  stands ready, and its button brings it in.
 - **`Delete` takes a sound of the project off the shelf**, not out of the project; undo brings it back. One that is
   in use says where and stays. A file in a folder is never deleted.
 - **Files or a zip let go anywhere on it are kept** in the project, and `+` chooses files.
