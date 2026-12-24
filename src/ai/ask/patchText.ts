@@ -17,6 +17,9 @@ import type { Position } from '../../engine/types';
 import { deleteLines, emptyOverlay, freeName, givenName, moveLines, restingSize, type CoreModel } from '../../core/projection';
 import { afterStrip, backstage, throughCables, throughTrack } from '../../core/backstage';
 import { JOINT_KINDS, patchAfter, tidyLines, wireLines, wiresInto } from '../../core/joins';
+import { placeOfCable } from '../../core/morph';
+import { noteLabel } from '../../components/controls/noteNames';
+import { recordedOf } from '../../core/recorded';
 import { restSockets, sidePort } from '../../core/restSockets';
 import { BELOW, freePlace, type CardBox, type CardSize } from '../../utils/spawnPlacement';
 import { colourOfHex } from '../../core/colourLight';
@@ -42,6 +45,8 @@ const called = (id: string, name: string | undefined) => (name && name !== words
 
 /** What a kind's name and ports do not say, and an agent gets wrong. */
 const REMARKS: Record<string, string> = {
+    'audio.voice': 'older: an instrument.* sounds better',
+    'audio.drums': 'older: the drums are instrument.drums or instrument.drum-machine',
     'keys.in': 'what the person plays, on the computer keyboard and on MIDI keys; it plays everything wired from it, so wire from the one that is there and add no second. The letters are shortcuts until the person presses its number, 2 for the first: say so when they are to play',
     'note.arp': 'plays the chord that is held one key at a time, in time with the song by itself: put it between the keys and the instrument',
     'audio.in': 'the microphone; it stays closed until the person plucks the string on its card, so say that when you add one',
@@ -86,12 +91,25 @@ function printPort({ comfyui }: Kind, port: KindPort): string {
     return `${port.name}${start}${range}`;
 }
 
+const ports = (kind: Kind) => `(${kind.in.map((port) => printPort(kind, port)).join(', ')}) -> ${kind.out.map((port) => printPort(kind, port)).join(', ') || 'nothing'}`;
+
+/** The recorded instruments, which have the same inputs and outputs, on one line, each with the keys it has a sound on. */
+function printRecorded(kinds: readonly Kind[]): string[] {
+    if (!kinds.length) return [];
+    const each = kinds.map(({ id }) => {
+        const { keys, sets } = recordedOf(id)!;
+        const [low, high] = keys.map((key) => noteLabel(key - (sets.transpose ?? 0)));
+        return [id.split('.')[1], `${low}..${high}`, ...Object.entries(sets).map(([port, value]) => `with ${port}=${value}`)].join(' ');
+    });
+    return [`instrument.<name> ${ports(kinds[0]!)} # recorded, for every instrument a person names. Its name, and the keys it sounds on, silent outside them: ${each.join(', ')}`];
+}
+
 /** Every kind the engine knows, one a line: its id, its inputs, its outputs. */
 export function printKinds(kinds: ReadonlyMap<string, Kind>): string {
-    return [...kinds.values()]
-        // What stands on a cable is put there with it.
-        .filter((kind) => !kind.converts && !JOINT_KINDS.has(kind.id))
-        .sort((a, b) => a.id.localeCompare(b.id))
+    // What stands on a cable is put there with it.
+    const all = [...kinds.values()].filter((kind) => !kind.converts && !JOINT_KINDS.has(kind.id)).sort((a, b) => a.id.localeCompare(b.id));
+    return [...printRecorded(all.filter(({ id }) => recordedOf(id))), ...all
+        .filter(({ id }) => !recordedOf(id))
         .map((kind) => {
             const notes = [
                 kind.plugin ? `${kind.plugin.name} by ${kind.plugin.vendor}` : '',
@@ -100,9 +118,8 @@ export function printKinds(kinds: ReadonlyMap<string, Kind>): string {
                 ...workflowNotes(kind),
                 REMARKS[kind.id] ?? '',
             ].filter(Boolean);
-            return `${kind.id} (${kind.in.map((port) => printPort(kind, port)).join(', ')}) -> ${kind.out.map((port) => printPort(kind, port)).join(', ') || 'nothing'}${notes.length ? ` # ${notes.join(', ')}` : ''}`;
-        })
-        .join('\n');
+            return `${kind.id} ${ports(kind)}${notes.length ? ` # ${notes.join(', ')}` : ''}`;
+        })].join('\n');
 }
 
 export interface PlannedEdit {
@@ -494,7 +511,7 @@ function socketsSeen(model: CoreModel, patch: CoreDoc): (id: string) => { in: Re
     const note = (side: 'in' | 'out', ref: string, other: string) => {
         const [id, port] = splitRef(ref);
         const ports = ends[side].get(id) ?? new Map<string, Set<string>>();
-        ends[side].set(id, ports.set(port, (ports.get(port) ?? new Set()).add(splitRef(other)[0])));
+        ends[side].set(id, ports.set(port, (ports.get(port) ?? new Set()).add(side === 'out' ? placeOfCable(patch.nodes.get(id)?.kind, port, splitRef(other)[0]) : splitRef(other)[0])));
     };
     for (const { from, to } of cablesSeen(patch)) {
         note('in', to, from);

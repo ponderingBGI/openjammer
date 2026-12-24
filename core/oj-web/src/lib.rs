@@ -46,7 +46,9 @@
 //! | `pixels <node>` or `pixels <node>.<port>` | `pixels <what> <width>x<height>` for the picture a `picture.out` node last read or an output holds; its pixels are at [`oj_pixels`]; `pixels <what> elsewhere` when another engine makes it |
 //! | `pixels <what> since <number>` | the same with a number after the size that tells this picture from others, or `pixels <what> same` while it is the one of that number |
 //! | `blob <hash>` with the bytes as its body | the bytes a `blob:` constant names, checked against the hash; `ok`, or `refused` when they are not those bytes |
+//! | `blob <hash> checked` with the bytes as its body | the same, of bytes the page has checked itself: hashing megabytes takes far longer than a block of sound lasts, so a page does it off its audio thread |
 //! | `blob <hash> <size> <offset>` with some of the bytes as its body | the same a piece at a time, in order from 0: a page that sounds gives one after each block. `missing` names no blob that is on its way |
+//! | `holds <node>` | `holds <module> <state> <rate>`: where the state of a node of a module lies, which the page asks the module for sounds of (`oj_sound`) |
 //! | `made <node> <hash>` | the sound the node handed over ([`oj_made`]) is kept under this hash. `told` says `missing take:<hash>` once something reads it from the node, and `blob` gives it |
 //! | `missing` | `missing blob:<hash>[:name]` for each blob the patch names whose bytes the page has not given |
 //! | `note <node> on <key> [<velocity>]`, `off <key>\|all`, `bend <amount>`, `cc <controller> <value>` or `midi <hex bytes>`, with `channel=` and `at=` as on `oj serve` | the note goes to a `keys.in` or `midi.in` node in the block of sound that holds its frame; nothing is stamped |
@@ -147,6 +149,8 @@ pub struct Session {
     held: bool,
     /// The song as such an edit leaves it so far, played with the rest of it.
     owed: Option<oj_timeline::Song>,
+    /// The transports it moves along with that song.
+    along: Vec<(String, oj_transport::Command)>,
 }
 
 /// What the patch as it is now compiles to.
@@ -202,8 +206,13 @@ impl Session {
 
     /// Take the bytes of a `blob:` constant, said as the request
     /// `blob <hash>` with the bytes as its body. They are checked against
-    /// the hash, and answered like any request.
-    pub fn give(&mut self, hex: &str, bytes: &[u8]) -> String {
+    /// the hash, unless the page says after it that it has (`checked`), and
+    /// answered like any request.
+    pub fn give(&mut self, said: &str, bytes: &[u8]) -> String {
+        let (hex, checked) = match said.trim().strip_suffix(" checked") {
+            Some(hex) => (hex.trim_end(), true),
+            None => (said.trim(), false),
+        };
         let hash = oj_core::hash::parse_hex(hex);
         let refused = |why: String| format!("why {why}\nrefused");
         let Some(hash) = hash else {
@@ -215,7 +224,7 @@ impl Session {
                 bytes.len()
             ));
         }
-        if oj_core::hash::of(bytes) != hash {
+        if !checked && oj_core::hash::of(bytes) != hash {
             return refused(format!("the bytes are not the ones blob {hex} names"));
         }
         self.stage.give(hash, oj_core::Blob::from(bytes));
@@ -383,6 +392,10 @@ impl Session {
     fn settle(&mut self) {
         if self.held {
             return;
+        }
+        for (node, command) in std::mem::take(&mut self.along) {
+            // A transport that is gone, or has no room for it, stays where it is.
+            let _ = self.stage.along(&node, command);
         }
         if let Some(song) = self.owed.take() {
             self.stage.set_song(song);
@@ -642,6 +655,10 @@ impl Session {
                 self.stage.kept(node, hash);
                 Ok(Vec::new())
             }
+            ["holds", node] if !layout => match self.stage.state_of(node) {
+                Some((k, at)) => Ok(vec![format!("holds {k} {at} {}", self.stage.sample_rate())]),
+                None => Err(vec![format!("node '{node}' holds no sound")]),
+            },
             ["cameras"] if !layout => {
                 self.settle();
                 Ok(self.stage.cameras())
@@ -962,8 +979,8 @@ impl Session {
     /// `edit <op>` lines for the page to make, so that they are kept and
     /// undone like any other.
     fn transport(&mut self, words: &[&str]) -> Answer {
-        const VERBS: [&str; 9] = [
-            "play", "continue", "pause", "stop", "seek", "tempo", "meter", "loop", "count",
+        const VERBS: [&str; 10] = [
+            "play", "continue", "pause", "stop", "seek", "along", "tempo", "meter", "loop", "count",
         ];
         let transports = self.stage.transports();
         let nodes: Vec<String> = transports.nodes().map(|(node, _)| node.clone()).collect();
@@ -997,7 +1014,7 @@ impl Session {
                 }
             },
         };
-        const USAGE: &str = "transport [<node>] play|continue|pause|stop|seek <beats>|seek <bar>:<beat>|tempo <bpm> [<ramp beats>]|meter <n>/<d>|loop <from> <to>|loop on|loop off|count <bars>";
+        const USAGE: &str = "transport [<node>] play|continue|pause|stop|seek <beats>|seek <bar>:<beat>|along <beats>|along into <from> <to>|tempo <bpm> [<ramp beats>]|meter <n>/<d>|loop <from> <to>|loop on|loop off|count <bars>";
         if !nodes.contains(&node) {
             return Err(vec![format!(
                 "'{node}' is neither a request nor a node of the kind ctl.transport: expected {USAGE}"
@@ -1029,6 +1046,13 @@ impl Session {
                 let command = oj_transport::Command::parse(rest)
                     .ok_or_else(|| vec![format!("expected {USAGE}, not '{}'", rest.join(" "))])?
                     .map_err(|e| vec![e])?;
+                use oj_transport::Command::{Along, Into};
+                if matches!(command, Along(..) | Into(..)) {
+                    // With the song that has it there, when an edit is held.
+                    self.along.push((node, command));
+                    self.settle();
+                    return Ok(Vec::new());
+                }
                 transports.ask(&node, command).map_err(|e| vec![e])?;
                 Vec::new()
             }
@@ -1225,11 +1249,11 @@ pub extern "C" fn oj_say(now: f64) -> usize {
         let end = request.iter().position(|b| *b == b'\n')?;
         let head = std::str::from_utf8(&request[..end]).ok()?.trim();
         let body = &request[end + 1..];
-        if let Some(hex) = head.strip_prefix("blob ") {
-            let words: Vec<&str> = hex.split_whitespace().collect();
+        if let Some(said) = head.strip_prefix("blob ") {
+            let words: Vec<&str> = said.split_whitespace().collect();
             return Some(SESSION.with_borrow_mut(|session| match words[..] {
                 [hex, size, offset] => session.give_piece(hex, size, offset, body),
-                _ => session.give(hex.trim(), body),
+                _ => session.give(said, body),
             }));
         }
         if let Some(said) = head.strip_prefix("photo ") {
@@ -2198,6 +2222,17 @@ mod tests {
     }
 
     #[test]
+    fn bytes_the_page_has_checked_are_not_hashed_again() {
+        let mut s = Session::new();
+        let hex = oj_core::hash::hex(&oj_core::hash::of(b"these"));
+        assert!(s.give(&hex, b"others").ends_with("refused"));
+        assert_eq!(s.give(&hex, b"these"), "ok");
+        // Taken at the page's word, which is why only it may say so.
+        assert_eq!(s.give(&format!("{hex} checked"), b"others"), "ok");
+        assert!(s.give("ab checked", b"others").contains("is not a hash"));
+    }
+
+    #[test]
     fn blobs_that_no_running_patch_names_are_let_go_past_a_budget() {
         let mut s = Session::new();
         assert_eq!(s.say("kind\nkind t.read\nin data value bytes", 0), "ok");
@@ -2595,6 +2630,74 @@ mod tests {
     }
 
     #[test]
+    fn a_lane_of_the_song_moves_an_input_of_a_group() {
+        let mut s = song_session();
+        // The clock of the patch is inside a group, and its tempo is the
+        // group's `tempo`.
+        for request in [
+            "kind\nkind group.1\nin tempo value default=120 min=10 max=999 -> t.bpm\n\
+             out beat event trigger <- t.beat\nout bpm value <- t.bpm",
+            "inside group.1\nnode t ctl.transport autoplay=0",
+            "load\nnode clock group.1 tempo=100\nnode bass timeline.track\nnode out audio.out\n\
+             wire clock.beat -> bass.clock\nwire bass.audio -> out.audio",
+        ] {
+            assert_eq!(s.say(request, 0), "ok", "{request}");
+        }
+        let tempo = |s: &mut Session| {
+            block(s);
+            block(s);
+            s.say("watch clock.bpm", 0)
+        };
+        assert_eq!(tempo(&mut s), "value clock.bpm 100\nok");
+        let song = "node song song ppq=960\n\
+                    node lane automation target=\"clock.tempo\" points=\"0:90\"";
+        let said = s.say(&format!("song load\n{song}"), 0);
+        assert!(said.ends_with("ok") && !said.contains("problem"), "{said}");
+        assert_eq!(tempo(&mut s), "value clock.bpm 90\nok");
+        // Taken away, the tempo is what the patch sets again.
+        assert!(s.say("song del lane", 0).ends_with("ok"));
+        assert_eq!(tempo(&mut s), "value clock.bpm 100\nok");
+    }
+
+    #[test]
+    fn a_knob_and_a_lane_share_a_dial_of_an_instrument_made_of_a_patch() {
+        let mut s = song_session();
+        let midi = include_str!("../../oj/host/midi.in/kind.oj");
+        for request in [
+            &format!("kind\n{midi}"),
+            "kind\nkind group.1\nin tempo value default=120 min=10 max=999 -> t.bpm\n\
+             out beat event trigger <- t.beat\nout bpm value <- t.bpm",
+            "inside group.1\nnode t ctl.transport autoplay=0",
+            "load\nnode m midi.in map=\"k1=74:60..120\"\nnode clock group.1\n\
+             node bass timeline.track\nnode out audio.out\nwire m.k1 -> clock.tempo\n\
+             wire clock.beat -> bass.clock\nwire bass.audio -> out.audio",
+        ] {
+            assert_eq!(s.say(request, 0), "ok", "{request}");
+        }
+        let song = "node song song ppq=960\n\
+                    node lane automation target=\"clock.tempo\" points=\"0:90\"";
+        let said = s.say(&format!("song load\n{song}"), 0);
+        assert!(said.ends_with("ok") && !said.contains("problem"), "{said}");
+        let tempo = |s: &mut Session, blocks: usize| {
+            for _ in 0..blocks {
+                block(s);
+            }
+            s.say("watch clock.bpm", 0)
+        };
+        assert_eq!(tempo(&mut s, 3), "value clock.bpm 90\nok");
+        // Grabbed far from the dial, the knob takes it on from where the lane
+        // has it, and at its end the dial is at its own.
+        assert_eq!(s.say("note m midi b0 4a 20", 0), "ok");
+        assert_eq!(tempo(&mut s, 2), "value clock.bpm 90\nok");
+        assert_eq!(s.say("note m midi b0 4a 7f", 0), "ok");
+        assert_eq!(tempo(&mut s, 2), "value clock.bpm 120\nok");
+        // An edit does not take the dial out of the hand.
+        assert!(s.say("node other keys.in", 0).ends_with("ok"));
+        assert_eq!(tempo(&mut s, 2), "value clock.bpm 120\nok");
+        assert_eq!(tempo(&mut s, 48_000 / BLOCK), "value clock.bpm 90\nok");
+    }
+
+    #[test]
     fn a_knob_has_an_input_while_it_moves_and_its_lane_goes_on_when_it_rests() {
         let mut s = song_session();
         let midi = include_str!("../../oj/host/midi.in/kind.oj");
@@ -2622,6 +2725,13 @@ mod tests {
         let turn = |s: &mut Session, to: &str| {
             assert_eq!(s.say(&format!("note m midi b0 4a {to}"), 0), "ok");
         };
+        // It stands somewhere else than the lane: its first word moves nothing,
+        // and then it takes the input on from where the lane has it.
+        turn(&mut s, "00");
+        assert_eq!(bpm(&mut s, 1), 90.0);
+        turn(&mut s, "40");
+        let on = bpm(&mut s, 1);
+        assert!((105.0..105.5).contains(&on), "{on}");
         turn(&mut s, "7f");
         assert_eq!(bpm(&mut s, 1), 120.0);
         let blocks = |seconds: f32| (seconds * 48_000.0) as usize / BLOCK;
@@ -2630,8 +2740,8 @@ mod tests {
         let back = bpm(&mut s, blocks(0.11));
         assert!((100.0..110.0).contains(&back), "{back}");
         assert_eq!(bpm(&mut s, blocks(0.11)), 90.0);
-        // The knob stays where the hand left it: only the input went back.
-        assert_eq!(s.say("watch m.k1", 0), "value m.k1 120\nok");
+        // The knob goes along with its lane, and has the input from there.
+        assert_eq!(s.say("watch m.k1", 0), "value m.k1 90\nok");
         // One that trembles is not turned.
         for to in ["7e", "7f", "7e", "7f"] {
             turn(&mut s, to);
@@ -2644,7 +2754,28 @@ mod tests {
         assert!(s.say("node other keys.in", 0).ends_with("ok"));
         assert_eq!(bpm(&mut s, blocks(0.5)), 60.0);
         assert_eq!(bpm(&mut s, blocks(0.4)), 90.0);
-        // Off, the lane leaves the input to the knob.
+        // Taken again on its way back, it goes on from where it is.
+        turn(&mut s, "20");
+        bpm(&mut s, blocks(0.7));
+        let on_the_way = bpm(&mut s, 1);
+        assert!((91.0..97.0).contains(&on_the_way), "{on_the_way}");
+        turn(&mut s, "21");
+        let on = bpm(&mut s, 1);
+        assert!((0.0..0.5).contains(&(on - on_the_way)), "{on_the_way} {on}");
+        // A dial turned on the screen is a hand too.
+        assert_eq!(s.say("note m put k1 66", 0), "ok");
+        assert_eq!(bpm(&mut s, blocks(0.5)), 66.0);
+        assert_eq!(bpm(&mut s, blocks(0.4)), 90.0);
+        // Two things that one knob turns: the lane of one leaves the other.
+        assert!(s.say("wire m.k1 -> level.value", 0).ends_with("ok"));
+        assert_eq!(bpm(&mut s, 3), 90.0);
+        assert_eq!(s.say("note m put k1 61", 0), "ok");
+        assert_eq!(bpm(&mut s, blocks(1.0)), 90.0);
+        assert_eq!(s.say("watch m.k1", 0), "value m.k1 61\nok");
+        assert!(s.say("unwire level.value", 0).ends_with("ok"));
+        assert_eq!(s.say("note m put k1 60", 0), "ok");
+        assert_eq!(bpm(&mut s, blocks(1.0)), 90.0);
+        // Off, the lane leaves the input where the hand did.
         assert!(s.say("song set lane.state \"Off\"", 0).ends_with("ok"));
         assert_eq!(bpm(&mut s, 2), 60.0);
     }
@@ -2926,6 +3057,47 @@ mod tests {
         assert!(held(&mut s));
         assert_eq!(s.say("go", 0), "ok");
         assert!(!held(&mut s));
+    }
+
+    #[test]
+    fn what_plays_goes_along_with_the_song_an_edit_moves() {
+        let mut s = song_session();
+        assert_eq!(s.say("kind\nkind synth\nin notes event note", 0), "ok");
+        let wired = "node clock ctl.transport autoplay=0\nnode bass timeline.track\n\
+                     node synth synth\nwire clock.beat -> bass.clock\n\
+                     wire bass.notes -> synth.notes";
+        assert_eq!(s.say(&format!("load\n{wired}"), 0), "ok");
+        let held = "song load\nnode song song ppq=960\nnode bass track\nnode m0 midi len=3840\n\
+                    node m0.n0 note of=\"m0\" at=0 len=3840 key=60\n\
+                    node c0 clip track=\"bass\" source=\"m0\" at=0 start=0 len=3840";
+        assert!(s.say(held, 0).ends_with("ok"));
+        assert_eq!(s.say("transport play", 0), "ok");
+        for _ in 0..40 {
+            block(&mut s);
+        }
+        let at = |s: &mut Session| s.stage().transports().get("clock").unwrap().position();
+        let sounds = |s: &mut Session| {
+            block(s);
+            assert!(s.stage().due("synth", 0).is_empty(), "nobody is told of it");
+        };
+        let was = at(&mut s);
+        // Until the edit is whole, it plays on where it was.
+        assert_eq!(s.say("hold", 0), "ok");
+        assert!(s.say("song set c0.at 7680", 0).ends_with("ok"));
+        assert_eq!(s.say("transport clock along 8", 0), "ok");
+        sounds(&mut s);
+        assert!(at(&mut s) < was + 1.0);
+        assert_eq!(s.say("go", 0), "ok");
+        sounds(&mut s);
+        sounds(&mut s);
+        assert!((at(&mut s) - was - 8.0).abs() < 0.1);
+        // And back.
+        assert_eq!(s.say("hold", 0), "ok");
+        assert!(s.say("song set c0.at 0", 0).ends_with("ok"));
+        assert_eq!(s.say("transport clock along into 0 4", 0), "ok");
+        assert_eq!(s.say("go", 0), "ok");
+        sounds(&mut s);
+        assert!((at(&mut s) - was).abs() < 0.1);
     }
 
     #[test]

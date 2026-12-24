@@ -17,6 +17,7 @@
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <juce_audio_basics/juce_audio_basics.h>
 #include <juce_gui_basics/juce_gui_basics.h>
+#include <juce_gui_extra/juce_gui_extra.h>
 
 #include <atomic>
 #include <cmath>
@@ -178,22 +179,10 @@ void typesIn (AudioPluginFormat& fmt, [[maybe_unused]] OjPluginFormat format, co
     fmt.findAllTypesForFile (types, path);
 }
 
-// A plugin runs with its main buses only: a side-chain or an extra output is
-// not a port of a node yet, and a probe and a load must agree on channels.
-void mainBusesOnly (AudioPluginInstance& inst) {
-    auto layout = inst.getBusesLayout();
-    bool changed = false;
-    for (auto* buses : { &layout.inputBuses, &layout.outputBuses }) {
-        for (int i = 1; i < buses->size(); ++i) {
-            if (! buses->getReference (i).isDisabled()) {
-                buses->getReference (i) = AudioChannelSet::disabled();
-                changed = true;
-            }
-        }
-    }
-    if (changed) inst.setBusesLayout (layout);
-}
-
+// Of a plugin's inputs and outputs only the first is a port of a node: a
+// side-chain hears silence, and what goes to another output is let go. They
+// all stay on as the plugin has them, though. Many plugins read or write every
+// one they were made with, and fall when a host has turned one off.
 int mainChannels (AudioPluginInstance& inst, bool input) {
     return inst.getBusCount (input) > 0 ? inst.getChannelCountOfBus (input, 0) : 0;
 }
@@ -266,9 +255,7 @@ String identityOf (const PluginDescription& d) {
 }
 
 std::unique_ptr<AudioPluginInstance> instantiate (const PluginDescription& d, String& error) {
-    auto inst = host().formats.createPluginInstance (d, 48000.0, 512, error);
-    if (inst != nullptr) mainBusesOnly (*inst);
-    return inst;
+    return host().formats.createPluginInstance (d, 48000.0, 512, error);
 }
 
 void freeDesc (OjPluginDesc& d) {
@@ -438,7 +425,7 @@ struct StateWatch final : AudioProcessorListener {
     std::atomic<bool> changed { false };
 };
 
-struct EditorWindow;
+struct HostWindow;
 
 } // namespace
 
@@ -446,8 +433,7 @@ struct OjPlugin {
     std::unique_ptr<AudioPluginInstance> instance;
     std::unique_ptr<Gestures> gestures;
     StateWatch watch;
-    std::unique_ptr<EditorWindow> editor;
-    std::atomic<bool> editorClosed { false };
+    std::unique_ptr<HostWindow> editor;
     AudioBuffer<float> buffer;
     MidiBuffer midi;
     int maxBlock = 0;
@@ -458,26 +444,164 @@ struct OjPlugin {
 
 namespace {
 
-// The editor's own window: a plain native window with the plugin's editor in
-// it. Closing it hides it and tells the host, which then lets it go.
-struct EditorWindow final : DocumentWindow {
-    EditorWindow (const String& title, AudioProcessorEditor* editor, std::atomic<bool>& closedFlag)
-        : DocumentWindow (title, Colours::black, DocumentWindow::closeButton | DocumentWindow::minimiseButton, true),
-          closed (closedFlag) {
+#if JUCE_LINUX || JUCE_BSD
+// What a desktop goes by to treat a plugin's window as part of Openjammer,
+// which JUCE says nothing of: a dialog floats where windows are tiled, stays
+// over the window it is transient for, and is grouped and drawn with the
+// icon of its class. Written as properties over a connection of its own,
+// with the library JUCE loads too, so that nothing of X11 is linked.
+struct Desk {
+    using Xid = unsigned long;
+
+    // Tell the desktop about `window`, before it is shown. `placed`: it is
+    // to stay where it is put; else the desktop finds it a place.
+    static void tell (Xid window, bool placed) {
+        static const Desk desk;
+        if (desk.display == nullptr) return;
+        static const char name[] = "openjammer\0openjammer";
+        desk.change (desk.display, window, desk.atom ("WM_CLASS"), desk.atom ("STRING"), 8, replace,
+                     reinterpret_cast<const unsigned char*> (name), (int) sizeof (name));
+        desk.put (window, "_NET_WM_WINDOW_TYPE", "ATOM", { desk.atom ("_NET_WM_WINDOW_TYPE_DIALOG") });
+        if (const auto app = desk.app()) desk.put (window, "WM_TRANSIENT_FOR", "WINDOW", { app });
+        // WM_SIZE_HINTS, whose first field says which others count. The
+        // place is that of the content, not of the frame around it, or the
+        // window would creep by a title bar each time it is opened.
+        auto hints = desk.get (window, "WM_NORMAL_HINTS", "WM_SIZE_HINTS");
+        hints.resize (18, 0);
+        const Xid position = 1 | 4, gravity = 512, staticGravity = 10;
+        hints[0] = (hints[0] & ~position) | gravity | (placed ? position : 0);
+        hints[17] = staticGravity;
+        desk.put (window, "WM_NORMAL_HINTS", "WM_SIZE_HINTS", hints);
+        desk.sync (desk.display, 0);
+    }
+
+private:
+    static constexpr int replace = 0;
+
+    Desk() {
+        void* x11 = dlopen ("libX11.so.6", RTLD_LAZY | RTLD_LOCAL);
+        if (x11 == nullptr) return;
+        const auto find = [&] (auto& function, const char* symbol) {
+            function = reinterpret_cast<std::remove_reference_t<decltype (function)>> (dlsym (x11, symbol));
+            return function != nullptr;
+        };
+        void* (*open) (const char*) = nullptr;
+        if (find (open, "XOpenDisplay") && find (intern, "XInternAtom") && find (change, "XChangeProperty")
+            && find (read, "XGetWindowProperty") && find (root, "XDefaultRootWindow") && find (sync, "XSync")
+            && find (release, "XFree"))
+            display = open (nullptr);
+    }
+
+    Xid atom (const char* name) const { return intern (display, name, 0); }
+
+    void put (Xid window, const char* name, const char* type, const std::vector<Xid>& values) const {
+        change (display, window, atom (name), atom (type), 32, replace,
+                reinterpret_cast<const unsigned char*> (values.data()), (int) values.size());
+    }
+
+    std::vector<Xid> get (Xid window, const char* name, const char* type) const {
+        Xid actual = 0, count = 0, after = 0;
+        int format = 0;
+        unsigned char* data = nullptr;
+        std::vector<Xid> values;
+        const int failed = read (display, window, atom (name), 0, 4096, 0, atom (type), &actual, &format,
+                                 &count, &after, &data);
+        if (failed == 0 && data != nullptr && format == 32) {
+            const auto* first = reinterpret_cast<const Xid*> (data);
+            values.assign (first, first + count);
+        }
+        if (data != nullptr) release (data);
+        return values;
+    }
+
+    // Openjammer's own window, when it is one of X11's: the engine names the
+    // process that started it.
+    Xid app() const {
+        const char* named = std::getenv ("OJ_APP_PID");
+        const Xid pid = named != nullptr ? std::strtoul (named, nullptr, 10) : 0;
+        if (pid <= 1) return 0;
+        for (const auto window : get (root (display), "_NET_CLIENT_LIST", "WINDOW")) {
+            const auto owner = get (window, "_NET_WM_PID", "CARDINAL");
+            if (! owner.empty() && owner[0] == pid) return window;
+        }
+        return 0;
+    }
+
+    void* display = nullptr;
+    Xid (*intern) (void*, const char*, int) = nullptr;
+    int (*change) (void*, Xid, Xid, Xid, int, int, const unsigned char*, int) = nullptr;
+    int (*read) (void*, Xid, Xid, long, long, int, Xid, Xid*, int*, Xid*, Xid*, unsigned char**) = nullptr;
+    Xid (*root) (void*) = nullptr;
+    int (*sync) (void*, int) = nullptr;
+    int (*release) (void*) = nullptr;
+};
+#endif
+
+// The window of a plugin's editor: a plain native window with the editor in
+// it. Closing it hides it and is noted for the host, which then lets it go.
+struct HostWindow final : DocumentWindow {
+    HostWindow (const String& title, Component* content)
+        : DocumentWindow (title, Colours::black, DocumentWindow::closeButton | DocumentWindow::minimiseButton, false) {
         setUsingNativeTitleBar (true);
-        setContentOwned (editor, true);
-        setResizable (editor->isResizable(), false);
-        centreWithSize (getWidth(), getHeight());
-        setVisible (true);
+        setContentOwned (content, true);
+    }
+
+    // Make the native window, not shown yet. Once, and whether its size may
+    // change is settled then: JUCE makes a window anew for that, shows it as
+    // it does, and with it goes what a plugin drew in.
+    void make (bool resizable) {
+        if (isOnDesktop()) return;
+        setResizable (resizable, false);
+        addToDesktop();
+    }
+
+    void show (const OjPlace* at) {
+        if (! isVisible()) {
+            const bool placed = at != nullptr && onScreen (*at);
+            if (placed && isResizable()) setContentComponentSize (at->width, at->height);
+           #if JUCE_LINUX || JUCE_BSD
+            // The corner is where a desktop that heeds no hint expects a
+            // window that has no place of its own.
+            setTopLeftPosition (placed ? juce::Point<int> (at->x, at->y) : juce::Point<int>());
+            // Answered by the display, which then knows of the window.
+            Desktop::getInstance().getMainMouseSource().getScreenPosition();
+            if (auto* peer = getPeer()) Desk::tell ((Desk::Xid) (pointer_sized_uint) peer->getNativeHandle(), placed);
+           #else
+            if (placed) setTopLeftPosition (at->x, at->y);
+            else centreWithSize (getWidth(), getHeight());
+           #endif
+            setVisible (true);
+        }
+        if (isMinimised()) setMinimised (false);
         toFront (true);
     }
 
+    // Asked all the time, so it asks the display nothing: a round trip takes
+    // the events that wait into Xlib, where JUCE, which watches the
+    // connection, does not find them.
+    bool place (OjPlace& out) const {
+        if (! isVisible()) return false;
+        const auto* content = getContentComponent();
+        out = { getX(), getY(), content->getWidth(), content->getHeight() };
+        return true;
+    }
+
     void closeButtonPressed() override {
-        closed.store (true);
+        closed = true;
         setVisible (false);
     }
 
-    std::atomic<bool>& closed;
+    bool closed = false;
+
+private:
+    // Whether the middle of its top edge, where it is taken hold of, is on a
+    // screen that is there now.
+    static bool onScreen (const OjPlace& at) {
+        const juce::Point<int> top (at.x + at.width / 2, at.y);
+        for (const auto& display : Desktop::getInstance().getDisplays().displays)
+            if (display.totalArea.contains (top)) return true;
+        return false;
+    }
 };
 
 // While the host itself changes the plugin (a state, a start), what the
@@ -533,7 +657,10 @@ OjProbeResult ojhost_probe (const char* path, OjPluginFormat format, const char*
         d.category = dupString (t->category);
         d.version = dupString (t->version);
         d.format = formatOf (*t);
-        d.is_instrument = (t->isInstrument || (mainChannels (*inst, true) == 0 && inst->acceptsMidi())) ? 1 : 0;
+        // One that only makes notes calls itself an instrument too, as a host
+        // may take no other on a track of notes: it is none, nothing is heard.
+        d.is_instrument = mainChannels (*inst, false) > 0
+            && (t->isInstrument || (mainChannels (*inst, true) == 0 && inst->acceptsMidi())) ? 1 : 0;
         d.accepts_midi = inst->acceptsMidi() ? 1 : 0;
         // Not `hasEditor()`: JUCE's VST3 host answers it by making the
         // editor, which some plugins cannot do without a display (Dexed
@@ -976,28 +1103,69 @@ static void ojKeepXErrors() {
 }
 #endif
 
-int32_t ojhost_editor_open (OjPlugin* plugin, const char* title, const char** err) {
+} // extern "C"
+
+namespace {
+
+// Whether a window can be shown; `err` says why when not.
+bool canShow (const char** err) {
+   #if JUCE_LINUX || JUCE_BSD
+    // JUCE draws windows with X11 only.
+    if (std::getenv ("DISPLAY") == nullptr || *std::getenv ("DISPLAY") == 0) {
+        if (err) *err = setError ("there is no display to show the editor on (DISPLAY is not set)");
+        return false;
+    }
+    ojKeepXErrors();
+   #endif
+    host();
+    if (Desktop::getInstance().getDisplays().getPrimaryDisplay() == nullptr) {
+        if (err) *err = setError ("there is no display to show the editor on");
+        return false;
+    }
+    return true;
+}
+
+} // namespace
+
+struct OjWindow {
+   #if JUCE_LINUX || JUCE_BSD
+    using Content = XEmbedComponent;
+    static Content* made() { return new XEmbedComponent (XEmbedComponentOptions{}.withIgnoreXembedMapped()); }
+    void* parent() { return (void*) (pointer_sized_uint) content->getHostWindowID(); }
+   #else
+    using Content = Component;
+    static Content* made() { return new Component(); }
+    void* parent() { return window.getPeer()->getNativeHandle(); }
+   #endif
+
+    explicit OjWindow (const String& title) : content (made()), window (title, content) {}
+
+    double scale() {
+       #if JUCE_MAC
+        return 1.0;
+       #else
+        if (auto* peer = window.getPeer()) return peer->getPlatformScaleFactor();
+        return Desktop::getInstance().getDisplays().getPrimaryDisplay()->scale;
+       #endif
+    }
+
+    Content* content; // the window's
+    HostWindow window;
+};
+
+extern "C" {
+
+int32_t ojhost_editor_open (OjPlugin* plugin, const char* title, const OjPlace* at, const char** err) {
     if (plugin == nullptr || plugin->instance == nullptr) {
         if (err) *err = setError ("the plugin is closed");
         return 0;
     }
     if (plugin->editor != nullptr) {
-        plugin->editor->setVisible (true);
-        plugin->editor->toFront (true);
+        plugin->editor->closed = false;
+        plugin->editor->show (at);
         return 1;
     }
-   #if JUCE_LINUX || JUCE_BSD
-    // JUCE draws windows with X11 only.
-    if (std::getenv ("DISPLAY") == nullptr || *std::getenv ("DISPLAY") == 0) {
-        if (err) *err = setError ("there is no display to show the editor on (DISPLAY is not set)");
-        return 0;
-    }
-    ojKeepXErrors();
-   #endif
-    if (Desktop::getInstance().getDisplays().getPrimaryDisplay() == nullptr) {
-        if (err) *err = setError ("there is no display to show the editor on");
-        return 0;
-    }
+    if (! canShow (err)) return 0;
     if (! plugin->instance->hasEditor()) {
         if (err) *err = setError ("this plugin has no editor of its own");
         return 0;
@@ -1008,23 +1176,54 @@ int32_t ojhost_editor_open (OjPlugin* plugin, const char* title, const char** er
         return 0;
     }
     if (editor->getWidth() <= 0 || editor->getHeight() <= 0) editor->setSize (640, 480);
-    plugin->editorClosed.store (false);
-    plugin->editor = std::make_unique<EditorWindow> (String::fromUTF8 (title), editor, plugin->editorClosed);
+    plugin->editor = std::make_unique<HostWindow> (String::fromUTF8 (title), editor);
+    plugin->editor->make (editor->isResizable());
+    plugin->editor->show (at);
     return 1;
+}
+
+int32_t ojhost_editor_place (OjPlugin* plugin, OjPlace* out) {
+    return plugin != nullptr && plugin->editor != nullptr && plugin->editor->place (*out) ? 1 : 0;
 }
 
 void ojhost_editor_close (OjPlugin* plugin) {
-    if (plugin == nullptr) return;
     // The window owns the editor, which goes before its plugin.
-    plugin->editor.reset();
-    plugin->editorClosed.store (false);
+    if (plugin != nullptr) plugin->editor.reset();
 }
 
 int32_t ojhost_editor_was_closed (OjPlugin* plugin) {
-    if (plugin == nullptr || ! plugin->editorClosed.exchange (false)) return 0;
+    if (plugin == nullptr || plugin->editor == nullptr || ! plugin->editor->closed) return 0;
     plugin->editor.reset();
     return 1;
 }
+
+OjWindow* ojhost_window_make (const char* title, const char** err) {
+    return canShow (err) ? new OjWindow (String::fromUTF8 (title)) : nullptr;
+}
+
+void* ojhost_window_parent (OjWindow* window) { return window->parent(); }
+
+double ojhost_window_scale (OjWindow* window) { return window->scale(); }
+
+void ojhost_window_fit (OjWindow* window, uint32_t width, uint32_t height, int32_t resizable) {
+    window->window.make (resizable != 0);
+    const auto scale = window->scale();
+    window->window.setContentComponentSize (roundToInt (width / scale), roundToInt (height / scale));
+}
+
+void ojhost_window_show (OjWindow* window, const OjPlace* at) { window->window.show (at); }
+
+void ojhost_window_size (OjWindow* window, uint32_t* width, uint32_t* height) {
+    const auto scale = window->scale();
+    *width = (uint32_t) jmax (1, roundToInt (window->content->getWidth() * scale));
+    *height = (uint32_t) jmax (1, roundToInt (window->content->getHeight() * scale));
+}
+
+int32_t ojhost_window_place (OjWindow* window, OjPlace* out) { return window->window.place (*out) ? 1 : 0; }
+
+int32_t ojhost_window_closed (OjWindow* window) { return window->window.closed ? 1 : 0; }
+
+void ojhost_window_free (OjWindow* window) { delete window; }
 
 int32_t ojhost_idle (void) {
     if (MessageManager::getInstanceWithoutCreating() == nullptr) return 0;

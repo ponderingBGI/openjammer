@@ -62,7 +62,7 @@ describe('an old song onto the core', () => {
         expect(made.report.dropped).toEqual([]);
         expect(made.report.song).toEqual({
             name: 'Two takes',
-            tracks: [{ id: 'keys', name: 'Keys', plays: 'epiano2' }, { id: 'vox', name: 'Vox' }],
+            tracks: [{ id: 'keys', name: 'Keys', plays: 'electric-piano2' }, { id: 'vox', name: 'Vox' }],
             clips: 3, notes: 8, sounds: 1, locations: 2, lanes: 2,
             tempo: '92 BPM in 3/4', transport: 'transport', transportMade: true, joined: false,
         });
@@ -99,8 +99,8 @@ describe('an old song onto the core', () => {
         // Keys: its node's notes into its electric piano, through the filter, into its strip.
         expect(patch.nodes.get('keys')?.kind).toBe('timeline.track');
         expect(patch.wires.get('keys.clock')).toBe('transport.beat');
-        expect(patch.wires.get('epiano2.notes')).toBe('keys.notes');
-        expect(patch.wires.get('filter.audio')).toBe('epiano2.audio');
+        expect(patch.wires.get('electric-piano2.notes')).toBe('keys.notes');
+        expect(patch.wires.get('filter.audio')).toBe('electric-piano2.audio');
         expect(patch.wires.get('keys-pan.audio')).toBe('filter.audio');
         expect(patch.wires.get('keys-out.audio')).toBe('keys-pan.audio');
         expect(patch.wires.get('keys-out.volume')).toBe('keys.gain');
@@ -119,7 +119,7 @@ describe('an old song onto the core', () => {
         // Every lane's points read back as the engine reads them.
         for (const lane of [...song.nodes.values()].filter((n) => n.kind === 'automation')) expect(readPoints(JSON.parse(lane.sets.get('points')!))).not.toBeNull();
         // The canvas comes as before, beside it.
-        expect(patch.wires.get('out.audio')).toBe('epiano.audio');
+        expect(patch.wires.get('out.audio')).toBe('electric-piano.audio');
     });
 
     it('a sound this computer has no copy of is said, with its clips, and the rest comes', async () => {

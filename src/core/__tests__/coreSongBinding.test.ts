@@ -12,6 +12,7 @@ import { setSongTransportDriver, useArrangementStore } from '../../store/arrange
 import { useHistoryStore } from '../../store/historyStore';
 import { normalizeArrangement } from '../../song/normalize';
 import { buildTempoMap, tickToSample } from '../../song/tempoMap';
+import { followShow, pullOut } from '../../song/show';
 import type { Arrangement, MidiSource } from '../../song/types';
 import { trackParamsRevision } from '../../song/automation';
 import { CoreSession, type CoreAnswer } from '../CoreSession';
@@ -67,6 +68,15 @@ class HeldSession {
     async songOps(ops: readonly string[]): Promise<{ ok: boolean; undo: string[]; reasons: string[] }> {
         const answer = await this.request(songOpsRequest(ops));
         return { ok: answer.ok, undo: answer.lines.filter((l) => l.head === 'undo').map((l) => `song ${l.rest}`), reasons: answer.reasons };
+    }
+
+    songAtOnce = CoreSession.prototype.songAtOnce;
+    hold(): () => Promise<string[]> {
+        void this.transport('hold');
+        return async () => {
+            void this.transport('go');
+            return [];
+        };
     }
 
     /** Patch edits asked, each as its ops, and how. */
@@ -143,6 +153,128 @@ describe('the arrangement following a core session', () => {
         session.giveSong(SONG);
         await flush();
         expect(useArrangementStore.getState().arrangement?.name).toBe('Other');
+    });
+
+    describe('the loop switch', () => {
+        const LOOPED = [...SONG, 'node l location name="Loop" type="loop" at=0 end=3840'];
+        const says = (session: HeldSession, loop: string, position = 0) =>
+            session.emit('transport', 'clock', `clock playing position=${position} bar=1 beat=1 bpm=120 meter=4/4 loop=${loop} count=0 map=none frame=0`);
+        const on = () => useArrangementStore.getState().loopEnabled;
+
+        it('is as the engine has it when the song is read, also again after the engine was away', async () => {
+            const session = new HeldSession();
+            attach(session);
+            session.giveSong(LOOPED);
+            await flush();
+            says(session, '0-4');
+            expect(on()).toBe(true);
+            session.emit('songReloaded');
+            session.giveSong(LOOPED);
+            await flush();
+            expect(on()).toBe(true);
+            expect(session.transports).toEqual([]);
+        });
+
+        it('follows who else turns it, and is not turned back by what the engine said before it heard this page', async () => {
+            const session = new HeldSession();
+            attach(session);
+            session.giveSong(LOOPED);
+            await flush();
+            says(session, 'off');
+            says(session, '0-4', 1);
+            expect(on()).toBe(true);
+            says(session, 'off', 2);
+            expect(on()).toBe(false);
+
+            useArrangementStore.getState().setLoopEnabled(true);
+            says(session, 'off', 3);
+            expect(on()).toBe(true);
+            session.transports[0]!.answer(OK);
+            await flush();
+            says(session, 'off', 3.5);
+            expect(on()).toBe(true);
+            says(session, '0-4', 4);
+            expect(on()).toBe(true);
+            expect(session.transports.map((t) => t.words)).toEqual(['loop 0 4']);
+        });
+
+        it('is longer once a show is pulled out of it, and what plays goes along with it, there and back', async () => {
+            const session = new HeldSession();
+            session.patch = docFromLines(['node clock ctl.transport autoplay=0', 'node t timeline.track']);
+            attach(session);
+            const unfollow = followShow();
+            onTestFinished(unfollow);
+            session.giveSong(LOOPED);
+            await flush();
+            const store = () => useArrangementStore.getState();
+            const goesRound = () => { for (let beat = 0; beat < 4; beat += 0.25) says(session, '0-4', beat); };
+            const ends = async () => {
+                await flush();
+                while (session.requests.length) {
+                    for (const { line, answer } of session.requests.splice(0)) {
+                        for (const op of line.startsWith('song ops ') ? splitOps(line.slice('song ops '.length)) : [line.slice('song '.length)]) session.tell(op);
+                        answer(OK);
+                    }
+                    await flush();
+                }
+                return session.transports.splice(0).map((t) => t.words);
+            };
+            goesRound();
+            store().apply({ kind: 'setTrackMute', trackId: 't', mute: true });
+            goesRound();
+            goesRound();
+            says(session, '0-4', 1);
+            await ends();
+            store().apply([{ kind: 'compound', verbs: pullOut(store().arrangement!) }]);
+            expect(await ends()).toEqual(['hold', 'loop 0 12', 'along 8', 'go']);
+            says(session, '0-12', 9);
+            useHistoryStore.getState().undo();
+            expect(await ends()).toEqual(['hold', 'loop 0 4', 'along into 0 4', 'go']);
+            // Its end pulled by hand to the same place is no show: the playhead stays.
+            const loop = store().arrangement!.locations![0]!;
+            store().apply({ kind: 'setLoopRange', location: { ...loop, endTick: 3 * 3840 } });
+            expect(await ends()).toEqual(['loop 0 12']);
+        });
+
+        it('lets what plays go on in its place of the music when time comes in before it or goes', async () => {
+            const session = new HeldSession();
+            session.patch = docFromLines(['node clock ctl.transport autoplay=0', 'node t timeline.track']);
+            attach(session);
+            session.giveSong(SONG);
+            await flush();
+            const store = () => useArrangementStore.getState();
+            const said = async () => {
+                await flush();
+                while (session.requests.length) {
+                    for (const { line, answer } of session.requests.splice(0)) {
+                        for (const op of line.startsWith('song ops ') ? splitOps(line.slice('song ops '.length)) : [line.slice('song '.length)]) session.tell(op);
+                        answer(OK);
+                    }
+                    await flush();
+                }
+                return session.transports.splice(0).map((t) => t.words);
+            };
+            says(session, 'off', 3);
+            await said();
+            store().apply({ kind: 'insertTime', atTick: 960, durationTick: 3840, trackIds: ['t'], moveLocations: true });
+            expect(await said()).toContain('along 4');
+            says(session, 'off', 7);
+            useHistoryStore.getState().undo();
+            expect(await said()).toContain('along -4');
+            // Behind it nothing that plays now is moved.
+            says(session, 'off', 0.5);
+            store().apply({ kind: 'insertTime', atTick: 960, durationTick: 3840, trackIds: ['t'], moveLocations: true });
+            expect((await said()).filter((words) => words.startsWith('along'))).toEqual([]);
+        });
+
+        it('stays off when the song has no stretch to go round', async () => {
+            const session = new HeldSession();
+            attach(session);
+            session.giveSong(SONG);
+            await flush();
+            says(session, '0-4');
+            expect(on()).toBe(false);
+        });
     });
 
     it('lets two exports waiting at once both hear an edit the engine refused on its way', async () => {
@@ -814,7 +946,7 @@ describe('tracks made one after the other before the patch answers', () => {
         expect(made().filter((line) => / ctl\.transport/.test(line))).toHaveLength(1);
         expect([...session.patch.wires.values()]).toContain('track-2.audio');
         expect(session.patch.wires.get('track-2-voice.notes')).toBe('track-2.notes');
-        expect(made().filter((line) => line === 'node track-2-voice audio.poly')).toHaveLength(1);
+        expect(made().filter((line) => line === 'node track-2-voice instrument.synth')).toHaveLength(1);
     });
 
     it('play what each was made for, all the way: the second waits for the first and never lets go of its kit', async () => {

@@ -190,6 +190,30 @@ describe('a dial the song does not move', () => {
         expect(lanes()).toHaveLength(1);
     });
 
+    it('is a move when the press took the focus from something else, and is let go when the window loses it', () => {
+        const clip = document.body.appendChild(document.createElement('button'));
+        const sweep = () => {
+            for (const cutoff of [2000, 3000, 4000, 5000]) {
+                turn({ cutoff });
+                passes(100);
+            }
+        };
+        clip.focus();
+        held(() => {
+            clip.blur();
+            sweep();
+        });
+        expect(useMove.getState().move?.dials[0]?.ref).toBe(CUTOFF);
+        clip.remove();
+        dropMove();
+        held(() => {
+            window.dispatchEvent(new Event('blur'));
+            passes(1000);
+            sweep();
+        });
+        expect(useMove.getState().move).toBeNull();
+    });
+
     it('that is only set is no movement, and neither is one turned while the song stands or the timeline is away', () => {
         held(() => turn({ cutoff: 4000 }));
         passes(2000);

@@ -1,53 +1,31 @@
 /**
- * The Instrument card's voice picker on the core: the old app's catalogue of
- * instruments (`audio/instrumentCatalog.ts`) mapped onto the constants of the
- * kinds that play them.
+ * The Instrument card's picker on the core: what it lists, and what a row
+ * makes of the node.
  *
- * - `audio.voice` plays sixteen drawn families (`family` 0 to 15). A catalogue
- *   instrument plays the family the old app drew it with
- *   (`resolveVoiceFamily`, as the importer maps an old node), so "Church
- *   Organ" sets `family` to the organ. Several instruments share a family:
- *   the picker lists the families and finds them by any instrument's name.
+ * - An instrument, and a card of an older song that plays a drawn one
+ *   (`audio.voice`, `audio.drums`), choose among the instruments that ship
+ *   (`recorded.ts`): a row is a kind and what is set on it.
  * - `audio.soundfont` plays a preset of a SoundFont. The catalogue's General
  *   MIDI instruments are the 128 programs of bank 0 in order, so an
- *   instrument is `bank=0 preset=<program>`; the old app's own presets (the
- *   grand piano, the plucked guitars, the harp) are the General MIDI program
- *   nearest to them, and the drum kits are bank 128.
+ *   instrument is `bank=0 preset=<program>`, and the drum kits are bank 128.
  *
- * Pure data and functions; the face is `CoreLiveFaces.tsx`.
+ * Pure data and functions; the face is `CoreVoicePicker.tsx`.
  */
 
-import { INSTRUMENT_DEFINITIONS, type InstrumentCategory, type InstrumentDefinition } from '../audio/instrumentCatalog';
-import { resolveVoiceFamily, type VoiceFamily } from '../audio/voiceFamily';
-import { VOICE_FAMILIES } from './liveFaces';
-
-/** The families of `audio.voice` by the words `resolveVoiceFamily` gives, in the order of `family`. */
-const FAMILY_WORDS: readonly VoiceFamily[] = ['keys', 'piano', 'epiano', 'organ', 'mallet', 'bell', 'pluck', 'bass', 'strings', 'brass', 'reed', 'flute', 'lead', 'pad', 'percussion', 'world'];
-
-/** The `family` an `audio.voice` plays a catalogue instrument with. */
-export function familyOf(definition: Pick<InstrumentDefinition, 'id' | 'name' | 'category'>): number {
-    const at = FAMILY_WORDS.indexOf(resolveVoiceFamily(definition.id, definition.name, definition.category));
-    return at < 0 ? 0 : at;
-}
-
-/** The families grouped as a player looks for them, in the picker's order. */
-const FAMILY_GROUPS: ReadonlyArray<{ label: string; families: readonly number[] }> = [
-    { label: 'Keys', families: [0, 1, 2, 3] },
-    { label: 'Mallets and bells', families: [4, 5] },
-    { label: 'Plucked', families: [6, 7] },
-    { label: 'Orchestra', families: [8, 9, 10, 11] },
-    { label: 'Synth', families: [12, 13] },
-    { label: 'Other', families: [14, 15] },
-];
+import type { InstrumentCategory } from '../audio/instrumentCatalog';
+import { VOICE_FAMILIES, voiceFamilyOf } from './liveFaces';
+import { DRUM_KITS, GM_PROGRAMS, RECORDED, RECORDED_FAMILIES, recordedOf, VOICE, wordsOf, type Choice } from './recorded';
 
 /** One row of the picker: what it says and what choosing it sets. */
 export interface PickerRow {
     key: string;
     label: string;
-    /** What it plays, said beside it: the family, or nothing when the label is it. */
+    /** Said beside it. */
     hint?: string;
     /** The constants choosing it sets. */
     sets: Readonly<Record<string, number>>;
+    /** What it makes the node, for a row that is another kind. */
+    choice?: Choice;
 }
 
 /** A group of rows under a heading. */
@@ -62,36 +40,35 @@ const matches = (query: string, ...texts: string[]) => {
     return words.every((word) => hay.includes(word));
 };
 
-/**
- * The picker of an `audio.voice`: the sixteen families, grouped; with a
- * search, the families whose name holds it and then every catalogue
- * instrument whose name does, each saying the family it plays.
- */
-export function voiceRows(query: string): PickerGroup[] {
-    const groups: PickerGroup[] = [];
-    for (const group of FAMILY_GROUPS) {
-        const rows = group.families
-            .filter((family) => !query.trim() || matches(query, VOICE_FAMILIES[family]!, FAMILY_WORDS[family]!))
-            .map((family): PickerRow => ({ key: `family:${family}`, label: VOICE_FAMILIES[family]!, sets: { family } }));
-        if (rows.length) groups.push({ label: group.label, rows });
-    }
-    if (query.trim()) {
-        const found = INSTRUMENT_DEFINITIONS.filter((definition) => matches(query, definition.name, definition.category));
-        if (found.length) {
-            groups.push({
-                label: 'Instruments',
-                rows: found.map((definition): PickerRow => {
-                    const family = familyOf(definition);
-                    return { key: definition.id, label: definition.name, hint: VOICE_FAMILIES[family], sets: { family } };
-                }),
-            });
-        }
-    }
-    return groups;
+/** The picker of an instrument: by family, found by any name people have for them. */
+export function instrumentRows(query: string): PickerGroup[] {
+    return RECORDED_FAMILIES.flatMap(({ label, choices }) => {
+        const rows = choices
+            .filter((choice) => !query.trim() || matches(query, ...wordsOf(choice)))
+            .map((choice): PickerRow => ({ key: choice.name, label: choice.name, sets: choice.sets, choice }));
+        return rows.length ? [{ label, rows }] : [];
+    });
 }
 
-/** The General MIDI instruments of the catalogue, in program order: the presets of bank 0. */
-export const GM_PROGRAMS: readonly InstrumentDefinition[] = INSTRUMENT_DEFINITIONS.filter((definition) => definition.id.startsWith('gm-'));
+/** What an instrument is called by what it plays. */
+export const instrumentName = (kind: string, family = 0): string => recordedOf(kind)?.name ?? (kind === VOICE ? VOICE_FAMILIES[voiceFamilyOf(family)]! : 'Drums');
+
+/** What is turned through on a card's picture: all but the kits, whose cards have none. */
+const ROUND: readonly Choice[] = RECORDED.filter(({ kind }) => !DRUM_KITS.has(kind));
+
+/** The instrument nearest to each family of `audio.voice`. */
+const NEAREST: readonly string[] = [
+    'Synth', 'Piano', 'Electric piano', 'Organ', 'Marimba', 'Tubular bells', 'Acoustic guitar', 'Bass',
+    'Strings', 'Brass', 'Saxophone', 'Flute', 'Lead', 'Pad', 'Marimba', 'Kalimba',
+];
+
+/** The instrument after this one, or before it. A drawn voice goes on to the one nearest to it. */
+export function turned(kind: string, family: number, by: 1 | -1): Choice {
+    const now = recordedOf(kind);
+    const at = ROUND.findIndex(({ name }) => name === (now?.name ?? NEAREST[voiceFamilyOf(family)]));
+    // One that is drawn stands just before what is nearest to it.
+    return ROUND[(at + (now || by < 0 ? by : 0) + ROUND.length) % ROUND.length]!;
+}
 
 /** The bank General MIDI fonts keep their drum kits in. */
 export const DRUM_BANK = 128;

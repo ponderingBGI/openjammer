@@ -1488,6 +1488,7 @@ version = "0.0.0"
 dependencies = [
  "libm",
  "oj-core",
+ "oj-notes",
  "oj-sound",
  "oj-transport",
 ]

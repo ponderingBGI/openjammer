@@ -72,6 +72,22 @@ describe('BlobDesk', () => {
         expect(givenBlobs(`${patch}set s.sample blob:${hash}\n`)).toEqual([hash]);
     });
 
+    it('knows a sound that ships with Openjammer, gives it once the page keeps it, and never writes it into the project', async () => {
+        const world = memory();
+        const meta = await world.storage.create('A');
+        const { bytes: b, hash } = await blob(1000);
+        let kept: Uint8Array | null = null;
+        const d = new BlobDesk(world.storage, meta.id, true, () => {}, () => {}, null, { has: (h) => h === hash, kept: async () => kept });
+        await d.open();
+        const context = { patch: patchNaming(hash, 'piano.ojs'), lacking: [hash] };
+        expect((await d.answer('blobs', context))!.text).toBe(`stored ${hash} 0 shipped "piano.ojs" s.sample\nok`);
+        // Still on its way: refused at once, so the client's next edit does not wait for it.
+        expect((await d.answer(`fetch ${hash}`, context))!.text).toMatch(/not here either\nrefused$/);
+        kept = b;
+        expect((await d.answer(`fetch ${hash}`, context))!.text).toBe([...blobLines(hash, b), 'ok'].join('\n'));
+        expect(world.blobsOf(meta.id).size).toBe(0);
+    });
+
     it('refuses bytes the patch does not lack, bytes that are not what the hash names, and pieces out of order', async () => {
         const { world, id, desk: d } = await desk();
         const { bytes: b, hash } = await blob(10);

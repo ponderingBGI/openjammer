@@ -107,6 +107,10 @@ export class PictureLink implements Engine {
         if (said !== 'ok' || blob.at >= blob.bytes.length) this.coming.shift();
     }
 
+    takeSound(node: string, number: number): string {
+        return this.engine.takeSound(node, number);
+    }
+
     giveSound(hash: string, sound: DecodedSound): string {
         return this.engine.giveSound(hash, sound);
     }

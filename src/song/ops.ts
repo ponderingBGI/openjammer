@@ -429,14 +429,17 @@ export function nudge(arrangement: Arrangement, clipIds: readonly string[], amou
     return moveClips(arrangement, clipIds, amount * direction);
 }
 
-export function deleteTime(_arrangement: Arrangement, fromTick: number, toTick: number, trackIds: readonly string[]): OpResult {
+/** Marks, sections and the loop belong to the whole song: they go along when all that sounds in it does. */
+const wholeSong = (arrangement: Arrangement, trackIds: readonly string[]) => arrangement.tracks.every((track) => !(track.clips.length || track.automation?.length) || trackIds.includes(track.id!));
+
+export function deleteTime(arrangement: Arrangement, fromTick: number, toTick: number, trackIds: readonly string[]): OpResult {
     if (!(toTick > fromTick)) return { verbs: [] };
-    return { verbs: [{ kind: 'removeTime', atTick: fromTick, durationTick: toTick - fromTick, trackIds: [...trackIds], moveLocations: true }] };
+    return { verbs: [{ kind: 'removeTime', atTick: fromTick, durationTick: toTick - fromTick, trackIds: [...trackIds], moveLocations: wholeSong(arrangement, trackIds) }] };
 }
 
-export function insertTime(_arrangement: Arrangement, atTick: number, durationTick: number, trackIds: readonly string[]): OpResult {
+export function insertTime(arrangement: Arrangement, atTick: number, durationTick: number, trackIds: readonly string[]): OpResult {
     if (!(durationTick > 0)) return { verbs: [] };
-    return { verbs: [{ kind: 'insertTime', atTick, durationTick, trackIds: [...trackIds], splitIntersected: true, moveLocations: true }] };
+    return { verbs: [{ kind: 'insertTime', atTick, durationTick, trackIds: [...trackIds], moveLocations: wholeSong(arrangement, trackIds) }] };
 }
 
 function automaticVelocity(notes: readonly ArrangementNote[], tick: number): number {

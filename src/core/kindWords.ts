@@ -5,16 +5,14 @@
  * it. A word that fits several kinds names each of them.
  */
 
-import { INSTRUMENT_DEFINITIONS } from '../audio/instrumentCatalog';
-import type { Action, ActionCtx } from '../store/commandRegistry';
-import { familyOf } from './coreInstruments';
-import { VOICE_FAMILIES } from './liveFaces';
+import { recordedOf, wordsOf } from './recorded';
 
 /** By kind, separated by commas: a word can be two. */
 const WORDS: Readonly<Record<string, string>> = {
     'audio.in': 'sound in, mic, input, line in, vocals, singing',
     'audio.out': 'sound out, output, headphones, master',
-    'audio.poly': 'synthesizer, synthesiser, instrument',
+    'audio.synth': 'oscillators, ladder filter, analog synth',
+    'audio.organ': 'drawbars, tonewheel',
     'keys.in': 'keyboard',
     'timeline.track': 'new track',
     'midi.in': 'midi keyboard, controller, launchpad',
@@ -28,7 +26,10 @@ const WORDS: Readonly<Record<string, string>> = {
     'audio.reverb': 'room, hall, space, ambience',
     'audio.convolution': 'impulse response, cabinet, room',
     'audio.distortion': 'overdrive, fuzz, drive, saturation, amp',
-    'audio.filter': 'eq, equalizer, equaliser, wah, high pass, highpass, band pass, low cut, high cut, bass boost, treble, tone',
+    'audio.filter': 'wah, high pass, highpass, band pass, low cut, high cut, tone',
+    'audio.eq': 'equalizer, equaliser, bass boost, treble, middle, tone, parametric, channel eq',
+    'audio.pitch': 'pitch shifter, pitch shift, octaver, octave pedal, octave up, octave down, whammy, harmonizer, transpose, detune',
+    'audio.noise': 'white noise, pink noise, brown noise, hiss, static, wind, rain, sea, riser',
     'audio.lowpass': 'low pass, muffle, warm',
     'audio.chorus': 'thicken, detune, ensemble, vibrato, juno, dimension, doubler',
     'audio.flanger': 'flange, jet, whoosh',
@@ -47,12 +48,10 @@ const WORDS: Readonly<Record<string, string>> = {
     'audio.sample': 'sound file, audio file, one shot, wav, mp3',
     'audio.player': 'song, track, deck, dj, playback, backing track, play along, music file, loop, turntable, cdj, mp3, flac',
     'audio.sampler': 'mpc, pads, chop, slice',
-    'audio.soundfont': 'sf2, drum kit, orchestra, general midi',
+    'audio.soundfont': 'sf2, general midi',
     'audio.sine': 'oscillator, tone, sub',
     'audio.saw': 'oscillator',
-    'audio.drums': 'drum kit, drum machine, kick, snare, hi hat, hihat, cymbal, clap, beat, 808, 909',
-    'audio.string': 'string, harp, acoustic guitar, electric guitar',
-    'audio.voice': 'voice, instrument',
+    'audio.string': 'string, karplus',
     'audio.click': 'metronome, click track, count in',
     'note.steps': 'sequencer, step sequencer, pattern, melody, beat',
     'note.arp': 'arpeggiator, arpeggio, arpeggios',
@@ -61,6 +60,7 @@ const WORDS: Readonly<Record<string, string>> = {
     'note.range': 'split, split keyboard, keyboard split, zone, octave, octave up, octave down, transpose, capo, pitch up, pitch down',
     'ctl.transport': 'clock',
     'ctl.scale': 'scale, map',
+    'ctl.morph': 'fader, two moods, scenes, scene, crossfader, snapshot, macro, transition, octatrack',
     'ctl.lfo': 'modulation, wobble',
     'ctl.pulse': 'beat, trigger',
     'picture.file': 'picture, image, jpg, png',
@@ -81,45 +81,9 @@ const WORDS: Readonly<Record<string, string>> = {
 
 const listed = (words: string) => words.split(',').map((word) => word.trim());
 
-/** What people call a kind, beside its name. */
-export const wordsForKind = (kind: string): string[] => (WORDS[kind] ? listed(WORDS[kind]) : []);
-
-/** The kind that plays an instrument by its family, with no file to load. */
-const VOICE = 'audio.voice';
-/** What people call a family, beside its name and the catalogue's instruments. */
-const FAMILY_WORDS: Readonly<Record<string, string>> = {
-    'Electric piano': 'e-piano, rhodes, wurlitzer',
-    Organ: 'hammond',
-    Mallet: 'mallets, vibes',
-    Bell: 'bells',
-    Pluck: 'guitar, plucked',
-    Bass: 'bass guitar, electric bass, synth bass',
-    Strings: 'orchestra, string section',
-    Brass: 'horn, horns',
-    Reed: 'sax, saxophone, woodwinds',
-    Pad: 'pads, choir, ambient',
-};
-
-/** The action that adds an instrument, by its family. */
-export const instrumentActionId = (family: number) => `node.add.instrument.${family}`;
-
-/**
- * One action per instrument the engine plays by itself, named after it: "Add
- * Piano". Found by the name of every instrument the catalogue has that it
- * stands for ("trumpet" is Brass). Its first family, plain synth keys, is what
- * the kind itself adds.
- */
-export function instrumentActions(add: (kind: string, sets: ReadonlyMap<string, number>, ctx?: ActionCtx) => void): Action[] {
-    const played = VOICE_FAMILIES.map((): string[] => []);
-    for (const definition of INSTRUMENT_DEFINITIONS) played[familyOf(definition)]!.push(definition.name.toLowerCase());
-    return VOICE_FAMILIES.map((name, family): Action => ({
-        id: instrumentActionId(family),
-        kind: VOICE,
-        title: `Add ${name}`,
-        group: 'Instruments',
-        aka: [...listed(FAMILY_WORDS[name] ?? name), ...played[family]!],
-        targets: ['global', 'canvasPoint', 'selection'],
-        surfaces: ['palette'],
-        run: (ctx) => add(VOICE, new Map([['family', family]]), ctx),
-    })).slice(1);
+/** What people call a kind, beside its name: an instrument by the one table of them (`recorded.ts`). */
+export function wordsForKind(kind: string): readonly string[] {
+    const recorded = recordedOf(kind);
+    if (recorded) return wordsOf(recorded);
+    return WORDS[kind] ? listed(WORDS[kind]) : [];
 }

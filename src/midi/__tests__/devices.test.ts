@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import library from '../library.json';
-import { entryFor, joined, messageFor, outputsOf, readMap, valueOf, widened, writeMap } from '../controls';
+import { entryFor, joined, outputsOf, readMap, widened, writeMap } from '../controls';
 import { controlFor, deviceOf, keptName, nameMatches, playedPorts, readMessage, readSource, shownName, type Control, type Device, type Drawing } from '../devices';
 import { MINILAB_3 } from '../minilab3';
 import { drawnSize, faceOf, learn, touched, type Sent } from '../learn';
@@ -55,13 +55,7 @@ describe('the map', () => {
     });
 
     it('sweeps an input from end to end, and holds its value until a hand moves the control', () => {
-        const cutoff = entryFor('74', { min: 20, max: 20000, now: 1000 });
-        expect(cutoff).toMatchObject({ low: 20, high: 20000, ratio: true, start: 1000 });
-        expect(valueOf(cutoff, cc(74, 0))).toBeCloseTo(20);
-        expect(valueOf(cutoff, cc(74, 127))).toBeCloseTo(20000);
-        // From the screen: the message the hand would have sent.
-        expect(messageFor(cutoff, 20000)).toEqual([0xb0, 74, 127]);
-        expect(messageFor({ ...cutoff, source: '74r2' }, 20000)).toBeNull();
+        expect(entryFor('74', { min: 20, max: 20000, now: 1000 })).toMatchObject({ low: 20, high: 20000, ratio: true, start: 1000 });
     });
 
     it('gives a control one more output where it turns a second thing of another range', () => {

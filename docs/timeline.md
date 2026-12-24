@@ -96,8 +96,9 @@ begins the song, and a file that is no sound goes to the canvas as its card.
 
 **A MIDI file into the song** (`src/song/midiFile.ts`, `src/song/dropNotes.ts`). It is held and let
 go like a sound. Each part becomes a track of its own, called as the file calls it, with an
-instrument made for it on the canvas: the voice nearest to the sound the file asks for, and the
-drum kit for its drums. A file of one part let go on a track that plays an instrument is played by
+instrument made for it on the canvas: the recorded instrument nearest to the one the file asks
+for (`src/core/recorded.ts`), by the octaves that bring its notes where that has a sound, a synth
+for a lead or a pad, and the drum kit for its drums. A file of one part let go on a track that plays an instrument is played by
 that instrument. The file's tempo and meter are taken by a song that has no clips yet; any other
 song keeps its own. All of it is one step of undo, and the instruments made for it go and come
 back with their tracks, unless a keyboard plays them by then (`instrumentLines`, `takenOutLines`
@@ -140,13 +141,16 @@ another node does not.
 the card it turns, and knobs turned together are one movement. Once the dial has a line, the knob has
 the dial from its first move until 0.6 s after its last, and the line goes on from there within 0.2 s
 (`part_hands` in `core/oj-timeline/src/host.rs`). While the song stands still, or with the timeline
-closed, a knob only plays: it moves no line. There is no pickup: a dial jumps to where its knob stands.
+closed, a knob only plays: it moves no line. A knob that stands elsewhere than its dial takes the dial
+along from where it is, also from where the line has it, so nothing jumps
+([devices.md](devices.md)).
 
 **Automation** in the ring of a lane's head opens the line of its level. A line moves the track's gain
 (in dB, as the head says it) or pan, or a number value input of a node on the canvas: the name of the
 dial is a menu of the inputs of the nodes the track's sound reaches (its instrument and what follows
-it), that nothing but a device's control is wired to; a group's inputs are not offered. Each dial has a line of its own, and
-one of a track's lines is shown at a time.
+it), that nothing but a device's control is wired to; of a recorded instrument or a group, which are made
+of a patch, the dials its card shows. A line of one moves every input inside that the dial leads to,
+however deep. Each dial has a line of its own, and one of a track's lines is shown at a time.
 
 Pull across the paper and the line goes where the hand went; before and after, it is as it was. Up the
 paper is up the dial, and a frequency goes by its ratios there as it does on its dial, so a line
@@ -165,8 +169,8 @@ stopped too (the value at the playhead). `oj render` plays it the same way.
 Who wins: a lane that plays wins over the value set by hand on the canvas (as a DAW's Read
 mode); a lane set Off, or taken away, gives the input back the value it holds on the patch.
 A wire wins over a lane: a lane of a wired input is not heard, the lane's header says "Wired"
-on a tinted pill where its value would be (why is its hover hint; "Group" and "Gone" say so
-of an input of a group and of a node no longer there, "Unusable" of what is no number input),
+on a tinted pill where its value would be (why is its hover hint; "Gone" says so
+of a node no longer there, "Unusable" of what is no number input),
 and `oj check` notes it. An Off lane
 is drawn with a dashed line. Two lanes of one input: the first by id plays.
 A lane of a track's gain or pan moves the track node's `gain`, `level` and `pan`, so the
@@ -224,6 +228,9 @@ the timeline, not in the song. **What is drawn is heard**: the song never plays 
 - **In a loop, each round is heard in the next.** What was played goes into the song just before the
   loop comes round. A key still held ends with the round. One struck a moment before the end is the
   first beat of the next round, played early, and stands on it.
+- **What a looper records is the looper's.** Played while a looper behind the instrument records, it
+  is drawn paler, and Play and a loop's next round leave it out: it is heard from the looper, and
+  would be heard twice. A press or `Enter` still makes it a clip.
 - **Only while the timeline is open.** What nobody sees is not put into the song, so on a stage,
   with the canvas alone, a loop stays as it is under any solo.
 - **A drum that is hit on its card is ink too**, in the lane of the keyboard that plays the kit,
@@ -267,12 +274,58 @@ the lane of the microphone, an `audio.in`.
 **Record** is for a take with a count-in, a punch, loop passes, or sound from a microphone (see
 "Recording"). Its button stands in the transport once a track is armed.
 
+## Room in the song
+
+Hold a hand still on the ruler for a third of a second and the song is cut there, through every
+track (`Seam.tsx`). Pull to the right and it opens; pull to the left and what lies in front of the
+cut folds away under what comes behind it. It goes by the grid, `Ctrl` lets it go free, `Escape`
+puts it back. Let go without a pull, it was a press on the ruler.
+
+`Ctrl+E` makes room as long as what is chosen, in front of it; with nothing chosen it is a bar at
+the playhead. `Ctrl+Shift+Backspace` takes out what is chosen, a stretch of time or as far as the
+chosen clips go. Neither asks anything.
+
+All of it is one verb each way, `insertTime` and `removeTime` (`src/song/shiftTime.ts`), which the
+assistant uses too:
+
+- A clip that is cut goes on behind the room where it was.
+- The line of a dial or a level holds its value across the room. Over a fold it steps from the
+  value of the one side to that of the other.
+- Marks, sections and the loop go along when all that sounds in the song does; locked ones stay.
+  The loop grows with room inside it. A mark in what is taken out goes with it, and a section that
+  began there begins at the fold.
+- What plays goes on in its place of the music (`goneTo`, the transport's `along`), and so does a
+  playhead that stands. Undo leaves the song exactly as it was.
+
+## A loop played like a show
+
+`src/song/show.ts`, `src/song/unroll.ts`, `src/components/Arrangement/LoopRoll.tsx`.
+
+While a loop goes round, its rounds are remembered as they were heard: which tracks and clips were
+silent and from when on, what was played into it, where hands had its levels and dials. Nobody arms
+anything. Once something was done in it, a small roll hangs at the loop's end, thicker with each
+round. **Pull it to the right and the last rounds come off into the song**, one after another; a
+press lets off all of them. What lies behind the loop makes room, and the loop is as long as all of
+it.
+
+- **A gap is a track that was silent**, and a mute a hand meant for a beat is on the beat (120 ms).
+  What came the same round after round stays one clip that repeats, a dial or a level that was
+  turned has a line of automation, and the last round ends as the loop is now.
+- **It is heard as if nothing happened.** The song, the loop and the playhead change as one: what
+  plays goes on in the last round, with every note that is on (`transport along`, see
+  [the requests](../core/docs/service.md)). Undo puts it back into the loop at the same place of the
+  music. So does `goesAlong` in `show.ts`, for an undo and a redo later on.
+- **Listening is no show.** Rounds count from the first thing done on, with the one before it, and
+  up to four more after the last. Another loop is another show. A show is not saved, only what was
+  pulled out of it is; what is wired on the canvas meanwhile is the same in every round.
+
 ## The surface, top to bottom
 
 - **The transport** floats in the middle above the dock's edge ([shell.md](shell.md)). Nothing of
   it is on the timeline.
 - **The ruler.** Press to put the playhead there, drag along to scrub, drag up or down to zoom
-  round the pointer, double-click for the whole song and again for where you were. The strip on
+  round the pointer, double-click for the whole song and again for where you were. Hold still
+  and the song opens there ([Room in the song](#room-in-the-song)). The strip on
   its top edge is the loop: drag across it to loop a stretch, press the loop to turn it off or
   on, drag its ends. `L` loops what is chosen, or the whole song, and again turns it off and on, and so does the loop beside Play, which is there once a song has a clip. Sections have a row above the bars once the song has one.
 - **The corner** left of the ruler has the export once there are clips. What the
@@ -568,8 +621,8 @@ loop's strip or a section is its own.
 Arrangement shortcuts include E/Q level navigation, Shift+Space, Shift+Z, Ctrl+0, +/-,
 Alt+G, Home/End, Ctrl+Left/Right marker traversal, Alt+Left/Right bar nudge, Up/Down clip
 track moves, Ctrl+Alt+arrows spatial selection (Shift extends), V/B/X/K tools,
-bracket-key grid changes, L/I/O/P/M/F/0, bare `=`/`-` zoom, Ctrl+M, Ctrl+E,
-Ctrl+Shift+Backspace, and Ctrl+A. The zoom keys are **bare `=` and `-`**, not `+`/`-`:
+bracket-key grid changes, L/I/O/P/M/F/0, bare `=`/`-` zoom, Ctrl+M, Ctrl+E for room and
+Ctrl+Shift+Backspace to take time out, and Ctrl+A. The zoom keys are **bare `=` and `-`**, not `+`/`-`:
 `matchesKeyCombo` is strict on all three modifier groups, so `Shift+=` (which is how a
 player types `+`) does not match `=` and does nothing.
 `I` and `O` clamp the loop they set: the range is always at least one grid unit long and never

@@ -940,7 +940,7 @@ fn candidates(
 
 /// How plugins are read. A part of every stamp: count it up when a probe
 /// finds more or other things in the same file, and all are read once more.
-const PROBE: u64 = 1;
+const PROBE: u64 = 2;
 
 /// What a file is now, to see without loading it that it has not changed.
 /// A bundle (a VST3, an AU, a CLAP on macOS) is a folder whose own time
@@ -1651,6 +1651,13 @@ impl Process {
                 return Err(e);
             }
         };
+        // The app, when it started this engine: the window its plugins'
+        // windows stay over is found by it.
+        #[cfg(unix)]
+        run.env(
+            "OJ_APP_PID",
+            std::os::unix::process::parent_id().to_string(),
+        );
         let spawned = run
             .arg("serve")
             .stdin(Stdio::piped())
@@ -1712,7 +1719,7 @@ impl Process {
                         bytes.pop();
                         Answer::Bytes(bytes)
                     }
-                    Some("param" | "gesture" | "editor" | "value" | "changed") => {
+                    Some("param" | "gesture" | "editor" | "value" | "changed" | "place") => {
                         if tell.send(fields).is_err() {
                             return;
                         }
@@ -1929,6 +1936,9 @@ pub enum Edited {
     /// The plugin said its state changed, beyond its parameters: a preset, a
     /// sample.
     State,
+    /// It said so soon after it was given a state ([`GIVEN`]): a person may
+    /// have picked another, or it speaks late of the one it was given.
+    Perhaps,
     /// The patch took a value back that the state it names has.
     Owed,
 }
@@ -1948,10 +1958,15 @@ pub enum Param {
 /// wired parameter, which the editor cannot change, goes back to its wire.
 const HELD: Duration = Duration::from_secs(1);
 
-/// How long after a plugin was given a state what it says of its state is
-/// taken to be about that one: some load it on a thread of their own and say
-/// so late. Two engines that play one patch would else each keep what the
-/// other's state made of theirs, back and forth.
+/// How long after a plugin took a state what it says of its state is about
+/// that one. Nobody is this quick to pick another.
+const TOLD: Duration = Duration::from_millis(400);
+
+/// How long after a plugin took a state what it says of its state may still
+/// be about that one: some load it on a thread of their own and say so late.
+/// It may as well be a person who picked the next preset, so it is kept, but
+/// not without end ([`Edited::Perhaps`]): two engines that play one patch
+/// would else each keep what the other's state made of theirs, back and forth.
 const GIVEN: Duration = Duration::from_secs(2);
 
 /// How long a host that no node plays in is given to let its plugins go.
@@ -2484,9 +2499,12 @@ impl Hosts {
         let (file, instance) = self.running(node)?;
         let said = match open {
             true => {
-                let title = format!("{node} - {}", self.nodes[node].plugin.title());
+                let n = &self.nodes[node];
+                let title = format!("{node} - {}", n.plugin.title());
+                let at = crate::windows::place(&crate::windows::file(), &n.kind, node)
+                    .unwrap_or_default();
                 format!(
-                    "editor-open\t{instance}\t{}\n",
+                    "editor-open\t{instance}\t{}\t{at}\n",
                     title.replace(['\t', '\n'], " ")
                 )
             }
@@ -2614,8 +2632,23 @@ impl Hosts {
                         n.editor = false;
                         Edited::Closed
                     }
-                    ["changed", _] => match n.given {
-                        Some(given) if given.elapsed() < GIVEN => continue,
+                    // Written beside the engine's thread, which waits for no
+                    // disk while it plays.
+                    ["place", _, at] => {
+                        let (kind, node, at) = (n.kind.clone(), node.clone(), at.to_string());
+                        std::thread::spawn(move || {
+                            if let Err(e) =
+                                crate::windows::keep(&crate::windows::file(), &kind, &node, &at)
+                            {
+                                eprintln!("the place of a plugin's window was not kept: {e}");
+                            }
+                        });
+                        continue;
+                    }
+                    ["changed", _] => match n.given.map(|given| given.elapsed()) {
+                        // It is still taking it, or has just taken it.
+                        Some(ago) if n.since.is_some() || ago < TOLD => continue,
+                        Some(ago) if ago < GIVEN => Edited::Perhaps,
                         _ => Edited::State,
                     },
                     // What the plugin has now, which is news only where the

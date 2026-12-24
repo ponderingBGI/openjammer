@@ -49,6 +49,8 @@ function struck(time: number, beats: readonly number[], bar: number, rings: numb
 /** How the numbers of a drawing go while it is alive. */
 const MOVES: Readonly<Record<string, (rest: Values, time: number, alive: number) => Values>> = {
     'audio.filter': ({ cutoff }, time, alive) => ({ cutoff: cutoff! * 2 ** (alive * 2.2 * Math.sin(TURN * 0.45 * time)) }),
+    'audio.eq': (_, time, alive) => ({ low: alive * 12 * Math.sin(TURN * 0.35 * time), mid: alive * -9 * Math.sin(TURN * 0.5 * time), high: alive * 11 * Math.sin(TURN * 0.6 * time) }),
+    'audio.pitch': ({ shift }, time, alive) => ({ shift: shift! * (1 - alive * 1.6 * sway(time, 0.45)) }),
     'audio.distortion': ({ drive }, time, alive) => ({ drive: clamp(drive! + alive * sway(time, 0.6) * 0.8, 0, 1) }),
     'audio.delay': (rest, time, alive) => ({ time: rest.time! * (1 + alive * 0.9 * sway(time, 0.45)) }),
     'audio.reverb': ({ size }, time, alive) => ({ size: clamp(size! + alive * 0.5 * (sway(time, 0.45) * 2 - 1) * (1 - size!), 0, 1) }),
@@ -163,6 +165,17 @@ const sequencer: Toy = {
     },
 };
 
+/** The dials a fader turns, each from where it is on the left to where it is on the right. */
+const MOODS = [[0.2, 0.86], [0.72, 0.3], [0.45, 0.62]] as const;
+const morph: Toy = {
+    width: WIDTH,
+    height: HEIGHT,
+    shapes: (time, alive) => {
+        const x = WIDTH * (0.5 + 0.42 * alive * Math.sin(TURN * 0.35 * time));
+        return [...MOODS.map(([a, b]): Shape => ({ make: 'turned', d: `M0 ${HEIGHT * (1 - a)}L${WIDTH} ${HEIGHT * (1 - b)}` })), { make: 'handle', d: box(x - 8, 0, 16, HEIGHT, 8) }];
+    },
+};
+
 const speaker: Toy = {
     width: HEIGHT,
     height: HEIGHT,
@@ -186,7 +199,7 @@ function card(kind: Kind | undefined): Toy {
     return { width: WIDTH, height: HEIGHT, shapes: () => shapes };
 }
 
-const TOYS: Readonly<Record<string, Toy>> = { 'keys.in': keys, 'audio.drums': drums, 'audio.sampler': pads, 'audio.in': string, 'audio.looper': looper, 'note.steps': sequencer, 'audio.out': speaker };
+const TOYS: Readonly<Record<string, Toy>> = { 'keys.in': keys, 'audio.drums': drums, 'instrument.drums': drums, 'audio.sampler': pads, 'audio.in': string, 'audio.looper': looper, 'note.steps': sequencer, 'ctl.morph': morph, 'audio.out': speaker };
 
 /** The picture of a kind; of something that is none, an empty card. */
 export const toyOf = (kind: Kind | undefined): Toy => (kind && (TOYS[kind.id] ?? drawn(kind))) || card(kind);

@@ -308,6 +308,12 @@ fn an_edit_while_playing_leaves_no_gap_in_the_sound() {
     let (channels, heard) = wav(&capture);
     assert_eq!(channels, 2);
     assert!(heard.as_chunks::<2>().0.iter().all(|[l, r]| l == r));
+    // Nor is any of them a click: the sines go 0.04 from one sample to the
+    // next at most, and a wire taken away cut them off by up to 0.5.
+    let left: Vec<f32> = heard.iter().step_by(2).copied().collect();
+    let steps = left.windows(2).map(|w| (w[1] - w[0]).abs());
+    let furthest = steps.fold(0.0, f32::max);
+    assert!(furthest < 0.08, "a step of {furthest} while editing");
     // The last tenth of a second is the edited patch: 220 and 330 Hz, and
     // none of the 440 Hz it started with.
     let late: Vec<f32> = heard[heard.len() - 9600..]
@@ -1201,6 +1207,41 @@ fn a_served_recorder_keeps_each_take_beside_the_patch_and_says_its_name() {
     // found by all of it.
     let found = input.windows(take.len()).any(|piece| piece == &take[..]);
     assert!(found, "the take is a piece of the input, sample for sample");
+}
+
+#[test]
+fn a_served_looper_gives_a_layer_as_a_file_and_takes_it_back() {
+    let _quiet = quiet::beside();
+    let scratch = Scratch::new("take-serve");
+    let patch = scratch.write(
+        "p.oj",
+        "node tone audio.sine freq=220\nnode loop audio.looper length=1.5 dry=0\nnode out audio.out\n\
+         wire tone.audio -> loop.audio\nwire loop.audio -> out.audio\n",
+    );
+    let serving = Serving::start(&patch, &["--device", "null"]);
+    let (ok, said) = oj(&["tell", &patch, "take loop 1"]);
+    assert!(!ok && said.contains("holds no sound 1"), "{said}");
+    let (ok, said) = oj(&["tell", &patch, "fire loop.record", "--listen", "2"]);
+    assert!(ok, "{said}");
+    let (ok, said) = oj(&["tell", &patch, "take loop 1", "--listen", "1.5"]);
+    assert!(ok, "{said}");
+    let took = said.lines().find(|l| l.starts_with("taken loop 1 blob:"));
+    let words: Vec<&str> = took.expect(&said).split_whitespace().collect();
+    assert_eq!(words[4], "1.500000");
+    assert!(words[3].ends_with(":loop-1.wav"), "{said}");
+    let hash = &words[3]["blob:".len().."blob:".len() + 64];
+    let bytes = std::fs::read(Path::new(&format!("{patch}.blobs")).join(hash)).unwrap();
+    let take = oj::wav::parse(&bytes).unwrap().samples;
+    assert_eq!(take.len(), 72_000);
+    assert!((tone(&take, 220.0) - 1.0).abs() < 0.2 || take.iter().any(|s| s.abs() > 0.1));
+    // Set as the layer it is, it stays; in a new engine it is there again.
+    let (ok, said) = oj(&["tell", &patch, &format!("set loop.layer1 {}", words[3])]);
+    assert!(ok, "{said}");
+    serving.stop(&patch);
+    let serving = Serving::start(&patch, &["--device", "null"]);
+    let (ok, said) = oj(&["tell", &patch, "watch loop.kept", "--listen", "1"]);
+    assert!(ok && said.contains("value loop.kept 1"), "{said}");
+    serving.stop(&patch);
 }
 
 /// The `field=value` words of the line of `said` that starts with `head`.
@@ -2154,14 +2195,8 @@ fn a_node_routed_to_a_device_of_its_own_leaves_the_main_output_as_it_was() {
         "1",
         &[("OJ_ROUTES", &routes)],
     );
-    // A device is named as the engine listed it, after it listed it.
-    let (ok, said) = oj(&["tell", &patch, "audio route click null-44100"]);
-    assert!(
-        !ok && said.contains("is not an output the engine listed"),
-        "{said}"
-    );
-    let (ok, said) = oj(&["tell", &patch, "devices"]);
-    assert!(ok && said.contains("output \"null-44100\" "), "{said}");
+    // A device is named as the engine lists it, and nothing else is played
+    // on. Nobody has asked for the devices yet: the engine lists them itself.
     for wrong in ["/dev/snd/pcmC0D0p", "null-441", "hw:0,0", "../routes"] {
         let (ok, said) = oj(&["tell", &patch, &format!("audio route click {wrong}")]);
         assert!(

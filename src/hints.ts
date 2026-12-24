@@ -45,6 +45,7 @@ export const HINTS = {
     arrangementSections: { hint: 'Sections', explain: 'Double-click to rename. Alt+double-click to add a marker.' },
     laneNoTarget: { hint: 'Nothing to move', explain: 'This lane names a control the patch does not have. Pick one.' },
     clipRoll: { hint: 'Pull to repeat', explain: 'Pull the roll out and the clip comes again and again. A press lets one more off.' },
+    loopRoll: { hint: 'Unroll what you played', explain: 'The rounds this loop has played, with what you muted, played and turned. Pull them out into the song.' },
     leaveClip: { hint: 'Out of the clip', keys: 'Esc' },
     clipCropped: { hint: 'Cropped' },
 
@@ -58,6 +59,7 @@ export const HINTS = {
     cardUnplug: { hint: 'Unplug', explain: 'Pulls all of its cables out.' },
     cardGroup: { hint: 'Group', explain: 'Puts them into one node that you can go inside.' },
     cardUngroup: { hint: 'Ungroup' },
+    morphEnd: { hint: 'Set this end', explain: 'Press it, then turn any dial: the fader takes the dial here. Press it again when done.' },
     cardLearn: { hint: 'Learn a control', explain: 'Then move a control in the plugin’s window: it comes onto the node.' },
     cardRestart: { hint: 'Start it again' },
     clipMute: { hint: 'Mute' },
@@ -125,7 +127,7 @@ export const HINTS = {
     loopStop: { hint: 'Stop the loop' },
     loopLength: { hint: 'How long a loop is', explain: 'Drag, scroll or type the seconds. Past 60 a loop is as long as what you play first.' },
     loopLengthSet: { hint: 'How long the loop is', explain: 'Every layer is as long as the first one. Clear the loop to choose another length.' },
-    loopMute: { hint: 'Press to silence' },
+    loopMute: { hint: 'Press to silence', explain: 'Drag it onto the canvas, a sampler or a track to play it there. The library has it too.' },
     loopUnmute: { hint: 'Press to hear' },
     loopDrop: { hint: 'Take this layer away' },
     loopClear: { hint: 'Clear' },
@@ -308,7 +310,10 @@ export const HINTS = {
     pageNotSaved: { hint: 'Not saved', explain: 'This browser keeps no files for the page, so edits last until it closes.' },
     pageNoEngine: { hint: 'No engine', explain: 'The engine in this page did not start.' },
     pageReload: { hint: 'Reload', explain: 'This page and its engine are of different builds. A reload brings both of one build.' },
+    pageUpdate: { hint: 'Update', explain: 'A new version is ready. The page reloads, so take it at a break.' },
     pageOldSong: { hint: 'Bring in the old song', explain: 'As a new project. The old one is left as it is.' },
+    pageSoundLoading: { hint: 'Loading', explain: 'Its sound is on its way. Once here it stays, with no network too.' },
+    pageSoundFailed: { hint: 'Not loaded', explain: 'Its sound could not be fetched. The page tries again by itself.' },
     pageOutput: { hint: 'This browser', explain: 'A page plays on the system’s sound output: choose it in the system’s sound settings.' },
 
     // ── Dialogs ─────────────────────────────────────────────────────────────

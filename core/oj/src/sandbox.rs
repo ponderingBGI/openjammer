@@ -1716,7 +1716,7 @@ impl Runner for Sandbox {
             self.run(step, io);
             return false;
         }
-        self.aims.set(step.node, &self.timeline, io);
+        (self.aims).set(step.node, &self.timeline, &mut self.notes, io);
         let node = &self.node_ids[step.node as usize];
         self.plugins.post(node, step, io)
     }
@@ -1729,7 +1729,7 @@ impl Runner for Sandbox {
     fn run(&mut self, step: &Step, io: &mut Io<'_>) {
         // The inputs the song's lanes move hold the lanes' values for this
         // block, or their own constants where a lane does not play.
-        self.aims.set(step.node, &self.timeline, io);
+        (self.aims).set(step.node, &self.timeline, &mut self.notes, io);
         let plan = self.plan[step.node as usize];
         let k = match plan.target {
             Target::Wasm(k) => k,
@@ -1863,6 +1863,19 @@ impl Runner for Sandbox {
 pub type Running = (f32, Option<String>);
 
 impl Sandbox {
+    /// The song moves along under the transport `node`, and what plays goes
+    /// on where `command` has it: said before that song is given. Not
+    /// called while a block runs.
+    pub fn along(&mut self, node: &str, command: crate::transport::Command) -> Result<(), String> {
+        let found = self.transports.get(node);
+        if let Some(beats) = found.and_then(|transport| transport.along(command)) {
+            self.transports
+                .ask(node, crate::transport::Command::Along(beats))?;
+            self.timeline.along(node, beats);
+        }
+        Ok(())
+    }
+
     /// Play another song from the next block on, its lanes moving the
     /// inputs they name. Not called while a block runs.
     pub fn set_song(&mut self, song: crate::timeline::Song) {
@@ -1875,9 +1888,28 @@ impl Sandbox {
         self.timeline.song()
     }
 
+    /// Where a sound a node holds lies, such as a layer of a looper,
+    /// counted from 0.
+    pub fn sound(&mut self, node: &str, number: usize) -> Option<crate::wasm::Held> {
+        self.wasm.sound(node, number)
+    }
+
+    /// Read on in it (see [`crate::wasm::Wasm::read_sound`]).
+    pub fn read_sound(
+        &mut self,
+        of: (&str, usize),
+        held: &crate::wasm::Held,
+        most: usize,
+        samples: &mut Vec<f32>,
+    ) -> bool {
+        self.wasm.read_sound(of, held, most, samples)
+    }
+
     /// Run one node of a loaded kind, and silence it when it fails.
     fn run_wasm(&mut self, k: usize, plan: Plan, step: &Step, io: &mut Io<'_>) {
-        if let Err(reason) = self.wasm.run((k, plan.state), self.fresh, step, io) {
+        // A job is a function of its inputs: it waits for all of them.
+        let hurry = self.live && !self.fresh;
+        if let Err(reason) = (self.wasm).run((k, plan.state), (self.fresh, hurry), step, io) {
             self.fault(step, io, &reason);
         }
     }

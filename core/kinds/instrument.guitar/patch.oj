@@ -1,0 +1,5 @@
+# An electric guitar, clean, in a room.
+node player audio.multisample sound=blob:e376e7a208abe31cfee62e67bc942bf24a610640b0617d610e741f9991db6518:guitar
+node space  audio.reverb size=0.45 damping=0.55
+
+wire player.audio -> space.audio

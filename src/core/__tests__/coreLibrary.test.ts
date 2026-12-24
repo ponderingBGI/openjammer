@@ -54,11 +54,13 @@ describe('the core library in the library store', () => {
         expect(items()[itemIdOf(C)]!.fileName).toBe('pad.wav');
     });
 
-    it('names a take as its recorder does, though nothing in the patch names it', () => {
-        let hear: (node: string, constant: string, seconds: number) => void = () => {};
-        const session = { on: (_event: string, listener: typeof hear) => ((hear = listener), () => {}) } as unknown as CoreSession;
+    it('names a take as its recorder does, and a layer as its looper does, though nothing in the patch names it', () => {
+        const hear: Record<string, (...said: unknown[]) => void> = {};
+        const session = { on: (event: string, listener: (...said: unknown[]) => void) => ((hear[event] = listener), () => {}) } as unknown as CoreSession;
         attachTakeNames(session);
-        hear('band/rec', `blob:${C}:rec.wav`, 2);
+        hear.recorded!('band/rec', `blob:${C}:rec.wav`, 2);
+        hear.taken!('loop', 2, `blob:${B}:loop-2.wav`, 2);
+        expect(useLibraryStore.getState().items[itemIdOf(B)]!.fileName).toBe('loop-2.wav');
         syncCoreLibrary([list[2]!]);
         expect(useLibraryStore.getState().items[itemIdOf(C)]).toMatchObject({ fileName: 'rec.wav', fileSize: 50, status: 'available' });
     });

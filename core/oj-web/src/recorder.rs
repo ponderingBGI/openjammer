@@ -421,15 +421,17 @@ mod tests {
     }
 
     #[test]
-    fn with_no_end_set_a_take_goes_on_in_the_next_without_losing_a_frame() {
+    fn with_no_end_set_a_take_records_until_stop_and_a_full_one_goes_on_in_the_next() {
         let mut bench = Bench::new(0.0, "mono");
-        let most = longest(0.0, RATE, 1);
-        assert_eq!(most, (MOST_SECONDS * RATE) as usize);
-        (bench.starts, bench.stops) = (vec![5], vec![5 + most + 1000]);
-        bench.run_to(5 + most + 1000 + BLOCK);
-        let takes: Vec<_> = bench.sounds.iter().map(|sound| &sound.2).collect();
-        let whole = 5 + most;
-        assert!(takes == [&heard(5..whole, 1), &heard(whole..whole + 1000, 1)]);
+        let most = longest(0.0, 8000.0, 1);
+        assert_eq!(most, 600 * 8000);
+        (bench.starts, bench.stops) = (vec![0], vec![most + 100]);
+        bench.run_to(most + BLOCK * 2);
+        let ends: Vec<_> = (bench.sounds.iter())
+            .map(|sound| (sound.2.len(), sound.3.as_str()))
+            .collect();
+        assert_eq!(ends, [(most, "end"), (100, "end")]);
+        assert_eq!(bench.sounds[1].2, heard(most..most + 100, 1));
     }
 
     #[test]

@@ -141,11 +141,13 @@ pub struct Places {
     /// [`PLUGHOST_SIDECAR`] and [`VIDEO_SIDECAR`].
     pub exe_dir: Option<PathBuf>,
     /// The app's resource folder. An installed app carries the shipped kinds
-    /// there, in `core/kinds`, and their modules built ahead of time in
-    /// `core/prebuilt`.
+    /// there, in `core/kinds`, their modules built ahead of time in
+    /// `core/prebuilt`, and the sounds of its instruments in `core/sounds`.
     pub resources: Option<PathBuf>,
     /// `OJ_PREBUILT` as the person set it: kept as it is.
     pub env_prebuilt: Option<PathBuf>,
+    /// `OJ_SOUNDS` as the person set it: kept as it is.
+    pub env_sounds: Option<PathBuf>,
     /// The repository's `core/` folder, in a development build only: `oj` is
     /// then found in `core/target/{release,debug}`.
     pub dev_core: Option<PathBuf>,
@@ -167,6 +169,10 @@ pub struct CoreFiles {
     /// `OJ_PREBUILT`, so an installed app needs no compiler. `None` leaves
     /// `oj` to its own default (`prebuilt` beside the shipped kinds).
     pub prebuilt: Option<PathBuf>,
+    /// The sounds of the shipped instruments, handed over as `OJ_SOUNDS`.
+    /// `None` leaves `oj` to its own default (`sounds` beside the shipped
+    /// kinds).
+    pub sounds: Option<PathBuf>,
 }
 
 /// The name an installed app gives the `oj` program it carries. It is not
@@ -258,14 +264,19 @@ pub fn find_core(places: &Places) -> Result<CoreFiles, String> {
             .find(|home| home.join("kinds").is_dir())
     });
     // The installed kinds are copied to where `oj` can write (see
-    // [`mirror_shipped`]); their prebuilt modules are read where they are
-    // installed. Without an installed folder, or with an `OJ_HOME` the person
-    // named, `oj` looks beside the kinds it runs.
+    // [`mirror_shipped`]); their prebuilt modules and their sounds are read
+    // where they are installed. Without an installed folder, or with an
+    // `OJ_HOME` the person named, `oj` looks beside the kinds it runs.
+    let installed = installed.filter(|_| !named_home);
     let prebuilt = places.env_prebuilt.as_ref().map(absolute).or_else(|| {
-        installed
-            .filter(|_| !named_home)
+        (installed.as_ref())
             .map(|home| home.join("prebuilt"))
             .filter(|dir| dir.join("index").is_file())
+    });
+    let sounds = places.env_sounds.as_ref().map(absolute).or_else(|| {
+        (installed.as_ref())
+            .map(|home| home.join("sounds"))
+            .filter(|dir| dir.is_dir())
     });
     Ok(CoreFiles {
         oj,
@@ -273,6 +284,7 @@ pub fn find_core(places: &Places) -> Result<CoreFiles, String> {
         video,
         oj_home,
         prebuilt,
+        sounds,
     })
 }
 
@@ -496,6 +508,7 @@ mod tests {
         touch(&exe_dir.join(program(VIDEO_SIDECAR)));
         touch(&resources.join("core/kinds/audio.sine/kind.oj"));
         touch(&resources.join("core/prebuilt/index"));
+        std::fs::create_dir_all(resources.join("core/sounds")).unwrap();
         // A development build beside it is not used when the app is installed.
         let dev = dir.join("repo/core");
         touch(&dev.join("target/debug").join(program("oj")));
@@ -514,24 +527,27 @@ mod tests {
         assert_eq!(found.video, Some(exe_dir.join(program(VIDEO_SIDECAR))));
         assert_eq!(found.oj_home, Some(resources.join("core")));
         assert_eq!(found.prebuilt, Some(resources.join("core/prebuilt")));
-        // With an OJ_HOME the person named, the installed modules are not
-        // handed over: `oj` looks beside the kinds it was told to run.
+        assert_eq!(found.sounds, Some(resources.join("core/sounds")));
+        // With an OJ_HOME the person named, the installed modules and sounds
+        // are not handed over: `oj` looks beside the kinds it was told to run.
         let named = find_core(&Places {
             env_oj_home: Some(dir.join("home")),
             ..places.clone()
         })
         .unwrap();
-        assert_eq!(named.prebuilt, None);
+        assert_eq!((named.prebuilt, named.sounds), (None, None));
         // A folder with no index is not handed over; OJ_PREBUILT as the
         // person set it wins.
         std::fs::remove_file(resources.join("core/prebuilt/index")).unwrap();
         assert_eq!(find_core(&places).unwrap().prebuilt, None);
         let mine = find_core(&Places {
             env_prebuilt: Some(dir.join("mine")),
+            env_sounds: Some(dir.join("sounds of mine")),
             ..places.clone()
         })
         .unwrap();
         assert_eq!(mine.prebuilt, Some(dir.join("mine")));
+        assert_eq!(mine.sounds, Some(dir.join("sounds of mine")));
         // A program named `oj` beside the app is not the core: an installed
         // app names its sidecar so that it stays off the shell's path.
         let other = dir.join("other");

@@ -653,6 +653,9 @@ enum Said {
     /// and the hash of the bytes the output held when it was asked, or why
     /// not.
     Hashed(u64, u64, Result<[u8; 32], Vec<String>>),
+    /// What came of a sound a client asked to keep: its node, its number,
+    /// and its hash and how many seconds it lasts.
+    Taken(String, usize, Result<([u8; 32], f64), String>),
     /// What a render on a thread of its own did: which render, and what.
     Render(u64, Box<RenderNews>),
 }
@@ -687,6 +690,20 @@ struct RenderDone {
     /// node that failed, an `audio.in` that heard silence.
     notes: Vec<String>,
 }
+
+/// A sound a node holds that a client asked to keep (`take`), while it is
+/// read out of the node's state, a piece at a time.
+struct Taking {
+    node: String,
+    /// Which of the node's sounds, counted from 1.
+    number: usize,
+    held: crate::wasm::Held,
+    samples: Vec<f32>,
+}
+
+/// How many samples of one are read at once: the sound's thread waits for
+/// no more than this.
+const TAKES: usize = 1 << 16;
 
 /// The render under way.
 struct Rendering {
@@ -806,6 +823,17 @@ impl Drop for Waiting {
 }
 
 impl Waiting {
+    /// A wait for `what` that begins now.
+    fn now(what: Wait) -> Waiting {
+        Waiting {
+            what,
+            wanted: None,
+            since: Instant::now(),
+            answer: None,
+            held: Vec::new(),
+        }
+    }
+
     fn unwanted(&self) {
         if let Some(wanted) = &self.wanted {
             wanted.store(false, Ordering::SeqCst);
@@ -818,6 +846,9 @@ impl Waiting {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Wait {
     Devices(u64),
+    /// `audio route <node> <name>` for a name that is not listed yet,
+    /// answered once the outputs were listed (see [`Service::route`]).
+    Route(u64),
     Fetch(u64),
     /// A press (`make <node>`), answered once the node ran with the inputs
     /// it was pressed for.
@@ -832,6 +863,15 @@ enum Wait {
     /// `editor-open <node>` (true) or `editor-close <node>`, answered once
     /// the plugin that runs as this instance has done it, or could not.
     Editor(u32, bool),
+}
+
+/// An `audio route` that waits for the outputs to be listed: for whom, which
+/// wait it is, and what is asked.
+struct RouteAsked {
+    client: u64,
+    id: u64,
+    node: String,
+    device: String,
 }
 
 /// A `fetch` the fetching thread answers: for whom, which, and the bytes.
@@ -1117,6 +1157,8 @@ struct Service {
     owed: bool,
     /// The song changed meanwhile, and is this now.
     owed_song: Option<crate::timeline::Song>,
+    /// The transports that edit moves along with the song.
+    owed_along: Vec<(String, crate::transport::Command)>,
     /// Where a thread that worked for a client off the engine's thread
     /// hands its answer back.
     back: Sender<Said>,
@@ -1170,6 +1212,10 @@ struct Service {
     workflows_asked: u64,
     /// The outputs the last `devices` listing named: a route names one.
     listed_outputs: Vec<String>,
+    /// The routes that wait for the outputs to be listed.
+    routes_asked: Vec<RouteAsked>,
+    /// How many routes have waited so far, which tells their waits apart.
+    routes_waited: u64,
     /// Where changes of the routes go to be written down (see
     /// [`routes_writer`]), once one was made.
     routes_writes: Option<RoutesWriter>,
@@ -1213,6 +1259,8 @@ struct Service {
     song_unreadable: Option<Instant>,
     /// The render under way, if any: one at a time.
     rendering: Option<Rendering>,
+    /// The sounds being kept, in the order they were asked for.
+    taking: std::collections::VecDeque<Taking>,
     /// Renders asked for so far, which numbers them.
     renders: u64,
     /// The renders this engine kept beside the patch, which `fetch` gives
@@ -1711,6 +1759,7 @@ pub fn serve(
         held_since: Instant::now(),
         owed: false,
         owed_song: None,
+        owed_along: Vec::new(),
         unsaid: Vec::new(),
         back,
         gave_way,
@@ -1736,6 +1785,8 @@ pub fn serve(
         addon_asked: 0,
         workflows_asked: 0,
         listed_outputs: Vec::new(),
+        routes_asked: Vec::new(),
+        routes_waited: 0,
         routes_writes: None,
         fetch_queue: FetchQueue::default(),
         fetcher: None,
@@ -1753,6 +1804,7 @@ pub fn serve(
         song_seen: None,
         song_unreadable: None,
         rendering: None,
+        taking: Default::default(),
         renders: 0,
         rendered: Default::default(),
         _serving: serving,
@@ -2656,6 +2708,10 @@ impl Service {
                     self.unkept.changed(&edit.node, now);
                     continue;
                 }
+                Edited::Perhaps => {
+                    self.unkept.perhaps(&edit.node, now);
+                    continue;
+                }
                 Edited::Opened => {
                     if let Some(instance) = self.stage.player.sandbox.plugins.instance(&edit.node) {
                         self.unkept.opened(&edit.node, instance);
@@ -2903,13 +2959,9 @@ impl Service {
     fn ask_editor(&mut self, client: u64, node: &str, open: bool) -> Result<(), String> {
         let instance = self.stage.player.sandbox.plugins.ask_editor(node, open)?;
         if let Some(found) = self.clients.get_mut(&client) {
-            found.waiting.push_back(Waiting {
-                what: Wait::Editor(instance, open),
-                wanted: None,
-                since: Instant::now(),
-                answer: None,
-                held: Vec::new(),
-            });
+            found
+                .waiting
+                .push_back(Waiting::now(Wait::Editor(instance, open)));
         }
         Ok(())
     }
@@ -3578,6 +3630,89 @@ impl Service {
         Ok(vec![format!("rendering {id} {asked}")])
     }
 
+    /// `take <node> <number>`: keep a sound the node holds, such as a layer
+    /// of a looper, as stored bytes beside the patch. It is read a piece at
+    /// a time between blocks and written on a thread of its own; then every
+    /// client hears `taken <node> <number> blob:... <seconds>`.
+    fn take(&mut self, node: &str, number: &str) -> Result<Vec<String>, Vec<String>> {
+        let number = number.parse::<usize>().ok().filter(|n| *n > 0);
+        let number = number
+            .ok_or_else(|| vec!["expected: take <node> <number>, counted from 1".to_string()])?;
+        let same = |t: &Taking| t.node == node && t.number == number;
+        let held = (self.stage.player.sandbox).sound(node, number - 1);
+        let held = held.ok_or_else(|| vec![format!("node '{node}' holds no sound {number}")])?;
+        if self.taking.iter().any(|t| same(t) && t.held == held) {
+            return Ok(Vec::new());
+        }
+        self.taking.retain(|t| !same(t));
+        self.stage.leave();
+        self.taking.push_back(Taking {
+            node: node.to_string(),
+            number,
+            held,
+            samples: Vec::with_capacity(held.frames * held.channels),
+        });
+        Ok(Vec::new())
+    }
+
+    /// Read on in the sound being kept, and have it written once it is all
+    /// here.
+    fn take_on(&mut self) {
+        let Some(taking) = self.taking.front_mut() else {
+            return;
+        };
+        let of = (taking.node.as_str(), taking.number - 1);
+        let same =
+            (self.stage.player.sandbox).read_sound(of, &taking.held, TAKES, &mut taking.samples);
+        self.stage.leave();
+        if same && taking.samples.len() < taking.held.frames * taking.held.channels {
+            return;
+        }
+        let Some(taking) = self.taking.pop_front() else {
+            return;
+        };
+        let Taking {
+            node,
+            number,
+            held,
+            samples,
+        } = taking;
+        if !same {
+            // Recorded over or taken away meanwhile.
+            return self.taken(&node, number, Err("it is not there any more".to_string()));
+        }
+        let (dir, rate) = (crate::blobs::own_dir(&self.path), self.stage.rate);
+        let said = self.said.clone();
+        let of = node.clone();
+        let started = std::thread::Builder::new()
+            .name("oj take".into())
+            .spawn(move || {
+                crate::background::give_way();
+                let kept = crate::wav::bytes(&samples, held.channels as u16, rate)
+                    .map_err(|e| e.to_string())
+                    .and_then(|bytes| crate::blobs::put_in(&dir, &bytes))
+                    .map(|hash| (hash, held.frames as f64 / rate as f64));
+                let _ = said.send(Said::Taken(of, number, kept));
+            });
+        if let Err(why) = started {
+            self.taken(&node, number, Err(why.to_string()));
+        }
+    }
+
+    /// Tell every client what came of a `take`.
+    fn taken(&mut self, node: &str, number: usize, kept: Result<([u8; 32], f64), String>) {
+        let line = match kept {
+            Ok((hash, seconds)) => {
+                self.rendered.insert(hash);
+                let own = node.rsplit('/').next().unwrap_or_default();
+                let hash = crate::hash::hex(&hash);
+                format!("taken {node} {number} blob:{hash}:{own}-{number}.wav {seconds:.6}")
+            }
+            Err(why) => format!("taken {node} {number} failed {}", Const::Text(why)),
+        };
+        self.tell_all(&line);
+    }
+
     /// `render cancel`: the render under way stops between two blocks, and
     /// every client hears `render <n> cancelled`. One whose file is being
     /// kept already is not cancelled: its `rendered` line comes.
@@ -3771,6 +3906,7 @@ impl Service {
             }
             self.keep_takes(false);
             self.collect_takes();
+            self.take_on();
             self.feed_sounds();
             for hash in self.stage.player.sandbox.songs.waves.news() {
                 self.tell_all(&format!("waved {}", crate::hash::hex(&hash)));
@@ -4141,8 +4277,8 @@ impl Service {
     /// like any other; the first are not edits, and everyone hears the
     /// `transport` line that says what changed once a block has run.
     fn transport(&mut self, words: &[&str]) -> Result<Vec<String>, Vec<String>> {
-        const VERBS: [&str; 9] = [
-            "play", "continue", "pause", "stop", "seek", "tempo", "meter", "loop", "count",
+        const VERBS: [&str; 10] = [
+            "play", "continue", "pause", "stop", "seek", "along", "tempo", "meter", "loop", "count",
         ];
         let transports = &self.stage.player.sandbox.transports;
         let nodes: Vec<String> = transports.nodes().map(|(node, _)| node.clone()).collect();
@@ -4176,7 +4312,7 @@ impl Service {
                 }
             },
         };
-        const USAGE: &str = "transport [<node>] play|continue|pause|stop|seek <beats>|seek <bar>:<beat>|tempo <bpm> [<ramp beats>]|meter <n>/<d>|loop <from> <to>|loop on|loop off|count <bars>";
+        const USAGE: &str = "transport [<node>] play|continue|pause|stop|seek <beats>|seek <bar>:<beat>|along <beats>|along into <from> <to>|tempo <bpm> [<ramp beats>]|meter <n>/<d>|loop <from> <to>|loop on|loop off|count <bars>";
         if !nodes.contains(&node) {
             return Err(vec![format!(
                 "'{node}' is neither a request nor a node of the kind ctl.transport: expected {USAGE}"
@@ -4208,6 +4344,15 @@ impl Service {
                 let command = crate::transport::Command::parse(rest)
                     .ok_or_else(|| vec![format!("expected {USAGE}, not '{}'", rest.join(" "))])?
                     .map_err(|e| vec![e])?;
+                use crate::transport::Command::{Along, Into};
+                if matches!(command, Along(..) | Into(..)) {
+                    self.owed_along.push((node, command));
+                    // With the song that has it there, when an edit is held.
+                    if self.holding.is_empty() {
+                        self.go_along();
+                    }
+                    return Ok(Vec::new());
+                }
                 let transports = &mut self.stage.player.sandbox.transports;
                 transports.ask(&node, command).map_err(|e| vec![e])?;
                 return Ok(Vec::new());
@@ -4706,6 +4851,7 @@ impl Service {
         for what in open {
             let lines = match what {
                 Wait::Devices(_) => Self::listed_lines(None, None, Err(why.to_string())),
+                Wait::Route(_) => refusal(vec![format!("the devices could not be listed: {why}")]),
                 Wait::Fetch(id) if self.fetch_queue.hashed(id).is_some() => vec![
                     format!("why the hash was not made: {why}"),
                     "refused".to_string(),
@@ -4816,22 +4962,27 @@ impl Service {
 
     /// Give up listings the sound system has taken too long for.
     fn give_up_listings(&mut self) {
-        let late: Vec<u64> = (self.clients.iter())
-            .filter(|(_, c)| {
-                c.waiting.iter().any(|w| {
-                    w.answer.is_none()
-                        && matches!(w.what, Wait::Devices(_))
-                        && w.since.elapsed() > LISTING_PATIENCE
-                })
-            })
-            .map(|(id, _)| *id)
-            .collect();
-        for client in late {
+        let mut late: Vec<(u64, Wait)> = Vec::new();
+        for (client, found) in &self.clients {
+            let waits = (found.waiting.iter()).filter(|w| {
+                w.answer.is_none()
+                    && matches!(w.what, Wait::Devices(_) | Wait::Route(_))
+                    && w.since.elapsed() > LISTING_PATIENCE
+            });
+            late.extend(waits.map(|w| (*client, w.what)));
+        }
+        for (client, wait) in late {
             let why = format!(
                 "the sound system did not list them within {} seconds",
                 LISTING_PATIENCE.as_secs()
             );
-            self.end_listing(client, Err(why));
+            match wait {
+                Wait::Devices(_) => self.end_listing(client, Err(why)),
+                wait => {
+                    let why = format!("the devices could not be listed: {why}");
+                    self.answer_wait(client, |w| *w == wait, refusal(vec![why]));
+                }
+            }
         }
     }
 
@@ -4926,6 +5077,10 @@ impl Service {
                     .collect();
                 for client in waiting {
                     self.end_listing(client, listed.clone());
+                }
+                let refused = listed.err();
+                for asked in std::mem::take(&mut self.routes_asked) {
+                    self.route_asked(&asked, refused.as_deref());
                 }
             }
             // The patch as it is known now: an op since the save was read
@@ -5048,6 +5203,7 @@ impl Service {
                 }
             }
             Said::Render(id, news) => self.render_news(id, *news),
+            Said::Taken(node, number, kept) => self.taken(&node, number, kept),
             // Read before the kinds were last read here (an `expose` right
             // after another, say), it would put back the ports from before;
             // but what it found allowed is newer than what is known.
@@ -5092,13 +5248,7 @@ impl Service {
             return Err("the thread that writes it down could not start".into());
         }
         if let Some(found) = self.clients.get_mut(&client) {
-            found.waiting.push_back(Waiting {
-                what: Wait::Addon(id),
-                wanted: None,
-                since: Instant::now(),
-                answer: None,
-                held: Vec::new(),
-            });
+            found.waiting.push_back(Waiting::now(Wait::Addon(id)));
         }
         Ok(())
     }
@@ -5200,6 +5350,10 @@ impl Service {
             READ_IN_PLACE,
         );
         self.stage.player.sandbox.plugins.drop_ahead();
+        if let Some(sound) = self.stage.sound.as_mut() {
+            sound.swapped();
+        }
+        self.stage.sides.swapped();
         self.stage.leave();
         swapped.map_err(|e| vec![e])?;
         self.running.clone_from(&self.specs);
@@ -5243,7 +5397,16 @@ impl Service {
         self.sounds_due = true;
     }
 
+    /// Transports go along with the song that is about to be played. One
+    /// that is gone, or has no room for it, stays where it is.
+    fn go_along(&mut self) {
+        for (node, command) in std::mem::take(&mut self.owed_along) {
+            let _ = self.stage.player.sandbox.along(&node, command);
+        }
+    }
+
     fn play_owed(&mut self) -> Result<(), Vec<String>> {
+        self.go_along();
         if let Some(song) = self.owed_song.take() {
             self.play_song(song);
         }
@@ -5430,9 +5593,9 @@ impl Service {
         all.extend(crate::blobs::listed(&self.store.own));
         let lines = all.into_iter().map(|hash| {
             let (size, lies) = match self.store.locate(&hash) {
-                Some((file, shared)) => {
+                Some((file, lies)) => {
                     let size = std::fs::metadata(&file).map_or(0, |m| m.len());
-                    (size, if shared { "shared" } else { "here" })
+                    (size, lies.word())
                 }
                 None => (0, "missing"),
             };
@@ -5504,13 +5667,7 @@ impl Service {
             })
             .map_err(|e| vec![format!("the workflow could not be read: {e}")])?;
         if let Some(found) = self.clients.get_mut(&client) {
-            found.waiting.push_back(Waiting {
-                what: Wait::Workflow(id),
-                wanted: None,
-                since: Instant::now(),
-                answer: None,
-                held: Vec::new(),
-            });
+            found.waiting.push_back(Waiting::now(Wait::Workflow(id)));
         }
         Ok(())
     }
@@ -5810,20 +5967,20 @@ impl Service {
         }
         // A listing under way is shared: no second thread asks the sound
         // system while the first has not been answered.
-        let id = match self.discovering {
-            Some(id) => id,
-            None => self.listings + 1,
-        };
-        found.waiting.push_back(Waiting {
-            what: Wait::Devices(id),
-            wanted: None,
-            since: Instant::now(),
-            answer: None,
-            held: Vec::new(),
-        });
-        if self.discovering.is_some() {
-            return;
+        let id = self.discovering.unwrap_or(self.listings + 1);
+        found.waiting.push_back(Waiting::now(Wait::Devices(id)));
+        if let Err(e) = self.discover() {
+            self.end_listing(client, Err(e));
         }
+    }
+
+    /// Have the devices of the computer listed on a thread of their own,
+    /// unless they are being listed already; [`Said::Listed`] brings them.
+    fn discover(&mut self) -> Result<(), String> {
+        if self.discovering.is_some() {
+            return Ok(());
+        }
+        let id = self.listings + 1;
         self.listings = id;
         let back = self.back.clone();
         let listed = std::thread::Builder::new()
@@ -5833,10 +5990,65 @@ impl Service {
                 let listed = (crate::sound::outputs(), crate::input::inputs());
                 let _ = back.send(Said::Listed(id, Ok(listed)));
             });
-        match listed {
-            Ok(_) => self.discovering = Some(id),
-            Err(e) => self.end_listing(client, Err(e.to_string())),
+        listed.map_err(|e| e.to_string())?;
+        self.discovering = Some(id);
+        Ok(())
+    }
+
+    /// Hear `audio route <node> <device>`. A name the engine has not listed
+    /// is looked for first, as after a start nobody may have asked for the
+    /// devices yet, and one plugged in since is not among the last ones. The
+    /// client hears the answer then, and None is given here.
+    fn ask_route(
+        &mut self,
+        client: u64,
+        node: &str,
+        device: &str,
+    ) -> Option<Result<Vec<String>, Vec<String>>> {
+        let name = crate::sound::unquote(device);
+        let known = device.is_empty() || self.listed_outputs.contains(&name);
+        if known || self.stage.sound.is_none() || self.kind_of(node) != Some("audio.out") {
+            return Some(self.route(node, device));
         }
+        if let Err(e) = self.discover() {
+            return Some(Err(vec![format!("the devices could not be listed: {e}")]));
+        }
+        self.routes_waited += 1;
+        let id = self.routes_waited;
+        let found = self.clients.get_mut(&client)?;
+        found.waiting.push_back(Waiting::now(Wait::Route(id)));
+        self.routes_asked.push(RouteAsked {
+            client,
+            id,
+            node: node.to_string(),
+            device: device.to_string(),
+        });
+        None
+    }
+
+    /// Answer a route that waited for the devices, now that they are listed
+    /// or could not be, unless nobody waits for it any more.
+    fn route_asked(&mut self, asked: &RouteAsked, unlisted: Option<&str>) {
+        let wait = Wait::Route(asked.id);
+        let open = self
+            .clients
+            .get(&asked.client)
+            .is_some_and(|c| (c.waiting.iter()).any(|w| w.answer.is_none() && w.what == wait));
+        if !open {
+            return;
+        }
+        let done = match unlisted {
+            Some(why) => Err(vec![format!("the devices could not be listed: {why}")]),
+            None => self.route(&asked.node, &asked.device),
+        };
+        let lines = match done {
+            Ok(mut lines) => {
+                lines.push("ok".to_string());
+                lines
+            }
+            Err(reasons) => refusal(reasons),
+        };
+        self.answer_wait(asked.client, |w| *w == wait, lines);
     }
 
     /// Tell the side devices where the main output plays, at what rate,
@@ -5865,7 +6077,7 @@ impl Service {
     }
 
     /// Play the `audio.out` node `node` on a sound device of its own, named
-    /// as the last `devices` listing named it, or with no device back on
+    /// as the last listing of the devices named it, or with no device back on
     /// the main output. Only on this computer: it is written down beside
     /// the live nodes, never in the patch, and a linked page cannot ask it.
     fn route(&mut self, node: &str, device: &str) -> Result<Vec<String>, Vec<String>> {
@@ -5886,8 +6098,7 @@ impl Service {
             // a name, nor a path to something else.
             if !self.listed_outputs.iter().any(|listed| listed == device) {
                 return Err(vec![format!(
-                    "{device:?} is not an output the engine listed: ask devices, and name one as \
-                     it is listed"
+                    "{device:?} is not an output the engine listed: name one as devices lists it"
                 )]);
             }
         }
@@ -6431,6 +6642,7 @@ impl Service {
             ["note", rest @ ..] => self.note(client, rest, at),
             ["transport", rest @ ..] => self.transport(rest),
             ["record", rest @ ..] => self.record(rest),
+            ["take", node, number] => self.take(node, number),
             ["fire", port] => self.fire(port, "1"),
             ["fire", port, value] => self.fire(port, value),
             ["time"] => Ok(vec![format!(
@@ -6608,7 +6820,10 @@ impl Service {
                 let rest = line.trim_start().trim_start_matches("audio").trim_start();
                 let device = rest.trim_start_matches("route").trim_start();
                 let device = device.trim_start_matches(node).trim();
-                self.route(node, device)
+                match self.ask_route(client, node, device) {
+                    Some(done) => done,
+                    None => return,
+                }
             }
             ["audio", word @ ("mute" | "unmute")] => {
                 let muted = *word == "mute";
@@ -8232,13 +8447,7 @@ impl Service {
         };
         self.presses += 1;
         let id = self.presses;
-        found.waiting.push_back(Waiting {
-            what: Wait::Make(id),
-            wanted: None,
-            since: Instant::now(),
-            answer: None,
-            held: Vec::new(),
-        });
+        found.waiting.push_back(Waiting::now(Wait::Make(id)));
         let jobs = jobs.into_iter().map(|job| (job, None)).collect();
         self.pressing.push((id, client, jobs, Instant::now()));
         // One hold while presses wait to be bound: a press made while they
@@ -8336,13 +8545,7 @@ impl Service {
         }
         let id = self.live_asked + 1;
         if let Some(found) = self.clients.get_mut(&client) {
-            found.waiting.push_back(Waiting {
-                what: Wait::Live(id),
-                wanted: None,
-                since: Instant::now(),
-                answer: None,
-                held: Vec::new(),
-            });
+            found.waiting.push_back(Waiting::now(Wait::Live(id)));
         }
         self.keep_live(node, on);
         Ok(())
