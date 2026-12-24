@@ -1830,8 +1830,22 @@ export function attachCoreSong(session: CoreSession, passOver?: (line: string, u
         });
     };
 
+    /** The transport went with the last track: nothing plays, and what it was asked last it does not answer. A play asked for makes the next one. */
+    const standStill = () => {
+        const { isPlaying, isRecording, transportPending, playOriginTick } = store.getState();
+        if (isRecording || transportPending === 'play' || (!isPlaying && transportPending === null)) return;
+        store.setState({ isPlaying: false, playheadTick: playOriginTick, transportMotion: 0, transportPending: null, pendingSeekSample: null });
+    };
+
+    let reading: Promise<boolean> | null = null;
     const read = async () => {
         if (disposed || session.status !== 'live') return;
+        if (loaded) return readSong();
+        const first = readSong().then(() => loaded && !disposed).finally(() => { if (reading === first) reading = null; });
+        reading = first;
+        await first;
+    };
+    const readSong = async () => {
         const song = await session.loadSong();
         if (disposed) return;
         if (!song) {
@@ -1856,6 +1870,7 @@ export function attachCoreSong(session: CoreSession, passOver?: (line: string, u
     /** Takes being ended: a jump of the playhead before one has ended would begin another pass of it, so it waits. */
     let endingTake = 0;
     const driver: SongTransportDriver = {
+        opening: () => reading,
         clock: () => status && { tempoBpm: status.bpm, timeSignature: status.meter },
         play: (arr, tick, beat) => {
             const beats = formatNumber(Math.round(tick) / (arr.ppq ?? PPQ));
@@ -1910,7 +1925,7 @@ export function attachCoreSong(session: CoreSession, passOver?: (line: string, u
                 if (disposed || state.transportPending !== 'seek') return;
                 const made = transportNode();
                 if (made) await say(state.playOriginTick, made);
-                else store.setState({ playheadTick: state.playOriginTick, transportPending: null, pendingSeekSample: null });
+                else standStill();
             });
         },
         loop: loopMoved,
@@ -2117,6 +2132,7 @@ export function attachCoreSong(session: CoreSession, passOver?: (line: string, u
             if (op.op === 'del' && !transportNode()) {
                 loopSent = loopHeard = tempoSent = meterSent = status = null;
                 madeHere = false;
+                standStill();
             }
             if (op.op === 'wire' || op.op === 'unwire' || op.op === 'del' || op.op === 'node' || op.op === 'kind') wiringDue = true;
             patchOps.op(echoOfEdit);

@@ -197,6 +197,8 @@ right-click menu. Clips and notes have the same ring, with tools of their own
 - **The menu key** opens it on the chosen card; the arrows go to the tool that lies that way.
 - **On the paper, the right button or a double click asks there**: the field opens under the hand with
   [the shelf](#the-shelf) in it.
+- **On a touch screen** (`touch.ts`) one finger moves the paper, a card or a cable, two move and zoom, and a finger
+  that stays is the right button. Keys, pads and dials keep the fingers that land on them.
 - The same verbs are found by name in that field, and by voice. Words that only point at something may stay in: "mute the
   drums", "delete this", "quantize selected notes".
 - So is what a hand does to the song all the time (`src/components/Ask/songCommands.ts`): "undo",
@@ -209,6 +211,9 @@ right-click menu. Clips and notes have the same ring, with tools of their own
   with one name the chosen one is meant, else the last that was added. The name alone adds another. Two names do it to
   both: "reverb on drums", "replace synth with piano", "connect synth to looper". "New track" opens
   the shelf: a track is what something plays, and comes with it.
+- A dial is turned by what is wanted (`dialCommands.ts`): "more reverb", "a bit less delay", "brighter", "make the drums
+  darker", "more cutoff on synth". The card that is named or chosen is meant, else the only one that has it. Each time is
+  one step, and one step of undo.
 - And the parts of the app: "library" or "samples", "audio settings", "keyboard shortcuts", "updates", "versions" or "go
   back", "rename project", "save a copy".
 - One slip of the finger still finds a name: "revreb", "distorsion".

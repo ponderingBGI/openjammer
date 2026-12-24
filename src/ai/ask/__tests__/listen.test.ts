@@ -1,8 +1,9 @@
 /** What an agent reads of one node: the engine's lines about that node and no other. */
 
-import { beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import shipped from '../../../core/__tests__/fixtures/kinds';
 import type { CoreGraphBinding } from '../../../core/coreGraph';
+import { setKeysMode, setKeysModes } from '../../../core/coreKeys';
 import { useCoreLive } from '../../../core/coreLiveStore';
 import { docFromLines, type Kind } from '../../../core/protocol';
 import { useLogStore } from '../../../store/logStore';
@@ -37,6 +38,24 @@ describe('the engine\'s lines about a node', () => {
         expect((other.data as { recentLogs: unknown[] }).recentLogs).toEqual([]);
         const own = await lookAtNode(binding, 'synth');
         expect((own.data as { recentLogs: Array<{ message: string }> }).recentLogs.map((l) => l.message)).toEqual(['stopped: timed out']);
+    });
+});
+
+describe('whether the letters of the computer play', () => {
+    const keyed = docFromLines(['node keys keys.in', 'node pads keys.in']);
+    const at = { model: () => ({ kinds, patch: keyed, layout: docFromLines([]) }), session: { patch: keyed, insides: new Map(), watched: new Set(), values: new Map(), request: async () => ({ ok: true, lines: [], reasons: [] }) } } as unknown as CoreGraphBinding;
+    const says = async (id: string) => ((await lookAtNode(at, id)).data as { computerKeys?: string }).computerKeys;
+    afterEach(() => {
+        setKeysMode(1);
+        setKeysModes(new Map());
+    });
+
+    it('is said of each keyboard, with the number that switches it on', async () => {
+        setKeysModes(new Map([['keys', 2], ['pads', 3]]));
+        expect(await says('pads')).toBe('The letters of the computer are shortcuts now and play nothing: to play pads the person presses 3, its number.');
+        setKeysMode(3);
+        expect(await says('pads')).toBe('The letters of the computer play pads.');
+        expect(await says('keys')).toContain('the person presses 2');
     });
 });
 
