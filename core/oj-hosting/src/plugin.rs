@@ -10,6 +10,7 @@ use crate::backend::{self, EditorBackend, HostedBackend, HostedEvent, MainSide, 
 use crate::descriptor::PluginDescriptor;
 use crate::error::HostError;
 use crate::guard::sanitize;
+use crate::song::SongClock;
 
 /// A loaded, processable third-party plugin. The safe wrapper over a
 /// backend-specific implementation. Construct via [`HostedPlugin::load`].
@@ -17,6 +18,8 @@ pub struct HostedPlugin {
     backend: Box<dyn HostedBackend>,
     descriptor: PluginDescriptor,
     output_faulted: bool,
+    clock: SongClock,
+    rate: f64,
 }
 
 /// Opaque plugin state paired with a deterministic content address.
@@ -94,6 +97,8 @@ impl HostedPlugin {
             backend,
             descriptor: desc.clone(),
             output_faulted: false,
+            clock: SongClock::default(),
+            rate: f64::from(sample_rate),
         })
     }
 
@@ -104,6 +109,8 @@ impl HostedPlugin {
             backend,
             descriptor,
             output_faulted: false,
+            clock: SongClock::default(),
+            rate: 48_000.0,
         }
     }
 
@@ -119,6 +126,7 @@ impl HostedPlugin {
     }
 
     pub fn activate(&mut self, sample_rate: f32, max_block: usize) {
+        self.rate = f64::from(sample_rate);
         self.backend.activate(sample_rate, max_block);
     }
 
@@ -138,6 +146,15 @@ impl HostedPlugin {
 
     pub fn deactivate(&mut self) {
         self.backend.deactivate();
+    }
+
+    /// Say where the song is in the next block, of `nframes`: whether it
+    /// plays, its tempo and its beats, or `None` when nothing keeps time.
+    /// RT-safe.
+    pub fn set_song(&mut self, song: Option<(bool, f64, f64)>, nframes: usize) {
+        let song = song
+            .map(|(playing, bpm, beats)| (self.clock).at(playing, bpm, beats, nframes, self.rate));
+        self.backend.set_song(song);
     }
 
     pub fn process(&mut self, inputs: &[&[f32]], outputs: &mut [&mut [f32]], nframes: usize) {

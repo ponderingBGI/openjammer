@@ -155,6 +155,31 @@ describe('the arrangement following a core session', () => {
         expect(useArrangementStore.getState().arrangement?.name).toBe('Other');
     });
 
+    it('lets a song that plays on after the engine was away play on, and stops where it began', async () => {
+        const session = new HeldSession();
+        attach(session);
+        session.giveSong(SONG);
+        await flush();
+        const says = (motion: string, position: number) =>
+            session.emit('transport', 'clock', `clock ${motion} position=${position} bar=1 beat=1 bpm=120 meter=4/4 loop=off count=0 map=none frame=0`);
+        says('playing', 1);
+        says('playing', 3);
+        const { playOriginTick } = useArrangementStore.getState();
+        session.emit('songReloaded');
+        session.giveSong(SONG);
+        await flush();
+        says('playing', 5);
+        expect(session.transports).toEqual([]);
+        expect(useArrangementStore.getState()).toMatchObject({ isPlaying: true, playheadTick: 5 * 960, playOriginTick });
+        // One that did not play on is shown standing where it is.
+        session.emit('songReloaded');
+        session.giveSong(SONG);
+        await flush();
+        says('paused', 6);
+        expect(session.transports).toEqual([]);
+        expect(useArrangementStore.getState()).toMatchObject({ isPlaying: false, playheadTick: 6 * 960 });
+    });
+
     describe('the loop switch', () => {
         const LOOPED = [...SONG, 'node l location name="Loop" type="loop" at=0 end=3840'];
         const says = (session: HeldSession, loop: string, position = 0) =>

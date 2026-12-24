@@ -980,6 +980,63 @@
     "shipped": true
   },
   {
+    "id": "audio.isolator",
+    "dir": "core/kinds/audio.isolator",
+    "in": [
+      {
+        "name": "audio",
+        "flow": "stream",
+        "type": "audio",
+        "formats": [
+          "1",
+          "2"
+        ]
+      },
+      {
+        "name": "low",
+        "flow": "value",
+        "type": "number",
+        "default": 1,
+        "min": 0,
+        "max": 2,
+        "unit": "x"
+      },
+      {
+        "name": "mid",
+        "flow": "value",
+        "type": "number",
+        "default": 1,
+        "min": 0,
+        "max": 2,
+        "unit": "x"
+      },
+      {
+        "name": "high",
+        "flow": "value",
+        "type": "number",
+        "default": 1,
+        "min": 0,
+        "max": 2,
+        "unit": "x"
+      }
+    ],
+    "out": [
+      {
+        "name": "audio",
+        "flow": "stream",
+        "type": "audio",
+        "formats": [
+          "1",
+          "2"
+        ],
+        "as": "audio",
+        "fail": "zero"
+      }
+    ],
+    "shipped": true,
+    "addon": "effects"
+  },
+  {
     "id": "audio.level",
     "dir": "core/kinds/audio.level",
     "in": [
@@ -2609,6 +2666,113 @@
       }
     ],
     "shipped": true
+  },
+  {
+    "id": "audio.slicer",
+    "dir": "core/kinds/audio.slicer",
+    "in": [
+      {
+        "name": "notes",
+        "flow": "event",
+        "type": "note"
+      },
+      {
+        "name": "sample",
+        "flow": "value",
+        "type": "bytes",
+        "default": null
+      },
+      {
+        "name": "slices",
+        "flow": "value",
+        "type": "number",
+        "default": 8,
+        "min": 1,
+        "max": 64,
+        "step": 1
+      },
+      {
+        "name": "start",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": 0,
+        "max": 1
+      },
+      {
+        "name": "end",
+        "flow": "value",
+        "type": "number",
+        "default": 1,
+        "min": 0,
+        "max": 1
+      },
+      {
+        "name": "first",
+        "flow": "value",
+        "type": "number",
+        "default": 36,
+        "min": 0,
+        "max": 127,
+        "step": 1
+      },
+      {
+        "name": "speed",
+        "flow": "value",
+        "type": "number",
+        "default": 1,
+        "min": 0.0625,
+        "max": 16,
+        "unit": "x"
+      },
+      {
+        "name": "held",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": 0,
+        "max": 1,
+        "choices": [
+          "off",
+          "on"
+        ]
+      },
+      {
+        "name": "cut",
+        "flow": "value",
+        "type": "number",
+        "default": 1,
+        "min": 0,
+        "max": 1,
+        "choices": [
+          "off",
+          "on"
+        ]
+      },
+      {
+        "name": "level",
+        "flow": "value",
+        "type": "number",
+        "default": 1,
+        "min": 0,
+        "max": 4,
+        "unit": "x"
+      }
+    ],
+    "out": [
+      {
+        "name": "audio",
+        "flow": "stream",
+        "type": "audio",
+        "formats": [
+          "2",
+          "1"
+        ],
+        "fail": "zero"
+      }
+    ],
+    "shipped": true,
+    "addon": "samples"
   },
   {
     "id": "audio.soundfont",
@@ -10158,6 +10322,12 @@
         "type": "number",
         "default": 0,
         "fail": "hold"
+      },
+      {
+        "name": "pads",
+        "flow": "event",
+        "type": "note",
+        "fail": "zero"
       }
     ],
     "shipped": true,

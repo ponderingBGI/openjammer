@@ -95,7 +95,7 @@ export function attachCoreLive(session: CoreSession): () => void {
         if (session.status !== 'live') return;
         const missing = await session.missingBlobs();
         if (!alive || !missing) return;
-        useCoreLive.setState({ missing: new Map(missing.map((m) => [m.hash, m])) });
+        setMissing(missing);
     };
     const poll = setInterval(() => {
         void readAudio();
@@ -144,10 +144,7 @@ export function attachCoreLive(session: CoreSession): () => void {
         session.on('audioChanged', () => void readAudio()),
         session.on('missing', (rest) => {
             const missing = parseMissingLine(rest);
-            if (!missing) return;
-            const next = new Map(useCoreLive.getState().missing);
-            next.set(missing.hash, missing);
-            useCoreLive.setState({ missing: next });
+            if (missing) setMissing([...useCoreLive.getState().missing.values(), missing]);
         }),
         session.on('played', (node, words) => {
             const note = parseNote(words.split(/\s+/));
@@ -166,6 +163,26 @@ export function attachCoreLive(session: CoreSession): () => void {
     };
 }
 
+/** What the engine lacks and this page is not bringing already: a file just dropped is on its way, not missing. */
+function setMissing(missing: readonly MissingBlob[]): void {
+    const { sending } = useCoreLive.getState();
+    useCoreLive.setState({ missing: new Map(missing.filter(({ hash }) => !sending[hash]).map((m) => [m.hash, m])) });
+}
+
+/** How far the bytes of `hash` have come, or that they need not be spoken of any more. */
+export function setSending(hash: string, at: { sent: number; size: number } | null): void {
+    const { [hash]: _, ...others } = useCoreLive.getState().sending;
+    useCoreLive.setState({ sending: at ? { ...others, [hash]: at } : others });
+}
+
+/** In percent, how far bytes on their way have come: only of a file large enough to wait for. */
+export function sentShare(sending: { sent: number; size: number } | undefined): number | null {
+    return sending && sending.size > WAITED_FOR ? Math.round((100 * sending.sent) / sending.size) : null;
+}
+
+/** Bytes that take long enough to say so: what is smaller is there at once, and a line for it only makes its card jump. */
+const WAITED_FOR = 4 * 1024 * 1024;
+
 /**
  * Read the blobs the patch lacks again, after this page sent some bytes.
  * Resolves to false, and keeps what is shown, when the engine did not answer.
@@ -173,7 +190,7 @@ export function attachCoreLive(session: CoreSession): () => void {
 export async function refreshMissing(session: CoreSession): Promise<boolean> {
     const missing = await session.missingBlobs();
     if (!missing) return false;
-    useCoreLive.setState({ missing: new Map(missing.map((m) => [m.hash, m])) });
+    setMissing(missing);
     return true;
 }
 

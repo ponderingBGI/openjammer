@@ -20,6 +20,7 @@
 import { KEYS_KIND, keysModes, newKeysMode, unkeptMode } from './keysModes';
 import { faceInputs, onGenericFace } from './faceInputs';
 import { LIVE_FACES, PICTURE_HEIGHT, VOICE_FAMILIES, folded, isSocketOnly, liveFaceOf, panelShows, voiceFamilyOf } from './liveFaces';
+import { isMappedOutput } from '../midi/controls';
 import { DRUM_KITS, RECORDED, recordedOf, type Choice } from './recorded';
 import { hiddenOutputCount } from './shownOutputs';
 import { hiddenInputCount } from './shownInputs';
@@ -293,6 +294,7 @@ const KIND_NAMES: Readonly<Record<string, string>> = {
     'keys.in': 'Keys',
     'midi.in': 'MIDI in',
     'note.range': 'Key range',
+    'audio.isolator': 'DJ EQ',
     'ctl.lfo': 'LFO',
     'ctl.scale': 'Number range',
     'colour.hsv': 'HSV',
@@ -387,8 +389,9 @@ export function genericDefinition(kind: Kind): NodeDefinition {
         ui: 'auto',
         params: kindParams(kind),
         dimensions: { width: 200, height: genericHeight(kind) },
-        // A kind made of a patch is gone into like a container (`coreGroups.ts`).
-        canEnter: Boolean(kind.patch),
+        // A kind made of a patch is gone into like a container (`coreGroups.ts`), but
+        // not a shipped one: nothing in there can be changed, so its card comes close.
+        canEnter: Boolean(kind.patch) && !kind.shipped,
     };
 }
 
@@ -418,8 +421,7 @@ export function paramsHeight(count: number): number {
 /** The height of the live outputs list under a face (`CoreOutputs`). */
 function outputsHeight(kind: Kind | undefined): number {
     // What a live panel shows itself has no readout (`PANEL_OUTPUTS`).
-    const mapped = kind?.id === 'midi.in' ? hiddenOutputCount(kind) : 0;
-    const shown = (kind?.out.filter((port) => port.flow === 'value' && !panelShows(kind.id, port.name) && !(kind.clock === 'job' && JOB_OUTPUTS.has(port.name))).length ?? 0) - mapped;
+    const shown = kind?.out.filter((port) => port.flow === 'value' && !isMappedOutput(kind.id, port.name) && !panelShows(kind.id, port.name) && !(kind.clock === 'job' && JOB_OUTPUTS.has(port.name))).length ?? 0;
     // A picture output is a thumbnail, about 64 px tall (`CoreOutputs`).
     const pictures = kind?.out.filter((port) => port.flow === 'value' && port.type === 'picture').length ?? 0;
     return shown ? 14 + 22 * shown + 48 * pictures : 0;
@@ -491,7 +493,7 @@ const DRAWN_FACES: Partial<Record<NodeType, { width: number; height: number }>> 
 };
 
 /** The cards that are taller than the others until they are opened. */
-const TALL_AT_REST: Record<string, number> = { 'audio.looper': 309, 'audio.sample': 300, 'audio.sampler': 350, 'ctl.transport': 552, 'colour.mix': 278, 'audio.drums': 277, ...Object.fromEntries([...DRUM_KITS].map((kit) => [kit, 277])), 'text.lyrics': 379 };
+const TALL_AT_REST: Record<string, number> = { 'audio.looper': 309, 'audio.sample': 300, 'audio.slicer': 335, 'audio.sampler': 350, 'ctl.transport': 552, 'colour.mix': 278, 'audio.drums': 277, ...Object.fromEntries([...DRUM_KITS].map((kit) => [kit, 277])), 'text.lyrics': 379 };
 /** The cards that are wider than their dials, for the words on them. */
 const WIDE_AT_REST: Record<string, number> = { 'text.join': 304, 'ctl.print': 291, 'note.range': 277 };
 
