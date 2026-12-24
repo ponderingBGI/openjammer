@@ -7,7 +7,7 @@
 import { describe, expect, it } from 'vitest';
 import { namedBlobs } from '../webBlobs';
 import { insidesText, logText, readLog, stampsOf, wholeLog } from '../webLog';
-import { ProjectSaving, ProjectWriter, byteLength, chooseProject, exampleProjectName, projectFromExample, readStart, startText, type ChooseOptions, type SaveState } from '../webProjects';
+import { ProjectSaving, ProjectWriter, chooseProject, exampleProjectName, projectFromExample, readStart, stepsOf, startText, type ChooseOptions, type SaveState } from '../webProjects';
 import { cleanName, isProjectId, newProjectId, type ProjectStorage } from '../webStorage';
 import { memory } from './memoryStorage';
 
@@ -57,10 +57,6 @@ describe('the log', () => {
         expect(insidesText(own)).toBe(`node group.1/s audio.sample sample=blob:${hash}:kick.wav\n`);
         expect([...namedBlobs(insidesText(own)).keys()]).toEqual([hash]);
     });
-
-    it('counts bytes as UTF-8', () => {
-        for (const text of ['', 'abc', 'é', '€', '🎹', 'a🎹é€\n']) expect(byteLength(text)).toBe(new TextEncoder().encode(text).length);
-    });
 });
 
 describe('names and ids', () => {
@@ -103,14 +99,12 @@ describe('chooseProject', () => {
     it('starts a project made from an old one from its start note, until its log holds it', async () => {
         const { storage, logs } = memory();
         const a = await storage.create('Old');
-        await storage.writeNote(a.id, 'start.json', startText({ patch: 'node out audio.out\n', layout: 'node out place x=1 y=1\n', summary: 'Imported' }));
+        await storage.writeNote(a.id, 'start.json', startText({ patch: 'node out audio.out\n', layout: 'node out place x=1 y=1\n' }));
         const choice = await chooseProject(options(storage, { remembered: () => a.id }));
         expect(choice.start).toEqual({ patch: 'node out audio.out\n', layout: 'node out place x=1 y=1\n', lenient: true });
-        expect(choice.firstSummary).toBe('Imported');
         logs.set(a.id, 'p 1@x node out audio.out\n');
         const again = await chooseProject(options(storage, { remembered: () => a.id }));
         expect(again.start).toEqual({ log: { patch: ['1@x node out audio.out'], layout: [] } });
-        expect(again.firstSummary).toBeUndefined();
     });
 
     it('makes a project of an example that starts from its patch, with the bytes it names', async () => {
@@ -122,7 +116,6 @@ describe('chooseProject', () => {
         expect(blobsOf(meta.id).get('a'.repeat(64))).toEqual(bytes);
         const choice = await chooseProject(options(storage, { remembered: () => meta.id }));
         expect(choice.start).toEqual({ patch: 'node smp audio.sampler\n', layout: 'node smp place x=0 y=0\n', song: 'node song song\n', lenient: true });
-        expect(choice.firstSummary).toBe('New');
         expect(exampleProjectName('loop-station', [])).toBe('Loop station');
     });
 
@@ -130,10 +123,9 @@ describe('chooseProject', () => {
         expect(readStart('')).toBeNull();
         expect(readStart('{"patch":1}')).toBeNull();
         expect(readStart('not json')).toBeNull();
-        expect(readStart(startText({ patch: '', layout: '', summary: 'x'.repeat(99) }))?.summary).toHaveLength(40);
         // Of the groups, only requests that make them.
         const groups = ['group group.1 g a b', 'layout set g.x 4', 'own load', 'group group.2 h\nload'];
-        expect(readStart(startText({ patch: '', layout: '', summary: 'Imported', groups }))?.groups).toEqual(groups.slice(0, 2));
+        expect(readStart(startText({ patch: '', layout: '', groups }))?.groups).toEqual(groups.slice(0, 2));
     });
 
     it('makes a first project of the example, and remembers it', async () => {
@@ -146,18 +138,30 @@ describe('chooseProject', () => {
         expect(metas.size).toBe(1);
     });
 
-    it('opens the remembered project from its log and versions, the others listed', async () => {
-        const { storage, logs, versions } = memory();
+    it('opens the remembered project from its log and steps, the others listed', async () => {
+        const { storage, logs, steps } = memory();
         const a = await storage.create('A');
         const b = await storage.create('B');
         logs.set(a.id, 'p 1@x node out audio.out\nl 2@x node out place x=1 y=1\np 3@x set ou');
-        versions.set(a.id, '{"v":1,"versions":[]}');
+        steps.set(a.id, '{"k":"base"}\n');
         const choice = await chooseProject(options(storage, { remembered: () => a.id }));
         expect(choice.meta?.id).toBe(a.id);
         expect(choice.start.log).toEqual({ patch: ['1@x node out audio.out'], layout: ['2@x node out place x=1 y=1'] });
-        expect(choice.versions).toBe('{"v":1,"versions":[]}');
-        expect(choice.logBytes).toBe(logs.get(a.id)!.length);
+        expect(choice.steps).toBe('{"k":"base"}\n');
         expect(choice.recent.map((p) => p.id)).toEqual([b.id]);
+    });
+
+    it('makes the versions kept before there were steps the first ones, once', async () => {
+        const { storage, logs, steps, versions } = memory();
+        const a = await storage.create('A');
+        logs.set(a.id, 'p 1@x node out audio.out\n');
+        const version = (id: string, summary: string, patch: string) => ({ id, time: 1, why: 'edit', summary, more: 0, patch, layout: '', at: 0 });
+        versions.set(a.id, JSON.stringify({ v: 1, versions: [version('a', 'New', ''), version('b', 'Add Out', 'node out audio.out\n')] }));
+        const choice = await chooseProject(options(storage, { remembered: () => a.id }));
+        expect(choice.steps).toContain('"says":"Add Out"');
+        expect(steps.get(a.id)).toBe(choice.steps);
+        const again = await chooseProject(options(storage, { remembered: () => a.id }));
+        expect(again.steps).toBe(choice.steps);
     });
 
     it('drops a torn last line, then writes what a tab that went left unwritten', async () => {
@@ -165,10 +169,20 @@ describe('chooseProject', () => {
         const a = await storage.create('A');
         logs.set(a.id, 'p 1@x node out audio.out\np 2@x set ou');
         const unspilled: string[] = [];
-        const choice = await chooseProject(options(storage, { spilled: () => 'p 3@x set out.level 1\n', unspill: (id) => unspilled.push(id) }));
+        const choice = await chooseProject(options(storage, { spilled: (id) => (id === a.id ? 'p 3@x set out.level 1\n' : null), unspill: (id) => unspilled.push(id) }));
         expect(logs.get(a.id)).toBe('p 1@x node out audio.out\np 3@x set out.level 1\n');
         expect(choice.start.log?.patch).toEqual(['1@x node out audio.out', '3@x set out.level 1']);
         expect(unspilled).toEqual([a.id]);
+    });
+
+    it('goes on a line of its own after a step cut short', async () => {
+        const { storage, logs, steps } = memory();
+        const a = await storage.create('A');
+        logs.set(a.id, 'p 1@x node out audio.out\n');
+        steps.set(a.id, '{"k":"base"}\n{"k":"st');
+        const choice = await chooseProject(options(storage, { spilled: (id) => (id === stepsOf(a.id) ? '{"k":"at"}\n' : null) }));
+        expect(choice.steps).toBe('{"k":"base"}\n{"k":"st\n{"k":"at"}\n');
+        expect(steps.get(a.id)).toBe(choice.steps);
     });
 
     it('leaves what a tab left unwritten to the tab that holds the project', async () => {
@@ -207,7 +221,6 @@ describe('ProjectWriter', () => {
         await writer.drained();
         expect(logs.get(meta.id)).toBe('p 1@p set a.b 1\nl 2@p node a place x=1 y=1\np 3@p set a.b 3\n');
         expect(said[said.length - 1]).toBe('saved');
-        expect(writer.accepted).toBe(byteLength(logs.get(meta.id)!));
     });
 
     it('keeps what a failed write held and writes it, in order and with no gap, with the next edit', async () => {
@@ -260,7 +273,7 @@ describe('the save state of a project', () => {
         saving.set('blobs', 'unsaved', 'the disk is full');
         saving.set('log', 'saving');
         saving.set('log', 'saved');
-        saving.set('versions', 'saved');
+        saving.set('steps', 'saved');
         expect(said).toEqual([
             ['unsaved', 'the disk is full'],
             ['unsaved', 'the disk is full'],
@@ -272,8 +285,8 @@ describe('the save state of a project', () => {
         expect(said[said.length - 1]).toEqual(['saving', undefined]);
         saving.set('log', 'saved');
         expect(said[said.length - 1]).toEqual(['saved', undefined]);
-        saving.set('versions', 'unsaved', 'no room for versions');
+        saving.set('steps', 'unsaved', 'no room for steps');
         saving.set('log', 'saved');
-        expect(said[said.length - 1]).toEqual(['unsaved', 'no room for versions']);
+        expect(said[said.length - 1]).toEqual(['unsaved', 'no room for steps']);
     });
 });

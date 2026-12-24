@@ -149,8 +149,6 @@ describe.skipIf(skip)('the engine in a page, on its audio thread', () => {
         expect(await client.next<string>(() => true)).toBe('why the engine in this page stopped: unreachable\nrefused');
         processor.far.postMessage({ type: 'snapshot', ask: 1 });
         expect(await page.next<{ type: string; ask?: number }>((m) => m.ask === 1)).toEqual({ type: 'snapshot', ask: 1, why: 'the engine in this page stopped: unreachable' });
-        processor.far.postMessage({ type: 'restore', ask: 2, patch: bundle.patch, layout: '' });
-        expect(await page.next<{ type: string; ask?: number }>((m) => m.ask === 2)).toEqual({ type: 'restored', ask: 2, why: 'the engine in this page stopped: unreachable' });
         expect(page.heard.filter((m) => (m as { type: string }).type === 'failed')).toEqual([]);
     });
 
