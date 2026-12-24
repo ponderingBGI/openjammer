@@ -7,7 +7,7 @@ import { chosenInSong } from '../../song/chosen';
 import { chosenClips, chosenSounds, deleteSelection, duplicateSelection, editPoint, fadeSelection, loopFromSelection, muteSelection, splitSelectionAt } from '../../song/editingActions';
 import { removeTracks } from '../../song/groups';
 import { playedOn, useInk } from '../../song/ink';
-import { addMarker } from '../../song/ops';
+import { addMarker, duplicateClips } from '../../song/ops';
 import { goTo, plainName, sectionNamed, stayHere, staying } from '../../song/goTo';
 import { keepShown, playSong, shownNotes, showsInk } from '../../song/playInk';
 import { recordNow } from '../../song/recordNow';
@@ -20,6 +20,7 @@ import type { Verb } from '../../song/verbs';
 import { tempoNow, useArrangementStore } from '../../store/arrangementStore';
 import { useCanvasStore } from '../../store/canvasStore';
 import type { Action } from '../../store/commandRegistry';
+import { useEditingContextStore } from '../../store/editingContextStore';
 import { useGraphStore } from '../../store/graphStore';
 import { share, SHARED } from '../Arrangement/sending';
 import { openFiles } from '../Canvas/filesToCanvas';
@@ -51,6 +52,18 @@ const tempo = (bpm?: number) => window.dispatchEvent(new CustomEvent('openjammer
 /** Put the playhead at the beginning of `bar`: the first is 1. */
 const goToBar = (bar: number) => song().seek(barToTick(timebase(song().arrangement ?? { tempoBpm: bpm() }), bar));
 const barNow = () => tickToBarBeat(timebase(song().arrangement ?? { tempoBpm: bpm() }), song().currentTick()).bar;
+const endOfSong = () => Math.max(0, ...(song().arrangement?.tracks ?? []).flatMap(({ clips }) => clips.map((clip) => clip.startTick + clip.lengthTick)));
+/** All of the song once more behind it, from the next bar line on: the copy is chosen, so that the next word is about it. */
+const repeatSong = () => {
+    const { arrangement, mintId, apply } = song();
+    const clips = (arrangement?.tracks ?? []).flatMap((track) => track.clips);
+    if (!arrangement || !clips.length) return;
+    const { ticksPerBar } = timebase(arrangement);
+    const from = Math.floor(Math.min(...clips.map((clip) => clip.startTick)) / ticksPerBar) * ticksPerBar;
+    const result = duplicateClips(arrangement, clips.flatMap(({ id }) => id ?? []), Math.ceil((endOfSong() - from) / ticksPerBar) * ticksPerBar, mintId);
+    apply(result.verbs);
+    useEditingContextStore.getState().setSelection('arrangement', { clipIds: result.selectedClipIds ?? [] });
+};
 /** A step nearer or further away, about the middle of the canvas. */
 const zoomBy = (times: number) => {
     const { zoom, zoomTo, canvasRect } = useCanvasStore.getState();
@@ -71,6 +84,7 @@ export function songCommands(): Action[] {
             if (!song().isPlaying) toggleTransport();
         }, { aka: ['from the top', 'play from the top', 'from the beginning', 'start over', 'start again'], enabled: () => song().arrangement !== null || showsInk() }),
         command('transport.to-start', 'Go to the start', () => song().returnToStart(), { aka: ['rewind', 'go to start', 'back to the start', 'back to the top'], enabled: () => song().arrangement !== null }),
+        command('transport.to-end', 'Go to the end', () => song().seek(endOfSong()), { aka: ['go to end', 'end of the song', 'to the end', 'last bar'], enabled: () => endOfSong() > 0 }),
         command('transport.next-bar', 'Next bar', () => goToBar(barNow() + 1), { aka: ['forward', 'skip ahead', 'go forward'] }),
         command('transport.previous-bar', 'Previous bar', () => goToBar(barNow() - 1), { aka: ['back a bar', 'go back a bar'] }),
         command('transport.record', 'Record', recordNow, { aka: ['start recording'], enabled: () => !song().isRecording }),
@@ -129,6 +143,7 @@ export function songCommands(): Action[] {
             command(`clip.${id}`, `${does} clip`, clips, { aka: aka.flatMap((word) => [word, `${word} clip`]), enabled: clipsChosen }),
             command(`note.${id}`, `${does} notes`, notes, { aka: aka.flatMap((word) => [word, `${word} notes`]), enabled: notesChosen }),
         ]),
+        command('song.repeat', 'Repeat the song', onAll(repeatSong), { aka: ['repeat', 'duplicate', 'twice', 'repeat it', 'again', 'repeat everything', 'duplicate song', 'double the song'], enabled: () => !chosenInSong() && (endOfSong() > 0 || justPlayed()) }),
         command('song.quantize', 'Quantize', onAll(quantizeClips), { aka: ['tighten', 'on the grid', 'timing'], enabled: () => !notesChosen() && !clipsChosen() && hasNotes() }),
         command('song.swing', 'Swing notes', onAll(swingTunes), { aka: ['swing', 'shuffle', 'groove'], enabled: hasNotes }),
         command('song.humanize', 'Humanize', onAll(loosenTunes), { aka: ['loosen', 'less robotic', 'less like a machine', 'more human'], enabled: hasNotes }),
