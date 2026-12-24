@@ -259,6 +259,19 @@ export function goToSong(song: SetSong): void {
     prepare();
 }
 
+/** Play another project, and whether it came: it does not when it cannot be opened, which is said, or is called off. */
+export function comesOn(song: SetSong): Promise<boolean> {
+    if (useSetList.getState().pressed?.id !== song.id) goToSong(song);
+    if (!useSetList.getState().pressed) return Promise.resolve(true);
+    return new Promise((came) => {
+        const off = useSetList.subscribe(({ pressed }) => {
+            if (pressed?.id === song.id) return;
+            off();
+            came(leaving);
+        });
+    });
+}
+
 /** Go on in the set, or back: what the pedal, the keys and a pad do. Either calls off a song that waits. False when there is no such song. */
 export function stepSong(by: 1 | -1): boolean {
     const { songs, last, pressed } = useSetList.getState();
