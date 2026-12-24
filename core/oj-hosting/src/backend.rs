@@ -24,7 +24,7 @@
 
 use std::path::Path;
 
-use crate::descriptor::{PluginDescriptor, PluginFormat};
+use crate::descriptor::{PluginDescriptor, PluginFormat, Sound};
 use crate::error::HostError;
 use crate::song::SongAt;
 
@@ -106,6 +106,12 @@ pub trait MainSide {
     /// also asked for [`HostedBackend::flush_params`].
     fn idle(&self) -> bool {
         false
+    }
+
+    /// Have the plugin load one of its sounds ([`crate::sounds`]): the one
+    /// named `key` in `file`, or in the plugin itself.
+    fn load_sound(&self, _file: Option<&Path>, _key: Option<&str>) -> Result<(), String> {
+        Err("this plugin takes no sound from its host".to_string())
     }
 
     /// The plugin's state, as [`HostedBackend::save_state`]: empty when it
@@ -390,6 +396,19 @@ pub(crate) fn probe(path: &Path, format: PluginFormat) -> Result<Vec<PluginDescr
         PluginFormat::Vst2 => juce::probe(path, format),
         #[allow(unreachable_patterns)]
         _ => scaffold::probe(path, format),
+    }
+}
+
+/// The sounds the plugins in a file say they have.
+pub(crate) fn sounds(path: &Path, format: PluginFormat) -> Result<Option<Vec<Sound>>, HostError> {
+    match format {
+        #[cfg(feature = "clap-host")]
+        PluginFormat::Clap => clap::sounds(path),
+        #[allow(unreachable_patterns)]
+        _ => {
+            let _ = path;
+            Ok(None)
+        }
     }
 }
 

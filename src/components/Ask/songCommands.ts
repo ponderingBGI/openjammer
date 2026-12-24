@@ -76,7 +76,7 @@ export function songCommands(): Action[] {
         command('transport.metronome', 'Metronome', () => {
             if (!song().arrangement) beginSong();
             song().setClick(true);
-        }, { aka: ['click track', 'metronome on', 'click on'], enabled: () => !song().clickEnabled }),
+        }, { aka: ['click track', 'metronome on', 'click on', 'count in'], enabled: () => !song().clickEnabled }),
         command('transport.metronome-off', 'Metronome off', () => song().setClick(false), { aka: ['metronome', 'click off', 'click track', 'no click'], enabled: () => song().clickEnabled }),
         command('transport.loop', 'Loop', () => {
             const now = performance.now();
@@ -89,7 +89,7 @@ export function songCommands(): Action[] {
             aka: ['stay', 'hold this part', 'loop this part', 'repeat this part', 'stay in this part'],
             enabled: () => song().arrangement?.locations?.some(({ kind }) => kind === 'section') ?? false,
         }),
-        command('transport.tempo', 'Tempo', () => tempo(), { aka: ['bpm', 'speed', 'slower', 'faster', 'slow down', 'speed up'] }),
+        command('transport.tempo', 'Tempo', () => tempo(), { aka: ['bpm', 'speed', 'slower', 'faster', 'slow down', 'speed up', 'play slower', 'play faster'] }),
         command('transport.tap', 'Tap tempo', () => tapTempo(), { aka: ['tap the tempo'] }),
         command('heard.pad', 'Keep on a pad', () => void coreParts()?.keepLast(0), { aka: ['sample that', 'keep that', 'resample', 'skip back'], keywords: ['sampler', 'phrase', 'heard'] }),
         ...[1, 2, 4, 8].map((bars) => command(`heard.bars${bars}`, bars === 1 ? 'Keep the last bar' : `Keep the last ${bars} bars`, () => void coreParts()?.keepLast(bars), { aka: [`loop ${bars === 1 ? 'that bar' : `the last ${bars} bars`}`], keywords: ['loop', 'heard', 'resample', 'skip back'] })),

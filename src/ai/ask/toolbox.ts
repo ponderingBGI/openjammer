@@ -89,10 +89,10 @@ export const ASK_TOOLS: readonly AskTool[] = [
     },
     {
         name: 'transport',
-        description: 'Play, pause, or go to a place in the song. `at` is bar.beat, like 5.1; `bpm` sets the tempo.',
+        description: 'Play, pause, or go to a place in the song. `at` is bar.beat, like 5.1; `bpm` sets the tempo. `press` presses a button of a card once, any input that takes a trigger, like `looper.record`, and answers with what the card says then.',
         parameters: {
             type: 'object',
-            properties: { do: { type: 'string', enum: ['play', 'pause', 'seek', 'tempo'] }, at: text('For seek: bar.beat.'), bpm: { type: 'number' } },
+            properties: { do: { type: 'string', enum: ['play', 'pause', 'seek', 'tempo', 'press'] }, at: text('For seek: bar.beat.'), bpm: { type: 'number' }, input: text('For press: <node>.<input>.'), value: { type: 'number', description: 'For press: the number it carries, where it needs one, like the layer for `looper.drop`.' } },
             required: ['do'],
             additionalProperties: false,
         },
