@@ -4815,6 +4815,15 @@ fn a_large_blob_is_kept_beside_the_engine_and_answered_once_it_is() {
     assert!(answers.iter().all(|(ok, _)| *ok), "{answers:?}");
     assert_eq!(answers.last().unwrap().1, [format!("kept {name}")]);
     assert_eq!(file(&name).as_ref(), Some(&one));
+    // It is there: nothing is sent again, unless the file was spoiled.
+    let again = format!("keep {name} {}", one.len());
+    assert_eq!(ask(&again), (true, vec![format!("kept {name}")]));
+    std::fs::write(format!("{patch}.blobs/{name}"), vec![0; one.len()]).unwrap();
+    assert_eq!(ask(&again), (true, vec![format!("keeping {name}")]));
+    for line in &lines {
+        assert!(ask(line).0);
+    }
+    assert_eq!(file(&name).as_ref(), Some(&one));
     // Bytes that are not the ones named are let go, and said so.
     let two = song(0.25);
     let name = hex(&two);

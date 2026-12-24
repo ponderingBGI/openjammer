@@ -931,6 +931,8 @@ enum Asked {
     Bytes,
     /// What the song says of the sound (`song sound`).
     Sound,
+    /// Whether a file in the library is whole (`keep`).
+    There,
     /// The hash of the bytes an output held (`hash <node.port>`): which.
     Hash(String),
 }
@@ -6101,7 +6103,14 @@ impl Service {
     /// A `keep` request: the client will send the bytes of `hash` with
     /// `blob` lines to be kept beside the patch though no input names them.
     /// Bytes that are beside it already are not sent again.
-    fn keep(&mut self, client: u64, hex: &str, size: &str) -> Result<Vec<String>, Vec<String>> {
+    /// A large file that lies there is read beside the engine, and the client
+    /// answered then: None.
+    fn keep(
+        &mut self,
+        client: u64,
+        hex: &str,
+        size: &str,
+    ) -> Result<Option<Vec<String>>, Vec<String>> {
         let hash = crate::hash::parse_hex(hex)
             .ok_or_else(|| vec![format!("'{hex}' is not a hash: 64 small hex digits")])?;
         let size = size
@@ -6114,11 +6123,21 @@ impl Service {
             )]);
         }
         let file = self.store.own.join(hex);
-        if std::fs::read(&file).is_ok_and(|was| crate::hash::of(&was) == hash) {
-            return Ok(vec![format!("kept {hex}")]);
+        let lies = std::fs::metadata(&file).is_ok_and(|was| was.len() == size as u64);
+        if lies && size as u64 > READ_IN_PLACE {
+            let there = Fetched::File(file.clone());
+            let asked = self.wait_for_bytes(client, hex, hash, there, size, Asked::There);
+            if asked.is_ok() {
+                // Its bytes are taken from here on, should they not be whole.
+                self.keeping.insert((client, hash));
+                return Ok(None);
+            }
+        }
+        if lies && crate::blobs::read_checked(&file, &hash).is_ok() {
+            return Ok(Some(vec![format!("kept {hex}")]));
         }
         self.keeping.insert((client, hash));
-        Ok(vec![format!("keeping {hex}")])
+        Ok(Some(vec![format!("keeping {hex}")]))
     }
 
     /// `workflow add <hash> [<name>]`: the ComfyUI workflow whose bytes a
@@ -7489,7 +7508,12 @@ impl Service {
             ["render", "cancel"] => self.cancel_render(),
             ["render", rest @ ..] => self.render(rest),
             ["blobs"] => Ok(self.blobs()),
-            ["keep", hash, size] => self.keep(client, hash, size),
+            // Answered once the file that lies there is read, if it is large.
+            ["keep", hash, size] => match self.keep(client, hash, size) {
+                Ok(Some(lines)) => Ok(lines),
+                Ok(None) => return,
+                Err(why) => Err(why),
+            },
             // Answered once ComfyUI said what it has.
             ["workflow", "add", hash, ..] => {
                 // A name may hold spaces: it is the rest of the line.
@@ -9513,6 +9537,13 @@ fn fetched(fetch: &Fetch) -> Result<Vec<String>, Vec<String>> {
     let unwanted = || vec![format!("nobody waits for blob {hex} any more")];
     if !fetch.wanted.load(Ordering::SeqCst) {
         return Err(unwanted());
+    }
+    if let (Asked::There, Fetched::File(file)) = (&fetch.asked, &fetch.bytes) {
+        let whole = crate::blobs::read_checked(file, &fetch.hash).is_ok();
+        return Ok(vec![format!(
+            "{} {hex}",
+            if whole { "kept" } else { "keeping" }
+        )]);
     }
     let read;
     let blob: &[u8] = match &fetch.bytes {
