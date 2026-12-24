@@ -2,6 +2,7 @@ import { getNodeDimensions, useGraphStore, type NodeBounds } from '../../store/g
 import { useCanvasNavigationStore } from '../../store/canvasNavigationStore';
 import { useCanvasStore, wholeView } from '../../store/canvasStore';
 import type { GraphNode } from '../../engine/types';
+import { goesAside } from './stepAside';
 
 /** Tells the size any card is drawn at, or would be. The cards are found once: to look for each by itself is slow with many. */
 export function drawnSizes(): (node: GraphNode) => { width: number; height: number } {
@@ -12,6 +13,12 @@ export function drawnSizes(): (node: GraphNode) => { width: number; height: numb
         const guess = getNodeDimensions(node);
         return { width: drawn?.offsetWidth || guess.width, height: drawn?.offsetHeight || guess.height };
     };
+}
+
+/** Where a card is seen, or will be when it is there: one that stepped aside is not where it was put. */
+export function seenAt({ id, position }: GraphNode): { x: number; y: number } {
+    const aside = goesAside(id);
+    return { x: position.x + aside.x, y: position.y + aside.y };
 }
 
 /** The box around the cards of the level in view, or those of them that count, by the size they are drawn at, or would be. */
@@ -25,11 +32,12 @@ export function levelBounds(counts: (y: number, height: number) => boolean = () 
     for (const node of useGraphStore.getState().nodes.values()) {
         if ((node.parentId ?? null) !== level) continue;
         const { width, height } = sizeOf(node);
-        if (!counts(node.position.y, height)) continue;
-        left = Math.min(left, node.position.x);
-        top = Math.min(top, node.position.y);
-        right = Math.max(right, node.position.x + width);
-        bottom = Math.max(bottom, node.position.y + height);
+        const { x, y } = seenAt(node);
+        if (!counts(y, height)) continue;
+        left = Math.min(left, x);
+        top = Math.min(top, y);
+        right = Math.max(right, x + width);
+        bottom = Math.max(bottom, y + height);
     }
     if (left === Infinity) return null;
     return { x: left, y: top, width: right - left, height: bottom - top, centerX: (left + right) / 2, centerY: (top + bottom) / 2 };

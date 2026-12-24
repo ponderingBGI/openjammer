@@ -13,11 +13,11 @@ import { useCanvasStore } from '../../store/canvasStore';
 import { useGraphStore } from '../../store/graphStore';
 import { cardTint, useCardLane } from '../Arrangement/cardLanes';
 import { KindToy } from '../Nodes/drawn/KindToy';
-import { paintedNow } from './farness';
 import { cableSides, namesWithRoom, type FarCard, type NameAt } from './farNames';
-import { drawnSizes } from './levelBounds';
+import { paintedNow } from './farness';
 import { holdTile } from './stepAside';
 import { showTiles } from './turnCards';
+import type { CardBox } from '../../utils/spawnPlacement';
 import './FarCards.css';
 
 /** Where a sound begins: a chain of cards is found by the first of them. */
@@ -44,27 +44,26 @@ const Tile = memo(function Tile({ node, width, height, named, pointed }: { node:
     );
 });
 
-export function FarCards({ nodes }: { nodes: ReadonlyMap<string, GraphNode> }) {
+/** `boxes` says where each card is seen, which is not where it was put when it stepped aside; it is another function when one is elsewhere. */
+export function FarCards({ nodes, boxes }: { nodes: ReadonlyMap<string, GraphNode>; boxes: () => ReadonlyMap<string, CardBox> }) {
     // In flight the names are gone, and come at the size they have at its far end.
     const step = useCanvasStore((state) => Math.floor(Math.log2(state.flight?.far ?? state.zoom) * FINE));
     const zoom = 2 ** (step / FINE);
     const painted = useCanvasStore(paintedNow);
-    // A card keeps its size while it is a tile, so they are measured when one comes or goes, once it is there.
+    const seen = useMemo(() => boxes(), [boxes]);
+    // Those that are seen as they are, from any distance: known once they are there.
     const all = [...nodes.keys()].join(' ');
-    const [sizes, setSizes] = useState<ReadonlyMap<string, { width: number; height: number; asDrawn: boolean }>>(new Map());
+    const [asDrawn, setAsDrawn] = useState<ReadonlySet<string> | null>(null);
     useLayoutEffect(() => {
-        const sizeOf = drawnSizes();
-        const { nodes: drawn } = useGraphStore.getState();
-        const asDrawn = new Set([...document.querySelectorAll<HTMLElement>('[data-canvas-node-root][data-as-drawn]')].map((root) => root.dataset.canvasNodeRoot));
-        setSizes(new Map(all.split(' ').flatMap((id) => { const node = drawn.get(id); return node ? [[id, { ...sizeOf(node), asDrawn: asDrawn.has(id) }] as const] : []; })));
+        setAsDrawn(new Set([...document.querySelectorAll<HTMLElement>('[data-canvas-node-root][data-as-drawn]')].map((root) => root.dataset.canvasNodeRoot!)));
     }, [all]);
-    useLayoutEffect(showTiles, [sizes]);
+    useLayoutEffect(showTiles, [asDrawn, seen]);
     const connections = useGraphStore((state) => state.connections);
     const cables = useMemo(() => cableSides(connections.values()), [connections]);
     const named = useMemo(() => namesWithRoom([...nodes.values()].flatMap((node): FarCard[] => {
-        const size = sizes.get(node.id);
-        return size ? [{ id: node.id, name: nodeName(node), ...node.position, ...size, weight: cardTint(node.id) ? 2 : MADE_THERE.has(node.category) ? 1 : 0, cables: cables.get(node.id) }] : [];
-    }), zoom), [nodes, sizes, zoom, cables]);
+        const box = seen.get(node.id);
+        return box ? [{ id: node.id, name: nodeName(node), ...box, weight: cardTint(node.id) ? 2 : MADE_THERE.has(node.category) ? 1 : 0, cables: cables.get(node.id) }] : [];
+    }), zoom), [nodes, seen, zoom, cables]);
 
     const [pointed, setPointed] = useState<string | null>(null);
     useEffect(() => {
@@ -76,8 +75,8 @@ export function FarCards({ nodes }: { nodes: ReadonlyMap<string, GraphNode> }) {
     return (
         <div className="far-cards" style={{ transform: `scale(${1 / painted})` }} aria-hidden="true"><div style={{ transform: `scale(${painted})`, '--away': 1 / zoom } as React.CSSProperties}>
             {[...nodes.values()].map((node) => {
-                const size = sizes.get(node.id);
-                return size && !size.asDrawn && <Tile key={node.id} node={node} width={size.width} height={size.height} named={named.get(node.id)} pointed={pointed === node.id} />;
+                const box = seen.get(node.id);
+                return box && asDrawn && !asDrawn.has(node.id) && <Tile key={node.id} node={node} width={box.width} height={box.height} named={named.get(node.id)} pointed={pointed === node.id} />;
             })}
         </div></div>
     );

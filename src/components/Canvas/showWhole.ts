@@ -8,7 +8,7 @@ import { canvasInSight } from '../../utils/canvasInSight';
 import type { CardBox } from '../../utils/spawnPlacement';
 import { between, type Camera } from './camera';
 import { isFar } from './farness';
-import { drawnSizes, levelBounds } from './levelBounds';
+import { drawnSizes, levelBounds, seenAt } from './levelBounds';
 
 export function showWhole(): void {
     const bounds = levelBounds();
@@ -89,7 +89,7 @@ export function flyToBox({ x, y, width, height }: CardBox): void {
 /** The same to this card, so near that it can be read and used. */
 export function flyTo(nodeId: string): void {
     const node = useGraphStore.getState().nodes.get(nodeId);
-    if (node) flyToBox({ ...node.position, ...drawnSizes()(node) });
+    if (node) flyToBox({ ...seenAt(node), ...drawnSizes()(node) });
 }
 
 /** What was off the screen comes this far in. */

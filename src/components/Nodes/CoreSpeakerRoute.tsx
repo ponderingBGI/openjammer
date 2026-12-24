@@ -16,8 +16,8 @@ import { useCoreRuntime } from '../../core/coreRuntime';
 import { useCoreLive } from '../../core/coreLiveStore';
 import { listDevices, MAIN_OUTPUT, routeItems, routeOutput, useCoreAudioSettings } from '../../core/coreAudioSettings';
 
-/** The picker, in the speaker's route row. */
-export function CoreRoutePicker({ node }: { node: string }) {
+/** The picker, in the speaker's route row. `apart` is for headphones, which never play on the main output. */
+export function CoreRoutePicker({ node, apart = false }: { node: string; apart?: boolean }) {
     const session = useCoreRuntime((state) => state.binding?.session ?? null);
     const route = useCoreLive((state) => state.routes[node]);
     const playing = useCoreLive((state) => state.audio !== null);
@@ -39,7 +39,7 @@ export function CoreRoutePicker({ node }: { node: string }) {
     useEffect(() => {
         if (session && !listed) void listDevices(session);
     }, [session, listed]);
-    const items = useMemo(() => routeItems(outputs, route?.device), [outputs, route?.device]);
+    const items = useMemo(() => routeItems(outputs, route?.device).slice(apart ? 1 : 0), [outputs, route?.device, apart]);
     const choose = (id: string) => {
         setOpen(false);
         if (id === (route?.device ?? MAIN_OUTPUT)) return;
@@ -49,7 +49,7 @@ export function CoreRoutePicker({ node }: { node: string }) {
             setRefused(why);
         });
     };
-    return <Hint {...HINTS.speakerRoute} describe={false}><div ref={own} className="speaker-route__pick" data-core-route={node}>
+    return <Hint {...(apart ? HINTS.cueRoute : HINTS.speakerRoute)} describe={false}><div ref={own} className="speaker-route__pick" data-core-route={node}>
         <DeviceSelect
             items={items}
             value={route?.device ?? MAIN_OUTPUT}
@@ -61,8 +61,8 @@ export function CoreRoutePicker({ node }: { node: string }) {
             }}
             onSelect={choose}
             ariaLabel={`${node} output device`}
-            placeholder="Main output"
-            disabled={!session || !playing || busy}
+            placeholder={!apart ? 'Main output' : items.length ? 'Choose headphones' : 'No second output'}
+            disabled={!session || !playing || busy || !items.length}
         />
         {refused && <p className="core-play__note core-play__note--problem" role="alert">{refused}</p>}
     </div></Hint>;

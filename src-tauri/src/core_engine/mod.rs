@@ -543,10 +543,10 @@ pub fn setup(app: &tauri::App, launch: &Launch) -> CoreState {
     );
     // An app that crashed left its engine playing: this one plays instead.
     #[cfg(target_os = "linux")]
-    if let Some(last) = remember_at.as_deref().and_then(last_served) {
-        if last != patch {
-            keeper::Keeper::end_left(&last);
-        }
+    if let Some(last) = remember_at.as_deref().and_then(last_served)
+        && last != patch
+    {
+        keeper::Keeper::end_left(&last);
     }
     let state = CoreState {
         supervisor: Mutex::new(None),
@@ -945,14 +945,19 @@ pub async fn core_export_project(app: tauri::AppHandle) -> Result<Option<String>
 /// The rendered file a page may have copied out: a file named by its hash
 /// (64 hex digits) directly in the served patch's folder of stored bytes,
 /// `<patch>.blobs`. Anything else is refused, so the page can copy nothing
-/// but a render (or another stored file) of the patch it is served.
+/// but a render (or another stored file) of the patch it is served. The hash
+/// alone names it too: a page knows a take by nothing else.
 fn rendered_file(patch: &Path, file: &Path) -> Result<PathBuf, String> {
     let mut blobs = patch.as_os_str().to_owned();
     blobs.push(".blobs");
     let blobs = std::fs::canonicalize(PathBuf::from(blobs))
         .map_err(|_| "the patch has no folder of stored bytes".to_string())?;
-    let file = std::fs::canonicalize(file)
-        .map_err(|_| format!("there is no rendered file at {}", file.display()))?;
+    let file = std::fs::canonicalize(if file.components().count() == 1 {
+        blobs.join(file)
+    } else {
+        file.to_path_buf()
+    })
+    .map_err(|_| format!("there is no rendered file at {}", file.display()))?;
     let named = file
         .file_name()
         .and_then(|n| n.to_str())
@@ -1007,7 +1012,7 @@ pub async fn core_save_render(
         use tauri_plugin_dialog::DialogExt;
         ask.dialog()
             .file()
-            .set_title("Save the exported song")
+            .set_title("Save as")
             .set_directory(start)
             .set_file_name(name)
             .add_filter(extension.to_uppercase(), &[extension.as_str()])
@@ -1644,6 +1649,12 @@ mod tests {
             rendered_file(&patch, &kept).unwrap(),
             std::fs::canonicalize(&kept).unwrap()
         );
+        assert_eq!(
+            rendered_file(&patch, Path::new(&hash)).unwrap(),
+            std::fs::canonicalize(&kept).unwrap()
+        );
+        assert!(rendered_file(&patch, Path::new("..")).is_err());
+        assert!(rendered_file(&patch, Path::new(&"b".repeat(64))).is_err());
         // Not in the folder, not named by a hash, or leading out of it: refused.
         assert!(rendered_file(&patch, &dir.join(&hash)).is_err());
         assert!(rendered_file(&patch, &dir.join("secret.txt")).is_err());

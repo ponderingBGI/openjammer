@@ -14,10 +14,11 @@ import { useArrangementStore } from '../store/arrangementStore';
 import { useGraphStore } from '../store/graphStore';
 import { useHistoryStore, type HistoryEntry } from '../store/historyStore';
 import type { CoreGraphBinding, PluginStep } from './coreGraph';
+import { writtenAt } from './coreGroups';
 import type { CoreSession } from './CoreSession';
 import { playerOf } from './names';
 import { takeAsked, usePluginSounds, type AskedSound } from './pluginSounds';
-import { splitRef } from './protocol';
+import { aimOf, parseOp, splitRef, type CoreOp } from './protocol';
 
 type Taken = AskedSound & { came?: boolean; step?: HistoryEntry };
 
@@ -37,15 +38,22 @@ export function attachPluginEdits(session: CoreSession, binding: Pick<CoreGraphB
         if (later.length || useHistoryStore.getState().open) later.push(act);
         else act();
     };
-    const now = (ref: string): string => {
-        const [node, port] = splitRef(ref);
-        const value = session.patch.nodes.get(node)?.sets.get(port);
-        return value === undefined ? `unset ${ref}` : `set ${ref} ${value}`;
+    /** A node by where it is written: of two groups of one kind, what is done in one is done in both. Null once it is gone. */
+    const placeOf = (node: string): string | null => {
+        const at = writtenAt(session, node);
+        return at?.doc.nodes.has(at.local) ? at.within + at.local : null;
+    };
+    /** The line that gives an input what it has now. */
+    const now = (node: string, port: string): string => {
+        const at = writtenAt(session, node);
+        const value = at?.doc.nodes.get(at.local)?.sets.get(port);
+        const ref = `${at?.local ?? node}.${port}`;
+        return `${at?.within ?? ''}${value === undefined ? `unset ${ref}` : `set ${ref} ${value}`}`;
     };
 
     /** Record what was done to a node: part of its sound's step, or of what added it, when it comes with one. */
-    const record = (node: string, step: PluginStep, more: boolean, comes?: Taken, also?: () => void) => {
-        const taken = comes ?? sounds.get(node);
+    const record = (place: string, step: PluginStep, more: boolean, comes?: Taken, also?: () => void) => {
+        const taken = comes ?? sounds.get(place);
         // A knob turned after its step came is a step of its own.
         const sound = comes || more || !taken?.came ? taken : undefined;
         if (sound && !comes) sound.came = true;
@@ -53,7 +61,7 @@ export function attachPluginEdits(session: CoreSession, binding: Pick<CoreGraphB
             binding.changedByPlugin(step.lines, step.undo);
             return;
         }
-        const onto = sound?.step ?? (more ? last.get(node) : undefined);
+        const onto = sound?.step ?? (more ? last.get(place) : undefined);
         const { entries, cursor } = useHistoryStore.getState();
         // More of what was taken back meanwhile goes back too.
         if (onto && !entries.slice(0, cursor).includes(onto)) {
@@ -61,7 +69,7 @@ export function attachPluginEdits(session: CoreSession, binding: Pick<CoreGraphB
             return;
         }
         const entry = binding.recordPluginStep({ ...step, ...(sound && { label: sound.sound.name }) }, onto, also);
-        last.set(node, entry);
+        last.set(place, entry);
         if (sound) sound.step = entry;
     };
     /** The card says what it plays, unless the person has a name for it. So does the track that is called like the card. */
@@ -73,56 +81,68 @@ export function attachPluginEdits(session: CoreSession, binding: Pick<CoreGraphB
         const { ok, lines, undo } = await binding.rename(node, name, false);
         if (!ok || over) return;
         apart(() => {
-            record(node, { lines, undo, bare: [], owes: false }, false, sounds.get(node) ?? asked, () => {
+            const place = placeOf(node);
+            if (place === null) return;
+            record(place, { lines, undo, bare: [], owes: false }, false, sounds.get(place) ?? asked, () => {
                 if (track) useArrangementStore.getState().apply({ kind: 'setTrackName', trackId: track.id, name });
             });
         });
     };
 
+    /** An op was made, on the patch or inside a kind. */
+    const made = (within: string, op: CoreOp) => {
+        if (op.op === 'del') {
+            last.delete(within + op.id);
+            sounds.delete(within + op.id);
+        }
+        if (op.op === 'del' || op.op === 'node') states.delete(within + op.id);
+        if (op.op !== 'set' && op.op !== 'unset') return;
+        const [node, port] = splitRef(op.ref);
+        if (port !== 'state') return;
+        // The sound that is in it is over, or named with it.
+        const place = within + node;
+        sounds.delete(place);
+        const before = states.get(place);
+        states.set(place, { value: op.op === 'set' ? op.value : undefined, was: before && { value: before.value } });
+    };
+
     const offs = [
         session.on('step', (node, count, { more, owes, bare }) => {
-            coming = { node, count, more, owes, bare: bare.map((port) => `${node}.${port}`), lines: [], undo: [] };
+            coming = { node, count, more, owes, bare: bare.map((port) => aimOf(now(node, port))), lines: [], undo: [] };
         }),
         session.on('edited', (node, line) => {
             if (coming?.node !== node) return;
             coming.undo.push(line);
-            coming.lines.push(now(line.split(' ', 2)[1]!));
+            coming.lines.push(now(node, splitRef(aimOf(line).split(' ').at(-1)!)[1]));
             if (coming.undo.length < coming.count) return;
             const step = coming;
             coming = null;
             apart(() => {
-                if (session.patch.nodes.has(node)) record(node, step, step.more);
+                const place = placeOf(node);
+                if (place !== null) record(place, step, step.more);
             });
         }),
         session.on('sounded', (node, file, key) => {
             const asked = takeAsked(node, file, key);
-            if (!asked) return;
-            const before = sounds.get(node);
+            const place = placeOf(node);
+            if (!asked || place === null) return;
+            const before = sounds.get(place);
             // One right after another is part of what that is part of.
             const sound: Taken = { ...asked, adds: before?.adds ?? asked.adds };
-            sounds.set(node, sound);
+            sounds.set(place, sound);
             void callAfter(node, sound);
         }),
         session.on('named', (node) => {
-            const line = now(`${node}.state`);
-            const was = states.get(node)?.was;
+            const line = now(node, 'state');
+            const was = states.get(placeOf(node) ?? '')?.was;
             apart(() => {
-                if (session.patch.nodes.has(node)) binding.pluginStateNamed(line, was, last.get(node));
+                const place = placeOf(node);
+                if (place !== null) binding.pluginStateNamed(line, was, last.get(place));
             });
         }),
-        session.on('op', (op) => {
-            if (op.op === 'del') {
-                last.delete(op.id);
-                sounds.delete(op.id);
-            }
-            if (op.op === 'del' || op.op === 'node') states.delete(op.id);
-            if (op.op !== 'set' && op.op !== 'unset') return;
-            const [node, port] = splitRef(op.ref);
-            if (port !== 'state') return;
-            // The sound that is in it is over, or named with it.
-            sounds.delete(node);
-            const before = states.get(node);
-            states.set(node, { value: op.op === 'set' ? op.value : undefined, was: before && { value: before.value } });
+        session.on('op', (op) => made('', op)),
+        session.on('inside', (kind, line) => {
+            if (/^(?:(?:un)?set|node|del) /.test(line)) made(`inside ${kind} `, parseOp(line)!);
         }),
         session.on('loaded', () => states.clear()),
         useHistoryStore.subscribe(({ open }) => {

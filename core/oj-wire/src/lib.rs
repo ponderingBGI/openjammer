@@ -14,10 +14,11 @@
 //! engine created the region with, and samples are copied out, never lent.
 //!
 //! This crate holds all the unsafe code of the plugin path (mapping memory and
-//! the futex calls), and that of [`first`], which both processes use, so that
-//! `oj` itself keeps `#![forbid(unsafe_code)]`.
+//! the futex calls), and that of [`first`] and [`tiny`], which both processes
+//! use, so that `oj` itself keeps `#![forbid(unsafe_code)]`.
 
 pub mod first;
+pub mod tiny;
 
 use memmap2::MmapRaw;
 use std::fs::OpenOptions;

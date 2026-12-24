@@ -221,10 +221,10 @@ pub fn group(
     if patch.node(id).is_some() && !chosen.contains(id) {
         problems.push(format!("node '{id}' already exists"));
     }
-    if let Some(item) = layout.node(id) {
-        if !(item.kind == "place" && chosen.contains(id)) {
-            problems.push(format!("the layout has an item named '{id}' already"));
-        }
+    if let Some(item) = layout.node(id)
+        && !(item.kind == "place" && chosen.contains(id))
+    {
+        problems.push(format!("the layout has an item named '{id}' already"));
     }
     if !problems.is_empty() {
         return Err(problems);
@@ -880,10 +880,10 @@ pub fn change(
             let op = Op::parse(rest)
                 .map_err(|e| vec![e.to_string()])?
                 .ok_or_else(|| vec!["empty op".to_string()])?;
-            if let Op::Node { id, kind, .. } | Op::Kind { id, kind } = &op {
-                if kind == TRACK_KIND {
-                    return Err(vec![stays_outside(id)]);
-                }
+            if let Op::Node { id, kind, .. } | Op::Kind { id, kind } = &op
+                && kind == TRACK_KIND
+            {
+                return Err(vec![stays_outside(id)]);
             }
             let (dropped, undo) = patch
                 .apply_with(&op, kinds)

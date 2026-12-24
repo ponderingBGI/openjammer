@@ -170,6 +170,8 @@ function cardsLaid(): Map<string, Laid> {
 
 /** How far from its place this card is drawn. */
 export const asideOf = (id: string): Way => pushed.get(id)?.at ?? { x: 0, y: 0 };
+/** The same once it lies still: a card may be on its way. */
+export const goesAside = (id: string): Way => pushed.get(id)?.to ?? { x: 0, y: 0 };
 
 /** The hand takes these cards: they are put where they are seen, so from here nothing holds them aside. */
 function putBack(ids: Iterable<string>): void {
@@ -252,9 +254,12 @@ export function stepAside(follow: () => void, arrived: () => void): () => void {
         for (const [id, one] of pushed) if (!ways.has(id)) one.to = { x: 0, y: 0 };
         for (const [id, to] of ways) {
             const one = pushed.get(id);
+            const before = one?.card;
             const { card } = cards.get(id)!;
             const next: Pushed = one ? Object.assign(one, { to, card }) : { card, to, at: known.has(id) ? { x: 0, y: 0 } : { ...to }, speed: { x: 0, y: 0 } };
             pushed.set(id, next);
+            // One that is new here is there at once: the cables ask where it is before the next frame, and keep that.
+            if (next.card !== before) draw(id, next);
             if (!grows) continue;
             next.glides = undefined;
             for (const axis of ['x', 'y'] as const) {

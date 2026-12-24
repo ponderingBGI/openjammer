@@ -445,10 +445,9 @@ impl Recorders {
             if let (Some(live), true) = (
                 &self.live,
                 recorder.edges.iter().any(|(_, edge)| ends(edge)),
-            ) {
-                if let Some(take) = end(&mut recorder) {
-                    recorder.make(take, live.rate);
-                }
+            ) && let Some(take) = end(&mut recorder)
+            {
+                recorder.make(take, live.rate);
             }
             // What it was recording for a pass goes with it.
             let pass = recorder.pass.filter(|_| recorder.recording);

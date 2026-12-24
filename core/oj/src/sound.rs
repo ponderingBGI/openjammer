@@ -70,9 +70,10 @@ pub const PLUG_FILE: &str = "OJ_TEST_PLUG";
 /// device writes what it took there when it is let go, as `<name>.wav`.
 pub const TEST_CAPTURES: &str = "OJ_TEST_CAPTURES";
 
-/// Whether the devices for tests are known ([`TEST_DEVICES`]).
-fn testing() -> bool {
-    std::env::var_os(TEST_DEVICES).is_some()
+/// Whether the devices for tests are known: [`TEST_DEVICES`] is set, or this
+/// is a test of the library itself.
+pub(crate) fn testing() -> bool {
+    cfg!(test) || std::env::var_os(TEST_DEVICES).is_some()
 }
 
 /// Wait as long as the sound system of a test is to take to list its
@@ -1378,10 +1379,11 @@ impl Sound {
     /// Play the turn just put on the ring, on a card with no callback. It
     /// `waited` so long for plugins.
     pub fn give(&mut self, waited: Duration) {
-        if self.by_hand && !self.waiting() {
-            if let Some(card) = self.sink.by_hand() {
-                card.give(waited);
-            }
+        if self.by_hand
+            && !self.waiting()
+            && let Some(card) = self.sink.by_hand()
+        {
+            card.give(waited);
         }
     }
 
