@@ -40,7 +40,10 @@ import { songId } from './coreSongNotes';
 import { inWebCore } from './coreSwitch';
 import { arriveLines, midiNodes, takeDials, takenTo, textOf } from './deviceEdits';
 import { flips } from './flips';
+import { openInputFor } from './coreInput';
+import { LOOPER_KIND } from './coreLoopers';
 import { dialOf, holdOf } from './joins';
+import { RECORDER_KIND } from './takePress';
 import { morphAt } from './morph';
 import { doesHere, forgetPadsBefore, padsBefore } from './padsAlong';
 import { emptyOverlay, type CoreModel } from './projection';
@@ -304,6 +307,8 @@ export function attachDevices(binding: CoreGraphBinding): () => void {
             useDevices.setState((state) => ({ first: { ...state.first, [id]: control } }));
             useGraphStore.getState().addConnection(id, outputs[0]!, dial.node, dial.port);
             heldIsJoined();
+            // The pad begins the take in the engine, too late to open a closed microphone: it is opened now.
+            if (!holder && (target?.kind === LOOPER_KIND || target?.kind === RECORDER_KIND)) void openInputFor(session, dial.node);
             return;
         }
         const to = `${splitStoreId(dial.node).local}.${dial.port}`;
