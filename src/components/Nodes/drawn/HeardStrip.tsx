@@ -5,7 +5,7 @@
  * When no bars go by it is the last phrase.
  */
 
-import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react';
+import { useEffect, useId, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
 import { useHeard } from '../../../core/useHeard';
 import { useCoreRuntime } from '../../../core/coreRuntime';
 import { coreParts } from '../../../core/coreParts';
@@ -22,6 +22,12 @@ const COLUMN = 1.5;
 /** The right edge is this long ago, in seconds, so that what is there is known when it comes in. */
 const LAG = 0.45;
 
+/** How far along the strip a hand is, 0 to 1. */
+function placeOf(event: PointerEvent<HTMLElement>): number {
+    const box = event.currentTarget.getBoundingClientRect();
+    return (event.clientX - box.left) / (box.width || 1);
+}
+
 export function HeardStrip({ node }: { node: string }) {
     const heard = useHeard(node);
     const clip = useId();
@@ -29,6 +35,8 @@ export function HeardStrip({ node }: { node: string }) {
     /** Where the pointer is, 0 to 1, or how many bars the keys have chosen. */
     const [near, setNear] = useState<{ at: number } | { bars: number } | null>(null);
     const [keeping, setKeeping] = useState<Stretch | null>(null);
+    /** What the hand pressed on, for a drag. */
+    const held = useRef<Stretch | null>(null);
 
     // Read once a render: the frames between are the transform's.
     const [now, setNow] = useState(0);
@@ -36,7 +44,8 @@ export function HeardStrip({ node }: { node: string }) {
     const base = heard.frameAt(now) - LAG * heard.rate;
     const span = spanOf(heard);
     const x = (frame: number) => WIDTH + ((frame - base) / span) * WIDTH;
-    const chosen = near && (keeping ?? ('at' in near ? stretchAt(heard, base - (1 - near.at) * span) : lastOf(heard, near.bars)));
+    const stretchFrom = (at: number) => stretchAt(heard, base - (1 - at) * span);
+    const chosen = near && (keeping ?? ('at' in near ? stretchFrom(near.at) : lastOf(heard, near.bars)));
     const shown = keeping ?? chosen;
 
     useEffect(() => {
@@ -73,13 +82,11 @@ export function HeardStrip({ node }: { node: string }) {
         aria-label={what}
         data-heard={shown ? shown.bars : ''}
         draggable={Boolean(lastOf(heard, 8))}
-        onPointerMove={(event) => {
-            const box = event.currentTarget.getBoundingClientRect();
-            setNear({ at: (event.clientX - box.left) / (box.width || 1) });
-        }}
+        onPointerMove={(event) => setNear({ at: placeOf(event) })}
         onPointerDown={(event) => {
-            const box = event.currentTarget.getBoundingClientRect();
-            setNear({ at: (event.clientX - box.left) / (box.width || 1) });
+            const at = placeOf(event);
+            setNear({ at });
+            held.current = stretchFrom(at);
         }}
         onPointerLeave={() => setNear(null)}
         onFocus={(event) => { if (event.currentTarget.matches(':focus-visible')) setNear({ bars: 4 }); }}
@@ -90,9 +97,10 @@ export function HeardStrip({ node }: { node: string }) {
         onDragStart={(event) => {
             const binding = useCoreRuntime.getState().binding;
             const keepSound = coreParts()?.keepSound;
-            if (!binding || !keepSound || !chosen) return;
+            // A fast hand has left the strip by now: it took what it pressed on.
+            if (!binding || !keepSound || !held.current) return;
             event.stopPropagation();
-            event.dataTransfer.setData(BLOB_DRAG_TYPE, carryKept(keepSound(binding, node, wordsOf(chosen))));
+            event.dataTransfer.setData(BLOB_DRAG_TYPE, carryKept(keepSound(binding, node, wordsOf(held.current))));
             event.dataTransfer.effectAllowed = 'copy';
         }}
         onDragEnd={() => setNear(null)}

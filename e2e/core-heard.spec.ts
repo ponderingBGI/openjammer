@@ -15,7 +15,7 @@ import { loudness, showCanvas } from './journeys/coreSupport';
 const STAGED = join(import.meta.dirname, '..', 'public', 'core-web', 'index.json');
 test.skip(!existsSync(STAGED), 'the engine for a page is not staged: run `bun run build:core-web`');
 
-type Core = { __ojCore: { session: { edit(lines: string[]): Promise<{ ok: boolean; reasons: string[] }>; request(line: string): Promise<{ ok: boolean; lines: { rest: string }[] }>; watch(port: string, hear: (value: string) => void): unknown; patch: { nodes: Map<string, { kind: string; sets: Map<string, string> }>; wires: Map<string, string> } } } };
+type Core = { __ojCore: { session: { edit(lines: string[]): Promise<{ ok: boolean; reasons: string[] }>; request(line: string): Promise<{ ok: boolean; lines: { rest: string }[] }>; patch: { nodes: Map<string, { kind: string; sets: Map<string, string> }>; wires: Map<string, string> } } } };
 const edit = (page: Page, ...lines: string[]) => page.evaluate((lines) => (window as unknown as Core).__ojCore.session.edit(lines).then(({ ok, reasons }) => (ok ? 'ok' : reasons.join())), lines);
 const card = (page: Page, id: string) => page.locator(id === 'out' ? '.speaker-node' : `[data-canvas-node-root="${id}"]`);
 const sets = (page: Page, id: string) => page.evaluate((id) => Object.fromEntries((window as unknown as Core).__ojCore.session.patch.nodes.get(id)?.sets ?? []), id);
@@ -37,8 +37,7 @@ async function player(page: Page): Promise<string> {
     await expect.poll(find).not.toBe('');
     return find();
 }
-const watch = (page: Page, port: string) => page.evaluate((port) => (window as unknown as Core).__ojCore.session.watch(port, (value) => { (window as unknown as { __said?: Record<string, string> }).__said = { ...(window as unknown as { __said?: Record<string, string> }).__said, [port]: value }; }), port).then(() => undefined);
-const said = (page: Page, port: string) => page.evaluate((port) => (window as unknown as { __said?: Record<string, string> }).__said?.[port], port);
+const state = (page: Page, id: string) => card(page, id).locator('[data-player-state]');
 
 test('the last phrase goes onto an empty pad with one press, and the pad plays it', async ({ page }) => {
     await page.goto('/');
@@ -105,11 +104,10 @@ test('two bars of a beat stand on the canvas as a loop of exactly two bars', asy
     expect(Math.abs(await frames(page, song!) - exact)).toBeLessThan(1);
     await expect(card(page, id)).toBeVisible();
     // The beat plays on and would be doubled: the loop stands ready, and comes in when its button is pressed.
-    await watch(page, `${id}.playing`);
     await page.waitForTimeout(1500);
-    expect(await said(page, `${id}.playing`)).toBe('0');
-    await card(page, id).locator('.song-deck__button, .song-deck button').first().click();
-    await expect.poll(() => said(page, `${id}.playing`)).toBe('1');
+    await expect(state(page, id)).not.toHaveAttribute('data-player-state', /playing|waiting/);
+    await card(page, id).locator('[data-player-press]').click();
+    await expect(state(page, id)).toHaveAttribute('data-player-state', 'playing');
     await page.keyboard.press('Control+z');
     await expect(card(page, id)).toHaveCount(0);
 });
@@ -136,8 +134,7 @@ test('a trigger on the speaker keeps what was played by hand: bars go round at o
     await ask('fire out.keep');
     const id = await player(page);
     expect((await sets(page, id)).song).toMatch(/:1_bar_180\.wav$/);
-    await watch(page, `${id}.playing`);
-    await expect.poll(() => said(page, `${id}.playing`)).toBe('1');
+    await expect(state(page, id)).toHaveAttribute('data-player-state', 'playing');
     await page.keyboard.press('Control+z');
     await expect(card(page, id)).toHaveCount(0);
 
@@ -167,6 +164,7 @@ test('what was heard is kept on the shelf, let go there', async ({ page }) => {
     });
     await page.waitForTimeout(1200);
     const strip = card(page, 'out').locator('[data-heard]');
+    await expect(strip.locator('.heard__wave')).toHaveAttribute('d', /\d/);
     await strip.dragTo(shelf);
     await expect(shelf.getByText('Phrase', { exact: true })).toBeVisible();
     expect(await page.evaluate(() => [...(window as unknown as Core).__ojCore.session.patch.nodes.values()].filter(({ kind }) => kind === 'audio.player' || kind === 'audio.sample').length)).toBe(0);
