@@ -56,14 +56,14 @@ afterEach(() => {
 describe('IssueReporter', () => {
     it('stays closed until the report-issue event fires', () => {
         render(<IssueReporter />);
-        expect(screen.queryByRole('dialog')).toBeNull();
+        expect(screen.queryByRole('region')).toBeNull();
     });
 
     it('opens with every part on, and a cleaned preview', async () => {
         useLogStore.getState().append({ level: 'Error', source: 'Ui', scope: 'audio', message: 'open /Users/milo/x.wav failed (token=ghp_DEADBEEF0123)' });
         openReporter();
         await ready();
-        expect(screen.getByRole('dialog', { name: /report a problem/i })).toBeInTheDocument();
+        expect(screen.getByRole('region', { name: /report a problem/i })).toBeInTheDocument();
         for (const name of ['App', 'System', 'Engine', 'Audio', 'MIDI', 'Plugins', 'Kinds', 'Patch shape', 'Settings', 'Recent errors', 'Log']) {
             expect(part(name)).toBeChecked();
             expect(preview()).toContain(`## ${name}`);
@@ -189,7 +189,7 @@ describe('IssueReporter', () => {
         openReporter();
         await ready();
         fireEvent.click(screen.getByRole('button', { name: 'Send' }));
-        fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
+        fireEvent.keyDown(screen.getByRole('region'), { key: 'Escape' });
         act(() => {
             fireEvent(window, new CustomEvent('openjammer:report-issue'));
         });
@@ -225,7 +225,7 @@ describe('IssueReporter', () => {
             openReporter();
             await ready();
             fireEvent.click(screen.getByRole('button', { name: 'Send' }));
-            fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
+            fireEvent.keyDown(screen.getByRole('region'), { key: 'Escape' });
             act(() => {
                 fireEvent(window, new CustomEvent('openjammer:report-issue'));
             });
@@ -460,8 +460,8 @@ describe('IssueReporter', () => {
     it('closes on Escape', async () => {
         openReporter();
         await ready();
-        const dialog = screen.getByRole('dialog');
+        const dialog = screen.getByRole('region');
         fireEvent.keyDown(dialog, { key: 'Escape' });
-        expect(screen.queryByRole('dialog')).toBeNull();
+        expect(screen.queryByRole('region')).toBeNull();
     });
 });

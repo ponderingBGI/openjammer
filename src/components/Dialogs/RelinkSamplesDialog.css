@@ -1,5 +1,5 @@
-/* The missing-files sheets (`CoreRelinkDialog`, `ImportReportDialog`) — inner-content layout only. The overlay chrome
-   (scrim/panel/header/close) is the oj-ui Modal + PanelHeader; the banners,
+/* The missing-files sheets (`CoreRelinkDialog`, `ImportReportDialog`) — inner-content layout only. The
+   panel is `Beside`; the header, the banners,
    list rows, and buttons are oj-ui primitives (Callout/List/ListRow/Button),
    which own their tokens. This file is just the body + footer layout. */
 
@@ -7,7 +7,7 @@
   display: flex;
   flex-direction: column;
   gap: var(--space-md);
-  padding: var(--space-lg);
+  padding: var(--space-md);
 }
 
 .relink-banner {
@@ -15,8 +15,6 @@
 }
 
 .relink-samples-list {
-  max-height: 300px;
-  overflow-y: auto;
   gap: 0;
 }
 
@@ -39,9 +37,14 @@
   gap: 2px;
 }
 
+.relink-sample-path {
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+}
+
 .relink-dialog-footer {
   display: flex;
   justify-content: flex-end;
-  padding: var(--space-md) var(--space-lg);
+  padding: var(--space-md);
   border-top: 1px solid var(--border-subtle);
 }

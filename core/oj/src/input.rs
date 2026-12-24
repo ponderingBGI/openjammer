@@ -479,6 +479,12 @@ impl Input {
         std::mem::take(&mut self.changed)
     }
 
+    /// The output plays on at another latency: this is opened with it too
+    /// when it is lost and comes back.
+    pub fn set_latency(&mut self, latency_ms: f32) {
+        self.settings.latency_ms = latency_ms;
+    }
+
     /// Go on reading as the engine plays on another output of the same
     /// rate: `out` is its period, `steady` whether it is the null device,
     /// and `latency_ms` the latency it was opened with, which the input is

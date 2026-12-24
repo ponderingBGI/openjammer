@@ -7,9 +7,6 @@
 /** Musical timeline resolution in quarter-note ticks. */
 export const PPQ = 960 as const;
 
-/** A node of a song's lowered graph, by index. */
-type NodeIdx = number;
-
 /** A synchronized tempo-map point in musical and audio coordinates. */
 export interface TempoPoint {
     tick: number;
@@ -35,9 +32,6 @@ export interface TempoMap {
     tempos: TempoPoint[];
     meters: MeterPoint[];
 }
-
-/** A key pressed or let go while recording, at its tick. */
-export interface CapturedNote { node: NodeIdx; note: number; velocity: number; on: boolean; tick: number }
 
 /** Log severity, lowest to highest. */
 export type Severity = 'Trace' | 'Debug' | 'Info' | 'Warn' | 'Error';

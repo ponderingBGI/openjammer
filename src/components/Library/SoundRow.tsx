@@ -64,7 +64,7 @@ export const SoundRow = memo(function SoundRow({ session, row, current, chosen, 
         return seconds && seconds > LONG && box.width && event.clientX <= box.right ? Math.max(0, (event.clientX - box.left) / box.width) : undefined;
     };
 
-    const hint = missing ? HINTS.libraryMissing : kept && inUse(kept.blob) ? { ...HINTS.librarySound, hint: placesOf(kept.blob) } : HINTS.librarySound;
+    const hint = missing ? HINTS.soundMissing : kept && inUse(kept.blob) ? { ...HINTS.librarySound, hint: placesOf(kept.blob) } : HINTS.librarySound;
     return <ListRow
         ref={ref}
         role="option"

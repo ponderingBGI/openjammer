@@ -209,7 +209,7 @@ test('a keyboard\'s rows are one cable: wired, fanned, deleted, undone, moved an
 
     // 7. An old project whose keyboard's rows went into a container: one cable once imported.
     await page.locator('input[type="file"]').setInputFiles(join(process.cwd(), 'src/core/__tests__/fixtures/old/rows-into-a-box.project.openjammer'));
-    await expect(page.getByRole('dialog')).toBeVisible({ timeout: 30_000 });
+    await expect(page.getByRole('region', { name: /^Imported/ })).toBeVisible({ timeout: 30_000 });
     await page.keyboard.press('Escape');
     await expect(page.locator('[data-cable-rope][data-cable-count="3"]')).toHaveCount(2, { timeout: 30_000 });
     await page.mouse.move(5, 1290);

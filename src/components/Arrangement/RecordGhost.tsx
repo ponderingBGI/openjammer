@@ -1,18 +1,17 @@
-import { useEffect, useMemo, useRef } from 'react';
-import type { CapturedNote } from '../../core/wire';
+import { useEffect, useRef } from 'react';
+import type { TakenNote } from '../../song/takenNotes';
 import { useArrangementStore } from '../../store/arrangementStore';
 import { pitchRows } from './geometry';
 import { registerTimelineFrameWriter } from './sharedAnimationFrame';
 
 export function RecordGhost({
-    node, startTick, endTick, pxPerTick, laneHeight, notes, pitchRange, above, below,
+    startTick, endTick, pxPerTick, laneHeight, notes, pitchRange, above, below,
 }: {
-    node: number;
     startTick: number;
     endTick: number;
     pxPerTick: number;
     laneHeight: number;
-    notes: readonly CapturedNote[];
+    notes: readonly TakenNote[];
     pitchRange: { lo: number; hi: number };
     /** What stands above and below the notes of the lane. */
     above: number;
@@ -30,14 +29,15 @@ export function RecordGhost({
         return registerTimelineFrameWriter(paint);
     }, [endTick, pxPerTick, startTick]);
 
-    const marks = useMemo(() => notes.filter((note) => note.node === node && note.on), [node, notes]);
     const { top, row } = pitchRows(pitchRange, laneHeight - 8, { above, below });
     return (
         <div ref={ref} className="arrangement-record-ghost" style={{ left: startTick * pxPerTick, height: laneHeight - 8 }} aria-hidden="true">
-            {marks.map((note, index) => (
-                <span key={`${note.tick}:${note.note}:${index}`} style={{
+            {notes.map((note, index) => (
+                <span key={`${note.tick}:${note.pitch}:${index}`} style={{
                     left: Math.max(0, (note.tick - startTick) * pxPerTick),
-                    top: top + (pitchRange.hi - note.note) * row + (row - 3) / 2,
+                    top: top + (pitchRange.hi - note.pitch) * row + (row - 3) / 2,
+                    // One that is held goes along with the playhead, where the box ends.
+                    ...(note.endTick === undefined ? { right: 0 } : { width: Math.max(2, (note.endTick - note.tick) * pxPerTick) }),
                 }} />
             ))}
         </div>
