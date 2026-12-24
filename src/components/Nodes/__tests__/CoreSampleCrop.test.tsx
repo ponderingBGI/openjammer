@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { fireEvent, render } from '@testing-library/react';
+import { act, fireEvent, render } from '@testing-library/react';
 import { SampleCrop } from '../CoreSampleCrop';
 import { CROP_GAP, isCropped, moveEdge } from '../../../core/sampleCrop';
 
@@ -37,6 +37,21 @@ describe('the crop of a sample', () => {
         fireEvent.pointerUp(start, { pointerId: 1, clientX: 160 });
         expect(onCrop).toHaveBeenCalledTimes(1);
         expect(onCrop).toHaveBeenCalledWith({ start: 0.3, end: 1 });
+    });
+
+    it('takes in the last move when it is let go before that move is drawn', () => {
+        const onCrop = vi.fn();
+        const { container } = render(<SampleCrop crop={{ start: 0, end: 1 }} onCrop={onCrop} label="s" />);
+        lay(container);
+        const start = container.querySelector('[data-core-crop="start"]') as HTMLElement;
+        fireEvent.pointerDown(start, { button: 0, pointerId: 1, clientX: 100 });
+        fireEvent.pointerMove(start, { pointerId: 1, clientX: 140 });
+        // Nothing is drawn between these two.
+        act(() => {
+            fireEvent.pointerMove(start, { pointerId: 1, clientX: 160 });
+            fireEvent.pointerUp(start, { pointerId: 1, clientX: 160 });
+        });
+        expect(onCrop.mock.calls).toEqual([[{ start: 0.3, end: 1 }]]);
     });
 
     it('drags the end too, and a drag that ends where it began writes nothing', () => {
