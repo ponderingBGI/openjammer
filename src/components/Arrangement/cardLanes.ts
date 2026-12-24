@@ -7,7 +7,7 @@
 
 import { useSyncExternalStore } from 'react';
 import { songId } from '../../core/coreSongNotes';
-import { firstLane, laneWithoutTrack, type OpenLane } from '../../song/beginSong';
+import { firstLane, instruments, laneWithoutTrack, type OpenLane } from '../../song/beginSong';
 import { playedOn, useInk, type InkState } from '../../song/ink';
 import type { ArrangementTrack } from '../../song/types';
 import { useArrangementStore } from '../../store/arrangementStore';
@@ -15,6 +15,8 @@ import { useEditingContextStore } from '../../store/editingContextStore';
 import { useGraphStore } from '../../store/graphStore';
 import { laneId } from '../../store/trackLaneViewStore';
 import { toldApart, trackTint } from './trackTint';
+
+type Graph = Pick<ReturnType<typeof useGraphStore.getState>, 'nodes' | 'connections'>;
 
 const idOf = (track: ArrangementTrack): string => track.id ?? track.ref;
 
@@ -50,12 +52,22 @@ export function waitingLanes(tracks: readonly ArrangementTrack[], played: readon
     });
 }
 
+/** The instruments of the canvas, the same list for as long as it holds the same: a card that is moved changes no lane. */
+const everyInstrument = (() => {
+    let had: string[] = [];
+    const read = once((nodes: Graph['nodes'], connections: Graph['connections']) => {
+        const now = instruments({ nodes, connections });
+        return (had = now.length === had.length && now.every((id, at) => id === had[at]) ? had : now);
+    });
+    return ({ nodes, connections }: Graph) => read(nodes, connections);
+})();
+
 /** The tracks of the song with those that wait to be some: the lanes there are. Before there is a song its first is there already. */
-const lanes = once((song: readonly ArrangementTrack[] | undefined, connections: ReturnType<typeof useGraphStore.getState>['connections'], phrases: InkState['phrases'], looked: InkState['looked']) => {
+const lanes = once((song: readonly ArrangementTrack[] | undefined, connections: Graph['connections'], phrases: InkState['phrases'], looked: InkState['looked'], all: readonly string[]) => {
     const played = playedOn({ phrases, looked });
-    const first = song?.length ? undefined : firstLane(played, { nodes: useGraphStore.getState().nodes, connections });
+    const first = song?.length ? undefined : firstLane(played, { nodes: useGraphStore.getState().nodes, connections }, all);
     const tracks = first ? [{ id: laneId(first.instrument), ref: first.instrument, also: first.also, clips: [] }] : song ?? [];
-    const waiting = waitingLanes(tracks, played);
+    const waiting = waitingLanes(tracks, played, all);
     return waiting.length ? [...tracks, ...waiting.map(({ track }) => track)] : tracks;
 });
 
@@ -66,7 +78,8 @@ const chosenCards = once((tracks: readonly ArrangementTrack[], trackIds: readonl
 const NONE: readonly ArrangementTrack[] = [];
 const tintOf = (card: string) => {
     const { phrases, looked } = useInk.getState();
-    return tints(lanes(useArrangementStore.getState().arrangement?.tracks, useGraphStore.getState().connections, phrases, looked)).get(card);
+    const graph = useGraphStore.getState();
+    return tints(lanes(useArrangementStore.getState().arrangement?.tracks, graph.connections, phrases, looked, everyInstrument(graph))).get(card);
 };
 const isChosen = (card: string) => {
     const { trackIds, clipIds } = useEditingContextStore.getState().viewports.arrangement.selection;
