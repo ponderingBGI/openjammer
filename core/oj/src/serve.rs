@@ -9334,13 +9334,16 @@ mod tests {
             said.iter().any(|e| e.contains("does not start")),
             "{said:?}"
         );
-        // Both addresses are free again at once, for the next service in
-        // this process.
+        // Both addresses are free again, for the next service in this
+        // process. Not always at once: a program that is started right then
+        // (`busctl`, to ask for real time where this user may not take it)
+        // has a copy of all that is open until it runs.
+        let until = Instant::now() + Duration::from_secs(2);
         for address in [&tcp, &ws] {
-            assert!(
-                std::net::TcpListener::bind(address.as_str()).is_ok(),
-                "{address} is still held"
-            );
+            while std::net::TcpListener::bind(address.as_str()).is_err() {
+                assert!(Instant::now() < until, "{address} is still held");
+                std::thread::sleep(Duration::from_millis(5));
+            }
         }
         let _ = std::fs::remove_dir_all(&root);
     }
