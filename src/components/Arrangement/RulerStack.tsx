@@ -8,6 +8,7 @@ import { addMarker } from '../../song/ops';
 import { useArrangementStore } from '../../store/arrangementStore';
 import { useEditingContextStore, gridTicks, snapTimeline, type GridUnit } from '../../store/editingContextStore';
 import { scrollAtEdge } from './edgeScroll';
+import { LoopRoll } from './LoopRoll';
 import { ownPointerGesture, POINTER_DRAG_THRESHOLD_PX } from './pointerGestureLifetime';
 import { PlayheadCap } from './PlayheadLayer';
 import { rulerHeight } from './rulerHeight';
@@ -228,6 +229,7 @@ export function RulerStack(props: RulerStackProps) {
                             const on = kind === 'loop' ? loopEnabled : punchEnabled;
                             return <div key={location.id ?? kind} className={`arrangement-${kind}-brace${on ? ' is-on' : ''}`} style={{ left: location.startTick * props.pxPerTick, width: (location.endTick! - location.startTick) * props.pxPerTick }} onPointerDown={(event) => beginRange(event, kind, 'move', location)}><button type="button" aria-label={`${location.name} start`} onPointerDown={(event) => beginRange(event, kind, 'start', location)} /><button type="button" aria-label={`${location.name} end`} onPointerDown={(event) => beginRange(event, kind, 'end', location)} /></div>;
                         })}
+                        {props.loop?.endTick !== undefined && <LoopRoll loop={props.loop as Location & { endTick: number }} pxPerTick={props.pxPerTick} onOut={props.onFit} />}
                     </div>
                 </div>
             </div>

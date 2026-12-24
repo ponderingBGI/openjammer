@@ -143,6 +143,46 @@
 .arrangement-loop-brace button:focus-visible,
 .arrangement-punch-brace button:focus-visible { outline: none; box-shadow: var(--focus-ring); }
 
+/*
+ * What a loop was played like, rolled up at its end: the loop is the tape that
+ * comes off it. It hangs from the tape and is thicker with each round.
+ */
+.arrangement-loop-roll {
+    position: absolute;
+    z-index: 4;
+    top: 2px;
+    display: flex;
+    height: 20px;
+    padding: 0 6px 0 3px;
+    border: 0;
+    background: none;
+    cursor: ew-resize;
+    touch-action: none;
+    animation: loop-roll-in .5s cubic-bezier(.34, 1.56, .64, 1);
+}
+.arrangement-loop-roll::before { position: absolute; top: 0; left: -1px; width: 12px; height: 7px; background: var(--accent-primary); content: ''; }
+.arrangement-loop-roll svg { position: relative; overflow: visible; transform-origin: 50% 0; transition: scale var(--motion-spring); pointer-events: none; }
+.arrangement-loop-roll circle { fill: color-mix(in oklab, var(--accent-primary) 30%, var(--timeline-lane-bg)); stroke: var(--accent-primary); stroke-width: 1.5; }
+.arrangement-loop-roll path { transition: rotate .5s cubic-bezier(.2, .8, .3, 1); fill: none; stroke: var(--accent-primary); stroke-width: 1.4; stroke-linecap: round; }
+.arrangement-loop-roll:is(:hover, .is-pulling) circle { fill: color-mix(in oklab, var(--accent-primary) 45%, var(--timeline-lane-bg)); }
+.arrangement-loop-roll:focus-visible { outline: none; box-shadow: var(--focus-ring); }
+.arrangement-loop-roll > span {
+    position: absolute;
+    top: 1px;
+    left: 26px;
+    padding: 0 6px;
+    border-radius: var(--radius-pill);
+    background: var(--accent-primary);
+    color: var(--timeline-lane-bg);
+    font: 600 var(--text-sm)/16px var(--font-mono);
+    animation: clip-count-pop .26s cubic-bezier(.34, 1.56, .64, 1);
+}
+@keyframes loop-roll-in { from { scale: 0; } }
+@media (prefers-reduced-motion: reduce) {
+    .arrangement-loop-roll, .arrangement-loop-roll > span { animation: none; }
+    .arrangement-loop-roll :is(svg, path) { transition: none; }
+}
+
 .arrangement-bars-row {
     position: absolute;
     right: 0;

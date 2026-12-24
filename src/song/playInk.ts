@@ -44,6 +44,12 @@ function shownInk(at: number): Shown[] {
     });
 }
 
+/** Put all that the lanes show into the song. */
+export function keepShown(): void {
+    const at = performance.now();
+    for (const { phrase, on } of shownInk(at)) void keepPhrase(phrase, on, { at, choose: false });
+}
+
 /** Whether the timeline shows something played that is not in the song yet. */
 export const showsInk = (): boolean => shownInk(performance.now()).length > 0;
 

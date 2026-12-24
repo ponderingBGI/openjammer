@@ -11,6 +11,7 @@ import { useTrackLaneViewStore } from '../store/trackLaneViewStore';
 import { instrumentPlayed, playerOf, playsTrack } from '../song/beginSong';
 import { useInk, type InkPlace } from '../song/ink';
 import { followSong } from '../song/playInk';
+import { followShow } from '../song/show';
 import { followHands } from '../song/turns';
 import { DEFAULT_PPQ as PPQ, timebase } from '../song/time';
 import { COUNTING_IN } from '../song/transportFrame';
@@ -154,7 +155,7 @@ export function attachCoreInk(session: CoreSession): () => void {
             if (cursor !== before.cursor && entries === before.entries) follow(entries[Math.min(cursor, before.cursor)], cursor > before.cursor);
         }),
     ];
-    const unfollow = [followSong(), followHands()];
+    const unfollow = [followSong(), followHands(), followShow()];
     if (session.status === 'live') void list();
     return () => {
         gone = true;
