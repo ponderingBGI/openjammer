@@ -42,8 +42,8 @@ All of these are ordinary edits: the sound goes on, only what differs changes, a
 - **Nothing goes that the steps do not know of.** Before any of this, what differs between the project and its steps is
   written down first, so it is a step too. While an engine still reads its files nothing is compared. A clip that hangs
   loose, its track taken by somebody else, is left alone.
-- **While later steps wait, nothing new takes a name one of them gives** (`src/core/keptFree.ts`), or two would become
-  one when they apply again.
+- **Nothing new takes a name a step ever gave** (`src/core/keptFree.ts`): what was deleted or undone can come back, and
+  two of one name would become one. So a card added where another was deleted is `reverb2` in the project's file.
 - **Taking something from a moment** (`bring.ts`) puts it into the project as it is: that is a new step.
 
 ## Where it is kept
