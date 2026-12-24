@@ -65,6 +65,19 @@ describe('a dial, by what is wanted', () => {
         expect(say('brighter')).toEqual(['Turn up cutoff of Filter', 'filter', { cutoff: 20000 }]);
     });
 
+    it('is the speaker for all that is heard, or the level of what is chosen', () => {
+        there(card('synth', 'instrument.synth', 'Synth'), card('out', 'audio.out', 'Speaker'));
+        const [louder] = [say('louder')!];
+        expect(louder.slice(0, 2)).toEqual(['Turn up volume of Speaker', 'out']);
+        expect((louder[2] as { volume: number }).volume).toBeGreaterThan(1);
+        for (const words of ['turn it up', 'volume up', 'make it louder', 'everything louder', 'turn up the master volume']) expect(say(words), words).toEqual(louder);
+        expect((say('turn it down a bit')![2] as { volume: number }).volume).toBeLessThan(1);
+        useGraphStore.setState({ selectedNodeIds: new Set(['synth']) });
+        expect(say('quieter')?.[0]).toBe('Turn down level of Synth');
+        expect(say('everything quieter')?.[0]).toBe('Turn down volume of Speaker');
+        expect(say('up')).toBeUndefined();
+    });
+
     it('is left alone where a cable turns it, and what only chooses is no dial', () => {
         there(card('filter', 'audio.filter', 'Filter', { coreDriven: { cutoff: 'lfo.value' } }));
         expect(say('more cutoff')).toBeUndefined();

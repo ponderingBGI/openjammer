@@ -221,19 +221,20 @@ right-click menu. Clips and notes have the same ring, with tools of their own
   drums", "delete this", "quantize selected notes".
 - So is what a hand does to the song all the time (`src/components/Ask/songCommands.ts`): "undo",
   "play", "from the top", "rewind", "metronome off", "90 bpm", "half time", "3/4", "mute drums",
-  "solo bass", "marker", "bar 9", "next bar", "go to the end", "zoom in", "import", "full screen", "dark". What is chosen on the timeline answers to "duplicate", "remove", "split", "quantize",
+  "solo bass", "marker", "bar 9", "next bar", "go to the end", "zoom in", "import", "full screen", "dark", "piano roll", "hide timeline", "deselect". Tracks that are chosen answer to "duplicate track", "group tracks", "automation" and "rename track". What is chosen on the timeline answers to "duplicate", "remove", "split", "quantize",
   "mute", "fade in" and "fade out", a chosen card to "rename". With nothing chosen "repeat" puts the whole song once more
   behind itself, from the next bar line on. "Swing" makes every second eighth of the
   notes late, or every second sixteenth where they are played; "quantize" makes them straight again. "humanize" plays them
   as a hand does, a little beside the beat and not all as hard; asked again, looser.
-- A card answers to its name (`cardCommands.ts`): "remove piano", "open drums" or "go to drums", "mute mic". Of two
+- A card answers to its name (`cardCommands.ts`): "remove piano", "open drums" or "go to drums", "mute mic", "record drums". Of two
   with one name the chosen one is meant, else the last that was added. The name alone adds another. Two names do it to
   both: "reverb on drums", "replace synth with piano", "connect synth to looper". "New track" opens
   the shelf with what can play on one, and the track comes with what is taken
   ([timeline.md](timeline.md#track-headers-lanes-and-time)).
 - A dial is turned by what is wanted (`dialCommands.ts`): "more reverb", "a bit less delay", "brighter", "make the drums
-  darker", "more cutoff on synth". The card that is named or chosen is meant, else the only one that has it. Each time is
-  one step, and one step of undo.
+  darker", "more cutoff on synth". The card that is named or chosen is meant, else the only one that has it.
+  "Louder", "turn it down a bit" and "volume up" are the level of the chosen card, else of the speaker; "everything
+  louder" is always the speaker. Each time is one step, and one step of undo.
 - And the parts of the app: "library" or "samples", "audio settings", "keyboard shortcuts", "updates", "versions" or "go
   back", "rename project", "save a copy".
 - One slip of the finger still finds a name: "revreb", "distorsion".
