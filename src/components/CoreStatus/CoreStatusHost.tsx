@@ -16,6 +16,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { Banner, Button, Hint, Input } from '@openjammer/oj-ui';
+import { changeAudio } from '../../core/coreAudioSettings';
 import { describeLosses } from '../../core/coreLive';
 import { useCoreLive } from '../../core/coreLiveStore';
 import { useCoreRuntime } from '../../core/coreRuntime';
@@ -85,6 +86,19 @@ export function CoreStatusHost() {
         toast.warning(title, { id: 'core-card-lost', description: detail, duration: 6000 });
         // eslint-disable-next-line react-hooks/exhaustive-deps -- said once a change, not on every reading of its time
     }, [known, count, away]);
+
+    // The sound was moved elsewhere because this card was gone. Nothing goes back by itself, in the middle of a song.
+    const back = useCoreLive((state) => state.audio?.back);
+    useEffect(() => {
+        if (!back) return undefined;
+        toast(`${back} is back`, {
+            id: 'core-card-back',
+            description: 'Going back to it pauses the sound for a moment.',
+            duration: Infinity,
+            action: { label: `Play on ${back}`, onClick: () => void changeAudio(useCoreRuntime.getState().binding?.session ?? null, 'device', back) },
+        });
+        return () => { toast.dismiss('core-card-back'); };
+    }, [back]);
 
     const start = (safe: boolean) => {
         restartDesktopEngine(undefined, safe).catch((error: unknown) => {

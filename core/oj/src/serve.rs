@@ -71,7 +71,7 @@
 
 mod next;
 
-use crate::card_watch::{Losses, Watch};
+use crate::card_watch::{Left, Losses, Watch};
 use crate::group::{layout_after, same_nodes, same_ports, InputAt};
 use crate::hold::Hold;
 use crate::input::Input;
@@ -1243,6 +1243,8 @@ struct Service {
     gave_way: Vec<String>,
     /// How often the card went away while the patch played on it.
     losses: Losses,
+    /// The card that was away when somebody chose another device.
+    left: Option<Left>,
     /// Which of the computer's own jobs ran when the sound had a gap.
     timers: crate::timers::Timers,
     /// Whether the sound itself says that its card is away.
@@ -1881,6 +1883,7 @@ fn serve_one(
         back,
         gave_way,
         losses: Losses::default(),
+        left: None,
         timers: Default::default(),
         card_away: false,
         watch,
@@ -4624,7 +4627,8 @@ impl Service {
                 self.stage.leave();
             }
             let job = self.timers.news();
-            if output || input || sides || losses || job {
+            let back = self.left.as_mut().is_some_and(Left::take_changed);
+            if output || input || sides || losses || job || back {
                 news.push("audio changed".to_string());
             }
             for line in news {
@@ -6989,10 +6993,12 @@ impl Service {
     fn audio_line(&self) -> String {
         let said = match &self.stage.sound {
             Some(sound) => format!(
-                "{} {}{}",
+                "{} {}{}{}",
                 sound.describe(),
                 self.losses.describe(),
-                self.timers.describe()
+                self.timers.describe(),
+                (self.left.as_ref().filter(|left| left.is_there()))
+                    .map_or(String::new(), |left| format!(" back={:?}", left.card())),
             ),
             None => "audio off".to_string(),
         };
@@ -7481,6 +7487,16 @@ impl Service {
         true
     }
 
+    /// Somebody chose `device`. A card that was `away` then is looked for from
+    /// now on, as is one they left before that is still away.
+    fn leave_card(&mut self, away: Option<String>, device: &str) {
+        let before = self.left.take();
+        self.left = match away.filter(|card| card != device) {
+            Some(card) => Left::look_for(card),
+            None => before.filter(|left| !left.is_there() && left.card() != device),
+        };
+    }
+
     /// The device chosen for this service is there: play on it. When it
     /// cannot be now, a take is being recorded at another rate, it is
     /// looked for again.
@@ -7921,11 +7937,19 @@ impl Service {
             ["audio", what @ ("device" | "input" | "rate" | "latency"), _, ..] => {
                 let rest = line.trim_start().trim_start_matches("audio").trim_start();
                 let value = rest.trim_start_matches(what).trim();
-                let done = self.change_audio(what, value);
-                if done.is_ok() && *what == "device" {
-                    self.chosen = None;
+                let away = self.stage.sound.as_ref();
+                let away = away
+                    .filter(|sound| sound.lost().is_some())
+                    .and_then(|sound| sound.settings().device.clone())
+                    .filter(|device| device != "default");
+                match self.change_audio(what, value) {
+                    Ok(_) if *what == "device" => {
+                        self.chosen = None;
+                        self.leave_card(away, &crate::sound::unquote(value));
+                        Ok(self.audio_lines())
+                    }
+                    done => done,
                 }
-                done
             }
             ["audio", "route", node, ..] => {
                 let rest = line.trim_start().trim_start_matches("audio").trim_start();
