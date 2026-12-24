@@ -52,13 +52,13 @@ it('never lets go of a key before it is pressed, though the time the browser say
     expect(off).toBeGreaterThanOrEqual(on!);
 });
 
-it('lets go of the keys, the pedals and the bend that are down, once, and not before the last key is', () => {
+it('lets go of the keys, the pedals, the bend and the wheel that are down, once, and not before the last key is', () => {
     const machines = new WebMachines(context(1.9, 5000));
-    machines.play(2, said('0 903c7f Synth', '0 904064 Synth', '0 b04a10 Synth', '0 b0407f Synth', '0 e17f7f Synth', '64 803c00 Synth'));
+    machines.play(2, said('0 903c7f Synth', '0 904064 Synth', '0 b04a10 Synth', '0 b0407f Synth', '0 e17f7f Synth', '0 b10150 Synth', '64 803c00 Synth'));
     sent.length = 0;
     machines.letGo();
     machines.letGo();
-    expect(timed()).toEqual([['Synth', [0x80, 64, 0]], ['Synth', [0xb0, 64, 0]], ['Synth', [0xe1, 0, 64]]]);
+    expect(timed()).toEqual([['Synth', [0x80, 64, 0]], ['Synth', [0xb0, 64, 0]], ['Synth', [0xe1, 0, 64]], ['Synth', [0xb1, 1, 0]]]);
     expect(sent[0]![2]).toBeGreaterThanOrEqual(5100);
 });
 

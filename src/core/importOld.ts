@@ -29,6 +29,7 @@ import { freeGroupKind, freePortName, portLine } from './coreGroups';
 import { CORE_DRIVEN_KEY, CORE_KIND_KEY, CORE_PLUGIN_PREFIX } from './nodeKeys';
 import { isKeptFree } from './keptFree';
 import { formatNumber, quoteText, splitRef, type CoreDoc, type Kind, type KindPort } from './protocol';
+import { inputShown } from './shownInputs';
 import { outputShownAtRest } from './shownOutputs';
 import { carrySong, readOldSong, type PatchTransport, type SongCarried, type SongContext } from './importOldSong';
 import { FIRST_KEYS_MODE, KEYS_KIND, LAST_KEYS_MODE } from './keysModes';
@@ -317,8 +318,9 @@ const GAP_Y = 48;
  * not overlap.
  */
 function faceHeight(kind: Kind | undefined): number {
+    const ins = kind?.in.filter((port) => inputShown(kind.id, port.name, kind)).length ?? 4;
     const outs = kind?.out.filter((port) => outputShownAtRest(kind.id, port.name)).length ?? 1;
-    return 300 + 45 * Math.max(kind?.in.length ?? 4, outs) + 12 * outs;
+    return 300 + 45 * Math.max(ins, outs) + 12 * outs;
 }
 
 /**

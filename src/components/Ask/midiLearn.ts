@@ -10,9 +10,9 @@ import { learnControls, loadLibrary, useDevices } from '../../midi/deviceStore';
 import { openWebMidi } from '../../midi/webMidi';
 import { isEditableTarget } from '../../utils/editableTarget';
 
-const SAYS = 'midi-learn';
-/** What says it now: the last one still fades away when it is begun again at once, and must not end the new one. */
-let says = 0;
+/** Each round has a message of its own: the one before says that it is gone only once it has left the screen, and would end this one. */
+let round = 0;
+const says = () => `midi-learn-${round}`;
 
 const onEscape = (event: KeyboardEvent) => {
     if (event.key !== 'Escape' || isEditableTarget(event.target)) return;
@@ -24,18 +24,19 @@ const onEscape = (event: KeyboardEvent) => {
 export function endMidiLearn(): void {
     window.removeEventListener('keydown', onEscape, true);
     learnControls(false);
-    toast.dismiss(`${SAYS}-${says}`);
+    toast.dismiss(says());
 }
 
 export async function midiLearn(): Promise<void> {
     const { access } = useDevices.getState();
     if (access === 'unasked' || access === 'refused') await openWebMidi();
     if (!playedPorts(await loadLibrary(), useDevices.getState().here).length) {
-        toast.error(useDevices.getState().access === 'refused' ? 'The browser does not let this page use MIDI' : 'No MIDI controller is plugged in', { id: SAYS });
+        toast.error(useDevices.getState().access === 'refused' ? 'The browser does not let this page use MIDI' : 'No MIDI controller is plugged in', { id: 'midi-learn' });
         return;
     }
+    round++;
+    const mine = says();
     learnControls(true);
     window.addEventListener('keydown', onEscape, true);
-    const mine = ++says;
-    toast('Press a dial or a button, then move a control', { id: `${SAYS}-${mine}`, duration: Infinity, action: { label: 'Done', onClick: endMidiLearn }, onDismiss: () => { if (mine === says) endMidiLearn(); } });
+    toast('Press a dial or a button, then move a control', { id: mine, duration: Infinity, action: { label: 'Done', onClick: endMidiLearn }, onDismiss: () => { if (says() === mine) endMidiLearn(); } });
 }

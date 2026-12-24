@@ -36,6 +36,13 @@ const STARTS: Duration = Duration::from_millis(100);
 /// What is no sound any more: 90 dB under full scale.
 const SILENT: f32 = 3e-5;
 
+/// In seconds, of the way a sound takes through the card and back into the
+/// patch: the longest that is made up for, how far off it is believed at
+/// once, and else the time it is evened out over.
+pub const MOST_TRIP: f64 = 1.0;
+const TRIP_JUMP: f64 = 0.01;
+const TRIP_EVEN: f64 = 0.5;
+
 /// Counts the blocks made for a sound card, for who looks whether the engine
 /// hangs (`keeper.rs`).
 pub static BLOCKS: AtomicU32 = AtomicU32::new(0);
@@ -46,6 +53,9 @@ pub struct Stage {
     pub sound: Option<Sound>,
     /// The sound input its `audio.in` nodes hear, if any.
     pub input: Option<crate::input::Input>,
+    /// Frames from when a sound is heard to when what is played to it is in
+    /// the patch, evened out; 0 without a card's sound and an input.
+    trip: f64,
     /// The nodes routed to a device of their own.
     pub sides: Sides,
     /// MIDI devices, once the patch has a `midi.in` node.
@@ -347,6 +357,7 @@ impl Stage {
             player,
             sound,
             input,
+            trip: 0.0,
             sides: Sides::new(rate),
             midi: None,
             link: None,
@@ -417,7 +428,10 @@ impl Stage {
         next.input = self.input.take();
         next.midi = self.midi.take();
         next.link = self.link.take();
-        next.clock = std::mem::take(&mut self.clock);
+        // One of its own is kept here: it ends with this patch, as ending is
+        // waited for.
+        std::mem::swap(&mut next.clock, &mut self.clock);
+        self.clock.leave();
         // What this patch held on a machine is let go of there.
         let before = &mut self.player.sandbox.outbox;
         next.player.sandbox.outbox.follow(before);
@@ -493,6 +507,7 @@ impl Stage {
 
     /// Run one audio block of `frames` and every tick that falls in it.
     pub fn block(&mut self, frames: usize) {
+        self.follow_trip(frames);
         match &mut self.input {
             Some(input) if input.of_card() => {
                 input.hear(self.sound.as_mut(), frames, &mut self.player.sandbox.input)
@@ -506,6 +521,7 @@ impl Stage {
                 heard.channels = 0;
             }
         }
+        self.player.sandbox.recorders.trip = self.trip.round() as usize;
         // When what is made now is heard, for those who play along.
         let told = self.link.is_some() || self.clock.works() || self.player.sandbox.outbox.speaks();
         let heard = told.then(|| self.next_at());
@@ -536,6 +552,30 @@ impl Stage {
         let nodes = &self.player.engine().program().nodes;
         let named = (printed.into_iter()).map(|(node, blob)| (nodes[node as usize].clone(), blob));
         self.printed.extend(named);
+    }
+
+    /// Follow how long a sound takes from being heard to the patch, where
+    /// what is played to it comes in: the block made next is heard then, and
+    /// what comes in with it was taken before.
+    fn follow_trip(&mut self, frames: usize) {
+        let (Some(_), Some(input)) = (&self.sound, &self.input) else {
+            self.trip = 0.0;
+            return;
+        };
+        // One that gives nothing for a moment is as far away as before.
+        let Some(taken) = input.taken_at(frames) else {
+            return;
+        };
+        let trip = self.next_at().saturating_duration_since(taken);
+        let rate = f64::from(self.rate);
+        let trip = trip.as_secs_f64().min(MOST_TRIP) * rate;
+        let off = trip - self.trip;
+        // Each look is some milliseconds off, as the card and the engine
+        // come to their turns: they are evened out.
+        self.trip += match off.abs() < TRIP_JUMP * rate {
+            true => off * frames as f64 / (TRIP_EVEN * rate),
+            false => off,
+        };
     }
 
     /// Make one block and put it on the ring to the device, when there is
