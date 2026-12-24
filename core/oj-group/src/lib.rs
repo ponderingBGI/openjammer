@@ -20,7 +20,7 @@
 use oj_core::order::{gathered, sort_by, sort_by_key};
 use oj_core::{
     check_layout, compile, parse_kind, Const, Flow, KindSpec, Kinds, Node, Op, Patch, PortRef,
-    PortSpec, Wire,
+    PortSpec, Wire, ON,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -536,7 +536,20 @@ pub fn ungroup(
             Some(wire) => Some(wire.from.clone()),
             None => None,
         };
-        for lead in &port.inner {
+        // Whether the group is on is asked of each effect that was on in it.
+        let off = Const::Number(0.0);
+        let mut leads = port.inner.clone();
+        if spec.switched && port.name == ON && (set.is_some() || from.is_some()) {
+            let effects = (inner.nodes.iter())
+                .filter(|n| kinds.get(&n.kind).is_some_and(|k| k.switched))
+                .filter(|n| !n.sets.iter().any(|(name, v)| name == ON && *v == off))
+                .map(|n| PortRef {
+                    node: n.id.clone(),
+                    port: ON.to_string(),
+                });
+            leads.extend(effects);
+        }
+        for lead in &leads {
             let to = rename(lead);
             // The value behind a wire too, as the kind gives it: what the
             // input holds when the wire is taken away.
@@ -1263,6 +1276,31 @@ wire lp.audio -> out.audio
     }
 
     #[test]
+    fn an_effect_that_was_off_in_a_group_stays_off_when_it_comes_out() {
+        let mut kinds = kinds();
+        let spec = parse_kind("kind audio.fx\nin audio stream\nout audio stream audio fail=bypass")
+            .unwrap();
+        assert!(spec.switched);
+        kinds.insert(spec.id.clone(), spec);
+        with_group(
+            &mut kinds,
+            "kind audio.g\nin audio stream -> a.audio\nout audio stream audio <- b.audio",
+            "node a audio.fx on=0\nnode b audio.fx\nwire a.audio -> b.audio",
+        );
+        for (on, set) in [("1", "set b.on 1"), ("0", "set b.on 0")] {
+            let patch =
+                format!("node o audio.saw\nnode g audio.g on={on}\nwire o.audio -> g.audio");
+            let patch = Patch::parse(&patch).unwrap();
+            let back = ungroup(&patch, &Patch::default(), &kinds, "g", None).unwrap();
+            let ops: Vec<String> = back.ops.iter().map(ToString::to_string).collect();
+            let said: Vec<&str> = (ops.iter().map(String::as_str))
+                .filter(|op| op.contains("on"))
+                .collect();
+            assert_eq!(said, ["node a audio.fx on=0", set], "{ops:?}");
+        }
+    }
+
+    #[test]
     fn a_wired_input_keeps_its_value_behind_the_wire_when_ungrouped() {
         let mut kinds = kinds();
         with_group(
@@ -1406,6 +1444,34 @@ wire lp.audio -> out.audio
         let back = ungroup(&patch, &layout, &kinds, "g", Some(&inner_layout)).unwrap();
         let ops: Vec<String> = back.layout_ops.iter().map(ToString::to_string).collect();
         assert_eq!(ops, ["del g", "node osc place y=40 x=100"]);
+    }
+
+    #[test]
+    fn a_group_of_effects_taken_out_of_its_sound_leaves_them_out_when_ungrouped() {
+        let mut kinds = kinds();
+        for kind in ["audio.dull", "audio.echo"] {
+            let text = format!("kind {kind}\nin audio stream\nout audio stream fail=bypass");
+            kinds.insert(kind.into(), parse_kind(&text).unwrap());
+        }
+        with_group(
+            &mut kinds,
+            "kind group.12\nin audio stream audio -> low.audio\nout audio stream audio <- echo.audio",
+            "node low audio.dull\nnode echo audio.echo\nwire low.audio -> echo.audio",
+        );
+        assert!(kinds["group.12"].switched);
+        let patch = Patch::parse(
+            "node osc audio.saw\nnode g group.12 on=0\nnode o audio.out\n\
+             wire osc.audio -> g.audio\nwire g.audio -> o.audio",
+        )
+        .unwrap();
+        oj_core::compile(&patch, &kinds).unwrap();
+        let back = ungroup(&patch, &Patch::default(), &kinds, "g", None).unwrap();
+        let again = applied(&patch, &back.ops);
+        oj_core::compile(&again, &kinds).unwrap();
+        for effect in ["low", "echo"] {
+            let off = Const::Number(0.0);
+            assert_eq!(again.node(effect).unwrap().sets, [(ON.to_string(), off)]);
+        }
     }
 
     #[test]

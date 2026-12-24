@@ -215,7 +215,7 @@ test('the parts of a MIDI file come with their instruments, are heard, and go an
     const instrument = (id: string) => page.locator(`[data-canvas-node-root="${id}"]`);
     await expect(instrument('bass')).toBeVisible();
     await expect(instrument('drums')).toBeVisible();
-    await expect(page.locator('.arrangement-track__name')).toHaveText(['Bass', 'Drums']);
+    await expect(page.locator('.arrangement-track__name')).toHaveText(['Bass', 'Drums', 'Synth']); // The synth nothing plays yet has its low lane below.
     const tempo = () => page.evaluate(() => (window as unknown as { __ojCore: { session: { patch: { nodes: Map<string, { sets: Map<string, string> }> } } } }).__ojCore.session.patch.nodes.get('transport')?.sets.get('bpm'));
     expect(Number(await tempo())).toBeCloseTo(90, 1);
     const made = await cabledAtRest(page);

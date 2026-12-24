@@ -137,6 +137,13 @@ describe('the pitches one looks at', () => {
         expect(rowOf(openingPitches([note(36)], 320, true), 320)).toBeCloseTo(20);
     });
 
+    it('opens an empty clip of a bass low, and one of a kit on its kick and hats', () => {
+        const bass = openingPitches([], 320, false, 'Bass 2');
+        expect([bass.lo < 36, bass.hi < 60]).toEqual([true, true]);
+        const kit = openingPitches([], 320, true, 'Drums');
+        expect([kit.lo <= 36, kit.hi >= 46]).toEqual([true, true]);
+    });
+
     it('keeps the rows takeable at any height', () => {
         expect(rowOf(fitPitches({ lo: 0, hi: 127 }, 320, false), 320)).toBeCloseTo(8);
         expect(rowOf(fitPitches({ lo: 0, hi: 127 }, 320, true), 320)).toBeCloseTo(13);

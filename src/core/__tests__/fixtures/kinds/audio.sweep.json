@@ -48,6 +48,18 @@
       "inside": [
         "span.high"
       ]
+    },
+    {
+      "name": "on",
+      "flow": "value",
+      "type": "number",
+      "default": 1,
+      "min": 0,
+      "max": 1,
+      "choices": [
+        "off",
+        "on"
+      ]
     }
   ],
   "out": [
@@ -65,6 +77,7 @@
     }
   ],
   "patch": true,
+  "switched": true,
   "shipped": true,
   "addon": "effects"
 }

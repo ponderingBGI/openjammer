@@ -12,8 +12,14 @@ type Tracks = readonly ArrangementTrack[];
 
 const idOf = (track: ArrangementTrack): string => track.id ?? track.ref;
 
+/** Whether a track goes together with no other: it stands beside the song, or is what the others share. */
+export const isAlone = (tracks: Tracks, id: string): boolean => tracks.some((track) => (track.aside === true || track.shared === true) && idOf(track) === id);
+
 /** Whether other tracks go into the track `id`. */
 export const isGroup = (tracks: Tracks, id: string): boolean => tracks.some((track) => track.into === id);
+
+/** Whether what the track `id` plays comes from other tracks, so that it takes no clips: a group, or an effect they share. */
+export const hearsOthers = (tracks: Tracks, id: string): boolean => tracks.some((track) => track.into === id || (track.shared === true && idOf(track) === id));
 
 /** The groups the track `id` is in, the nearest first. */
 export function groupsOf(tracks: Tracks, id: string): string[] {
@@ -64,7 +70,7 @@ function emptied(tracks: Tracks, changed: ReadonlyMap<string, string | undefined
 
 /** Put the tracks `ids` together in a new group, `group`, where the first of them lies. One alone is no group. */
 export function groupTracks({ tracks }: Arrangement, ids: readonly string[], group: ArrangementTrack & { id: string }): Verb[] {
-    const top = topmost(tracks, ids);
+    const top = topmost(tracks, ids.filter((id) => !isAlone(tracks, id)));
     if (top.length < 2) return [];
     const inside = new Set(top.flatMap((id) => [id, ...membersOf(tracks, id).map(idOf)]));
     const now = tracks.map(idOf);
@@ -102,8 +108,9 @@ export function removeTracks({ tracks }: Arrangement, ids: readonly string[]): V
 }
 
 /** Put the track `id`, a group with all in it, before the lane `before` (behind all with none), in the group `into`. */
-export function placeTrack({ tracks }: Arrangement, id: string, before: string | undefined, into: string | undefined): Verb[] {
+export function placeTrack({ tracks }: Arrangement, id: string, before: string | undefined, group: string | undefined): Verb[] {
     const track = tracks.find((item) => idOf(item) === id);
+    const into = !track || isAlone(tracks, id) ? undefined : group;
     const moved = [id, ...membersOf(tracks, id).map(idOf)];
     if (!track || (before !== undefined && moved.includes(before)) || (into !== undefined && moved.includes(into))) return [];
     const now = tracks.map(idOf);

@@ -352,6 +352,28 @@ fn copy_all(from: &Path, to: &Path) -> Result<(), String> {
     }
 }
 
+/// A new folder named `name` inside `into`, or `name 2` and so on where that
+/// is taken. Each name is taken by making it (`create_dir` fails on one that
+/// is there), so two exports at once never share a folder.
+fn fresh_folder(into: &Path, name: &str) -> Result<PathBuf, String> {
+    for n in 1..1000 {
+        let folder = into.join(if n == 1 {
+            name.to_string()
+        } else {
+            format!("{name} {n}")
+        });
+        match std::fs::create_dir(&folder) {
+            Ok(()) => return Ok(folder),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(format!("cannot make {}: {e}", folder.display())),
+        }
+    }
+    Err(format!(
+        "{} has no free folder name for {name}",
+        into.display()
+    ))
+}
+
 /// Copy a served project into a new folder inside `into`, named after the
 /// patch (`<name>`, else `<name> 2`, ...): never over anything. Returns the
 /// new folder; the patch in it is `<name>.oj`, so it opens as a project.
@@ -376,26 +398,7 @@ fn export_project(patch: &Path, into: &Path) -> Result<PathBuf, String> {
             part.display()
         ));
     }
-    // Each name is taken by making it (`create_dir` fails on one that is
-    // there), so two exports at once never share a folder.
-    let mut folder = None;
-    for n in 1..1000 {
-        let candidate = if n == 1 {
-            into.join(stem)
-        } else {
-            into.join(format!("{stem} {n}"))
-        };
-        match std::fs::create_dir(&candidate) {
-            Ok(()) => {
-                folder = Some(candidate);
-                break;
-            }
-            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
-            Err(e) => return Err(format!("cannot make {}: {e}", candidate.display())),
-        }
-    }
-    let folder =
-        folder.ok_or_else(|| format!("{} has no free folder name for {stem}", into.display()))?;
+    let folder = fresh_folder(into, stem)?;
     let made = folder
         .file_name()
         .and_then(|n| n.to_str())
@@ -945,6 +948,67 @@ pub async fn core_save_render(
     Ok(Some(to.display().to_string()))
 }
 
+/// One rendered file the page asks to have copied out, and its name there.
+#[derive(serde::Deserialize)]
+pub struct SaveRender {
+    file: String,
+    name: String,
+}
+
+/// Copy several files the served engine rendered (a song and each of its
+/// tracks) into a new folder named `folder`, inside one the person picks in
+/// the system's chooser. As [`core_save_render`], only files of the served
+/// patch's `<patch>.blobs` folder are copied. The answer is the new folder, or
+/// `None` when the person cancelled.
+#[tauri::command]
+pub async fn core_save_renders(
+    app: tauri::AppHandle,
+    files: Vec<SaveRender>,
+    folder: String,
+) -> Result<Option<String>, String> {
+    let state = app
+        .try_state::<CoreState>()
+        .ok_or("the app is still starting")?;
+    let patch = state.served().ok_or("no project is served")?;
+    let files = files
+        .iter()
+        .map(|one| {
+            Ok((
+                rendered_file(&patch, Path::new(&one.file))?,
+                save_name(&one.name),
+            ))
+        })
+        .collect::<Result<Vec<_>, String>>()?;
+    let start = state.documents.clone();
+    let ask = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        use tauri_plugin_dialog::DialogExt;
+        let picked = ask
+            .dialog()
+            .file()
+            .set_title("Choose where to save the exported files")
+            .set_directory(start)
+            .blocking_pick_folder()
+            .and_then(|picked| picked.into_path().ok());
+        let Some(into) = picked else {
+            return Ok(None);
+        };
+        copy_renders(&files, &into, &save_name(&folder))
+            .map(|made| Some(made.display().to_string()))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// Copy rendered files, each under its name, into a new folder `name` inside `into`.
+fn copy_renders(files: &[(PathBuf, String)], into: &Path, name: &str) -> Result<PathBuf, String> {
+    let folder = fresh_folder(into, name)?;
+    for (from, name) in files {
+        copy_render(from, &folder.join(name))?;
+    }
+    Ok(folder)
+}
+
 /// Whether `to` names the file `from` is: the same path once resolved (for a
 /// file not made yet, its folder resolved and its name joined), or the same
 /// file under another name (a hard link), on Unix and Windows alike.
@@ -1459,6 +1523,30 @@ mod tests {
         std::fs::write(&out, b"old").unwrap();
         copy_render(&from, &out).unwrap();
         assert_eq!(std::fs::read(&out).unwrap(), b"RIFF....WAVE");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_files_of_an_export_go_into_a_folder_of_their_own() {
+        let dir = std::env::temp_dir().join(format!("oj-copy-renders-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let files: Vec<(PathBuf, String)> = ["Song.wav", "01 Bass.wav"]
+            .iter()
+            .map(|name| {
+                let from = dir.join(format!("kept {name}"));
+                std::fs::write(&from, name).unwrap();
+                (from, name.to_string())
+            })
+            .collect();
+        // A second export of the same name leaves the first as it is.
+        for folder in ["Song", "Song 2"] {
+            let made = copy_renders(&files, &dir, "Song").unwrap();
+            assert_eq!(made, dir.join(folder));
+            for (_, name) in &files {
+                assert_eq!(std::fs::read(made.join(name)).unwrap(), name.as_bytes());
+            }
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 

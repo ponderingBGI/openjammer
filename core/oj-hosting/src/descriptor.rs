@@ -137,6 +137,20 @@ pub struct HostedPortConfig {
     pub output_channels: u32,
 }
 
+/// A sound a plugin says it has: a preset, where it lies and what it is.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Sound {
+    /// The plugin that plays it.
+    pub uid: String,
+    pub name: String,
+    /// What it is and who made it, as the plugin says it.
+    pub words: Vec<String>,
+    /// Its file; none for one that is in the plugin itself.
+    pub file: Option<std::path::PathBuf>,
+    /// Which of those in one place it is.
+    pub key: Option<String>,
+}
+
 /// The static description of one scanned plugin. Backend-agnostic and
 /// serializable so it round-trips through the on-disk scan cache and the Tauri
 /// IPC boundary to the UI.

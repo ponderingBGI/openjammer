@@ -53,11 +53,12 @@ export type SongNews =
     | { why: string }
     | { lost: true };
 
-/** A sound of the song, decoded: for each frame one sample per channel. */
+/** A sound of the song, decoded: for each frame one sample per channel, and the frames its strong attacks begin on. */
 export interface DecodedSound {
     rate: number;
     channels: number;
-    samples: Float32Array;
+    samples: Float32Array<ArrayBuffer>;
+    attacks: Uint32Array<ArrayBuffer>;
 }
 
 /** What a kind's module exports. */
@@ -174,7 +175,7 @@ export class WebEngine {
     /**
      * Decode a sound of the song from its file's bytes (`sound <hash>`): the
      * line the engine says of it (`sound <hash> frames=... peaks=...`) and
-     * its samples, or why not. Done off the audio thread, in an engine of
+     * its samples and attacks, or why not. Done off the audio thread, in an engine of
      * its own.
      */
     decode(hash: string, bytes: Uint8Array): { line: string; sound: DecodedSound } | { why: string } {
@@ -183,21 +184,24 @@ export class WebEngine {
         const line = answer.split('\n')[0]!;
         const rate = Number(/ rate=(\d+)/.exec(line)?.[1]);
         const channels = Number(/ channels=(\d+)/.exec(line)?.[1]);
-        const raw = this.bytesView();
-        const samples = new Float32Array(raw.byteLength / 4);
-        new Uint8Array(samples.buffer).set(raw);
-        return { line, sound: { rate, channels, samples } };
+        const frames = Number(/ frames=(\d+)/.exec(line)?.[1]);
+        const raw = new Uint8Array(this.bytesView()).buffer;
+        const size = frames * channels * 4;
+        return { line, sound: { rate, channels, samples: new Float32Array(raw.slice(0, size)), attacks: new Uint32Array(raw.slice(size)) } };
     }
 
     /**
      * Give the song a sound decoded elsewhere, from the byte `offset` of its
      * samples on, `length` of them, in order (`sound <hash> <rate> <channels>
-     * <size> <offset>`): `ok`, or `why` lines and `refused`.
+     * <size> <offset>`), and with the last of them its attacks (`sound <hash>
+     * attacks`): `ok`, or `why` lines and `refused`.
      */
     giveSound(hash: string, sound: DecodedSound, offset = 0, length = Infinity): string {
         const size = sound.samples.byteLength;
         const bytes = new Uint8Array(sound.samples.buffer, sound.samples.byteOffset + offset, Math.min(length, size - offset));
-        return this.askWithBody(`sound ${hash} ${sound.rate} ${sound.channels} ${size} ${offset}`, bytes);
+        const said = this.askWithBody(`sound ${hash} ${sound.rate} ${sound.channels} ${size} ${offset}`, bytes);
+        if (said !== 'ok' || offset + bytes.length < size) return said;
+        return this.askWithBody(`sound ${hash} attacks`, new Uint8Array(sound.attacks.buffer));
     }
 
     /** A sound of the song that could not be decoded: said once as a problem, not asked for again. */

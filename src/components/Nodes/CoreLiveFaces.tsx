@@ -44,7 +44,7 @@ import { noteName } from '../controls/noteNames';
 import { useGraphStore } from '../../store/graphStore';
 import { useHeld, useHeldOnRow, notesSourceOf } from '../../core/useHeldKeys';
 import { listDevices, useCoreAudioSettings } from '../../core/coreAudioSettings';
-import { chooseInput, openInput } from '../../core/coreInput';
+import { chooseInput, openInput, openInputFor } from '../../core/coreInput';
 import { InputString } from './drawn/InputString';
 import { MuteButton } from './MuteButton';
 import { Piano } from './Piano';
@@ -403,13 +403,15 @@ function RecorderPanel({ node }: { node: GraphNode }) {
     const takes = useCoreLive((state) => state.takes[node.id] ?? EMPTY_TAKES);
     const [said, setSaid] = useState<string | null>(null);
     const fed = 'audio' in driven;
-    const press = () => {
+    const press = async () => {
         if (!session) return;
         setSaid(null);
         const port = recording ? 'stop' : 'start';
-        void session.fire(`${node.id}.${port}`).then((answer) => {
-            if (!answer.ok && !answer.gone) setSaid(answer.reasons.join('; ') || `the engine refused to ${port}`);
-        });
+        const shut = recording ? null : await openInputFor(session, node.id);
+        if (shut) setSaid(shut.why);
+        if (shut?.silent) return;
+        const answer = await session.fire(`${node.id}.${port}`);
+        if (!answer.ok && !answer.gone) setSaid(answer.reasons.join('; ') || `the engine refused to ${port}`);
     };
     return <div className="core-recorder recorder-node" data-core-live-panel="audio.recorder" onMouseDown={(event) => event.stopPropagation()} onKeyDown={(event) => {
         if (event.target instanceof HTMLButtonElement && (event.key === ' ' || event.key === 'Enter')) event.stopPropagation();
@@ -423,7 +425,7 @@ function RecorderPanel({ node }: { node: GraphNode }) {
             aria-pressed={recording}
             disabled={!session}
             title={recording ? 'End the take' : fed ? `Record what reaches ${node.id} until Stop, or until its seconds run out` : 'Wire sound into its audio input, then Record'}
-            onClick={press}
+            onClick={() => void press()}
         >
             {recording ? 'Stop' : 'Record'}
         </Button>

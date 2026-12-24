@@ -3,7 +3,7 @@
 // is wired to). The lane's chip and the transport's message ask the same thing.
 
 import { useGraphStore } from '../store/graphStore';
-import { isGroup } from './groups';
+import { hearsOthers } from './groups';
 import type { Arrangement } from './types';
 
 /**
@@ -11,10 +11,10 @@ import type { Arrangement } from './types';
  * transport's error message and the lane header all ask the same question of the
  * same field, so they can never disagree about which tracks are unbound. A track
  * made this moment plays the card it names already, before the engine has wired
- * it and the song's graph lists it. A group plays the tracks in it.
+ * it and the song's graph lists it. A group plays the tracks in it, and an effect they share what they let go there.
  */
 export function trackIsBound(arr: Arrangement, track: { id?: string; ref: string }): boolean {
-    return isGroup(arr.tracks, track.id ?? track.ref) || arr.graph.nodes.some((node) => node.ref === track.ref) || (track.ref !== track.id && useGraphStore.getState().nodes.has(track.ref));
+    return hearsOthers(arr.tracks, track.id ?? track.ref) || arr.graph.nodes.some((node) => node.ref === track.ref) || (track.ref !== track.id && useGraphStore.getState().nodes.has(track.ref));
 }
 
 /** Every track in the song that has no voice yet, in song order. */

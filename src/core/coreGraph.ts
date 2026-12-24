@@ -54,6 +54,7 @@ import { tauriBridge } from './desktopBridge';
 import { fetchPlugin, knownFor, morePluginActions, offeredPlugins, useMorePlugins } from './morePlugins';
 import { bringOwn, ownPluginActions, ownPlugins, pluginFiles, type PluginFile } from './ownPlugins';
 import { attachCorePlugins, useCorePlugins } from './corePlugins';
+import { attachPluginSounds } from './pluginSounds';
 import { attachLooperTakes } from './looperTakes';
 import { attachCoreWritten } from './coreWritten';
 import { attachCoreTransport } from './coreTransport';
@@ -84,7 +85,8 @@ import { listenWith, useListening } from './morphStore';
 import { faderLines } from './faderLast';
 import { songId } from './coreSongNotes';
 import { addTrack } from '../song/beginSong';
-import { chosenLane } from '../song/chosen';
+import { chosenClipIds, chosenLane } from '../song/chosen';
+import { effectOnClips, namesTaken, sameClipsAs, type OnClips } from './clipEffects';
 import { closedLines, effectOf } from './passes';
 import { copyBehind, firstSets, heardToo, playsAtOnce } from './playsAtOnce';
 import { corePortName } from './nodeKeys';
@@ -263,6 +265,18 @@ export interface CoreGraphBinding {
      * Resolves to its id, or null when refused.
      */
     insertKind(kind: string, wire: string, position?: Position): Promise<string | null>;
+    /**
+     * Add a node of a kind as the field does: on the cable that is chosen,
+     * else joined to what is there, and choose it. Resolves to its id, or
+     * null when refused.
+     */
+    addWanted(kind: string, ctx?: ActionCtx): Promise<string | null>;
+    /**
+     * What a plugin changed by itself after this page asked something of it,
+     * and what takes it back: one step of undo called `label`,
+     * or with none part of the steps before it, which do not stop at it.
+     */
+    changedByPlugin(lines: readonly string[], undo: readonly string[], label?: string): void;
     /** Resolves once every asked edit has been answered and the store shows the result. */
     idle(): Promise<void>;
     /**
@@ -337,11 +351,12 @@ export interface CoreGraphBinding {
      * is an unrecorded edit the app makes by itself (the keyboard's cable
      * following the hand): the steps before it are undone as if it were theirs.
      * A refusal of a `quiet` one is the caller's to say: an agent tries again.
+     * One `inGesture` is part of what the hand does now (`beginGesture`), and one step of undo with it.
      */
     applyEdit(
         build: (model: CoreModel, claimed: ReadonlySet<string>) => string[] | null,
         label: string,
-        options?: { record?: boolean; together?: boolean; holder?: string | null; prior?: Prior; landed?: () => void; aside?: boolean; quiet?: boolean },
+        options?: { record?: boolean; together?: boolean; holder?: string | null; prior?: Prior; landed?: () => void; aside?: boolean; quiet?: boolean; inGesture?: boolean },
     ): Promise<CoreEditResult & { lines: string[]; noted?: Map<string, string> }>;
     /**
      * Call the node `nodeId` (a store id) by `name`, or by none what it is
@@ -627,25 +642,26 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
      * new": on the sound cable that is chosen, else joined to what is there
      * where that is plain ({@link playsAtOnce}).
      */
-    const addAndChoose = async (kind: string, ctx?: ActionCtx) => {
+    const addAndChoose = async (kind: string, ctx?: ActionCtx): Promise<string | null> => {
         const own = recordedOf(kind)?.sets;
         const sets = own && new Map(Object.entries(own));
         const holder = viewed();
         const spec = session.kinds.get(kind);
         if (ctx?.ownTrack && spec && isInstrument(spec)) {
             bring(kind);
-            return addTrack({ name: kindTitle(spec), voice: written({ kind, sets: own ?? Object.fromEntries(firstSets(kind) ?? []) }) });
+            addTrack({ name: kindTitle(spec), voice: written({ kind, sets: own ?? Object.fromEntries(firstSets(kind) ?? []) }) });
+            return null;
         }
         inputFor(kind, session);
         const wire = ctx?.ownTrack ? null : chosenWire(kind);
         if (wire) {
             const into = store.getState().connections.get(wire)?.targetNodeId ?? '';
             const on = await binding.insertKind(kind, wire);
-            if (!on || detached) return;
+            if (!on || detached) return null;
             store.setState({ selectedNodeIds: new Set([on]), selectedConnectionIds: new Set() });
             // What moved on to make room stays in sight, unless they went elsewhere meanwhile.
             if (viewed() === holder) stepBackForCards([on, into]);
-            return;
+            return on;
         }
         const joined = await addJoined(kind, holder, ctx, sets);
         const level = joined ? null : scope(holder);
@@ -653,11 +669,12 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
         const place = size ? placeInSight(size, holder, ctx?.point) : ctx?.point;
         const id = joined ?? await binding.addKind(kind, place, sets ?? firstSets(kind));
         if (!joined && id && size && place && viewed() === holder) stepBackFor({ ...place, ...size });
-        if (!id || detached) return;
+        if (!id || detached) return null;
         store.setState({ selectedNodeIds: new Set([id]), selectedConnectionIds: new Set() });
-        if (ctx?.ownTrack && kind === 'audio.in') return addTrack({ card: id });
+        if (ctx?.ownTrack && kind === 'audio.in') addTrack({ card: id });
         // A new fader stands at its right end (`firstSets`) and takes the next dials that are turned.
         if (kind === MORPH_KIND) listenWith({ node: id, end: 'b' });
+        return id;
     };
     /** Add it with its cables in one step; null when it has none to be given. */
     const addJoined = async (kind: string, holder: string | null, ctx?: ActionCtx, sets?: ReadonlyMap<string, number>): Promise<string | null> => {
@@ -665,18 +682,26 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
         // An effect goes on the track that is chosen, a group too, which has no card to point at.
         const lane = ctx?.node || holder || !effectOf(session.kinds.get(kind)) ? undefined : chosenLane();
         const beside = lane !== undefined ? songId(lane) : pointed && splitStoreId(pointed).holder === holder ? splitStoreId(pointed).local : undefined;
-        const id = await addPlanned((model, claimed) => playsAtOnce(model, claimed, kind, sets, beside), holder, `Add ${kind}`, ctx?.point);
+        const id = await addPlanned((model, claimed) => {
+            // One that goes on clips, or behind an effect of clips alone, is on for those only.
+            const song = useArrangementStore.getState().arrangement;
+            const mine = !ctx?.node && !holder ? chosenClipIds() : [];
+            const clips = holder || !session.kinds.get(kind)?.switched ? [] : mine.length ? mine : sameClipsAs(model, song, beside);
+            const onClips = song && clips.length ? effectOnClips(model, claimed, kind, sets, song, clips, mine.length ? undefined : beside) : null;
+            return onClips ?? playsAtOnce(model, namesTaken(song, claimed), kind, sets, beside);
+        }, holder, `Add ${kind}`, ctx?.point);
         if (id) bring(kind);
         return id;
     };
     /** Add what these lines add, first of all a node, where there is room for it, as one step; the node, or null when there are none. */
-    const addPlanned = async (linesFor: (model: CoreModel, claimed: ReadonlySet<string>) => string[] | null, holder: string | null, label: string, at?: Position): Promise<string | null> => {
+    const addPlanned = async (linesFor: (model: CoreModel, claimed: ReadonlySet<string>) => string[] | OnClips | null, holder: string | null, label: string, at?: Position): Promise<string | null> => {
         let planned: PlannedEdit | undefined;
         const answer = await binding.applyEdit((model, claimed) => {
-            const lines = linesFor(model, claimed);
+            const asked = linesFor(model, claimed);
+            const { lines, song } = asked && 'song' in asked ? asked : { lines: asked, song: [] };
             const plan = lines && planEdit(model, claimed, lines.join('\n'), placesOnCanvas(at, holder));
             planned = plan && !('refused' in plan) ? plan : undefined;
-            return planned?.lines ?? null;
+            return planned ? [...planned.lines, ...song] : null;
         }, label, { holder });
         if (!planned || !answer.ok) return null;
         if (planned.room && viewed() === holder) stepBackFor(planned.room);
@@ -696,6 +721,7 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
             if (now.scan.result !== before.scan.result) registerKinds();
         }),
         attachCorePlugins(session),
+        attachPluginSounds(session),
         attachCoreWritten(session),
         attachCoreTransport(session),
         ...(inDesktopCore() ? [attachSetList(session)] : []),
@@ -1743,6 +1769,11 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
             // A detach lets go of everyone waiting: what they waited for is no longer this binding's to hand out.
             return !detached && scope(holder)?.model.patch.nodes.has(id) ? `${level.prefix}${id}` : null;
         },
+        addWanted: addAndChoose,
+        changedByPlugin(lines, undo, label) {
+            if (label) recordEntry([...lines], [...undo], label);
+            else for (const line of lines) passOver(line, undo);
+        },
         async insertKind(kind, wire, position) {
             // A wire at the level it is on: `g/lp.audio` is the wire into lp.audio inside g.
             const lead = parseLeadConnection(wire);
@@ -1957,7 +1988,7 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
                     },
                     record: options?.record !== false && !options?.aside,
                     aside: options?.aside,
-                    batch: null,
+                    ...(options?.inGesture ? {} : { batch: null }),
                     label,
                     together: options?.together,
                     prior: options?.prior,
