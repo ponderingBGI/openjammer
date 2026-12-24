@@ -4,7 +4,9 @@ Plays a whole song, or a loop, from a sound file as it is, in time with the patc
 
 **What it plays.** The `song` input holds the bytes of a file kept beside the patch (`oj blob add <patch> <file> <node>.song`): MP3, FLAC, WAV and AIFF (8 to 32 bits, and floats), AAC and Apple Lossless in M4A, and Ogg Vorbis, at any rate. Of a file with more than two channels the first two are heard. Opus is not read, and a file that cannot be read is said once, with why.
 
-**Its beat.** The first time it reads a song it finds its tempo, its first downbeat and its strong attacks. This is for songs of one tempo from beginning to end, in bars of four beats: a drummer who drifts, or a song that changes its tempo, goes off the beat. Where it hears wrong, set `bpm` and `first` by ear, and those hold.
+**Its beat.** The first time it reads a song it finds its tempo, its first downbeat and its strong attacks. This is for songs of one tempo from beginning to end, in bars of four beats: a drummer who drifts, or a song that changes its tempo, goes off the beat. The beat is where the lows, the mids and the highs attack at once, as a kick or a snare does and a hat or a bass between the beats does not. The first beat of a bar is told by where the chords change, where new parts of the song begin and where the lows attack. Drum and bass at 174 is found as 87, and followed at either.
+
+It also says how sure it is, from 0 to 1 (`sure` in the answer to `wave`). Under 0.15 it gives no beat at all, as for music without one. Under about 0.5 listen before you trust it: the beats may be right and the bar wrong. Songs over one unchanging chord, and drums with the first beat left out, are the hardest. Where it hears wrong, set `bpm` and `first` by ear, and those hold.
 
 A song that comes in on the next bar of the patch's transport, with no wire to it (`oj blob add` sets `deck.song`):
 
@@ -46,6 +48,6 @@ wire deck.audio -> out.audio
 
 At its own tempo and the patch's own rate the samples are the file's, bit for bit. A file of another rate is converted with an error under -110 dB. Every start, stop, jump and turn fades over 4 ms.
 
-At another tempo in its own key it is not smeared: what is heard is the song's own samples, and a few milliseconds are left out, or played twice, between its attacks, where the wave is most like itself. Up to 15% faster or slower, attacks come within about three milliseconds of the beat; a drum on its own within a hundredth of one. Far beyond that it still plays, and sounds stretched.
+At another tempo in its own key it is not smeared: what is heard is the song's own samples, and a few milliseconds are left out, or played twice, between its attacks, where the wave is most like itself. Attacks keep to the beat: on three recorded songs, at 4% faster and at 6% slower, half of the strongest came within a millisecond of their time and nine in ten within six. A drum on its own comes within a hundredth of one up to 15% faster or slower. Far beyond that it still plays, and sounds stretched.
 
 A song is decoded and looked at away from the sound. On the computer, and in a page, it can start before it is wholly read, unless it is to follow the transport: then its beat has to be found first, which takes a second or a few. A song is held decoded: five minutes of stereo at 44.1 kHz take about 100 MB, at 96 kHz 230 MB. `oj render` reads each song whole before it is heard, so a render is the same each time.

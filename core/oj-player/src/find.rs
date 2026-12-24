@@ -100,13 +100,11 @@ pub struct Finder {
     notes: Vec<f32>,
 }
 
-/// An attack: the frame it begins on, how strong it is, and how much of that
-/// is in the lows.
+/// An attack: the frame it begins on and how strong it is.
 #[derive(Debug, Clone, Copy)]
 struct Attack {
     at: f64,
     strong: f32,
-    low: f32,
 }
 
 impl Finder {
@@ -224,7 +222,6 @@ impl Finder {
             attacks.push(Attack {
                 at: begins,
                 strong: rise(at),
-                low: steps[at][0],
             });
         }
         attacks
@@ -264,26 +261,36 @@ impl Finder {
         // by its half beats, any of which may begin its bars.
         let slow = bpm < 0.475 * QUICKEST;
         let split = if slow { 2.0 } else { 1.0 };
-        let mut long = 60.0 / bpm * rate / split;
-        let mut from = self.phase(attacks, long);
-        // Then by the attacks that are near a beat, nearer each time.
-        for near in [0.12, 0.06, 0.03, 0.03] {
-            (from, long) = line(attacks, from, long, near * long);
+        let beat = 60.0 / bpm * rate / split;
+        // Where the beat may be, and of those the one that has the most of
+        // what a beat and what a bar are told by.
+        let mut best: Option<(f32, Grid, f64)> = None;
+        for (place, struck) in phases(steps, beat / rate * STEPS) {
+            let (mut from, mut long) = (place / STEPS * rate, beat);
+            // By the attacks that are near a beat, nearer each time.
+            for near in [0.12, 0.06, 0.03, 0.03] {
+                (from, long) = line(attacks, from, long, near * long);
+            }
+            let bpm = 60.0 * rate / long / split;
+            // Music is made at whole tempi: one that is off from here by less
+            // than can be told is what it is.
+            let whole = bpm.round();
+            if (bpm - whole).abs() / whole * self.seconds() < 0.01 {
+                long = 60.0 * rate / whole / split;
+                from = line_through(attacks, from, long);
+            }
+            let (first, clear, told) = match slow {
+                true => self.first::<8>(steps, attacks, from, long),
+                false => self.first::<4>(steps, attacks, from, long),
+            };
+            let told = told + 2.0 * struck;
+            if best.is_none_or(|(most, ..)| told > most) {
+                // Beats without a doubt are worth something with bars in doubt.
+                let sure = self.sure(attacks, from, long) * (0.5 + 0.5 * clear);
+                best = Some((told, tidy(60.0 * rate / long / split, first / rate), sure));
+            }
         }
-        let bpm = 60.0 * rate / long / split;
-        // Music is made at whole tempi: one that is off from here by less
-        // than can be told is what it is.
-        let whole = bpm.round();
-        if (bpm - whole).abs() / whole * self.seconds() < 0.01 {
-            long = 60.0 * rate / whole / split;
-            from = line_through(attacks, from, long);
-        }
-        let first = match slow {
-            true => self.first::<8>(steps, attacks, from, long),
-            false => self.first::<4>(steps, attacks, from, long),
-        };
-        let sure = self.sure(attacks, from, long);
-        let grid = tidy(60.0 * rate / long / split, first / rate);
+        let (_, grid, sure) = best?;
         (sure >= SURE).then_some((grid, sure))
     }
 
@@ -320,29 +327,6 @@ impl Finder {
         best.map(|(bpm, sure)| (Grid { bpm, first: 0.0 }, sure))
     }
 
-    /// Where in a beat of `long` frames the beat is: where the most attacks
-    /// are, those of the lows above all.
-    fn phase(&self, attacks: &[Attack], long: f64) -> f64 {
-        const PLACES: usize = 96;
-        let mut sums = [0.0f32; PLACES];
-        for attack in attacks {
-            let place = (attack.at / long).fract() * PLACES as f64;
-            let weight = attack.strong + 2.0 * attack.low;
-            // Shared by the places next to it.
-            for (away, share) in [
-                (PLACES - 2, 0.3),
-                (PLACES - 1, 0.7),
-                (0, 1.0),
-                (1, 0.7),
-                (2, 0.3),
-            ] {
-                sums[(place as usize + away) % PLACES] += weight * share;
-            }
-        }
-        let most = (0..PLACES).fold(0, |most, at| if sums[at] > sums[most] { at } else { most });
-        (most as f64 + 0.5) / PLACES as f64 * long
-    }
-
     /// How sure a beat is: how much more of what attacks is on it than would
     /// be by chance, and how many of the beats are heard.
     fn sure(&self, attacks: &[Attack], from: f64, long: f64) -> f64 {
@@ -364,109 +348,177 @@ impl Finder {
         share * libm::sqrt((hit / beats * 1.5).min(1.0)) * enough
     }
 
-    /// The first beat of the first bar that is heard. A bar begins where the
-    /// lows attack and the snare does not, where the chord changes, and above
-    /// all where the music does. A bar has `BAR` of what is `long`.
+    /// The first beat of the first bar that is heard, how sure that is, from 0
+    /// to 1, and how much tells it. A bar has `BAR` of what is `long`, and each
+    /// of these is one place in it. The bar begins where the most of all this is:
+    /// the chord changes, there and between the halves of a bar, a new part of
+    /// the song begins, and the lows attack. Each counts by how much more of it
+    /// a place has than is usual, times its `WORTH`: what it was worth in
+    /// recorded songs of which the bars are known.
     fn first<const BAR: usize>(
         &self,
         steps: &[[f32; 3]],
         attacks: &[Attack],
         from: f64,
         long: f64,
-    ) -> f64 {
-        let audible = attacks.first().map_or(0.0, |a| a.at) - 0.03 * self.rate as f64;
-        let begin = libm::ceil((audible - from) / long);
-        let beats = ((self.frames as f64 - from) / long - begin).max(0.0) as usize;
+    ) -> (f64, f64, f32) {
+        const WORTH: [f32; 4] = [2.0, 3.0, 1.0, 1.25];
+        let rate = self.rate as f64;
+        let ends = |a: Option<&Attack>| a.map_or(0.0, |a| a.at);
+        let begin = libm::ceil((ends(attacks.first()) - 0.03 * rate - from) / long);
+        // What fades after the last attack is no part of its own.
+        let beats = ((ends(attacks.last()) - from) / long - begin).max(0.0) as usize;
         // Where the beat begins, counted in so many pieces a second.
         let place = |beat: usize, each: f64| {
             let at = from + (begin + beat as f64) * long;
-            (at / self.rate as f64 * each).max(0.0) as usize
+            (at / rate * each).max(0.0) as usize
         };
         let means: Vec<[f32; 3]> = (0..beats)
             .map(|beat| {
                 let end = place(beat + 1, HOPS as f64).min(self.loud.len());
                 let hops = &self.loud[place(beat, HOPS as f64).min(end)..end];
-                let mut sums = [1e-6f32; 3];
-                for hop in hops {
-                    (sums.iter_mut().zip(hop)).for_each(|(sum, p)| *sum += p / hops.len() as f32);
-                }
-                sums.map(libm::logf)
+                mean(hops)
             })
             .collect();
-        // How the music changes from the bar before to the one after.
-        let changes = |beat: usize| -> f32 {
-            if beat < BAR || beat + BAR > beats {
-                return 0.0;
-            }
-            let change = (0..3).map(|band| {
-                let sum = |beats: &[[f32; 3]]| beats.iter().map(|m| m[band]).sum::<f32>();
-                let (before, after) = (&means[beat - BAR..beat], &means[beat..beat + BAR]);
-                (sum(after) - sum(before)).abs() / BAR as f32
-            });
-            let change = change.sum::<f32>().min(6.0);
-            change * change
+        // By ear, and what is far below the rest is silence.
+        let usual = mean(&means).map(|power| power.max(1e-9));
+        let heard = |beats: &[[f32; 3]]| -> [f32; 3] {
+            [0, 1, 2].map(|band| {
+                let logs = beats
+                    .iter()
+                    .map(|m| libm::logf(0.03 + m[band] / usual[band]));
+                logs.sum::<f32>() / beats.len() as f32
+            })
         };
-        // The notes of the beats, one after the other.
-        let each = self.rate as f64 / self.every as f64;
-        let mut before = [0.0; TONES];
-        // For each beat of a bar: changes, chords, lows and mids.
-        let mut cues = [[0.0f32; BAR]; 4];
-        for beat in 0..beats {
-            let end = place(beat + 1, each).min(self.notes.len());
-            let tones = tones(&self.notes[place(beat, each).min(end)..end], each);
-            let same: f32 = tones.iter().zip(before).map(|(a, b)| a * b).sum();
-            before = tones;
-            let at = place(beat, STEPS);
-            let around = &steps[at.saturating_sub(2).min(steps.len())..(at + 3).min(steps.len())];
-            let most = |band: usize| around.iter().map(|s| s[band]).fold(0.0, f32::max);
-            let heard = [changes(beat), 1.0 - same.min(1.0), most(0), most(1)];
-            (cues.iter_mut().zip(heard)).for_each(|(cue, heard)| cue[beat % BAR] += heard);
-        }
-        // What tells the beats of a bar apart, each cue by its share.
-        let score = |at: usize| -> f32 {
-            let share = |cue: &[f32; BAR]| cue[at] / cue.iter().sum::<f32>().max(1e-3);
-            let tells = 2.0 * share(&cues[0]) + 2.0 * share(&cues[1]) + share(&cues[2]);
-            match BAR {
-                // Of half beats those that are the beats attack the most.
-                8 => {
-                    let heard = |at: usize| cues[2][at] + cues[3][at];
-                    let beats: f32 = (at % 2..BAR).step_by(2).map(heard).sum();
-                    tells + beats / (0..BAR).map(heard).sum::<f32>().max(1e-3)
+        // How much the music changes from the bar before to the one after.
+        let changes: Vec<f32> = (0..beats)
+            .map(|beat| {
+                if beat < BAR || beat + BAR > beats {
+                    return 0.0;
                 }
-                _ => tells - share(&cues[3]),
+                let before = heard(&means[beat - BAR..beat]);
+                let after = heard(&means[beat..beat + BAR]);
+                before.iter().zip(after).map(|(a, b)| (a - b).abs()).sum()
+            })
+            .collect();
+        let each = rate / self.every as f64;
+        let notes: Vec<[f32; TONES]> = (0..beats)
+            .map(|beat| {
+                let end = place(beat + 1, each).min(self.notes.len());
+                tones(&self.notes[place(beat, each).min(end)..end], each)
+            })
+            .collect();
+
+        // What each place in a bar has of each: one line a thing.
+        let mut cues = [[0.0f32; BAR]; 4];
+        let mut parts = vec![0.0f32; BAR * PHRASE];
+        for beat in 0..beats {
+            let at = beat % BAR;
+            // The chord changes: against the beat before, and half a bar
+            // before and after.
+            cues[0][at] += other(&notes, beat, BAR / 2);
+            cues[1][at] += other(&notes, beat, 1);
+            // The lows attack.
+            let step = place(beat, STEPS);
+            let around = step.saturating_sub(2).min(steps.len())..(step + 3).min(steps.len());
+            cues[3][at] += steps[around].iter().map(|s| s[0]).fold(0.0, f32::max);
+            // A part of the song begins where the change is the most of all
+            // around.
+            let around = beat.saturating_sub(BAR / 2)..(beat + BAR / 2 + 1).min(beats);
+            let most = changes[around].iter().fold(0.0f32, |a, b| a.max(*b));
+            if changes[beat] == most {
+                parts[beat % (BAR * PHRASE)] += most.min(4.0) * most.min(4.0);
             }
+        }
+        // Most parts begin so many bars after one another: a bar begins on
+        // whatever beat the most of them share.
+        for (at, part) in parts.iter().enumerate() {
+            cues[2][at % BAR] = cues[2][at % BAR].max(*part);
+        }
+        // How often each place is heard differs by one at the most, but in a
+        // short song that counts.
+        for (at, times) in (0..BAR).map(|at| (at, (beats + BAR - 1 - at) / BAR)) {
+            for cue in [0, 1, 3] {
+                cues[cue][at] /= times.max(1) as f32;
+            }
+        }
+        // A song that begins with its file begins with a bar.
+        let begins = if place(0, 1000.0) < 100 { 2.5 } else { 0.75 };
+        let score = |at: usize| -> f32 {
+            let more = cues.iter().zip(WORTH).map(|(cue, worth)| {
+                let usual = cue.iter().sum::<f32>() / BAR as f32;
+                worth * (cue[at] / usual.max(1e-3) - 1.0)
+            });
+            more.sum::<f32>() + if at == 0 { begins } else { 0.0 }
         };
-        // The song begins with a bar unless another beat stands out.
-        let begins = score(0) + 0.2 / BAR as f32;
-        let bar = (1..BAR).fold((0, begins), |best, at| match score(at) > best.1 {
-            true => (at, score(at)),
-            false => best,
-        });
-        from + (begin + bar.0 as f64) * long
+        let best = (1..BAR).fold(
+            0,
+            |best, at| if score(at) > score(best) { at } else { best },
+        );
+        let all: f32 = (0..BAR).map(|at| libm::expf(score(at) - score(best))).sum();
+        // None is as likely as another by chance.
+        let chance = 1.0 / BAR as f32;
+        let clear = (1.0 / all - chance) / (1.0 - chance);
+        (
+            from + (begin + best as f64) * long,
+            clear as f64,
+            score(best),
+        )
     }
 }
 
+/// Bars from one part of a song to the next, or some other power of two.
+const PHRASE: usize = 4;
+
 /// The half tones listened to, from the lowest A of a bass on.
 const TONES: usize = 48;
+
+/// How unlike the notes of the `wide` beats before a beat and of those from it
+/// on are, from 0 to 1.
+fn other(notes: &[[f32; TONES]], beat: usize, wide: usize) -> f32 {
+    if beat < wide || beat + wide > notes.len() {
+        return 0.0;
+    }
+    let sum = |tone: usize, beats: &[[f32; TONES]]| beats.iter().map(|b| b[tone]).sum::<f32>();
+    let (mut ab, mut aa, mut bb) = (0.0, 0.0, 1e-9);
+    for tone in 0..TONES {
+        let a = sum(tone, &notes[beat - wide..beat]);
+        let b = sum(tone, &notes[beat..beat + wide]);
+        (ab, aa, bb) = (ab + a * b, aa + a * a, bb + b * b);
+    }
+    1.0 - ab / libm::sqrtf(aa * bb).max(1e-9)
+}
 
 /// How loud each half tone is in a beat, all of them together 1.
 fn tones(notes: &[f32], rate: f64) -> [f32; TONES] {
     // The attack is left out: it holds every tone.
     let notes = &notes[notes.len() / 6..];
-    let mut tones = [0.0f32; TONES];
-    for (n, tone) in tones.iter_mut().enumerate() {
+    let twice: [f64; TONES] = core::array::from_fn(|n| {
         let hz = 55.0 * libm::exp2(n as f64 / 12.0);
-        let twice = 2.0 * libm::cos(core::f64::consts::TAU * hz / rate);
-        let (mut a, mut b) = (0.0f64, 0.0f64);
-        for (at, note) in notes.iter().enumerate() {
-            // Faded in and out, so that a tone is not heard in the next.
-            let x = at as f64 / notes.len() as f64;
-            (a, b) = (*note as f64 * x * (1.0 - x) + twice * a - b, a);
+        2.0 * libm::cos(core::f64::consts::TAU * hz / rate)
+    });
+    // All of them side by side, which a computer does several at a time.
+    let (mut now, mut last) = ([0.0f64; TONES], [0.0f64; TONES]);
+    for (at, note) in notes.iter().enumerate() {
+        // Faded in and out, so that a tone is not heard in the next.
+        let x = at as f64 / notes.len() as f64;
+        let note = *note as f64 * x * (1.0 - x);
+        for n in 0..TONES {
+            (now[n], last[n]) = (note + twice[n] * now[n] - last[n], now[n]);
         }
-        *tone = libm::sqrt((a * a + b * b - twice * a * b).max(0.0)) as f32;
     }
+    let tones: [f32; TONES] = core::array::from_fn(|n| {
+        let (a, b) = (now[n], last[n]);
+        libm::sqrt((a * a + b * b - twice[n] * a * b).max(0.0)) as f32
+    });
     let whole = tones.iter().map(|t| t * t).sum::<f32>().sqrt().max(1e-9);
     tones.map(|tone| tone / whole)
+}
+
+/// The mean of each band.
+fn mean(powers: &[[f32; 3]]) -> [f32; 3] {
+    let count = powers.len().max(1) as f32;
+    [0, 1, 2].map(|band| powers.iter().map(|p| p[band]).sum::<f32>() / count)
 }
 
 /// How much louder each band gets with each step, by ear.
@@ -516,6 +568,38 @@ fn level(steps: &[[f32; 3]]) -> Vec<f32> {
     };
     (0..rises.len())
         .map(|at| (rises[at] - around(at)).max(0.0))
+        .collect()
+}
+
+/// Where in a beat of `long` steps the beat is: where the lows, the mids and
+/// the highs attack the most at once over the whole song. A kick and a snare
+/// are in all three. A hat or a bass between the beats is in one or two, however
+/// loud it is.
+fn phases(steps: &[[f32; 3]], long: f64) -> Vec<(f64, f32)> {
+    const PLACES: usize = 48;
+    let mut sums = [0.0f32; PLACES];
+    // An attack is up to three steps wide.
+    for (at, around) in steps.windows(3).enumerate() {
+        let most = |band: usize| around.iter().map(|s| s[band]).fold(0.1, f32::max);
+        let place = ((at + 1) as f64 / long).fract() * PLACES as f64;
+        sums[place as usize] += most(0) * most(1) * most(2);
+    }
+    let near = |at: usize| -> f32 {
+        let shares = [0.3, 0.7, 1.0, 0.7, 0.3].iter().enumerate();
+        shares
+            .map(|(n, share)| sums[(at + PLACES - 2 + n) % PLACES] * share)
+            .sum()
+    };
+    let most = (1..PLACES).fold(0, |most, at| if near(at) > near(most) { at } else { most });
+    (0..4)
+        .map(|quarter| (most + quarter * PLACES / 4) % PLACES)
+        .map(|at| {
+            (
+                (at as f64 + 0.5) / PLACES as f64 * long,
+                libm::logf(near(at) / near(most)),
+            )
+        })
+        .filter(|(_, struck)| *struck > -1.5)
         .collect()
 }
 
