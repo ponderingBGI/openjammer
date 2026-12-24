@@ -456,7 +456,7 @@ export function SongDeck({ node }: { node: GraphNode }) {
         goTo((xIn(event) / event.currentTarget.offsetWidth) * song.seconds);
     };
 
-    const problem = load?.stage === 'refused' ? load.reason : read && 'why' in read ? read.why : refused;
+    const problem = load?.stage === 'refused' ? load.reason : !missing && read && 'why' in read ? read.why : refused;
     const on = playing || waits || asked;
     const says = playing ? HINTS.songStop : on ? HINTS.songWaits : canBring ? HINTS.songBring : HINTS.songPlay;
     const own = bpm > 0 && Math.abs(now - bpm) >= 0.05;

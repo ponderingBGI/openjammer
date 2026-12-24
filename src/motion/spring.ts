@@ -222,3 +222,17 @@ export function everyFrame(frame: (seconds: number) => boolean): () => void {
     });
     return () => cancelAnimationFrame(id);
 }
+
+/**
+ * Call `begin` once what was just put on the page is on the screen, for a movement whose
+ * beginning is dear to draw: begun before, most of it would be over by its second picture.
+ * Returns how to call it off.
+ */
+export function oncePainted(begin: () => void): () => void {
+    if (prefersReducedMotion() || typeof requestAnimationFrame !== 'function') {
+        begin();
+        return () => {};
+    }
+    let id = requestAnimationFrame(() => { id = requestAnimationFrame(begin); });
+    return () => cancelAnimationFrame(id);
+}

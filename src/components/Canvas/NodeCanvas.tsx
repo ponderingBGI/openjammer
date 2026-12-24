@@ -2,11 +2,11 @@
  * Node Canvas - Main canvas with pan/zoom, box selection, and node rendering
  */
 
-import { useCallback, useRef, useState, useEffect, useLayoutEffect, useMemo } from 'react';
+import { Fragment, useCallback, useReducer, useRef, useState, useEffect, useLayoutEffect, useMemo } from 'react';
 import { flushSync } from 'react-dom';
 import type { Position, Connection, GraphNode } from '../../engine/types';
 import { useGraphStore } from '../../store/graphStore';
-import { useCanvasStore } from '../../store/canvasStore';
+import { useCanvasStore, type Flight } from '../../store/canvasStore';
 import { useUIFeedbackStore } from '../../store/uiFeedbackStore';
 import { liveBinding } from '../../core/liveBinding';
 import { useCanvasNavigationStore } from '../../store/canvasNavigationStore';
@@ -20,7 +20,7 @@ import { useScrollCapture, type ScrollData } from '../../hooks/useScrollCapture'
 import { ToolRing, type OpenRing } from '../Ring/ToolRing';
 import { cardTools } from './cardTools';
 import { useGlide } from './glide';
-import { liveAmong, restCards } from '../../motion/live';
+import { liveAmong } from '../../motion/live';
 import { nameCard } from '../Nodes/naming';
 import { goInside } from './goInside';
 import { openAsk } from '../Ask/openAsk';
@@ -44,6 +44,7 @@ import { showAll, showFocused } from './showWhole';
 import { useSockets } from './sockets';
 import { WayBack } from './WayBack';
 import { css } from './camera';
+import { turnCards } from './turnCards';
 import { zoomBy } from './zoomBy';
 import { endIn, nearestIn, shareSockets } from './sharedSocket';
 import { CanvasCable, LiveBundle, LiveCable, LooseCable, type Rope } from './LiveCable';
@@ -180,7 +181,7 @@ export function NodeCanvas() {
     const startConnecting = useCanvasStore((s) => s.startConnecting);
     const stopConnecting = useCanvasStore((s) => s.stopConnecting);
     const ghostMode = useCanvasStore((s) => s.ghostMode);
-    const far = useCanvasStore((s) => isFar(s.zoom));
+    const tiled = useCanvasStore((s) => s.tiled);
     const toggleGhostMode = useCanvasStore((s) => s.toggleGhostMode);
     const followDock = useFollowsDock<HTMLButtonElement>();
     const setCanvasRect = useCanvasStore((s) => s.setCanvasRect);
@@ -989,23 +990,34 @@ export function NodeCanvas() {
      */
     useLayoutEffect(() => {
         const content = contentRef.current!;
-        const put = ({ pan, zoom }: { pan: Position; zoom: number }) => {
+        const put = ({ pan, zoom, flight }: { pan: Position; zoom: number; flight: Flight | null }) => {
             content.style.transform = css({ ...pan, k: zoom });
-            const far = farness(zoom);
+            // In flight the cables change only once, half way.
+            const far = farness(!flight ? zoom : isFar(zoom) ? flight.far : flight.near);
             if (far) content.dataset.far = `${far}`;
             else delete content.dataset.far;
-            content.toggleAttribute('data-tiles', isFar(zoom));
-            restCards(isFar(zoom));
+            content.toggleAttribute('data-flying', flight !== null);
         };
         put(useCanvasStore.getState());
         const off = useCanvasStore.subscribe((state, before) => {
-            if (state.pan !== before.pan || state.zoom !== before.zoom) put(state);
+            if (state.pan !== before.pan || state.zoom !== before.zoom || state.flight !== before.flight) put(state);
         });
-        return () => { off(); restCards(false); };
+        return off;
     }, []);
+    const turning = useRef<ReturnType<typeof turnCards> | null>(null);
+    useLayoutEffect(() => {
+        turning.current = turnCards(nodesLayerRef.current!);
+        return () => turning.current!.stop();
+    }, []);
+    useLayoutEffect(() => turning.current!.meet(), [nodes]);
 
     useEffect(() => feelPresses(), []);
-    useEffect(() => stepAside(drawAgain), [drawAgain]);
+    // Cables that many cards let go of on their way are new ones where they arrive: they hang there before they are seen again.
+    const [plugged, plugAgain] = useReducer((times: number) => times + 1, 0);
+    useEffect(() => stepAside(drawAgain, () => flushSync(() => {
+        drawAgain();
+        plugAgain();
+    })), [drawAgain]);
 
     useLayoutEffect(() => attachStage({ clip: stageRef.current!, paper: paperRef.current!, world: worldRef.current! }), []);
     // The new level is in the DOM and not on screen yet: from here it is flown to.
@@ -1563,7 +1575,7 @@ export function NodeCanvas() {
                 >
                     {/* Connections Layer */}
                     <CableLayer onMouseMove={raiseNearest}>
-                        {renderCables()}
+                        <Fragment key={plugged}>{renderCables()}</Fragment>
                         {renderTempConnection()}
                         {renderBundleInHand()}
                         {renderReach()}
@@ -1579,7 +1591,7 @@ export function NodeCanvas() {
                         {AddonAsks && <AddonAsks />}
                         <MoveTag />
                     </div>
-                    {far && <FarCards nodes={nodes} boxes={cardBoxes} />}
+                    {tiled && <FarCards nodes={nodes} boxes={cardBoxes} />}
 
                     {/* Collaboration presence overlay (U23): remote peer cursors +
                         selection rings. Renders nothing when not in a session. */}

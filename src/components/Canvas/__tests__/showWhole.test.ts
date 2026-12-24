@@ -95,3 +95,46 @@ it('flies to one card, until it is as large as it is and in the middle', () => {
     const { x, y } = useCanvasStore.getState().canvasToScreen({ x: 6000, y: 9000 });
     expect(x > 100 && x < 600 && y > 50 && y < 500).toBe(true);
 });
+
+it('knows the cards it comes to from the beginning to the end of the way out of the tiles, and only then', () => {
+    cards([100, 100], [6000, 9000]);
+    const flight = () => useCanvasStore.getState().flight;
+    showAll();
+    vi.advanceTimersByTime(4000);
+    expect(flight()).toBeNull();
+    const far = view().zoom;
+    flyTo('n1');
+    expect(flight()).toMatchObject({ near: 1, far });
+    expect([...flight()!.ids]).toEqual(['n1']);
+    vi.advanceTimersByTime(200);
+    expect([...flight()!.ids]).toEqual(['n1']);
+    vi.advanceTimersByTime(4000);
+    expect(flight()).toBeNull();
+    // Back again it is the one that is left.
+    showAll();
+    expect([...flight()!.ids]).toEqual(['n1']);
+    vi.advanceTimersByTime(4000);
+    expect(flight()).toBeNull();
+});
+
+it('is no flight any more once a hand has the canvas, also before it was seen to begin', () => {
+    cards([100, 100], [6000, 9000]);
+    showAll();
+    useCanvasStore.getState().panBy({ x: 40, y: 0 });
+    vi.advanceTimersByTime(4000);
+    expect(useCanvasStore.getState().flight).toBeNull();
+    expect(view()).toEqual({ pan: { x: 40, y: 56 }, zoom: 1 });
+    showAll();
+    vi.advanceTimersByTime(200);
+    useCanvasStore.getState().panBy({ x: 40, y: 0 });
+    const { pan } = view();
+    vi.advanceTimersByTime(4000);
+    expect(useCanvasStore.getState().flight).toBeNull();
+    expect(view().pan).toEqual(pan);
+});
+
+it('is no flight where the cards stay cards', () => {
+    cards([100, 100], [2000, 100]);
+    showWhole();
+    expect(useCanvasStore.getState().flight).toBeNull();
+});

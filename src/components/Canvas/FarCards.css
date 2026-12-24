@@ -1,22 +1,21 @@
 /* Cards seen from far away. `--away` is how much smaller they are, so `--px` is a pixel of the screen. */
 
-.node-canvas-content[data-tiles] .nodes-layer > [data-canvas-node-root]:not([data-as-drawn]),
-.node-canvas-content[data-tiles] .nodes-layer > [data-canvas-node-root]:not([data-as-drawn]) > .oj-node {
+[data-afar='tile']:not([data-as-drawn]), [data-afar='tile']:not([data-as-drawn]) > .oj-node {
     opacity: 0;
     transition: none;
 }
 /* Nothing in them is painted or goes anywhere by itself: WebKit puts the window together again for every meter that
    does, seen or not. What is being typed into stays: it would lose the keys. */
-.node-canvas-content[data-tiles] .nodes-layer > [data-canvas-node-root]:not([data-as-drawn]) > .oj-node:not(:focus-within) * {
+[data-afar='tile']:not([data-as-drawn]) > .oj-node:not(:focus-within) * {
     visibility: hidden;
     transition: none;
     animation: none;
 }
 /* While the controls are walked by Tab, each card has its socket. Not always: a card with anything visible in it is a
    picture of its own to put together, and a large song then has a third fewer of them a second. */
-:root[data-walking] .node-canvas-content[data-tiles] .nodes-layer > [data-canvas-node-root]:not([data-as-drawn]) > .oj-node .oj-port[tabindex="0"] { visibility: visible; }
+:root[data-walking] [data-afar='tile']:not([data-as-drawn]) > .oj-node .oj-port[tabindex="0"] { visibility: visible; }
 /* All of a card is one thing to press, and nothing on it. */
-.node-canvas-content[data-tiles] .oj-node::after {
+[data-afar='tile'] .oj-node::after {
     content: '';
     position: absolute;
     inset: 0;
@@ -36,13 +35,14 @@
     background: color-mix(in oklab, var(--track-tint, var(--bg-node)) 42%, var(--bg-node));
     box-shadow: 0 0 0 var(--px) color-mix(in oklab, var(--track-tint, var(--border-strong)) 80%, var(--border-strong));
 }
+/* It goes as its card comes. The other way it is there at once: in flight, where the card is still drawn, not so. */
+.far-card[data-open] { opacity: 0; }
+.far-card[data-open], .node-canvas-content[data-flying] .far-card { transition: opacity var(--motion-fast); }
 .far-card.is-chosen { box-shadow: 0 0 0 calc(var(--px) * 1.5) var(--accent-primary); }
 .far-card .kind-toy { width: 74%; height: 74%; }
 
 .far-card__name {
     position: absolute;
-    bottom: 100%;
-    left: 0;
     overflow: hidden;
     max-width: 135px;
     color: var(--text-primary);
@@ -52,8 +52,13 @@
     text-overflow: ellipsis;
     white-space: nowrap;
     transform: scale(var(--away));
-    transform-origin: 0 100%;
+    transition: opacity var(--motion-fast);
 }
+.far-card__name[data-at='above'] { bottom: 100%; left: 0; transform-origin: 0 100%; }
+.far-card__name[data-at='below'] { top: 100%; left: 0; transform-origin: 0 0; }
+.far-card__name:is([data-at='right'], [data-at='left']) { top: 50%; transform: translateY(-50%) scale(var(--away)); }
+.far-card__name[data-at='right'] { left: calc(100% + var(--px) * 4); transform-origin: 0 50%; }
+.far-card__name[data-at='left'] { right: calc(100% + var(--px) * 4); transform-origin: 100% 50%; }
 /* The one pointed at says all of its name, over whatever is there. */
 .is-pointed .far-card__name {
     max-width: none;

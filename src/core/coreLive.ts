@@ -468,6 +468,9 @@ export function printBlobRef(ref: BlobRef): string {
     return ref.name ? `blob:${ref.hash}:${ref.name}` : `blob:${ref.hash}`;
 }
 
+/** What a sound is called on the screen: never by its address. */
+export const soundCalled = ({ hash, name }: BlobRef): string => name || `Sound ${hash.slice(0, 4)}`;
+
 /** A file name as a blob's name may hold it: letters, digits, `.`, `_` and `-`. */
 export function blobName(fileName: string): string {
     const cleaned = fileName

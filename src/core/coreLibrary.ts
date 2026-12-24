@@ -22,7 +22,7 @@ import { nodeName } from '../engine/registry';
 import { useGraphStore } from '../store/graphStore';
 import { TRASH, useLibraryStore, type LibraryItem } from '../store/libraryStore';
 import type { CoreSession } from './CoreSession';
-import { BLOB_MAX, blobName, parseBlobRef, sha256Hex, type StoredBlob } from './coreLive';
+import { BLOB_MAX, blobName, parseBlobRef, sha256Hex, soundCalled, type StoredBlob } from './coreLive';
 import { asWav, in24Bits, SOUND_FILE } from './coreSamples';
 import { keptName } from './keptName';
 import { songOf } from './playerSongs';
@@ -48,7 +48,7 @@ export interface CoreLibraryRow {
 }
 
 /** A name for a sound nothing names. */
-const unnamed = (hash: string) => `Sound ${hash.slice(0, 4)}`;
+const unnamed = (hash: string) => soundCalled({ hash, name: '' });
 
 /**
  * Bring the library's items up to what the engine listed: an item for each

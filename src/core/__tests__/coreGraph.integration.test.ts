@@ -179,7 +179,16 @@ describe.skipIf(SKIP)('the graph store on a served patch', () => {
     it('undoes with the engine\'s own undo lines, last edit first', async () => {
         const history = useHistoryStore.getState();
         const moved = layout().nodes.get('lp')!.sets.get('x');
-        history.undo(); // the move
+        // Held still, the engine has surely not answered: the card is back all the same.
+        engine!.kill('SIGSTOP');
+        try {
+            history.undo(); // the move
+            for (let turn = 0; turn < 20 && store().nodes.get('lp')!.position.x === 200; turn++) await Promise.resolve();
+            expect(store().nodes.get('lp')!.position.x).not.toBe(200);
+            expect(layout().nodes.get('lp')!.sets.get('x')).toBe('200');
+        } finally {
+            engine!.kill('SIGCONT');
+        }
         await settle();
         expect(moved).toBe('200');
         expect(layout().nodes.get('lp')!.sets.get('x')).not.toBe('200');

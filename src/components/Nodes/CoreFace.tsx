@@ -27,7 +27,7 @@ import { Button, IconButton, Input, Hint, NodeFold, useNodeRest, type HintEntry 
 import type { GraphNode, NodeData } from '../../engine/types';
 import type { PluginManifest } from '../../engine/manifest';
 import { CORE_DRIVEN_KEY, isBytesInput, isColourInput, isNumberInput, isTextInput } from '../../core/projection';
-import { parseBlobRef } from '../../core/coreLive';
+import { parseBlobRef, soundCalled } from '../../core/coreLive';
 import { useCoreLive } from '../../core/coreLiveStore';
 import { loadBlob, SOUND_ACCEPT, soundLetGo, WAV_KINDS, type SampleLoad } from '../../core/coreSamples';
 import { colourOfHex, cssOfColour, hexOfColour } from '../../core/colourLight';
@@ -177,7 +177,7 @@ export function BlobRow({ node, kind, port, value, accept = acceptFor(kind), nam
         : busy
             ? `${load.stage}…`
             : ref
-                ? `${ref.name || `${ref.hash.slice(0, 8)}…`}${missing ? ' (missing)' : ''}`
+                ? `${soundCalled(ref)}${missing ? ' (missing)' : ''}`
                 : 'empty';
     return <div
         className={`core-face__row core-face__blob${over ? ' is-drop-target' : ''}`}
@@ -195,7 +195,7 @@ export function BlobRow({ node, kind, port, value, accept = acceptFor(kind), nam
     >
         {socket}
         <span className="core-face__name">{name}</span>
-        <Hint hint={load?.stage === 'refused' ? load.reason : value || 'Drop a file here or choose one'}><span className={`core-face__file${missing ? ' core-face__file--missing' : ''}`}>{shown}</span></Hint>
+        <Hint hint={load?.stage === 'refused' ? load.reason : ref ? soundCalled(ref) : 'Drop a file here or choose one'}><span className={`core-face__file${missing ? ' core-face__file--missing' : ''}`}>{shown}</span></Hint>
         <Button variant="secondary" className="core-face__load" aria-label={`${node.id} ${port.name}: ${missing ? 'supply' : ref ? 'replace' : 'load'}`} onClick={() => fileRef.current?.click()}>
             {missing ? 'Supply…' : ref ? 'Replace…' : 'Load…'}
         </Button>

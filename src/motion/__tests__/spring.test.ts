@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { everyFrame, Pose, rubberBand, Spring, stepSpring } from '../spring';
+import { everyFrame, oncePainted, Pose, rubberBand, Spring, stepSpring } from '../spring';
 
 const run = (offset: number, velocity: number, damping: number, step: number) => {
     let low = offset;
@@ -146,5 +146,23 @@ describe('Pose', () => {
         pose.jump([40]);
         expect(drawn.at(-1)).toEqual([40]);
         expect(run(1)).toBe(0);
+    });
+});
+
+describe('oncePainted', () => {
+    it('begins in the frame after the one in which the page was drawn, unless it is called off', () => {
+        const run = frames();
+        const begin = vi.fn();
+        oncePainted(begin);
+        run(1);
+        expect(begin).not.toHaveBeenCalled();
+        run(1);
+        expect(begin).toHaveBeenCalledOnce();
+        const never = vi.fn();
+        const off = oncePainted(never);
+        run(1);
+        off();
+        run(3);
+        expect(never).not.toHaveBeenCalled();
     });
 });

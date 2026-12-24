@@ -220,7 +220,14 @@ test('an effect is laid on a cable, and shaken out of it, as the hand shows it',
     await expect(page.locator('[data-canvas-node-root="verb"] .oj-node')).toBeVisible();
     // Beside the hand's card, and with a cable to be laid on in sight.
     expect(await page.evaluate(([x, y]) => (window as unknown as Core).__ojCore.session.edit([`layout node verb place x=${x} y=${y}`]).then(({ ok }) => ok), [600, 330])).toBe(true);
-    await expect.poll(async () => (await page.locator('[data-canvas-node-root="verb"] .oj-node').boundingBox())!.y).toBeGreaterThan(synth.y + 100);
+    // It glides there, and is pointed at once it lies still.
+    let was = synth;
+    await expect.poll(async () => {
+        const now = (await page.locator('[data-canvas-node-root="verb"] .oj-node').boundingBox())!;
+        const still = now.x === was.x && now.y === was.y;
+        was = now;
+        return still && now.y > synth.y + 100;
+    }, { intervals: [100] }).toBe(true);
     await doAsShown(page, await middle(page, '[data-canvas-node-root="verb"] .oj-node__header'), 'shownLay');
     await expect.poll(cables).toEqual(['synth.audio -> verb.audio', 'verb.audio -> out.audio']);
     await expect(page.locator('.is-parted')).toHaveCount(0);

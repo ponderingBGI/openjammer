@@ -651,10 +651,20 @@ in steps (`farness.ts`), and the cables get wider with them. No card changes its
 moves. What could not be read any more, the names of the dials, goes.
 
 **From further away it is a tile** (`FarCards.tsx`, below a zoom of 0.22): the picture of what it is, in the
-colour of its lane, and its name wherever that lies on nothing else, those with a lane first
-(`farNames.ts`). The one pointed at always says its name, and its picture moves. Any part of it is its
+colour of its lane, and its name: above it, or else below or beside it, wherever that lies on nothing else
+and under no cable. Those with a lane come first, then those that make a sound (`farNames.ts`). The one pointed at always says its name, and its picture moves. Any part of it is its
 handle, and pressed the canvas flies to it. The card itself is still there, only not seen, so a cable
 finds it. A device drawn by hand, a picture and a video are seen as they are.
+
+**The cards turn one after the other** (`turnCards.ts`), a few with each frame and those nearest to the hand
+first: louder names, tiles, and back. All at once would be a picture that stands still while a hand zooms. How a card is seen
+stands on it (`data-afar`), so a rule for it says `[data-afar='2']` and nothing of the canvas.
+
+**The way from the tiles to a card is one movement** (`flight` in `canvasStore.ts`, `glideTo` in
+`showWhole.ts`). The cards that will be in sight at its near end are drawn before it begins, behind their
+tiles, and it begins once they are on the screen (`oncePainted`); half way the tiles let them be seen. All
+others stay tiles until it ends, and turn where nobody sees it. So nothing that costs time to draw happens
+while it moves, and the way back is the same the other way round.
 
 **A cable can be taken anywhere.** Pressed and pulled a few pixels, it comes out of its input as if it
 had been taken there; a click only chooses it (then `Delete`). Cables that add up in one input lie
@@ -693,6 +703,13 @@ the wheel, a pinch, fingers, the keys and words.
 **Lost.** `Alt+0` glides to where every card is seen, from wherever the canvas was left (`showAll`), and
 pressed again there, back to that place. A
 control reached with `Tab` off the screen or under the dock is panned to, card and all (`showFocused`).
+
+**Tidied up.** "Tidy up" gives every card a new place (`placeAll`, `src/utils/blocks.ts`): what a card hears stands
+before it, one row under the other, and the rows go on in another column where all of it is then seen larger in this
+window. The canvas flies to it. **A card that gets another place, by anything but a hand, glides there**
+(`stepAside.ts`): tidied, a step back or forward, the assistant, another page. Twelve or more that go at once let go of
+their cables and their names until they are there, and where all were in sight before, all are in sight after.
+A step back draws its cards where they belong before the engine has answered (`placesIn` in `coreGraph.ts`).
 
 **Panic.** `Ctrl+.` anywhere, or "panic" in the field, stops the song, holds the loops and lets go of
 every key a keyboard says is down (`src/core/stopAllSound.ts`): the cable of a controller that falls

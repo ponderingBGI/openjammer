@@ -350,7 +350,7 @@ describe('where new nodes go', () => {
         // What is folded away comes out with a cable of its own: a fourth dial in the row.
         expect(gap(`${lfos}\nwire lfo.value -> font.bend\nwire lfo2.value -> font.range\nwire lfo3.value -> font.transpose`) - gap(lfos)).toBeGreaterThanOrEqual(78);
         // A keyboard with three places to go to shows three sockets, one under the other.
-        const keys = planEdit(model(['node keys keys.in', 'node a audio.poly', 'node b audio.poly', 'node lone audio.sine']), new Set(), 'wire keys.notes -> a.notes\nwire keys.bend -> b.bend\ntidy', { placeOf: () => ({ x: 0, y: 0 }), sizeOf: () => ({ width: 300, height: 169 }) });
+        const keys = planEdit(model(['node keys keys.in', 'node a audio.poly', 'node b audio.poly', 'node lone audio.sine']), new Set(), 'wire keys.notes -> a.notes\nwire keys.bend -> b.bend\ntidy', { placeOf: () => ({ x: 0, y: 0 }), sizeOf: () => ({ width: 300, height: 169 }), lifeSize: { width: 1500, height: 2000 } });
         if ('refused' in keys) throw new Error(keys.refused);
         expect(placeOf(keys, 'lone').y).toBeGreaterThanOrEqual(169 + 32 + 64);
     });
