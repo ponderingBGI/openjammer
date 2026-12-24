@@ -168,6 +168,10 @@ let coming: Promise<void> | null = null;
 /** Resolves once the songs that go into the timeline now are there; null while there are none. */
 export const songsComing = (): Promise<void> | null => coming;
 
+let goesAlong: (node: string, hash: string) => boolean = () => false;
+/** Whether a song has a place in the timeline, or is to have one as soon as what was played to it is kept: Play has it there. */
+export const isSongAlong = (node: string, hash: string): boolean => goesAlong(node, hash);
+
 export function attachSongsAlong(session: CoreSession, hub: CoreValueHub): () => void {
     let alive = true;
     /** For each Player that plays: what ends it. */
@@ -331,8 +335,14 @@ export function attachSongsAlong(session: CoreSession, hub: CoreValueHub): () =>
         useInk.subscribe(({ phrases }, before) => { if (phrases !== before.phrases && phrases.some(({ kept }) => kept)) settle(); }),
     ];
     look();
+    goesAlong = (node, hash) => {
+        const { tracks = [], sources = {} } = useArrangementStore.getState().arrangement ?? {};
+        const lies = tracks.some(({ clips }) => clips.some(({ sourceId }) => { const source = sources[sourceId]; return source?.kind === 'audio' && source.assetId === hash; }));
+        return lies || played.some((one) => one.node === node && useInk.getState().phrases.some((phrase) => phrase.along && !phrase.wiped && playedTo(one, phrase.startedAt, phraseEnd(phrase, performance.now()))));
+    };
     return () => {
         alive = false;
+        goesAlong = () => false;
         for (const off of [...offs, ...watched.values()]) off();
         for (const node of [...playing.keys()]) ends(node);
     };
