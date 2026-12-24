@@ -11,14 +11,15 @@
  */
 
 import { sha256Hex } from '../coreLive';
+import type { SoundFilesModule } from './soundFiles';
 import type { BlobAnswer } from './webBlobs';
 import { makeWorker, type WorkerMaker } from './webDecode';
 import type { SongNews } from './webEngine';
 
-/** What the worker is asked: the engine only with the first song. */
+/** What the worker is asked: what reads files (`soundFiles.ts`) only with the first song. */
 export interface WaveJob {
     type: 'wave';
-    engine?: ArrayBuffer;
+    files?: ArrayBuffer;
     hash: string;
     bytes: Uint8Array;
     /** Whether its parts are wanted, or only what is found in it. */
@@ -37,7 +38,7 @@ export interface WaveSaid {
 const KEPT = 64;
 
 export class SongReader {
-    private readonly engine: ArrayBuffer;
+    private readonly files: SoundFilesModule;
     private readonly bytes: (hash: string) => Promise<Uint8Array | null>;
     private readonly give: (hash: string, news: SongNews) => void;
     private readonly told: (line: string) => void;
@@ -57,12 +58,13 @@ export class SongReader {
     private readonly looks = new Map<string, (() => void)[]>();
 
     /**
+     * @param files brings what reads files
      * @param bytes a file the project keeps, or null
      * @param give a song's news for the engine that sounds
      * @param told a line for every client
      */
-    constructor(engine: ArrayBuffer, bytes: (hash: string) => Promise<Uint8Array | null>, give: (hash: string, news: SongNews) => void, told: (line: string) => void, make: WorkerMaker = makeWorker) {
-        this.engine = engine;
+    constructor(files: SoundFilesModule, bytes: (hash: string) => Promise<Uint8Array | null>, give: (hash: string, news: SongNews) => void, told: (line: string) => void, make: WorkerMaker = makeWorker) {
+        this.files = files;
         this.bytes = bytes;
         this.give = give;
         this.told = told;
@@ -130,16 +132,16 @@ export class SongReader {
         if (this.busy || !job) return;
         this.busy = true;
         const turn = ++this.turn;
-        const bytes = job.bytes ?? await this.bytes(job.hash);
+        const [bytes, files] = await Promise.all([job.bytes ?? this.bytes(job.hash), this.files()]);
         // Another came before it meanwhile.
         if (turn !== this.turn) return;
         // Asked for again once they came.
         if (!bytes) return this.done({ lost: true });
         try {
-            const first = this.worker ? undefined : this.engine.slice(0);
+            const first = this.worker ? undefined : files.slice(0);
             this.worker ??= this.start();
             const copy = bytes.slice();
-            this.worker.postMessage({ type: 'wave', engine: first, hash: job.hash, play: job.play, bytes: copy } satisfies WaveJob, first ? [copy.buffer, first] : [copy.buffer]);
+            this.worker.postMessage({ type: 'wave', files: first, hash: job.hash, play: job.play, bytes: copy } satisfies WaveJob, first ? [copy.buffer, first] : [copy.buffer]);
         } catch (error) {
             this.stopped(`this browser could not start the worker that reads songs: ${error instanceof Error ? error.message : String(error)}`);
         }

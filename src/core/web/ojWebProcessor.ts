@@ -20,7 +20,7 @@
  *   { type: 'give', hash, bytes }    a blob's bytes the patch names, from the project's files
  *   { type: 'answered', ask, answer }    the answer to an `aside` request
  *   { type: 'kept', node, hash, seconds, past?, held? }    the project keeps the sound `node` made, or the one of its sounds that was asked for
- *   { type: 'decoded', hash, sound | why }    a sound the song plays, decoded off this thread
+ *   { type: 'decoded', hash, sound | why, absent? }    a sound the song plays, decoded off this thread
  *   { type: 'song', hash, news }    what was read of a song a player plays (`webWaves.ts`): a part a block goes to the engine
  *   { type: 'waved', line }    a line for every client: a song was looked at
  *   { type: 'input', now, devices }    the page's sound input that is open, and those there are (`webInputs.ts`)
@@ -91,7 +91,7 @@ type Message =
     | { type: 'answered'; ask: number; answer: BlobAnswer }
     | { type: 'song'; hash: string; news: SongNews }
     | { type: 'waved'; line: string }
-    | { type: 'decoded'; hash: string; sound?: DecodedSound; why?: string };
+    | { type: 'decoded'; hash: string; sound?: DecodedSound; why?: string; absent?: boolean };
 
 /** What a stopped engine gives: made once, since `process` makes nothing. */
 const NOTHING = new Float32Array(0);
@@ -167,7 +167,7 @@ class OjWebProcessor extends scope.AudioWorkletProcessor {
         else if (data.type === 'decoded') {
             const given = data.sound && this.pictures ? this.pictures.giveSound(data.hash, data.sound) : `why ${data.why ?? 'it could not be decoded'}`;
             // Refused (no room for it): said, and not decoded again at every edit.
-            if (given !== 'ok') this.engine?.unplayable(data.hash, given.replace(/^why |\nrefused$/g, ''));
+            if (given !== 'ok') this.engine?.unplayable(data.hash, given.replace(/^why |\nrefused$/g, ''), data.absent);
         } else if (data.type === 'song') this.song(data.hash, data.news);
         else if (data.type === 'waved') this.hub?.said([data.line]);
         else if (data.type === 'pictures') {

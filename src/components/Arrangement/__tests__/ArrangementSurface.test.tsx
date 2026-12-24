@@ -397,7 +397,7 @@ describe('ArrangementSurface', () => {
         const arrangement = buildPaperSketch();
         arrangement.locations = [...(arrangement.locations ?? []).filter((location) => location.kind !== 'loop'), { id: 'loop-test', name: 'Loop', kind: 'loop', startTick: 3840, endTick: 7680 }];
         useArrangementStore.getState().setArrangement(arrangement);
-        const { container } = render(<RulerStack fieldWidth={1000} contentWidth={2000} scrollLeft={96} pxPerTick={0.1} ticksPerBar={3840} beatsPerBar={4} gridUnit="bar" snapOn sections={[]} songEnd={20_000} loop={arrangement.locations.at(-1)} onZoom={() => undefined} />);
+        const { container } = render(<RulerStack fieldWidth={1000} contentWidth={2000} scrollLeft={96} pxPerTick={0.1} timebase={timebase(arrangement)} gridUnit="bar" snapOn sections={[]} songEnd={20_000} loop={arrangement.locations.at(-1)} onZoom={() => undefined} />);
         const brace = container.querySelector<HTMLElement>('.arrangement-loop-brace')!;
         expect(brace.style.left).toBe('384px');
         expect(brace.style.width).toBe('384px');

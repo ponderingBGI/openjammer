@@ -1,6 +1,6 @@
 /** What hands and words do to the tempo along a song. The song keeps it as `tempos` (`types.ts`). */
 
-import { arrangementLengthTicks, timebase } from './time';
+import { arrangementLengthTicks, barOf, barToTick, timebase } from './time';
 import { tempoAt } from './tempoMap';
 import type { Arrangement, SongTempo } from './types';
 import type { Verb } from './verbs';
@@ -21,11 +21,10 @@ export const tempoFrom = (song: Arrangement, tick: number, bpm: number): Verb =>
     ({ kind: 'setTempos', tempos: [...before(song, tick), { tick, bpm }, ...changes(song).filter((point) => point.tick > tick)] });
 
 /** The song that slows down over its last bars. Once more is the same song. */
-export function slowedAtEnd(song: Arrangement): Verb | null {
-    const { ticksPerBar } = timebase(song);
-    const end = Math.ceil(arrangementLengthTicks(song) / ticksPerBar) * ticksPerBar;
-    if (!end) return null;
-    const from = Math.max(0, end - ENDS.bars * ticksPerBar);
+export function slowedAtEnd(song: Arrangement): Verb {
+    const tb = timebase(song);
+    const end = arrangementLengthTicks(song);
+    const from = barToTick(tb, barOf(tb, end) - ENDS.bars);
     const bpm = tempoAt(song, from);
     return { kind: 'setTempos', tempos: [...before(song, from), { tick: from, bpm, glide: true }, { tick: end, bpm: Math.round(bpm * ENDS.share) }] };
 }

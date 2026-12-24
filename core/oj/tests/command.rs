@@ -4668,7 +4668,6 @@ fn two_clients_that_send_the_same_bytes_at_once_do_not_spoil_each_other() {
 
 #[test]
 fn blobs_lists_the_project_library_and_keep_adds_to_it_without_naming() {
-    use std::io::{BufRead, Write};
     let scratch = Scratch::new("blob-library");
     let kick = wav_file(1, 48_000, false, &[0.5; 100]);
     let snare = wav_file(1, 48_000, false, &[0.25; 100]);
@@ -4717,26 +4716,7 @@ fn blobs_lists_the_project_library_and_keep_adds_to_it_without_naming() {
     // `keep` takes bytes no input names, from the client that said it.
     let hat = wav_file(1, 48_000, false, &[0.125; 100]);
     let hat_hex = oj::hash::hex(&oj::hash::of(&hat));
-    let (read, mut write) = oj::serve::connect(Path::new(&patch)).unwrap();
-    let mut read = std::io::BufReader::new(read);
-    let mut ask = |line: &str| {
-        write.write_all(format!("{line}\n").as_bytes()).unwrap();
-        write.flush().unwrap();
-        let mut said = Vec::new();
-        loop {
-            let mut answer = String::new();
-            let read_bytes = read.read_line(&mut answer).unwrap();
-            assert!(
-                read_bytes > 0,
-                "the server closed the connection before ok or refused"
-            );
-            let answer = answer.trim_end().to_string();
-            if answer == "ok" || answer == "refused" {
-                return (answer == "ok", said);
-            }
-            said.push(answer);
-        }
-    };
+    let mut ask = asking(&patch);
     let piece = format!(
         "blob {hat_hex} {} 0 {}",
         hat.len(),
@@ -4778,18 +4758,13 @@ fn blobs_lists_the_project_library_and_keep_adds_to_it_without_naming() {
         .contains(&format!("stored {hat_hex} {} here", hat.len())));
 }
 
-#[test]
-fn an_edit_between_the_pieces_of_a_kept_blob_lets_none_of_them_go() {
+/// A client of the engine that serves `patch`: a request, and whether it was
+/// taken with the lines said before that.
+fn asking(patch: &str) -> impl FnMut(&str) -> (bool, Vec<String>) {
     use std::io::{BufRead, Write};
-    let scratch = Scratch::new("blob-keep-edit");
-    let patch = scratch.write("song.oj", SAMPLER);
-    let _serving = Serving::start_with(&[("OJ_BLOBS", "")], &patch, &[]);
-    until("it answers", || oj(&["tell", &patch, "check"]).ok);
-    let hat = wav_file(1, 48_000, false, &[0.125; 100]);
-    let hex = oj::hash::hex(&oj::hash::of(&hat));
-    let (read, mut write) = oj::serve::connect(Path::new(&patch)).unwrap();
+    let (read, mut write) = oj::serve::connect(Path::new(patch)).unwrap();
     let mut read = std::io::BufReader::new(read);
-    let mut ask = |line: &str| {
+    move |line| {
         write.write_all(format!("{line}\n").as_bytes()).unwrap();
         write.flush().unwrap();
         let mut said = Vec::new();
@@ -4806,7 +4781,105 @@ fn an_edit_between_the_pieces_of_a_kept_blob_lets_none_of_them_go() {
             }
             said.push(answer);
         }
+    }
+}
+
+/// The `blob` lines that give `bytes` under the hash `hex`.
+fn blob_lines(hex: &str, bytes: &[u8]) -> Vec<String> {
+    let pieces = bytes.chunks(oj::blobs::PIECE).enumerate();
+    let line = |(i, piece): (usize, &[u8])| {
+        let (size, text) = (bytes.len(), oj_core::base64::encode(piece));
+        format!("blob {hex} {size} {} {text}", i * oj::blobs::PIECE)
     };
+    pieces.map(line).collect()
+}
+
+#[test]
+fn a_large_blob_is_kept_beside_the_engine_and_answered_once_it_is() {
+    use std::io::{BufRead, Write};
+    let scratch = Scratch::new("blob-keep-large");
+    let patch = scratch.write("song.oj", SAMPLER);
+    let _serving = Serving::start_with(&[("OJ_BLOBS", "")], &patch, &[]);
+    until("it answers", || oj(&["tell", &patch, "check"]).ok);
+    let song = |level: f32| wav_file(1, 48_000, false, &vec![level; 1 << 20]);
+    let hex = |bytes: &[u8]| oj::hash::hex(&oj::hash::of(bytes));
+    let file = |hex: &str| std::fs::read(format!("{patch}.blobs/{hex}")).ok();
+    let mut ask = asking(&patch);
+    // For the library: it lies there once the last piece is answered.
+    let one = song(0.125);
+    let name = hex(&one);
+    assert!(ask(&format!("keep {name} {}", one.len())).0);
+    let lines = blob_lines(&name, &one);
+    assert!(lines.len() > 1 && one.len() > 1 << 20);
+    let answers: Vec<_> = lines.iter().map(|line| ask(line)).collect();
+    assert!(answers.iter().all(|(ok, _)| *ok), "{answers:?}");
+    assert_eq!(answers.last().unwrap().1, [format!("kept {name}")]);
+    assert_eq!(file(&name).as_ref(), Some(&one));
+    // It is there: nothing is sent again, unless the file was spoiled.
+    let again = format!("keep {name} {}", one.len());
+    assert_eq!(ask(&again), (true, vec![format!("kept {name}")]));
+    std::fs::write(format!("{patch}.blobs/{name}"), vec![0; one.len()]).unwrap();
+    assert_eq!(ask(&again), (true, vec![format!("keeping {name}")]));
+    for line in &lines {
+        assert!(ask(line).0);
+    }
+    assert_eq!(file(&name).as_ref(), Some(&one));
+    // Bytes that are not the ones named are let go, and said so.
+    let two = song(0.25);
+    let name = hex(&two);
+    assert!(ask(&format!("keep {name} {}", one.len())).0);
+    let last = blob_lines(&name, &one).iter().map(|line| ask(line)).last();
+    let (ok, said) = last.unwrap();
+    assert!(
+        !ok && said[0].contains("not the ones its hash names"),
+        "{said:?}"
+    );
+    assert_eq!(file(&name), None);
+    // Bytes the patch names are given to the input that lacked them.
+    assert!(ask(&format!("set s.sample blob:{name}:two.wav")).0);
+    assert!(ask("missing").1.iter().any(|l| l.contains(&name)));
+    for line in blob_lines(&name, &two) {
+        assert!(ask(&line).0);
+    }
+    assert!(!ask("missing").1.iter().any(|l| l.contains(&name)));
+    // Bytes that came whole are kept, also when who sent them has left, and
+    // when the service stops right after.
+    for (level, end) in [(0.5, ""), (0.75, "stop\n")] {
+        let one = song(level);
+        let name = hex(&one);
+        let mut lines = blob_lines(&name, &one);
+        let last = lines.pop().unwrap();
+        lines.insert(0, format!("keep {name} {}", one.len()));
+        let (read, mut write) = oj::serve::connect(Path::new(&patch)).unwrap();
+        write
+            .write_all((lines.join("\n") + "\n").as_bytes())
+            .unwrap();
+        let mut read = std::io::BufReader::new(read);
+        let taken = (&mut read).lines().filter(|l| l.as_ref().unwrap() == "ok");
+        assert_eq!(taken.take(lines.len()).count(), lines.len());
+        write
+            .write_all(format!("{last}\n{end}").as_bytes())
+            .unwrap();
+        if !end.is_empty() {
+            let said: Vec<_> = read.lines().map_while(Result::ok).collect();
+            assert!(said.contains(&format!("kept {name}")), "{said:?}");
+            assert_eq!(file(&name).as_ref(), Some(&one));
+            continue;
+        }
+        drop((read, write));
+        until("it is kept", || file(&name).as_ref() == Some(&one));
+    }
+}
+
+#[test]
+fn an_edit_between_the_pieces_of_a_kept_blob_lets_none_of_them_go() {
+    let scratch = Scratch::new("blob-keep-edit");
+    let patch = scratch.write("song.oj", SAMPLER);
+    let _serving = Serving::start_with(&[("OJ_BLOBS", "")], &patch, &[]);
+    until("it answers", || oj(&["tell", &patch, "check"]).ok);
+    let hat = wav_file(1, 48_000, false, &[0.125; 100]);
+    let hex = oj::hash::hex(&oj::hash::of(&hat));
+    let mut ask = asking(&patch);
     assert!(ask(&format!("keep {hex} {}", hat.len())).0);
     let half = hat.len() / 2;
     let (ok, said) = ask(&format!(

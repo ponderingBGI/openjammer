@@ -8,9 +8,10 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, OnceLock};
 use wasmtime::{Engine, Instance, Memory, Module, Store, TypedFunc};
 
-/// The module, built once for all the tests here.
-fn module() -> &'static [u8] {
-    static BUILT: OnceLock<Vec<u8>> = OnceLock::new();
+/// The two modules a page fetches, built once for all the tests here: its
+/// engine, and what reads sound files for it.
+fn modules() -> &'static [Vec<u8>; 2] {
+    static BUILT: OnceLock<[Vec<u8>; 2]> = OnceLock::new();
     BUILT.get_or_init(|| {
         let core = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
         // A target folder of its own, so this build never waits for the one
@@ -18,7 +19,7 @@ fn module() -> &'static [u8] {
         let target = core.join("target/web");
         let built = Command::new(env!("CARGO"))
             .current_dir(&core)
-            .args(["build", "--release", "-p", "oj-web"])
+            .args(["build", "--release", "-p", "oj-web", "-p", "oj-web-files"])
             .args(["--target", "wasm32-unknown-unknown", "--target-dir"])
             .arg(&target)
             .output()
@@ -28,8 +29,15 @@ fn module() -> &'static [u8] {
             "{}",
             String::from_utf8_lossy(&built.stderr)
         );
-        std::fs::read(target.join("wasm32-unknown-unknown/release/oj_web.wasm")).unwrap()
+        ["oj_web.wasm", "oj_web_files.wasm"].map(|file| {
+            std::fs::read(target.join("wasm32-unknown-unknown/release").join(file)).unwrap()
+        })
     })
+}
+
+/// The page's engine.
+fn module() -> &'static [u8] {
+    &modules()[0]
 }
 
 /// The engine every page here runs on, so that they can share what is compiled.
@@ -103,20 +111,18 @@ impl Page {
         self.send(&format!("blob {hex}"), bytes)
     }
 
-    /// Give it a song as a page does: another engine reads the file, and
+    /// Give it a song as a page does: another module reads the file, and
     /// this one takes it part by part.
     fn give_song(&mut self, hex: &str, bytes: &[u8]) {
-        let mut reader = Page::new();
-        let head = reader.send(&format!("wave {hex}"), bytes);
+        let mut reader = oj_web_files::Files::default();
+        let head = reader.say(&format!("wave {hex}"), bytes);
         let head = head.strip_suffix("\nok").expect(&head);
         assert_eq!(self.send(head, &[]), "ok");
         loop {
-            let said = reader.say("wave next");
-            let at = reader.call::<(), u32>("oj_bytes", ()) as usize;
-            let length = reader.call::<(), u32>("oj_bytes_len", ()) as usize;
-            let bytes = reader.memory.data(&reader.store)[at..at + length].to_vec();
+            let said = reader.say("wave next", &[]);
+            let bytes = reader.bytes();
             if said == "part\nok" {
-                assert_eq!(self.send(&format!("wave {hex} part"), &bytes), "ok");
+                assert_eq!(self.send(&format!("wave {hex} part"), bytes), "ok");
                 continue;
             }
             let found = |name: &str| {
@@ -125,7 +131,7 @@ impl Page {
                 values.next().expect(&said).to_string()
             };
             let end = format!("wave {hex} end {} {}", found("bpm="), found("first="));
-            assert_eq!(self.send(&end, &bytes), "ok");
+            assert_eq!(self.send(&end, bytes), "ok");
             return;
         }
     }
@@ -610,13 +616,20 @@ fn the_core_runs_as_one_module_with_no_imports() {
     let core = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
     let bytes = module();
     // Small enough to send to a page without a second thought: what is
-    // sent is gzipped, and what the page compiles is all of it. Half of it
-    // reads sound files: every format `oj-sound` knows.
-    assert!(bytes.len() < 3_000_000, "{} bytes", bytes.len());
-    let mut gzip = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::best());
-    std::io::Write::write_all(&mut gzip, bytes).unwrap();
-    let sent = gzip.finish().unwrap().len();
-    assert!(sent < 1_060_000, "{sent} bytes gzipped");
+    // sent is gzipped, and what the page compiles is all of it. It plays
+    // once the engine is here; what reads sound files comes after it.
+    let small = |bytes: &[u8], most: usize, most_sent: usize| {
+        assert!(bytes.len() < most, "{} bytes", bytes.len());
+        let mut gzip = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::best());
+        std::io::Write::write_all(&mut gzip, bytes).unwrap();
+        let sent = gzip.finish().unwrap().len();
+        assert!(sent < most_sent, "{sent} bytes gzipped");
+    };
+    small(bytes, 1_800_000, 640_000);
+    let files = &modules()[1];
+    small(files, 1_400_000, 490_000);
+    let files = Module::new(&ENGINE, files).unwrap();
+    assert_eq!(files.imports().count(), 0, "a page gives it nothing either");
 
     let engine = Engine::default();
     let module = Module::new(&engine, bytes).unwrap();

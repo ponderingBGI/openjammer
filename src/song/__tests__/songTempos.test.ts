@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { normalizeArrangement } from '../normalize';
-import { buildTempoMap, readTempos, tempoAt, tempoText, tidyTempos } from '../tempoMap';
+import { buildTempoMap, readMap, tempoAt, mapText, tidyTempos } from '../tempoMap';
 import type { Arrangement, SongTempo } from '../types';
 import { applyVerb } from '../verbs';
 
@@ -30,12 +30,12 @@ describe('the tempos of a song', () => {
 
     it('reads back what it writes for the engine, and leaves a map alone that says more', () => {
         const tempos = [at(0, 120), at(30, 120, true), at(32, 84.5)];
-        const text = tempoText({ tempos, ppq: BEAT });
+        const text = mapText(song(tempos));
         expect(text).toBe('tempo 0 120; tempo 30 120 ->; tempo 32 84.5');
-        expect(readTempos(text, BEAT)).toEqual(tempos);
-        expect(readTempos('', BEAT)).toEqual([]);
-        for (const more of ['tempo 0 120; meter 0 3/4', 'tempo 0 120 -> 90; tempo 4 100', 'tempo 0 120 frame=0', 'tempo 0 fast']) expect(readTempos(more, BEAT)).toBeNull();
-        expect(tempoText(song())).toBe('');
+        expect(readMap(text, BEAT)).toEqual({ tempos, meters: [] });
+        expect(readMap('', BEAT)).toEqual({ tempos: [], meters: [] });
+        for (const more of ['tempo 0 120 -> 90; tempo 4 100', 'tempo 0 120 frame=0', 'tempo 0 fast']) expect(readMap(more, BEAT)).toBeNull();
+        expect(mapText(song())).toBe('');
     });
 
     it('keeps no tempo that changes nothing', () => {

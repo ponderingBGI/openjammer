@@ -20,6 +20,7 @@ import { bootProject, type ProjectStart } from '../webBoot';
 import { BlobDesk } from '../webBlobs';
 import { WebHub, lackingOf, servePort, snapshotOf, type HubOptions, type WebSound } from '../webDoor';
 import { importOldSong, importReportFor } from '../webImportOld';
+import { SoundFiles } from '../soundFiles';
 import { BLOCK, WebEngine, kindsAnswer } from '../webEngine';
 import { engineKinds } from '../webDecode';
 import { logText, readLog, type Stamped } from '../webLog';
@@ -592,10 +593,10 @@ describe.skipIf(skip)('the sounds of a project in a page', () => {
         expect(booted.stamped.song?.length).toBeGreaterThan(5);
         // Its instrument is a recorded one, whose sounds ship with the page.
         expect(await giveShipped(engine)).toBeGreaterThan(0);
-        // The take is a sound the song plays: decoded off the audio thread, in an engine of its own, and given decoded.
+        // The take is a sound the song plays: decoded off the audio thread, and given decoded.
         expect(lackingOf(engine).lacking).toEqual([]);
         expect(lackingOf(engine).sounds).toEqual([hash]);
-        const decoded = new WebEngine((await staged!).engine.slice(0)).decode(hash, take);
+        const decoded = new SoundFiles(await (await staged!).files()).decode(hash, take);
         if ('why' in decoded) throw new Error(decoded.why);
         expect(engine.giveSound(hash, decoded.sound)).toBe('ok');
         expect(lackingOf(engine).sounds).toEqual([]);
@@ -622,20 +623,20 @@ describe.skipIf(skip)('the sounds of a project in a page', () => {
         expect(snapshotOf(engine).song).toMatch(/ track name="Keys"/);
     });
 
-    it('reads a WAV file whose chunk sizes are near 4 GB without stopping, in the engine that decodes', async () => {
+    it('reads a WAV file whose chunk sizes are near 4 GB without stopping', async () => {
         // A page's `usize` is 32 bits: a chunk size near 2^32 must neither wrap the data's end nor the reader's place.
         const wav = (chunks: number[]) => new Uint8Array([...'RIFF'].map((c) => c.charCodeAt(0)).concat([255, 255, 255, 255], [...'WAVE'].map((c) => c.charCodeAt(0)), chunks));
         const id = (name: string) => [...name].map((c) => c.charCodeAt(0));
         const u32 = (n: number) => [n & 255, (n >>> 8) & 255, (n >>> 16) & 255, (n >>> 24) & 255];
         const fmt = [...id('fmt '), ...u32(16), 1, 0, 1, 0, ...u32(48000), ...u32(96000), 2, 0, 16, 0];
-        const decoder = new WebEngine((await (staged ??= loadBundle('staged:/', 'wobble', files))).engine.slice(0));
+        const decoder = new SoundFiles(await (await (staged ??= loadBundle('staged:/', 'wobble', files))).files());
         const long = wav([...fmt, ...id('data'), ...u32(0xffffffff), 0, 64, 0, 192]);
         const read = decoder.decode(await sha256Hex(long), long);
         if ('why' in read) throw new Error(read.why);
         expect(Array.from(read.sound.samples)).toEqual([0.5, -0.5]);
         const junk = wav([...id('JUNK'), ...u32(0xfffffff8)]);
         expect(decoder.decode(await sha256Hex(junk), junk)).toHaveProperty('why');
-        // The engine still decodes after both.
+        // It still decodes after both.
         const take = tone();
         expect(decoder.decode(await sha256Hex(take), take)).toHaveProperty('sound');
     });

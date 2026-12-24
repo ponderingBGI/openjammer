@@ -520,6 +520,21 @@ describe('CoreSession', () => {
         expect(seen).toEqual([`kept ${hash}`, `kept ${hash} from ${'e'.repeat(64)}`, 'heard Launch "key" 176 74 127']);
     });
 
+    it('keeps a large file on a conversation of its own, so that nothing else waits until it is written', async () => {
+        const engine = new FakeEngine();
+        const session = new CoreSession({ url: 'ws://x', word: 'secret', socket: engine.open });
+        await session.connect();
+        const hash = 'd'.repeat(64);
+        const answer = engine.answer.bind(engine);
+        engine.answer = (line) => (line.startsWith(`keep ${hash} `) ? [`keeping ${hash}`, 'ok'] : answer(line));
+        const sent: number[] = [];
+        expect((await session.keepBlob(hash, new Uint8Array((1 << 20) + 1), (n) => sent.push(n))).ok).toBe(true);
+        expect(sent.at(-1)).toBe((1 << 20) + 1);
+        const [door, apart] = engine.doors;
+        expect(door!.heard.some((line) => /^(keep|blob) /.test(line))).toBe(false);
+        expect(apart!.heard.map((line) => line.split(' ')[0])).toEqual(['hello', 'keep', 'blob', 'blob', 'blob', 'bye']);
+    });
+
     it('sends the bytes of a keep when the kept said meanwhile is of another hash', async () => {
         const engine = new FakeEngine();
         const other = 'a'.repeat(64);

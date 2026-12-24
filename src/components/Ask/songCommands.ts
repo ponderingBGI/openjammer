@@ -13,8 +13,10 @@ import { keepShown, playSong, shownNotes, showsInk } from '../../song/playInk';
 import { recordNow } from '../../song/recordNow';
 import { tapTempo } from '../../song/tapTempo';
 import { slowedAtEnd, steady, tempoFrom } from '../../song/tempoChanges';
-import { barToTick, tickToBarBeat, timebase } from '../../song/time';
+import { meterFrom, oneBar, oneMeter } from '../../song/meterChanges';
+import { barToTick, meterAt, tickToBarBeat, timebase } from '../../song/time';
 import type { Arrangement } from '../../song/types';
+import type { Verb } from '../../song/verbs';
 import { tempoNow, useArrangementStore } from '../../store/arrangementStore';
 import { useCanvasStore } from '../../store/canvasStore';
 import type { Action } from '../../store/commandRegistry';
@@ -106,8 +108,7 @@ export function songCommands(): Action[] {
         }),
         command('transport.tempo', 'Tempo', () => tempo(), { aka: ['bpm', 'speed', 'slower', 'faster', 'slow down', 'speed up', 'play slower', 'play faster'] }),
         command('song.slow-end', 'Slow down at the end', () => {
-            const slowed = slowedAtEnd(song().arrangement!);
-            if (slowed) song().apply(slowed);
+            song().apply(slowedAtEnd(song().arrangement!));
         }, { aka: ['ritardando', 'rit', 'slow the end down', 'slow down to the end', 'slower at the end', 'slow ending'], enabled: () => song().arrangement?.tracks.some(({ clips }) => clips.length) ?? false }),
         command('song.steady', 'One tempo all through', () => song().apply(steady(song().arrangement!)), { aka: ['steady tempo', 'same tempo', 'no tempo changes', 'one tempo', 'keep the tempo'], enabled: () => song().arrangement?.tempos !== undefined }),
         command('transport.tap', 'Tap tempo', () => tapTempo(), { aka: ['tap the tempo'] }),
@@ -210,7 +211,9 @@ export const laneCommands = (): Action[] => trackCommands(playedOn(useInk.getSta
 function meter(beats: number, unit: number): Action {
     return command(`transport.meter.${beats}-${unit}`, `${beats}/${unit} time`, () => {
         if (!song().arrangement) beginSong();
-        song().apply({ kind: 'setTimeSignature', timeSignature: [beats, unit] });
+        const { arrangement, currentTick, apply } = song();
+        // Where the song changes its meter, it is the one at the playhead that is said.
+        apply(arrangement!.meters ? meterFrom(arrangement!, currentTick(), [beats, unit]) : oneMeter([beats, unit]));
     }, { aka: ['time signature', 'meter', 'metre', 'measure', ...(beats === 3 ? ['waltz'] : [])] });
 }
 
@@ -219,6 +222,8 @@ export function timeSaid(words: string): Action | undefined {
     const said = words.trim().toLowerCase();
     const [, beats, unit] = /^(?:(?:time signature|meter|metre) )?(\d{1,2})\/(2|4|8|16)(?: time)?$/.exec(said) ?? [];
     if (Number(beats) > 0 && Number(beats) <= 32) return { ...meter(Number(beats), Number(unit)), aka: [said] };
+    const changed = meterSaid(said);
+    if (changed) return changed;
     const bar = Number(/^(?:(?:go to |jump to |from )?(?:bar|measure)) (\d{1,4})$/.exec(said)?.[1]);
     if (bar > 0) return command('transport.bar-said', `Go to bar ${bar}`, () => goToBar(bar), { aka: [said] });
     // "90 bpm from here", "tempo 90 from bar 9": the song changes it there.
@@ -233,6 +238,27 @@ export function timeSaid(words: string): Action | undefined {
     }
     const bpm = bpmSaid(said);
     return bpm ? command('transport.tempo-said', `Tempo ${bpm}`, () => tempo(bpm), { aka: [said] }) : undefined;
+}
+
+/** What a meter is called: "7/8", "in 3", "a bar of 5", which are as many beats of the kind the song has there. */
+const METER = '(?:in |a |an |one |single )*(?:(bar|measure) (?:of|in) )?(?:in )?(\\d{1,2})(?:/(2|4|8|16))?(?: time)?';
+
+/** "7/8 from here", "in 3 from bar 9", "one bar of 2/4", "4/4 all through": the song changes its meter there. */
+function meterSaid(said: string): Action | undefined {
+    const { arrangement } = song();
+    const [, one, beats, unit, place, at] = new RegExp(`^${METER}(?: (here|now|from here(?: on)?|from now on|(?:from |at |in )?bar (\\d{1,4})(?: on)?|all through|throughout|everywhere))?$`).exec(said) ?? [];
+    const perBar = Number(beats);
+    if (!arrangement || !(perBar > 0 && perBar <= 32) || !(one || place)) return undefined;
+    const tb = timebase(arrangement);
+    const bar = Number(at ?? barNow());
+    const tick = barToTick(tb, bar);
+    const meter = [perBar, Number(unit ?? meterAt(tb, tick).unit)] as const;
+    const name = meter.join('/');
+    const through = !one && /^(all through|throughout|everywhere)$/.test(place!);
+    const [title, verbs]: [string, () => Verb | Verb[]] = through ? [`${name} all through`, () => oneMeter(meter)]
+        : one ? [`Bar ${bar} in ${name}`, () => oneBar(song().arrangement!, tick, meter)]
+        : [`${name} from bar ${bar}`, () => meterFrom(song().arrangement!, tick, meter)];
+    return command('song.meter-said', title, () => song().apply(verbs()), { aka: [said] });
 }
 
 /** The tempo that "90 bpm" or "set the tempo to 90" says. */

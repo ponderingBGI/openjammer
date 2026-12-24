@@ -31,6 +31,7 @@ binary(notes) & (
     | test(=a_release_of_more_keys_than_a_block_holds_lets_every_one_go)
     | test(=a_voice_is_one_key_on_one_channel_and_a_stolen_one_starts_quiet)
 )
+| binary(plugins) & test(=the_plugins_of_the_next_patch_are_open_before_it_plays_and_stay)
 | binary(render) & (
     test(=a_served_patch_plays_on_while_a_large_render_is_fetched)
     | test(=a_served_patch_plays_on_while_a_large_sound_is_read_for_the_song)

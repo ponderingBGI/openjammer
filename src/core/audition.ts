@@ -18,7 +18,7 @@ import { create } from 'zustand';
 import type { SpeakerNodeData } from '../engine/types';
 import { useGraphStore } from '../store/graphStore';
 import type { CoreSession } from './CoreSession';
-import { fetchBlob, sampleInfoOf, type SampleInfo } from './coreSamples';
+import { fetchBlob, sampleInfoOf, setOwnBlobs, type SampleInfo } from './coreSamples';
 
 /** What the engine in the page lends: where it plays, and the project's files. */
 interface PageSound {
@@ -32,10 +32,11 @@ export function setPageSound(next: PageSound | null): void {
     stopHearing();
     decoded.clear();
     page = next;
+    setOwnBlobs(next && next.bytes);
 }
 
 /** The bytes of a kept sound, used by the patch or not. */
-export const keptBytes = (session: CoreSession, hash: string) => (page ? page.bytes(hash) : fetchBlob(session, hash, true));
+export const keptBytes = (session: CoreSession, hash: string) => fetchBlob(session, hash, true);
 
 /** The shape of a kept sound, read once; null when it is no sound a page can read. */
 export const keptInfo = (session: CoreSession, hash: string): Promise<SampleInfo | null> => sampleInfoOf(session, hash, keptBytes);

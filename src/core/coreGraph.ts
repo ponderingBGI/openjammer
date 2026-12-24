@@ -31,7 +31,7 @@ import { useGraphStore } from '../store/graphStore';
 import { useCanvasNavigationStore } from '../store/canvasNavigationStore';
 import { useAudioStore } from '../store/audioStore';
 import { useArrangementStore } from '../store/arrangementStore';
-import { registerHistoryDriver, useHistoryStore, type EditVerb, type HistoryEntry } from '../store/historyStore';
+import { registerHistoryDriver, sameDeed, useHistoryStore, type EditVerb, type HistoryEntry } from '../store/historyStore';
 import { useUIFeedbackStore } from '../store/uiFeedbackStore';
 import { dialTurned } from '../song/turns';
 import { cardsAt, placeInSight, placesOnCanvas } from '../utils/canvasInSight';
@@ -1096,6 +1096,8 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
     /** A move asked for: undo or redo the step at the cursor, or take back one step only while it is the newest (`takeBackStep`). */
     type Move = 'undo' | 'redo' | { only: HistoryEntry; done: (taken: boolean) => void };
     const waitingMoves: Move[] = [];
+    /** The first of them goes on with a deed of several steps, of which the one before was moved. */
+    let goingOn = false;
     /** Tell every `takeBackStep` among `moves` that its step was not taken back. */
     const notTaken = (moves: readonly Move[]) => {
         for (const move of moves) if (typeof move !== 'string') move.done(false);
@@ -1161,6 +1163,7 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
                 return;
             }
             waitingMoves.shift();
+            goingOn = false;
             readFirst = false;
             songFirst = false;
             /** The steps of before the song began: they hold on the patch without it, and are moved there (`underSong.ts`). */
@@ -1195,6 +1198,11 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
             } finally {
                 moving = null;
             }
+            const { entries, cursor } = useHistoryStore.getState();
+            if (!only && sameDeed(entry, entries[move === 'undo' ? cursor - 1 : cursor]) && entries[move === 'undo' ? cursor : cursor - 1] === entry) {
+                waitingMoves.unshift(move);
+                goingOn = true;
+            }
         }
     };
     /** An undo or redo was answered: what the step back expects is noted, or a refused one leaves the history as it was. */
@@ -1216,6 +1224,8 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
             return;
         }
         step.done?.(false);
+        if (goingOn) waitingMoves.shift();
+        goingOn = false;
         // The connection went away part way: nobody can say what the patch holds.
         if (result.unknown) return;
         const history = useHistoryStore.getState();
