@@ -207,7 +207,9 @@ export function AskHost() {
             event.preventDefault();
             event.stopPropagation();
             if (event.repeat) return;
-            if (!document.querySelector('.ask-field textarea')) {
+            const field = document.querySelector<HTMLElement>('.ask-field textarea');
+            if (field) field.focus({ preventScroll: true });
+            else {
                 useAskStore.getState().drop();
                 openAt(pointerNow());
             }

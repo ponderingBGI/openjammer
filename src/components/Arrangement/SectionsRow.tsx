@@ -14,6 +14,9 @@ import { ComesNext } from './ComesNext';
 import { scrollAtEdge } from './edgeScroll';
 import { ownPointerGesture, POINTER_DRAG_THRESHOLD_PX } from './pointerGestureLifetime';
 
+/** A name with less room than this (px) says nothing: its flag stands alone until it is pointed at. */
+const LEAST_NAME = 56;
+
 interface SectionsRowProps {
     /** The sections and marks of the song. */
     locations: Location[];
@@ -37,7 +40,8 @@ interface Held {
  * The names of a song's parts, over its bars. A press on one chooses all that
  * sounds in it, and while the song plays it goes there in time. Pulled along,
  * it takes its music to another place and the rest closes up; with Ctrl it
- * leaves a copy. A mark is a point in time and only moves itself.
+ * leaves a copy. A mark is a point in time and only moves itself: its name has
+ * the room up to the next one, and is read whole when it is pointed at.
  */
 export function SectionsRow({ locations, songEnd, timebase, pxPerTick, tickUnder, tickOnGrid, clearGuide }: SectionsRowProps) {
     const [held, setHeld] = useState<Held | null>(null);
@@ -129,6 +133,12 @@ export function SectionsRow({ locations, songEnd, timebase, pxPerTick, tickUnder
     };
 
     const place = (fromTick: number, width?: number): CSSProperties => ({ left: fromTick * pxPerTick, ...(width !== undefined && { width: width * pxPerTick }) });
+    const starts = [...new Set(locations.map(({ startTick }) => startTick))].sort((a, b) => a - b);
+    /** How far it is from a mark to what comes next, in px. */
+    const roomFrom = (tick: number): number | undefined => {
+        const next = starts.find((start) => start > tick);
+        return next === undefined ? undefined : (next - tick) * pxPerTick;
+    };
     const ends = new Map(sectionSpans(locations, songEnd).map(({ location, toTick }) => [location, toTick]));
     return (
         <Hint {...HINTS.arrangementSections}><div className="arrangement-sections-row">
@@ -138,12 +148,13 @@ export function SectionsRow({ locations, songEnd, timebase, pxPerTick, tickUnder
                 const isMark = kind === 'mark';
                 const end = ends.get(location) ?? endTick;
                 const where = place(startTick, isMark || end === undefined ? undefined : end - startTick);
+                const room = isMark ? roomFrom(startTick) : undefined;
                 if (id && naming === id) return <NameField key={id} location={location} style={{ width: 120, ...where }} />;
                 const isChosen = Boolean(id && chosen.includes(id));
                 return (
                     <button
-                        type="button" key={id ?? name} data-location-id={id} data-press={isMark || !id ? undefined : `section.${songId(id)}`} style={where}
-                        className={`arrangement-section-chip${isMark ? ' arrangement-section-chip--mark' : ''}${isChosen ? ' is-selected' : ''}${isChosen && held ? ' is-landing' : ''}`}
+                        type="button" key={id ?? name} data-location-id={id} data-press={isMark || !id ? undefined : `section.${songId(id)}`} style={room === undefined ? where : { ...where, '--room': `${Math.floor(room)}px` } as CSSProperties}
+                        className={`arrangement-section-chip${isMark ? ' arrangement-section-chip--mark' : ''}${room !== undefined && room < LEAST_NAME ? ' is-tight' : ''}${isChosen ? ' is-selected' : ''}${isChosen && held ? ' is-landing' : ''}`}
                         onPointerDown={(event) => press(event, location)}
                         onClick={(event) => {
                             if (!id) return;

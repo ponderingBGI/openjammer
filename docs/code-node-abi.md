@@ -11,6 +11,7 @@ The module imports nothing. One that imports anything is refused.
 | `oj_process(state: i32, table: i32, frames: i32, sample_rate: f32)` | one run of one node |
 | `oj_kept(state: i32)` | optional: called with a state that is kept after an edit rebuilt the kind |
 | `oj_sound(state: i32, number: i32) -> i32` | optional, from a kind with a `pub fn sound(state: &State, number: usize) -> Option<Sound>`: the address of six numbers that say where a sound the node holds lies, or 0 when it holds none of that number (from 0) |
+| `oj_beats(state: i32, number: i32) -> f32` | optional, from a kind with a `pub fn beats(state: &State, number: usize) -> f32`: how many quarter notes that sound has, or 0 when that is not known. Its file says so, in an `acid` chunk behind the samples |
 
 The six numbers are the address of the samples (32-bit floats, side by side for each frame), the frames, the channels, the first frame that holds sound, how many frames from there on do (round the end), and a mark that is another once the node changed the sound.
 

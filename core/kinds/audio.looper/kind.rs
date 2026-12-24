@@ -54,6 +54,24 @@ const SAME_PLACE: f32 = 0.02;
 /// How long a `resume` waits for the layers it plays, in seconds.
 const COMING_SECONDS: f32 = 10.0;
 
+/// The most attacks that are known of a layer, and the most hops of its sound
+/// they are looked for in: more than the longest loop has at 48 kHz.
+const ATTACKS: usize = 4096;
+const LOUDS: usize = 1 << 17;
+
+/// Frames of a layer that are listened to in one block, and steps of it that
+/// are looked at, so that a long one holds up no block.
+const HEARS: usize = 2048;
+const LOOKS: usize = 256;
+
+/// How much slower than its first take a loop has room to be recorded at,
+/// where eight layers of that fit.
+const SLOWER: f64 = 2.5;
+
+/// A layer recorded while the tempo wavers by less than this goes on; past it,
+/// it ends.
+const WAVERS: f64 = 0.005;
+
 const IDLE: u32 = 0;
 const ARMED: u32 = 1;
 const RECORDING: u32 = 2;
@@ -75,14 +93,22 @@ const COUNTED: u32 = 1;
 /// It was recorded to beats, and has met no first beat of a bar so far.
 const NO_BAR_YET: u32 = 2;
 
-/// Every layer has a place of its own in `pool`: layer `i` holds `length`
-/// frames of `channels` samples from `i * length * channels` on. While the
+/// Every layer has a place of its own in `pool`: layer `i` holds `sizes[i]`
+/// frames of `channels` samples from `i * room * channels` on. While the
 /// first take records, it is written from the start and `at` counts its
 /// frames. A layer that is taken away keeps its place and its sound until
 /// another take needs the place, so it can come back.
+///
+/// `length` is how long a round is at the tempo of now. A layer of that size
+/// is played as it was recorded. One of another size was recorded at another
+/// tempo, and is read by a reader of its own, which keeps its key.
 pub struct State {
     pool: [f32; POOL],
-    /// Where in the loop each layer starts, and how many frames it holds.
+    /// Frames each place in `pool` has room for.
+    room: u32,
+    /// Frames of a round of each layer, where in it the layer starts, and how
+    /// many it holds.
+    sizes: [u32; MOST_LAYERS],
     starts: [u32; MOST_LAYERS],
     lengths: [u32; MOST_LAYERS],
     /// Which layers there are, a bit for each.
@@ -100,8 +126,18 @@ pub struct State {
     channels: u32,
     /// Frames in the loop, 0 until the first take is closed.
     length: u32,
+    /// Quarter notes in the loop, 0 when it has no beat, or none is known.
+    quarters: f64,
+    /// Frames in a quarter note, as was heard last, and quarter notes in the
+    /// first take so far.
+    quarter: f64,
+    counting: f64,
+    /// 1 while recording that went on by itself waits for a tempo that stands.
+    again: u32,
     /// The play head; during the first take, the frames recorded.
     at: u32,
+    /// The part of a frame it is further on than that, once the tempo changed.
+    past: f64,
     /// The layer being recorded: its place, where in the loop it started,
     /// and the frames it holds.
     take: u32,
@@ -136,7 +172,7 @@ pub struct State {
     /// Whether the first take was recorded to beats, and the frame of it
     /// that the first beat of a bar fell on.
     counted: u32,
-    bar: u32,
+    bar: f64,
     /// 1 while the transport plays, and where it is when the next block
     /// begins, in beats.
     running: u32,
@@ -186,6 +222,146 @@ pub struct State {
     still: u32,
     longest: u32,
     behind: u32,
+    /// Which layers are not played as they were recorded, a bit for each, and
+    /// where each of these is read.
+    stretched: u32,
+    readers: [stretch::Reader; MOST_LAYERS],
+    /// How far on the turns are in which the layers look for their next splice.
+    turn: u32,
+    search: stretch::Search<[[f32; 2]; stretch::ROOM], [f64; stretch::ROOM + 1]>,
+    /// The frames the attacks of each layer begin on, how many there are, and
+    /// which layers were listened to for them.
+    attacks: [[u32; ATTACKS]; MOST_LAYERS],
+    found: [u32; MOST_LAYERS],
+    listened: u32,
+    /// The place that is listened to, from 1, the frames of it that were
+    /// heard, and the steps that were made and looked at.
+    hearing: u32,
+    heard: u32,
+    made: u32,
+    looked: u32,
+    listener: attacks::Listener,
+    rises: attacks::Rises,
+    /// How loud it is, hop by hop, and how much louder it gets.
+    loud: [[f32; 3]; LOUDS],
+    louds: u32,
+    steps: [[f32; 3]; LOUDS / attacks::STEP],
+}
+
+/// A layer as it is stretched: its sound, round and round.
+struct Layer<'a> {
+    /// A whole round of it.
+    samples: &'a [f32],
+    channels: usize,
+    size: usize,
+    start: usize,
+    held: usize,
+    attacks: &'a [u32],
+    rate: f64,
+}
+
+impl Layer<'_> {
+    /// The frame `at`, less than a round: silence where it holds nothing.
+    fn frame(&self, at: usize) -> [f32; 2] {
+        let into = if at >= self.start { at - self.start } else { at + self.size - self.start };
+        if into >= self.held {
+            return [0.0; 2];
+        }
+        let i = at * self.channels;
+        [self.samples[i], self.samples[i + self.channels - 1]]
+    }
+
+    /// The round that the frame `at` is in: the frame it begins on.
+    fn round(&self, at: f64) -> f64 {
+        floor(at / self.size as f64) * self.size as f64
+    }
+
+    /// Where it jumps: its beginning, and where the layer starts and ends.
+    fn edges(&self) -> [f64; 3] {
+        [0, self.start, (self.start + self.held) % self.size].map(|edge| edge as f64)
+    }
+
+    /// The next of these behind the frame `at`.
+    fn edge(&self, at: f64) -> f64 {
+        let (from, size) = (self.round(at), self.size as f64);
+        let next = self.edges().map(|edge| {
+            let edge = from + edge;
+            if edge > at { edge } else { edge + size }
+        });
+        next.into_iter().fold(f64::INFINITY, f64::min)
+    }
+
+    /// Whether one lies between the frame `at` and the one heard before it.
+    fn jumps(&self, at: f64, pace: f64) -> bool {
+        let into = at - self.round(at);
+        self.edges().iter().any(|edge| (0.0..pace).contains(&(into - edge)))
+    }
+
+    /// Fill `out` from the frame `at` on, `pace` frames for each. Between two
+    /// frames it is on a curve through the four around it.
+    fn read(&self, at: f64, pace: f64, out: &mut [[f32; 2]]) {
+        for (n, out) in out.iter_mut().enumerate() {
+            let at = at + n as f64 * pace;
+            let whole = floor(at);
+            let mut near = [[0.0; 2]; 4];
+            let t = (at - whole) as f32;
+            if t == 0.0 {
+                stretch::Wave::copy(self, whole as i64, &mut near[..1]);
+                *out = near[0];
+                continue;
+            }
+            stretch::Wave::copy(self, whole as i64 - 1, &mut near);
+            *out = [0, 1].map(|c| curve(near.map(|frame| frame[c]), t));
+        }
+    }
+}
+
+impl stretch::Wave for Layer<'_> {
+    fn rate(&self) -> f64 {
+        self.rate
+    }
+
+    fn attack(&self, at: f64) -> Option<f64> {
+        let round = self.round(at);
+        let next = self.attacks.partition_point(|a| round + (*a as f64) < at);
+        match self.attacks.get(next) {
+            Some(attack) => Some(round + *attack as f64),
+            None => self.attacks.first().map(|a| round + (self.size as f64 + *a as f64)),
+        }
+    }
+
+    fn copy(&self, at: i64, out: &mut [[f32; 2]]) {
+        let mut at = at.rem_euclid(self.size as i64) as usize;
+        let mut done = 0;
+        while done < out.len() {
+            // As much as lies in one piece: it holds sound, or it is silent.
+            let into = if at >= self.start { at - self.start } else { at + self.size - self.start };
+            let sounds = into < self.held;
+            let ends = if sounds { self.held } else { self.size } - into;
+            let count = ends.min(self.size - at).min(out.len() - done);
+            let out = &mut out[done..done + count];
+            let samples = &self.samples[at * self.channels..(at + count) * self.channels];
+            match self.channels {
+                _ if !sounds => out.fill([0.0; 2]),
+                1 => out.iter_mut().zip(samples).for_each(|(out, s)| *out = [*s; 2]),
+                _ => out.as_flattened_mut().copy_from_slice(samples),
+            }
+            done += count;
+            at = (at + count) % self.size;
+        }
+    }
+}
+
+/// The whole number at or below this one.
+fn floor(x: f64) -> f64 {
+    let whole = x as i64 as f64;
+    whole - (whole > x) as u8 as f64
+}
+
+/// Beats to the nearest quarter of one, when they are as near as `off`.
+fn whole_beats(beats: f64, off: f64) -> Option<f64> {
+    let near = floor(beats * 4.0 + 0.5) / 4.0;
+    (near > 0.0 && (beats - near).abs() <= off).then_some(near)
 }
 
 impl State {
@@ -203,6 +379,7 @@ impl State {
         }
         (self.kept, self.cleared) = (0, 1);
         (self.pending, self.rolling, self.late, self.twice) = (0, 0, 0, 0);
+        self.again = 0;
     }
 
     /// Empty the looper, with no loop that goes on.
@@ -210,6 +387,7 @@ impl State {
         self.cleared = 0;
         (self.mode, self.kept, self.at, self.pending) = (IDLE, 0, 0, 0);
         (self.pausing, self.keeping, self.rolling, self.waiting) = (0, 0, 0, 0);
+        self.again = 0;
     }
 
     /// Note that something happened to layer `i` now.
@@ -228,7 +406,10 @@ impl State {
     /// Where the next layer goes: a place never used, or else the one whose
     /// layer was taken away the longest ago.
     fn free(&self) -> Option<usize> {
-        let slot = self.length as usize * self.channels as usize;
+        if self.length > self.room {
+            return None;
+        }
+        let slot = self.room as usize * self.channels as usize;
         let room = (POOL / slot.max(1)).min(MOST_LAYERS);
         let taken = |i: &usize| self.reading as usize == i + 1;
         let unused = (0..room).find(|i| self.whole & (1 << i) == 0 && !taken(i));
@@ -311,7 +492,232 @@ impl State {
             self.over |= ((self.of[i] != 0) as u32) << i;
         }
         (self.of, self.reading) = ([0; MOST_LAYERS], 0);
-        (self.counted, self.bar, self.ahead) = (0, 0, NO_BEAT_YET);
+        (self.counted, self.bar, self.ahead) = (0, 0.0, NO_BEAT_YET);
+        (self.quarters, self.counting, self.past) = (0.0, 0.0, 0.0);
+        (self.listened, self.hearing) = (0, 0);
+    }
+
+    /// The loop is new and this long: how much room each layer gets. One that
+    /// is recorded when the song is slower is longer.
+    fn set_room(&mut self) {
+        let each = POOL / MOST_LAYERS / self.channels as usize;
+        let slower = (self.length as f64 * SLOWER) as usize;
+        self.room = (slower.min(each) as u32).max(self.length);
+    }
+
+    /// The sound in a place is another from now on.
+    fn unheard(&mut self, i: usize) {
+        self.listened &= !(1 << i);
+        if self.hearing as usize == i + 1 {
+            self.hearing = 0;
+        }
+    }
+
+    /// The quarter notes in the first take, that is as long as `length`.
+    /// None for one that was not recorded to beats.
+    fn count_quarters(&self) -> f64 {
+        if self.ahead == NO_BEAT_YET || self.quarter == 0.0 {
+            return 0.0;
+        }
+        // As its length says, or, when the tempo moved, as they came.
+        let beats = self.length as f64 / self.quarter;
+        whole_beats(beats, 2.0 * beats / self.quarter)
+            .or_else(|| whole_beats(self.counting, 0.06))
+            .unwrap_or(0.0)
+    }
+
+    /// The song goes at `quarter` frames for each quarter note now: the loop
+    /// is as long as its beats are at that. One of no beat goes its own way.
+    fn follow(&mut self, quarter: f64) {
+        let stands = (quarter - self.quarter).abs() < 1e-6 * quarter;
+        self.quarter = quarter;
+        if self.again != 0 && stands {
+            self.again = 0;
+            if self.mode == PLAYING {
+                self.start_layer();
+                self.rolling = (self.mode == OVERDUBBING) as u32;
+            }
+        }
+        let loops = !matches!(self.mode, IDLE | ARMED | RECORDING);
+        if self.quarters == 0.0 || self.length == 0 || !loops {
+            return;
+        }
+        let wanted = self.quarters * quarter;
+        let off = |frames: u32| (frames as f64 - wanted).abs();
+        let near = |frames: u32| off(frames) <= 2.0 * self.quarters.max(1.0);
+        let own = |frames: u32| {
+            (0..MOST_LAYERS).any(|i| self.kept & (1 << i) != 0 && self.sizes[i] == frames)
+        };
+        if near(self.length) && own(self.length) {
+            return;
+        }
+        // At the tempo of one of its layers that one is played as it is.
+        let mut sizes = (0..MOST_LAYERS).filter(|i| self.whole & (1 << i) != 0);
+        let size = sizes.find(|&i| near(self.sizes[i])).map(|i| self.sizes[i]);
+        let length = match size {
+            Some(size) => size,
+            None if near(self.length) => return,
+            None => (wanted + 0.5).clamp(1.0, POOL as f64) as u32,
+        };
+        if self.mode == OVERDUBBING {
+            // What is recorded is as long as a round was when it began.
+            if off(self.length) < WAVERS * wanted {
+                return;
+            }
+            self.commit();
+            self.again = core::mem::take(&mut self.rolling);
+        }
+        let by = length as f64 / self.length as f64;
+        let at = (self.at as f64 + self.past) * by;
+        self.length = length;
+        self.at = (at as u32).min(length - 1);
+        self.past = if size.is_some() { 0.0 } else { at - self.at as f64 };
+        (self.bar, self.place, self.off) = (self.bar * by, self.place * by, 0);
+        self.follows = self.at;
+    }
+
+    /// Layer `i` as it is stretched, and what it is read with.
+    fn layer(
+        &mut self,
+        i: usize,
+        rate: f64,
+    ) -> (
+        Layer<'_>,
+        &mut stretch::Reader,
+        &mut stretch::Search<[[f32; 2]; stretch::ROOM], [f64; stretch::ROOM + 1]>,
+    ) {
+        let (channels, size) = (self.channels as usize, self.sizes[i] as usize);
+        let from = i * self.room as usize * channels;
+        let found = match self.listened & (1 << i) {
+            0 => 0,
+            _ => self.found[i] as usize,
+        };
+        let layer = Layer {
+            samples: &self.pool[from..from + size * channels],
+            channels,
+            size,
+            start: self.starts[i] as usize,
+            held: self.lengths[i] as usize,
+            attacks: &self.attacks[i][..found],
+            rate,
+        };
+        (layer, &mut self.readers[i], &mut self.search)
+    }
+
+    /// See to it that each layer is where the loop is. One of the length of
+    /// now plays as it is, once nothing is left of a tempo before. Whether what
+    /// is heard jumps. To look for a splice is most of the work, so in `frames`
+    /// frames each layer has its turn once every [`stretch::GO`], not all at once.
+    fn aim(&mut self, rate: f64, frames: usize) -> bool {
+        self.stretched &= self.kept;
+        let turn = self.turn as usize;
+        self.turn = ((turn + frames) % stretch::GO) as u32;
+        let mut jumps = false;
+        for i in 0..MOST_LAYERS {
+            let (size, bit) = (self.sizes[i], 1 << i);
+            let new = self.stretched & bit == 0;
+            if self.kept & bit == 0 || (new && size == self.length) {
+                continue;
+            }
+            self.stretched |= bit;
+            let moves = size as f64 / self.length as f64;
+            let to = (self.at as f64 + self.past) * moves;
+            let at = self.at as f64;
+            let own = size == self.length;
+            let (layer, reader, search) = self.layer(i, rate);
+            if new {
+                *reader = stretch::Reader::new(0.0);
+                reader.put(to, 1.0);
+            }
+            // The same place in the round it is nearest to.
+            let off = to - reader.goal;
+            reader.goal += off - layer.round(off + size as f64 / 2.0);
+            let left = reader.goal - reader.at;
+            if own && !reader.splices() && left.abs() <= 0.002 * rate {
+                jumps |= reader.at - layer.round(reader.at) != at;
+                self.stretched &= !bit;
+                continue;
+            }
+            if let Some((_, pace)) = reader.tend(&layer, rate, moves, true) {
+                reader.put(reader.goal, pace);
+                jumps = true;
+            }
+            let apart = (i * stretch::GO / MOST_LAYERS + stretch::GO - turn) % stretch::GO;
+            if apart < frames {
+                let edge = layer.edge(reader.at);
+                reader.look(search, &layer, Some(edge));
+            }
+        }
+        jumps
+    }
+
+    /// The next frame of a layer that is stretched, and whether it jumps.
+    fn next(&mut self, i: usize, rate: f64) -> ([f32; 2], bool) {
+        let (layer, reader, _) = self.layer(i, rate);
+        reader.spliced();
+        let jumps = layer.jumps(reader.at, reader.pace);
+        let mut out = [[0.0; 2]];
+        reader.make(rate, &mut out, |at, pace, out| layer.read(at, pace, out));
+        reader.goal += reader.moves;
+        (out[0], jumps)
+    }
+
+    /// Listen on in a layer nobody listened to yet, for where its attacks
+    /// are: they stay whole when it is stretched.
+    fn listen(&mut self, rate: f32) {
+        if self.hearing == 0 {
+            let next = (0..MOST_LAYERS).find(|i| self.whole & !self.listened & (1 << i) != 0);
+            let Some(i) = next.filter(|_| self.quarters > 0.0) else {
+                return;
+            };
+            (self.hearing, self.heard, self.louds) = (i as u32 + 1, 0, 0);
+            (self.made, self.looked, self.found[i]) = (0, 0, 0);
+            self.listener = attacks::Listener::new(rate as u32);
+        }
+        let i = self.hearing as usize - 1;
+        let size = self.sizes[i] as usize;
+        let (heard, louds) = (self.heard as usize, self.louds as usize);
+        let steps = louds / attacks::STEP;
+        if heard < size && louds < LOUDS {
+            let (mut listener, mut count) = (self.listener, louds);
+            let to = (heard + HEARS).min(size);
+            for at in heard..to {
+                let [l, r] = self.layer(i, 0.0).0.frame(at);
+                if let (_, Some(hop)) = listener.hear((l + r) / 2.0) {
+                    if count < LOUDS {
+                        self.loud[count] = hop;
+                        count += 1;
+                    }
+                }
+            }
+            (self.listener, self.louds, self.heard) = (listener, count as u32, to as u32);
+        } else if (self.made as usize) < steps {
+            if self.made == 0 {
+                self.rises = attacks::Rises::new(&self.loud[..louds]);
+            }
+            let from = self.made as usize;
+            for step in from..(from + LOOKS).min(steps) {
+                let hops = step * attacks::STEP;
+                self.steps[step] = self.rises.step(&self.loud[hops..hops + attacks::STEP]);
+                self.made += 1;
+            }
+        } else if (self.looked as usize) < steps {
+            let from = self.looked as usize;
+            let (loud, rises) = (&self.loud[..louds], &self.steps[..steps]);
+            for step in from..(from + LOOKS).min(steps) {
+                self.looked += 1;
+                let found = self.found[i] as usize;
+                let last = found.checked_sub(1).map(|last| self.attacks[i][last] as f64);
+                let attack = attacks::attack(rate as u32, loud, rises, step, last);
+                if let Some(attack) = attack.filter(|a| a.counts() && found < ATTACKS) {
+                    self.attacks[i][found] = attack.at as u32;
+                    self.found[i] += 1;
+                }
+            }
+        } else {
+            self.listened |= 1 << i;
+            self.hearing = 0;
+        }
     }
 
     /// Frames from the last beat to where the first take is a whole number of
@@ -331,19 +737,37 @@ impl State {
         self.pending & CLOSE != 0 || (fixed > 0 && self.at + self.apart / 16 >= fixed)
     }
 
+    /// How many of the beats that come the loop is long: none for one that is
+    /// not a whole number of them, and goes its own way.
+    fn beats(&mut self) -> Option<f64> {
+        let (length, apart) = (self.length as f64, self.apart as f64);
+        if self.quarters == 0.0 {
+            let beats = floor(length / apart + 0.5);
+            if beats < 1.0 || (length - beats * apart).abs() > 2.0 * beats {
+                return None;
+            }
+            // Its beats are the song's: it goes with them from now on.
+            if self.quarter > 0.0 {
+                let off = 2.0 * beats / self.quarter;
+                self.quarters = whole_beats(length / self.quarter, off).unwrap_or(0.0);
+            }
+            return Some(beats);
+        }
+        let each = whole_beats(apart / self.quarter, 0.12)?;
+        let beats = floor(self.quarters / each + 0.5);
+        (beats >= 1.0 && (beats * each - self.quarters).abs() < 0.01).then_some(beats)
+    }
+
     /// A beat came: see how far the loop is from where it was when the beats
     /// before it came. A beat is seldom a whole number of frames long, so a
     /// loop of whole beats would run away from the song a little each round.
-    /// One that is not as long as some of these beats goes its own way.
     fn keep_time(&mut self) {
-        let beats = (self.length + self.apart / 2) / self.apart.max(1);
-        let fits = beats > 0 && self.length.abs_diff(beats * self.apart) <= 2 * beats;
-        if !fits {
+        let Some(beats) = self.beats() else {
             self.off = 0;
             return;
-        }
-        let beat = self.length as f64 / beats as f64;
-        let now = self.at as f64 % beat;
+        };
+        let beat = self.length as f64 / beats;
+        let now = (self.at as f64 + self.past) % beat;
         let mut off = now - self.place;
         if off.abs() > beat / 2.0 {
             off -= beat * off.signum();
@@ -372,8 +796,11 @@ impl State {
             return;
         }
         self.length = self.at;
-        (self.starts[0], self.lengths[0]) = (0, self.length);
+        (self.starts[0], self.lengths[0], self.sizes[0]) = (0, self.length, self.length);
         (self.kept, self.whole) = (1, 1);
+        self.set_room();
+        self.unheard(0);
+        self.quarters = self.count_quarters();
         self.touch(0);
         (self.at, self.mode) = (0, PLAYING);
         if self.pending & THEN_LAYER != 0 {
@@ -395,6 +822,8 @@ impl State {
             self.of[i] = 0;
             (self.mode, self.take) = (OVERDUBBING, i as u32);
             (self.take_start, self.take_frames, self.loudest) = (self.at, 0, 0.0);
+            self.sizes[i] = self.length;
+            self.unheard(i);
         }
     }
 
@@ -442,6 +871,7 @@ impl State {
     }
 
     fn stop(&mut self, timed: bool) {
+        self.again = 0;
         match self.mode {
             ARMED => self.mode = IDLE,
             // A stop takes back a layer a record asked to follow.
@@ -463,6 +893,7 @@ impl State {
     }
 
     fn play(&mut self, timed: bool) {
+        self.again = 0;
         // Play goes on from where a pause held the loop, or takes the pause back.
         if self.pausing != 0 || self.keeping != 0 || self.mode == PAUSED {
             self.go_on();
@@ -503,12 +934,15 @@ impl State {
     }
 
     /// Whether the loop jumps at the frame it plays now: its start, or the
-    /// first or last frame of a layer.
+    /// first or last frame of a layer that is played as it is.
     fn at_an_edge(&self) -> bool {
         self.at == 0
             || (0..MOST_LAYERS).any(|i| {
+                if self.kept & !self.stretched & (1 << i) == 0 {
+                    return false;
+                }
                 let into = (self.at + self.length - self.starts[i]) % self.length;
-                self.kept & (1 << i) != 0 && (into == 0 || into == self.lengths[i])
+                into == 0 || into == self.lengths[i]
             })
     }
 
@@ -593,7 +1027,11 @@ impl State {
                 if self.counted != 0 && self.apart > self.since_beat {
                     let whole = self.whole_at().unwrap_or(0);
                     let gone = whole == 0 || whole < self.since_beat;
-                    self.at += whole + self.apart * gone as u32 - self.since_beat;
+                    let more = whole + self.apart * gone as u32 - self.since_beat;
+                    self.at += more;
+                    if self.quarter > 0.0 {
+                        self.counting += more as f64 / self.quarter;
+                    }
                 }
                 self.pending = 0;
                 self.close_first();
@@ -608,6 +1046,7 @@ impl State {
             self.waiting = (core::mem::take(&mut self.pausing) == 0) as u32;
         }
         (self.rolling, self.beaten, self.apart, self.away) = (0, 0, 0, 1);
+        self.again = 0;
         self.coming = 0;
         self.heard() != before
     }
@@ -623,7 +1062,7 @@ impl State {
         self.away = 0;
         let again = !from_here && (waited || (self.counted != 0 && self.mode == PLAYING));
         if again {
-            self.at = self.bar % self.length.max(1);
+            self.at = (self.bar + 0.5) as u32 % self.length.max(1);
         }
         waited || again
     }
@@ -634,7 +1073,7 @@ impl State {
             (self.ahead, self.counted) = (self.at, NO_BAR_YET);
         }
         if self.mode == RECORDING && self.counted == NO_BAR_YET && number == 1 {
-            (self.counted, self.bar) = (COUNTED, self.at);
+            (self.counted, self.bar) = (COUNTED, self.at as f64);
         }
         if self.mode == ARMED {
             self.start_first(channels);
@@ -681,6 +1120,21 @@ struct Wav<'a> {
     rate: f32,
     /// Four-byte floats; otherwise 16-bit whole numbers.
     float: bool,
+    /// Quarter notes in it, as a loop's file says, or 0.
+    quarters: f64,
+}
+
+/// The quarter notes an `acid` chunk gives a sound that lasts so long: by its
+/// tempo, which tells parts of a beat too, or else as many as it says.
+fn quarters(chunk: &[u8], seconds: f64) -> f64 {
+    let (flags, count) = (word(chunk, 0), word(chunk, 12) as f64);
+    let tempo = f32::from_bits(word(chunk, 20)) as f64;
+    // One that is no loop goes at no tempo.
+    if chunk.len() < 24 || flags & 1 != 0 || count > 4096.0 {
+        return 0.0;
+    }
+    let beats = whole_beats(tempo * seconds / 60.0, 0.02);
+    beats.filter(|beats| (beats - count).abs() < 1.0).unwrap_or(count)
 }
 
 /// Read the chunks of a RIFF WAVE file. Nothing for anything else, for a
@@ -690,6 +1144,7 @@ fn wav(bytes: &[u8]) -> Option<Wav<'_>> {
         return None;
     }
     let (mut format, mut channels, mut rate, mut bits) = (0, 0, 0, 0);
+    let (mut found, mut acid): (Option<Wav>, &[u8]) = (None, &[]);
     let mut at = 12;
     while at + 8 <= bytes.len() {
         let size = word(bytes, at + 4) as usize;
@@ -714,20 +1169,35 @@ fn wav(bytes: &[u8]) -> Option<Wav<'_>> {
                 let size = size.min(bytes.len() - body);
                 let width = if float { 4 } else { 2 };
                 let frames = size / (width * channels.max(1));
-                let there = frames > 0 && channels > 0 && rate > 0;
-                return there.then(|| Wav {
+                if frames == 0 || channels == 0 || rate == 0 {
+                    return None;
+                }
+                found.get_or_insert(Wav {
                     data: &bytes[body..body + size],
                     frames,
                     channels,
                     rate: rate as f32,
                     float,
+                    quarters: 0.0,
                 });
             }
+            b"acid" => acid = bytes.get(body..body.saturating_add(size)).unwrap_or(&[]),
             _ => {}
         }
-        at = body.checked_add(size)?.checked_add(size & 1)?;
+        let next = body.checked_add(size).and_then(|at| at.checked_add(size & 1));
+        at = next.unwrap_or(bytes.len());
     }
-    None
+    let mut wav = found?;
+    wav.quarters = quarters(acid, wav.frames as f64 / wav.rate as f64);
+    Some(wav)
+}
+
+/// Between the second and the third of four samples, `t` of the way, on a curve
+/// through all of them.
+fn curve([before, a, b, after]: [f32; 4], t: f32) -> f32 {
+    let (c1, c2) = (0.5 * (b - before), before - 2.5 * a + 2.0 * b - 0.5 * after);
+    let c3 = 0.5 * (after - before) + 1.5 * (a - b);
+    ((c3 * t + c2) * t + c1) * t + a
 }
 
 impl Wav<'_> {
@@ -752,12 +1222,8 @@ impl Wav<'_> {
         if t == 0.0 {
             return self.sample(whole, channel);
         }
-        let before = self.sample(whole.saturating_sub(1), channel);
-        let (a, b) = (self.sample(whole, channel), self.sample(whole + 1, channel));
-        let after = self.sample(whole + 2, channel);
-        let (c1, c2) = (0.5 * (b - before), before - 2.5 * a + 2.0 * b - 0.5 * after);
-        let c3 = 0.5 * (after - before) + 1.5 * (a - b);
-        ((c3 * t + c2) * t + c1) * t + a
+        let near = [whole.saturating_sub(1), whole, whole + 1, whole + 2];
+        curve(near.map(|frame| self.sample(frame, channel)), t)
     }
 
     /// How many frames it lasts at another rate.
@@ -835,7 +1301,7 @@ impl State {
     fn holds(&self, i: usize, wav: &Wav, rate: f32) -> bool {
         const PARTS: usize = 512;
         let channels = self.channels as usize;
-        let length = self.length as usize;
+        let length = self.sizes[i] as usize;
         if self.whole & (1 << i) == 0
             || (wav.frames, wav.channels, wav.float) != (length, channels, true)
             || wav.rate != rate
@@ -846,7 +1312,7 @@ impl State {
             let at = (length as u64 * part as u64 / PARTS as u64) as usize;
             let into = (at + length - self.starts[i] as usize) % length;
             let mine = match into < self.lengths[i] as usize {
-                true => self.pool[(i * length + at) * channels],
+                true => self.pool[(i * self.room as usize + at) * channels],
                 false => 0.0,
             };
             wav.sample(at, 0) == mine
@@ -873,10 +1339,23 @@ impl State {
             let frames = (wav.lasts(rate) + 0.5) as usize;
             self.length = frames.clamp(1, most) as u32;
             (self.whole, self.of, self.at) = (0, [0; MOST_LAYERS], 0);
-            (self.counted, self.bar) = (0, 0);
+            (self.counted, self.bar) = (0, 0.0);
+            (self.quarters, self.past) = (wav.quarters, 0.0);
+            (self.listened, self.hearing) = (0, 0);
+            self.set_room();
         }
         self.whole &= !(1 << i);
-        let slot = self.length as usize * self.channels as usize;
+        self.unheard(i);
+        // One of a tempo of its own goes round in the loop's beats, and is
+        // played at the tempo of now.
+        let rounds = floor(self.quarters / wav.quarters.max(0.25) + 0.5).max(1.0);
+        let size = (wav.lasts(rate) * rounds + 0.5) as u32;
+        let beats = wav.quarters > 0.0 && rounds * wav.quarters == self.quarters;
+        self.sizes[i] = if beats && size <= self.room { size } else { self.length };
+        if self.sizes[i] > self.room {
+            return;
+        }
+        let slot = self.room as usize * self.channels as usize;
         if (i + 1) * slot > POOL {
             return;
         }
@@ -908,7 +1387,8 @@ impl State {
     /// when it fits a whole number of times, and else is followed by
     /// silence; a longer one is cut where the loop ends.
     fn read_on(&mut self, i: usize, wav: &Wav, rate: f32) {
-        let (length, channels) = (self.length as usize, self.channels as usize);
+        let (length, channels) = (self.sizes[i] as usize, self.channels as usize);
+        let place = i * self.room as usize;
         let lasts = wav.lasts(rate);
         let times = ((length as f64 / lasts + 0.5) as usize).max(1);
         let every = length as f64 / times as f64;
@@ -928,7 +1408,7 @@ impl State {
             for c in 0..channels {
                 let s = wav.between(at, c);
                 still &= s == 0.0;
-                self.pool[(i * length + frame) * channels + c] = s;
+                self.pool[(place + frame) * channels + c] = s;
             }
             if still {
                 self.still += 1;
@@ -941,13 +1421,13 @@ impl State {
             self.reading = 0;
             // A layer that holds a part of the loop is silent in the rest. It
             // starts and ends where that does, so it fades there as it did.
-            if self.still < self.length {
+            if self.still < self.sizes[i] {
                 let still = self.still + self.lead;
                 if still > self.longest {
                     (self.longest, self.behind) = (still, self.lead);
                 }
             }
-            (self.starts[i], self.lengths[i]) = (self.behind, self.length - self.longest);
+            (self.starts[i], self.lengths[i]) = (self.behind, self.sizes[i] - self.longest);
             self.kept |= 1 << i;
             self.whole |= 1 << i;
             self.of[i] = self.given[i];
@@ -962,14 +1442,20 @@ pub fn sound(state: &State, number: usize) -> Option<Sound<'_>> {
         return None;
     }
     let channels = state.channels as usize;
-    let slot = state.length as usize * channels;
+    let from = number * state.room as usize * channels;
+    let samples = state.sizes[number] as usize * channels;
     Some(Sound {
-        samples: &state.pool[number * slot..(number + 1) * slot],
+        samples: &state.pool[from..from + samples],
         channels,
         from: state.starts[number] as usize,
         held: state.lengths[number] as usize,
         mark: state.moved[number],
     })
+}
+
+/// How many quarter notes a layer has: all of them as many as the loop.
+pub fn beats(state: &State, _: usize) -> f32 {
+    state.quarters as f32
 }
 
 pub fn process(state: &mut State, p: &Ports) {
@@ -989,6 +1475,18 @@ pub fn process(state: &mut State, p: &Ports) {
         state.stood = position + p.frames as f32 * p.value(IN_BPM) / (60.0 * rate);
     }
     state.running = playing as u32;
+    // How long a quarter note is: as the transport says, or as long as the
+    // beats are apart that come from elsewhere.
+    let timed = state.beaten != 0 && state.since_beat < beat_frames;
+    let quarter = match playing {
+        true => 60.0 * rate as f64 / p.value(IN_BPM).max(1.0) as f64,
+        false if timed => state.apart as f64,
+        false => 0.0,
+    };
+    if quarter > 0.0 {
+        state.follow(quarter);
+    }
+    state.listen(rate);
     let length = p.value(IN_LENGTH);
     let fixed = if length > 0.0 {
         ((length * rate + 0.5) as u32).max(1)
@@ -1102,7 +1600,8 @@ pub fn process(state: &mut State, p: &Ports) {
             let by_itself = state.pending & CLOSE == 0;
             if by_itself && state.nothing_yet() {
                 // It begins again here.
-                (state.at, state.ahead, state.bar) = (0, 0, 0);
+                (state.at, state.ahead, state.bar) = (0, 0, 0.0);
+                state.counting = 0.0;
                 state.counted = if beat == Some(1) { COUNTED } else { NO_BAR_YET };
                 if beat.is_none() {
                     (state.ahead, state.counted) = (NO_BEAT_YET, 0);
@@ -1116,7 +1615,8 @@ pub fn process(state: &mut State, p: &Ports) {
             }
         }
         let looping = matches!(state.mode, PLAYING | OVERDUBBING);
-        if !looping || state.at != state.follows {
+        let moved = !looping || state.at != state.follows;
+        if moved {
             (state.placed, state.off) = (0, 0);
         }
         if looping && beat.is_some() && state.apart > 0 {
@@ -1129,7 +1629,7 @@ pub fn process(state: &mut State, p: &Ports) {
             let most = (POOL / 2 / state.channels as usize) as u32;
             let due = fixed > 0 && state.at >= fixed && !timed;
             if due && state.nothing_yet() {
-                state.at = 0;
+                (state.at, state.counting) = (0, 0.0);
             } else if due || state.at >= most {
                 state.close_first();
                 if state.mode == PLAYING {
@@ -1175,8 +1675,26 @@ pub fn process(state: &mut State, p: &Ports) {
         }
         let channels = state.channels.max(1) as usize;
         let looping = state.mode == PLAYING || state.mode == OVERDUBBING;
-        let slot = state.length as usize * channels;
+        let slot = state.room as usize * channels;
         jumps |= core::mem::take(&mut state.skipped) != 0;
+        // What each layer that is stretched gives.
+        let mut others = [[0.0f32; 2]; MOST_LAYERS];
+        if !looping || moved {
+            state.stretched = 0;
+        }
+        if looping {
+            if jumps || moved || frame % stretch::GO == 0 {
+                let frames = if frame % stretch::GO == 0 { p.frames - frame } else { 0 };
+                jumps |= state.aim(rate as f64, frames.min(stretch::GO));
+            }
+            for i in 0..MOST_LAYERS {
+                if state.stretched & (1 << i) != 0 {
+                    let (sound, jumped) = state.next(i, rate as f64);
+                    others[i] = sound;
+                    jumps |= jumped;
+                }
+            }
+        }
         jumps |= looping && state.at_an_edge();
         if jumps {
             state.seam_left = 1.0;
@@ -1186,6 +1704,12 @@ pub fn process(state: &mut State, p: &Ports) {
             if looping {
                 for i in 0..MOST_LAYERS {
                     if state.kept & (1 << i) == 0 {
+                        continue;
+                    }
+                    if state.stretched & (1 << i) != 0 {
+                        let [l, r] = others[i];
+                        let s = if outs == 1 { 0.5 * (l + r) } else { others[i][c] };
+                        sum += s * (1.0 - state.quiet[i]);
                         continue;
                     }
                     let into = (state.at + state.length - state.starts[i]) % state.length;
@@ -1224,6 +1748,9 @@ pub fn process(state: &mut State, p: &Ports) {
                     state.pool[at + c] = take[c.min(ins - 1)];
                 }
                 state.at += 1;
+                if quarter > 0.0 {
+                    state.counting += 1.0 / quarter;
+                }
             }
             OVERDUBBING => {
                 let at = state.take as usize * slot + state.at as usize * channels;

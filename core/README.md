@@ -68,7 +68,7 @@ An instrument asks first whether it has anything to do: with no events in the bl
 | `examples/` | patches that the tests render |
 | `oj-comfy/` | ComfyUI workflows: read as they are saved, their sockets found, and the prompt for a run made |
 | `oj-sound/` | reads sound files, MP3 to FLAC, for the song's tracks and the player, on the desktop and in a page |
-| `oj-player/` | `audio.player`: a song or a loop in time with the transport, its beat, its drawing and its time-stretch, run by `oj` and by `oj-web`. Its manifest is `oj-player/kind.oj` |
+| `oj-player/` | `audio.player`: a song or a loop in time with the transport, its beat, its drawing and its time-stretch, run by `oj` and by `oj-web`. `stretch.rs` and `attacks.rs` use nothing but `core`, so a kind can stretch with them (`audio.looper` does). Its manifest is `oj-player/kind.oj` |
 | `oj-transport/` | the transport, `ctl.transport`: tempo maps and the playhead, run by `oj` and by `oj-web`. Its manifest is `oj-transport/kind.oj` |
 | `oj-group/` | groups: nodes made a kind made of a patch, taken apart, and changed inside, used by `oj` and by `oj-web` |
 | `oj-notes/` | notes played live, `keys.in` and `midi.in`: notes and controllers due on their frames and a `midi.in`'s map, run by `oj` and by `oj-web` |

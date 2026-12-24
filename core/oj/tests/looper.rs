@@ -569,6 +569,216 @@ fn a_loop_stays_with_the_song_round_after_round() {
     }
 }
 
+/// A hit on each half beat of a song at `bpm`, over a low held note: a hit is
+/// told from the note by how loud it is.
+fn beats_and_note(bpm: f64, seconds: f64) -> Vec<f32> {
+    let half = 30.0 / bpm;
+    let sample = |n: usize| {
+        let t = n as f64 / RATE as f64;
+        let into = (t + 1e-9) % half;
+        let hit = 0.7 * (into * 1000.0 * std::f64::consts::TAU).cos() * (-into / 0.012).exp();
+        (hit + 0.1 * (t * 220.0 * std::f64::consts::TAU).sin()) as f32
+    };
+    (0..at(seconds)).map(sample).collect()
+}
+
+/// When the hits in a stretch begin, in seconds from its start.
+fn hits(heard: &[f32]) -> Vec<f64> {
+    let mut hits: Vec<f64> = Vec::new();
+    for (n, sample) in heard.iter().enumerate() {
+        let t = n as f64 / RATE as f64;
+        if sample.abs() > 0.45 && hits.last().is_none_or(|last| t - last > 0.05) {
+            hits.push(t);
+        }
+    }
+    hits
+}
+
+/// How much of a tone is in a stretch.
+fn tone(heard: &[f32], hz: f64) -> f64 {
+    let turn = hz * std::f64::consts::TAU / RATE as f64;
+    let (mut a, mut b) = (0.0, 0.0);
+    for (n, sample) in heard.iter().enumerate() {
+        // Faded in and out, so that a tone beside it is not heard.
+        let fade = (n as f64 / heard.len() as f64 * std::f64::consts::PI).sin();
+        let sample = *sample as f64 * fade * fade;
+        a += sample * (n as f64 * turn).cos();
+        b += sample * (n as f64 * turn).sin();
+    }
+    4.0 * a.hypot(b) / heard.len() as f64
+}
+
+/// The hits of a stretch are on every half beat of a song whose beat 0 is at
+/// `from` seconds: the worst is so many seconds off.
+#[track_caller]
+fn on_the_beat(p: &Playing, (from, to): (f64, f64), beat: f64) -> f64 {
+    // From a little before the first.
+    let early = 0.01;
+    let found = hits(p.heard(from - early, to - early));
+    let half = beat / 2.0;
+    let count = ((to - from) / half).round() as usize;
+    assert_eq!(found.len(), count, "hits from {from} to {to}: {found:?}");
+    let off = found
+        .iter()
+        .enumerate()
+        .map(|(n, t)| (t - early - n as f64 * half).abs());
+    off.fold(0.0, f64::max)
+}
+
+/// A patch with a looper that hears the input and goes with a song of this
+/// tempo map.
+fn with_map(map: &str, looper: &str, cues: &[(&str, &str)]) -> String {
+    let looper = format!("wet=1 dry=0 {looper}");
+    patch(&looper, cues) + &format!("node song ctl.transport map=\"{map}\"\n")
+}
+
+#[test]
+fn a_loop_goes_with_the_song_to_another_tempo_keeps_its_key_and_comes_back_as_it_was() {
+    let scratch = Scratch::new("tempo");
+    let x = beats_and_note(120.0, 4.0);
+    for bpm in [90.0, 100.0, 126.0, 150.0, 200.0] {
+        // A take of 2 s from the second beat on, and the song at another tempo
+        // from its third bar on, for four bars.
+        let map = format!("tempo 0 120; tempo 8 {bpm}; tempo 24 120");
+        let text = with_map(&map, "", &[("record", "t1=0.1"), ("stop", "t1=2.4")]);
+        let mut p = Playing::new(&scratch, &text, x.clone());
+        p.until(4.5);
+        assert_eq!(p.value("layers"), 1.0);
+        let beat = 60.0 / bpm;
+        let back = 4.0 + 16.0 * beat;
+        let round = p.value("loop") as f64;
+        assert!((round - 4.0 * beat).abs() < 0.001, "{round} s at {bpm}");
+        p.until(back + 8.0);
+        let take = p.heard(3.5, 4.0).to_vec();
+        same(&take, &x[at(1.5)..at(2.0)], "at its own tempo");
+        // Another tempo: every hit once, on its time, in the same key.
+        let off = on_the_beat(&p, (4.0, back), beat);
+        assert!(off < 0.003, "{off} s off at {bpm}");
+        let there = p.heard(4.2, back);
+        let (own, other) = (tone(there, 220.0), tone(there, 220.0 * bpm / 120.0));
+        assert!(own > 0.05 && other < 0.02, "{own} {other}");
+        // Its own again: as it was recorded, sample for sample.
+        let round = p.heard(back + 4.5, back + 6.5);
+        let first = on_the_beat(&p, (back + 4.0, back + 8.0), 0.5);
+        assert!(first < 0.001, "{first} s off, back at its own");
+        let near = (-96i64..=96).find(|by| {
+            (SEAM + 96..at(1.95))
+                .all(|n| (round[n] - x[(at(0.5) as i64 + n as i64 + by) as usize]).abs() < 1e-6)
+        });
+        let near = near.is_some_and(|by| by.abs() < 10);
+        assert!(near, "not as it was recorded, back from {bpm}");
+    }
+}
+
+#[test]
+fn a_loop_goes_along_while_the_song_slows_down() {
+    let scratch = Scratch::new("glide");
+    let x = beats_and_note(120.0, 4.0);
+    // From the third bar on it slows down for four bars, to 80.
+    let map = "tempo 0 120; tempo 8 120 ->; tempo 24 80";
+    let cues = [("record", "t1=0.1"), ("stop", "t1=2.4")];
+    let mut p = Playing::new(&scratch, &with_map(map, "", &cues), x);
+    p.until(24.0);
+    // Beats a second fall evenly with the beats.
+    let time = |beat: f64| {
+        let (from, slope) = (2.0, (80.0 / 60.0 - 2.0) / 16.0);
+        4.0 + ((from + slope * (beat - 8.0)) / from).ln() / slope
+    };
+    let found = hits(p.heard(3.99, time(24.0) - 0.01));
+    let due: Vec<f64> = (0..32).map(|n| time(8.0 + n as f64 / 2.0) - 3.99).collect();
+    assert_eq!(found.len(), due.len(), "{found:?}");
+    let off = found.iter().zip(&due).map(|(a, b)| (a - b).abs());
+    let off = off.fold(0.0, f64::max);
+    assert!(off < 0.004, "{off} s");
+    let after = time(24.0);
+    let off = on_the_beat(&p, (after, after + 6.0), 0.75);
+    assert!(off < 0.003, "{off} s");
+}
+
+#[test]
+fn a_layer_recorded_at_another_tempo_is_played_as_it_is_there_and_goes_with_the_first() {
+    let scratch = Scratch::new("tempo-layer");
+    // A loop at 120, then its second layer at 100, from 5 s on.
+    let mut x = beats_and_note(120.0, 5.0);
+    let slow = 0.6;
+    let second = noise(at(12.0));
+    x.extend(&second);
+    let map = "tempo 0 120; tempo 8 100; tempo 28 120";
+    let cues = [("record", "t1=0.1 t2=5"), ("stop", "t1=2.4")];
+    let text = |sets: &str| with_map(map, sets, &cues);
+    let mut p = Playing::new(&scratch, &text("mute1=1"), x.clone());
+    p.until(5.0 + 3.0 * 4.0 * slow);
+    assert_eq!(p.value("layers"), 2.0);
+    // A round of it, and then round and round as it was recorded.
+    let round = 4.0 * slow;
+    let once = p.heard(5.0 + round, 5.0 + 2.0 * round);
+    let took = &x[at(5.0)..at(5.0 + round)];
+    // Where the loop comes round it makes up for a few frames.
+    let wrap = (0..took.len())
+        .filter(|&n| (once[n] - took[n]).abs() > 1e-6)
+        .count();
+    assert!(wrap <= 2 * SEAM, "{wrap} frames are not as they were");
+    // Back at 120 the first is as it was, and the second goes with it.
+    p.edit(&text("mute2=1"));
+    let back = 4.0 + 20.0 * slow;
+    p.until(back + 8.0);
+    let first = on_the_beat(&p, (back + 2.0, back + 8.0), 0.5);
+    assert!(first < 0.001, "{first} s");
+}
+
+#[test]
+fn a_loop_opened_again_or_let_go_on_a_looper_goes_at_the_tempo_of_the_song() {
+    let scratch = Scratch::new("tempo-file");
+    let x = beats_and_note(120.0, 4.0);
+    let cues = [("record", "t1=0.1"), ("stop", "t1=2.4")];
+    let mut p = Playing::new(&scratch, &with_map("tempo 0 120", "", &cues), x);
+    p.until(3.0);
+    let file = p.kept(1);
+    // Opened again in a song at 96, it waits for the song and goes with it.
+    let text = with_map("tempo 0 96", &format!("layer1={file} waits=1"), &[]);
+    let mut again = Playing::new(&scratch, &text, Vec::new());
+    again.until(12.0);
+    assert!((again.value("loop") - 2.5).abs() < 0.001);
+    let off = on_the_beat(&again, (2.5, 11.25), 0.625);
+    assert!(off < 0.003, "{off} s");
+    // A file of two beats at 150 goes round twice in a loop of four.
+    let short = beats_and_note(150.0, 0.8);
+    let bytes = oj::wav::bytes(&short, 1, RATE as u32).unwrap();
+    let bytes = oj::wav::with_beats(bytes, 2.0, short.len(), RATE as u32);
+    let other = keep_bytes(&again.path, &bytes);
+    let sets = format!("layer1={file} layer2={other} waits=1 mute1=1");
+    let text = with_map("tempo 0 96", &sets, &[]);
+    let mut both = Playing::new(&scratch, &text, Vec::new());
+    both.until(12.0);
+    assert_eq!(both.value("layers"), 2.0);
+    let off = on_the_beat(&both, (5.0, 11.25), 0.625);
+    assert!(off < 0.003, "{off} s");
+}
+
+#[test]
+fn the_tempo_dial_turned_by_hand_does_not_click_nor_lose_the_beat() {
+    let scratch = Scratch::new("tempo-dial");
+    let note = |n| 0.5 * (n as f32 * 100.0 * std::f32::consts::TAU / RATE as f32).sin();
+    let cues = [("record", "t1=0.1"), ("stop", "t1=2.4")];
+    let text =
+        |bpm: f64| patch("wet=1 dry=0", &cues) + &format!("node song ctl.transport bpm={bpm:.2}\n");
+    let mut p = Playing::new(&scratch, &text(120.0), (0..at(4.0)).map(note).collect());
+    p.until(4.0);
+    // Down to 90 and up to 140 in a second each, 60 times a second.
+    for step in 0..120 {
+        let bpm = match step < 60 {
+            true => 120.0 - step as f64 * 0.5,
+            false => 90.0 + (step - 59) as f64 * 50.0 / 60.0,
+        };
+        p.edit(&text(bpm));
+        p.until(4.0 + (step + 1) as f64 / 60.0);
+    }
+    p.until(20.0);
+    assert!((p.value("loop") - 4.0 * 60.0 / 140.0).abs() < 0.001);
+    let jump = largest_jump(p.heard(3.0, 20.0));
+    assert!(jump < 0.02, "a click: {jump}");
+}
+
 #[test]
 fn a_loop_stops_with_the_transport_and_begins_with_it_on_its_bar_line() {
     let scratch = Scratch::new("transport-stop");
@@ -1279,7 +1489,12 @@ impl Playing {
         while samples.len() < held.frames * held.channels {
             assert!(sandbox.read_sound(("loop", number - 1), &held, 1_000, &mut samples));
         }
-        keep(&self.path, &samples, held.channels as u16, RATE as u32)
+        let beats = sandbox.beats("loop", number - 1);
+        let bytes = oj::wav::bytes(&samples, held.channels as u16, RATE as u32).unwrap();
+        keep_bytes(
+            &self.path,
+            &oj::wav::with_beats(bytes, beats, held.frames, RATE as u32),
+        )
     }
 
     /// Edit, and give the engine the stored bytes the patch names now.
@@ -1292,8 +1507,12 @@ impl Playing {
 
 /// Keep a sound as a WAV file beside the patch at `path`: its constant.
 fn keep(path: &std::path::Path, samples: &[f32], channels: u16, rate: u32) -> String {
-    let bytes = oj::wav::bytes(samples, channels, rate).unwrap();
-    let hash = oj::blobs::put_in(&oj::blobs::own_dir(path), &bytes).unwrap();
+    keep_bytes(path, &oj::wav::bytes(samples, channels, rate).unwrap())
+}
+
+/// Keep a file beside the patch at `path`: its constant.
+fn keep_bytes(path: &std::path::Path, bytes: &[u8]) -> String {
+    let hash = oj::blobs::put_in(&oj::blobs::own_dir(path), bytes).unwrap();
     format!("blob:{}:take.wav", oj::hash::hex(&hash))
 }
 

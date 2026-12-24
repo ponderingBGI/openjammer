@@ -6,9 +6,20 @@
 import { create } from 'zustand';
 import type { ImportReport } from '../../core/importOld';
 
+/** What a project of another program brought into the song, and what it did not. */
+export interface SongReport {
+    name: string;
+    tracks: number;
+    clips: number;
+    /** The sounds that did not come, each with why. */
+    missing: Array<{ name: string; why: string }>;
+    /** What is not here as it was there, in sentences. */
+    lost: string[];
+}
+
 interface ImportReportState {
-    report: ImportReport | null;
-    show: (report: ImportReport) => void;
+    report: ImportReport | SongReport | null;
+    show: (report: ImportReport | SongReport) => void;
     close: () => void;
 }
 

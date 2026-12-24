@@ -69,6 +69,7 @@ interface KindExports {
     oj_process(state: number, table: number, frames: number, rate: number): void;
     /** Where a sound a node holds lies, as six words (`Held` in `core/oj/src/wasm.rs`), or 0. Only a kind that holds sound has it. */
     oj_sound?(state: number, number: number): number;
+    oj_beats?(state: number, number: number): number;
 }
 
 /** A sound a node holds: where its samples lie, and which of its frames hold sound (`held` of them, from `from` on, round its end). */
@@ -82,6 +83,8 @@ interface HeldSound {
     held: number;
     /** Another once the node recorded there again. */
     mark: number;
+    /** How many beats it has, 0 when that is not known. */
+    beats: number;
 }
 
 /** A sound being handed over: how many of its frames went. */
@@ -367,9 +370,10 @@ export class WebEngine {
     private heldSound(node: string, number: number): HeldSound | null {
         const [, k, state, rate] = /^holds (\d+) (\d+) (\d+)$/m.exec(this.say(`holds ${node}`)) ?? [];
         const kind = this.kinds[Number(k)];
-        let at = 0;
+        let [at, beats] = [0, 0];
         try {
             at = kind?.exports.oj_sound?.(Number(state), number - 1) ?? 0;
+            beats = kind?.exports.oj_beats?.(Number(state), number - 1) ?? 0;
         } catch {
             // A kind that fails here holds nothing to hand over.
         }
@@ -377,7 +381,7 @@ export class WebEngine {
         const words = kind.views().words;
         const [samples, frames, channels, from, held, mark] = [0, 1, 2, 3, 4, 5].map((i) => words[(at >>> 2) + i]!) as [number, number, number, number, number, number];
         const there = samples + frames * channels * 4 <= kind.views().bytes.length;
-        return there && frames > 0 && (channels === 1 || channels === 2) ? { kind, rate: Number(rate), at: samples, frames, channels, from, held, mark } : null;
+        return there && frames > 0 && (channels === 1 || channels === 2) ? { kind, rate: Number(rate), at: samples, frames, channels, from, held, mark, beats } : null;
     }
 
     /** The next piece of the sound being handed over. */
@@ -392,7 +396,7 @@ export class WebEngine {
         taking.done += frames;
         const last = taking.done >= held.frames;
         if (last || !same) this.takings.shift();
-        const head = encodeUtf8(`${node} ${name} ${held.channels} ${held.rate} ${!same ? 'gone' : last ? 'end' : 'more'} ${number}\n`);
+        const head = encodeUtf8(`${node} ${name} ${held.channels} ${held.rate} ${!same ? 'gone' : last ? 'end' : 'more'} ${number} ${held.beats}\n`);
         const piece = new Uint8Array(head.length + frames * held.channels * 4);
         piece.set(head);
         const width = held.channels * 4;

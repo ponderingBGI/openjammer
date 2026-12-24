@@ -37,9 +37,6 @@ export async function dropInSong(files: readonly File[], card?: string, folders?
         useUiViewStore.getState().setDockOpen(true);
         useEditingContextStore.getState().setSelection('arrangement', { clipIds });
     }
-    // What a project that did come in left behind is said beside it, on the timeline.
-    const left = problems.filter((problem) => files.some(({ name }) => problem.startsWith(`${name}: `)));
-    if (left.length) useArrangementStore.setState({ transportError: left.join(' ') });
     return problems.flatMap((problem) => {
         const file = files.find(({ name }) => problem.startsWith(`${name} `));
         return file ? [{ file, why: problem.slice(file.name.length + 1) }] : [];

@@ -145,10 +145,11 @@ clip yet it begins at the first bar, at its own tempo and meter, with every chan
 other it goes where it was let go, the notes on that song's beat and the sounds at their own speed. A
 sound that was stretched to the tempo there follows it here too, and the line of a clip's gain comes
 along. All of it is one step of undo.
-What stays behind is said on the timeline: a sound that was stretched more in one place than in
+What stays behind is listed beside the song, each missing sound by its name and with why: a sound that was stretched more in one place than in
 another is stretched evenly, one that is played at two paces keeps the one most of it has,
 and a sound that is not in the file is missing. Plugins,
-sends, the clip launcher and tracks with nothing on them are left out. Pro Tools does not write a
+sends, the clip launcher and tracks with nothing on them are left out; an empty track that somebody
+named is listed too. Pro Tools does not write a
 format others read: bring its songs as one sound file per track and a MIDI file.
 
 A set of Live (`src/song/files/readLiveSet.ts`) is said again as a DAWproject and read as one, so both
