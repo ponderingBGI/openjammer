@@ -461,6 +461,7 @@ test('an effect comes ready set under the name of its sound, and all is muted an
     await expect(card('Low cut')).toHaveCount(1);
     await byName(page, 'radio voice', 'Telephone');
     await expect.poll(() => node('telephone')).toBe('audio.filter cutoff=1400 mode=2 resonance=1');
+    await expect(card('Telephone')).toHaveCount(1);
     await byName(page, 'remove telephone');
     await expect.poll(() => node('telephone')).toBeUndefined();
 
