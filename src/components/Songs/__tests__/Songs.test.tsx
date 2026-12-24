@@ -113,6 +113,21 @@ describe('the songs', () => {
             expect([...document.querySelectorAll<SVGPathElement>('.set-cable')].map(({ dataset }) => [dataset.from, dataset.to])).toEqual([['b', 'now']]);
         });
 
+        it('fill up where they were pressed until their line, also when they are not the next, and only while they wait', () => {
+            useSetList.setState({ songs: [harbour, rain, night] });
+            render(<Songs open onGone={gone} />);
+            const filling = () => [...document.querySelectorAll('.song-comes')].map((edge) => edge.closest('button')!.getAttribute('aria-label'));
+            const from = performance.now() - 1000;
+            act(() => useSetList.setState({ pressed: harbour, waits: { from, until: from + 9000 } }));
+            expect(filling()).toEqual(['Harbour']);
+            const edge = document.querySelector<SVGElement>('.song-comes .set-fills')!;
+            expect(edge.style.getPropertyValue('--set-wait')).toBe('9000ms');
+            // A second of it is over already.
+            expect(parseFloat(edge.style.animationDelay)).toBeLessThanOrEqual(-1000);
+            act(() => useSetList.setState({ pressed: null, waits: null }));
+            expect(filling()).toEqual([]);
+        });
+
         it('come in and go out by a press, the open one with the first', () => {
             render(<Songs open onGone={gone} />);
             expect(screen.queryByRole('button', { name: 'Put Night drive in the set' })).toBeNull();

@@ -69,7 +69,6 @@ interface CanvasStore {
     fitToNodes: (bounds: NodeBounds, viewportWidth: number, viewportHeight: number) => void;
 }
 
-export const MIN_ZOOM = 0.1;
 const MAX_ZOOM = 2;
 const DEFAULT_ZOOM = 1;
 
@@ -87,14 +86,13 @@ export const canvasCovered = (): Readonly<typeof covered> => covered;
 /** The view in which `bounds` are seen whole, between what covers the canvas, and never larger than life. */
 export function wholeView(bounds: NodeBounds, viewportWidth: number, viewportHeight: number): { pan: Position; zoom: number } {
     const padding = 40; // px padding around nodes
-    const usable = Math.max(1, viewportHeight - covered.top - covered.bottom);
-    const fits = Math.min(viewportWidth / (bounds.width + padding * 2), usable / (bounds.height + padding * 2));
-    const zoom = Math.min(Math.max(fits, MIN_ZOOM), 1);
+    const usable = { width: Math.max(1, viewportWidth - covered.right), height: Math.max(1, viewportHeight - covered.top - covered.bottom) };
+    const zoom = Math.min(usable.width / (bounds.width + padding * 2), usable.height / (bounds.height + padding * 2), 1);
     return {
         zoom,
         pan: {
-            x: viewportWidth / 2 - bounds.centerX * zoom,
-            y: covered.top + usable / 2 - bounds.centerY * zoom,
+            x: usable.width / 2 - bounds.centerX * zoom,
+            y: covered.top + usable.height / 2 - bounds.centerY * zoom,
         },
     };
 }
@@ -117,7 +115,7 @@ export const useCanvasStore = create<CanvasStore>((set, get) => ({
     // Transform Actions
     setPan: (pan) => set({ pan }),
 
-    setZoom: (zoom) => set({ zoom: Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, zoom)) }),
+    setZoom: (zoom) => set({ zoom: Math.min(MAX_ZOOM, zoom) }),
 
     panBy: (delta) => set((state) => ({
         pan: {
@@ -127,7 +125,7 @@ export const useCanvasStore = create<CanvasStore>((set, get) => ({
     })),
 
     zoomTo: (newZoom, center) => {
-        const clampedZoom = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, newZoom));
+        const clampedZoom = Math.min(MAX_ZOOM, newZoom);
 
         if (center) {
             const state = get();

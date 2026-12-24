@@ -546,7 +546,7 @@ describe('recorded sound on the core', () => {
     it('gives a microphone one track', () => {
         const mic = apply(PATCH, ['node mic audio.in']);
         expect(whyNoTrack(mic, 'mic', new Map())).toBeNull();
-        expect(whyNoTrack(apply(mic, ['wire mic.audio -> bass_5f1.sound']), 'mic', new Map())).toBe('mic goes through a track already');
+        expect(whyNoTrack(apply(mic, ['wire mic.audio -> bass_5f1.sound']), 'mic', new Map())).toBe('mic is recorded by the track bass_5f1 already, one take over the other');
     });
 
     it('shows a track that records sound as an audio track, whatever it plays', () => {

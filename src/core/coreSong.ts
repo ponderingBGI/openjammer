@@ -694,14 +694,17 @@ function inputLines(patch: CoreDoc, id: string, input: string, taken: Set<string
     return [...lines, ...mix.lines, ...heard.flatMap((to) => [`unwire ${to}`, `wire ${mix.after} -> ${to}`])];
 }
 
-/** Whether a track takes the sound of the microphone `input` already. */
-const inTrack = (patch: CoreDoc, input: string): boolean => [...patch.wires].some(([to, from]) => to.endsWith('.sound') && splitRef(from)[0] === input);
+/** The track that takes the sound of the microphone `input` already. */
+const recordedBy = (patch: CoreDoc, input: string): string | undefined => [...patch.wires].flatMap(([to, from]) => (to.endsWith('.sound') && splitRef(from)[0] === input ? [splitRef(to)[0]] : []))[0];
 
 /** Why no new track can play the node `ref`, or keep what the microphone `ref` hears, or null when one can. */
 export function whyNoTrack(patch: CoreDoc, ref: string, kinds: ReadonlyMap<string, Kind>): string | null {
     const node = patch.nodes.get(ref);
     if (!node) return `there is no node ${ref} for a track to play`;
-    if (node.kind === AUDIO_IN_KIND) return inTrack(patch, ref) ? `${ref} goes through a track already` : null;
+    if (node.kind === AUDIO_IN_KIND) {
+        const track = recordedBy(patch, ref);
+        return track === undefined ? null : `${ref} is recorded by the track ${track} already, one take over the other`;
+    }
     if (playedInstrument(patch, ref, kinds)) return null;
     return patch.wires.has(`${ref}.notes`) ? `${ref} is played by a track already` : `${ref} takes no notes: a track plays an instrument, such as instrument.piano or instrument.drums`;
 }
@@ -749,7 +752,7 @@ export function trackPatchLines(arr: Arrangement, patch: CoreDoc, asked: Readonl
             tracks.push(id);
             continue;
         }
-        if (patch.nodes.get(track.ref)?.kind === AUDIO_IN_KIND && !inTrack(patch, track.ref) && !joined.has(track.ref)) {
+        if (patch.nodes.get(track.ref)?.kind === AUDIO_IN_KIND && !recordedBy(patch, track.ref) && !joined.has(track.ref)) {
             joined.add(track.ref);
             const made = [`node ${id} ${TRACK_KIND}`, `wire ${transport}.beat -> ${id}.clock`];
             lines.push(...made, ...inputLines(patchAfter(patch, made), id, track.ref, taken, kinds ?? new Map()));

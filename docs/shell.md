@@ -193,8 +193,9 @@ There are no menus. One step further out than the top of a song lie all the song
   their order, with a cable from each to the next. Carry a sheet beside another one and they are a set; carry it
   beside one of the set and it comes in there, or changes its place. The place is free, and the others have made
   room, before the hand lets go. Shake a sheet and it is out. `Alt` and an arrow do the same, and so does the
-  button left of the name. While a song that was pressed waits for its line, the cable to it fills up. The top bar
-  names the song that plays, whose name leads back here, and the next one (`src/components/Shell/SetList.tsx`,
+  button left of the name. While a song that was pressed waits for its line, the edge of its sheet fills up, and the
+  cable to it when it is the next. The top bar names the song that plays, whose name leads
+  back here, and the next one (`src/components/Shell/SetList.tsx`,
   [live.md](../core/docs/live.md)).
 - **A new song that was only looked at is gone once you leave it** (the page): it was never changed, named, played
   in or put in the set.
@@ -631,6 +632,10 @@ can never disagree.
 
 **Tap tempo.** `T` in time, four times, and the song has that tempo; each tap after that makes it truer
 (`src/song/tapTempo.ts`). The number beats with the hand, so one sees that it is heard.
+
+**All of it.** However large a song is, it can be seen whole, over the timeline and beside an open panel. How far
+out the canvas goes comes from its cards, not from a number (`zoomBy.ts`), and every way to zoom goes through there:
+the wheel, a pinch, fingers, the keys and words.
 
 **Lost.** `Alt+0` glides to where every card is seen, from wherever the canvas was left (`showAll`). A
 control reached with `Tab` off the screen or under the dock is panned to, card and all (`showFocused`).

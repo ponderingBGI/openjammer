@@ -32,6 +32,11 @@ describe('two cables in one socket', () => {
         expect(connectLines(model(three), 'b.audio', 'out.audio')).toEqual([]);
     });
 
+    it('leave a voice its own way out beside the melody that it only turns down', () => {
+        const ducked = docFromLines(['node voice audio.sine', 'node melody audio.sine', 'node duck audio.duck', 'node out audio.out', 'wire voice.audio -> out.audio', 'wire melody.audio -> duck.audio', 'wire voice.audio -> duck.by']);
+        expect(seen(connect(ducked, 'duck.audio', 'out.audio')).filter((wire) => wire.endsWith('out.audio'))).toEqual(['duck -> out.audio', 'voice -> out.audio']);
+    });
+
     it('leave the patch as it was when one is pulled out, whichever it is', () => {
         expect(wires(pull(two, 'b'))).toEqual(wires(START));
         expect(pull(two, 'b').nodes.size).toBe(START.nodes.size);
