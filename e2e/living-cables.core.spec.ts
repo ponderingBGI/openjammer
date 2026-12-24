@@ -186,7 +186,7 @@ test('a cable pulled out and let go on paper is out, and a miss takes nothing ou
 
 test('a cable to a card right under its own goes around in a loop, behind neither of them', async ({ page }) => {
     await open(page);
-    for (const place of ['synth place x=0 y=0', 'out place x=0 y=260']) expect(await ask(page, `layout node ${place}`)).toMatchObject({ ok: true });
+    for (const place of ['synth place x=440 y=0', 'out place x=440 y=260']) expect(await ask(page, `layout node ${place}`)).toMatchObject({ ok: true });
     /** How much of it lies behind a card, but for the little from each socket to the side of its card. */
     const hidden = () => sound(page).evaluate((path) => {
         const line = path as SVGPathElement;
