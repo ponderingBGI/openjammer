@@ -69,6 +69,11 @@ describe('what the hand shows', () => {
         expect(inside).toMatchObject({ says: 'shownInside', press: 'twice' });
     });
 
+    it('pulls the line across a clip to where there is more room, not the clip', () => {
+        stand('<div class="arrangement-clip" data-box="20 40 400 80"><span class="arrangement-clip__level" id="it" data-box="20 55 400 9"></span></div>');
+        expect(shows('#it')).toMatchObject([{ says: 'shownLevel', at: AT, to: { x: 100, y: 78 } }]);
+    });
+
     it('shows on empty paper that two presses bring something', () => {
         stand('<div class="node-canvas"><div id="it"></div></div>');
         expect(shows('#it')).toEqual([{ says: 'shownAdd', at: AT, press: 'twice', brings: AT }]);

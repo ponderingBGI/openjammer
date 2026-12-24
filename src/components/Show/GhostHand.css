@@ -88,6 +88,12 @@
     animation-name: oj-shown-carry;
 }
 
+/* A line that is pulled is lit, as under the person's own hand. */
+.oj-shown__carries .arrangement-clip__level::before {
+    background: var(--timeline-selection);
+    opacity: 1;
+}
+
 /* The shelf, as far as a glance sees it. */
 .oj-shown__brings {
     display: grid;

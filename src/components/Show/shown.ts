@@ -182,6 +182,10 @@ function dock(edge: Element, pointer: Point): Shown[] {
 /** The things that show something, the innermost first. One that does nothing but be pressed says so with its words. */
 const THINGS: ReadonlyArray<readonly [selector: string, shows: (element: HTMLElement, pointer: Point) => Shown[]]> = [
     ['[data-port-id][data-node-id]', wire],
+    ['.arrangement-clip__level:not([aria-disabled])', (line, pointer) => {
+        const clip = middle(boxOf(line.parentElement!));
+        return [{ says: 'shownLevel', at: pointer, to: { x: pointer.x, y: pointer.y + (pointer.y < clip.y ? PULL : -PULL) / 4 }, carries: line }];
+    }],
     ['[role="slider"]', turn],
     ['.sound-picture', (element, pointer) => {
         const shown = bead(element, pointer);

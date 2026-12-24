@@ -135,6 +135,11 @@ test('the song is moved, opened, played from and pulled apart as the hand shows 
     await doAsShown(page, await middle(page, '.arrangement-track__title'), 'shownLevel');
     await expect.poll(() => fader.inputValue()).not.toBe(level);
 
+    const line = page.locator('[data-clip-id="t2.c0"] .arrangement-clip__level');
+    await expect(line).toHaveText('0.0 dB');
+    await doAsShown(page, await middle(page, '[data-clip-id="t2.c0"] .arrangement-clip__level'), 'shownLevel');
+    await expect(line).toHaveText(/^-/);
+
     await doAsShown(page, await middle(page, '[data-clip-id="t2.c0"]', 0.5, 0.8), 'shownInside');
     await expect(page.locator('.piano-roll')).toBeVisible();
 });
