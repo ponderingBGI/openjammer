@@ -8,9 +8,10 @@ type Bridge = { __openjammerE2E: { agentTool(name: string, args: unknown): Promi
 
 const edit = (page: Page, lines: string) => page.evaluate((said) => (window as unknown as Bridge).__openjammerE2E.agentTool('edit', { lines: said }).then(({ ok, text }) => (ok ? '' : text)), lines);
 
-/** Twelve seconds: a tone in the first half and nothing in the second. */
-function halfATone(): Buffer {
-    const [rate, frames] = [48_000, 576_000];
+/** A sound file of so many seconds, one sample of it at a time. */
+function wav(seconds: number, sample: (time: number) => number): Buffer {
+    const rate = 48_000;
+    const frames = seconds * rate;
     const file = Buffer.alloc(44 + frames * 2);
     file.write('RIFF', 0);
     file.writeUInt32LE(36 + frames * 2, 4);
@@ -24,9 +25,16 @@ function halfATone(): Buffer {
     file.writeUInt16LE(16, 34);
     file.write('data', 36);
     file.writeUInt32LE(frames * 2, 40);
-    for (let i = 0; i < frames / 2; i++) file.writeInt16LE(Math.round(Math.sin((i * 2 * Math.PI * 220) / rate) * 16_000), 44 + i * 2);
+    for (let i = 0; i < frames; i++) file.writeInt16LE(Math.round(sample(i / rate) * 32_767), 44 + i * 2);
     return file;
 }
+
+/** Twelve seconds: a tone in the first half and nothing in the second. */
+const halfATone = () => wav(12, (time) => (time < 6 ? Math.sin(time * 2 * Math.PI * 220) / 2 : 0));
+
+/** Silence, and then a knock at each of these seconds. */
+const KNOCKS = [0.5, 1, 1.25, 2];
+const knocks = () => wav(3, (time) => KNOCKS.reduce((sum, at) => sum + (time < at ? 0 : Math.exp(-30 * (time - at)) * Math.sin((time - at) * 2 * Math.PI * 180) * 0.7), 0));
 
 test.beforeEach(async ({ page }) => {
     await page.goto('/');
@@ -60,6 +68,21 @@ test('a piece of a chopped sample sounds under the hand, and only its own part',
     // More pieces, more lines.
     expect(await edit(page, 'set chop.slices 16')).toBe('');
     await expect(pieces).toHaveCount(16);
+});
+
+test('a beat is cut at its hits, from the first one on', async ({ page }) => {
+    expect(await edit(page, 'node chop audio.slicer\nwire chop.audio -> out.audio')).toBe('');
+    const card = page.locator('[data-canvas-node-root="chop"]');
+    await card.locator('input[type="file"]').setInputFiles({ name: 'knocks.wav', mimeType: 'audio/wav', buffer: knocks() });
+    const pieces = card.locator('[data-piece]');
+    await expect(pieces).toHaveCount(KNOCKS.length);
+    const starts = await pieces.evaluateAll((all) => all.map((one) => (parseFloat((one as HTMLElement).style.left) / 100) * 3));
+    for (const [piece, at] of KNOCKS.entries()) expect(Math.abs(starts[piece]! - at)).toBeLessThan(0.01);
+    // Fewer pieces are the strongest hits still; even ones are asked for.
+    expect(await edit(page, 'set chop.slices 2')).toBe('');
+    await expect(pieces).toHaveCount(2);
+    expect(await edit(page, 'set chop.slices 8\nset chop.even 1')).toBe('');
+    await expect(pieces).toHaveCount(8);
 });
 
 test("a DJ's bass is pulled out on the picture", async ({ page }) => {

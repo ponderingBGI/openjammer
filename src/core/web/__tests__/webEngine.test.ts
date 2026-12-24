@@ -236,6 +236,30 @@ function made(run: () => void): number {
     return count;
 }
 
+describe('WebEngine in a memory of more than 2 GB', () => {
+    it('finds what lies past 2 GB, whose address the engine gives as a number below 0', () => {
+        const at = 0x8000_0000 + TODO_AT, heard = 0x8000_0000 + HEARD;
+        const memory = new WebAssembly.Memory({ initial: 0x8000 + 1 });
+        const { exports } = handEngine([]);
+        let asked = '';
+        const engine = new WebEngine({
+            ...exports,
+            memory,
+            oj_request: () => at | 0,
+            oj_answer: () => at | 0,
+            oj_say: () => {
+                asked = new TextDecoder().decode(new Uint8Array(memory.buffer, at, 5));
+                return new TextEncoder().encodeInto('heard\nok', new Uint8Array(memory.buffer, at)).written;
+            },
+            oj_heard: () => heard | 0,
+        });
+        expect(engine.say('patch')).toBe('heard\nok');
+        expect(asked).toBe('patch');
+        new Float32Array(memory.buffer, heard, 4).fill(0.5);
+        expect([...engine.block(2).samples]).toEqual([0.5, 0.5, 0.5, 0.5]);
+    });
+});
+
 describe.each([['two memories at once', undefined], ['one memory only, as in Safari', null]])('WebEngine.block on the audio thread, in a browser whose modules hold %s', (_, copier) => {
     const rate = new Float32Array([48000]);
     const rateBits = new Uint32Array(rate.buffer)[0]!;

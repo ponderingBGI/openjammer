@@ -11,9 +11,16 @@
  * GitHub's releases with a CLAP, VST3 or Audio Unit in it, no installer. A file
  * its maker took away or replaced since the registry saw it is left out, and the
  * next best of the plugin is taken.
+ *
+ * What a download gives under other names than its own (a pack, a synthesizer
+ * with its effects) no registry says: `src-tauri/plugins/names.json` has it by
+ * the plugin's id, each name with the maker it says, as `oj plugins scan` found
+ * them on Linux.
  */
 
 import { join } from 'node:path';
+
+import names from '../src-tauri/plugins/names.json';
 
 const REGISTRY = 'https://open-audio-stack.github.io/open-audio-stack-registry/plugins/index.json';
 const OUT = join(import.meta.dirname, '..', 'src-tauri', 'plugins', 'list.json');
@@ -99,6 +106,7 @@ const answer = await fetch(REGISTRY);
 if (!answer.ok) throw new Error(`${REGISTRY}: ${answer.status}`);
 const registry = await answer.json() as Record<string, RegistryPlugin>;
 const left: string[] = [];
+const gives: Readonly<Record<string, string[][]>> = names;
 
 async function line([id, plugin]: [string, RegistryPlugin]) {
     const { name, author, type, tags = [], files } = plugin.versions[plugin.version]!;
@@ -116,7 +124,7 @@ async function line([id, plugin]: [string, RegistryPlugin]) {
     }
     if (!Object.keys(get).length) return [];
     const words = [...new Set([type, ...tags].map((word) => word.toLowerCase()))].filter((word) => word !== name.toLowerCase()).sort();
-    return [{ id, name: name.trim(), by: author.trim(), words, get }];
+    return [{ id, name: name.trim(), by: author.trim(), words, ...(gives[id] && { gives: gives[id] }), get }];
 }
 
 const waiting = Object.entries(registry);

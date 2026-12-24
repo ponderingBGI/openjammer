@@ -4,6 +4,7 @@ in  channel value default=0 min=0 max=16 step=1
 in  cc      value default=74 min=0 max=127 step=1
 in  name    value text default=""
 in  map     value text default=""
+in  does    value text default=""
 out notes   event note
 out bend    value
 out wheel   value

@@ -339,6 +339,10 @@ describe('a pad with a job of its own', () => {
             nodes: new Map([['m', { data: { map: 'p1=n36|44@10 p2=n37@10' } }]]),
             connections: new Map([['w', { sourceNodeId: 'm', sourcePortId: 'p1' }]]),
         } as unknown as Parameters<typeof padHasJob>[0];
-        expect([36, 44, 37, 38].map((key) => padHasJob(graph, 'm', key))).toEqual([true, true, false, false]);
+        expect([36, 44, 37, 38].map((key) => padHasJob(graph, 'm', key, 10))).toEqual([true, true, false, false]);
+        expect(padHasJob(graph, 'm', 36, 1)).toBe(false);
+        // One that presses a button on the screen, on the channel it says.
+        const presses = { nodes: new Map([['m', { data: { does: 'loop=n40@10 play=n91' } }]]), connections: new Map() } as unknown as Parameters<typeof padHasJob>[0];
+        expect([[40, 10], [40, 1], [91, 1]].map(([key, channel]) => padHasJob(presses, 'm', key!, channel!))).toEqual([true, false, true]);
     });
 });

@@ -6,6 +6,7 @@ import { _resetForTests, register, registerAll } from '../../../store/commandReg
 import { usePaletteLearningStore } from '../../../store/paletteLearningStore';
 import { PASTE } from '../../Canvas/canvasVerbs';
 import { buildAppCommands, projectCommands } from '../useCommandSources';
+import { useInk } from '../../../song/ink';
 import { songCommands, trackCommands } from '../songCommands';
 import { SONG } from '../../PianoRoll/__tests__/inside';
 import { useCoreLibraryPanel } from '../../../core/coreLibraryPanel';
@@ -16,7 +17,7 @@ import { useTrackLaneViewStore } from '../../../store/trackLaneViewStore';
 import { commandNamed, firstCommands, fittingCommands, pickCommand } from '../commands';
 
 const run = vi.fn();
-const add = (id: string, title: string, more: { keywords?: string[]; aka?: string[]; plays?: boolean; disabledReason?: string } = {}) => register({ id, title, group: 'Nodes', targets: ['global'], run, ...more });
+const add = (id: string, title: string, more: { keywords?: string[]; aka?: string[]; plays?: boolean; goodFor?: Record<string, number>; disabledReason?: string } = {}) => register({ id, title, group: 'Nodes', targets: ['global'], run, ...more });
 const fitting = (words: string) => fittingCommands(words, buildPaletteCtx()).map(({ action, named }) => [action.title, named]);
 
 beforeEach(() => {
@@ -93,6 +94,13 @@ describe('the commands that fit', () => {
         expect(fitting('ta')).toEqual([]);
     });
 
+    it('begin with the best of the plugins that are here too, and what the app has by that name before them', () => {
+        add('tape', 'Add Tape');
+        add('toy', 'Add Toy', { keywords: ['tape'], plays: true });
+        add('reel', 'Add Old Reel', { keywords: ['tape'], goodFor: { tape: 10 } });
+        expect(fitting('tape').map(([title]) => title)).toEqual(['Add Tape', 'Add Old Reel', 'Add Toy']);
+    });
+
     it('are the other projects and the examples too, by name', () => {
         const open = vi.fn();
         registerAll(projectCommands([{ id: '1', name: 'Late Train', open }], [{ id: 'loop-station', name: 'Loop station', open: run }]));
@@ -137,6 +145,25 @@ describe('the commands that fit', () => {
         expect(told.mock.calls).toEqual([[60], [240]]);
         useArrangementStore.getState().apply({ kind: 'setTempo', tempoBpm: 170 });
         expect(commandNamed('double time', ctx)).toBeUndefined();
+    });
+
+    it('loop when it is said, and only the word for it ends the loop', () => {
+        registerAll(songCommands());
+        const ctx = buildPaletteCtx();
+        useInk.setState({ phrases: [], looked: {} });
+        useArrangementStore.getState().setArrangement(null);
+        // With no song and nothing played there is nothing to loop: it is an ask.
+        expect(commandNamed('loop this', ctx)).toBeUndefined();
+        useArrangementStore.getState().setArrangement(structuredClone(SONG));
+        useArrangementStore.setState({ loopEnabled: false });
+        const on = () => useArrangementStore.getState().loopEnabled;
+        for (const words of ['loop this', 'loop']) {
+            commandNamed(words, ctx)!.run(ctx);
+            expect(on(), words).toBe(true);
+        }
+        commandNamed('stop looping', ctx)!.run(ctx);
+        expect(on()).toBe(false);
+        expect(commandNamed('loop off', ctx)).toBeUndefined();
     });
 
     it('let a chosen sound come in and go out, for a bar or half of a shorter one', () => {

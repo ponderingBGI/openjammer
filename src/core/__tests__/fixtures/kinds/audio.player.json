@@ -163,6 +163,13 @@
       "name": "resume",
       "flow": "event",
       "type": "trigger"
+    },
+    {
+      "name": "counting",
+      "flow": "value",
+      "type": "number",
+      "default": 0,
+      "from": "ctl.transport.counting"
     }
   ],
   "out": [

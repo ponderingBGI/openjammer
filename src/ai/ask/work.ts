@@ -6,6 +6,7 @@
 
 export { drawDevice } from './devices';
 export { runAsk } from './loop';
+export { printPlayed } from './played';
 export { printKinds } from './patchText';
 export { printAll, printInSong, runAskTool } from './runTool';
 export { TalkError } from './talk';

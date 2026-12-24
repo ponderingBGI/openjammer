@@ -2,6 +2,7 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Page } from '@playwright/test';
 import { expect, test } from './helpers/coreTest';
+import { keyboardOn } from './helpers/keyboardOn';
 import { openCard } from './helpers/openCard';
 import { askEngine, editsSaved, loudness, touchPage } from './journeys/coreSupport';
 
@@ -52,8 +53,9 @@ test('a song plays on the transport\'s beat, and is there after a reload', async
         await expect.poll(() => loudness(page)).toBeLessThan(0.0001);
     };
     await plays();
-    const [found, bands] = await askEngine(page, `wave ${HASH}`);
+    const [found, hits, bands] = await askEngine(page, `wave ${HASH}`);
     expect(found).toMatch(new RegExp(`^wave ${HASH} frames=170710 rate=44100 channels=1 bpm=(124|123\\.999\\d*) first=0 sure=`));
+    expect(hits).toMatch(/^hits \d+ \d+ /);
     expect(bands).toMatch(/^bands 0 /);
 
     await editsSaved(page);
@@ -102,6 +104,37 @@ test('Space plays a song let go in a fresh project, in its own tempo, and stops 
     // And again, now that there is a timeline with an empty track.
     await page.keyboard.press('Space');
     await expect(deck).toHaveAttribute('data-player-state', 'playing', { timeout: 15_000 });
+});
+
+test('a song that was played to goes into the timeline with what was played, and Play has both', async ({ page }) => {
+    await page.goto('/');
+    await expect(node(page, 'synth')).toBeVisible({ timeout: 30_000 });
+    await letGo(page, clicks(20), 'Long_Way_Home.wav');
+    const deck = node(page, 'player').locator('.song-deck');
+    await expect(deck).toHaveAttribute('data-player-state', 'ready', { timeout: 30_000 });
+    await keyboardOn(page);
+    await page.keyboard.press('Space');
+    await expect(deck).toHaveAttribute('data-player-state', 'playing', { timeout: 15_000 });
+    await page.waitForTimeout(1500);
+    await page.keyboard.down('z');
+    await page.waitForTimeout(300);
+    await page.keyboard.up('z');
+    await page.waitForTimeout(1500);
+    await page.keyboard.press('Space');
+    await expect(deck).toHaveAttribute('data-player-state', 'ready');
+
+    // Played again, the notes and the song are in the timeline, and the Player is silent.
+    const clips = async () => (await askEngine(page, 'song')).filter((line) => / clip /.test(line));
+    await page.keyboard.press('Space');
+    await expect.poll(async () => (await clips()).length, { timeout: 15_000 }).toBe(2);
+    const song = (await clips()).find((line) => line.includes('audio'))!;
+    // From the first click, which is a fifth of a second into the file, to its end: only the transport stopped it.
+    const word = (name: string) => Number(new RegExp(` ${name}=(\\S+)`).exec(song)?.[1]);
+    expect(word('at')).toBe(0);
+    expect(Math.abs(word('start') / 22_050 - 0.2)).toBeLessThan(0.002);
+    expect(Math.abs(word('len') / 960 - (19.8 * 124) / 60)).toBeLessThan(0.01);
+    await expect.poll(() => loudness(page)).toBeGreaterThan(0.01);
+    expect(await said(page, 'playing', 'player')).toBe(0);
 });
 
 test('a dropped song begins the set in its own tempo, has its bars pulled right and goes round', async ({ page }) => {
