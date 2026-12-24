@@ -5,16 +5,16 @@
  */
 
 import { useEffect, useRef } from 'react';
-import type { GraphNode } from '../../engine/types';
-import { useCoreRuntime } from '../../core/coreRuntime';
-import { useCoreValue } from '../../core/useCoreValue';
-import { noteLabel, noteName } from '../controls/noteNames';
-import './CoreTuner.css';
+import type { GraphNode } from '../../../engine/types';
+import { useCoreRuntime } from '../../../core/coreRuntime';
+import { useCoreValue } from '../../../core/useCoreValue';
+import { noteLabel, noteName } from '../../controls/noteNames';
+import './audio.tuner.css';
 
 /** As near as an ear tells two notes one after the other apart. */
 const IN_TUNE = 4;
 
-export function TunerPanel({ node }: { node: GraphNode }) {
+export default function TunerPanel({ node }: { node: GraphNode }) {
     const key = Math.round(Number(useCoreValue(`${node.id}.key`) ?? 0));
     const hub = useCoreRuntime((state) => state.hub);
     const card = useRef<HTMLDivElement>(null);

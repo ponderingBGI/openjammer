@@ -16,7 +16,7 @@ import { CoreValueHub } from '../coreValues';
 import { CORE_PLUGIN_PREFIX, emptyOverlay, genericDefinition, projectGraph, type CoreModel } from '../projection';
 import { writeWav } from '../coreSamples';
 import { docFromLines, type Kind } from '../protocol';
-import shipped from './fixtures/kinds.json';
+import shipped from './fixtures/kinds';
 
 const KINDS = new Map((shipped as Kind[]).map((kind) => [kind.id, kind]));
 /** A kind somebody made: many triggers, and no panel of its own. */

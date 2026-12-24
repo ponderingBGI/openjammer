@@ -1,0 +1,38 @@
+{
+  "id": "note.colour",
+  "dir": "core/kinds/note.colour",
+  "in": [
+    {
+      "name": "notes",
+      "flow": "event",
+      "type": "note"
+    },
+    {
+      "name": "first",
+      "flow": "value",
+      "type": "colour",
+      "default": [
+        1,
+        0.25,
+        0.08,
+        1
+      ]
+    }
+  ],
+  "out": [
+    {
+      "name": "colour",
+      "flow": "value",
+      "type": "colour",
+      "default": [
+        0,
+        0,
+        0,
+        1
+      ],
+      "fail": "hold"
+    }
+  ],
+  "shipped": true,
+  "addon": "core"
+}

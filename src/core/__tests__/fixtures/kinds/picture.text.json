@@ -1,0 +1,118 @@
+{
+  "id": "picture.text",
+  "dir": "core/kinds/picture.text",
+  "in": [
+    {
+      "name": "behind",
+      "flow": "value",
+      "type": "picture",
+      "default": null,
+      "formats": [
+        "rgba8"
+      ]
+    },
+    {
+      "name": "text",
+      "flow": "value",
+      "type": "text",
+      "default": "Hello"
+    },
+    {
+      "name": "colour",
+      "flow": "value",
+      "type": "colour",
+      "default": [
+        1,
+        1,
+        1,
+        1
+      ]
+    },
+    {
+      "name": "back",
+      "flow": "value",
+      "type": "colour",
+      "default": [
+        0.003,
+        0.003,
+        0.006,
+        1
+      ]
+    },
+    {
+      "name": "size",
+      "flow": "value",
+      "type": "number",
+      "default": 0.9,
+      "min": 0,
+      "max": 1
+    },
+    {
+      "name": "glow",
+      "flow": "value",
+      "type": "number",
+      "default": 0,
+      "min": 0,
+      "max": 1
+    },
+    {
+      "name": "opacity",
+      "flow": "value",
+      "type": "number",
+      "default": 1,
+      "min": 0,
+      "max": 1
+    },
+    {
+      "name": "x",
+      "flow": "value",
+      "type": "number",
+      "default": 0.5,
+      "min": 0,
+      "max": 1
+    },
+    {
+      "name": "y",
+      "flow": "value",
+      "type": "number",
+      "default": 0.5,
+      "min": 0,
+      "max": 1
+    },
+    {
+      "name": "width",
+      "flow": "value",
+      "type": "number",
+      "default": 640,
+      "min": 16,
+      "max": 2048,
+      "unit": "px",
+      "step": 1
+    },
+    {
+      "name": "height",
+      "flow": "value",
+      "type": "number",
+      "default": 360,
+      "min": 16,
+      "max": 2048,
+      "unit": "px",
+      "step": 1
+    }
+  ],
+  "out": [
+    {
+      "name": "picture",
+      "flow": "value",
+      "type": "picture",
+      "default": null,
+      "formats": [
+        "rgba8"
+      ],
+      "fail": "hold"
+    }
+  ],
+  "time": 1,
+  "shipped": true,
+  "addon": "pictures"
+}

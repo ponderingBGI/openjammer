@@ -20,6 +20,7 @@ import { JOINT_KINDS, patchAfter, tidyLines, wireLines, wiresInto } from '../../
 import { placeOfCable } from '../../core/morph';
 import { noteLabel } from '../../components/controls/noteNames';
 import { recordedOf } from '../../core/recorded';
+import { fromCards } from '../../core/cards';
 import { restSockets, sidePort } from '../../core/restSockets';
 import { BELOW, cableBetween, freePlace, isBehind, type Behind, type CardBox, type CardSize } from '../../utils/spawnPlacement';
 import { colourOfHex } from '../../core/colourLight';
@@ -45,26 +46,10 @@ const called = (id: string, name: string | undefined) => (name && name !== words
 
 /** What a kind's name and ports do not say, and an agent gets wrong. */
 const REMARKS: Record<string, string> = {
-    'audio.voice': 'older: an instrument.* sounds better',
-    'audio.drums': 'older: the drums are instrument.drums or instrument.drum-machine',
-    'audio.synth': 'to build a sound from its waves and filter; for a lead, bass, pad or pluck that is good at once take an instrument.synth-*',
+    ...fromCards((card) => card.remark),
     'keys.in': 'what the person plays, on the computer keyboard and on MIDI keys; it plays everything wired from it, so wire from the one that is there and add no second. The letters are shortcuts until the person presses its number, 2 for the first: say so when they are to play',
-    'note.arp': 'plays the chord that is held one key at a time, in time with the song by itself: put it between the keys and the instrument',
-    'audio.in': 'the microphone; it stays closed until the person plucks the string on its card, so say that when you add one',
-    'audio.distortion': 'makes what a synth plays far louder: with level near 0.3 it stays about as loud as it was',
-    'note.chord': 'plays a whole chord of the key for each single note, so one finger or a bass line is enough: put it between the keys (or the track) and the instrument, and set key and scale to those of the song',
-    'audio.isolator': 'for a deck in a DJ set: at 0 a band is gone, so one song can make room for the bass of the next',
-    'audio.tune': 'puts one voice in tune live: set key and scale to those of the song, and where no key is known leave all_keys, since a wrong scale pulls right notes off; time=0 is the hard robotic effect. It goes before a reverb or a delay, never after',
     'audio.duck': 'the sidechain: wire the sound that steps back through audio, and the kick or voice it makes room for into by, which also keeps its own wire to the speaker',
     'audio.compressor': 'makes up for the loudness it takes by itself, so put no gain behind it',
-    'audio.tuner': 'only listens: wire the sound to tune into it beside where it goes already, and nothing out of it is needed',
-    'note.sing': 'turns a hummed, sung or whistled melody into notes: wire audio.in into it and its notes into an instrument',
-    'ctl.lfo': 'wire its value to a number and it swings that around what it is set to, or what another wire turns it to, a third of its way: set the number to the middle',
-    'ctl.cycle': 'keeps time with the song by itself: for a wobble, a swell or a duck on every beat wire its value to the number and set low and high to what that number should reach; sine is lowest on the beat',
-    'text.lyrics': 'hands on the line that is sung now, in time with the song by itself: write lyrics="[1] first line\\n[3] second line" with the bar each starts in ([3.2] is its second beat, [0:12.5] a time in a recording), and wire line to the text of a picture.text',
-    'picture.out': 'the screen: shows a picture to the person, here on the canvas',
-    'video.out': 'hands a picture on to other programs, such as OBS or Resolume; to show one here use picture.out',
-    'picture.pick': 'switches between pictures: wire each into a to f, and the notes of the keys into pick so that C, D, E choose one',
 };
 
 /** How to read a line of {@link printKinds}. */

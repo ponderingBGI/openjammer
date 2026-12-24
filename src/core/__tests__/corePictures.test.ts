@@ -35,7 +35,7 @@ import { hiddenInputCount, inputShown } from '../shownInputs';
 import { docFromLines, type Kind } from '../protocol';
 import type { CoreAnswer } from '../CoreSession';
 import { PICTURE_INPUT_HINTS } from '../../hints';
-import shipped from './fixtures/kinds.json';
+import shipped from './fixtures/kinds';
 import older from './fixtures/olderGenerators.json';
 
 const KINDS = new Map((shipped as Kind[]).map((kind) => [kind.id, kind]));

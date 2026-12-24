@@ -6,17 +6,17 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { Hint, Textarea } from '@openjammer/oj-ui';
-import type { GraphNode, NodeData } from '../../engine/types';
-import { CORE_DRIVEN_KEY } from '../../core/nodeKeys';
-import { unquoteText } from '../../core/protocol';
-import { useCoreValue } from '../../core/useCoreValue';
-import { HINTS } from '../../hints';
-import { useScrollCapture } from '../../hooks/useScrollCapture';
-import { useGraphStore } from '../../store/graphStore';
-import { useSocket } from './sockets';
-import './CoreLyrics.css';
+import type { GraphNode, NodeData } from '../../../engine/types';
+import { CORE_DRIVEN_KEY } from '../../../core/nodeKeys';
+import { unquoteText } from '../../../core/protocol';
+import { useCoreValue } from '../../../core/useCoreValue';
+import { HINTS } from '../../../hints';
+import { useScrollCapture } from '../../../hooks/useScrollCapture';
+import { useGraphStore } from '../../../store/graphStore';
+import { useSocket } from '../sockets';
+import './text.lyrics.css';
 
-export function LyricsPanel({ node }: { node: GraphNode }) {
+export default function LyricsPanel({ node }: { node: GraphNode }) {
     const updateNodeData = useGraphStore((state) => state.updateNodeData);
     const data = node.data as Record<string, unknown>;
     const from = ((data[CORE_DRIVEN_KEY] ?? {}) as Record<string, string>).lyrics;
