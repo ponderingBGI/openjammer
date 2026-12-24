@@ -7,6 +7,10 @@
  * transport's line, or lies in a stretch where any moment does. It hears the
  * engine's own words as they come, and no frames of the page, so a pad brings
  * a song in while the page is not looked at.
+ *
+ * A Decks that goes with an undo, or is deleted, has nobody left to turn its
+ * songs down: the one that was coming stops, and so does the one it was made
+ * for, and what played before is heard alone, in its own tempo.
  */
 
 import { planEdit } from '../ai/ask/patchText';
@@ -39,6 +43,9 @@ const READS = 6000;
 
 const wait = (ms: number) => new Promise((resolve) => { setTimeout(resolve, ms); });
 const numberIn = (value: string | undefined) => Number(value ?? 0) || 0;
+
+/** The player each Decks was made for in this visit. A redo makes the same one again. */
+const madeFor = new WeakMap<CoreSession, Map<string, string>>();
 
 /** What an output says now. */
 async function askNow(session: CoreSession, ref: string): Promise<number> {
@@ -128,8 +135,11 @@ export async function bringIn(binding: CoreGraphBinding, player: string, bars: n
     if (!brings) return alone();
     if (!answer.ok) return { ok: false, lines: [], reasons: answer.reasons, gone: answer.gone };
     const { decks, row, made } = brings;
+    if (made) madeFor.set(session, new Map(madeFor.get(session)).set(decks, player));
     // It is in the patch a moment before it runs.
     for (let tries = 0; made && tries < ASKED && !(await session.watch(`${decks}.front`)).ok; tries++) await wait(ASK_AGAIN);
+    // Taken back already.
+    if (!session.patch.nodes.has(decks)) return { ok: true, lines: [], reasons: [] };
     const cut = brings.cut || (bars === null && goesOn(binding.model(), brings, saidBy(session, decks).front, sounding));
     if (stands) {
         const status = await transportNow(session);
@@ -175,13 +185,22 @@ export function attachDecks(binding: CoreGraphBinding): () => void {
         private readonly involved = new Set<number>();
         private readonly offs: Array<() => void>;
         private quiet: ReturnType<typeof setTimeout> | undefined;
+        /** The players on the rows that wait or come. What played before the Decks was made is on its first row, and is not among them. */
+        private incoming: string[] = [];
         /** The tempo before this change moved it, and one to go to once it is over. */
         private before = 0;
         private later: { row: number; go: () => void } | null = null;
+        /** The tempo before the song the Decks was made for moved it, and the one it was moved to. */
+        private moved: { from: number; to: number } | null = null;
+        private ended = false;
         private readonly id: string;
+        /** A redo brought it back. */
+        private readonly again: boolean;
 
-        constructor(id: string) {
+        constructor(id: string, edited: boolean) {
             this.id = id;
+            // One that is made now is known to be made for a song only once it is there.
+            this.again = edited && this.madeFor !== undefined;
             // Its card may come and go; what it says is watched all the time.
             this.offs = SAYS.map((port) => hub.subscribe(`${id}.${port}`, () => {}));
         }
@@ -193,8 +212,14 @@ export function attachDecks(binding: CoreGraphBinding): () => void {
             const now = { front, coming, waiting, progress };
             const was = this.said;
             this.said = now;
-            // A page that comes later finds it as it is.
-            if (!was) return;
+            if (waiting !== was?.waiting || coming !== was.coming) {
+                this.incoming = [waiting, coming].flatMap((row) => (row && !(row === 1 && this.madeFor) ? playersIn(session.patch, this.id, row) : []));
+            }
+            // A page that comes later finds it as it is. After a redo the song that was in front plays again, from its next line on.
+            if (!was) {
+                if (this.again && playersIn(session.patch, this.id, front).includes(this.madeFor!)) this.start(front);
+                return;
+            }
             for (const row of [was.front, was.coming, was.waiting, front, coming, waiting]) if (row) this.involved.add(row);
             const { play, lead, rests } = follows(was, now);
             if (play) this.start(play);
@@ -226,15 +251,16 @@ export function attachDecks(binding: CoreGraphBinding): () => void {
             if (!player || more.length) {
                 // Back to a beat: in the tempo it was made in.
                 if (this.before) void takeTempo(binding, this.before, { beats: this.left(status.meter[0]), aside: true });
-                this.before = 0;
+                [this.before, this.moved] = [0, null];
                 return;
             }
             if (Number(session.patch.nodes.get(player)?.sets.get('follow') ?? 1) < 0.5) return;
             const target = tempoFor(await ownTempo(session, player), status.bpm);
             const glide = glideTo(target, status.bpm, this.left(status.meter[0]));
-            if (!alive || !glide || (this.said?.coming !== row && this.said?.front !== row)) return;
+            if (!alive || this.ended || !glide || (this.said?.coming !== row && this.said?.front !== row)) return;
             const go = (beats: number) => {
                 this.before ||= status.bpm;
+                if (player === this.madeFor) this.moved = { from: this.before, to: target };
                 void takeTempo(binding, target, { beats, aside: true });
             };
             if (glide.after) this.later = { row, go: () => go(glide.beats) };
@@ -271,27 +297,43 @@ export function attachDecks(binding: CoreGraphBinding): () => void {
             }, RESTS);
         }
 
+        private get madeFor(): string | undefined {
+            return madeFor.get(session)?.get(this.id);
+        }
+
         end(): void {
+            this.ended = true;
             clearTimeout(this.quiet);
             for (const off of this.offs) off();
         }
+
+        /** The Decks is no longer in the patch. */
+        gone(): void {
+            this.end();
+            for (const player of new Set([...this.incoming, this.madeFor])) if (player && session.patch.nodes.has(player)) void session.fire(`${player}.stop`);
+            const { node } = useCoreTransport.getState();
+            const now = Number(node && session.patch.nodes.get(node)?.sets.get('bpm'));
+            // A tempo that was set since then stays.
+            const back = this.before || (this.moved && Math.abs(now - this.moved.to) < 0.001 ? this.moved.from : 0);
+            if (back) void takeTempo(binding, back, { beats: 0, aside: true });
+        }
     }
 
-    const look = () => {
+    const look = (edited: boolean) => {
         const now = new Set([...session.patch.nodes].flatMap(([id, { kind }]) => (kind === DECKS ? [id] : [])));
-        for (const [id, one] of all) if (!now.has(id)) { one.end(); all.delete(id); }
-        for (const id of now) if (!all.has(id)) all.set(id, new One(id));
+        for (const [id, one] of all) if (!now.has(id)) { all.delete(id); if (edited) one.gone(); else one.end(); }
+        for (const id of now) if (!all.has(id)) all.set(id, new One(id, edited));
     };
     const offs = [
-        session.on('loaded', look),
-        session.on('op', (op) => { if (op.op === 'node' || op.op === 'del' || op.op === 'kind') look(); }),
+        session.on('loaded', () => look(false)),
+        session.on('op', (op) => { if (op.op === 'node' || op.op === 'del' || op.op === 'kind') look(true); }),
         session.on('value', (ref, value) => {
             if (!all.size) return;
             const [node, port] = splitRef(ref);
             if ((SAYS as readonly string[]).includes(port)) all.get(node)?.hear(port, numberIn(value));
         }),
     ];
-    look();
+    look(false);
     return () => {
         alive = false;
         for (const off of offs) off();

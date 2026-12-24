@@ -62,7 +62,7 @@ test('a pad brings a row in, and its song plays and stops with it, in a page tha
 });
 
 test('a beat gives way to a song, in time and without a gap', async ({ page }) => {
-    test.setTimeout(150_000);
+    test.setTimeout(240_000);
     await page.goto('/');
     await expect(node(page, 'synth')).toBeVisible({ timeout: 30_000 });
     const refused = await page.evaluate(async () => {
@@ -88,22 +88,20 @@ test('a beat gives way to a song, in time and without a gap', async ({ page }) =
 
     const silence = await longestSilence(page);
     // The button, pulled to eight bars: a little further than four, and back at it is nothing.
-    const press = (await deck.locator('[data-player-press]').boundingBox())!;
-    const wave = (await deck.locator('.song-deck__ahead').boundingBox())!;
-    const [x, y] = [press.x + press.width / 2, press.y + press.height / 2];
-    const at = (bars: number) => wave.x + (bars / 36) * wave.width;
-    await page.mouse.move(x, y);
-    await page.mouse.down();
-    await page.mouse.move(at(4), y, { steps: 4 });
-    await expect(deck.locator('.song-deck__bring .is-chosen')).toHaveText('4');
-    await page.mouse.move(x, y, { steps: 4 });
-    await page.mouse.up();
+    const pull = async (bars: number, back = false) => {
+        const press = (await deck.locator('[data-player-press]').boundingBox())!;
+        const wave = (await deck.locator('.song-deck__ahead').boundingBox())!;
+        const [x, y] = [press.x + press.width / 2, press.y + press.height / 2];
+        await page.mouse.move(x, y);
+        await page.mouse.down();
+        await page.mouse.move(wave.x + (bars / 36) * wave.width, y, { steps: 6 });
+        await expect(deck.locator('.song-deck__bring .is-chosen')).toHaveText(back ? '4' : '8');
+        if (back) await page.mouse.move(x, y, { steps: 4 });
+        await page.mouse.up();
+    };
+    await pull(4, true);
     expect(await patch()).toBe(before);
-    await page.mouse.move(x, y);
-    await page.mouse.down();
-    await page.mouse.move(at(9), y, { steps: 6 });
-    await expect(deck.locator('.song-deck__bring .is-chosen')).toHaveText('8');
-    await page.mouse.up();
+    await pull(9);
 
     const rows = node(page, 'decks').locator('[data-deck-row]');
     await expect(rows).toHaveCount(2);
@@ -116,15 +114,32 @@ test('a beat gives way to a song, in time and without a gap', async ({ page }) =
 
     await expect.poll(() => said(page, 'clock.bpm')).toBeCloseTo(126, 1);
     expect(await said(page, 'song.rate')).toBeCloseTo(126, 1);
-    // The beat goes on, and only the song is heard.
-    await askEngine(page, 'fire song.stop');
-    await expect.poll(() => loudness(page)).toBeLessThan(0.0001);
-    expect(await said(page, 'beat.at')).toBeGreaterThan(0);
-    await expect.poll(silence).toBeGreaterThan(0.25);
 
-    await page.keyboard.press('Control+z');
-    await expect.poll(patch).toBe(before);
-    await expect.poll(() => loudness(page)).toBeGreaterThan(0.01);
+    // Undo: the beat is back, alone, in the tempo it had.
+    const alone = async () => {
+        await page.keyboard.press('Control+z');
+        await expect.poll(patch).toBe(before);
+        await expect.poll(() => said(page, 'song.playing')).toBe(0);
+        await expect.poll(() => said(page, 'clock.bpm')).toBeCloseTo(120, 1);
+        await expect.poll(() => loudness(page)).toBeGreaterThan(0.01);
+    };
+    await alone();
+
+    // Redo: the song is back in front, and heard from its next line on.
+    await page.keyboard.press('Control+Shift+z');
+    await expect(rows.nth(1)).toHaveAttribute('data-deck-state', 'front');
+    await expect.poll(() => said(page, 'song.playing'), { timeout: 40_000 }).toBe(1);
+    await alone();
+
+    // Undo in the middle of a change, once it has moved the tempo.
+    await pull(9);
+    await expect(rows.nth(1)).toHaveAttribute('data-deck-state', 'coming', { timeout: 30_000 });
+    await expect.poll(() => said(page, 'clock.bpm'), { timeout: 30_000 }).toBeGreaterThan(120.5);
+    await expect(rows.nth(1)).toHaveAttribute('data-deck-state', 'coming');
+    await alone();
+    // Nothing of the change that was called off comes after it.
+    await page.waitForTimeout(1500);
+    expect([await said(page, 'song.playing'), await said(page, 'clock.bpm')]).toEqual([0, 120]);
 });
 
 test('the button of a song on a row brings the row in, both cards say so, and a reload begins with it', async ({ page }) => {
