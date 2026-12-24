@@ -190,6 +190,8 @@ test('a beat played while nothing runs goes round at its own tempo, whole, and i
         await page.waitForTimeout(80);
         await page.keyboard.up('q');
     }
+    // Pressed twice, it is one loop.
+    await page.keyboard.press('Alt+4');
     await page.keyboard.press('Alt+4');
     const id = await player(page);
     const { song, bpm } = await sets(page, id);
@@ -201,8 +203,12 @@ test('a beat played while nothing runs goes round at its own tempo, whole, and i
     await expect.poll(async () => Math.abs(Number(await tempo()) - Number(bpm))).toBeLessThan(0.01);
     // The loop plays it, and the song does not as well.
     await expect(page.getByTestId('ink').and(page.locator(':not(.is-looped)'))).toHaveCount(0);
+    expect(await page.evaluate(() => [...(window as unknown as Core).__ojCore.session.patch.nodes.values()].filter(({ kind }) => kind === 'audio.player').length)).toBe(1);
     // One step back.
     await page.keyboard.press('Control+z');
     await expect(card(page, id)).toHaveCount(0);
     expect(await tempo()).not.toBe(bpm);
+    // It is as it was played, for the song or another press.
+    await page.evaluate(() => (window as unknown as Core).__ojCore.session.request('transport stop'));
+    await expect(page.getByTestId('ink').and(page.locator('.is-looped'))).toHaveCount(0);
 });

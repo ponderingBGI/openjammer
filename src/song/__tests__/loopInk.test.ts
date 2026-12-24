@@ -180,6 +180,7 @@ describe('the beat that is heard in strokes', () => {
         ['syncopes over two bars', 96, [0, 1, 1.75, 2.5, 3, 4, 5, 5.75, 6.5, 7], 2],
         ['four on the floor with offbeats', 128, [0, 0.5, 1, 1.5, 2, 2.5, 3, 3.5, 4, 4.5, 5, 5.5, 6, 6.5, 7, 7.5], 2],
         ['four rolled chords, two beats each', 93, [0, 0.03, 0.05, 2, 2.03, 4, 4.03, 6, 6.04], 2],
+        ['quarters for five bars', 100, Array.from({ length: 20 }, (_, i) => i), 8],
         ['fast sixteenths', 110, [0, 0.25, 0.5, 0.75, 1, 1.5, 2, 2.25, 2.5, 3], 1],
     ])('is right for %s', (_, bpm, beats, bars) => {
         const heard = beatHeard(on(bpm, beats, 9), 4, 120)!;
@@ -203,7 +204,13 @@ describe('the round that was played while the song stands', () => {
         store().setArrangement(songWith());
         const since = beat(four);
         now += 9000;
-        expect(roundByHand()).toMatchObject({ since, bpm: 100, bars: 1, beats: 4, phrases: [expect.any(Number)] });
+        expect(roundByHand()).toMatchObject({ since, bpm: 100, bars: 1, played: 1, beats: 4, phrases: [expect.any(Number)] });
+    });
+
+    it('says how many of its bars were played', () => {
+        store().setArrangement(songWith());
+        beat([0, 1, 2, 3, 4].flatMap((n) => [0, 1, 1.5, 2, 3].map((at): [number, number] => [(n * 4 + at) * 600, 36])));
+        expect(roundByHand()).toMatchObject({ bpm: 100, bars: 8, played: 5 });
     });
 
     it('is whole bars of the tempo a song has already', () => {
