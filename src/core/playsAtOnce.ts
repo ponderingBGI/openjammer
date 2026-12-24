@@ -13,7 +13,8 @@
  * - The master goes last, right before the speaker, and all else before it (`master.ts`).
  * - An instrument (notes in, sound out) takes the keyboard (`keyboardInHand.ts`),
  *   and goes to the speaker beside what is there already: two cables in one
- *   socket add up (`joins.ts`). One that is played on its own card (`playedByHand.ts`)
+ *   socket add up (`joins.ts`). Where a looper loops an instrument already it goes in there
+ *   too: what is played next is laid over the loop. One that is played on its own card (`playedByHand.ts`)
  *   leaves the keyboard to what it plays, and so does a sampler with no sound yet;
  *   a drum kit is played by the pads of a controller. A `midi.out` takes the
  *   keyboard too, and the one machine that is plugged in.
@@ -290,7 +291,20 @@ function instrumentJoins(model: CoreModel, id: string, spec: Kind, beside: strin
     const pads = PLAYED_BY_HAND.has(spec.id) && player === undefined ? controllerWithPads(model) : undefined;
     const notes = pads !== undefined ? [`wire ${pads}.${PADS} -> ${notesInto(model, id)}`] : player === undefined ? [] : handLines(model, player, id, true);
     // Played by nobody, it would only seem to work.
-    return notes.length || empty || playedByHand(model.patch.nodes.get(id)!) ? [...notes, ...toSpeaker(model, id, spec)] : [];
+    return notes.length || empty || playedByHand(model.patch.nodes.get(id)!) ? [...notes, ...toSpeaker(model, id, spec, looperIn(model, id))] : [];
+}
+
+/** Where a looper takes in what is played: the only one that loops an instrument, and lets it be heard at the speaker as it is played. */
+function looperIn(model: CoreModel, id: string): string | undefined {
+    const { nodes, wires } = model.patch;
+    const speaker = speakerOf(model);
+    if (speaker === undefined) return undefined;
+    const others = instrumentsOf(model).filter((node) => node !== id);
+    return only([...nodes].flatMap(([node, { kind, sets }]) => {
+        const loops = kind === LOOPER && !wires.has(`${node}.dry`) && Number(sets.get('dry') ?? 1) > 0
+            && comesFrom(model, speaker, node) && others.some((one) => comesFrom(model, node, one));
+        return loops ? [`${node}.audio`] : [];
+    }));
 }
 
 /** The keyboard plays the machine that is there. Its sound comes from a socket of the sound card, and which one only a person knows. */
@@ -394,10 +408,9 @@ function recorderJoins(model: CoreModel, id: string, spec: Kind, beside: string 
     return heard.map((sound) => `wire ${sound} -> ${id}.${spec.in.find(isSound)!.name}`);
 }
 
-/** The cable that takes the sound of a new node to the speaker, beside what is heard there already. */
-function toSpeaker(model: CoreModel, id: string, spec: Kind): string[] {
-    const speaker = speakerIn(model);
-    return speaker ? [`wire ${id}.${spec.out.find(isSound)!.name} -> ${speaker}`] : [];
+/** The cable that takes the sound of a new node to the speaker, or to what is on the way there, beside what is heard there already. */
+function toSpeaker(model: CoreModel, id: string, spec: Kind, to = speakerIn(model)): string[] {
+    return to ? [`wire ${id}.${spec.out.find(isSound)!.name} -> ${to}`] : [];
 }
 
 /** The only speaker of this level: the metronome's own is on no canvas. */
