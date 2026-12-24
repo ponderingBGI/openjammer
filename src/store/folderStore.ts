@@ -288,7 +288,7 @@ export async function fileOfSound(folder: string, path: string, ask = true): Pro
         const file = await source.at(path);
         const known = useFolderStore.getState().folders[folder]?.sounds.find((sound) => sound.path === path);
         if (known && (known.size !== file.size || known.modified !== file.modified)) {
-            learn(folder, new Map([[path, { size: file.size, modified: file.modified, read: undefined }]]));
+            learn(folder, new Map([[path, { size: file.size, modified: file.modified, read: undefined, bpm: undefined }]]));
         }
         return await file.whole();
     } catch {
@@ -302,6 +302,14 @@ export function learnLength(folder: string, path: string, seconds: number): void
     const sound = useFolderStore.getState().folders[folder]?.sounds.find((one) => one.path === path);
     if (!sound?.read || sound.seconds) return;
     learn(folder, new Map([[path, { seconds }]]));
+    void keepFolder(folder);
+}
+
+/** The tempo that was found in a song whose file does not say it, 0 where there is no beat. */
+export function learnTempo(folder: string, path: string, bpm: number): void {
+    const sound = useFolderStore.getState().folders[folder]?.sounds.find((one) => one.path === path);
+    if (!sound || sound.bpm !== undefined) return;
+    learn(folder, new Map([[path, { bpm }]]));
     void keepFolder(folder);
 }
 

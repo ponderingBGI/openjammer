@@ -81,7 +81,7 @@ function rowOfSound(folder: Folder, sound: FolderSound, said: Said | undefined):
     // A song says who made it and what it is, in its tags or in its name. Of any other file its name says more.
     const song = sound.title && sound.artist ? { title: sound.title, artist: sound.artist } : songOfStem(sound);
     const row = rowOf(soundId(folder.id, sound.path), said?.name ?? song?.title ?? stemOf(sound.path), soundTags(sound.path, said), [folder.name],
-        { artist: said?.name ? undefined : song?.artist, seconds: sound.seconds, bpm: sound.bpm, file: { folder: folder.id, sound } }, sound.path);
+        { artist: said?.name ? undefined : song?.artist, seconds: sound.seconds, bpm: sound.bpm || undefined, file: { folder: folder.id, sound } }, sound.path);
     made.set(sound, { said, row });
     return row;
 }

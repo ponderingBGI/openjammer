@@ -31,6 +31,8 @@ import { SongStart } from './webSongStart';
 import { songBeingRead } from '../coreSong';
 import { songEditsSent } from '../coreSongQueue';
 import { setPageSound } from '../audition';
+import { waveOf } from '../coreSongs';
+import { setSongLook } from '../songLook';
 import { setRenderSource } from './webRender';
 import { engineKinds, soundDecoder } from './webDecode';
 import { MadeSounds } from './webMade';
@@ -199,6 +201,8 @@ export async function startWebCore(example = FIRST_EXAMPLE, before?: BeforeOpen)
         (hash, news) => node.port.postMessage({ type: 'song', hash, news }, 'part' in news ? [news.part.buffer] : []),
         (line) => node.port.postMessage({ type: 'waved', line }),
     );
+
+    setSongLook((bytes) => songs.look(bytes).then((lines) => (lines ? waveOf(lines) : null)));
 
     // Snapshots and steps back are asked of the engine and answered on its port.
     let asked = 0;
@@ -372,6 +376,7 @@ export async function startWebCore(example = FIRST_EXAMPLE, before?: BeforeOpen)
             unlisten();
             endEngine('the engine in this page was closed');
             setRenderSource(null);
+            setSongLook(null);
             setPageSound(null);
             decoder.close();
             songs.close();

@@ -2,6 +2,7 @@ import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Page } from '@playwright/test';
 import { expect, test } from './helpers/coreTest';
+import { madeSong } from './helpers/madeSong';
 import { heard, hearThePage, mp3, patch, row, tone } from './helpers/shelf';
 import { loudness } from './journeys/coreSupport';
 
@@ -101,6 +102,20 @@ test('a folder is listed, narrowed by a tag, heard, used on the canvas and there
     await expect(rows(page)).toHaveCount(4);
     await row(page, 'Night Bus').click();
     await expect.poll(() => heard(page)).toBeGreaterThan(0.1);
+});
+
+test('a song whose file says no tempo gets one as it is looked at, and is found by it', async ({ page }) => {
+    await putFile(page, 'Songs/Late Light.wav', madeSong(126, 40));
+    await page.reload();
+    await openShelf(page);
+    const song = row(page, 'Late Light');
+    await expect(song.getByLabel('126 BPM')).toBeVisible({ timeout: 30_000 });
+    await page.getByRole('region', { name: 'Library' }).getByRole('searchbox').fill('120-126');
+    await expect(rows(page)).toHaveCount(1);
+    // It is kept.
+    await page.reload();
+    await openShelf(page);
+    await expect(song.getByLabel('126 BPM')).toBeVisible({ timeout: 1000 });
 });
 
 test('what is said of a sound stays with it when it moves, and new files show by themselves', async ({ page }) => {

@@ -38,6 +38,9 @@ export function parseWave(lines: ReadonlyArray<{ head: string; rest: string }>):
     return { seconds: number('frames') / number('rate'), bpm: number('bpm'), first: number('first'), loud: number('loud'), peak: number('peak'), bands };
 }
 
+/** The same of the engine's own lines. */
+export const waveOf = (lines: string): FoundSong | null => parseWave(lines.split('\n').map((line) => ({ head: line.split(' ', 1)[0]!, rest: line.slice(line.indexOf(' ') + 1) })));
+
 /** The songs of one session. */
 class Songs {
     private readonly read = new Map<string, SongRead>();

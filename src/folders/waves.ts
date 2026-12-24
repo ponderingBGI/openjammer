@@ -1,11 +1,13 @@
 /**
- * The small picture of a folder's sound: drawn once, from the whole file, and
- * kept. Reading a song only to draw it takes a while, so they are drawn one at
+ * The small picture of a folder's sound, and the tempo of a song: drawn and
+ * found once, from the whole file, and kept. Reading a song only to draw it takes a while, so they are drawn one at
  * a time, and only those that rest in sight or are heard.
  */
 
 import { drawSound } from '../core/coreSamples';
-import { fileOfSound, keepWave, keptWave, learnLength, type FolderSound } from '../store/folderStore';
+import { playerReads } from '../core/soundFiles';
+import { songLook } from '../core/songLook';
+import { fileOfSound, keepWave, keptWave, learnLength, learnTempo, type FolderSound } from '../store/folderStore';
 
 /** A picture as it is kept: each part's loudest sample, in a byte. */
 const drawn = (kept: Uint8Array) => Array.from(kept, (level) => level / 255);
@@ -35,4 +37,24 @@ export async function waveInSight(folder: string, sound: FolderSound, inSight: (
     if (!heard) await new Promise((done) => setTimeout(done, (sound.seconds ?? 0) > SONG || !sound.seconds ? RESTS.song : RESTS.hit));
     if (!inSight()) return null;
     return draw(folder, sound, inSight).catch(() => null);
+}
+
+/** Shorter than this, in seconds, a sound is looked at for no tempo. */
+const HAS_TEMPO = 20;
+
+/** Whether the tempo of a sound is still to be found: its file was read and does not say it. */
+export const lacksTempo = ({ read, seconds = 0, bpm, size }: FolderSound): boolean => Boolean(read) && bpm === undefined && seconds > HAS_TEMPO && size <= MOST;
+
+let last: Promise<void> = Promise.resolve();
+/** Find the tempo of a song that rests in sight, as its player would. One after the other, and only those that are still in sight when it is their turn. */
+export async function tempoInSight(folder: string, sound: FolderSound, inSight: () => boolean): Promise<void> {
+    await new Promise((done) => setTimeout(done, RESTS.song));
+    if (!inSight()) return;
+    last = last.then(async () => {
+        const look = songLook();
+        if (!look || !inSight()) return;
+        const bytes = new Uint8Array(await (await fileOfSound(folder, sound.path, false)).arrayBuffer());
+        const found = playerReads(bytes) ? await look(bytes) : null;
+        if (found) learnTempo(folder, sound.path, Math.round(found.bpm * 10) / 10);
+    }).catch(() => undefined);
 }

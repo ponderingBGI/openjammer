@@ -6,7 +6,7 @@ import { HINTS } from '../../hints';
 import { heardOf, isShort, keptInfo, readyFile, readySound, useHearing } from '../../core/audition';
 import type { CoreSession } from '../../core/CoreSession';
 import { inUse, placesOf } from '../../core/coreLibrary';
-import { waveInSight } from '../../folders/waves';
+import { lacksTempo, tempoInSight, waveInSight } from '../../folders/waves';
 import { everyFrame } from '../../motion/spring';
 import { fileOfSound } from '../../store/folderStore';
 import { formatClock, formatSampleDuration } from '../../utils/audioMetadata';
@@ -46,19 +46,12 @@ export const SoundRow = memo(function SoundRow({ session, row, current, chosen, 
     // Read once it comes into sight; a file is read once it rests there, or is heard.
     useEffect(() => {
         if (drawn || (!hash && !sound)) return;
-        let turn = 0;
-        const sight = new IntersectionObserver((entries) => {
-            const mine = ++turn;
-            if (!entries.at(-1)!.isIntersecting) return;
-            const read = hash ? keptInfo(session, hash).then((info) => info?.shape) : waveInSight(folder!, sound!, () => mine === turn, heard).then((peaks) => peaks && { peaks });
-            void read.then((found) => { if (found && mine === turn) setShape(found); });
+        return whileInSight(ref.current!, (inSight) => {
+            const read = hash ? keptInfo(session, hash).then((info) => info?.shape) : waveInSight(folder!, sound!, inSight, heard).then((peaks) => peaks && { peaks });
+            void read.then((found) => { if (found && inSight()) setShape(found); });
         });
-        sight.observe(ref.current!);
-        return () => {
-            turn++;
-            sight.disconnect();
-        };
     }, [session, hash, folder, sound, drawn, heard]);
+    useEffect(() => (folder && sound && lacksTempo(sound) ? whileInSight(ref.current!, (inSight) => void tempoInSight(folder, sound, inSight)) : undefined), [folder, sound]);
 
     const seconds = row.seconds ?? shape?.seconds;
     const ready = () => {
@@ -102,6 +95,20 @@ export const SoundRow = memo(function SoundRow({ session, row, current, chosen, 
                 </>}
     </ListRow>;
 });
+
+/** Begin something each time an element comes into sight; `inSight` says whether it is there still. */
+function whileInSight(element: Element, begin: (inSight: () => boolean) => void): () => void {
+    let turn = 0;
+    const sight = new IntersectionObserver((entries) => {
+        const mine = ++turn;
+        if (entries.at(-1)!.isIntersecting) begin(() => mine === turn);
+    });
+    sight.observe(element);
+    return () => {
+        turn++;
+        sight.disconnect();
+    };
+}
 
 /** As much of the wave as has been heard, drawn past React on every frame. */
 function HeardPart({ d }: { d: string }) {
