@@ -123,7 +123,7 @@ export const OLD_TYPES_WITHOUT_KIND: Readonly<Partial<Record<OldNodeType, string
     'canvas-output': 'what a node holds inside it is not a node on the core; a group\'s ports are its Inputs and Outputs panels',
     'input-panel': 'a group has its own Inputs panel, made with it; one is not added',
     'output-panel': 'a group has its own Outputs panel, made with it; one is not added',
-    song: 'the song is the timeline beside the patch on the core, not a node of it (Tab opens it); "Import an old project" in the field brings an old project\'s song into it',
+    song: 'the song is the timeline beside the patch on the core, not a node of it (Tab opens it); "Bring in an old project" in the field brings an old project\'s song into it',
 };
 
 const BY_KIND = new Map(FACE_TABLE.map((entry) => [entry.kind, entry]));

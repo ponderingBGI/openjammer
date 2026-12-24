@@ -189,7 +189,7 @@ There are no menus. One step further out than the top of a song lie all the song
   yours and stays, and opening it puts the song on the table again.
 - **A new song that was only looked at is gone once you leave it** (the page): it was never changed, named, played
   in or put in the set.
-- What the menus held besides is a word in the field: "Save a copy", "Empty the canvas", "Import an old project",
+- What the menus held besides is a word in the field: "Save a copy", "Empty the canvas", "Bring in an old project",
   "Ghost mode", "Pause loopers", "Find missing samples" while there are any.
 - An engine behind a door serves the one patch it was started on: there the name leads nowhere.
 

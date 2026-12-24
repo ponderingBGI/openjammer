@@ -165,6 +165,8 @@ export interface SongTransportDriver {
      * in words for the player, or `null`. Absent: this transport records nothing.
      */
     arm?: (arr: Arrangement, trackId: string, on: boolean, as?: 'midi' | 'audio') => string | null;
+    /** Open the microphones that lead to these tracks, before they record: why one stays shut, in words for the player. `null` where there is nothing to wait for. */
+    listen?: (trackIds: readonly string[]) => Promise<string | null> | null;
     /**
      * Record the armed tracks from `tick`, inside `punch` (ticks) when one is
      * given: recording starts, then play. Throws with words for the player.
@@ -1092,6 +1094,14 @@ export const useArrangementStore = create<ArrangementStore>((set, get) => {
                 finishRecording();
                 return;
             }
+            const opening = songTransport?.listen?.(get().armedTrackIds);
+            const shut = opening ? await opening : null;
+            if (shut) {
+                set({ recordError: shut });
+                return;
+            }
+            // Pressed again while the microphone was opened, it records already.
+            if (opening && get().isRecording) return;
             const state = get();
             if (!songTransport) {
                 set({ recordError: `Recording could not start: ${NO_ENGINE}` });

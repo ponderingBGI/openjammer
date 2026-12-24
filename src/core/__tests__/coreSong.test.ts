@@ -11,7 +11,7 @@ import { normalizeArrangement } from '../../song/normalize';
 import { arrangementLengthTicks } from '../../song/time';
 import type { Arrangement } from '../../song/types';
 import { emptySong } from '../../song/emptySong';
-import { armAudioLines, armedTracks, bringSound, parseSoundLine, soundSource, armLines, arrangementFromSong, arrangementId, clickLines, clickNodes, clickOn, hiddenNodes, keepGains, keepHidden, sameSong, songFromArrangement, songHeader, songId, songNames, songOps, trackBindings, trackPatchLines, trackRecorder } from '../coreSong';
+import { armAudioLines, whyNoTrack, armedTracks, bringSound, parseSoundLine, soundSource, armLines, arrangementFromSong, arrangementId, clickLines, clickNodes, clickOn, hiddenNodes, keepGains, keepHidden, sameSong, songFromArrangement, songHeader, songId, songNames, songOps, trackBindings, trackPatchLines, trackRecorder } from '../coreSong';
 import { applyOp, cloneDoc, docFromLines, parseOp } from '../protocol';
 import { trackRecordKind, trackRecordInput } from '../../song/recording';
 import { idOfName, setSongNames } from '../coreSongNotes';
@@ -522,6 +522,18 @@ describe('recorded sound on the core', () => {
         // An input there already is the one heard.
         const withIn = apply(PATCH, ['node room audio.in']);
         expect(armAudioLines(withIn, 'bass_5f1', true)[1]).toBe('wire room.audio -> bass_5f1-rec.audio');
+    });
+
+    it('needs no recorder in a page for a track that takes a microphone', () => {
+        const sung = apply(PATCH, ['node mic audio.in', 'wire mic.audio -> bass_5f1.sound', 'node out audio.out', 'wire bass_5f1.audio -> out.audio']);
+        expect(armAudioLines(sung, 'bass_5f1', true, new Map(), false)).toEqual(['set bass_5f1.arm 1']);
+        expect(armAudioLines(sung, 'bass_5f1', true)).toContain('wire mic.audio -> bass_5f1-rec.audio');
+    });
+
+    it('gives a microphone one track', () => {
+        const mic = apply(PATCH, ['node mic audio.in']);
+        expect(whyNoTrack(mic, 'mic', new Map())).toBeNull();
+        expect(whyNoTrack(apply(mic, ['wire mic.audio -> bass_5f1.sound']), 'mic', new Map())).toBe('mic goes through a track already');
     });
 
     it('shows a track that records sound as an audio track, whatever it plays', () => {

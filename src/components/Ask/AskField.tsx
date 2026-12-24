@@ -8,7 +8,7 @@
  */
 
 import { dismissHint, IconDownload } from '@openjammer/oj-ui';
-import { useEffect, useLayoutEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from 'react';
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { subscribe, type ActionCtx } from '../../store/commandRegistry';
 import { firstCommands, fittingCommands, nameOf, pickCommand, type Fitting } from './commands';
 import { Picture, Shelf, SHELF_COLUMNS } from './Shelf';
@@ -129,7 +129,7 @@ function Words({ text, level, offer, onText, context, onAsk, onClose }: { text: 
     const [room] = useState(() => Math.max(194, Math.min(404, canvasBox().height - 90)));
     const [plucked, setPlucked] = useState(0);
 
-    // Before it is seen: what is typed at once is typed here.
+    // With its first frame, not after it: a key pressed as soon as it is seen goes into it, and not to the canvas.
     useLayoutEffect(() => {
         input.current?.focus({ preventScroll: true });
     }, []);

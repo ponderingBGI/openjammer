@@ -11,7 +11,6 @@ import { doubleTracks } from '../../core/trackLike';
 import { HINTS } from '../../hints';
 import { hearsOthers, isGroup } from '../../song/groups';
 import { chosenTracks, deleteSelection } from '../../song/editingActions';
-import { trackRecordKind } from '../../song/recording';
 import { trackIsBound } from '../../song/trackBinding';
 import type { ArrangementTrack } from '../../song/types';
 import { useArrangementStore } from '../../store/arrangementStore';
@@ -58,9 +57,10 @@ export function laneTools(): RingTool[] {
     const bound = !beside && tracks.every((track) => trackIsBound(arrangement, track));
     const silent = tracks.every((track) => track.mute);
     const armed = armedTrackIds.includes(ids[0]!);
-    // A page's engine takes no sound in for an armed track.
+    // A page keeps what a microphone hears, and nothing of a recorder that a track starts.
+    const deaf = only !== undefined && inWebCore() && !armed && arrangement.graph.nodes.some(({ ref, type }) => ref === only.ref && type === 'audio.recorder');
     const isOneGroup = only && isGroup(arrangement.tracks, ids[0]!);
-    const canArm = only && !beside && !hearsOthers(arrangement.tracks, ids[0]!) && !(trackRecordKind(arrangement, only) === 'audio' && inWebCore() && !armed);
+    const canArm = only && !beside && !hearsOthers(arrangement.tracks, ids[0]!) && !deaf;
     const lanes = () => ids.flatMap((id) => document.querySelector<HTMLElement>(`.arrangement-track[data-track-id="${CSS.escape(id)}"]`) ?? []);
 
     const tools: (RingTool | false | undefined)[] = [

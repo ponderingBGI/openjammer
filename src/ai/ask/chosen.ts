@@ -14,10 +14,16 @@ import { meterAt, barStart, barToTick, type Timebase } from '../../song/time';
 import type { Arrangement, ArrangementClip, ArrangementNote, ArrangementTrack } from '../../song/types';
 import type { Verb } from '../../song/verbs';
 
+/** A place in the song. */
+export interface Place {
+    bar: number;
+    beat: number;
+}
+
 export interface ChosenOp {
     op: 'chosen';
-    /** These bars, of these tracks or of all, in place of what is chosen. */
-    bars?: { first: number; last: number; tracks: string[] };
+    /** This stretch, of these tracks or of all, in place of what is chosen. */
+    bars?: { from: Place; to: Place; tracks: string[] };
     /** Taken away. */
     del?: true;
     /** Moved, or copied, to begin there: with no beat, in that bar at the place in the bar it has now. */
@@ -44,6 +50,7 @@ export interface Held {
 const CHANGES = '[copy <bar>] [move <bar>] [del] [+<semitones>] [!<how hard>] [snap <beats>] [swing <percent> [<beats>]] [loose <ms>]';
 export const CHOSEN_LINE = `chosen ${CHANGES}`;
 export const BARS_LINE = `bars <first bar> <last bar> [<track> ...] ${CHANGES}`;
+export const STRETCH_LINE = `bars from <bar.beat> to <bar.beat> [<track> ...] ${CHANGES}`;
 
 /** The clips of the song that hold what is chosen. A note of a loop is there once, where it is heard first; with `every`, and for a stretch of time, each time it is heard. */
 export function heldOf(song: Arrangement, chosen: ChosenInSong, every = 'range' in chosen): Held[] {
@@ -78,18 +85,24 @@ export interface PlannedChosen {
     written: { track: ArrangementTrack; notes: ArrangementNote[] }[];
 }
 
+const saidOf = ({ from, to }: { from: Place; to: Place }) => (from.beat === 1 && to.beat === 1 ? `in bars ${from.bar} to ${to.bar - 1}` : `from ${from.bar}.${from.beat} to ${to.bar}.${to.beat}`);
+
+/** How far what begins at `first` goes. */
+export const wayTo = (to: NonNullable<ChosenOp['to']>, first: number, tb: Timebase): number =>
+    barToTick(tb, to.bar) + (to.beat === undefined ? first - barStart(tb, first) : (to.beat - 1) * meterAt(tb, barToTick(tb, to.bar)).ticksPerBeat) - first;
+
 /** What the line comes to, or why it cannot be done. */
 export function planChosen(song: Arrangement, chosen: ChosenInSong | undefined, op: ChosenOp, tb: Timebase, mint: (prefix: string) => string): PlannedChosen | { refused: string } {
     if (!chosen) return { refused: 'nothing is chosen on the timeline: use the lines that name a track' };
     const held = heldOf(song, chosen);
-    if (!held.length) return { refused: op.bars ? `there is nothing in bars ${op.bars.first} to ${op.bars.last} of ${op.bars.tracks.join(', ') || 'any track'}` : 'what they had chosen on the timeline is not there any more' };
+    if (!held.length) return { refused: op.bars ? `there is nothing ${saidOf(op.bars)} of ${op.bars.tracks.join(', ') || 'any track'}` : 'what they had chosen on the timeline is not there any more' };
     const plan: PlannedChosen = { verbs: [], written: [] };
     const { to, semitones = 0, vel, snap, swing, loose = 0 } = op;
     const timed = Boolean(swing || loose);
     const played = semitones !== 0 || vel !== undefined || snap !== undefined || timed;
     // A stretch of time begins where it was drawn, also when its first bar is a rest.
     const first = 'range' in chosen ? chosen.range.fromTick : Math.min(...held.map(({ whole, clip, notes }) => (whole ? clip.startTick : Math.min(...notes.map(({ at }) => at)))));
-    const by = !to ? 0 : barToTick(tb, to.bar) + (to.beat === undefined ? first - barStart(tb, first) : (to.beat - 1) * meterAt(tb, barToTick(tb, to.bar)).ticksPerBeat) - first;
+    const by = to ? wayTo(to, first, tb) : 0;
     const { ticksPerBeat } = meterAt(tb, first);
     const grid = snap === undefined ? 0 : snap * ticksPerBeat;
     const swings = (tick: number) => (swing ? swung(tick, swing.step * ticksPerBeat, swing.share) : tick);

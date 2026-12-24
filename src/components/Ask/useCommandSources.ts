@@ -294,7 +294,7 @@ export function projectCommands(others: OtherProject[], examples: OtherProject[]
     command("all", "Songs", ["projects", "recent", "file"], openSongs, { aka: ["all songs", "my songs", "projects", "open", "open project", "recent projects"], enabled: keepsSongs }),
     command("copy", "Save a copy", ["backup", "folder"], () => void saveCopy(), { aka: ["save as", "save project", "download project"] }),
     command("clear", "Empty the canvas", ["remove everything", "blank"], newCanvas, { aka: ["new canvas", "clear", "clear the canvas", "start over"] }),
-    command("old", "Import an old project…", ["workflow", "json", "load"], pickOldProject, { aka: ["import workflow"] }),
+    command("old", "Bring in an old project…", ["import", "workflow", "json", "load"], pickOldProject, { aka: ["import workflow", "import an old project"] }),
     command("old-song", "Bring in your old song", ["import", "last"], () => void bringDesktopSong(), { aka: ["import old song"], enabled: () => useDesktopOldSong.getState().waiting }),
     ...others.map(({ id, name, open }) => command(`open.${id}`, `Open ${name}`, ["open", "recent", "project", "song", "next song", "set list", "setlist", "load"], () => void open())),
     ...examples.map(({ id, name, open }) => command(`example.${id}`, `New from ${name}`, ["example", "demo", "template", "start", "new", "project"], () => void open())),

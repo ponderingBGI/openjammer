@@ -2,10 +2,7 @@
 
 import { fromCards } from './cards';
 import { isMappedOutput } from '../midi/controls';
-import { ROW_OUTPUTS } from './keysModes';
-import { MORPH_OUTPUTS } from './liveFaces';
 import { JOB_OUTPUTS } from './corePictures';
-import { PADS } from './drumPads';
 import type { Kind } from './protocol';
 
 /**
@@ -16,13 +13,6 @@ import type { Kind } from './protocol';
  */
 export const OUTPUTS_WHEN_WIRED: Readonly<Record<string, readonly string[]>> = {
     ...fromCards((card) => card.outputsWhenWired),
-    'keys.in': ROW_OUTPUTS,
-    // They play what the keys play until they have drums of their own.
-    'midi.in': [PADS],
-    // A dial that has joined is a line on its card.
-    'ctl.morph': ['now', ...MORPH_OUTPUTS],
-    // The tape shows them.
-    'audio.looper': ['state', 'layers', 'kept', 'old', 'position', 'loop', 'level', 'resume'],
 };
 
 /** Whether an output of a kind shows on the card with no wire on it and none being dragged. How far a job is (`job`) does not. */

@@ -16,6 +16,7 @@ import { changeAudio, useCoreAudioSettings } from './coreAudioSettings';
 import { useCoreLive } from './coreLiveStore';
 import { inWebCore } from './coreSwitch';
 import { AUDIO_IN_KIND, CORE_KIND_KEY } from './nodeKeys';
+import { TRACK_KIND } from './backstage';
 import { splitRef } from './protocol';
 
 /** The input chosen in this browser: a name, or `off`. */
@@ -64,8 +65,9 @@ export function openInputFor(session: CoreSession, node: string): Promise<Unhear
     if (!inputs.length) return null;
     const silent = [...heard].every((at) => isInput(at) || before(at).length > 0);
     const isAt = (at: string, input: string, value: number) => !wires.has(`${at}.${input}`) && Number(nodes.get(at)?.sets.get(input)) === value;
-    // Muted, or a looper that lets nothing through but its loop.
-    const stops = (at: string) => (isInput(at) ? isAt(at, 'mute', 1) : nodes.get(at)?.kind === 'audio.looper' && isAt(at, 'dry', 0));
+    // Muted, or a looper or a track that lets nothing through but what it recorded.
+    const quiet: Record<string, string> = { 'audio.looper': 'dry', [TRACK_KIND]: 'monitor' };
+    const stops = (at: string) => (isInput(at) ? isAt(at, 'mute', 1) : nodes.get(at)!.kind in quiet && isAt(at, quiet[nodes.get(at)!.kind]!, 0));
     const aloud = inputs.some((input) => [...reached(input, (at) => (stops(at) ? [] : after(at)))].some((at) => nodes.get(at)?.kind === 'audio.out'));
     if (aloud) return Promise.resolve({ why: 'The microphone is closed. Pluck its string to open it.', silent });
     return openInput(session).then((open) => (open ? null : { why: useCoreAudioSettings.getState().refused ?? 'The microphone did not open.', silent }));

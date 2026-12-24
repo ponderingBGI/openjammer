@@ -252,6 +252,19 @@ describe('where new nodes go', () => {
         expect(placeOf(made, 'bass').x).toBeLessThan(places.out!.x);
     });
 
+    it('says which sound gave its place to what it goes through now, unless it was asked for', () => {
+        const echo = 'node send audio.gain\nnode echo audio.delay\nwire osc.audio -> send.audio\nwire send.audio -> echo.audio\nwire echo.audio -> out.audio';
+        expect(planned(echo).gaveWay).toEqual([{ from: 'osc.audio', to: 'out.audio' }]);
+        expect(planned(`${echo}\nwire osc.audio -> out.audio`).gaveWay).toEqual([]);
+        expect(planned(`unwire out.audio\n${echo}`).gaveWay).toEqual([]);
+        expect(planned('node two audio.sine\nwire two.audio -> out.audio').gaveWay).toEqual([]);
+        expect(planned('del osc').gaveWay).toEqual([]);
+        // What mixes several sounds is nobody's node: one more beside them moves none.
+        const mixed = docLines(planned('node two audio.sine\nwire two.audio -> out.audio').after);
+        expect(mixed.length).toBeGreaterThan(5);
+        expect(planned('node three audio.sine\nwire three.audio -> out.audio', { patch: mixed }).gaveWay).toEqual([]);
+    });
+
     describe('put in the middle of a wire', () => {
         const CARD = { width: 200, height: 160 };
         const into = (places: Record<string, { x: number; y: number }>, patch = PATCH) => {

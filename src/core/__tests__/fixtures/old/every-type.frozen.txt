@@ -2305,7 +2305,7 @@ report:
 ===== song, on the canvas
 report:
   One type, a workflow of version 1.1.0: 0 folded, 0 merged
-  dropped it (song) "Song": the song is the timeline beside the patch on the core, not a node of it (Tab opens it); "Import an old project" in the field brings an old project's song into it
+  dropped it (song) "Song": the song is the timeline beside the patch on the core, not a node of it (Tab opens it); "Bring in an old project" in the field brings an old project's song into it
 
 ===== song, in a song
 patch:
