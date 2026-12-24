@@ -518,16 +518,19 @@ export function followHands(): () => void {
         setTimeout(letGo, 0, true);
     };
     const nudges = ['wheel', 'keydown'] as const;
-    const lifts = ['pointerup', 'pointercancel', 'blur'] as const;
+    const lifts = ['pointerup', 'pointercancel'] as const;
     window.addEventListener('pointerdown', press, true);
     for (const type of nudges) window.addEventListener(type, nudge, { capture: true, passive: true });
     for (const type of lifts) window.addEventListener(type, lift, true);
+    // The window's own: a press takes the focus from what had it, and that is no hand let go.
+    window.addEventListener('blur', lift);
     const unwatch = useArrangementStore.subscribe((now, before) => { if (before.isPlaying && !now.isPlaying) settle(); });
     return () => {
         unwatch();
         window.removeEventListener('pointerdown', press, true);
         for (const type of nudges) window.removeEventListener(type, nudge, true);
         for (const type of lifts) window.removeEventListener(type, lift, true);
+        window.removeEventListener('blur', lift);
         down = false;
         letGo();
         dropMove();
