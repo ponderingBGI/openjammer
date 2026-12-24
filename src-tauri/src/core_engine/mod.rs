@@ -262,8 +262,9 @@ fn remember_served(file: Option<&Path>, status: &EngineStatus) {
     }
 }
 
-/// How many projects File ▸ Recent Projects lists.
-const RECENT: usize = 10;
+/// How many projects have a sheet among the songs: more than a person makes in
+/// years, for one that fell off the list could be found by its folder only.
+const RECENT: usize = 200;
 
 /// The list of recent projects lives beside the file that remembers the last.
 fn recent_file(last: &Path) -> PathBuf {
@@ -843,7 +844,7 @@ impl CoreState {
     }
 }
 
-/// The projects File ▸ Recent Projects lists, and the default project.
+/// The projects among the songs, and the default project.
 #[tauri::command]
 pub fn core_projects(state: tauri::State<'_, CoreState>) -> Projects {
     state.projects()
@@ -2019,7 +2020,7 @@ mod tests {
     fn recent_projects_are_the_last_first_and_only_those_still_there() {
         let dir = process::tests::scratch("recent");
         let file = dir.join("config/core-recent-projects");
-        let patches: Vec<PathBuf> = (0..12)
+        let patches: Vec<PathBuf> = (0..RECENT + 2)
             .map(|n| a_patch(&dir, &format!("p{n}"), ""))
             .collect();
         for patch in &patches {
@@ -2030,11 +2031,11 @@ mod tests {
         let listed = recent(&file);
         assert_eq!(listed.len(), RECENT);
         assert_eq!(listed[0], patches[5]);
-        assert_eq!(listed[1], patches[11]);
+        assert_eq!(listed[1], patches[RECENT + 1]);
         assert_eq!(listed.iter().filter(|p| **p == patches[5]).count(), 1);
         // One deleted since is not listed.
-        std::fs::remove_file(&patches[11]).unwrap();
-        assert!(!recent(&file).contains(&patches[11]));
+        std::fs::remove_file(&patches[RECENT + 1]).unwrap();
+        assert!(!recent(&file).contains(&patches[RECENT + 1]));
         std::fs::remove_dir_all(dir).unwrap();
     }
 
