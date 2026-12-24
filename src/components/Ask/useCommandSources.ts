@@ -297,7 +297,7 @@ export function projectCommands(others: OtherProject[], examples: OtherProject[]
   const command = (id: string, title: string, keywords: string[], run: () => void, more: Pick<Action, "aka" | "enabled"> = {}): Action => ({ id: `app.project.${id}`, title, group: "Projects", keywords, targets: ["global"], surfaces: ["palette"], run, ...more });
   return [
     command("all", "Songs", ["projects", "recent", "file"], openSongs, { aka: ["all songs", "my songs", "projects", "open", "open project", "recent projects"], enabled: keepsSongs }),
-    command("copy", "Save a copy", ["backup", "folder"], () => void saveCopy(), { aka: ["save as", "save project", "download project"] }),
+    command("copy", "Save a copy", ["backup", "folder"], () => void saveCopy(), { aka: ["save as", "save project", "save my set", "save my song", "download project"] }),
     command("clear", "Empty the canvas", ["remove everything", "blank"], newCanvas, { aka: ["new canvas", "clear", "clear the canvas", "start over"] }),
     command("old", "Bring in an old project…", ["import", "workflow", "json", "load"], pickOldProject, { aka: ["old project", "import old project", "import an old project", "import workflow"] }),
     command("old-song", "Bring in your old song", ["import", "last"], () => void bringDesktopSong(), { aka: ["old song", "import old song"], enabled: () => useDesktopOldSong.getState().waiting }),

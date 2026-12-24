@@ -519,4 +519,6 @@ test('the sound under the keys and a kit change to others by name, in their plac
     await expect.poll(kinds).toContain('bass instrument.bass');
     await byName(page, 'undo');
     await expect.poll(kinds).toContain('bass instrument.double-bass');
+    await byName(page, 'transpose the bass down 2', 'Bass 2 semitones down');
+    await expect.poll(() => page.evaluate(() => (window as unknown as Core).__ojCore.session.patch.nodes.get('bass')?.sets.get('transpose'))).toBe('-2');
 });

@@ -100,7 +100,7 @@ const HOW_FAR = `(?:(${FAR}) )?`;
 const MORE = new RegExp(`^${HOW_FAR}(more|less) ${THE}(.+?)(?: (?:on|in|for|to|from) ${THE}(.+))?$`);
 const TURN = new RegExp(`^(?:(?:turn|bring) (up|down)|(increase|raise)|(?:decrease|reduce|lower)) ${THE}(.+?)(?: (?:on|in|for|of) ${THE}(.+))?$`);
 /** "bass up", "turn the bass down a bit": not the octave or the key, which have a command. */
-const UP = new RegExp(`^(?:(?:turn|bring|take) )?${THE}(?!(?:octave|semitone|half step|key|transpose|tempo)\\b)(.+?) (up|down)(?: (${FAR}))?$`);
+const UP = new RegExp(`^(?:(?:turn|bring|take) )?${THE}(?!(?:octave|semitone|half step|key|transpose|tempo|bpm|speed)\\b)(.+?) (up|down)(?: (${FAR}))?$`);
 const WISH = new RegExp(`^(?:make )?(?:it |${THE}(?!(?:${FAR}) )(.+?) )?${HOW_FAR}(${Object.keys(WISHES).join('|')})(?: ${THE}(.+))?$`);
 
 /** All that is heard, louder or quieter: "louder", "turn it down a bit", "master volume up". */

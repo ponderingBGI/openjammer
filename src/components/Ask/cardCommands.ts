@@ -185,11 +185,11 @@ const VERBS: Readonly<Record<'Remove' | 'Duplicate' | 'Rename' | 'Open' | 'Cue' 
     'Switch on': { said: 'turn on|switch on|turn back on|enable|bring back|bring in', after: 'on|in|back|back in|back on', run: ({ id }) => void switchEffects([id]), can: (node) => switchable(node) && !isOn(node) },
 };
 
-/** 3 when `said` is the card's name, 2 when it is another word for what it is, 1 when its name begins so. */
+/** 3 when `said` is the card's name, 2 when it is another word for what it is or the sort it names ("bass" of a double bass), 1 when its name begins so. */
 function called(said: string, node: GraphNode): number {
     const name = nodeName(node).toLowerCase();
     if (name === said) return 3;
-    if (kindLabel(kindOf(node)).toLowerCase() === said || wordsForKind(kindOf(node)).includes(said)) return 2;
+    if (kindLabel(kindOf(node)).toLowerCase() === said || wordsForKind(kindOf(node)).includes(said) || name.endsWith(` ${said}`)) return 2;
     return name.startsWith(said) ? 1 : 0;
 }
 

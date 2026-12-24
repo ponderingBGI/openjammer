@@ -67,6 +67,16 @@ describe('a card, by its name', () => {
         expect(deleted).toHaveBeenLastCalledWith(['synth']);
     });
 
+    it('is meant by its sort where no other has just that name', () => {
+        const grand = card('grand', 'instrument.electric-grand', 'Electric piano');
+        useGraphStore.setState({ getNodesAtLevel: () => [...nodes.values(), grand[1]] });
+        say('remove piano');
+        expect(deleted).toHaveBeenLastCalledWith(['piano']);
+        useGraphStore.setState({ getNodesAtLevel: () => [grand[1]] });
+        say('remove piano');
+        expect(deleted).toHaveBeenLastCalledWith(['grand']);
+    });
+
     it('is muted by what people call it, and heard again', () => {
         say('mute mic');
         expect(updated).toHaveBeenLastCalledWith('in', { mute: 1 });

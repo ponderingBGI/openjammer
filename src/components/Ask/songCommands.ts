@@ -196,7 +196,7 @@ export function songCommands(): Action[] {
             aka: ['stay', 'hold this part', 'loop this part', 'repeat this part', 'stay in this part', 'one more time', 'once more', 'again'],
             enabled: hasSections,
         }),
-        command('transport.tempo', 'Tempo', () => tempo(), { aka: ['bpm', 'speed', 'slower', 'faster', 'a bit slower', 'a bit faster', 'slower tempo', 'faster tempo', 'tempo up', 'tempo down', 'slow down', 'speed up', 'play slower', 'play faster'] }),
+        command('transport.tempo', 'Tempo', () => tempo(), { aka: ['bpm', 'speed'] }),
         command('song.slow-end', 'Slow down at the end', () => {
             song().apply(slowedAtEnd(song().arrangement!));
         }, { aka: ['ritardando', 'rit', 'slow the end down', 'slow down to the end', 'slower at the end', 'slow ending'], enabled: () => song().arrangement?.tracks.some(({ clips }) => clips.length) ?? false }),
@@ -374,7 +374,7 @@ export function timeSaid(words: string): Action | undefined {
             if (arrangement) apply(tempoFrom(arrangement, barToTick(timebase(arrangement), bar), there));
         }, { aka: [said] });
     }
-    const bpm = bpmSaid(said);
+    const bpm = bpmSaid(said) ?? quickerSaid(said);
     return bpm ? command('transport.tempo-said', `Tempo ${bpm}`, () => tempo(bpm), { aka: [said] }) : undefined;
 }
 
@@ -443,6 +443,25 @@ function meterSaid(said: string): Action | undefined {
         : one ? [`Bar ${bar} in ${name}`, () => oneBar(song().arrangement!, tick, meter)]
         : [`${name} from bar ${bar}`, () => meterFrom(song().arrangement!, tick, meter)];
     return command('song.meter-said', title, () => song().apply(verbs()), { aka: [said] });
+}
+
+const SOME = '(?: (a bit|a little|a lot))?';
+const QUICKER = new RegExp(`^(?:play )?(?:it )?(?:(a bit|a little|a lot|much) )?(faster|slower)(?: tempo)?$`);
+const SPEED = new RegExp(`^(?:speed (?:it |the song )?(up)|slow (?:it |the song )?(down))${SOME}$`);
+const TEMPO_UP = new RegExp(`^(?:turn |bring )?(?:the )?(?:tempo|bpm|speed) (up|down)(?: (?:by )?(\\d{1,2})(?: bpm)?)?${SOME}$`);
+const BEATS_UP = /^(\d{1,2}) (?:bpm )?(faster|slower)$/;
+
+/** The tempo that "faster", "slow down a bit", "tempo up 3" or "10 bpm slower" makes of the one there is. */
+function quickerSaid(said: string): number | undefined {
+    const [, far1, way1] = QUICKER.exec(said) ?? [];
+    const [, up, down, far2] = SPEED.exec(said) ?? [];
+    const [, way3, by3, far3] = TEMPO_UP.exec(said) ?? [];
+    const [, by4, way4] = BEATS_UP.exec(said) ?? [];
+    const way = way1 ?? up ?? down ?? way3 ?? way4;
+    if (!way) return undefined;
+    const far = far1 ?? far2 ?? far3 ?? '';
+    const by = Number(by3 ?? by4 ?? (/bit|little/.test(far) ? 2 : far ? 15 : 5));
+    return Math.max(SLOWEST, Math.min(FASTEST, Math.round(bpm()) + (/faster|up/.test(way) ? by : -by)));
 }
 
 /** The tempo that "90 bpm" or "set the tempo to 90" says. */

@@ -93,10 +93,11 @@ function inHand(): string | undefined {
     return played.length === 1 ? played[0] : undefined;
 }
 const OCTAVE = 12;
-const octaves = (id: string | undefined, by: number): (() => void) | undefined => {
+/** Moves what `id` plays by so many semitones, where it can. */
+const moved = (id: string | undefined, by: number): (() => void) | undefined => {
     const data = id === undefined ? undefined : useGraphStore.getState().nodes.get(id)?.data as Record<string, unknown> | undefined;
     const port = level()?.kinds.get(String(data?.[CORE_KIND_KEY]))?.in.find(({ name }) => name === 'transpose');
-    const to = Number(data?.transpose ?? port?.default ?? 0) + by * OCTAVE;
+    const to = Number(data?.transpose ?? port?.default ?? 0) + by;
     if (!port || !data || to > (port.max ?? 48) || to < (port.min ?? -48)) return undefined;
     return () => useGraphStore.getState().updateNodeData<NodeData>(id!, { transpose: to } as Partial<NodeData>);
 };
@@ -118,8 +119,8 @@ export function keysCommands(): Action[] {
         command('sound.next', 'Next sound', () => void goToSound(nextSound(inHand(), 1)), { aka: ['next instrument', 'another sound', 'different sound', 'change sound', 'change the sound', 'change instrument', 'try another sound'], enabled: () => nextSound(inHand(), 1) !== undefined }),
         command('sound.previous', 'Previous sound', () => void goToSound(nextSound(inHand(), -1)), { aka: ['previous instrument', 'last sound', 'sound before'], enabled: () => nextSound(inHand(), -1) !== undefined }),
         // Where there is a tune already, that is what goes up or down (`songCommands.ts`).
-        command('octave.up', 'Octave up', () => octaves(inHand(), 1)?.(), { aka: ['up an octave', 'an octave up'], enabled: () => !hasTunes() && octaves(inHand(), 1) !== undefined }),
-        command('octave.down', 'Octave down', () => octaves(inHand(), -1)?.(), { aka: ['down an octave', 'an octave down'], enabled: () => !hasTunes() && octaves(inHand(), -1) !== undefined }),
+        command('octave.up', 'Octave up', () => moved(inHand(), OCTAVE)?.(), { aka: ['up an octave', 'an octave up'], enabled: () => !hasTunes() && moved(inHand(), OCTAVE) !== undefined }),
+        command('octave.down', 'Octave down', () => moved(inHand(), -OCTAVE)?.(), { aka: ['down an octave', 'an octave down'], enabled: () => !hasTunes() && moved(inHand(), -OCTAVE) !== undefined }),
     ];
 }
 
@@ -132,6 +133,9 @@ const SPLIT_AT = /^split (?:the )?(?:keyboard |keys )?at ([a-g])(#|b)? ?(-?\d)$/
 const LEFT = new RegExp(`^(?:put |play )?${THE}(.+?) (?:in |on |with |for |to )?(?:the |my )?left(?: hand| side)?$`);
 const RIGHT = new RegExp(`^(?:put |play )?${THE}(.+?) (?:in |on |with |for |to )?(?:the |my )?right(?: hand| side)?$`);
 const OTHER = /^(?:a |the |use |try |play )*(?:different|other|change|next) (?:the |my )?(.+?)(?: sound)?$/;
+const STEPS = '(?:semitones?|half steps?)';
+/** "transpose the piano up", "piano up 2", "bass a semitone down". */
+const SEMITONES = new RegExp(`^(transpose |shift )?${THE}(.+?)(?: (a|one|\\d{1,2}) ${STEPS})? (up|down)(?: (?:by )?(a|one|\\d{1,2})(?: ${STEPS})?)?$`);
 const OCTAVES = new RegExp(`^${THE}(.+?) (?:an |one )?octave (up|down|higher|lower)$|^octave (up|down) (?:on |for )?${THE}(.+)$`);
 
 /** What the words ask of the keys, with instruments that are there or can come. */
@@ -177,6 +181,12 @@ export function keysSaid(words: string, adding: Adding): Action | undefined {
     const [, card, way, way2, card2] = OCTAVES.exec(said) ?? [];
     const node = cardCalled(card ?? card2 ?? '');
     const up = /up|higher/.test(way ?? way2 ?? '');
-    const move = node && octaves(node.id, up ? 1 : -1);
-    return node && move ? say('octave.of', `${titleOf(node.id)} an octave ${up ? 'up' : 'down'}`, move) : undefined;
+    const move = node && moved(node.id, up ? OCTAVE : -OCTAVE);
+    if (node && move) return say('octave.of', `${titleOf(node.id)} an octave ${up ? 'up' : 'down'}`, move);
+
+    const [, transpose, named, count, direction, count2 = count] = SEMITONES.exec(said) ?? [];
+    const tuned = (transpose || count2) && named ? cardCalled(named) : undefined;
+    const by = Number(count2) || 1;
+    const shift = tuned && moved(tuned.id, direction === 'up' ? by : -by);
+    return tuned && shift ? say('semitones.of', `${titleOf(tuned.id)} ${by} semitone${by > 1 ? 's' : ''} ${direction}`, shift) : undefined;
 }
