@@ -215,6 +215,12 @@ export interface CoreSessionEvents {
      */
     link: (rest: string) => void;
     /**
+     * How a machine that plays in time over MIDI's clock is:
+     * `clock "<name>" leads=.. follows=..`, or `clock "<name>" gone`. `rest` is
+     * the line after `clock `.
+     */
+    clock: (rest: string) => void;
+    /**
      * A scan for plugins that a client asked for is done (`scan`): the files
      * it left out (`left-out` lines, said just before) and what it counted,
      * or why it could not scan. The session reads the kinds again by itself.
@@ -401,7 +407,7 @@ export class CoreSession {
         failed: new Set(), print: new Set(), problem: new Set(), allowed: new Set(), reloaded: new Set(),
         stamped: new Set(), layoutStamped: new Set(), muted: new Set(), audioChanged: new Set(), addonsChanged: new Set(), videosChanged: new Set(), underrun: new Set(),
         played: new Set(), noted: new Set(), midi: new Set(), heard: new Set(), missing: new Set(), recorded: new Set(), record: new Set(), took: new Set(), stopped: new Set(),
-        note: new Set(), editor: new Set(), edited: new Set(), ports: new Set(), transport: new Set(), link: new Set(),
+        note: new Set(), editor: new Set(), edited: new Set(), ports: new Set(), transport: new Set(), link: new Set(), clock: new Set(),
         scanned: new Set(), unlearned: new Set(), inside: new Set(), kinds: new Set(), kindsRead: new Set(),
         kept: new Set(), here: new Set(), gone: new Set(), render: new Set(), job: new Set(), live: new Set(),
         settled: new Set(),
@@ -862,9 +868,10 @@ export class CoreSession {
                 return;
             }
             case 'link':
-                // Also the answer to a `link` request: kept for it.
-                if (this.waiting[0]?.line.startsWith('link')) this.waiting[0].lines.push(said);
-                this.emit('link', rest);
+            case 'clock':
+                // Also the answer to such a request: kept for it.
+                if (this.waiting[0]?.line.startsWith(head)) this.waiting[0].lines.push(said);
+                this.emit(head, rest);
                 return;
             case 'left-out': {
                 const [file, why] = words(rest);

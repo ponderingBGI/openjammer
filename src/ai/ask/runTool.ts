@@ -319,7 +319,7 @@ async function transport(binding: CoreGraphBinding, args: Record<string, unknown
         case 'tempo': {
             const bpm = Number(args.bpm);
             if (!(bpm > 0)) return no('tempo: bpm is a number over 0.');
-            return (await setCoreTempo(binding, bpm)) ? { ok: true, text: `${bpm} bpm.`, changed: true } : no('The tempo was not taken: the patch may have no ctl.transport.');
+            return (await setCoreTempo(binding, bpm)) ? { ok: true, text: `${bpm} bpm.`, changed: true } : no('The tempo was not taken: the patch may have no ctl.transport, or a drum machine leads it.');
         }
         default:
             return no('transport: do is play, pause, seek or tempo.');
