@@ -67,6 +67,14 @@ describe('a loop unrolled', () => {
         expect(Object.keys(out.sources!).sort()).toEqual(['bass', 'beat', 'outro']);
     });
 
+    it('leaves the line of a clip\'s gain where it was in the music, in every round', () => {
+        const envelope = [{ tick: 0, gain: 1 }, { tick: BAR, gain: 0 }];
+        const now = song();
+        const swells = change(now, 'drums', { clips: trackOf(now, 'drums').clips.map((item) => ({ ...item, envelope })) });
+        const out = unroll(swells, [round(swells), round(swells)]);
+        expect(trackOf(out, 'drums').clips.map(({ startTick, lengthTick, envelope: line }) => [startTick, lengthTick, line]).sort((a, b) => Number(a[0]) - Number(b[0]))).toEqual([[BAR, LONG, envelope], [BAR + LONG, LONG, envelope]]);
+    });
+
     it('leaves a gap where a track was silent, also from the middle of a round on', () => {
         const all = song();
         const noBass = change(all, 'bass', { mute: true });
