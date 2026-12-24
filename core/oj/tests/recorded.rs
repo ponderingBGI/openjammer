@@ -309,6 +309,24 @@ fn a_note_that_has_ended_takes_no_room_from_one_that_sounds() {
 }
 
 #[test]
+fn a_key_that_goes_up_after_its_recording_ended_is_heard() {
+    let scratch = Scratch::new("key-up");
+    // The highest keys of the piano ring for less than three seconds.
+    for (kind, up) in [
+        ("instrument.piano room=0", 5.0),
+        ("instrument.piano room=0 pedal=1", 9.0),
+    ] {
+        let out = scratch.play(kind, &[(0.0, 5.0, 100, 100)], 6.0, None);
+        assert!(
+            peak(&out[at(4.0)..at(4.9)]) < 1.0e-4,
+            "its recording is over"
+        );
+        let heard = peak(&out[at(5.0)..]);
+        assert_eq!(heard > 1.0e-3, up < 6.0, "{kind}: {heard}");
+    }
+}
+
+#[test]
 fn a_sound_that_is_missing_cut_or_wrong_does_no_harm() {
     let scratch = Scratch::new("bad");
     let notes: Vec<_> = (0..40)

@@ -39,6 +39,9 @@ const SAMPLE: usize = 24;
 const IDLE: u32 = 0;
 const PLAYING: u32 = 1;
 const RELEASING: u32 = 2;
+/// Its recording is over and its key or the pedal still holds it: it is heard
+/// again when they let go, in the sound the instrument makes then.
+const ENDED: u32 = 3;
 /// A recording with more to decode.
 const GOES_ON: u32 = u32::MAX;
 /// Semitones a recording is stretched beyond the keys it is for.
@@ -267,7 +270,7 @@ pub fn process(state: &mut State, p: &Ports) {
     if state.pedal == 1 && pedal == 0 {
         for i in 0..VOICES {
             let v = &state.voices[i];
-            if v.stage == PLAYING && v.held == 1 {
+            if (v.stage == PLAYING || v.stage == ENDED) && v.held == 1 {
                 let (key, channel) = (v.key, v.channel);
                 let_go(state, bytes, found, &knobs, key, channel);
             }
@@ -327,7 +330,8 @@ fn hear(state: &mut State, bytes: &[u8], found: Option<Sound>, knobs: &Knobs, no
     if !note.on || note.velocity <= 0.0 {
         let mut down = false;
         for voice in state.voices.iter_mut() {
-            if voice.stage == PLAYING && voice.down == 1 && voice.key == key && voice.channel == channel {
+            let sounds = voice.stage == PLAYING || voice.stage == ENDED;
+            if sounds && voice.down == 1 && voice.key == key && voice.channel == channel {
                 voice.down = 0;
                 voice.held = state.pedal;
                 down = true;
@@ -342,6 +346,9 @@ fn hear(state: &mut State, bytes: &[u8], found: Option<Sound>, knobs: &Knobs, no
     // rings on.
     for voice in state.voices.iter_mut() {
         let same = voice.key == key && voice.channel == channel;
+        if voice.stage == ENDED && same {
+            voice.stage = IDLE;
+        }
         if voice.stage == PLAYING && same && voice.once == 0 && voice.after == 0 {
             voice.stage = RELEASING;
             voice.release = voice.release.min(0.15);
@@ -366,10 +373,11 @@ fn let_go(state: &mut State, bytes: &[u8], found: Option<Sound>, knobs: &Knobs, 
     let mut went = None;
     for voice in state.voices.iter_mut() {
         let its = voice.key == key && voice.channel == channel && voice.after == 0;
-        if voice.stage == PLAYING && its && voice.down == 0 {
+        let sounds = voice.stage == PLAYING || voice.stage == ENDED;
+        if sounds && its && voice.down == 0 {
             voice.held = 0;
             if voice.once == 0 {
-                voice.stage = RELEASING;
+                voice.stage = if voice.stage == ENDED { IDLE } else { RELEASING };
                 went = Some((voice.velocity, voice.time));
             }
         }
@@ -427,7 +435,7 @@ fn start(
         // An open hi-hat goes when it is closed.
         if z[7] != 0 {
             for voice in state.voices.iter_mut() {
-                if voice.stage != IDLE && voice.group == z[7] as u32 && voice.started < state.started {
+                if voice.stage != IDLE && voice.stage != ENDED && voice.group == z[7] as u32 && voice.started < state.started {
                     voice.stage = RELEASING;
                     voice.release = CUT;
                 }
@@ -507,12 +515,13 @@ fn start(
 /// A place for a new voice. When it gets crowded the quietest voice goes.
 fn free(voices: &mut [Voice; VOICES]) -> usize {
     let loud = |v: &Voice| v.level * v.gain[0].max(v.gain[1]) * if v.stage == RELEASING { 0.25 } else { 1.0 };
-    let sounding = voices.iter().filter(|v| v.stage != IDLE).count();
+    let empty = |v: &Voice| v.stage == IDLE || v.stage == ENDED;
+    let sounding = voices.iter().filter(|v| !empty(v)).count();
     if sounding >= CROWDED {
         let mut quietest: Option<usize> = None;
         for (i, v) in voices.iter().enumerate() {
             let going = v.stage == RELEASING && v.release <= GIVES_WAY;
-            if v.stage != IDLE && !going && quietest.is_none_or(|q| loud(v) < loud(&voices[q])) {
+            if !empty(v) && !going && quietest.is_none_or(|q| loud(v) < loud(&voices[q])) {
                 quietest = Some(i);
             }
         }
@@ -526,7 +535,10 @@ fn free(voices: &mut [Voice; VOICES]) -> usize {
         if v.stage == IDLE {
             return i;
         }
-        if loud(v) < loud(&voices[best]) {
+        if empty(&voices[best]) {
+            continue;
+        }
+        if empty(v) || loud(v) < loud(&voices[best]) {
             best = i;
         }
     }
@@ -545,6 +557,10 @@ fn play(
     level: f32,
     rate: f32,
 ) {
+    if voice.stage == ENDED {
+        voice.time += frames as f32 / rate;
+        return;
+    }
     let step = (voice.step * bend).min(FASTEST);
     let channels = voice.channels as usize;
     // What this chunk reads: what was kept, and as many slices as it takes.
@@ -615,8 +631,11 @@ fn play(
         voice.kept[c][..have - done].copy_from_slice(&room[c][done..have]);
     }
     let gone = voice.level * voice.gain[0].max(voice.gain[1]) < SILENCE;
-    if voice.ends == 0 || (gone && voice.rise >= 1.0) {
+    if gone && voice.rise >= 1.0 {
         voice.stage = IDLE;
+    } else if voice.ends == 0 {
+        let holds = voice.stage == PLAYING && voice.once == 0 && voice.after == 0;
+        voice.stage = if holds { ENDED } else { IDLE };
     }
 }
 

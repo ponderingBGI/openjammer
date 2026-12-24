@@ -6364,7 +6364,6 @@ impl Service {
     /// `cost on`, `cost off` and `cost`: what the sound costs, from one to
     /// the other.
     fn cost(&mut self, ask: &[&str]) -> Result<Vec<String>, Vec<String>> {
-        let rate = self.stage.rate;
         let player = &mut self.stage.player;
         match ask {
             ["on"] => {
@@ -6380,7 +6379,7 @@ impl Service {
                 };
                 self.stage.leave();
                 match costs {
-                    Some(costs) => Ok(costs.lines(rate)),
+                    Some(costs) => Ok(costs.lines()),
                     None => Err(vec!["nothing is counted: say 'cost on' first".to_string()]),
                 }
             }
@@ -8256,7 +8255,7 @@ impl Service {
                 })
             }
             [word, ..] => Err(vec![format!(
-                "unknown request '{word}' (an op, ops, group, ungroup, inside, note, transport, link, clock, record, render, watch, unwatch, pixels, patch, kinds, check, audio, devices, time, notes, layout, song, sync, merge, hold, go, here, who, missing, fetch, blob, workflow, plugins, sounds, sound, restart, save, editor-open, editor-close, learn, unlearn, expose, hide, params, scan, jobs, make, live, cancel, results, stop or bye)"
+                "unknown request '{word}' (an op, ops, group, ungroup, inside, note, transport, link, clock, record, render, watch, unwatch, pixels, patch, kinds, check, audio, cost, devices, time, notes, layout, song, sync, merge, hold, go, here, who, missing, fetch, blob, workflow, plugins, sounds, sound, restart, save, editor-open, editor-close, learn, unlearn, expose, hide, params, scan, jobs, make, live, cancel, results, stop or bye)"
             )]),
         };
         if let Some(found) = self.clients.get_mut(&client).filter(|_| edit) {

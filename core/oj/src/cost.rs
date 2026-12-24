@@ -33,10 +33,11 @@ struct Group {
 #[derive(Clone, Copy, Default)]
 struct Long {
     took: Duration,
-    /// How long the thread itself was at work in that time: the rest was
-    /// other programs, or waiting.
-    ran: Duration,
-    frames: usize,
+    /// How long the thread itself was at work in that time, where the
+    /// system says it: the rest was other programs, or waiting.
+    ran: Option<Duration>,
+    /// How long what was made of it lasts.
+    lasts: Duration,
     /// When it was over, since the start.
     at: Duration,
     /// The groups most of it went to, by their place in the list.
@@ -44,20 +45,20 @@ struct Long {
 }
 
 /// A block or a stretch being made: since when, what the thread had run by
-/// then, and how many frames it has.
+/// then, and how long what is made lasts.
 #[derive(Clone)]
 struct Under {
     since: Instant,
-    ran: Duration,
-    frames: usize,
+    ran: Option<Duration>,
+    lasts: Duration,
 }
 
 impl Under {
     fn now() -> Under {
         Under {
             since: Instant::now(),
-            ran: crate::wasm::spent().unwrap_or_default(),
-            frames: 0,
+            ran: crate::wasm::spent(),
+            lasts: Duration::ZERO,
         }
     }
 }
@@ -70,7 +71,7 @@ pub struct Costs {
     /// The group of each node of the program that runs.
     of: Vec<usize>,
     blocks: u64,
-    frames: u64,
+    lasts: Duration,
     spent: Duration,
     /// Blocks that took longer than they last.
     over: u64,
@@ -89,7 +90,7 @@ impl Costs {
             groups: Vec::new(),
             of: Vec::new(),
             blocks: 0,
-            frames: 0,
+            lasts: Duration::ZERO,
             spent: Duration::ZERO,
             over: 0,
             block: None,
@@ -133,7 +134,8 @@ impl Costs {
     /// A node worked from `since` until now.
     pub fn worked(&mut self, node: u32, since: Instant) {
         let took = since.elapsed();
-        let Some(&at) = self.of.get(node as usize) else {
+        // Between two blocks, or with no card, nothing waits for it.
+        let (Some(_), Some(&at)) = (&self.block, self.of.get(node as usize)) else {
             return;
         };
         let group = &mut self.groups[at];
@@ -162,17 +164,17 @@ impl Costs {
         let Some(mut block) = self.block.take() else {
             return;
         };
-        block.frames = frames;
+        block.lasts = Duration::from_secs_f64(frames as f64 / f64::from(rate));
         if let Some(stretch) = &mut self.stretch {
-            stretch.frames += frames;
+            stretch.lasts += block.lasts;
         }
         let took = keep(&mut self.longest, &self.groups, self.began, &block, |g| {
             g.block
         });
         self.blocks += 1;
-        self.frames += frames as u64;
+        self.lasts += block.lasts;
         self.spent += took;
-        self.over += u64::from(took.as_secs_f64() > frames as f64 / f64::from(rate));
+        self.over += u64::from(took > block.lasts);
     }
 
     /// There is no room for another block: the thread waits.
@@ -190,9 +192,8 @@ impl Costs {
 
     /// What it came to, for whoever asked: the whole, the kinds from the
     /// most to the least, the longest blocks and the longest stretches.
-    pub fn lines(&self, rate: u32) -> Vec<String> {
-        let lasts = |frames: usize| frames as f64 / f64::from(rate);
-        let sound = lasts(self.frames as usize).max(f64::MIN_POSITIVE);
+    pub fn lines(&self) -> Vec<String> {
+        let sound = self.lasts.as_secs_f64().max(f64::MIN_POSITIVE);
         let share = |spent: Duration| 100.0 * spent.as_secs_f64() / sound;
         let ms = |time: Duration| time.as_secs_f64() * 1e3;
         let nodes = self.groups.iter().map(|group| group.spent).sum();
@@ -216,16 +217,16 @@ impl Costs {
             )
         }));
         for (what, kept) in [("block", &self.longest), ("stretch", &self.stretches)] {
-            for long in kept.iter().filter(|long| long.frames > 0) {
+            for long in kept.iter().filter(|long| !long.lasts.is_zero()) {
                 let on = long.on.iter().filter(|(_, took)| !took.is_zero());
                 let on: Vec<_> = on
                     .map(|(at, took)| format!("{}={:.2}", named(&self.groups[*at]), ms(*took)))
                     .collect();
                 lines.push(format!(
-                    "cost {what} ms={:.2} ran_ms={:.2} sound_ms={:.2} at={:.1} on {}",
+                    "cost {what} ms={:.2}{} sound_ms={:.2} at={:.1} on {}",
                     ms(long.took),
-                    ms(long.ran),
-                    1e3 * lasts(long.frames),
+                    (long.ran).map_or(String::new(), |ran| format!(" ran_ms={:.2}", ms(ran))),
+                    ms(long.lasts),
                     long.at.as_secs_f64(),
                     on.join(" "),
                 ));
@@ -269,8 +270,10 @@ fn keep(
     kept[place..].rotate_right(1);
     kept[place] = Long {
         took,
-        ran: (crate::wasm::spent().unwrap_or_default()).saturating_sub(under.ran),
-        frames: under.frames,
+        ran: crate::wasm::spent()
+            .zip(under.ran)
+            .map(|(now, then)| now.saturating_sub(then)),
+        lasts: under.lasts,
         at: began.elapsed(),
         on,
     };

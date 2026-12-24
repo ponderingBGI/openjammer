@@ -42,7 +42,9 @@ mod mode {
     pub fn put_back(mode: Mode) {
         // SAFETY: it reads the four bytes of `mode`, which is what the
         // register held, with two bits set that every such processor has.
-        unsafe { asm!("ldmxcsr [{}]", in(reg) &mode, options(nostack, readonly, preserves_flags)) };
+        // Rust counts on the register as it was: what runs until then is a
+        // kind's or a plugin's own code, and [`super::Was`] puts it back.
+        unsafe { asm!("ldmxcsr [{}]", in(reg) &mode, options(nostack, readonly)) };
     }
 }
 
@@ -65,7 +67,7 @@ mod mode {
 
     pub fn put_back(mode: Mode) {
         // SAFETY: `mode` is what the register held, with one bit set that
-        // every such processor has.
+        // every such processor has. It is put back as on x86-64.
         unsafe { asm!("msr fpcr, {}", in(reg) mode, options(nomem, nostack, preserves_flags)) };
     }
 }
