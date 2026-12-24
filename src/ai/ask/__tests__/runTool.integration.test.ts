@@ -488,6 +488,28 @@ describe.skipIf(!OJ)('the agent\'s tools on a served patch', () => {
         await binding.idle();
     }, 30_000);
 
+    it('puts tracks in one room, says so in the line that did it, and lets the song throw in more', async () => {
+        const start = ['node kit audio.drums', 'node pluck audio.pluck', 'node box audio.out', 'wire kit.audio -> box.audio', 'wire pluck.audio -> box.audio', 'track beat -> kit', 'notes beat 1 kick', 'track riff -> pluck', 'notes riff 1 C3'];
+        expect(await edit(...start, 'share room audio.reverb size=0.7 <- beat=0.1 riff=0.3', 'automate room.riff 1=0.1 2=0.6')).toMatchObject({ ok: true, changed: true });
+        await until('the effect', () => patchNow().nodes.get('room')?.kind === 'audio.reverb');
+        expect(patchNow().nodes.get('room')!.sets).toEqual(new Map([['mix', '1'], ['size', '0.7']]));
+        expect(useArrangementStore.getState().arrangement!.tracks.at(-1)).toMatchObject({ name: 'Room', shared: true });
+        const told = async () => (await tool('look', { what: 'patch' })).text.split('\n').filter((line) => /^(share|automate) /.test(line));
+        expect(await told()).toEqual(['share room <- beat=0.1 riff=0.3', 'automate room.riff 1=0.1 2=0.6']);
+
+        // More of the beat, and the effect itself, each by the same name.
+        expect(await edit('share room <- beat=0.4', 'set room.size 0.9', 'set room.gain -3')).toMatchObject({ ok: true });
+        await until('more of the beat', () => patchNow().nodes.get('beat-send')?.sets.get('amount') === '0.4');
+        expect(patchNow().nodes.get('room')!.sets.get('size')).toBe('0.9');
+        expect(await edit('share dub audio.delay time=99 <- beat=0.4')).toMatchObject({ ok: false, text: expect.stringContaining('audio.delay.time goes from') });
+
+        expect((await edit('del room')).ok).toBe(true);
+        await until('the effect gone', () => !patchNow().nodes.has('room') && ![...patchNow().nodes.keys()].some((id) => id.endsWith('-send')));
+        expect((await edit('del beat', 'del riff', 'del kit', 'del pluck', 'del box')).ok).toBe(true);
+        await until('the tracks gone', () => !patchNow().nodes.has('beat'));
+        await binding.idle();
+    }, 30_000);
+
     it('loops from the first edit, on the transport that edit brings, and again on a new one', async () => {
         const clocks = () => [...patchNow().nodes].filter(([, node]) => node.kind === 'ctl.transport').map(([id]) => id);
         const loopOf = (id: string) => ['loop', 'loop_from', 'loop_to'].map((port) => patchNow().nodes.get(id)?.sets.get(port)).join(' ');

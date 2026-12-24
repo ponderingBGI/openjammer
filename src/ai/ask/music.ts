@@ -73,6 +73,8 @@ export const MUSIC_LINES = [
     'set <track>.pan <-1 to 1>',
     'click on',
     'click off',
+    'share <name> <kind> <input>=<value> ... <- <track>=<0 to 1> <track>=<0 to 1> ...',
+    'share <name> <- <track>=<0 to 1> ...',
     'del <track>',
     CHOSEN_LINE,
     BARS_LINE,
@@ -109,11 +111,12 @@ export type MusicOp =
     | { op: 'click'; on: boolean }
     | { op: 'automate'; node: string; port: string; steps: boolean; points: Placed[] }
     | { op: 'level'; track: string; port: 'gain' | 'pan'; value: number }
+    | { op: 'share'; name: string; kind?: string; sets: [input: string, value: string][]; of: { track: string; amount: number }[] }
     | { op: 'del'; track: string }
     | { op: 'name'; track: string; name: string }
     | ChosenOp;
 
-const WORDS = new Set(['track', 'notes', 'clear', 'tempo', 'meter', 'loop', 'play', 'stop', 'record', 'click', 'automate', 'chosen', 'bars', 'section', 'go', 'stay']);
+const WORDS = new Set(['track', 'notes', 'clear', 'tempo', 'meter', 'loop', 'play', 'stop', 'record', 'click', 'automate', 'chosen', 'bars', 'section', 'go', 'stay', 'share']);
 
 /** An edit's lines, those about the music read and the rest left for the patch, or why one is none. */
 export function splitMusic(text: string, song: Arrangement | null, titleOf: (node: string) => string | undefined = () => undefined): { ops: MusicOp[]; rest: string } | { refused: string } {
@@ -121,15 +124,17 @@ export function splitMusic(text: string, song: Arrangement | null, titleOf: (nod
     const rest: string[] = [];
     const lines = text.split('\n');
     const says = (what: RegExp) => new Set(lines.flatMap((line) => what.exec(line.trim())?.[1] ?? []));
-    const [newTracks, newNodes] = [says(/^track (\S+) -> /), says(/^(?:node|group) (\S+) /)];
+    const [newTracks, newNodes, newShared] = [says(/^track (\S+) -> /), says(/^(?:node|group) (\S+) /), says(/^share (\S+) /)];
+    /** The lane of an effect that tracks share goes by the name of the effect, which is a node too. */
+    const isShared = (id: string) => newShared.has(id) || Boolean(song?.tracks.some((track) => track.shared && isCalled(track, id)));
     const names: MusicOp[] = [];
     // What `gain` and `pan` are said of: a node of that name has inputs of its own.
-    const isTrack = (id: string) => !newNodes.has(id) && (song?.tracks.some((track) => track.id !== undefined && songId(track.id) === id) || (titleOf(id) === undefined && (newTracks.has(id) || song?.tracks.some((track) => isCalled(track, id)))));
+    const isTrack = (id: string) => !newNodes.has(id) && (isShared(id) || song?.tracks.some((track) => track.id !== undefined && songId(track.id) === id) || (titleOf(id) === undefined && (newTracks.has(id) || song?.tracks.some((track) => isCalled(track, id)))));
     for (const [i, line] of lines.entries()) {
         if (/^\s*(#|$)/.test(line)) continue;
         const [word, id] = line.trim().split(/\s+/);
         // A track is a node of the patch too, but it is the song that holds it.
-        if (word === 'del' && song?.tracks.some((track) => songId(nameOf(track)) === id)) {
+        if (word === 'del' && song?.tracks.some((track) => songId(nameOf(track)) === id || (track.shared && isCalled(track, id!)))) {
             ops.push({ op: 'del', track: id! });
         } else if ((word === 'set' || word === 'unset') && LEVEL.test(id ?? '') && isTrack(LEVEL.exec(id!)![1]!)) {
             const [, track, port] = LEVEL.exec(id!)!;
@@ -157,8 +162,8 @@ export function splitMusic(text: string, song: Arrangement | null, titleOf: (nod
         } else rest.push(line);
     }
     // What moves over time needs its track, which may be made further down.
-    const last = (op: MusicOp) => op.op === 'automate' || op.op === 'level';
-    return { ops: [...ops.filter((op) => !last(op)), ...ops.filter(last), ...names], rest: rest.join('\n') };
+    const turn = ({ op }: MusicOp) => (op === 'automate' || op === 'level' ? 2 : op === 'share' ? 1 : 0);
+    return { ops: [...ops.sort((a, b) => turn(a) - turn(b)), ...names], rest: rest.join('\n') };
 }
 
 /** A track's own loudness or side. */
@@ -284,6 +289,15 @@ export function parseMusic(line: string): MusicOp | string {
             const points = placedOf(rest);
             return typeof points === 'string' ? points : { op, node, port, steps, points };
         }
+        case 'share': {
+            const arrow = words.indexOf('<-');
+            const [name, kind, ...sets] = words.slice(0, arrow);
+            const pairs = [...sets, ...words.slice(arrow + 1)].map((word) => word.split('='));
+            const of = pairs.slice(sets.length).map(([track, amount]) => ({ track: track!, amount: Number(amount || NaN) }));
+            if (arrow < 1 || !of.length || !/^[A-Za-z][\w-]*$/.test(name!) || pairs.some((pair) => pair.length !== 2 || !pair[0] || !pair[1])) return shape;
+            const wrong = of.find(({ amount }) => !(amount >= 0 && amount <= 1));
+            return wrong ? `${wrong.track}: how much of a track goes there is 0, nothing, to 1, all of it` : { op, name: name!, ...(kind ? { kind } : {}), sets: pairs.slice(0, sets.length) as [string, string][], of };
+        }
         case 'chosen':
             return chosenOf(words) ?? shape;
         case 'bars': {
@@ -356,6 +370,8 @@ export interface Players {
     whyNoLane: (node: string, port: string, values: readonly number[]) => string | null;
     /** Whether what a track plays reaches a node. */
     reaches: (track: ArrangementTrack, node: string) => boolean;
+    /** The effect of a kind that tracks share, as the song keeps it, or why it can be none. */
+    shared: (kind: string, sets: readonly [string, string][]) => { voice: string } | { refused: string };
     /** What they have chosen on the timeline. */
     chosen?: ChosenInSong;
     /** The kind of a node. */
@@ -376,6 +392,10 @@ export interface PlannedMusic {
     gone: string[];
     /** The ids its tracks have, by the words the edit has for them. */
     tracks: Map<string, string>;
+    /** How much of which track goes to an effect they share, by the ids of both. The patch holds it, not the song. */
+    sends: { from: string; to: string; amount: number }[];
+    /** Those amounts that move over time: their inputs are there once the sends are. */
+    moves: { from: string; to: string; line: Extract<MusicOp, { op: 'automate' }> }[];
     /** What was done, for the agent. */
     said: string[];
 }
@@ -384,8 +404,12 @@ const nameOf = (track: ArrangementTrack) => track.id ?? track.ref;
 
 /** The id of a new track for the word an agent has for it: the engine's name of one with `_` in it reads as another (`songId`). */
 const plain = (word: string) => word.replaceAll('_', '-');
+/** The word as its lane shows it. */
+const titled = (word: string) => word[0]!.toUpperCase() + word.slice(1).replace(/[-_]+/g, ' ');
+/** What an effect that tracks share is called in a line: as its node is. */
+const sharedName = (name: string) => name.toLowerCase().replace(/[-_\s]+/g, '-');
 /** Whether an agent's word means the track. */
-export const isCalled = (track: ArrangementTrack, word: string) => songId(nameOf(track)) === word || track.name === word || songId(nameOf(track)) === plain(word);
+export const isCalled = (track: ArrangementTrack, word: string) => (track.shared && sharedName(track.name ?? '') === sharedName(word)) || songId(nameOf(track)) === word || track.name === word || songId(nameOf(track)) === plain(word);
 
 /** Why a track cannot be as loud or as far to a side as that. */
 function outOfRange(track: string, port: 'gain' | 'pan', values: readonly number[]): string | null {
@@ -396,7 +420,7 @@ function outOfRange(track: string, port: 'gain' | 'pan', values: readonly number
 /** The verbs for the music of an edit, or why it cannot be done. Nothing is changed here. */
 export function planMusic(song: Arrangement, ops: readonly MusicOp[], players: Players, mint: (prefix: string) => string): PlannedMusic | { refused: string } {
     let now = song;
-    const plan: PlannedMusic = { verbs: [], lanes: new Map(), gone: [], tracks: new Map(), said: [] };
+    const plan: PlannedMusic = { verbs: [], lanes: new Map(), gone: [], tracks: new Map(), sends: [], moves: [], said: [] };
     const put = (...verbs: Verb[]) => {
         now = applyVerbs(now, verbs).next;
         plan.verbs.push(...verbs);
@@ -513,7 +537,37 @@ export function planMusic(song: Arrangement, ops: readonly MusicOp[], players: P
                 if (op.on && !now.tracks.length) return { refused: 'the click needs a song to keep the time of: add a track with it, track <id> -> <instrument they play>' };
                 plan.click = op.on;
                 break;
+            case 'share': {
+                const { name, kind, sets, of } = op;
+                let to = find(name);
+                if (to && !to.shared) return { refused: `${name} is a track that plays: give what the tracks share a name of its own` };
+                if (to && kind) return { refused: `${name} is there already: say only how much goes there, share ${name} <- ${of.map(({ track, amount }) => `${track}=${amount}`).join(' ')}, and change the effect with set ${name}.<input>` };
+                if (!to) {
+                    if (!kind) return { refused: `there is no effect ${name} that tracks share; make one with its kind: share ${name} audio.reverb size=0.7 <- ${of[0]!.track}=0.25` };
+                    const made = players.shared(kind, sets);
+                    if ('refused' in made) return made;
+                    const id = mint('track');
+                    put({ kind: 'addTrack', index: now.tracks.length, track: toldApart({ id, name: titled(name), ref: id, shared: true, voice: made.voice, hears: [], clips: [] }, now.tracks) });
+                    to = now.tracks.at(-1)!;
+                    if (sharedName(name) !== name) plan.said.push(`The effect ${name} is named ${sharedName(name)}.`);
+                }
+                for (const { track, amount } of of) {
+                    const from = find(track);
+                    if (!from) return lacks(track);
+                    if (from === to) return { refused: `${name} cannot go into itself` };
+                    plan.sends.push({ from: songId(nameOf(from)), to: songId(nameOf(to)), amount });
+                }
+                break;
+            }
             case 'automate': {
+                // How much of the lead goes to the room, said either way round.
+                const [one, other] = [find(op.node), find(op.port)];
+                const [to, from] = one && other?.shared && !one.shared ? [other, one] : [one, other];
+                if (to?.shared && from && from !== to) {
+                    if (op.points.some(({ value }) => value < 0 || value > 1)) return { refused: `${op.node}.${op.port} is how much goes there: 0 to 1` };
+                    plan.moves.push({ from: songId(nameOf(from)), to: songId(nameOf(to)), line: op });
+                    break;
+                }
                 const refused = automate(op, tb);
                 if (refused) return { refused };
                 break;
@@ -576,8 +630,7 @@ export function planMusic(song: Arrangement, ops: readonly MusicOp[], players: P
         const asked = plain(word);
         let id = asked;
         for (let n = 2; players.taken(id) || now.tracks.some((track) => songId(nameOf(track)) === id); n++) id = `${asked}-${n}`;
-        const name = word.replace(/[-_]+/g, ' ');
-        put({ kind: 'addTrack', index: now.tracks.length, track: toldApart({ id, name: name[0]!.toUpperCase() + name.slice(1), ref, clips: [] }, now.tracks) });
+        put({ kind: 'addTrack', index: now.tracks.length, track: toldApart({ id, name: titled(word), ref, clips: [] }, now.tracks) });
         return id;
     }
 
@@ -705,11 +758,16 @@ export function printMusic(song: Arrangement, looping: boolean, kindOf: (node: s
     const loop = song.locations?.find((location) => location.kind === 'loop' && location.endTick !== undefined);
     if (loop && looping) lines.push(`loop ${barOf(tb, loop.startTick)} ${barOf(tb, loop.endTick! - 1)}`);
     for (const { location, fromTick, toTick } of sectionSpans(song.locations ?? [], arrangementLengthTicks(song))) lines.push(`section ${barOf(tb, fromTick)} ${barOf(tb, toTick - 1)} ${location.name}`);
+    /** What an input of the patch is called in a line: `room.lead` for how much of the lead goes to the room. */
+    const called = new Map<string, string>();
     for (const track of song.tracks) {
         const id = songId(nameOf(track));
         if (track.shared) {
-            const parts = [...sends.get(id) ?? []].flatMap(([from, all]) => all.map(({ node, amount, by }) => `${from} ${by ? `as ${by} turns it` : short(amount)} (${node}.amount)`));
-            lines.push(`# ${id} is an effect the tracks share, 0 to 1 of each: ${parts.join(', ') || 'nothing goes there yet'}`);
+            const name = /^[a-z][\w-]*$/.test(sharedName(track.name ?? '')) ? sharedName(track.name!) : id;
+            const there = [...sends.get(id) ?? []].flatMap(([from, all]) => all.map((send) => ({ ...send, from })));
+            for (const { node, from } of there) called.set(`${node}.amount`, `${name}.${from}`);
+            const amounts = there.map(({ from, amount }) => `${from}=${short(amount)}`).join(' ');
+            lines.push(`${amounts ? `share ${name} <- ${amounts}` : `# ${name} is an effect the tracks share, and nothing goes there yet`}${there.map(({ node, by, from }) => (by ? ` # ${by} turns ${from}, at ${node}.amount` : '')).join('')}`);
             continue;
         }
         lines.push(`track ${id} -> ${track.ref}${track.name && track.name.toLowerCase() !== id.toLowerCase() ? ` # ${track.name}` : ''}${track.mute ? ' # muted' : ''}`);
@@ -724,7 +782,7 @@ export function printMusic(song: Arrangement, looping: boolean, kindOf: (node: s
         }
     }
     // After all the tracks, for one of them may play what another moves.
-    for (const track of song.tracks) lines.push(...(track.automation ?? []).filter(({ points }) => points.length).map((lane) => laneLine(tb, songId(nameOf(track)), track, lane)));
+    for (const track of song.tracks) lines.push(...(track.automation ?? []).filter(({ points }) => points.length).map((lane) => laneLine(tb, songId(nameOf(track)), track, called.has(lane.ref) ? { ...lane, ref: called.get(lane.ref)! } : lane)));
     return lines.join('\n');
 }
 

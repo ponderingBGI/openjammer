@@ -62,6 +62,11 @@ loop 1 4
 one that slows down over its last two bars. So does a meter: `meter 1=4/4 9=7/8 10=4/4` has one bar of
 seven.
 
+An effect that several tracks share is one line too: `share room audio.reverb size=0.7 <- lead=0.25 beat=0.1`
+makes it on a lane of its own, `share room <- lead=0.4` changes how much goes there, and
+`automate room.lead 7=0 8=0.5` lets the song do so. It is the shared lane a person makes with the button in the
+corner of the ruler ([timeline.md](timeline.md), "An effect that tracks share").
+
 A track plays the `notes` input of the instrument it names. The nodes the
 timeline works with (the track itself, its pan and level, the transport) are
 backstage: they are not in the text, and a wire of the text goes through them.
