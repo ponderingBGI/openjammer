@@ -1,5 +1,7 @@
 .oj-core-audio {
     display: inline-flex;
+    /* A job of the computer's can have a long name. */
+    max-width: 20rem;
     padding: 0;
     border: 0;
     border-radius: var(--radius-pill);

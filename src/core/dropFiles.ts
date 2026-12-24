@@ -48,6 +48,8 @@ import { fetchMissing } from './morePlugins';
 import { PHOTO_KIND } from './pictureRefs';
 import { findSong } from './coreSongs';
 import type { CoreSession } from './CoreSession';
+import { mayBeList } from '../songs/lists';
+import { takeLists } from '../songs/takeLists';
 import { asSample, songLines, songOf } from './playerSongs';
 import { PLAYER } from './playsAtOnce';
 import { isLoop } from './songGrid';
@@ -280,12 +282,16 @@ export async function dropFiles(source: DataTransfer | readonly (File | Dropped)
     if (!binding) return;
     // A folder of Ableton Live is its set, whose sounds are read as they are played.
     const { sets, folders, rest: loose } = await liveSetsIn(Array.isArray(source) ? source.map((one: File | Dropped) => (one instanceof File ? { path: one.name, file: one } : one)) : await droppedFiles(source as DataTransfer));
-    const dropped = [...sets.map((file) => ({ path: file.name, file })), ...await unzipped(loose)];
+    const inside = await unzipped(loose);
+    const dropped = [...sets.map((file) => ({ path: file.name, file })), ...inside];
     // The state as the engine has it now, not as a page last heard it.
     const said = await binding.session.addons().catch((error: Error) => error);
     if (said instanceof Error) return sayFailed(dropped.map(({ file }) => ({ file, why: said.message })), at, holder);
-    const { patches, rest: others } = await patchesIn(dropped);
-    const { plugins, rest } = pluginsIn(others, said.addons);
+    const { patches, rest: files } = await patchesIn(dropped);
+    const { plugins, rest: others } = pluginsIn(files, said.addons);
+    // A list of songs goes onto the shelf.
+    const rest = others.some(mayBeList) ? [...others.filter((one) => !mayBeList(one)), ...await takeLists(others.filter(mayBeList))] : others;
+    if (others.length && !rest.length && !patches.length && !plugins.length) return;
     const groups: Together[] = [...patches.map((patch) => patchTogether(patch, said.addons, binding)), ...(plugins.length ? [pluginsTogether(plugins, onto.wire)] : [])];
     const byInput = new Map<string, Together>();
     const kinds = new Map<File, string>();

@@ -258,10 +258,10 @@ describe('the Picture card', () => {
     it('lists the generators, and a refused swap says Not allowed yet with the command to copy', async () => {
         await card(OPENAI);
         fireEvent.click(screen.getByRole('button', { name: 'Generator: Images API' }));
-        const menu = screen.getByRole('menu', { name: 'Generators' });
+        const makers = screen.getByRole('group', { name: 'Choose a generator' });
         // ChatGPT and Gemini are not allowed on this computer yet.
-        expect(within(menu).getAllByText('Not allowed')).toHaveLength(2);
-        fireEvent.click(within(menu).getByText('Gemini'));
+        expect(within(makers).getAllByRole('button').filter((one) => one.dataset.refused).map((one) => one.textContent)).toEqual(['ChatGPT', 'Gemini']);
+        fireEvent.click(within(makers).getByText('Gemini'));
         expect(swapKind).toHaveBeenCalledWith('gen', 'picture.banana', 'Change generator');
         const pill = await screen.findByRole('button', { name: 'gen: Not allowed yet' });
         fireEvent.click(pill);
@@ -273,7 +273,7 @@ describe('the Picture card', () => {
         useCoreRuntime.setState({ engine: { state: 'running', patch: '/home/me/Songs/one.oj', door: { url: 'ws://127.0.0.1:1', word: 'w' }, pid: 1, restarts: 0 } as never });
         await card(OPENAI);
         fireEvent.click(screen.getByRole('button', { name: 'Generator: Images API' }));
-        fireEvent.click(within(screen.getByRole('menu', { name: 'Generators' })).getByText('Gemini'));
+        fireEvent.click(within(screen.getByRole('group', { name: 'Choose a generator' })).getByText('Gemini'));
         fireEvent.click(await screen.findByRole('button', { name: 'gen: Not allowed yet' }));
         expect(screen.getByText('oj grant picture.banana /home/me/Songs/one.oj')).toBeTruthy();
     });
@@ -448,10 +448,10 @@ describe('the Picture card', () => {
         expect(more.textContent).not.toMatch(/image|shape|take/i);
         // The mark lists every generator, this one chosen; the others swap in place.
         fireEvent.click(mark);
-        const menu = screen.getByRole('menu', { name: 'Generators' });
-        expect(within(menu).getAllByRole('menuitem').map((item) => item.getAttribute('data-generator-choice'))).toEqual(['picture.codex', 'picture.banana', 'picture.openai']);
-        expect(within(menu).getByRole('menuitem', { current: true }).getAttribute('data-generator-choice')).toBe('picture.banana');
-        fireEvent.click(within(menu).getByText('ChatGPT'));
+        const makers = screen.getByRole('group', { name: 'Choose a generator' });
+        expect(within(makers).getAllByRole('button').map((item) => item.getAttribute('data-generator-choice'))).toEqual(['picture.codex', 'picture.banana', 'picture.openai']);
+        expect(within(makers).getByRole('button', { pressed: true }).getAttribute('data-generator-choice')).toBe('picture.banana');
+        fireEvent.click(within(makers).getByText('ChatGPT'));
         expect(swapKind).toHaveBeenCalledWith('gen', 'picture.codex', 'Change generator');
         await act(async () => {
             await new Promise((resolve) => setTimeout(resolve, 400));

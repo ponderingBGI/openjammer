@@ -8,10 +8,11 @@
  * played, the frame it ended at and the bars a press asked for), then its samples as a WAV file
  * holds them, so a file is a head and its pieces. A sound a node holds that was
  * asked for (`take`, a layer of a looper) comes the same way
- * (`WebEngine.takeSound`), numbered `held<n>`, with which one it is behind the line.
+ * (`WebEngine.takeSound`), numbered `held<n>`, with which one it is and how many
+ * beats it has (0 when that is not known) behind the line.
  */
 
-import { wavHead } from '../coreSamples';
+import { wavHead, withBeats } from '../coreSamples';
 import { decodeUtf8 } from './utf8';
 
 /** A sound a node made: a WAV file of 32-bit floats, the same bytes `oj` makes of the same samples. */
@@ -57,7 +58,8 @@ export class MadeSounds {
             at += part.length;
         }
         const seconds = length / (4 * Number(channels)) / Number(rate);
-        const asked = number.startsWith('held') ? { held: Number(what) } : what ? { past: { name: what, number: Number(number), until: Number(until), ...(keep ? { keep: Number(keep) } : {}) } } : {};
-        this.last = this.last.then(() => this.whole({ node, bytes, seconds, ...asked })).catch((error: unknown) => console.warn(`[core] what ${node} recorded could not be kept:`, error));
+        const held = number.startsWith('held');
+        const asked = held ? { held: Number(what) } : what ? { past: { name: what, number: Number(number), until: Number(until), ...(keep ? { keep: Number(keep) } : {}) } } : {};
+        this.last = this.last.then(() => this.whole({ node, bytes: held ? withBeats(bytes, Number(until), seconds) : bytes, seconds, ...asked })).catch((error: unknown) => console.warn(`[core] what ${node} recorded could not be kept:`, error));
     }
 }

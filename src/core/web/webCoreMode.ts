@@ -70,8 +70,8 @@ const pageParts: CarryParts = {
  * switches to it only if the person neither heard nor changed anything yet;
  * else nothing moves under their hands: the project stays made, unopened, and
  * the `Old song` chip opens it when they choose (and the next open opens it,
- * rather than making another). The old data is only read. The chip and the
- * File menu share this one import (`bringOldSongOnce`): a click meanwhile
+ * rather than making another). The old data is only read. The chip
+ * shares this one import (`bringOldSongOnce`): a click meanwhile
  * opens the project it makes, not a second one. Every import, in any tab,
  * takes one lock and asks the projects themselves whether one was made of
  * the song (`bringOldSong`), so a mark refused by local storage never makes
@@ -117,7 +117,7 @@ export async function carryOldSong(kinds: () => Promise<ReadonlyMap<string, Kind
         return 'opened';
     }
     void brought.then(async (made) => {
-        // Brought in and opened meanwhile by the chip or the File menu (they share the one import).
+        // Brought in and opened meanwhile by the chip (it shares the one import).
         if (!made || !parts.waiting()) return;
         keepCarried(made.id);
         const page = await opened;

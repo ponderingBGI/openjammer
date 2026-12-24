@@ -273,17 +273,6 @@ components:
     textColor: "{colors.text-primary}"
     rounded: "{rounded.pill}"
     padding: "4px 10px"
-  menu:
-    backgroundColor: "{colors.bg-node}"
-    textColor: "{colors.text-primary}"
-    rounded: "{rounded.md}"
-    padding: "6px"
-  menu-item:
-    backgroundColor: "transparent"
-    textColor: "{colors.text-primary}"
-    typography: "{typography.body}"
-    rounded: "8px"
-    padding: "8px 10px"
   keycap:
     backgroundColor: "{colors.bg-tertiary}"
     textColor: "{colors.text-muted}"
@@ -416,7 +405,7 @@ what the system is (code-value #8).
 
 - **`--bg-canvas` / `--bg-primary`** (`#F4F3F0` / `#161510`): the stage. Warm neutral,
   never grey, printed with a faint dot grid.
-- **`--bg-node`** (`#FFFFFF` / `#201F19`): the card. Node bodies, menus, modals, the
+- **`--bg-node`** (`#FFFFFF` / `#201F19`): the card. Node bodies, modals, the
   transport pill, the raised segment of a segmented control.
 - **`--bg-node-header` / `--bg-secondary`** (`#FAF9F6` / `#242219`): the topbar, node
   headers, timeline chrome — one step off the card.
@@ -567,7 +556,7 @@ minimum** for functional UI text; and **one blanket reduced-motion rule** (see �
 ## 3. Typography
 
 **UI & titles:** Outfit (400 / 500 / 600 / 700), self-hosted woff2 — one face, every size,
-including buttons, node titles, menus and headings.
+including buttons, node titles and headings.
 **Exact values:** JetBrains Mono (with Fira Code fallback).
 
 Two faces, two jobs. Outfit is a geometric sans with enough warmth to not feel like a
@@ -584,7 +573,7 @@ Sizes are the primitive scale (`--text-*` in `packages/oj-tokens/tokens/primitiv
 | **Display** | `--text-2xl` 30px | JetBrains Mono 700 | The latency number in Settings. The only 30px on screen. |
 | **Title** | `--text-xl` 22px | Outfit 600 | `PanelHeader` titles, panel and dialog headings. |
 | **Node title** | `--text-lg` 15px | Outfit 600 | `NodeShell` titles, the transport position readout (mono). |
-| **Body** | `--text-md` 14px | Outfit 500 | The default: buttons, menu items, inputs, list rows, toggle labels. |
+| **Body** | `--text-md` 14px | Outfit 500 | The default: buttons, inputs, list rows, toggle labels. |
 | **Small** | `--text-sm` 13px | Outfit 500–600 | Segmented labels, callout body, scrubber labels. **The floor.** |
 | **Mono** | `--text-xs` 11px | JetBrains Mono 500 | Keycaps, knob label + value, latency chips. |
 | **Micro** | `--text-micro` 9.5px | JetBrains Mono 600, `--tracking-micro` .08em, uppercase | Socket labels, ruler marks, unit labels. |
@@ -627,7 +616,7 @@ shadow roles are two stacked shadows: a tight contact shadow plus a wide ambient
 | Token | Value (light) | Job |
 |---|---|---|
 | `--shadow-raised` | `0 1px 2px rgba(24,22,16,.05), 0 2px 6px rgba(24,22,16,.06)` | Something sitting *on* the ground: key tiles, the selected segment, callouts, banners, waveform cards, the knob dial. |
-| `--shadow-overlay` | `0 2px 6px rgba(24,22,16,.07), 0 12px 28px rgba(24,22,16,.11)` | Something floating *above* it: node cards, menus, modals, popovers, the transport pill. |
+| `--shadow-overlay` | `0 2px 6px rgba(24,22,16,.07), 0 12px 28px rgba(24,22,16,.11)` | Something floating *above* it: node cards, modals, popovers, the transport pill. |
 | `--shadow-inset` | `inset 0 1px 3px rgba(0,0,0,.22)` | Something recessed *into* it: the socket well. |
 | `--shadow-pressed` | `inset 0 2px 6px rgba(0,0,0,.28)` | Something being *hit right now*: a lit key tile. |
 
@@ -865,16 +854,15 @@ the rope but not the wave, so a cable stays easy to grab while it plays.
 ### Surfaces and feedback
 
 - **Surface** (`.oj-surface`) is the shared ground: `--bg-node`, 1px `--border-subtle`, and
-  one of two elevations. Menu, Callout and Banner are all built on it, which is why
-  they cannot drift apart.
-- **Menu** (`.oj-menu`) — overlay surface, 12px radius, 6px padding; items 14px/500 at
-  `8px 10px` with an 8px radius, hover and focus both `--bg-tertiary`. Shortcuts render as
-  `Kbd` keycaps; category headers are the **Micro voice** (`--text-micro` 9.5px JetBrains
-  Mono 600, `--tracking-micro`, uppercase, `--text-muted`) — they name a group rather than
-  carrying information, so they change FACE to stay quieter than the 14px items above them
-  instead of dropping below the 13px sans floor, which §3 forbids; separators are a
-  1px `--border-subtle` line inset 8px. There is **one** menu vocabulary — the
-  File/Edit/View menus and every dropdown are this component. The canvas has no menu.
+  one of two elevations. Callout and Banner are built on it, which is why they cannot
+  drift apart.
+- **No menus.** There is no menu component, and none is to be made. What can be done stands on the
+  thing itself, spreads out of it in place (a card's ring, the generators in a picture's frame), or is a word in the
+  field. A longer list stands beside the canvas (`components/Beside`).
+- **Song sheet** (`.song-sheet`, `src/components/Songs/`) — a whole song as a sheet of paper, one step
+  back from the canvas: the shape of the window, `--radius-lg`, `--bg-primary` on the canvas's own dotted
+  ground, `--shadow-raised`, up by 4px to the hand. The open song lies on its sheet as it is and plays on.
+  Pulled, a sheet leans the way it goes and springs back; thrown, it flies off and leaves a dashed place.
 - **Ring** (`.tool-ring`, `src/components/Ring/ToolRing.tsx`) — what can be done to a card, a
   clip or a note, around the hand. A 46px band of `--text-primary` with its glyphs in `--bg-node`: the one thing
   on the canvas that is ink and not paper, so it stands off anything it lies on. An accent bead
@@ -1036,7 +1024,7 @@ The shell is documented in full in **[docs/shell.md](docs/shell.md)**.
   right now.
 - **Don't** draw a **side stripe**. The only sanctioned left edge in the system is a
   timeline clip's track-colour identity, because that stripe is data. Callouts, banners,
-  list rows, menu items and panels get none.
+  list rows and panels get none.
 - **Don't** draw a **status dot** — not inside a chip, not beside a label, not beside the
   brand. A chip's tone recolours its text; a state is its words in a `StatusPill`.
 - **Don't** express selection as a **fill drench**. Selection is an accent edge (plus, at

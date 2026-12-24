@@ -11,6 +11,8 @@ crate-type = ["cdylib", "rlib"]
 
 [dependencies]
 oj-core = { path = "../oj-core" }
+# Every sound file there is a reader for.
+oj-sound = { path = "../oj-sound" }
 # What the song says of a sound it plays: its length and its picture.
 oj-timeline = { path = "../oj-timeline" }
 # A whole song read part by part, with its beat and its picture, `audio.player`.

@@ -96,14 +96,14 @@ fn a_render_plays_an_mp3_and_says_what_it_cannot_play() {
     let done = oj::render(&oj::load(&path, &[]).unwrap(), 0.2, RATE).unwrap();
     assert!(done.faults.is_empty(), "{:?}", done.faults);
     assert!(done.samples.iter().any(|s| s.abs() > 0.05));
-    let file = include_bytes!("../../oj-sound/tests/files/tone-opus.ogg");
+    let file = b"a letter to a friend";
     let (path, _) = scratch.patch(PATCH, file);
     let done = oj::render(&oj::load(&path, &[]).unwrap(), 0.2, RATE).unwrap();
     assert_eq!(
         done.faults,
         [
-            "node 'p' cannot play its song: Opus sound is not read yet: \
-          MP3, FLAC, WAV, AIFF, M4A and Ogg Vorbis are read"
+            "node 'p' cannot play its song: it is not a sound file that is known here: \
+          MP3, FLAC, WAV, AIFF, M4A, CAF, Ogg Vorbis and Opus are read"
         ]
     );
 }

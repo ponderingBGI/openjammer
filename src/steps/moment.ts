@@ -9,6 +9,8 @@ import { unquoteText, type CoreNode, type Kind } from '../core/protocol';
 import { nodeName } from '../engine/registry';
 import type { State } from './state';
 
+/** The output a cable comes from and the input it leads to, on the cards it is seen between. */
+export interface CableEnds { from: string; to: string }
 export interface MomentClip { id: string; name: string; from: number; to: number }
 export interface MomentTrack { id: string; name: string; clips: MomentClip[] }
 export interface Moment {
@@ -17,8 +19,8 @@ export interface Moment {
     /** As high as what is on it, at most as asked. */
     height: number;
     names: ReadonlyMap<string, string>;
-    /** Which output each drawn cable comes from, by the input it leads to. */
-    cables: ReadonlyMap<string, string>;
+    /** The two ends of each drawn cable, by its id. */
+    cables: ReadonlyMap<string, CableEnds>;
     tracks: MomentTrack[];
 }
 
@@ -33,9 +35,14 @@ const text = (node: CoreNode | undefined, port: string) => {
 
 const graphOf = (state: State, kinds: ReadonlyMap<string, Kind>) => projectGraph({ kinds, patch: state.patch, layout: state.layout, song: state.song }, emptyOverlay());
 
-/** The cables a person sees in a state, each by the input it leads to: past what stands behind the cards. */
-export const cablesOf = (state: State, kinds: ReadonlyMap<string, Kind>): Map<string, string> =>
-    new Map([...graphOf(state, kinds).connections.values()].map((cable) => [cable.id, `${cable.sourceNodeId}.${cable.sourcePortId}`]));
+type Graph = ReturnType<typeof graphOf>;
+const endsOf = (graph: Graph): Map<string, CableEnds> => new Map([...graph.connections.values()].map((cable) => [cable.id, {
+    from: `${cable.sourceNodeId}.${cable.sourcePortId}`,
+    to: `${cable.targetNodeId}.${cable.targetPortId}`,
+}]));
+
+/** The cables a person sees in a state, each by its id: past what stands behind the cards. */
+export const cablesOf = (state: State, kinds: ReadonlyMap<string, Kind>): Map<string, CableEnds> => endsOf(graphOf(state, kinds));
 
 /** A canvas lower than this is no place to press on anything. */
 const LOWEST = 90;
@@ -66,7 +73,7 @@ export function momentOf(state: State, kinds: ReadonlyMap<string, Kind>, size: {
         canvas: whole && miniature(nodes, cables, { width: size.width, height }),
         height: whole ? height : LOWEST,
         names: new Map(nodes.map((node) => [node.id, nodeName(node)])),
-        cables: new Map(cables.map((cable) => [cable.id, `${cable.sourceNodeId}.${cable.sourcePortId}`])),
+        cables: endsOf(graph),
         tracks,
     };
 }

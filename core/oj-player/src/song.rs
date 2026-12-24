@@ -1,5 +1,6 @@
 //! A song as it is played: its sound in parts, and what was found in it.
 
+use crate::stretch::Wave;
 use std::sync::Arc;
 
 /// Frames in a part of a song: every part but the last holds this many.
@@ -93,12 +94,6 @@ impl Song {
         self.head.rate as f64
     }
 
-    /// The first attack from the frame `at` on.
-    pub(crate) fn attack(&self, at: f64) -> Option<f64> {
-        let next = self.onsets.partition_point(|onset| (*onset as f64) < at);
-        self.onsets.get(next).map(|onset| *onset as f64)
-    }
-
     /// Whether all of it is here, and looked at.
     pub(crate) fn whole(&self) -> bool {
         self.whole
@@ -120,7 +115,7 @@ impl Song {
     /// Copy its frames from `at` on, silence where it has none. When it goes
     /// `round`, its beginning comes after its end and its end before its
     /// beginning.
-    pub(crate) fn copy(&self, at: i64, round: bool, out: &mut [[f32; 2]]) {
+    pub(crate) fn copy_round(&self, at: i64, round: bool, out: &mut [[f32; 2]]) {
         let (length, mut at, mut done) = (self.frames as i64, at, 0);
         if round && length > 0 {
             at = at.rem_euclid(length);
@@ -164,5 +159,20 @@ impl Song {
                 count
             }
         }
+    }
+}
+
+impl Wave for Song {
+    fn rate(&self) -> f64 {
+        self.rate()
+    }
+
+    fn attack(&self, at: f64) -> Option<f64> {
+        let next = self.onsets.partition_point(|onset| (*onset as f64) < at);
+        self.onsets.get(next).map(|onset| *onset as f64)
+    }
+
+    fn copy(&self, at: i64, out: &mut [[f32; 2]]) {
+        self.copy_round(at, false, out);
     }
 }

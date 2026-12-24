@@ -13,6 +13,8 @@ const WORDS: Readonly<Record<string, string>> = {
     ...fromCards((card) => card.words),
 };
 
+const READY = fromCards((card) => card.ready);
+
 const listed = (words: string) => words.split(',').map((word) => word.trim());
 
 /** What people call a kind, beside its name: an instrument by the one table of them (`recorded.ts`). */
@@ -21,3 +23,13 @@ export function wordsForKind(kind: string): readonly string[] {
     if (recorded) return wordsOf(recorded);
     return WORDS[kind] ? listed(WORDS[kind]) : [];
 }
+
+/** One of a kind that is ready set: `id` is what its card is named after, as a kind's id is, so that it is called so too. */
+export interface Ready {
+    name: string;
+    id: string;
+    words: readonly string[];
+    sets: Readonly<Record<string, number>>;
+}
+export const readyOf = (kind: string): Ready[] => Object.entries(READY[kind] ?? {}).map(([name, { words, sets }]) =>
+    ({ name, id: `x.${name.toLowerCase().replaceAll(' ', '-')}`, words: listed(words), sets }));

@@ -135,7 +135,7 @@ export function StepsLine() {
         if (!way || (event.target as HTMLElement).closest('input')) return;
         event.preventDefault();
         event.stopPropagation();
-        const from = spots.findIndex((spot) => spot.id === (chosen ?? standing.id));
+        const from = spots.findIndex((spot) => spot.id === (chosen ?? stop));
         const to = spots[Math.max(0, Math.min(spots.length - 1, from + way))]!;
         choose(to.id);
         const box = scroller.current!;
@@ -148,6 +148,9 @@ export function StepsLine() {
     const spot = shown === null ? undefined : spots.find((one) => one.id === shown);
     const waiting = recipe.place(mark.id);
     const inSight = spots.filter((one) => one.x + one.width + EDGE > seen.left - 200 && one.x + EDGE < seen.left + seen.width + 200);
+
+    /** The step Tab comes to: the chosen one or where the project stands, while that is in sight. */
+    const stop = [chosen ?? standing.id, inSight[0]?.id].find((id) => inSight.some((one) => one.id === id));
 
     return (
         <section className="oj-steps" aria-label="History" onKeyDown={keys}>
@@ -173,7 +176,7 @@ export function StepsLine() {
                                 style={{ left: EDGE + one.x, width: one.width }}
                                 aria-label={`${name}${step?.off ? ', taken out' : ''}`}
                                 aria-pressed={chosen === one.id}
-                                tabIndex={one.id === (chosen ?? standing.id) ? 0 : -1}
+                                tabIndex={one.id === stop ? 0 : -1}
                                 onPointerEnter={() => look(one.id)}
                                 onPointerLeave={() => look(null)}
                                 onClick={() => choose(chosen === one.id ? null : one.id)}

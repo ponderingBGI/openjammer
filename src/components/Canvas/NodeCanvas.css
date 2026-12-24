@@ -89,6 +89,9 @@
     pointer-events: none;
 }
 
+/* The cable an effect in the hand is carried over: it is drawn through the effect instead (`intoCable.ts`). */
+.node-canvas .is-parted { visibility: hidden; }
+
 /* A bundle's rope, its fanned wires and its count go inert too. One class more
    than `Cable.css`'s `.oj-bundle:hover …` / `.oj-bundle.is-open …`, so this
    holds over a bundle that is open or pointed at, whatever order the two

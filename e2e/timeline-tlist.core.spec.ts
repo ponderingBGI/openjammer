@@ -1102,12 +1102,15 @@ test.describe('W6-E2E §8 — feedback (core)', () => {
 
         // From the start again the song turns the dial, with the fader lying where it was left.
         await page.keyboard.press('Home');
-        await page.keyboard.press('Space');
-        const heights: number[] = [];
+        // Where it stands before is seen first: the movement is short, and may be over soon after Play is pressed.
+        let start = Number.NaN;
         await expect.poll(async () => {
-            heights.push(await height());
-            return Math.max(...heights) - Math.min(...heights);
-        }, { intervals: [60], timeout: 5_000 }).toBeGreaterThan(0.1);
+            const was = start;
+            start = await height();
+            return start === was;
+        }, { intervals: [300] }).toBe(true);
+        await page.keyboard.press('Space');
+        await expect.poll(async () => Math.abs(await height() - start), { intervals: [60], timeout: 5_000 }).toBeGreaterThan(0.1);
 
         // A hand on the fader writes over the line, in one step.
         const [drawn] = await lines();

@@ -16,6 +16,10 @@
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
 
+// `stretch.rs` finds it here, as it does in a kind.
+pub(crate) use ::libm;
+
+mod attacks;
 mod deck;
 mod find;
 mod loud;
@@ -23,6 +27,7 @@ mod read;
 mod reading;
 mod song;
 mod stretch;
+mod tonic;
 mod warp;
 
 pub use find::{attacks, Finder, Found};
@@ -34,7 +39,14 @@ use deck::{Act, Deck, Turn};
 use oj_core::{Event, Io, Step, EVENTS_PER_BLOCK};
 use read::Kernel;
 use std::collections::{BTreeMap, BTreeSet};
-use stretch::Search;
+use stretch::{Search as SearchIn, ROOM};
+
+/// What a stretched sound is searched with, made as large as it ever is.
+type Search = SearchIn<Vec<[f32; 2]>, Vec<f64>>;
+
+fn search() -> Search {
+    Search::new(|| vec![[0.0; 2]; ROOM], vec![0.0; ROOM + 1])
+}
 
 /// The kind's manifest.
 pub const KIND: &str = include_str!("../kind.oj");
@@ -125,8 +137,7 @@ impl Players {
         self.decks.retain(|node, _| nodes.contains(&node.as_str()));
         self.news |= self.decks.len() < had;
         for node in nodes {
-            self.tools
-                .get_or_insert_with(|| (Kernel::new(), Search::new()));
+            self.tools.get_or_insert_with(|| (Kernel::new(), search()));
             if !self.decks.contains_key(node) {
                 self.decks.insert(node.to_string(), Deck::default());
             }
@@ -265,7 +276,7 @@ impl Players {
             settings,
             rate: io.sample_rate as f64,
         };
-        let mut sound = [[0.0; 2]; read::GO];
+        let mut sound = [[0.0; 2]; stretch::GO];
         let mut at = 0;
         deck.begin(&turn);
         while at < io.frames {
@@ -273,7 +284,7 @@ impl Players {
                 deck.act(*act, &turn);
             }
             let next = acts.peek().map_or(io.frames, |(frame, _)| *frame as usize);
-            let count = (next.min(io.frames) - at).min(read::GO);
+            let count = (next.min(io.frames) - at).min(stretch::GO);
             let sound = &mut sound[..count];
             let mark = deck.make(&mut turn, sound);
             if let Some((frame, line)) = mark {

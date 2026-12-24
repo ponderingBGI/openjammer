@@ -4,7 +4,7 @@
  * it is.
  */
 
-import { backstage, TRACK_KIND } from '../core/backstage';
+import { afterStrip, backstage, throughCables, throughTrack, TRACK_KIND } from '../core/backstage';
 import { connectLines } from '../core/projection';
 import { sameConst, splitRef, unquoteText, type CoreDoc, type CoreNode, type Kind } from '../core/protocol';
 import { fork, take, type State } from './state';
@@ -29,6 +29,9 @@ const up = (node: CoreNode): string[] => ['of', 'track', 'source'].flatMap((port
     const value = node.sets.get(port);
     return value === undefined ? [] : [unquoteText(value)];
 });
+
+/** Whether `node` is a clip that plays the source `id`. */
+const isPlayedBy = (node: CoreNode, id: string): boolean => node.kind === 'clip' && node.sets.has('source') && unquoteText(node.sets.get('source')!) === id;
 
 /** The nodes of a song by what they belong to. */
 function under(song: CoreDoc): Map<string, string[]> {
@@ -96,7 +99,8 @@ export function bring(now: State, then: State, wanted: Wanted, kinds: ReadonlyMa
         if (songs.has(id)) return;
         songs.add(id);
         const node = then.song.nodes.get(id)!;
-        for (const child of children.get(id) ?? []) if (node.kind !== 'midi' || then.song.nodes.get(child)!.kind !== 'clip') down(child);
+        // The other clips that play the same source stay as they are.
+        for (const child of children.get(id) ?? []) if (!isPlayedBy(then.song.nodes.get(child)!, id)) down(child);
         for (const above of up(node)) {
             if (!then.song.nodes.has(above) || songs.has(above)) continue;
             // Its notes are the clip's own; a track that is still there stays as it is now.
@@ -150,16 +154,26 @@ export function bring(now: State, then: State, wanted: Wanted, kinds: ReadonlyMa
     }
 
     // ---- the cables
-    const cables = new Set(wanted.cables ?? []);
     const feeds = new Set(wires.filter(({ ends: [, to] }) => back.has(to)).map(({ from }) => from));
     const later: Array<{ from: string; to: string }> = [];
     for (const { to, from, ends } of wires) {
-        if (!cables.has(to) && !ends.some((end) => back.has(end))) continue;
+        if (!ends.some((end) => back.has(end))) continue;
         if (!ends.every((end) => target.patch.nodes.has(end))) continue;
         const is = target.patch.wires.get(to);
-        // An input that is free, asked for, of the card itself, or that was joined past the card when it went.
-        if (is === undefined || cables.has(to) || back.has(ends[1]) || feeds.has(is)) target.patch.wires.set(to, from);
+        // An input that is free, of the card itself, or that was joined past the card when it went.
+        if (is === undefined || back.has(ends[1]) || feeds.has(is)) target.patch.wires.set(to, from);
         else if (is !== from) later.push({ from, to });
+    }
+    const seen = new Map(throughCables(then.patch, hidden).map((cable) => [cable.id, cable]));
+    for (const id of wanted.cables ?? []) {
+        const from = then.patch.wires.get(id);
+        if (from === undefined || target.patch.wires.get(id) === from) continue;
+        if (!target.patch.wires.has(id) && [from, id].every((ref) => target.patch.nodes.has(splitRef(ref)[0]))) target.patch.wires.set(id, from);
+        else {
+            // What added it to others went with it, or something else plays there: it is pulled again, from card to card.
+            const cable = seen.get(id) ?? { from, to: id };
+            if ([cable.from, cable.to].every((ref) => target.patch.nodes.has(splitRef(ref)[0]))) later.push({ from: afterStrip(target.patch, cable.from), to: throughTrack(target.patch, cable.to) });
+        }
     }
     // An input something else plays into by now: the sound is added to it, as a cable pulled there would be.
     for (const { from, to } of later) {

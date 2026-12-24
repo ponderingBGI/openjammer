@@ -22,6 +22,8 @@ export interface CoreRuntimeState {
     detail?: string;
     /** The desktop app's engine process (`?core=1&desktop=1` only). */
     engine?: DesktopEngineStatus;
+    /** Another project plays, and its page is about to take the place of this one. */
+    leaving?: boolean;
 }
 
 export const useCoreRuntime = create<CoreRuntimeState>(() => ({ binding: null, hub: null, status: 'idle' }));

@@ -4,6 +4,7 @@
 //! files, or the plugin itself) and reads one of them at a time, so no plugin
 //! is made for it.
 
+use std::collections::HashSet;
 use std::ffi::{CStr, CString};
 use std::path::{Path, PathBuf};
 
@@ -52,12 +53,13 @@ impl IndexerImpl for Places {
 /// What a provider says of one file, or of the plugin's own.
 struct Reads<'a> {
     file: Option<&'a Path>,
-    sounds: &'a mut Vec<Sound>,
+    /// The sounds, with every plugin that plays one.
+    sounds: &'a mut Vec<(Sound, Vec<String>)>,
 }
 
 impl Reads<'_> {
     fn word(&mut self, word: &CStr) {
-        if let Some(sound) = self.sounds.last_mut() {
+        if let Some((sound, _)) = self.sounds.last_mut() {
             sound.words.push(word.to_string_lossy().into_owned());
         }
     }
@@ -77,7 +79,7 @@ impl MetadataReceiverImpl for Reads<'_> {
         };
         // Many say what a sound is by the folder it lies in: `Pads`.
         let folder = self.file.and_then(Path::parent).and_then(Path::file_name);
-        self.sounds.push(Sound {
+        let sound = Sound {
             uid: String::new(),
             name,
             words: folder
@@ -86,7 +88,8 @@ impl MetadataReceiverImpl for Reads<'_> {
                 .collect(),
             file: self.file.map(Path::to_path_buf),
             key: key.map(|k| k.to_string_lossy().into_owned()),
-        });
+        };
+        self.sounds.push((sound, Vec::new()));
         Ok(())
     }
 
@@ -94,8 +97,8 @@ impl MetadataReceiverImpl for Reads<'_> {
         if id.abi != c"clap" {
             return;
         }
-        if let Some(sound) = self.sounds.last_mut() {
-            sound.uid = id.id.to_string_lossy().into_owned();
+        if let Some((_, plugins)) = self.sounds.last_mut() {
+            plugins.push(id.id.to_string_lossy().into_owned());
         }
     }
 
@@ -113,9 +116,19 @@ impl MetadataReceiverImpl for Reads<'_> {
 }
 
 /// The files with one of `endings` in a folder, in the order of their names.
-fn files_in(at: &Path, endings: &[String], depth: usize, found: &mut Vec<PathBuf>) {
+/// A folder that a link leads to again is `seen` once.
+fn files_in(
+    at: &Path,
+    endings: &[String],
+    depth: usize,
+    seen: &mut HashSet<PathBuf>,
+    found: &mut Vec<PathBuf>,
+) {
     if !at.is_dir() {
         found.push(at.to_path_buf());
+        return;
+    }
+    if at.canonicalize().is_ok_and(|real| !seen.insert(real)) {
         return;
     }
     let entries = std::fs::read_dir(at).into_iter().flatten().flatten();
@@ -125,7 +138,7 @@ fn files_in(at: &Path, endings: &[String], depth: usize, found: &mut Vec<PathBuf
         let ending = super::text_of(path.extension()).to_lowercase();
         if path.is_dir() {
             if depth < DEEPEST {
-                files_in(&path, endings, depth + 1, found);
+                files_in(&path, endings, depth + 1, seen, found);
             }
         } else if endings.iter().any(|e| e.is_empty() || *e == ending) {
             found.push(path);
@@ -152,7 +165,7 @@ pub(crate) fn sounds(path: &Path) -> Result<Option<Vec<Sound>>, HostError> {
         for at in at {
             let mut files = Vec::new();
             match &at {
-                Some(at) => files_in(at, &endings, 0, &mut files),
+                Some(at) => files_in(at, &endings, 0, &mut HashSet::new(), &mut files),
                 None => {
                     let file = None;
                     let sounds = &mut sounds;
@@ -171,6 +184,12 @@ pub(crate) fn sounds(path: &Path) -> Result<Option<Vec<Sound>>, HostError> {
             }
         }
     }
-    sounds.retain(|sound| !sound.name.trim().is_empty() && !sound.uid.is_empty());
-    Ok(Some(sounds))
+    sounds.retain(|(sound, _)| !sound.name.trim().is_empty());
+    let each = |(sound, plugins): (Sound, Vec<String>)| {
+        plugins.into_iter().map(move |uid| Sound {
+            uid,
+            ..sound.clone()
+        })
+    };
+    Ok(Some(sounds.into_iter().flat_map(each).collect()))
 }

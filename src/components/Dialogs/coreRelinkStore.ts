@@ -1,5 +1,5 @@
 /**
- * Whether the core's relink sheet is open: a store slice, so the File menu and
+ * Whether the core's relink sheet is open: a store slice, so the field, a clip and
  * a sample's own face reach the one renderer, `CoreRelinkDialog`.
  */
 

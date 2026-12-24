@@ -29,7 +29,7 @@ import { parseBlobRef } from './coreLive';
 import { itemIdOf } from './coreLibrary';
 import { findSong } from './coreSongs';
 import { transportNow, transportRolling, useCoreTransport, type CoreTransportStatus } from './coreTransport';
-import { AT_ONCE, BARS, behind, bringing, DECKS, DECK_ROWS, follows, glideTo, isKept, playersIn, playsAlone, rowInput, rowLevel, rowOf, startOf, tempoFor, type Bringing, type DecksSaid } from './decks';
+import { AT_ONCE, BARS, behind, bringing, DECKS, DECK_ROWS, follows, glideTo, isKept, playersIn, playsAlone, rowInput, rowLevel, rowOf, startOf, tempoFor, tracksToCome, type Bringing, type DecksSaid } from './decks';
 import { keptBars } from './keptName';
 import { beginsSet, pressPlayer, takeTempo, type PlayerSaid } from './playerPress';
 import { PLAYER } from './playsAtOnce';
@@ -79,8 +79,8 @@ const saidBy = (session: CoreSession, decks: string): DecksSaid => {
 async function soundingNow(session: CoreSession): Promise<Set<string>> {
     const asks = [...session.patch.nodes].flatMap(([node, { kind }]) => (kind === PLAYER ? [[node, 'playing']] : kind === 'audio.looper' ? [[node, 'layers']] : []));
     const now = await Promise.all(asks.map(async ([node, port]) => ((await askNow(session, `${node}.${port}`)) > 0 ? [node!] : [])));
-    const clips = [...session.song.nodes.values()].flatMap(({ kind, sets }) => (kind === 'clip' ? [(sets.get('track') ?? '').replace(/^"|"$/g, '')] : []));
-    return new Set([...now.flat(), ...clips]);
+    const status = await transportNow(session);
+    return new Set([...now.flat(), ...tracksToCome(session.song, status?.position ?? 0, status?.loop ?? false)]);
 }
 
 /** The tempo a song was made in, set by hand or found. */
@@ -184,13 +184,14 @@ export async function bringIn(binding: CoreGraphBinding, player: string, bars: n
     return went.ok && played ? played : went;
 }
 
-/** Bring a row in, or call off the one that waits or comes: what a press on it asks for. */
+/** Bring a row in, or call off the one that waits or comes: what a press on it asks for. In front already, a song that stands begins. */
 export async function callRow(binding: CoreGraphBinding, decks: string, row: number): Promise<CoreAnswer> {
     const { session } = binding;
     const { front, coming, waiting } = saidBy(session, decks);
     if ((row === waiting || row === coming) && front) return session.fire(`${decks}.go`, front);
     const [player, ...more] = playersIn(session.patch, decks, row);
-    if (player && !more.length && row !== front && rowOf(session.patch, player)?.row === row) return bringIn(binding, player);
+    if (player && !more.length && rowOf(session.patch, player)?.row === row
+        && (row !== front || (await askNow(session, `${player}.playing`)) <= 0)) return bringIn(binding, player);
     const cut = row !== front && goesOn(binding.model(), { decks, row }, front, await soundingNow(session));
     return session.fire(`${decks}.${cut ? 'cut' : 'go'}`, row);
 }
@@ -307,7 +308,7 @@ export function attachDecks(binding: CoreGraphBinding): () => void {
                 if (tempoIsShared()) return;
                 this.before ||= status.bpm;
                 this.moved.set(player, { from: this.before, to: target });
-                void takeTempo(binding, target, { beats, aside: true });
+                void takeTempo(binding, target, { beats, aside: true, given: true });
             };
             if (glide.after) this.later = { row, go: () => go(glide.beats) };
             else go(glide.beats);
@@ -367,7 +368,7 @@ export function attachDecks(binding: CoreGraphBinding): () => void {
                     const { node } = useCoreTransport.getState();
                     if (back.tempo && node && !tempoIsShared()) {
                         this.moved.set(one.player, back.tempo);
-                        void binding.applyEdit(() => [`set ${node}.bpm ${back.tempo!.to}`], '', { record: false, aside: true });
+                        void binding.applyEdit(() => [`set ${node}.given ${back.tempo!.to}`, `set ${node}.bpm ${back.tempo!.to}`], '', { record: false, aside: true });
                     }
                     this.settle();
                 } else if (one.played && !beginsSet(Number(session.patch.nodes.get(one.player)?.sets.get('follow') ?? 1) >= 0.5)) void bringIn(binding, one.player);

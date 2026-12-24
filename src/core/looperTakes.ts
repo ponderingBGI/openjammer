@@ -24,6 +24,7 @@
  */
 
 import { useInk } from '../song/ink';
+import { tempoNow } from '../store/arrangementStore';
 import { registerHistoryDriver, useHistoryStore, type HistoryEntry, type LooperVerb } from '../store/historyStore';
 import { keptBytes } from './audition';
 import type { CoreGraphBinding } from './coreGraph';
@@ -104,8 +105,8 @@ export function looperSeen(hub: CoreValueHub | null, node: string): { memory: Lo
 
 /** What the engine last said of a looper. */
 export function looperNow(hub: Pick<CoreValueHub, 'get'>, node: string): LooperNow {
-    const [state, kept, position, seconds] = PORTS.map((port) => Number(hub.get(`${node}.${port}`) ?? 0));
-    return { state: Math.round(state!), kept: Math.round(kept!), position: position!, seconds: seconds! };
+    const said = (port: (typeof PORTS)[number]) => Number(hub.get(`${node}.${port}`) ?? 0);
+    return { state: Math.round(said('state')), kept: Math.round(said('kept')), position: said('position'), seconds: said('loop') };
 }
 
 const newest = (): HistoryEntry | undefined => {
@@ -266,7 +267,7 @@ export function attachLooperTakes(session: CoreSession, hub: CoreValueHub, edit:
         const bytes = await keptBytes(session, hash);
         const wav = bytes && readWav(bytes);
         if (!wav || typeof wav === 'string' || one.read.get(n) !== hash || one.memory.layers.get(n)) return;
-        one.memory.draw(n, alongLoop(wav, seconds, loudOf));
+        one.memory.draw(n, alongLoop(wav, seconds, loudOf, tempoNow()));
         for (const listener of one.listeners) listener();
     };
 

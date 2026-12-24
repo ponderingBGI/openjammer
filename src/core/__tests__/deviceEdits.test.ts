@@ -68,7 +68,7 @@ describe('a device that is plugged in', () => {
         expect(takeDials(model([...track('one'), 'node m midi.in name="Box"', 'wire m.notes -> one.input']), 'm', FACE)).toContain('wire m.f1 -> one-voice.level');
     });
 
-    it('brings a synth and a speaker to an empty canvas, and nothing where there is something', () => {
+    it('brings a synth and a speaker to an empty canvas, and nothing where nothing makes a sound', () => {
         const { node, lines } = arrive(model([]))!;
         const patch = patchAfter(model([]).patch, lines);
         const [synth, out] = ['instrument.synth', 'audio.out'].map((kind) => [...patch.nodes].find(([, one]) => one.kind === kind)?.[0]);
@@ -85,6 +85,35 @@ describe('a device that is plugged in', () => {
         const made = (at: CoreModel, face = FACE) => arrive(at, [], face)!.lines.filter((line) => line.startsWith('node '));
         expect(made(model([]), { ...FACE, controls: controls.slice(0, 3) })).toHaveLength(1);
         expect(made(model(['node f audio.filter']))).toHaveLength(1);
+    });
+
+    it('brings a synth of its own where all there is has something else to play it', () => {
+        const patch = ['node steps note.steps', 'node kit audio.drums', 'node out audio.out', 'wire steps.notes -> kit.notes', 'wire kit.audio -> out.audio'];
+        const at = model(patch, ['node steps place x=0 y=0', 'node kit place x=400 y=0', 'node out place x=800 y=0']);
+        const { node, lines } = arrive(at)!;
+        const now = patchAfter(at.patch, lines);
+        const synth = [...now.nodes].find(([, { kind }]) => kind === 'instrument.synth')![0];
+        expect(now.wires.get(`${synth}.notes`)).toBe(`${node}.notes`);
+        // Both are heard at the speaker that is there, and what plays the kit is left alone.
+        expect(wiresInto(now, 'out.audio').map(({ from }) => from).sort()).toEqual(['kit.audio', `${synth}.audio`]);
+        expect(now.wires.get('kit.notes')).toBe('steps.notes');
+        // A keyboard card whose cable was taken out is left as it is.
+        const loose = arrive(model(['node keys keys.in', 'node out audio.out']))!;
+        expect(loose.node).not.toBe('keys');
+        expect(loose.lines.some((line) => line.startsWith('node synth '))).toBe(true);
+    });
+
+    it('gives each card one place, also in a patch that has none', () => {
+        const { lines } = arrive(model(['node clock ctl.transport', 'node out audio.out']))!;
+        const placed = lines.flatMap((line) => /^layout node (\S+) /.exec(line)?.[1] ?? []);
+        expect(new Set(placed).size).toBe(placed.length);
+        expect(placed).toContain('out');
+    });
+
+    it('is a keyboard when a key brought it, though nobody knows it', () => {
+        const kinds = (byKey: boolean) => arriveLines(model([]), emptyOverlay(), 'Box', null, new Set(), new Set(), new Map(), byKey)!.lines.filter((line) => line.startsWith('node ')).map((line) => line.split(' ')[2]);
+        expect(kinds(true)).toContain('instrument.synth');
+        expect(kinds(false)).toEqual(['midi.in']);
     });
 
     it('plays the drum kit nothing plays with its pads, and the instrument with its keys', () => {

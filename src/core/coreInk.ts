@@ -18,9 +18,11 @@ import { followHands } from '../song/turns';
 import { DEFAULT_PPQ as PPQ, meterAt, timebase } from '../song/time';
 import { COUNTING_IN } from '../song/transportFrame';
 import type { Verb } from '../song/verbs';
+import { splitStoreId } from './coreGroups';
 import type { CoreSession } from './CoreSession';
 import { parseNote, type CoreNote } from './coreLive';
 import { padHasJob, padIsJoining } from './drumPads';
+import { NOTE_OUTPUTS } from './keysModes';
 import { PADS } from './kindPorts';
 import { inputNamed, nodesHearingInput, type MidiInput } from './deviceEdits';
 import { takenDown, takenUp } from '../song/takenNotes';
@@ -110,6 +112,12 @@ export function attachCoreInk(session: CoreSession): () => void {
         const node = useGraphStore.getState().nodes.get(from);
         return KEYBOARDS.has(String(node?.data[CORE_KIND_KEY])) ? [from] : [];
     };
+    /** Whether nothing is wired to a keyboard. Asked of the patch: the key that brought a device is here before its card is. */
+    const nowhere = (node: string): boolean => {
+        const { holder, local } = splitStoreId(node);
+        const reads = new Set(session.patch.wires.values());
+        return holder === null && session.patch.nodes.has(local) && !NOTE_OUTPUTS.some((output) => reads.has(`${local}.${output}`));
+    };
     const hear = (from: string, words: readonly string[]) => {
         const note = noteOf(words);
         if (!note) return;
@@ -125,6 +133,8 @@ export function attachCoreInk(session: CoreSession): () => void {
             // Drums of their own are a performance of their own.
             const pads = drum && [...useGraphStore.getState().connections.values()].some((wire) => wire.sourceNodeId === node && wire.sourcePortId === PADS);
             if (note.what === 'on' && note.key !== undefined) {
+                // With no cable to anything nobody heard it, so there is nothing to keep.
+                if (!hit && nowhere(node)) continue;
                 const place = inkPlace(at, countedFrom);
                 const { key } = note;
                 const played: Played[] = hit ? [{ instrument: from, hears: () => key }] : playedFrom(node, pads);

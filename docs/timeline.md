@@ -93,6 +93,14 @@ loud as it plays. Pulling the line of a marked part does not cut the clip: the l
 part begins and back up where it ends, over a hundredth of a second before each edge, so a beat on it
 is as loud as it should be from its start. A trim, a split or a move takes the line along with the music.
 
+**Two words for a chosen clip** (`src/core/workOnSounds.ts`, `src/song/turnedRound.ts`). "Normalize" sets the
+gain so that the loudest place that is heard, along the line drawn on the clip, is a decibel below full
+level. A sound too quiet for the 12 dB a line can add is made as a louder one instead. "Reverse" plays a
+clip backwards, with its fades, its line and its round: the turned sound is a sound of its own in the
+song, with up to ten seconds on either side of what the clip plays, so its edges still pull out. Said
+again, it plays forwards. Of notes it turns round the chosen ones in the time they take, or all that the
+chosen clip plays. Each is one step of undo, and other clips of the same sound stay as they are.
+
 **Sound files into the song.** Hold rows of the library, or sound files from the computer, over
 the timeline: the lanes part and a ghost lies where each will be. Over a track of sound they go
 on it, on the grid, one after the other. Anywhere else each gets a track of its own, called what
@@ -137,10 +145,11 @@ clip yet it begins at the first bar, at its own tempo and meter, with every chan
 other it goes where it was let go, the notes on that song's beat and the sounds at their own speed. A
 sound that was stretched to the tempo there follows it here too, and the line of a clip's gain comes
 along. All of it is one step of undo.
-What stays behind is said on the timeline: a sound that was stretched more in one place than in
+What stays behind is listed beside the song, each missing sound by its name and with why: a sound that was stretched more in one place than in
 another is stretched evenly, one that is played at two paces keeps the one most of it has,
 and a sound that is not in the file is missing. Plugins,
-sends, the clip launcher and tracks with nothing on them are left out. Pro Tools does not write a
+sends, the clip launcher and tracks with nothing on them are left out; an empty track that somebody
+named is listed too. Pro Tools does not write a
 format others read: bring its songs as one sound file per track and a MIDI file.
 
 A set of Live (`src/song/files/readLiveSet.ts`) is said again as a DAWproject and read as one, so both
@@ -244,7 +253,7 @@ line says.
 
 ### An old project's song (on the core)
 
-File, Import Workflow brings an old project's song into the song beside the patch
+"Bring in an old project" in the field brings an old project's song into the song beside the patch
 (`src/core/importOldSong.ts`), in the same step of undo as its nodes. Each track becomes a
 `timeline.track` node with its name, colour, order, mute, solo, gain and pan; its instrument
 takes the track's notes, and its sound goes through a strip of its own (`audio.pan` into
@@ -776,7 +785,8 @@ before it lets go (`LanesToBe`). It sounds as it did: the track brings a copy of
 set now, turned by what turns that one, and is heard where the track it comes from is, behind effects of
 its own, set and turned alike (`beside` in `src/song/types.ts`, `src/core/trackLike.ts`,
 `src/core/effectsLike.ts`), as is a track doubled with **Ctrl/Cmd+D**: the two are two channels, and the
-fader of one moves nothing of the other. What more than one sound goes through stays shared, and as much
+fader of one moves nothing of the other. The curves drawn for a dial of its instrument or its effects are
+drawn for those of the new one too. What more than one sound goes through stays shared, and as much
 of the new track goes to the effects that tracks share. Clips of several tracks get one each.
 
 **At the edge.** Whatever is held near an edge of the timeline, or past it, takes the
@@ -1160,7 +1170,7 @@ batch of the same operations the interface uses: track and clip edits, grid and 
 editing, notes, mixer and automation, loop and punch, and recording controls.
 `addMarker { atTick, name? }` is the marker operation shared with Ctrl+M and ruler
 double-click. One bad operation lands none of the batch, and a batch is one Ctrl+Z step.
-`export_song` renders the song as File, Export does.
+`export_song` renders the song as Export does.
 
 ## Honest gaps
 

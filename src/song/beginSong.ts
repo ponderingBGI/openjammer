@@ -119,10 +119,11 @@ export function firstLane(played: readonly string[] = playedOn(useInk.getState()
     return openLanes(graph)[0] ?? (all[0] === undefined ? undefined : laneWithoutTrack(all[0], graph));
 }
 
-/** The song there is, or a new one whose first track is `lane`. */
+/** The song there is, or a new one whose first track is `lane`: with nothing to play on the canvas it has none, for that would bring an instrument nobody asked for. */
 export function beginSong(lane: OpenLane | undefined = firstLane()): Arrangement {
     const { arrangement } = useArrangementStore.getState();
-    return arrangement?.tracks.length ? arrangement : begin(emptySong(lane?.name, lane?.instrument, lane?.also).tracks);
+    if (arrangement && (arrangement.tracks.length || !lane)) return arrangement;
+    return begin(lane ? emptySong(lane.name, lane.instrument, lane.also).tracks : []);
 }
 
 /** A song with these tracks, where there is none or one without a track. */

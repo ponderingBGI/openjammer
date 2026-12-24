@@ -28,51 +28,6 @@
     margin-left: auto;
 }
 
-/* ---- Choosing from the library ----------------------------------------- */
-.core-sampler__library {
-    position: static;
-}
-
-.core-sampler__library-list {
-    display: flex;
-    flex-direction: column;
-    gap: var(--space-xs);
-    margin-top: var(--space-xs);
-}
-
-/* Opened from the root row: the list takes the card's width, under the row. */
-.sampler-slot-row:has(.core-sampler__library-list) {
-    flex-wrap: wrap;
-}
-
-.sampler-slot-row:has(.core-sampler__library-list) .core-sampler__actions {
-    flex-wrap: wrap;
-    justify-content: flex-end;
-}
-
-.sampler-slot-row .core-sampler__library-list {
-    flex: 1 0 100%;
-    width: 248px;
-    margin-left: calc(-248px + 100%);
-}
-
-.core-sampler__library-list .oj-menu {
-    max-height: 168px;
-    overflow-y: auto;
-    padding: 0;
-    background: none;
-    border: 0;
-    box-shadow: none;
-}
-
-.core-sampler__note {
-    margin: 0;
-    font-family: var(--font-sans);
-    font-size: var(--text-sm);
-    line-height: 1.35;
-    color: var(--text-secondary);
-}
-
 /* ---- Zones past the first ---------------------------------------------- */
 .core-sampler__zones {
     display: flex;
