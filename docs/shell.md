@@ -381,6 +381,16 @@ and the instrument, and a recorder listens beside the speaker
 possible it stays loose, and so does a tone, because it would sound by itself, and a microphone,
 because it would howl.
 
+**A cable goes around the cards before it.** It runs through the gap between two of them, or past the
+outermost, and several in one gap lie side by side (`cableWays.ts`). So each is seen from socket to
+socket, however many cards there are. A card that is let go on a cable makes it swing aside, and one
+that has nothing before it hangs. A cable that runs back, to the left, only hangs.
+
+**A new card stands in line.** It takes the free place nearest to what it is wired to, and rather goes
+a little further to stand in a row or a column that is there (`freePlace`). Where one more row would
+push the canvas further away than one more column does, it begins a column, and what it feeds moves on
+to the right (`placeNew`). So eight instruments are not one long column that is seen from far away.
+
 **A cable can be taken anywhere.** Pressed and pulled a few pixels, it comes out of its input as if it
 had been taken there; a click only chooses it (then `Delete`). Cables that add up in one input lie
 side by side in its socket (`sharedSocket.ts`), so each can be seen and taken on its own. Where

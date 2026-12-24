@@ -36,7 +36,7 @@ import { drawnSize } from './levelBounds';
 import { showAll, showFocused } from './showWhole';
 import { endIn, nearestIn, shareSockets } from './sharedSocket';
 import { LiveBundle, LiveCable, LooseCable } from './LiveCable';
-import { cardsDrawn, waysAround, type CableRun, type CableWay } from './cableWays';
+import { cardsDrawn, waysAround, type CableRun, type CableWay, type WaysFound } from './cableWays';
 import type { CableFeed } from './cableSignal';
 import { comeClose, stepBack } from './cardRoom';
 import { leanWhileCarried, tilt, useLean } from './leanIn';
@@ -1152,6 +1152,7 @@ export function NodeCanvas() {
     const bundleInHand = useBundleDrag((s) => s.bundle);
 
     // Every card where it is drawn, but for those in a hand: cables go around them (`cableWays.ts`).
+    const [waysFound] = useState<WaysFound>(() => ({ cards: '', of: new Map() }));
     const ways = useMemo(() => {
         if (!contentRef.current) return new Map<string, CableWay>();
         const cards = cardsDrawn(contentRef.current, isDraggingCards ? selectedNodeIds : null);
@@ -1167,9 +1168,9 @@ export function NodeCanvas() {
         };
         return waysAround(cableLayout
             ? [...cableLayout.single.flatMap((wire) => run(wire.id, [wire])), ...cableLayout.ropes.flatMap((rope) => run(rope.key, rope.wires))]
-            : [...connections.values()].flatMap((wire) => run(wire.id, [wire])), cards);
+            : [...connections.values()].flatMap((wire) => run(wire.id, [wire])), cards, waysFound);
         // eslint-disable-next-line react-hooks/exhaustive-deps -- portLayoutVersion is the cache-bust renderConnection has too: the cards are read from the DOM
-    }, [cableLayout, connections, getPortPosition, portLayoutVersion, isDraggingCards, selectedNodeIds]);
+    }, [cableLayout, connections, getPortPosition, portLayoutVersion, isDraggingCards, selectedNodeIds, waysFound]);
 
     // Cables that share a socket lie side by side in it, but for the one that is out of it.
     const sharedSockets = useMemo(() => {

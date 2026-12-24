@@ -61,8 +61,8 @@ function hangsBehind(start: CablePoint, end: CablePoint, cards: readonly CardBox
 /** The points between which a cable goes, level at each of them; null where there is no way through. */
 function shortest(start: CablePoint, end: CablePoint, cards: readonly CardBox[]): CablePoint[] | null {
     const walls = cards.map((card) => ({ left: card.x - CLEAR, right: card.x + card.width + CLEAR, top: card.y - CLEAR, bottom: card.y + card.height + CLEAR }));
-    /** Whether all of this is free. */
-    const free = (left: number, right: number, low: number, high: number) => !walls.some((wall) => wall.left < right && wall.right > left && wall.top < high && wall.bottom > low);
+    /** Whether all of this is free; right at the edge of a wall is. */
+    const free = (left: number, right: number, one: number, other: number) => !walls.some((wall) => wall.left < right && wall.right > left && wall.top < Math.max(one, other) - 0.01 && wall.bottom > Math.min(one, other) + 0.01);
     const cuts = [...new Set([start.x, end.x, ...walls.flatMap(({ left, right }) => [left, right]).filter((x) => x > start.x && x < end.x)])].sort((a, b) => a - b);
     const heights = [...new Set([start.y, end.y, ...walls.flatMap(({ top, bottom }) => [top, bottom])])].sort((a, b) => a - b);
     const last = cuts.length - 1;
@@ -79,7 +79,7 @@ function shortest(start: CablePoint, end: CablePoint, cards: readonly CardBox[])
             for (const step of [1, -1]) {
                 // Further up or down as long as nothing stands there.
                 for (let to = step > 0 ? from : from - 1; to >= 0 && to < heights.length; to += step) {
-                    if ((to !== from && !wide) || !free(left, right, Math.min(heights[from]!, heights[to]!), Math.max(heights[from]!, heights[to]!) + 0.01)) break;
+                    if ((to !== from && !wide) || !free(left, right, heights[from]!, heights[to]!)) break;
                     const all = cost + (to === from ? 0 : BEND + Math.abs(heights[to]! - heights[from]!));
                     if (all < next[to]!) [next[to], came[to]] = [all, from];
                 }
@@ -99,7 +99,7 @@ function shortest(start: CablePoint, end: CablePoint, cards: readonly CardBox[])
     const way = [points[0]!];
     for (let i = 0; i < last;) {
         let to = last;
-        while (to > i + 1 && !free(points[i]!.x, points[to]!.x, Math.min(points[i]!.y, points[to]!.y), Math.max(points[i]!.y, points[to]!.y) + 0.01)) to--;
+        while (to > i + 1 && !free(points[i]!.x, points[to]!.x, points[i]!.y, points[to]!.y)) to--;
         way.push(points[to]!);
         i = to;
     }
@@ -110,7 +110,7 @@ function shortest(start: CablePoint, end: CablePoint, cards: readonly CardBox[])
 function sideBySide(levels: Level[]): void {
     const groups: Level[][] = [];
     for (const level of levels) {
-        const same = groups.find((group) => group.some((one) => one.low === level.low && one.high === level.high && one.points[0].x < level.points[1].x && level.points[0].x < one.points[1].x));
+        const same = groups.find((group) => group.some((one) => one.low === level.low && one.high === level.high && one.points[0].x < level.points[1].x + PAST && level.points[0].x < one.points[1].x + PAST));
         if (same) same.push(level);
         else groups.push([level]);
     }
@@ -124,20 +124,42 @@ function sideBySide(levels: Level[]): void {
     }
 }
 
+/** The cards before one cable and its way around them; null where it needs none or finds none. */
+function wayOf({ start, end, from, to }: CableRun, cards: ReadonlyMap<string, CardBox>): { near: CardBox[]; way: CablePoint[] } | null {
+    if (end.x - start.x < LEAST) return null;
+    const beside = [...cards].flatMap(([id, card]) => (id !== from && id !== to && card.x - CLEAR < end.x && card.x + card.width + CLEAR > start.x ? [card] : []));
+    if (!beside.length || !hangsBehind(start, end, beside)) return null;
+    const [low, high] = [Math.min(start.y, end.y), Math.max(start.y, end.y)];
+    const far = (card: CardBox) => Math.max(0, card.y - high, low - card.y - card.height);
+    const near = beside.length > MOST ? beside.sort((a, b) => far(a) - far(b)).slice(0, MOST) : beside;
+    const way = shortest(start, end, near);
+    return way && { near, way };
+}
+
+/** What was found the last time: while a hand drags one card, only its own cables need another way. */
+export interface WaysFound {
+    cards: string;
+    of: Map<string, { ends: string; found: ReturnType<typeof wayOf> }>;
+}
+
 /** The ways of the cables that have a card before them, by their keys. The others are left out. */
-export function waysAround(runs: readonly CableRun[], cards: ReadonlyMap<string, CardBox>): Map<string, CableWay> {
+export function waysAround(runs: readonly CableRun[], cards: ReadonlyMap<string, CardBox>, last: WaysFound = { cards: '', of: new Map() }): Map<string, CableWay> {
     const ways = new Map<string, CableWay>();
     const levels: Level[] = [];
-    const all = [...cards];
-    for (const { key, start, end, from, to } of runs) {
-        if (end.x - start.x < LEAST) continue;
-        const beside = all.flatMap(([id, card]) => (id !== from && id !== to && card.x - CLEAR < end.x && card.x + card.width + CLEAR > start.x ? [card] : []));
-        if (!beside.length || !hangsBehind(start, end, beside)) continue;
-        const [low, high] = [Math.min(start.y, end.y), Math.max(start.y, end.y)];
-        const far = (card: CardBox) => Math.max(0, card.y - high, low - card.y - card.height);
-        const near = beside.length > MOST ? beside.sort((a, b) => far(a) - far(b)).slice(0, MOST) : beside;
-        const way = shortest(start, end, near);
-        if (!way) continue;
+    const stand = [...cards].map(([id, { x, y, width, height }]) => `${id} ${x} ${y} ${width} ${height}`).join();
+    const known = stand === last.cards ? last.of : new Map<string, never>();
+    last.cards = stand;
+    last.of = new Map();
+    for (const run of runs) {
+        const { key, start, end } = run;
+        const ends = `${run.from} ${start.x} ${start.y} ${run.to} ${end.x} ${end.y}`;
+        const before = known.get(key);
+        const found = before?.ends === ends ? before.found : wayOf(run, cards);
+        last.of.set(key, { ends, found });
+        if (!found) continue;
+        const { near } = found;
+        // Its points are moved beside others below.
+        const way = found.way.map((point) => ({ ...point }));
         for (let i = 1; i < way.length; i++) {
             const [a, b] = [way[i - 1]!, way[i]!];
             // Its sockets stand where they are.
