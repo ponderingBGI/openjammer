@@ -529,7 +529,7 @@ fn a_pitch_shifter_moves_a_note_and_never_drops_it() {
             "{fx} makes {heard} Hz of {tone}"
         );
         // As loud all the way, also where the copy jumps back into step.
-        for part in out.chunks_exact(4_800) {
+        for part in out.as_chunks::<4_800>().0 {
             let change = decibels(0.5 * core::f32::consts::FRAC_1_SQRT_2, rms(part));
             assert!(change.abs() < 0.8, "{fx} on {tone} Hz: {change} dB");
         }

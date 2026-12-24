@@ -178,22 +178,10 @@ void typesIn (AudioPluginFormat& fmt, [[maybe_unused]] OjPluginFormat format, co
     fmt.findAllTypesForFile (types, path);
 }
 
-// A plugin runs with its main buses only: a side-chain or an extra output is
-// not a port of a node yet, and a probe and a load must agree on channels.
-void mainBusesOnly (AudioPluginInstance& inst) {
-    auto layout = inst.getBusesLayout();
-    bool changed = false;
-    for (auto* buses : { &layout.inputBuses, &layout.outputBuses }) {
-        for (int i = 1; i < buses->size(); ++i) {
-            if (! buses->getReference (i).isDisabled()) {
-                buses->getReference (i) = AudioChannelSet::disabled();
-                changed = true;
-            }
-        }
-    }
-    if (changed) inst.setBusesLayout (layout);
-}
-
+// Of a plugin's inputs and outputs only the first is a port of a node: a
+// side-chain hears silence, and what goes to another output is let go. They
+// all stay on as the plugin has them, though. Many plugins read or write every
+// one they were made with, and fall when a host has turned one off.
 int mainChannels (AudioPluginInstance& inst, bool input) {
     return inst.getBusCount (input) > 0 ? inst.getChannelCountOfBus (input, 0) : 0;
 }
@@ -266,9 +254,7 @@ String identityOf (const PluginDescription& d) {
 }
 
 std::unique_ptr<AudioPluginInstance> instantiate (const PluginDescription& d, String& error) {
-    auto inst = host().formats.createPluginInstance (d, 48000.0, 512, error);
-    if (inst != nullptr) mainBusesOnly (*inst);
-    return inst;
+    return host().formats.createPluginInstance (d, 48000.0, 512, error);
 }
 
 void freeDesc (OjPluginDesc& d) {
@@ -533,7 +519,10 @@ OjProbeResult ojhost_probe (const char* path, OjPluginFormat format, const char*
         d.category = dupString (t->category);
         d.version = dupString (t->version);
         d.format = formatOf (*t);
-        d.is_instrument = (t->isInstrument || (mainChannels (*inst, true) == 0 && inst->acceptsMidi())) ? 1 : 0;
+        // One that only makes notes calls itself an instrument too, as a host
+        // may take no other on a track of notes: it is none, nothing is heard.
+        d.is_instrument = mainChannels (*inst, false) > 0
+            && (t->isInstrument || (mainChannels (*inst, true) == 0 && inst->acceptsMidi())) ? 1 : 0;
         d.accepts_midi = inst->acceptsMidi() ? 1 : 0;
         // Not `hasEditor()`: JUCE's VST3 host answers it by making the
         // editor, which some plugins cannot do without a display (Dexed
