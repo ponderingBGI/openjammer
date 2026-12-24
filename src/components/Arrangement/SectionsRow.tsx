@@ -1,6 +1,7 @@
 import { useRef, useState } from 'react';
 import type { CSSProperties, PointerEvent as ReactPointerEvent } from 'react';
 import { Hint } from '@openjammer/oj-ui';
+import { songId } from '../../core/coreSongNotes';
 import { HINTS } from '../../hints';
 import { carryPart, chooseSection } from '../../song/editingActions';
 import { goWhilePlaying } from '../../song/goTo';
@@ -141,7 +142,7 @@ export function SectionsRow({ locations, songEnd, timebase, pxPerTick, tickUnder
                 const isChosen = Boolean(id && chosen.includes(id));
                 return (
                     <button
-                        type="button" key={id ?? name} data-location-id={id} data-press={isMark ? undefined : `section.${id}`} style={where}
+                        type="button" key={id ?? name} data-location-id={id} data-press={isMark || !id ? undefined : `section.${songId(id)}`} style={where}
                         className={`arrangement-section-chip${isMark ? ' arrangement-section-chip--mark' : ''}${isChosen ? ' is-selected' : ''}${isChosen && held ? ' is-landing' : ''}`}
                         onPointerDown={(event) => press(event, location)}
                         onClick={(event) => {

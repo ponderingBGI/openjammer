@@ -76,6 +76,7 @@ import { BODIES } from './drawn/bodies';
 import { PlayedBody } from './drawn/PlayedBody';
 import { SoundPicture } from './drawn/SoundPicture';
 import { VideoInPanel, VideoOutPanel } from './CoreVideo';
+import { TakesPad } from './TakesPad';
 import './RecorderNode.css';
 import './SamplerNode.css';
 import './CoreLiveFaces.css';
@@ -426,16 +427,19 @@ function RecorderPanel({ node }: { node: GraphNode }) {
         <div className={`recorder-clock${recording ? ' is-recording' : ''}`}>
             <output className="recorder-clock__time" aria-label={`${node.id} take length`} aria-live="off">{formatClock(recording || takes.length ? length : 0)}</output>
         </div>
-        <Button
-            variant={recording ? 'node' : 'danger'}
-            className="recorder-arm"
-            aria-pressed={recording}
-            disabled={!session}
-            title={recording ? 'End the take' : fed ? `Record what reaches ${node.id} until Stop, or until its seconds run out` : 'Wire sound into its audio input, then Record'}
-            onClick={() => void press()}
-        >
-            {recording ? 'Stop' : 'Record'}
-        </Button>
+        {/* One pad begins the take and ends it. */}
+        <TakesPad node={node.id} port="gate">
+            <Button
+                variant={recording ? 'node' : 'danger'}
+                className="recorder-arm"
+                aria-pressed={recording}
+                disabled={!session}
+                title={recording ? 'End the take' : fed ? `Record what reaches ${node.id} until Stop, or until its seconds run out` : 'Wire sound into its audio input, then Record'}
+                onClick={() => void press()}
+            >
+                {recording ? 'Stop' : 'Record'}
+            </Button>
+        </TakesPad>
         {said && <p className="core-play__note core-play__note--problem" role="alert">{said}</p>}
         {takes.length > 0 && <List aria-label={`${node.id} takes`} className="recorder-takes">
             {takes.map((take, index) => {
