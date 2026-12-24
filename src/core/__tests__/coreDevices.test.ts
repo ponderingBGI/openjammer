@@ -2,7 +2,7 @@
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { CoreGraphBinding } from '../coreGraph';
-import { attachDevices } from '../coreDevices';
+import { attachDevices, turnedBy } from '../coreDevices';
 import { useCoreLive } from '../coreLiveStore';
 import { docFromLines } from '../protocol';
 import { useDevices } from '../../midi/deviceStore';
@@ -24,8 +24,13 @@ function engine() {
         note,
     };
     const model = () => ({ patch: session.patch, kinds: new Map() });
-    const detach = attachDevices({ session, model, hub: { get: () => undefined }, applyEdit: () => Promise.resolve({ ok: true }) } as unknown as CoreGraphBinding);
-    return { note, detach, say: (event: string, ...said: unknown[]) => on.get(event)!(...(said as never[])) };
+    const listening = new Map<string, (value: string) => void>();
+    const hub = { subscribe: (ref: string, listener: (value: string) => void) => (listening.set(ref, listener), () => listening.delete(ref)) };
+    const written: string[] = [];
+    const applyEdit = (lines: (model: unknown) => string[] | null) => (written.push(...lines(model()) ?? []), Promise.resolve({ ok: true }));
+    const binding = { session, model, hub, applyEdit } as unknown as CoreGraphBinding;
+    const detach = attachDevices(binding);
+    return { binding, note, detach, listening, written, say: (event: string, ...said: unknown[]) => on.get(event)!(...(said as never[])) };
 }
 
 const lit = () => useCoreLive.getState().heldByOthers.m ?? [];
@@ -56,10 +61,37 @@ describe('a device the engine hears', () => {
         const turned = vi.spyOn(turns, 'knobTurned').mockImplementation(() => {});
         const made = engine();
         detach = made.detach;
-        made.say('heard', PORT, [0xb0, 74, 127]);
-        made.say('heard', PORT, [0xb0, 74, 0]);
+        // Another control, which turns nothing.
         made.say('heard', PORT, [0xb0, 75, 64]);
-        expect(turned.mock.calls).toEqual([['m.k1', ['synth.level'], 1, 0.5], ['m.k1', ['synth.level'], 0, 1]]);
+        expect(made.listening.size).toBe(0);
+        // What it gives is the engine's to say: a knob that stands elsewhere takes its dial along from there.
+        made.say('heard', PORT, [0xb0, 74, 0]);
+        made.listening.get('m.k1')!('0.5');
+        expect(turned).not.toHaveBeenCalled();
+        made.say('heard', PORT, [0xb0, 74, 1]);
+        made.listening.get('m.k1')!('0.52');
+        made.listening.get('m.k1')!('0.55');
+        expect(turned.mock.calls).toEqual([['m.k1', ['synth.level'], 0.52, 0.5], ['m.k1', ['synth.level'], 0.55, 0.52]]);
         turned.mockRestore();
+    });
+
+    it('puts a dial that is turned on the screen where the hand has it, and writes down where either hand left it', () => {
+        vi.useFakeTimers();
+        const turned = vi.spyOn(turns, 'knobTurned').mockImplementation(() => {});
+        const made = engine();
+        detach = made.detach;
+        turnedBy(made.binding, 'synth', 'm.k1')!.turn(1.7);
+        expect(made.note.mock.calls).toEqual([['note m put k1 1']]);
+        made.listening.get('m.k1')!('1');
+        expect(turned.mock.calls).toEqual([['m.k1', ['synth.level'], 1, 0.5]]);
+        made.say('heard', PORT, [0xb0, 74, 100]);
+        made.listening.get('m.k1')!('0.8');
+        // The fader is known by both its numbers from its first word on; where it was left waits until it rests.
+        expect(made.written).toEqual(['set m.map "k1=74|86~0.5"']);
+        vi.advanceTimersByTime(1000);
+        expect(made.written.slice(1)).toEqual(['set m.map "k1=74~0.8"']);
+        expect(made.listening.size).toBe(0);
+        turned.mockRestore();
+        vi.useRealTimers();
     });
 });

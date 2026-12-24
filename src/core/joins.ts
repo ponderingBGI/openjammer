@@ -193,7 +193,7 @@ export function wireLines(
  * it on the track's own sound: with a second sound in that output, the
  * track's level and mute would turn both.
  */
-function ownMixLines(patch: CoreDoc, to: string, name: (base: string) => string): string[] {
+export function ownMixLines(patch: CoreDoc, to: string, name: (base: string) => string): string[] {
     const [out] = splitRef(to);
     const fader = patch.wires.get(`${out}.volume`);
     if (!fader) return [];

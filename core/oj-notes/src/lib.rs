@@ -226,7 +226,11 @@ const MEETS: f32 = 1.5 / 127.0;
 /// on. Where the knob was is not known when it moves for the first time.
 fn follow(place: f32, before: Option<f32>, now: f32) -> f32 {
     let Some(before) = before else {
-        return if (place - now).abs() <= MEETS { now } else { place };
+        return if (place - now).abs() <= MEETS {
+            now
+        } else {
+            place
+        };
     };
     if (place - before).abs() <= MEETS {
         now
@@ -451,9 +455,9 @@ pub fn parse_row(words: &[&str]) -> Result<(String, Play, When, u8), String> {
             number(v, 0.0, 1.0, "a controller's value")?,
         ),
         ("put", [output, v]) => Play::Put(
-            (MAPPED.iter().position(|name| name == output))
-                .ok_or_else(|| format!("a map has k1 to k16, f1 to f8, p1 to p16 and b1 to b8, not '{output}'"))?
-                as u8,
+            (MAPPED.iter().position(|name| name == output)).ok_or_else(|| {
+                format!("a map has k1 to k16, f1 to f8, p1 to p16 and b1 to b8, not '{output}'")
+            })? as u8,
             number(v, f32::MIN, f32::MAX, "a value")?,
         ),
         ("midi", bytes @ [_, ..]) if bytes.len() <= 3 => {
@@ -1417,7 +1421,7 @@ mod tests {
                 "f1=82|14:0..10~3",
                 &[to(82, 0.5), to(14, 0.2), to(15, 1.0), to(82, 1.0)]
             ),
-            [3.0, 5.0, 2.0, 2.0, 10.0]
+            [3.0, 3.0, 1.2, 1.2, 10.0]
         );
         let up = 65.0 / 127.0;
         assert_eq!(
@@ -1431,14 +1435,13 @@ mod tests {
         };
         held.controls[14] = 0.25;
         held.read_map(b"f1=82|14");
-        let (mapped, place) = held.map.iter().flatten().next().unwrap();
-        assert_eq!(held.gives(mapped, *place), 0.25);
+        let first = |held: &Held| held.gives(held.map.iter().flatten().next().unwrap());
+        assert_eq!(first(&held), 0.25);
         // A pad of two banks.
         held.read_map(b"p1=n36|44@10");
         held.keys[9] = 1 << 44;
         held.velocity[44] = 0.5;
-        let (mapped, place) = held.map.iter().flatten().next().unwrap();
-        assert_eq!(held.gives(mapped, *place), 0.5);
+        assert_eq!(first(&held), 0.5);
         for wrong in ["f1=82|", "f1=82|128", "f1=bend|3", "f1=82|14|15"] {
             assert!(
                 read_map(wrong.as_bytes()).iter().all(Option::is_none),
@@ -1452,14 +1455,15 @@ mod tests {
         let mut held = Held::default();
         held.read_map(map.as_bytes());
         let gives = |held: &Held| {
-            let (mapped, place) = held.map.iter().flatten().next().unwrap();
-            (held.gives(mapped, *place) * 1000.0).round() / 1000.0
+            let first = held.map.iter().flatten().next().unwrap();
+            (held.gives(first) * 1000.0).round() / 1000.0
         };
         let mut all = vec![gives(&held)];
         for play in plays {
             match *play {
                 Play::Control(c, n, v) => held.turn(c, Follows::Control(n), v),
                 Play::Bend(c, v) => held.turn(c, Follows::Bend, (v + 1.0) / 2.0),
+                Play::Put(i, v) => held.put(i, v),
                 _ => unreachable!("only controls"),
             }
             all.push(gives(&held));
@@ -1471,8 +1475,8 @@ mod tests {
     fn a_knob_keeps_the_value_it_was_given_until_it_is_moved_and_fits_the_range() {
         let to = |v: f32| Play::Control(0, 74, v);
         assert_eq!(
-            turned("k1=74:200..800~440", &[to(0.0), to(0.5), to(1.0)]),
-            [440.0, 200.0, 500.0, 800.0]
+            turned("k1=74:200..800~500", &[to(0.5), to(0.0), to(1.0)]),
+            [500.0, 500.0, 200.0, 800.0]
         );
         // By ratio, half way between 100 and 10000 is 1000.
         assert_eq!(turned("k1=74:100..10000x", &[to(0.5)]), [100.0, 1000.0]);
@@ -1517,11 +1521,78 @@ mod tests {
         held.read_map(b"k1=74:0..10");
         held.turn(0, Follows::Control(74), 0.5);
         held.read_map(b"k1=74:0..10 k2=71:0..10~3");
-        let gives = |held: &Held, i: usize| {
-            let (mapped, place) = held.map[i].unwrap();
-            held.gives(&mapped, place)
-        };
+        let gives = |held: &Held, i: usize| held.gives(held.map[i].as_ref().unwrap());
         assert_eq!((gives(&held, 0), gives(&held, 1)), (5.0, 3.0));
+        // What it is written to start with next time moves nothing now.
+        held.read_map(b"k1=74:0..10~4.9 k2=71:0..10~3");
+        assert_eq!(gives(&held, 0), 5.0);
+        // Given something else to turn, it begins where that is.
+        held.read_map(b"k1=74:20..20000x~440");
+        assert_eq!(gives(&held, 0), 440.0);
+    }
+
+    #[test]
+    fn a_knob_that_stands_elsewhere_takes_what_it_turns_along_without_a_jump() {
+        let to = |v: f32| Play::Control(0, 74, v);
+        // The dial is at 8, the fader at the bottom. Its first word moves
+        // nothing; then both come to the top together, and are one.
+        assert_eq!(
+            turned(
+                "f1=74:0..10~8",
+                &[to(0.0), to(0.5), to(1.0), to(0.5), to(0.3)]
+            ),
+            [8.0, 8.0, 9.0, 10.0, 5.0, 3.0]
+        );
+        // Down as well, from a knob that stands too high.
+        assert_eq!(
+            turned("k1=74:0..10~2", &[to(0.8), to(0.4), to(0.0), to(0.6)]),
+            [2.0, 2.0, 1.0, 0.0, 6.0]
+        );
+        // Never more than its part of a step at a time, and never back.
+        let up: Vec<Play> = (0..=127).map(|n| to(n as f32 / 127.0)).collect();
+        let went = turned("k1=74:0..1~0.8", &up);
+        assert!(went
+            .windows(2)
+            .all(|w| (0.0..0.003).contains(&(w[1] - w[0]))));
+        // As good as there, it is taken at once.
+        assert_eq!(
+            turned("k1=74:0..127~64", &[Play::Control(0, 74, 65.0 / 127.0)]),
+            [64.0, 65.0]
+        );
+        // A pad and a button have what they turn at once.
+        for out in ["p1", "b1"] {
+            assert_eq!(
+                turned(&format!("{out}=74:0..10~8"), &[to(1.0)]),
+                [8.0, 10.0]
+            );
+        }
+    }
+
+    #[test]
+    fn a_dial_put_somewhere_on_the_screen_is_taken_on_from_there() {
+        let parsed = |line: &str| parse(&line.split(' ').collect::<Vec<_>>());
+        let (node, put, when) = parsed("m put k1 440.5").unwrap();
+        assert_eq!(
+            (node.as_str(), put, when),
+            ("m", Play::Put(0, 440.5), When::Now)
+        );
+        assert_eq!(put.words(), "put k1 440.5");
+        for wrong in ["m put k17 1", "m put k1", "m put k1 far", "m put k1 NaN"] {
+            assert!(parsed(wrong).is_err(), "{wrong}");
+        }
+        let to = |v: f32| Play::Control(0, 74, v);
+        assert_eq!(
+            turned(
+                "k1=74:0..10",
+                &[to(0.5), Play::Put(0, 9.0), to(0.75), to(1.0)]
+            ),
+            [0.0, 5.0, 9.0, 9.5, 10.0]
+        );
+        // An endless knob has no place of its own to come from.
+        assert_eq!(
+            turned("k1=74r1:0..127~3", &[Play::Put(0, 100.0), to(1.0 / 127.0)]),
+            [3.0, 100.0, 101.0]
+        );
     }
 
     /// What a `keys.in` gives for `plays` (each with its row, 0 for none),
