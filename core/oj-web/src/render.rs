@@ -37,7 +37,7 @@ pub(crate) struct Render {
 impl Session {
     /// `render <seconds>|song [tail=] [rate=] [bits=] [format=]`.
     pub(crate) fn render_start(&mut self, words: &[&str]) -> Answer {
-        const USAGE: &str = "expected: render <seconds>|song [tail=<seconds>|auto] [rate=<hz>] [bits=16|24|32f] [format=wav|flac]";
+        const USAGE: &str = "expected: render <seconds>|song [tail=<seconds>|auto] [rate=<hz>] [bits=16|24|32f] [format=wav|flac] [only=<track>]";
         if self.render.is_some() || self.stage.running() {
             return Err(vec![
                 "a page renders in a session of its own, which has not run: one render at a time"
@@ -67,6 +67,12 @@ impl Session {
         }
         settings.check().map_err(|e| vec![e])?;
         let mut course = Course::new(&settings, BLOCK)?;
+        if let Some(track) = &settings.only {
+            // This session is the render's own: its patch and its song are too.
+            oj_timeline::song::only(&mut self.main.patch, &mut self.song, track)?;
+            self.compiled = None;
+            self.play_song(oj_timeline::Song::from_patch(&self.song));
+        }
         let program = self.program()?;
         // A song that cannot be read has no length: a render of it is
         // refused. A render of seconds plays the patch with what there is.
@@ -83,6 +89,7 @@ impl Session {
             .start(program, &self.kinds, settings.rate, crate::Half::Both);
         self.changed = false;
         course.play_from_start(self.stage.transports())?;
+        let asked = settings.request();
         self.render = Some(Render {
             settings,
             course,
@@ -93,7 +100,6 @@ impl Session {
             asked: 0,
             written: 0,
         });
-        let asked = settings.request();
         Ok(vec![format!(
             "rendering {}",
             asked.trim_start_matches("render ")

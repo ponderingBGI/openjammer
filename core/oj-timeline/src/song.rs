@@ -60,7 +60,7 @@
 //! any manifest is.
 
 use oj_core::order::{gathered, sort_by};
-use oj_core::{compile, parse_kind, Const, Kinds, Node, Patch};
+use oj_core::{compile, parse_kind, Const, Kinds, Node, Patch, ON};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
@@ -568,6 +568,32 @@ fn soloed(n: &Node) -> bool {
 /// its end.
 pub(crate) fn aside(n: &Node) -> bool {
     number(n, "aside", 0.0) >= 0.5
+}
+
+/// Leave only the track `track` to be heard, for a file of its own: through
+/// its effects, its level and the groups it is in, as in the song, and past
+/// the master, which is for all of it together. So the files of all tracks,
+/// one on the other, are the song before its master.
+pub fn only(patch: &mut Patch, song: &mut Patch, track: &str) -> Result<(), Vec<String>> {
+    if !(song.nodes.iter()).any(|n| n.kind == "track" && n.id == track) {
+        return Err(vec![format!("the song has no track '{track}'")]);
+    }
+    for n in song.nodes.iter_mut().filter(|n| n.kind == "track") {
+        n.sets.retain(|(name, _)| name != "solo");
+        if n.id == track {
+            n.sets.push(("solo".to_string(), Const::Number(1.0)));
+        }
+    }
+    let masters: BTreeSet<String> = (patch.nodes.iter_mut())
+        .filter(|n| n.kind == "audio.master")
+        .map(|n| {
+            n.sets.retain(|(name, _)| name != ON);
+            n.sets.push((ON.to_string(), Const::Number(0.0)));
+            n.id.clone()
+        })
+        .collect();
+    (patch.wires).retain(|w| w.to.port != ON || !masters.contains(&w.to.node));
+    Ok(())
 }
 
 /// Which tracks the solos of a song leave to be heard.
