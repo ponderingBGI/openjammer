@@ -19,8 +19,8 @@ import { patchAfter } from './joins';
 import type { CoreGraphBinding } from './coreGraph';
 import type { CoreSession } from './CoreSession';
 import { songId } from './coreSongNotes';
-import { PLAYED_BY_HAND } from './liveFaces';
 import { isNotes, isSound, kindOf, notesInto, notesReach, only, playedBy, wiresOut } from './passes';
+import { playedByHand } from './playedByHand';
 import type { CoreModel } from './projection';
 import { splitRef, type Kind } from './protocol';
 
@@ -107,10 +107,10 @@ export function givenToNew(model: CoreModel, lines: readonly string[]): string[]
 }
 
 /** The instrument that was just chosen: by its track alone, or by its card alone, but for one that is played on the card itself. */
-function chosenInstrument(model: CoreModel, chosen: { node?: string; track?: string }): string | undefined {
+export function chosenInstrument(model: CoreModel, chosen: { node?: string; track?: string }): string | undefined {
     const id = chosen.track === undefined ? chosen.node : only(playedBy(wiresOut(model.patch), songId(chosen.track)));
-    const kind = id === undefined ? undefined : kindOf(model, id);
-    return isInstrument(kind) && (chosen.track !== undefined || !PLAYED_BY_HAND.has(kind!.id)) ? id : undefined;
+    if (id === undefined || !isInstrument(kindOf(model, id))) return undefined;
+    return chosen.track !== undefined || !playedByHand(model.patch.nodes.get(id)!) ? id : undefined;
 }
 
 /** The one track all of the clips `ids` lie on. */
