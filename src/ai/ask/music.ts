@@ -18,6 +18,8 @@ import { outputStageRefs, TRACK_GAIN_MAX_DB, TRACK_GAIN_MIN_DB } from '../../son
 import type { Arrangement, ArrangementClip, ArrangementNote, ArrangementTrack, AutomationLane } from '../../song/types';
 import { noteLabel } from '../../components/controls/noteNames';
 import { songId } from '../../core/coreSongNotes';
+import type { sendsOf } from '../../core/sends';
+import { hearsOthers } from '../../song/groups';
 import { DRUM_KITS } from '../../core/recorded';
 import type { ChosenInSong } from '../../song/chosen';
 import { NAME_LINE, withoutRemark } from './patchText';
@@ -367,6 +369,7 @@ export function planMusic(song: Arrangement, ops: readonly MusicOp[], players: P
             case 'notes': {
                 const track = find(op.track);
                 if (!track) return lacks(op.track);
+                if (hearsOthers(now.tracks, nameOf(track))) return { refused: `${op.track} plays no notes: it is what the sound of other tracks goes through` };
                 const { notes, end } = laidOut(tb, op);
                 if ((count += notes.length) > MOST_NOTES) return { refused: `that is more than ${MOST_NOTES} notes: write fewer bars and loop them` };
                 // One clip holds what the whole edit writes, not one for each line.
@@ -570,8 +573,8 @@ function clearing(song: Arrangement, track: ArrangementTrack, from: number, to: 
 
 const short = (value: number) => String(Math.round(value * 1000) / 1000);
 
-/** The timeline in the lines that write it. `kindOf` tells drums from pitches. */
-export function printMusic(song: Arrangement, looping: boolean, kindOf: (node: string) => string | undefined): string {
+/** The timeline in the lines that write it. `kindOf` tells drums from pitches, and `sends` how much of which track goes to an effect they share. */
+export function printMusic(song: Arrangement, looping: boolean, kindOf: (node: string) => string | undefined, sends: ReturnType<typeof sendsOf> = new Map()): string {
     const tb = timebase(song);
     const lines = [`tempo ${short(song.tempoBpm)}`];
     const meter = (song.timeSignature ?? [4, 4]).join('/');
@@ -580,6 +583,11 @@ export function printMusic(song: Arrangement, looping: boolean, kindOf: (node: s
     if (loop && looping) lines.push(`loop ${Math.floor(loop.startTick / tb.ticksPerBar) + 1} ${Math.ceil(loop.endTick! / tb.ticksPerBar)}`);
     for (const track of song.tracks) {
         const id = songId(nameOf(track));
+        if (track.shared) {
+            const parts = [...sends.get(id) ?? []].flatMap(([from, all]) => all.map(({ node, amount, by }) => `${from} ${by ? `as ${by} turns it` : short(amount)} (${node}.amount)`));
+            lines.push(`# ${id} is an effect the tracks share, 0 to 1 of each: ${parts.join(', ') || 'nothing goes there yet'}`);
+            continue;
+        }
         lines.push(`track ${id} -> ${track.ref}${track.name && track.name.toLowerCase() !== id.toLowerCase() ? ` # ${track.name}` : ''}${track.mute ? ' # muted' : ''}`);
         const drums = DRUM_KINDS.has(kindOf(track.ref) ?? '');
         const heard = track.clips.flatMap((clip) => (clip.mute ? [] : heldOf(song, { clipIds: [clip.id!] }, true)));

@@ -18,6 +18,7 @@ import { isSoundFile } from '../../core/coreSamples';
 import { BLOB_DRAG_TYPE } from '../../core/nodeKeys';
 import { holdsSound, openLanes, soundTracks } from '../../song/beginSong';
 import { dropNotes, isMidiFile } from '../../song/dropNotes';
+import { hearsOthers } from '../../song/groups';
 import { timebase } from '../../song/time';
 import type { Arrangement } from '../../song/types';
 import { dropSounds, songTakesSounds, soundName, useArrangementStore, type SoundDrop } from '../../store/arrangementStore';
@@ -133,7 +134,7 @@ export function useSoundDrop({ arrangement, offsets, pxPerTick, headerWidth, rul
         const track = arrangement.tracks[row];
         if (!track) return { tick, lanes, notes };
         // The empty lane of a song not begun takes one sound; more of them begin it with a track each.
-        const takes = holdsSound(arrangement, track) !== notes && (lanes === 1 || (!notes && inSong(ids[row])));
+        const takes = !hearsOthers(arrangement.tracks, ids[row]!) && holdsSound(arrangement, track) !== notes && (lanes === 1 || (!notes && inSong(ids[row])));
         return takes ? { tick, on: ids[row], lanes: 0, notes } : { tick, under: ids[row], lanes, notes };
     };
 

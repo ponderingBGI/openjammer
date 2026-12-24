@@ -428,6 +428,24 @@ other thing to learn: a group is a folder, a bus and a fader at once.
   the last clip the card goes too. The button on the card puts all of the track through it. A copy, and
   each part of a clip that is cut, keeps it. What is added behind such a card is for the same clips.
 
+## An effect that tracks share
+
+One reverb for the whole band is a lane of its own (`shared`, `src/components/Arrangement/sending.ts`).
+
+- **The button in the corner of the ruler** puts in a reverb that every track is heard in a little at
+  once, and pressed again a delay in time with the song. Both are in `Ctrl+K` too, as "Reverb for all".
+- **With its lane chosen, the heads of the other tracks show how much of each goes there**, in its
+  colour, where their level stands otherwise. Pull a head to the right for more. All the way down, the
+  track does not go there at all. Choose any other track, and they are levels again.
+- **It is taken behind the level of the track**, so one that gets softer or is muted does so in the
+  reverb. A soloed track is heard with what it shares, so the lane has no solo.
+- **Its lane is a track like any other**: a level, a place, mute, more effects behind the first, lines
+  in the song. It takes no clips and goes into no group. Deleted, it takes its effect along, and the
+  tracks sound as they did before.
+- **In the patch** (`src/core/sends.ts`) each part goes through an `audio.send` into the `sound` of the
+  shared `timeline.track`. The canvas shows it as a cable from the instrument to the effect. Its
+  `amount` is an input like any other, so a line in the song, a knob or a slow wave can turn it.
+
 ## The master
 
 A song can have a master (`core/kinds/audio.master`), the last thing all of it goes through. The

@@ -7,7 +7,7 @@ import { useArrangementStore } from '../../store/arrangementStore';
 import { timebase } from '../../song/time';
 import { dbToGain, gainAt, gainHeight, gainToDb } from './clipShape';
 import { scrollAtEdge } from './edgeScroll';
-import { isGroup } from '../../song/groups';
+import { hearsOthers } from '../../song/groups';
 import { clipEdgeZone, createRafPreview, ownPointerGesture, thresholdAxis, type GestureAxis } from './pointerGestureLifetime';
 
 interface Gesture {
@@ -111,8 +111,8 @@ export function useClipGesture(clip: ArrangementClip, trackId: string, pxPerTick
         const horizontalAllowed = !shiftLock || g.axis === 'horizontal';
         const verticalAllowed = !shiftLock || g.axis === 'vertical';
         const under = verticalAllowed ? (document.elementFromPoint(event.clientX, event.clientY)?.closest('[data-track-id]') as HTMLElement | null)?.dataset.trackId : trackId;
-        // A group has no clips of its own: over it a clip stays where it is.
-        const hoveredTrackId = under && isGroup(g.previewBase.tracks, under) ? trackId : under;
+        // A group has no clips of its own, nor has an effect that tracks share: over it a clip stays where it is.
+        const hoveredTrackId = under && hearsOthers(g.previewBase.tracks, under) ? trackId : under;
         let rawDelta = horizontalAllowed ? Math.round(dx / pxPerTick) : 0;
         // What snaps is what the hand holds: the edge, or the clip by its start.
         const held = clip.startTick + (g.edge === 'end' ? clip.lengthTick : 0);

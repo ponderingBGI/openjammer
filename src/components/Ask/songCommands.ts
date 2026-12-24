@@ -10,6 +10,7 @@ import type { Arrangement } from '../../song/types';
 import { useArrangementStore } from '../../store/arrangementStore';
 import type { Action } from '../../store/commandRegistry';
 import { useGraphStore } from '../../store/graphStore';
+import { share, SHARED } from '../Arrangement/sending';
 import { openFiles } from '../Canvas/filesToCanvas';
 import { showAll } from '../Canvas/showWhole';
 import { nameCard } from '../Nodes/naming';
@@ -57,6 +58,11 @@ export function songCommands(): Action[] {
             command(`note.${id}`, `${does} notes`, notes, { aka, enabled: notesChosen }),
         ]),
         command('clip.mute', 'Mute clip', muteSelection, { aka: ['silence'], enabled: clipsChosen }),
+        // By what other programs call it too.
+        ...SHARED.map((one) => {
+            const what = one.name.toLowerCase();
+            return command(`track.share.${what}`, `${one.name} for all`, () => share(one), { aka: [`shared ${what}`, `${what} send`, `${what} bus`], keywords: ['send', 'aux', 'return', 'bus'], enabled: () => Boolean(song().arrangement?.tracks.length) });
+        }),
     ];
 }
 
@@ -66,7 +72,7 @@ export function trackCommands(tracks: Arrangement['tracks']): Action[] {
         const trackId = track.id ?? track.ref;
         return [
             command(`track.mute.${trackId}`, `${track.mute ? 'Unmute' : 'Mute'} ${track.name}`, () => song().apply({ kind: 'setTrackMute', trackId, mute: !track.mute }), { aka: track.mute ? ['mute'] : ['silence'] }),
-            command(`track.solo.${trackId}`, `${track.solo ? 'Unsolo' : 'Solo'} ${track.name}`, () => song().apply({ kind: 'setTrackSolo', trackId, solo: !track.solo }), { aka: track.solo ? ['solo'] : ['only', 'alone'] }),
+            ...(track.shared ? [] : [command(`track.solo.${trackId}`, `${track.solo ? 'Unsolo' : 'Solo'} ${track.name}`, () => song().apply({ kind: 'setTrackSolo', trackId, solo: !track.solo }), { aka: track.solo ? ['solo'] : ['only', 'alone'] })]),
         ];
     });
 }

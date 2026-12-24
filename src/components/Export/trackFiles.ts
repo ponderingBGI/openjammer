@@ -9,7 +9,7 @@
  */
 
 import type { RenderAsk, Rendered, RenderFollow, RenderOutcome } from '../../core/coreRender';
-import { isGroup } from '../../song/groups';
+import { hearsOthers } from '../../song/groups';
 import type { Arrangement, ArrangementTrack } from '../../song/types';
 import { silentIn } from '../../song/unroll';
 import { safeExportFilename } from './exportSpec';
@@ -40,7 +40,7 @@ const idOf = (track: ArrangementTrack): string => track.id ?? track.ref;
 /** The tracks of a song that get a file of their own, in the order of the lanes. */
 export function tracksToExport({ tracks }: Pick<Arrangement, 'tracks'>): ArrangementTrack[] {
     const silent = silentIn({ tracks });
-    return tracks.filter((track) => !track.aside && !isGroup(tracks, idOf(track)) && !silent.has(idOf(track)) && track.clips.some((clip) => !clip.mute));
+    return tracks.filter((track) => !track.aside && !hearsOthers(tracks, idOf(track)) && !silent.has(idOf(track)) && track.clips.some((clip) => !clip.mute));
 }
 
 /** How long a file rings on past the song's end, to the frame. */

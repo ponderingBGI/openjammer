@@ -15,6 +15,7 @@ import { useSoundDrop } from './useSoundDrop';
 import { SoundGhosts } from './SoundGhosts';
 import { TrackLaneView } from './TrackLaneView';
 import { MasterButton, MasterLane } from './MasterLane';
+import { ShareButton } from './ShareButton';
 import { compare, useMaster } from '../../core/compare';
 import { PlayheadLayer } from './PlayheadLayer';
 import { useTimelineView } from './useTimelineView';
@@ -49,7 +50,7 @@ import { copySelection, cutSelection, deleteSelection, duplicateSelection, editP
 import { virtualizationWindow } from './geometry';
 import { abortOwnedPointerGestures, ownPointerGesture, POINTER_DRAG_THRESHOLD_PX } from './pointerGestureLifetime';
 import { scrollAtEdge } from './edgeScroll';
-import { isGroup } from '../../song/groups';
+import { hearsOthers, isGroup } from '../../song/groups';
 import { chosenGroup, fold, groupChosen, inSight, tracksOfLanes, ungroupChosen } from './groupLanes';
 
 /** An empty timeline opens on this many bars, the width of the field. */
@@ -342,6 +343,7 @@ export function ArrangementSurface({ active, visible = active, songNodeId }: { a
                         // The first press of the two may have left a clip, whose lane is still closing.
                         if (!song || !trackId || Object.keys(openClips).length) return;
                         if (isGroup(song.tracks, trackId)) return fold(trackId);
+                        if (hearsOthers(song.tracks, trackId)) return;
                         clipInBar(song, trackId, (event.clientX - event.currentTarget.getBoundingClientRect().left - headerWidth) / viewport.pxPerTick, tb.ticksPerBar);
                     }}
                     onPointerDown={(event) => {
@@ -381,7 +383,7 @@ export function ArrangementSurface({ active, visible = active, songNodeId }: { a
                             try { paper.setPointerCapture(event.pointerId); } catch { /* Window listeners own completion. */ }
                         };
                         if (context.viewports.arrangement.tool === 'draw') {
-                            if (event.detail > 1 || isGroup(arrangement.tracks, trackId)) return;
+                            if (event.detail > 1 || hearsOthers(arrangement.tracks, trackId)) return;
                             const { top, height } = lane.getBoundingClientRect();
                             const y = top - paper.getBoundingClientRect().top;
                             let [startTick, lengthTick] = [tick, tb.ticksPerBar];
@@ -436,6 +438,7 @@ export function ArrangementSurface({ active, visible = active, songNodeId }: { a
                         onZoom={zoomBy} onFit={fitAll} onUnrolled={onUnrolled} onOpening={setOpening}
                         corner={<>
                             <HandMarks />
+                            {hasClips && <ShareButton />}
                             {hasClips && <MasterButton />}
                             {hasClips && <Hint {...HINTS.exportSong}><button type="button" className="arrangement-corner__button" aria-label="Export song" onClick={() => window.dispatchEvent(new CustomEvent('openjammer:export-song'))}><IconDownload size={15} /></button></Hint>}
                         </>}

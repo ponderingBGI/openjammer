@@ -143,7 +143,7 @@ export function TrackLaneView({ track, arrangement, pxPerTick, visibleStartTick,
      * Soloed elsewhere: every lane that is NOT the one you are hearing drops to
      * 55%. The eye should be able to answer "what am I listening to" without
      * reading a single S button. Of the song and the finished one beside it,
-     * it is one or the other.
+     * it is one or the other. What tracks share is heard with the one that is.
      */
     const { tracks } = arrangement;
     /** The groups it is in, the outermost first, and, of a group, all that is in it: a solo of any of them lets it be heard. */
@@ -151,7 +151,7 @@ export function TrackLaneView({ track, arrangement, pxPerTick, visibleStartTick,
     const group = useMemo(() => isGroup(tracks, trackId), [tracks, trackId]);
     const folded = useTrackLaneViewStore((state) => (group ? state.folds[trackId] ?? 0 : undefined));
     const comparing = useComparing();
-    const dimmed = track.aside ? !comparing : comparing || tracks.some((item) => item.solo === true) && ![track, ...ups, ...(group ? membersOf(tracks, trackId) : [])].some((item) => item.solo === true);
+    const dimmed = track.aside ? !comparing : comparing || !track.shared && tracks.some((item) => item.solo === true) && ![track, ...ups, ...(group ? membersOf(tracks, trackId) : [])].some((item) => item.solo === true);
     const silent = [track, ...ups].some((item) => item.mute === true);
     /*
      * An instrument whose plugin stopped is silent, and the clips it plays must

@@ -96,6 +96,18 @@ export function IconMaster(props: IconProps) {
     );
 }
 
+/** An effect that several share: their sounds come together in one. */
+export function IconShare(props: IconProps) {
+    return (
+        <Icon {...props}>
+            <path d="M3 5h4c4 0 4 7 8 7" />
+            <line x1="3" y1="12" x2="15" y2="12" />
+            <path d="M3 19h4c4 0 4-7 8-7" />
+            <circle cx="18" cy="12" r="3" />
+        </Icon>
+    );
+}
+
 /** Automation: a level that rises and falls along the song, by its points. */
 export function IconAutomation(props: IconProps) {
     return (

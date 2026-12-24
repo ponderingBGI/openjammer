@@ -38,6 +38,7 @@ export const HINTS = {
     // ── Arrangement and piano roll ──────────────────────────────────────────
     exportSong: { hint: 'Export' },
     master: { hint: 'Master', explain: 'One level for the whole song, and a ceiling it never gets past. Press again to go without.' },
+    shareEffect: { hint: 'Reverb for all', explain: 'One effect that the chosen tracks share, or all of them. Choose its lane and drag the heads of the others for how much of each goes there.' },
     compare: { hint: 'Compare', explain: 'Hear the finished song in place of yours, as loud as yours. Press again for your own.', keys: 'C' },
     compareWith: { hint: 'Compare', explain: 'Choose a finished song to hear beside yours, as loud as yours. Or drop one here.' },
     masterGain: { hint: 'How loud', explain: 'Drag the line up or down; Shift for fine steps; double-click for 0 dB.' },
@@ -76,6 +77,7 @@ export const HINTS = {
     clipTakes: { hint: 'Takes', explain: 'All of them lie open below: swipe over one to hear it there. The keys . and , go from take to take.' },
     takesKeep: { hint: 'Keep what is heard', explain: 'The rest of the takes goes.' },
     splitHere: { hint: 'Split here' },
+    laneSend: { hint: 'How much goes there', explain: 'Drag the head of the track sideways; Shift for fine steps, double-click here for none.' },
     laneLevel: { hint: 'Level', explain: 'Drag the head of the track sideways; Shift for fine steps, double-click here for 0 dB. All chosen tracks go along.' },
     laneGroup: { hint: 'Group', explain: 'One level and one set of effects for all of them. Or hold one track on the middle of another.' },
     groupFold: { hint: 'Fold', keys: 'E' },

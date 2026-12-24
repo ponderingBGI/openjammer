@@ -145,6 +145,7 @@ export {
     IconFlatten,
     IconTakes,
     IconMaster,
+    IconShare,
     IconBolt,
     IconCheck,
     IconWarning,
