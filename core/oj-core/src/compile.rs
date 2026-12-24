@@ -188,12 +188,22 @@ pub struct Program {
 }
 
 impl Program {
-    /// Every step of every clock.
+    /// Every step of every clock. One loop over one list after the other, and
+    /// not a chain of the three: of a chain the compiler writes what is done
+    /// with a step three times over, in the engine that a page fetches too.
     pub fn all_steps(&self) -> impl Iterator<Item = &Step> {
-        self.steps
-            .iter()
-            .chain(&self.main)
-            .chain(self.ticks.iter().flat_map(|t| &t.steps))
+        let mut now = self.steps.iter();
+        let mut next = 0;
+        core::iter::from_fn(move || loop {
+            if let Some(step) = now.next() {
+                return Some(step);
+            }
+            now = match next {
+                0 => self.main.iter(),
+                tick => self.ticks.get(tick - 1)?.steps.iter(),
+            };
+            next += 1;
+        })
     }
 
     /// Give every number input wired to one of `values` a value of its own,
@@ -219,7 +229,7 @@ impl Program {
 
     /// Have what moves an input inside a kind go the way of the dial it is
     /// wired to, and not the one of the input behind it.
-    fn go_the_way_of(&mut self, dials: &BTreeMap<crate::inline::Port, (f32, f32)>, kinds: &Kinds) {
+    fn go_the_way_of(&mut self, dials: &[(crate::inline::Port, (f32, f32))], kinds: &Kinds) {
         let ticks = self.ticks.iter_mut().flat_map(|tick| &mut tick.steps);
         for step in self.steps.iter_mut().chain(&mut self.main).chain(ticks) {
             if step.ins.iter().all(|input| input.offset.is_none()) {
@@ -229,8 +239,14 @@ impl Program {
                 continue;
             };
             for (input, port) in step.ins.iter_mut().zip(&kind.ins) {
-                let dial = (self.nodes[step.node as usize].clone(), port.name.clone());
-                if let (Some(offset), Some((min, max))) = (&mut input.offset, dials.get(&dial)) {
+                let Some(offset) = &mut input.offset else {
+                    continue;
+                };
+                let node = &self.nodes[step.node as usize];
+                let mut dials = dials.iter().rev();
+                if let Some((_, (min, max))) =
+                    dials.find(|((id, name), _)| id == node && *name == port.name)
+                {
                     *offset = Offset::new(offset.slot, *min, *max);
                 }
             }

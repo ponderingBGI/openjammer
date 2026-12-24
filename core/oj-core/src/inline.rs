@@ -64,9 +64,11 @@ pub(crate) struct Flat {
     outs: BTreeMap<Port, PortRef>,
     pub(crate) made: Vec<Made>,
     /// The lowest and highest of the dial that an input inside is wired
-    /// through, for each wire that goes through one: the outermost, which is
-    /// the one in sight. The input itself may go further or have no ends.
-    pub(crate) ways: BTreeMap<Port, (f32, f32)>,
+    /// through, for each wire that goes through one. The last of an input is
+    /// the outermost, which is the one in sight. The input itself may go
+    /// further or have no ends. A list and no map: a map of its own type would
+    /// make the engine a page fetches larger.
+    pub(crate) ways: Vec<(Port, (f32, f32))>,
 }
 
 fn replace(
