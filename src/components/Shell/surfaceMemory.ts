@@ -9,11 +9,12 @@
  *   browser (`localStorage`, one key per patch).
  */
 
-import { useEffect, useRef } from 'react';
+import { useEffect, useLayoutEffect, useRef } from 'react';
 import { inWebCore } from '../../core/coreSwitch';
 import { useCoreRuntime } from '../../core/coreRuntime';
 import { liveBinding } from '../../core/liveBinding';
 import { fitLevel } from '../Canvas/levelBounds';
+import { useGraphStore } from '../../store/graphStore';
 import { coversCanvas, useUiViewStore, type SurfaceId } from '../../store/uiViewStore';
 
 const KEY_PREFIX = 'openjammer:surface:';
@@ -89,6 +90,14 @@ export function useSurfaceMemory(): void {
     const live = useCoreRuntime((state) => state.binding !== null);
     const opened = useRef<string | null>(null);
     const asked = useRef(typeof window !== 'undefined' ? viewFromAddress(window.location.search) : null);
+    // Whole in view before the first cards are painted, or they would show in one place and jump to another.
+    const shown = useRef(false);
+    const hasCards = useGraphStore((state) => state.nodes.size > 0);
+    useLayoutEffect(() => {
+        if (!hasCards || shown.current) return;
+        shown.current = true;
+        fitLevel();
+    }, [hasCards]);
     useEffect(() => {
         if (!live) return undefined;
         const web = inWebCore();
@@ -101,7 +110,7 @@ export function useSurfaceMemory(): void {
             const view = useUiViewStore.getState();
             if (wanted === 'studio') view.openStudio();
             else if (wanted) view.setDockOpen(wanted === 'arrangement');
-            // A patch opens whole in view, once its cards are drawn.
+            // And once more when all of it is drawn: a card can turn out larger, and the timeline be up or down.
             void liveBinding().then(() => requestAnimationFrame(() => requestAnimationFrame(fitLevel)));
         }
         return useUiViewStore.subscribe((state, before) => {

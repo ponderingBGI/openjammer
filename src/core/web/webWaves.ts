@@ -10,6 +10,7 @@
  * and else with `wave <hash> waits`; every client then hears `waved <hash>`.
  */
 
+import { sha256Hex } from '../coreLive';
 import type { BlobAnswer } from './webBlobs';
 import { makeWorker, type WorkerMaker } from './webDecode';
 import type { SongNews } from './webEngine';
@@ -43,7 +44,7 @@ export class SongReader {
     private readonly make: WorkerMaker;
     private worker: Worker | null = null;
     /** The songs to read, first to last; the first is being read. */
-    private jobs: { hash: string; play: boolean }[] = [];
+    private jobs: { hash: string; play: boolean; bytes?: Uint8Array }[] = [];
     /** Whether the first of them is with the worker, or its bytes are on their way. */
     private busy = false;
     /** Counts the songs begun: one whose bytes come after it was put off is not sent. */
@@ -52,6 +53,8 @@ export class SongReader {
     private readonly found = new Map<string, { lines: string } | { why: string }>();
     /** The songs a client waits to hear `waved` of. */
     private readonly asked = new Set<string>();
+    /** Who looks at a song that no project keeps. */
+    private readonly looks = new Map<string, (() => void)[]>();
 
     /**
      * @param bytes a file the project keeps, or null
@@ -93,9 +96,25 @@ export class SongReader {
         return { text: `wave ${hash} waits\nok` };
     }
 
+    /** The same lines for a song that no project keeps, or null where nothing was found. A player that comes to play it has them then. */
+    async look(bytes: Uint8Array): Promise<string | null> {
+        const hash = await sha256Hex(bytes);
+        if (!this.found.has(hash)) {
+            await new Promise<void>((resolve) => {
+                const looks = this.looks.get(hash) ?? [];
+                this.looks.set(hash, [...looks, resolve]);
+                if (!looks.length) this.jobs.push({ hash, play: false, bytes });
+                void this.next();
+            });
+        }
+        const found = this.found.get(hash);
+        return found && 'lines' in found ? found.lines : null;
+    }
+
     close(): void {
         this.end();
         this.jobs = [];
+        for (const looks of this.looks.values()) for (const resolve of looks) resolve();
     }
 
     /** Stop the worker; the next song starts another. */
@@ -111,7 +130,7 @@ export class SongReader {
         if (this.busy || !job) return;
         this.busy = true;
         const turn = ++this.turn;
-        const bytes = await this.bytes(job.hash);
+        const bytes = job.bytes ?? await this.bytes(job.hash);
         // Another came before it meanwhile.
         if (turn !== this.turn) return;
         // Asked for again once they came.
@@ -120,7 +139,7 @@ export class SongReader {
             const first = this.worker ? undefined : this.engine.slice(0);
             this.worker ??= this.start();
             const copy = bytes.slice();
-            this.worker.postMessage({ type: 'wave', engine: first, ...job, bytes: copy } satisfies WaveJob, first ? [copy.buffer, first] : [copy.buffer]);
+            this.worker.postMessage({ type: 'wave', engine: first, hash: job.hash, play: job.play, bytes: copy } satisfies WaveJob, first ? [copy.buffer, first] : [copy.buffer]);
         } catch (error) {
             this.stopped(`this browser could not start the worker that reads songs: ${error instanceof Error ? error.message : String(error)}`);
         }
@@ -157,6 +176,8 @@ export class SongReader {
             if (this.found.size > KEPT) this.found.delete(this.found.keys().next().value!);
         }
         if (this.asked.delete(hash)) this.told(`waved ${hash}`);
+        for (const resolve of this.looks.get(hash) ?? []) resolve();
+        this.looks.delete(hash);
         this.busy = false;
         void this.next();
     }

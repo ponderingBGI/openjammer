@@ -93,6 +93,7 @@ impl Session {
                 Some(oj_timeline::host::followed(&program, &self.song)?)
             }
         };
+        self.stage.unheard();
         self.stage
             .start(program, &self.kinds, settings.rate, crate::Half::Both);
         self.changed = false;

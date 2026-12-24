@@ -20,6 +20,8 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 mod arriving;
 #[path = "camera.rs"]
 mod camera;
+#[path = "pasts.rs"]
+mod pasts;
 #[path = "photo.rs"]
 mod photo;
 #[path = "pieces.rs"]
@@ -326,6 +328,8 @@ pub struct Stage {
     /// What the page's cameras see, for the nodes that take it.
     cameras: camera::Cameras,
     recorders: recorder::Recorders,
+    /// What each `audio.out` node played last.
+    pasts: pasts::Pasts,
     /// Sound its nodes made, for the page to take away and keep.
     pieces: pieces::Pieces,
 }
@@ -466,6 +470,7 @@ impl Stage {
         self.outlets.clear();
         self.inlets.clear();
         self.drop_recorders(|_| false);
+        self.pasts.clear();
         self.pending = None;
         for module in self.modules.held.values_mut() {
             module.next_state = module.layout.end;
@@ -549,6 +554,7 @@ impl Stage {
                 if let Some(state) = self.states.remove(&from) {
                     self.states.insert(to.clone(), state);
                 }
+                self.pasts.rename(&from, &to);
                 if let Some(module) = self.failed.remove(&from) {
                     self.failed.insert(to, module);
                 }
@@ -723,6 +729,7 @@ impl Stage {
             .collect();
         let followed: Vec<_> = tracks.into_iter().map(|(n, t, _)| (n, t)).collect();
         self.timeline.prepare(&followed);
+        self.prepare_pasts(&program);
         self.prepare_recorders(&program);
         let lanes = self.timeline.lanes();
         // What a hand or a lane gives the pictures comes with their numbers.
@@ -975,6 +982,8 @@ impl Stage {
                 self.notes.end();
                 going.beat.pass(frames);
                 self.audio_done = true;
+                let late = going.engine.latency();
+                self.remembered(frames, late);
             }
             self.at = None;
             return true;
@@ -996,6 +1005,7 @@ impl Stage {
         let k = match planned.target {
             Target::Wasm(k) => k,
             Target::Out => {
+                self.remember(step, io);
                 // The frames of all channels lie side by side. A patch with
                 // several outputs hears their sum, and an output with fewer
                 // channels than the patch has fills the rest with its last.

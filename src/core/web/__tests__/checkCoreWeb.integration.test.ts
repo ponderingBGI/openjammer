@@ -10,6 +10,7 @@ import { createHash } from 'node:crypto';
 import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { gunzipSync, gzipSync } from 'node:zlib';
 import { afterEach, describe, expect, it } from 'vitest';
 import { skipWithoutOj } from '../../__tests__/ojBinary';
 
@@ -43,11 +44,16 @@ describe.skipIf(skip)('check:core-web', () => {
 
     it('refuses a kind that reaches the network, though its hash is the one listed', () => {
         const dir = copy();
-        const index = JSON.parse(readFileSync(join(dir, 'index.json'), 'utf8')) as { kinds: Array<{ id: string; manifest: { file: string; sha256: string } }> };
-        const kind = index.kinds.find((k) => k.id === 'audio.saw')!;
-        const manifest = `${readFileSync(join(dir, kind.manifest.file), 'utf8').trimEnd()}\nneeds net\n`;
-        writeFileSync(join(dir, kind.manifest.file), manifest);
-        kind.manifest.sha256 = createHash('sha256').update(manifest).digest('hex');
+        const index = JSON.parse(readFileSync(join(dir, 'index.json'), 'utf8')) as { kinds: { file: string; sha256: string; parts: Array<{ id: string; manifest: number; inside?: number; module?: { bytes: number } }> } };
+        const { kinds } = index;
+        const saw = kinds.parts.findIndex((k) => k.id === 'audio.saw');
+        const end = kinds.parts.slice(0, saw).reduce((sum, k) => sum + k.manifest + (k.inside ?? 0) + (k.module?.bytes ?? 0), 0) + kinds.parts[saw]!.manifest;
+        const bytes = gunzipSync(readFileSync(join(dir, kinds.file)));
+        const more = Buffer.from('\nneeds net\n');
+        const pack = gzipSync(Buffer.concat([bytes.subarray(0, end), more, bytes.subarray(end)]));
+        writeFileSync(join(dir, kinds.file), pack);
+        kinds.parts[saw]!.manifest += more.length;
+        kinds.sha256 = createHash('sha256').update(pack).digest('hex');
         writeFileSync(join(dir, 'index.json'), JSON.stringify(index));
         const ran = check(dir);
         expect(ran.status).toBe(1);

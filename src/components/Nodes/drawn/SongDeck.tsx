@@ -1,34 +1,43 @@
 /**
  * The card of `audio.player`: a song that runs into its one button. The wave
  * comes from the right and is heard where it meets the button's line; under
- * it lies the whole song. A start that waits is a ring that closes on the
- * line it waits for. The wave is dragged as a record is to say where the song
+ * it lies the whole song, or, where the head says its name, beside the tempo. A start that waits is a ring that closes on the
+ * line it waits for. Pulled to the right while the beat goes, the button
+ * brings the song in over as many bars (`BringCurve.tsx`). The wave is dragged as a record is to say where the song
  * begins, and a bar line is pulled onto the beat it missed
  * (`core/songGrid.ts`).
  */
 
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent, type KeyboardEvent, type PointerEvent } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent, type KeyboardEvent, type MouseEvent, type PointerEvent } from 'react';
 import { Hint, NodeFold, useNodeRest } from '@openjammer/oj-ui';
+import { nodeName } from '../../../engine/registry';
 import type { GraphNode, NodeData } from '../../../engine/types';
+import { songCalled } from '../../../core/coreLibrary';
 import { parseBlobRef } from '../../../core/coreLive';
 import { useCoreLive } from '../../../core/coreLiveStore';
 import { useCoreRuntime } from '../../../core/coreRuntime';
+import { whenKept } from '../../../core/keptDrag';
 import { SOUND_ACCEPT, soundLetGo, type SampleLoad } from '../../../core/coreSamples';
 import { useSong } from '../../../core/coreSongs';
 import { transportRolling, useCoreTransport } from '../../../core/coreTransport';
+import { isKept, LENGTHS, lengthAt, rowOf } from '../../../core/decks';
+import { bringIn, pressSong } from '../../../core/decksRun';
 import { BLOB_DRAG_TYPE, CORE_DRIVEN_KEY } from '../../../core/nodeKeys';
-import { beginsSet, pressPlayer, takeTempo } from '../../../core/playerPress';
+import { beginsSet, takeTempo } from '../../../core/playerPress';
 import { loadSong, setSong } from '../../../core/playerSongs';
-import { BAR, barNear, beatAt, closed, COLUMNS, hitNear, lineBeats, PIXELS, Playhead, pulled, songName, tempoText, timeOf, type Grid } from '../../../core/songGrid';
+import { BAR, barNear, beatAt, COLUMNS, hitNear, lineBeats, PIXELS, Playhead, pulled, songName, tempoText, timeOf, type Grid } from '../../../core/songGrid';
 import { useCoreValue } from '../../../core/useCoreValue';
 import { useOnScreen } from '../../../core/useCorePicture';
 import { HINTS } from '../../../hints';
 import { everyFrame } from '../../../motion/spring';
 import { useGraphStore } from '../../../store/graphStore';
+import { useLibraryStore } from '../../../store/libraryStore';
 import { EmptyCue } from '../EmptyCue';
 import { atOnce, useGestureBracket } from '../nodeControls';
 import { useDialled } from '../useDialled';
-import { loudest, paintWave, SHARP, SongTiles, type Palette } from './songTiles';
+import { BringCurve } from './BringCurve';
+import { useClosing, useColours } from './songHooks';
+import { loudest, paintWave, SHARP, SongTiles } from './songTiles';
 import './SongDeck.css';
 
 /** The card's drawing: how wide it is, where the line of the button is, and how high the wave and the whole song are. */
@@ -40,21 +49,18 @@ const AHEAD = WIDTH - LINE;
 /** How near a hand takes a bar line, and how near a hit takes the line, in pixels. */
 const REACH = 7;
 const HIT = 6;
+/** So far the button goes before it is pulled and not pressed. */
+const SHAKE = 6;
 /** So long after a hand moved the song the engine's own words of where it is are old, in milliseconds. */
 const OLD = 300;
 const LOOPS = [1, 2, 4, 8, 16];
+/** `start` for the next bar. */
+const BAR_LINE = 2;
 /** What the tempo that was found may be off by. */
 const SCALE = [['½', 0.5, HINTS.songHalf], ['×2', 2, HINTS.songDouble]] as const;
 /** The ring round the button. */
 const RING = 31;
 const ROUND = 2 * Math.PI * RING;
-
-interface Colours {
-    wave: Palette;
-    ink: string;
-    ground: string;
-    sound: string;
-}
 
 /** What the drawing reads each frame, kept beside React. */
 interface Drawn {
@@ -71,29 +77,6 @@ interface Drawn {
     onHit: boolean;
 }
 
-/** The colours of the card as they are painted now. */
-function coloursOf(element: Element): Colours {
-    const style = getComputedStyle(element);
-    const of = (name: string) => style.getPropertyValue(name).trim();
-    return { wave: [of('--song-low'), of('--song-mid'), of('--song-high')], ink: of('--text-primary'), ground: of('--bg-tertiary'), sound: of('--audio-connection') };
-}
-
-/** Counts the changes of the page's colours. */
-function useColours(element: { current: Element | null }): Colours | null {
-    const [colours, setColours] = useState<Colours | null>(null);
-    useEffect(() => {
-        const read = () => setColours((was) => {
-            const now = element.current && coloursOf(element.current);
-            return now && was && JSON.stringify(now) === JSON.stringify(was) ? was : now;
-        });
-        read();
-        const watch = new MutationObserver(read);
-        watch.observe(document.documentElement, { attributes: true, attributeFilter: ['style', 'class', 'data-theme'] });
-        return () => watch.disconnect();
-    }, [element]);
-    return colours;
-}
-
 export function SongDeck({ node }: { node: GraphNode }) {
     const hub = useCoreRuntime((state) => state.hub);
     const binding = useCoreRuntime((state) => state.binding);
@@ -105,6 +88,10 @@ export function SongDeck({ node }: { node: GraphNode }) {
     const number = (port: string, none: number) => (typeof data[port] === 'number' ? data[port] : none);
 
     const ref = parseBlobRef(String(data.song ?? ''));
+    // As the shelf calls it.
+    const called = useLibraryStore((state) => (ref ? songCalled(state.items, ref) : ''));
+    // The head says it already: then the whole song has the line, and the card is lower.
+    const alike = nodeName(node) === called;
     const missing = useCoreLive((state) => Boolean(ref && state.missing.has(ref.hash)));
     const read = useSong(session, ref?.hash, !missing);
     const song = read && !('why' in read) ? read : null;
@@ -115,15 +102,25 @@ export function SongDeck({ node }: { node: GraphNode }) {
     const colours = useColours(root);
     const { open } = useNodeRest();
 
-    const playing = Number(useCoreValue(`${node.id}.playing`) ?? 0) >= 0.5;
-    const waits = Number(useCoreValue(`${node.id}.waiting`) ?? 0) >= 0.5;
+    // On a row of a Decks it is heard when that row is, and both cards say the same.
+    const cables = useGraphStore((state) => state.connections);
+    const place = useMemo(() => (session && cables ? rowOf(session.patch, node.id) : null), [session, cables, node.id]);
+    const rowIs = (port: string) => useCoreValue(place && `${place.decks}.${port}`) === String(place?.row); // eslint-disable-line react-hooks/rules-of-hooks -- always the same three
+    const [front, coming, next] = [rowIs('front'), rowIs('coming'), rowIs('waiting')];
+    const heard = !place || front || coming;
+    const goes = Number(useCoreValue(`${node.id}.playing`) ?? 0) >= 0.5;
+    const waiting = Number(useCoreValue(`${node.id}.waiting`) ?? 0) >= 0.5;
+    const playing = goes && heard;
+    const waits = next || (waiting && heard);
     const said = Number(useCoreValue(`${node.id}.rate`) ?? 0);
     const bpm = useDialled(node.id, 'bpm', driven.bpm, number('bpm', 0)).value || song?.bpm || 0;
-    const set = useDialled(node.id, 'first', driven.first, number('first', -1)).value;
-    const first = set >= 0 ? set : (song?.first ?? 0);
+    const given = useDialled(node.id, 'first', driven.first, number('first', -1)).value;
+    const first = given >= 0 ? given : (song?.first ?? 0);
     const cue = useDialled(node.id, 'cue', driven.cue, number('cue', -1)).value;
     const loop = useDialled(node.id, 'loop', driven.loop, number('loop', 0));
-    const start = useDialled(node.id, 'start', driven.start, number('start', 2)).value;
+    const set = useDialled(node.id, 'start', driven.start, number('start', 2)).value;
+    // What runs already, and a loop in place of what it was kept from, are cut in on the bar.
+    const start = place && (goes || (session && isKept(session.patch, node.id))) ? BAR_LINE : set;
     const follow = useDialled(node.id, 'follow', driven.follow, number('follow', 1)).value >= 0.5;
     const speed = useDialled(node.id, 'speed', driven.speed, number('speed', 1)).value;
     const begins = cue >= 0 ? cue : bpm > 0 ? first : 0;
@@ -133,7 +130,6 @@ export function SongDeck({ node }: { node: GraphNode }) {
     const perBar = useCoreTransport((state) => state.status?.meter[0] ?? 4);
 
     const head = useRef(new Playhead());
-    const beats = useRef(new Playhead());
     const drawn = useRef<Drawn>({ grid: { bpm: 0, first: 0 }, seconds: 0, pace: 0, playing: false, loop: 0, from: null, near: null, onHit: false });
     const from = useRef(begins);
     useEffect(() => { from.current = begins; });
@@ -204,10 +200,10 @@ export function SongDeck({ node }: { node: GraphNode }) {
             to.globalAlpha = 1;
         }
         const along = seconds > 0 ? Math.min(1, Math.max(0, at / seconds)) : 0;
-        placeRef.current?.style.setProperty('transform', `translateX(${(along * WIDTH).toFixed(2)}px)`);
+        placeRef.current?.style.setProperty('transform', `translateX(${(along * 100).toFixed(3)}%)`);
         if (loopRef.current) {
             loopRef.current.hidden = !round;
-            if (round) loopRef.current.style.cssText = `left:${((round[0] / seconds) * WIDTH).toFixed(1)}px;width:${Math.max(2, ((round[1] - round[0]) / seconds) * WIDTH).toFixed(1)}px`;
+            if (round) loopRef.current.style.cssText = `left:${((round[0] / seconds) * 100).toFixed(2)}%;width:max(2px, ${(((round[1] - round[0]) / seconds) * 100).toFixed(2)}%)`;
         }
     }, [colours, tiles]);
 
@@ -241,19 +237,19 @@ export function SongDeck({ node }: { node: GraphNode }) {
     useEffect(() => {
         const state = drawn.current;
         if (loop.value !== state.loop && state.loop === 0) state.from = null;
-        if (playing && !state.playing) state.from = null;
-        Object.assign(state, { grid: { bpm, first }, seconds: song?.seconds ?? 0, pace: bpm > 0 && now > 0 ? now / bpm : speed, playing, loop: loop.value });
+        if (goes && !state.playing) state.from = null;
+        Object.assign(state, { grid: { bpm, first }, seconds: song?.seconds ?? 0, pace: bpm > 0 && now > 0 ? now / bpm : speed, playing: goes, loop: loop.value });
         if (seen) go();
-    }, [bpm, first, song, now, speed, playing, loop.value, seen, go]);
+    }, [bpm, first, song, now, speed, goes, loop.value, seen, go]);
 
     // Where it stands: where it begins from.
     useEffect(() => {
-        if (playing || drag.current || pull.current) return;
+        if (goes || drag.current || pull.current) return;
         if (Math.abs(head.current.at - begins) > 0.002) head.current.ease(begins);
         if (seen) go();
-    }, [begins, playing, song, seen, go]);
+    }, [begins, goes, song, seen, go]);
     useEffect(() => {
-        if (!hub || !seen || !playing) return undefined;
+        if (!hub || !seen || !goes) return undefined;
         const port = `${node.id}.position`;
         let last = NaN;
         return hub.subscribe(port, (value) => {
@@ -265,7 +261,7 @@ export function SongDeck({ node }: { node: GraphNode }) {
             last = at;
             head.current.hear(at);
         });
-    }, [hub, node.id, playing, seen]);
+    }, [hub, node.id, goes, seen]);
 
     // The whole song, once for each song and its colours.
     useEffect(() => {
@@ -273,26 +269,10 @@ export function SongDeck({ node }: { node: GraphNode }) {
         if (!to) return;
         to.clearRect(0, 0, WIDTH * SHARP, WHOLE * SHARP);
         if (song && colours) paintWave(to, song.bands, 0, WIDTH * SHARP, song.bands.length / 3 / (WIDTH * SHARP), WHOLE * SHARP, loudest(song.bands), colours.wave);
-    }, [song, colours]);
+    }, [song, colours, alike]);
 
     // The ring closes with the transport.
-    const line = lineBeats(start, perBar);
-    useEffect(() => {
-        if (!hub || !seen || !waits || !transport || !(line > 0)) return undefined;
-        const [position, tempo] = [`${transport}.position`, `${transport}.bpm`];
-        beats.current.put(Number(hub.get(position)) || 0);
-        const offs = [
-            hub.subscribe(position, (value) => beats.current.hear(Number(value) || 0)),
-            hub.subscribe(tempo, () => {}),
-            everyFrame((seconds) => {
-                const rolls = transportRolling(useCoreTransport.getState());
-                const at = beats.current.go(seconds, rolls ? (Number(hub.get(tempo)) || 0) / 60 : 0, null);
-                ringRef.current?.style.setProperty('stroke-dashoffset', (ROUND * (1 - closed(at, line))).toFixed(2));
-                return false;
-            }),
-        ];
-        return () => offs.forEach((off) => off());
-    }, [hub, seen, waits, transport, line]);
+    useClosing(seen && waits, lineBeats(start, perBar), useCallback((share: number) => ringRef.current?.style.setProperty('stroke-dashoffset', (ROUND * (1 - share)).toFixed(2)), []));
 
     const [refused, setRefused] = useState('');
     const press = useCallback(async () => {
@@ -302,14 +282,65 @@ export function SongDeck({ node }: { node: GraphNode }) {
         const on = playing || waits;
         // Its tempo is not known yet: it begins the set as soon as it is.
         if (!on && !read && beginsSet(follow)) return setAsked(true);
-        const answer = await pressPlayer(binding, node.id, { bpm, on, follow });
+        const answer = await pressSong(binding, node.id, { bpm, on, follow });
         if (!answer.ok && !answer.gone) setRefused(answer.reasons.join('; '));
     }, [binding, ref, asked, playing, waits, read, follow, node.id, bpm]);
     useEffect(() => {
         if (!asked || !read || !binding) return;
         setAsked(false); // eslint-disable-line react-hooks/set-state-in-effect -- the wait is over
-        if (song) void pressPlayer(binding, node.id, { bpm, on: false, follow });
+        if (song) void pressSong(binding, node.id, { bpm, on: false, follow });
     }, [asked, read, song, binding, node.id, bpm, follow]);
+
+    // ── The button, pulled ──────────────────────────────────────────────────
+    const rolls = useCoreTransport(transportRolling);
+    const canBring = Boolean(song) && bpm > 0 && rolls && follow && !playing && !waits;
+    /** The bars that are chosen, 0 at the button; null while nothing is pulled. */
+    const [bars, setBars] = useState<number | null>(null);
+    const taken = useRef<number | null>(null);
+    const bring = async (over: number) => {
+        setBars(null);
+        if (!binding || !over) return;
+        setRefused('');
+        const answer = await bringIn(binding, node.id, over);
+        if (!answer.ok && !answer.gone) setRefused(answer.reasons.join('; '));
+    };
+    const xOn = (event: PointerEvent<HTMLElement>) => {
+        const wave = event.currentTarget.parentElement!.getBoundingClientRect();
+        return ((event.clientX - wave.left) / Math.max(1, wave.width)) * WIDTH;
+    };
+    const held = {
+        onPointerDown: (event: PointerEvent<HTMLButtonElement>) => {
+            if (event.button !== 0) return;
+            taken.current = xOn(event);
+            event.currentTarget.setPointerCapture(event.pointerId);
+        },
+        onPointerMove: (event: PointerEvent<HTMLButtonElement>) => {
+            if (taken.current === null) return;
+            const x = xOn(event);
+            if (bars !== null || x - taken.current > SHAKE) setBars(lengthAt((x - LINE) / AHEAD));
+        },
+        onPointerUp: () => {
+            if (taken.current === null) return;
+            taken.current = null;
+            if (bars === null) void press();
+            else void bring(bars);
+        },
+        onPointerCancel: () => { taken.current = null; setBars(null); },
+        onClick: (event: MouseEvent<HTMLButtonElement>) => {
+            if (event.detail) return event.currentTarget.blur();
+            if (bars) void bring(bars);
+            else void press();
+        },
+        onBlur: () => setBars(null),
+        onKeyDown: (event: KeyboardEvent<HTMLButtonElement>) => {
+            const by = event.key === 'ArrowRight' ? 1 : event.key === 'ArrowLeft' ? -1 : 0;
+            if (event.key === 'Escape' && bars !== null) setBars(null);
+            else if (by) setBars([0, ...LENGTHS][Math.min(LENGTHS.length, Math.max(0, [0, ...LENGTHS].indexOf(bars ?? 0) + by))]! || null);
+            else return;
+            event.preventDefault();
+            event.stopPropagation();
+        },
+    };
 
     // ── Files ───────────────────────────────────────────────────────────────
     const take = (file: File | undefined) => {
@@ -323,8 +354,8 @@ export function SongDeck({ node }: { node: GraphNode }) {
         if (!sound) return;
         event.preventDefault();
         event.stopPropagation();
-        if ('file' in sound) return take(sound.file);
-        if (binding) void setSong(binding, node.id, sound.constant).then((ok) => ok && setLoad(null));
+        if ('file' in sound) return void sound.file().then(take, () => undefined);
+        if (binding) whenKept(sound.constant, (constant) => void setSong(binding, node.id, constant).then((ok) => ok && setLoad(null)));
     };
     const choose = () => fileRef.current?.click();
 
@@ -344,7 +375,7 @@ export function SongDeck({ node }: { node: GraphNode }) {
         const bar = lineAt(x);
         turned.current = false;
         if (bar !== null) pull.current = { bar, x, at: timeOf(grid, bar * BAR), grid };
-        else if (!playing && !waits && !driven.cue) drag.current = { x, at: head.current.at };
+        else if (!goes && !waits && !driven.cue) drag.current = { x, at: head.current.at };
         else return;
         event.currentTarget.setPointerCapture(event.pointerId);
         show(bar);
@@ -385,7 +416,7 @@ export function SongDeck({ node }: { node: GraphNode }) {
         show(null);
         setHand(null);
         // The song stood still under the hand: it goes to where it begins now.
-        if (line && !playing) {
+        if (line && !goes) {
             head.current.ease(from.current);
             go();
         }
@@ -396,7 +427,7 @@ export function SongDeck({ node }: { node: GraphNode }) {
         if (!song) return;
         const at = Math.min(song.seconds, Math.max(0, seconds));
         moved.current = performance.now();
-        if (playing) {
+        if (goes) {
             head.current.put(at);
             drawn.current.from = null;
             void session?.fire(`${node.id}.seek`, Number(at.toFixed(3)));
@@ -410,22 +441,47 @@ export function SongDeck({ node }: { node: GraphNode }) {
         if (event.button !== 0 || !song) return;
         event.currentTarget.setPointerCapture(event.pointerId);
         begin();
-        goTo((xIn(event) / WIDTH) * song.seconds);
+        goTo((xIn(event) / event.currentTarget.offsetWidth) * song.seconds);
     };
     const seekMove = (event: PointerEvent<HTMLElement>) => {
         if (!event.currentTarget.hasPointerCapture(event.pointerId) || !song) return;
         // Heard at most ten times a second: each is a jump.
-        if (playing && performance.now() - moved.current < 100) return;
-        goTo((xIn(event) / WIDTH) * song.seconds);
+        if (goes && performance.now() - moved.current < 100) return;
+        goTo((xIn(event) / event.currentTarget.offsetWidth) * song.seconds);
     };
 
     const problem = load?.stage === 'refused' ? load.reason : read && 'why' in read ? read.why : refused;
     const on = playing || waits || asked;
-    const says = playing ? HINTS.songStop : on ? HINTS.songWaits : HINTS.songPlay;
+    const says = playing ? HINTS.songStop : on ? HINTS.songWaits : canBring ? HINTS.songBring : HINTS.songPlay;
     const own = bpm > 0 && Math.abs(now - bpm) >= 0.05;
     const empty = !ref || missing;
     const keepKeys = (event: KeyboardEvent) => { if (event.key === ' ' || event.key === 'Enter') event.stopPropagation(); };
     const canvases = { width: AHEAD * SHARP, height: HIGH * SHARP };
+
+    const whole = <div
+        className="song-deck__whole"
+        role="slider"
+        tabIndex={0}
+        aria-label={`${node.id}: ${HINTS.songPlace.hint}`}
+        aria-valuemin={0}
+        aria-valuemax={Math.round(song?.seconds ?? 0)}
+        aria-valuenow={Math.round(begins)}
+        onPointerDown={seekDown}
+        onPointerMove={seekMove}
+        onPointerUp={() => { moved.current = performance.now() - OLD / 2; end(); }}
+        onPointerCancel={end}
+        onKeyDown={(event) => {
+            const by = event.key === 'ArrowRight' ? 1 : event.key === 'ArrowLeft' ? -1 : 0;
+            if (!by) return;
+            event.preventDefault();
+            event.stopPropagation();
+            goTo(head.current.at + by * (bpm > 0 ? (60 * BAR) / bpm : 2));
+        }}
+    >
+        <canvas ref={wholeRef} width={WIDTH * SHARP} height={WHOLE * SHARP} aria-hidden="true" />
+        <span ref={loopRef} className="song-deck__round" hidden />
+        <span ref={placeRef} className="song-deck__place" />
+    </div>;
 
     return <div
         ref={root}
@@ -446,7 +502,7 @@ export function SongDeck({ node }: { node: GraphNode }) {
         onDrop={drop}
     >
         {!empty && <div className="song-deck__top">
-            <span className="song-deck__name" title={songName(ref.name)}>{songName(ref.name)}</span>
+            {alike ? whole : <span className="song-deck__name" title={called}>{called}</span>}
             {open && bpm > 0 && !fixed && <span className="song-deck__scale">
                 {SCALE.map(([label, by, hint]) => <Hint key={label} {...hint}><button type="button" aria-label={`${node.id}: ${hint.hint}`} onClick={() => updateNodeData<NodeData>(node.id, { bpm: Number((bpm * by).toFixed(3)) })}>{label}</button></Hint>)}
             </span>}
@@ -462,9 +518,10 @@ export function SongDeck({ node }: { node: GraphNode }) {
                     <div className={`song-deck__ahead${hand ? ` is-${hand}` : ''}${song && !playing && !waits ? ' is-loose' : ''}`} onClick={(event) => { if (turned.current) event.stopPropagation(); }} onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up} onPointerLeave={() => { if (!pull.current && !drag.current) { show(null); setHand(null); } }}>
                         <canvas ref={waveRef} {...canvases} aria-hidden="true" />
                     </div>
+                    {bars !== null && song && colours && <BringCurve song={song} bpm={bpm} begins={begins} bars={bars} width={AHEAD} height={HIGH} colours={colours} />}
                     <span className="song-deck__line" />
                     <Hint {...says}>
-                        <button type="button" className={`song-deck__press${playing ? ' is-playing' : on ? ' is-waiting' : ''}`} aria-label={`${node.id}: ${says.hint}`} aria-pressed={on} disabled={Boolean(read && 'why' in read)} data-player-press="" {...atOnce(() => void press())}>
+                        <button type="button" className={`song-deck__press${playing ? ' is-playing' : on ? ' is-waiting' : ''}`} aria-label={`${node.id}: ${says.hint}`} aria-pressed={on} disabled={Boolean(read && 'why' in read)} data-player-press="" {...(canBring ? held : atOnce(() => void press()))}>
                             <svg viewBox="0 0 68 68" width="68" height="68" aria-hidden="true" focusable="false">
                                 <circle className="song-deck__disc" cx="34" cy="34" r="27" />
                                 {on && !playing && <><circle className="song-deck__track" cx="34" cy="34" r={RING} /><circle ref={ringRef} className="song-deck__ring" cx="34" cy="34" r={RING} strokeDasharray={ROUND} strokeDashoffset={ROUND} transform="rotate(-90 34 34)" /></>}
@@ -474,30 +531,7 @@ export function SongDeck({ node }: { node: GraphNode }) {
                     </Hint>
                 </>}
         </div>
-        {!empty && <div
-            className="song-deck__whole"
-            role="slider"
-            tabIndex={0}
-            aria-label={`${node.id}: ${HINTS.songPlace.hint}`}
-            aria-valuemin={0}
-            aria-valuemax={Math.round(song?.seconds ?? 0)}
-            aria-valuenow={Math.round(begins)}
-            onPointerDown={seekDown}
-            onPointerMove={seekMove}
-            onPointerUp={() => { moved.current = performance.now() - OLD / 2; end(); }}
-            onPointerCancel={end}
-            onKeyDown={(event) => {
-                const by = event.key === 'ArrowRight' ? 1 : event.key === 'ArrowLeft' ? -1 : 0;
-                if (!by) return;
-                event.preventDefault();
-                event.stopPropagation();
-                goTo(head.current.at + by * (bpm > 0 ? (60 * BAR) / bpm : 2));
-            }}
-        >
-            <canvas ref={wholeRef} width={WIDTH * SHARP} height={WHOLE * SHARP} aria-hidden="true" />
-            <span ref={loopRef} className="song-deck__round" hidden />
-            <span ref={placeRef} className="song-deck__place" />
-        </div>}
+        {!empty && !alike && whole}
         {!empty && bpm > 0 && <NodeFold><div className="song-deck__loops" role="group" aria-label={`${node.id} loop`}>
             {LOOPS.map((beats) => <Hint key={beats} hint={`${HINTS.songLoop.hint}, ${beats} ${beats === 1 ? 'beat' : 'beats'}`} explain={HINTS.songLoop.explain}><button
                 type="button"

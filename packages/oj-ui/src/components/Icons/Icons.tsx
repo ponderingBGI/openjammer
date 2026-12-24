@@ -362,6 +362,24 @@ export function IconGroup(props: IconProps) {
     );
 }
 
+/** A folder. */
+export function IconFolder(props: IconProps) {
+    return (
+        <Icon {...props}>
+            <path d="M3 18V7a2 2 0 0 1 2-2h4.2a2 2 0 0 1 1.5.7L12 7.2h7a2 2 0 0 1 2 2V18a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
+        </Icon>
+    );
+}
+
+/** Keep: a mark in a book. */
+export function IconKeep(props: IconProps) {
+    return (
+        <Icon {...props}>
+            <path d="M6.5 4h11a1 1 0 0 1 1 1v15.5L12 16l-6.5 4.5V5a1 1 0 0 1 1-1z" />
+        </Icon>
+    );
+}
+
 /** Ungroup: two things, and the frame that held them gone. */
 export function IconUngroup(props: IconProps) {
     return (

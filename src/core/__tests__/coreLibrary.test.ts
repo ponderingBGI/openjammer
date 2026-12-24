@@ -83,18 +83,17 @@ describe('the core library in the library store', () => {
         expect(useLibraryStore.getState().items[itemIdOf(B)]).toMatchObject({ fileName: 'snare.wav', tags: ['snares'] });
     });
 
-    it('filters by search and tag, leaves out what was taken off the shelf unless it is played, and puts what is missing first', () => {
+    it('filters by a search, leaves out what was taken off the shelf unless it is played, and puts what is missing first', () => {
         syncCoreLibrary(list);
         callSound(itemIdOf(A), 'kick #drums');
         useLibraryStore.getState().trashItem(itemIdOf(A));
         useLibraryStore.getState().trashItem(itemIdOf(C));
         const items = useLibraryStore.getState().items;
-        const names = (query: string, tag: string | null) => libraryRows(list, items, query, tag).map((row) => row.blob.hash);
-        expect(names('', null)).toEqual([B, A]);
-        expect(names('', 'drums')).toEqual([A]);
-        expect(names('DRUM', null)).toEqual([A]);
-        expect(names('kick drums', null)).toEqual([A]);
-        expect(names('hat', null)).toEqual([]);
+        const names = (query: string) => libraryRows(list, items, query).map((row) => row.blob.hash);
+        expect(names('')).toEqual([B, A]);
+        expect(names('DRUM')).toEqual([A]);
+        expect(names('kick drums')).toEqual([A]);
+        expect(names('hat')).toEqual([]);
     });
 
     it('sets an input to a row as the blob constant, named for the kinds', () => {

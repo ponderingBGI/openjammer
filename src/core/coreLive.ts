@@ -304,8 +304,12 @@ export function formatRate(rate: number): string {
     return `${Number(khz.toFixed(2))} kHz`;
 }
 
+/** What the engine calls its output while there was no card yet (`NOWHERE` in `core/oj/src/sound.rs`). */
+export const NO_CARD = 'No sound card';
+
 /** One sentence of what the card is doing, for a tooltip or a screen reader. */
 export function describeAudio(audio: CoreAudio): string {
+    if (audio.device === NO_CARD) return `${NO_CARD}: everything runs, and it is heard as soon as one is plugged in.`;
     const parts = [
         `Plays on ${audio.device === 'null' ? 'no sound card (the null device)' : audio.device}`,
         `${formatRate(audio.rate)}, ${audio.channels === 1 ? 'mono' : `${audio.channels} channels`}`,

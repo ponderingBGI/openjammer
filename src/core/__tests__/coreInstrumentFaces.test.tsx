@@ -14,7 +14,7 @@ import { getHintState } from '@openjammer/oj-ui';
  * - the Microphone's meter reads `peak` and its device moves the engine's input.
  */
 
-import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
 import { CoreFace } from '../../components/Nodes/CoreFace';
 import { CoreLivePanel } from '../../components/Nodes/CoreLiveFaces';
@@ -139,8 +139,7 @@ describe('the Sampler card on an audio.sampler', () => {
         data.types = [BLOB_DRAG_TYPE];
         data.getData = (type: string) => (type === BLOB_DRAG_TYPE ? `blob:${B}:kick.wav` : '');
         fireEvent.drop(slot, { dataTransfer: data });
-        await settle();
-        expect(set(engine, 'smp.zone1')).toBe(`blob:${B}:kick.wav`);
+        await waitFor(() => expect(set(engine, 'smp.zone1')).toBe(`blob:${B}:kick.wav`));
         rerender(<CoreLivePanel kind="audio.sampler" node={node('smp')} />);
         fireEvent.click(screen.getByRole('button', { name: 'Remove kick.wav' }));
         await settle();
@@ -162,8 +161,7 @@ describe('the Sampler card on an audio.sampler', () => {
         const menu = screen.getByRole('menu', { name: 'Samples in the library' });
         expect(within(menu).getAllByRole('menuitem').map((item) => item.textContent)).toEqual(['kick.wav']);
         fireEvent.click(within(menu).getByRole('menuitem', { name: 'kick.wav' }));
-        await settle();
-        expect(set(engine, 'smp.zone1')).toBe(`blob:${B}:kick.wav`);
+        await waitFor(() => expect(set(engine, 'smp.zone1')).toBe(`blob:${B}:kick.wav`));
     });
 
     it('lists more zones, maps each key to the nearest root, and offers the next free zone', async () => {

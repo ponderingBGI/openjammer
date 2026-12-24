@@ -54,7 +54,7 @@ pub use scan::{
     set_scan_helper_path, write_crash_marker, Blacklist, ProbeHelperResponse, QuarantineEntry,
     ScanCache,
 };
-pub use song::SongAt;
+pub use song::{Song, SongAt};
 
 /// Run what a hosting backend's own message loop has waiting, on the thread
 /// that runs it, and return at once: window events of an editor, timers,

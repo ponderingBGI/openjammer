@@ -2,6 +2,8 @@ import { announce } from '../../a11y/announce';
 import { InstrumentLoader } from '../../audio/instrumentCatalog';
 import { chosenInSong } from '../../song/chosen';
 import { chosenClips, stepBehind } from '../../song/editingActions';
+import { emptySong } from '../../song/emptySong';
+import { shownNotes } from '../../song/playInk';
 import { chopNotes, copyNotes, drawNotes, eraseNotes, joinNotes, loosenNotes, noteDragFloor, placeNotes, quantizeNotes, splitNotes, struckTogether, swingNotes, transposeNotes } from '../../song/ops';
 import { SHUFFLE, swingIn } from '../../song/feel';
 import { heardOf, roundsOf, tickInSource } from '../../song/rounds';
@@ -267,6 +269,13 @@ export function tunesInHand(): ArrangementClip[] {
     if (!chosenInSong() && clips.some(({ source }) => source?.kind !== 'midi')) return [];
     return clips.flatMap(({ track, clip, source }) => (source?.kind === 'midi' && !playsDrums(arrangement!, track, source.notes) ? [clip] : []));
 }
+
+/** The same of what was just played and is not a clip yet. */
+export const tunesJustPlayed = (): boolean => {
+    const { arrangement } = useArrangementStore.getState();
+    const song = arrangement ?? emptySong();
+    return shownNotes().some(({ name, notes }) => !playsDrums(song, { ref: '', name, clips: [] }, notes));
+};
 
 export const transposeTunes = (semitones: number): void => editClips(tunesInHand(), (arrangement, noteIds) => transposeNotes(arrangement, noteIds, semitones));
 

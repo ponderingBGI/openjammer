@@ -70,6 +70,12 @@ export function gainAt(place: number, height: number, fine = false): number {
     return dbToGain(gainToDb(dbToGain(GAIN_CEILING_DB) * Math.max(0, Math.min(1, place)) ** 3));
 }
 
+/** The gain of another clip that goes along, `gain` so far, when the hand has pulled one from `from` to `to`: they keep their distance. */
+export function movedInDb(gain: number | undefined, from: number, to: number): number {
+    const by = gainToDb(to) - gainToDb(from);
+    return to === 0 ? 0 : dbToGain(gainToDb(gain) + (Number.isFinite(by) ? by : gainToDb(to)));
+}
+
 /** A gain in words: `0.0 dB`, `-6.0 dB`, `+3.5 dB`, or `-inf dB`. */
 export function gainLabel(gain: number | undefined): string {
     const db = gainToDb(gain);

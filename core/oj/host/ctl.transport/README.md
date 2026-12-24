@@ -51,6 +51,8 @@ The first tempo is at beat 0. A tempo may end in `frame=<n>` to pin the frame it
 | `position` | where the playhead is, in beats, on the first frame of the block, after a `seek`, `stop` or request that acts on that frame, and after the wrap of a loop whose `loop_to` the playhead is on there: a play at `loop_to` says `loop_from`, where that frame plays. A number of the engine has 24 bits, so past about 16,000 beats it is exact to a thousandth of a beat only; the triggers and `phase` are exact |
 | `bpm` | the tempo at the playhead, on the first frame of the block |
 | `bar_number`, `beat_number` | where the playhead is in the meter, on the first frame of the block |
+| `bar_start` | where the bar it is in starts, in beats |
+| `per_bar`, `unit` | the meter of that bar: 3 and 4 for 3/4, also where a `map` changes it |
 | `phase` | a stream: how far through the beat of the meter each frame is, from 0 to below 1 |
 
 Like every value, these hold for a whole block: each block says the state on its first frame. What changes between those frames shows only as it stands on the next block's first frame, so a change undone within one block (a `pause` and then a `play`) may not show at all. The triggers and `phase` say what falls on each frame.

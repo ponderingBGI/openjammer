@@ -6,6 +6,7 @@ import { execFileSync } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
 import { createHash } from 'node:crypto'
 import { fileURLToPath } from 'node:url'
+import { ASK_EARLY } from './src/core/web/startFiles.ts'
 
 // Browserslist staleness: we pin `caniuse-lite` as a direct dependency and refresh
 // it with `bunx update-browserslist-db@latest` (NEVER `npx` — bun-only rule), so the
@@ -171,6 +172,34 @@ function pinCoreWeb(): Plugin {
   }
 }
 
+/**
+ * What every start of the page needs is asked for at once, from its head: the
+ * part of the app that `main.tsx` imports as it runs (`coreMode`, with what that
+ * imports) and the engine's large files (`src/core/web/startFiles.ts`). Else each
+ * is asked for only once the one before it has come and run.
+ */
+function askEarly(): Plugin {
+  return {
+    name: 'openjammer-ask-early',
+    transformIndexHtml: {
+      order: 'post',
+      handler(html, { bundle }) {
+        if (!bundle) return []
+        const chunks = new Map(Object.values(bundle).flatMap((file) => (file.type === 'chunk' ? [[file.fileName, file] as const] : [])))
+        const wanted = new Set<string>()
+        const want = (name: string) => {
+          if (wanted.has(name)) return
+          wanted.add(name)
+          chunks.get(name)?.imports.forEach(want)
+        }
+        for (const [name, chunk] of chunks) if (chunk.name === 'coreMode' && chunk.isDynamicEntry) want(name)
+        const parts = [...wanted].filter((name) => !html.includes(`/${name}"`)).map((name) => ({ tag: 'link', attrs: { rel: 'modulepreload', crossorigin: true, href: `/${name}` } }))
+        return [...parts, ...(CORE_WEB_STAGED ? [{ tag: 'script', children: ASK_EARLY, injectTo: 'head-prepend' as const }] : [])]
+      },
+    },
+  }
+}
+
 export default defineConfig({
   define: {
     __APP_VERSION__: JSON.stringify(pkgVersion),
@@ -178,6 +207,7 @@ export default defineConfig({
   },
   plugins: [
     pinCoreWeb(),
+    askEarly(),
     serveE2ELoopbackStun(),
     simulateE2EOriginOutage(),
     serveDownloadPage(),
@@ -221,7 +251,7 @@ export default defineConfig({
       workbox: {
         inlineWorkboxRuntime: true,
         // `core-web/` is the engine for a page (`oj_web.wasm`, matched by the
-        // first pattern with the kinds' `.wasm`) with its kinds, examples and
+        // first pattern) with its kinds, examples and
         // their bytes: precached with the page that was built with it, so the
         // page runs offline and an installed worker serves one build's page
         // and engine together (the page also checks the index's hash).
@@ -229,7 +259,7 @@ export default defineConfig({
         // purpose: 50 MB for someone who may never play one. The page keeps
         // each in a cache of its own once it is used (`shippedSounds.ts`).
         // Only when it is staged: a pattern that matches nothing is a build warning.
-        globPatterns: ['**/*.{js,css,html,ico,png,svg,woff2,wasm}', ...(CORE_WEB_STAGED ? ['core-web/*.json', 'core-web/**/*.oj', 'core-web/examples/*.{layout,song}', 'core-web/examples/*.blobs/*'] : [])],
+        globPatterns: ['**/*.{js,css,html,ico,png,svg,woff2,wasm}', ...(CORE_WEB_STAGED ? ['core-web/*.json', 'core-web/kinds.pack', 'core-web/examples/*.oj', 'core-web/examples/*.{layout,song}', 'core-web/examples/*.blobs/*'] : [])],
         // The recogniser's runtime is only for who talks: the browser keeps it when it is first used.
         globIgnores: ['**/node_modules/**/*', '**/ort-wasm-*', '**/recogniser.worker-*'],
         // Allow larger files (audio samples can be big)
