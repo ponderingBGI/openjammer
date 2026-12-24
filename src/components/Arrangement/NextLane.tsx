@@ -7,24 +7,9 @@
  */
 
 import { Hint, IconPlus } from '@openjammer/oj-ui';
-import { LANE_HEIGHT } from '../../store/trackLaneViewStore';
 import { HINTS } from '../../hints';
-import { openAsk } from '../Ask/openAsk';
-
-/** Ask over this place what is to be played next. */
-const askForLane = ({ clientX, clientY }: { clientX: number; clientY: number }) => openAsk({ over: { x: clientX, y: clientY }, track: true });
-
-/** On the ground below the lanes: neither a lane nor the ruler is under this place. */
-export function onOpenGround(under: Element | null): boolean {
-    return Boolean(under?.closest('.arrangement-timeline-content') && !under.closest('.arrangement-track, .arrangement-ruler-shell, .song-strip'));
-}
-
-/** Ask what to play next, where there is no lane under the hand. False where there is one. */
-export function askOnOpenGround(at: { clientX: number; clientY: number }): boolean {
-    if (!onOpenGround(document.elementFromPoint(at.clientX, at.clientY))) return false;
-    askForLane(at);
-    return true;
-}
+import { LANE_HEIGHT } from '../../store/trackLaneViewStore';
+import { askForLane } from './openGround';
 
 export function NextLane({ top }: { top: number }) {
     return (

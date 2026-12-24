@@ -17,7 +17,7 @@ import { keysOf } from '../../store/keybindingsStore';
 import { useTrackLaneViewStore } from '../../store/trackLaneViewStore';
 import { openAsk } from '../Ask/openAsk';
 import { noteTools } from '../PianoRoll/noteTools';
-import { askOnOpenGround } from './NextLane';
+import { askOnOpenGround } from './openGround';
 import { POINTER_DRAG_THRESHOLD_PX } from './pointerGestureLifetime';
 import { ToolRing, type OpenRing, type RingTool } from '../Ring/ToolRing';
 import { clipTools } from './clipTools';
