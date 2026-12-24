@@ -1,0 +1,66 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { useCoreClock } from '../coreClock';
+import type { CoreGraphBinding } from '../coreGraph';
+import { useCoreLink } from '../coreLink';
+import { useCoreTransport, type CoreTransportStatus } from '../coreTransport';
+import { pressPlayer, takeTempo } from '../playerPress';
+
+const ok = { ok: true, lines: [], reasons: [] };
+const status: CoreTransportStatus = { node: 't', state: 'stopped', position: 0, bar: 1, beat: 1, bpm: 126, meter: [4, 4], map: false, loop: false };
+
+/** A patch with a transport that stands still at 126 BPM: what is asked of the engine, in order. */
+function stage() {
+    const asked: string[] = [];
+    const say = (line: string) => { asked.push(line); return Promise.resolve(ok); };
+    const session = { patch: { nodes: new Map([['t', { kind: 'ctl.transport', sets: new Map() }]]) }, fire: (port: string) => say(`fire ${port}`), transport: (verb: string) => say(verb) };
+    const binding = {
+        session,
+        setInput: (node: string, input: string, value: string) => say(`set ${node}.${input} ${value}`).then(() => true),
+        applyEdit: (plan: () => string[]) => say(plan().at(-1)!),
+    } as unknown as CoreGraphBinding;
+    useCoreTransport.setState({ node: 't', status, asked: null });
+    return { binding, asked };
+}
+
+const shared = { can: true, on: true, others: 1 };
+const alone = { can: true, on: true, others: 0 };
+const song = { bpm: 100, on: false, follow: true };
+
+describe('a song that begins the set', () => {
+    afterEach(() => {
+        useCoreLink.setState({ can: false, on: false, others: 0 });
+        useCoreClock.setState({ machines: [] });
+        useCoreTransport.setState({ node: null, status: null, asked: null });
+        vi.restoreAllMocks();
+    });
+
+    it('gives it its tempo while nobody else plays along', async () => {
+        useCoreLink.setState(alone);
+        const { binding, asked } = stage();
+        await pressPlayer(binding, 'p', song);
+        expect(asked).toEqual(['set t.bpm 100', 'play', 'fire p.play']);
+    });
+
+    it('goes along with the tempo others share', async () => {
+        useCoreLink.setState(shared);
+        const { binding, asked } = stage();
+        await pressPlayer(binding, 'p', song);
+        expect(asked).toEqual(['play', 'fire p.play']);
+    });
+
+    it('goes along with a machine that leads', async () => {
+        useCoreClock.setState({ machines: [{ port: 'Rhythm', leads: 'on', follows: 'off', waits: false }] });
+        const { binding, asked } = stage();
+        await pressPlayer(binding, 'p', song);
+        expect(asked).toEqual(['play', 'fire p.play']);
+    });
+
+    it('changes the shared tempo only where somebody asks for it', async () => {
+        useCoreLink.setState(shared);
+        const { binding, asked } = stage();
+        expect(await takeTempo(binding, 100, { aside: true })).toBe(false);
+        expect(asked).toEqual([]);
+        expect(await takeTempo(binding, 100)).toBe(true);
+        expect(asked).toEqual(['set t.bpm 100']);
+    });
+});

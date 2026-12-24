@@ -21,6 +21,7 @@ import { useHistoryStore, type HistoryEntry } from '../store/historyStore';
 import { useLibraryStore } from '../store/libraryStore';
 import { placesOnCanvas } from '../utils/canvasInSight';
 import { stepBackFor } from '../utils/stepBack';
+import { tempoIsShared } from './coreClock';
 import type { CoreGraphBinding } from './coreGraph';
 import type { CoreAnswer, CoreSession } from './CoreSession';
 import { parseBlobRef } from './coreLive';
@@ -308,6 +309,8 @@ export function attachDecks(binding: CoreGraphBinding): () => void {
             const glide = glideTo(target, status.bpm, this.left(status.meter[0]));
             if (!alive || this.ended || !glide || (this.said?.coming !== row && this.said?.front !== row)) return;
             const go = (beats: number) => {
+                // The song goes along with a tempo that others share.
+                if (tempoIsShared()) return;
                 this.before ||= status.bpm;
                 this.moved.set(player, { from: this.before, to: target });
                 void takeTempo(binding, target, { beats, aside: true });
@@ -366,7 +369,7 @@ export function attachDecks(binding: CoreGraphBinding): () => void {
                     this.back = null;
                     this.callOff(one.row);
                     const { node } = useCoreTransport.getState();
-                    if (back.tempo && node) {
+                    if (back.tempo && node && !tempoIsShared()) {
                         this.moved.set(one.player, back.tempo);
                         void binding.applyEdit(() => [`set ${node}.bpm ${back.tempo!.to}`], '', { record: false, aside: true });
                     }
@@ -435,7 +438,7 @@ export function attachDecks(binding: CoreGraphBinding): () => void {
             const back = this.before || (moved && Math.abs(now - moved.to) < 0.001 ? moved.from : 0);
             this.before = 0;
             if (player) this.moved.delete(player);
-            if (!back) return null;
+            if (!back || tempoIsShared()) return null;
             this.aimed = back;
             void takeTempo(binding, back, { beats: 0, aside: true }).finally(() => { if (this.aimed === back) this.aimed = null; });
             return moved ? { from: back, to: moved.to } : null;
