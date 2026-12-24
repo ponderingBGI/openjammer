@@ -402,3 +402,29 @@ test('a track goes to a side and the song fades out, as it is said', async ({ pa
     await page.keyboard.press('ControlOrMeta+z');
     await expect(line).toHaveCount(0);
 });
+
+test('a looper is recorded on, stopped and cleared by name, and the next instrument is laid over its loop', async ({ page }) => {
+    await bootCore(page, { project: 'example' });
+    await keyboardOn(page);
+    await byName(page, 'looper');
+    const loop = page.locator('[data-looper-state]');
+    await expect(loop).toHaveAttribute('data-looper-state', '0');
+    await byName(page, 'record looper');
+    await page.keyboard.press('KeyZ', { delay: 300 });
+    await byName(page, 'stop recording');
+    await expect(loop).toHaveAttribute('data-looper-state', '3');
+
+    await byName(page, 'bass');
+    const layers = loop.getByRole('button', { name: /^Layer/ });
+    const before = await layers.count();
+    await byName(page, 'overdub looper', 'record looper');
+    await page.keyboard.press('KeyZ', { delay: 300 });
+    await byName(page, 'stop recording');
+    // A round in which nothing is heard is not kept: the bass is in it.
+    await expect.poll(() => layers.count()).toBeGreaterThan(before);
+
+    await byName(page, 'stop looper');
+    await expect(loop).toHaveAttribute('data-looper-state', '5');
+    await byName(page, 'clear the looper', 'clear looper');
+    await expect(loop).toHaveAttribute('data-looper-state', '0');
+});
