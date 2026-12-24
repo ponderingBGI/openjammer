@@ -64,7 +64,11 @@ export function SoundPicture({ node, kind }: { node: GraphNode; kind: string }) 
     const [inHand, setInHand] = useState(false);
 
     const sound = useRef<Sound | undefined>(undefined);
-    const pose = useMemo(() => new Pose((at) => draw(svgRef.current, drawing, at, sound.current)), [drawing]);
+    // One picture that turns into another of the same paths goes on from where it was.
+    const { paths } = drawing;
+    const beads = useRef(drawing.beads);
+    useLayoutEffect(() => { beads.current = drawing.beads; }, [drawing]);
+    const pose = useMemo(() => new Pose((at) => draw(svgRef.current, paths(at, sound.current), beads.current, at)), [paths]);
     useEffect(() => () => pose.stop(), [pose]);
     const hub = useCoreRuntime((state) => state.hub);
     useEffect(() => hub?.subscribe(`${node.id}.audio`, (said) => {
@@ -205,9 +209,8 @@ function useTurners(node: string, ports: readonly string[], data: Record<string,
 const clearOf = ([x, y]: Point) => (x > WIDTH * 0.5 && y < 32 ? { x: 8, y: 16 } : { x: WIDTH - 8, y: 16, textAnchor: 'end' as const });
 
 /** Put the drawing on the screen as it is at a pose, with no React in between. */
-function draw(svg: SVGSVGElement | null, drawing: Drawing, at: readonly number[], sound: Sound | undefined): void {
+function draw(svg: SVGSVGElement | null, paths: Paths, beads: Drawing['beads'], at: readonly number[]): void {
     if (!svg) return;
-    const paths = drawing.paths(at, sound);
     for (const part of PARTS) svg.querySelector(`[data-part="${part}"]`)?.setAttribute('d', paths[part]);
-    drawing.beads.forEach((bead, i) => svg.querySelector(`[data-bead="${i}"]`)?.setAttribute('transform', `translate(${bead.at(at).map((n) => n.toFixed(2)).join(' ')})`));
+    beads.forEach((bead, i) => svg.querySelector(`[data-bead="${i}"]`)?.setAttribute('transform', `translate(${bead.at(at).map((n) => n.toFixed(2)).join(' ')})`));
 }

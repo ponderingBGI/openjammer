@@ -1,37 +1,30 @@
 /**
- * The Instrument card's voice picker on the core, for `audio.voice` and
- * `audio.soundfont`: the name of what it plays is a button, and pressing it
- * opens the old picker: a search over the catalogue and a list grouped by
- * family, on the shared `Menu` (roving Arrow, Home and End focus, Escape).
+ * The picker on an instrument's card (`instrument.*`, `audio.voice`,
+ * `audio.drums`, `audio.soundfont`): the name of what it plays is a button, and pressing it
+ * opens a search and a list grouped by family, on the shared `Menu` (roving Arrow, Home and End focus, Escape).
  *
- * What a row sets is the kind's own constants (`coreInstruments.ts`): a
- * voice's `family`, a font's `bank` and `preset`, as one edit and one step of
- * undo. The list opens inside the card rather than over the canvas, so it
+ * A row makes the node that instrument (`playInstrument`), or sets a font's
+ * `bank` and `preset` (`coreInstruments.ts`), as one step of undo. The list opens inside the card rather than over the canvas, so it
  * pans and zooms with the node and is never cut off by its edge.
  */
 
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { Hint, Input, Menu, MenuCategory, MenuItem } from '@openjammer/oj-ui';
 import type { GraphNode, NodeData } from '../../engine/types';
-import { isCurrent, soundfontRows, voiceRows, type PickerGroup } from '../../core/coreInstruments';
-import { playVoice } from '../../core/names';
+import { instrumentRows, isCurrent, soundfontRows, type PickerGroup, type PickerRow } from '../../core/coreInstruments';
+import { playInstrument } from '../../core/names';
 import { useModalKeymap } from '../../keymap/useKeymap';
 import { useGraphStore } from '../../store/graphStore';
-import { playedBy, playedName, type Playing } from './playedBy';
+import { playedBy, playedName } from './playedBy';
 import './CoreVoicePicker.css';
 
-/** What the picker lists, said in its hover hint. */
-const ABOUT = {
-    'audio.voice': 'Sixteen drawn voices; an instrument plays the one it is nearest to.',
-    'audio.soundfont': 'General MIDI names; a font of its own may keep other presets, set by number in More.',
-} as const;
-
-/** The picker of a voice or a SoundFont node. */
-export function VoicePicker({ node, kind }: { node: GraphNode; kind: Playing }) {
+/** The picker of an instrument or a SoundFont node. */
+export function VoicePicker({ node, kind }: { node: GraphNode; kind: string }) {
+    const font = kind === 'audio.soundfont';
     const updateNodeData = useGraphStore((state) => state.updateNodeData);
     const data = node.data as Record<string, unknown>;
     const driven = (data.coreDriven ?? {}) as Record<string, string>;
-    const ports = kind === 'audio.voice' ? ['family'] : ['bank', 'preset'];
+    const ports = font ? ['bank', 'preset'] : ['family'];
     const wired = ports.filter((port) => port in driven);
     const values = playedBy(node, kind);
     const name = playedName(node, kind);
@@ -58,7 +51,7 @@ export function VoicePicker({ node, kind }: { node: GraphNode; kind: Playing }) 
         document.addEventListener('pointerdown', away, true);
         return () => document.removeEventListener('pointerdown', away, true);
     }, [open]);
-    const groups: PickerGroup[] = useMemo(() => (kind === 'audio.voice' ? voiceRows(query) : soundfontRows(query)), [kind, query]);
+    const groups: PickerGroup[] = useMemo(() => (font ? soundfontRows(query) : instrumentRows(query)), [font, query]);
     const close = () => {
         setOpen(false);
         setQuery('');
@@ -68,9 +61,9 @@ export function VoicePicker({ node, kind }: { node: GraphNode; kind: Playing }) 
         close();
         buttonRef.current?.focus();
     };
-    const choose = (sets: Readonly<Record<string, number>>) => {
-        if (sets.family === undefined) updateNodeData<NodeData>(node.id, { ...sets });
-        else void playVoice(node.id, sets.family);
+    const choose = ({ choice, sets }: PickerRow) => {
+        if (choice) void playInstrument(node.id, choice);
+        else updateNodeData<NodeData>(node.id, { ...sets });
         closeHere();
     };
     const searchKeys = (event: KeyboardEvent<HTMLInputElement>) => {
@@ -92,14 +85,14 @@ export function VoicePicker({ node, kind }: { node: GraphNode; kind: Playing }) 
     }}>
         <Hint
             hint={wired.length ? `${wired.join(' and ')} ${wired.length > 1 ? 'are' : 'is'} driven by ${wired.map((port) => driven[port]).join(', ')}` : 'Choose what it plays'}
-            explain={wired.length ? undefined : ABOUT[kind]}
+            explain={wired.length || !font ? undefined : 'General MIDI names; a font of its own may keep other presets, set by number in More.'}
         ><button
             ref={buttonRef}
             type="button"
             className="core-voice-picker__name"
             aria-haspopup="menu"
             aria-expanded={open}
-            aria-label={`${node.id} plays ${name}: choose ${kind === 'audio.voice' ? 'a voice' : 'an instrument'}`}
+            aria-label={`${node.id} plays ${name}: choose an instrument`}
             // A row sets every port at once, so a wire on any of them leaves the choice to the wire.
             disabled={wired.length > 0}
             onClick={() => (open ? close() : setOpen(true))}
@@ -120,17 +113,17 @@ export function VoicePicker({ node, kind }: { node: GraphNode; kind: Playing }) 
             <div className="core-voice-picker__list" ref={listRef}>
                 {groups.length === 0
                     ? <p className="core-voice-picker__empty">No match</p>
-                    : <Menu ariaLabel={`${node.id}: choose ${kind === 'audio.voice' ? 'a voice' : 'an instrument'}`} onEscape={closeHere}>
+                    : <Menu ariaLabel={`${node.id}: choose an instrument`} onEscape={closeHere}>
                         {groups.flatMap((group) => [
                             <MenuCategory key={`cat-${group.label}`} label={group.label} />,
                             ...group.rows.map((row) => {
-                                const current = !row.hint || kind === 'audio.soundfont' ? isCurrent(row, values) : false;
+                                const current = row.choice ? row.choice.kind === kind : isCurrent(row, values);
                                 return <MenuItem
                                     key={row.key}
                                     className={`core-voice-picker__item${current ? ' is-current' : ''}`}
                                     aria-current={current || undefined}
                                     label={<span className="core-voice-picker__row"><span>{row.label}</span>{row.hint && <span className="core-voice-picker__hint">{row.hint}</span>}</span>}
-                                    onSelect={() => choose(row.sets)}
+                                    onSelect={() => choose(row)}
                                 />;
                             }),
                         ])}

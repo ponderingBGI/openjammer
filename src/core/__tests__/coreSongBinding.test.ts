@@ -946,7 +946,7 @@ describe('tracks made one after the other before the patch answers', () => {
         expect(made().filter((line) => / ctl\.transport/.test(line))).toHaveLength(1);
         expect([...session.patch.wires.values()]).toContain('track-2.audio');
         expect(session.patch.wires.get('track-2-voice.notes')).toBe('track-2.notes');
-        expect(made().filter((line) => line === 'node track-2-voice audio.poly')).toHaveLength(1);
+        expect(made().filter((line) => line === 'node track-2-voice instrument.synth')).toHaveLength(1);
     });
 
     it('play what each was made for, all the way: the second waits for the first and never lets go of its kit', async () => {

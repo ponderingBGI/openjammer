@@ -1,0 +1,5 @@
+# A French harpsichord, in a room.
+node player audio.multisample sound=blob:770e006e18c852c0bee9998a11a5de36315a6ce02e98a565065f23503d5e418a:harpsichord
+node space  audio.reverb size=0.55 damping=0.55
+
+wire player.audio -> space.audio

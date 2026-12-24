@@ -1,0 +1,11 @@
+# A string machine, an ensemble of saws, in a room.
+node player audio.synth wave=2 unison=3 detune=20 spread=1 second=0.5 interval=12 cutoff=4200 resonance=0.04 follow=0.4 drive=0.2 sweep=0.4 filter_attack=0.4 filter_decay=2 filter_sustain=1 decay=1 sustain=1 vibrato=5 rate=5.6 onset=0.4 level=0.15
+node late   ctl.add b=0.12
+node tail   ctl.multiply b=0.7
+node space  audio.reverb size=0.7 damping=0.5
+node loud   audio.gain glide=0.02
+
+wire late.value   -> player.attack
+wire tail.value   -> player.release
+wire player.audio -> space.audio
+wire space.audio  -> loud.audio
