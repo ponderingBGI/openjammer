@@ -54,6 +54,27 @@ test('Q steps back until the song is a sheet, which plays on, and Escape goes ba
     await expect(page.locator('[data-canvas-node-root="synth"] .oj-node')).toHaveClass(/is-open/);
 });
 
+test('what is typed as the song still flies back goes into the field, and a press of its key gives it the keys again', async ({ page }) => {
+    await page.goto('/');
+    await opened(page);
+    await page.locator('.node-canvas').click({ position: { x: 640, y: 80 } });
+    await page.keyboard.press('q');
+    await still(page);
+    await page.keyboard.press('Escape');
+    await page.keyboard.press('Control+k');
+    const field = page.getByRole('combobox', { name: 'Say what you want' });
+    await expect(field).toBeFocused();
+    await expect(page.locator('.songs')).toHaveCount(0);
+    await page.keyboard.type('drums');
+    await expect(field).toHaveValue('drums');
+
+    await field.evaluate((element) => element.blur());
+    await page.keyboard.press('Control+k');
+    await expect(field).toBeFocused();
+    await page.keyboard.press('Escape');
+    await expect(field).toHaveCount(0);
+});
+
 test('a press on a sheet flies into that song, and the one left lies there with what is in it', async ({ page }) => {
     await page.goto('/');
     await opened(page);

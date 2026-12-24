@@ -83,7 +83,8 @@ import { useCoreRuntime } from './coreRuntime';
 import { EditLog, setSongQueue, songEditsSent } from './coreSongQueue';
 import { arrangementId, CORE_SONG_LACKS, followedNames, idOfName, setSongNames, songId, songIds, songNames, type SongNames } from './coreSongNotes';
 import { useHistoryStore } from '../store/historyStore';
-import { addToLibrary } from './coreLibrary';
+import { addToLibrary, itemIdOf } from './coreLibrary';
+import { useLibraryStore } from '../store/libraryStore';
 import { asSample } from './playerSongs';
 import { blobName, noteLine, parseBlobRef } from './coreLive';
 import { attachCoreMixerLevels, busLines, mixChanged, mixLines, onlyLevelsMoved, soundOutFrom, stripLines, STRIP_PAN_KIND } from './coreMixer';
@@ -1356,7 +1357,7 @@ export function soundSource(facts: SoundFacts, file: string, name: string): Audi
 
 /**
  * Make a dropped sound a source the song can play: a file is kept beside the
- * patch first, as the library keeps one (made a WAV when it is not one the
+ * patch first, as it was made (a WAV of it when it is not one the
  * engine reads), then the engine reads the bytes for their length and
  * picture. The source, or why it cannot be.
  */
@@ -1365,12 +1366,18 @@ export async function bringSound(session: CoreSession, what: SoundDrop): Promise
     let file: string;
     let name: string;
     if ('file' in what) {
-        const [added] = await addToLibrary(session, [what.file], false);
+        const [added] = await addToLibrary(session, [what.file], 'song');
         if (!added) return 'nothing was added';
         if ('why' in added) return added.why;
-        hash = added.hash;
-        file = `${blobName(what.file.name).replace(/\.[A-Za-z0-9]+$/, '')}.wav`;
+        const item = useLibraryStore.getState().items[itemIdOf(added.hash)];
+        file = item?.relativePath || blobName(what.file.name);
         name = what.name ?? (what.file.name.replace(/\.[^.]+$/, '') || file);
+        // A kind of file whose head the core knows, and not what is in it.
+        const read = await soundFacts(session, added.hash);
+        const ref = typeof read === 'string' ? parseBlobRef(await asSample(session, `blob:${added.hash}:${file}`)) : null;
+        hash = ref?.hash ?? added.hash;
+        file = ref?.name ?? file;
+        if (typeof read !== 'string') useLibraryStore.getState().updateItem(itemIdOf(hash), { duration: read.frames / read.rate });
     } else {
         const given = parseBlobRef(what.blob);
         // The song plays a file as it was made, and a WAV of it where the core does not read that.

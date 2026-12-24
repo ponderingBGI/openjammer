@@ -12,6 +12,7 @@
 //! | Request | Answer |
 //! | --- | --- |
 //! | `sound <hash>` with a sound file's bytes as its body | `sound <hash> frames=<n> rate=<n> channels=<n> peaks="<picture>"`, and at [`oj_bytes`] the samples decoded, for each frame one `f32` per channel, at most two channels, then the frames its strong attacks begin on, a `u32` each |
+//! | `read` with any sound file as its body | `read <rate> <channels>`, and at [`oj_bytes`] its samples, an `f32` each: all of the first channel, then all of the second |
 //! | `wave <hash>` with a song's file as its body | `wave <hash> <rate> <channels> <frames>`: it is read from now on, a part for each `wave next` |
 //! | `wave next` | `part`, with its samples at [`oj_bytes`]; after the last what was found in the song, as `oj serve` answers a `wave`, and the frames its attacks begin on at [`oj_bytes`] |
 
@@ -46,10 +47,11 @@ impl Files {
         let words: Vec<&str> = head.split_whitespace().collect();
         let answer = match words[..] {
             ["sound", hex] => self.sound(hex, body),
+            ["read"] => self.read(body),
             ["wave", "next"] => self.next(),
             ["wave", hex] => self.wave(hex, body),
             _ => Err(vec![
-                "expected: sound <hash>, wave <hash> or wave next".to_string()
+                "expected: sound <hash>, read, wave <hash> or wave next".to_string(),
             ]),
         };
         match answer {
@@ -78,6 +80,14 @@ impl Files {
             sound.channels,
             Const::Text(kept.peaks)
         )])
+    }
+
+    fn read(&mut self, bytes: &[u8]) -> Answer {
+        let sound = oj_sound::decode(bytes, 2).map_err(|why| vec![why])?;
+        let side = |n: usize| sound.samples.iter().skip(n).step_by(sound.channels);
+        let samples = (0..sound.channels).flat_map(side);
+        self.bytes = samples.flat_map(|s| s.to_le_bytes()).collect();
+        Ok(vec![format!("read {} {}", sound.rate, sound.channels)])
     }
 
     fn wave(&mut self, hex: &str, bytes: &[u8]) -> Answer {
