@@ -401,3 +401,57 @@ fn a_new_song_starts_on_the_line_and_the_old_plays_until_then() {
     let gone = rig.players().forget();
     assert_eq!(gone.len(), 1, "the old song is let go of");
 }
+
+#[test]
+fn after_a_crash_it_plays_on_where_it_would_be() {
+    let song = noise(RATE as usize * 20);
+    // The song comes this long after it is told to play on.
+    let late = 24_000;
+    let resumed = |inputs: &str, from: f32, transport: Option<f64>| {
+        let mut rig = Rig::new(120.0, inputs);
+        if let Some(beat) = transport {
+            rig.ask(Command::Seek(beat));
+            rig.ask(Command::Play);
+        }
+        rig.fire("resume", from);
+        rig.run(late);
+        assert!(rig.waiting() && !rig.playing());
+        assert!((rig.value(8) - from - 0.5).abs() < 0.01, "{}", rig.value(8));
+        rig.song(SONG, RATE, 2, &song, grid(120.0, 0.0));
+        rig
+    };
+    // On its own, half a second on.
+    let mut rig = resumed("", 3.0, None);
+    rig.run(48_000);
+    assert!(rig.playing() && !rig.waiting());
+    assert!((rig.position() - 4.5).abs() < 0.001, "{}", rig.position());
+    assert_eq!(rig.value(8), rig.position());
+    // With the transport it is on its beats, though the place it was told
+    // is a little off: 1.2 beats and a bit into the song at beat 9.2.
+    let mut rig = resumed("", 0.62, Some(9.2));
+    rig.run(48_000);
+    let beats = 9.2 + rig.frame() as f64 / 24_000.0;
+    let apart = beats - rig.position() as f64 * 2.0;
+    assert!((apart - 8.0).abs() < 0.001, "{apart}");
+    // One that has ended meanwhile stays silent; a loop has gone round.
+    let mut rig = resumed("", 19.8, None);
+    rig.run(4_800);
+    assert!(!rig.playing() && !rig.waiting());
+    assert_eq!(rig.value(8), -1.0);
+    let mut rig = resumed("repeat=1", 39.8, None);
+    rig.run(4_800);
+    assert!((rig.position() - 0.4).abs() < 0.001, "{}", rig.position());
+    // Whoever presses it meanwhile stops it.
+    let mut rig = Rig::new(120.0, "");
+    rig.fire("resume", 3.0);
+    rig.run(1_024);
+    rig.fire("press", 1.0);
+    rig.run(1_024);
+    assert!(!rig.waiting());
+    // And a song that never comes is given up.
+    rig.fire("resume", 3.0);
+    rig.seconds(29.0);
+    assert!(rig.waiting());
+    rig.seconds(2.0);
+    assert!(!rig.waiting());
+}

@@ -13,6 +13,8 @@ use std::time::{Duration, Instant};
 pub const RATE: u32 = 48_000;
 pub const BLOCK: usize = 128;
 pub const SONG: Key = [1; 32];
+/// The outputs of a player, which tell its step from the transport's.
+const OUTS: usize = 9;
 
 struct Hosts {
     transports: Transports,
@@ -26,7 +28,7 @@ struct Hosts {
 impl Runner for Hosts {
     fn run(&mut self, step: &Step, io: &mut Io<'_>) {
         match step.outs.len() {
-            8 => {
+            OUTS => {
                 self.players.name("p", self.key);
                 let begun = Instant::now();
                 self.players.run("p", step, io);
@@ -137,12 +139,12 @@ impl Rig {
     fn step(&self, outs: usize) -> &Step {
         let mut steps = self.engine.program().steps.iter();
         steps
-            .find(|step| (step.outs.len() == 8) == (outs == 8))
+            .find(|step| (step.outs.len() == OUTS) == (outs == OUTS))
             .unwrap()
     }
 
     pub fn set(&mut self, input: &str, value: f32) {
-        let slot = self.step(8).ins[self.inputs[input]].slot;
+        let slot = self.step(OUTS).ins[self.inputs[input]].slot;
         self.engine.put(slot, &[value]);
     }
 
@@ -152,12 +154,12 @@ impl Rig {
     }
 
     pub fn fire(&mut self, input: &str, value: f32) {
-        let node = self.step(8).node;
+        let node = self.step(OUTS).node;
         assert!(self.engine.fire(node, self.inputs[input], value));
     }
 
     pub fn value(&self, out: usize) -> f32 {
-        self.engine.value(self.step(8).outs[out]).unwrap()
+        self.engine.value(self.step(OUTS).outs[out]).unwrap()
     }
 
     pub fn playing(&self) -> bool {
@@ -193,7 +195,7 @@ impl Rig {
             let run = left.min(self.block);
             self.hosts.transports.begin(self.frame, run);
             self.engine.block(&mut self.hosts, run);
-            let step = self.step(8).clone();
+            let step = self.step(OUTS).clone();
             let index = self
                 .engine
                 .program()

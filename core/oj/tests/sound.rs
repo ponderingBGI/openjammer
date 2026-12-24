@@ -1541,6 +1541,75 @@ fn a_loop_plays_on_in_time_with_the_song_after_its_engine_was_killed() {
     serving.stop(&patch);
 }
 
+/// A whole song of the player: where it is stays as far from where the
+/// transport is.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_whole_song_plays_on_in_time_after_its_engine_was_killed() {
+    use std::io::{BufRead, Write};
+    let _quiet = quiet::beside();
+    let scratch = Scratch::new("song-on");
+    // Twenty seconds at 120, a click on each beat.
+    let samples = (0..960_000u32).map(|n| if n % 24_000 < 300 { 9_000i16 } else { 0 });
+    let mut file = b"RIFF".to_vec();
+    file.extend((36 + 1_920_000u32).to_le_bytes());
+    file.extend(b"WAVEfmt \x10\0\0\0\x01\0\x01\0");
+    file.extend(48_000u32.to_le_bytes());
+    file.extend(96_000u32.to_le_bytes());
+    file.extend(b"\x02\0\x10\0data");
+    file.extend(1_920_000u32.to_le_bytes());
+    file.extend(samples.flat_map(i16::to_le_bytes));
+    let wav = scratch.path("song.wav");
+    std::fs::write(&wav, file).unwrap();
+    let patch = scratch.write(
+        "p.oj",
+        "node t ctl.transport bpm=120 autoplay=0\nnode deck audio.player bpm=120 first=0\nnode out audio.out\nwire deck.audio -> out.audio\n",
+    );
+    let (ok, said) = oj(&["blob", "add", &patch, &wav, "deck.song"]);
+    assert!(ok, "{said}");
+    let apart = || {
+        let (read, mut write) = oj::serve::connect(Path::new(&patch)).ok()?;
+        write
+            .write_all(b"watch deck.resume\ntransport\nbye\n")
+            .ok()?;
+        let said: Vec<String> = read.lines().map_while(Result::ok).collect();
+        let along = said
+            .iter()
+            .find_map(|line| line.strip_prefix("value deck.resume "))?;
+        let along: f64 = along.parse().ok()?;
+        let song = transport_field(&said.join("\n"), "position") / 2.0;
+        (along >= 0.0).then_some(song - along)
+    };
+    let until = |what: &str| {
+        let asked = Instant::now();
+        loop {
+            if let Some(apart) = apart() {
+                return apart;
+            }
+            assert!(asked.elapsed().as_secs() < 20, "{what}");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    };
+    let serving = Serving::start(&patch, &["--device", "null"]);
+    for line in ["transport play", "fire deck.press"] {
+        let (ok, said) = oj(&["tell", &patch, line]);
+        assert!(ok, "{line}: {said}");
+    }
+    until("it never played");
+    std::thread::sleep(Duration::from_millis(1_200));
+    let before = apart().expect("it plays");
+    drop(serving);
+    let serving = Serving::start(&patch, &["--device", "null"]);
+    until("it did not play on");
+    std::thread::sleep(Duration::from_millis(300));
+    let after = apart().expect("it plays on");
+    assert!(
+        (after - before).abs() < 0.03,
+        "{before} before, {after} after"
+    );
+    serving.stop(&patch);
+}
+
 /// The app that started an engine crashes: the pipes the engine and its
 /// plugin hosts write to lose their reader, and nobody says `stop`.
 #[cfg(target_os = "linux")]
