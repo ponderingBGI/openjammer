@@ -73,26 +73,29 @@ async function open(page: Page, dir: string, more: (song: string) => string = ()
 
 const name = (page: Page) => page.getByTestId('set-name');
 const next = (page: Page) => page.getByTestId('set-next');
+/** One step back to the songs, where these are put in the set in this order, and into the song again. */
+async function setOf(page: Page, songs: string[], there: () => Promise<void> = async () => {}): Promise<void> {
+    await name(page).click();
+    for (const song of songs) await page.getByRole('button', { name: `Put ${song} in the set` }).click();
+    await there();
+    await page.keyboard.press('Escape');
+    await expect(page.locator('.songs')).toHaveCount(0);
+}
 
 // A short name: a socket's path has room for a hundred letters.
 test('a set', async ({ page }, testInfo) => {
     await open(page, testInfo.outputPath('s'));
-    await name(page).click();
     await expect(next(page)).toHaveCount(0);
-    for (const song of ['Dusk', 'Noon']) await page.getByTestId('set-add').filter({ hasText: song }).click();
-    const songs = page.getByTestId('set-song');
-    await expect(songs).toHaveText(['Dawn', 'Dusk', 'Noon']);
-    // Dragged into order: the last one goes before the one in the middle.
-    const [from, to] = [await songs.nth(2).boundingBox(), await songs.nth(1).boundingBox()];
-    await page.mouse.move(from!.x + 40, from!.y + from!.height / 2);
-    await page.mouse.down();
-    await page.mouse.move(to!.x + 40, to!.y + to!.height / 2, { steps: 6 });
-    await page.mouse.up();
-    await expect(songs).toHaveText(['Dawn', 'Noon', 'Dusk']);
+    await setOf(page, ['Dusk', 'Noon'], async () => {
+        const songs = () => page.locator('.songs__all .song-sheet').evaluateAll((sheets) => sheets.map((sheet) => sheet.getAttribute('aria-label')));
+        await expect.poll(songs).toEqual(['Dawn', 'Dusk', 'Noon']);
+        await page.locator('.song-sheet[aria-label="Noon"]').press('Alt+ArrowLeft');
+        await expect.poll(songs).toEqual(['Dawn', 'Noon', 'Dusk']);
+        await expect(page.locator('.set-cable')).toHaveCount(2);
+        await page.screenshot({ path: testInfo.outputPath('set-open.png') });
+    });
     await expect(next(page)).toHaveText('Noon');
     await expect(next(page)).toHaveClass(/is-ready/, { timeout: 15_000 });
-    await page.screenshot({ path: testInfo.outputPath('set-open.png') });
-    await page.keyboard.press('Escape');
 
     // Nothing plays: a pedal's key goes on at once.
     await page.keyboard.press('PageDown');
@@ -123,9 +126,7 @@ test('a set', async ({ page }, testInfo) => {
 // Pressed again as a song comes, which is as its page takes the place of the one before.
 test('a skip', async ({ page }, testInfo) => {
     await open(page, testInfo.outputPath('q'));
-    await name(page).click();
-    for (const song of ['Noon', 'Dusk']) await page.getByTestId('set-add').filter({ hasText: song }).click();
-    await page.keyboard.press('Escape');
+    await setOf(page, ['Noon', 'Dusk']);
     await expect(next(page)).toHaveClass(/is-ready/, { timeout: 15_000 });
     // As the name changes, the page of the song before is still there.
     await page.evaluate(() => new MutationObserver((_, seen) => {
@@ -146,9 +147,7 @@ test('a skip', async ({ page }, testInfo) => {
 test('words', async ({ page }, testInfo) => {
     await page.emulateMedia({ colorScheme: 'dark' });
     await open(page, testInfo.outputPath('w'), (song) => (song === 'Noon' ? '' : `node words text.lyrics lyrics="${song} is here\\nand it stays a while"\n`));
-    await name(page).click();
-    for (const song of ['Noon', 'Dusk']) await page.getByTestId('set-add').filter({ hasText: song }).click();
-    await page.keyboard.press('Escape');
+    await setOf(page, ['Noon', 'Dusk']);
     await page.locator('[data-canvas-node-root="words"]').hover();
     await page.keyboard.press('e');
     await expect(page.locator('.words__line[data-lit]')).toHaveText('Dawn is here');
@@ -183,9 +182,7 @@ test('a pad', async ({ page }, testInfo) => {
     };
     // Hit and let go of in one go: the hit may bring the next song.
     const pad = () => says('heard "Minilab3 MIDI" 99 28 5a', 'heard "Minilab3 MIDI" 89 28 00');
-    await name(page).click();
-    for (const song of ['Noon', 'Dusk']) await page.getByTestId('set-add').filter({ hasText: song }).click();
-    await page.keyboard.press('Escape');
+    await setOf(page, ['Noon', 'Dusk']);
     await expect(next(page)).toHaveClass(/is-ready/, { timeout: 15_000 });
     await says('midi opened 1 "Minilab3 MIDI"');
     await expect(page.getByRole('group', { name: 'Arturia MiniLab 3' })).toBeVisible({ timeout: 10_000 });

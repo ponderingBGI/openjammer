@@ -45,8 +45,8 @@ export function useSongs(): {
         const loose = others.map(({ id, name, open, throwAway }): SongSheet => ({ id, name, open, throwAway, look: { project: id }, inSet: { id, name } }));
         const set = order.flatMap((song): SongSheet[] => {
             if (isPatch(song, plays)) return [{ ...now, inSet: song }];
-            const lies = loose.find(({ id }) => id === song.id);
-            if (lies) return [lies];
+            const lies = loose.find(({ id }) => isPatch(song, id));
+            if (lies) return [{ ...lies, inSet: song }];
             // One the app has forgotten is still in the set. A page has no other place for one.
             return inWebCore() ? [] : [{ id: song.id, name: song.name, open: () => openProject(song), look: { project: song.id }, inSet: song }];
         });

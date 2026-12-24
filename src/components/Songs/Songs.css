@@ -129,9 +129,9 @@ button.songs__name:is(:hover, :focus-visible) { background: var(--bg-hover); }
 .songs__out { position: absolute; right: 0; display: inline-flex; }
 .songs__away { opacity: 0; transition: opacity var(--motion-fast); }
 li:is(:hover, :focus-within) > .songs__row > .songs__away { opacity: 1; }
-/* Out of the set on the one side of the name, off the table on the other. */
-.songs__set-out { right: auto; left: 0; opacity: 0; transition: opacity var(--motion-fast); }
-li:is(:hover, :focus-within) > .songs__row > .songs__set-out { opacity: 1; }
+/* The set is on the one side of the name, the table on the other. */
+.songs__in-set { right: auto; left: 0; opacity: 0; transition: opacity var(--motion-fast); }
+li:is(:hover, :focus-within) > .songs__row > .songs__in-set { opacity: 1; }
 
 /* The set: a cable from each song to the one that comes after it, under the sheets. */
 .songs__all > .songs__set { position: absolute; top: 0; left: 0; display: block; pointer-events: none; }

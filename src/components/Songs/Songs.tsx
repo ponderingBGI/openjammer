@@ -193,6 +193,11 @@ function SetCables({ order }: { order: readonly string[] }) {
     );
 }
 
+function sayPlace(song: SongSheet): void {
+    const { songs } = useSetList.getState();
+    announce(`${song.name} is song ${songs.findIndex(({ id }) => id === song.inSet!.id) + 1} of ${songs.length} in the set`);
+}
+
 /** What lies on the table: a sheet, or the place of one. */
 const LIES = '.song-sheet, .song-empty';
 
@@ -233,10 +238,10 @@ export default function Songs({ open, onGone }: {
     }, [kept, inSet, comes]);
     const thrown = useThrownProjects();
     // The places of those thrown away in this visit, so that nothing moves up under the hand.
-    const [empties, setEmpties] = useState<{ id: string; at: number; wasInSet: readonly SetSong[] | null }[]>([]);
+    const [empties, setEmpties] = useState<{ id: string; at: number; set: Record<'before' | 'after', SetSong[]> }[]>([]);
     const all = useMemo(() => {
         const lying: (SongSheet | { empty: ReturnType<typeof useThrownProjects>[number] })[] = [...songs];
-        for (const { id, at, wasInSet } of [...empties].sort((a, b) => a.at - b.at)) {
+        for (const { id, at, set } of [...empties].sort((a, b) => a.at - b.at)) {
             const empty = thrown.find((one) => one.id === id);
             if (!empty) continue;
             lying.splice(at, 0, {
@@ -244,10 +249,8 @@ export default function Songs({ open, onGone }: {
                     ...empty,
                     bringBack: () => {
                         empty.bringBack();
-                        // Into the set again, where that is still what it left.
-                        const left = useSetList.getState().songs;
-                        const rest = wasInSet?.filter((song) => song.id !== id) ?? [];
-                        if (wasInSet && (rest.length < 2 ? !left.length : left.map((song) => song.id).join() === rest.map((song) => song.id).join())) useSetList.setState({ songs: [...wasInSet] });
+                        // Into the set again too, where nothing was done to that since.
+                        if (useSetList.getState().songs === set.after) useSetList.setState({ songs: set.before });
                     },
                 },
             });
@@ -257,10 +260,9 @@ export default function Songs({ open, onGone }: {
     const throwAway = useCallback(async (song: SongSheet, at: number) => {
         // One the app has forgotten only leaves the set.
         if (song.throwAway && !(await song.throwAway())) return false;
-        const { songs } = useSetList.getState();
-        const wasInSet = songs.some(({ id }) => id === song.id) ? songs : null;
-        if (wasInSet) removeSong(song.id);
-        setEmpties((were) => [...were.filter(({ id }) => id !== song.id), { id: song.id, at, wasInSet }]);
+        const before = useSetList.getState().songs;
+        if (before.some(({ id }) => id === song.inSet?.id)) removeSong(song.inSet!.id);
+        setEmpties((were) => [...were.filter(({ id }) => id !== song.id), { id: song.id, at, set: { before, after: useSetList.getState().songs } }]);
         return true;
     }, []);
     const view = useWindow();
@@ -387,15 +389,14 @@ export default function Songs({ open, onGone }: {
                     setComes(null);
                     if (into) putBeside(song.inSet!, into.beside.inSet!, into.after);
                 });
-                if (into) {
-                    const { songs } = useSetList.getState();
-                    announce(`${song.name} is song ${songs.findIndex(({ id }) => id === song.inSet!.id) + 1} of ${songs.length} in the set`);
-                }
+                if (into) sayPlace(song);
                 return into !== null;
             },
             moved: () => { if (list.current) drawSetCables(list.current); },
         };
     }, [kept, throwAway]);
+    /** Whether it can be put in the set: the open song alone begins none. */
+    const joins = (song: SongSheet) => song.inSet !== undefined && (song.id !== 'now' || set > 0);
     const intoSet = (song: SongSheet) => {
         addSong(song.inSet!, songs.find(({ id }) => id === 'now')?.inSet ?? null);
         announce(`${song.name} is in the set`);
@@ -438,8 +439,11 @@ export default function Songs({ open, onGone }: {
             // To another place in the set, or into it.
             const at = songs.findIndex(({ id }) => id === from.dataset.song);
             const by = event.key === 'ArrowLeft' ? -1 : event.key === 'ArrowRight' ? 1 : 0;
-            if (at >= set && songs[at]!.inSet) intoSet(songs[at]!);
-            else if (at >= 0 && by) moveSong(songs[at]!.inSet!.id, at + by);
+            if (at >= set && joins(songs[at]!)) intoSet(songs[at]!);
+            else if (at >= 0 && at < set && by) {
+                moveSong(songs[at]!.inSet!.id, at + by);
+                sayPlace(songs[at]!);
+            }
             return;
         }
         sheetBeside(from, event.key)?.focus();
@@ -477,14 +481,15 @@ export default function Songs({ open, onGone }: {
                             <span className="songs__row">
                                 <Name song={song} />
                                 {song.id === 'now' && <Out />}
-                                {song.inSet && at < set && (
-                                    <span className="songs__out songs__set-out">
-                                        <IconButton label={`Take ${song.name} out of the set`} hint={HINTS.setOut} icon={<IconUnplug />} onClick={() => removeSong(song.inSet!.id)} />
+                                {(at < set || joins(song)) && (
+                                    <span className="songs__out songs__in-set">
+                                        {at < set
+                                            ? <IconButton label={`Take ${song.name} out of the set`} hint={HINTS.setOut} icon={<IconUnplug />} onClick={() => removeSong(song.inSet!.id)} />
+                                            : <IconButton label={`Put ${song.name} in the set`} hint={HINTS.setIn} icon={<IconPlus />} onClick={() => intoSet(song)} />}
                                     </span>
                                 )}
                                 {song.throwAway && (
                                     <span className="songs__out songs__away">
-                                        {song.inSet && at >= set && <IconButton label={`Put ${song.name} in the set`} hint={HINTS.setIn} icon={<IconPlus />} onClick={() => intoSet(song)} />}
                                         <IconButton label={`Throw ${song.name} away`} hint={inDesktopCore() ? HINTS.putAway : HINTS.throwAway} icon={<IconBin />} onClick={(event) => {
                                             const sheet = event.currentTarget.closest('li')?.querySelector<HTMLElement>('.song-sheet');
                                             if (sheet) void dropSheet(sheet, () => throwAway(song, at));

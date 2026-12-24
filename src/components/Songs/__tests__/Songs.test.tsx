@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import Songs from '../Songs';
 import { attachStage } from '../deskFlight';
 import { useWebProject, type WebProjectActions } from '../../../core/web/webProjectStore';
+import { useSetList } from '../../../core/setList';
 import { useKeymapArbiter } from '../../../keymap/useKeymap';
 import { useUiViewStore } from '../../../store/uiViewStore';
 
@@ -22,6 +23,7 @@ beforeEach(() => {
     stage = document.createElement('div');
     attachStage(stage);
     useWebProject.setState({
+        id: 'n',
         name: 'Night drive',
         recent: [{ id: 'a', name: 'Rain' }, { id: 'b', name: 'Harbour' }] as never,
         examples: ['start', 'beat'] as never,
@@ -34,7 +36,9 @@ afterEach(() => {
     cleanup();
     vi.clearAllMocks();
     vi.unstubAllGlobals();
-    useWebProject.setState({ name: '', recent: [], examples: [], actions: null });
+    vi.restoreAllMocks();
+    useWebProject.setState({ id: null, name: '', recent: [], examples: [], actions: null });
+    useSetList.setState({ songs: [], pressed: null, waits: null });
     useUiViewStore.getState().setSurface('canvas');
     window.history.replaceState(null, '', '/');
 });
@@ -95,6 +99,82 @@ describe('the songs', () => {
         expect(useUiViewStore.getState().surface).toBe('songs');
     });
 
+    describe('of the set', () => {
+        const [night, rain, harbour] = [{ id: 'n', name: 'Night drive' }, { id: 'a', name: 'Rain' }, { id: 'b', name: 'Harbour' }] as const;
+        const order = () => useSetList.getState().songs.map(({ name }) => name);
+        const lying = () => sheets().slice(0, 3);
+        const press = (name: string) => fireEvent.click(screen.getByRole('button', { name }));
+
+        it('lie first in their order, joined by cables', () => {
+            useSetList.setState({ songs: [harbour, night] });
+            render(<Songs open onGone={gone} />);
+            expect(lying()).toEqual(['Harbour', 'Night drive', 'Rain']);
+            expect([...document.querySelectorAll<SVGPathElement>('.set-cable')].map(({ dataset }) => [dataset.from, dataset.to])).toEqual([['b', 'now']]);
+        });
+
+        it('come in and go out by a press, the open one with the first', () => {
+            render(<Songs open onGone={gone} />);
+            expect(screen.queryByRole('button', { name: 'Put Night drive in the set' })).toBeNull();
+            press('Put Harbour in the set');
+            expect(lying()).toEqual(['Night drive', 'Harbour', 'Rain']);
+            press('Put Rain in the set');
+            press('Take Night drive out of the set');
+            expect(order()).toEqual(['Harbour', 'Rain']);
+            press('Take Rain out of the set');
+            expect(order()).toEqual([]);
+            expect(document.querySelector('.set-cable')).toBeNull();
+        });
+
+        it('change places with Alt and an arrow, and come in by it', () => {
+            render(<Songs open onGone={gone} />);
+            const alt = (name: string, key: string) => fireEvent.keyDown(document.querySelector(`.song-sheet[aria-label="${name}"]`)!, { key, altKey: true });
+            alt('Night drive', 'ArrowRight');
+            expect(order()).toEqual([]);
+            alt('Rain', 'ArrowRight');
+            alt('Harbour', 'ArrowLeft');
+            expect(order()).toEqual(['Night drive', 'Rain', 'Harbour']);
+            alt('Harbour', 'ArrowLeft');
+            expect(lying()).toEqual(['Night drive', 'Harbour', 'Rain']);
+        });
+
+        it('are carried to their place, which is free before the hand lets go, and shaken out', () => {
+            // Three places in a row, each 200 wide and 100 high.
+            const spot = (item: HTMLElement) => [...item.parentElement!.children].filter((one) => !one.matches('.songs__set')).indexOf(item);
+            const said = { offsetLeft: (item: HTMLElement) => (item.matches('.songs__all > li') ? spot(item) * 220 : 0), offsetWidth: () => 200, offsetHeight: () => 100, offsetTop: () => 0 };
+            for (const [name, get] of Object.entries(said)) vi.spyOn(HTMLElement.prototype, name as 'offsetLeft', 'get').mockImplementation(function (this: HTMLElement) { return get(this); });
+            let now = 1000;
+            vi.spyOn(performance, 'now').mockImplementation(() => now);
+            const point = (on: Element | Window, type: string, x: number, after = 300) => {
+                now += after;
+                const event = new PointerEvent(type, { bubbles: true, pointerId: 1, button: 0, clientX: x, clientY: 50 });
+                Object.defineProperty(event, 'timeStamp', { value: now });
+                act(() => { on.dispatchEvent(event); });
+            };
+            useSetList.setState({ songs: [night, rain] });
+            render(<Songs open onGone={gone} />);
+            const taken = screen.getByRole('button', { name: 'Harbour' });
+            point(taken, 'pointerdown', 540);
+            // Over the left half of the open one: before it.
+            point(window, 'pointermove', 400);
+            point(window, 'pointermove', 60);
+            point(window, 'pointermove', 59);
+            expect(lying()).toEqual(['Harbour', 'Night drive', 'Rain']);
+            expect(order()).toEqual(['Night drive', 'Rain']);
+            // Over its own free place it stays so.
+            point(window, 'pointermove', 40);
+            expect(lying()).toEqual(['Harbour', 'Night drive', 'Rain']);
+            point(window, 'pointerup', 40);
+            expect(order()).toEqual(['Harbour', 'Night drive', 'Rain']);
+
+            point(taken, 'pointerdown', 100);
+            for (const x of [160, 90, 160, 90, 160]) for (const part of [0.5, 1]) point(window, 'pointermove', 100 + (x - 100) * part, 40);
+            expect(order()).toEqual(['Night drive', 'Rain']);
+            expect(lying()).toEqual(['Night drive', 'Rain', 'Harbour']);
+            point(window, 'pointerup', 160);
+            expect(order()).toEqual(['Night drive', 'Rain']);
+        });
+    });
+
     describe('thrown off the table', () => {
         const kept = [{ id: 'a', name: 'Rain' }, { id: 'b', name: 'Harbour' }];
         const throwAway = vi.fn(async (id: string) => useWebProject.setState(({ recent, thrown }) => ({ recent: recent.filter((one) => one.id !== id), thrown: [kept.find((one) => one.id === id)!, ...thrown] })));
@@ -121,6 +201,18 @@ describe('the songs', () => {
             expect(lying()).toEqual(['Night drive', 'Bring back Rain', 'Harbour']);
             await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Bring back Rain' })); });
             expect(lying()).toEqual(['Night drive', 'Harbour', 'Rain']);
+        });
+
+        it('leave the set too, and come back to their place in it', async () => {
+            const songs = [{ id: 'a', name: 'Rain' }, { id: 'n', name: 'Night drive' }];
+            useSetList.setState({ songs });
+            render(<Songs open onGone={gone} />);
+            screen.getByRole('button', { name: 'Throw Rain away' }).focus();
+            await act(async () => { fireEvent.click(document.activeElement!); });
+            expect(useSetList.getState().songs).toEqual([]);
+            await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Bring back Rain' })); });
+            expect(useSetList.getState().songs).toEqual(songs);
+            expect(lying().slice(0, 2)).toEqual(['Rain', 'Night drive']);
         });
 
         it('lie back in place when the hand stood still before it let go, and are not opened by it', async () => {
