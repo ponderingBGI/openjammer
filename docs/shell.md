@@ -161,6 +161,9 @@ over the paper, until a word is typed.
   about the song itself, such as `L` for its loop, answer from the canvas too while the dock is open.
 - **The empty timeline** is already the timeline, a low strip with the instrument's lane that grows
   once there is a song ([timeline.md](timeline.md)).
+- **What floats rides on its edge**: the transport, the Ask button and short messages. With the dock
+  all the way up the first two are in the top bar, and a message stands at the foot of the song.
+  None of them lies on a track (`e2e/core-corners.spec.ts`).
 - **A shut dock is `hidden` and `inert`**, so it never holds the tab order.
 - Going inside a clip raises a low dock, and going out gives the height back.
 - Reduced motion: it arrives at once.
