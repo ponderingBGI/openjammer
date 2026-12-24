@@ -107,6 +107,23 @@ test('Space plays a song let go in a fresh project, in its own tempo, and stops 
     await expect(deck).toHaveAttribute('data-player-state', 'playing', { timeout: 15_000 });
 });
 
+test('Stop stops a song that was put into a group while it played', async ({ page }) => {
+    await page.goto('/');
+    await expect(node(page, 'synth')).toBeVisible({ timeout: 30_000 });
+    await letGo(page, clicks(20), 'Long_Way_Home.wav');
+    const deck = node(page, 'player').locator('.song-deck');
+    await expect(deck).toHaveAttribute('data-player-state', 'ready', { timeout: 30_000 });
+    await page.keyboard.press('Space');
+    await expect.poll(() => loudness(page), { timeout: 15_000 }).toBeGreaterThan(0.01);
+    await page.keyboard.press('ControlOrMeta+g');
+    await expect(node(page, 'player')).toHaveCount(0);
+    await expect.poll(() => loudness(page), { timeout: 15_000 }).toBeGreaterThan(0.01);
+    await page.keyboard.press('Space');
+    await expect.poll(async () => (await askEngine(page, 'transport')).join()).toContain(' paused ');
+    await page.waitForTimeout(700);
+    expect(await loudness(page)).toBeLessThan(0.0001);
+});
+
 test('a song that was played to goes into the timeline with what was played, and Play has both', async ({ page }) => {
     await page.goto('/');
     await expect(node(page, 'synth')).toBeVisible({ timeout: 30_000 });
