@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useCoreRuntime } from '../../../core/coreRuntime';
 import { transportRolling, useCoreTransport } from '../../../core/coreTransport';
 import { closed, Playhead } from '../../../core/songGrid';
-import { everyFrame } from '../../../motion/spring';
+import { everyLive } from '../../../motion/live';
 import type { Palette } from './songTiles';
 
 export interface Colours {
@@ -51,7 +51,7 @@ export function useClosing(waits: boolean, beats: number, show: (share: number) 
         const offs = [
             hub.subscribe(position, (value) => head.current.hear(Number(value) || 0)),
             hub.subscribe(tempo, () => {}),
-            everyFrame((seconds) => {
+            everyLive((seconds) => {
                 const rolls = transportRolling(useCoreTransport.getState());
                 show(closed(head.current.go(seconds, rolls ? (Number(hub.get(tempo)) || 0) / 60 : 0, null), beats));
                 return false;
