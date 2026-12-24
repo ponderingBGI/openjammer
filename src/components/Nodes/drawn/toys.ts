@@ -7,6 +7,7 @@
 
 import type { Kind } from '../../../core/protocol';
 import { HEIGHT, WIDTH, clamp, steps, type Values } from './drawing';
+import { ALL_OUT, BARS, BARS_WIDTH, CAP, COLUMN as BAR, HEIGHT as BARS_HEIGHT, NOTCH, RAIL } from './organ';
 import { DRAWINGS } from './drawings';
 import { KIT, KIT_HEIGHT, KIT_WIDTH } from './kit';
 import { PADS_WIDTH, padsLaid, wavePath } from './pads';
@@ -163,6 +164,20 @@ const sequencer: Toy = {
     },
 };
 
+/** The drawbars as a new organ has them, and a hand that goes over them. */
+const OUT = [8, 8, 8, 3, 0, 0, 0, 0, 2];
+const organ: Toy = {
+    width: BARS_WIDTH,
+    height: BARS_HEIGHT,
+    shapes: (time, alive) => [
+        ...BARS.flatMap(({ make }, i): Shape[] => {
+            const out = clamp(OUT[i]! + alive * (ALL_OUT * sway(time + i * 0.09, 0.5) - OUT[i]!), 0, ALL_OUT) * NOTCH;
+            return [{ make: 'body', d: box(i * BAR + 5, 0, BAR - 10, RAIL + out + 3, 2) }, { make: make === 'white' ? 'white' : 'black', d: box(i * BAR + 1.5, RAIL + out, BAR - 3, CAP, 4) }];
+        }),
+        { make: 'pad', d: box(0, 0, BARS_WIDTH, RAIL, 5) },
+    ],
+};
+
 const speaker: Toy = {
     width: HEIGHT,
     height: HEIGHT,
@@ -186,7 +201,7 @@ function card(kind: Kind | undefined): Toy {
     return { width: WIDTH, height: HEIGHT, shapes: () => shapes };
 }
 
-const TOYS: Readonly<Record<string, Toy>> = { 'keys.in': keys, 'audio.drums': drums, 'instrument.drums': drums, 'audio.sampler': pads, 'audio.in': string, 'audio.looper': looper, 'note.steps': sequencer, 'audio.out': speaker };
+const TOYS: Readonly<Record<string, Toy>> = { 'keys.in': keys, 'audio.drums': drums, 'instrument.drums': drums, 'audio.sampler': pads, 'audio.in': string, 'audio.organ': organ, 'instrument.organ': organ, 'audio.looper': looper, 'note.steps': sequencer, 'audio.out': speaker };
 
 /** The picture of a kind; of something that is none, an empty card. */
 export const toyOf = (kind: Kind | undefined): Toy => (kind && (TOYS[kind.id] ?? drawn(kind))) || card(kind);

@@ -30,6 +30,19 @@ describe('a device that is plugged in', () => {
         expect(map('node synth instrument.synth level=2')).toContain('f1=82:0..4~2');
     });
 
+    it('pulls the drawbars of an organ with its faders, and goes on with its knobs', () => {
+        const minilab = { ...FACE, controls: [...Array.from({ length: 8 }, (_, i): Control => ['knob', `${i + 1}`, `${70 + i}`]), ...Array.from({ length: 4 }, (_, i): Control => ['fader', `${i + 1}`, `${82 + i}`])] };
+        for (const kind of ['audio.organ', 'instrument.organ']) {
+            const { lines } = arrive(model(START.map((line) => line.replace('audio.poly', kind)), PLACES), [], minilab)!;
+            expect(lines.filter((line) => / -> synth\.(d\d+|rotor|level)$/.test(line))).toEqual([
+                'wire keys.f1 -> synth.d16', 'wire keys.f2 -> synth.d513', 'wire keys.f3 -> synth.d8', 'wire keys.f4 -> synth.d4',
+                'wire keys.k1 -> synth.d223', 'wire keys.k2 -> synth.d2', 'wire keys.k3 -> synth.d135', 'wire keys.k4 -> synth.d113', 'wire keys.k5 -> synth.d1',
+                'wire keys.k6 -> synth.rotor',
+            ]);
+            expect(lines.find((line) => line.startsWith('set keys.map'))).toMatch(/f1=82:0\.\.8~8 .*f4=85:0\.\.8~3/);
+        }
+    });
+
     it('is there already when a node hears it, and gives a midi.in that hears anything its name', () => {
         expect(arrive(model(['node m midi.in name="Box"']))).toBeNull();
         expect(arrive(model(['node m midi.in']))).toMatchObject({ node: 'm', lines: ['set m.name "Box MIDI"'] });
