@@ -53,7 +53,7 @@ const WORDS: Readonly<Record<string, string>> = {
     'audio.string': 'string, harp, acoustic guitar, electric guitar',
     'audio.voice': 'voice, instrument',
     'audio.click': 'metronome, click track, count in',
-    'note.steps': 'sequencer, step sequencer, pattern, melody, beat',
+    'note.steps': 'sequencer, step sequencer, pattern, melody, beat, swing, groove, shuffle',
     'note.arp': 'arpeggiator, arpeggio, arpeggios',
     'note.chord': 'chords, harmony, harmonizer, one finger chords, triad, chord player',
     'note.sing': 'hum, voice to notes, audio to midi',

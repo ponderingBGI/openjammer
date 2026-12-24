@@ -85,6 +85,9 @@ describe('the commands that fit', () => {
         expect(fitting('stop')).toEqual([['Stop all sound', true]]);
         expect(fitting('panic')).toEqual([['Stop all sound', true]]);
         expect(fitting('record')[0]).toEqual(['Record', true]);
+        // With no song yet, one begins under the marker.
+        commandNamed('marker', ctx)!.run(ctx);
+        expect(useArrangementStore.getState().arrangement!.locations).toMatchObject([{ name: 'Marker 1', kind: 'mark', startTick: 0 }]);
         // Said out loud, by another name for it too, and only in full.
         expect(commandNamed('Import.', ctx)?.title).toBe('Open file…');
         expect(commandNamed('Imp', ctx)).toBeUndefined();

@@ -4,6 +4,7 @@ import { silence, toggleTransport } from '../../core/toggleTransport';
 import { beginSong } from '../../song/beginSong';
 import { chosenInSong } from '../../song/chosen';
 import { chosenClips, deleteSelection, duplicateSelection, editPoint, muteSelection, splitSelectionAt } from '../../song/editingActions';
+import { addMarker } from '../../song/ops';
 import { recordNow } from '../../song/recordNow';
 import { tapTempo } from '../../song/tapTempo';
 import type { Arrangement } from '../../song/types';
@@ -41,6 +42,10 @@ export function songCommands(): Action[] {
         command('transport.loop', 'Loop', () => song().setLoopEnabled(!song().loopEnabled), { enabled: loops }),
         command('transport.tempo', 'Tempo', () => tempo(), { aka: ['bpm', 'speed', 'slower', 'faster', 'slow down', 'speed up'] }),
         command('transport.tap', 'Tap tempo', () => tapTempo(), { aka: ['tap the tempo'] }),
+        command('song.marker', 'Add marker', () => {
+            const { arrangement, currentTick, mintId, apply } = song();
+            apply(addMarker(arrangement ?? beginSong(), currentTick(), mintId).verbs);
+        }, { aka: ['marker', 'mark this', 'cue point', 'mark here'], keywords: ['cue', 'section', 'verse', 'chorus part'] }),
         ...[[4, 4], [3, 4], [6, 8], [5, 4], [7, 8]].map(([beats, unit]) => meter(beats!, unit!)),
         command('collab.share', 'Share', () => window.dispatchEvent(new CustomEvent('openjammer:share')), { aka: ['invite', 'play together', 'jam together'], keywords: ['link', 'collaborate', 'friend', 'band', 'online'] }),
         command('files.open', 'Open file…', openFiles, { aka: ['import', 'load'], keywords: ['sample', 'sound', 'midi', 'picture', 'workflow', 'patch'] }),

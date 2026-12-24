@@ -197,7 +197,7 @@ const FOLDED_INPUTS: Readonly<Record<string, ReadonlySet<string>>> = {
     'audio.looper': new Set(['wet', 'dry']),
     // Position and tempo follow the song with no wire.
     'ctl.cycle': new Set(['position', 'bpm']),
-    'note.steps': new Set(['step', 'velocity', 'beats']),
+    'note.steps': new Set(['step', 'velocity', 'beats', 'swing']),
     'text.lyrics': new Set(['position', 'per_bar', 'bpm']),
     'note.arp': new Set(['gate', 'hold', 'position', 'bpm']),
     'audio.poly': new Set(['bend', 'range', 'sustain']),

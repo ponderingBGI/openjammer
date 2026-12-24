@@ -1118,8 +1118,9 @@ impl Give<'_> {
             // A device that went away lets go of the keys it put down; a
             // client's `off all` of every key.
             Play::Release => {
-                // The pedal of a device that went away comes up with it.
-                if from.is_some() && held.pedal == from {
+                // The pedal of a device that went away comes up with it, and
+                // with every key any pedal does.
+                if from.is_none() || held.pedal == from {
                     held.controls[SUSTAIN] = 0.0;
                     held.pedal = None;
                 }

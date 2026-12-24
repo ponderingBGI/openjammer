@@ -26,7 +26,7 @@ describe('the words people have for things', () => {
     it.each([
         ['piano', 'Piano'], ['drums', 'Drums'], ['kick', 'Drums'], ['bass', 'Bass'], ['trumpet', 'Brass'], ['violin', 'Strings'],
         ['mic', 'Microphone'], ['microphone', 'Microphone'], ['sound in', 'Microphone'], ['voice', 'Synth keys'], ['speaker', 'Speaker'], ['echo', 'Delay'], ['eq', 'Filter'], ['volume', 'Gain'],
-        ['clock', 'Transport'], ['sequencer', 'Steps'], ['arpeggiator', 'Arp'], ['hum', 'Sing'], ['keys', 'Keys'], ['synth', 'Synth'], ['reverb', 'Reverb'],
+        ['clock', 'Transport'], ['sequencer', 'Steps'], ['swing', 'Steps'], ['arpeggiator', 'Arp'], ['hum', 'Sing'], ['keys', 'Keys'], ['synth', 'Synth'], ['reverb', 'Reverb'],
     ])('%s is %s', (words, title) => expect(enter(words)).toBe(title));
 
     it('offers a guitar in the ways there are to play one', () => {
