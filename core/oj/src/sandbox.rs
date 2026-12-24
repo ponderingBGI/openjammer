@@ -1704,7 +1704,7 @@ impl Runner for Sandbox {
             self.run(step, io);
             return false;
         }
-        self.aims.set(step.node, &self.timeline, io);
+        (self.aims).set(step.node, &self.timeline, &mut self.notes, io);
         let node = &self.node_ids[step.node as usize];
         self.plugins.post(node, step, io)
     }
@@ -1717,7 +1717,7 @@ impl Runner for Sandbox {
     fn run(&mut self, step: &Step, io: &mut Io<'_>) {
         // The inputs the song's lanes move hold the lanes' values for this
         // block, or their own constants where a lane does not play.
-        self.aims.set(step.node, &self.timeline, io);
+        (self.aims).set(step.node, &self.timeline, &mut self.notes, io);
         let plan = self.plan[step.node as usize];
         let k = match plan.target {
             Target::Wasm(k) => k,
@@ -1847,6 +1847,19 @@ impl Runner for Sandbox {
 pub type Running = (f32, Option<String>);
 
 impl Sandbox {
+    /// The song moves along under the transport `node`, and what plays goes
+    /// on where `command` has it: said before that song is given. Not
+    /// called while a block runs.
+    pub fn along(&mut self, node: &str, command: crate::transport::Command) -> Result<(), String> {
+        let found = self.transports.get(node);
+        if let Some(beats) = found.and_then(|transport| transport.along(command)) {
+            self.transports
+                .ask(node, crate::transport::Command::Along(beats))?;
+            self.timeline.along(node, beats);
+        }
+        Ok(())
+    }
+
     /// Play another song from the next block on, its lanes moving the
     /// inputs they name. Not called while a block runs.
     pub fn set_song(&mut self, song: crate::timeline::Song) {

@@ -148,8 +148,8 @@ export function leanWhileCarried(): () => void {
         // The drag says it is over before it closes its step of undo, so the cables belong to that step.
         useCanvasStore.subscribe((now, before) => { if (before.isDragging && !now.isDragging) letGo(true); }),
     ];
-    // The window lost is not a hand that let go.
-    const lost = () => letGo(false);
+    // The window lost is not a hand that let go. A focus that only moves within it is heard here too.
+    const lost = ({ target }: Event) => { if (!(target instanceof Element)) letGo(false); };
     window.addEventListener('blur', lost, true);
     return () => {
         for (const off of offs) off();

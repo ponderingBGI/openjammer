@@ -1163,6 +1163,19 @@ export class CoreSession {
     }
 
     /**
+     * Ops of the song in as many requests as `groups`, heard as one change,
+     * and with them what `beside` asks for.
+     */
+    async songAtOnce(groups: ReadonlyArray<readonly string[]>, beside: () => void): Promise<CoreEditResult> {
+        const go = this.hold();
+        const asked = groups.map((ops) => this.songOps(ops));
+        beside();
+        void go();
+        const answers = await Promise.all(asked);
+        return answers.find((answer) => !answer.ok) ?? { ok: true, undo: answers.reverse().flatMap(({ undo }) => undo), reasons: [] };
+    }
+
+    /**
      * Take steps back, last first. Answers the steps still in the patch: none
      * when all went back, and from the first request the engine refused or never
      * answered on, that step (with the undo lines not yet asked for) and those

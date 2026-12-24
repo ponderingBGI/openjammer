@@ -551,6 +551,13 @@ test('a MiniLab 3 looks like itself, and its faders and knobs turn the sound in 
         void session.watch('keys.f1');
         return Number(session.values.get('keys.f1'));
     });
+    // The fader stands somewhere else than the loudness it turns: its first word moves nothing, and then it takes it along.
+    await expect.poll(level).toBeCloseTo(1, 5);
+    await send([0xb0, 14, 100]);
+    await expect.poll(() => at('Fader 1')).toBeCloseTo(100 / 127, 2);
+    expect(await level()).toBeCloseTo(1, 5);
+    await send([0xb0, 14, 50]);
+    await expect.poll(level).toBeCloseTo(0.5, 5);
     // Fader 1 sends 14 in the DAW mode and 82 in the Arturia mode; knob 7 sends 116 and 19.
     for (const [fader, knob, value] of [[14, 116, 127], [82, 19, 0], [14, 116, 64]] as const) {
         await send([0xb0, fader, value], [0xb0, knob, value]);
@@ -558,6 +565,16 @@ test('a MiniLab 3 looks like itself, and its faders and knobs turn the sound in 
         await expect.poll(() => at('Knob 7')).toBeCloseTo(value / 127, 2);
         await expect.poll(level).toBeCloseTo(value / 127, 1);
     }
+    // Turned on the screen, the fader stays drawn where it really is, and where the dial was left is written down.
+    await openCard(page, 'synth');
+    const dial = node(page, 'synth').getByRole('slider', { name: /^level/i });
+    await dial.focus();
+    for (let i = 0; i < 5; i++) await page.keyboard.press('ArrowUp');
+    await expect.poll(level).toBeGreaterThan(0.52);
+    const left = await level();
+    expect(await at('Fader 1')).toBeCloseTo(64 / 127, 2);
+    const map = () => page.evaluate(() => (window as unknown as { __ojCore: { session: { patch: { nodes: Map<string, { sets: Map<string, string> }> } } } }).__ojCore.session.patch.nodes.get('keys')!.sets.get('map')!);
+    await expect.poll(async () => Number(/f1=[^ ]*~([\d.]+)/.exec(await map())?.[1])).toBeCloseTo(left, 4);
     // Its own arpeggiator repeats two held keys: the screen says so, and stops saying it when it stops.
     const screen = face.locator('.minilab3__screen');
     await expect(screen).toHaveText('Arturia');
