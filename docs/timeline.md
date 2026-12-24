@@ -233,6 +233,16 @@ the timeline, not in the song. **What is drawn is heard**: the song never plays 
 - **In a loop, each round is heard in the next.** What was played goes into the song just before the
   loop comes round. A key still held ends with the round. One struck a moment before the end is the
   first beat of the next round, played early, and stands on it.
+- **L closes the loop around what was just played**, as a looper's pedal does (`src/song/loopInk.ts`);
+  so does the loop beside Play, which is there as soon as something was played. While the song plays
+  the loop is the bars that were played. Pressed late, the song goes back by whole rounds, so the beat
+  goes on; within 150 ms what began in the round meanwhile is heard at once. A stroke that is only the
+  first beat of the next round is not doubled.
+- **The first beat there is sets the tempo.** In a song with nothing in it, played while it stands,
+  the time from the first stroke to L is one, two, four or more bars, whichever is nearest to the
+  tempo that was set, or to 105. The song goes on from where the hand is, however long the engine
+  took. More than two seconds after the last stroke L is no beat: the loop is laid down in whole bars
+  of the song's tempo, and nothing starts by itself. All of it is one step of undo.
 - **What a looper records is the looper's.** Played while a looper behind the instrument records, it
   is drawn paler, and Play and a loop's next round leave it out: it is heard from the looper, and
   would be heard twice. A press or `Enter` still makes it a clip.
@@ -332,7 +342,7 @@ it.
   round the pointer, double-click for the whole song and again for where you were. Hold still
   and the song opens there ([Room in the song](#room-in-the-song)). The strip on
   its top edge is the loop: drag across it to loop a stretch, press the loop to turn it off or
-  on, drag its ends. `L` loops what is chosen, or the whole song, and again turns it off and on, and so does the loop beside Play, which is there once a song has a clip. Sections have a row above the bars once the song has one.
+  on, drag its ends. `L` loops what was just played, else what is chosen, or the whole song, and again turns it off and on, and so does the loop beside Play, which is there once something was played or is in the song. Sections have a row above the bars once the song has one.
 - **The corner** left of the ruler has the export once there are clips. What the
   hand would do differently now stands there too, only while it is so: a tool other than the
   hand, ripple, snapping turned off, a chosen grid. Press it and it is as before

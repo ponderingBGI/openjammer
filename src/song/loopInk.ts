@@ -183,10 +183,10 @@ function closeFree(all: readonly Played[], at: number): boolean {
     const sounds = layDown(inRound, at, [from, from + long], beat.bpm === tempoBpm ? undefined : beat.bpm);
     if (!inTime) return true;
     if (first) window.dispatchEvent(new CustomEvent('openjammer:tap'));
-    // Struck already, the first beat is not heard again: the song goes on behind it. A sound is on its way for a moment.
-    const sung = all.some(({ phrase }) => phrase.take);
-    const go = () => { playFrom(from + ((once + (length < at - zero || sung ? (performance.now() - zero - length) * scale : 0)) % long)); };
-    if (sung) void Promise.allSettled(sounds).then(go);
+    // Struck already, the first beat is not heard again.
+    const go = () => { playFrom(from, { since: zero + length, late: length === at - zero }); };
+    // A sound is on its way into the song for a moment.
+    if (all.some(({ phrase }) => phrase.take)) void Promise.allSettled(sounds).then(go);
     else go();
     return true;
 }

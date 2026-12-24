@@ -256,7 +256,7 @@ describe('L after the first beat of all', () => {
         expect(kept[0]).toEqual([36, 0]);
         expect(Math.abs(kept[4]![1]! - BAR), 'half way is the second bar').toBeLessThan(4);
         expect(driver.play).toHaveBeenCalledOnce();
-        expect(vi.mocked(driver.play).mock.calls[0]![1]).toBe(0);
+        expect(vi.mocked(driver.play).mock.calls[0]!.slice(1)).toEqual([0, { since: now, late: true }]);
         expect(useHistoryStore.getState().entries, 'one step back').toHaveLength(1);
     });
 
@@ -267,7 +267,7 @@ describe('L after the first beat of all', () => {
         expect(store().arrangement?.tempoBpm).toBe(120);
         expect(loop()).toEqual([0, BAR, true]);
         expect(notes()).toHaveLength(4);
-        expect(Math.round(vi.mocked(driver.play).mock.calls[0]![1])).toBe(Math.round(50 * PER_MS));
+        expect(vi.mocked(driver.play).mock.calls[0]!.slice(1)).toEqual([0, { since: zero + 2000, late: false }]);
     });
 
     it('fills a bar with rounds of a beat that is shorter, and goes on in it', () => {
@@ -277,7 +277,7 @@ describe('L after the first beat of all', () => {
         expect(store().arrangement?.tempoBpm).toBe(120);
         expect(loop()).toEqual([0, BAR, true]);
         expect(notes()).toEqual([[36, 0], [38, BAR / 4], [36, BAR / 2], [38, 3 * BAR / 4]]);
-        expect(vi.mocked(driver.play).mock.calls[0]![1]).toBe(BAR / 2);
+        expect(vi.mocked(driver.play).mock.calls[0]!.slice(1), 'both rounds are the same').toEqual([0, { since: now, late: true }]);
     });
 
     it('takes what was played on two instruments', () => {

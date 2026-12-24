@@ -130,9 +130,17 @@ const NO_ENGINE = 'the engine is not connected yet.';
  * through `receiveTransportFrame`. `null` (until the core binds): nothing
  * plays; the store keeps its own playhead and switches.
  */
+/** A beat that a hand began, and the song goes on with. */
+export interface BeatGoingOn {
+    /** When the place it plays from was, on the page's clock: the song is as far behind that by now as the time since. */
+    since: number;
+    /** What began there meanwhile is heard at once: no hand struck it. */
+    late: boolean;
+}
+
 export interface SongTransportDriver {
     /** Play from `tick`. Throws with words for the player when it cannot. */
-    play: (arr: Arrangement, tick: number) => void;
+    play: (arr: Arrangement, tick: number, beat?: BeatGoingOn) => void;
     /** Hold the playhead where it is. */
     pause: () => void;
     /** Move the playhead to `tick`, playing or not. */
@@ -283,9 +291,9 @@ export async function dropSounds(on: SoundPlace, tick: number, sounds: readonly 
 }
 
 /** Play `arr` from `playheadTick` on the song's transport, until it is stopped. Throws when nothing plays the song. */
-function startPreview(arr: Arrangement, playheadTick: number): void {
+function startPreview(arr: Arrangement, playheadTick: number, beat?: BeatGoingOn): void {
     if (!songTransport) throw new Error(NO_ENGINE);
-    songTransport.play(arr, playheadTick);
+    songTransport.play(arr, playheadTick, ...(beat ? [beat] : []));
 }
 
 /** Stop the song's transport. Never throws. */
@@ -441,7 +449,7 @@ interface ArrangementStore {
     selectClip: (clipId: string | null) => void;
 
     /** Play from where the playhead stands, or from `from`; Stop goes back to the playhead's place. */
-    play: (from?: number) => void;
+    play: (from?: number, beat?: BeatGoingOn) => void;
     stop: () => void;
     /** Ask the engine to start again after it never answered. See {@link transportAwaitingEngine}. */
     retryTransport: () => void;
@@ -828,7 +836,7 @@ export const useArrangementStore = create<ArrangementStore>((set, get) => {
 
         selectClip: (clipId) => set({ selectedClipId: clipId }),
 
-        play: (from) => {
+        play: (from, beat) => {
             if (get().isPlaying) return;
             const arr = get().arrangement;
             if (!arr) return;
@@ -839,7 +847,7 @@ export const useArrangementStore = create<ArrangementStore>((set, get) => {
             const origin = from ?? placed;
             try {
                 playCommandSample = tickToSample(buildTempoMap(arr), origin);
-                startPreview(arr, origin);
+                startPreview(arr, origin, beat);
                 const generation = ++transportGeneration;
                 set({ isPlaying: true, playOriginTick: placed, transportPending: 'play', transportError: null, transportAwaitedCommand: null });
                 armPendingTransportTimeout(generation, 'play');

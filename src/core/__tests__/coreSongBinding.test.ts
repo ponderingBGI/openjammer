@@ -7,7 +7,7 @@
  * or a song that waited for a gesture.
  */
 
-import { afterEach, describe, expect, it, onTestFinished } from 'vitest';
+import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { setSongTransportDriver, useArrangementStore } from '../../store/arrangementStore';
 import { useHistoryStore } from '../../store/historyStore';
 import { normalizeArrangement } from '../../song/normalize';
@@ -287,6 +287,22 @@ describe('the arrangement following a core session', () => {
             }
             expect(said).toContain('loop 0 8');
             expect(said.at(-1)).toBe('seek into 0 8 late');
+        });
+
+        it('begins as far into the round as the hand is that began the beat', async () => {
+            const session = new HeldSession();
+            session.patch = docFromLines(['node clock ctl.transport autoplay=0', 'node t timeline.track']);
+            attach(session);
+            session.giveSong([...SONG, 'node l location name="Loop" type="loop" at=0 end=7680']);
+            await flush();
+            const store = () => useArrangementStore.getState();
+            useArrangementStore.setState({ loopEnabled: true });
+            const now = vi.spyOn(performance, 'now').mockReturnValue(5000);
+            onTestFinished(() => now.mockRestore());
+            // 100 ms at 120 are a fifth of a beat.
+            store().play(0, { since: 4900, late: true });
+            await flush();
+            expect(session.transports.map((t) => t.words).filter((words) => !words.startsWith('loop'))).toEqual(['hold', 'seek 8.2', 'play', 'seek into 0 8 late', 'go']);
         });
 
         it('lets what plays go on in its place of the music when time comes in before it or goes', async () => {

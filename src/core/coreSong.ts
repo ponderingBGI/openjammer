@@ -1777,11 +1777,22 @@ export function attachCoreSong(session: CoreSession, passOver?: (line: string, u
     let endingTake = 0;
     const driver: SongTransportDriver = {
         clock: () => status && { tempoBpm: status.bpm, timeSignature: status.meter },
-        play: (arr, tick) => {
+        play: (arr, tick, beat) => {
             const beats = formatNumber(Math.round(tick) / (arr.ppq ?? PPQ));
             const generation = ++playGeneration;
             const cancelled = () => disposed || generation !== playGeneration;
             const go = async (node: string) => {
+                const loop = loopNow();
+                if (beat && loop && !store.getState().countInBars) {
+                    // As far into a round as the hand is, however long the edits before this took: it was there without a gap.
+                    const gone = ((performance.now() - beat.since) * arr.tempoBpm) / 60_000;
+                    await session.songAtOnce([], () => {
+                        void session.transport(`seek ${formatNumber(Number(loop.split(' ')[1]) + gone)}`, node);
+                        void session.transport('play', node);
+                        void session.transport(`seek into ${loop}${beat.late ? ' late' : ''}`, node);
+                    });
+                    return;
+                }
                 await session.transport(`seek ${beats}`, node);
                 if (!cancelled()) await session.transport('play', node);
             };

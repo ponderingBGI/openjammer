@@ -10,7 +10,7 @@
  * puts it into the song.
  */
 
-import { useArrangementStore } from '../store/arrangementStore';
+import { useArrangementStore, type BeatGoingOn } from '../store/arrangementStore';
 import { coversCanvas, useUiViewStore } from '../store/uiViewStore';
 import { beginSong, laneOf, type OpenLane } from './beginSong';
 import { EARLY_MS, keepPhrase, phraseLies, shownPhrase, useInk, type Phrase } from './ink';
@@ -82,9 +82,9 @@ function begun(tick: number, origin: number): void {
 }
 
 /** Play from `tick`, or from where the playhead stands. What is struck until it is heard belongs to the beginning. */
-export function playFrom(tick?: number): void {
+export function playFrom(tick?: number, beat?: BeatGoingOn): void {
     asked.from = tick;
-    useArrangementStore.getState().play(tick);
+    useArrangementStore.getState().play(tick, beat);
 }
 
 /**
