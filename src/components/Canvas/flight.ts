@@ -13,7 +13,8 @@
  */
 
 import { useCanvasNavigationStore, pathTo } from '../../store/canvasNavigationStore';
-import { useCanvasStore } from '../../store/canvasStore';
+import { MIN_ZOOM, useCanvasStore } from '../../store/canvasStore';
+import { openSongs } from '../Songs/door';
 import { prefersReducedMotion, Spring } from '../../motion/spring';
 import { between, css, drawPaper, inverse, STILL, through, type Camera } from './camera';
 import { fitLevel, levelBounds } from './levelBounds';
@@ -247,6 +248,8 @@ const REACH = 1.6;
 const NEAR = 0.24;
 /** This much smaller than it needs to be to be seen whole, and you are on your way out. */
 const FAR = 0.62;
+/** And this much smaller at the top, where that is a step back to all the songs: less is still a look at the canvas from afar. */
+const AWAY = 0.4;
 
 function letGo(): void {
     if (!hand) return;
@@ -298,10 +301,14 @@ export function pinchThrough(factor: number, target: EventTarget | null): boolea
         nav.enterNode(nodeId);
         return true;
     }
-    if (nav.currentViewNodeId === null) return false;
     const { zoom, canvasRect } = useCanvasStore.getState();
     const bounds = levelBounds();
     const whole = bounds ? Math.min(1, canvasRect.width / (bounds.width + 80), canvasRect.height / (bounds.height + 80)) : 1;
+    if (nav.currentViewNodeId === null) {
+        if (zoom * factor > Math.max(MIN_ZOOM, whole * AWAY) || !openSongs()) return false;
+        fitLevel();
+        return true;
+    }
     if (zoom * factor > whole * FAR) return false;
     hold(step);
     nav.exitToParent();

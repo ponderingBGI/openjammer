@@ -113,6 +113,14 @@ describe('the commands that fit', () => {
         expect(open).toHaveBeenCalledOnce();
     });
 
+    it('bring back a song that was thrown away', () => {
+        const bringBack = vi.fn();
+        registerAll(projectCommands([], [], [{ id: '1', name: 'Late Train', bringBack }]));
+        expect(fitting('restore')).toEqual([['Bring back Late Train', false]]);
+        commandNamed('bring back late train', buildPaletteCtx())!.run(buildPaletteCtx());
+        expect(bringBack).toHaveBeenCalledOnce();
+    });
+
     it('do to the song what a hand does, by the names people have for it', () => {
         registerAll(songCommands());
         const ctx = buildPaletteCtx();

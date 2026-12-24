@@ -64,19 +64,6 @@
 }
 .oj-topbar__brand:focus-visible { outline: none; box-shadow: var(--focus-ring); }
 
-.oj-topbar__menus {
-    position: relative;
-    display: inline-flex;
-    align-items: center;
-    gap: 2px;
-    flex: none;
-    transition: opacity var(--motion-fast), transform var(--motion-spring);
-}
-.oj-topbar__home:not(:hover, :focus-within, :has([aria-expanded="true"], [role="alertdialog"], [role="dialog"])) .oj-topbar__menus {
-    opacity: 0;
-    transform: translateX(-10px);
-}
-
 /* What is there when a hand comes near, and out of the way until then. A finger never comes near: there it stays. */
 .oj-topbar__near {
     transition: opacity var(--motion-fast), transform var(--motion-spring);
@@ -122,15 +109,10 @@
     flex-shrink: 0;
 }
 
-/* A narrow window: undo and redo leave the bar; Edit and Ctrl+Z keep them. */
 @media (max-width: 820px) {
     .oj-topbar {
         gap: var(--space-sm);
         padding: 0 var(--space-sm);
-    }
-
-    .oj-topbar__history {
-        display: none;
     }
 }
 

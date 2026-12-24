@@ -35,7 +35,7 @@ shows how: the number on the cards goes down by itself, and for a moment the let
 keys they would play. A browser starts sound on a person's first
 touch, and that number is one.
 
-**Starter sets** to begin from instead, in File ▸ New from Example and in the field, in the page and in
+**Starter sets** to begin from instead, at the foot of [the songs](#the-songs) and in the field, in the page and in
 the desktop app (`src-tauri/src/core_engine/starters.rs`): Beat, Loop station and Lofi, each a patch in
 `core/examples` with its layout beside it, Lofi with its song too. Each waits for Play, opens whole and
 in sight, and has a keyboard to play over it.
@@ -163,6 +163,36 @@ over the paper, until a word is typed.
 - **The paper does not run out.** Between the dots new ones appear as you go deeper.
 - Reduced motion: you are there at once.
 
+## The songs
+
+`src/components/Songs/`: `deskFlight.ts` (the way), `deskLayout.ts` (how they lie), `SongPicture.tsx` (one that
+is not open), `throwSheet.ts` (one in the hand), `Songs.tsx`. `src/core/sheetLook.ts` reads what a picture shows.
+
+There are no menus. One step further out than the top of a song lie all the songs, as sheets on the same paper:
+`Q` at the top, a press on the name of the app, or a pinch out until the song is small.
+
+- **The open song is there itself**, not a picture of it: the canvas, the timeline and the pill are made as small
+  as their sheet, and it plays on. `Space` works there too.
+- **The others show what is in them**, drawn from their files: their cards where they stand with their cables, and
+  the clips on their tracks. A sheet has the shape of the window, so what you fly into is what you find.
+- **Going in is one zoom into a sheet**, with a press, `E` or `Enter`, or a pinch into it; back into the open one
+  with `Escape`. A page opens another song with a reload: the picture that filled the window stays until the
+  song's own canvas is drawn (`nextPage.ts`). One that does not open says why, and you are back among them.
+- **At the foot lies what a new one begins from**: an empty one and the starter sets, and on the desktop a folder
+  of your own. None of it asks anything first.
+- **The open song's name is changed where it stands**, and beside it are its export and a copy.
+- **A song is thrown off the table**: pull its sheet and let go in a flick, or over the edge of the window; `Delete`
+  and the bin beside its name do the same. Let go with a still hand it lies back. Nothing asks first: its place
+  stays, empty, for as long as you are here, and a press on it or `Ctrl+Z` brings the song back; later
+  "Bring back" and its name in the field do. In the page a thrown song is kept for 30 days
+  ([browser-core.md](browser-core.md)). On the desktop only its sheet goes (`src/core/putAway.ts`): the folder is
+  yours and stays, and opening it puts the song on the table again.
+- **A new song that was only looked at is gone once you leave it** (the page): it was never changed, named, played
+  in or put in the set.
+- What the menus held besides is a word in the field: "Save a copy", "Empty the canvas", "Bring in an old project",
+  "Ghost mode", "Pause loopers", "Find missing samples" while there are any.
+- An engine behind a door serves the one patch it was started on: there the name leads nowhere.
+
 ## The words of a song
 
 `E` on a card of words (`text.lyrics`) shows them as large as the screen (`src/components/Words`), to
@@ -270,7 +300,7 @@ right-click menu. Clips and notes have the same ring, with tools of their own
 folders), `src/core/audition.ts` (hearing a sound).
 
 A shelf of the sounds the project keeps and of those in the person's own folders, as one list, at the right edge
-between the top bar and the dock, never over the dock. `Ctrl+B` or View > Library opens it; `Escape`, its × or the
+between the top bar and the dock, never over the dock. `Ctrl+B` or the folder in the top bar opens it; `Escape`, its × or the
 same key closes it.
 
 - **It is picked by ear.** A press on a sound plays it, a second one stops it, `Up` and `Down` walk along and
@@ -385,10 +415,11 @@ version. `settingsOpen.ts` opens them, at a part when one is asked for by its na
 ## The top corners
 
 `src/components/Shell/Topbar.tsx`. No band; the canvas runs underneath and takes the pointer
-between the controls. **Left:** the name of the app, which opens into File / Edit / View when a
-hand comes near, and the way out of a node when inside one. **Right:** settings, undo, redo and the clock of the
-[history](history.md) once there is something to take back, and anything that is wrong. The project, sharing and "?"
-(the Explain mode) come when a hand comes near (`.oj-topbar__near`), and stay for a finger.
+between the controls. **Left:** the name of the app, which steps back to
+[all the songs](#the-songs), and the way out of a node when inside one. **Right:** settings, undo, redo and the
+clock of the [history](history.md) once there is something to take back, and anything that is wrong. The project,
+the library, sharing and "?" (the Explain mode) come when a hand comes near (`.oj-topbar__near`), and stay for a
+finger.
 
 **Explain shows it on the thing itself.** While "?" is open, a hand plays what can be done with
 the thing under the pointer, on that thing, over and over: it pulls the cable to the card that

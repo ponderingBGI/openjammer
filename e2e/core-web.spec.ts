@@ -830,9 +830,8 @@ test('a recorder in a page records what is played; the take is dragged onto the 
     await page.reload();
     await opened(page);
     expect((await asked(page, 'blobs')).some((l) => l.startsWith(`stored ${hash} ${wav.length} here`))).toBe(true);
-    await page.getByRole('button', { name: 'OpenJammer', exact: true }).hover();
-    await page.getByRole('button', { name: 'View', exact: true }).click();
-    await page.getByRole('menuitem', { name: 'Library' }).click();
+    await page.getByRole('button', { name: 'Settings' }).hover();
+    await page.getByRole('button', { name: 'Library', exact: true }).click();
     await expect(page.getByText('rec', { exact: true }).first()).toBeVisible();
     if (process.env.OJ_SHOT) await page.screenshot({ path: process.env.OJ_SHOT.replace('.png', '-library.png') });
     expect(errors).toEqual([]);
@@ -969,8 +968,8 @@ test('a sound the song plays is decoded in a worker of its own, and the audio th
     const [hash] = await keptBlobs(page);
 
     // What the canvas asks of a file dropped on a track: its length and peaks, decoded off the audio thread.
-    const said = await asked(page, `song sound ${hash}`);
-    expect(said.find((l) => l.startsWith(`sound ${hash} `))).toMatch(/ frames=4800 rate=48000 channels=1 peaks="/);
+    // The file is there a moment before the door knows of it.
+    await expect.poll(async () => (await asked(page, `song sound ${hash}`)).find((l) => l.startsWith(`sound ${hash} `)) ?? '').toMatch(/ frames=4800 rate=48000 channels=1 peaks="/);
     expect(workers.some((url) => url.includes('ojEngineWorker'))).toBe(true);
 
     // A song that plays it, and a sound the project does not hold.

@@ -2,6 +2,9 @@ import { tickToBarBeat, type Timebase } from '../../song/time';
 import type { ArrangementClip } from '../../song/types';
 import type { PitchRange } from '../../store/trackLaneViewStore';
 
+/** An empty timeline opens on this many bars, the width of the field. */
+export const FIRST_BARS = 16;
+
 export function tickToPx(tick: number, leftTick: number, pxPerTick: number): number {
     return (tick - leftTick) * pxPerTick;
 }

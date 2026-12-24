@@ -2,6 +2,7 @@ import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
 import { assertMusicalDuration, type DecodedWav } from '../helpers/audio';
+import { newFromExample } from '../helpers/newFromExample';
 import { hideTimeline, raiseTimeline, settleField, showTimeline, type SongFixture } from './support';
 
 /**
@@ -418,8 +419,7 @@ export async function loadCoreFixture(
 /** A new project (File ▸ New Project), which the page opens as it opens any project, with what it begins with taken out. */
 export async function openEmptyCoreProject(page: Page): Promise<void> {
     const before = await page.evaluate(() => performance.timeOrigin);
-    await page.locator('.oj-topbar').getByText('File', { exact: true }).click();
-    await page.getByRole('menuitem', { name: /^New Project/ }).click();
+    await newFromExample(page, 'New');
     // Opening a project is a reload of the page (docs/browser-core.md).
     await expect.poll(() => page.evaluate(() => performance.timeOrigin).catch(() => before), { timeout: 30_000 }).not.toBe(before);
     await pageCoreReady(page);
