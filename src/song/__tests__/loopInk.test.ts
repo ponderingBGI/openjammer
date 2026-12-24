@@ -327,6 +327,28 @@ describe('L over a loop of two bars, with the canvas alone', () => {
         loopFromSelection(now);
         expect(notes(), 'what was undone does not come back').toEqual([]);
     });
+
+    it('said in words is about the round that was over by then', () => {
+        store().setArrangement(songWith());
+        store().apply([{ kind: 'setLoopRange', location: { id: 'loop', name: 'Loop', kind: 'loop', startTick: 0, endTick: 2 * BAR } }]);
+        store().setLoopEnabled(true);
+        useUiViewStore.setState({ dockOpen: false });
+        store().play(0);
+        const zero = now;
+        const strikeAt = (beatAt: number, key: number) => {
+            now = zero + beatAt * (960 / PER_MS);
+            at((beatAt % 8) * 960);
+            strike(key);
+        };
+        for (let i = 0; i < 8; i++) strikeAt(i, 60 + i);
+        const said = zero + 8 * (960 / PER_MS) - 100;
+        // The words took five beats to be understood, and the hands went on.
+        now = zero + 13 * (960 / PER_MS);
+        at(5 * 960);
+        expect(loopFromSelection(now, said)).toBe(true);
+        expect(notes().map(([pitch]) => pitch).sort()).toEqual([60, 61, 62, 63, 64, 65, 66, 67]);
+        expect(loop()).toEqual([0, 2 * BAR, true]);
+    });
 });
 
 describe('L after the first beat of all', () => {
