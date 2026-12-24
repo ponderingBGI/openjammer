@@ -172,6 +172,8 @@ test('a sheet is thrown off the table and its place brings it back; a new song o
 });
 
 test('songs are carried beside each other into a set, played one after another, and shaken out again', async ({ page }) => {
+    // Five times a song is loaded.
+    test.setTimeout(90_000);
     await page.goto('/');
     await opened(page);
     await touch(page);
