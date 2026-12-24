@@ -7,6 +7,8 @@
  * cards out without React.
  */
 
+import { fromCards, portsFromCards } from './cards';
+import { PICTURE_HEIGHT } from './cards/card';
 import type { Kind } from './protocol';
 import { DRUM_KITS, RECORDED } from './recorded';
 
@@ -20,10 +22,10 @@ interface LiveFace {
 /** One thing for every instrument that ships, and another for those whose card is hit. */
 const forRecorded = <T>(value: T, kits = value): Record<string, T> => Object.fromEntries(RECORDED.map(({ kind }) => [kind, DRUM_KITS.has(kind) ? kits : value]));
 
-/** What a picture of a sound (`Nodes/drawn`) adds to the height of its card. */
-export const PICTURE_HEIGHT = 116;
+export { PICTURE_HEIGHT };
 
 export const LIVE_FACES: Readonly<Record<string, LiveFace>> = {
+    ...fromCards((card) => card.panel),
     'keys.in': { extraHeight: 150, width: 300 },
     'midi.in': { extraHeight: 300, width: 300 },
     'audio.poly': { extraHeight: PICTURE_HEIGHT, width: 258 },
@@ -41,14 +43,12 @@ export const LIVE_FACES: Readonly<Record<string, LiveFace>> = {
     'audio.sample': { extraHeight: 104, width: 240 },
     'audio.slicer': { extraHeight: 104, width: 240 },
     'audio.in': { extraHeight: 84, width: 258 },
-    'audio.tuner': { extraHeight: PICTURE_HEIGHT, width: 258 },
     'audio.recorder': { extraHeight: 190, width: 220 },
     'audio.looper': { extraHeight: 216, width: 304 },
     'audio.player': { extraHeight: 216, width: 384 },
     'picture.out': { extraHeight: 130, width: 224 },
     'video.in': { extraHeight: 190, width: 256 },
     'video.out': { extraHeight: 150, width: 256 },
-    'text.lyrics': { extraHeight: 190, width: 300 },
     'audio.gain': { extraHeight: 116, width: 258 },
     'audio.isolator': { extraHeight: 116, width: 258 },
     'audio.tune': { extraHeight: PICTURE_HEIGHT, width: 258 },
@@ -84,6 +84,7 @@ export function liveFaceOf(kind: Kind | undefined, id: string | undefined): Live
  * transport at the edge of the canvas plays it, moves it and sets its loop.
  */
 const SOCKETS_ONLY: Readonly<Record<string, ReadonlySet<string>>> = {
+    ...portsFromCards((card) => card.socketOnly),
     'ctl.cycle': new Set(['position', 'bpm']),
     'note.arp': new Set(['position', 'bpm']),
     'audio.player': new Set(['clock', 'tempo', 'beats', 'bar']),
@@ -136,13 +137,13 @@ const ORGAN = [...DRAWBARS, 'rotor'];
 
 /** The inputs a live panel draws a control for, each with its socket. */
 export const PANEL_DIALS: Readonly<Record<string, readonly string[]>> = {
+    ...fromCards((card) => card.panelDials),
     'audio.sampler': ['level', 'attack', 'decay', 'sustain', 'release'],
     'audio.organ': ORGAN,
     'instrument.organ': ORGAN,
     'note.steps': STEP_INPUTS,
     'ctl.morph': ['at'],
     'audio.looper': ['length'],
-    'text.lyrics': ['lyrics'],
     'video.in': ['from', 'live'],
     'video.out': ['picture', 'name'],
 };
@@ -159,6 +160,7 @@ export const PANEL_DIALS: Readonly<Record<string, readonly string[]>> = {
  * keyboard does to a recorded instrument, and its transposing, are for a cable.
  */
 const PANEL_INPUTS: Readonly<Record<string, ReadonlySet<string>>> = {
+    ...portsFromCards((card) => card.panelInputs),
     'midi.in': new Set(['device', 'cc', 'map']),
     'audio.voice': new Set(['family']),
     ...forRecorded(new Set(['pedal', 'bend', 'transpose'])),
@@ -173,7 +175,6 @@ const PANEL_INPUTS: Readonly<Record<string, ReadonlySet<string>>> = {
     'audio.slicer': new Set(['sample', 'start', 'end']),
     'note.steps': new Set([...STEP_INPUTS, ...STEPS_CLOCK]),
     'ctl.morph': new Set(['at', ...MORPH_INPUTS]),
-    'text.lyrics': new Set(['lyrics']),
     'video.in': new Set(['from', 'live']),
     'video.out': new Set(['picture', 'name']),
 };
@@ -192,16 +193,15 @@ export function panelDraws(kind: string, port: string): boolean {
  * Their sockets stay, to be wired.
  */
 const PANEL_OUTPUTS: Readonly<Record<string, ReadonlySet<string>>> = {
+    ...portsFromCards((card) => card.panelOutputs),
     'audio.recorder': new Set(['take', 'recording', 'length']),
     'audio.looper': new Set(['state', 'layers', 'kept', 'position', 'loop', 'level']),
     'audio.player': new Set(['playing', 'waiting', 'position', 'length', 'rate']),
     'audio.in': new Set(['peak']),
-    'audio.tuner': new Set(['key', 'cents']),
     'keys.in': new Set(['bend', 'wheel', 'sustain', 'control']),
     'midi.in': new Set(['bend', 'wheel', 'sustain', 'control']),
     'note.steps': new Set(['at']),
     'ctl.morph': new Set(['now', ...MORPH_OUTPUTS]),
-    'text.lyrics': new Set(['line', 'along', 'row']),
     'video.in': new Set(['picture', 'said']),
     'video.out': new Set(['seen', 'said']),
     // The transport of the app shows where the song is.
@@ -224,13 +224,13 @@ export function panelShows(kind: string, port: string): boolean {
  * cable of its own is out, so the cable is seen to end at what it turns.
  */
 const FOLDED_INPUTS: Readonly<Record<string, ReadonlySet<string>>> = {
+    ...portsFromCards((card) => card.folded),
     'keys.in': new Set(['channel', 'cc']),
     'midi.in': new Set(['channel', 'name']),
     'audio.in': new Set(['channel']),
     // At 0 it records until it is stopped.
     'audio.recorder': new Set(['seconds']),
     'audio.click': new Set(['pitch', 'length']),
-    'audio.tuner': new Set(['a4']),
     // With a short delay and feedback it is a flanger, which has a card of its own.
     'audio.chorus': new Set(['delay', 'feedback']),
     'audio.gain': new Set(['glide']),
@@ -244,7 +244,6 @@ const FOLDED_INPUTS: Readonly<Record<string, ReadonlySet<string>>> = {
     'ctl.cycle': new Set(['position', 'bpm']),
     'note.steps': new Set(['step', 'velocity', 'beats', 'swing']),
     'ctl.morph': new Set(['glide']),
-    'text.lyrics': new Set(['position', 'per_bar', 'bpm']),
     'note.arp': new Set(['gate', 'hold', 'position', 'bpm']),
     'audio.poly': new Set(['bend', 'range', 'sustain']),
     'audio.voice': new Set(['transpose', 'pedal', 'bend', 'range']),
@@ -264,6 +263,7 @@ const FOLDED_INPUTS: Readonly<Record<string, ReadonlySet<string>>> = {
  * dials are in the fold, for the exact number.
  */
 const PICTURED_INPUTS: Readonly<Record<string, ReadonlySet<string>>> = {
+    ...portsFromCards((card) => card.pictured),
     'audio.poly': new Set(['attack', 'release', 'level']),
     'audio.voice': new Set(['attack', 'decay', 'sustain', 'release', 'level']),
     'audio.synth': new Set(['attack', 'decay', 'sustain', 'release', 'level', 'wave', 'cutoff']),

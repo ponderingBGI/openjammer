@@ -5,10 +5,12 @@
  * it. A word that fits several kinds names each of them.
  */
 
+import { fromCards } from './cards';
 import { recordedOf, wordsOf } from './recorded';
 
 /** By kind, separated by commas: a word can be two. */
 const WORDS: Readonly<Record<string, string>> = {
+    ...fromCards((card) => card.words),
     'audio.in': 'sound in, mic, input, line in, vocals, singing',
     'audio.out': 'sound out, output, headphones, master',
     'audio.synth': 'oscillators, ladder filter, analog synth',
@@ -46,7 +48,6 @@ const WORDS: Readonly<Record<string, string>> = {
     'audio.envelope': 'envelope follower',
     'audio.looper': 'loop pedal, loop station, loops, overdub, live looping',
     'audio.recorder': 'recording, tape',
-    'audio.tuner': 'tune, tuning, guitar tuner, pitch, in tune, chromatic tuner',
     'audio.sample': 'sound file, audio file, one shot, wav, mp3',
     'audio.player': 'song, track, deck, dj, playback, backing track, play along, music file, loop, turntable, cdj, mp3, flac',
     'audio.sampler': 'mpc, pads',
@@ -74,7 +75,6 @@ const WORDS: Readonly<Record<string, string>> = {
     'picture.out': 'screen, display, projector, visuals',
     'picture.plasma': 'visuals, animation',
     'picture.text': 'words, title, subtitles, caption, lettering, neon',
-    'text.lyrics': 'lyrics, karaoke, teleprompter, song words, lrc',
     'video.in': 'webcam, camera, live video, obs, resolume, touchdesigner, vj',
     'video.out': 'live video, screen share, obs, resolume, touchdesigner, vj, stream',
     'dataset.add': 'training set, photos',

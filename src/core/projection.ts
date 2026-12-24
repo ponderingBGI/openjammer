@@ -17,6 +17,7 @@
  *   what is inside groups is put under its holder by `coreGroups.ts`.
  */
 
+import { fromCards } from './cards';
 import { KEYS_KIND, keysModes, newKeysMode, unkeptMode } from './keysModes';
 import { faceInputs, onGenericFace } from './faceInputs';
 import { LIVE_FACES, PICTURE_HEIGHT, VOICE_FAMILIES, folded, isSocketOnly, liveFaceOf, panelShows, voiceFamilyOf } from './liveFaces';
@@ -288,7 +289,8 @@ export function categoryOf(kind: Kind | undefined): NodeCategory {
  * The one name of each kind whose last word alone says too little, or says
  * what another kind is called: the field offers it and its card has it.
  */
-const KIND_NAMES: Readonly<Record<string, string>> = {
+export const KIND_NAMES: Readonly<Record<string, string>> = {
+    ...fromCards((card) => card.name),
     'audio.in': 'Microphone',
     'audio.out': 'Speaker',
     'audio.voice': 'Synth keys',
@@ -505,9 +507,9 @@ const DRAWN_FACES: Partial<Record<NodeType, { width: number; height: number }>> 
 };
 
 /** The cards that are taller than the others until they are opened. */
-const TALL_AT_REST: Record<string, number> = { 'audio.looper': 309, 'audio.player': 296, 'audio.sample': 300, 'audio.slicer': 335, 'audio.sampler': 350, 'ctl.transport': 552, 'colour.mix': 278, 'audio.drums': 277, ...Object.fromEntries([...DRUM_KITS].map((kit) => [kit, 277])), 'text.lyrics': 379 };
+const TALL_AT_REST: Record<string, number> = { ...fromCards((card) => card.tallAtRest), 'audio.looper': 309, 'audio.player': 296, 'audio.sample': 300, 'audio.slicer': 335, 'audio.sampler': 350, 'ctl.transport': 552, 'colour.mix': 278, 'audio.drums': 277, ...Object.fromEntries([...DRUM_KITS].map((kit) => [kit, 277])) };
 /** The cards that are wider than their dials, for the words on them. */
-const WIDE_AT_REST: Record<string, number> = { 'text.join': 304, 'ctl.print': 291, 'note.range': 277, 'text.lyrics': 330 };
+const WIDE_AT_REST: Record<string, number> = { ...fromCards((card) => card.wideAtRest), 'text.join': 304, 'ctl.print': 291, 'note.range': 277 };
 
 /** The card of a track of sound: its wave, and one socket. */
 export const SOUND_TRACK_CARD = { width: 260, height: 86 } as const;
@@ -945,6 +947,7 @@ function clampToPort(kind: Kind | undefined, port: string, value: number): numbe
  * and with this the sound stays about as loud as it was.
  */
 const STARTS: Readonly<Record<string, ReadonlyArray<readonly [port: string, value: number]>>> = {
+    ...fromCards((card) => card.starts),
     'audio.distortion': [['level', 0.3]],
 };
 export const startSets = <Value>(kind: string, sets?: ReadonlyMap<string, Value>): ReadonlyMap<string, number | Value> => new Map<string, number | Value>([...(STARTS[kind] ?? []), ...(sets ?? [])]);
