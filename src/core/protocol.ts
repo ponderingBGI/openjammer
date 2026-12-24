@@ -346,6 +346,11 @@ export function words(line: string): string[] {
     return out;
 }
 
+/** What a line is about: the input it sets, with the level that is on (`p.gain`, `inside wrap p.gain`), or all of it. Two that set the same input are about one thing. */
+export function aimOf(line: string): string {
+    return /^((?:inside \S+ |song |layout )?)(?:un)?set (\S+)/.exec(line)?.slice(1).join('') ?? line;
+}
+
 /** `node.port` in two: a node's id may hold dots, a port's name does not. */
 export function splitRef(ref: string): [node: string, port: string] {
     const dot = ref.lastIndexOf('.');

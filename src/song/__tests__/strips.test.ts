@@ -2,7 +2,7 @@
 
 import { beforeEach, describe, expect, it } from 'vitest';
 import { phraseEdit, useInk, type Heard, type InkPlace } from '../ink';
-import { pushed, roundsWritten, written, type StripLines } from '../strips';
+import { drawnAbove, pushed, roundsWritten, stripAt, turnedOver, written, type StripLines } from '../strips';
 import { timebase } from '../time';
 import type { Arrangement, MidiSource } from '../types';
 import { applyVerbs } from '../verbs';
@@ -96,6 +96,23 @@ describe('the lines of a source', () => {
         const wheel = pushed(undefined, 10, 1);
         expect(written({}, { wheel }, [{ from: 0, to: 100, at: 200 }]).wheel!.at(-1)).toEqual({ tick: 301, value: 0 });
         expect(written(null, { wheel }, [{ from: 0, to: 100, at: 0 }]).wheel!.at(-1)).toEqual({ tick: 100, value: 1 });
+    });
+
+    it('are turned over between two ticks, and twice is as they were', () => {
+        const bend = [{ tick: 0, value: 0 }, { tick: 100, value: 0 }, { tick: 200, value: 1 }, { tick: 300, value: 1 }, { tick: 301, value: 0 }, { tick: 900, value: -1 }];
+        const once = turnedOver({ bend }, 0, 400);
+        expect([98, 150, 200, 250, 350].map((tick) => Math.round(stripAt(once.bend, tick) * 100) / 100 + 0)).toEqual([0, 1, 1, 0.5, 0]);
+        expect(stripAt(once.bend, 900)).toBe(-1);
+        const twice = turnedOver(once, 0, 400);
+        for (let tick = 0; tick <= 900; tick += 50) expect(stripAt(twice.bend, tick)).toBeCloseTo(stripAt(bend, tick), 1);
+    });
+
+    it('draw a note two semitones up at the most, and let it quiver where the wheel is', () => {
+        expect(drawnAbove({ bend: [{ tick: 0, value: 1 }] }, 5, 3)).toBe(2);
+        expect(drawnAbove({}, 5, 3)).toBe(0);
+        const wheel = Array.from({ length: 40 }, (_, x) => drawnAbove({ wheel: [{ tick: 0, value: 1 }] }, 0, x));
+        expect(Math.max(...wheel)).toBeGreaterThan(0.4);
+        expect(Math.min(...wheel)).toBeLessThan(-0.4);
     });
 
     it('go round a loop with the phrase', () => {

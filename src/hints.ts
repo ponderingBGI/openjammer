@@ -57,6 +57,7 @@ export const HINTS = {
     shownRoom: { hint: 'Hold, then pull: room in the song' },
     shownDock: { hint: 'Timeline' },
     shownCount: { hint: 'Pull it back: count in' },
+    shownKey: { hint: 'Pull it onto another key' },
 
     // ── The dock below the canvas ───────────────────────────────────────────
     dock: { hint: 'Timeline', keys: 'Tab', explain: 'Pull it up or push it down. A quick throw opens or shuts it.' },
@@ -144,6 +145,9 @@ export const HINTS = {
     notesJoin: { hint: 'Join', explain: 'The same note again and again becomes one. A tune is held from note to note.' },
     notesStretch: { hint: 'Slower or faster' },
     notesStrum: { hint: 'Strum', explain: 'Right begins with the lowest note, left with the highest.' },
+    stripVelocity: { hint: 'How hard', explain: 'Draw how hard the notes are played. Press here for bends.' },
+    stripBend: { hint: 'Bend', explain: 'Draw how far the notes are bent. Alt draws straight, double-click takes it away. Press here for vibrato.' },
+    stripVibrato: { hint: 'Vibrato', explain: 'Draw how much the notes quiver. Alt draws straight, double-click takes it away.' },
     songKey: { hint: 'The song’s key', explain: 'Found from its notes until you set it.' },
     stayInKey: { hint: 'Only notes of the key' },
     findKey: { hint: 'Find it from the notes' },
@@ -153,7 +157,7 @@ export const HINTS = {
     pluginWindow: { hint: 'Plugin window', explain: 'Opens or closes the plugin’s own window. Double-clicking the node does the same.' },
     pluginLatency: { hint: 'Latency aligned', explain: 'The engine delays the paths beside it to match.' },
     pluginUnconfined: { hint: 'Unconfined', explain: 'This plugin’s host runs without confinement.' },
-    recorderSaved: { hint: 'Saved to project', explain: 'Kept beside the patch, and in the library.' },
+    recorderSave: { hint: 'Save as a file', explain: 'A WAV of your own, to send or to keep. The project and the library have the take already.' },
     clipEffect: { hint: 'On this clip only', keys: 'Del', explain: 'A press shows its card.' },
     clipGain: { hint: 'How loud', explain: 'Drag the line up or down; Shift for fine steps; double-click for 0 dB. Alt+click puts a point on it, to bend it.' },
     clipPoint: { hint: 'How loud here', keys: 'Del', explain: 'Drag it anywhere; double-click takes it off.' },
@@ -177,6 +181,8 @@ export const HINTS = {
     inputLive: { hint: 'Hear what you sing while you sing it', explain: 'For headphones: a microphone that hears its own speakers howls.' },
     inputLatency: { hint: 'Input delay' },
     speakerRoute: { hint: 'Plays on', explain: 'Main follows the Audio settings. Another output plays this node alone, on this computer only.' },
+    cueRoute: { hint: 'Your headphones', explain: 'An output the room does not hear. Where the headphone jack plays what outputs 1 and 2 do, as on a MOTU M4, let the room play from 3+4 in the Audio settings and pick the card here.' },
+    cueSilent: { hint: 'Pick an output', explain: 'It never plays on the main output, so the room does not hear it.' },
     speakerAway: { hint: 'Its output is unplugged', explain: 'This node is silent until the device is back. The rest plays on.' },
     machine: { hint: 'The synth it plays', explain: 'One that is plugged in over MIDI. Its sound comes back through a microphone card, on the input it is plugged into.' },
     machineAway: { hint: 'It is unplugged', explain: 'It is played again as soon as it is back.' },
@@ -193,7 +199,7 @@ export const HINTS = {
     loopUnmute: { hint: 'Press to hear' },
     loopDrop: { hint: 'Take this layer away' },
     loopClear: { hint: 'Clear' },
-    recorderTake: { hint: 'Drag to play it', explain: 'Drag it onto the canvas, a sampler or a track to play it.' },
+    recorderTake: { hint: 'Hear it', explain: 'Space ends it. Drag it onto the canvas, a sampler or a track to use it.' },
     librarySound: { hint: 'Hear it', explain: 'Press it, or walk with the arrows; a press along its wave starts there. Enter, a double press or a drag puts it to use.' },
     libraryWords: { hint: 'Name and #tags', explain: 'Change its name, and add tags as #words. Choose several to tag them all.' },
     libraryKeep: { hint: 'Keep this search', explain: 'It stands among the tags from then on. Press again to let go of it.' },
@@ -260,6 +266,7 @@ export const HINTS = {
     // Rust for nodes the assistant writes in Rust: the assistant's message while it waits, and the Settings row (`CoreRustRow.tsx`).
     rustInstalling: { hint: 'Installing Rust', explain: 'The assistant waits for it, then writes its node.' },
     setRust: { hint: 'Rust compiler', explain: 'For nodes the assistant writes in Rust. It lives in the app’s own folder.' },
+    keysReset: { hint: 'All shortcuts as they came', explain: 'Ctrl+Z here brings yours back.' },
     setRustUnfenced: { hint: 'Not fenced in', explain: 'On this computer the Rust compiler runs with your rights. Allow only nodes you trust.' },
     setRustInstall: { hint: 'Install Rust', explain: 'About 700 MB, from rust-lang.org.' },
     setRustCancel: { hint: 'Cancel', explain: 'Stops the install and removes what it fetched.' },
@@ -363,8 +370,8 @@ export const HINTS = {
     remoteLinked: { hint: 'Linked', explain: 'Edits of the patch and its layout go both ways. Notes you play stay on your computer.' },
     remoteLost: { hint: 'Link lost', explain: 'The other page left or the connection dropped. Invite again to relink.' },
     remoteHold: {
-        hint: 'Hold unpinned kinds',
-        explain: 'Keeps the other computer from running plugin code on yours until you let that kind through.',
+        hint: 'Ask before their plugins run here',
+        explain: 'What they add with a plugin you don’t have waits until you let it through: it would run on your computer.',
     },
     remoteTravels: {
         hint: 'What travels',

@@ -75,6 +75,23 @@ describe('cards', () => {
         expect([shown('fx').position, shown('out').position]).toEqual([{ x: 0, y: 0 }, { x: 300, y: 0 }]);
     });
 
+    it('are drawn where another page puts one, and what else is said in the same breath is drawn too', async () => {
+        store().moveNodes(new Map([['fx', { x: 20, y: 30 }]]));
+        // A move draws only the card that moved; this must not be lost with it.
+        store().updateNodeData('out', { volume: 0.25 });
+        await settled();
+        expect([shown('fx').position, volume()]).toEqual([{ x: 20, y: 30 }, 0.25]);
+        const fx = shown('fx');
+        open.engine.tellAll('layout set out.x 640');
+        await settled();
+        expect(shown('out').position).toEqual({ x: 640, y: 0 });
+        expect(shown('fx')).toBe(fx);
+        open.engine.tellAll('layout set out.y 80');
+        open.engine.tellAll('op set out.volume 0.5');
+        await settled();
+        expect([shown('out').position, volume()]).toEqual([{ x: 640, y: 80 }, 0.5]);
+    });
+
     it('that are deleted take their cables, and one undo brings all back', async () => {
         store().selectNodes(['fx', 'out']);
         store().deleteSelected();

@@ -1,5 +1,6 @@
 /** What a hand does to the song all the time, by its name: typed or said, it is done at once and nobody is asked. */
 
+import { hearTake } from '../../core/audition';
 import { coreParts } from '../../core/coreParts';
 import { backwards, toFullLevel } from '../../core/workOnSounds';
 import { silence, toggleTransport } from '../../core/toggleTransport';
@@ -25,6 +26,7 @@ import { tempoNow, useArrangementStore } from '../../store/arrangementStore';
 import type { Action } from '../../store/commandRegistry';
 import { useEditingContextStore } from '../../store/editingContextStore';
 import { useGraphStore } from '../../store/graphStore';
+import { saveTake } from '../Export/saveTake';
 import { share, SHARED } from '../Arrangement/sending';
 import { openFiles } from '../Canvas/filesToCanvas';
 import { showAll } from '../Canvas/showWhole';
@@ -37,7 +39,7 @@ import { isAddonOn } from '../../core/addons';
 import { useDevices } from '../../midi/deviceStore';
 import { useTrackLaneViewStore } from '../../store/trackLaneViewStore';
 import { useUiViewStore } from '../../store/uiViewStore';
-import { canRecordMix, cardsTaking, endTakes, hearOnly, muteSpeakers, openSpeaker, recordMix, someSilent, speakerIs } from './cardCommands';
+import { canCue, canRecordMix, cardsTaking, cueCard, endTakes, hearOnly, muteSpeakers, newestTake, openSpeaker, recordMix, someSilent, speakerIs, withTake } from './cardCommands';
 import { INTERVALS, type Mode } from '../../music/scale';
 import { findKey, keyName, MODE_NAMES, type Key } from '../../music/key';
 import { endMidiLearn, midiLearn } from './midiLearn';
@@ -49,6 +51,7 @@ const song = () => useArrangementStore.getState();
 /** Something to loop: a song, or what was just played. */
 const loops = () => song().arrangement !== null || useInk.getState().phrases.length > 0;
 const oneCard = () => useGraphStore.getState().selectedNodeIds.size === 1;
+const chosenCard = () => (oneCard() ? useGraphStore.getState().nodes.get([...useGraphStore.getState().selectedNodeIds][0]!) : undefined);
 const notesChosen = () => 'noteIds' in (chosenInSong() ?? {});
 const clipsChosen = () => !notesChosen() && chosenClips().length > 0;
 /** With nothing chosen the whole song is meant, and with it what was just played: what is seen there is heard, and so it is changed. */
@@ -152,6 +155,14 @@ export function songCommands(): Action[] {
             endTakes();
             if (song().isRecording) recordNow();
         }, { aka: ['record', 'end the take'], enabled: () => song().isRecording || cardsTaking().length > 0 }),
+        command('take.hear', 'Play the recording', () => withTake(hearTake), {
+            aka: ['hear the recording', 'listen to the recording', 'play recording', 'play my recording', 'play the take', 'play take', 'play my set', 'listen to my set', 'listen back', 'play it back', 'playback'],
+            enabled: () => newestTake() !== null,
+        }),
+        command('take.save', 'Save the recording', () => withTake(saveTake), {
+            aka: ['save recording', 'save my recording', 'export the recording', 'export recording', 'download the recording', 'download recording', 'save the take', 'save take', 'export take', 'download take', 'save my set', 'export my set', 'download my set'],
+            enabled: () => newestTake() !== null,
+        }),
         command('transport.silence', 'Stop all sound', silence, { aka: ['panic', 'silence', 'quiet', 'shut up', 'kill', 'all notes off', 'stop everything'] }),
         command('transport.metronome', 'Metronome', () => {
             if (!song().arrangement) beginSong();
@@ -213,6 +224,10 @@ export function songCommands(): Action[] {
         command('midi.learn-off', 'MIDI learn off', endMidiLearn, { aka: ['midi learn', 'midi map', 'stop learning', 'done'], enabled: () => useDevices.getState().learning }),
         command('collab.share', 'Share', () => window.dispatchEvent(new CustomEvent('openjammer:share')), { aka: ['invite', 'play together', 'jam together'], keywords: ['link', 'collaborate', 'friend', 'band', 'online'] }),
         command('files.open', 'Open file…', openFiles, { aka: ['import', 'load', 'import midi', 'import audio', 'import a song'], keywords: ['sample', 'sound', 'midi', 'picture', 'workflow', 'patch'] }),
+        command('card.cue', 'Cue in the headphones', () => cueCard(chosenCard()), {
+            aka: ['cue', 'cue this', 'pre listen', 'pre-listen', 'prelisten', 'pfl', 'cue in headphones', 'headphone cue', 'listen in headphones', 'hear in headphones', 'to headphones', 'send to headphones'],
+            enabled: () => canCue(chosenCard()),
+        }),
         command('card.rename', 'Rename', () => nameCard([...useGraphStore.getState().selectedNodeIds][0]!), { aka: ['name'], enabled: oneCard }),
         command('track.rename', 'Rename', () => nameTrack(chosenTracks().map((track) => track.id ?? track.ref)[0]!), { aka: ['name', 'rename track', 'name track'], enabled: () => !oneCard() && chosenTracks().length === 1 }),
         ...([

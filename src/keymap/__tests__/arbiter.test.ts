@@ -249,15 +249,17 @@ describe('keymap arbiter', () => {
         chrome.remove();
     });
 
-    it('Shift+Tab starts a walk over the controls: Tab walks too, until a press or Escape ends it', () => {
+    it.each(['Tab', 'Unidentified'])('Shift+Tab, heard as %s, starts a walk over the controls: Tab walks too, until a press or Escape ends it', (heard) => {
         const run = vi.fn(() => true);
         registerBindingSet({ id: 'global', scope: 'global', entries: [{ actionId: 'view.toggleArrangement', run }] });
-        expect(resolveKeydown(key('Tab', { shiftKey: true }, document.body))).toBe(false);
+        expect(resolveKeydown(key(heard, { code: 'Tab', shiftKey: true }, document.body))).toBe(false);
         for (let i = 0; i < 3; i++) expect(resolveKeydown(key('Tab', {}, document.body))).toBe(false);
         expect(run).not.toHaveBeenCalled();
+        expect(document.documentElement.hasAttribute('data-walking')).toBe(true);
         endWalk();
+        expect(document.documentElement.hasAttribute('data-walking')).toBe(false);
         expect(resolveKeydown(key('Tab', {}, document.body))).toBe(true);
-        resolveKeydown(key('Tab', { shiftKey: true }, document.body));
+        resolveKeydown(key(heard, { code: 'Tab', shiftKey: true }, document.body));
         resolveKeydown(key('Escape', {}, document.body));
         expect(resolveKeydown(key('Tab', {}, document.body))).toBe(true);
         expect(run).toHaveBeenCalledTimes(2);

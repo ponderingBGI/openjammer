@@ -2686,6 +2686,98 @@ fn a_sound_right_after_another_is_a_step_of_its_own() {
 }
 
 #[test]
+fn a_state_named_in_the_file_a_moment_ago_is_not_saved_over() {
+    let s = Scratch::new("state-outside");
+    s.scan();
+    let patch = gain_patch(&s, "outside.oj", false);
+    let served = Serving::start(&s, &patch, &[]);
+    served.wait_for("plugins", "running", Duration::from_secs(20));
+    let mut mine = Listener::join(&patch);
+    for shape in 1..=8 {
+        // Another program names a state, as `oj blob add` does, and the
+        // engine is asked to save before it has looked at the file.
+        let state = format!("ojtest1 value=0.5 shape={shape} played=0");
+        let file = s.write("a.state", &state);
+        let (ok, said) = s.oj(&["blob", "add", &patch, &file, "g.state"]);
+        assert!(ok, "{said}");
+        mine.ask("save g");
+        // Taken, or refused while the plugin takes the new one.
+        let asked = Instant::now();
+        while !served.tell(&["save", "g"]).trim_end().ends_with("ok") {
+            assert!(asked.elapsed() < Duration::from_secs(20), "never saved");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        let kept = named_state(&patch, &std::fs::read_to_string(&patch).unwrap());
+        assert!(
+            kept.contains(&format!(" shape={shape} ")),
+            "{state}: {kept}"
+        );
+    }
+}
+
+#[test]
+fn a_default_never_takes_the_place_of_a_state_the_plugin_is_without() {
+    let s = Scratch::new("state-without");
+    s.scan();
+    let patience = Duration::from_secs(20);
+    // One names bytes the plugin does not take, the other bytes that are
+    // not here.
+    let gone = format!("blob:{}:gone", "ab".repeat(32));
+    for (name, there) in [("refused", true), ("missing", false)] {
+        let without = |patch: &str, node: &str| {
+            match there {
+                true => {
+                    let file = s.write("other.state", "a state of another version");
+                    let (ok, said) = s.oj(&["blob", "add", patch, &file, &format!("{node}.state")]);
+                    assert!(ok, "{said}");
+                }
+                false => {
+                    let text = std::fs::read_to_string(patch).unwrap();
+                    std::fs::write(patch, format!("{text}set {node}.state {gone}\n")).unwrap();
+                }
+            }
+            let text = std::fs::read_to_string(patch).unwrap();
+            let line = text.lines().rfind(|l| l.contains(".state blob:"));
+            line.unwrap().to_string()
+        };
+        let last = |patch: &str| {
+            let text = std::fs::read_to_string(patch).unwrap();
+            let line = text.lines().rfind(|l| l.contains(".state blob:"));
+            line.unwrap().to_string()
+        };
+
+        let patch = gain_patch(&s, &format!("{name}.oj"), false);
+        let named = without(&patch, "g");
+        let mut served = Serving::start(&s, &patch, &[]);
+        served.wait_for("plugins", "running", patience);
+        let said = served.tell(&["save", "g"]);
+        assert!(said.contains("plays without the state"), "{name}: {said}");
+        // A knob turned in its window is kept as a value, and is no sound:
+        // what else it holds is said not to be kept.
+        let listener = Listener::join(&patch);
+        served.tell(&["editor-open", "g"]);
+        listener.until("edited g ", patience);
+        served.tell(&["editor-close", "g"]);
+        listener.until("problem what the plugin of g holds is not kept", patience);
+        served.stop();
+        assert_eq!(last(&patch), named, "{name}");
+
+        // A sound picked for it is the person's, and is kept.
+        let patch = gain_patch(&s, &format!("{name}-pick.oj"), false);
+        let named = without(&patch, "g");
+        let served = Serving::start(&s, &patch, &[]);
+        served.wait_for("plugins", "running", patience);
+        let mut mine = Listener::join(&patch);
+        mine.ask("sound g \"\" \"warm\"");
+        mine.until("op set g.state blob:", patience);
+        assert_ne!(last(&patch), named, "{name}");
+        // From then on that is what it has.
+        let said = served.tell(&["save", "g"]);
+        assert!(said.trim_end().ends_with("ok"), "{name}: {said}");
+    }
+}
+
+#[test]
 fn a_value_outside_its_range_stays_in_the_plugin_and_is_no_trouble() {
     let s = Scratch::new("editor-sound-wide");
     s.scan();
@@ -3140,8 +3232,12 @@ fn a_plugin_that_takes_long_leaves_the_rest_of_the_patch_playing() {
     assert_eq!(underruns(), before);
     // It has taken the last of them: until then there is nothing to save.
     let asked = Instant::now();
-    while !served.tell(&["save", "p"]).trim_end().ends_with("ok") {
-        assert!(asked.elapsed() < Duration::from_secs(20), "never saved");
+    loop {
+        let said = served.tell(&["save", "p"]);
+        if said.trim_end().ends_with("ok") {
+            break;
+        }
+        assert!(asked.elapsed() < Duration::from_secs(20), "{said}");
         std::thread::sleep(Duration::from_millis(100));
     }
     let state = named_state(&patch, &std::fs::read_to_string(&patch).unwrap());
@@ -3294,7 +3390,8 @@ fn a_preset_picked_in_a_plugin_inside_a_group_is_kept_there() {
     let listener = Listener::join(&patch);
     let said = served.tell(&["editor-open", "w/p"]);
     assert!(said.trim_end().ends_with("ok"), "{said}");
-    let word = "inside wrap set p.state blob:";
+    // Said right after the op that names what it holds.
+    let word = "named w/p";
     let heard = listener.until(word, Duration::from_secs(20));
     assert!(
         heard.contains(&"inside wrap set p.gain 0.25".to_string()),
@@ -3316,7 +3413,8 @@ fn a_preset_picked_in_a_plugin_inside_a_group_is_kept_there() {
     std::thread::sleep(Duration::from_millis(200));
     served.tell(&["editor-close", "w/p"]);
     listener.until(word, Duration::from_secs(20));
-    assert_eq!(stored(&patch).len(), 2);
+    // Both, and what it held before anything was done, to go back to.
+    assert_eq!(stored(&patch).len(), 3);
     // The plugin starts anew while its preset's value waits for someone
     // else's turn at the patch: neither the restart nor the sound, which
     // the same thread makes, waits with it. The value is set after.
@@ -3342,6 +3440,172 @@ fn a_preset_picked_in_a_plugin_inside_a_group_is_kept_there() {
     // The bytes are the patch's to keep, though only the kind names them.
     let (ok, said) = s.oj(&["blob", "gc", &patch]);
     assert!(ok && said.contains("0 file(s) removed"), "{said}");
+}
+
+/// A patch with a plugin of `kind` as `p` inside the group `w`, of its kind.
+fn wrapped(s: &Scratch, wrap: &str, kind: &str) -> String {
+    std::fs::create_dir_all(s.0.join("kinds").join(wrap)).unwrap();
+    s.write(
+        &format!("kinds/{wrap}/kind.oj"),
+        &format!("kind {wrap}\nin audio stream -> p.audio\nout audio stream <- p.audio\n"),
+    );
+    s.write(
+        &format!("kinds/{wrap}/patch.oj"),
+        &format!("node p {kind}\n"),
+    );
+    s.write(
+        &format!("kinds/{wrap}/README.md"),
+        "A plugin, wrapped, for a test.\n",
+    );
+    s.write(
+        &format!("{wrap}.oj"),
+        &format!(
+            "node osc audio.sine\nnode w {wrap}\nnode out audio.out\n\
+             wire osc.audio -> w.audio\nwire w.audio -> out.audio\n"
+        ),
+    )
+}
+
+#[test]
+fn what_is_done_to_a_plugin_inside_a_group_is_a_step_too() {
+    let s = Scratch::new("group-steps");
+    s.scan();
+    let patience = Duration::from_secs(20);
+    let edited = |heard: &[String]| -> Vec<String> {
+        (heard.iter())
+            .filter_map(|l| l.strip_prefix("edited w/p "))
+            .map(String::from)
+            .collect()
+    };
+
+    // A knob turned in its window, one that is an input and one that is not.
+    for (wrap, kind, port, set) in [
+        ("knob", GAIN, "gain", "0.25"),
+        ("many", MANY, "more", "\"level_150=0.75\""),
+    ] {
+        let patch = wrapped(&s, wrap, kind);
+        let served = Serving::start(&s, &patch, &[]);
+        served.wait_for("plugins", "running", patience);
+        let mut mine = Listener::join(&patch);
+        mine.ask("editor-open w/p");
+        let heard = mine.until("edited w/p ", patience);
+        assert!(
+            heard.contains(&format!("inside {wrap} set p.{port} {set}")),
+            "{heard:#?}"
+        );
+        assert!(
+            heard.contains(&format!("step w/p 1 bare={port}")),
+            "{heard:#?}"
+        );
+        let undo = edited(&heard);
+        assert_eq!(undo.len(), 1, "{heard:#?}");
+        assert!(
+            undo[0].starts_with(&format!("inside {wrap} set p.{port} ")),
+            "{undo:?}"
+        );
+        // What it holds is named by itself, and is nobody's step.
+        let later = mine.until("named w/p", patience);
+        assert!(edited(&later).is_empty(), "{later:#?}");
+        mine.ask(&undo[0]);
+        mine.until(&undo[0], patience);
+    }
+
+    // A sound asked for, and another right after it: each goes back to what
+    // was there before it.
+    let patch = wrapped(&s, "sound", GAIN);
+    let served = Serving::start(&s, &patch, &[]);
+    served.wait_for("plugins", "running", patience);
+    let mut mine = Listener::join(&patch);
+    let state = |line: &str| {
+        let hash = line.split("blob:").nth(1).unwrap().split(':').next();
+        let file = Path::new(&format!("{patch}.blobs")).join(hash.unwrap());
+        std::fs::read_to_string(file).unwrap()
+    };
+    let word = "edited w/p inside sound set p.state blob:";
+    mine.ask("sound w/p \"\" \"warm\"");
+    let first = mine.until(word, patience);
+    let before = edited(&first).pop().unwrap();
+    assert!(state(&before).contains(" shape=0 "), "{first:#?}");
+    mine.ask("sound w/p \"\" \"wide\"");
+    let second = mine.until(word, patience);
+    let warm = edited(&second).pop().unwrap();
+    assert!(state(&warm).contains(" shape=1 "), "{second:#?}");
+    assert!(!second.iter().any(|l| l.contains(" more")), "{second:#?}");
+    mine.until("named w/p", patience);
+    for undo in [&warm, &before] {
+        mine.ask(undo);
+        mine.until(undo, patience);
+        mine.during(Duration::from_millis(1500));
+        let inner = std::fs::read_to_string(s.0.join("kinds/sound/patch.oj")).unwrap();
+        assert!(
+            inner.trim_end().ends_with(undo.rsplit(' ').next().unwrap()),
+            "{undo}: {inner}"
+        );
+    }
+}
+
+#[test]
+fn a_sound_taken_back_at_once_inside_a_group_leaves_none_of_its_values() {
+    let s = Scratch::new("group-back");
+    s.scan();
+    let patience = Duration::from_secs(20);
+    let patch = wrapped(&s, "wrap", PRESET);
+    let served = Serving::start(&s, &patch, &[]);
+    served.wait_for("plugins", "running", patience);
+    let mut mine = Listener::join(&patch);
+    let pad = "sound w/p \"\" \"warm\"";
+    let word = "edited w/p inside wrap set p.state blob:";
+    mine.ask(pad);
+    let heard = mine.until(word, patience);
+    let before = heard.last().unwrap().split("w/p ").nth(1).unwrap();
+    mine.until("named w/p", patience);
+    // As it was, with nothing said of the gain.
+    mine.ask(before);
+    mine.during(Duration::from_millis(1500));
+    mine.ask("inside wrap unset p.gain");
+    mine.during(Duration::from_millis(1500));
+    // The last that was said of an input: each op is a line at the end.
+    let last = |port: &str| {
+        let inner = std::fs::read_to_string(s.0.join("kinds/wrap/patch.oj")).unwrap();
+        let lines = inner.lines().rev();
+        lines
+            .map(String::from)
+            .find(|l| l.contains(&format!("set p.{port}")))
+    };
+    assert_eq!(last("gain").as_deref(), Some("unset p.gain"));
+
+    // Its value has come, and is not set before it is still.
+    let state = before.strip_prefix("inside wrap ");
+    for wait in [100, 250, 400] {
+        mine.ask(pad);
+        let mut heard = mine.during(Duration::from_millis(wait));
+        mine.ask(before);
+        heard.extend(mine.during(Duration::from_millis(3000)));
+        assert_eq!(last("state").as_deref(), state, "{wait}: {heard:#?}");
+        let gain = last("gain");
+        assert_eq!(gain.as_deref(), Some("unset p.gain"), "{wait}: {heard:#?}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_kind_that_is_not_changed_from_here_gives_no_step() {
+    let s = Scratch::new("group-shared");
+    s.scan();
+    let patience = Duration::from_secs(20);
+    let patch = wrapped(&s, "shared", GAIN);
+    // Another project's, reached through a link.
+    std::fs::create_dir_all(s.0.join("elsewhere")).unwrap();
+    std::fs::rename(s.0.join("kinds/shared"), s.0.join("elsewhere/shared")).unwrap();
+    std::os::unix::fs::symlink(s.0.join("elsewhere/shared"), s.0.join("kinds/shared")).unwrap();
+    let served = Serving::start(&s, &patch, &[]);
+    served.wait_for("plugins", "running", patience);
+    let mut mine = Listener::join(&patch);
+    mine.ask("sound w/p \"\" \"warm\"");
+    let mut heard = mine.until("sounded w/p", patience);
+    heard.extend(mine.during(Duration::from_millis(2500)));
+    let undone = |l: &String| l.starts_with("step ") || l.starts_with("edited ");
+    assert!(!heard.iter().any(undone), "{heard:#?}");
 }
 
 #[test]

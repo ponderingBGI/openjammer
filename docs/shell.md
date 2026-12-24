@@ -409,9 +409,11 @@ off the shelf; what was said of its sounds is there again when it comes back.
   kept. A file over 256 MiB, the most a project keeps of one, has none.
 - **A sound of the project is kept in a folder** by letting it go on that folder: with the name it has on the
   shelf, never over another file. The browser asks for leave to write only then. Firefox and Safari cannot.
-- **A card that takes a sound opens this shelf** ("Library…" on a sampler) and has no list of its own. Its slot shows
+- **A card that takes a sound opens this shelf** ("Library…" on a sampler, or a press on its empty pad while nothing was
+  heard that it could take) and has no list of its own. Its slot shows
   that it waits (`waits` in `core/coreLibraryPanel.ts`), and the chosen row has an arrow into it; `Enter` and a double
-  click do the same. A shelf that was opened for the card closes again.
+  click do the same. The canvas moves so that the card is in sight beside the shelf. A shelf that was opened for the card
+  closes again.
 
 ## Beside the canvas
 
@@ -426,6 +428,10 @@ version. `settingsOpen.ts` opens them, at a part when one is asked for by its na
 - **The shortcuts are the computer's keyboard, drawn** (`KeyboardPicture.tsx`). Keys that do something stand up from it.
   Hold `Ctrl`, `Alt` or `Shift`, on it or for real, and others do. Point at one and the field under it says what it does;
   press it and its shortcuts stand below, each with a keycap that takes other keys. The field finds the rest by name.
+- **A shortcut is pulled from key to key.** What the key does comes off it, with its name, and goes onto the key where it
+  is let go, with `Ctrl`, `Alt` or `Shift` held there if one likes. Whatever was there gets the key that became free
+  (`setBinding`), and flies over to it (`keyFlight.ts`). Nothing asks first: `Ctrl+Z` in there takes it back, a reset of
+  all of them too. `Escape` always leads out, so it stays where it is, and so do the letters that lay down notes.
 - **A warning is said while it matters**: that another output pauses the sound shows on screen while the song plays, and
   in the hint of the row always.
 
@@ -573,7 +579,11 @@ loops an instrument already, so that what is played next is laid over the loop. 
 the instrument with a small pattern once Play is pressed, an arpeggiator goes between the keyboard
 and the instrument, and a recorder hears all that the speaker does, with no cable, also what comes
 later ("record my set" adds one and begins; behind a chosen card it hears that card)
-(`src/core/playsAtOnce.ts`). The first sound on a canvas somebody emptied brings a speaker, a keyboard
+(`src/core/playsAtOnce.ts`). A press on a take plays it, Space ends it, and the button beside it saves
+it as a WAV (`Nodes/TakeRow.tsx`); "play the recording" and "save the recording" mean the newest.
+"Cue" sends the chosen card to the Headphones card, taken before its fader, and once more takes it off
+(`src/core/cue.ts`). That card plays only on an output of its own and says "Silent" until it has one:
+only an output that is called headphones is taken by itself, for any other may be the room's. The first sound on a canvas somebody emptied brings a speaker, a keyboard
 plays the instrument nothing plays yet, and the first speaker hears what is there: they join in whatever
 order they come. The card and its cables are one `Ctrl+Z`. Where two answers are
 possible it stays loose, and so does a tone, because it would sound by itself, and a microphone,
@@ -595,7 +605,8 @@ that has nothing before it hangs. One that has to go back, to a card further lef
 leaves to the right and comes in from the left all the same, in a loop with round corners.
 
 **A new card stands in line.** It takes the free place nearest to what it is wired to, and rather goes
-a little further to stand in a row or a column that is there (`freePlace`). Where one more row would
+a little further to stand in a row or a column that is there (`freePlace`). It rather goes a little out of sight,
+where the canvas steps back to show it, than far from its own or to where the sound would go back to the left. Where one more row would
 push the canvas further away than one more column does, it begins a column, and what it feeds moves on
 to the right (`nextColumn`). So eight instruments are not one long column that is seen from far away.
 

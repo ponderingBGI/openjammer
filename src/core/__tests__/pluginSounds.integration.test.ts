@@ -268,6 +268,58 @@ describe.skipIf(SKIP)('the sounds of plugins, in the field', () => {
         expect(notices.filter(({ level }) => level === 'conflict')).toEqual([]);
     }, 90_000);
 
+    it('a knob turned and a sound tried on a card inside a group go back one by one', async () => {
+        const made: string[] = [];
+        for (const kind of [GAIN, PRESET]) made.push((await binding.addWanted(kind))!);
+        await until('their nodes', () => made.every((node) => session.patch.nodes.has(node)));
+        useGraphStore.getState().selectNodes(made);
+        const group = (await binding.groupSelected())!;
+        const kind = await until('the group', () => session.patch.nodes.get(group)?.kind);
+        await until('its inside', () => session.insides.has(kind));
+        const [gain, preset] = await until('the cards', () => {
+            const ids = [GAIN, PRESET].map((of) => [...session.insides.get(kind)!.patch.nodes].find(([, node]) => node.kind === of)?.[0]);
+            return ids.every(Boolean) && (ids as [string, string]);
+        });
+        const inner = (node: string) => Object.fromEntries(session.insides.get(kind)!.patch.nodes.get(node)?.sets ?? []);
+        const at = steps();
+
+        await focusEditor(`${group}/${gain}`);
+        await until('the step of the knob', () => steps() === at + 1);
+        expect(inner(gain).gain).toBe('0.25');
+        await until('what the plugin holds', () => inner(gain).state);
+
+        useGraphStore.getState().selectNodes([`${group}/${preset}`]);
+        const name = called(`${group}/${preset}`);
+        const nodes = session.patch.nodes.size;
+        say('deep bass');
+        await until('the step of the sound', () => steps() === at + 2);
+        // It went into that card, which is called after it, and into no new one.
+        expect(session.patch.nodes.size).toBe(nodes);
+        await until('its name', () => called(`${group}/${preset}`) === 'Deep "one"');
+        await until('its value', () => inner(preset).gain === '0.25');
+        await until('what it holds', () => inner(preset).state);
+        await new Promise((resolve) => setTimeout(resolve, 2500));
+        expect(steps()).toBe(at + 2);
+        const held = inner(preset);
+
+        history().undo();
+        await until('no value', () => !inner(preset).gain && inner(preset).state !== held.state);
+        await until('the name before', () => called(`${group}/${preset}`) === name);
+        expect(inner(gain).gain).toBe('0.25');
+        history().redo();
+        await until('the sound again', () => inner(preset).gain === '0.25' && inner(preset).state === held.state);
+        history().undo();
+        await until('no value again', () => !inner(preset).gain);
+        history().undo();
+        await until('the knob before', () => inner(gain).gain !== '0.25');
+        await new Promise((resolve) => setTimeout(resolve, 2500));
+        expect(steps()).toBe(at);
+        expect(notices.filter(({ level }) => level === 'conflict')).toEqual([]);
+        for (let left = 3; left > 0; left--) history().undo();
+        await until('the nodes to go', () => !session.patch.nodes.has(group) && made.every((node) => !session.patch.nodes.has(node)));
+        expect(notices.filter(({ level }) => level === 'conflict')).toEqual([]);
+    }, 90_000);
+
     it('a preset picked in the window of a plugin is one step, all it changed', async () => {
         const node = (await binding.addWanted(PRESET))!;
         await until('its node', () => session.patch.nodes.has(node));

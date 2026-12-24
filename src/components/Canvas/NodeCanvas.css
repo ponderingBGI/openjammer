@@ -289,7 +289,8 @@
 }
 
 /* The card in hand lies over its neighbours: opened, it may be larger than the room between them, and so may an open list. */
-:is([data-canvas-node-root], [data-canvas-node-root] > *):is(.is-selected, .is-open, :has(.oj-device-select__list), :has(> .oj-node:is(.is-selected, .is-open))) {
+[data-canvas-node-root]:is(.is-in-hand, :focus-within),
+[data-canvas-node-root] > :is(.is-selected, .is-open) {
     z-index: calc(var(--z-node) + 10);
 }
 

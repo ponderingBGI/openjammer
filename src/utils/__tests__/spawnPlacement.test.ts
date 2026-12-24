@@ -46,8 +46,19 @@ describe('the placement rule', () => {
         expect(before.x, 'in line with the card above it').toBe(600);
         expect(before.y).toBeGreaterThanOrEqual(382);
         // With no room before it, after it.
-        const full = [{ x: 0, y: 0, width: 1070, height: 900 }];
+        const full = [{ x: 0, y: 0, width: 1070, height: 1400 }];
         expect(freePlace({ x: 600, y: 200 }, CARD, full, VIEW, { before: 870 }).x).toBeGreaterThanOrEqual(1070);
+    });
+
+    it('goes a little out of sight below, rather than behind what it feeds or far from it', () => {
+        // The first three cards in a wide window, over an open timeline.
+        const first = [{ x: 491, y: 180, width: 302, height: 209 }, { x: 861, y: 180, width: 262, height: 205 }, { x: 1197, y: 180, width: 232, height: 174 }];
+        const sampler = { width: 278, height: 171 };
+        for (const [left, right] of [[0, 1920], [400, 1500]] as const) {
+            const { x, y } = freePlace({ x: 849, y: 180 }, sampler, first, { left, top: 0, right, bottom: 550 }, { before: 1197 });
+            expect(x, 'in line with the synth above it').toBe(861);
+            expect(Math.abs(y - 417)).toBeLessThan(9);
+        }
     });
 
     it('stands right of what it hears, though that goes out of sight and there is room on the left', () => {

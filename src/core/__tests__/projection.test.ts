@@ -343,6 +343,31 @@ describe('projecting a patch onto the graph store', () => {
         expect(projectGraph(model(WOBBLE), fresh).nodes.get('out')!.position).toEqual(columns.nodes.get('out')!.position);
     });
 
+    it('lays a new song out as it was once it has its track: what a track adds is not shown and takes no column', () => {
+        const cards = ['node keys keys.in', 'node synth instrument.synth', 'node out audio.out'];
+        const places = (patch: string[]) => {
+            const { nodes } = projectGraph(model(patch), emptyOverlay());
+            return ['keys', 'synth', 'out'].map((id) => nodes.get(id)!.position);
+        };
+        const untouched = places([...cards, 'wire keys.notes -> synth.notes', 'wire synth.audio -> out.audio']);
+        expect(new Set(untouched.map(({ y }) => y)).size).toBe(1);
+        expect(places([
+            ...cards,
+            'node transport ctl.transport autoplay=0 bpm=120',
+            'node track-1 timeline.track',
+            'node track-1-pan audio.pan',
+            'node track-1-gain audio.gain glide=0.01',
+            'wire transport.beat -> track-1.clock',
+            'wire keys.notes -> track-1.input',
+            'wire track-1.notes -> synth.notes',
+            'wire synth.audio -> track-1-pan.audio',
+            'wire track-1-pan.audio -> track-1-gain.audio',
+            'wire track-1.pan -> track-1-pan.pan',
+            'wire track-1.level -> track-1-gain.gain',
+            'wire track-1-gain.audio -> out.audio',
+        ])).toEqual(untouched);
+    });
+
     it('shows what is under the hand before the engine echoes it', () => {
         const overlay = emptyOverlay();
         overlay.positions.set('lp', { x: 7, y: 8 });

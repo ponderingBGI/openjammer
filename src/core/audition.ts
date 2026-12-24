@@ -17,6 +17,8 @@
 import { create } from 'zustand';
 import type { SpeakerNodeData } from '../engine/types';
 import { useGraphStore } from '../store/graphStore';
+import { parseBlobRef } from './coreLive';
+import type { CoreTake } from './coreLiveStore';
 import type { CoreSession } from './CoreSession';
 import { readSound } from './readSound';
 import { fetchBlob, sampleInfoOf, setOwnBlobs, type SampleInfo } from './coreSamples';
@@ -216,6 +218,9 @@ export const hear = (session: CoreSession, hash: string, part = 0, short = true)
 /** Up to here a file is read whole before it is heard: in seconds, or bytes when they are not known. */
 const WHOLE = { seconds: 15, size: 2 * 1024 ** 2 };
 export const isShort = ({ seconds, size }: { seconds?: number; size: number }): boolean => (seconds ? seconds <= WHOLE.seconds : size <= WHOLE.size);
+
+/** Play what a recorder took, from its beginning. */
+export const hearTake = (session: CoreSession, { constant, seconds }: CoreTake): Promise<boolean> => hear(session, parseBlobRef(constant)!.hash, 0, isShort({ seconds, size: 0 }));
 
 /** Play a file: a short one as a kept sound, a song as it is read. False when it is no sound; rejects when `read` does. */
 export const hearFile = (id: string, short: boolean, read: () => Promise<File>, part = 0): Promise<boolean> =>

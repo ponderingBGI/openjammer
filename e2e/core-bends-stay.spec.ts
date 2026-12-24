@@ -7,7 +7,7 @@ import { needsPageCore, showArrangement } from './journeys/coreSupport';
 
 needsPageCore();
 
-/** The strongest tone that is heard now, in Hz; 0 in silence. */
+/** The key that is heard now, in Hz; 0 in silence. Only up to 300 Hz: the synth moves as it sounds, and its overtones are at times louder than the key. */
 const pitch = (page: Page) => page.evaluate(async () => {
     const web = (window as unknown as { __ojWebCore: { context: AudioContext; node: AudioWorkletNode; tones?: AnalyserNode } }).__ojWebCore;
     if (!web.tones) {
@@ -18,7 +18,8 @@ const pitch = (page: Page) => page.evaluate(async () => {
     }
     const loud = new Float32Array(web.tones.frequencyBinCount);
     web.tones.getFloatFrequencyData(loud);
-    const most = loud.reduce((best, level, bin) => (level > loud[best]! ? bin : best), 0);
+    const top = Math.round(300 * web.tones.fftSize / web.context.sampleRate);
+    const most = loud.subarray(0, top).reduce((best, level, bin) => (level > loud[best]! ? bin : best), 0);
     return loud[most]! > -60 ? most * web.context.sampleRate / web.tones.fftSize : 0;
 });
 const bends = (page: Page) => page.evaluate(() =>

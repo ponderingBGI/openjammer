@@ -2330,6 +2330,8 @@ struct Node {
     own: Option<Blob>,
     /// When it was last given a state.
     given: Option<Instant>,
+    /// It did not take that one, and plays from its own.
+    refused: bool,
     /// How often it was given one.
     gives: u64,
     /// When its host was asked to open it, or to give it the state it takes
@@ -2689,6 +2691,7 @@ impl Hosts {
                     state: None,
                     own: None,
                     given: None,
+                    refused: false,
                     gives: 0,
                     since: None,
                     first: false,
@@ -2753,6 +2756,11 @@ impl Hosts {
     pub fn knows(&self, file: &Path) -> bool {
         self.processes.contains_key(file)
             || (self.nodes.values()).any(|n| n.plugin.file.as_deref() == Some(file))
+    }
+
+    /// The nodes of plugin kinds, those inside groups too.
+    pub fn names(&self) -> Vec<String> {
+        self.nodes.keys().cloned().collect()
     }
 
     /// Take the hosts started for the swap that comes now.
@@ -2871,6 +2879,7 @@ impl Hosts {
         n.state = None;
         n.own = None;
         n.given = None;
+        n.refused = false;
         n.owes = false;
         n.sounded = false;
         n.loose.fill(true);
@@ -3001,6 +3010,11 @@ impl Hosts {
             })
     }
 
+    /// Whether a node's plugin did not take the state it was last given.
+    pub fn refused(&self, node: &str) -> bool {
+        self.nodes.get(node).is_some_and(|n| n.refused)
+    }
+
     /// What the plugins' editors did since this was last asked. A value
     /// the editor gives a parameter with a port holds against the patch's
     /// for a moment, so that the patch does not send its old value back
@@ -3046,9 +3060,11 @@ impl Hosts {
                             (None, Param::Index(i)) => n.more_sent.insert(*i, new),
                             _ => None,
                         };
-                        let was = match sent.is_some_and(|sent| !sent.is_nan()) {
-                            true => None,
-                            false => was.first().and_then(|was| was.parse().ok()),
+                        let was = match sent.filter(|sent| !sent.is_nan()) {
+                            // The patch says what it gave an input. A
+                            // parameter with none may have it from a preset.
+                            Some(sent) => port.is_none().then_some(f64::from(sent)),
+                            None => was.first().and_then(|was| was.parse().ok()),
                         };
                         Edited::Value(param, value, was)
                     }
@@ -3168,6 +3184,7 @@ impl Hosts {
         n.loose.fill(true);
         n.more_sent.clear();
         n.given = Some(Instant::now());
+        n.refused = false;
         n.sounded = false;
         n.gives += 1;
         let mut said = format!("state-set\t{instance}\t{}\n", bytes.len()).into_bytes();
@@ -3220,6 +3237,9 @@ impl Hosts {
                 false
             }
             Ok(()) => {
+                if let Some(n) = self.nodes.get_mut(node) {
+                    n.refused = true;
+                }
                 self.notes.push(format!(
                     "node '{node}': its plugin did not take the state it was given ({why}); it plays from its own"
                 ));
@@ -3312,6 +3332,7 @@ impl Hosts {
         if let Some(n) = self.nodes.get_mut(node) {
             if n.instance == instance && n.status == Status::Running {
                 n.own = Some(state);
+                n.refused = false;
             }
         }
     }

@@ -1,6 +1,7 @@
 /* The computer's keyboard, drawn sixteen letter keys wide. */
 
 .keyboard-picture {
+    position: relative;
     display: grid;
     grid-template-columns: repeat(64, minmax(0, 1fr));
     row-gap: 3px;
@@ -30,6 +31,7 @@
     box-shadow: 0 2px 0 var(--border-strong);
     color: var(--text-primary);
     cursor: pointer;
+    touch-action: none;
 }
 .keyboard-picture__key.is-own { color: var(--accent-ink); }
 .keyboard-picture__key.does:hover { background: color-mix(in oklab, var(--text-primary) 12%, var(--bg-tertiary)); }
@@ -57,4 +59,42 @@
     box-shadow: 0 0 0 var(--border-strong);
     color: var(--text-on-accent);
     translate: 0 2px;
+}
+
+/* What a key does, off it: in the hand, or on its way to another key. */
+.keyboard-picture__air {
+    position: absolute;
+    inset: 0;
+    z-index: 1;
+    pointer-events: none;
+}
+.keyboard-picture__flying {
+    position: absolute;
+    top: 0;
+    left: 0;
+    padding: 5px 9px;
+    border-radius: var(--radius-sm);
+    background: var(--accent-primary);
+    box-shadow: var(--shadow-raised);
+    font-family: var(--font-mono);
+    font-size: var(--text-xs);
+    line-height: 1;
+    white-space: nowrap;
+    max-width: 24ch;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    color: var(--text-on-accent);
+}
+.keyboard-picture.is-taking,
+.keyboard-picture.is-taking .keyboard-picture__key { cursor: grabbing; }
+/* Nothing is on it while it is in the hand. */
+.keyboard-picture__key.is-taken:not(.is-under) {
+    background: color-mix(in oklab, var(--text-primary) 4%, transparent);
+    box-shadow: none;
+    translate: 0 2px;
+}
+.keyboard-picture__key.is-under {
+    background: color-mix(in oklab, var(--accent-primary) 26%, var(--bg-tertiary));
+    box-shadow: 0 0 0 1.5px var(--accent-primary);
+    color: var(--text-primary);
 }

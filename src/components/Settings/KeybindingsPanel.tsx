@@ -1,49 +1,42 @@
 /**
  * Settings, shortcuts: the computer's keyboard, drawn, with a field under it.
  *
- * Point at a key and the field says what it does; press it and its shortcuts stand
- * below, each with a keycap that can be given to other keys. The field finds
- * any of them by what it does, and one with no key at all. Without either there
- * is only the keyboard. The catalogue in `keybindingsStore` is the source of
- * truth, so nothing about a shortcut is invisible.
+ * Point at a key and the field says what it does. Pull it onto another key and
+ * the two swap what they do. Press it and its shortcuts stand below, each with
+ * a keycap that can be given to other keys. The field finds any of them by what
+ * it does, and one with no key at all. Without either there is only the
+ * keyboard. The catalogue in `keybindingsStore` is the source of truth, so
+ * nothing about a shortcut is invisible.
  *
- * Two rules this holds to:
- *   • No native dialog. `confirm()` steals focus from a live instrument and
- *     cannot be dismissed with Escape the way the rest of the app is, so
- *     "reset everything" is a Callout with real Buttons here, and a conflict
- *     is one inside the row it belongs to.
- *   • The keycap is the control. Clicking it starts capture; the same box then
- *     shows what you are holding, and Escape cancels.
+ * Nothing asks first: keys that were taken get other ones in return, it is seen
+ * on the keyboard, and Ctrl+Z takes it back.
  *
- * Both of those only hold if focus follows them. So the confirms go through
- * {@link useConfirmFocus}, and the capture box is a `tabIndex={-1}` target that
- * takes focus on mount and hands it back to its own keycap when the gesture ends.
+ * The keycap is the control. Clicking it starts capture; the same box then
+ * shows what you are holding, and Escape cancels. The box is a `tabIndex={-1}`
+ * target that takes focus on mount and hands it back to its own keycap when the
+ * gesture ends.
  */
 
-import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
+import { useState, useEffect, useCallback, useMemo, useRef, type KeyboardEvent as ReactKeyboardEvent } from 'react';
+import { announce } from '../../a11y/announce';
 import {
     useKeybindingsStore,
     keybindingActions,
     keyComboToString,
+    matchesKeyCombo,
     type KeyCombo,
     type KeybindingAction,
 } from '../../store/keybindingsStore';
+import { HINTS } from '../../hints';
 import { KeybindingsErrorBoundary } from './KeybindingsErrorBoundary';
 import { KeyboardPicture } from './KeyboardPicture';
-import { isOn, isPicked, NONE_HELD, type Picked } from './keyboardKeys';
-import { useConfirmFocus } from '../Shell/confirmFocus';
-import { Button, Callout, IconButton, Input, Kbd, List, ListRow } from '@openjammer/oj-ui';
+import { isOn, isPicked, keyOf, NONE_HELD, type Picked } from './keyboardKeys';
+import { Button, IconButton, Input, Kbd, List, ListRow } from '@openjammer/oj-ui';
 import './KeybindingsPanel.css';
 
 interface EditingState {
     actionId: string;
     pressedKeys: KeyCombo | null;
-}
-
-interface ConflictState {
-    actionId: string;
-    combo: KeyCombo;
-    conflicts: KeybindingAction[];
 }
 
 /** Where a shortcut is at hand, in the order the places are listed. */
@@ -73,27 +66,41 @@ export function KeybindingsPanel() {
     const resetBinding = useKeybindingsStore((s) => s.resetBinding);
     const resetAllBindings = useKeybindingsStore((s) => s.resetAllBindings);
     const customBindings = useKeybindingsStore((s) => s.customBindings);
-    const getConflictingActions = useKeybindingsStore((s) => s.getConflictingActions);
-    const clearConflictingBindings = useKeybindingsStore((s) => s.clearConflictingBindings);
 
     const [editing, setEditing] = useState<EditingState | null>(null);
-    const [conflict, setConflict] = useState<ConflictState | null>(null);
     const [query, setQuery] = useState('');
     const [picked, setPicked] = useState<Picked | null>(null);
     /** What the key under the pointer does: said where the field asks what to look for. */
     const [pointed, setPointed] = useState<string | null>(null);
-    const [confirmingResetAll, setConfirmingResetAll] = useState(false);
 
     const customCount = Object.keys(customBindings).length;
 
-    // Focus anchors. One of each is enough: only one row captures and only one
-    // conflict is open at a time, so the refs always point at the live element.
+    // Focus anchors. One capture box is enough: only one row captures at a time.
     const panelRef = useRef<HTMLDivElement>(null);
-    const searchRef = useRef<HTMLInputElement>(null);
     const captureRef = useRef<HTMLSpanElement>(null);
-    const resetAllTriggerRef = useRef<HTMLButtonElement>(null);
-    const resetAllCancelRef = useRef<HTMLButtonElement>(null);
-    const conflictCancelRef = useRef<HTMLButtonElement>(null);
+
+    /** What the shortcuts were before each change made here, the last one at the end. */
+    const steps = useRef<Record<string, KeyCombo>[]>([]);
+    const change = useCallback((make: () => void) => {
+        const before = useKeybindingsStore.getState().customBindings;
+        make();
+        const { customBindings: now, getBinding: binding } = useKeybindingsStore.getState();
+        const other = keybindingActions.filter(({ id }) => before[id] !== now[id]);
+        if (!other.length) return;
+        steps.current.push(before);
+        announce(other.length > 3 ? 'All shortcuts as they came' : other.map(({ id, label }) => `${label}: ${binding(id) ? keyComboToString(binding(id)!) : 'no key'}`).join('. '));
+    }, []);
+    /** Its keys are the song's once there is nothing more to take back here. */
+    const takeBack = (event: ReactKeyboardEvent) => {
+        const undo = getBinding('edit.undo');
+        if (editing || !undo || !matchesKeyCombo(event.nativeEvent, undo) || (event.target instanceof HTMLInputElement && event.target.value)) return;
+        const before = steps.current.pop();
+        if (!before) return;
+        event.preventDefault();
+        event.stopPropagation();
+        useKeybindingsStore.setState({ customBindings: before });
+        announce('Taken back');
+    };
 
     /** The keycap button for an action, by the marker the row stamps on it. */
     const keycapFor = useCallback((actionId: string | null | undefined) => {
@@ -118,7 +125,7 @@ export function KeybindingsPanel() {
     /** A shortcut that went to other keys is still the one being looked at: the picture goes along. */
     const follow = useCallback((combo: KeyCombo | undefined) => {
         if (!combo) return;
-        setPicked((now) => now && { key: combo.key === '?' ? '/' : combo.key.toLowerCase(), held: { ...NONE_HELD, ctrl: Boolean(combo.ctrl || combo.meta), alt: Boolean(combo.alt), shift: Boolean(combo.shift) } });
+        setPicked((now) => now && { key: keyOf(combo), held: { ...NONE_HELD, ctrl: Boolean(combo.ctrl || combo.meta), alt: Boolean(combo.alt), shift: Boolean(combo.shift) } });
     }, []);
 
     // Handle key capture when editing
@@ -163,26 +170,12 @@ export function KeybindingsPanel() {
         }
 
         function handleKeyUp() {
-            // When user releases keys with a valid combo, check for conflicts
-            if (pendingCombo) {
-                const conflicts = getConflictingActions(actionId, pendingCombo);
-
-                if (conflicts.length > 0) {
-                    // Ask in place — the row keeps its position, so the answer
-                    // never arrives detached from the question.
-                    setConflict({
-                        actionId,
-                        combo: pendingCombo,
-                        conflicts,
-                    });
-                    setEditing(null);
-                } else {
-                    // No conflicts, save directly
-                    setBinding(actionId, pendingCombo);
-                    follow(pendingCombo);
-                    setEditing(null);
-                }
-            }
+            // Once the keys are let go they are its own, and whatever had them has the ones it had.
+            const combo = pendingCombo;
+            if (!combo) return;
+            change(() => setBinding(actionId, combo));
+            follow(combo);
+            setEditing(null);
         }
 
         document.addEventListener('keydown', handleKeyDown, true);
@@ -192,32 +185,18 @@ export function KeybindingsPanel() {
             document.removeEventListener('keydown', handleKeyDown, true);
             document.removeEventListener('keyup', handleKeyUp, true);
         };
-    }, [editing, setBinding, getConflictingActions, follow]);
-
-    // Handle conflict resolution
-    const handleConfirmConflict = useCallback(() => {
-        if (!conflict) return;
-
-        // Clear conflicting bindings and set the new one
-        clearConflictingBindings(conflict.actionId, conflict.combo);
-        setBinding(conflict.actionId, conflict.combo);
-        follow(conflict.combo);
-        setConflict(null);
-    }, [conflict, clearConflictingBindings, setBinding, follow]);
-
-    const handleCancelConflict = useCallback(() => {
-        setConflict(null);
-    }, []);
+    }, [editing, setBinding, change, follow]);
 
     const startEditing = useCallback((actionId: string) => {
-        setConflict(null);
         setEditing({ actionId, pressedKeys: null });
     }, []);
 
     const handleReset = useCallback((actionId: string) => {
-        resetBinding(actionId);
+        change(() => resetBinding(actionId));
         follow(getBinding(actionId));
-    }, [resetBinding, follow, getBinding]);
+        // The arrow that was pressed is gone.
+        keycapFor(actionId)?.focus();
+    }, [resetBinding, change, follow, getBinding, keycapFor]);
 
     /*
      * The capture box holds the keyboard for the length of the gesture.
@@ -225,11 +204,9 @@ export function KeybindingsPanel() {
      * span in its place; without this, `document.activeElement` is `<body>` for
      * the whole capture — no focus ring, no focused control, and Tab restarts at
      * the top of the page. On mount the box takes focus; when the gesture ends
-     * it hands focus back to the keycap it came from, unless a conflict Callout
-     * opened in its place — that dialog owns focus next, and gives it back.
+     * it hands focus back to the keycap it came from.
      */
     const editingId = editing?.actionId ?? null;
-    const conflictId = conflict?.actionId ?? null;
     const capturedFrom = useRef<string | null>(null);
 
     useEffect(() => {
@@ -240,28 +217,11 @@ export function KeybindingsPanel() {
         }
         const returning = capturedFrom.current;
         capturedFrom.current = null;
-        if (!returning || conflictId) return;
-        keycapFor(returning)?.focus();
-    }, [editingId, conflictId, keycapFor]);
-
-    /*
-     * The two `role="alertdialog"` confirms. Focus lands on the SAFE action, and
-     * comes back on close: to the keycap for a conflict, and to the reset-all
-     * trigger — or, once there is nothing left to reset, to the search
-     * field, because focus must stay in the panel and never fall to `<body>`.
-     */
-    // The conflict is already null by the time the close runs, so the row it
-    // belongs to is latched while the dialog is up.
-    const conflictFrom = useRef<string | null>(null);
-    useEffect(() => {
-        if (conflictId) conflictFrom.current = conflictId;
-    }, [conflictId]);
-
-    useConfirmFocus(Boolean(conflictId), conflictCancelRef, () => keycapFor(conflictFrom.current));
-    useConfirmFocus(confirmingResetAll, resetAllCancelRef, () => resetAllTriggerRef.current ?? searchRef.current);
+        if (returning) keycapFor(returning)?.focus();
+    }, [editingId, keycapFor]);
 
     return (
-        <div className="keybindings-panel" ref={panelRef}>
+        <div className="keybindings-panel" ref={panelRef} tabIndex={-1} onKeyDown={takeBack}>
             <KeyboardPicture
                 picked={query.trim() ? null : picked}
                 onPoint={setPointed}
@@ -269,11 +229,16 @@ export function KeybindingsPanel() {
                     setQuery('');
                     setPicked((now) => (isPicked(now, key, held) ? null : { key, held }));
                 }}
+                onMove={(actionIds, to) => {
+                    change(() => setBinding(actionIds, to));
+                    follow(to);
+                    // The key that was pressed may do nothing now, and would let go of the focus.
+                    panelRef.current?.focus({ preventScroll: true });
+                }}
             />
 
             <div className="keybindings-toolbar">
                 <Input
-                    ref={searchRef}
                     type="search"
                     className="keybindings-search"
                     aria-label="Search shortcuts"
@@ -283,61 +248,19 @@ export function KeybindingsPanel() {
                 />
                 {customCount > 0 && (
                     <Button
-                        ref={resetAllTriggerRef}
                         variant="ghost"
                         className="keybindings-reset-all"
-                        hint="All shortcuts as they came"
-                        onClick={() => setConfirmingResetAll(true)}
+                        hint={HINTS.keysReset}
+                        onClick={() => {
+                            change(resetAllBindings);
+                            // It goes with the last of them, and Ctrl+Z is still about them.
+                            panelRef.current?.focus({ preventScroll: true });
+                        }}
                     >
                         Reset shortcuts
                     </Button>
                 )}
             </div>
-
-            {/* In-UI confirm. A native confirm() would steal focus from a live
-                instrument and cannot be dismissed the way the rest of the app is. */}
-            {confirmingResetAll && (
-                <Callout
-                    variant="danger"
-                    title="Reset every shortcut?"
-                    className="keybindings-confirm"
-                    role="alertdialog"
-                    aria-label="Reset every shortcut"
-                    /*
-                     * Escape cancels this confirm and stops there: answering
-                     * "no" to a question does not close the settings around it.
-                     */
-                    onKeyDown={(event) => {
-                        if (event.key !== 'Escape') return;
-                        event.stopPropagation();
-                        setConfirmingResetAll(false);
-                    }}
-                >
-                    <p className="keybindings-confirm__body">
-                        {customCount} customised shortcut{customCount === 1 ? '' : 's'} will go back to
-                        the factory keys. Nothing else changes.
-                    </p>
-                    <div className="keybindings-confirm__actions">
-                        <Button
-                            ref={resetAllCancelRef}
-                            variant="secondary"
-                            data-autofocus="true"
-                            onClick={() => setConfirmingResetAll(false)}
-                        >
-                            Keep mine
-                        </Button>
-                        <Button
-                            variant="danger"
-                            onClick={() => {
-                                resetAllBindings();
-                                setConfirmingResetAll(false);
-                            }}
-                        >
-                            Reset all
-                        </Button>
-                    </div>
-                </Callout>
-            )}
 
             {groups.length === 0 && query.trim() !== '' && <p className="keybindings-none" role="status">Nothing by that name</p>}
 
@@ -349,7 +272,6 @@ export function KeybindingsPanel() {
                             const currentBinding = getBinding(action.id);
                             const isEditing = editing?.actionId === action.id;
                             const isCustomized = customBindings[action.id] !== undefined;
-                            const showConflict = conflict?.actionId === action.id;
 
                             return (
                                 <div key={action.id} className="keybindings-entry">
@@ -401,52 +323,6 @@ export function KeybindingsPanel() {
                                     >
                                         <span className="keybindings-label">{action.label}</span>
                                     </ListRow>
-
-                                    {showConflict && (
-                                        <Callout
-                                            variant="danger"
-                                            title="Shortcut Conflict"
-                                            className="keybindings-conflict"
-                                            role="alertdialog"
-                                            aria-label="Shortcut conflict"
-                                            onKeyDown={(event) => {
-                                                if (event.key !== 'Escape') return;
-                                                event.stopPropagation();
-                                                setConflict(null);
-                                            }}
-                                        >
-                                            <p className="keybindings-conflict-message">
-                                                <Kbd>{keyComboToString(conflict.combo)}</Kbd> is already
-                                                assigned to:
-                                            </p>
-                                            <ul className="keybindings-conflict-list">
-                                                {conflict.conflicts.map((other) => (
-                                                    <li key={other.id}>{other.label}</li>
-                                                ))}
-                                            </ul>
-                                            <p className="keybindings-conflict-question">
-                                                Unbind {conflict.conflicts.length > 1 ? 'them' : 'it'} and give
-                                                the keys to <strong>{action.label}</strong>?
-                                            </p>
-                                            <div className="keybindings-conflict-buttons">
-                                                <Button
-                                                    ref={conflictCancelRef}
-                                                    variant="secondary"
-                                                    data-autofocus="true"
-                                                    onClick={handleCancelConflict}
-                                                >
-                                                    Cancel
-                                                </Button>
-                                                {/* Unbinding someone else's shortcut is the
-                                                    consequential choice, inside a danger card — it
-                                                    wears the danger tint, not the inviting accent
-                                                    fill. Same grammar as the reset-all confirm. */}
-                                                <Button variant="danger" onClick={handleConfirmConflict}>
-                                                    Replace
-                                                </Button>
-                                            </div>
-                                        </Callout>
-                                    )}
                                 </div>
                             );
                         })}

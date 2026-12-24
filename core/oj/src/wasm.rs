@@ -69,7 +69,7 @@ pub struct Limits {
 const GRACE: Duration = Duration::from_millis(20);
 
 /// The processor time this thread has used, where the system says it.
-fn spent() -> Option<Duration> {
+pub fn spent() -> Option<Duration> {
     #[cfg(unix)]
     {
         let now = rustix::time::clock_gettime(rustix::time::ClockId::ThreadCPUTime);
@@ -639,7 +639,8 @@ impl Wasm {
             io.frames as i32,
             io.sample_rate,
         );
-        if let Err(trap) = loaded.process.call(&mut self.store, call) {
+        let ran = oj_wire::tiny::as_zero(|| loaded.process.call(&mut self.store, call));
+        if let Err(trap) = ran {
             let trapped = trap.downcast_ref::<wasmtime::Trap>();
             self.overran = matches!(trapped, Some(wasmtime::Trap::Interrupt));
             let reason = match trapped {
