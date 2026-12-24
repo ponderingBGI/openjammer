@@ -143,11 +143,12 @@ impl Course {
     /// follows is told to play on the first block, as if its autoplay were
     /// on (a transport the app made waits for a person to press play). One
     /// that plays already is not changed by it. Its loop, its count-in
-    /// and its click are for practising, and are left out. The host calls this once its
-    /// transports are made, before the first block runs.
+    /// and its click are for practising, and are left out, and it pauses on
+    /// the song's end. The host calls this once its transports are made,
+    /// before the first block runs.
     pub fn play_from_start(&self, transports: &mut Transports) -> Result<(), Vec<String>> {
-        match self.followed() {
-            Some(name) => transports.play_once(name).map_err(|e| vec![e]),
+        match &self.follow {
+            Some((name, end)) => transports.play_once(name, *end).map_err(|e| vec![e]),
             None => Ok(()),
         }
     }
@@ -203,10 +204,8 @@ impl Course {
                 )]);
             }
             self.last_beat = beat;
-            if beat >= *end {
-                let map = found.map();
-                let over = (map.frame_at(beat) - map.frame_at(*end)).clamp(0, frames as i64);
-                let at = done - over as usize;
+            if let Some(on) = found.ended() {
+                let at = done - frames + on;
                 self.main = Some(at);
                 if self.fixed_tail {
                     self.stop = Some(at + self.tail_frames);
