@@ -11,6 +11,8 @@ import { openWebMidi } from '../../midi/webMidi';
 import { isEditableTarget } from '../../utils/editableTarget';
 
 const SAYS = 'midi-learn';
+/** What says it now: the last one still fades away when it is begun again at once, and must not end the new one. */
+let says = 0;
 
 const onEscape = (event: KeyboardEvent) => {
     if (event.key !== 'Escape' || isEditableTarget(event.target)) return;
@@ -22,7 +24,7 @@ const onEscape = (event: KeyboardEvent) => {
 export function endMidiLearn(): void {
     window.removeEventListener('keydown', onEscape, true);
     learnControls(false);
-    toast.dismiss(SAYS);
+    toast.dismiss(`${SAYS}-${says}`);
 }
 
 export async function midiLearn(): Promise<void> {
@@ -34,5 +36,6 @@ export async function midiLearn(): Promise<void> {
     }
     learnControls(true);
     window.addEventListener('keydown', onEscape, true);
-    toast('Press a dial or a button, then move a control', { id: SAYS, duration: Infinity, action: { label: 'Done', onClick: endMidiLearn }, onDismiss: endMidiLearn });
+    const mine = ++says;
+    toast('Press a dial or a button, then move a control', { id: `${SAYS}-${mine}`, duration: Infinity, action: { label: 'Done', onClick: endMidiLearn }, onDismiss: () => { if (mine === says) endMidiLearn(); } });
 }
