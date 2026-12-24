@@ -61,7 +61,7 @@ pub(super) struct Pasts {
     /// A piece on its way out, in memory used again.
     piece: Vec<f32>,
     /// What this engine plays is not heard: it renders a file.
-    unheard: bool,
+    pub(super) unheard: bool,
 }
 
 impl Pasts {
