@@ -59,6 +59,15 @@ const soundTags = (path: string, said: Said | undefined): string[] =>
 /** What a file is called, without its ending. */
 const stemOf = (path: string) => path.slice(path.lastIndexOf('/') + 1).replace(SOUND_FILE, '');
 
+/** Shorter than this, in seconds, a file is a sound and no song. */
+const SONG_MIN = 60;
+
+/** The `Artist - Title` most songs without a tag are called by; null for a number in front, or for more than two parts. */
+function songOfStem({ path, seconds = 0 }: FolderSound): { artist: string; title: string } | null {
+    const [artist = '', title, more] = stemOf(path).split(/\s+[-–]\s+/);
+    return seconds < SONG_MIN || !title || more !== undefined || !/\p{L}/u.test(artist) ? null : { artist, title };
+}
+
 function rowOf(id: string, name: string, tags: readonly string[], groups: readonly string[], more: Partial<ShelfRow>, where = ''): ShelfRow {
     const { artist = '', bpm } = more;
     return { ...more, id, name, tags, groups, keys: new Set([...tags, ...groups].map(keyOf)), found: `${name} ${artist} ${tags.join(' ')} ${where} ${bpm ? `${Math.round(bpm)}bpm` : ''}`.toLowerCase() };
@@ -69,8 +78,8 @@ const made = new WeakMap<FolderSound, { said: Said | undefined; row: ShelfRow }>
 function rowOfSound(folder: Folder, sound: FolderSound, said: Said | undefined): ShelfRow {
     const had = made.get(sound);
     if (had && had.said === said) return had.row;
-    // A song says who made it and what it is. Of any other file its name says more.
-    const song = sound.title && sound.artist ? { title: sound.title, artist: sound.artist } : null;
+    // A song says who made it and what it is, in its tags or in its name. Of any other file its name says more.
+    const song = sound.title && sound.artist ? { title: sound.title, artist: sound.artist } : songOfStem(sound);
     const row = rowOf(soundId(folder.id, sound.path), said?.name ?? song?.title ?? stemOf(sound.path), soundTags(sound.path, said), [folder.name],
         { artist: said?.name ? undefined : song?.artist, seconds: sound.seconds, bpm: sound.bpm, file: { folder: folder.id, sound } }, sound.path);
     made.set(sound, { said, row });

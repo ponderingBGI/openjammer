@@ -63,6 +63,13 @@ describe('one list', () => {
 describe('a shorter list', () => {
     const names = (words: string, ...tags: string[]) => searched(rows(), { words, tags }).map(({ name }) => name);
 
+    it('reads who made a song in its name, where no tag says it', () => {
+        const folder: Folder = { ...SONGS, sounds: [
+            sound('1000 Handz - Cascada.mp3', { seconds: 161 }), sound('03 - Nacht.mp3', { seconds: 200 }), sound('A - B - C.mp3', { seconds: 200 }), sound('Kick - Deep.wav', { seconds: 0.5 }),
+        ] };
+        expect(shelfRows([], [folder], {}).map(({ name, artist }) => [name, artist])).toEqual([['03 - Nacht', undefined], ['A - B - C', undefined], ['Cascada', '1000 Handz'], ['Kick - Deep', undefined]]);
+    });
+
     it('finds by name, artist, path, tag and tempo', () => {
         expect(names('hat')).toEqual(['Hat 2', 'Hat 10']);
         expect(names('lea')).toEqual(['Nacht']);
