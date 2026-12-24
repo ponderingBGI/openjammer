@@ -232,7 +232,9 @@ jobs:
       # e2e/core-web.spec.ts runs on it. Debug is enough: the tests measure
       # behaviour, not speed.
       - name: Build the engine and stage the core for a page
-        run: bun run build:core-web --debug
+        run: |
+          bun run build:core-web --debug
+          (cd core && cargo build -p oj-plughost -p oj-plugtest)
       - name: Check the staged core against its index
         run: bun run check:core-web
       - name: Wait for the browser
