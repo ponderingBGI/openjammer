@@ -98,8 +98,8 @@ describe.skipIf(SKIP)('old projects as core projects', () => {
         oj(['op', patch, 'node', 'beat', 'ctl.pulse', 'rate=4'], dir);
         oj(['op', patch, 'node', 'steps', 'note.steps', 's1=60', 's2=64', 's3=67', 'length=3'], dir);
         oj(['op', patch, 'wire', 'beat.tick', '->', 'steps.step'], dir);
-        oj(['op', patch, 'unwire', 'epiano.notes'], dir);
-        oj(['op', patch, 'wire', 'steps.notes', '->', 'epiano.notes'], dir);
+        oj(['op', patch, 'unwire', 'electric-piano.notes'], dir);
+        oj(['op', patch, 'wire', 'steps.notes', '->', 'electric-piano.notes'], dir);
         const wav = join(dir, 'jam.wav');
         oj(['render', patch, '--seconds', '2', '--out', wav], dir);
         const read = readWav(new Uint8Array(readFileSync(wav)));

@@ -951,8 +951,6 @@ function mapLane(lane: AutomationLane, ctx: SongContext, own?: SongNewNode): Map
     if (!node) return `the node it moved (${spec.type}) was not carried`;
     const decl = oldNodeParams(spec.type, spec.data).find((item) => item.id === lane.param);
     if (!decl) return `it moved parameter ${lane.param} of ${spec.type}, which that node does not have`;
-    // A group plays as the nodes inside it: its own inputs are no lane's to move (`laneTrouble`).
-    if (ctx.kinds.get(node.kind)?.patch) return `${node.id} is a group, and a lane cannot move an input of a group yet`;
     const port = spec.type === 'effect'
         ? Object.values(OLD_EFFECTS).find((effect) => effect.kind === node.kind)?.ports[decl.name]
         : node.kind === 'audio.gain' && decl.name === 'factor' ? 'gain'

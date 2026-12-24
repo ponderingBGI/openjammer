@@ -14,7 +14,7 @@ The old app's built-in instrument voices: sixteen families of drawn notes played
 - Sixteen voices. A new note takes a free voice, or else the one that started first.
 - `level` scales the sum. The output is mono.
 
-The old app's instrument nodes map onto it like this:
+The old app's instrument nodes sounded like this. Its projects are opened with the recorded instruments (`instrument.*`) today:
 
 | old node | family | transpose |
 |---|---|---|

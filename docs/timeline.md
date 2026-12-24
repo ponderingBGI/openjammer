@@ -96,8 +96,9 @@ begins the song, and a file that is no sound goes to the canvas as its card.
 
 **A MIDI file into the song** (`src/song/midiFile.ts`, `src/song/dropNotes.ts`). It is held and let
 go like a sound. Each part becomes a track of its own, called as the file calls it, with an
-instrument made for it on the canvas: the voice nearest to the sound the file asks for, and the
-drum kit for its drums. A file of one part let go on a track that plays an instrument is played by
+instrument made for it on the canvas: the recorded instrument nearest to the one the file asks
+for (`src/core/recorded.ts`), by the octaves that bring its notes where that has a sound, a synth
+for a lead or a pad, and the drum kit for its drums. A file of one part let go on a track that plays an instrument is played by
 that instrument. The file's tempo and meter are taken by a song that has no clips yet; any other
 song keeps its own. All of it is one step of undo, and the instruments made for it go and come
 back with their tracks, unless a keyboard plays them by then (`instrumentLines`, `takenOutLines`
@@ -145,8 +146,9 @@ closed, a knob only plays: it moves no line. There is no pickup: a dial jumps to
 **Automation** in the ring of a lane's head opens the line of its level. A line moves the track's gain
 (in dB, as the head says it) or pan, or a number value input of a node on the canvas: the name of the
 dial is a menu of the inputs of the nodes the track's sound reaches (its instrument and what follows
-it), that nothing but a device's control is wired to; a group's inputs are not offered. Each dial has a line of its own, and
-one of a track's lines is shown at a time.
+it), that nothing but a device's control is wired to; of a recorded instrument or a group, which are made
+of a patch, the dials its card shows. A line of one moves every input inside that the dial leads to,
+however deep. Each dial has a line of its own, and one of a track's lines is shown at a time.
 
 Pull across the paper and the line goes where the hand went; before and after, it is as it was. Up the
 paper is up the dial, and a frequency goes by its ratios there as it does on its dial, so a line
@@ -165,8 +167,8 @@ stopped too (the value at the playhead). `oj render` plays it the same way.
 Who wins: a lane that plays wins over the value set by hand on the canvas (as a DAW's Read
 mode); a lane set Off, or taken away, gives the input back the value it holds on the patch.
 A wire wins over a lane: a lane of a wired input is not heard, the lane's header says "Wired"
-on a tinted pill where its value would be (why is its hover hint; "Group" and "Gone" say so
-of an input of a group and of a node no longer there, "Unusable" of what is no number input),
+on a tinted pill where its value would be (why is its hover hint; "Gone" says so
+of a node no longer there, "Unusable" of what is no number input),
 and `oj check` notes it. An Off lane
 is drawn with a dashed line. Two lanes of one input: the first by id plays.
 A lane of a track's gain or pan moves the track node's `gain`, `level` and `pan`, so the
@@ -224,6 +226,9 @@ the timeline, not in the song. **What is drawn is heard**: the song never plays 
 - **In a loop, each round is heard in the next.** What was played goes into the song just before the
   loop comes round. A key still held ends with the round. One struck a moment before the end is the
   first beat of the next round, played early, and stands on it.
+- **What a looper records is the looper's.** Played while a looper behind the instrument records, it
+  is drawn paler, and Play and a loop's next round leave it out: it is heard from the looper, and
+  would be heard twice. A press or `Enter` still makes it a clip.
 - **Only while the timeline is open.** What nobody sees is not put into the song, so on a stage,
   with the canvas alone, a loop stays as it is under any solo.
 - **A drum that is hit on its card is ink too**, in the lane of the keyboard that plays the kit,

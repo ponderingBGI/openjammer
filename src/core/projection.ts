@@ -20,6 +20,7 @@
 import { KEYS_KIND, keysModes, newKeysMode, unkeptMode } from './keysModes';
 import { faceInputs, onGenericFace } from './faceInputs';
 import { LIVE_FACES, PICTURE_HEIGHT, VOICE_FAMILIES, folded, isSocketOnly, liveFaceOf, panelShows, voiceFamilyOf } from './liveFaces';
+import { DRUM_KITS, RECORDED, recordedOf, type Choice } from './recorded';
 import { hiddenOutputCount } from './shownOutputs';
 import { hiddenInputCount } from './shownInputs';
 import { familyOf, generatorOf, JOB_OUTPUTS, shapeRatio } from './corePictures';
@@ -280,7 +281,10 @@ const KIND_NAMES: Readonly<Record<string, string>> = {
     'audio.out': 'Speaker',
     'audio.voice': 'Synth keys',
     'audio.poly': 'Synth',
-    'audio.string': 'Guitar',
+    'audio.string': 'Plucked string',
+    'audio.synth': 'Synthesizer',
+    'audio.organ': 'Drawbar organ',
+    'audio.drummachine': 'Drum synth',
     'audio.soundfont': 'SoundFont',
     'audio.multiply': 'Ring mod',
     'audio.subtract': 'Subtract sound',
@@ -314,7 +318,7 @@ const KIND_NAMES: Readonly<Record<string, string>> = {
 
 /** A short name a person reads: `audio.filter` -> `Filter`, `midi.in` -> `MIDI in`. */
 function kindLabel(kind: string): string {
-    const named = KIND_NAMES[kind];
+    const named = KIND_NAMES[kind] ?? recordedOf(kind)?.name;
     if (named) return named;
     // A group the group command made: `group.3` -> `Group 3`.
     if (/^group\.\d+$/.test(kind)) return `Group ${kind.slice('group.'.length)}`;
@@ -330,19 +334,22 @@ export function kindTitle(kind: Kind): string {
     return kind.plugin?.name || kindLabel(kind.id);
 }
 
+const INSTRUMENT_WORDS: ReadonlySet<string> = new Set(RECORDED.map(({ kind }) => kind.split('.').pop()!));
 const idWords = new WeakMap<ReadonlyMap<string, Kind>, Set<string>>();
 
 /**
  * The name in a node's id, where somebody chose one: the `bass` an assistant or
  * a file wrote is "Bass". An id made from a kind's last word (`poly2`), one that
- * is no word (`fx1`, `gen_ref`), and a plugin, which has a name, give none.
+ * is no word (`fx1`, `gen_ref`), and a plugin, which has a name, give none. That of
+ * a recorded instrument (`piano`) says nothing on a recorded one, whatever it
+ * plays now, and is a name on any other: a synth can be the bass.
  */
 export function chosenName(kinds: ReadonlyMap<string, Kind>, kind: Kind | undefined, id: string): string | undefined {
     const [, words, number] = id.match(/^([a-z]+(?:-[a-z]+)*)-?(\d*)$/i) ?? [];
     if (!words || words.length < 3 || !/[aeiouy]/i.test(words) || !kind || kind.plugin) return undefined;
     let made = idWords.get(kinds);
-    if (!made) idWords.set(kinds, made = new Set([...kinds.keys(), 'x.node', 'x.group'].map((one) => one.split('.').pop()!.toLowerCase())));
-    if (made.has(words.toLowerCase())) return undefined;
+    if (!made) idWords.set(kinds, made = new Set([...kinds.keys(), 'x.node', 'x.group'].filter((one) => !recordedOf(one)).map((one) => one.split('.').pop()!.toLowerCase())));
+    if (made.has(words.toLowerCase()) || (recordedOf(kind.id) && INSTRUMENT_WORDS.has(words.toLowerCase()))) return undefined;
     const said = words.replace(/-/g, ' ');
     return `${said.charAt(0).toUpperCase()}${said.slice(1)}${number ? ` ${number}` : ''}`;
 }
@@ -482,7 +489,7 @@ const DRAWN_FACES: Partial<Record<NodeType, { width: number; height: number }>> 
 };
 
 /** The cards that are taller than the others until they are opened. */
-const TALL_AT_REST: Record<string, number> = { 'audio.looper': 309, 'audio.sample': 300, 'audio.sampler': 350, 'ctl.transport': 552, 'colour.mix': 278, 'audio.drums': 277, 'text.lyrics': 379 };
+const TALL_AT_REST: Record<string, number> = { 'audio.looper': 309, 'audio.sample': 300, 'audio.sampler': 350, 'ctl.transport': 552, 'colour.mix': 278, 'audio.drums': 277, ...Object.fromEntries([...DRUM_KITS].map((kit) => [kit, 277])), 'text.lyrics': 379 };
 /** The cards that are wider than their dials, for the words on them. */
 const WIDE_AT_REST: Record<string, number> = { 'text.join': 304, 'ctl.print': 291, 'note.range': 277 };
 
@@ -801,7 +808,7 @@ export function keepUnchanged(previous: GraphSlice, next: GraphSlice): GraphSlic
 // ============================================================================
 
 /** A refusal made before anything reaches the engine, with the reason a person reads. */
-interface Refusal {
+export interface Refusal {
     refused: string;
 }
 
@@ -1026,6 +1033,27 @@ export function swapLines(model: CoreModel, id: string, kind: string): string[] 
     if (node.kind === kind) return [];
     return [`kind ${id} ${kind}`];
 }
+
+/**
+ * Make a node another instrument (`recorded.ts`): its kind, and what goes with
+ * it. What went with the instrument it was is taken back, and so is a number
+ * the new kind counts otherwise: a drawn voice has seconds of release, a
+ * recording a part of its own.
+ */
+export function becomeLines(model: CoreModel, id: string, { kind, sets }: Choice): string[] | Refusal {
+    const swap = swapLines(model, id, kind);
+    if ('refused' in swap) return swap;
+    const node = model.patch.nodes.get(id)!;
+    const unit = (of: string, port: string) => model.kinds.get(of)?.in.find(({ name }) => name === port)?.unit;
+    const left = [...node.sets].filter(([port, value]) => !(port in sets) && (recordedOf(node.kind)?.sets[port] === Number(value) || (swap.length && kindHas(model, kind, port) && unit(kind, port) !== unit(node.kind, port))));
+    // Before the kind: a number out of the new one's range would refuse it.
+    return [
+        ...left.map(([port]) => `unset ${id}.${port}`),
+        ...swap,
+        ...Object.entries(sets).filter(([port, value]) => swap.length || numberOf(model, emptyOverlay(), id, port) !== value).map(([port, value]) => `set ${id}.${port} ${formatNumber(value)}`),
+    ];
+}
+const kindHas = (model: CoreModel, kind: string, port: string) => Boolean(model.kinds.get(kind)?.in.some(({ name }) => name === port));
 
 /**
  * What a face's `updateNodeData` asks of the core: `set` ops for the inputs the

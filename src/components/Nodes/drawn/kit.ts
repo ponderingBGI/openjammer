@@ -54,6 +54,23 @@ const STRUCK = new Map([
 ]);
 const OCTAVE = [36, 37, 38, 39, 38, 41, 42, 45, 42, 48, 46, 49];
 
+/**
+ * The recorded kit (`kinds/instrument.drums`) has every drum of General MIDI on
+ * its own key: its shaker and the bell of its ride are not where the drawn one
+ * has them.
+ */
+export const recordedKey = (key: number) => (key === 54 ? 70 : key === 56 ? 53 : key);
+/** The key of a piece above that shows each of the recorded ones: hand drums on the toms, what is shaken on the shaker, bells on the ride's, wood on the rim. */
+const SHOWN = new Map(([
+    [36, [35, 36]], [37, [37, 75, 76, 77]], [38, [38, 40]], [39, [39]], [41, [41, 43, 61, 64, 66]], [42, [22, 42, 44]], [45, [45, 47, 63, 65]], [46, [26, 46]],
+    [48, [48, 50, 60, 62]], [49, [49, 52, 55, 57]], [51, [51, 59]], [54, [54, 58, 69, 70, 73, 74]], [56, [53, 56, 67, 68, 80, 81]],
+] as const).flatMap(([piece, keys]) => keys.map((key): [number, number] => [key, piece])));
+/** What the recorded kit plays for a key, or nothing: a key it has no drum on is silent. */
+export function recordedPieceOf(key: number): ReturnType<typeof pieceOf> | null {
+    const piece = SHOWN.get(key);
+    return piece === undefined ? null : pieceOf(piece);
+}
+
 /** Where a hand at `x`, `y` is, and how hard it strikes there: a skin and a cymbal are loudest where a drummer aims. */
 export function under(x: number, y: number): { piece: number; edge: boolean; key: number; velocity: number } | null {
     for (let piece = KIT.length - 1; piece >= 0; piece--) {

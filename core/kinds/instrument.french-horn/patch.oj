@@ -1,0 +1,5 @@
+# One French horn, in a room.
+node player audio.multisample sound=blob:d9a9ee18779170d4d594e4a800e2607273a2af4595d522ef8ecf2af19c15c3f7:horn
+node space  audio.reverb size=0.75 damping=0.55
+
+wire player.audio -> space.audio
