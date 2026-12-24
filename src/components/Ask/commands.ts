@@ -170,6 +170,21 @@ function mistyped(query: string, ctx: ActionCtx): Fitting[] {
 /** The words are the command's name, or what it is called too. */
 const whole = (words: string, action: Action): boolean => names(words, action.title) === 2 || calledSo(words, action) === 2;
 
+/** From how many letters on the first word of a plugin's name can mean it: "six" and "bus" say too little. */
+const FIRST_WORD_FROM = 4;
+
+/**
+ * "surge" where nothing here has the name: Surge XT is meant, the one plugin
+ * to fetch that begins with that word. Not where the word is said of others
+ * too ("noise"), other than as their maker's name.
+ */
+function theOne<One extends { action: Action }>(said: string, found: readonly One[]): One | undefined {
+    const word = plain(said);
+    if (word.length < FIRST_WORD_FROM || !bare(found[0]?.action.title ?? '').startsWith(`${word} `)) return undefined;
+    const others = found.slice(1).filter(({ action }) => !action.away || !plain(action.group).startsWith(word));
+    return found[0]!.action.away && !others.length ? found[0] : undefined;
+}
+
 function commandsFor(query: string, ctx: ActionCtx): Fitting[] {
     const said = query.trim();
     if (!said) return [];
@@ -185,7 +200,7 @@ function commandsFor(query: string, ctx: ActionCtx): Fitting[] {
             const named = names(said, action.title);
             const called = calledSo(said, action);
             const adds = action.kind !== undefined;
-            // What is not here comes after what is, the best for it first, and only its whole name means it.
+            // What is not here comes after what is, the best for it first, and only its whole name means it, or what `theOne` finds.
             const place = placeFor(said, action);
             if (action.away) return { action, named: named === 2, worth: named === 2 ? 5.5e5 + fits : place !== undefined ? -5e5 - place : named * 1e3 - 1e6 + fits };
             // A name beats another name for it, that a habit, a habit what can be added, what is on the shelf or plays first, and that what the app does.
@@ -195,9 +210,10 @@ function commandsFor(query: string, ctx: ActionCtx): Fitting[] {
         })
         .sort((a, b) => b.worth - a.worth);
     const shown = new Set([...all.filter(({ action }) => !action.away).slice(0, MOST), ...all.filter(({ action }) => action.away).slice(0, MOST_AWAY)]);
+    const only = theOne(said, all);
     const fitting = all
         .filter((one) => shown.has(one))
-        .map(({ action, named }) => ({ action, named }));
+        .map((one) => ({ action: one.action, named: one.named || one === only }));
     const card = cardSaid(said);
     // A track is muted by its own name where it has the card's.
     if (card && fitting.some(({ action }) => action.title === card.action.title)) return fitting;

@@ -285,6 +285,7 @@ struct Gestures final : AudioProcessorParameter::Listener {
         : count (inst.getParameters().size()),
           known (new std::atomic<float>[(size_t) jmax (1, count)]),
           pending (new std::atomic<float>[(size_t) jmax (1, count)]),
+          before (new std::atomic<float>[(size_t) jmax (1, count)]),
           dirty (new std::atomic<bool>[(size_t) jmax (1, count)]),
           told (new bool[(size_t) jmax (1, count)]),
           ring (new Slot[capacity]) {
@@ -309,15 +310,18 @@ struct Gestures final : AudioProcessorParameter::Listener {
             known[i].store (value, std::memory_order_relaxed);
             return;
         }
-        if (std::abs (known[i].exchange (value, std::memory_order_relaxed) - value) < 1.0e-7f) return;
+        const auto was = known[i].exchange (value, std::memory_order_relaxed);
+        if (std::abs (was - value) < 1.0e-7f) return;
         if (onMessageThread()) {
             // A value the audio thread left waiting is older than this one,
             // and `take` gives the waiting values last: it is let go, so the
             // last value told is this one.
             dirty[i].store (false, std::memory_order_release);
-            push ({ 1, (uint32_t) index, (double) value });
+            push ({ 1, (uint32_t) index, (double) value, (double) was });
         } else {
-            // The audio thread: no lock, no memory. The latest value waits.
+            // The audio thread: no lock, no memory. The latest value waits,
+            // with what was there before the first that waited.
+            if (! dirty[i].load (std::memory_order_acquire)) before[i].store (was, std::memory_order_relaxed);
             pending[i].store (value, std::memory_order_relaxed);
             dirty[i].store (true, std::memory_order_release);
             anyDirty.store (true, std::memory_order_release);
@@ -327,7 +331,7 @@ struct Gestures final : AudioProcessorParameter::Listener {
     void parameterGestureChanged (int index, bool starting) override {
         if (index < 0 || index >= count || muted.load (std::memory_order_relaxed) || ! told[(size_t) index]) return;
         if (! onMessageThread()) return;
-        push ({ starting ? 0u : 2u, (uint32_t) index, 0.0 });
+        push ({ starting ? 0u : 2u, (uint32_t) index, 0.0, 0.0 });
     }
 
     // The editor's changes go from the message thread, the only one that
@@ -344,10 +348,12 @@ struct Gestures final : AudioProcessorParameter::Listener {
             // Fails only when a taker moved `tail` on first: there is room.
             tail.compare_exchange_strong (t, t + 1, std::memory_order_acq_rel, std::memory_order_acquire);
         auto& slot = ring[(size_t) (h % capacity)];
-        uint64_t bits = 0;
+        uint64_t bits = 0, wasBits = 0;
         std::memcpy (&bits, &g.value, sizeof bits);
+        std::memcpy (&wasBits, &g.was, sizeof wasBits);
         slot.what.store (((uint64_t) g.kind << 32) | g.index, std::memory_order_relaxed);
         slot.value.store (bits, std::memory_order_relaxed);
+        slot.was.store (wasBits, std::memory_order_relaxed);
         head.store (h + 1, std::memory_order_release);
     }
 
@@ -362,9 +368,11 @@ struct Gestures final : AudioProcessorParameter::Listener {
                 const auto& slot = ring[(size_t) ((t + k) % capacity)];
                 const auto what = slot.what.load (std::memory_order_relaxed);
                 const auto bits = slot.value.load (std::memory_order_relaxed);
+                const auto wasBits = slot.was.load (std::memory_order_relaxed);
                 out[k].kind = (uint32_t) (what >> 32);
                 out[k].index = (uint32_t) what;
                 std::memcpy (&out[k].value, &bits, sizeof bits);
+                std::memcpy (&out[k].was, &wasBits, sizeof wasBits);
             }
             if (n == 0 || tail.compare_exchange_strong (t, t + n, std::memory_order_acq_rel, std::memory_order_acquire)) {
                 left = false;
@@ -384,8 +392,9 @@ struct Gestures final : AudioProcessorParameter::Listener {
                     anyDirty.store (true, std::memory_order_release);
                     break;
                 }
-                dirty[(size_t) i].store (false, std::memory_order_relaxed);
-                out[n++] = { 1, (uint32_t) i, (double) pending[(size_t) i].load (std::memory_order_relaxed) };
+                const auto was = (double) before[(size_t) i].load (std::memory_order_relaxed);
+                dirty[(size_t) i].store (false, std::memory_order_release);
+                out[n++] = { 1, (uint32_t) i, (double) pending[(size_t) i].load (std::memory_order_relaxed), was };
             }
         }
         return n;
@@ -399,12 +408,14 @@ struct Gestures final : AudioProcessorParameter::Listener {
     const int count;
     std::unique_ptr<std::atomic<float>[]> known;
     std::unique_ptr<std::atomic<float>[]> pending;
+    std::unique_ptr<std::atomic<float>[]> before;
     std::unique_ptr<std::atomic<bool>[]> dirty;
     std::unique_ptr<bool[]> told;
     std::atomic<bool> anyDirty { false };
     struct Slot {
         std::atomic<uint64_t> what { 0 }; // kind << 32 | index
         std::atomic<uint64_t> value { 0 }; // the double's bits
+        std::atomic<uint64_t> was { 0 }; // and those of the one before
     };
     static_assert (std::atomic<uint64_t>::is_always_lock_free);
     std::unique_ptr<Slot[]> ring;

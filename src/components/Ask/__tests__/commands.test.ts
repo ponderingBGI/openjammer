@@ -57,6 +57,23 @@ describe('the commands that fit', () => {
         expect(fitting('e')).toEqual([]);
     });
 
+    it('mean the one to fetch by the first word of its name, where that word is said of no other', () => {
+        const away = (name: string, by: string, keywords: string[] = []) => register({ id: name, title: `Add ${name}`, group: by, targets: ['global'], run, away: true, keywords: [by, ...keywords] });
+        away('Surge XT', 'Surge Synth Team');
+        away('Monique', 'Surge Synth Team');
+        away('Noise Mender', 'Somebody');
+        away('Quiet Gate', 'Somebody', ['noise']);
+        away('Six Sines', 'Somebody');
+        expect(fitting('surge')).toEqual([['Add Surge XT', true], ['Add Monique', false]]);
+        expect(fitting('surg').map(([, named]) => named)).not.toContain(true);
+        expect(fitting('noise').map(([, named]) => named)).toEqual([false, false]);
+        expect(fitting('six')).toEqual([['Add Six Sines', false]]);
+        // What is here is meant before it.
+        add('surger', 'Add Surger');
+        expect(fitting('surge')[0]).toEqual(['Add Surger', true]);
+        expect(fitting('surge').slice(1).map(([, named]) => named)).toEqual([false, false]);
+    });
+
     it('of a family of plugins, begin with the one that plays, then the plainest name', () => {
         for (const title of ['Add Surge Filter Mono', 'Add Surge XT Effects', 'Add Dragonfly Early Reflections', 'Add Dragonfly Hall Reverb']) add(title, title);
         add('surge', 'Add Surge XT', { plays: true });
