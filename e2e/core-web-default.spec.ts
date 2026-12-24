@@ -132,9 +132,6 @@ test('a returning visitor finds the song they kept on the old engine, brought in
     const report = page.getByRole('dialog', { name: 'Imported Night set' });
     if (await report.count()) await report.getByRole('button', { name: 'Done' }).click();
     await expect(page.getByTestId('web-old-song')).toHaveCount(0);
-    await page.getByRole('button', { name: 'Versions' }).click();
-    await expect(page.getByTestId('web-version').last()).toContainText('Imported');
-    await page.keyboard.press('Escape');
     expect(await page.evaluate(() => localStorage.getItem('openjammer-emergency-backup'))).toBe(backup);
     expect(await page.evaluate(() => localStorage.getItem('openjammer:core-web-imported'))).not.toBeNull();
     // It came in before the page showed a project: the example was never shown, nor made, and nothing reloaded.

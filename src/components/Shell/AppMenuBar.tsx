@@ -15,6 +15,7 @@ import { useArrangementStore } from '../../store/arrangementStore';
 import { useCanvasStore } from '../../store/canvasStore';
 import { useInk } from '../../song/ink';
 import { registerAll } from '../../store/commandRegistry';
+import { useSteps } from '../../steps/view';
 import { useHistoryStore } from '../../store/historyStore';
 import { showAll } from '../Canvas/showWhole';
 import { DropdownMenu, type MenuItemOrSeparator } from '../Toolbar/DropdownMenu';
@@ -53,6 +54,7 @@ export function AppMenuBar() {
     const deleteSelected = useGraphStore((s) => s.deleteSelected);
 
     const hasChosen = useGraphStore((s) => s.selectedNodeIds.size + s.selectedConnectionIds.size > 0);
+    const hasSteps = useSteps((s) => s.keeper !== null);
     const canUndo = useHistoryStore((s) => s.cursor > 0);
     const canRedo = useHistoryStore((s) => s.cursor < s.entries.length);
     const played = useInk((s) => s.phrases.length > 0);
@@ -368,6 +370,13 @@ export function AppMenuBar() {
             shortcut: shortcutFor('edit.redo'),
             disabled: !canRedo,
             onClick: () => useGraphStore.getState().redo(),
+        },
+        {
+            id: 'steps',
+            label: 'History',
+            shortcut: shortcutFor('panel.steps'),
+            disabled: !hasSteps,
+            onClick: () => useSteps.getState().show(),
         },
         { type: 'separator' },
         {

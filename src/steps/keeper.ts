@@ -14,7 +14,6 @@
  * what sounds goes on. That edit is a step of undo like any other.
  */
 
-import { create } from 'zustand';
 import { describeHistoryEntry } from '../a11y/historyPhrase';
 import type { CoreGraphBinding } from '../core/coreGraph';
 import { kindAfter, portLine } from '../core/coreGroups';
@@ -24,9 +23,12 @@ import { nodeName } from '../engine/registry';
 import { useArrangementStore } from '../store/arrangementStore';
 import { useGraphStore } from '../store/graphStore';
 import { useHistoryStore, type HistoryEntry } from '../store/historyStore';
+import { songWords } from './about';
+import { bring, type Wanted } from './bring';
 import { StepLog } from './log';
 import { Recipe, type Note, type Step } from './recipe';
 import { differs, emptyState, fork, insideLines, linesOf, stateNow, take, type State } from './state';
+import { useSteps } from './view';
 
 /** What was not a step of undo is written down once nothing changed for so long, in milliseconds. */
 const CALM = 400;
@@ -36,19 +38,11 @@ const KEPT_UNDO = 30;
 /** What an entry of the history is among the steps: what its undo writes down, and its redo. */
 interface Moves { undo: Note[]; redo: Note[] }
 
-interface StepsView {
-    /** Null while no project's steps are there to show. */
-    keeper: StepKeeper | null;
-    /** Grows with every change, so that who shows the steps shows them again. */
-    turn: number;
-}
-export const useSteps = create<StepsView>(() => ({ keeper: null, turn: 0 }));
-
 const nameOf = (id: string) => {
     const node = useGraphStore.getState().nodes.get(id);
     return node && nodeName(node);
 };
-const inWords = (lines: string[]) => describeHistoryEntry({ verbs: [{ domain: 'core', verb: { lines } }], inverse: [], label: 'Edit patch', scope: 'graph' }, nameOf).name;
+const inWords = (lines: string[]) => songWords(lines) ?? describeHistoryEntry({ verbs: [{ domain: 'core', verb: { lines } }], inverse: [], label: 'Edit patch', scope: 'graph' }, nameOf).name;
 
 /** A port line as this page writes it, whoever wrote it. */
 function portAs(line: string): string {
@@ -129,6 +123,10 @@ export class StepKeeper {
         if (this.calmTimer) clearTimeout(this.calmTimer);
         if (this.checkTimer) clearTimeout(this.checkTimer);
         if (useSteps.getState().keeper === this) useSteps.setState({ keeper: null });
+    }
+
+    get session() {
+        return this.binding.session;
     }
 
     /** Whether this page may change the steps: another page on the same project only looks at them. */
@@ -259,7 +257,7 @@ export class StepKeeper {
     private rest(): void {
         const { byOthers } = this.touched;
         const lines = this.diff();
-        if (lines.length) this.step(inWords(lines), lines, !byOthers && !lines.some((line) => /^(song )?del /.test(line)));
+        if (lines.length) this.step(inWords(lines), lines, !byOthers && !lines.some((line) => /^(?:(?:song )?del |song node \S+ (?:track|clip)\b)/.test(line)));
     }
 
     private async settle(): Promise<void> {
@@ -412,6 +410,17 @@ export class StepKeeper {
     edit(step: Step, lines: string[]): Promise<boolean> {
         const { id } = step;
         return this.act(`Change ${step.says}`, [{ k: 'edit', id, lines }], [{ k: 'edit', id, lines: step.lines }]);
+    }
+
+    /** Take something from the moment after step `id` into the project as it is: a step like any other. False when nothing came. */
+    bring(id: number, wanted: Wanted, label: string): Promise<boolean> {
+        return this.run(async () => {
+            if (useArrangementStore.getState().isRecording) return false;
+            await this.settle();
+            const now = this.docs();
+            const lines = differs(now, bring(now, this.recipe.after(id), wanted, this.session.kinds), true);
+            return lines.length > 0 && (await this.binding.applyEdit(() => lines, label, { exact: true })).ok;
+        });
     }
 
     /** Give this moment a name, or by none take it away. */

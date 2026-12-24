@@ -19,6 +19,12 @@ export const HINTS = {
     // ── Top bar ─────────────────────────────────────────────────────────────
     undo: { hint: 'Undo', keys: 'Ctrl+Z', explain: 'Takes back the last change, on the canvas and in the song alike.' },
     redo: { hint: 'Redo', keys: 'Ctrl+Shift+Z', explain: 'Puts back what Undo took back.' },
+    steps: { hint: 'History', keys: 'H', explain: 'Every step of this project. Look at any moment, take something from it into today, or go back and change it: the later steps apply again on top.' },
+    stepsNow: { hint: 'Back to now', explain: 'The later steps apply again, on top of what you changed here.' },
+    stepMark: { hint: 'Drag through time', explain: 'The project stands here. Let go at an earlier step to go back to it.' },
+    stepOut: { hint: 'As if it had never been done', explain: 'All other steps stay.' },
+    stepBack: { hint: 'Do it again', explain: 'All other steps stay.' },
+    stepName: { hint: 'Name this moment' },
     settings: { hint: 'Settings', explain: 'Light or dark, sound, shortcuts and updates.' },
     project: { hint: 'Project', explain: 'The project this patch is saved in.' },
     set: { hint: 'Set', explain: 'The songs you play one after another. Drag them into order.' },

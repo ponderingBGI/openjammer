@@ -19,9 +19,10 @@ import { songEditsSent } from '../../core/coreSongQueue';
 import { emptySong } from '../../song/emptySong';
 import { useArrangementStore } from '../../store/arrangementStore';
 import { useHistoryStore } from '../../store/historyStore';
-import { useSteps, type StepKeeper } from '../keeper';
+import type { StepKeeper } from '../keeper';
 import type { Step } from '../recipe';
 import { differs, stateNow } from '../state';
+import { useSteps } from '../view';
 
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 async function until<T>(what: string, read: () => T | undefined | false | null, ms = 20_000): Promise<T> {
@@ -153,6 +154,22 @@ describe.skipIf(skipWithoutOj())('the steps of a served patch', () => {
         expect(page.patch.nodes.has('verb')).toBe(false);
         expect(named('Delete Reverb').off).toBe(false);
         await history('redo');
+        await exact();
+    }, 30_000);
+
+    it('takes a card from an earlier moment into today, and nothing else', async () => {
+        const then = lastOf((step) => !step.quiet);
+        await edit('del verb', 'wire lp.audio -> out.audio');
+        await edit('set osc.freq 262');
+        await keeper().idle();
+        const all = says().length;
+        expect(await keeper().bring(then.id, { cards: ['verb'] }, 'Bring back Reverb')).toBe(true);
+        await keeper().idle();
+        expect([value('osc.freq'), page.patch.wires.get('verb.audio'), page.patch.wires.get('out.audio')]).toEqual(['262', 'lp.audio', 'verb.audio']);
+        expect(says().slice(all)).toEqual(['Bring back Reverb']);
+        await exact();
+        await history('undo', 3);
+        expect(value('osc.freq')).toBe('440');
         await exact();
     }, 30_000);
 
