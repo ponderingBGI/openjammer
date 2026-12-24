@@ -129,7 +129,7 @@ test('a returning visitor finds the song they kept on the old engine, brought in
     await expect(page.getByTestId('web-project-name')).toHaveText('Night set', { timeout: 30_000 });
     await expect.poll(() => nodesOf(page), { timeout: 30_000 }).toBeGreaterThan(1);
     await expect.poll(async () => (await asked(page, 'song')).filter((l) => / track /.test(l)).length, { timeout: 20_000 }).toBe(2);
-    const report = page.getByRole('dialog', { name: 'Imported Night set' });
+    const report = page.getByRole('region', { name: 'Imported Night set' });
     if (await report.count()) await report.getByRole('button', { name: 'Done' }).click();
     await expect(page.getByTestId('web-old-song')).toHaveCount(0);
     await page.getByRole('button', { name: 'Versions' }).click();

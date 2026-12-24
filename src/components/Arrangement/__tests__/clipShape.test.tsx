@@ -7,6 +7,8 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Arrangement, ArrangementClip, AudioSource, MidiSource } from '../../../song/types';
+import { useCoreLive } from '../../../core/coreLiveStore';
+import { useCoreRelink } from '../../Dialogs/coreRelinkStore';
 import { followsTempo, toggleFollowsTempo } from '../../../song/editingActions';
 import { dropSounds, setSongTransportDriver, songTakesSounds, useArrangementStore, type SongTransportDriver } from '../../../store/arrangementStore';
 import { useHistoryStore } from '../../../store/historyStore';
@@ -470,5 +472,20 @@ describe('the points on the line of a clip\'s gain', () => {
         fireEvent.doubleClick(bend(clipNow())[0]!);
         expect(first).toBeDefined();
         expect(clipNow()).not.toHaveProperty('envelope');
+    });
+
+    it('says where it lies that its file is missing, and a press there goes to find it', () => {
+        useCoreLive.setState({ missing: new Map() });
+        const arrangement = useArrangementStore.getState().arrangement!;
+        render(<ClipView clip={CLIP} source={SOUND} trackName="Loop" range={{ lo: 50, hi: 70 }} pxPerTick={0.1} laneHeight={72} selected={false} onSelect={() => undefined} trackId="track-1" above={4} timebase={timebase(arrangement)} sight={{ left: 0, width: 500 }} until={Infinity} />);
+        expect(screen.queryByRole('button', { name: /^Find/ })).toBeNull();
+        act(() => useCoreLive.setState({ missing: new Map([[HEX, { hash: HEX, name: 'loop.wav', readers: [] }]]) }));
+        expect(document.querySelector('.arrangement-clip')!.classList).toContain('is-lost');
+        fireEvent.click(screen.getByRole('button', { name: /^Find/ }));
+        expect(useCoreRelink.getState().open).toBe(true);
+        useCoreRelink.getState().close();
+        // Found: it is a clip like any other.
+        act(() => useCoreLive.setState({ missing: new Map() }));
+        expect(document.querySelector('.is-lost')).toBeNull();
     });
 });

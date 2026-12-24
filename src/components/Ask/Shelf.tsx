@@ -1,21 +1,20 @@
 /**
  * What can be added, each as a small picture of itself, at the place the person
  * points at. A press adds it there. Pulled off, it comes along in the hand and
- * is put down where that lets go: on the canvas, or into a cable, which lights
- * up under it.
+ * is put down where that lets go: on the canvas, into a cable, or on the
+ * timeline (`goal.ts`). What it goes on lights up under it.
  */
 
 import { useEffect, useRef, useState, type PointerEvent, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
 import { useCoreRuntime } from '../../core/coreRuntime';
 import { Spring } from '../../motion/spring';
-import { goesOnAWire } from '../../core/kindActions';
 import type { Position } from '../../engine/types';
 import { useCanvasStore } from '../../store/canvasStore';
-import type { Action } from '../../store/commandRegistry';
-import { useGraphStore } from '../../store/graphStore';
+import type { Action, ActionCtx } from '../../store/commandRegistry';
 import { KindToy } from '../Nodes/drawn/KindToy';
 import { nameOf, type Fitting } from './commands';
+import { choose, goalAt, useTrackAwaited, type Goal } from './goal';
 
 /** Further than this and it is pulled, not pressed. */
 const PULLED = 6;
@@ -24,28 +23,10 @@ const GRIP = { x: 120, y: 20 };
 
 export const SHELF_COLUMNS = 5;
 
-const kindOf = (action: Action) => (action.kind ? useCoreRuntime.getState().binding?.session.kinds.get(action.kind) : undefined);
-
 /** The picture of what a command adds. */
 export function Picture({ action, lively }: { action: Action; lively: boolean }) {
     const kind = useCoreRuntime((state) => (action.kind ? state.binding?.session.kinds.get(action.kind) : undefined));
     return <KindToy kind={kind} lively={lively} />;
-}
-
-/** How far off a cable the hand may be, up or down: the card in it hides the cable. */
-const NEAR = 24;
-/** Finer than the band a cable is pressed on, also with the canvas drawn small. */
-const FINE = 4;
-
-/** The sound cable at a place on the screen, the nearest one. */
-function cableAt({ x, y }: Position): string | undefined {
-    for (let off = 0; off <= NEAR; off += FINE) {
-        for (const beside of off ? [y - off, y + off] : [y]) {
-            const wire = document.elementFromPoint(x, beside)?.closest('.oj-cable-group')?.querySelector<SVGElement>('[data-wire]')?.dataset.wire;
-            if (wire && useGraphStore.getState().connections.get(wire)?.type === 'audio') return wire;
-        }
-    }
-    return undefined;
 }
 
 export function Shelf({ id, things, chosen, onPoint, onPick, onPulled }: {
@@ -54,11 +35,12 @@ export function Shelf({ id, things, chosen, onPoint, onPick, onPulled }: {
     chosen: number;
     onPoint: (index: number) => void;
     onPick: (thing: Fitting) => void;
-    /** It was put down with its corner `at` this place of the canvas; without one it was let go on the shelf again. */
-    onPulled: (thing: Fitting, at: Position) => void;
+    /** It was put down: there on the canvas, or on what is chosen on the timeline. */
+    onPulled: (thing: Fitting, there: Partial<ActionCtx>) => void;
 }) {
     const press = useRef<{ pointer: number; index: number; from: Position } | null>(null);
-    const [hand, setHand] = useState<{ thing: Fitting; at: Position; wire?: string } | null>(null);
+    const [hand, setHand] = useState<{ thing: Fitting; at: Position; goal?: Goal } | null>(null);
+    const goal = useRef<Goal>(undefined);
     const card = useRef<HTMLDivElement>(null);
     /** A pull ends in a click too. */
     const pulled = useRef(false);
@@ -78,12 +60,13 @@ export function Shelf({ id, things, chosen, onPoint, onPick, onPulled }: {
         if (held.pointer !== event.pointerId || (!pulled.current && Math.hypot(at.x - held.from.x, at.y - held.from.y) < PULLED)) return;
         pulled.current = true;
         const thing = things[held.index]!;
-        // The cable it would go into is chosen, which is where it is added to.
-        const kind = kindOf(thing.action);
-        const wire = kind && goesOnAWire(kind) ? cableAt(at) : undefined;
-        setHand({ thing, at, wire });
-        const { selectedConnectionIds } = useGraphStore.getState();
-        if (selectedConnectionIds.size > 1 || [...selectedConnectionIds][0] !== wire) useGraphStore.setState({ selectedConnectionIds: new Set(wire ? [wire] : []) });
+        setHand({ thing, at, goal: aim(at, thing) });
+    };
+    const aim = (at: Position | null, thing: Fitting): Goal | undefined => {
+        const next = at ? goalAt(at, thing.action) : undefined;
+        choose(next, goal.current);
+        goal.current = next;
+        return next;
     };
     const up = (event: PointerEvent<HTMLElement>) => {
         const held = press.current;
@@ -91,11 +74,16 @@ export function Shelf({ id, things, chosen, onPoint, onPick, onPulled }: {
         // Not from what is drawn: a quick release comes before the last move is.
         if (!held || !pulled.current) return;
         setHand(null);
-        const put = document.elementFromPoint(event.clientX, event.clientY);
-        if (event.type === 'pointercancel' || !put?.closest('[data-canvas-surface], .node-canvas')) return;
+        const thing = things[held.index]!;
+        const put = aim(event.type === 'pointercancel' ? null : { x: event.clientX, y: event.clientY }, thing);
+        goal.current = undefined;
+        useTrackAwaited.setState({ awaited: false });
+        if (!put) return;
         settle(card.current);
         const { zoom, screenToCanvas } = useCanvasStore.getState();
-        onPulled(things[held.index]!, screenToCanvas({ x: event.clientX - GRIP.x * zoom, y: event.clientY - GRIP.y * zoom }));
+        if (put.on === 'canvas' || put.on === 'wire') onPulled(thing, { point: screenToCanvas({ x: event.clientX - GRIP.x * zoom, y: event.clientY - GRIP.y * zoom }) });
+        // Not about the card the shelf was opened on any more.
+        else onPulled(thing, { point: undefined, node: undefined, selectedIds: [], ownTrack: put.on === 'track' });
     };
 
     return (
@@ -128,8 +116,8 @@ export function Shelf({ id, things, chosen, onPoint, onPick, onPulled }: {
 const SWINGS = 0.35;
 const MOST = 9;
 
-/** The card in the hand, as large as it will be on the canvas. It hangs from the hand, and swings as that moves. */
-function InHand({ ref, thing, at, wire }: { ref: RefObject<HTMLDivElement | null>; thing: Fitting; at: Position; wire?: string }) {
+/** The card in the hand, as large as it will be on the canvas, and small over the timeline. It hangs from the hand, and swings as that moves. */
+function InHand({ ref, thing, at, goal }: { ref: RefObject<HTMLDivElement | null>; thing: Fitting; at: Position; goal?: Goal }) {
     const zoom = useCanvasStore((state) => state.zoom);
     const [swing] = useState(() => new Spring(0, { response: 0.45, damping: 0.4, rest: 0.05 }));
     const last = useRef(at.x);
@@ -147,7 +135,7 @@ function InHand({ ref, thing, at, wire }: { ref: RefObject<HTMLDivElement | null
     }, [at.x, swing]);
     return (
         <div className="ask-hand" aria-hidden="true" style={{ transform: `translate(${at.x - GRIP.x * zoom}px, ${at.y - GRIP.y * zoom}px) scale(${zoom})` }}>
-            <div ref={ref} className={`ask-hand__card${wire ? ' is-in' : ''}`} style={{ transformOrigin: `${GRIP.x}px ${GRIP.y}px` }}>
+            <div ref={ref} className={`ask-hand__card${goal?.on === 'wire' ? ' is-in' : goal && goal.on !== 'canvas' ? ' is-small' : ''}`} style={{ transformOrigin: `${GRIP.x}px ${GRIP.y}px` }}>
                 <div className="ask-hand__name">{nameOf(thing.action)}</div>
                 <div className="ask-hand__picture"><Picture action={thing.action} lively /></div>
             </div>

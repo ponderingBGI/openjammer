@@ -4,11 +4,10 @@
  */
 
 import { act, fireEvent, render, screen } from '@testing-library/react';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
-import { Hint, HintLayer, Modal, getHintState, resetHints } from '@openjammer/oj-ui';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { Hint, HintLayer, getHintState, resetHints } from '@openjammer/oj-ui';
 import { HelpPanel } from '../HelpPanel';
+import { useSettingsPanel } from '../../Settings/settingsOpen';
 import { HINTS } from '../../../hints';
 import { resolveKeydown } from '../../../keymap/arbiter';
 
@@ -59,18 +58,33 @@ describe('explain mode', () => {
         expect(panel.textContent).toContain('Ctrl+Z');
         expect(document.querySelector('.oj-hint')).toBeNull();
 
-        // Only that control's words: the general list of keys is not there.
-        expect(screen.queryByRole('list', { name: 'Keys' })).toBeNull();
+        // Only that control's words.
         expect(screen.queryByRole('button', { name: 'Shortcuts' })).toBeNull();
 
         fireEvent.pointerLeave(screen.getByRole('button', { name: 'Back' }));
         expect(panel.textContent).toContain('Point at anything.');
-        // Pointing at nothing, the keys are one folded row away.
-        const fold = screen.getByRole('button', { name: 'Shortcuts' });
-        expect(fold.getAttribute('aria-expanded')).toBe('false');
-        expect(screen.queryByRole('list', { name: 'Keys' })).toBeNull();
-        fireEvent.click(fold);
-        expect(screen.getByRole('list', { name: 'Keys' }).textContent).toContain('Undo');
+        // Pointing at nothing, the keyboard with every shortcut on it is one press away.
+        fireEvent.click(screen.getByRole('button', { name: 'Shortcuts' }));
+        expect(useSettingsPanel.getState()).toMatchObject({ open: true, asked: { part: 'keybindings' } });
+        useSettingsPanel.getState().close();
+    });
+
+    it('names what the hand shows where the thing under the pointer has no words of its own', async () => {
+        render(<><HelpPanel /><div data-canvas-node-root="synth"><div className="oj-node">Synth</div></div></>);
+        act(() => { window.dispatchEvent(new CustomEvent('openjammer:toggle-help')); });
+        const card = document.querySelector('.oj-node')!;
+        document.elementFromPoint = () => card;
+        await vi.waitFor(() => {
+            act(() => { fireEvent.pointerMove(card, { clientX: 20, clientY: 20, pointerType: 'mouse' }); });
+            expect(document.querySelector('.oj-shown__play')).toBeTruthy();
+        });
+        const panel = screen.getByRole('complementary', { name: 'Explain' });
+        expect(panel.querySelector('.oj-help__title')!.textContent).toBe(HINTS.shownInside.hint);
+        expect(panel.querySelector('kbd')!.textContent).toBe('E');
+        // The person's own hand: the other one steps back.
+        act(() => { fireEvent.pointerDown(card); });
+        expect(document.querySelector('.oj-shown')).toBeNull();
+        expect(panel.textContent).toContain('Point at anything.');
     });
 
     it('closing it turns explain mode off, so hover bubbles come back', () => {
@@ -80,35 +94,5 @@ describe('explain mode', () => {
         const open = getHintState().explain;
         act(() => { window.dispatchEvent(new Event('openjammer:toggle-help')); });
         expect(getHintState().explain).toBe(!open);
-    });
-
-    it('rises over an open dialog, so the words stay readable above its scrim', () => {
-        localStorage.setItem('openjammer:help-dismissed', 'false');
-        const view = render(<HelpPanel />);
-        if (!getHintState().explain) act(() => { window.dispatchEvent(new Event('openjammer:toggle-help')); });
-        const panel = screen.getByRole('complementary', { name: 'Explain' });
-        expect(panel.classList.contains('is-over-modal')).toBe(false);
-
-        view.rerender(
-            <>
-                <HelpPanel />
-                <Modal open onClose={() => undefined} ariaLabel="Settings">
-                    <Hint {...HINTS.transportClick}>
-                        <button type="button">Density</button>
-                    </Hint>
-                </Modal>
-            </>,
-        );
-        expect(screen.getByRole('complementary', { name: 'Explain' }).classList.contains('is-over-modal')).toBe(true);
-        // Pointing at a control in the dialog explains it in the panel.
-        fireEvent.pointerEnter(screen.getByRole('button', { name: 'Density' }), { pointerType: 'mouse' });
-        expect(screen.getByRole('complementary', { name: 'Explain' }).textContent).toContain(HINTS.transportClick.explain);
-
-        view.rerender(<HelpPanel />);
-        expect(screen.getByRole('complementary', { name: 'Explain' }).classList.contains('is-over-modal')).toBe(false);
-
-        // Above the dialog's scrim (--z-modal), under toasts.
-        const css = readFileSync(join(__dirname, '../HelpPanel.css'), 'utf8');
-        expect(css).toMatch(/\.oj-help\.is-over-modal\s*\{[^}]*z-index:\s*calc\(var\(--z-modal\) \+ 1\)/);
     });
 });

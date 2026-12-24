@@ -39,7 +39,7 @@
 //! - `audio`: the device the patch plays on and what it has played, or
 //!   `audio off` when it plays on none (with whether it records or rolls).
 //! - `missing`: a `missing blob:<hash>...` line for each blob the patch
-//!   names whose bytes are not here. `fetch <hash>` answers with the bytes
+//!   names or the song plays whose bytes are not here. `fetch <hash>` answers with the bytes
 //!   of a blob the patch names, in `blob <hash> <size> <offset> <base64>`
 //!   lines of at most [`crate::blobs::PIECE`] bytes each. The same lines,
 //!   said to the engine, give it the bytes of a blob it lacks: each is
@@ -58,8 +58,8 @@
 //!
 //! To every client the engine says `op <op>` for each op it took from anyone,
 //! in order, `failed <reason>` when a node fails, `print <node> <text>` for
-//! a `ctl.print`, `missing <blob>` once for each blob the patch names whose
-//! bytes are not here, `reloaded` when the patch file was changed by something
+//! a `ctl.print`, `missing <blob>` once for each blob the patch names or the
+//! song plays whose bytes are not here, `reloaded` when the patch file was changed by something
 //! else and taken over, `song reloaded` when the song file was, `problem <reason>` when a file on disk or the sound
 //! device could not be used, and `underrun <times> <milliseconds>` at most
 //! once a second when the sound card was given silence because the engine
@@ -4422,10 +4422,14 @@ impl Service {
         Ok(vec![format!("past {node} {}", past.say(since))])
     }
 
-    /// Open the MIDI devices once the patch has a `midi.in` node.
+    /// Open the MIDI devices once the patch has a `midi.in` or a `midi.out`.
     fn want_midi(&mut self) {
         let program = self.stage.player.engine().program();
-        if program.kinds.iter().any(|k| k == "midi.in") {
+        if program
+            .kinds
+            .iter()
+            .any(|k| k == "midi.in" || k == "midi.out")
+        {
             self.open_midi();
         }
     }
@@ -4968,13 +4972,22 @@ impl Service {
     /// and ask for those it lacks, when the song changed or some are still
     /// being decoded.
     fn feed_sounds(&mut self) {
+        if std::mem::take(&mut self.sounds_due) {
+            let wanted = self.stage.player.sandbox.timeline.sounds_wanted();
+            if !wanted.is_empty() || !self.lacking.is_empty() {
+                self.restock();
+                self.tell_unsaid();
+            }
+        } else if !self.decoder.as_ref().is_some_and(|decoder| decoder.busy()) {
+            return;
+        }
         let Some(decoder) = &mut self.decoder else {
             return;
         };
-        if !std::mem::take(&mut self.sounds_due) && !decoder.busy() {
-            return;
-        }
-        let problems = decoder.feed(&mut self.stage.player.sandbox.timeline);
+        let lacking = &self.lacking;
+        let problems = decoder.feed(&mut self.stage.player.sandbox.timeline, |hash| {
+            lacking.contains_key(hash)
+        });
         for problem in problems {
             self.tell_all(&format!("problem {problem}"));
         }
@@ -5989,6 +6002,14 @@ impl Service {
                 lacking.insert(hash, line);
             }
         }
+        // What the song plays and is not here is missing in the same way.
+        for hash in self.stage.player.sandbox.timeline.sounds_wanted() {
+            if !lacking.contains_key(&hash) && self.store.locate(&hash).is_none() {
+                let lack = crate::blobs::Lack::Missing;
+                let line = crate::blobs::say_lack(&self.path, &self.store, &hash, None, &lack);
+                lacking.insert(hash, line);
+            }
+        }
         let new: Vec<String> = lacking
             .keys()
             .filter(|hash| !self.lacking.contains_key(*hash))
@@ -6067,8 +6088,12 @@ impl Service {
             }
         }
         self.restock();
-        let unsaid = std::mem::take(&mut self.unsaid);
-        for line in unsaid {
+        self.tell_unsaid();
+    }
+
+    /// Say what is missing when no request is being answered.
+    fn tell_unsaid(&mut self) {
+        for line in std::mem::take(&mut self.unsaid) {
             self.tell_all(&line);
         }
     }
@@ -6475,6 +6500,8 @@ impl Service {
             self.store.remember(hash, blob);
         }
         self.restock();
+        // The song may play it.
+        self.sounds_due = true;
         None
     }
 

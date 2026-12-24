@@ -15,7 +15,8 @@
  *   and goes to the speaker beside what is there already: two cables in one
  *   socket add up (`joins.ts`). One that is played on its own card (`playedByHand.ts`)
  *   leaves the keyboard to what it plays, and so does a sampler with no sound yet;
- *   a drum kit is played by the pads of a controller.
+ *   a drum kit is played by the pads of a controller. A `midi.out` takes the
+ *   keyboard too, and the one machine that is plugged in.
  * - A sound that waits to be started (a sample, a song) goes to the speaker the same way.
  * - What changes notes on their way (a chord for each key, an arpeggio) goes
  *   right before the instrument, behind its track: what is kept is what the hand did.
@@ -41,12 +42,13 @@ import { controllerWithPads, PADS } from './drumPads';
 import { hears as hearing, jointsOf, ownMixLines, patchAfter, wiresInto } from './joins';
 import { handLines, isEmptySampler, isInstrument, playerOf, plays } from './keyboardInHand';
 import { PLAYED_BY_HAND, stepInput } from './liveFaces';
+import { MACHINE, machineMeant } from './machines';
 import { heardThrough, MASTER, masterOf } from './master';
 import { MORPH_KIND } from './morph';
 import { leavesKeys, playedByHand } from './playedByHand';
 import { effectOf, endOf, isNotes, isSound, kindOf, noteEffectOf, only, playedBy, SWITCH, wiresOut } from './passes';
 import { chosenName, connectLines, freeId, freeName, givenName, startSets, type CoreModel } from './projection';
-import { parseOp, splitRef, type Kind } from './protocol';
+import { parseOp, quoteText, splitRef, type Kind } from './protocol';
 
 const SPEAKER = 'audio.out';
 const RECORDER = 'audio.recorder';
@@ -150,6 +152,7 @@ function joinsOf(model: CoreModel, id: string, beside?: string): string[] {
     if (spec.id === TUNER) return tunerJoins(model, id, spec, beside);
     if (effectOf(spec)) return effectJoins(model, id, spec, beside);
     if (noteEffectOf(spec)) return noteJoins(model, id, spec, beside);
+    if (spec.id === MACHINE) return machineJoins(model, id, beside);
     if (isInstrument(spec)) return instrumentJoins(model, id, spec, beside);
     if (waitsForSong(spec)) return sequencerJoins(model, id, spec, beside);
     if (spec.id === RECORDER) return recorderJoins(model, id, spec, beside);
@@ -280,6 +283,13 @@ function instrumentJoins(model: CoreModel, id: string, spec: Kind, beside: strin
     const notes = pads !== undefined ? [`wire ${pads}.${PADS} -> ${notesInto(model, id)}`] : player === undefined ? [] : handLines(model, player, id, true);
     // Played by nobody, it would only seem to work.
     return notes.length || empty || playedByHand(model.patch.nodes.get(id)!) ? [...notes, ...toSpeaker(model, id, spec)] : [];
+}
+
+/** The keyboard plays the machine that is there. Its sound comes from a socket of the sound card, and which one only a person knows. */
+function machineJoins(model: CoreModel, id: string, beside: string | undefined): string[] {
+    const player = chosenPlayer(model, beside) ?? playerOf(model);
+    const name = model.patch.nodes.get(id)!.sets.has('name') ? undefined : machineMeant();
+    return [...(player === undefined ? [] : handLines(model, player, id, true)), ...(name === undefined ? [] : [`set ${id}.name ${quoteText(name)}`])];
 }
 
 const instrumentsOf = (model: CoreModel): string[] => [...model.patch.nodes.keys()].filter((node) => isInstrument(kindOf(model, node)));

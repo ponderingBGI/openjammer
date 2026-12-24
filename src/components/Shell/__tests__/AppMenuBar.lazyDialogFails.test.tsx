@@ -90,7 +90,7 @@ describe('a dialog chunk that does not load', () => {
         studio();
         chunk.fail = 1;
         act(() => useImportReport.getState().show(report));
-        await screen.findByRole('dialog', { name: 'Imported two-takes' });
+        await screen.findByRole('region', { name: 'Imported two-takes' });
         expect(screen.queryByText('studio down')).not.toBeInTheDocument();
         expect(screen.getByText('studio')).toBeInTheDocument();
         const before = chunk.loads.report;
@@ -105,12 +105,12 @@ describe('a dialog chunk that does not load', () => {
         studio();
         chunk.fail = 1;
         act(() => useCoreRelink.getState().show());
-        const sheet = await screen.findByRole('dialog', { name: 'Missing samples' });
+        const sheet = await screen.findByRole('region', { name: 'Missing samples' });
         expect(screen.getByRole('button', { name: 'Retry' })).toBeInTheDocument();
         expect(screen.getByText('studio')).toBeInTheDocument();
         fireEvent.keyDown(sheet, { key: 'Escape' });
         expect(useCoreRelink.getState().open).toBe(false);
-        expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+        expect(screen.queryByRole('region')).not.toBeInTheDocument();
         act(() => useCoreRelink.getState().show());
         expect(await screen.findByText(/Every sample/)).toBeInTheDocument();
         expect(screen.queryByText('studio down')).not.toBeInTheDocument();

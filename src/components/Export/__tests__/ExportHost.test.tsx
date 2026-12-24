@@ -9,7 +9,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 const toast = vi.hoisted(() => Object.assign(vi.fn(), { error: vi.fn(), success: vi.fn(), loading: vi.fn(), dismiss: vi.fn() }));
 vi.mock('sonner', () => ({ toast }));
 vi.mock('../../../ai/tauri', () => ({ isTauri: () => false, openExternal: vi.fn() }));
-vi.mock('../../../keymap/useKeymap', () => ({ useModalKeymap: vi.fn(), useBindingSet: vi.fn() }));
+vi.mock('../../../keymap/useKeymap', () => ({ useBindingSet: vi.fn() }));
 
 const renders = vi.hoisted(() => [] as Array<{ ask: { rate: number; bits: string; format: string; tail: unknown }; name: string; follow: { onProgress?: (fraction: number, seconds: number) => void }; end: (outcome: unknown) => void; cancel: () => void }>);
 const downloads = vi.hoisted(() => [] as string[]);
@@ -63,7 +63,7 @@ const line = (kind: 'loading' | 'success') => toast[kind].mock.lastCall as [stri
 describe('Export', () => {
     it('writes the song at once, asks nothing, and offers another format from where it says so', async () => {
         await ask();
-        expect(screen.queryByRole('dialog')).toBeNull();
+        expect(screen.queryByRole('region')).toBeNull();
         expect(renders.map(({ ask: a, name }) => [name, a.format, a.bits, a.rate, a.tail])).toEqual([['Test song.wav', 'wav', '24', 48_000, 'auto']]);
         renders[0]!.follow.onProgress?.(0.4, 1);
         expect(line('loading')[1].description).toBe('40%');
@@ -77,7 +77,7 @@ describe('Export', () => {
         expect(downloads).toEqual(['Test song.wav']);
         expect(line('success')[0]).toBe('Test song.wav');
         act(() => line('success')[1].action.onClick());
-        expect(await screen.findByRole('dialog', { name: 'Export song as' })).toBeTruthy();
+        expect(await screen.findByRole('region', { name: 'Export song as' })).toBeTruthy();
     });
 
     it('says when it is too loud, and why it could not', async () => {
@@ -104,7 +104,7 @@ describe('Export', () => {
     it('opens the dialog for another format', async () => {
         await ask('openjammer:export-as');
         expect(renders).toEqual([]);
-        expect(await screen.findByRole('dialog', { name: 'Export song as' })).toBeTruthy();
+        expect(await screen.findByRole('region', { name: 'Export song as' })).toBeTruthy();
     });
 
     it('writes what was just played, which is seen on the timeline and is no clip yet', async () => {

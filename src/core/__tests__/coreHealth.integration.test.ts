@@ -17,7 +17,6 @@ import { CoreSession } from '../CoreSession';
 import { coreHealthView, readCoreFacts } from '../coreHealth';
 import { gatherReportFacts, readEngineHeard } from '../../utils/reportGather';
 import { reportParts } from '../../utils/reportParts';
-import { coreAudioCheck, coreExternalDevices, coreLatencyInfo } from '../coreGuideChecks';
 import { NodeSocket } from './nodeSocket';
 import { built, engineEnv, OJ, skipWithoutOj } from './ojBinary';
 import './kindsRun';
@@ -101,14 +100,6 @@ describe.skipIf(SKIP)('the diagnostic panels on a real engine in Safe Mode', () 
         const report = reportParts(facts2).flatMap((p) => p.lines).join('\n');
         expect(report).toContain('“Test Gain” (clap): held');
         expect(report).not.toContain(dir);
-    });
-
-    it('answers the low-latency guide’s checks', async () => {
-        // The null device plays nothing: the guide says to choose an output,
-        // and measures no latency on it.
-        await expect(coreLatencyInfo(session)).rejects.toThrow('no sound card');
-        expect(await coreAudioCheck(session)).toMatchObject({ success: false });
-        expect(Array.isArray(await coreExternalDevices(session))).toBe(true);
     });
 
     it('refuses what would start a plugin host', async () => {

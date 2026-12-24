@@ -21,11 +21,12 @@
  *   { type: 'give', hash, bytes }    a blob's bytes the patch names, from the project's files
  *   { type: 'answered', ask, answer }    the answer to an `aside` request
  *   { type: 'kept', node, hash, seconds, past?, held? }    the project keeps the sound `node` made, or the one of its sounds that was asked for
- *   { type: 'decoded', hash, sound | why, absent? }    a sound the song plays, decoded off this thread
+ *   { type: 'decoded', hash, sound | why, absent? | lost }    a sound the song plays, decoded off this thread; `absent`: not read yet; `lost`: the project does not hold its file
  *   { type: 'song', hash, news }    what was read of a song a player plays (`webWaves.ts`): a part a block goes to the engine
  *   { type: 'waved', line }    a line for every client: a song was looked at
  *   { type: 'input', now, devices }    the page's sound input that is open, and those there are (`webInputs.ts`)
  *   { type: 'pictures', port | why }    the worker that makes the pictures is at the other end of `port`, or it stopped
+ *   { type: 'machines', names }    the MIDI outputs `midi.out` nodes can play
  * and to it:
  *   { type: 'booted', problems, stamped } | { type: 'failed', reasons }
  *                                `failed` also comes later, once, if the engine stops (a trap):
@@ -33,6 +34,7 @@
  *                                with why, and every question asked of it is answered with `why`
  *   { type: 'keep', stamped }    an edit's stamped lines, ops of the song, or changes of the project's own kinds, to append to the project's log
  *   { type: 'made', piece }    a piece of sound a node made, to put together and keep (`webMade.ts`)
+ *   { type: 'sent', at, said }    what `midi.out` nodes said in the block that begins at `at` of the page's sound (`webMachines.ts`)
  *   { type: 'snapshot', ask, patch, layout, song, own }    the answer to `snapshot`; with
  *                                no `ask`, the project just before a destructive edit
  *   { type: 'restored', ask, why }    the answer to `restore`; `why` is null when it was done
@@ -62,6 +64,7 @@ interface WorkletScope {
     AudioWorkletProcessor: new () => { readonly port: MessagePort };
     registerProcessor(name: string, processor: new () => unknown): void;
     sampleRate: number;
+    currentTime: number;
 }
 const scope = globalThis as unknown as WorkletScope;
 
@@ -90,12 +93,13 @@ type Message =
     | { type: 'give'; hash: string; bytes: Uint8Array }
     | { type: 'pictures'; port?: MessagePort; why?: string }
     | { type: 'videos'; names: string[] }
+    | { type: 'machines'; names: readonly string[] }
     | { type: 'input'; now: InputNow | null; devices: InputDevice[] }
     | { type: 'kept'; node: string; hash: string; seconds: number; past?: MadeSound['past']; held?: number }
     | { type: 'answered'; ask: number; answer: BlobAnswer }
     | { type: 'song'; hash: string; news: SongNews }
     | { type: 'waved'; line: string }
-    | { type: 'decoded'; hash: string; sound?: DecodedSound; why?: string; absent?: boolean };
+    | { type: 'decoded'; hash: string; sound?: DecodedSound; why?: string; absent?: true; lost?: true };
 
 /** A destructive edit keeps the project from before it at most this often, so one delete of many nodes is one version. */
 const BEFORE_EVERY_MS = 5_000;
@@ -171,6 +175,7 @@ class OjWebProcessor extends scope.AudioWorkletProcessor {
             const said = this.pictures?.give(data.hash, data.bytes) ?? 'refused';
             if (said !== 'ok') this.port.postMessage({ type: 'problem', text: `blob ${data.hash}: ${said.replace(/\nrefused$/, '')}` });
         } else if (data.type === 'kept') this.hub?.made(data);
+        else if (data.type === 'decoded' && data.lost) this.hub?.fileLost(data.hash);
         else if (data.type === 'decoded') {
             const given = data.sound && this.pictures ? this.pictures.giveSound(data.hash, data.sound) : `why ${data.why ?? 'it could not be decoded'}`;
             // Refused (no room for it): said, and not decoded again at every edit.
@@ -181,6 +186,7 @@ class OjWebProcessor extends scope.AudioWorkletProcessor {
             if (data.port) this.pictures?.connect(data.port);
             else this.pictures?.ended(data.why ?? 'the browser did not say why');
         } else if (data.type === 'videos') this.hub?.videosAre(data.names);
+        else if (data.type === 'machines') this.engine?.say(['machines', ...data.names].join('\n'));
         else if (data.type === 'input') this.hub?.inputIs(data.now, data.devices);
         else if (data.type === 'answered') {
             this.asked.get(data.ask)?.(data.answer);
@@ -196,7 +202,7 @@ class OjWebProcessor extends scope.AudioWorkletProcessor {
      * longer asks for it; the rest a block at a time (`process`).
      */
     private song(hash: string, news: SongNews): void {
-        if ('lost' in news) this.hub?.songLost(hash);
+        if ('lost' in news) this.hub?.fileLost(hash);
         else if ('rate' in news) {
             // Read again: what is left of the time before is let go.
             this.songs = this.songs.filter((song) => song.hash !== hash);
@@ -312,6 +318,9 @@ class OjWebProcessor extends scope.AudioWorkletProcessor {
         }
         // What a node recorded leaves this thread as it is made.
         for (let piece = engine.made(); piece; piece = engine.made()) this.port.postMessage({ type: 'made', piece }, [piece.buffer]);
+        // And what is for a synthesizer, to be sent when this block is heard.
+        const said = engine.sent();
+        if (said) this.port.postMessage({ type: 'sent', at: scope.currentTime, said }, [said.buffer]);
         this.played += frames;
         const song = this.songs.shift();
         if (song) engine.giveSong(song.hash, song.news);
