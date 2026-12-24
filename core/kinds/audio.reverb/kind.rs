@@ -87,11 +87,21 @@ pub fn process(state: &mut State, p: &Ports) {
     let left_out = p.output_channel(OUT_AUDIO, 0);
     let right_out = p.output_channel(OUT_AUDIO, 1);
     // Once every line has been filled with silence the tail is over, and more
-    // silence gives silence: nothing to do until a sound comes in, which then
-    // finds the room as it was at first.
+    // silence gives silence: nothing to do until a sound comes in but to sway
+    // on, so that a sound finds the same room whatever was heard in it before.
     let quiet = |input: &[f32]| input.iter().all(|x| *x == 0.0);
     if state.silent as usize >= LINE && quiet(left_in) && quiet(right_in) {
-        state.sway = [0.0; LINES];
+        for (k, sway) in state.sway.iter_mut().enumerate() {
+            let mut left = p.frames;
+            while left > 0 {
+                let run = RUN.min(left);
+                *sway += pace(k, rate) * run as f32;
+                if *sway >= 1.0 {
+                    *sway -= 1.0;
+                }
+                left -= run;
+            }
+        }
         left_out.fill(0.0);
         right_out.fill(0.0);
         return;
@@ -99,7 +109,6 @@ pub fn process(state: &mut State, p: &Ports) {
     let samples = |seconds: f32, room: usize| ((seconds * rate) as usize).clamp(RUN, room - 1);
     let mut inner = [0usize; LINES];
     let mut length = [0.0f32; LINES];
-    let mut pace = [0.0f32; LINES];
     let swing = SWAY * rate;
     let turned = state.known != [keeps, soft, rate];
     state.known = [keeps, soft, rate];
@@ -114,7 +123,6 @@ pub fn process(state: &mut State, p: &Ports) {
             let highs = power(highs, round);
             state.damp[k] = (1.0 - highs) / (1.0 + highs);
         }
-        pace[k] = (SLOWEST + (FASTEST - SLOWEST) * k as f32 / (LINES - 1) as f32) / rate;
     }
     let (keep, damp) = (state.keep, state.damp);
     let mut smear = [[0usize; SMEARS]; 2];
@@ -147,7 +155,7 @@ pub fn process(state: &mut State, p: &Ports) {
         for k in 0..LINES {
             let line = &state.lines[k];
             let from = length[k] + swing * sine(state.sway[k]);
-            state.sway[k] += pace[k] * run as f32;
+            state.sway[k] += pace(k, rate) * run as f32;
             if state.sway[k] >= 1.0 {
                 state.sway[k] -= 1.0;
             }
@@ -231,6 +239,11 @@ pub fn process(state: &mut State, p: &Ports) {
         };
         start += run;
     }
+}
+
+/// The part of its sway line `k` goes through in a sample.
+fn pace(k: usize, rate: f32) -> f32 {
+    (SLOWEST + (FASTEST - SLOWEST) * k as f32 / (LINES - 1) as f32) / rate
 }
 
 /// Each of eight as a sum of all of them, half of the signs turned, and all

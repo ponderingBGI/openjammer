@@ -10,7 +10,7 @@ Eight delay lines feed each other, and each gets a little longer and shorter all
 - It takes mono or stereo. The first echoes keep their side, the room after them is wide, also from a mono sound. The dry sound keeps its side.
 - The tail always dies away, at any setting.
 - `size` and `damping` mean what they did in Freeverb, which it was until December 2026: a song's room rings as long and is as loud as before, without the metal in its tail.
-- Once its tail has died away and nothing comes in, it rests and costs next to nothing.
+- Once its tail has died away and nothing comes in, it rests and costs next to nothing. The echoes sway on meanwhile, so that each track of a song, rendered alone, rings as it does in the whole.
 - A node holds 800 KiB.
 
 ```
