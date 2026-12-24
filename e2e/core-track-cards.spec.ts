@@ -253,6 +253,7 @@ test('let go below them all a clip gets a track of its own, heard as before, and
     const [from, to] = synth.split(' -> ');
     expect(await cable([`unwire ${to}`, `wire ${from} -> dark.audio`, `wire dark.audio -> ${to}`])).toMatchObject({ ok: true });
     const before = await cabledAtRest(page);
+    const there = await page.locator('[data-canvas-node-root]').count();
 
     const pull = async (clip: Locator, copy: boolean) => {
         const box = (await clip.boundingBox())!;
@@ -274,7 +275,9 @@ test('let go below them all a clip gets a track of its own, heard as before, and
     await expect(lanes(page)).toHaveCount(3);
     expect((await song()).map(({ name, clips }) => [name, clips])).toContainEqual(['Drums', 0]);
     expect((await song()).at(-1)).toMatchObject({ name: 'Drums', clips: 1 });
-    await expect(card(page, 'Drums')).toHaveCount(1);
+    // The one it left stays, empty; the new one is a card of the same kind, heard as well.
+    await expect(card(page, 'Drums')).toHaveCount(2);
+    await expect(page.locator('[data-canvas-node-root]')).toHaveCount(there + 1);
     await page.keyboard.press('Control+z');
     await expect(lanes(page)).toHaveCount(2);
     expect(await cabledAtRest(page)).toEqual(before);
@@ -287,6 +290,27 @@ test('let go below them all a clip gets a track of its own, heard as before, and
     const after = await cabledAtRest(page);
     const mixed = after.find((line) => line.endsWith('-> dark.audio'))!.split('.')[0];
     expect(after.filter((line) => line.includes(`-> ${mixed}.`))).toHaveLength(2);
+    await page.keyboard.press('Space');
+    await expect.poll(() => loudness(page)).toBeGreaterThan(0.01);
+});
+
+test('pulled onto the track of an instrument a sound is still heard', async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 1000 });
+    await bootCore(page, { project: 'example' });
+    await dropSounds(page, ['Drums.wav']);
+    await expect(card(page, 'Drums')).toBeVisible();
+    const clip = page.locator('.arrangement-clip');
+    await expect(clip).toHaveCount(1);
+    const box = (await clip.boundingBox())!;
+    const onto = (await page.locator('.arrangement-lane').first().boundingBox())!;
+    // Under its gain line.
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height * 0.8);
+    await page.mouse.down();
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height * 0.7, { steps: 4 });
+    await page.mouse.move(box.x + box.width / 2, onto.y + onto.height * 0.7, { steps: 6 });
+    await page.mouse.up();
+    await expect(page.locator('.arrangement-lane').first().locator('.arrangement-clip')).toHaveCount(1);
+    await page.keyboard.press('Home');
     await page.keyboard.press('Space');
     await expect.poll(() => loudness(page)).toBeGreaterThan(0.01);
 });

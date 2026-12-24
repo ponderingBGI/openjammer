@@ -2136,6 +2136,8 @@ export function attachCoreSong(session: CoreSession, passOver?: (line: string, u
         syncRecording();
     });
 
+    /** The song as it was when the gesture that is under way began. */
+    let beforeGesture: Arrangement | null = null;
     const offs = [
         session.on('loaded', () => {
             followPosition();
@@ -2230,13 +2232,18 @@ export function attachCoreSong(session: CoreSession, passOver?: (line: string, u
             // sent while it moves, one request at a time, and the gesture is
             // still one step of undo.
             if (state.isGestureOpen()) {
+                beforeGesture ??= before.arrangement;
                 if (state.arrangement && onlyLevelsMoved(before.arrangement, state.arrangement)) {
                     if (inflight > 0) levelsDue ??= before.arrangement;
                     else send(state.arrangement, before.arrangement);
                 }
                 return;
             }
-            if (state.arrangement !== before.arrangement && state.arrangement) send(state.arrangement, before.arrangement);
+            // What a gesture changed is told by how the song was before it, not by its last preview: a sound pulled
+            // onto a track was shown there already, and is new to it all the same.
+            const was = beforeGesture ?? before.arrangement;
+            beforeGesture = null;
+            if (state.arrangement !== before.arrangement && state.arrangement) send(state.arrangement, was);
             // A song from the engine waited for the gesture: it is taken in
             // once what the gesture made is sent and told back.
             if (waiting) {
