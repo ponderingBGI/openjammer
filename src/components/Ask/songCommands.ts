@@ -4,15 +4,17 @@ import { coreParts } from '../../core/coreParts';
 import { silence, toggleTransport } from '../../core/toggleTransport';
 import { beginSong, laneOf } from '../../song/beginSong';
 import { chosenInSong } from '../../song/chosen';
-import { chosenClips, chosenSounds, deleteSelection, duplicateSelection, editPoint, fadeSelection, muteSelection, splitSelectionAt } from '../../song/editingActions';
+import { chosenClips, chosenSounds, deleteSelection, duplicateSelection, editPoint, fadeSelection, loopFromSelection, muteSelection, splitSelectionAt } from '../../song/editingActions';
 import { removeTracks } from '../../song/groups';
 import { playedOn, useInk } from '../../song/ink';
 import { addMarker } from '../../song/ops';
 import { keepShown, shownNotes, showsInk } from '../../song/playInk';
 import { recordNow } from '../../song/recordNow';
 import { tapTempo } from '../../song/tapTempo';
+import { barToTick, tickToBarBeat, timebase } from '../../song/time';
 import type { Arrangement } from '../../song/types';
 import { songClock, useArrangementStore } from '../../store/arrangementStore';
+import { useCanvasStore } from '../../store/canvasStore';
 import type { Action } from '../../store/commandRegistry';
 import { useGraphStore } from '../../store/graphStore';
 import { share, SHARED } from '../Arrangement/sending';
@@ -20,10 +22,12 @@ import { openFiles } from '../Canvas/filesToCanvas';
 import { showAll } from '../Canvas/showWhole';
 import { turnUp } from '../Arrangement/laneLevel';
 import { nameCard } from '../Nodes/naming';
+import { openAsk } from './openAsk';
 import { duplicateNotes, loosenTunes, notesToQuantize, quantizeChosenNotes, quantizeClips, splitChosenNotes, swingTunes, transposeChosenNotes, transposeTunes, tunesInHand, tunesJustPlayed } from '../PianoRoll/actions';
 
 const song = () => useArrangementStore.getState();
-const loops = () => song().arrangement?.locations?.some(({ kind, endTick }) => kind === 'loop' && endTick !== undefined) ?? false;
+/** Something to loop: a song, or what was just played. */
+const loops = () => song().arrangement !== null || useInk.getState().phrases.length > 0;
 const oneCard = () => useGraphStore.getState().selectedNodeIds.size === 1;
 const notesChosen = () => 'noteIds' in (chosenInSong() ?? {});
 const clipsChosen = () => !notesChosen() && chosenClips().length > 0;
@@ -39,6 +43,15 @@ const [SLOWEST, FASTEST] = [20, 300];
 const bpm = () => song().arrangement?.tempoBpm ?? songClock()?.tempoBpm ?? 120;
 const tempo = (bpm?: number) => window.dispatchEvent(new CustomEvent('openjammer:tempo', { detail: bpm }));
 
+/** Put the playhead at the beginning of `bar`: the first is 1. */
+const goToBar = (bar: number) => song().seek(barToTick(timebase(song().arrangement ?? { tempoBpm: bpm() }), bar));
+const barNow = () => tickToBarBeat(timebase(song().arrangement ?? { tempoBpm: bpm() }), song().currentTick()).bar;
+/** A step nearer or further away, about the middle of the canvas. */
+const zoomBy = (times: number) => {
+    const { zoom, zoomTo, canvasRect } = useCanvasStore.getState();
+    zoomTo(zoom * times, { x: canvasRect.width / 2, y: canvasRect.height / 2 });
+};
+
 const command = (id: string, title: string, run: () => void, more: Pick<Action, 'aka' | 'enabled' | 'keywords'> = {}): Action =>
     ({ id, title, group: 'Song', targets: ['global'], surfaces: ['palette'], run, ...more });
 
@@ -53,6 +66,8 @@ export function songCommands(): Action[] {
             if (!song().isPlaying) toggleTransport();
         }, { aka: ['from the top', 'play from the top', 'from the beginning', 'start over', 'start again'], enabled: () => song().arrangement !== null || showsInk() }),
         command('transport.to-start', 'Go to the start', () => song().returnToStart(), { aka: ['rewind', 'go to start', 'back to the start', 'back to the top'], enabled: () => song().arrangement !== null }),
+        command('transport.next-bar', 'Next bar', () => goToBar(barNow() + 1), { aka: ['forward', 'skip ahead', 'go forward'] }),
+        command('transport.previous-bar', 'Previous bar', () => goToBar(barNow() - 1), { aka: ['back a bar', 'go back a bar'] }),
         command('transport.record', 'Record', recordNow, { aka: ['start recording'], enabled: () => !song().isRecording }),
         command('transport.record-stop', 'Stop recording', recordNow, { aka: ['record'], enabled: () => song().isRecording }),
         command('transport.silence', 'Stop all sound', silence, { aka: ['panic', 'silence', 'quiet', 'shut up', 'kill', 'all notes off', 'stop everything'] }),
@@ -61,13 +76,21 @@ export function songCommands(): Action[] {
             song().setClick(true);
         }, { aka: ['click track', 'metronome on', 'click on'], enabled: () => !song().clickEnabled }),
         command('transport.metronome-off', 'Metronome off', () => song().setClick(false), { aka: ['metronome', 'click off', 'click track', 'no click'], enabled: () => song().clickEnabled }),
-        command('transport.loop', 'Loop', () => song().setLoopEnabled(!song().loopEnabled), { enabled: loops }),
+        command('transport.loop', 'Loop', () => {
+            const now = performance.now();
+            loopFromSelection(now, now);
+            // The key turns a loop off that is on already; the word never does.
+            if (!song().loopEnabled) song().setLoopEnabled(true);
+        }, { aka: ['loop what i played', 'loop what i just played', 'make a loop'], enabled: loops }),
+        command('transport.loop-off', 'Loop off', () => song().setLoopEnabled(false), { aka: ['stop looping', 'stop the loop', 'stop loop', 'no loop', 'end the loop', 'unloop'], enabled: () => song().loopEnabled }),
         command('transport.tempo', 'Tempo', () => tempo(), { aka: ['bpm', 'speed', 'slower', 'faster', 'slow down', 'speed up'] }),
         command('transport.tap', 'Tap tempo', () => tapTempo(), { aka: ['tap the tempo'] }),
         command('heard.pad', 'Keep on a pad', () => void coreParts()?.keepLast(0), { aka: ['sample that', 'keep that', 'resample', 'skip back'], keywords: ['sampler', 'phrase', 'heard'] }),
         ...[1, 2, 4, 8].map((bars) => command(`heard.bars${bars}`, bars === 1 ? 'Keep the last bar' : `Keep the last ${bars} bars`, () => void coreParts()?.keepLast(bars), { aka: [`loop ${bars === 1 ? 'that bar' : `the last ${bars} bars`}`], keywords: ['loop', 'heard', 'resample', 'skip back'] })),
         ...([['half', 'Half time', 0.5], ['double', 'Double time', 2]] as const).map(([id, title, by]) =>
             command(`transport.${id}-time`, title, () => tempo(bpm() * by), { enabled: () => bpm() * by >= SLOWEST && bpm() * by <= FASTEST })),
+        // A track is what something plays: which is asked for next.
+        command('song.track', 'New track', () => openAsk(), { aka: ['track', 'add track', 'add a track', 'another track', 'new instrument', 'add instrument', 'add an instrument'] }),
         command('song.marker', 'Add marker', () => {
             const { arrangement, currentTick, mintId, apply } = song();
             apply(addMarker(arrangement ?? beginSong(), currentTick(), mintId).verbs);
@@ -77,6 +100,7 @@ export function songCommands(): Action[] {
         command('files.open', 'Open file…', openFiles, { aka: ['import', 'load', 'import midi', 'import audio', 'import a song'], keywords: ['sample', 'sound', 'midi', 'picture', 'workflow', 'patch'] }),
         command('card.rename', 'Rename', () => nameCard([...useGraphStore.getState().selectedNodeIds][0]!), { aka: ['name'], enabled: oneCard }),
         command('view.show-all', 'Show everything', showAll, { aka: ['zoom to fit', 'zoom out', 'fit', 'reset view', 'show all'], keywords: ['lost', 'where'] }),
+        command('view.zoom-in', 'Zoom in', () => zoomBy(1.5), { aka: ['closer', 'bigger', 'nearer'] }),
         command('view.full-screen', 'Full screen', () => void (document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen()).catch(() => {}), { aka: ['fullscreen'], enabled: () => document.fullscreenEnabled }),
         ...([
             ['duplicate', 'Duplicate', duplicateSelection, duplicateNotes, ['copy', 'repeat', 'twice']],
@@ -146,11 +170,13 @@ function meter(beats: number, unit: number): Action {
     }, { aka: ['time signature', 'meter', 'metre', 'measure', ...(beats === 3 ? ['waltz'] : [])] });
 }
 
-/** "90 bpm", "tempo 90", "5/8": the tempo or the meter those words set, if they do. */
+/** "90 bpm", "tempo 90", "5/8", "bar 9": the tempo or the meter those words set, or the place they go to, if they do. */
 export function timeSaid(words: string): Action | undefined {
     const said = words.trim().toLowerCase();
     const [, beats, unit] = /^(?:(?:time signature|meter|metre) )?(\d{1,2})\/(2|4|8|16)(?: time)?$/.exec(said) ?? [];
     if (Number(beats) > 0 && Number(beats) <= 32) return { ...meter(Number(beats), Number(unit)), aka: [said] };
+    const bar = Number(/^(?:(?:go to |jump to |from )?(?:bar|measure)) (\d{1,4})$/.exec(said)?.[1]);
+    if (bar > 0) return command('transport.bar-said', `Go to bar ${bar}`, () => goToBar(bar), { aka: [said] });
     const [, after, before] = /^(?:(?:set )?(?:the )?(?:tempo|bpm)(?: to)? (\d{2,3})(?: bpm)?|(\d{2,3}) ?bpm)$/.exec(said) ?? [];
     const bpm = Number(after ?? before);
     return bpm >= SLOWEST && bpm <= FASTEST ? command('transport.tempo-said', `Tempo ${bpm}`, () => tempo(bpm), { aka: [said] }) : undefined;

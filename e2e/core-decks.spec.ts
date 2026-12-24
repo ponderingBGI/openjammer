@@ -37,6 +37,40 @@ async function longestSilence(page: Page): Promise<() => Promise<number>> {
     return () => page.evaluate(() => (window as unknown as { __heard: { longest: number } }).__heard.longest);
 }
 
+/** Songs beside a Decks that has the first of them in front, all in time with a transport at the first one's tempo. */
+async function set(page: Page, songs: Record<string, number>): Promise<void> {
+    const [first, ...more] = Object.keys(songs);
+    await page.goto('/');
+    await expect(node(page, 'synth')).toBeVisible({ timeout: 30_000 });
+    const edited = await page.evaluate((lines) => (window as unknown as Core).__ojCore.session.edit(lines).then(({ ok }) => ok), [
+        `node clock ctl.transport bpm=${songs[first!]} autoplay=1`,
+        `node ${first} audio.player start=2`, 'node decks audio.decks bars=1 start=2 first=2', 'unwire out.audio', `wire ${first}.audio -> decks.in2`,
+        ...more.map((id) => `node ${id} audio.player`), ...more.map((_, i) => `node m${i} audio.mix`),
+        ...more.flatMap((id, i) => [`wire ${i ? `m${i - 1}` : 'decks'}.audio -> m${i}.a`, `wire ${id}.audio -> m${i}.b`]), `wire m${more.length - 1}.audio -> out.audio`,
+        'layout node clock place x=-900 y=-900', 'layout node decks place x=-900 y=-500',
+        ...Object.keys(songs).map((id, i) => `layout node ${id} place x=${i * 400} y=300`),
+    ]);
+    expect(edited).toBe(true);
+    for (const [id, bpm] of Object.entries(songs)) {
+        await page.locator(`[data-core-song-input="${id}"]`).setInputFiles({ name: `${id}.wav`, mimeType: 'audio/wav', buffer: madeSong(bpm, 60, bpm - 176) });
+        await expect(node(page, id).locator('.song-deck')).toHaveAttribute('data-player-state', 'ready', { timeout: 30_000 });
+    }
+    await touchPage(page);
+    await hideTimeline(page);
+    await node(page, first!).locator('[data-player-press]').click();
+    await expect.poll(() => said(page, `${first}.position`)).toBeGreaterThan(1);
+}
+
+/** The button of a song, pulled along its wave to a bar or so. */
+async function bring(page: Page, id: string): Promise<void> {
+    const press = (await node(page, id).locator('[data-player-press]').boundingBox())!;
+    const wave = (await node(page, id).locator('.song-deck__ahead').boundingBox())!;
+    await page.mouse.move(press.x + press.width / 2, press.y + press.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(wave.x + (4 / 36) * wave.width, press.y + press.height / 2, { steps: 6 });
+    await page.mouse.up();
+}
+
 test('a pad brings a row in, and its song plays and stops with it, in a page that draws nothing', async ({ page }) => {
     await page.goto('/');
     await expect(node(page, 'synth')).toBeVisible({ timeout: 30_000 });
@@ -174,6 +208,83 @@ test('the button of a song on a row brings the row in, both cards say so, and a 
     await expect(deck).toHaveAttribute('data-player-state', 'ready', { timeout: 30_000 });
     await expect(row).toHaveAttribute('data-deck-state', 'front');
     await expect(node(page, 'decks').locator('[data-deck-row="1"]')).toHaveAttribute('data-deck-state', 'resting');
+});
+
+test('undo after the next song brings the one before back where it would be by now, and redo the next one', async ({ page }) => {
+    test.setTimeout(120_000);
+    await set(page, { one: 176, two: 180 });
+    const patch = async () => (await askEngine(page, 'patch')).filter((line) => /wire/.test(line)).sort().join('\n');
+    const before = await patch();
+    // Where the song is ahead of the beat: the same as long as it is not moved.
+    const ahead = async () => {
+        const [at, beat] = [await said(page, 'one.position'), await said(page, 'clock.position')];
+        return beat - (at * 176) / 60;
+    };
+    const was = await ahead();
+
+    const silence = await longestSilence(page);
+    await bring(page, 'two');
+    await expect.poll(() => said(page, 'decks.front'), { timeout: 20_000 }).toBe(1);
+    await expect.poll(() => said(page, 'one.playing')).toBe(0);
+    await expect.poll(() => said(page, 'clock.bpm')).toBeCloseTo(180, 1);
+
+    await page.keyboard.press('Control+z');
+    await expect.poll(patch).toBe(before);
+    await expect.poll(() => said(page, 'decks.front')).toBe(2);
+    await expect.poll(() => said(page, 'two.playing')).toBe(0);
+    expect(await said(page, 'one.playing')).toBe(1);
+    await expect.poll(() => said(page, 'clock.bpm')).toBeCloseTo(176, 1);
+    expect(Math.abs((await ahead()) - was)).toBeLessThan(0.2);
+    expect(await silence()).toBeLessThan(0.25);
+
+    // Taken back while it comes, the one before never stopped.
+    await page.keyboard.press('Control+Shift+z');
+    await expect.poll(() => said(page, 'decks.coming'), { timeout: 20_000 }).toBe(1);
+    await page.keyboard.press('Control+z');
+    await expect.poll(() => said(page, 'two.playing')).toBe(0);
+    await expect.poll(() => said(page, 'decks.coming')).toBe(0);
+    expect([await said(page, 'decks.front'), await said(page, 'one.playing')]).toEqual([2, 1]);
+
+    await page.keyboard.press('Control+Shift+z');
+    await expect.poll(() => said(page, 'decks.front'), { timeout: 20_000 }).toBe(1);
+    await expect.poll(() => said(page, 'two.playing')).toBe(1);
+    await expect.poll(() => said(page, 'one.playing')).toBe(0);
+    expect(await silence()).toBeLessThan(0.25);
+});
+
+test('undo and redo as fast as a hand goes leave the right song playing, and none where none played', async ({ page }) => {
+    test.setTimeout(150_000);
+    await set(page, { one: 176, two: 180, three: 172 });
+    const now = async () => Promise.all(['decks.front', 'decks.coming', 'decks.waiting', 'one.playing', 'two.playing', 'three.playing'].map((ref) => said(page, ref)));
+    /** It comes to this, whether a bar line fell between two presses or not, and stays so. */
+    const arrives = async (all: number[], bpm: number) => {
+        await page.waitForTimeout(600);
+        for (const again of [1500, 0]) {
+            await expect.poll(now, { timeout: 25_000 }).toEqual(all);
+            await expect.poll(() => said(page, 'clock.bpm')).toBeCloseTo(bpm, 1);
+            await page.waitForTimeout(again);
+        }
+    };
+    await bring(page, 'two');
+    await arrives([1, 0, 0, 0, 1, 0], 180);
+    await bring(page, 'three');
+    await arrives([3, 0, 0, 0, 0, 1], 172);
+
+    await page.keyboard.press('Control+z');
+    await page.keyboard.press('Control+z');
+    await arrives([2, 0, 0, 1, 0, 0], 176);
+
+    await page.keyboard.press('Control+Shift+z');
+    await arrives([1, 0, 0, 0, 1, 0], 180);
+    await page.keyboard.press('Control+z');
+    await page.keyboard.press('Control+Shift+z');
+    await arrives([1, 0, 0, 0, 1, 0], 180);
+
+    // The song was stopped by hand: nothing begins by itself.
+    await node(page, 'two').locator('[data-player-press]').click();
+    await expect.poll(now).toEqual([1, 0, 0, 0, 0, 0]);
+    await page.keyboard.press('Control+z');
+    await arrives([2, 0, 0, 0, 0, 0], 176);
 });
 
 test('a loop that was kept takes the place of what it was kept from, and what that was is a press away', async ({ page }) => {

@@ -4,6 +4,7 @@
  * control fit the input it is wired to. Pure: no store, no session.
  */
 
+import { PEDAL, readDoes, writeDoes } from '../midi/does';
 import { entryFor, isMappedOutput, joined, outputsOf, readMap, writeMap, type Entry } from '../midi/controls';
 import { controlName, hasDrumPads, nameMatches, readSource, sameSource, type Control, type ControlType } from '../midi/devices';
 import { drawnSize, type Face } from '../midi/learn';
@@ -11,6 +12,7 @@ import { backstage, throughTrack, TRACK_KIND, TRANSPORT_KIND } from './backstage
 import { inputNameFor } from './cables';
 import { faceForKind } from './faces';
 import { padLines } from './drumPads';
+import { flips } from './flips';
 import { dialOf, holdOf, jointsOf, patchAfter } from './joins';
 import { ROW_OUTPUTS } from './keysModes';
 import { DRAWBARS, folded, panelDraws, pictured } from './liveFaces';
@@ -52,7 +54,7 @@ function turnedOf(model: CoreModel, id: string, port: KindPort) {
     const range = faceForKind(model.patch.nodes.get(id)?.kind ?? '')?.bind.find((binding) => binding.port === port.name)?.range;
     const now = numberOf(model, undefined, id, port.name);
     const made = port.name === 'level' && Number(port.default) === 1 && (port.max ?? 0) >= LOUDEST && now <= 1;
-    return { name: port.name, min: range?.[0] ?? port.min, max: made ? 1 : range?.[1] ?? port.max, now };
+    return { name: port.name, flips: flips(port), min: range?.[0] ?? port.min, max: made ? 1 : range?.[1] ?? port.max, now };
 }
 
 /**
@@ -231,6 +233,25 @@ function ranked(controls: readonly Control[], type: ControlType): Control[] {
  * One device in the place of another that is gone: what knob 2 turned, its
  * knob 2 turns. A dial it has no control for keeps the value it has.
  */
+/** The control of another device that stands for one: the pad of the same number for a pad. */
+function counterpart(was: readonly Control[], has: readonly Control[], source: string): Control | undefined {
+    const control = was.find(([, , other]) => sameSource(other, source));
+    return control && ranked(has, control[0])[ranked(was, control[0]).indexOf(control)];
+}
+
+/** What the buttons of a device press as it comes: what its own transport does, and what the pads of the one before it were given. */
+function doesLine(model: CoreModel, id: string, face: Face | null, was: Face | null | undefined): string[] {
+    const own = readDoes(face?.does ?? '');
+    const before = readDoes(was?.does ?? '');
+    const given = [...readDoes(textOf(model, id, 'does'))].flatMap(([word, source]) => {
+        if (before.get(word) === source) return [];
+        const at = source === PEDAL ? source : counterpart(was?.controls ?? [], face?.controls ?? [], source)?.[2];
+        return at ? [[word, at] as const] : [];
+    });
+    const written = writeDoes(new Map([...own, ...given]));
+    return written === textOf(model, id, 'does') ? [] : [`set ${id}.does ${quoteText(written)}`];
+}
+
 function swapLines(model: CoreModel, id: string, was: readonly Control[], has: readonly Control[]): string[] {
     const map = readMap(textOf(model, id, 'map'));
     const next = new Map<string, Entry>();
@@ -312,8 +333,10 @@ export type Known = ReadonlyMap<string, { face: Face | null; gone: boolean }>;
  */
 export function arriveLines(model: CoreModel, overlay: CoreOverlay, name: string, face: Face | null, chosen: ReadonlySet<string>, reserved: ReadonlySet<string>, known: Known = new Map()): { node: string; lines: string[] } | null {
     const came = placedLines(model, overlay, name, face, chosen, reserved, known);
-    if (!came || !hasDrumPads(face?.controls ?? [])) return came;
-    return { ...came, lines: [...came.lines, ...padLines({ patch: patchAfter(model.patch, came.lines) }, came.node)] };
+    if (!came) return came;
+    const lines = [...came.lines, ...doesLine(model, came.node, face, known.get(came.node)?.face)];
+    if (!hasDrumPads(face?.controls ?? [])) return { ...came, lines };
+    return { ...came, lines: [...lines, ...padLines({ patch: patchAfter(model.patch, lines) }, came.node)] };
 }
 
 function placedLines(model: CoreModel, overlay: CoreOverlay, name: string, face: Face | null, chosen: ReadonlySet<string>, reserved: ReadonlySet<string>, known: Known): { node: string; lines: string[] } | null {

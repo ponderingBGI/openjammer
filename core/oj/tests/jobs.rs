@@ -4390,7 +4390,12 @@ fn the_last_checkpoint_survives_a_result_that_cannot_be_kept() {
 }
 
 fn step_news(patch: &str, commands: &[&str], last: &str) -> String {
-    let (said, got) = say_within(patch, commands, last, 12);
+    let (mut said, mut got) = say_within(patch, commands, last, 12);
+    // On a busy machine the worker of the press before may not have ended yet:
+    // the engine says so, and a person presses again.
+    if !got && said.contains("press again in a moment") {
+        (said, got) = say_within(patch, &["make gen"], last, 12);
+    }
     assert!(got, "waiting for {last} after {commands:?}: {said}");
     said
 }

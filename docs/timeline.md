@@ -249,7 +249,7 @@ the canvas, until `Q` (`cardRoom.ts`).
 
 ## What you play is kept
 
-`src/song/ink.ts`, `src/song/playInk.ts`, `src/core/coreInk.ts`,
+`src/song/ink.ts`, `src/song/playInk.ts`, `src/song/inkLeft.ts`, `src/song/soundLeft.ts`, `src/core/coreInk.ts`,
 `src/components/Arrangement/InkView.tsx`.
 
 There is no need to press Record. Whatever is played on a keyboard of the patch, or sung into a
@@ -268,6 +268,9 @@ the timeline, not in the song. **What is drawn is heard**: the song never plays 
   the loop is the bars that were played. Pressed late, the song goes back by whole rounds, so the beat
   goes on; within 150 ms what began in the round meanwhile is heard at once. A stroke that is only the
   first beat of the next round is not doubled.
+- **Over a loop that runs, L is another layer** while the timeline is away: the last round of what was
+  played goes into the loop, which goes on, as one step of undo. With nothing new played it turns the
+  loop off. With the timeline open each round goes in by itself (below).
 - **The first beat there is sets the tempo.** In a song with nothing in it, played while it stands,
   the time from the first stroke to L is one, two, four or more bars, whichever is nearest to the
   tempo that was set, or to 105. The song goes on from where the hand is, however long the engine
@@ -278,8 +281,16 @@ the timeline, not in the song. **What is drawn is heard**: the song never plays 
   would be heard twice. A press or `Enter` still makes it a clip.
 - **What is done to the whole song is done to it too.** "Quantize", "swing", "octave up", "turn up bass",
   "from the top" and Export take what the lanes show, as Play does. With clips or notes chosen only those are meant.
+- **It is still there when the project is opened again.** What each lane shows comes back as ink
+  after a reload, another project, or the app closed: kept in this browser, not in the project. A
+  phrase that is still being sung then is not.
 - **Only while the timeline is open.** What nobody sees is not put into the song, so on a stage,
   with the canvas alone, a loop stays as it is under any solo.
+- **A song comes along.** A song that a Player played while something was played to it goes into the
+  song with that, on a track of its own, from the beat it came in on (`src/core/songsAlong.ts`): the
+  next Play has both, from the timeline, and so has the export. Stopped with its own button it ends
+  there; stopped with the transport it lies there to its end. Only what ran at the song's own tempo,
+  and not what went through a Decks. It is a step of undo of its own.
 - **A drum that is hit on its card is ink too**, in the lane of the keyboard that plays the kit,
   or in the kit's own.
 - **Press it, or press `Enter`, and it is a clip.** One step of undo.

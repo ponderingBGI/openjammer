@@ -53,6 +53,7 @@ export const ASK_TOOLS: readonly AskTool[] = [
             'meter 3/4',
             'loop <first bar> <last bar>   (or: loop off)',
             'play [<bar>]   (or: stop)',
+            'played [loop]   (what they have just played by hand, when you are told of some: puts it into the song as they played it, with `loop` as the loop at the tempo they played it. "Loop this and add drums": played loop, and then the drums over as many bars. Never write their notes anew)',
             'record <track> [<bars of count-in, up to 2>]   (records what they play on it, from here; needs the track, and nothing else)',
             'automate <node>.<input> <bar.beat>=<value> <bar.beat>=<value> ...   (the song moves a number as it plays, in a straight line from one to the next, and holds the last: automate title.opacity 1=0 5=1 fades in over bars 1 to 4. With `steps` at the end it jumps; a new line takes the place of the old; or: automate <node>.<input> off)',
             'set <track>.gain -6   (how loud a track is, in dB from -60 to 12, and set <track>.pan -0.3 its side, -1 to 1; the song moves both with automate)',

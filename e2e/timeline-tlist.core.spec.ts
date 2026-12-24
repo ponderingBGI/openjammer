@@ -762,6 +762,9 @@ test.describe('W6-E2E §7 — transport (core)', () => {
             await page.keyboard.press('Space');
             await expect.poll(() => isRolling(page), { timeout: 10_000 }).toBe(true);
             await expect.poll(() => playheadDisplay(page), { timeout: 10_000 }).not.toBe(origin);
+            // While it plays, a quiet line stands where Stop goes back to.
+            const back = (await page.locator('.arrangement-origin').boundingBox())!;
+            expect(Math.abs(back.x - tickToX(metrics, 4 * metrics.ticksPerBar))).toBeLessThan(2);
             await stop();
             await expect.poll(() => isRolling(page)).toBe(false);
             await expect.poll(() => playheadDisplay(page), { timeout: 10_000 }).toBe(origin);
@@ -1076,7 +1079,9 @@ test.describe('W6-E2E §8 — feedback (core)', () => {
         const tag = page.getByRole('button', { name: 'Put this movement in the song' });
         const lines = async () => ((await snapshot(page)) as Arrangement).tracks.flatMap((track) => track.automation ?? []);
         const peak = page.locator('.sound-picture__bead').first();
-        const height = async () => { const box = (await peak.boundingBox())!; return box.y + box.height / 2; };
+        // In parts of the picture, which is as large as the canvas is near.
+        const picture = page.locator('.sound-picture').first();
+        const height = async () => { const [box, whole] = [(await peak.boundingBox())!, (await picture.boundingBox())!]; return (box.y + box.height / 2 - whole.y) / whole.height; };
 
         // The song stands still: a fader only plays.
         await device.turn(FADER, 40, 60, 100);
@@ -1102,7 +1107,7 @@ test.describe('W6-E2E §8 — feedback (core)', () => {
         await expect.poll(async () => {
             heights.push(await height());
             return Math.max(...heights) - Math.min(...heights);
-        }, { intervals: [60], timeout: 5_000 }).toBeGreaterThan(10);
+        }, { intervals: [60], timeout: 5_000 }).toBeGreaterThan(0.1);
 
         // A hand on the fader writes over the line, in one step.
         const [drawn] = await lines();

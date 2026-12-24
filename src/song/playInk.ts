@@ -5,7 +5,8 @@
  * of undo.
  *
  * Only while the timeline is open. What nobody sees is not put into the song:
- * on a stage, with the canvas alone, a loop stays as it is under any solo.
+ * on a stage, with the canvas alone, a loop stays as it is under any solo,
+ * until L says that it belongs there (`loopInk.ts`).
  * And not what a looper recorded, which is heard from there: a press still
  * puts it into the song.
  */
@@ -13,6 +14,7 @@
 import { useArrangementStore, type BeatGoingOn } from '../store/arrangementStore';
 import { coversCanvas, useUiViewStore } from '../store/uiViewStore';
 import { beginSong, laneOf, type OpenLane } from './beginSong';
+import { songsComing } from '../core/songsAlong';
 import { EARLY_MS, keepPhrase, phraseLies, shownPhrase, useInk, type InkNote, type Phrase } from './ink';
 import { DEFAULT_PPQ, timebase } from './time';
 import type { Location } from './types';
@@ -29,11 +31,16 @@ interface Shown {
     lies: readonly [from: number, to: number];
 }
 
+/** Whether the lanes are there to show what is played. */
+export function lanesInSight(): boolean {
+    const { dockOpen, surface } = useUiViewStore.getState();
+    return dockOpen && !coversCanvas(surface);
+}
+
 /** The phrases the lanes show, their held notes until `at`. */
 function shownInk(at: number): Shown[] {
-    const { dockOpen, surface } = useUiViewStore.getState();
     const ink = useInk.getState();
-    if (!dockOpen || coversCanvas(surface) || !ink.phrases.length) return [];
+    if (!lanesInSight() || !ink.phrases.length) return [];
     const { arrangement } = useArrangementStore.getState();
     const { ticksPerBar } = timebase(arrangement ?? { tempoBpm: 120 });
     return [...new Set(ink.phrases.map((phrase) => phrase.on))].flatMap((instrument) => {
@@ -60,7 +67,7 @@ export const shownNotes = (): { name: string; notes: readonly InkNote[] }[] => s
     return [{ name: (typeof on === 'object' ? on.name : track?.name) ?? '', notes: phrase.notes }];
 });
 
-type Loop = Location & { endTick: number };
+export type Loop = Location & { endTick: number };
 
 /** The loop the song is in at `tick`. */
 export function loopAt(tick: number): Loop | undefined {
@@ -114,6 +121,8 @@ export function playSong(): void {
         const kept = keepPhrase(phrase, on, { at, choose: false });
         return phrase.take && lies[0] - begin < SOON_MS * phrase.ticksPerMs ? [kept] : [];
     });
+    const songs = songsComing();
+    if (songs) soon.push(songs);
     const play = () => { playFrom(from); };
     if (!soon.length) play();
     else void Promise.race([Promise.allSettled(soon), new Promise((resolve) => setTimeout(resolve, SOON_MS))]).then(play);

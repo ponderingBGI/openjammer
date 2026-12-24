@@ -3,6 +3,11 @@ const VOICES: usize = 8;
 /// How long a slice takes to come in and to go, in seconds. A slice goes while
 /// the next one comes in, so slices played in time are the sound as it was.
 const FADE: f64 = 0.001;
+/// The most pieces there are.
+const MOST: usize = 64;
+/// A piece is not shorter than this at the start of the crop, in seconds: a
+/// hit there is the first piece.
+const NEAR: f64 = 0.03;
 
 /// One slice sounding: the key that started it, where it is in the file, the
 /// frame its end is at, how loud it was hit, and how far it has come in and
@@ -119,13 +124,46 @@ impl Wav {
     }
 }
 
-/// Where slice `n` of `slices` starts and ends, in frames, between the parts
-/// `start` and `end` of the file.
-fn slice(n: usize, slices: usize, frames: usize, start: f32, end: f32) -> (f64, f64) {
-    let at = |part: f64| (part * frames as f64 + 0.5) as usize as f64;
+/// Where each slice starts and the last one ends, in frames, between the parts
+/// `start` and `end` of the file, and how many slices there are: `slices` of
+/// the same length, or with `hits`, which are in seconds and the strongest
+/// first, one from the start and one from each of the strongest.
+fn cuts(slices: usize, wav: &Wav, start: f32, end: f32, hits: &str) -> ([f64; MOST + 1], usize) {
+    let at = |part: f64| (part * wav.frames as f64 + 0.5) as usize as f64;
     let (start, end) = (start.clamp(0.0, 1.0) as f64, end.clamp(0.0, 1.0) as f64);
+    let slices = slices.clamp(1, MOST);
+    let mut cuts = [at(start); MOST + 1];
+    let mut count = 1;
+    let rate = wav.rate as f64;
+    for hit in hits.split_ascii_whitespace() {
+        if count == slices {
+            break;
+        }
+        let Ok(hit) = hit.parse::<f32>() else {
+            continue;
+        };
+        let hit = (hit as f64 * rate + 0.5) as usize as f64;
+        if hit < cuts[0] + NEAR * rate || hit >= at(end) {
+            continue;
+        }
+        // In its place among those before it.
+        let mut n = count;
+        while cuts[n - 1] > hit {
+            cuts[n] = cuts[n - 1];
+            n -= 1;
+        }
+        cuts[n] = hit;
+        count += 1;
+    }
+    if count > 1 {
+        cuts[count] = at(end);
+        return (cuts, count);
+    }
     let one = (end - start) / slices as f64;
-    (at(start + one * n as f64), at(start + one * (n + 1) as f64))
+    for (n, cut) in cuts.iter_mut().take(slices + 1).enumerate() {
+        *cut = at(start + one * n as f64);
+    }
+    (cuts, slices)
 }
 
 /// A voice that is still, or else the one that started first.
@@ -161,6 +199,7 @@ pub fn process(state: &mut State, p: &Ports) {
     let (start, end) = (p.value(IN_START), p.value(IN_END));
     let (held, cut) = (p.value(IN_HELD) >= 0.5, p.value(IN_CUT) >= 0.5);
     let level = p.value(IN_LEVEL);
+    let hits = if p.value(IN_EVEN) >= 0.5 { "" } else { p.text(IN_HITS) };
     let step = wav.rate as f64 / p.sample_rate as f64 * p.value(IN_SPEED) as f64;
     let pace = (1.0 / (FADE * p.sample_rate as f64).max(1.0)) as f32;
     let mut next = 0;
@@ -175,8 +214,9 @@ pub fn process(state: &mut State, p: &Ports) {
                         }
                     }
                     // The keys past the last slice begin again at the first.
+                    let (cuts, slices) = cuts(slices, &wav, start, end, hits);
                     let n = (key as i32 - first).rem_euclid(slices as i32) as usize;
-                    let (at, end) = slice(n, slices, wav.frames, start, end);
+                    let (at, end) = (cuts[n], cuts[n + 1]);
                     if at < end {
                         state.count += 1;
                         state.voices[choose(&state.voices)] = Voice {

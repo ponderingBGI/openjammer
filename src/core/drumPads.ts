@@ -4,12 +4,16 @@
  * as a cable is there, else with the keys: so the cable is all there is to it.
  */
 
-import { faceFor, useDevices } from '../midi/deviceStore';
+import { faceFor, heldButton, heldDial, useDevices } from '../midi/deviceStore';
+import { readDoes } from '../midi/does';
 import { readMap } from '../midi/controls';
 import { DRUM_CHANNEL, hasDrumPads, readSource } from '../midi/devices';
-import type { useGraphStore } from '../store/graphStore';
+import { useGraphStore } from '../store/graphStore';
 import { throughTrack } from './backstage';
+import type { CoreSession } from './CoreSession';
+import { flips } from './flips';
 import { PLAYED_BY_HAND } from './liveFaces';
+import { CORE_KIND_KEY } from './nodeKeys';
 import { only } from './passes';
 import type { CoreModel } from './projection';
 import { parseConst } from './protocol';
@@ -29,15 +33,24 @@ export function freePads(model: Pick<CoreModel, 'patch'>, id: string): boolean {
 /** The one controller whose pads have no drums yet. */
 export const controllerWithPads = (model: Pick<CoreModel, 'patch'>): string | undefined => only([...model.patch.nodes.keys()].filter((id) => freePads(model, id)));
 
-/** Whether the drum pad that sends `key` on the controller `id` is wired to something of its own, such as the button that records: then it plays no note. */
-export function padHasJob({ nodes, connections }: Pick<ReturnType<typeof useGraphStore.getState>, 'nodes' | 'connections'>, id: string, key: number): boolean {
-    const map = (nodes.get(id)?.data as Record<string, unknown> | undefined)?.map;
-    if (typeof map !== 'string') return false;
+/** Whether the pad that sends `key` on the controller `id` is wired to something of its own, such as the button that records, or presses one on the screen (`midi/does.ts`): then it plays no note. */
+export function padHasJob({ nodes, connections }: Pick<ReturnType<typeof useGraphStore.getState>, 'nodes' | 'connections'>, id: string, key: number, channel: number): boolean {
+    const { map = '', does = '' } = (nodes.get(id)?.data ?? {}) as { map?: string; does?: string };
     const taken = new Set([...connections.values()].flatMap((wire) => (wire.sourceNodeId === id ? [wire.sourcePortId] : [])));
-    return [...readMap(map)].some(([output, { source }]) => {
-        const pad = taken.has(output) ? readSource(source) : null;
-        return pad?.what === 'note' && (!pad.channel || pad.channel === DRUM_CHANNEL) && [pad.number, pad.or].includes(key);
+    // A key wired to a dial still plays; one that presses a button does not.
+    const jobs = channel === DRUM_CHANNEL ? [...readMap(map)].flatMap(([output, { source }]) => (taken.has(output) ? [source] : [])) : [];
+    return [...jobs, ...readDoes(does).values()].some((source) => {
+        const pad = readSource(source);
+        return pad?.what === 'note' && (!pad.channel || pad.channel === channel) && [pad.number, pad.or].includes(key);
     });
+}
+
+/** Whether a pad that is hit now is being put on what the pointer holds, a button or a switch: that is no playing. */
+export function padIsJoining(session: Pick<CoreSession, 'kinds'>): boolean {
+    const dial = heldDial();
+    const kind = dial && session.kinds.get(String(useGraphStore.getState().nodes.get(dial.node)?.data[CORE_KIND_KEY]));
+    const input = kind?.in.find(({ name }) => name === dial?.port);
+    return heldButton() !== null || (input !== undefined && flips(input));
 }
 
 /** The cable from the pads of `id` to the one drum kit nothing plays. */

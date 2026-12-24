@@ -426,6 +426,8 @@ pub(crate) struct Deck {
     /// It is to play on, and waits for its song.
     back: Option<Back>,
     clock: Clock,
+    /// The transport was about to play in the block before.
+    counted: bool,
     level: Option<f32>,
     /// The song it names cannot be played.
     failed: bool,
@@ -474,10 +476,11 @@ impl Deck {
     }
 
     pub(crate) fn begin(&mut self, turn: &Turn<'_>) {
-        let ran = self.clock.on;
+        let ran = self.clock.on || self.counted;
+        self.counted = turn.settings.counting;
         self.clock.begin(&turn.settings, turn.rate);
         // The line it waits for does not come: a stop calls the start off.
-        self.waits &= !ran || self.clock.on || self.voice.is_some();
+        self.waits &= !ran || self.clock.on || self.counted || self.voice.is_some();
     }
 
     pub(crate) fn act(&mut self, act: Act, turn: &Turn<'_>) {
@@ -487,7 +490,14 @@ impl Deck {
                 self.waits |= self.voice.is_none() && self.named.is_some() && !self.failed;
             }
             Act::Stop => self.halt(),
-            Act::Bar(number) => self.clock.bar(number),
+            Act::Bar(number) => {
+                if turn.settings.counting && !self.clock.on {
+                    // It begins to play on this frame, before its values say so.
+                    self.clock.on = true;
+                    self.clock.beats = turn.settings.beats as f64;
+                }
+                self.clock.bar(number);
+            }
             Act::Resume(place, gone) => {
                 self.waits = !self.failed;
                 let left = COMING;
@@ -591,7 +601,11 @@ impl Deck {
             return Due::Not;
         }
         if !clock.on {
-            return Due::Now(0.0);
+            // The transport's first beat is the song's.
+            return match settings.follow && settings.counting {
+                true => Due::Not,
+                false => Due::Now(0.0),
+            };
         }
         let part = clock.beats - libm::floor(clock.beats);
         let line = |since: f64| {

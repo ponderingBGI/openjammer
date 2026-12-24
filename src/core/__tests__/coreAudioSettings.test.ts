@@ -53,6 +53,34 @@ describe('the Audio tab on the core', () => {
         expect(bufferFor(200)).toBe('playback');
     });
 
+    it('lets the browser ask about a microphone first, and asks the engine for nothing meanwhile', async () => {
+        const asked: string[] = [];
+        let say: (stands: boolean) => void = () => undefined;
+        let deny: (error: Error) => void = () => undefined;
+        const page = Object.assign(session(true, asked), { openInput: () => new Promise<boolean>((yes, no) => { say = yes; deny = no; }) });
+
+        const allowed = changeAudio(page, 'input', 'default');
+        await Promise.resolve();
+        // The person has not answered: no request holds up the ones after it, and the choice can be made again.
+        expect(asked).toEqual([]);
+        expect(useCoreAudioSettings.getState().changing).toBeNull();
+        say(true);
+        expect(await allowed).toBe(true);
+        expect(asked).toEqual(['input default']);
+
+        const denied = changeAudio(page, 'input', 'default');
+        deny(new Error('The browser may not hear a microphone.'));
+        expect(await denied).toBe(false);
+        expect(useCoreAudioSettings.getState().refused).toBe('The browser may not hear a microphone.');
+
+        // Another was chosen meanwhile: that one asks the engine.
+        const passed = changeAudio(page, 'input', 'default');
+        say(false);
+        await passed;
+        expect(asked).toEqual(['input default']);
+        expect(useCoreAudioSettings.getState().refused).toBeNull();
+    });
+
     it('moves the patch, and the desktop app remembers it for the next start', async () => {
         const calls: [string, unknown][] = [];
         const desk = bridge(calls, { rate: 44100 });

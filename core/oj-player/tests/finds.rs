@@ -279,6 +279,32 @@ fn onsets_are_where_the_attacks_are() {
 }
 
 #[test]
+fn hits_are_the_attacks_with_the_strongest_first() {
+    // A knock every half second, each as loud as its place here says.
+    let loud = [0.2f32, 0.9, 0.05, 0.5];
+    let mut samples = vec![0.0f32; 96_000];
+    for (n, loud) in loud.iter().enumerate() {
+        for i in 0..4_800 {
+            let t = i as f32 / 48_000.0;
+            samples[n * 24_000 + 2_400 + i] = loud * (-40.0 * t).exp() * (1_257.0 * t).sin();
+        }
+    }
+    let found = find(48_000, 1, &samples);
+    let order: Vec<u32> = found.hits.iter().map(|hit| hit / 24_000).collect();
+    println!("{:?} {:?}", found.hits, found.onsets);
+    assert_eq!(order[0], 1);
+    let mut sorted = found.hits.clone();
+    sorted.sort();
+    assert_eq!(sorted, found.onsets);
+    let lines = found.lines(&[0; 32]);
+    assert!(
+        lines[1].starts_with(&format!("hits {} ", found.hits[0])),
+        "{}",
+        lines[1]
+    );
+}
+
+#[test]
 fn the_drawing_has_the_lows_the_mids_and_the_highs() {
     for (hz, band) in [(60.0, 0), (800.0, 1), (8000.0, 2)] {
         let found = find(48_000, 2, &sine(hz, 48_000, 2.0));

@@ -3,7 +3,8 @@
 import { useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import type { Kind } from '../../../core/protocol';
 import { everyFrame, prefersReducedMotion } from '../../../motion/spring';
-import { toyOf, type Shape } from './toys';
+import { drawShapes } from './shapes';
+import { toyOf } from './toys';
 import './KindToy.css';
 
 /** Seconds until it is alive, and until it is still again. */
@@ -13,7 +14,7 @@ export function KindToy({ kind, lively = false }: { kind: Kind | undefined; live
     const toy = useMemo(() => toyOf(kind), [kind]);
     const ref = useRef<SVGSVGElement>(null);
     const now = useRef({ time: 0, alive: 0 });
-    useLayoutEffect(() => draw(ref.current, toy.shapes(0, 0)), [toy]);
+    useLayoutEffect(() => drawShapes(ref.current, toy.shapes(0, 0)), [toy]);
     useEffect(() => {
         const at = now.current;
         if (prefersReducedMotion() || (!lively && !at.alive)) return;
@@ -22,7 +23,7 @@ export function KindToy({ kind, lively = false }: { kind: Kind | undefined; live
             at.alive += ((lively ? 1 : 0) - at.alive) * (1 - Math.exp(-passed / WAKES));
             const over = !lively && at.alive < 0.01;
             if (over) at.alive = 0;
-            draw(ref.current, toy.shapes(at.time, at.alive));
+            drawShapes(ref.current, toy.shapes(at.time, at.alive));
             return over;
         });
     }, [toy, lively]);
@@ -32,12 +33,4 @@ export function KindToy({ kind, lively = false }: { kind: Kind | undefined; live
             {count.map(({ make }, i) => <path key={i} className={`kind-toy__${make}`} />)}
         </svg>
     );
-}
-
-function draw(svg: SVGSVGElement | null, shapes: readonly Shape[]): void {
-    shapes.forEach(({ d, lit }, i) => {
-        const path = svg?.children[i] as SVGPathElement | undefined;
-        path?.setAttribute('d', d);
-        if (lit !== undefined) path?.style.setProperty('--lit', lit.toFixed(3));
-    });
 }

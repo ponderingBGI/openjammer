@@ -79,7 +79,7 @@ test('one track held on another goes together with it, and one level turns them 
     const box = (await group.boundingBox())!;
     await page.mouse.move(box.x + 105, box.y + 64);
     await page.mouse.down();
-    await page.mouse.move(box.x - 45, box.y + 64, { steps: 8 });
+    await page.mouse.move(2, box.y + 64, { steps: 8 });
     await page.mouse.up();
     await expect.poll(() => loudness(page), { timeout: 5_000 }).toBeLessThan(full / 50);
     await page.keyboard.press('ControlOrMeta+z');

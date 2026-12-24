@@ -221,8 +221,11 @@ export async function gestureOver(): Promise<void> {
     while (useArrangementStore.getState().isGestureOpen()) await new Promise((resolve) => setTimeout(resolve, 50));
 }
 
-/** A sound of the library, or a file, which may begin with a `lead` of that many frames that is not heard until its edge is pulled out. */
-export type SoundDrop = { blob: string; name?: string } | { file: File; name?: string; lead?: number; layer?: number };
+/**
+ * A sound of the library, or a part of one `from` a second on and `ticks` long; or a file, which may begin with a `lead`
+ * of that many frames that is not heard until its edge is pulled out.
+ */
+export type SoundDrop = { blob: string; name?: string; from?: number; ticks?: number; gain?: number } | { file: File; name?: string; lead?: number; layer?: number };
 
 /** What a sound let go on the timeline is called before it is in the song. */
 export const soundName = (sound: SoundDrop): string => (sound.name ?? ('file' in sound ? sound.file.name : 'the sound'));
@@ -271,17 +274,17 @@ export async function dropSounds(on: SoundPlace, tick: number, sounds: readonly 
     const generation = documentGeneration;
     if (!songTakesSounds()) return { clipIds: [], problems: [NO_SOUNDS] };
     const sources: AudioSource[] = [];
-    /** How much of each stays unheard at its start, and on which layer it goes. */
-    const cuts: Array<{ lead: number; layer: number }> = [];
+    /** How much of each stays unheard at its start, on which layer it goes, how long at most and how loud. */
+    const cuts: Array<{ lead: number; layer: number; ticks?: number; gain?: number }> = [];
     const problems: string[] = [];
     for (const sound of sounds) {
         const source = await bringSound(sound);
         if (typeof source === 'string') problems.push(`${soundName(sound)} could not go into the song: ${source}`);
         else {
-            // What was sung or played here is as it was played; a loop goes with the song.
-            const bpm = 'lead' in sound ? 0 : await loopTempo(source);
+            // What was sung or played here, and a part of a song, is as it was played; a loop goes with the song.
+            const bpm = 'lead' in sound || 'from' in sound ? 0 : await loopTempo(source);
             sources.push(bpm ? { ...source, naturalBpm: bpm } : source);
-            cuts.push({ lead: 0, layer: 0, ...sound });
+            cuts.push({ lead: 'from' in sound ? Math.round((sound.from ?? 0) * source.sampleRate) : 0, layer: 0, ...sound });
         }
     }
     if (!sources.length) return { clipIds: [], problems };
@@ -300,14 +303,15 @@ export async function dropSounds(on: SoundPlace, tick: number, sounds: readonly 
     const known = new Set(Object.keys(arr.sources ?? {}));
     let startTick = Math.max(0, Math.round(tick));
     const clipIds = sources.map((brought, at) => {
-        const { lead, layer } = cuts[at]!;
+        const { lead, layer, ticks = Infinity, gain = 1 } = cuts[at]!;
         const here = arr.sources?.[brought.id];
         const source = here?.kind === 'audio' ? here : brought;
-        const lengthTick = Math.max(1, source.naturalBpm ? wholeBeats((source.frames - lead) / framesPerTick(source, arr), arr.ppq) : Math.round(playedTicks(map, startTick, source, lead)));
+        const whole = source.naturalBpm ? wholeBeats((source.frames - lead) / framesPerTick(source, arr), arr.ppq) : playedTicks(map, startTick, source, lead);
+        const lengthTick = Math.max(1, Math.round(Math.min(ticks, whole)));
         const id = store.mintId('clip');
         if (!known.has(source.id)) verbs.push({ kind: 'addSource', source });
         known.add(source.id);
-        verbs.push({ kind: 'addClip', trackId: trackIds[at]!, clip: { id, sourceId: source.id, startTick, lengthTick, ...(lead ? { sourceStart: lead } : {}), ...(layer ? { layerIndex: layer } : {}) } });
+        verbs.push({ kind: 'addClip', trackId: trackIds[at]!, clip: { id, sourceId: source.id, startTick, lengthTick, ...(lead ? { sourceStart: lead } : {}), ...(layer ? { layerIndex: layer } : {}), ...(gain === 1 ? {} : { gain }) } });
         if (typeof on === 'string') startTick += lengthTick;
         return id;
     });

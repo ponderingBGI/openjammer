@@ -2,13 +2,15 @@
  * The one button of an `audio.player`, and its song's tempo as the set's.
  *
  * Where nothing plays yet, the song leads: the transport, made with an empty
- * song where the patch has none, takes its tempo and begins to play, and the
+ * song where the patch has none, takes its tempo (unless other programs play in
+ * time with it) and begins to play, and the
  * press follows in the same breath, so the first beat of the song is the first beat of the set.
  * While a transport plays, the press waits for its line there
  * (`core/oj/host/audio.player/README.md`).
  */
 
 import type { CoreGraphBinding } from './coreGraph';
+import { tempoIsShared } from './coreClock';
 import type { CoreAnswer, CoreSession } from './CoreSession';
 import { holdCoreSound, useCoreLive } from './coreLiveStore';
 import { rollCoreTransport, transportRolling, useCoreTransport } from './coreTransport';
@@ -27,12 +29,12 @@ const MADE = 2000;
 /**
  * Make a tempo the patch's: at once while its transport stands, over four bars
  * (or `beats`) while it plays. `aside` is one the app takes by itself, which is
- * no step of undo.
+ * no step of undo: a tempo that others share is not the app's to take.
  */
 export async function takeTempo(binding: CoreGraphBinding, bpm: number, { beats = GLIDE, aside = false }: { beats?: number; aside?: boolean } = {}): Promise<boolean> {
     const view = useCoreTransport.getState();
     const { node, status } = view;
-    if (!node || status?.map || !(bpm > 0)) return false;
+    if (!node || status?.map || !(bpm > 0) || (aside && tempoIsShared())) return false;
     if (status && Math.abs(status.bpm - bpm) < 0.001) return true;
     const glide = transportRolling(view) ? beats : 0;
     const before = binding.session.patch.nodes.get(node)?.sets.get('ramp') ?? null;
@@ -77,7 +79,8 @@ export async function pressPlayer(binding: CoreGraphBinding, node: string, { bpm
     const fire = (port: string) => session.fire(`${node}.${port}`);
     if (on) return fire('stop');
     if (!beginsSet(follow) || !(await haveTransport())) return withSound(session, () => fire('play'));
-    await takeTempo(binding, bpm);
+    // Others who play in time with this have a tempo already: the song goes along with it.
+    if (!tempoIsShared()) await takeTempo(binding, bpm);
     const { node: transport, status } = useCoreTransport.getState();
     if (status) {
         const from = phraseBegins(status.position, status.meter[0]);

@@ -27,7 +27,7 @@ export const HINTS = {
     dock: { hint: 'Timeline', keys: 'Tab', explain: 'Pull it up or push it down. A quick throw opens or shuts it.' },
 
     // ── Transport pill ──────────────────────────────────────────────────────
-    transportPlay: { hint: 'Play', explain: 'Starts and stops the transport.' },
+    transportPlay: { hint: 'Play', explain: 'Starts and stops the transport. Hold it and hit a pad, and that pad presses it from then on.' },
     transportRecord: { hint: 'Record', explain: 'Records what you play, from the playhead.' },
     transportLoop: { hint: 'Loop', keys: 'L', explain: 'Plays what you just played over and over, or the chosen clips, or the whole song.' },
     transportClick: { hint: 'Click', explain: 'The metronome. Hold or right-click it for a count-in.' },
@@ -126,7 +126,7 @@ export const HINTS = {
     keysPedal: { hint: 'Pedal', keys: 'Space', explain: 'Holds the notes while it is down: the sustain output. Space is the pedal while this keyboard is on and shows its rows.' },
     allowMidi: { hint: 'Use MIDI devices', explain: 'The browser asks once. From then on a device you plug in is on the canvas, ready to play.' },
     noMidi: { hint: 'This browser has no MIDI', explain: 'Chrome, Edge and Firefox do, and so does the desktop app.' },
-    deviceControl: { hint: 'Control', explain: 'Drag from it to what it should turn. Or hold a dial and move the control on the device.' },
+    deviceControl: { hint: 'Control', explain: 'Drag from it to what it should turn. Or hold a dial, or a button such as Loop, and move the control on the device.' },
     keysMode: { hint: 'Play with the computer’s keys', explain: 'On, the letters are notes, wherever you are. Esc switches it off, and they are shortcuts again. While playing, Shift and a number changes keyboard.' },
     keysRow: { hint: 'Play this row', explain: 'Only the rows you choose sound; the other letters stay shortcuts. With none chosen, all of them are one piano.' },
     cropStart: { hint: 'Start', explain: 'Drag to where the sample starts playing.' },

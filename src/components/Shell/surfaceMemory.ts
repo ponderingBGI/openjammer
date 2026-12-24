@@ -10,16 +10,14 @@
  */
 
 import { useEffect, useLayoutEffect, useRef } from 'react';
-import { inWebCore } from '../../core/coreSwitch';
 import { useCoreRuntime } from '../../core/coreRuntime';
 import { liveBinding } from '../../core/liveBinding';
+import { openPatchKey } from '../../core/patchKey';
 import { fitLevel } from '../Canvas/levelBounds';
 import { useGraphStore } from '../../store/graphStore';
 import { coversCanvas, useUiViewStore, type SurfaceId } from '../../store/uiViewStore';
 
 const KEY_PREFIX = 'openjammer:surface:';
-/** Where the engine in a page keeps the project it opens (`web/webProjects.ts` `REMEMBERED`). */
-const WEB_PROJECT = 'openjammer:core-web-project';
 
 const KEPT: ReadonlySet<SurfaceId> = new Set(['canvas', 'arrangement', 'studio']);
 
@@ -37,18 +35,6 @@ export function chromeHidden(search: string): boolean {
 /** Whether the transport shows: never with `?chrome=0`, and never over what covers the canvas: Studio, which is pictures, not music, and ComfyUI's page. */
 export function showsTransport(surface: SurfaceId, chromeless: boolean): boolean {
     return !chromeless && !coversCanvas(surface);
-}
-
-/**
- * The name a patch's choice is kept under: the patch's file where the app
- * knows it (the desktop app's engine), the project in a page, or one for
- * every patch an engine serves behind a door (whose address changes each time
- * it is served).
- */
-export function patchKey(patch: string | undefined, web: boolean, project: string | null): string {
-    if (patch) return `file:${patch}`;
-    if (web) return `page:${project ?? ''}`;
-    return 'door';
 }
 
 function storage(): Storage | null {
@@ -100,8 +86,7 @@ export function useSurfaceMemory(): void {
     }, [hasCards]);
     useEffect(() => {
         if (!live) return undefined;
-        const web = inWebCore();
-        const key = patchKey(patch, web, web ? storage()?.getItem(WEB_PROJECT) ?? null : null);
+        const key = openPatchKey();
         if (opened.current !== key) {
             opened.current = key;
             const wanted = asked.current ?? recallSurface(key);

@@ -75,7 +75,7 @@ export function Shelf({ id, things, chosen, onPoint, onPick, onPulled }: {
             if (index !== chosen) onPoint(index);
             return;
         }
-        if (held.pointer !== event.pointerId || (!hand && Math.hypot(at.x - held.from.x, at.y - held.from.y) < PULLED)) return;
+        if (held.pointer !== event.pointerId || (!pulled.current && Math.hypot(at.x - held.from.x, at.y - held.from.y) < PULLED)) return;
         pulled.current = true;
         const thing = things[held.index]!;
         // The cable it would go into is chosen, which is where it is added to.
@@ -86,14 +86,16 @@ export function Shelf({ id, things, chosen, onPoint, onPick, onPulled }: {
         if (selectedConnectionIds.size > 1 || [...selectedConnectionIds][0] !== wire) useGraphStore.setState({ selectedConnectionIds: new Set(wire ? [wire] : []) });
     };
     const up = (event: PointerEvent<HTMLElement>) => {
+        const held = press.current;
         press.current = null;
-        if (!hand) return;
+        // Not from what is drawn: a quick release comes before the last move is.
+        if (!held || !pulled.current) return;
         setHand(null);
         const put = document.elementFromPoint(event.clientX, event.clientY);
         if (event.type === 'pointercancel' || !put?.closest('[data-canvas-surface], .node-canvas')) return;
         settle(card.current);
         const { zoom, screenToCanvas } = useCanvasStore.getState();
-        onPulled(hand.thing, screenToCanvas({ x: event.clientX - GRIP.x * zoom, y: event.clientY - GRIP.y * zoom }));
+        onPulled(things[held.index]!, screenToCanvas({ x: event.clientX - GRIP.x * zoom, y: event.clientY - GRIP.y * zoom }));
     };
 
     return (

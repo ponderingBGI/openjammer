@@ -45,6 +45,8 @@ pub struct Found {
     pub peak: f32,
     /// The frames its strong attacks begin on, in order.
     pub onsets: Vec<u32>,
+    /// The same, the strongest first.
+    pub hits: Vec<u32>,
     /// The drawing: for each 150th of a second the peak of the lows, the
     /// mids and the highs, 255 for full scale.
     pub bands: Vec<u8>,
@@ -207,6 +209,9 @@ impl Finder {
         let steps = steps(&self.loud);
         let attacks = self.attacks(&steps);
         let (grid, sure) = self.beat(&steps, &attacks).unwrap_or_default();
+        let mut strong: Vec<Attack> = attacks.into_iter().filter(|a| a.strong > 1.0).collect();
+        let onsets = strong.iter().map(|a| a.at as u32).collect();
+        strong.sort_by(|a, b| b.strong.total_cmp(&a.strong));
         Found {
             rate: self.rate,
             channels: self.channels,
@@ -215,7 +220,8 @@ impl Finder {
             sure,
             loud: self.ear.whole(),
             peak: self.ear.peak(),
-            onsets: strong(&attacks),
+            onsets,
+            hits: strong.iter().map(|a| a.at as u32).collect(),
             bands: self.bands,
         }
     }

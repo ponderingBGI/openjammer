@@ -8,7 +8,7 @@
 //! A render holds nothing: nobody listened to it.
 
 use crate::recorder::{make_take, Take};
-use oj_core::past::{Cut, Past, Which};
+use oj_core::past::{Cut, Past, Which, SPEAKERS};
 use oj_core::{Io, Step};
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -17,7 +17,7 @@ use std::time::Instant;
 
 /// What one speaker played, or the memory for it that is still being made.
 enum Held {
-    /// Nobody listens, so nothing is held.
+    /// Nobody listens, or [`SPEAKERS`] others are held.
     Nothing,
     Coming(Receiver<Vec<f32>>),
     Here(Past),
@@ -39,9 +39,12 @@ impl Pasts {
         }
         self.rate = Some(rate);
         let gone: Vec<Held> = (self.nodes.values_mut())
-            .map(|held| std::mem::replace(held, Held::Coming(memory(rate))))
+            .map(|held| std::mem::replace(held, Held::Nothing))
             .collect();
         std::thread::spawn(move || drop(gone));
+        let mut nodes: Vec<String> = self.nodes.keys().cloned().collect();
+        nodes.sort();
+        self.hold(nodes.iter().map(String::as_str));
     }
 
     /// The speakers of the program that runs now. One that stays keeps what
@@ -56,10 +59,27 @@ impl Pasts {
         if !gone.is_empty() && self.rate.is_some() {
             std::thread::spawn(move || drop(gone));
         }
+        for node in &nodes {
+            if !self.nodes.contains_key(*node) {
+                self.nodes.insert(node.to_string(), Held::Nothing);
+            }
+        }
+        self.hold(nodes.into_iter());
+    }
+
+    /// Give the first of `nodes` that hold nothing memory to be held in, as
+    /// long as there is room.
+    fn hold<'a>(&mut self, nodes: impl Iterator<Item = &'a str>) {
+        let Some(rate) = self.rate else { return };
+        let held = |held: &&Held| !matches!(held, Held::Nothing);
+        let mut room = SPEAKERS.saturating_sub(self.nodes.values().filter(held).count());
         for node in nodes {
-            if !self.nodes.contains_key(node) {
-                let held = self.rate.map_or(Held::Nothing, |r| Held::Coming(memory(r)));
-                self.nodes.insert(node.to_string(), held);
+            if room == 0 {
+                return;
+            }
+            if let Some(held @ Held::Nothing) = self.nodes.get_mut(node) {
+                *held = Held::Coming(memory(rate));
+                room -= 1;
             }
         }
     }
@@ -232,5 +252,37 @@ impl Keeper {
             takes.push(take);
         }
         takes
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn held(pasts: &Pasts) -> Vec<String> {
+        let mut nodes: Vec<String> = (pasts.nodes.iter())
+            .filter(|(_, held)| !matches!(held, Held::Nothing))
+            .map(|(node, _)| node.clone())
+            .collect();
+        nodes.sort();
+        nodes
+    }
+
+    /// A song with a speaker for each of its tracks: the first ones are
+    /// held, and one that goes makes room for another.
+    #[test]
+    fn no_more_speakers_are_held_than_there_is_room_for() {
+        let nodes: Vec<String> = (0..SPEAKERS + 3).map(|i| format!("out{i:02}")).collect();
+        let names = || nodes.iter().map(String::as_str);
+        let mut pasts = Pasts::default();
+        pasts.prepare(names());
+        assert!(held(&pasts).is_empty());
+        pasts.serve(100);
+        assert_eq!(held(&pasts), nodes[..SPEAKERS]);
+        pasts.prepare(names().skip(1));
+        assert_eq!(held(&pasts), nodes[1..=SPEAKERS]);
+        // Another sound card, another rate: as many are held as before.
+        pasts.serve(200);
+        assert_eq!(held(&pasts), nodes[1..=SPEAKERS]);
     }
 }

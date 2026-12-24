@@ -47,7 +47,8 @@ test('a press on the tempo opens it, and Ableton Link makes it the tempo of ever
     const tempo = page.getByRole('button', { name: 'Tempo 120 BPM' });
     await expect(tempo).toBeVisible({ timeout: 30_000 });
     const name = page.getByRole('button', { name: 'Ableton Link' });
-    await expect(name).toBeHidden();
+    // It is there, in a fold with no width.
+    await expect(name).not.toBeInViewport();
     const at = (await play.boundingBox())!.x;
     await tempo.click();
     await expect(name).toBeVisible();

@@ -153,6 +153,12 @@ impl Rig {
         self.engine.put(slot, &[bpm]);
     }
 
+    /// Count so many bars in before the transport plays.
+    pub fn count_in(&mut self, bars: f32) {
+        let slot = self.step(0).ins[8].slot;
+        self.engine.put(slot, &[bars]);
+    }
+
     pub fn fire(&mut self, input: &str, value: f32) {
         let node = self.step(OUTS).node;
         assert!(self.engine.fire(node, self.inputs[input], value));
