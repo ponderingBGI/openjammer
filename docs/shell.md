@@ -70,6 +70,11 @@ grey. No hand can turn it: pulled at, it gives a little and springs back (`PortD
 `driven`). Several wires from one node go into a card as one cable, at one socket, and light the
 sockets of the dials they turn. Pulled from a dial's socket, only that wire comes.
 
+**A dial that the song turns, turns too**, and a hand on it writes into the song. What a hand does to
+any other dial while the song plays hangs under its card as a small curve, and a press puts it in the
+song ([timeline.md](timeline.md#automation-on-the-core)). One hook says where a dial stands and who
+turns it (`useDialled.ts`): a cable, the song, or the hand.
+
 **A control is what it is.** What is on or off is a switch, what chooses shows its choices, what counts
 goes by ones, and only an amount between two ends is a dial ([node-standards.md](node-standards.md)).
 A switch that was flipped leaves the computer's keys to the instrument.

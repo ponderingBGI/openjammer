@@ -619,6 +619,7 @@ impl Session {
                 Ok(vec![format!("tap {port} {heard}")])
             }
             ["pixels", what, "since", mark] if !layout => {
+                self.settle();
                 let mark = mark.parse().unwrap_or(0);
                 let shown = self.stage.picture_since(what, mark).map_err(|why| vec![why])?;
                 Ok(match shown {
@@ -626,10 +627,12 @@ impl Session {
                     None => vec![format!("pixels {what} same")],
                 })
             }
-            ["pixels", what] if !layout && self.stage.picture_elsewhere(what) => {
-                Ok(vec![format!("pixels {what} elsewhere")])
-            }
             ["pixels", what] if !layout => {
+                // Asked right after an edit, it is about the patch as it is now.
+                self.settle();
+                if self.stage.picture_elsewhere(what) {
+                    return Ok(vec![format!("pixels {what} elsewhere")]);
+                }
                 let (width, height) = self.stage.picture(what).map_err(|why| vec![why])?;
                 Ok(vec![format!("pixels {what} {width}x{height}")])
             }

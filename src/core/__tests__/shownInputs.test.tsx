@@ -1,6 +1,6 @@
 /**
  * Inputs a core node's card shows only once they are wired, or while a wire is
- * being dragged, because a panel of the card sets them: a looper's ring. The
+ * being dragged, because a panel of the card sets them: a looper's rows. The
  * rest, and every input of a kind with no rule, always show.
  */
 
@@ -100,7 +100,7 @@ describe('the rule', () => {
         expect(inputShown('audio.looper', 'press')).toBe(true);
         expect(inputShown('audio.looper', 'mute3')).toBe(false);
         expect(inputShown('audio.lowpass', 'cutoff')).toBe(true);
-        expect(hiddenInputCount('audio.looper')).toBe(15);
+        expect(hiddenInputCount('audio.looper')).toBe(17);
         expect(hiddenInputCount('audio.lowpass')).toBe(0);
     });
 

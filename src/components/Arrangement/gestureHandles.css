@@ -41,6 +41,8 @@
 .arrangement-lane__resize,
 .arrangement-header-resize,
 .arrangement-automation__point { touch-action: none; }
+/* A finger draws along the line; up and down it still scrolls the tracks. */
+.arrangement-automation__field { touch-action: pan-y; }
 
 .arrangement-track {
     position: relative;

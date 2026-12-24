@@ -31,6 +31,8 @@ export interface InkNote {
     vel: number;
     /** Held by a finger, or by the pedal alone. */
     down?: 'key' | 'pedal';
+    /** While it is `down`: so long it was held before the phrase began. */
+    early?: number;
 }
 
 export interface Phrase {
@@ -93,7 +95,7 @@ interface InkState {
     sound: (node: string, take: Take, at: number, place: InkPlace) => void;
     /** What a phrase holds has ended, or it goes into the song. */
     turned: (id: number, how?: Pick<Phrase, 'keeping'>) => void;
-    /** What was struck just before a loop's end begins with the next round instead, at `startTick`, where the song was at `at`. */
+    /** The song was at `startTick` at `at`, and the phrase begins there. What was struck before that is the first beat, struck early. */
     begins: (id: number, startTick: number, at: number) => void;
     /** Look at the phrase before (-1) or after (1) the one shown. */
     look: (on: string, by: -1 | 1) => void;
@@ -122,7 +124,7 @@ function lift(phrases: Phrase[], node: string, at: number, which: (note: InkNote
         if (phrase.node !== node || !isDown(phrase)) return phrase;
         let changed = false;
         const notes = phrase.notes.map((note) => {
-            const next = note.down ? which({ ...note, durTick: Math.max(1, ticksAt(phrase, at) - note.tick) }) : null;
+            const next = note.down ? which({ ...note, durTick: Math.max(1, ticksAt(phrase, at) - note.tick + (note.early ?? 0)) }) : null;
             if (next) changed = true;
             return next ?? note;
         });
@@ -177,7 +179,12 @@ export const useInk = create<InkState>((set) => ({
         phrases: on ? state.phrases : lift(state.phrases, node, at, (note) => (note.down === 'pedal' ? ended(note) : null)),
     })),
     begins: (id, startTick, at) => set((state) => ({
-        phrases: state.phrases.map((phrase) => (phrase.id === id ? { ...phrase, startTick, startedAt: at, notes: phrase.notes.map((note) => ({ ...note, tick: 0 })) } : phrase)),
+        phrases: state.phrases.map((phrase) => {
+            if (phrase.id !== id) return phrase;
+            const later = Math.round((phrase.startedAt - at) * phrase.ticksPerMs);
+            const notes = phrase.notes.map((note) => ({ ...note, tick: Math.max(0, note.tick + later), early: Math.max(0, -note.tick - later) }));
+            return { ...phrase, startTick, startedAt: at, notes };
+        }),
     })),
     look: (on, by) => set((state) => {
         const all = wetPhrases(state.phrases, on);

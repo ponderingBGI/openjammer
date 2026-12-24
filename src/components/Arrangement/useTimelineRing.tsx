@@ -14,25 +14,28 @@ import { timebase } from '../../song/time';
 import { useArrangementStore } from '../../store/arrangementStore';
 import { gridTicks, snapTimeline, useEditingContextStore } from '../../store/editingContextStore';
 import { keysOf } from '../../store/keybindingsStore';
+import { useTrackLaneViewStore } from '../../store/trackLaneViewStore';
 import { openAsk } from '../Ask/openAsk';
 import { noteTools } from '../PianoRoll/noteTools';
 import { ToolRing, type OpenRing, type RingTool } from '../Ring/ToolRing';
 import { clipTools } from './clipTools';
-import { laneTools } from './laneTools';
+import { laneTools, lineTools } from './laneTools';
 
 type By = OpenRing['by'];
 
-/** What a thing on the timeline is, and which one: a note, a clip, or a track by its lane. */
-function named(thing: HTMLElement): { kind: 'noteIds' | 'clipIds' | 'trackIds'; id: string } {
-    const { noteId, clipId, trackId } = thing.dataset;
-    return noteId ? { kind: 'noteIds', id: noteId } : clipId ? { kind: 'clipIds', id: clipId } : { kind: 'trackIds', id: trackId! };
+/** What a thing on the timeline is, and which one: a note, a clip, the line of a dial, or a track by its lane. */
+function named(thing: HTMLElement): { kind: 'noteIds' | 'clipIds' | 'trackIds' | 'line'; id: string } {
+    const { noteId, clipId, trackId, laneId } = thing.dataset;
+    return laneId ? { kind: 'line', id: laneId } : noteId ? { kind: 'noteIds', id: noteId } : clipId ? { kind: 'clipIds', id: clipId } : { kind: 'trackIds', id: trackId! };
 }
 
-/** The clip, the note or, on its head, the lane a press is on. Over a clip of sound lie its fades, which are its own too. */
+/** The clip, the note, the line or, on its head, the lane a press is on. Over a clip of sound lie its fades, which are its own too. */
 function thingUnder(target: EventTarget | null): HTMLElement | null {
     if (!(target instanceof Element)) return null;
     const note = target.closest<HTMLElement>('[data-note-id]');
     if (note) return note;
+    const line = target.closest('.arrangement-automation__header, .arrangement-automation__field');
+    if (line) return line.closest('[data-track-id]')?.querySelector<HTMLElement>('[data-lane-id]') ?? null;
     const head = target.closest('.arrangement-track__header:not(.is-blank)');
     if (head) return head.closest<HTMLElement>('[data-track-id]');
     const clip = target.closest('.arrangement-clip, .arrangement-clip-shape');
@@ -84,11 +87,12 @@ export function useTimelineRing(scrollRef: RefObject<HTMLElement | null>): { rin
     /** What the hand points at is chosen, unless it is among what is. */
     const open = useCallback((thing: HTMLElement, at: Position, by: By) => {
         const { kind, id } = named(thing);
-        const chosen = () => chosenIds()[kind];
-        if (!chosen().includes(id)) useEditingContextStore.getState().setSelection('arrangement', { [kind]: [id] });
+        // A line is there while it is shown; there is nothing to choose.
+        const chosen = () => (kind === 'line' ? Object.values(useTrackLaneViewStore.getState().automationLaneByTrack) : chosenIds()[kind]);
+        if (kind !== 'line' && !chosen().includes(id)) useEditingContextStore.getState().setSelection('arrangement', { [kind]: [id] });
         useEditingContextStore.setState({ followPlayhead: false });
         const ticks = () => (by === 'key' ? [editPoint()] : ticksAt(thing, at.x));
-        const own = kind === 'noteIds' ? noteTools(ticks()) : kind === 'clipIds' ? clipTools(ticks()) : laneTools();
+        const own = kind === 'noteIds' ? noteTools(ticks()) : kind === 'clipIds' ? clipTools(ticks()) : kind === 'line' ? lineTools(id) : laneTools();
         if (!own.length) return;
         // Up asks, as on a card.
         const tools: RingTool[] = [{ id: 'ask', way: 0, icon: <IconAsk />, hint: { ...HINTS.cardAsk, keys: keysOf('commandBar.toggle') }, run: () => openAsk({ over: at }) }, ...own];
