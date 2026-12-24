@@ -1076,6 +1076,7 @@ fn plugins_scan(args: &Args) -> Outcome {
     };
     oj::background::give_way();
     let scanned = oj::plugins::scan(&dirs, &index, &host).map_err(|e| vec![e])?;
+    oj::plugins::read_sounds(&index, &host, &scanned.kinds).map_err(|e| vec![e.to_string()])?;
     for (id, plugin) in &scanned.kinds {
         println!(
             "{id:<40} {}{}",
