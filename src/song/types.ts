@@ -121,6 +121,8 @@ export interface ArrangementTrack {
     gainDb?: number;
     /** Mixer output pan: -1 left, 0 centre, +1 right. */
     pan?: number;
+    /** The group it is in: the id of the track its sound goes through (`groups.ts`). */
+    into?: string;
 }
 
 export type LocationKind = 'mark' | 'range' | 'section' | 'loop' | 'punch' | 'songRange';

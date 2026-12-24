@@ -4,6 +4,8 @@
  *
  * - An effect (one sound in, one out) goes behind the card the person points at
  *   or has chosen, else right before the speaker, so it is heard in what plays.
+ *   With the head of a lane chosen it goes on that track, behind what is on it
+ *   already, and on a group's for all that is in it.
  *   One that listens to a second sound, a duck, hears the drum kit there is.
  * - An instrument (notes in, sound out) takes the keyboard (`keyboardInHand.ts`),
  *   and goes to the speaker beside what is there already: two cables in one
@@ -26,6 +28,7 @@
  */
 
 import { afterStrip, backstage, TRACK_KIND } from './backstage';
+import { mixesOf } from './faderLast';
 import { jointsOf, patchAfter, wiresInto } from './joins';
 import { handLines, isInstrument, playerOf, plays } from './keyboardInHand';
 import { PLAYED_BY_HAND, stepInput } from './liveFaces';
@@ -192,9 +195,20 @@ interface SoundPlace {
     to: string[];
 }
 
+/** Behind all that is on the sound of the track `node`: where its mix ends, or before the pan of an output that is its own. */
+function onTrack({ patch }: CoreModel, node: string): SoundPlace {
+    const heard = (from: string) => [...patch.wires].flatMap(([to, source]) => (source === from ? [to] : []));
+    const [mix] = mixesOf(patch, node);
+    if (mix) return { from: `${mix.gain}.audio`, to: heard(`${mix.gain}.audio`) };
+    const pan = heard(`${node}.pan`)[0];
+    const from = pan && patch.wires.get(`${splitRef(pan)[0]}.audio`);
+    return from ? { from, to: [`${splitRef(pan)[0]}.audio`] } : { to: [] };
+}
+
 /** Behind `beside`, else before the speaker. */
 function soundAt(model: CoreModel, beside: string | undefined): SoundPlace {
     const chosen = beside === undefined ? undefined : kindOf(model, beside);
+    if (chosen?.id === TRACK_KIND) return onTrack(model, beside!);
     const out = chosen?.out.find(isSound);
     if (out) {
         // Behind the fader of its track, as a cable drawn from the card.
