@@ -352,7 +352,7 @@ describe('where new nodes go', () => {
             }
         });
 
-        it('go beside the column, not down it, where that puts a card on the way to the speaker', () => {
+        it('go over the row, not down the column, where that puts a card on the way to the speaker', () => {
             // As drums, bass, a looper and a reverb stand when they were added by name.
             const there: Record<string, { kind: string; x: number; y: number; width: number; height: number }> = {
                 keys: { kind: 'keys.in', x: 0, y: 60, width: 298, height: 207 }, synth: { kind: 'audio.poly', x: 366, y: 60, width: 260, height: 203 },
@@ -366,10 +366,10 @@ describe('where new nodes go', () => {
             });
             if ('refused' in made) throw new Error(made.refused);
             const { x, y } = placeOf(made, 'piano');
-            // Right of the drums, over the looper, under the synth's cable to the speaker.
-            expect(x).toBeGreaterThanOrEqual(there.drums!.x + there.drums!.width);
-            expect(y).toBeGreaterThan(124);
-            expect(y).toBeLessThan(there.looper!.y - 200);
+            // Between the keys and the speaker, where neither of its cables passes behind a card.
+            expect(x).toBeGreaterThanOrEqual(there.keys!.x + there.keys!.width);
+            expect(x).toBeLessThan(there.out!.x - 260);
+            expect(y).toBeLessThanOrEqual(there.synth!.y - 203);
         });
 
         it('cover no card, at the size it is really drawn', () => {

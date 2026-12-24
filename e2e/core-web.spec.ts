@@ -600,8 +600,8 @@ test('a MiniLab 3 looks like itself, and its faders and knobs turn the sound in 
     const dial = node(page, 'synth').getByRole('slider', { name: /^level/i });
     await dial.focus();
     for (let i = 0; i < 5; i++) await page.keyboard.press('ArrowUp');
-    // Five steps of a hundredth of the dial, pressed quickly: none is lost.
-    await expect.poll(level).toBeCloseTo(64 / 127 + 5 * 0.04, 4);
+    // Five presses, each a step of 0.04.
+    await expect.poll(level).toBeCloseTo(64 / 127 + 0.2, 4);
     const left = await level();
     expect(await at('Fader 1')).toBeCloseTo(64 / 127, 2);
     const map = () => page.evaluate(() => (window as unknown as { __ojCore: { session: { patch: { nodes: Map<string, { sets: Map<string, string> }> } } } }).__ojCore.session.patch.nodes.get('keys')!.sets.get('map')!);

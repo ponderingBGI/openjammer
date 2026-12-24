@@ -20,8 +20,10 @@ pub struct Lead {
     /// Its tempo.
     pub bpm: f64,
     /// Its beat when that frame is heard, counted so that a bar of any
-    /// length begins where this is a whole number of bars.
-    pub beat: f64,
+    /// length begins where this is a whole number of bars. `None` while it
+    /// has a tempo and stands still, as a drum machine nobody started: then
+    /// play, stop and a seek are the transport's own.
+    pub beat: Option<f64>,
 }
 
 /// In seconds: how far the playhead may be off before it jumps rather than
@@ -77,7 +79,7 @@ impl Led {
         Led {
             lead,
             bpm: f64::NAN,
-            beat: lead.map_or(0.0, |lead| lead.beat),
+            beat: lead.and_then(|lead| lead.beat).unwrap_or_default(),
             frames: 0,
             elsewhere: 0,
             apart: 0.0,
@@ -126,7 +128,15 @@ impl Transport {
     /// the tempo it has now.
     pub fn lead(&mut self, lead: Option<Lead>) {
         match (&mut self.led, lead) {
-            (Some(led), lead) => led.lead = lead,
+            (Some(led), lead) => {
+                let beat = |lead: Option<Lead>| lead.and_then(|lead| lead.beat);
+                if let (None, Some(beat)) = (beat(led.lead), beat(lead)) {
+                    // It starts: nothing before it tells where it is.
+                    (led.beat, led.frames, led.elsewhere) = (beat, 0, 0);
+                    (led.jump, led.apart) = (None, 0.0);
+                }
+                led.lead = lead;
+            }
             (None, None) => {}
             (None, lead) => self.led = Some(Led::new(lead)),
         }
@@ -213,8 +223,14 @@ impl Transport {
     /// `frames` frames.
     pub(crate) fn keep_up(&mut self, frames: usize) {
         let Some(led) = &self.led else { return };
-        let Some(lead) = led.lead else { return };
-        let (rate, step) = (self.map.rate(), self.step(lead.bpm));
+        let Some(Lead {
+            bpm,
+            beat: Some(said),
+        }) = led.lead
+        else {
+            return;
+        };
+        let (rate, step) = (self.map.rate(), self.step(bpm));
         let at = self.position();
         let (place, bar) = phase(&self.map, at);
         let playing = self.motion == Motion::Playing;
@@ -222,7 +238,7 @@ impl Transport {
 
         // The clock, evened out: it went on by the block before.
         led.beat += led.frames as f64 * step;
-        let off = lead.beat - led.beat;
+        let off = said - led.beat;
         if off.abs() < JUMP * rate * step {
             led.elsewhere = 0;
             led.beat += off * (led.frames as f64 / (EVEN * rate)).min(1.0);
@@ -230,7 +246,7 @@ impl Transport {
             led.elsewhere += led.frames;
             if led.elsewhere as f64 >= SURE * rate {
                 led.elsewhere = 0;
-                led.beat = lead.beat;
+                led.beat = said;
             }
         }
         led.frames = frames;
@@ -302,6 +318,9 @@ impl Transport {
         let Some(led) = &mut self.led else {
             return false;
         };
+        if led.lead.is_some_and(|lead| lead.beat.is_none()) && command != Command::Retune {
+            return false;
+        }
         match (command, self.motion) {
             (Command::Play | Command::PlayOn(_), Motion::Stopped | Motion::Paused) => {
                 let from = match command {
@@ -483,7 +502,7 @@ mod tests {
                 let shake = ((self.blocks * 7919) % 101) as f64 / 50.0 - 1.0;
                 self.t.lead(Some(Lead {
                     bpm: self.bpm,
-                    beat: self.beat + shake * self.shaky * self.bpm / 60.0,
+                    beat: Some(self.beat + shake * self.shaky * self.bpm / 60.0),
                 }));
                 (self.heard.beat, self.heard.step) = (self.beat, step);
                 self.t.block(self.s.clone(), &[], BLOCK, &mut self.heard);
@@ -693,5 +712,44 @@ mod tests {
         assert_eq!(both.heard.beats[0].0, 1.0);
         assert!((both.heard.beats[0].1 - 104.01).abs() < 2e-3);
         assert!(both.furthest(1) < 0.1, "{} ms", both.furthest(1));
+    }
+    #[test]
+    fn a_clock_that_stands_still_gives_its_tempo_alone() {
+        let mut both = Both::new(120.0, 97.0);
+        let still = |both: &mut Both, blocks: usize| {
+            for _ in 0..blocks {
+                (both.t).lead(Some(Lead {
+                    bpm: 133.0,
+                    beat: None,
+                }));
+                (both.t).block(both.s.clone(), &[], BLOCK, &mut both.heard);
+            }
+        };
+        still(&mut both, 100);
+        assert_eq!(both.t.bpm(), 133.0);
+        // Play is at once, and so is a seek.
+        both.t.ask(Command::Play).unwrap();
+        still(&mut both, 1);
+        assert_eq!(both.t.motion(), Motion::Playing);
+        both.t.ask(Command::Seek(17.0)).unwrap();
+        still(&mut both, 1);
+        assert!((both.t.position() - 17.0).abs() < 0.01);
+        // It starts: what plays goes to its beat at once.
+        both.bpm = 133.0;
+        both.beat = 0.0;
+        both.run(3.0);
+        assert!(both.furthest(5) < 0.1, "{} ms", both.furthest(5));
+        // And from a stop, play is on its first beat, wherever it was before.
+        both.t.ask(Command::Stop).unwrap();
+        still(&mut both, 10);
+        both.t.ask(Command::Stop).unwrap();
+        still(&mut both, 10);
+        both.heard.beats.clear();
+        both.beat = -0.04;
+        both.t.ask(Command::PlayOn(0.0)).unwrap();
+        both.run(2.0);
+        let (beat, at) = both.heard.beats[0];
+        assert_eq!(beat, 1.0);
+        assert!(at.abs() < 1e-3, "{at}");
     }
 }

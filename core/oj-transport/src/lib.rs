@@ -20,10 +20,16 @@ mod lead;
 #[cfg(not(feature = "lead"))]
 #[path = "alone.rs"]
 mod lead;
+#[cfg(feature = "lead")]
+mod pulses;
 pub mod tempo;
 
 #[cfg(feature = "lead")]
 pub use lead::Lead;
+#[cfg(not(feature = "lead"))]
+pub use lead::Pulses;
+#[cfg(feature = "lead")]
+pub use pulses::{Pulse, Pulses, PER_BEAT};
 
 use oj_core::{Blob, Event, Io, Slot, Step, EVENTS_PER_BLOCK};
 use std::collections::BTreeMap;
@@ -1031,6 +1037,8 @@ pub struct Transports {
     news: BTreeMap<String, u8>,
     /// Problems to say once: a map that could not be read.
     pub problems: Vec<String>,
+    /// The first transport's pulses, while somebody plays to them.
+    pub pulses: Option<Pulses>,
 }
 
 impl Transports {
@@ -1059,6 +1067,9 @@ impl Transports {
     /// audio clock begins.
     pub fn begin(&mut self, start: u64, frames: usize) {
         self.start = start + frames as u64;
+        if let Some(pulses) = &mut self.pulses {
+            pulses.begin();
+        }
     }
 
     /// The transport nodes, by id.
@@ -1181,6 +1192,7 @@ impl Transports {
         let events = &events[..count];
         // Each output's slot, by the manifest's order.
         let out = |i: usize| step.outs.get(i).copied();
+        let leads = self.first.as_deref() == Some(node);
         let mut sink = IoSink {
             io,
             beat: out(OUT_BEAT),
@@ -1189,10 +1201,21 @@ impl Transports {
             phase: out(OUT_PHASE),
             node,
             follower,
+            pulses: self.pulses.as_mut().filter(|_| leads),
+            looped: settings.looped,
         };
         let frames = sink.io.frames;
         transport.block(settings, events, frames, &mut sink);
-        let IoSink { io, follower, .. } = sink;
+        let IoSink {
+            io,
+            follower,
+            pulses,
+            ..
+        } = sink;
+        if let Some(pulses) = pulses {
+            let playing = transport.motion() == Motion::Playing;
+            pulses.ended(frames, playing, transport.bpm(), rate);
+        }
         if let Some(follower) = follower {
             follower.ended(node, frames, transport.motion() == Motion::Playing);
         }
@@ -1277,7 +1300,7 @@ fn commands(lists: [&[Event]; 4], out: &mut [(usize, Command); COMMANDS]) -> (us
 }
 
 /// A block's outputs in the engine's buffers, and who follows the playhead.
-struct IoSink<'a, 'b, 'c, 'd> {
+struct IoSink<'a, 'b, 'c, 'd, 'e> {
     io: &'a mut Io<'b>,
     beat: Option<Slot>,
     bar: Option<Slot>,
@@ -1285,9 +1308,11 @@ struct IoSink<'a, 'b, 'c, 'd> {
     phase: Option<Slot>,
     node: &'c str,
     follower: Option<&'d mut dyn Follower>,
+    pulses: Option<&'e mut Pulses>,
+    looped: Option<(f64, f64)>,
 }
 
-impl Sink for IoSink<'_, '_, '_, '_> {
+impl Sink for IoSink<'_, '_, '_, '_, '_> {
     fn trigger(&mut self, out: usize, frame: usize, value: f32) {
         let slot = match out {
             OUT_BEAT => self.beat,
@@ -1316,6 +1341,9 @@ impl Sink for IoSink<'_, '_, '_, '_> {
     fn ran(&mut self, at: usize, map: &Map, from: i64, frames: usize, moved: bool, between: f64) {
         if let Some(follower) = self.follower.as_deref_mut() {
             follower.ran(self.node, at, map, from, frames, moved, between);
+        }
+        if let Some(pulses) = self.pulses.as_deref_mut() {
+            pulses.ran(at, map, from, frames, moved, self.looped);
         }
     }
 }

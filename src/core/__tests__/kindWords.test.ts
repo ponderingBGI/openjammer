@@ -27,7 +27,7 @@ describe('the words people have for things', () => {
         ['sax', 'Saxophone'], ['bassoon', 'Saxophone'], ['flute', 'Flute'], ['xylophone', 'Marimba'], ['celesta', 'Glockenspiel'], ['music box', 'Glockenspiel'], ['vibes', 'Vibraphone'],
         ['drums', 'Drums'], ['kick', 'Drums'], ['808', 'Drum machine'], ['synth bass', 'Synth bass'], ['percussion', 'Drums'], ['lead', 'Lead'], ['pad', 'Pad'], ['strings', 'Strings'],
         ['mic', 'Microphone'], ['microphone', 'Microphone'], ['sound in', 'Microphone'], ['speaker', 'Speaker'], ['echo', 'Delay'], ['eq', 'EQ'], ['octaver', 'Pitch shift'], ['volume', 'Gain'],
-        ['clock', 'Transport'], ['sequencer', 'Steps'], ['arpeggiator', 'Arp'], ['hum', 'Sing'], ['keys', 'Keys'], ['synth', 'Synth'], ['reverb', 'Reverb'],
+        ['clock', 'Transport'], ['sequencer', 'Steps'], ['swing', 'Steps'], ['arpeggiator', 'Arp'], ['hum', 'Sing'], ['keys', 'Keys'], ['synth', 'Synth'], ['reverb', 'Reverb'],
     ])('%s is %s', (words, title) => expect(enter(words)).toBe(title));
 
     it('offers each instrument once, and nothing of an older song', () => {

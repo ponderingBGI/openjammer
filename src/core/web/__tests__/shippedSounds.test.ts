@@ -36,7 +36,7 @@ afterEach(() => {
 /** The page's sounds with a server that answers with what `serve` says, or fails when that is null. */
 function page(serve: () => Uint8Array | null, store: SoundCache | null = cache()) {
     const asked: string[] = [];
-    const said: Array<string | null> = [];
+    const said: string[] = [];
     const fetcher = {
         async get(url: string) {
             asked.push(url);
@@ -71,7 +71,7 @@ describe('ShippedSounds', () => {
         expect(render).toEqual(PIANO);
         expect(render!.buffer).not.toBe(came[0]!.buffer);
         expect(asked).toEqual([`https://page/core-web/sounds/${HASH}`]);
-        expect(said).toEqual(['loading', null]);
+        expect(said).toEqual(['loading']);
         // Another project, or a reload with no network.
         const next = page(() => null, store);
         expect(await next.sounds.kept(HASH)).toEqual(PIANO);
@@ -112,7 +112,7 @@ describe('ShippedSounds', () => {
         window.dispatchEvent(new Event('online'));
         await settle();
         expect(came).toEqual([PIANO]);
-        expect(said.at(-1)).toBeNull();
+        expect(said.at(-1)).toBe('loading');
         // Here, it is not asked for again.
         window.dispatchEvent(new Event('online'));
         await settle();

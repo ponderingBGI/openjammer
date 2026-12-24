@@ -981,6 +981,9 @@ fn a_device_pulled_out_with_its_pedal_down_lifts_it() {
     patch.player.sandbox.notes.listed = vec![];
     patch.put(To::Device(5), Play::Release);
     assert!(!patch.falls_silent(), "the client's pedal holds the voice");
+    // Every key let go lets every pedal go: "panic", for one whose cable fell out.
+    patch.put(To::Node("m".into()), Play::Release);
+    assert!(patch.falls_silent(), "nothing hangs on a pedal");
 }
 
 /// A page at the WebSocket door, with only what a test needs.
