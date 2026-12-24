@@ -46,6 +46,8 @@ const log = logger('midi');
 const TOGETHER_MS = 250;
 /** How long a knob rests before where it stands is written into the patch. */
 const RESTS_MS = 900;
+/** How long after a knob's last word what it gives is still its hand's: less than the engine leaves its dial to it (`HOLDS` in `oj-timeline`'s `host.rs`). */
+const HAND_MS = 400;
 /** How deep groups inside groups are looked into for a `midi.in`. */
 const MOST_DEPTH = 8;
 
@@ -234,11 +236,11 @@ export function attachDevices(binding: CoreGraphBinding): () => void {
     /** Knobs turned and not yet written: by node, by output, what they give. */
     const turned = new Map<string, Map<string, number>>();
     /** Those a hand moved a moment ago, each listened to: a knob takes its dial along from where that is, so only the engine knows what it gives. */
-    const moving = new Map<string, () => void>();
+    const moving = new Map<string, { off: () => void; at: number }>();
     let resting: ReturnType<typeof setTimeout> | null = null;
     const writeTurned = () => {
         resting = null;
-        for (const off of moving.values()) off();
+        for (const { off } of moving.values()) off();
         moving.clear();
         for (const [id, values] of turned) {
             const { holder, local } = splitStoreId(id);
@@ -261,16 +263,23 @@ export function attachDevices(binding: CoreGraphBinding): () => void {
     const follow = (id: string, output: string, start: number | null) => {
         rests();
         const ref = `${id}.${output}`;
-        if (moving.has(ref)) return;
-        moving.set(ref, binding.hub.subscribe(ref, (said) => {
+        const known = moving.get(ref);
+        if (known) {
+            known.at = performance.now();
+            return;
+        }
+        const control = { at: performance.now(), off: () => {} };
+        moving.set(ref, control);
+        control.off = binding.hub.subscribe(ref, (said) => {
             const values = turned.get(id) ?? new Map<string, number>();
             const value = Number(said);
             const before = values.get(output) ?? start;
-            if (!Number.isFinite(value) || value === before) return;
+            // Once the hand rests, a line of the song takes the knob along: that is no hand.
+            if (!Number.isFinite(value) || value === before || performance.now() - control.at > HAND_MS) return;
             turned.set(id, values.set(output, value));
             if (before !== null) tellTurned(binding, id, output, value, before);
             rests();
-        }));
+        });
     };
     followed.set(binding, follow);
     offs.push(() => followed.delete(binding));
@@ -468,7 +477,7 @@ export function attachDevices(binding: CoreGraphBinding): () => void {
         alive = false;
         if (settle !== null) clearTimeout(settle);
         if (resting !== null) clearTimeout(resting);
-        for (const off of moving.values()) off();
+        for (const { off } of moving.values()) off();
         if (offering !== null) clearTimeout(offering);
         for (const off of offs) off();
         setHere([]);

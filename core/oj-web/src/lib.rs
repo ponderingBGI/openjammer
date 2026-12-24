@@ -2446,6 +2446,13 @@ mod tests {
         let turn = |s: &mut Session, to: &str| {
             assert_eq!(s.say(&format!("note m midi b0 4a {to}"), 0), "ok");
         };
+        // It stands somewhere else than the lane: its first word moves nothing,
+        // and then it takes the input on from where the lane has it.
+        turn(&mut s, "00");
+        assert_eq!(bpm(&mut s, 1), 90.0);
+        turn(&mut s, "40");
+        let on = bpm(&mut s, 1);
+        assert!((105.0..105.5).contains(&on), "{on}");
         turn(&mut s, "7f");
         assert_eq!(bpm(&mut s, 1), 120.0);
         let blocks = |seconds: f32| (seconds * 48_000.0) as usize / BLOCK;
@@ -2454,8 +2461,8 @@ mod tests {
         let back = bpm(&mut s, blocks(0.11));
         assert!((100.0..110.0).contains(&back), "{back}");
         assert_eq!(bpm(&mut s, blocks(0.11)), 90.0);
-        // The knob stays where the hand left it: only the input went back.
-        assert_eq!(s.say("watch m.k1", 0), "value m.k1 120\nok");
+        // The knob goes along with its lane, and has the input from there.
+        assert_eq!(s.say("watch m.k1", 0), "value m.k1 90\nok");
         // One that trembles is not turned.
         for to in ["7e", "7f", "7e", "7f"] {
             turn(&mut s, to);
@@ -2468,7 +2475,28 @@ mod tests {
         assert!(s.say("node other keys.in", 0).ends_with("ok"));
         assert_eq!(bpm(&mut s, blocks(0.5)), 60.0);
         assert_eq!(bpm(&mut s, blocks(0.4)), 90.0);
-        // Off, the lane leaves the input to the knob.
+        // Taken again on its way back, it goes on from where it is.
+        turn(&mut s, "20");
+        bpm(&mut s, blocks(0.7));
+        let on_the_way = bpm(&mut s, 1);
+        assert!((91.0..97.0).contains(&on_the_way), "{on_the_way}");
+        turn(&mut s, "21");
+        let on = bpm(&mut s, 1);
+        assert!((0.0..0.5).contains(&(on - on_the_way)), "{on_the_way} {on}");
+        // A dial turned on the screen is a hand too.
+        assert_eq!(s.say("note m put k1 66", 0), "ok");
+        assert_eq!(bpm(&mut s, blocks(0.5)), 66.0);
+        assert_eq!(bpm(&mut s, blocks(0.4)), 90.0);
+        // Two things that one knob turns: the lane of one leaves the other.
+        assert!(s.say("wire m.k1 -> level.value", 0).ends_with("ok"));
+        assert_eq!(bpm(&mut s, 3), 90.0);
+        assert_eq!(s.say("note m put k1 61", 0), "ok");
+        assert_eq!(bpm(&mut s, blocks(1.0)), 90.0);
+        assert_eq!(s.say("watch m.k1", 0), "value m.k1 61\nok");
+        assert!(s.say("unwire level.value", 0).ends_with("ok"));
+        assert_eq!(s.say("note m put k1 60", 0), "ok");
+        assert_eq!(bpm(&mut s, blocks(1.0)), 90.0);
+        // Off, the lane leaves the input where the hand did.
         assert!(s.say("song set lane.state \"Off\"", 0).ends_with("ok"));
         assert_eq!(bpm(&mut s, 2), 60.0);
     }

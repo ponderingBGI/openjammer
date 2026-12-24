@@ -12,7 +12,7 @@
 //! of a release, which may be more than the release itself: what a node
 //! cannot give in one block it gives first in the next.
 
-use oj_core::{Event, Io, Step, EVENTS_PER_BLOCK};
+use oj_core::{Event, Io, Slot, Step, EVENTS_PER_BLOCK};
 use std::collections::{HashMap, VecDeque};
 
 /// The most notes that may wait at once. One more is refused.
@@ -214,6 +214,10 @@ struct Turned {
     /// Where the control itself stands, once it said so: a knob can be
     /// somewhere else than what it turns.
     stands: Option<f32>,
+    /// Where it stood before that.
+    stood: Option<f32>,
+    /// Whether a hand moved it in this block.
+    by_hand: bool,
 }
 
 /// How far a knob may be from what it turns and still take it at once, in
@@ -666,6 +670,8 @@ impl Held {
                 mapped: new,
                 place,
                 stands,
+                stood: was.and_then(|was| was.stood),
+                by_hand: was.is_some_and(|was| was.by_hand),
             });
         }
     }
@@ -680,7 +686,11 @@ impl Held {
             if !mapped.is(moved) || !mapped.hears(c) {
                 continue;
             }
+            // A worn knob that trembles between two places is no hand.
+            let trembles = i < DEGREES && mapped.steps.is_none() && slot.stood == Some(v);
+            slot.by_hand |= !trembles;
             let before = slot.stands.replace(v);
+            slot.stood = before;
             let from = slot.place.or(mapped.start.map(|start| mapped.place(start)));
             let to = match (mapped.steps, from) {
                 (Some(steps), _) => {
@@ -698,11 +708,13 @@ impl Held {
     }
 
     /// Something else than its control put the output `i` of the map at
-    /// `value`: a hand on the screen. Its control takes it on from there.
-    fn put(&mut self, i: u8, value: f32) {
-        if let Some(Some(slot)) = self.map.get_mut(i as usize) {
+    /// `value`: a hand on the screen, or a lane of the song. Its control takes
+    /// it on from there.
+    fn put(&mut self, i: usize, value: f32, by_hand: bool) {
+        if let Some(Some(slot)) = self.map.get_mut(i) {
             slot.mapped.start = Some(value);
             slot.place = None;
+            slot.by_hand |= by_hand;
         }
     }
 
@@ -773,9 +785,31 @@ pub struct Inbox {
     /// a `midi.in` node's `name` is looked for in.
     pub names: Vec<(u16, String)>,
     counts: Counts,
+    /// The controls a hand moved in this block, by the value each gives.
+    turned: Vec<u32>,
+    /// Those something else moved since they last gave theirs, and where to.
+    left: Vec<(u32, f32)>,
 }
 
 impl Inbox {
+    /// Whether a hand moved the control that gives the value `v` of the
+    /// program in this block, once its node ran.
+    pub fn turned(&self, v: u32) -> bool {
+        self.turned.contains(&v)
+    }
+
+    /// What the control that gives the value `v` turns is at `value` now, by
+    /// something else than a hand: it gives that from the next block on, and
+    /// takes it on from there.
+    pub fn leave_at(&mut self, v: u32, value: f32) {
+        match self.left.iter().position(|(left, _)| *left == v) {
+            Some(at) => self.left[at].1 = value,
+            // No more than there are controls.
+            None if self.left.len() < self.left.capacity() => self.left.push((v, value)),
+            None => {}
+        }
+    }
+
     /// Put a note in line for the frame it is due at, which was asked for.
     /// Refused when too many are waiting already.
     pub fn put(&mut self, frame: u64, to: To, play: Play) -> Result<(), String> {
@@ -881,6 +915,10 @@ impl Inbox {
         for node in sources {
             self.held.entry(node.to_string()).or_default();
         }
+        // The values are another program's now.
+        let controls = self.held.len() * MAPPED.len();
+        self.turned = Vec::with_capacity(controls);
+        self.left = Vec::with_capacity(controls);
     }
 
     /// Start the block of `frames` frames from frame `start`: take out what
@@ -891,6 +929,7 @@ impl Inbox {
     /// that are new, and while a `midi.in` has, no device's are taken.
     pub fn begin(&mut self, start: u64, frames: usize) {
         self.start = start;
+        self.turned.clear();
         let end = start + frames as u64;
         // Only the front of the line can be due.
         let due = self.waiting.partition_point(|w| w.frame < end);
@@ -988,6 +1027,12 @@ impl Inbox {
                 held.map_text[..kept].copy_from_slice(&map[..kept]);
                 held.map_len = if kept == map.len() { kept } else { usize::MAX };
             }
+            for (i, slot) in step.outs.iter().skip(5).enumerate() {
+                let at = |(v, _): &(u32, f32)| *slot == Slot::Value(*v);
+                if let Some(at) = self.left.iter().position(at) {
+                    held.put(i, self.left.swap_remove(at).1, false);
+                }
+            }
         }
         let notes = step.outs.first().copied();
         // An unwired row output takes nothing: `emit` refuses it at once.
@@ -1056,6 +1101,12 @@ impl Inbox {
             for (slot, mapped) in outs.iter().skip(5).zip(&held.map) {
                 io.set_value(*slot, mapped.as_ref().map_or(0.0, |m| held.gives(m)));
             }
+            for (slot, mapped) in outs.iter().skip(5).zip(&mut held.map) {
+                let moved = (mapped.as_mut()).is_some_and(|m| std::mem::take(&mut m.by_hand));
+                if let (Slot::Value(v), true) = (*slot, moved) {
+                    self.turned.push(v);
+                }
+            }
         }
     }
 
@@ -1113,6 +1164,7 @@ impl Give<'_> {
                 let again = on_row || waiting.row != 0 && on_plain;
                 held.down(from, c, key);
                 held.velocity[key as usize] = velocity;
+                held.turn(c, Follows::Key(key), velocity);
                 let mut rows = 0;
                 match held.rows.get_mut((waiting.row as usize).wrapping_sub(1)) {
                     Some(keys) => {
@@ -1131,6 +1183,7 @@ impl Give<'_> {
                 if !still {
                     held.up(c, 1 << key);
                     held.velocity[key as usize] = 0.0;
+                    held.turn(c, Follows::Key(key), 0.0);
                 }
                 emit(voice(frame, 0x8, c, key, 0.0), !still, rows);
             }
@@ -1149,7 +1202,7 @@ impl Give<'_> {
                     released[c as usize] = held.keys[c as usize];
                 }
             }
-            Play::Put(i, value) => held.put(i, value),
+            Play::Put(i, value) => held.put(i as usize, value, true),
             // A device that went away lets go of the keys it put down; a
             // client's `off all` of every key.
             Play::Release => {
@@ -1463,7 +1516,7 @@ mod tests {
             match *play {
                 Play::Control(c, n, v) => held.turn(c, Follows::Control(n), v),
                 Play::Bend(c, v) => held.turn(c, Follows::Bend, (v + 1.0) / 2.0),
-                Play::Put(i, v) => held.put(i, v),
+                Play::Put(i, v) => held.put(i as usize, v, true),
                 _ => unreachable!("only controls"),
             }
             all.push(gives(&held));

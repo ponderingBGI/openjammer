@@ -1704,7 +1704,7 @@ impl Runner for Sandbox {
             self.run(step, io);
             return false;
         }
-        self.aims.set(step.node, &self.timeline, io);
+        (self.aims).set(step.node, &self.timeline, &mut self.notes, io);
         let node = &self.node_ids[step.node as usize];
         self.plugins.post(node, step, io)
     }
@@ -1717,7 +1717,7 @@ impl Runner for Sandbox {
     fn run(&mut self, step: &Step, io: &mut Io<'_>) {
         // The inputs the song's lanes move hold the lanes' values for this
         // block, or their own constants where a lane does not play.
-        self.aims.set(step.node, &self.timeline, io);
+        (self.aims).set(step.node, &self.timeline, &mut self.notes, io);
         let plan = self.plan[step.node as usize];
         let k = match plan.target {
             Target::Wasm(k) => k,

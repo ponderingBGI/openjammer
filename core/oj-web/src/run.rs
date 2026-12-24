@@ -499,7 +499,7 @@ impl Stage {
     fn swap(&mut self, mut program: Program, kinds: &Kinds) {
         // The song's lanes can move what a knob of a device turns.
         let spec = |kind: &str| kinds.get(kind);
-        oj_timeline::host::part_hands(&mut program, spec, oj_notes::by_hand);
+        oj_timeline::host::part_hands(&mut program, spec);
         let mut plan = vec![
             Plan {
                 target: Target::Silent,
@@ -954,7 +954,7 @@ impl Stage {
     fn begin(&mut self, plan: &mut [Plan], step: &Step, io: &mut Io<'_>) -> bool {
         // The inputs the song's lanes move hold the lanes' values for this
         // block, or their own constants where a lane does not play.
-        self.aims.set(step.node, &self.timeline, io);
+        (self.aims).set(step.node, &self.timeline, &mut self.notes, io);
         let planned = plan[step.node as usize];
         let k = match planned.target {
             Target::Wasm(k) => k,

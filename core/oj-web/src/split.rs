@@ -273,9 +273,10 @@ impl Stage {
             let clocks: Vec<u32> = self.owed.iter().map(|(clock, _)| *clock).collect();
             for clock in clocks {
                 for at in 0..going.engine.schedule(clock).len() {
-                    let (aims, timeline) = (&mut self.aims, &self.timeline);
-                    let run =
-                        |step: &Step, io: &mut oj_core::Io<'_>| aims.set(step.node, timeline, io);
+                    let (aims, timeline, notes) = (&mut self.aims, &self.timeline, &mut self.notes);
+                    let run = |step: &Step, io: &mut oj_core::Io<'_>| {
+                        aims.set(step.node, timeline, notes, io)
+                    };
                     going.engine.step(clock, at, 0, run);
                 }
             }

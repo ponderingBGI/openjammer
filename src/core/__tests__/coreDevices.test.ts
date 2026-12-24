@@ -71,7 +71,12 @@ describe('a device the engine hears', () => {
         made.say('heard', PORT, [0xb0, 74, 1]);
         made.listening.get('m.k1')!('0.52');
         made.listening.get('m.k1')!('0.55');
+        // The hand rests, and a line of the song takes the knob along.
+        const later = performance.now() + 500;
+        const clock = vi.spyOn(performance, 'now').mockImplementation(() => later);
+        made.listening.get('m.k1')!('0.7');
         expect(turned.mock.calls).toEqual([['m.k1', ['synth.level'], 0.52, 0.5], ['m.k1', ['synth.level'], 0.55, 0.52]]);
+        clock.mockRestore();
         turned.mockRestore();
     });
 
