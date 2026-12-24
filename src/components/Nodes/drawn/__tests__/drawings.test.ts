@@ -62,6 +62,23 @@ describe.each(Object.keys(DRAWINGS))('the drawing of %s', (id) => {
     });
 });
 
+describe('the EQ', () => {
+    const eq = DRAWINGS['audio.eq']!;
+    const curve = (sets: Values) => eq.paths(eq.pose(values('audio.eq', sets))).line.slice(1).split('L').map((point) => Number(point.split(' ')[1]));
+
+    it('is a straight line when nothing is lifted, and goes through a bead alone in the middle', () => {
+        expect(new Set(curve({}))).toEqual(new Set([HEIGHT / 2]));
+        const [, y] = eq.beads[1]!.at(eq.pose(values('audio.eq', { mid: 9 })));
+        expect(Math.min(...curve({ mid: 9 }))).toBeCloseTo(y, 0);
+    });
+
+    it('lifts the left side with low and the right side with high', () => {
+        const line = curve({ low: 12, high: -12 });
+        expect(line[4]).toBeLessThan(HEIGHT / 2 - 20);
+        expect(line.at(-4)).toBeGreaterThan(HEIGHT / 2 + 20);
+    });
+});
+
 describe('the filter', () => {
     const filter = DRAWINGS['audio.filter']!;
     /** How high the curve is at each place, from its line. */

@@ -12,7 +12,7 @@ import {
     migrateLegacyInstrumentNode,
 } from '../nodeTypeMigrations';
 import { INSTRUMENT_DEFINITIONS } from '../../audio/instrumentCatalog';
-import { resolveVoiceFamily } from '../../audio/voiceFamily';
+import { playsOld } from '../../core/recorded';
 import { OLD_NODE_TYPES } from '../oldNodeTypes';
 
 describe('LEGACY_INSTRUMENT_ALIASES', () => {
@@ -37,18 +37,11 @@ describe('LEGACY_INSTRUMENT_ALIASES', () => {
         }
     });
 
-    it('preserves the VOICE FAMILY the old node type used to resolve to', () => {
-        // This is the whole point of the mapping: a migrated node must not change
-        // timbre family. `resolveVoiceFamily` used to be fed the TYPE STRING; it is
-        // now fed the seeded instrumentId + its catalogue name/category.
-        const byId = new Map(INSTRUMENT_DEFINITIONS.map((d) => [d.id, d]));
-        for (const [legacyType, instrumentId] of Object.entries(LEGACY_INSTRUMENT_ALIASES)) {
-            const def = byId.get(instrumentId)!;
-            expect(
-                resolveVoiceFamily(instrumentId, def.name, def.category),
-                `${legacyType} -> ${instrumentId}`,
-            ).toBe(resolveVoiceFamily(legacyType));
-        }
+    it('is played by what the type was named after', () => {
+        const kinds = Object.fromEntries(Object.entries(LEGACY_INSTRUMENT_ALIASES).map(([type, id]) => [type, playsOld(id).kind]));
+        expect(kinds).toEqual({
+            piano: 'instrument.piano', cello: 'instrument.strings', electricCello: 'instrument.strings', violin: 'instrument.violin', saxophone: 'instrument.saxophone',
+        });
     });
 });
 

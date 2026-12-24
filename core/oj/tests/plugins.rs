@@ -1966,10 +1966,14 @@ fn a_plugin_that_is_late_now_and_then_is_heard_without_a_click() {
         std::thread::sleep(Duration::from_millis(100));
     }
     let said = served.tell(&["plugins"]);
-    let heard = listener.during(Duration::from_millis(300));
+    // The furthest may have been said before anyone listened, and is said
+    // again only when it grows. A new node says what it is now.
+    served.tell(&["node", "after", "ctl.print"]);
+    served.tell(&["wire", "words.text", "->", "after.text"]);
+    let heard = listener.until("print after ", Duration::from_secs(10));
     served.stop();
     assert!(!said.contains("late=0"), "it was late: {said}");
-    let most = (heard.iter().filter(|l| l.contains("say")))
+    let most = (heard.iter().filter(|l| l.starts_with("print ")))
         .filter_map(|l| l.split('"').nth(1)?.parse::<f32>().ok())
         .fold(0.0, f32::max);
     // The sine itself goes 0.058 from one sample to the next. A cut goes up
@@ -3113,6 +3117,75 @@ fn copy_all(from: &Path, to: &Path) {
     } else {
         std::fs::copy(from, to).unwrap();
     }
+}
+
+/// Free plugins people use, each as a node with nothing set: an instrument is
+/// heard when it is played, and an effect lets a sound through.
+/// `OJ_FREE_PLUGINS` names a folder with one folder for each project
+/// (`scripts/ci/fetch-plugins.sh` with `tests/fixtures/free-plugins.toml`),
+/// and `OJ_TEST_JUCE_HOST` the host for the VST3s among them. Without the
+/// first it says so and passes: no such plugin ships with the tests.
+#[test]
+fn a_free_plugin_with_nothing_set_is_heard() {
+    let Some(folder) = std::env::var_os("OJ_FREE_PLUGINS") else {
+        eprintln!("OJ_FREE_PLUGINS is not set: no free plugin to play");
+        return;
+    };
+    let host = std::env::var("OJ_TEST_JUCE_HOST").ok();
+    let env: Vec<(&str, &str)> = host.iter().map(|h| ("OJ_PLUGHOST", h.as_str())).collect();
+    let mut wrong = Vec::new();
+    let mut played = 0;
+    for project in std::fs::read_dir(&folder).unwrap() {
+        let project = project.unwrap().path();
+        let s = Scratch::new("free");
+        let (ok, said) = s.oj_with(
+            &["plugins", "scan", "--dir", &project.display().to_string()],
+            &env,
+        );
+        assert!(ok, "{said}");
+        let kinds: Vec<(&str, bool)> = said
+            .lines()
+            .filter(|line| line.starts_with("clap.") || line.starts_with("vst3."))
+            .map(|line| {
+                let kind = line.split_whitespace().next().unwrap();
+                (kind, line.ends_with(", an instrument"))
+            })
+            .collect();
+        if kinds.is_empty() {
+            wrong.push(format!("{}: no plugin in it: {said}", project.display()));
+        }
+        for (kind, instrument) in kinds {
+            let into = match instrument {
+                true => {
+                    "node beat ctl.pulse rate=4\nnode steps note.steps s1=57 s2=60 s3=64 s4=69\n\
+                     wire beat.tick -> steps.step\nwire steps.notes -> it.notes\n"
+                }
+                false => "node saw audio.saw freq=110 level=0.2\nwire saw.audio -> it.audio\n",
+            };
+            let patch = s.write(
+                "free.oj",
+                &format!("node it {kind}\nnode out audio.out\n{into}wire it.audio -> out.audio\n"),
+            );
+            let out = s.path("free.wav");
+            let (ok, said) = s.oj_with(&["render", &patch, "--seconds", "3", "--out", &out], &env);
+            if !ok || said.contains("stopped:") {
+                wrong.push(format!("{kind}: {said}"));
+                continue;
+            }
+            let (samples, _) = read_wav(Path::new(&out));
+            let loudest = samples.iter().fold(0.0f32, |most, s| most.max(s.abs()));
+            // NaN is no loudness either.
+            if !samples.iter().all(|s| s.is_finite()) || loudest < 0.01 {
+                wrong.push(format!(
+                    "{kind} is not heard: its loudest sample is {loudest}"
+                ));
+            }
+            played += 1;
+        }
+    }
+    eprintln!("{played} plugins played");
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    assert!(played > 0, "no plugin in {}", folder.display());
 }
 
 /// A real VST3 instrument as a node, through a plugin host built with JUCE:

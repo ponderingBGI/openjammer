@@ -19,9 +19,10 @@ import { patchAfter } from './joins';
 import type { CoreGraphBinding } from './coreGraph';
 import type { CoreSession } from './CoreSession';
 import { songId } from './coreSongNotes';
-import { PLAYED_BY_HAND } from './liveFaces';
 import { freePads, PADS } from './drumPads';
+import { PLAYED_BY_HAND } from './liveFaces';
 import { isNotes, isSound, kindOf, notesInto, notesReach, only, playedBy, wiresOut } from './passes';
+import { playedByHand } from './playedByHand';
 import type { CoreModel } from './projection';
 import { splitRef, type Kind } from './protocol';
 
@@ -82,7 +83,7 @@ export function handLines(model: CoreModel, player: string, instrument: string, 
     const { on, ends } = notesReach(wiresOut(model.patch), head);
     const left = new Set([head, ...on, ...ends]);
     if (!mine.length || left.has(instrument)) return [];
-    const gone = [...model.patch.wires].flatMap(([to, from]) => (splitRef(from)[0] === player && left.has(splitRef(to)[0]) ? [`unwire ${to}`] : []));
+    const gone = [...model.patch.wires].flatMap(([to, from]) => (splitRef(from)[0] === player && splitRef(from)[1] !== PADS && left.has(splitRef(to)[0]) ? [`unwire ${to}`] : []));
     // The keys go on from the drums; the pads stay on them.
     const drums = PLAYED_BY_HAND.has(kindOf(model, only([...ends]) ?? head)?.id ?? '') && freePads(model, player);
     const stay = drums ? [...model.patch.wires].flatMap(([to, from]) => (from === `${player}.notes` && left.has(splitRef(to)[0]) ? [`wire ${player}.${PADS} -> ${to}`] : [])) : [];
@@ -114,10 +115,10 @@ export function givenToNew(model: CoreModel, lines: readonly string[]): string[]
 }
 
 /** The instrument that was just chosen: by its track alone, or by its card alone, but for one that is played on the card itself. */
-function chosenInstrument(model: CoreModel, chosen: { node?: string; track?: string }): string | undefined {
+export function chosenInstrument(model: CoreModel, chosen: { node?: string; track?: string }): string | undefined {
     const id = chosen.track === undefined ? chosen.node : only(playedBy(wiresOut(model.patch), songId(chosen.track)));
-    const kind = id === undefined ? undefined : kindOf(model, id);
-    return isInstrument(kind) && (chosen.track !== undefined || !PLAYED_BY_HAND.has(kind!.id)) ? id : undefined;
+    if (id === undefined || !isInstrument(kindOf(model, id))) return undefined;
+    return chosen.track !== undefined || !playedByHand(model.patch.nodes.get(id)!) ? id : undefined;
 }
 
 /** The one track all of the clips `ids` lie on. */

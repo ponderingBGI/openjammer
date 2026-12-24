@@ -129,7 +129,7 @@ test('Ctrl+G makes the chosen cards one, and Ctrl+Shift+G its cards again', asyn
     await header(page, 'lp').click({ modifiers: ['Shift'] });
     await page.keyboard.press('Control+g');
     await expect(node(page, 'group')).toBeVisible();
-    await expect(node(page, 'osc')).toHaveCount(0);
+    for (const id of ['osc', 'lp']) await expect(node(page, id)).toHaveCount(0);
     await page.keyboard.press('Control+Shift+g');
     await expect(node(page, 'group')).toHaveCount(0);
     for (const id of WOBBLE) await expect(node(page, id)).toBeVisible();

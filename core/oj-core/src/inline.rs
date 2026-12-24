@@ -24,8 +24,9 @@ pub(crate) fn needed(patch: &Patch, kinds: &Kinds) -> bool {
 ///
 /// `patch` itself must already be known to fit `kinds`. Beside the flat
 /// patch come the nodes that were replaced, at every depth, so that an
-/// input that follows a kind made of a patch can still find its node.
-pub(crate) fn flatten(patch: &Patch, kinds: &Kinds) -> Result<(Patch, Vec<Made>), Vec<Error>> {
+/// input that follows a kind made of a patch can still find its node, and
+/// where the ports of the patch's own nodes went.
+pub(crate) fn flatten(patch: &Patch, kinds: &Kinds) -> Result<Flat, Vec<Error>> {
     let mut errors = Vec::new();
     let flat = replace(
         patch,
@@ -35,12 +36,12 @@ pub(crate) fn flatten(patch: &Patch, kinds: &Kinds) -> Result<(Patch, Vec<Made>)
         &mut errors,
     );
     match errors.is_empty() {
-        true => Ok((flat.patch, flat.made)),
+        true => Ok(flat),
         false => Err(errors),
     }
 }
 
-type Port = (String, String);
+pub(crate) type Port = (String, String);
 
 fn key(port: &PortRef) -> Port {
     (port.node.clone(), port.port.clone())
@@ -57,11 +58,11 @@ pub(crate) struct Made {
 /// A patch with its made-of-a-patch nodes replaced, and where each port of
 /// those nodes went.
 #[derive(Default)]
-struct Flat {
-    patch: Patch,
-    ins: BTreeMap<Port, Vec<PortRef>>,
+pub(crate) struct Flat {
+    pub(crate) patch: Patch,
+    pub(crate) ins: BTreeMap<Port, Vec<PortRef>>,
     outs: BTreeMap<Port, PortRef>,
-    made: Vec<Made>,
+    pub(crate) made: Vec<Made>,
 }
 
 fn replace(

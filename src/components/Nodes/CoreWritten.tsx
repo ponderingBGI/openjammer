@@ -14,6 +14,8 @@
  *   waits, so no toast says them again (`claimBuild`).
  * - **Stopped**, when the engine stopped the node while it played (a time or
  *   memory limit, a trap), for every kind but a plugin, which has its own.
+ * - **Loading**, or **Not loaded**, in a page, while the sound of a shipped
+ *   instrument is on its way, or could not be fetched and is tried again.
  *
  * With a written node selected, E shows its source in place of the face
  * (`CoreWrittenSource`): its ports as chips, its source to edit, the
@@ -28,6 +30,8 @@ import type { Kind } from '../../core/protocol';
 import { allowWrittenFromApp, readKindFromApp, writeKindFromApp, type KindText } from '../../core/desktopEngine';
 import { beginWrite, claimBuild, claimStop, showSource, textsHash, useCoreWritten, wroteKind } from '../../core/coreWritten';
 import { useCoreRuntime } from '../../core/coreRuntime';
+import { parseBlobRef } from '../../core/coreLive';
+import { soundComing, useSoundsComing } from '../../core/web/soundsComing';
 import { HINTS } from '../../hints';
 import { useScrollCapture } from '../../hooks/useScrollCapture';
 import { setLeave, setNodeKeys } from './selectedNodeKeys';
@@ -71,6 +75,16 @@ function useAllowedNow(kind: Kind): boolean | undefined {
     return useSyncExternalStore(subscribe, () => (session?.kinds.get(kind.id) ?? kind).allowed);
 }
 
+/** Whether a node waits for a sound that ships with Openjammer: one its kind plays, or one its own inputs name. */
+function useSoundComing(nodeId: string, kind: string) {
+    const session = useCoreRuntime((state) => state.binding?.session);
+    return useSoundsComing((state) => {
+        const sets = session?.patch.nodes.get(nodeId)?.sets.values() ?? [];
+        const own = [...sets].flatMap((value) => parseBlobRef(value)?.hash ?? []);
+        return soundComing(state, kind, own);
+    });
+}
+
 /** The one pill a core node shows in its header, or nothing. */
 export function CoreNodePill({ nodeId, kind }: { nodeId: string; kind: Kind }) {
     const written = kind.written === true;
@@ -78,6 +92,7 @@ export function CoreNodePill({ nodeId, kind }: { nodeId: string; kind: Kind }) {
     const broken = useCoreWritten((state) => (written ? state.broken.get(kind.id) : undefined));
     const heardWaiting = useCoreWritten((state) => written && state.waiting.has(kind.id));
     const stopped = useCoreWritten((state) => (kind.plugin ? undefined : state.stopped.get(nodeId)));
+    const coming = useSoundComing(nodeId, kind.id);
     const [asking, setAsking] = useState(false);
     const [refused, setRefused] = useState<string | null>(null);
     // The app's ways, or null outside it: then the node says nothing of a grant.
@@ -133,6 +148,10 @@ export function CoreNodePill({ nodeId, kind }: { nodeId: string; kind: Kind }) {
         >
             Allow
         </PillButton>;
+    }
+    if (coming) {
+        const hint = coming === 'loading' ? HINTS.pageSoundLoading : HINTS.pageSoundFailed;
+        return <StatusPill status="idle" hint={hint} className="core-written__pill" tabIndex={0} data-sound={coming}>{hint.hint}</StatusPill>;
     }
     return null;
 }

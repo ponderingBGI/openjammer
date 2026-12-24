@@ -1,0 +1,5 @@
+# An electric tonewheel organ and its rotary speaker, in a room.
+node organ audio.organ
+node space audio.reverb size=0.45 damping=0.55
+
+wire organ.audio -> space.audio

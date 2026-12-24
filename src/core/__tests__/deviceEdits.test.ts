@@ -24,6 +24,12 @@ describe('a device that is plugged in', () => {
         expect(lines.find((line) => line.startsWith('set keys.map'))).toMatch(/k1=74:0\.001\.\.5x~0\.005 .*f1=82~/);
     });
 
+    it('leaves an instrument as loud as it was made with the fader all the way up, unless it was louder', () => {
+        const map = (synth: string) => arrive(model(START.map((line) => (line.startsWith('node synth') ? synth : line)), PLACES))!.lines.find((line) => line.startsWith('set keys.map'));
+        expect(map('node synth instrument.synth')).toContain('f1=82~1');
+        expect(map('node synth instrument.synth level=2')).toContain('f1=82:0..4~2');
+    });
+
     it('is there already when a node hears it, and gives a midi.in that hears anything its name', () => {
         expect(arrive(model(['node m midi.in name="Box"']))).toBeNull();
         expect(arrive(model(['node m midi.in']))).toMatchObject({ node: 'm', lines: ['set m.name "Box MIDI"'] });
@@ -52,7 +58,7 @@ describe('a device that is plugged in', () => {
     it('brings a synth and a speaker to an empty canvas, and nothing where there is something', () => {
         const { node, lines } = arrive(model([]))!;
         const patch = patchAfter(model([]).patch, lines);
-        const [synth, out] = ['audio.poly', 'audio.out'].map((kind) => [...patch.nodes].find(([, one]) => one.kind === kind)?.[0]);
+        const [synth, out] = ['instrument.synth', 'audio.out'].map((kind) => [...patch.nodes].find(([, one]) => one.kind === kind)?.[0]);
         expect([...patch.wires]).toEqual(expect.arrayContaining([[`${synth}.notes`, `${node}.notes`], [`${out}.audio`, `${synth}.audio`], [`${synth}.level`, `${node}.f1`], [`${synth}.bend`, `${node}.bend`]]));
         // Left to right, none on another.
         const x = [node, synth, out].map((id) => Number(new RegExp(`^layout node ${id} place x=(-?\\d+)`).exec(lines.find((line) => line.startsWith(`layout node ${id} `))!)![1]));
@@ -77,6 +83,8 @@ describe('a device that is plugged in', () => {
         // With no keyboard there either, its keys go to the synth, not to the drums that come first.
         const loose = arrive(model([...kit, 'node synth audio.poly', 'node out audio.out', 'wire synth.audio -> out.audio']), [], pads)!;
         expect(loose.lines).toEqual(expect.arrayContaining([`wire ${loose.node}.notes -> synth.notes`, `wire ${loose.node}.pads -> kit.notes`]));
+        // One of two kits is played by steps: the other is for the pads.
+        expect(arrive(model([...START, ...kit, 'node two audio.drums', 'node steps note.steps', 'wire steps.notes -> two.notes'], PLACES), [], pads)!.lines).toContain('wire keys.pads -> kit.notes');
         // Drums that something plays stay with it, and a device with no pads leaves them alone.
         expect(arrive(model([...START, ...kit, 'node steps note.steps', 'wire steps.notes -> kit.notes'], PLACES), [], pads)!.lines.join()).not.toContain('.pads');
         expect(arrive(model([...START, ...kit], PLACES))!.lines.join()).not.toContain('.pads');

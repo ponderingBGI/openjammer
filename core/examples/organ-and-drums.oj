@@ -1,0 +1,19 @@
+# A tonewheel organ over a drum machine, both worked out as they play.
+# Render it:  oj render examples/organ-and-drums.oj --seconds 8 --out organ.wav
+
+node beat   ctl.pulse   rate=8
+node drums  note.steps  s1=36 s2=42 s3=42 s4=42 s5=38 s6=42 s7=46 s8=42 length=8 velocity=0.8
+node kit    instrument.drum-machine kit=1
+node pace   ctl.pulse   rate=4
+node line   note.steps  s1=60 s2=63 s3=67 s4=70 s5=72 s6=70 s7=67 s8=63 length=8 velocity=0.8
+node organ  instrument.organ rotor=1 percussion=2 drive=0.5
+node mix    audio.mix
+node out    audio.out
+
+wire beat.tick    -> drums.step
+wire drums.notes  -> kit.notes
+wire pace.tick    -> line.step
+wire line.notes   -> organ.notes
+wire kit.audio    -> mix.a
+wire organ.audio  -> mix.b
+wire mix.audio    -> out.audio

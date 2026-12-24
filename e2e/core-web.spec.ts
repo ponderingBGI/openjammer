@@ -552,6 +552,8 @@ test('the pads of a controller play the drums, and its keys the instrument', asy
     const wires = () => page.evaluate(() => [...(window as unknown as { __ojCore: { session: { patch: { wires: Map<string, string> } } } }).__ojCore.session.patch.wires].map(([to, from]) => `${from} -> ${to}`));
     await expect.poll(wires).toEqual(expect.arrayContaining(['keys.pads -> drums.notes', 'keys.notes -> synth.notes']));
 
+    // The kit is a recording, and says while it is on its way.
+    await expect(node(page, 'drums').locator('[data-sound]')).toHaveCount(0, { timeout: 30_000 });
     // Each is written into a lane of its own.
     await send([0x99, 36, 110], [0x89, 36, 0]);
     await expect.poll(() => loudness(page)).toBeGreaterThan(0.005);

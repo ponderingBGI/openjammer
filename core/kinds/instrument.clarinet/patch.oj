@@ -1,0 +1,5 @@
+# One clarinet, in a room.
+node player audio.multisample sound=blob:942361af4ee8a1ad71a1509fb37ed88b9b267b9e15f4364a0480807cd6c5c808:clarinet
+node space  audio.reverb size=0.7 damping=0.55
+
+wire player.audio -> space.audio

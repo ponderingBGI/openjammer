@@ -18,17 +18,18 @@ import { outputStageRefs, TRACK_GAIN_MAX_DB, TRACK_GAIN_MIN_DB } from '../../son
 import type { Arrangement, ArrangementClip, ArrangementNote, ArrangementTrack, AutomationLane } from '../../song/types';
 import { noteLabel } from '../../components/controls/noteNames';
 import { songId } from '../../core/coreSongNotes';
+import { DRUM_KITS } from '../../core/recorded';
 import type { ChosenInSong } from '../../song/chosen';
 import { NAME_LINE, withoutRemark } from './patchText';
 import { BARS_LINE, CHOSEN_LINE, heldOf, planChosen, type ChosenOp, type Held } from './chosen';
 
-/** The keys of the drums, as `audio.drums` plays them (`core/kinds/audio.drums`). */
+/** The keys of the drums, as General MIDI and `instrument.drums` have them. */
 const DRUMS: Record<string, number> = {
-    kick: 36, rim: 37, snare: 38, clap: 39, lowtom: 41, hat: 42, midtom: 45, openhat: 46, hightom: 48, crash: 49, ride: 51, shaker: 54, bell: 56,
+    kick: 36, rim: 37, snare: 38, clap: 39, lowtom: 41, hat: 42, midtom: 45, openhat: 46, hightom: 48, crash: 49, ride: 51, shaker: 70, bell: 53, tambourine: 54, cowbell: 56,
 };
 const DRUM_NAMES = new Map(Object.entries(DRUMS).map(([name, key]) => [key, name]));
 /** The kinds whose keys are drums, not pitches. */
-const DRUM_KINDS = new Set(['audio.drums']);
+const DRUM_KINDS = new Set(['audio.drums', ...DRUM_KITS]);
 
 /** How hard a note is played when nothing says so. */
 const PLAIN = 96;

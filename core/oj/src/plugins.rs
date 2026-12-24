@@ -940,7 +940,7 @@ fn candidates(
 
 /// How plugins are read. A part of every stamp: count it up when a probe
 /// finds more or other things in the same file, and all are read once more.
-const PROBE: u64 = 1;
+const PROBE: u64 = 2;
 
 /// What a file is now, to see without loading it that it has not changed.
 /// A bundle (a VST3, an AU, a CLAP on macOS) is a folder whose own time
@@ -1651,6 +1651,13 @@ impl Process {
                 return Err(e);
             }
         };
+        // The app, when it started this engine: the window its plugins'
+        // windows stay over is found by it.
+        #[cfg(unix)]
+        run.env(
+            "OJ_APP_PID",
+            std::os::unix::process::parent_id().to_string(),
+        );
         let spawned = run
             .arg("serve")
             .stdin(Stdio::piped())
@@ -1712,7 +1719,7 @@ impl Process {
                         bytes.pop();
                         Answer::Bytes(bytes)
                     }
-                    Some("param" | "gesture" | "editor" | "value" | "changed") => {
+                    Some("param" | "gesture" | "editor" | "value" | "changed" | "place") => {
                         if tell.send(fields).is_err() {
                             return;
                         }
@@ -2492,9 +2499,12 @@ impl Hosts {
         let (file, instance) = self.running(node)?;
         let said = match open {
             true => {
-                let title = format!("{node} - {}", self.nodes[node].plugin.title());
+                let n = &self.nodes[node];
+                let title = format!("{node} - {}", n.plugin.title());
+                let at = crate::windows::place(&crate::windows::file(), &n.kind, node)
+                    .unwrap_or_default();
                 format!(
-                    "editor-open\t{instance}\t{}\n",
+                    "editor-open\t{instance}\t{}\t{at}\n",
                     title.replace(['\t', '\n'], " ")
                 )
             }
@@ -2621,6 +2631,19 @@ impl Hosts {
                     ["editor", _, "closed"] => {
                         n.editor = false;
                         Edited::Closed
+                    }
+                    // Written beside the engine's thread, which waits for no
+                    // disk while it plays.
+                    ["place", _, at] => {
+                        let (kind, node, at) = (n.kind.clone(), node.clone(), at.to_string());
+                        std::thread::spawn(move || {
+                            if let Err(e) =
+                                crate::windows::keep(&crate::windows::file(), &kind, &node, &at)
+                            {
+                                eprintln!("the place of a plugin's window was not kept: {e}");
+                            }
+                        });
+                        continue;
                     }
                     ["changed", _] => match n.given.map(|given| given.elapsed()) {
                         // It is still taking it, or has just taken it.

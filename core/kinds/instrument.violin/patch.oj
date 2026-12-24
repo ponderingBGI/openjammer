@@ -1,0 +1,5 @@
+# One violin, bowed with vibrato, in a room.
+node player audio.multisample sound=blob:cedf8bd19b0a89ce88bd78fb2e284337e3bd9b3f27f185c137410517dc7e4c9d:violin
+node space  audio.reverb size=0.7 damping=0.55
+
+wire player.audio -> space.audio

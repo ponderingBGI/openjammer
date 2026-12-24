@@ -400,6 +400,93 @@
     "shipped": true
   },
   {
+    "id": "audio.drummachine",
+    "dir": "core/kinds/audio.drummachine",
+    "in": [
+      {
+        "name": "notes",
+        "flow": "event",
+        "type": "note"
+      },
+      {
+        "name": "kit",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": 0,
+        "max": 1,
+        "choices": [
+          "deep",
+          "punchy"
+        ]
+      },
+      {
+        "name": "tune",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": -24,
+        "max": 24,
+        "unit": "semitones"
+      },
+      {
+        "name": "decay",
+        "flow": "value",
+        "type": "number",
+        "default": 1,
+        "min": 0.25,
+        "max": 4,
+        "unit": "x"
+      },
+      {
+        "name": "snap",
+        "flow": "value",
+        "type": "number",
+        "default": 0.5,
+        "min": 0,
+        "max": 1
+      },
+      {
+        "name": "touch",
+        "flow": "value",
+        "type": "number",
+        "default": 1,
+        "min": 0,
+        "max": 2
+      },
+      {
+        "name": "drive",
+        "flow": "value",
+        "type": "number",
+        "default": 0.2,
+        "min": 0,
+        "max": 1
+      },
+      {
+        "name": "level",
+        "flow": "value",
+        "type": "number",
+        "default": 1,
+        "min": 0,
+        "max": 4,
+        "unit": "x"
+      }
+    ],
+    "out": [
+      {
+        "name": "audio",
+        "flow": "stream",
+        "type": "audio",
+        "formats": [
+          "2"
+        ],
+        "fail": "zero"
+      }
+    ],
+    "shipped": true,
+    "addon": "instruments"
+  },
+  {
     "id": "audio.drums",
     "dir": "core/kinds/audio.drums",
     "in": [
@@ -562,6 +649,99 @@
       }
     ],
     "shipped": true
+  },
+  {
+    "id": "audio.eq",
+    "dir": "core/kinds/audio.eq",
+    "in": [
+      {
+        "name": "audio",
+        "flow": "stream",
+        "type": "audio",
+        "formats": [
+          "1",
+          "2"
+        ]
+      },
+      {
+        "name": "low",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": -18,
+        "max": 18,
+        "unit": "dB"
+      },
+      {
+        "name": "low_freq",
+        "flow": "value",
+        "type": "number",
+        "default": 120,
+        "min": 20,
+        "max": 1000,
+        "unit": "Hz"
+      },
+      {
+        "name": "mid",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": -18,
+        "max": 18,
+        "unit": "dB"
+      },
+      {
+        "name": "mid_freq",
+        "flow": "value",
+        "type": "number",
+        "default": 1000,
+        "min": 50,
+        "max": 15000,
+        "unit": "Hz"
+      },
+      {
+        "name": "mid_q",
+        "flow": "value",
+        "type": "number",
+        "default": 0.8,
+        "min": 0.2,
+        "max": 12,
+        "unit": "Q"
+      },
+      {
+        "name": "high",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": -18,
+        "max": 18,
+        "unit": "dB"
+      },
+      {
+        "name": "high_freq",
+        "flow": "value",
+        "type": "number",
+        "default": 6000,
+        "min": 1000,
+        "max": 16000,
+        "unit": "Hz"
+      }
+    ],
+    "out": [
+      {
+        "name": "audio",
+        "flow": "stream",
+        "type": "audio",
+        "formats": [
+          "1",
+          "2"
+        ],
+        "as": "audio",
+        "fail": "bypass"
+      }
+    ],
+    "shipped": true,
+    "addon": "effects"
   },
   {
     "id": "audio.filter",
@@ -1258,6 +1438,341 @@
     "shipped": true
   },
   {
+    "id": "audio.multisample",
+    "dir": "core/kinds/audio.multisample",
+    "in": [
+      {
+        "name": "notes",
+        "flow": "event",
+        "type": "note"
+      },
+      {
+        "name": "sound",
+        "flow": "value",
+        "type": "bytes",
+        "default": null
+      },
+      {
+        "name": "pedal",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": 0,
+        "max": 1
+      },
+      {
+        "name": "bend",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": -1,
+        "max": 1
+      },
+      {
+        "name": "range",
+        "flow": "value",
+        "type": "number",
+        "default": 2,
+        "min": 0,
+        "max": 24,
+        "unit": "semitones"
+      },
+      {
+        "name": "transpose",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": -48,
+        "max": 48,
+        "unit": "semitones"
+      },
+      {
+        "name": "touch",
+        "flow": "value",
+        "type": "number",
+        "default": 1,
+        "min": 0,
+        "max": 2
+      },
+      {
+        "name": "tone",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": -1,
+        "max": 1
+      },
+      {
+        "name": "attack",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": 0,
+        "max": 10,
+        "unit": "s"
+      },
+      {
+        "name": "release",
+        "flow": "value",
+        "type": "number",
+        "default": 1,
+        "min": 0.05,
+        "max": 20,
+        "unit": "x"
+      },
+      {
+        "name": "level",
+        "flow": "value",
+        "type": "number",
+        "default": 1,
+        "min": 0,
+        "max": 4,
+        "unit": "x"
+      }
+    ],
+    "out": [
+      {
+        "name": "audio",
+        "flow": "stream",
+        "type": "audio",
+        "formats": [
+          "2",
+          "1"
+        ],
+        "fail": "zero"
+      }
+    ],
+    "memory": 256,
+    "shipped": true,
+    "addon": "instruments"
+  },
+  {
+    "id": "audio.noise",
+    "dir": "core/kinds/audio.noise",
+    "in": [
+      {
+        "name": "colour",
+        "flow": "value",
+        "type": "number",
+        "default": 1,
+        "min": 0,
+        "max": 2,
+        "choices": [
+          "white",
+          "pink",
+          "brown"
+        ]
+      },
+      {
+        "name": "level",
+        "flow": "value",
+        "type": "number",
+        "default": 0.2,
+        "min": 0,
+        "max": 1
+      }
+    ],
+    "out": [
+      {
+        "name": "audio",
+        "flow": "stream",
+        "type": "audio",
+        "formats": [
+          "2"
+        ],
+        "fail": "zero"
+      }
+    ],
+    "shipped": true,
+    "addon": "synths"
+  },
+  {
+    "id": "audio.organ",
+    "dir": "core/kinds/audio.organ",
+    "in": [
+      {
+        "name": "notes",
+        "flow": "event",
+        "type": "note"
+      },
+      {
+        "name": "pedal",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": 0,
+        "max": 1
+      },
+      {
+        "name": "bend",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": -1,
+        "max": 1
+      },
+      {
+        "name": "transpose",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": -48,
+        "max": 48,
+        "unit": "semitones"
+      },
+      {
+        "name": "tone",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": -1,
+        "max": 1
+      },
+      {
+        "name": "d16",
+        "flow": "value",
+        "type": "number",
+        "default": 8,
+        "min": 0,
+        "max": 8
+      },
+      {
+        "name": "d513",
+        "flow": "value",
+        "type": "number",
+        "default": 8,
+        "min": 0,
+        "max": 8
+      },
+      {
+        "name": "d8",
+        "flow": "value",
+        "type": "number",
+        "default": 8,
+        "min": 0,
+        "max": 8
+      },
+      {
+        "name": "d4",
+        "flow": "value",
+        "type": "number",
+        "default": 3,
+        "min": 0,
+        "max": 8
+      },
+      {
+        "name": "d223",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": 0,
+        "max": 8
+      },
+      {
+        "name": "d2",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": 0,
+        "max": 8
+      },
+      {
+        "name": "d135",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": 0,
+        "max": 8
+      },
+      {
+        "name": "d113",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": 0,
+        "max": 8
+      },
+      {
+        "name": "d1",
+        "flow": "value",
+        "type": "number",
+        "default": 2,
+        "min": 0,
+        "max": 8
+      },
+      {
+        "name": "click",
+        "flow": "value",
+        "type": "number",
+        "default": 0.5,
+        "min": 0,
+        "max": 1
+      },
+      {
+        "name": "percussion",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": 0,
+        "max": 2
+      },
+      {
+        "name": "vibrato",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": 0,
+        "max": 1
+      },
+      {
+        "name": "drive",
+        "flow": "value",
+        "type": "number",
+        "default": 0.3,
+        "min": 0,
+        "max": 1
+      },
+      {
+        "name": "rotor",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": 0,
+        "max": 1
+      },
+      {
+        "name": "rotary",
+        "flow": "value",
+        "type": "number",
+        "default": 1,
+        "min": 0,
+        "max": 1
+      },
+      {
+        "name": "level",
+        "flow": "value",
+        "type": "number",
+        "default": 1,
+        "min": 0,
+        "max": 4,
+        "unit": "x"
+      }
+    ],
+    "out": [
+      {
+        "name": "audio",
+        "flow": "stream",
+        "type": "audio",
+        "formats": [
+          "2"
+        ],
+        "fail": "zero"
+      }
+    ],
+    "shipped": true,
+    "addon": "instruments"
+  },
+  {
     "id": "audio.out",
     "dir": null,
     "in": [
@@ -1418,6 +1933,63 @@
       }
     ],
     "shipped": true
+  },
+  {
+    "id": "audio.pitch",
+    "dir": "core/kinds/audio.pitch",
+    "in": [
+      {
+        "name": "audio",
+        "flow": "stream",
+        "type": "audio",
+        "formats": [
+          "1",
+          "2"
+        ]
+      },
+      {
+        "name": "shift",
+        "flow": "value",
+        "type": "number",
+        "default": 12,
+        "min": -24,
+        "max": 24,
+        "unit": "semitones",
+        "step": 1
+      },
+      {
+        "name": "fine",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": -100,
+        "max": 100,
+        "unit": "cents"
+      },
+      {
+        "name": "mix",
+        "flow": "value",
+        "type": "number",
+        "default": 1,
+        "min": 0,
+        "max": 1
+      }
+    ],
+    "out": [
+      {
+        "name": "audio",
+        "flow": "stream",
+        "type": "audio",
+        "formats": [
+          "1",
+          "2"
+        ],
+        "as": "audio",
+        "fail": "bypass"
+      }
+    ],
+    "shipped": true,
+    "addon": "effects"
   },
   {
     "id": "audio.pluck",
@@ -2318,6 +2890,332 @@
     ],
     "patch": true,
     "shipped": true
+  },
+  {
+    "id": "audio.synth",
+    "dir": "core/kinds/audio.synth",
+    "in": [
+      {
+        "name": "notes",
+        "flow": "event",
+        "type": "note"
+      },
+      {
+        "name": "pedal",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": 0,
+        "max": 1
+      },
+      {
+        "name": "bend",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": -1,
+        "max": 1
+      },
+      {
+        "name": "range",
+        "flow": "value",
+        "type": "number",
+        "default": 2,
+        "min": 0,
+        "max": 24,
+        "unit": "semitones"
+      },
+      {
+        "name": "transpose",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": -48,
+        "max": 48,
+        "unit": "semitones"
+      },
+      {
+        "name": "touch",
+        "flow": "value",
+        "type": "number",
+        "default": 1,
+        "min": 0,
+        "max": 2
+      },
+      {
+        "name": "wave",
+        "flow": "value",
+        "type": "number",
+        "default": 2,
+        "min": 0,
+        "max": 3
+      },
+      {
+        "name": "width",
+        "flow": "value",
+        "type": "number",
+        "default": 0.5,
+        "min": 0.05,
+        "max": 0.95
+      },
+      {
+        "name": "unison",
+        "flow": "value",
+        "type": "number",
+        "default": 1,
+        "min": 1,
+        "max": 7,
+        "step": 1
+      },
+      {
+        "name": "detune",
+        "flow": "value",
+        "type": "number",
+        "default": 12,
+        "min": 0,
+        "max": 100,
+        "unit": "cents"
+      },
+      {
+        "name": "spread",
+        "flow": "value",
+        "type": "number",
+        "default": 0.5,
+        "min": 0,
+        "max": 1
+      },
+      {
+        "name": "first",
+        "flow": "value",
+        "type": "number",
+        "default": 1,
+        "min": 0,
+        "max": 1
+      },
+      {
+        "name": "second",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": 0,
+        "max": 1
+      },
+      {
+        "name": "interval",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": -24,
+        "max": 24,
+        "unit": "semitones"
+      },
+      {
+        "name": "sub",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": 0,
+        "max": 1
+      },
+      {
+        "name": "noise",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": 0,
+        "max": 1
+      },
+      {
+        "name": "cutoff",
+        "flow": "value",
+        "type": "number",
+        "default": 2000,
+        "min": 20,
+        "max": 20000,
+        "unit": "Hz"
+      },
+      {
+        "name": "resonance",
+        "flow": "value",
+        "type": "number",
+        "default": 0.1,
+        "min": 0,
+        "max": 1
+      },
+      {
+        "name": "tone",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": -1,
+        "max": 1
+      },
+      {
+        "name": "follow",
+        "flow": "value",
+        "type": "number",
+        "default": 0.4,
+        "min": 0,
+        "max": 1
+      },
+      {
+        "name": "drive",
+        "flow": "value",
+        "type": "number",
+        "default": 0.3,
+        "min": 0,
+        "max": 1
+      },
+      {
+        "name": "sweep",
+        "flow": "value",
+        "type": "number",
+        "default": 1.5,
+        "min": -8,
+        "max": 8,
+        "unit": "octaves"
+      },
+      {
+        "name": "filter_attack",
+        "flow": "value",
+        "type": "number",
+        "default": 0.002,
+        "min": 0.001,
+        "max": 10,
+        "unit": "s"
+      },
+      {
+        "name": "filter_decay",
+        "flow": "value",
+        "type": "number",
+        "default": 0.6,
+        "min": 0.001,
+        "max": 20,
+        "unit": "s"
+      },
+      {
+        "name": "filter_sustain",
+        "flow": "value",
+        "type": "number",
+        "default": 0.3,
+        "min": 0,
+        "max": 1
+      },
+      {
+        "name": "attack",
+        "flow": "value",
+        "type": "number",
+        "default": 0.003,
+        "min": 0.001,
+        "max": 10,
+        "unit": "s"
+      },
+      {
+        "name": "decay",
+        "flow": "value",
+        "type": "number",
+        "default": 1,
+        "min": 0.001,
+        "max": 20,
+        "unit": "s"
+      },
+      {
+        "name": "sustain",
+        "flow": "value",
+        "type": "number",
+        "default": 0.7,
+        "min": 0,
+        "max": 1
+      },
+      {
+        "name": "release",
+        "flow": "value",
+        "type": "number",
+        "default": 0.3,
+        "min": 0.005,
+        "max": 20,
+        "unit": "s"
+      },
+      {
+        "name": "vibrato",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": 0,
+        "max": 100,
+        "unit": "cents"
+      },
+      {
+        "name": "wobble",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": 0,
+        "max": 4,
+        "unit": "octaves"
+      },
+      {
+        "name": "rate",
+        "flow": "value",
+        "type": "number",
+        "default": 5,
+        "min": 0.01,
+        "max": 20,
+        "unit": "Hz"
+      },
+      {
+        "name": "onset",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": 0,
+        "max": 5,
+        "unit": "s"
+      },
+      {
+        "name": "glide",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": 0,
+        "max": 5,
+        "unit": "s"
+      },
+      {
+        "name": "mono",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": 0,
+        "max": 1,
+        "choices": [
+          "off",
+          "on"
+        ]
+      },
+      {
+        "name": "level",
+        "flow": "value",
+        "type": "number",
+        "default": 0.3,
+        "min": 0,
+        "max": 4,
+        "unit": "x"
+      }
+    ],
+    "out": [
+      {
+        "name": "audio",
+        "flow": "stream",
+        "type": "audio",
+        "formats": [
+          "2"
+        ],
+        "fail": "zero"
+      }
+    ],
+    "shipped": true,
+    "addon": "instruments"
   },
   {
     "id": "audio.tremolo",
@@ -3361,6 +4259,4965 @@
     ],
     "shipped": true,
     "addon": "core"
+  },
+  {
+    "id": "instrument.acoustic-guitar",
+    "dir": "core/kinds/instrument.acoustic-guitar",
+    "in": [
+      {
+        "name": "notes",
+        "flow": "event",
+        "type": "note",
+        "inside": [
+          "player.notes"
+        ]
+      },
+      {
+        "name": "pedal",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": 0,
+        "max": 1,
+        "inside": [
+          "player.pedal"
+        ]
+      },
+      {
+        "name": "bend",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": -1,
+        "max": 1,
+        "inside": [
+          "player.bend"
+        ]
+      },
+      {
+        "name": "transpose",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": -48,
+        "max": 48,
+        "unit": "semitones",
+        "inside": [
+          "player.transpose"
+        ]
+      },
+      {
+        "name": "touch",
+        "flow": "value",
+        "type": "number",
+        "default": 1,
+        "min": 0,
+        "max": 2,
+        "inside": [
+          "player.touch"
+        ]
+      },
+      {
+        "name": "tone",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": -1,
+        "max": 1,
+        "inside": [
+          "player.tone"
+        ]
+      },
+      {
+        "name": "attack",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": 0,
+        "max": 10,
+        "unit": "s",
+        "inside": [
+          "player.attack"
+        ]
+      },
+      {
+        "name": "release",
+        "flow": "value",
+        "type": "number",
+        "default": 1,
+        "min": 0.05,
+        "max": 20,
+        "unit": "x",
+        "inside": [
+          "player.release"
+        ]
+      },
+      {
+        "name": "room",
+        "flow": "value",
+        "type": "number",
+        "default": 0.08,
+        "min": 0,
+        "max": 1,
+        "inside": [
+          "space.mix"
+        ]
+      },
+      {
+        "name": "level",
+        "flow": "value",
+        "type": "number",
+        "default": 1,
+        "min": 0,
+        "max": 4,
+        "unit": "x",
+        "inside": [
+          "player.level"
+        ]
+      }
+    ],
+    "out": [
+      {
+        "name": "audio",
+        "flow": "stream",
+        "type": "audio",
+        "formats": [
+          "1"
+        ],
+        "inside": [
+          "space.audio"
+        ],
+        "fail": "zero"
+      }
+    ],
+    "patch": true,
+    "shipped": true,
+    "addon": "instruments"
+  },
+  {
+    "id": "instrument.bass",
+    "dir": "core/kinds/instrument.bass",
+    "in": [
+      {
+        "name": "notes",
+        "flow": "event",
+        "type": "note",
+        "inside": [
+          "player.notes"
+        ]
+      },
+      {
+        "name": "pedal",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": 0,
+        "max": 1,
+        "inside": [
+          "player.pedal"
+        ]
+      },
+      {
+        "name": "bend",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": -1,
+        "max": 1,
+        "inside": [
+          "player.bend"
+        ]
+      },
+      {
+        "name": "transpose",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": -48,
+        "max": 48,
+        "unit": "semitones",
+        "inside": [
+          "player.transpose"
+        ]
+      },
+      {
+        "name": "touch",
+        "flow": "value",
+        "type": "number",
+        "default": 1,
+        "min": 0,
+        "max": 2,
+        "inside": [
+          "player.touch"
+        ]
+      },
+      {
+        "name": "tone",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": -1,
+        "max": 1,
+        "inside": [
+          "player.tone"
+        ]
+      },
+      {
+        "name": "attack",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": 0,
+        "max": 10,
+        "unit": "s",
+        "inside": [
+          "player.attack"
+        ]
+      },
+      {
+        "name": "release",
+        "flow": "value",
+        "type": "number",
+        "default": 1,
+        "min": 0.05,
+        "max": 20,
+        "unit": "x",
+        "inside": [
+          "player.release"
+        ]
+      },
+      {
+        "name": "room",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": 0,
+        "max": 1,
+        "inside": [
+          "space.mix"
+        ]
+      },
+      {
+        "name": "level",
+        "flow": "value",
+        "type": "number",
+        "default": 1,
+        "min": 0,
+        "max": 4,
+        "unit": "x",
+        "inside": [
+          "player.level"
+        ]
+      }
+    ],
+    "out": [
+      {
+        "name": "audio",
+        "flow": "stream",
+        "type": "audio",
+        "formats": [
+          "1"
+        ],
+        "inside": [
+          "space.audio"
+        ],
+        "fail": "zero"
+      }
+    ],
+    "patch": true,
+    "shipped": true,
+    "addon": "instruments"
+  },
+  {
+    "id": "instrument.brass",
+    "dir": "core/kinds/instrument.brass",
+    "in": [
+      {
+        "name": "notes",
+        "flow": "event",
+        "type": "note",
+        "inside": [
+          "player.notes"
+        ]
+      },
+      {
+        "name": "pedal",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": 0,
+        "max": 1,
+        "inside": [
+          "player.pedal"
+        ]
+      },
+      {
+        "name": "bend",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": -1,
+        "max": 1,
+        "inside": [
+          "player.bend"
+        ]
+      },
+      {
+        "name": "transpose",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": -48,
+        "max": 48,
+        "unit": "semitones",
+        "inside": [
+          "player.transpose"
+        ]
+      },
+      {
+        "name": "touch",
+        "flow": "value",
+        "type": "number",
+        "default": 1,
+        "min": 0,
+        "max": 2,
+        "inside": [
+          "player.touch"
+        ]
+      },
+      {
+        "name": "tone",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": -1,
+        "max": 1,
+        "inside": [
+          "player.tone"
+        ]
+      },
+      {
+        "name": "attack",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": 0,
+        "max": 10,
+        "unit": "s",
+        "inside": [
+          "player.attack"
+        ]
+      },
+      {
+        "name": "release",
+        "flow": "value",
+        "type": "number",
+        "default": 1,
+        "min": 0.05,
+        "max": 20,
+        "unit": "x",
+        "inside": [
+          "player.release"
+        ]
+      },
+      {
+        "name": "room",
+        "flow": "value",
+        "type": "number",
+        "default": 0.18,
+        "min": 0,
+        "max": 1,
+        "inside": [
+          "space.mix"
+        ]
+      },
+      {
+        "name": "level",
+        "flow": "value",
+        "type": "number",
+        "default": 1,
+        "min": 0,
+        "max": 4,
+        "unit": "x",
+        "inside": [
+          "player.level"
+        ]
+      }
+    ],
+    "out": [
+      {
+        "name": "audio",
+        "flow": "stream",
+        "type": "audio",
+        "formats": [
+          "1"
+        ],
+        "inside": [
+          "space.audio"
+        ],
+        "fail": "zero"
+      }
+    ],
+    "patch": true,
+    "shipped": true,
+    "addon": "instruments"
+  },
+  {
+    "id": "instrument.clarinet",
+    "dir": "core/kinds/instrument.clarinet",
+    "in": [
+      {
+        "name": "notes",
+        "flow": "event",
+        "type": "note",
+        "inside": [
+          "player.notes"
+        ]
+      },
+      {
+        "name": "pedal",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": 0,
+        "max": 1,
+        "inside": [
+          "player.pedal"
+        ]
+      },
+      {
+        "name": "bend",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": -1,
+        "max": 1,
+        "inside": [
+          "player.bend"
+        ]
+      },
+      {
+        "name": "transpose",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": -48,
+        "max": 48,
+        "unit": "semitones",
+        "inside": [
+          "player.transpose"
+        ]
+      },
+      {
+        "name": "touch",
+        "flow": "value",
+        "type": "number",
+        "default": 1,
+        "min": 0,
+        "max": 2,
+        "inside": [
+          "player.touch"
+        ]
+      },
+      {
+        "name": "tone",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": -1,
+        "max": 1,
+        "inside": [
+          "player.tone"
+        ]
+      },
+      {
+        "name": "attack",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": 0,
+        "max": 10,
+        "unit": "s",
+        "inside": [
+          "player.attack"
+        ]
+      },
+      {
+        "name": "release",
+        "flow": "value",
+        "type": "number",
+        "default": 1,
+        "min": 0.05,
+        "max": 20,
+        "unit": "x",
+        "inside": [
+          "player.release"
+        ]
+      },
+      {
+        "name": "room",
+        "flow": "value",
+        "type": "number",
+        "default": 0.18,
+        "min": 0,
+        "max": 1,
+        "inside": [
+          "space.mix"
+        ]
+      },
+      {
+        "name": "level",
+        "flow": "value",
+        "type": "number",
+        "default": 1,
+        "min": 0,
+        "max": 4,
+        "unit": "x",
+        "inside": [
+          "player.level"
+        ]
+      }
+    ],
+    "out": [
+      {
+        "name": "audio",
+        "flow": "stream",
+        "type": "audio",
+        "formats": [
+          "1"
+        ],
+        "inside": [
+          "space.audio"
+        ],
+        "fail": "zero"
+      }
+    ],
+    "patch": true,
+    "shipped": true,
+    "addon": "instruments"
+  },
+  {
+    "id": "instrument.double-bass",
+    "dir": "core/kinds/instrument.double-bass",
+    "in": [
+      {
+        "name": "notes",
+        "flow": "event",
+        "type": "note",
+        "inside": [
+          "player.notes"
+        ]
+      },
+      {
+        "name": "pedal",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": 0,
+        "max": 1,
+        "inside": [
+          "player.pedal"
+        ]
+      },
+      {
+        "name": "bend",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": -1,
+        "max": 1,
+        "inside": [
+          "player.bend"
+        ]
+      },
+      {
+        "name": "transpose",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": -48,
+        "max": 48,
+        "unit": "semitones",
+        "inside": [
+          "player.transpose"
+        ]
+      },
+      {
+        "name": "touch",
+        "flow": "value",
+        "type": "number",
+        "default": 1,
+        "min": 0,
+        "max": 2,
+        "inside": [
+          "player.touch"
+        ]
+      },
+      {
+        "name": "tone",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": -1,
+        "max": 1,
+        "inside": [
+          "player.tone"
+        ]
+      },
+      {
+        "name": "attack",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": 0,
+        "max": 10,
+        "unit": "s",
+        "inside": [
+          "player.attack"
+        ]
+      },
+      {
+        "name": "release",
+        "flow": "value",
+        "type": "number",
+        "default": 1,
+        "min": 0.05,
+        "max": 20,
+        "unit": "x",
+        "inside": [
+          "player.release"
+        ]
+      },
+      {
+        "name": "room",
+        "flow": "value",
+        "type": "number",
+        "default": 0.08,
+        "min": 0,
+        "max": 1,
+        "inside": [
+          "space.mix"
+        ]
+      },
+      {
+        "name": "level",
+        "flow": "value",
+        "type": "number",
+        "default": 1,
+        "min": 0,
+        "max": 4,
+        "unit": "x",
+        "inside": [
+          "player.level"
+        ]
+      }
+    ],
+    "out": [
+      {
+        "name": "audio",
+        "flow": "stream",
+        "type": "audio",
+        "formats": [
+          "1"
+        ],
+        "inside": [
+          "space.audio"
+        ],
+        "fail": "zero"
+      }
+    ],
+    "patch": true,
+    "shipped": true,
+    "addon": "instruments"
+  },
+  {
+    "id": "instrument.drum-machine",
+    "dir": "core/kinds/instrument.drum-machine",
+    "in": [
+      {
+        "name": "notes",
+        "flow": "event",
+        "type": "note",
+        "inside": [
+          "kit.notes"
+        ]
+      },
+      {
+        "name": "kit",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": 0,
+        "max": 1,
+        "choices": [
+          "deep",
+          "punchy"
+        ],
+        "inside": [
+          "kit.kit"
+        ]
+      },
+      {
+        "name": "tune",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": -24,
+        "max": 24,
+        "unit": "semitones",
+        "inside": [
+          "kit.tune"
+        ]
+      },
+      {
+        "name": "decay",
+        "flow": "value",
+        "type": "number",
+        "default": 1,
+        "min": 0.25,
+        "max": 4,
+        "unit": "x",
+        "inside": [
+          "kit.decay"
+        ]
+      },
+      {
+        "name": "snap",
+        "flow": "value",
+        "type": "number",
+        "default": 0.5,
+        "min": 0,
+        "max": 1,
+        "inside": [
+          "kit.snap"
+        ]
+      },
+      {
+        "name": "touch",
+        "flow": "value",
+        "type": "number",
+        "default": 1,
+        "min": 0,
+        "max": 2,
+        "inside": [
+          "kit.touch"
+        ]
+      },
+      {
+        "name": "drive",
+        "flow": "value",
+        "type": "number",
+        "default": 0.2,
+        "min": 0,
+        "max": 1,
+        "inside": [
+          "kit.drive"
+        ]
+      },
+      {
+        "name": "room",
+        "flow": "value",
+        "type": "number",
+        "default": 0.03,
+        "min": 0,
+        "max": 1,
+        "inside": [
+          "space.mix"
+        ]
+      },
+      {
+        "name": "level",
+        "flow": "value",
+        "type": "number",
+        "default": 1,
+        "min": 0,
+        "max": 4,
+        "unit": "x",
+        "inside": [
+          "kit.level"
+        ]
+      }
+    ],
+    "out": [
+      {
+        "name": "audio",
+        "flow": "stream",
+        "type": "audio",
+        "formats": [
+          "1"
+        ],
+        "inside": [
+          "space.audio"
+        ],
+        "fail": "zero"
+      }
+    ],
+    "patch": true,
+    "shipped": true,
+    "addon": "instruments"
+  },
+  {
+    "id": "instrument.drums",
+    "dir": "core/kinds/instrument.drums",
+    "in": [
+      {
+        "name": "notes",
+        "flow": "event",
+        "type": "note",
+        "inside": [
+          "player.notes"
+        ]
+      },
+      {
+        "name": "pedal",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": 0,
+        "max": 1,
+        "inside": [
+          "player.pedal"
+        ]
+      },
+      {
+        "name": "bend",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": -1,
+        "max": 1,
+        "inside": [
+          "player.bend"
+        ]
+      },
+      {
+        "name": "transpose",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": -48,
+        "max": 48,
+        "unit": "semitones",
+        "inside": [
+          "player.transpose"
+        ]
+      },
+      {
+        "name": "touch",
+        "flow": "value",
+        "type": "number",
+        "default": 1,
+        "min": 0,
+        "max": 2,
+        "inside": [
+          "player.touch"
+        ]
+      },
+      {
+        "name": "tone",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": -1,
+        "max": 1,
+        "inside": [
+          "player.tone"
+        ]
+      },
+      {
+        "name": "attack",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": 0,
+        "max": 10,
+        "unit": "s",
+        "inside": [
+          "player.attack"
+        ]
+      },
+      {
+        "name": "release",
+        "flow": "value",
+        "type": "number",
+        "default": 1,
+        "min": 0.05,
+        "max": 20,
+        "unit": "x",
+        "inside": [
+          "player.release"
+        ]
+      },
+      {
+        "name": "room",
+        "flow": "value",
+        "type": "number",
+        "default": 0.05,
+        "min": 0,
+        "max": 1,
+        "inside": [
+          "space.mix"
+        ]
+      },
+      {
+        "name": "level",
+        "flow": "value",
+        "type": "number",
+        "default": 1,
+        "min": 0,
+        "max": 4,
+        "unit": "x",
+        "inside": [
+          "player.level"
+        ]
+      }
+    ],
+    "out": [
+      {
+        "name": "audio",
+        "flow": "stream",
+        "type": "audio",
+        "formats": [
+          "1"
+        ],
+        "inside": [
+          "space.audio"
+        ],
+        "fail": "zero"
+      }
+    ],
+    "patch": true,
+    "shipped": true,
+    "addon": "instruments"
+  },
+  {
+    "id": "instrument.electric-grand",
+    "dir": "core/kinds/instrument.electric-grand",
+    "in": [
+      {
+        "name": "notes",
+        "flow": "event",
+        "type": "note",
+        "inside": [
+          "player.notes"
+        ]
+      },
+      {
+        "name": "pedal",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": 0,
+        "max": 1,
+        "inside": [
+          "player.pedal"
+        ]
+      },
+      {
+        "name": "bend",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": -1,
+        "max": 1,
+        "inside": [
+          "player.bend"
+        ]
+      },
+      {
+        "name": "transpose",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": -48,
+        "max": 48,
+        "unit": "semitones",
+        "inside": [
+          "player.transpose"
+        ]
+      },
+      {
+        "name": "touch",
+        "flow": "value",
+        "type": "number",
+        "default": 1,
+        "min": 0,
+        "max": 2,
+        "inside": [
+          "player.touch"
+        ]
+      },
+      {
+        "name": "tone",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": -1,
+        "max": 1,
+        "inside": [
+          "player.tone"
+        ]
+      },
+      {
+        "name": "attack",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": 0,
+        "max": 10,
+        "unit": "s",
+        "inside": [
+          "player.attack"
+        ]
+      },
+      {
+        "name": "release",
+        "flow": "value",
+        "type": "number",
+        "default": 1,
+        "min": 0.05,
+        "max": 20,
+        "unit": "x",
+        "inside": [
+          "player.release"
+        ]
+      },
+      {
+        "name": "room",
+        "flow": "value",
+        "type": "number",
+        "default": 0.1,
+        "min": 0,
+        "max": 1,
+        "inside": [
+          "space.mix"
+        ]
+      },
+      {
+        "name": "level",
+        "flow": "value",
+        "type": "number",
+        "default": 1,
+        "min": 0,
+        "max": 4,
+        "unit": "x",
+        "inside": [
+          "player.level"
+        ]
+      }
+    ],
+    "out": [
+      {
+        "name": "audio",
+        "flow": "stream",
+        "type": "audio",
+        "formats": [
+          "1"
+        ],
+        "inside": [
+          "space.audio"
+        ],
+        "fail": "zero"
+      }
+    ],
+    "patch": true,
+    "shipped": true,
+    "addon": "instruments"
+  },
+  {
+    "id": "instrument.electric-piano",
+    "dir": "core/kinds/instrument.electric-piano",
+    "in": [
+      {
+        "name": "notes",
+        "flow": "event",
+        "type": "note",
+        "inside": [
+          "player.notes"
+        ]
+      },
+      {
+        "name": "pedal",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": 0,
+        "max": 1,
+        "inside": [
+          "player.pedal"
+        ]
+      },
+      {
+        "name": "bend",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": -1,
+        "max": 1,
+        "inside": [
+          "player.bend"
+        ]
+      },
+      {
+        "name": "transpose",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": -48,
+        "max": 48,
+        "unit": "semitones",
+        "inside": [
+          "player.transpose"
+        ]
+      },
+      {
+        "name": "touch",
+        "flow": "value",
+        "type": "number",
+        "default": 1,
+        "min": 0,
+        "max": 2,
+        "inside": [
+          "player.touch"
+        ]
+      },
+      {
+        "name": "tone",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": -1,
+        "max": 1,
+        "inside": [
+          "player.tone"
+        ]
+      },
+      {
+        "name": "attack",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": 0,
+        "max": 10,
+        "unit": "s",
+        "inside": [
+          "player.attack"
+        ]
+      },
+      {
+        "name": "release",
+        "flow": "value",
+        "type": "number",
+        "default": 1,
+        "min": 0.05,
+        "max": 20,
+        "unit": "x",
+        "inside": [
+          "player.release"
+        ]
+      },
+      {
+        "name": "room",
+        "flow": "value",
+        "type": "number",
+        "default": 0.1,
+        "min": 0,
+        "max": 1,
+        "inside": [
+          "space.mix"
+        ]
+      },
+      {
+        "name": "level",
+        "flow": "value",
+        "type": "number",
+        "default": 1,
+        "min": 0,
+        "max": 4,
+        "unit": "x",
+        "inside": [
+          "player.level"
+        ]
+      }
+    ],
+    "out": [
+      {
+        "name": "audio",
+        "flow": "stream",
+        "type": "audio",
+        "formats": [
+          "1"
+        ],
+        "inside": [
+          "space.audio"
+        ],
+        "fail": "zero"
+      }
+    ],
+    "patch": true,
+    "shipped": true,
+    "addon": "instruments"
+  },
+  {
+    "id": "instrument.flute",
+    "dir": "core/kinds/instrument.flute",
+    "in": [
+      {
+        "name": "notes",
+        "flow": "event",
+        "type": "note",
+        "inside": [
+          "player.notes"
+        ]
+      },
+      {
+        "name": "pedal",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": 0,
+        "max": 1,
+        "inside": [
+          "player.pedal"
+        ]
+      },
+      {
+        "name": "bend",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": -1,
+        "max": 1,
+        "inside": [
+          "player.bend"
+        ]
+      },
+      {
+        "name": "transpose",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": -48,
+        "max": 48,
+        "unit": "semitones",
+        "inside": [
+          "player.transpose"
+        ]
+      },
+      {
+        "name": "touch",
+        "flow": "value",
+        "type": "number",
+        "default": 1,
+        "min": 0,
+        "max": 2,
+        "inside": [
+          "player.touch"
+        ]
+      },
+      {
+        "name": "tone",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": -1,
+        "max": 1,
+        "inside": [
+          "player.tone"
+        ]
+      },
+      {
+        "name": "attack",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": 0,
+        "max": 10,
+        "unit": "s",
+        "inside": [
+          "player.attack"
+        ]
+      },
+      {
+        "name": "release",
+        "flow": "value",
+        "type": "number",
+        "default": 1,
+        "min": 0.05,
+        "max": 20,
+        "unit": "x",
+        "inside": [
+          "player.release"
+        ]
+      },
+      {
+        "name": "room",
+        "flow": "value",
+        "type": "number",
+        "default": 0.2,
+        "min": 0,
+        "max": 1,
+        "inside": [
+          "space.mix"
+        ]
+      },
+      {
+        "name": "level",
+        "flow": "value",
+        "type": "number",
+        "default": 1,
+        "min": 0,
+        "max": 4,
+        "unit": "x",
+        "inside": [
+          "player.level"
+        ]
+      }
+    ],
+    "out": [
+      {
+        "name": "audio",
+        "flow": "stream",
+        "type": "audio",
+        "formats": [
+          "1"
+        ],
+        "inside": [
+          "space.audio"
+        ],
+        "fail": "zero"
+      }
+    ],
+    "patch": true,
+    "shipped": true,
+    "addon": "instruments"
+  },
+  {
+    "id": "instrument.french-horn",
+    "dir": "core/kinds/instrument.french-horn",
+    "in": [
+      {
+        "name": "notes",
+        "flow": "event",
+        "type": "note",
+        "inside": [
+          "player.notes"
+        ]
+      },
+      {
+        "name": "pedal",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": 0,
+        "max": 1,
+        "inside": [
+          "player.pedal"
+        ]
+      },
+      {
+        "name": "bend",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": -1,
+        "max": 1,
+        "inside": [
+          "player.bend"
+        ]
+      },
+      {
+        "name": "transpose",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": -48,
+        "max": 48,
+        "unit": "semitones",
+        "inside": [
+          "player.transpose"
+        ]
+      },
+      {
+        "name": "touch",
+        "flow": "value",
+        "type": "number",
+        "default": 1,
+        "min": 0,
+        "max": 2,
+        "inside": [
+          "player.touch"
+        ]
+      },
+      {
+        "name": "tone",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": -1,
+        "max": 1,
+        "inside": [
+          "player.tone"
+        ]
+      },
+      {
+        "name": "attack",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": 0,
+        "max": 10,
+        "unit": "s",
+        "inside": [
+          "player.attack"
+        ]
+      },
+      {
+        "name": "release",
+        "flow": "value",
+        "type": "number",
+        "default": 1,
+        "min": 0.05,
+        "max": 20,
+        "unit": "x",
+        "inside": [
+          "player.release"
+        ]
+      },
+      {
+        "name": "room",
+        "flow": "value",
+        "type": "number",
+        "default": 0.22,
+        "min": 0,
+        "max": 1,
+        "inside": [
+          "space.mix"
+        ]
+      },
+      {
+        "name": "level",
+        "flow": "value",
+        "type": "number",
+        "default": 1,
+        "min": 0,
+        "max": 4,
+        "unit": "x",
+        "inside": [
+          "player.level"
+        ]
+      }
+    ],
+    "out": [
+      {
+        "name": "audio",
+        "flow": "stream",
+        "type": "audio",
+        "formats": [
+          "1"
+        ],
+        "inside": [
+          "space.audio"
+        ],
+        "fail": "zero"
+      }
+    ],
+    "patch": true,
+    "shipped": true,
+    "addon": "instruments"
+  },
+  {
+    "id": "instrument.glockenspiel",
+    "dir": "core/kinds/instrument.glockenspiel",
+    "in": [
+      {
+        "name": "notes",
+        "flow": "event",
+        "type": "note",
+        "inside": [
+          "player.notes"
+        ]
+      },
+      {
+        "name": "pedal",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": 0,
+        "max": 1,
+        "inside": [
+          "player.pedal"
+        ]
+      },
+      {
+        "name": "bend",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": -1,
+        "max": 1,
+        "inside": [
+          "player.bend"
+        ]
+      },
+      {
+        "name": "transpose",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": -48,
+        "max": 48,
+        "unit": "semitones",
+        "inside": [
+          "player.transpose"
+        ]
+      },
+      {
+        "name": "touch",
+        "flow": "value",
+        "type": "number",
+        "default": 1,
+        "min": 0,
+        "max": 2,
+        "inside": [
+          "player.touch"
+        ]
+      },
+      {
+        "name": "tone",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": -1,
+        "max": 1,
+        "inside": [
+          "player.tone"
+        ]
+      },
+      {
+        "name": "attack",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": 0,
+        "max": 10,
+        "unit": "s",
+        "inside": [
+          "player.attack"
+        ]
+      },
+      {
+        "name": "release",
+        "flow": "value",
+        "type": "number",
+        "default": 1,
+        "min": 0.05,
+        "max": 20,
+        "unit": "x",
+        "inside": [
+          "player.release"
+        ]
+      },
+      {
+        "name": "room",
+        "flow": "value",
+        "type": "number",
+        "default": 0.15,
+        "min": 0,
+        "max": 1,
+        "inside": [
+          "space.mix"
+        ]
+      },
+      {
+        "name": "level",
+        "flow": "value",
+        "type": "number",
+        "default": 1,
+        "min": 0,
+        "max": 4,
+        "unit": "x",
+        "inside": [
+          "player.level"
+        ]
+      }
+    ],
+    "out": [
+      {
+        "name": "audio",
+        "flow": "stream",
+        "type": "audio",
+        "formats": [
+          "1"
+        ],
+        "inside": [
+          "space.audio"
+        ],
+        "fail": "zero"
+      }
+    ],
+    "patch": true,
+    "shipped": true,
+    "addon": "instruments"
+  },
+  {
+    "id": "instrument.guitar",
+    "dir": "core/kinds/instrument.guitar",
+    "in": [
+      {
+        "name": "notes",
+        "flow": "event",
+        "type": "note",
+        "inside": [
+          "player.notes"
+        ]
+      },
+      {
+        "name": "pedal",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": 0,
+        "max": 1,
+        "inside": [
+          "player.pedal"
+        ]
+      },
+      {
+        "name": "bend",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": -1,
+        "max": 1,
+        "inside": [
+          "player.bend"
+        ]
+      },
+      {
+        "name": "transpose",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": -48,
+        "max": 48,
+        "unit": "semitones",
+        "inside": [
+          "player.transpose"
+        ]
+      },
+      {
+        "name": "touch",
+        "flow": "value",
+        "type": "number",
+        "default": 1,
+        "min": 0,
+        "max": 2,
+        "inside": [
+          "player.touch"
+        ]
+      },
+      {
+        "name": "tone",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": -1,
+        "max": 1,
+        "inside": [
+          "player.tone"
+        ]
+      },
+      {
+        "name": "attack",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": 0,
+        "max": 10,
+        "unit": "s",
+        "inside": [
+          "player.attack"
+        ]
+      },
+      {
+        "name": "release",
+        "flow": "value",
+        "type": "number",
+        "default": 1,
+        "min": 0.05,
+        "max": 20,
+        "unit": "x",
+        "inside": [
+          "player.release"
+        ]
+      },
+      {
+        "name": "room",
+        "flow": "value",
+        "type": "number",
+        "default": 0.1,
+        "min": 0,
+        "max": 1,
+        "inside": [
+          "space.mix"
+        ]
+      },
+      {
+        "name": "level",
+        "flow": "value",
+        "type": "number",
+        "default": 1,
+        "min": 0,
+        "max": 4,
+        "unit": "x",
+        "inside": [
+          "player.level"
+        ]
+      }
+    ],
+    "out": [
+      {
+        "name": "audio",
+        "flow": "stream",
+        "type": "audio",
+        "formats": [
+          "1"
+        ],
+        "inside": [
+          "space.audio"
+        ],
+        "fail": "zero"
+      }
+    ],
+    "patch": true,
+    "shipped": true,
+    "addon": "instruments"
+  },
+  {
+    "id": "instrument.harmonica",
+    "dir": "core/kinds/instrument.harmonica",
+    "in": [
+      {
+        "name": "notes",
+        "flow": "event",
+        "type": "note",
+        "inside": [
+          "player.notes"
+        ]
+      },
+      {
+        "name": "pedal",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": 0,
+        "max": 1,
+        "inside": [
+          "player.pedal"
+        ]
+      },
+      {
+        "name": "bend",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": -1,
+        "max": 1,
+        "inside": [
+          "player.bend"
+        ]
+      },
+      {
+        "name": "transpose",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": -48,
+        "max": 48,
+        "unit": "semitones",
+        "inside": [
+          "player.transpose"
+        ]
+      },
+      {
+        "name": "touch",
+        "flow": "value",
+        "type": "number",
+        "default": 1,
+        "min": 0,
+        "max": 2,
+        "inside": [
+          "player.touch"
+        ]
+      },
+      {
+        "name": "tone",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": -1,
+        "max": 1,
+        "inside": [
+          "player.tone"
+        ]
+      },
+      {
+        "name": "attack",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": 0,
+        "max": 10,
+        "unit": "s",
+        "inside": [
+          "player.attack"
+        ]
+      },
+      {
+        "name": "release",
+        "flow": "value",
+        "type": "number",
+        "default": 1,
+        "min": 0.05,
+        "max": 20,
+        "unit": "x",
+        "inside": [
+          "player.release"
+        ]
+      },
+      {
+        "name": "room",
+        "flow": "value",
+        "type": "number",
+        "default": 0.12,
+        "min": 0,
+        "max": 1,
+        "inside": [
+          "space.mix"
+        ]
+      },
+      {
+        "name": "level",
+        "flow": "value",
+        "type": "number",
+        "default": 1,
+        "min": 0,
+        "max": 4,
+        "unit": "x",
+        "inside": [
+          "player.level"
+        ]
+      }
+    ],
+    "out": [
+      {
+        "name": "audio",
+        "flow": "stream",
+        "type": "audio",
+        "formats": [
+          "1"
+        ],
+        "inside": [
+          "space.audio"
+        ],
+        "fail": "zero"
+      }
+    ],
+    "patch": true,
+    "shipped": true,
+    "addon": "instruments"
+  },
+  {
+    "id": "instrument.harp",
+    "dir": "core/kinds/instrument.harp",
+    "in": [
+      {
+        "name": "notes",
+        "flow": "event",
+        "type": "note",
+        "inside": [
+          "player.notes"
+        ]
+      },
+      {
+        "name": "pedal",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": 0,
+        "max": 1,
+        "inside": [
+          "player.pedal"
+        ]
+      },
+      {
+        "name": "bend",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": -1,
+        "max": 1,
+        "inside": [
+          "player.bend"
+        ]
+      },
+      {
+        "name": "transpose",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": -48,
+        "max": 48,
+        "unit": "semitones",
+        "inside": [
+          "player.transpose"
+        ]
+      },
+      {
+        "name": "touch",
+        "flow": "value",
+        "type": "number",
+        "default": 1,
+        "min": 0,
+        "max": 2,
+        "inside": [
+          "player.touch"
+        ]
+      },
+      {
+        "name": "tone",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": -1,
+        "max": 1,
+        "inside": [
+          "player.tone"
+        ]
+      },
+      {
+        "name": "attack",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": 0,
+        "max": 10,
+        "unit": "s",
+        "inside": [
+          "player.attack"
+        ]
+      },
+      {
+        "name": "release",
+        "flow": "value",
+        "type": "number",
+        "default": 1,
+        "min": 0.05,
+        "max": 20,
+        "unit": "x",
+        "inside": [
+          "player.release"
+        ]
+      },
+      {
+        "name": "room",
+        "flow": "value",
+        "type": "number",
+        "default": 0.18,
+        "min": 0,
+        "max": 1,
+        "inside": [
+          "space.mix"
+        ]
+      },
+      {
+        "name": "level",
+        "flow": "value",
+        "type": "number",
+        "default": 1,
+        "min": 0,
+        "max": 4,
+        "unit": "x",
+        "inside": [
+          "player.level"
+        ]
+      }
+    ],
+    "out": [
+      {
+        "name": "audio",
+        "flow": "stream",
+        "type": "audio",
+        "formats": [
+          "1"
+        ],
+        "inside": [
+          "space.audio"
+        ],
+        "fail": "zero"
+      }
+    ],
+    "patch": true,
+    "shipped": true,
+    "addon": "instruments"
+  },
+  {
+    "id": "instrument.harpsichord",
+    "dir": "core/kinds/instrument.harpsichord",
+    "in": [
+      {
+        "name": "notes",
+        "flow": "event",
+        "type": "note",
+        "inside": [
+          "player.notes"
+        ]
+      },
+      {
+        "name": "pedal",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": 0,
+        "max": 1,
+        "inside": [
+          "player.pedal"
+        ]
+      },
+      {
+        "name": "bend",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": -1,
+        "max": 1,
+        "inside": [
+          "player.bend"
+        ]
+      },
+      {
+        "name": "transpose",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": -48,
+        "max": 48,
+        "unit": "semitones",
+        "inside": [
+          "player.transpose"
+        ]
+      },
+      {
+        "name": "touch",
+        "flow": "value",
+        "type": "number",
+        "default": 1,
+        "min": 0,
+        "max": 2,
+        "inside": [
+          "player.touch"
+        ]
+      },
+      {
+        "name": "tone",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": -1,
+        "max": 1,
+        "inside": [
+          "player.tone"
+        ]
+      },
+      {
+        "name": "attack",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": 0,
+        "max": 10,
+        "unit": "s",
+        "inside": [
+          "player.attack"
+        ]
+      },
+      {
+        "name": "release",
+        "flow": "value",
+        "type": "number",
+        "default": 1,
+        "min": 0.05,
+        "max": 20,
+        "unit": "x",
+        "inside": [
+          "player.release"
+        ]
+      },
+      {
+        "name": "room",
+        "flow": "value",
+        "type": "number",
+        "default": 0.15,
+        "min": 0,
+        "max": 1,
+        "inside": [
+          "space.mix"
+        ]
+      },
+      {
+        "name": "level",
+        "flow": "value",
+        "type": "number",
+        "default": 1,
+        "min": 0,
+        "max": 4,
+        "unit": "x",
+        "inside": [
+          "player.level"
+        ]
+      }
+    ],
+    "out": [
+      {
+        "name": "audio",
+        "flow": "stream",
+        "type": "audio",
+        "formats": [
+          "1"
+        ],
+        "inside": [
+          "space.audio"
+        ],
+        "fail": "zero"
+      }
+    ],
+    "patch": true,
+    "shipped": true,
+    "addon": "instruments"
+  },
+  {
+    "id": "instrument.kalimba",
+    "dir": "core/kinds/instrument.kalimba",
+    "in": [
+      {
+        "name": "notes",
+        "flow": "event",
+        "type": "note",
+        "inside": [
+          "player.notes"
+        ]
+      },
+      {
+        "name": "pedal",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": 0,
+        "max": 1,
+        "inside": [
+          "player.pedal"
+        ]
+      },
+      {
+        "name": "bend",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": -1,
+        "max": 1,
+        "inside": [
+          "player.bend"
+        ]
+      },
+      {
+        "name": "transpose",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": -48,
+        "max": 48,
+        "unit": "semitones",
+        "inside": [
+          "player.transpose"
+        ]
+      },
+      {
+        "name": "touch",
+        "flow": "value",
+        "type": "number",
+        "default": 1,
+        "min": 0,
+        "max": 2,
+        "inside": [
+          "player.touch"
+        ]
+      },
+      {
+        "name": "tone",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": -1,
+        "max": 1,
+        "inside": [
+          "player.tone"
+        ]
+      },
+      {
+        "name": "attack",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": 0,
+        "max": 10,
+        "unit": "s",
+        "inside": [
+          "player.attack"
+        ]
+      },
+      {
+        "name": "release",
+        "flow": "value",
+        "type": "number",
+        "default": 1,
+        "min": 0.05,
+        "max": 20,
+        "unit": "x",
+        "inside": [
+          "player.release"
+        ]
+      },
+      {
+        "name": "room",
+        "flow": "value",
+        "type": "number",
+        "default": 0.12,
+        "min": 0,
+        "max": 1,
+        "inside": [
+          "space.mix"
+        ]
+      },
+      {
+        "name": "level",
+        "flow": "value",
+        "type": "number",
+        "default": 1,
+        "min": 0,
+        "max": 4,
+        "unit": "x",
+        "inside": [
+          "player.level"
+        ]
+      }
+    ],
+    "out": [
+      {
+        "name": "audio",
+        "flow": "stream",
+        "type": "audio",
+        "formats": [
+          "1"
+        ],
+        "inside": [
+          "space.audio"
+        ],
+        "fail": "zero"
+      }
+    ],
+    "patch": true,
+    "shipped": true,
+    "addon": "instruments"
+  },
+  {
+    "id": "instrument.marimba",
+    "dir": "core/kinds/instrument.marimba",
+    "in": [
+      {
+        "name": "notes",
+        "flow": "event",
+        "type": "note",
+        "inside": [
+          "player.notes"
+        ]
+      },
+      {
+        "name": "pedal",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": 0,
+        "max": 1,
+        "inside": [
+          "player.pedal"
+        ]
+      },
+      {
+        "name": "bend",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": -1,
+        "max": 1,
+        "inside": [
+          "player.bend"
+        ]
+      },
+      {
+        "name": "transpose",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": -48,
+        "max": 48,
+        "unit": "semitones",
+        "inside": [
+          "player.transpose"
+        ]
+      },
+      {
+        "name": "touch",
+        "flow": "value",
+        "type": "number",
+        "default": 1,
+        "min": 0,
+        "max": 2,
+        "inside": [
+          "player.touch"
+        ]
+      },
+      {
+        "name": "tone",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": -1,
+        "max": 1,
+        "inside": [
+          "player.tone"
+        ]
+      },
+      {
+        "name": "attack",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": 0,
+        "max": 10,
+        "unit": "s",
+        "inside": [
+          "player.attack"
+        ]
+      },
+      {
+        "name": "release",
+        "flow": "value",
+        "type": "number",
+        "default": 1,
+        "min": 0.05,
+        "max": 20,
+        "unit": "x",
+        "inside": [
+          "player.release"
+        ]
+      },
+      {
+        "name": "room",
+        "flow": "value",
+        "type": "number",
+        "default": 0.12,
+        "min": 0,
+        "max": 1,
+        "inside": [
+          "space.mix"
+        ]
+      },
+      {
+        "name": "level",
+        "flow": "value",
+        "type": "number",
+        "default": 1,
+        "min": 0,
+        "max": 4,
+        "unit": "x",
+        "inside": [
+          "player.level"
+        ]
+      }
+    ],
+    "out": [
+      {
+        "name": "audio",
+        "flow": "stream",
+        "type": "audio",
+        "formats": [
+          "1"
+        ],
+        "inside": [
+          "space.audio"
+        ],
+        "fail": "zero"
+      }
+    ],
+    "patch": true,
+    "shipped": true,
+    "addon": "instruments"
+  },
+  {
+    "id": "instrument.nylon-guitar",
+    "dir": "core/kinds/instrument.nylon-guitar",
+    "in": [
+      {
+        "name": "notes",
+        "flow": "event",
+        "type": "note",
+        "inside": [
+          "player.notes"
+        ]
+      },
+      {
+        "name": "pedal",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": 0,
+        "max": 1,
+        "inside": [
+          "player.pedal"
+        ]
+      },
+      {
+        "name": "bend",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": -1,
+        "max": 1,
+        "inside": [
+          "player.bend"
+        ]
+      },
+      {
+        "name": "transpose",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": -48,
+        "max": 48,
+        "unit": "semitones",
+        "inside": [
+          "player.transpose"
+        ]
+      },
+      {
+        "name": "touch",
+        "flow": "value",
+        "type": "number",
+        "default": 1,
+        "min": 0,
+        "max": 2,
+        "inside": [
+          "player.touch"
+        ]
+      },
+      {
+        "name": "tone",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": -1,
+        "max": 1,
+        "inside": [
+          "player.tone"
+        ]
+      },
+      {
+        "name": "attack",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": 0,
+        "max": 10,
+        "unit": "s",
+        "inside": [
+          "player.attack"
+        ]
+      },
+      {
+        "name": "release",
+        "flow": "value",
+        "type": "number",
+        "default": 1,
+        "min": 0.05,
+        "max": 20,
+        "unit": "x",
+        "inside": [
+          "player.release"
+        ]
+      },
+      {
+        "name": "room",
+        "flow": "value",
+        "type": "number",
+        "default": 0.1,
+        "min": 0,
+        "max": 1,
+        "inside": [
+          "space.mix"
+        ]
+      },
+      {
+        "name": "level",
+        "flow": "value",
+        "type": "number",
+        "default": 1,
+        "min": 0,
+        "max": 4,
+        "unit": "x",
+        "inside": [
+          "player.level"
+        ]
+      }
+    ],
+    "out": [
+      {
+        "name": "audio",
+        "flow": "stream",
+        "type": "audio",
+        "formats": [
+          "1"
+        ],
+        "inside": [
+          "space.audio"
+        ],
+        "fail": "zero"
+      }
+    ],
+    "patch": true,
+    "shipped": true,
+    "addon": "instruments"
+  },
+  {
+    "id": "instrument.oboe",
+    "dir": "core/kinds/instrument.oboe",
+    "in": [
+      {
+        "name": "notes",
+        "flow": "event",
+        "type": "note",
+        "inside": [
+          "player.notes"
+        ]
+      },
+      {
+        "name": "pedal",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": 0,
+        "max": 1,
+        "inside": [
+          "player.pedal"
+        ]
+      },
+      {
+        "name": "bend",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": -1,
+        "max": 1,
+        "inside": [
+          "player.bend"
+        ]
+      },
+      {
+        "name": "transpose",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": -48,
+        "max": 48,
+        "unit": "semitones",
+        "inside": [
+          "player.transpose"
+        ]
+      },
+      {
+        "name": "touch",
+        "flow": "value",
+        "type": "number",
+        "default": 1,
+        "min": 0,
+        "max": 2,
+        "inside": [
+          "player.touch"
+        ]
+      },
+      {
+        "name": "tone",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": -1,
+        "max": 1,
+        "inside": [
+          "player.tone"
+        ]
+      },
+      {
+        "name": "attack",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": 0,
+        "max": 10,
+        "unit": "s",
+        "inside": [
+          "player.attack"
+        ]
+      },
+      {
+        "name": "release",
+        "flow": "value",
+        "type": "number",
+        "default": 1,
+        "min": 0.05,
+        "max": 20,
+        "unit": "x",
+        "inside": [
+          "player.release"
+        ]
+      },
+      {
+        "name": "room",
+        "flow": "value",
+        "type": "number",
+        "default": 0.2,
+        "min": 0,
+        "max": 1,
+        "inside": [
+          "space.mix"
+        ]
+      },
+      {
+        "name": "level",
+        "flow": "value",
+        "type": "number",
+        "default": 1,
+        "min": 0,
+        "max": 4,
+        "unit": "x",
+        "inside": [
+          "player.level"
+        ]
+      }
+    ],
+    "out": [
+      {
+        "name": "audio",
+        "flow": "stream",
+        "type": "audio",
+        "formats": [
+          "1"
+        ],
+        "inside": [
+          "space.audio"
+        ],
+        "fail": "zero"
+      }
+    ],
+    "patch": true,
+    "shipped": true,
+    "addon": "instruments"
+  },
+  {
+    "id": "instrument.organ",
+    "dir": "core/kinds/instrument.organ",
+    "in": [
+      {
+        "name": "notes",
+        "flow": "event",
+        "type": "note",
+        "inside": [
+          "organ.notes"
+        ]
+      },
+      {
+        "name": "pedal",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": 0,
+        "max": 1,
+        "inside": [
+          "organ.pedal"
+        ]
+      },
+      {
+        "name": "bend",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": -1,
+        "max": 1,
+        "inside": [
+          "organ.bend"
+        ]
+      },
+      {
+        "name": "transpose",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": -48,
+        "max": 48,
+        "unit": "semitones",
+        "inside": [
+          "organ.transpose"
+        ]
+      },
+      {
+        "name": "tone",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": -1,
+        "max": 1,
+        "inside": [
+          "organ.tone"
+        ]
+      },
+      {
+        "name": "rotor",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": 0,
+        "max": 1,
+        "inside": [
+          "organ.rotor"
+        ]
+      },
+      {
+        "name": "percussion",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": 0,
+        "max": 2,
+        "inside": [
+          "organ.percussion"
+        ]
+      },
+      {
+        "name": "vibrato",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": 0,
+        "max": 1,
+        "inside": [
+          "organ.vibrato"
+        ]
+      },
+      {
+        "name": "drive",
+        "flow": "value",
+        "type": "number",
+        "default": 0.3,
+        "min": 0,
+        "max": 1,
+        "inside": [
+          "organ.drive"
+        ]
+      },
+      {
+        "name": "room",
+        "flow": "value",
+        "type": "number",
+        "default": 0.08,
+        "min": 0,
+        "max": 1,
+        "inside": [
+          "space.mix"
+        ]
+      },
+      {
+        "name": "level",
+        "flow": "value",
+        "type": "number",
+        "default": 1,
+        "min": 0,
+        "max": 4,
+        "unit": "x",
+        "inside": [
+          "organ.level"
+        ]
+      }
+    ],
+    "out": [
+      {
+        "name": "audio",
+        "flow": "stream",
+        "type": "audio",
+        "formats": [
+          "1"
+        ],
+        "inside": [
+          "space.audio"
+        ],
+        "fail": "zero"
+      }
+    ],
+    "patch": true,
+    "shipped": true,
+    "addon": "instruments"
+  },
+  {
+    "id": "instrument.piano",
+    "dir": "core/kinds/instrument.piano",
+    "in": [
+      {
+        "name": "notes",
+        "flow": "event",
+        "type": "note",
+        "inside": [
+          "player.notes"
+        ]
+      },
+      {
+        "name": "pedal",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": 0,
+        "max": 1,
+        "inside": [
+          "player.pedal"
+        ]
+      },
+      {
+        "name": "bend",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": -1,
+        "max": 1,
+        "inside": [
+          "player.bend"
+        ]
+      },
+      {
+        "name": "transpose",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": -48,
+        "max": 48,
+        "unit": "semitones",
+        "inside": [
+          "player.transpose"
+        ]
+      },
+      {
+        "name": "touch",
+        "flow": "value",
+        "type": "number",
+        "default": 1,
+        "min": 0,
+        "max": 2,
+        "inside": [
+          "player.touch"
+        ]
+      },
+      {
+        "name": "tone",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": -1,
+        "max": 1,
+        "inside": [
+          "player.tone"
+        ]
+      },
+      {
+        "name": "attack",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": 0,
+        "max": 10,
+        "unit": "s",
+        "inside": [
+          "player.attack"
+        ]
+      },
+      {
+        "name": "release",
+        "flow": "value",
+        "type": "number",
+        "default": 1,
+        "min": 0.05,
+        "max": 20,
+        "unit": "x",
+        "inside": [
+          "player.release"
+        ]
+      },
+      {
+        "name": "room",
+        "flow": "value",
+        "type": "number",
+        "default": 0.1,
+        "min": 0,
+        "max": 1,
+        "inside": [
+          "space.mix"
+        ]
+      },
+      {
+        "name": "level",
+        "flow": "value",
+        "type": "number",
+        "default": 1,
+        "min": 0,
+        "max": 4,
+        "unit": "x",
+        "inside": [
+          "player.level"
+        ]
+      }
+    ],
+    "out": [
+      {
+        "name": "audio",
+        "flow": "stream",
+        "type": "audio",
+        "formats": [
+          "1"
+        ],
+        "inside": [
+          "space.audio"
+        ],
+        "fail": "zero"
+      }
+    ],
+    "patch": true,
+    "shipped": true,
+    "addon": "instruments"
+  },
+  {
+    "id": "instrument.pipe-organ",
+    "dir": "core/kinds/instrument.pipe-organ",
+    "in": [
+      {
+        "name": "notes",
+        "flow": "event",
+        "type": "note",
+        "inside": [
+          "player.notes"
+        ]
+      },
+      {
+        "name": "pedal",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": 0,
+        "max": 1,
+        "inside": [
+          "player.pedal"
+        ]
+      },
+      {
+        "name": "bend",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": -1,
+        "max": 1,
+        "inside": [
+          "player.bend"
+        ]
+      },
+      {
+        "name": "transpose",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": -48,
+        "max": 48,
+        "unit": "semitones",
+        "inside": [
+          "player.transpose"
+        ]
+      },
+      {
+        "name": "touch",
+        "flow": "value",
+        "type": "number",
+        "default": 1,
+        "min": 0,
+        "max": 2,
+        "inside": [
+          "player.touch"
+        ]
+      },
+      {
+        "name": "tone",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": -1,
+        "max": 1,
+        "inside": [
+          "player.tone"
+        ]
+      },
+      {
+        "name": "attack",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": 0,
+        "max": 10,
+        "unit": "s",
+        "inside": [
+          "player.attack"
+        ]
+      },
+      {
+        "name": "release",
+        "flow": "value",
+        "type": "number",
+        "default": 1,
+        "min": 0.05,
+        "max": 20,
+        "unit": "x",
+        "inside": [
+          "player.release"
+        ]
+      },
+      {
+        "name": "room",
+        "flow": "value",
+        "type": "number",
+        "default": 0.25,
+        "min": 0,
+        "max": 1,
+        "inside": [
+          "space.mix"
+        ]
+      },
+      {
+        "name": "level",
+        "flow": "value",
+        "type": "number",
+        "default": 1,
+        "min": 0,
+        "max": 4,
+        "unit": "x",
+        "inside": [
+          "player.level"
+        ]
+      }
+    ],
+    "out": [
+      {
+        "name": "audio",
+        "flow": "stream",
+        "type": "audio",
+        "formats": [
+          "1"
+        ],
+        "inside": [
+          "space.audio"
+        ],
+        "fail": "zero"
+      }
+    ],
+    "patch": true,
+    "shipped": true,
+    "addon": "instruments"
+  },
+  {
+    "id": "instrument.pizzicato",
+    "dir": "core/kinds/instrument.pizzicato",
+    "in": [
+      {
+        "name": "notes",
+        "flow": "event",
+        "type": "note",
+        "inside": [
+          "player.notes"
+        ]
+      },
+      {
+        "name": "pedal",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": 0,
+        "max": 1,
+        "inside": [
+          "player.pedal"
+        ]
+      },
+      {
+        "name": "bend",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": -1,
+        "max": 1,
+        "inside": [
+          "player.bend"
+        ]
+      },
+      {
+        "name": "transpose",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": -48,
+        "max": 48,
+        "unit": "semitones",
+        "inside": [
+          "player.transpose"
+        ]
+      },
+      {
+        "name": "touch",
+        "flow": "value",
+        "type": "number",
+        "default": 1,
+        "min": 0,
+        "max": 2,
+        "inside": [
+          "player.touch"
+        ]
+      },
+      {
+        "name": "tone",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": -1,
+        "max": 1,
+        "inside": [
+          "player.tone"
+        ]
+      },
+      {
+        "name": "attack",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": 0,
+        "max": 10,
+        "unit": "s",
+        "inside": [
+          "player.attack"
+        ]
+      },
+      {
+        "name": "release",
+        "flow": "value",
+        "type": "number",
+        "default": 1,
+        "min": 0.05,
+        "max": 20,
+        "unit": "x",
+        "inside": [
+          "player.release"
+        ]
+      },
+      {
+        "name": "room",
+        "flow": "value",
+        "type": "number",
+        "default": 0.22,
+        "min": 0,
+        "max": 1,
+        "inside": [
+          "space.mix"
+        ]
+      },
+      {
+        "name": "level",
+        "flow": "value",
+        "type": "number",
+        "default": 1,
+        "min": 0,
+        "max": 4,
+        "unit": "x",
+        "inside": [
+          "player.level"
+        ]
+      }
+    ],
+    "out": [
+      {
+        "name": "audio",
+        "flow": "stream",
+        "type": "audio",
+        "formats": [
+          "1"
+        ],
+        "inside": [
+          "space.audio"
+        ],
+        "fail": "zero"
+      }
+    ],
+    "patch": true,
+    "shipped": true,
+    "addon": "instruments"
+  },
+  {
+    "id": "instrument.saxophone",
+    "dir": "core/kinds/instrument.saxophone",
+    "in": [
+      {
+        "name": "notes",
+        "flow": "event",
+        "type": "note",
+        "inside": [
+          "player.notes"
+        ]
+      },
+      {
+        "name": "pedal",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": 0,
+        "max": 1,
+        "inside": [
+          "player.pedal"
+        ]
+      },
+      {
+        "name": "bend",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": -1,
+        "max": 1,
+        "inside": [
+          "player.bend"
+        ]
+      },
+      {
+        "name": "transpose",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": -48,
+        "max": 48,
+        "unit": "semitones",
+        "inside": [
+          "player.transpose"
+        ]
+      },
+      {
+        "name": "touch",
+        "flow": "value",
+        "type": "number",
+        "default": 1,
+        "min": 0,
+        "max": 2,
+        "inside": [
+          "player.touch"
+        ]
+      },
+      {
+        "name": "tone",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": -1,
+        "max": 1,
+        "inside": [
+          "player.tone"
+        ]
+      },
+      {
+        "name": "attack",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": 0,
+        "max": 10,
+        "unit": "s",
+        "inside": [
+          "player.attack"
+        ]
+      },
+      {
+        "name": "release",
+        "flow": "value",
+        "type": "number",
+        "default": 1,
+        "min": 0.05,
+        "max": 20,
+        "unit": "x",
+        "inside": [
+          "player.release"
+        ]
+      },
+      {
+        "name": "room",
+        "flow": "value",
+        "type": "number",
+        "default": 0.15,
+        "min": 0,
+        "max": 1,
+        "inside": [
+          "space.mix"
+        ]
+      },
+      {
+        "name": "level",
+        "flow": "value",
+        "type": "number",
+        "default": 1,
+        "min": 0,
+        "max": 4,
+        "unit": "x",
+        "inside": [
+          "player.level"
+        ]
+      }
+    ],
+    "out": [
+      {
+        "name": "audio",
+        "flow": "stream",
+        "type": "audio",
+        "formats": [
+          "1"
+        ],
+        "inside": [
+          "space.audio"
+        ],
+        "fail": "zero"
+      }
+    ],
+    "patch": true,
+    "shipped": true,
+    "addon": "instruments"
+  },
+  {
+    "id": "instrument.strings",
+    "dir": "core/kinds/instrument.strings",
+    "in": [
+      {
+        "name": "notes",
+        "flow": "event",
+        "type": "note",
+        "inside": [
+          "player.notes"
+        ]
+      },
+      {
+        "name": "pedal",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": 0,
+        "max": 1,
+        "inside": [
+          "player.pedal"
+        ]
+      },
+      {
+        "name": "bend",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": -1,
+        "max": 1,
+        "inside": [
+          "player.bend"
+        ]
+      },
+      {
+        "name": "transpose",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": -48,
+        "max": 48,
+        "unit": "semitones",
+        "inside": [
+          "player.transpose"
+        ]
+      },
+      {
+        "name": "touch",
+        "flow": "value",
+        "type": "number",
+        "default": 1,
+        "min": 0,
+        "max": 2,
+        "inside": [
+          "player.touch"
+        ]
+      },
+      {
+        "name": "tone",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": -1,
+        "max": 1,
+        "inside": [
+          "player.tone"
+        ]
+      },
+      {
+        "name": "attack",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": 0,
+        "max": 10,
+        "unit": "s",
+        "inside": [
+          "player.attack"
+        ]
+      },
+      {
+        "name": "release",
+        "flow": "value",
+        "type": "number",
+        "default": 1,
+        "min": 0.05,
+        "max": 20,
+        "unit": "x",
+        "inside": [
+          "player.release"
+        ]
+      },
+      {
+        "name": "room",
+        "flow": "value",
+        "type": "number",
+        "default": 0.22,
+        "min": 0,
+        "max": 1,
+        "inside": [
+          "space.mix"
+        ]
+      },
+      {
+        "name": "level",
+        "flow": "value",
+        "type": "number",
+        "default": 1,
+        "min": 0,
+        "max": 4,
+        "unit": "x",
+        "inside": [
+          "player.level"
+        ]
+      }
+    ],
+    "out": [
+      {
+        "name": "audio",
+        "flow": "stream",
+        "type": "audio",
+        "formats": [
+          "1"
+        ],
+        "inside": [
+          "space.audio"
+        ],
+        "fail": "zero"
+      }
+    ],
+    "patch": true,
+    "shipped": true,
+    "addon": "instruments"
+  },
+  {
+    "id": "instrument.synth",
+    "dir": "core/kinds/instrument.synth",
+    "in": [
+      {
+        "name": "notes",
+        "flow": "event",
+        "type": "note",
+        "inside": [
+          "player.notes"
+        ]
+      },
+      {
+        "name": "pedal",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": 0,
+        "max": 1,
+        "inside": [
+          "player.pedal"
+        ]
+      },
+      {
+        "name": "bend",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": -1,
+        "max": 1,
+        "inside": [
+          "player.bend"
+        ]
+      },
+      {
+        "name": "transpose",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": -48,
+        "max": 48,
+        "unit": "semitones",
+        "inside": [
+          "player.transpose"
+        ]
+      },
+      {
+        "name": "touch",
+        "flow": "value",
+        "type": "number",
+        "default": 1,
+        "min": 0,
+        "max": 2,
+        "inside": [
+          "player.touch"
+        ]
+      },
+      {
+        "name": "tone",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": -1,
+        "max": 1,
+        "inside": [
+          "player.tone"
+        ]
+      },
+      {
+        "name": "attack",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": 0,
+        "max": 10,
+        "unit": "s",
+        "inside": [
+          "late.a"
+        ]
+      },
+      {
+        "name": "release",
+        "flow": "value",
+        "type": "number",
+        "default": 1,
+        "min": 0.05,
+        "max": 20,
+        "unit": "x",
+        "inside": [
+          "tail.a"
+        ]
+      },
+      {
+        "name": "room",
+        "flow": "value",
+        "type": "number",
+        "default": 0.12,
+        "min": 0,
+        "max": 1,
+        "inside": [
+          "space.mix"
+        ]
+      },
+      {
+        "name": "level",
+        "flow": "value",
+        "type": "number",
+        "default": 1,
+        "min": 0,
+        "max": 4,
+        "unit": "x",
+        "inside": [
+          "loud.gain"
+        ]
+      }
+    ],
+    "out": [
+      {
+        "name": "audio",
+        "flow": "stream",
+        "type": "audio",
+        "formats": [
+          "1"
+        ],
+        "inside": [
+          "loud.audio"
+        ],
+        "fail": "zero"
+      }
+    ],
+    "patch": true,
+    "shipped": true,
+    "addon": "instruments"
+  },
+  {
+    "id": "instrument.synth-bass",
+    "dir": "core/kinds/instrument.synth-bass",
+    "in": [
+      {
+        "name": "notes",
+        "flow": "event",
+        "type": "note",
+        "inside": [
+          "player.notes"
+        ]
+      },
+      {
+        "name": "pedal",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": 0,
+        "max": 1,
+        "inside": [
+          "player.pedal"
+        ]
+      },
+      {
+        "name": "bend",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": -1,
+        "max": 1,
+        "inside": [
+          "player.bend"
+        ]
+      },
+      {
+        "name": "transpose",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": -48,
+        "max": 48,
+        "unit": "semitones",
+        "inside": [
+          "player.transpose"
+        ]
+      },
+      {
+        "name": "touch",
+        "flow": "value",
+        "type": "number",
+        "default": 1,
+        "min": 0,
+        "max": 2,
+        "inside": [
+          "player.touch"
+        ]
+      },
+      {
+        "name": "tone",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": -1,
+        "max": 1,
+        "inside": [
+          "player.tone"
+        ]
+      },
+      {
+        "name": "attack",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": 0,
+        "max": 10,
+        "unit": "s",
+        "inside": [
+          "late.a"
+        ]
+      },
+      {
+        "name": "release",
+        "flow": "value",
+        "type": "number",
+        "default": 1,
+        "min": 0.05,
+        "max": 20,
+        "unit": "x",
+        "inside": [
+          "tail.a"
+        ]
+      },
+      {
+        "name": "room",
+        "flow": "value",
+        "type": "number",
+        "default": 0.03,
+        "min": 0,
+        "max": 1,
+        "inside": [
+          "space.mix"
+        ]
+      },
+      {
+        "name": "level",
+        "flow": "value",
+        "type": "number",
+        "default": 1,
+        "min": 0,
+        "max": 4,
+        "unit": "x",
+        "inside": [
+          "loud.gain"
+        ]
+      }
+    ],
+    "out": [
+      {
+        "name": "audio",
+        "flow": "stream",
+        "type": "audio",
+        "formats": [
+          "1"
+        ],
+        "inside": [
+          "loud.audio"
+        ],
+        "fail": "zero"
+      }
+    ],
+    "patch": true,
+    "shipped": true,
+    "addon": "instruments"
+  },
+  {
+    "id": "instrument.synth-brass",
+    "dir": "core/kinds/instrument.synth-brass",
+    "in": [
+      {
+        "name": "notes",
+        "flow": "event",
+        "type": "note",
+        "inside": [
+          "player.notes"
+        ]
+      },
+      {
+        "name": "pedal",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": 0,
+        "max": 1,
+        "inside": [
+          "player.pedal"
+        ]
+      },
+      {
+        "name": "bend",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": -1,
+        "max": 1,
+        "inside": [
+          "player.bend"
+        ]
+      },
+      {
+        "name": "transpose",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": -48,
+        "max": 48,
+        "unit": "semitones",
+        "inside": [
+          "player.transpose"
+        ]
+      },
+      {
+        "name": "touch",
+        "flow": "value",
+        "type": "number",
+        "default": 1,
+        "min": 0,
+        "max": 2,
+        "inside": [
+          "player.touch"
+        ]
+      },
+      {
+        "name": "tone",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": -1,
+        "max": 1,
+        "inside": [
+          "player.tone"
+        ]
+      },
+      {
+        "name": "attack",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": 0,
+        "max": 10,
+        "unit": "s",
+        "inside": [
+          "late.a"
+        ]
+      },
+      {
+        "name": "release",
+        "flow": "value",
+        "type": "number",
+        "default": 1,
+        "min": 0.05,
+        "max": 20,
+        "unit": "x",
+        "inside": [
+          "tail.a"
+        ]
+      },
+      {
+        "name": "room",
+        "flow": "value",
+        "type": "number",
+        "default": 0.15,
+        "min": 0,
+        "max": 1,
+        "inside": [
+          "space.mix"
+        ]
+      },
+      {
+        "name": "level",
+        "flow": "value",
+        "type": "number",
+        "default": 1,
+        "min": 0,
+        "max": 4,
+        "unit": "x",
+        "inside": [
+          "loud.gain"
+        ]
+      }
+    ],
+    "out": [
+      {
+        "name": "audio",
+        "flow": "stream",
+        "type": "audio",
+        "formats": [
+          "1"
+        ],
+        "inside": [
+          "loud.audio"
+        ],
+        "fail": "zero"
+      }
+    ],
+    "patch": true,
+    "shipped": true,
+    "addon": "instruments"
+  },
+  {
+    "id": "instrument.synth-lead",
+    "dir": "core/kinds/instrument.synth-lead",
+    "in": [
+      {
+        "name": "notes",
+        "flow": "event",
+        "type": "note",
+        "inside": [
+          "player.notes"
+        ]
+      },
+      {
+        "name": "pedal",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": 0,
+        "max": 1,
+        "inside": [
+          "player.pedal"
+        ]
+      },
+      {
+        "name": "bend",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": -1,
+        "max": 1,
+        "inside": [
+          "player.bend"
+        ]
+      },
+      {
+        "name": "transpose",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": -48,
+        "max": 48,
+        "unit": "semitones",
+        "inside": [
+          "player.transpose"
+        ]
+      },
+      {
+        "name": "touch",
+        "flow": "value",
+        "type": "number",
+        "default": 1,
+        "min": 0,
+        "max": 2,
+        "inside": [
+          "player.touch"
+        ]
+      },
+      {
+        "name": "tone",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": -1,
+        "max": 1,
+        "inside": [
+          "player.tone"
+        ]
+      },
+      {
+        "name": "attack",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": 0,
+        "max": 10,
+        "unit": "s",
+        "inside": [
+          "late.a"
+        ]
+      },
+      {
+        "name": "release",
+        "flow": "value",
+        "type": "number",
+        "default": 1,
+        "min": 0.05,
+        "max": 20,
+        "unit": "x",
+        "inside": [
+          "tail.a"
+        ]
+      },
+      {
+        "name": "room",
+        "flow": "value",
+        "type": "number",
+        "default": 0.12,
+        "min": 0,
+        "max": 1,
+        "inside": [
+          "space.mix"
+        ]
+      },
+      {
+        "name": "level",
+        "flow": "value",
+        "type": "number",
+        "default": 1,
+        "min": 0,
+        "max": 4,
+        "unit": "x",
+        "inside": [
+          "loud.gain"
+        ]
+      }
+    ],
+    "out": [
+      {
+        "name": "audio",
+        "flow": "stream",
+        "type": "audio",
+        "formats": [
+          "1"
+        ],
+        "inside": [
+          "loud.audio"
+        ],
+        "fail": "zero"
+      }
+    ],
+    "patch": true,
+    "shipped": true,
+    "addon": "instruments"
+  },
+  {
+    "id": "instrument.synth-pad",
+    "dir": "core/kinds/instrument.synth-pad",
+    "in": [
+      {
+        "name": "notes",
+        "flow": "event",
+        "type": "note",
+        "inside": [
+          "player.notes"
+        ]
+      },
+      {
+        "name": "pedal",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": 0,
+        "max": 1,
+        "inside": [
+          "player.pedal"
+        ]
+      },
+      {
+        "name": "bend",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": -1,
+        "max": 1,
+        "inside": [
+          "player.bend"
+        ]
+      },
+      {
+        "name": "transpose",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": -48,
+        "max": 48,
+        "unit": "semitones",
+        "inside": [
+          "player.transpose"
+        ]
+      },
+      {
+        "name": "touch",
+        "flow": "value",
+        "type": "number",
+        "default": 1,
+        "min": 0,
+        "max": 2,
+        "inside": [
+          "player.touch"
+        ]
+      },
+      {
+        "name": "tone",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": -1,
+        "max": 1,
+        "inside": [
+          "player.tone"
+        ]
+      },
+      {
+        "name": "attack",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": 0,
+        "max": 10,
+        "unit": "s",
+        "inside": [
+          "late.a"
+        ]
+      },
+      {
+        "name": "release",
+        "flow": "value",
+        "type": "number",
+        "default": 1,
+        "min": 0.05,
+        "max": 20,
+        "unit": "x",
+        "inside": [
+          "tail.a"
+        ]
+      },
+      {
+        "name": "room",
+        "flow": "value",
+        "type": "number",
+        "default": 0.35,
+        "min": 0,
+        "max": 1,
+        "inside": [
+          "space.mix"
+        ]
+      },
+      {
+        "name": "level",
+        "flow": "value",
+        "type": "number",
+        "default": 1,
+        "min": 0,
+        "max": 4,
+        "unit": "x",
+        "inside": [
+          "loud.gain"
+        ]
+      }
+    ],
+    "out": [
+      {
+        "name": "audio",
+        "flow": "stream",
+        "type": "audio",
+        "formats": [
+          "1"
+        ],
+        "inside": [
+          "loud.audio"
+        ],
+        "fail": "zero"
+      }
+    ],
+    "patch": true,
+    "shipped": true,
+    "addon": "instruments"
+  },
+  {
+    "id": "instrument.synth-pluck",
+    "dir": "core/kinds/instrument.synth-pluck",
+    "in": [
+      {
+        "name": "notes",
+        "flow": "event",
+        "type": "note",
+        "inside": [
+          "player.notes"
+        ]
+      },
+      {
+        "name": "pedal",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": 0,
+        "max": 1,
+        "inside": [
+          "player.pedal"
+        ]
+      },
+      {
+        "name": "bend",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": -1,
+        "max": 1,
+        "inside": [
+          "player.bend"
+        ]
+      },
+      {
+        "name": "transpose",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": -48,
+        "max": 48,
+        "unit": "semitones",
+        "inside": [
+          "player.transpose"
+        ]
+      },
+      {
+        "name": "touch",
+        "flow": "value",
+        "type": "number",
+        "default": 1,
+        "min": 0,
+        "max": 2,
+        "inside": [
+          "player.touch"
+        ]
+      },
+      {
+        "name": "tone",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": -1,
+        "max": 1,
+        "inside": [
+          "player.tone"
+        ]
+      },
+      {
+        "name": "attack",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": 0,
+        "max": 10,
+        "unit": "s",
+        "inside": [
+          "late.a"
+        ]
+      },
+      {
+        "name": "release",
+        "flow": "value",
+        "type": "number",
+        "default": 1,
+        "min": 0.05,
+        "max": 20,
+        "unit": "x",
+        "inside": [
+          "tail.a"
+        ]
+      },
+      {
+        "name": "room",
+        "flow": "value",
+        "type": "number",
+        "default": 0.18,
+        "min": 0,
+        "max": 1,
+        "inside": [
+          "space.mix"
+        ]
+      },
+      {
+        "name": "level",
+        "flow": "value",
+        "type": "number",
+        "default": 1,
+        "min": 0,
+        "max": 4,
+        "unit": "x",
+        "inside": [
+          "loud.gain"
+        ]
+      }
+    ],
+    "out": [
+      {
+        "name": "audio",
+        "flow": "stream",
+        "type": "audio",
+        "formats": [
+          "1"
+        ],
+        "inside": [
+          "loud.audio"
+        ],
+        "fail": "zero"
+      }
+    ],
+    "patch": true,
+    "shipped": true,
+    "addon": "instruments"
+  },
+  {
+    "id": "instrument.synth-strings",
+    "dir": "core/kinds/instrument.synth-strings",
+    "in": [
+      {
+        "name": "notes",
+        "flow": "event",
+        "type": "note",
+        "inside": [
+          "player.notes"
+        ]
+      },
+      {
+        "name": "pedal",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": 0,
+        "max": 1,
+        "inside": [
+          "player.pedal"
+        ]
+      },
+      {
+        "name": "bend",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": -1,
+        "max": 1,
+        "inside": [
+          "player.bend"
+        ]
+      },
+      {
+        "name": "transpose",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": -48,
+        "max": 48,
+        "unit": "semitones",
+        "inside": [
+          "player.transpose"
+        ]
+      },
+      {
+        "name": "touch",
+        "flow": "value",
+        "type": "number",
+        "default": 1,
+        "min": 0,
+        "max": 2,
+        "inside": [
+          "player.touch"
+        ]
+      },
+      {
+        "name": "tone",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": -1,
+        "max": 1,
+        "inside": [
+          "player.tone"
+        ]
+      },
+      {
+        "name": "attack",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": 0,
+        "max": 10,
+        "unit": "s",
+        "inside": [
+          "late.a"
+        ]
+      },
+      {
+        "name": "release",
+        "flow": "value",
+        "type": "number",
+        "default": 1,
+        "min": 0.05,
+        "max": 20,
+        "unit": "x",
+        "inside": [
+          "tail.a"
+        ]
+      },
+      {
+        "name": "room",
+        "flow": "value",
+        "type": "number",
+        "default": 0.22,
+        "min": 0,
+        "max": 1,
+        "inside": [
+          "space.mix"
+        ]
+      },
+      {
+        "name": "level",
+        "flow": "value",
+        "type": "number",
+        "default": 1,
+        "min": 0,
+        "max": 4,
+        "unit": "x",
+        "inside": [
+          "loud.gain"
+        ]
+      }
+    ],
+    "out": [
+      {
+        "name": "audio",
+        "flow": "stream",
+        "type": "audio",
+        "formats": [
+          "1"
+        ],
+        "inside": [
+          "loud.audio"
+        ],
+        "fail": "zero"
+      }
+    ],
+    "patch": true,
+    "shipped": true,
+    "addon": "instruments"
+  },
+  {
+    "id": "instrument.trumpet",
+    "dir": "core/kinds/instrument.trumpet",
+    "in": [
+      {
+        "name": "notes",
+        "flow": "event",
+        "type": "note",
+        "inside": [
+          "player.notes"
+        ]
+      },
+      {
+        "name": "pedal",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": 0,
+        "max": 1,
+        "inside": [
+          "player.pedal"
+        ]
+      },
+      {
+        "name": "bend",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": -1,
+        "max": 1,
+        "inside": [
+          "player.bend"
+        ]
+      },
+      {
+        "name": "transpose",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": -48,
+        "max": 48,
+        "unit": "semitones",
+        "inside": [
+          "player.transpose"
+        ]
+      },
+      {
+        "name": "touch",
+        "flow": "value",
+        "type": "number",
+        "default": 1,
+        "min": 0,
+        "max": 2,
+        "inside": [
+          "player.touch"
+        ]
+      },
+      {
+        "name": "tone",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": -1,
+        "max": 1,
+        "inside": [
+          "player.tone"
+        ]
+      },
+      {
+        "name": "attack",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": 0,
+        "max": 10,
+        "unit": "s",
+        "inside": [
+          "player.attack"
+        ]
+      },
+      {
+        "name": "release",
+        "flow": "value",
+        "type": "number",
+        "default": 1,
+        "min": 0.05,
+        "max": 20,
+        "unit": "x",
+        "inside": [
+          "player.release"
+        ]
+      },
+      {
+        "name": "room",
+        "flow": "value",
+        "type": "number",
+        "default": 0.18,
+        "min": 0,
+        "max": 1,
+        "inside": [
+          "space.mix"
+        ]
+      },
+      {
+        "name": "level",
+        "flow": "value",
+        "type": "number",
+        "default": 1,
+        "min": 0,
+        "max": 4,
+        "unit": "x",
+        "inside": [
+          "player.level"
+        ]
+      }
+    ],
+    "out": [
+      {
+        "name": "audio",
+        "flow": "stream",
+        "type": "audio",
+        "formats": [
+          "1"
+        ],
+        "inside": [
+          "space.audio"
+        ],
+        "fail": "zero"
+      }
+    ],
+    "patch": true,
+    "shipped": true,
+    "addon": "instruments"
+  },
+  {
+    "id": "instrument.tubular-bells",
+    "dir": "core/kinds/instrument.tubular-bells",
+    "in": [
+      {
+        "name": "notes",
+        "flow": "event",
+        "type": "note",
+        "inside": [
+          "player.notes"
+        ]
+      },
+      {
+        "name": "pedal",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": 0,
+        "max": 1,
+        "inside": [
+          "player.pedal"
+        ]
+      },
+      {
+        "name": "bend",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": -1,
+        "max": 1,
+        "inside": [
+          "player.bend"
+        ]
+      },
+      {
+        "name": "transpose",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": -48,
+        "max": 48,
+        "unit": "semitones",
+        "inside": [
+          "player.transpose"
+        ]
+      },
+      {
+        "name": "touch",
+        "flow": "value",
+        "type": "number",
+        "default": 1,
+        "min": 0,
+        "max": 2,
+        "inside": [
+          "player.touch"
+        ]
+      },
+      {
+        "name": "tone",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": -1,
+        "max": 1,
+        "inside": [
+          "player.tone"
+        ]
+      },
+      {
+        "name": "attack",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": 0,
+        "max": 10,
+        "unit": "s",
+        "inside": [
+          "player.attack"
+        ]
+      },
+      {
+        "name": "release",
+        "flow": "value",
+        "type": "number",
+        "default": 1,
+        "min": 0.05,
+        "max": 20,
+        "unit": "x",
+        "inside": [
+          "player.release"
+        ]
+      },
+      {
+        "name": "room",
+        "flow": "value",
+        "type": "number",
+        "default": 0.22,
+        "min": 0,
+        "max": 1,
+        "inside": [
+          "space.mix"
+        ]
+      },
+      {
+        "name": "level",
+        "flow": "value",
+        "type": "number",
+        "default": 1,
+        "min": 0,
+        "max": 4,
+        "unit": "x",
+        "inside": [
+          "player.level"
+        ]
+      }
+    ],
+    "out": [
+      {
+        "name": "audio",
+        "flow": "stream",
+        "type": "audio",
+        "formats": [
+          "1"
+        ],
+        "inside": [
+          "space.audio"
+        ],
+        "fail": "zero"
+      }
+    ],
+    "patch": true,
+    "shipped": true,
+    "addon": "instruments"
+  },
+  {
+    "id": "instrument.vibraphone",
+    "dir": "core/kinds/instrument.vibraphone",
+    "in": [
+      {
+        "name": "notes",
+        "flow": "event",
+        "type": "note",
+        "inside": [
+          "player.notes"
+        ]
+      },
+      {
+        "name": "pedal",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": 0,
+        "max": 1,
+        "inside": [
+          "player.pedal"
+        ]
+      },
+      {
+        "name": "bend",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": -1,
+        "max": 1,
+        "inside": [
+          "player.bend"
+        ]
+      },
+      {
+        "name": "transpose",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": -48,
+        "max": 48,
+        "unit": "semitones",
+        "inside": [
+          "player.transpose"
+        ]
+      },
+      {
+        "name": "touch",
+        "flow": "value",
+        "type": "number",
+        "default": 1,
+        "min": 0,
+        "max": 2,
+        "inside": [
+          "player.touch"
+        ]
+      },
+      {
+        "name": "tone",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": -1,
+        "max": 1,
+        "inside": [
+          "player.tone"
+        ]
+      },
+      {
+        "name": "attack",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": 0,
+        "max": 10,
+        "unit": "s",
+        "inside": [
+          "player.attack"
+        ]
+      },
+      {
+        "name": "release",
+        "flow": "value",
+        "type": "number",
+        "default": 1,
+        "min": 0.05,
+        "max": 20,
+        "unit": "x",
+        "inside": [
+          "player.release"
+        ]
+      },
+      {
+        "name": "room",
+        "flow": "value",
+        "type": "number",
+        "default": 0.12,
+        "min": 0,
+        "max": 1,
+        "inside": [
+          "space.mix"
+        ]
+      },
+      {
+        "name": "level",
+        "flow": "value",
+        "type": "number",
+        "default": 1,
+        "min": 0,
+        "max": 4,
+        "unit": "x",
+        "inside": [
+          "player.level"
+        ]
+      }
+    ],
+    "out": [
+      {
+        "name": "audio",
+        "flow": "stream",
+        "type": "audio",
+        "formats": [
+          "1"
+        ],
+        "inside": [
+          "space.audio"
+        ],
+        "fail": "zero"
+      }
+    ],
+    "patch": true,
+    "shipped": true,
+    "addon": "instruments"
+  },
+  {
+    "id": "instrument.violin",
+    "dir": "core/kinds/instrument.violin",
+    "in": [
+      {
+        "name": "notes",
+        "flow": "event",
+        "type": "note",
+        "inside": [
+          "player.notes"
+        ]
+      },
+      {
+        "name": "pedal",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": 0,
+        "max": 1,
+        "inside": [
+          "player.pedal"
+        ]
+      },
+      {
+        "name": "bend",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": -1,
+        "max": 1,
+        "inside": [
+          "player.bend"
+        ]
+      },
+      {
+        "name": "transpose",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": -48,
+        "max": 48,
+        "unit": "semitones",
+        "inside": [
+          "player.transpose"
+        ]
+      },
+      {
+        "name": "touch",
+        "flow": "value",
+        "type": "number",
+        "default": 1,
+        "min": 0,
+        "max": 2,
+        "inside": [
+          "player.touch"
+        ]
+      },
+      {
+        "name": "tone",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": -1,
+        "max": 1,
+        "inside": [
+          "player.tone"
+        ]
+      },
+      {
+        "name": "attack",
+        "flow": "value",
+        "type": "number",
+        "default": 0,
+        "min": 0,
+        "max": 10,
+        "unit": "s",
+        "inside": [
+          "player.attack"
+        ]
+      },
+      {
+        "name": "release",
+        "flow": "value",
+        "type": "number",
+        "default": 1,
+        "min": 0.05,
+        "max": 20,
+        "unit": "x",
+        "inside": [
+          "player.release"
+        ]
+      },
+      {
+        "name": "room",
+        "flow": "value",
+        "type": "number",
+        "default": 0.2,
+        "min": 0,
+        "max": 1,
+        "inside": [
+          "space.mix"
+        ]
+      },
+      {
+        "name": "level",
+        "flow": "value",
+        "type": "number",
+        "default": 1,
+        "min": 0,
+        "max": 4,
+        "unit": "x",
+        "inside": [
+          "player.level"
+        ]
+      }
+    ],
+    "out": [
+      {
+        "name": "audio",
+        "flow": "stream",
+        "type": "audio",
+        "formats": [
+          "1"
+        ],
+        "inside": [
+          "space.audio"
+        ],
+        "fail": "zero"
+      }
+    ],
+    "patch": true,
+    "shipped": true,
+    "addon": "instruments"
   },
   {
     "id": "keys.in",

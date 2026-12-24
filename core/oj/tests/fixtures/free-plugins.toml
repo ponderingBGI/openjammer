@@ -1,0 +1,85 @@
+# Free plugins people use, for `a_free_plugin_with_nothing_set_is_heard`
+# (tests/plugins.rs). Each is a file of a numbered release from the app's own
+# list of free plugins (src-tauri/plugins/list.json), its bytes pinned;
+# `scripts/ci/fetch-plugins.sh` reads this and refuses another. They are played
+# here and never passed on.
+
+[[plugin]]
+id = "dexed"
+version = "1.0.1"
+url = "https://github.com/asb2m10/dexed/releases/download/v1.0.1/Dexed-1.0.1-lnx.zip"
+sha256 = "2bac3d0c4237e8c22c4274b6d5b59fe6329fcae72864f81b5830393eff354fc1"
+archive = "zip"
+plugin_file = "Dexed.clap"
+
+[[plugin]]
+id = "six-sines"
+version = "1.2.0"
+url = "https://github.com/baconpaul/six-sines/releases/download/v1.2.0/six-sines-linux-2026-07-10-9b1b128.zip"
+sha256 = "a11c2d66fd06db608fe82e16f2f780893da0a1a5a8fdd731d70046188647f73f"
+archive = "zip"
+plugin_file = "Six Sines.vst3"
+
+[[plugin]]
+id = "ob-xf"
+version = "1.0.3"
+url = "https://github.com/surge-synthesizer/OB-Xf/releases/download/v1.0.3/ob-xf-Linux-v1.0.3.zip"
+sha256 = "72b60c83cf6426337031df744c34a047104a9d95f1feaf6cd048ecfa39f74c96"
+archive = "zip"
+plugin_file = "OB-Xf.clap"
+
+[[plugin]]
+id = "jc303"
+version = "0.12.0"
+url = "https://github.com/midilab/jc303/releases/download/v0.12.0/jc303-0.12.0-linux_x64-plugins.zip"
+sha256 = "d1c82311810abce7a6e19952d455ee87213c5ab19e9a07672ebbfea972db61ec"
+archive = "zip"
+plugin_file = "JC303.clap"
+
+[[plugin]]
+id = "ripplerx"
+version = "1.5.19"
+url = "https://github.com/tiagolr/ripplerx/releases/download/v1.5.19/ripplerx-linux-v1.5.19.zip"
+sha256 = "3b8ab9add298d2c77a1f81b6b63e4a668a79bf7f1b67edb063165010c9bec166"
+archive = "zip"
+plugin_file = "RipplerX.vst3"
+
+[[plugin]]
+id = "dragonfly-reverb"
+version = "3.2.10"
+url = "https://github.com/michaelwillis/dragonfly-reverb/releases/download/3.2.10/dragonfly-reverb-3.2.10-linux-x86_64.tar.xz"
+sha256 = "59f1593120de82e31dd194e2ab1536af14fec2b3ec6ec45abf6d9c8ac02ef430"
+archive = "tar.xz"
+plugin_file = "DragonflyHallReverb.clap"
+
+[[plugin]]
+id = "roomreverb"
+version = "1.4.1"
+url = "https://github.com/cvde/RoomReverb/releases/download/v1.4.1/RoomReverb-1.4.1-Linux-Plugin-Files.zip"
+sha256 = "7824c06f9b7e98c8dcd0b94ec8972b10fc19d79a81bb64793ea326f0786c7e9a"
+archive = "zip"
+plugin_file = "RoomReverb.clap"
+
+[[plugin]]
+id = "sauceeq"
+version = "0.8.0"
+url = "https://github.com/OpenSauce/SauceEQ/releases/download/v0.8.0/SauceEQ-v0.8.0-linux-x86_64.tar.gz"
+sha256 = "a2c0ac1f0a7bb141e3233d29b3c926ccf1095cba5301ede5d40b1f66ca322140"
+archive = "tar.gz"
+plugin_file = "SauceEQ.vst3"
+
+[[plugin]]
+id = "open-mbc"
+version = "0.2.2"
+url = "https://github.com/maor1993/open_mbc/releases/download/v0.2.2/open_mbc-v0.2.2-ubuntu-22.04.zip"
+sha256 = "560fed1cc11fb48509c871f2212e1db0c363071652917cb667c4bd24bb170811"
+archive = "zip"
+plugin_file = "Open Mbc.vst3"
+
+[[plugin]]
+id = "geonkick"
+version = "3.9.0"
+url = "https://github.com/quamplex/geonkick/releases/download/v3.9.0/GNULinux_binaries_v3.9.0_basic.zip"
+sha256 = "2ac941877bea77983677861f32cd35255fd502e2d96514702bf9e749aeb0c44c"
+archive = "zip"
+plugin_file = "Geonkick.vst3"

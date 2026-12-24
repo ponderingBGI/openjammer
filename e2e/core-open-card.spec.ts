@@ -28,12 +28,11 @@ for (const [width, height] of [[1440, 900], [1280, 720]] as const) {
         const pill = (await page.locator('.oj-transport').first().boundingBox())!;
         expect(box.y).toBeGreaterThanOrEqual(0);
         expect(box.y + box.height).toBeLessThanOrEqual(pill.y);
-        for (const port of ['notes', 'attack', 'release', 'level', 'bend', 'range', 'sustain']) {
+        for (const port of ['notes', 'pedal', 'bend', 'touch', 'tone', 'attack', 'release', 'room', 'level']) {
             await expect(socket(page, 'synth', port)).toHaveCount(1);
             await expect(socket(page, 'synth', port)).toBeVisible();
         }
-        await expect(card(page, 'synth').getByRole('slider')).toHaveCount(5);
-        await expect(card(page, 'synth').getByRole('checkbox', { name: 'Sustain' })).toHaveCount(1);
+        await expect(card(page, 'synth').getByRole('slider', { name: /^(touch|tone|attack|release|room|level)$/i })).toHaveCount(6);
     });
 }
 

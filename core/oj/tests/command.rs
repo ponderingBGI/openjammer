@@ -4260,6 +4260,103 @@ fn a_frozen_patch_keeps_the_blobs_it_names_beside_it() {
     assert_eq!(wav_samples(Path::new(&out))[0], 0.5);
 }
 
+#[test]
+fn an_instrument_plays_the_sound_that_ships_beside_the_kinds() {
+    let scratch = Scratch::new("blob-shipped");
+    let home = scratch.0.join("home");
+    ship(&home, &["audio.sample", "ctl.pulse"]);
+    let bytes = wav_file(1, 48_000, false, &[0.5; 64]);
+    let hex = oj::hash::hex(&oj::hash::of(&bytes));
+    scratch.write(
+        "home/kinds/test.kick/kind.oj",
+        "kind test.kick\nin play event trigger -> s.play\nout audio stream <- s.audio\n",
+    );
+    scratch.write(
+        "home/kinds/test.kick/patch.oj",
+        &format!("node s audio.sample sample=blob:{hex}:kick.wav\n"),
+    );
+    scratch.write("home/kinds/test.kick/README.md", "A kick.\n");
+    let patch = scratch.write(
+        "song.oj",
+        "node beat ctl.pulse rate=0.5\nnode k test.kick\nnode out audio.out\n\
+         wire beat.tick -> k.play\nwire k.audio -> out.audio\n",
+    );
+    let home_arg = home.display().to_string();
+    let env = [("OJ_BLOBS", ""), ("OJ_HOME", home_arg.as_str())];
+    let out = scratch.0.join("out.wav");
+    let out_arg = out.display().to_string();
+    let render = || {
+        oj_with(
+            &env,
+            &["render", &patch, "--seconds", "0.01", "--out", &out_arg],
+        )
+    };
+
+    // Without the sound the instrument is silent, and it is said who reads it.
+    let ran = render();
+    let said = format!("blob:{hex}:kick.wav (read by k/s.sample)");
+    assert!(ran.ok && ran.err.contains(&said), "{}", ran.err);
+    assert_eq!(wav_samples(&out)[0], 0.0);
+    let ran = oj_with(&env, &["blob", "check", &patch]);
+    assert!(!ran.ok && ran.err.contains(&said), "{}", ran.err);
+    // Bytes that are not the ones the name says are never played.
+    let shipped = home.join("sounds").join(&hex);
+    std::fs::create_dir_all(home.join("sounds")).unwrap();
+    std::fs::write(&shipped, "other").unwrap();
+    let ran = render();
+    assert!(
+        ran.err.contains("is not the bytes its name says"),
+        "{}",
+        ran.err
+    );
+
+    // With it the first frame sounds, and nothing is copied to the project.
+    std::fs::write(&shipped, &bytes).unwrap();
+    let ran = render();
+    assert!(ran.ok && !ran.err.contains("note:"), "{}", ran.err);
+    assert_eq!(wav_samples(&out)[0], 0.5);
+    let ran = oj_with(&env, &["blob", "list", &patch]);
+    let line = format!("{said}  {} bytes, shipped", bytes.len());
+    assert!(ran.out.contains(&line), "{}", ran.out);
+    let ran = oj_with(&env, &["blob", "check", &patch]);
+    assert!(
+        ran.ok && ran.out.contains("ok (1 blobs, 1 shipped with Openjammer)"),
+        "{}{}",
+        ran.out,
+        ran.err
+    );
+    assert!(oj_with(&env, &["blob", "gc", &patch]).ok);
+    assert!(shipped.is_file());
+    let own = scratch.0.join("song.oj.blobs");
+    assert!(!own.exists());
+
+    // A served patch has it too, and gives it to who asks.
+    {
+        let _serving = Serving::start_with(&env, &patch, &[]);
+        assert!(!oj(&["tell", &patch, "missing"]).out.contains("missing"));
+        let ran = oj(&["tell", &patch, &format!("fetch {hex}")]);
+        assert!(ran.out.starts_with(&format!("blob {hex} ")), "{}", ran.out);
+        let direct = format!("node t audio.sample sample=blob:{hex}:kick.wav");
+        assert!(oj(&["tell", &patch, &direct]).ok);
+        let ran = oj(&["tell", &patch, "blobs"]);
+        let line = format!("stored {hex} {} shipped \"kick.wav\" t.sample", bytes.len());
+        assert!(ran.out.contains(&line), "{}", ran.out);
+        assert!(oj(&["tell", &patch, "del t"]).ok);
+    }
+    assert!(!own.exists());
+
+    // Frozen, the patch keeps the instrument as it is, and so its sound: it
+    // plays with an Openjammer that ships another.
+    let ran = oj_with(&env, &["freeze", &patch]);
+    let took = format!("took blob:{hex}:kick.wav (read by k/s.sample)");
+    assert!(ran.ok && ran.out.contains(&took), "{}{}", ran.out, ran.err);
+    std::fs::remove_file(&shipped).unwrap();
+    assert!(oj_with(&env, &["blob", "gc", &patch]).ok);
+    let ran = render();
+    assert!(ran.ok && !ran.err.contains("note:"), "{}", ran.err);
+    assert_eq!(wav_samples(&out)[0], 0.5);
+}
+
 /// A worker for the tests that says how many bytes it was given and their sum.
 const MEASURE: &str = r#"
 use std::io::{BufRead, Read, Write};
