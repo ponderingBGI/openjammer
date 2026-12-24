@@ -24,8 +24,8 @@ const BASS = [
     'node filter audio.lowpass cutoff=300', 'node wave ctl.lfo rate=2', 'wire wave.value -> filter.cutoff', 'node dirt audio.distortion', 'wire b.audio -> filter.audio', 'wire filter.audio -> dirt.audio',
     ...strip('bass', 'dirt.audio', 'out.audio'), 'node more timeline.track',
 ];
-const doubled = (patch: CoreDoc, layout: string[] = [], named?: ReadonlySet<string>) => {
-    const lines = instrumentLines(patch, docFromLines(layout), [{ node: 'more', name: 'Bass 2', voice: 'audio.poly attack=0.2', beside: { track: 'bass', instrument: 'b' } }], kinds, named);
+const doubled = (patch: CoreDoc, layout: string[] = [], named?: ReadonlySet<string>, brings?: ReadonlySet<string>) => {
+    const lines = instrumentLines(patch, docFromLines(layout), [{ node: 'more', name: 'Bass 2', voice: 'audio.poly attack=0.2', beside: { track: 'bass', instrument: 'b' }, brings }], kinds, named);
     return { lines, patch: patchAfter(patch, lines.filter((line) => !line.startsWith('layout '))) };
 };
 /** What the sound `from` passes on its way, as kinds. */
@@ -72,9 +72,35 @@ describe('a doubled track', () => {
         expect(way(after, 'bass-2.audio').slice(-2)).toEqual(['audio.reverb', 'audio.out']);
     });
 
-    it('leaves out the effects its clips bring', () => {
-        const { patch } = doubled(docFromLines(BASS), [], new Set(['filter']));
-        expect(way(patch, 'bass-2.audio')).toEqual(['audio.distortion', 'audio.pan', 'audio.gain', 'audio.mix', 'audio.out']);
+    it('has the effects of clips where the first has them, by the names its clips give them, and none where they bring none', () => {
+        const none = doubled(docFromLines(BASS), [], new Set(['filter'])).patch;
+        expect(way(none, 'bass-2.audio')).toEqual(['audio.distortion', 'audio.pan', 'audio.gain', 'audio.mix', 'audio.out']);
+        const { patch } = doubled(docFromLines(BASS), [], new Set(['filter', 'filter_on_more']), new Set(['filter_on_more']));
+        expect(patch.wires.get('filter_on_more.audio')).toBe('bass-2.audio');
+        expect(way(patch, 'bass-2.audio')).toEqual(way(patch, 'b.audio'));
+    });
+
+    it('steps back for the same kick, which plays on', () => {
+        const patch = docFromLines([
+            'node out audio.out', 'node bass timeline.track', 'node b audio.poly', 'node kick audio.poly', 'node duck audio.duck', 'node mix audio.mix',
+            'wire b.audio -> duck.audio', 'wire kick.audio -> duck.by', 'wire kick.audio -> mix.b', ...strip('bass', 'duck.audio', 'mix.a'), 'wire mix.audio -> out.audio', 'node more timeline.track',
+        ]);
+        const after = doubled(patch).patch;
+        expect(after.wires.get('duck-2.by')).toBe('kick.audio');
+        expect(after.wires.get('mix.b')).toBe('kick.audio');
+        // The kick doubled is heard too, and is not only what the duck listens to.
+        expect(effectsAlone({ patch, kinds }, 'kick.audio')).toEqual({ effects: [], to: ['out.audio'] });
+    });
+
+    it('goes everywhere the first is heard, and not into what only listens', () => {
+        const patch = docFromLines([
+            'node out audio.out', 'node bass timeline.track', 'node b audio.poly', 'node tuner audio.tuner', 'node echo audio.delay', 'node mix audio.mix',
+            'wire bass-gain.audio -> tuner.audio', ...strip('bass', 'b.audio', 'mix.a'), 'wire bass-gain.audio -> echo.audio', 'wire echo.audio -> mix.b', 'wire mix.audio -> out.audio', 'node more timeline.track',
+        ]);
+        expect(effectsAlone({ patch, kinds }, 'b.audio')).toEqual({ effects: [], to: ['out.audio', 'echo.audio'] });
+        const after = doubled(patch).patch;
+        for (const id of ['bass-gain', 'more-gain']) expect(way(after, `${id}.audio`).length, id).toBeGreaterThan(0);
+        expect([...after.wires].filter(([, from]) => from === 'more-gain.audio')).toHaveLength(2);
     });
 
     it('goes with its effects, and leaves the one it was made like as it was', () => {
@@ -84,6 +110,14 @@ describe('a doubled track', () => {
         const left = patchAfter(was, ['del more']);
         expect([...gone.nodes.keys()].sort()).toEqual([...left.nodes.keys()].sort());
         expect([...gone.wires].sort()).toEqual([...left.wires].sort());
+    });
+
+    it('leaves its effect to another that goes through it too', () => {
+        const { patch } = doubled(docFromLines(BASS));
+        const guest = patchAfter(patch, ['node guest audio.poly', 'node both audio.mix', 'unwire filter-2.audio', 'wire bass-2.audio -> both.a', 'wire guest.audio -> both.b', 'wire both.audio -> filter-2.audio']);
+        const gone = patchAfter(guest, takenOutLines(guest, docFromLines([]), ['more'], ['more'], new Set(), { of: [], kinds, like: ['more'] }));
+        expect(way(gone, 'guest.audio')).toContain('audio.out');
+        expect(gone.nodes.has('bass-2')).toBe(false);
     });
 
     it('has a sound of its own where the track plays sounds', () => {
@@ -99,7 +133,7 @@ describe('the effects a sound goes through alone', () => {
     it('end before the master and before a looper', () => {
         for (const kind of ['audio.master', 'audio.looper']) {
             const patch = docFromLines(['node out audio.out', 'node b audio.poly', 'node room audio.reverb', `node last ${kind}`, 'wire b.audio -> room.audio', 'wire room.audio -> last.audio', 'wire last.audio -> out.audio']);
-            expect(effectsAlone({ patch, kinds }, 'b.audio'), kind).toEqual({ effects: ['room'], to: 'last.audio' });
+            expect(effectsAlone({ patch, kinds }, 'b.audio'), kind).toEqual({ effects: ['room'], to: ['last.audio'] });
         }
     });
 });

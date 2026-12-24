@@ -8,29 +8,42 @@
 import { afterStrip } from './backstage';
 import { hears, jointsOf, SEND_KIND } from './joins';
 import { MASTER } from './master';
-import { effectOf, endOf, kindOf, type Wired } from './passes';
+import { effectOf, endOf, isSound, kindOf, type Wired } from './passes';
 import { splitRef, type CoreDoc } from './protocol';
 
 export const LOOPER = 'audio.looper';
+const SPEAKER = 'audio.out';
+
+/** Whether a sound that goes into `input` is heard: not where it is only listened to, as by a tuner, a dial it moves or a duck that steps back for it. */
+function isHeard(model: Wired, input: string, seen: Set<string> = new Set()): boolean {
+    const [node, port] = splitRef(input);
+    if (seen.has(input)) return false;
+    seen.add(input);
+    const kind = kindOf(model, node);
+    if (kind?.id === SPEAKER) return true;
+    const passes = effectOf(kind);
+    if (passes ? passes.in.name !== port : !kind?.in.some((one) => one.name === port && isSound(one))) return false;
+    return (kind?.out ?? []).filter(isSound).some(({ name }) => hears(model.patch, `${node}.${name}`).some((next) => isHeard(model, next, seen)));
+}
 
 /**
  * The effects the sound `from` goes through alone, in their order, and the
- * input that hears it behind them and its mix. The master is the whole song's,
- * and what a looper holds is played once. Those of `but` are passed by.
+ * inputs it is heard by behind them and its mix. The master is the whole
+ * song's, and what a looper holds is played once.
  */
-export function effectsAlone(model: Wired, from: string, but: ReadonlySet<string> = new Set()): { effects: string[]; to?: string } {
+export function effectsAlone(model: Wired, from: string): { effects: string[]; to: string[] } {
     const { patch } = model;
     const effects: string[] = [];
-    const seen = new Set<string>();
     for (let at = from; ;) {
-        const [to, ...more] = hears(patch, afterStrip(patch, at)).filter((input) => patch.nodes.get(splitRef(input)[0])?.kind !== SEND_KIND);
-        if (to === undefined) return { effects };
-        const [node, port] = splitRef(to);
+        const inputs = hears(patch, afterStrip(patch, at)).filter((input) => patch.nodes.get(splitRef(input)[0])?.kind !== SEND_KIND && isHeard(model, input));
+        const [node, port] = splitRef(inputs[0] ?? '');
         const kind = kindOf(model, node);
         const passes = effectOf(kind);
-        if (more.length || passes?.in.name !== port || kind?.id === MASTER || kind?.id === LOOPER || seen.has(node)) return { effects, to: endOf(jointsOf(patch), to) };
-        seen.add(node);
-        if (!but.has(node)) effects.push(node);
+        if (inputs.length !== 1 || passes?.in.name !== port || kind?.id === MASTER || kind?.id === LOOPER || effects.includes(node)) {
+            const joints = jointsOf(patch);
+            return { effects, to: [...new Set(inputs.map((to) => endOf(joints, to)))] };
+        }
+        effects.push(node);
         at = `${node}.${passes.out.name}`;
     }
 }
