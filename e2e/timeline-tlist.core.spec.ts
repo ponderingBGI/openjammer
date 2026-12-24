@@ -37,6 +37,7 @@
 
 import { expect, test, type Page } from '@playwright/test';
 import type { Arrangement } from '../src/song/types';
+import { installWebMidiShim, VirtualMidiInput } from './helpers/midi';
 import { keyboardOn } from './helpers/keyboardOn';
 import { laneHead, laneTool } from './helpers/laneHead';
 import {
@@ -1058,6 +1059,61 @@ test.describe('W6-E2E §8 — feedback (core)', () => {
         await expect(click).toHaveAttribute('aria-pressed', 'false');
         await page.keyboard.press('l');
         await expect(loop).toHaveAttribute('aria-pressed', 'false');
+    });
+
+    test('T54 — a fader of a MiniLab turned while the song plays goes into the song, and has the dial back while a hand moves it', async ({ page }) => {
+        const errors = collectPageErrors(page);
+        await installWebMidiShim(page, { name: 'Minilab3 MIDI', granted: true });
+        const device = new VirtualMidiInput(page);
+        const FADER = 82;
+        await bootCore(page, { project: 'example' });
+        // It takes the keyboard's place at its first key, and its first fader the synth's loudness.
+        await expect(async () => {
+            await device.note(60, 100, 60, 0, 120);
+            expect((await askEngine(page, 'patch')).some((line) => /wire \S+\.f1 -> synth\.level/.test(line))).toBe(true);
+        }).toPass({ timeout: 8_000 });
+
+        const tag = page.getByRole('button', { name: 'Put this movement in the song' });
+        const lines = async () => ((await snapshot(page)) as Arrangement).tracks.flatMap((track) => track.automation ?? []);
+        const peak = page.locator('.sound-picture__bead').first();
+        const height = async () => { const box = (await peak.boundingBox())!; return box.y + box.height / 2; };
+
+        // The song stands still: a fader only plays.
+        await device.turn(FADER, 40, 60, 100);
+        await expect(tag).toHaveCount(0);
+
+        await page.keyboard.press('Space');
+        await expect.poll(() => isRolling(page)).toBe(true);
+        await device.turn(FADER, 60, 120);
+        await device.turn(FADER, 120, 20);
+        await expect(tag).toBeVisible();
+        expect(await lines()).toHaveLength(0);
+        const box = (await tag.boundingBox())!;
+        await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+        await expect.poll(async () => (await lines()).map(({ ref }) => ref)).toEqual(['synth.level']);
+        await expect.poll(async () => (await askEngine(page, 'song')).some((line) => / automation\b.*target="synth\.level"/.test(line))).toBe(true);
+        await page.keyboard.press('Space');
+        await expect.poll(() => isRolling(page)).toBe(false);
+
+        // From the start again the song turns the dial, with the fader lying where it was left.
+        await page.keyboard.press('Home');
+        await page.keyboard.press('Space');
+        const heights: number[] = [];
+        await expect.poll(async () => {
+            heights.push(await height());
+            return Math.max(...heights) - Math.min(...heights);
+        }, { intervals: [60], timeout: 5_000 }).toBeGreaterThan(10);
+
+        // A hand on the fader writes over the line, in one step.
+        const [drawn] = await lines();
+        await device.turn(FADER, 100, 60, 300);
+        await expect.poll(async () => JSON.stringify((await lines())[0]!.points)).not.toBe(JSON.stringify(drawn!.points));
+        await expect(tag).toHaveCount(0);
+        await page.keyboard.press('Space');
+        await expect.poll(() => isRolling(page)).toBe(false);
+        await page.keyboard.press('Control+z');
+        await expect.poll(async () => JSON.stringify((await lines())[0]!.points)).toBe(JSON.stringify(drawn!.points));
+        expect(errors).toEqual([]);
     });
 
     test('T32c — what is played goes behind what is there, and is seen there, played and kept', async ({ page }) => {

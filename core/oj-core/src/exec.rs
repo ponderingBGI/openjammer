@@ -174,6 +174,14 @@ impl Io<'_> {
         }
     }
 
+    /// The number a value slot holds, as it is.
+    pub fn held(&self, slot: Slot) -> f32 {
+        match slot {
+            Slot::Value(v) => self.values[v as usize],
+            _ => 0.0,
+        }
+    }
+
     /// Publish a value output.
     pub fn set_value(&mut self, slot: Slot, value: f32) {
         if let Slot::Value(v) = slot {
