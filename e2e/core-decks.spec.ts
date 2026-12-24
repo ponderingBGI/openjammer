@@ -37,6 +37,30 @@ async function longestSilence(page: Page): Promise<() => Promise<number>> {
     return () => page.evaluate(() => (window as unknown as { __heard: { longest: number } }).__heard.longest);
 }
 
+test('a pad brings a row in, and its song plays and stops with it, in a page that draws nothing', async ({ page }) => {
+    await page.goto('/');
+    await expect(node(page, 'synth')).toBeVisible({ timeout: 30_000 });
+    const edited = await page.evaluate(() => (window as unknown as Core).__ojCore.session.edit([
+        'node clock ctl.transport bpm=120 autoplay=1',
+        'node beat note.steps s1=36 s2=42 s3=38 s4=42 length=4 beats=0.5', 'node kit audio.drums', 'wire beat.notes -> kit.notes',
+        'node pad ctl.trigger', 'node song audio.player', 'node decks audio.decks bars=0 start=1',
+        'wire kit.audio -> decks.in1', 'wire song.audio -> decks.in2', 'wire pad.press -> decks.go2', 'unwire out.audio', 'wire decks.audio -> out.audio',
+    ]).then(({ ok }) => ok));
+    expect(edited).toBe(true);
+    await page.locator('[data-core-song-input="song"]').setInputFiles({ name: 'Late_Light.wav', mimeType: 'audio/wav', buffer: madeSong(126, 20) });
+    await touchPage(page);
+    await expect(node(page, 'song').locator('.song-deck')).toHaveAttribute('data-player-state', 'ready', { timeout: 30_000 });
+    await expect.poll(() => said(page, 'decks.front')).toBe(1);
+    // As in a tab that is not looked at.
+    await page.evaluate(() => { window.requestAnimationFrame = () => 0; });
+    await askEngine(page, 'set pad.value 1');
+    await expect.poll(() => said(page, 'decks.front')).toBe(2);
+    await expect.poll(() => said(page, 'song.playing')).toBe(1);
+    await askEngine(page, 'fire decks.go 1');
+    await expect.poll(() => said(page, 'decks.front')).toBe(1);
+    await expect.poll(() => said(page, 'song.playing')).toBe(0);
+});
+
 test('a beat gives way to a song, in time and without a gap', async ({ page }) => {
     test.setTimeout(150_000);
     await page.goto('/');

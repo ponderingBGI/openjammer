@@ -2,7 +2,7 @@
 
 import { describe, expect, it } from 'vitest';
 import shipped from './fixtures/kinds.json';
-import { bringing, follows, glideTo, playersIn, rowOf, tempoFor, type DecksSaid } from '../decks';
+import { bringing, follows, glideTo, playersIn, rowOf, tempoFor, type DecksSaid, lengthAt, namesRow, SHOWN } from '../decks';
 import { docFromLines, type Kind } from '../protocol';
 
 const KINDS = new Map((shipped as unknown as Kind[]).map((kind) => [kind.id, kind]));
@@ -66,6 +66,12 @@ describe('the next song', () => {
         expect(plan(full, 'next', { said: REST, sounding: ['song', 'p3', 'p4', 'p5', 'p6', 'p7', 'p8'] })).toBeNull();
     });
 
+    it('calls a row by its song, else by what sounds there, through effects and mixes', () => {
+        const named = (patch: string[], row: string) => namesRow({ kinds: KINDS, patch: docFromLines(patch), layout: docFromLines([]) }, `decks.${row}`);
+        const both = [...set.filter((line) => !line.endsWith('in1')), 'node bass audio.string', 'node room audio.reverb', 'node m audio.mix', 'wire kit.audio -> room.audio', 'wire room.audio -> m.a', 'wire bass.audio -> m.b', 'wire m.audio -> decks.in1'];
+        expect([named(both, 'in1'), named(both, 'in2'), named(both, 'in3')]).toEqual([['kit', 'bass'], ['song'], []]);
+    });
+
     it('knows the players of a row, through an effect too', () => {
         const patch = docFromLines([...set.filter((line) => !line.endsWith('in2')), 'node fx audio.filter', 'wire song.audio -> fx.audio', 'wire fx.audio -> decks.in2']);
         expect([playersIn(patch, 'decks', 1), playersIn(patch, 'decks', 2), playersIn(patch, 'decks', 3)]).toEqual([[], ['song'], []]);
@@ -88,8 +94,14 @@ describe('what follows', () => {
         expect(follows(at(1, 2, 0, 0.7), at(2, 1, 0, 0.3))).toEqual({});
         expect(follows(at(2, 1, 0, 0.4), at(2, 1, 0, 0.5))).toEqual({ lead: 1 });
         expect(follows(at(1, 0, 2), at(1))).toEqual({ rests: true });
-        expect(follows(at(1), at(2))).toEqual({ rests: true });
+        // A cut, over before it is said that it comes.
+        expect(follows(at(1), at(2))).toEqual({ play: 2, rests: true });
+        expect(follows(at(1, 0, 2), at(2))).toEqual({ rests: true });
         expect(follows(at(1, 2, 0, 0.5), at(1, 2, 3, 0.51))).toEqual({ play: 3 });
+    });
+
+    it('is pulled to four lengths, and let go of at the button', () => {
+        expect([-5, 1, 3, 5, 9, 14, 23, 36, 60].map((bars) => lengthAt(bars / SHOWN))).toEqual([0, 0, 4, 4, 8, 16, 32, 32, 32]);
     });
 
     it('goes to the tempo that is near, and slowly to one that is far', () => {

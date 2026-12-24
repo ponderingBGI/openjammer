@@ -122,19 +122,17 @@
 }
 .song-deck__bring span {
     position: absolute;
-    bottom: 4px;
-    margin-left: 6px;
+    bottom: 0;
+    margin-left: 5px;
     color: var(--text-secondary);
     font-family: var(--font-mono);
     font-size: var(--text-md);
     font-weight: 600;
-    line-height: 18px;
+    line-height: 26px;
 }
 .song-deck__bring span.is-chosen {
-    bottom: 8px;
     color: var(--text-primary);
-    font-size: var(--text-2xl);
-    line-height: 30px;
+    font-size: 26px;
 }
 
 /* ---- The one button ------------------------------------------------------ */

@@ -5,9 +5,9 @@
     --song-low: color-mix(in oklab, var(--audio-connection) 72%, var(--text-primary));
     --song-mid: color-mix(in oklab, var(--audio-connection) 78%, var(--bg-tertiary));
     --song-high: color-mix(in oklab, var(--audio-connection) 38%, var(--bg-node));
-    --heard-low: color-mix(in oklab, var(--bg-node) 62%, var(--audio-connection));
-    --heard-mid: color-mix(in oklab, var(--bg-node) 82%, var(--audio-connection));
-    --heard-high: var(--bg-node);
+    --heard-low: color-mix(in oklab, var(--bg-node) 92%, var(--audio-connection));
+    --heard-mid: color-mix(in oklab, var(--bg-node) 66%, var(--audio-connection));
+    --heard-high: color-mix(in oklab, var(--bg-node) 40%, var(--audio-connection));
     --along: 0%;
     --closed: 1;
     display: flex;
@@ -21,6 +21,8 @@
     display: flex;
     align-items: center;
 }
+/* What brings a row in by hand, on the other side of it. */
+.deck-rows__row > .oj-jack:last-child { justify-content: flex-end; }
 .deck-rows__strip,
 .deck-rows__free {
     position: relative;
@@ -86,6 +88,9 @@
     pointer-events: none;
 }
 
+/* It has not begun. */
+.is-called .deck-rows__place { display: none; }
+
 /* The line that closes as the moment comes. */
 .deck-rows__edge {
     position: absolute;
@@ -146,6 +151,8 @@
     display: grid;
     grid-template-columns: repeat(4, 1fr);
     gap: 3px;
+    /* Under the strips, past their sockets. */
+    margin-left: calc(var(--port-size) + 7px);
 }
 .deck-rows__bars button {
     height: 34px;

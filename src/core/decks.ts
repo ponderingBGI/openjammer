@@ -80,7 +80,9 @@ export function playersIn(patch: CoreDoc, decks: string, row: number): string[] 
  */
 export function namesRow(model: CoreModel, input: string): string[] {
     const { patch } = model;
-    const songs = [...behind(patch, patch.wires.get(input) ?? '')].filter((node) => patch.nodes.get(node)?.kind === PLAYER);
+    const from = patch.wires.get(input);
+    if (!from) return [];
+    const songs = [...behind(patch, from)].filter((node) => patch.nodes.get(node)?.kind === PLAYER);
     if (songs.length) return songs;
     const joints = jointsOf(patch);
     const names = (input: string, depth: number): string[] => wiresInto(patch, input, joints).flatMap(({ from }) => {
@@ -229,7 +231,8 @@ export interface Follows {
 }
 
 export function follows(was: DecksSaid, now: DecksSaid): Follows {
-    const [called] = [now.coming, now.waiting].filter((row) => row && row !== was.coming && row !== was.waiting && row !== was.front);
+    // A cut may be over before it is said that it comes.
+    const [called] = [now.coming, now.waiting, now.front].filter((row) => row && row !== was.coming && row !== was.waiting && row !== was.front);
     const lead = now.coming > 0 && now.progress >= 0.5 && (was.coming !== now.coming || was.progress < 0.5);
     const moves = (said: DecksSaid) => said.coming > 0 || said.waiting > 0;
     return {
