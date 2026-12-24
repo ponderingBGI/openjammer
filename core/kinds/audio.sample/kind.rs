@@ -3,6 +3,10 @@
 pub struct State {
     at: f64,
     playing: u32,
+    /// Which of the triggers of a round came last, counted from 1.
+    turn: u32,
+    /// The number it carried.
+    number: f32,
 }
 
 /// A trigger that came before the bytes: it starts at the crop when they
@@ -130,11 +134,23 @@ pub fn process(state: &mut State, p: &Ports) {
         state.at = first as f64;
         state.playing = u32::from(first < last);
     }
+    let round = p.value(IN_LOOP) as u32;
     let mut next = 0;
     for frame in 0..p.frames {
         // A trigger starts the sample again on its own frame; without bytes
         // it waits for them.
         while next < events.len() && events[next].frame as usize <= frame {
+            // A loop goes on through the triggers that fall within it: one of
+            // four bars starts anew at every fourth. A jump in what they
+            // count, a song that is played from its start, begins a round.
+            let number = events[next].value();
+            let on = state.playing != 0 && (number == state.number || number == state.number + 1.0);
+            state.number = number;
+            state.turn = if on && state.turn < round { state.turn + 1 } else { 1 };
+            if state.turn > 1 {
+                next += 1;
+                continue;
+            }
             state.at = first as f64;
             state.playing = match found {
                 Some(_) => u32::from(first < last),
@@ -145,7 +161,12 @@ pub fn process(state: &mut State, p: &Ports) {
         // An end moved before where it plays stops it before a frame past
         // the end is heard.
         if state.playing == 1 && found.is_some() && state.at >= last as f64 {
-            state.playing = 0;
+            // A loop goes round by itself too, so that nothing is missing
+            // where a bar is a frame longer than another.
+            state.playing = u32::from(round > 0 && first < last);
+            if state.playing == 1 {
+                state.at = first as f64 + (state.at - last as f64) % (last - first) as f64;
+            }
         }
         let Some(wav) = found.as_ref().filter(|_| state.playing == 1) else {
             for channel in 0..wide {
@@ -156,12 +177,14 @@ pub fn process(state: &mut State, p: &Ports) {
         let whole = state.at as usize;
         let part = (state.at - whole as f64) as f32;
         // Nothing past the end of the part is heard, even between two frames.
+        // A loop goes on at its start there.
         let read = |channel: usize| {
             let a = wav.sample(bytes, whole, channel);
-            if part == 0.0 || whole + 1 >= last {
+            if part == 0.0 || (whole + 1 >= last && round == 0) {
                 return a;
             }
-            a + (wav.sample(bytes, whole + 1, channel) - a) * part
+            let after = if whole + 1 >= last { first } else { whole + 1 };
+            a + (wav.sample(bytes, after, channel) - a) * part
         };
         if wide == 1 {
             let both = match wav.channels {
@@ -175,7 +198,7 @@ pub fn process(state: &mut State, p: &Ports) {
             }
         }
         state.at += step;
-        if state.at >= last as f64 {
+        if state.at >= last as f64 && round == 0 {
             state.playing = 0;
         }
     }

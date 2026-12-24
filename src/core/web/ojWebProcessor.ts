@@ -85,7 +85,7 @@ type Message =
     | { type: 'pictures'; port?: MessagePort; why?: string }
     | { type: 'videos'; names: string[] }
     | { type: 'input'; now: InputNow | null; devices: InputDevice[] }
-    | { type: 'kept'; node: string; hash: string; seconds: number }
+    | { type: 'kept'; node: string; hash: string; seconds: number; past?: { name: string; number: number } }
     | { type: 'answered'; ask: number; answer: BlobAnswer }
     | { type: 'decoded'; hash: string; sound?: DecodedSound; why?: string };
 
