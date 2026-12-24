@@ -151,6 +151,13 @@ describe('a MIDI file', () => {
         expect(gaps()).toEqual([0, LANE, 0]);
     });
 
+    it('begins on a bar line, unless another grid was chosen', () => {
+        useEditingContextStore.setState({ gridUnit: 'adaptive' });
+        const { over, ghosts } = hold();
+        over(midi(), 5_000, 0.5);
+        expect(ghosts()).toEqual(['translate(384px, 4px)']);
+    });
+
     it('is played by that instrument when it has one part, and gets a track for each of more', async () => {
         const { drop } = hold();
         const landed = () => vi.waitFor(() => expect(useEditingContextStore.getState().viewports.arrangement.selection.clipIds.length).toBeGreaterThan(0));

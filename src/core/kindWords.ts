@@ -12,8 +12,8 @@ import { recordedOf, wordsOf } from './recorded';
 const WORDS: Readonly<Record<string, string>> = {
     ...fromCards((card) => card.words),
     'audio.organ': 'drawbars, tonewheel',
-    'keys.in': 'keyboard',
-    'midi.in': 'midi keyboard, controller, launchpad',
+    'keys.in': 'keyboard, computer keyboard, typing keyboard, qwerty',
+    'midi.in': 'midi keyboard, controller, launchpad, connect keyboard, plug in keyboard',
     'audio.gain': 'volume, loudness, louder, quieter, softer, turn up, turn down, fader, boost, amplifier',
     'audio.filter': 'wah, high pass, highpass, band pass, low cut, high cut, tone',
     'audio.compressor': 'compression, compress, punch, glue, leveler, sustain pedal, dynamics',

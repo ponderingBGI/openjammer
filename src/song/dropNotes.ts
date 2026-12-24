@@ -83,11 +83,14 @@ export async function dropNotes(files: readonly File[], tick: number, place: Not
         }));
     }
     const song = useArrangementStore.getState().arrangement!;
-    const { tempoBpm, timeSignature } = song.tracks.some((track) => track.clips.length) ? {} : said!;
+    const begins = !song.tracks.some((track) => track.clips.length);
+    const { tempoBpm, timeSignature } = begins ? said! : {};
     if (tempoBpm) verbs.push({ kind: 'setTempo', tempoBpm: Math.max(10, Math.min(999, tempoBpm)) });
     if (timeSignature) verbs.push({ kind: 'setTimeSignature', timeSignature });
     const [perBar, unit] = timeSignature ?? song.timeSignature ?? [4, 4];
     const bar = ((song.ppq ?? 960) * 4 * perBar) / unit;
+    // Several parts in a song with nothing in it are the song: they begin where it does.
+    const start = begins && parts.length > 1 ? 0 : timeSignature ? Math.round(tick / bar) * bar : tick;
     const clipIds = parts.map((part, at) => {
         // From the bar it begins in to the end of its last: a part that waits has no empty clip before it.
         const from = Math.floor(part.notes[0]!.tick / bar) * bar;
@@ -97,7 +100,7 @@ export async function dropNotes(files: readonly File[], tick: number, place: Not
         const notes = part.notes.map((note) => ({ ...note, id: mintId('note'), tick: note.tick - from }));
         verbs.push(
             { kind: 'addSource', source: { id: sourceId, kind: 'midi', name: part.name, notes, lengthTick: to - from } },
-            { kind: 'addClip', trackId: trackIds[at]!, clip: { id, sourceId, startTick: tick + from, lengthTick: to - from, ...(alone ? { name: part.name } : {}) } },
+            { kind: 'addClip', trackId: trackIds[at]!, clip: { id, sourceId, startTick: start + from, lengthTick: to - from, ...(alone ? { name: part.name } : {}) } },
         );
         return id;
     });

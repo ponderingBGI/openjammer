@@ -6,6 +6,8 @@
 
 import { useEffect, useRef } from 'react';
 import type { Arrangement } from '../../song/types';
+import { editPoint } from '../../song/editingActions';
+import { pointBack } from '../../song/pointed';
 import { timebase } from '../../song/time';
 import { useArrangementStore } from '../../store/arrangementStore';
 import { useEditingContextStore } from '../../store/editingContextStore';
@@ -61,12 +63,16 @@ export function useClipFlight({ arrangement, topOf, field, glideTo }: {
             useUiViewStore.getState().askForRoom(INSIDE_SIZE);
             editing.clearSelection('arrangement');
             useEditingContextStore.setState({ enteredTrackId: inside.trackId, enteredClipId: inside.clipId, followPlayhead: false });
-            // Inside, Play plays this clip, and what a hand plays goes into it.
-            const { isPlaying, playheadTick, seek } = useArrangementStore.getState();
-            if (!isPlaying && (playheadTick < entered.startTick || playheadTick >= entered.startTick + entered.lengthTick)) seek(entered.startTick);
+            const { isPlaying, seek } = useArrangementStore.getState();
+            const within = (tick: number) => tick >= entered.startTick && tick < entered.startTick + entered.lengthTick;
             const { ticksPerBar, ticksPerBeat } = timebase(song);
+            const to = clipTimeView(entered, { leftTick, pxPerTick }, { field: width, ticksPerBar, ticksPerBeat, atTick: inside.atTick ?? (within(editPoint()) ? editPoint() : undefined) });
+            // Inside, Play plays what one sees, and what a hand plays goes into it: a clip whose start is
+            // in sight from its start, a long one from where it was pressed.
+            if (entered.startTick >= to.leftTick) pointBack();
+            if (!isPlaying && !within(editPoint())) seek(entered.startTick);
             const lane = laneTop(inside.trackId);
-            fly(clipTimeView(entered, { leftTick, pxPerTick }, { field: width, ticksPerBar, ticksPerBeat, atTick: inside.atTick }), {
+            fly(to, {
                 top: Math.min(lane, Math.max(yOrigin, lane - ABOVE_OPEN, 0)),
                 draw,
             });
