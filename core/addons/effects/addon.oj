@@ -5,6 +5,7 @@ kind  audio.filter
 kind  audio.eq
 kind  audio.lowpass
 kind  audio.distortion
+kind  audio.crush
 kind  audio.delay
 kind  audio.reverb
 kind  audio.chorus
