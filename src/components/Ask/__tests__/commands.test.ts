@@ -352,6 +352,13 @@ describe('the commands that fit', () => {
         expect(say('bring in the bass')).toEqual([false, false]);
         expect(say('Drop drums.')).toEqual([false, true]);
         expect(say('bring the drums in')).toEqual([false, false]);
+        // Back from where it was: on the bar while the song plays, and else it is unmuted.
+        const first = (playing: boolean) => {
+            _resetForTests();
+            registerAll(trackCommands([{ id: 'low', ref: 'low', name: 'Bass', clips: [], mute: true }], playing));
+            return commandNamed('bring back the bass', buildPaletteCtx())?.title;
+        };
+        expect([first(true), first(false)]).toEqual(['Bring in Bass', 'Unmute Bass']);
     });
 
     it('put a track to a side by its name, or the chosen ones', () => {
