@@ -300,10 +300,6 @@ export function categoryOf(kind: Kind | undefined): NodeCategory {
  */
 export const KIND_NAMES: Readonly<Record<string, string>> = {
     ...fromCards((card) => card.name),
-    'audio.organ': 'Drawbar organ',
-    'audio.multiply': 'Ring mod',
-    'keys.in': 'Keys',
-    'midi.in': 'MIDI in',
 };
 
 /** A short name a person reads: `audio.filter` -> `Filter`, `midi.in` -> `MIDI in`. */
@@ -479,7 +475,7 @@ const DRAWN_FACES: Partial<Record<NodeType, { width: number; height: number }>> 
 };
 
 /** The cards that are taller than the others until they are opened. */
-const TALL_AT_REST: Record<string, number> = { ...fromCards((card) => card.tallAtRest), 'audio.looper': 309, 'audio.sampler': 350, ...Object.fromEntries([...DRUM_KITS].map((kit) => [kit, 277])) };
+const TALL_AT_REST: Record<string, number> = { ...fromCards((card) => card.tallAtRest), ...Object.fromEntries([...DRUM_KITS].map((kit) => [kit, 277])) };
 /** The cards that are wider than their dials, for the words on them. */
 const WIDE_AT_REST: Record<string, number> = { ...fromCards((card) => card.wideAtRest) };
 

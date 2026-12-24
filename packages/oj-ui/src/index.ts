@@ -120,6 +120,7 @@ export {
     IconFolder,
     IconGroup,
     IconKeep,
+    IconList,
     IconFold,
     IconLoop,
     IconInside,

@@ -149,7 +149,7 @@ describe.skipIf(SKIP)('the instrument cards on a served patch', () => {
     it('makes the voice the recording that is picked, its cable kept, as one undo step', async () => {
         render(<CoreLivePanel kind="audio.voice" node={node('v')} />);
         fireEvent.click(screen.getByRole('button', { name: /^v plays / }));
-        fireEvent.click(screen.getByRole('menuitem', { name: 'Glockenspiel' }));
+        fireEvent.click(screen.getByRole('option', { name: 'Glockenspiel' }));
         // As the engine tells it to every page.
         const voice = () => other.patch.nodes.get('v')!;
         await until('the recording in the patch', () => voice().kind === 'instrument.glockenspiel' && voice().sets.has('transpose'));

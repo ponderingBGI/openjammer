@@ -20,6 +20,7 @@
     font-family: var(--font-mono);
     font-variant-numeric: tabular-nums;
 }
+.loop-tape__top > .oj-jack { align-self: center; }
 .loop-tape__length,
 .loop-tape__clock {
     font-size: var(--text-2xl);

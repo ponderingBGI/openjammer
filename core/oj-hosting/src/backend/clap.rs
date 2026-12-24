@@ -1191,6 +1191,11 @@ impl MainSide for Arc<MainThread> {
             .collect()
     }
 
+    fn moved(&self, id: u32, value: f64) -> Option<f64> {
+        let k = self.param_ids.iter().position(|known| known.get() == id)?;
+        self.last.borrow_mut().get_mut(k)?.replace(value)
+    }
+
     fn idle(&self) -> bool {
         self.callback();
         #[cfg(feature = "juce")]

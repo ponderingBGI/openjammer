@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, it, onTestFinished } from 'vitest';
 import { useSetList } from '../../core/setList';
 import { nextLine } from '../../core/songGrid';
 import { setSongTransportDriver, useArrangementStore } from '../../store/arrangementStore';
-import { goTo, goToSection, goWhilePlaying, sectionNamed, stayHere, staying } from '../goTo';
+import { goBySections, goTo, goToSection, goWhilePlaying, sectionNamed, stayHere, stayIn, staying } from '../goTo';
 import { timebase } from '../time';
 import type { Arrangement } from '../types';
 
@@ -57,6 +57,31 @@ it('stays when the part that comes next is pressed again', () => {
     goToSection('end');
     goToSection('chorus');
     expect(asked).toEqual([[12 * BAR, 8 * BAR], [20 * BAR, 8 * BAR], [null, 0]]);
+});
+
+it('goes to the part before or behind this one', () => {
+    goBySections(1);
+    expect(song().playOriginTick).toBe(12 * BAR);
+    goBySections(-1);
+    expect(song().playOriginTick).toBe(0);
+    // There is none before the first.
+    goBySections(-1);
+    expect(song().playOriginTick).toBe(0);
+    plays(13 * BAR);
+    goBySections(1);
+    expect(asked).toEqual([[20 * BAR, 20 * BAR]]);
+});
+
+it('goes round a part that is asked for: at once while it stands, and once it is there while it plays', () => {
+    stayIn('chorus');
+    expect([song().playOriginTick, loop()?.startTick, loop()?.endTick, song().loopEnabled]).toEqual([12 * BAR, 12 * BAR, 20 * BAR, true]);
+    song().setLoopEnabled(false);
+    plays(BAR);
+    stayIn('end');
+    expect([asked, song().loopEnabled]).toEqual([[[20 * BAR, 8 * BAR]], false]);
+    useArrangementStore.setState({ comesNext: { toTick: 20 * BAR, atTick: 8 * BAR } });
+    useArrangementStore.setState({ playheadTick: 20 * BAR + 10, comesNext: null });
+    expect([loop()?.startTick, loop()?.endTick, staying()]).toEqual([20 * BAR, 24 * BAR, true]);
 });
 
 it('goes round the part it is in, and takes the loop along to the next', () => {

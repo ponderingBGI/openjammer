@@ -11,7 +11,7 @@ import { EVERYTHING, sayOfRows, searched, searchOf, searchWords, shelfRows, tagC
 
 vi.mock('idb-keyval', () => ({ createStore: () => ({}), get: async () => undefined, set: async () => undefined, getMany: async () => [], keys: async () => [], delMany: async () => undefined }));
 
-const sound = (path: string, more: Partial<FolderSound> = {}): FolderSound => ({ path, size: path.length * 1000, modified: 1, seconds: 1, read: true, ...more });
+const sound = (path: string, more: Partial<FolderSound> = {}): FolderSound => ({ path, size: path.length * 1000, modified: 1, seconds: 1, read: 2, ...more });
 const SAMPLES: Folder = { id: 's', name: 'Samples', place: { files: 'none' }, sounds: [
     sound('Drums/808/Kick deep.wav', { size: 4000 }),
     sound('Drums/808/Snare.wav'),
@@ -20,8 +20,8 @@ const SAMPLES: Folder = { id: 's', name: 'Samples', place: { files: 'none' }, so
     sound('FX/Riser.wav'),
 ] };
 const SONGS: Folder = { id: 'm', name: 'Songs', place: { files: 'none' }, sounds: [
-    sound('House/03 track.flac', { title: 'Nacht', artist: 'Lea', bpm: 124, seconds: 300 }),
-    sound('House/Untitled.mp3', { bpm: 118.4, seconds: 200 }),
+    sound('House/03 track.flac', { title: 'Nacht', artist: 'Lea', bpm: 124, key: 'Am', seconds: 300 }),
+    sound('House/Untitled.mp3', { bpm: 118.4, key: '', seconds: 200 }),
 ] };
 const HASH = 'a'.repeat(64);
 const blob = (name: string, size: number): StoredBlob => ({ hash: HASH, size, where: 'here', name, readers: [] });
@@ -70,13 +70,14 @@ describe('a shorter list', () => {
         expect(shelfRows([], [folder], {}).map(({ name, artist }) => [name, artist])).toEqual([['03 - Nacht', undefined], ['A - B - C', undefined], ['Cascada', '1000 Handz'], ['Kick - Deep', undefined]]);
     });
 
-    it('finds by name, artist, path, tag and tempo', () => {
+    it('finds by name, artist, path, tag tempo and key', () => {
         expect(names('hat')).toEqual(['Hat 2', 'Hat 10']);
         expect(names('lea')).toEqual(['Nacht']);
         expect(names('808 deep')).toEqual(['Kick deep']);
         expect(names('#dru sn')).toEqual(['Snare']);
         expect(names('120-126')).toEqual(['Nacht']);
         expect(names('118bpm')).toEqual(['Untitled']);
+        expect([names('Am'), names('8A'), names('Bb'), names('am')]).toEqual([['Nacht'], ['Nacht'], [], []]);
         expect(names('', 'drums', 'hats')).toEqual(['Hat 2', 'Hat 10']);
         expect(names('')).toHaveLength(7);
     });

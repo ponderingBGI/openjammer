@@ -129,7 +129,7 @@ impl Playing {
     /// The value an output of the looper holds now.
     fn value(&self, port: &str) -> f32 {
         let outs = [
-            "audio", "state", "layers", "kept", "position", "loop", "level", "resume",
+            "audio", "state", "layers", "kept", "old", "position", "loop", "level", "resume",
         ];
         let program = self.player.engine().program();
         let step = program
@@ -592,6 +592,71 @@ fn a_loop_stops_with_the_transport_and_begins_with_it_on_its_bar_line() {
         "from the bar line",
     );
     same(p.heard(2.25, 3.0), &x[at(0.25)..at(1.0)], "and round");
+}
+
+#[test]
+fn a_loop_cleared_and_brought_back_is_where_the_beat_has_got_to() {
+    let scratch = Scratch::new("clear-back");
+    let x = noise(8 * RATE);
+    // A bar from the second beat on, cleared and brought back off the beat.
+    let takes = [("record", "t1=0.1"), ("stop", "t1=1.1")];
+    let mut cues = takes.to_vec();
+    cues.extend([("clear", "t1=1.6 t2=3.2"), ("back", "t1=1.97 t2=5.01")]);
+    let mut p = Playing::new(&scratch, &with_transport(&cues, &[]), x.clone());
+    p.until(1.9);
+    assert_eq!((p.value("state"), p.value("kept")), (0.0, 0.0));
+    assert_eq!((p.value("loop"), p.value("resume")), (0.0, -1.0));
+    p.until(6.0);
+    assert!(silent(p.heard(1.61, 1.97)), "cleared");
+    same(p.heard(1.98, 2.25), &x[at(0.98)..at(1.25)], "on the beat");
+    assert!(silent(p.heard(3.21, 5.01)), "cleared again");
+    same(
+        p.heard(5.02, 5.25),
+        &x[at(1.02)..at(1.25)],
+        "a while later too",
+    );
+
+    // The song stops meanwhile: the loop comes with it when it plays again.
+    let mut cues = takes.to_vec();
+    cues.extend([("clear", "t1=1.4"), ("back", "t1=1.8")]);
+    let moves = [("stop", "t1=1.6"), ("play", "t1=2")];
+    let mut p = Playing::new(&scratch, &with_transport(&cues, &moves), x.clone());
+    p.until(1.92);
+    assert_eq!((p.value("state"), p.value("kept")), (6.0, 1.0));
+    p.until(3.0);
+    assert!(silent(p.heard(1.41, 2.0)), "not without the song");
+    same(
+        p.heard(2.01, 2.25),
+        &x[at(1.01)..at(1.25)],
+        "from the bar line",
+    );
+
+    // One that was stopped comes back stopped.
+    let mut cues = takes.to_vec();
+    cues.extend([
+        ("stop", "t1=1.1 t2=1.4"),
+        ("clear", "t1=1.5"),
+        ("back", "t1=1.7"),
+    ]);
+    cues.remove(1);
+    let mut p = Playing::new(&scratch, &with_transport(&cues, &[]), x.clone());
+    p.until(2.5);
+    assert_eq!((p.value("state"), p.value("kept")), (5.0, 1.0));
+
+    // A take that was called off before it began leaves the loop's place
+    // unknown: it waits for the first beat of a bar.
+    let mut cues = takes.to_vec();
+    cues.extend([
+        ("clear", "t1=1.4"),
+        ("press", "t1=1.45"),
+        ("undo", "t1=1.47"),
+    ]);
+    cues.push(("back", "t1=1.6"));
+    let mut p = Playing::new(&scratch, &with_transport(&cues, &[]), x.clone());
+    p.until(1.9);
+    assert_eq!(p.value("state"), 6.0);
+    p.until(3.0);
+    same(p.heard(2.01, 2.25), &x[at(1.01)..at(1.25)], "with the bar");
 }
 
 #[test]
@@ -1276,6 +1341,65 @@ fn layers_kept_as_files_are_there_again_when_the_patch_is_opened() {
         &x[at(0.1)..at(0.2)],
         "the first alone",
     );
+}
+
+#[test]
+fn a_looper_says_of_which_layers_the_file_is_no_longer_what_is_there() {
+    let scratch = Scratch::new("old");
+    let x = noise(3 * RATE);
+    let cues = [
+        ("record", "t1=0.1 t2=0.2"),
+        ("drop", "t1=0.6"),
+        ("back", "t1=0.8"),
+    ];
+    let text = |sets: &str| patch(&format!("length=0.1 wet=1 dry=0 {sets}"), &cues);
+    let mut p = Playing::new(&scratch, &text(""), x.clone());
+    p.until(0.5);
+    let kept = [p.kept(1), p.kept(2)];
+    let both = format!("layer1={} layer2={}", kept[0], kept[1]);
+    p.edit_stocked(&text(&both));
+    p.until(0.55);
+    assert_eq!(p.value("old"), 0.0);
+    p.until(0.7);
+    assert_eq!((p.value("kept"), p.value("old")), (2.0, 1.0));
+    p.until(0.9);
+    assert_eq!((p.value("kept"), p.value("old")), (3.0, 0.0));
+    // Its input let go of and named again, as undo and redo of a file do.
+    p.edit_stocked(&text(&format!("layer1={}", kept[0])));
+    p.until(1.0);
+    assert_eq!((p.value("kept"), p.value("old")), (1.0, 0.0));
+    p.edit_stocked(&text(&both));
+    p.until(1.1);
+    assert_eq!((p.value("kept"), p.value("old")), (3.0, 0.0));
+
+    // Opened again it reads them, which is no news; a take recorded over
+    // them is, and so is a layer in the place of a file that is no sound.
+    let cues = [("clear", "t1=0.4"), ("record", "t1=0.5")];
+    let mut p = Playing::new(
+        &scratch,
+        &patch(&format!("length=0.1 {both}"), &cues),
+        x.clone(),
+    );
+    while p.player.done() < at(0.3) {
+        p.until(p.player.done() as f64 / RATE as f64 + 0.002);
+        assert_eq!(p.value("old"), 0.0);
+    }
+    p.until(0.45);
+    assert_eq!((p.value("kept"), p.value("old")), (0.0, 3.0));
+    p.until(0.7);
+    assert_eq!((p.value("kept"), p.value("old")), (1.0, 3.0));
+    let hash = oj::blobs::put_in(&oj::blobs::own_dir(&p.path), b"no sound").unwrap();
+    let files = format!(
+        "layer1={} layer2=blob:{}:x.wav",
+        kept[0],
+        oj::hash::hex(&hash)
+    );
+    let cues = [("play", "t1=0.3"), ("record", "t1=0.4")];
+    let mut p = Playing::new(&scratch, &patch(&files, &cues), x);
+    p.until(0.35);
+    assert_eq!((p.value("kept"), p.value("old")), (1.0, 0.0));
+    p.until(0.7);
+    assert_eq!((p.value("kept"), p.value("old")), (3.0, 2.0));
 }
 
 #[test]

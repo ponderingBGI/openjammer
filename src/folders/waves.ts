@@ -1,5 +1,5 @@
 /**
- * The small picture of a folder's sound, and the tempo of a song: drawn and
+ * The small picture of a folder's sound, and the tempo and the key of a song: drawn and
  * found once, from the whole file, and kept. Reading a song only to draw it takes a while, so they are drawn one at
  * a time, and only those that rest in sight or are heard.
  */
@@ -7,7 +7,7 @@
 import { drawSound } from '../core/coreSamples';
 import { playerReads } from '../core/soundFiles';
 import { songLook } from '../core/songLook';
-import { fileOfSound, keepWave, keptWave, learnLength, learnTempo, type FolderSound } from '../store/folderStore';
+import { fileOfSound, heardIn, keepWave, keptWave, learnHeard, learnLength, onNewSound, useFolderStore, type FolderSound } from '../store/folderStore';
 
 /** A picture as it is kept: each part's loudest sample, in a byte. */
 const drawn = (kept: Uint8Array) => Array.from(kept, (level) => level / 255);
@@ -39,22 +39,50 @@ export async function waveInSight(folder: string, sound: FolderSound, inSight: (
     return draw(folder, sound, inSight).catch(() => null);
 }
 
-/** Shorter than this, in seconds, a sound is looked at for no tempo. */
-const HAS_TEMPO = 20;
+/** Shorter than this, in seconds, a sound is listened to for no tempo and no key. */
+const IS_SONG = 20;
 
-/** Whether the tempo of a sound is still to be found: its file was read and does not say it. */
-export const lacksTempo = ({ read, seconds = 0, bpm, size }: FolderSound): boolean => Boolean(read) && bpm === undefined && seconds > HAS_TEMPO && size <= MOST;
+/** Whether a song is still to be listened to: its file was read and does not say its tempo and its key. */
+export const lacksHearing = ({ read, seconds = 0, bpm, key, size }: FolderSound): boolean =>
+    Boolean(read) && (bpm === undefined || key === undefined) && seconds > IS_SONG && size <= MOST;
 
-let last: Promise<void> = Promise.resolve();
-/** Find the tempo of a song that rests in sight, as its player would. One after the other, and only those that are still in sight when it is their turn. */
-export async function tempoInSight(folder: string, sound: FolderSound, inSight: () => boolean): Promise<void> {
+/** Listen to a song as its player would, for its tempo and its key. */
+async function listen(folder: string, sound: FolderSound): Promise<void> {
+    let heard = await heardIn(folder, sound.path);
+    if (heard === undefined) {
+        const look = songLook();
+        if (!look) return;
+        const bytes = new Uint8Array(await (await fileOfSound(folder, sound.path, false)).arrayBuffer());
+        heard = playerReads(bytes) ? await look(bytes) : null;
+    }
+    learnHeard(folder, sound, { bpm: Math.round((heard?.bpm ?? 0) * 10) / 10, key: heard?.key ?? '' });
+}
+
+/** Songs to listen to, one after the other, the next one first. */
+const songs: Array<{ folder: string; path: string; wanted: () => boolean }> = [];
+let listening = false;
+async function listenToAll(): Promise<void> {
+    if (listening) return;
+    listening = true;
+    for (let next = songs.shift(); next; next = songs.shift()) {
+        const { folder, path, wanted } = next;
+        // What is known of it may have come since.
+        const sound = useFolderStore.getState().folders[folder]?.sounds.find((one) => one.path === path);
+        if (sound && lacksHearing(sound) && wanted()) await listen(folder, sound).catch(() => undefined);
+    }
+    listening = false;
+}
+
+/** Have a song listened to that rests in sight, before all others, and only if it is still in sight when it is its turn. */
+export async function listenInSight(folder: string, { path }: FolderSound, inSight: () => boolean): Promise<void> {
     await new Promise((done) => setTimeout(done, RESTS.song));
     if (!inSight()) return;
-    last = last.then(async () => {
-        const look = songLook();
-        if (!look || !inSight()) return;
-        const bytes = new Uint8Array(await (await fileOfSound(folder, sound.path, false)).arrayBuffer());
-        const found = playerReads(bytes) ? await look(bytes) : null;
-        if (found) learnTempo(folder, sound.path, Math.round(found.bpm * 10) / 10);
-    }).catch(() => undefined);
+    songs.unshift({ folder, path, wanted: inSight });
+    void listenToAll();
 }
+
+// A song that comes into a folder is listened to at once: it may be played in a minute.
+onNewSound((folder, path) => {
+    songs.push({ folder, path, wanted: () => true });
+    void listenToAll();
+});

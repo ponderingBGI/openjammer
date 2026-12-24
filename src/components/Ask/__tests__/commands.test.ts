@@ -179,6 +179,21 @@ describe('the commands that fit', () => {
         expect(commandNamed('drums from here', ctx)).toBeUndefined();
     });
 
+    it('let the song fade out, as one step, and show how', () => {
+        registerAll(songCommands());
+        const ctx = buildPaletteCtx();
+        const store = () => useArrangementStore.getState();
+        store().setArrangement(structuredClone(SONG));
+        const lines = () => store().arrangement!.tracks.map((track) => track.automation?.length ?? 0);
+        const before = lines();
+        commandNamed('fade out at the end', ctx)!.run(ctx);
+        const played = store().arrangement!.tracks.filter(({ clips }) => clips.length);
+        expect(played.length).toBeGreaterThan(0);
+        for (const track of played) expect(useTrackLaneViewStore.getState().automationLaneByTrack[track.id ?? track.ref]).toBe(track.automation!.at(-1)!.id!);
+        store().undo();
+        expect(lines()).toEqual(before);
+    });
+
     it('change the meter along the song, for one bar, and make it one again', () => {
         registerAll(songCommands());
         const ctx = buildPaletteCtx();
@@ -286,6 +301,25 @@ describe('the commands that fit', () => {
         expect(tracks()[1]!.mute).toBeUndefined();
     });
 
+    it('put a track to a side by its name, or the chosen ones', () => {
+        const pans = () => useArrangementStore.getState().arrangement!.tracks.map(({ pan }) => pan ?? 0);
+        useArrangementStore.getState().setArrangement(structuredClone(SONG));
+        const ctx = buildPaletteCtx();
+        const say = (words: string) => { commandNamed(words, ctx)!.run(ctx); return pans(); };
+        expect(commandNamed('pan drums left', ctx)?.title).toBe('Pan Drums 30% left');
+        expect(say('pan the drums left')).toEqual([0, -0.3]);
+        expect(say('Drums a bit to the left.')).toEqual([0, -0.45]);
+        expect(say('put bass hard right')).toEqual([1, -0.45]);
+        expect(say('drums to the right')).toEqual([1, 0.3]);
+        expect(say('drums in the middle')).toEqual([1, 0]);
+        // Nothing is chosen, and nobody is called that.
+        for (const words of ['pan left', 'left', 'pan violin left']) expect(commandNamed(words, ctx)).toBeUndefined();
+        useEditingContextStore.getState().setSelection('arrangement', { trackIds: useArrangementStore.getState().arrangement!.tracks.map(({ id, ref }) => id ?? ref) });
+        expect(say('pan centre')).toEqual([0, 0]);
+        useArrangementStore.getState().undo();
+        expect(pans()).toEqual([1, 0]);
+    });
+
     it('go to a part of the song by its name, with its number or without', () => {
         const { getState } = useArrangementStore;
         const part = (name: string, startTick: number) => ({ id: name, name, kind: 'section' as const, startTick });
@@ -296,6 +330,44 @@ describe('the commands that fit', () => {
         expect(['Go to the chorus.', 'back to the verse', 'chorus 2', 'chorus'].map(went)).toEqual([3840, 0, 11520, 3840]);
         // Nothing plays yet, so there is no "now".
         expect(fitting('chorus now').some(([, whole]) => whole)).toBe(false);
+    });
+
+    it('do to a part of the song what is said with its name', () => {
+        const { getState } = useArrangementStore;
+        const part = (name: string, startTick: number, endTick: number) => ({ id: name, name, kind: 'section' as const, startTick, endTick });
+        getState().setArrangement({ ...structuredClone(SONG), locations: [part('Verse', 0, 3840), part('Chorus', 3840, 7680)] });
+        registerAll([...songCommands(), ...sectionCommands(getState().arrangement!.locations)]);
+        const ctx = buildPaletteCtx();
+        const say = (words: string) => commandNamed(words, ctx)!.run(ctx);
+        const parts = () => getState().arrangement!.locations!.filter(({ kind }) => kind === 'section').map(({ name, startTick }) => [name, startTick]);
+        say('next section');
+        expect(getState().currentTick()).toBe(3840);
+        say('double the chorus');
+        expect(parts()).toEqual([['Verse', 0], ['Chorus', 3840], ['Chorus', 7680]]);
+        say('remove the verse');
+        expect(parts()).toEqual([['Chorus', 0], ['Chorus', 3840]]);
+        getState().undo();
+        getState().undo();
+        expect(parts()).toEqual([['Verse', 0], ['Chorus', 3840]]);
+        say('loop the verse');
+        expect([getState().currentTick(), getState().loopEnabled, getState().arrangement!.locations!.find(({ kind }) => kind === 'loop')?.endTick]).toEqual([0, true, 3840]);
+    });
+
+    it('leave one track alone, and bring all of them back', () => {
+        const { getState } = useArrangementStore;
+        getState().setArrangement(structuredClone(SONG));
+        const say = (words: string) => {
+            registerAll([...songCommands(), ...trackCommands(getState().arrangement!.tracks)]);
+            commandNamed(words, buildPaletteCtx())!.run(buildPaletteCtx());
+            return getState().arrangement!.tracks.map(({ mute, solo }) => `${mute ? 'm' : ''}${solo ? 's' : ''}`);
+        };
+        expect(say('only drums')).toEqual(['', 's']);
+        // The one and not both.
+        expect(say('just the bass')).toEqual(['s', '']);
+        expect(say('drums off')).toEqual(['s', 'm']);
+        expect(say('unmute everything')).toEqual(['', '']);
+        getState().undo();
+        expect(getState().arrangement!.tracks.map(({ mute, solo }) => [mute, solo])).toEqual([[undefined, true], [true, undefined]]);
     });
 
     it('turn a track up or down, and take it away, by its name', () => {
@@ -392,6 +464,21 @@ describe('the commands that fit', () => {
         expect(fitting('repeat')).toEqual([['Duplicate clip', true]]);
         useHistoryStore.getState().undo();
         expect(places()).toEqual(before);
+    });
+
+    it('repeat a song with its odd bar, its tempos and what it moves', () => {
+        registerAll(songCommands());
+        const { getState } = useArrangementStore;
+        const bar = SONG.ppq! * 4;
+        const track = { ...SONG.tracks[0]!, clips: [{ ...SONG.tracks[0]!.clips[0]!, startTick: 0, lengthTick: bar }, { ...SONG.tracks[0]!.clips[0]!, id: 'odd', startTick: bar, lengthTick: bar / 2 }] };
+        getState().setArrangement({ ...structuredClone(SONG), tracks: [track], meters: [{ tick: 0, beats: 4, unit: 4 }, { tick: bar, beats: 2, unit: 4 }], tempos: [{ tick: 0, bpm: 120 }, { tick: bar, bpm: 90 }] });
+        commandNamed('repeat', buildPaletteCtx())!.run(buildPaletteCtx());
+        const now = getState().arrangement!;
+        expect(now.tracks[0]!.clips.map(({ startTick }) => startTick / bar)).toEqual([0, 1, 1.5, 2.5]);
+        expect(now.meters!.map(({ tick, beats }) => [tick / bar, beats])).toEqual([[0, 4], [1, 2], [1.5, 4], [2.5, 2]]);
+        expect(now.tempos!.filter(({ tick }) => tick === bar * 1.5).at(-1)).toMatchObject({ bpm: 120 });
+        useHistoryStore.getState().undo();
+        expect(getState().arrangement!.meters).toHaveLength(2);
     });
 
     it('mean the whole song where nothing is chosen, and the clip one is inside of', () => {

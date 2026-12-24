@@ -16,11 +16,18 @@ function card(id: string, height: () => number): HTMLElement {
 }
 
 describe('room for an opened card', () => {
+    let off = () => {};
     beforeEach(() => {
+        // As the cards themselves do (`NodeWrapper.tsx`).
+        off = useCanvasStore.subscribe((now, before) => {
+            if (now.openNodeId !== before.openNodeId || now.roomNodeId !== before.roomNodeId) makeRoomFor(now.openNodeId);
+        });
         vi.useFakeTimers({ toFake: ['requestAnimationFrame', 'cancelAnimationFrame', 'performance'] });
         useCanvasStore.setState({ pan: { x: 0, y: 0 }, zoom: 1, canvasRect: { left: 0, top: 0, width: 800, height: 400 } as DOMRect });
     });
     afterEach(() => {
+        off();
+        useCanvasStore.setState({ openNodeId: null, roomNodeId: null });
         makeRoomFor(null);
         vi.advanceTimersByTime(500);
         vi.useRealTimers();
@@ -87,7 +94,7 @@ describe('room for an opened card', () => {
 
     it('comes close to a card until it fills the canvas, and steps back to where it was', () => {
         const element = card('a', () => 100);
-        makeRoomFor('a');
+        useCanvasStore.getState().setOpenNode('a');
         vi.advanceTimersByTime(500);
         expect(stepBack()).toBe(false);
         comeClose('a');
@@ -101,13 +108,63 @@ describe('room for an opened card', () => {
         expect(stepBack()).toBe(false);
     });
 
-    it('has nothing to step back from once a hand has moved the canvas', () => {
+    it('opens the card it comes close to, and leaves it as it was before', () => {
+        card('a', () => 100);
+        comeClose('a');
+        expect(useCanvasStore.getState()).toMatchObject({ openNodeId: 'a', roomNodeId: 'a' });
+        stepBack();
+        expect(useCanvasStore.getState()).toMatchObject({ openNodeId: null, roomNodeId: null });
+        useCanvasStore.getState().setOpenNode('a');
+        comeClose('a');
+        stepBack();
+        expect(useCanvasStore.getState()).toMatchObject({ openNodeId: 'a', roomNodeId: null });
+    });
+
+    it('folds the card once a hand has moved the canvas, and leaves the canvas there', () => {
         card('a', () => 100);
         comeClose('a');
         vi.advanceTimersByTime(500);
         useCanvasStore.setState({ pan: { x: 40, y: 30 } });
+        expect(stepBack()).toBe(true);
+        vi.advanceTimersByTime(500);
+        expect(useCanvasStore.getState()).toMatchObject({ openNodeId: null, pan: { x: 40, y: 30 } });
+    });
+
+    it('goes back to a card that fills the canvas when it is asked for again', () => {
+        const element = card('a', () => 100);
+        comeClose('a');
+        vi.advanceTimersByTime(500);
+        useCanvasStore.setState({ pan: { x: 40, y: 30 }, zoom: 1 });
+        comeClose('a');
+        vi.advanceTimersByTime(500);
+        const box = element.getBoundingClientRect();
+        expect(box.left + box.width / 2).toBeCloseTo(400);
+        expect(useCanvasStore.getState().zoom).toBeCloseTo(2);
+    });
+
+    it('has nothing to step back from once the card is gone', () => {
+        const element = card('a', () => 100);
+        comeClose('a');
+        element.parentElement!.remove();
         expect(stepBack()).toBe(false);
-        expect(useCanvasStore.getState().pan).toEqual({ x: 40, y: 30 });
+    });
+
+    it('spreads the card out as it unfolds, from how wide it was', () => {
+        const element = card('a', () => 100);
+        const animate = vi.fn();
+        let width = 200;
+        Object.defineProperty(element, 'offsetWidth', { get: () => width });
+        element.animate = animate;
+        const still = useCanvasStore.subscribe((now) => { width = now.roomNodeId ? 560 : 200; });
+        // The card has its new width before it is followed.
+        off();
+        comeClose('a');
+        makeRoomFor('a');
+        expect(animate.mock.calls[0]?.[0]).toMatchObject([{ width: '200px' }, { width: '560px' }]);
+        stepBack();
+        makeRoomFor(null);
+        expect(animate.mock.calls[1]?.[0]).toMatchObject([{ width: '560px' }, { width: '200px' }]);
+        still();
     });
 
     it('comes no closer than a tall card fits, and goes back when it closes', () => {
@@ -117,7 +174,7 @@ describe('room for an opened card', () => {
         const box = tall.getBoundingClientRect();
         expect(box.top).toBeGreaterThanOrEqual(0);
         expect(box.bottom).toBeLessThanOrEqual(400);
-        makeRoomFor(null);
+        useCanvasStore.getState().setOpenNode(null);
         vi.advanceTimersByTime(500);
         expect(useCanvasStore.getState().zoom).toBeCloseTo(1);
         expect(stepBack()).toBe(false);

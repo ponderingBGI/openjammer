@@ -90,4 +90,26 @@ describe('the ear at a microphone', () => {
         expect(picture[3]).toBeCloseTo(0.2, 1);
         expect(Math.abs(picture[39]!)).toBeLessThan(0.01);
     });
+
+    it('keeps all of what is recorded, quiet and knocks too, to where it is told to rest', () => {
+        const ear = (sound: Float32Array) => {
+            const takes: Take[] = [];
+            const ear = new Ear(RATE, 1, (take) => { if (!take.over) takes.push(take); });
+            for (let at = 0; at < sound.length; at += 2400) {
+                ear.hear(at, sound.subarray(at, at + 2400));
+                if (ear.next === RATE + 2400) ear.record(RATE + 1000);
+                if (ear.next === 7 * RATE) ear.rest(7 * RATE);
+            }
+            return takes;
+        };
+        const [take, ...more] = ear(sing(room(12), 3, 0.03));
+        expect(more).toEqual([]);
+        expect(take!.at + take!.lead).toBe(RATE + 1000);
+        expect(take!.over).toBe(true);
+        expect(take!.at + take!.frames).toBe(7 * RATE);
+        // What sounds on after it is another phrase.
+        const [cut, next] = ear(sing(room(12), 6, 2));
+        expect(cut!.at + cut!.frames).toBe(7 * RATE);
+        expect(next!.at + next!.lead).toBeGreaterThanOrEqual(7 * RATE);
+    });
 });

@@ -6,6 +6,9 @@
  * where it was, and is played and dragged from the project, which has it
  * without the folder too.
  *
+ * Under them stand the songs their artists give away that fit the words
+ * (`songs/freeSongs.ts`). One that is kept is a sound of a folder.
+ *
  * Tags are the person's own words and the names of the folders a file lies in.
  * A search is words and tags. One worth keeping stands among the tags as the
  * words it is made of (`house #vocal 120-126`), and finds what fits it then.
@@ -14,9 +17,14 @@
 import { blobName } from '../../core/coreLive';
 import { callSound, fileOf, readWords, shownName, tagsOf, typed, type CoreLibraryRow } from '../../core/coreLibrary';
 import { SOUND_FILE } from '../../core/coreSamples';
+import { keyAsked } from '../../core/songKeys';
+import type { FreeSong } from '../../songs/freeSongs';
+import { readLicence, type Licence } from '../../songs/licence';
+import type { ListedSong, SongList } from '../../songs/listed';
+import { OwnSongs } from '../../songs/sameSong';
 import { soundId, useFolderStore, type Folder, type FolderSound, type Said } from '../../store/folderStore';
 
-/** One row of the shelf: a sound of the project, of a folder, or of both. */
+/** One row of the shelf: a sound of the project, of a folder, or of both, or a song on the web. */
 export interface ShelfRow {
     id: string;
     name: string;
@@ -30,10 +38,16 @@ export interface ShelfRow {
     keys: ReadonlySet<string>;
     seconds?: number;
     bpm?: number;
+    key?: string;
     /** All it is found by. */
     found: string;
     kept?: CoreLibraryRow;
     file?: { folder: string; sound: FolderSound };
+    web?: FreeSong;
+    /** A song of a list that is not here. */
+    lacks?: ListedSong;
+    /** Of a song that was found here. Of the person's own files nothing is asked or said. */
+    licence?: Licence;
 }
 
 /** A tag as it is compared: however it is written, and with spaces or without. */
@@ -81,9 +95,49 @@ function rowOfSound(folder: Folder, sound: FolderSound, said: Said | undefined):
     // A song says who made it and what it is, in its tags or in its name. Of any other file its name says more.
     const song = sound.title && sound.artist ? { title: sound.title, artist: sound.artist } : songOfStem(sound);
     const row = rowOf(soundId(folder.id, sound.path), said?.name ?? song?.title ?? stemOf(sound.path), soundTags(sound.path, said), [folder.name],
-        { artist: said?.name ? undefined : song?.artist, seconds: sound.seconds, bpm: sound.bpm || undefined, file: { folder: folder.id, sound } }, sound.path);
+        { artist: said?.name ? undefined : song?.artist, seconds: sound.seconds, bpm: sound.bpm || undefined, key: sound.key || undefined, file: { folder: folder.id, sound }, licence: (sound.from && readLicence(sound.licence)) || undefined }, sound.path);
     made.set(sound, { said, row });
     return row;
+}
+
+/** A song on the web as a row, made once. */
+const found = new WeakMap<FreeSong, ShelfRow>();
+export function rowOfWeb(song: FreeSong): ShelfRow {
+    const had = found.get(song);
+    if (had) return had;
+    const { from, title, artist, seconds, licence } = song;
+    const row = rowOf(from, title, [], [], { artist: artist || undefined, seconds, licence, web: song });
+    found.set(song, row);
+    return row;
+}
+
+/** What the person has, to be asked for the songs of a list. */
+export const ownSongs = (all: readonly ShelfRow[]): OwnSongs<ShelfRow> =>
+    new OwnSongs(all, ({ file, kept }) => (file ? file.sound.path.split('/').at(-1) : kept && fileOf(kept.blob) || undefined));
+
+/** A song that is not here as a row, made once. */
+const lacking = new WeakMap<ListedSong, ShelfRow>();
+
+/** A list as rows, in its order: the sounds that are here, each once, and the songs that are not. */
+export function rowsOfList(list: SongList & { id: string }, own: OwnSongs<ShelfRow>): ShelfRow[] {
+    const rows = new Map<string, ShelfRow>();
+    for (const song of list.songs) {
+        const here = own.find(song);
+        const id = here?.id ?? `${list.id}/${song.artist}/${song.title}`;
+        if (rows.has(id)) continue;
+        const row = here ?? lacking.get(song) ?? rowOf(id, song.title, [], [], { artist: song.artist || undefined, seconds: song.seconds, lacks: song });
+        if (!here) lacking.set(song, row);
+        rows.set(id, row);
+    }
+    return [...rows.values()];
+}
+
+/** The person's own rows, and under them the songs on the web they have not. One that was just kept (`kept`) stays where it was found. */
+export function withWeb(own: readonly ShelfRow[], all: readonly ShelfRow[], songs: readonly FreeSong[], kept: ReadonlySet<string>): readonly ShelfRow[] {
+    if (!songs.length) return own;
+    const has = new Map(all.flatMap((row) => (row.file?.sound.from ? [[row.file.sound.from, row] as const] : [])));
+    const stays = new Set(songs.filter(({ from }) => kept.has(from)).map(({ from }) => has.get(from)));
+    return [...own.filter((row) => !stays.has(row)), ...songs.flatMap((song) => (kept.has(song.from) ? has.get(song.from) ?? rowOfWeb(song) : has.has(song.from) ? [] : rowOfWeb(song)))];
 }
 
 /** Whether bytes the project keeps were made of a file: they are its own, or what a page writes of it (`asWav`: 32-bit floats at 48 kHz). */
@@ -149,15 +203,24 @@ export function searchOf(kept: string): Search {
     return { words: name, tags };
 }
 
-/** Whether a row holds one word: in its name, its tags or its path; `#dr` is the beginning of a tag, `120-126` a tempo between them. */
+/** Whether a row holds one word: in its name, its tags or its path; `#dr` is the beginning of a tag, `120-126` a tempo between them, `Am` or `8A` a key. */
 function holds(row: ShelfRow, word: string): boolean {
-    if (word.startsWith('#')) return [...row.keys].some((key) => key.startsWith(word.slice(1)));
+    const key = keyAsked(word);
+    if (key) return row.key === key;
+    word = word.toLowerCase();
+    if (word.startsWith('#')) return [...row.keys].some((tag) => tag.startsWith(word.slice(1)));
     const [, low, high] = /^(\d{2,3})-(\d{2,3})$/.exec(word) ?? [];
     return row.found.includes(word) || Boolean(low && row.bpm) && row.bpm! >= Number(low) && row.bpm! <= Number(high);
 }
 
+/** The words of a search that are looked for on the web, or null when it is about the person's own sounds: their tags, a tempo, a key. */
+export function webWords({ words, tags }: Search): string | null {
+    const all = words.trim().split(/\s+/);
+    return tags.length || words.trim().length < 3 || all.some((word) => word.startsWith('#') || /^\d{2,3}-\d{2,3}$/.test(word) || keyAsked(word)) ? null : all.join(' ');
+}
+
 export function searched(rows: readonly ShelfRow[], { words, tags }: Search): readonly ShelfRow[] {
-    const all = words.toLowerCase().split(/\s+/).filter(Boolean);
+    const all = words.split(/\s+/).filter(Boolean);
     return all.length || tags.length ? rows.filter((row) => tags.every((tag) => row.keys.has(tag)) && all.every((word) => holds(row, word))) : rows;
 }
 

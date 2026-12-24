@@ -93,11 +93,10 @@
     text-overflow: ellipsis;
     white-space: nowrap;
 }
-.sound-row__artist { margin-left: var(--space-xs); color: var(--text-secondary); }
 .sound-row.is-missing .sound-row__name { color: var(--text-secondary); text-decoration: line-through; }
 
 /* Two columns, so that the numbers stand under each other. */
-.sound-row__tempo, .sound-row__length {
+.sound-row__tempo, .sound-row__key, .sound-row__length {
     flex: none;
     min-width: 34px;
     font: 500 var(--text-xs) / 1 var(--font-mono);
@@ -105,6 +104,7 @@
     text-align: right;
 }
 .sound-row__tempo { min-width: 0; }
+.sound-row__key { min-width: 3ch; text-align: left; }
 .sound-row__said {
     display: inline-flex;
     flex: none;
@@ -115,3 +115,24 @@
     text-overflow: ellipsis;
     white-space: nowrap;
 }
+
+/* A song: its name, and under it who made it and, of a free one, what that artist does not allow. */
+.sound-row__name.is-two { display: grid; grid-template-columns: minmax(0, 1fr); line-height: 1.2; }
+.sound-row__under { display: flex; gap: var(--space-sm); font-size: var(--text-sm); color: var(--text-secondary); }
+.sound-row.is-lacking { color: var(--text-secondary); }
+.sound-row__title, .sound-row__by { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.sound-row__not { flex: none; color: var(--warning-ink); }
+.sound-row__keep.oj-btn { flex: none; width: 28px; height: 28px; min-height: 0; padding: 0; color: var(--text-secondary); }
+.sound-shelf__more { display: flex; justify-content: center; width: calc(100% - 2 * var(--space-sm)); margin: 0 var(--space-sm) var(--space-sm); padding-block: var(--space-xs); }
+.sound-shelf__licence {
+    display: flex;
+    flex: none;
+    align-items: baseline;
+    gap: var(--space-sm);
+    padding: var(--space-xs) var(--space-md);
+    border-top: 1px solid var(--border-subtle);
+    font: 500 var(--text-sm) / 1.4 var(--font-sans);
+    color: var(--text-secondary);
+}
+.sound-shelf__terms { flex: 1; min-width: 0; }
+.sound-shelf__licence + .sound-shelf__words { border-top: 0; }

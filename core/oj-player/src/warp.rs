@@ -33,9 +33,12 @@ impl Default for Stretcher {
 pub struct Warp(Voice);
 
 impl Warp {
-    /// The sound from its frame `goal` on.
-    pub fn new(goal: f64) -> Warp {
-        Warp(Voice::new([0; 32], goal))
+    /// The sound from its frame `goal` on, heard at `rate` frames a second: on
+    /// its own frames where it has as many, so that they are given as they are.
+    pub fn new(song: &Song, goal: f64, rate: f64) -> Warp {
+        let mut voice = Voice::new([0; 32], goal);
+        voice.put(goal, song.rate() / rate);
+        Warp(voice)
     }
 
     /// Fill `out` with what is heard next, `rate` frames a second: the sound

@@ -143,12 +143,20 @@ over the paper, until a word is typed.
 - **The inside is in there.** A card you can go inside has a window with its inside in it, small,
   each card where it stands inside. Going in is one straight zoom into that window; coming out is
   the same way back, and ends at the card you went into.
-- **Three hands on one door:** press the window, press `E` (on the chosen card, or
-  with none chosen on the one under the pointer), or pinch into the card. Out again with
-  `Escape`, the path in the top bar, or a pinch the other way.
-- **Nothing in there?** `E` brings the card itself up to fill the canvas, and `Q` goes back. So a
-  MIDI device can be read and turned at full size (`cardRoom.ts`), and a built-in
-  instrument, whose inside nobody can change, shows its dials.
+- **Many hands on one door:** a double click on the card, its window, `E` (on the chosen card, or
+  with none chosen on the one under the pointer), the ring, or a pinch into the card. Out again with
+  `Q`, `Escape`, the path in the top bar, or a pinch the other way (`goInside.ts`).
+- **Nothing in there?** Then the card itself is the room: it opens and spreads out sideways until it
+  fills the canvas, its picture on the left and every dial beside it, and the song stays in sight
+  below. `Q`, a double click or a press on the paper folds it up again, open or closed as it was, and
+  the canvas goes back to where it stood (`cardRoom.ts`). `.is-room` in `NodeShell.css` lays out any
+  card made of a face and a fold; a kind does nothing for it. A MIDI device keeps its own drawing and
+  only comes close.
+- **Another instrument is chosen in there, by its picture.** A press on the name brings the card close,
+  and small pictures of all it could be take the place of the dials (`CoreVoicePicker.tsx`). One that is
+  pressed says how it sounds with a short note (`src/core/tryOut.ts`), which is not kept in the timeline;
+  while the song plays or a key is held, that is what it is heard by. The pictures stay until the name
+  is pressed again, with `Escape`, or with the way out.
 - **It never makes you wait.** The level you go to is live at once: only the one you leave is a
   still picture (`[data-ghost]`, `inert`). Turning round half way takes the speed along. A pinch
   holds the way in the hand, and let go early it falls back.
@@ -224,13 +232,17 @@ right-click menu. Clips and notes have the same ring, with tools of their own
 - The same verbs are found by name in that field, and by voice. Words that only point at something may stay in: "mute the
   drums", "delete this", "quantize selected notes".
 - So is what a hand does to the song all the time (`src/components/Ask/songCommands.ts`): "undo",
-  "play", "from the top", "rewind", "metronome off", "90 bpm", "half time", "3/4", "mute drums",
+  "play", "from the top", "rewind", "metronome off", "90 bpm", "half time", "3/4", "mute drums", "pan drums left",
   "solo bass", "marker", "bar 9", "next bar", "go to the end", "zoom in", "import", "full screen", "dark", "piano roll", "hide timeline", "deselect". Tracks that are chosen answer to "duplicate track", "group tracks", "automation" and "rename track". What is chosen on the timeline answers to "duplicate", "remove", "split", "quantize",
   "mute", "fade in" and "fade out", a chosen card to "rename". With nothing chosen "repeat" puts the whole song once more
   behind itself, from the next bar line on. "Swing" makes every second eighth of the
   notes late, or every second sixteenth where they are played; "quantize" makes them straight again. "humanize" plays them
   as a hand does, a little beside the beat and not all as hard; asked again, looser.
-- A card answers to its name (`cardCommands.ts`): "remove piano", "open drums" or "go to drums", "mute mic", "record drums". Of two
+- In a set, a track and a part of the song answer too: "only drums" (and no other), "drums off", "drums on", "unmute
+  everything"; "chorus", "next section", "loop the chorus", "double the verse", "remove chorus". Of two parts with one
+  name it is the one being played, else the next. While the song plays it goes there in time (`src/song/goTo.ts`).
+- A card answers to its name (`cardCommands.ts`): "remove piano", "open drums" or "go to drums", "mute mic", "record drums". "Record looper",
+  "stop looper", "play looper" and "clear looper" are its own buttons, "stop recording" ends its take too (`src/core/takePress.ts`). Of two
   with one name the chosen one is meant, else the last that was added. The name alone adds another. Two names do it to
   both: "reverb on drums", "replace synth with piano", "connect synth to looper". "New track" opens
   the shelf with what can play on one, and the track comes with what is taken
@@ -290,6 +302,42 @@ same key closes it.
   in use says where and stays. A file in a folder is never deleted.
 - **Files or a zip let go anywhere on it are kept** in the project, and `+` chooses files.
 
+### Free songs
+
+`src/songs/`; the add-on `songs` (`core/addons/songs/addon.oj`).
+
+- **The same field finds songs that artists give away**, and they stand under the person's own. Until the add-on is on,
+  a search ends with `Find free songs`, and nothing typed leaves the computer. From then on it is asked as one types;
+  words with a `#tag` or a tempo are only about the person's own sounds.
+- **A press plays one from the web.** The arrow on its row keeps it; so does putting it to use. Its best file (24-bit or
+  lossless where there is one) goes into the folder `Songs`: `OpenJammer/Songs` among the person's music on the desktop,
+  the browser's own files in a page. That is a folder like any other, there for every project and without the internet.
+- **Its row says what the artist does not allow**: `No paid shows` (NC), `No remixes` (ND). What may be played anywhere
+  comes first. Chosen, a line under the list says whom to credit, and leads to the licence and the song's page. The licence
+  and that page are written into the file (`tagSong.ts`), in the fields other programs read. This tells, and locks
+  nothing. Of the person's own files nothing is asked or said.
+- **Where they come from** (`archive.ts`): the Internet Archive, and in it only the netlabels, which give away their own
+  releases. Its [terms](https://archive.org/about/terms) let a person use what has a Creative Commons licence by that
+  licence. What anybody may upload there is left out, and so are sets longer than 20 minutes. Another place is another
+  `SongSource`, if it lets an app search and keep: Jamendo's terms forbid keeping songs offline, the Free Music Archive
+  has no door for programs, and Freesound asks for a key.
+
+### Lists of songs
+
+A playlist or a set list names songs and holds none (`src/songs/lists.ts`, kept by `src/store/listStore.ts`). Let go on
+the shelf or the canvas, chosen with +, or pasted onto the shelf as lines of `Artist - Title`, it stands among the tags.
+Pressed, it shows its songs in their order: those that are here, and those that are not, with the shops that sell them
+(`src/songs/shops.ts`: their own search, Bandcamp first). `not here` leaves only these. A file that comes into a folder
+takes its place in the list by itself.
+
+- **Read are** M3U, PLS, XSPF, tables as services and DJ programs write them (CSV, or with tabs), and plain lines.
+- **A person's own export of YouTube Music** (Google Takeout, the zip or its files, in any language) gives lists only:
+  the songs heard most, the library, and the playlists. These say no names, only ids: a song is named by the history or
+  the library, and the ones neither names are counted in a message.
+- **A song is the same** (`src/songs/sameSong.ts`) when its title and one of its artists are, however they are written.
+  A remaster, a radio edit or an extended mix is the same song, a remix or a live take is another. The name of its file
+  counts too, where the list says it.
+
 ### The person's own folders
 
 The folder button adds one, and so does a folder let go on the shelf. Its files are listed, not copied. The names of
@@ -301,9 +349,17 @@ off the shelf; what was said of its sounds is there again when it comes back.
 - **It is listed at once in the next visit**, from IndexedDB, also while its disk is away, and looked through again in
   the background: when the shelf opens, and when the window comes back after a minute. Where the browser asks again,
   the first press on a sound does that and then plays it. Firefox and Safari keep no folder: it is chosen once more.
+- **A folder is watched** once it was listed (`watch` in `folderSource.ts`: the system tells the desktop app,
+  `src-tauri/src/folder_watch.rs`; `FileSystemObserver` tells Chrome and Edge). A file that comes into it, from
+  whichever program, is on the shelf about a second after it is there whole, and is listened to at once. A long copy is
+  listed every five seconds. Nobody asks where a file came from.
+- **Tempo and key** are what the file says, in any of the usual ways to write a key (`core/songKeys.ts`), else what is
+  found by listening, as a player does (`core/oj-player`): one song at a time, those in sight first. A folder that is
+  added is listened to as its songs come into sight. `120-126` finds a tempo, `Am` or `8A` a key. A song in no clear
+  key says none.
 - **Name and tags belong to the folder and the path.** A file that was moved within its folder keeps them when one file
   alone has its name and size.
-- **Length, tempo, title and artist** come from the head of the file (`core/soundFiles.ts`: WAV, AIFF, MP3, FLAC, Ogg
+- **Length, title and artist** come from the head of the file (`core/soundFiles.ts`: WAV, AIFF, MP3, FLAC, Ogg
   and MP4), read in small parts after the list is there.
 - **A wave is drawn once** (`folders/waves.ts`), one at a time and only for a row that rests in sight or is heard, and
   kept. A file over 256 MiB, the most a project keeps of one, has none.
@@ -444,7 +500,8 @@ track that plays only it, and the keyboard goes to the instrument that came in l
 stay. One `Ctrl+Z` brings all of it back.
 
 **What is added plays.** An effect goes behind the card that is chosen, else before the speaker;
-an instrument takes the keyboard and goes to the speaker beside what is there. A sequencer plays
+an instrument takes the keyboard and goes to the speaker beside what is there, or into the looper that
+loops an instrument already, so that what is played next is laid over the loop. A sequencer plays
 the instrument with a small pattern once Play is pressed, an arpeggiator goes between the keyboard
 and the instrument, and a recorder listens beside the speaker
 (`src/core/playsAtOnce.ts`). The card and its cables are one `Ctrl+Z`. Where two answers are

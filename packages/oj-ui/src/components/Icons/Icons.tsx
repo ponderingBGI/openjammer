@@ -460,6 +460,16 @@ export function IconFolder(props: IconProps) {
     );
 }
 
+/** A list of songs. */
+export function IconList(props: IconProps) {
+    return (
+        <Icon {...props}>
+            <path d="M4 6.5h16M4 12h10M4 17.5h7M18 11.5v7" />
+            <circle cx="16" cy="18.5" r="2" />
+        </Icon>
+    );
+}
+
 /** Keep: a mark in a book. */
 export function IconKeep(props: IconProps) {
     return (
