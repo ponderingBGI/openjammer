@@ -24,13 +24,14 @@ import { songId } from './coreSongNotes';
 import { freePads } from './drumPads';
 import { PADS } from './kindPorts';
 import { PLAYED_BY_HAND } from './liveFaces';
+import { MACHINE } from './machines';
 import { isNotes, isSound, kindOf, notesInto, notesReach, only, playedBy, wiresOut } from './passes';
 import { leavesKeys } from './playedByHand';
 import type { CoreModel } from './projection';
 import { splitRef, type Kind } from './protocol';
 
-/** Whether notes go in and a sound of its own comes out. A plugin says itself that it is one: some take a sound in too. A track plays an instrument, or sounds, and is none itself. */
-export const isInstrument = (kind: Kind | undefined): boolean => Boolean(kind && kind.id !== TRACK_KIND && kind.in.some(isNotes) && kind.out.some(isSound) && (kind.plugin?.instrument || !kind.in.some(isSound)));
+/** Whether notes go in and a sound of its own comes out, here or of the machine it plays. A plugin says itself that it is one: some take a sound in too. A track plays an instrument, or sounds, and is none itself. */
+export const isInstrument = (kind: Kind | undefined): boolean => Boolean(kind && (kind.id === MACHINE || (kind.id !== TRACK_KIND && kind.in.some(isNotes) && kind.out.some(isSound) && (kind.plugin?.instrument || !kind.in.some(isSound)))));
 
 /** A sampler with no sound yet: keys that went to it would be silent, just when a phrase is played for its first pad. */
 export const isEmptySampler = ({ patch }: CoreModel, node: string): boolean => {
