@@ -3,8 +3,11 @@
  * stretch of what a speaker played), put together on
  * the main thread. The audio thread hands it over a piece at a time
  * (`core/oj-web/src/pieces.rs`) and never holds or hashes a long sound. Each
- * piece is a line, `<node> <number> <channels> <rate> more|end|gone`
- * and the name of its file when that is not its node's, then its samples as a WAV file holds them, so a file is a head and its pieces.
+ * piece is a line, `<node> <number> <channels> <rate> more|end|gone` and the
+ * name of its file when that is not its node's, then its samples as a WAV file
+ * holds them, so a file is a head and its pieces. A sound a node holds that was
+ * asked for (`take`, a layer of a looper) comes the same way
+ * (`WebEngine.takeSound`), numbered `held<n>`, with which one it is behind the line.
  */
 
 import { wavHead } from '../coreSamples';
@@ -17,6 +20,8 @@ export interface MadeSound {
     seconds: number;
     /** What the file is called, the number a speaker's `keep` was answered with, and how many bars a press on its `keep` input asked for. */
     past?: { name: string; number: number; keep?: number };
+    /** Which of the sounds the node holds it is, when it was asked for. */
+    held?: number;
 }
 
 /** Puts the pieces together and hands on each sound that is whole, one after another in the order they ended. */
@@ -33,7 +38,7 @@ export class MadeSounds {
     /** Take the next piece, as the engine gave it. */
     take(piece: Uint8Array): void {
         const end = piece.indexOf(10);
-        const [node = '', number = '', channels = '', rate = '', then, name, keep] = decodeUtf8(piece.subarray(0, end)).split(' ');
+        const [node = '', number = '', channels = '', rate = '', then, what, keep] = decodeUtf8(piece.subarray(0, end)).split(' ');
         const parts = this.coming.get(number) ?? [];
         parts.push(piece.subarray(end + 1));
         if (then === 'more') {
@@ -51,6 +56,7 @@ export class MadeSounds {
             at += part.length;
         }
         const seconds = length / (4 * Number(channels)) / Number(rate);
-        this.last = this.last.then(() => this.whole({ node, bytes, seconds, past: name ? { name, number: Number(number), ...(keep ? { keep: Number(keep) } : {}) } : undefined })).catch((error: unknown) => console.warn(`[core] what ${node} recorded could not be kept:`, error));
+        const asked = number.startsWith('held') ? { held: Number(what) } : what ? { past: { name: what, number: Number(number), ...(keep ? { keep: Number(keep) } : {}) } } : {};
+        this.last = this.last.then(() => this.whole({ node, bytes, seconds, ...asked })).catch((error: unknown) => console.warn(`[core] what ${node} recorded could not be kept:`, error));
     }
 }

@@ -2,10 +2,10 @@ import { useArrangementStore } from '../store/arrangementStore';
 import { useClipboardStore, captureCutBuffer, pasteOffset } from '../store/clipboardStore';
 import { gridTicks, useEditingContextStore } from '../store/editingContextStore';
 import { removeTracks } from './groups';
-import { deleteRange, duplicateClips, pasteCutBuffer, splitAt, splitRange } from './ops';
+import { deleteRange, deleteTime, duplicateClips, insertTime, pasteCutBuffer, splitAt, splitRange } from './ops';
 import { buildTempoMap, sampleToTick } from './tempoMap';
 import { arrangementLengthTicks, timebase } from './time';
-import type { ArrangementClip, ArrangementTrack } from './types';
+import type { Arrangement, ArrangementClip, ArrangementTrack } from './types';
 import type { Verb } from './verbs';
 
 export function copySelection(): boolean {
@@ -113,6 +113,41 @@ export function splitSelectedRange(): boolean {
     return true;
 }
 
+/** The stretch of time that is chosen: one that was drawn, or as far as the chosen clips go. */
+function chosenTime(): [from: number, to: number] | null {
+    const { timeRange, clipIds } = useEditingContextStore.getState().viewports.arrangement.selection;
+    if (timeRange) return [timeRange.fromTick, timeRange.toTick];
+    const chosen = (useArrangementStore.getState().arrangement?.tracks ?? []).flatMap((track) => track.clips).filter((clip) => clip.id && clipIds.includes(clip.id));
+    return chosen.length ? [Math.min(...chosen.map((clip) => clip.startTick)), Math.max(...chosen.map((clip) => clip.startTick + clip.lengthTick))] : null;
+}
+
+/** Time comes into the whole song at `at`, or goes from there on: `by` ticks, fewer than none to take out. */
+export function shiftSong(arrangement: Arrangement, at: number, by: number): Verb[] {
+    const ids = arrangement.tracks.map((track) => track.id ?? track.ref);
+    return (by < 0 ? deleteTime(arrangement, at, at - by, ids) : insertTime(arrangement, at, by, ids)).verbs;
+}
+
+/** Room for something new, as long as what is chosen and in front of it. With nothing chosen it is a bar where the playhead is. */
+export function makeRoom(): boolean {
+    const { arrangement, apply } = useArrangementStore.getState();
+    if (!arrangement) return false;
+    const at = Math.round(editPoint());
+    const [from, to] = chosenTime() ?? [at, at + timebase(arrangement).ticksPerBar];
+    apply(shiftSong(arrangement, from, to - from));
+    return true;
+}
+
+/** The chosen stretch goes from the song, and what is behind it comes up. */
+export function takeTimeOut(): boolean {
+    const { arrangement, apply } = useArrangementStore.getState();
+    const chosen = chosenTime();
+    if (!arrangement || !chosen) return false;
+    apply(shiftSong(arrangement, chosen[0], chosen[0] - chosen[1]));
+    useEditingContextStore.getState().clearSelection('arrangement');
+    useEditingContextStore.getState().beginSelectionOpHistory('arrangement');
+    return true;
+}
+
 /**
  * L: loop what is chosen, a stretch of time or clips, and with nothing chosen the
  * whole song. Said again for the same stretch it turns the loop off, and on.
@@ -121,12 +156,8 @@ export function loopFromSelection(): boolean {
     const store = useArrangementStore.getState();
     const { arrangement } = store;
     if (!arrangement) return false;
-    const { timeRange, clipIds } = useEditingContextStore.getState().viewports.arrangement.selection;
-    const chosen = arrangement.tracks.flatMap((track) => track.clips).filter((clip) => clip.id && clipIds.includes(clip.id));
     const loop = arrangement.locations?.find((location) => location.kind === 'loop');
-    const range = timeRange ? [timeRange.fromTick, timeRange.toTick]
-        : chosen.length ? [Math.min(...chosen.map((clip) => clip.startTick)), Math.max(...chosen.map((clip) => clip.startTick + clip.lengthTick))]
-            : loop ? null : [0, arrangementLengthTicks(arrangement)];
+    const range = chosenTime() ?? (loop ? null : [0, arrangementLengthTicks(arrangement)]);
     if (loop && (!range || (range[0] === loop.startTick && range[1] === loop.endTick))) {
         store.setLoopEnabled(!store.loopEnabled);
         return true;

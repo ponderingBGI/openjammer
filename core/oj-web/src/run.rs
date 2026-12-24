@@ -529,7 +529,7 @@ impl Stage {
     fn swap(&mut self, mut program: Program, kinds: &Kinds) {
         // The song's lanes can move what a knob of a device turns.
         let spec = |kind: &str| kinds.get(kind);
-        oj_timeline::host::part_hands(&mut program, spec, oj_notes::by_hand);
+        oj_timeline::host::part_hands(&mut program, spec);
         let mut plan = vec![
             Plan {
                 target: Target::Silent,
@@ -786,6 +786,14 @@ impl Stage {
         self.want_takes();
     }
 
+    /// The module a node runs in and the address of its state there, once it
+    /// has run.
+    pub fn state_of(&self, node: &str) -> Option<(usize, usize)> {
+        let state = self.states.get(node)?;
+        let module = self.modules.held.get(&state.module)?;
+        (!module.unclean.contains(&state.at)).then_some((state.module, state.at))
+    }
+
     /// The address of a node's state, or nothing when it does not fit.
     fn state_for(&mut self, node: &str, k: usize) -> Option<usize> {
         if let Some(state) = self.states.get(node) {
@@ -992,7 +1000,7 @@ impl Stage {
     fn begin(&mut self, plan: &mut [Plan], step: &Step, io: &mut Io<'_>) -> bool {
         // The inputs the song's lanes move hold the lanes' values for this
         // block, or their own constants where a lane does not play.
-        self.aims.set(step.node, &self.timeline, io);
+        (self.aims).set(step.node, &self.timeline, &mut self.notes, io);
         let planned = plan[step.node as usize];
         let k = match planned.target {
             Target::Wasm(k) => k,
@@ -1117,6 +1125,9 @@ impl Stage {
             self.fresh = true;
         }
         let fresh = self.fresh;
+        // Where the sound waits, a large blob comes over several runs; a
+        // render and the engine of the pictures wait for all of it.
+        let hurry = self.half == Half::Sound && !fresh && abi::can_wait(step, io);
         let module = &mut self.modules[k];
         let table = module.layout.table;
         // Blobs go after the last node state, and stay there while
@@ -1129,13 +1140,13 @@ impl Stage {
                 .iter()
                 .filter(|i| matches!(i.slot, Slot::Blob(_)))
                 .map(|i| io.blob(i));
+            // What it makes lies over what it read, so it reads it whole.
+            let hurry = hurry && !module.layout.publishes_blobs;
             if module.layout.publishes_blobs {
                 module.shelf.clear();
             }
-            if !module
-                .shelf
-                .place(arena, blobs, module.room, &mut module.placed)
-            {
+            let (room, placed) = (module.room, &mut module.placed);
+            if !(module.shelf).place(arena, blobs, room, hurry, placed) {
                 let reason = format!(
                     "it was given more than the {} MiB its kind may use",
                     module.mebibytes
@@ -1175,10 +1186,14 @@ impl Stage {
             let all = place(table, layout.end - table);
             queue.push_back(order(WRITE, k, all, 0));
         }
-        // A blob goes over from where it lies, with no copy between: it is
-        // held in `placed` until the module's next run.
-        for (to, blob) in &module.placed.copy {
-            let bytes = [*to as u32, blob.as_ptr() as u32, blob.len() as u32];
+        // A blob goes over from where it lies, with no copy between: the
+        // shelf holds it until the page has copied it.
+        for (to, blob, part) in &module.placed.copy {
+            let bytes = [
+                *to as u32,
+                blob[part.clone()].as_ptr() as u32,
+                part.len() as u32,
+            ];
             queue.push_back(order(WRITE, k, bytes, 0));
         }
         let call = [planned.state as u32, table as u32, io.frames as u32];
@@ -1377,6 +1392,18 @@ impl Stage {
     /// The bytes the page gave under this hash.
     pub fn given(&self, hash: &[u8; 32]) -> Option<&Blob> {
         self.given.get(hash)
+    }
+
+    /// The song moves along under the transport `node`, and what plays goes
+    /// on where `command` has it: said before that song is given.
+    pub fn along(&mut self, node: &str, command: oj_transport::Command) -> Result<(), String> {
+        let found = self.transports.get(node);
+        if let Some(beats) = found.and_then(|transport| transport.along(command)) {
+            self.transports
+                .ask(node, oj_transport::Command::Along(beats))?;
+            self.timeline.along(node, beats);
+        }
+        Ok(())
     }
 
     /// Play `song` from the next block on, its lanes moving the inputs they

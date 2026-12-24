@@ -193,6 +193,8 @@ export interface CoreSessionEvents {
     recorded: (node: string, constant: string, seconds: number, past?: number, keep?: number) => void;
     /** The timeline started or stopped recording: `record on [punch=<from>-<to>]` or `record off`. */
     record: (on: boolean, punch: [from: number, to: number] | null) => void;
+    /** A sound a node holds, asked for with `take <node> <number>`, is kept: `taken <node> <number> blob:<hash>:<name>.wav <seconds>`. */
+    taken: (node: string, number: number, constant: string, seconds: number) => void;
     /** A pass the timeline recorded went into the song, after its `song` ops: `took <track> <clip> <source>`. */
     took: (track: string, clip: string, source: string) => void;
     /** A plugin node stopped (its host crashed or hung): `stopped <node> "<why>"`. */
@@ -222,6 +224,19 @@ export interface CoreSessionEvents {
      * and in answer to a `transport` request. `rest` is the line after `transport `.
      */
     transport: (node: string, rest: string) => void;
+    /**
+     * Whether the engine plays in time with other programs through Ableton
+     * Link, and with how many: `link on|off peers=<n> why="..."`, said to every
+     * client when it changes, and in answer to a `link` request. `rest` is the
+     * line after `link `.
+     */
+    link: (rest: string) => void;
+    /**
+     * How a machine that plays in time over MIDI's clock is:
+     * `clock "<name>" leads=.. follows=..`, or `clock "<name>" gone`. `rest` is
+     * the line after `clock `.
+     */
+    clock: (rest: string) => void;
     /**
      * A scan for plugins that a client asked for is done (`scan`): the files
      * it left out (`left-out` lines, said just before) and what it counted,
@@ -412,8 +427,9 @@ export class CoreSession {
         status: new Set(), loaded: new Set(), op: new Set(), layout: new Set(), song: new Set(), songReloaded: new Set(), songRead: new Set(), value: new Set(),
         failed: new Set(), print: new Set(), problem: new Set(), allowed: new Set(), reloaded: new Set(),
         stamped: new Set(), layoutStamped: new Set(), muted: new Set(), audioChanged: new Set(), addonsChanged: new Set(), videosChanged: new Set(), underrun: new Set(),
-        played: new Set(), noted: new Set(), midi: new Set(), heard: new Set(), missing: new Set(), waved: new Set(), recorded: new Set(), record: new Set(), took: new Set(), stopped: new Set(),
-        note: new Set(), editor: new Set(), edited: new Set(), ports: new Set(), transport: new Set(),
+        played: new Set(), noted: new Set(), midi: new Set(), heard: new Set(), missing: new Set(), recorded: new Set(), record: new Set(), took: new Set(), stopped: new Set(),
+        note: new Set(), editor: new Set(), edited: new Set(), ports: new Set(), transport: new Set(), link: new Set(), clock: new Set(),
+        waved: new Set(), taken: new Set(),
         scanned: new Set(), unlearned: new Set(), inside: new Set(), kinds: new Set(), kindsRead: new Set(),
         kept: new Set(), here: new Set(), gone: new Set(), render: new Set(), job: new Set(), live: new Set(),
         settled: new Set(),
@@ -835,6 +851,11 @@ export class CoreSession {
                 if (node && constant) this.emit('recorded', node, constant, Number(seconds) || 0, number('past'), number('keep'));
                 return;
             }
+            case 'taken': {
+                const [node, number, constant, seconds] = rest.split(' ');
+                if (node && constant?.startsWith('blob:')) this.emit('taken', node, Number(number), constant, Number(seconds) || 0);
+                return;
+            }
             case 'record': {
                 // Also the answer to a `record` request: kept for it.
                 if (this.waiting[0]?.line.startsWith('record')) this.waiting[0].lines.push(said);
@@ -877,6 +898,12 @@ export class CoreSession {
                 if (gap > 0) this.emit('transport', rest.slice(0, gap), rest);
                 return;
             }
+            case 'link':
+            case 'clock':
+                // Also the answer to such a request: kept for it.
+                if (this.waiting[0]?.line.startsWith(head)) this.waiting[0].lines.push(said);
+                this.emit(head, rest);
+                return;
             case 'left-out': {
                 const [file, why] = words(rest);
                 if (file) this.leftOut.push({ file: unquoteText(file), why: why ? unquoteText(why) : '' });
@@ -1176,6 +1203,19 @@ export class CoreSession {
         if (answer.gone && !answer.unsent) return { ok: false, undo: [], reasons: ['the connection to the engine went away while the song ops were being asked for'], gone: true, unknown: true, took: [] };
         if (!answer.ok) return { ok: false, undo: [], reasons: answer.reasons.length ? answer.reasons : ['the engine refused the song ops'], gone: answer.gone };
         return { ok: true, undo: undoOf(answer), reasons: [] };
+    }
+
+    /**
+     * Ops of the song in as many requests as `groups`, heard as one change,
+     * and with them what `beside` asks for.
+     */
+    async songAtOnce(groups: ReadonlyArray<readonly string[]>, beside: () => void): Promise<CoreEditResult> {
+        const go = this.hold();
+        const asked = groups.map((ops) => this.songOps(ops));
+        beside();
+        void go();
+        const answers = await Promise.all(asked);
+        return answers.find((answer) => !answer.ok) ?? { ok: true, undo: answers.reverse().flatMap(({ undo }) => undo), reasons: [] };
     }
 
     /**

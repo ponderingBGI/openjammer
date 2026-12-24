@@ -201,7 +201,7 @@ describe.skipIf(!OJ)('the agent\'s tools on a served patch', () => {
         expect(made.touched).toEqual(expect.arrayContaining(['tone/echo', 'tone/lp', 'tone/osc', 'wob', 'tone']));
         await binding.idle();
         expect(history().entries).toHaveLength(2);
-        expect(patchNow().wires.get('tone.dark')).toBe('wob.value');
+        expect(wiresInto(patchNow(), 'tone.dark').map(({ from }) => from)).toEqual(['wob.value']);
         await until('the inside read again', () => useGraphStore.getState().nodes.has('tone/echo') || undefined);
         const now = (await tool('look', { what: 'patch' })).text;
         for (const line of ['node tone/osc audio.sine freq=110', 'wire tone/echo.audio -> tone/:outputs.audio', 'wire tone/:inputs.dark -> tone/lp.cutoff']) expect(now).toContain(line);
@@ -244,7 +244,7 @@ describe.skipIf(!OJ)('the agent\'s tools on a served patch', () => {
         await binding.idle();
         expect(history().entries).toHaveLength(1);
         expect(patchNow().wires.get('tone.audio')).toBe('osc.audio');
-        expect(patchNow().wires.get('tone.dark')).toBe('wob.value');
+        expect(wiresInto(patchNow(), 'tone.dark').map(({ from }) => from)).toEqual(['wob.value']);
         expect(wiresInto(patchNow(), 'out.audio').map(({ from }) => from).sort()).toEqual(['tone.audio', 'tone.wet']);
         await until('the inside read', () => useGraphStore.getState().nodes.has('tone/echo') || undefined);
         const [echo, hp] = ['tone/echo', 'tone/hp'].map((id) => useGraphStore.getState().nodes.get(id)!.position);
@@ -257,20 +257,20 @@ describe.skipIf(!OJ)('the agent\'s tools on a served patch', () => {
     }, 60_000);
 
     it('gives a group one input for one cable into many nodes, as the engine does, and lets an input be renamed with its cable', async () => {
-        const pads = [1, 2, 3].flatMap((n) => [`node pad${n} note.range low=${58 + n} high=${58 + n}`, `node chop${n} audio.poly`, `wire keys.notes -> pad${n}.notes`, `wire pad${n}.notes -> chop${n}.notes`, `wire wob.value -> chop${n}.level`, `wire chop${n}.audio -> out.audio`]);
-        expect(await edit('node keys keys.in', 'node wob ctl.lfo', ...pads)).toMatchObject({ ok: true });
+        const pads = [1, 2, 3].flatMap((n) => [`node pad${n} note.range low=${58 + n} high=${58 + n}`, `node chop${n} audio.poly`, `wire keys.notes -> pad${n}.notes`, `wire pad${n}.notes -> chop${n}.notes`, `wire wide.value -> chop${n}.level`, `wire chop${n}.audio -> out.audio`]);
+        expect(await edit('node keys keys.in', 'node wide ctl.scale', ...pads)).toMatchObject({ ok: true });
         await binding.idle();
         history().clear();
         expect(await edit('group chops pad1 pad2 pad3 chop1 chop2 chop3', 'wire chops/:inputs.hits -> chops/pad3.notes')).toMatchObject({ ok: true, text: 'Done.' });
         await binding.idle();
         const kind = () => binding.model().kinds.get(patchNow().nodes.get('chops')!.kind)!;
         expect(kind().in.map(({ name, inside }) => [name, inside])).toEqual([['level', ['chop1.level', 'chop2.level', 'chop3.level']], ['notes', ['pad1.notes', 'pad2.notes']], ['hits', ['pad3.notes']]]);
-        expect(['level', 'notes', 'hits'].map((name) => patchNow().wires.get(`chops.${name}`))).toEqual(['wob.value', 'keys.notes', 'keys.notes']);
+        expect(['level', 'notes', 'hits'].map((name) => patchNow().wires.get(`chops.${name}`))).toEqual(['wide.value', 'keys.notes', 'keys.notes']);
         expect(history().entries).toHaveLength(1);
         history().undo();
         await binding.idle();
         expect(patchNow().wires.get('pad3.notes')).toBe('keys.notes');
-        await edit(...[1, 2, 3].flatMap((n) => [`del pad${n}`, `del chop${n}`]), 'del keys', 'del wob');
+        await edit(...[1, 2, 3].flatMap((n) => [`del pad${n}`, `del chop${n}`]), 'del keys', 'del wide');
     }, 60_000);
 
     it('says how a node is wired and how loud it is', async () => {
@@ -431,12 +431,12 @@ describe.skipIf(!OJ)('the agent\'s tools on a served patch', () => {
         await binding.idle();
     }, 30_000);
 
-    it('makes an instrument of several nodes one card and the music it plays in one edit, and lets the song move what is beside it', async () => {
+    it('makes an instrument of several nodes one card and the music it plays in one edit, and lets the song move it and what is beside it', async () => {
         const made = await edit(
             'node saw audio.poly', 'node squelch audio.lowpass cutoff=300', 'node glue audio.limiter', 'node box audio.out', 'node light colour.hsv', 'node glow picture.fill',
             'wire saw.audio -> squelch.audio', 'wire squelch.audio -> glue.audio', 'wire glue.audio -> box.audio',
-            'group acid saw squelch', 'wire acid/:inputs.notes -> acid/saw.notes',
-            'track line -> acid', 'notes line 1 A1:0.5 C2 E2 A2', 'wire line.notes -> light.hue', 'wire light.colour -> glow.colour', 'automate glue.ceiling 1=0.2 2=0.9  # comes up',
+            'group acid saw squelch', 'wire acid/:inputs.notes -> acid/saw.notes', 'wire acid/:inputs.dark -> acid/squelch.cutoff',
+            'track line -> acid', 'notes line 1 A1:0.5 C2 E2 A2', 'wire line.notes -> light.hue', 'wire light.colour -> glow.colour', 'automate glue.ceiling 1=0.2 2=0.9  # comes up', 'automate acid.dark 1=200 2=2000',
         );
         expect(made).toMatchObject({ ok: true, changed: true });
         await until('the track in the patch', () => patchNow().wires.get('acid.notes') === 'line.notes');
@@ -444,6 +444,9 @@ describe.skipIf(!OJ)('the agent\'s tools on a served patch', () => {
         expect([...patchNow().wires].some(([to, from]) => from === 'line.notes' && to !== 'acid.notes')).toBe(true);
         await until('the lane in the song file', () => [...(songFile()?.nodes.values() ?? [])].some((n) => n.kind === 'automation' && n.sets.get('target') === '"glue.ceiling"'));
         expect((await tool('look', { what: 'patch' })).text).toContain('automate glue.ceiling 1=0.2 2=0.9');
+        // An input of the card it made moves too; what is inside it only by such an input.
+        expect((await tool('look', { what: 'patch' })).text).toContain('automate acid.dark 1=200 2=2000');
+        expect(await edit('automate acid/squelch.cutoff 1=200 2=2000')).toMatchObject({ ok: false, text: expect.stringContaining('give the group an input that leads there') });
         expect((await edit('del line', 'del acid', 'del glue', 'del box', 'del light', 'del glow')).ok).toBe(true);
         await until('the track gone', () => !patchNow().nodes.has('line'));
         await binding.idle();

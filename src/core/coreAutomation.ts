@@ -14,15 +14,18 @@
  * `param` = 0; a lane of the track's gain or pan keeps the old address,
  * `<track ref>:output:gain` (or `:pan`), param 0.
  *
- * Pure: the patch and the kinds are handed in.
+ * Pure: the patch, the kinds and what is inside them are handed in.
  */
 
 import { outputStageRefs, trackOutputParams, type AddressableParam } from '../song/automation';
 import type { Arrangement, ArrangementTrack, AutomationLane, AutomationPoint } from '../song/types';
 import { isMappedOutput } from '../midi/controls';
 import { kindParams } from './projection';
-import { formatNumber, quoteText, splitRef, type CoreDoc, type Kind } from './protocol';
+import { formatNumber, quoteText, splitRef, type CoreDoc, type Kind, type KindPort } from './protocol';
 import { songId, type SongNames } from './coreSongNotes';
+import type { CoreInside } from './CoreSession';
+import { isGroupKind } from './coreGroups';
+import { faceInputs, groupDials } from './faceInputs';
 
 /** What a lane of the song moves, as its `target` says it. */
 type LaneTarget = 'gain' | 'pan' | `${string}.${string}`;
@@ -111,13 +114,11 @@ export function laneSets(lane: AutomationLane, trackName: string): Array<[string
     ];
 }
 
-/** Why a lane of an input of a kind made of a patch is not heard. */
-const GROUP_TROUBLE = 'Group: a lane cannot move an input of a group yet';
-
-/** Whether what is wired into an input is a control of a device: a hand has it while it moves, and a lane the rest of the time (`part_hands` in `oj-timeline`). */
-function turnedByHand(patch: CoreDoc, ref: string): boolean {
+/** Whether what is wired into an input leaves it to a lane too: a control of a device, whose hand has it while it moves (`part_hands` in `oj-timeline`), and what moves it around where it is (an output that says `as=offset`, such as that of `ctl.sway`). */
+function leftToLane(patch: CoreDoc, kinds: ReadonlyMap<string, Kind>, ref: string): boolean {
     const [node, output] = splitRef(patch.wires.get(ref)!);
-    return isMappedOutput(patch.nodes.get(node)?.kind, output);
+    const kind = patch.nodes.get(node)?.kind;
+    return isMappedOutput(kind, output) || Boolean(kinds.get(kind ?? '')?.out.find((port) => port.name === output)?.offset);
 }
 
 /** Why a lane's target is not heard, or null when it is: a short word for the lane's pill, then after a colon the rest for its hover hint. */
@@ -133,9 +134,8 @@ export function laneTrouble(patch: CoreDoc, kinds: ReadonlyMap<string, Kind>, ta
     const kind = kinds.get(patch.nodes.get(node)?.kind ?? '');
     const input = kind?.in.find((p) => p.name === port);
     if (!patch.nodes.has(node)) return 'Gone: its node is not in the patch';
-    if (kind?.patch) return GROUP_TROUBLE;
     if (!input || input.flow !== 'value' || input.type !== 'number') return 'Unusable: this lane moves only a number value input';
-    if (patch.wires.has(target) && !turnedByHand(patch, target)) return 'Wired: the wire wins, so this lane is not heard';
+    if (patch.wires.has(target) && !leftToLane(patch, kinds, target)) return 'Wired: the wire wins, so this lane is not heard';
     return null;
 }
 
@@ -187,15 +187,24 @@ function inputParam(node: string, kindId: string, kind: Kind | undefined, port: 
     return param;
 }
 
+/** Which number inputs of a kind a lane is offered: of one made of a patch the dials its card shows, of a group whose inside was not read yet all. */
+function offered(kind: Kind, kinds: ReadonlyMap<string, Kind>, insides: ReadonlyMap<string, CoreInside>): (port: KindPort) => boolean {
+    if (!kind.patch || (isGroupKind(kind) && !insides.has(kind.id))) return () => true;
+    const dials = isGroupKind(kind) ? groupDials(kind, { kinds, insides }, {}) : faceInputs(kind);
+    return (port) => dials.has(port.name);
+}
+
 /**
  * The parameters a lane of `track` can move on the core: the track's gain
  * (dB) and pan, then every number value input of the nodes its sound reaches
  * through the patch (its instrument and what follows it), in that order, that
- * nothing or only a device's control is wired to, a group's own inputs left out (it plays as what is
- * inside it). The target of a lane the track has already is listed
- * too, wherever it is, with why it is not heard when it is not.
+ * nothing or only a device's control is wired to; of a kind made of a patch (a
+ * recorded instrument, a group) the dials its card shows. The target of a lane
+ * the track has already is listed too, wherever it is, with why it is not
+ * heard when it is not. `insides` are what is inside the groups, as far as it
+ * was read.
  */
-export function coreTrackParams(patch: CoreDoc, kinds: ReadonlyMap<string, Kind>, track: ArrangementTrack, names?: SongNames): AddressableParam[] {
+export function coreTrackParams(patch: CoreDoc, kinds: ReadonlyMap<string, Kind>, track: ArrangementTrack, names?: SongNames, insides: ReadonlyMap<string, CoreInside> = new Map()): AddressableParam[] {
     const params: AddressableParam[] = trackOutputParams(track);
     const node = songId(track.id ?? track.ref, names);
     const listed = new Set<string>();
@@ -203,12 +212,12 @@ export function coreTrackParams(patch: CoreDoc, kinds: ReadonlyMap<string, Kind>
         const n = patch.nodes.get(id);
         if (!n || n.kind === TRACK_KIND) continue;
         const kind = kinds.get(n.kind);
-        // A kind made of a patch (a group) is played as the nodes inside it: its own inputs are no lane's to move yet.
-        if (kind?.patch) continue;
-        for (const port of kind?.in ?? []) {
-            if (port.flow !== 'value' || port.type !== 'number' || port.from) continue;
+        if (!kind) continue;
+        const offer = offered(kind, kinds, insides);
+        for (const port of kind.in) {
+            if (port.flow !== 'value' || port.type !== 'number' || port.from || !offer(port)) continue;
             const ref = `${id}.${port.name}`;
-            if (patch.wires.has(ref) && !turnedByHand(patch, ref)) continue;
+            if (patch.wires.has(ref) && !leftToLane(patch, kinds, ref)) continue;
             listed.add(ref);
             params.push(inputParam(id, n.kind, kind, port.name));
         }

@@ -109,7 +109,7 @@ function block(frames, input, channels) {
 | `pixels <what> since <number>` | the same with a number after the size that tells this picture from others, or `pixels <what> same` while it is still the one of that number |
 | `photo` | a file a `picture.file` reads that is not decoded yet, at `oj_bytes()`; no bytes when there is none |
 | `photo <width> <height> <words>`, with the pixels after the first line, or `photo unreadable`, with why | the picture of the file asked for last; the words are what the node's `said` gives |
-| `blob <hash>`, with the bytes after the first line | the bytes a `blob:` constant names. They are checked against the hash and answered `ok`, or `refused` when they are not those bytes |
+| `blob <hash>`, with the bytes after the first line | the bytes a `blob:` constant names. They are checked against the hash and answered `ok`, or `refused` when they are not those bytes. `blob <hash> checked` says the page has checked them itself and they are taken as they are: hashing 16 MB in the module takes over a tenth of a second, so a page does it off its audio thread |
 | `blob <hash> <size> <offset>`, with some of the bytes after the first line | the same a piece at a time, in order from 0. The last piece checks them all, and until then nothing reads them |
 | `made <node> <hash>` | the sound the node made is kept under this hash, see [sound made in a page](#sound-made-in-a-page). Once something reads it from the node, `told` says `missing take:<hash>` and `blob` gives its bytes |
 | `missing` | `missing blob:<hash>[:name]` for each blob the patch names whose bytes the page has not given, and `missing wave:<hash>` for each song a player plays that it has not been given read, see [songs](#songs) |
@@ -168,6 +168,7 @@ A node of the engine that makes a sound to be kept, such as a take of an `audio.
 - After each block, call `oj_made()` until `oj_message_len()` is 0. Each piece is a line, `<node> <number> <channels> <rate> more|end|gone`, and then at most 8,192 frames of samples as 32-bit floats, low byte first, as a WAV file holds them.
 - The pieces of one number are one sound, in order. `more` follows while it is being made, `end` is its last piece, and `gone` says that its node was taken away: let go of what came. A piece may hold no samples.
 - A piece that is not taken before the next ones need its room is let go, as in a render, where nobody takes them.
+- A layer of a looper lies in the kind's memory, not in the engine's. `holds <node>` answers `holds <module> <state> <rate>`, and that module's `oj_sound(state, number)` says where the sound lies ([code-node-abi.md](../../docs/code-node-abi.md)). The app hands it over the same way, a piece after each block (`WebEngine.takeSound`), with the number of the sound behind the line; every client hears `taken`, as from `oj serve`.
 - Join them off the audio thread behind a WAV head, hash the file, keep it, and say `made <node> <hash>`.
 
 In the app the worklet posts each piece as `{ type: 'made', piece }`. `src/core/web/webMade.ts` joins them, `BlobDesk.make` keeps the file, and the worklet is told `{ type: 'kept', node, hash, seconds }`: the engine hears `made`, and every client `recorded <node> blob:<hash>:<name>.wav <seconds>`, as from `oj serve`.

@@ -447,6 +447,13 @@
     position: relative;
 }
 
+/* The one for the pads is beside the pads. */
+.oj-node.is-device .oj-port-row:has([data-port-id='pads']) {
+    position: absolute;
+    top: -79px;
+    right: 0;
+}
+
 .oj-node.is-device .oj-port-row__label {
     position: absolute;
     top: 50%;

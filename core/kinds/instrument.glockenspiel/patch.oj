@@ -1,0 +1,5 @@
+# A glockenspiel, in a room.
+node player audio.multisample sound=blob:89bde102f25b9edca4d07b2c0be9d6b2d19ff84635244a8051fd34d19fa54f5b:glockenspiel
+node space  audio.reverb size=0.6 damping=0.55
+
+wire player.audio -> space.audio

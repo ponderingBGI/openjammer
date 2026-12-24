@@ -5,6 +5,7 @@
  */
 
 import type { CoreInside } from './CoreSession';
+import { isGroupKind } from './coreGroups';
 import { splitRef, type Kind, type KindPort } from './protocol';
 import { inWebCore } from './coreSwitch';
 import { faceForKind } from './faces';
@@ -58,7 +59,7 @@ export function groupDials(group: Kind, session: { kinds: ReadonlyMap<string, Ki
         const [id, input] = splitRef(lead);
         const kind = session.kinds.get(inside?.get(id)?.kind ?? '');
         if (!kind || (port.name in driven && folded(kind.id, input))) return false;
-        return (kind.patch && session.insides.has(kind.id) ? groupDials(kind, session, port.name in driven ? { [input]: driven[port.name]! } : {}) : faceInputs(kind)).has(input);
+        return (isGroupKind(kind) && session.insides.has(kind.id) ? groupDials(kind, session, port.name in driven ? { [input]: driven[port.name]! } : {}) : faceInputs(kind)).has(input);
     });
     return new Set(group.in.filter((port) => isNumberInput(port) && leadsToDial(port)).map((port) => port.name));
 }

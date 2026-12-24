@@ -20,6 +20,8 @@
 import { KEYS_KIND, keysModes, newKeysMode, unkeptMode } from './keysModes';
 import { faceInputs, onGenericFace } from './faceInputs';
 import { LIVE_FACES, PICTURE_HEIGHT, VOICE_FAMILIES, folded, isSocketOnly, liveFaceOf, panelShows, voiceFamilyOf } from './liveFaces';
+import { isMappedOutput } from '../midi/controls';
+import { DRUM_KITS, RECORDED, recordedOf, type Choice } from './recorded';
 import { hiddenOutputCount } from './shownOutputs';
 import { hiddenInputCount } from './shownInputs';
 import { familyOf, generatorOf, JOB_OUTPUTS, shapeRatio } from './corePictures';
@@ -37,8 +39,8 @@ import { parseBlobRef } from './coreLive';
 import { PLAYER } from './playsAtOnce';
 import { backstage, isSoundTrack, throughCables, trackHearing, TRACK_KIND } from './backstage';
 import { mixesOf, wayTo } from './faderLast';
-import { jointsOf, tidyLines, wireLines } from './joins';
-import { AUDIO_IN_KIND, CORE_DRIVEN_KEY, CORE_KIND_KEY, CORE_MIC_TRACK_KEY, CORE_PLUGIN_PREFIX, corePortName, OUTPUT_SOCKET_SUFFIX } from './nodeKeys';
+import { jointsOf, SWAY_KIND, tidyLines, wireLines } from './joins';
+import { AUDIO_IN_KIND, CORE_DRIVEN_KEY, CORE_KIND_KEY, CORE_MIC_TRACK_KEY, CORE_PLUGIN_PREFIX, CORE_SWAYS_KEY, corePortName, OUTPUT_SOCKET_SUFFIX, type Sway } from './nodeKeys';
 
 export { CORE_DRIVEN_KEY, CORE_KIND_KEY, CORE_PLUGIN_PREFIX, corePortName };
 
@@ -52,6 +54,17 @@ export function drivenByNode(model: CoreModel): Map<string, Record<string, strin
         driven[port] = from;
     }
     return all;
+}
+
+/** What moves the dials of a node around where they are, by input, out of what is wired into it. */
+function swaysOf(model: CoreModel, overlay: CoreOverlay, kind: string, driven: Record<string, string>): Record<string, Sway> | null {
+    const sways = Object.entries(driven).flatMap(([port, from]) => {
+        const [node] = splitRef(from);
+        if (model.patch.nodes.get(node)?.kind !== SWAY_KIND) return [];
+        const { min = -Infinity, max = Infinity } = model.kinds.get(kind)?.in.find(({ name }) => name === port) ?? {};
+        return [[port, { node, depth: numberOf(model, overlay, node, 'depth'), rest: numberOf(model, overlay, node, 'rest'), min, max }] as const];
+    });
+    return sways.length ? Object.fromEntries(sways) : null;
 }
 
 /** Whether a face edits an input as text or as a colour (the generic face's rows). */
@@ -284,13 +297,19 @@ const KIND_NAMES: Readonly<Record<string, string>> = {
     'audio.out': 'Speaker',
     'audio.voice': 'Synth keys',
     'audio.poly': 'Synth',
-    'audio.string': 'Guitar',
+    'audio.string': 'Plucked string',
+    'audio.synth': 'Synthesizer',
+    'audio.organ': 'Drawbar organ',
+    'audio.drummachine': 'Drum synth',
     'audio.soundfont': 'SoundFont',
+    'audio.eq': 'EQ',
+    'audio.pitch': 'Pitch shift',
     'audio.multiply': 'Ring mod',
     'audio.subtract': 'Subtract sound',
     'keys.in': 'Keys',
     'midi.in': 'MIDI in',
     'note.range': 'Key range',
+    'audio.isolator': 'DJ EQ',
     'ctl.lfo': 'LFO',
     'ctl.scale': 'Number range',
     'colour.hsv': 'HSV',
@@ -318,7 +337,7 @@ const KIND_NAMES: Readonly<Record<string, string>> = {
 
 /** A short name a person reads: `audio.filter` -> `Filter`, `midi.in` -> `MIDI in`. */
 function kindLabel(kind: string): string {
-    const named = KIND_NAMES[kind];
+    const named = KIND_NAMES[kind] ?? recordedOf(kind)?.name;
     if (named) return named;
     // A group the group command made: `group.3` -> `Group 3`.
     if (/^group\.\d+$/.test(kind)) return `Group ${kind.slice('group.'.length)}`;
@@ -334,19 +353,22 @@ export function kindTitle(kind: Kind): string {
     return kind.plugin?.name || kindLabel(kind.id);
 }
 
+const INSTRUMENT_WORDS: ReadonlySet<string> = new Set(RECORDED.map(({ kind }) => kind.split('.').pop()!));
 const idWords = new WeakMap<ReadonlyMap<string, Kind>, Set<string>>();
 
 /**
  * The name in a node's id, where somebody chose one: the `bass` an assistant or
  * a file wrote is "Bass". An id made from a kind's last word (`poly2`), one that
- * is no word (`fx1`, `gen_ref`), and a plugin, which has a name, give none.
+ * is no word (`fx1`, `gen_ref`), and a plugin, which has a name, give none. That of
+ * a recorded instrument (`piano`) says nothing on a recorded one, whatever it
+ * plays now, and is a name on any other: a synth can be the bass.
  */
 export function chosenName(kinds: ReadonlyMap<string, Kind>, kind: Kind | undefined, id: string): string | undefined {
     const [, words, number] = id.match(/^([a-z]+(?:-[a-z]+)*)-?(\d*)$/i) ?? [];
     if (!words || words.length < 3 || !/[aeiouy]/i.test(words) || !kind || kind.plugin) return undefined;
     let made = idWords.get(kinds);
-    if (!made) idWords.set(kinds, made = new Set([...kinds.keys(), 'x.node', 'x.group'].map((one) => one.split('.').pop()!.toLowerCase())));
-    if (made.has(words.toLowerCase())) return undefined;
+    if (!made) idWords.set(kinds, made = new Set([...kinds.keys(), 'x.node', 'x.group'].filter((one) => !recordedOf(one)).map((one) => one.split('.').pop()!.toLowerCase())));
+    if (made.has(words.toLowerCase()) || (recordedOf(kind.id) && INSTRUMENT_WORDS.has(words.toLowerCase()))) return undefined;
     const said = words.replace(/-/g, ' ');
     return `${said.charAt(0).toUpperCase()}${said.slice(1)}${number ? ` ${number}` : ''}`;
 }
@@ -382,8 +404,9 @@ export function genericDefinition(kind: Kind): NodeDefinition {
         ui: 'auto',
         params: kindParams(kind),
         dimensions: { width: 200, height: genericHeight(kind) },
-        // A kind made of a patch is gone into like a container (`coreGroups.ts`).
-        canEnter: Boolean(kind.patch),
+        // A kind made of a patch is gone into like a container (`coreGroups.ts`), but
+        // not a shipped one: nothing in there can be changed, so its card comes close.
+        canEnter: Boolean(kind.patch) && !kind.shipped,
     };
 }
 
@@ -413,8 +436,7 @@ export function paramsHeight(count: number): number {
 /** The height of the live outputs list under a face (`CoreOutputs`). */
 function outputsHeight(kind: Kind | undefined): number {
     // What a live panel shows itself has no readout (`PANEL_OUTPUTS`).
-    const mapped = kind?.id === 'midi.in' ? hiddenOutputCount(kind) : 0;
-    const shown = (kind?.out.filter((port) => port.flow === 'value' && !panelShows(kind.id, port.name) && !(kind.clock === 'job' && JOB_OUTPUTS.has(port.name))).length ?? 0) - mapped;
+    const shown = kind?.out.filter((port) => port.flow === 'value' && !isMappedOutput(kind.id, port.name) && !panelShows(kind.id, port.name) && !(kind.clock === 'job' && JOB_OUTPUTS.has(port.name))).length ?? 0;
     // A picture output is a thumbnail, about 64 px tall (`CoreOutputs`).
     const pictures = kind?.out.filter((port) => port.flow === 'value' && port.type === 'picture').length ?? 0;
     return shown ? 14 + 22 * shown + 48 * pictures : 0;
@@ -486,7 +508,7 @@ const DRAWN_FACES: Partial<Record<NodeType, { width: number; height: number }>> 
 };
 
 /** The cards that are taller than the others until they are opened. */
-const TALL_AT_REST: Record<string, number> = { 'audio.looper': 309, 'audio.player': 218, 'audio.decks': 234, 'audio.sample': 300, 'audio.sampler': 350, 'ctl.transport': 552, 'colour.mix': 278, 'audio.drums': 277, 'text.lyrics': 379 };
+const TALL_AT_REST: Record<string, number> = { 'audio.looper': 309, 'audio.player': 218, 'audio.decks': 234, 'audio.sample': 300, 'audio.slicer': 335, 'audio.sampler': 350, 'ctl.transport': 552, 'colour.mix': 278, 'audio.drums': 277, ...Object.fromEntries([...DRUM_KITS].map((kit) => [kit, 277])), 'text.lyrics': 379 };
 /** The cards that are wider than their dials, for the words on them. */
 const WIDE_AT_REST: Record<string, number> = { 'text.join': 304, 'ctl.print': 291, 'note.range': 277 };
 
@@ -680,6 +702,8 @@ function projectNode(
     const face = faceForKind(node.kind);
     const number = (port: string) => numberOf(model, overlay, id, port);
     const data: Record<string, unknown> = { [CORE_KIND_KEY]: node.kind, [CORE_DRIVEN_KEY]: driven.get(id) ?? {} };
+    const sways = swaysOf(model, overlay, node.kind, driven.get(id) ?? {});
+    if (sways) data[CORE_SWAYS_KEY] = sways;
     let type: NodeType = 'effect';
     let pluginId: string | undefined;
     let category: NodeCategory = categoryOf(kind);
@@ -811,7 +835,7 @@ export function keepUnchanged(previous: GraphSlice, next: GraphSlice): GraphSlic
 // ============================================================================
 
 /** A refusal made before anything reaches the engine, with the reason a person reads. */
-interface Refusal {
+export interface Refusal {
     refused: string;
 }
 
@@ -1036,6 +1060,27 @@ export function swapLines(model: CoreModel, id: string, kind: string): string[] 
     if (node.kind === kind) return [];
     return [`kind ${id} ${kind}`];
 }
+
+/**
+ * Make a node another instrument (`recorded.ts`): its kind, and what goes with
+ * it. What went with the instrument it was is taken back, and so is a number
+ * the new kind counts otherwise: a drawn voice has seconds of release, a
+ * recording a part of its own.
+ */
+export function becomeLines(model: CoreModel, id: string, { kind, sets }: Choice): string[] | Refusal {
+    const swap = swapLines(model, id, kind);
+    if ('refused' in swap) return swap;
+    const node = model.patch.nodes.get(id)!;
+    const unit = (of: string, port: string) => model.kinds.get(of)?.in.find(({ name }) => name === port)?.unit;
+    const left = [...node.sets].filter(([port, value]) => !(port in sets) && (recordedOf(node.kind)?.sets[port] === Number(value) || (swap.length && kindHas(model, kind, port) && unit(kind, port) !== unit(node.kind, port))));
+    // Before the kind: a number out of the new one's range would refuse it.
+    return [
+        ...left.map(([port]) => `unset ${id}.${port}`),
+        ...swap,
+        ...Object.entries(sets).filter(([port, value]) => swap.length || numberOf(model, emptyOverlay(), id, port) !== value).map(([port, value]) => `set ${id}.${port} ${formatNumber(value)}`),
+    ];
+}
+const kindHas = (model: CoreModel, kind: string, port: string) => Boolean(model.kinds.get(kind)?.in.some(({ name }) => name === port));
 
 /**
  * What a face's `updateNodeData` asks of the core: `set` ops for the inputs the

@@ -47,13 +47,21 @@ use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::Arc;
 
+use clack_host::events::event_types::{TransportEvent, TransportFlags};
+use clack_host::events::EventFlags;
 use clack_host::prelude::*;
+use clack_host::utils::FixedPoint;
 
-use super::{EditorBackend, HostedBackend, HostedEvent, MainSide, MainThreadWaits, ParamGesture};
+#[cfg(feature = "juce")]
+use super::juce::Window;
+use super::{
+    EditorBackend, HostedBackend, HostedEvent, MainSide, MainThreadWaits, ParamGesture, Place,
+};
 use crate::descriptor::{
     HostedAudioPort, HostedParam, HostedPortConfig, PluginDescriptor, PluginFormat, PortCounts,
 };
 use crate::error::HostError;
+use crate::song::SongAt;
 
 /// A minimal CLAP host: registers no extensions and ignores every callback.
 /// Enough to scan and to render audio. A later unit can grow the handlers
@@ -71,6 +79,8 @@ struct HostSignals {
     tail_changed: AtomicBool,
     /// The plugin said its floating editor window was closed.
     gui_closed: AtomicBool,
+    /// The size the plugin asked for its editor, packed; 0 for none.
+    gui_size: std::sync::atomic::AtomicU64,
     /// The plugin said its state changed, beyond its parameters' events.
     state_changed: AtomicBool,
     /// The plugin said its parameters have new values, and not which.
@@ -212,9 +222,12 @@ impl clack_extensions::gui::HostGuiImpl for OjShared {
 
     fn request_resize(
         &self,
-        _new_size: clack_extensions::gui::GuiSize,
+        new_size: clack_extensions::gui::GuiSize,
     ) -> Result<(), clack_host::host::HostError> {
-        // A floating window is the plugin's own to size.
+        // CLAP [thread-safe]: noted here for our window, which the main loop
+        // fits to it. A floating one is the plugin's own to size.
+        let size = new_size.pack_to_u64();
+        self.0.gui_size.store(size, Ordering::Release);
         Ok(())
     }
 
@@ -369,6 +382,12 @@ pub(super) fn probe(path: &Path, format: PluginFormat) -> Result<Vec<PluginDescr
             .map(|p| p.channel_count)
             .sum::<u32>()
             .min(u16::MAX as u32) as u16;
+        // Some do not say that they are one: what makes sound of notes alone.
+        let is_instrument = is_instrument
+            || (audio_in == 0
+                && audio_out > 0
+                && note_ports.audio_in > 0
+                && !features.iter().any(|f| f.starts_with("note-")));
         out.push(PluginDescriptor {
             uid,
             name: cstr_to_string(d.name()),
@@ -686,6 +705,8 @@ fn open_from_entry(
         instance: std::cell::RefCell::new(Some(instance)),
         signals: Arc::clone(&signals),
         editor: std::cell::Cell::new(false),
+        #[cfg(feature = "juce")]
+        window: std::cell::RefCell::default(),
         param_ids: param_ids.clone(),
         last: std::cell::RefCell::default(),
     });
@@ -707,6 +728,8 @@ fn open_from_entry(
         // block in `process`). Headroom for a dense chord + an automation burst in
         // one block so `EventBuffer::push` never has to grow.
         in_events: EventBuffer::with_capacity(256),
+        song: None,
+        steady: 0,
         // Plugins may emit gestures and NOTE_END from process. Reserve on the
         // control thread so their OutputEvents pushes do not allocate on RT.
         out_events: EventBuffer::with_capacity(256),
@@ -753,6 +776,10 @@ struct ClapBackend {
     out_scratch: Vec<Vec<f32>>,
     /// Reusable, preallocated input and plugin-output event buffers.
     in_events: EventBuffer,
+    /// Where the song is in the next block.
+    song: Option<TransportEvent>,
+    /// Frames processed so far.
+    steady: u64,
     out_events: EventBuffer,
     channels: usize,
     max_block: usize,
@@ -777,12 +804,138 @@ struct ClapBackend {
 struct MainThread {
     instance: std::cell::RefCell<Option<PluginInstance<OjClapHost>>>,
     signals: Arc<HostSignals>,
-    /// The plugin's editor is open in a floating window.
+    /// The plugin's editor is open.
     editor: std::cell::Cell<bool>,
+    /// The window of ours it is in, unless it floats in one of its own.
+    #[cfg(feature = "juce")]
+    window: std::cell::RefCell<Option<Shown>>,
     param_ids: Vec<clack_host::utils::ClapId>,
     /// Each parameter's value when they were last looked at: what a rescan
     /// of the values is compared with.
     last: std::cell::RefCell<Vec<Option<f64>>>,
+}
+
+/// A window of ours with a plugin's editor in it.
+#[cfg(feature = "juce")]
+struct Shown {
+    window: Window,
+    /// Whether a person may change its size.
+    resizable: bool,
+    /// The editor's size, and the window's when it was last looked at, and
+    /// since when that has not changed.
+    editor: (u32, u32),
+    seen: (u32, u32),
+    since: std::time::Instant,
+}
+
+/// How long a window's size stands still before it is fitted to an editor
+/// that took another one: not while a person pulls at it.
+#[cfg(feature = "juce")]
+const STILL: std::time::Duration = std::time::Duration::from_millis(200);
+
+#[cfg(feature = "juce")]
+impl MainThread {
+    /// Open the editor in a window of ours.
+    fn embed(&self, title: &str, at: Option<Place>) -> Result<(), String> {
+        use clack_extensions::gui::{GuiApiType, GuiConfiguration, PluginGui, Window as Parent};
+        let mut guard = self.borrow_mut();
+        let instance = guard.as_mut().ok_or("the plugin is closed")?;
+        let gui = instance
+            .plugin_shared_handle()
+            .get_extension::<PluginGui>()
+            .ok_or("the plugin has no editor")?;
+        let api = GuiApiType::default_for_current_platform()
+            .ok_or("this platform has no window system a plugin editor can use")?;
+        let embedded = GuiConfiguration {
+            api_type: api,
+            is_floating: false,
+        };
+        let handle = instance.plugin_handle();
+        if !gui.is_api_supported(&handle, embedded) {
+            return Err(format!(
+                "the plugin has no editor for {}",
+                api.0.to_string_lossy()
+            ));
+        }
+        let window = Window::make(title)?;
+        self.signals.gui_size.store(0, Ordering::Release);
+        gui.create(&handle, embedded)
+            .map_err(|e| format!("the plugin could not make its editor: {e:?}"))?;
+        // A plugin that finds the scale by itself refuses it.
+        let _ = gui.set_scale(&handle, window.scale());
+        let resizable = gui.can_resize(&handle);
+        let editor = gui
+            .get_size(&handle)
+            .map_or((640, 480), |s| (s.width, s.height));
+        window.fit(editor, resizable);
+        // SAFETY: the window outlives the editor: `editor_close` destroys
+        // the editor before it lets go of the window, as is done here.
+        let shown = unsafe {
+            gui.set_parent(&handle, Parent::from_generic_ptr(api, window.parent()))
+                .and_then(|()| gui.show(&handle))
+        };
+        if let Err(e) = shown {
+            gui.destroy(&handle);
+            return Err(format!("the plugin could not show its editor: {e:?}"));
+        }
+        window.show(at);
+        self.window.replace(Some(Shown {
+            window,
+            resizable,
+            editor,
+            seen: editor,
+            since: std::time::Instant::now(),
+        }));
+        Ok(())
+    }
+
+    /// Keep our window and the editor in it at one size: what the plugin
+    /// asked for, or what a person pulled the window to.
+    fn fit_window(&self) {
+        use clack_extensions::gui::{GuiSize, PluginGui};
+        let mut shown = self.window.borrow_mut();
+        let Some(shown) = shown.as_mut() else {
+            return;
+        };
+        let asked = self.signals.gui_size.swap(0, Ordering::AcqRel);
+        if asked != 0 {
+            let size = GuiSize::unpack_from_u64(asked);
+            shown.editor = (size.width, size.height);
+            shown.window.fit(shown.editor, shown.resizable);
+            shown.seen = shown.window.size();
+            return;
+        }
+        let now = shown.window.size();
+        if now != shown.seen {
+            shown.seen = now;
+            shown.since = std::time::Instant::now();
+            if now == shown.editor {
+                return;
+            }
+            let mut guard = self.borrow_mut();
+            let Some(instance) = guard.as_mut() else {
+                return;
+            };
+            let Some(gui) = instance.plugin_shared_handle().get_extension::<PluginGui>() else {
+                return;
+            };
+            let handle = instance.plugin_handle();
+            let size = GuiSize {
+                width: now.0,
+                height: now.1,
+            };
+            let size = gui.adjust_size(&handle, size).unwrap_or(size);
+            // CLAP [main-thread]
+            if gui.set_size(&handle, size).is_ok() {
+                shown.editor = (size.width, size.height);
+            }
+        } else if now != shown.editor && shown.since.elapsed() > STILL {
+            shown.window.fit(shown.editor, shown.resizable);
+            // A desktop that gives it another size than that has the last word.
+            shown.seen = shown.window.size();
+            shown.editor = shown.seen;
+        }
+    }
 }
 
 impl MainThread {
@@ -839,13 +992,16 @@ impl MainThread {
 }
 
 impl MainSide for Arc<MainThread> {
-    fn editor_open(&self, title: &str) -> Result<(), String> {
+    fn editor_open(&self, title: &str, at: Option<Place>) -> Result<(), String> {
         use clack_extensions::gui::{GuiApiType, GuiConfiguration, PluginGui};
         // A close the plugin said that the main loop has not acted on yet
         // is acted on now, so that it cannot destroy the editor this
         // request shows: it is made again below.
-        if self.editor.get() && self.signals.gui_closed.swap(false, Ordering::AcqRel) {
-            self.editor_close();
+        self.editor_was_closed();
+        #[cfg(feature = "juce")]
+        if let Some(shown) = &*self.window.borrow() {
+            shown.window.show(None);
+            return Ok(());
         }
         if self.editor.get() {
             // Open already: shown again, which brings a floating window
@@ -860,6 +1016,21 @@ impl MainSide for Arc<MainThread> {
             return Ok(());
         }
         self.callback();
+        // In a window of ours, which floats over Openjammer and comes back
+        // where it was, or else in the plugin's own.
+        #[cfg(feature = "juce")]
+        let not_ours = match self.embed(title, at) {
+            Ok(()) => {
+                self.editor.set(true);
+                return Ok(());
+            }
+            Err(why) => why,
+        };
+        #[cfg(not(feature = "juce"))]
+        let (_, not_ours) = (
+            at,
+            "this build shows only an editor with a window of its own".to_string(),
+        );
         let mut guard = self.borrow_mut();
         let instance = guard.as_mut().ok_or("the plugin is closed")?;
         let gui = instance
@@ -873,12 +1044,9 @@ impl MainSide for Arc<MainThread> {
             is_floating: true,
         };
         let handle = instance.plugin_handle();
-        // CLAP [main-thread]: floating first; embedding comes later.
+        // CLAP [main-thread]
         if !gui.is_api_supported(&handle, floating) {
-            return Err(format!(
-                "the plugin's editor does not float on {}",
-                api.0.to_string_lossy()
-            ));
+            return Err(not_ours);
         }
         // A close the plugin says from here on is for this editor.
         self.signals.gui_closed.store(false, Ordering::Release);
@@ -908,10 +1076,21 @@ impl MainSide for Arc<MainThread> {
             // CLAP [main-thread]
             gui.destroy(&instance.plugin_handle());
         }
+        // The window goes after the editor in it.
+        #[cfg(feature = "juce")]
+        drop(self.window.take());
+    }
+
+    #[cfg(feature = "juce")]
+    fn editor_place(&self) -> Option<Place> {
+        self.window.borrow().as_ref()?.window.place()
     }
 
     fn editor_was_closed(&self) -> bool {
-        if self.signals.gui_closed.swap(false, Ordering::AcqRel) && self.editor.get() {
+        let closed = self.signals.gui_closed.swap(false, Ordering::AcqRel);
+        #[cfg(feature = "juce")]
+        let closed = closed || (self.window.borrow().as_ref()).is_some_and(|s| s.window.closed());
+        if closed && self.editor.get() {
             self.editor_close();
             return true;
         }
@@ -982,6 +1161,8 @@ impl MainSide for Arc<MainThread> {
 
     fn idle(&self) -> bool {
         self.callback();
+        #[cfg(feature = "juce")]
+        self.fit_window();
         self.signals.flush.swap(false, Ordering::AcqRel)
     }
 
@@ -1201,9 +1382,10 @@ impl HostedBackend for ClapBackend {
             &mut output_buffers,
             &in_events,
             &mut out_events,
-            None,
-            None,
+            Some(self.steady),
+            self.song.as_ref(),
         );
+        self.steady += n as u64;
 
         if self.signals.tail_changed.swap(false, Ordering::AcqRel) {
             self.tail = processor
@@ -1415,6 +1597,10 @@ impl HostedBackend for ClapBackend {
         std::mem::replace(&mut self.pending_gestures, Vec::with_capacity(256))
     }
 
+    fn set_song(&mut self, song: Option<SongAt>) {
+        self.song = song.map(|song| transport(&song, f64::from(self.sample_rate)));
+    }
+
     fn take_output_events(&mut self) -> Vec<HostedEvent> {
         std::mem::replace(&mut self.pending_output_events, Vec::with_capacity(256))
     }
@@ -1572,6 +1758,32 @@ impl ClapBackend {
             &mut self.pending_output_events,
         );
         self.out_events.clear();
+    }
+}
+
+/// Where the song is, in CLAP's words. The bar is not said: the engine does
+/// not know which beat begins one.
+fn transport(song: &SongAt, rate: f64) -> TransportEvent {
+    let nothing = FixedPoint::from_int(0);
+    let mut flags = TransportFlags::HAS_TEMPO
+        | TransportFlags::HAS_BEATS_TIMELINE
+        | TransportFlags::HAS_SECONDS_TIMELINE;
+    flags.set(TransportFlags::IS_PLAYING, song.playing);
+    TransportEvent {
+        header: EventHeader::new_core(0, EventFlags::empty()),
+        flags,
+        song_pos_beats: FixedPoint::from_float(song.beats),
+        song_pos_seconds: FixedPoint::from_float(song.frame as f64 / rate),
+        tempo: song.bpm,
+        tempo_inc: 0.0,
+        loop_start_beats: nothing,
+        loop_end_beats: nothing,
+        loop_start_seconds: nothing,
+        loop_end_seconds: nothing,
+        bar_start: nothing,
+        bar_number: 0,
+        time_signature_numerator: 0,
+        time_signature_denominator: 0,
     }
 }
 

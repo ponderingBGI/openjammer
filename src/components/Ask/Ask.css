@@ -150,14 +150,15 @@
 /* ---- the shelf: what can be added, each as a picture of itself ---- */
 
 .ask-field__inside:has(.ask-shelf) {
-    width: 424px;
+    width: 526px;
+    max-width: calc(100vw - 24px);
 }
 
 .ask-shelf {
     display: grid;
-    grid-template-columns: repeat(4, 1fr);
+    grid-template-columns: repeat(5, minmax(0, 1fr));
     gap: 4px;
-    /* Three rows and a half: the half one says there is more. */
+    /* Three rows, and half of a fourth when there is one: it says there is more. */
     max-height: 330px;
     padding: 0 10px 10px;
     margin: 0;
@@ -184,6 +185,7 @@
 
 .ask-shelf__picture {
     width: 80px;
+    max-width: 100%;
     height: 46px;
     transition: scale var(--motion-spring);
 }

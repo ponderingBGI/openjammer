@@ -14,14 +14,16 @@ import { useArrangementStore } from '../store/arrangementStore';
 import { useEditingContextStore } from '../store/editingContextStore';
 import { useGraphStore } from '../store/graphStore';
 import { useTrackLaneViewStore } from '../store/trackLaneViewStore';
-import { TRACK_KIND } from './backstage';
+import { throughTrack, TRACK_KIND } from './backstage';
 import { joinOf } from './cables';
 import { patchAfter } from './joins';
 import type { CoreGraphBinding } from './coreGraph';
 import type { CoreSession } from './CoreSession';
 import { songId } from './coreSongNotes';
+import { freePads, PADS } from './drumPads';
 import { PLAYED_BY_HAND } from './liveFaces';
 import { isNotes, isSound, kindOf, notesInto, notesReach, only, playedBy, wiresOut } from './passes';
+import { playedByHand } from './playedByHand';
 import type { CoreModel } from './projection';
 import { splitRef, type Kind } from './protocol';
 
@@ -42,7 +44,7 @@ const players = (model: CoreModel): string[] => [...model.patch.nodes.keys()].fi
 });
 
 /** Whether a keyboard plays something. */
-export const plays = (model: CoreModel, player: string): boolean => [...model.patch.wires.values()].some((from) => splitRef(from)[0] === player);
+export const plays = (model: CoreModel, player: string): boolean => [...model.patch.wires.values()].some((from) => splitRef(from)[0] === player && splitRef(from)[1] !== PADS);
 
 /** The only keyboard of this level, or the only one that plays something. */
 export function playerOf(model: CoreModel): string | undefined {
@@ -76,7 +78,10 @@ function joins(model: CoreModel, player: string, instrument: string): string[] {
  * are not the app's to move; `beside` then joins it to what is played already.
  */
 export function handLines(model: CoreModel, player: string, instrument: string, beside = false): string[] {
-    const outputs = new Set(kindOf(model, player)?.out.filter(isNotes).map((port) => `${player}.${port.name}`));
+    // Its pads play it already: the keys stay where they are.
+    const pads = [...model.patch.wires].find(([, from]) => from === `${player}.${PADS}`)?.[0];
+    if (pads && [notesInto(model, instrument), throughTrack(model.patch, notesInto(model, instrument))].includes(pads)) return [];
+    const outputs = new Set(kindOf(model, player)?.out.filter((port) => isNotes(port) && port.name !== PADS).map((port) => `${player}.${port.name}`));
     // What only shows the notes, such as a colour for each chord, plays nothing.
     const sounds = (node: string) => kindOf(model, node)?.out.some((port) => isNotes(port) || isSound(port));
     const heads = [...model.patch.wires].filter(([, from]) => outputs.has(from)).map(([to]) => splitRef(to)[0]).filter(sounds);
@@ -86,8 +91,11 @@ export function handLines(model: CoreModel, player: string, instrument: string, 
     const { on, ends } = notesReach(wiresOut(model.patch), head);
     const left = new Set([head, ...on, ...ends]);
     if (!mine.length || left.has(instrument)) return [];
-    const gone = [...model.patch.wires].flatMap(([to, from]) => (splitRef(from)[0] === player && left.has(splitRef(to)[0]) ? [`unwire ${to}`] : []));
-    return [...gone, ...mine];
+    const gone = [...model.patch.wires].flatMap(([to, from]) => (splitRef(from)[0] === player && splitRef(from)[1] !== PADS && left.has(splitRef(to)[0]) ? [`unwire ${to}`] : []));
+    // The keys go on from the drums; the pads stay on them.
+    const drums = PLAYED_BY_HAND.has(kindOf(model, only([...ends]) ?? head)?.id ?? '') && freePads(model, player);
+    const stay = drums ? [...model.patch.wires].flatMap(([to, from]) => (from === `${player}.notes` && left.has(splitRef(to)[0]) ? [`wire ${player}.${PADS} -> ${to}`] : [])) : [];
+    return [...gone, ...mine, ...stay];
 }
 
 /**
@@ -115,10 +123,10 @@ export function givenToNew(model: CoreModel, lines: readonly string[]): string[]
 }
 
 /** The instrument that was just chosen: by its track alone, or by its card alone, but for one that is played on the card itself. */
-function chosenInstrument(model: CoreModel, chosen: { node?: string; track?: string }): string | undefined {
+export function chosenInstrument(model: CoreModel, chosen: { node?: string; track?: string }): string | undefined {
     const id = chosen.track === undefined ? chosen.node : only(playedBy(wiresOut(model.patch), songId(chosen.track)));
-    const kind = id === undefined ? undefined : kindOf(model, id);
-    return isInstrument(kind) && (chosen.track !== undefined || (!PLAYED_BY_HAND.has(kind!.id) && !isEmptySampler(model, id!))) ? id : undefined;
+    if (id === undefined || !isInstrument(kindOf(model, id))) return undefined;
+    return chosen.track !== undefined || !(playedByHand(model.patch.nodes.get(id)!) || isEmptySampler(model, id)) ? id : undefined;
 }
 
 /** The one track all of the clips `ids` lie on. */

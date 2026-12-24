@@ -36,10 +36,11 @@ mod error;
 mod guard;
 mod plugin;
 mod scan;
+mod song;
 
 pub use backend::take_latency_rescan_request;
 pub use backend::{
-    EditorBackend, HostedBackend, HostedEvent, MainSide, MainThreadWaits, ParamGesture,
+    EditorBackend, HostedBackend, HostedEvent, MainSide, MainThreadWaits, ParamGesture, Place,
 };
 pub use descriptor::{
     HostedAudioPort, HostedParam, HostedPortConfig, PluginDescriptor, PluginFormat, PortCounts,
@@ -53,6 +54,7 @@ pub use scan::{
     set_scan_helper_path, write_crash_marker, Blacklist, ProbeHelperResponse, QuarantineEntry,
     ScanCache,
 };
+pub use song::SongAt;
 
 /// Run what a hosting backend's own message loop has waiting, on the thread
 /// that runs it, and return at once: window events of an editor, timers,

@@ -5,14 +5,16 @@
  */
 
 import { entryFor, isMappedOutput, joined, outputsOf, readMap, writeMap, type Entry } from '../midi/controls';
-import { controlName, nameMatches, readSource, sameSource, type Control, type ControlType } from '../midi/devices';
+import { controlName, hasDrumPads, nameMatches, readSource, sameSource, type Control, type ControlType } from '../midi/devices';
 import { drawnSize, type Face } from '../midi/learn';
 import { backstage, throughTrack, TRACK_KIND, TRANSPORT_KIND } from './backstage';
 import { inputNameFor } from './cables';
 import { faceForKind } from './faces';
-import { jointsOf } from './joins';
+import { padLines } from './drumPads';
+import { jointsOf, patchAfter } from './joins';
 import { ROW_OUTPUTS } from './keysModes';
-import { folded, panelDraws, pictured } from './liveFaces';
+import { DRAWBARS, folded, panelDraws, pictured } from './liveFaces';
+import { playedByHand } from './playedByHand';
 import { addNodeLines, connectLines, moveLines, nodeSize, numberOf, positionOf, type CoreModel, type CoreOverlay } from './projection';
 import { applyOp, cloneDoc, formatNumber, parseConst, parseOp, quoteText, splitRef, type CoreDoc, type Kind, type KindPort } from './protocol';
 
@@ -33,14 +35,23 @@ export function textOf(model: CoreModel, id: string, port: string): string {
     }
 }
 
+/** An instrument's level goes up to this (12 dB over what it was made for). */
+const LOUDEST = 4;
+
 const reads = (model: CoreModel, from: string, but?: string) => [...model.patch.wires].some(([to, source]) => source === from && to !== but);
 
-/** What an input is to a control that turns it: its range, and what it holds now. */
+/**
+ * What an input is to a control that turns it: its range, and what it holds now.
+ * A fader pushed all the way up leaves an instrument as loud as it was made,
+ * never the four times that a hand on its card may ask for: on a stage that is
+ * a shock.
+ */
 function turnedOf(model: CoreModel, id: string, port: KindPort) {
+    if (port.type !== 'number' || port.flow !== 'value') return { name: port.name, now: 0 };
     const range = faceForKind(model.patch.nodes.get(id)?.kind ?? '')?.bind.find((binding) => binding.port === port.name)?.range;
-    return port.type === 'number' && port.flow === 'value'
-        ? { name: port.name, min: range?.[0] ?? port.min, max: range?.[1] ?? port.max, now: numberOf(model, undefined, id, port.name) }
-        : { name: port.name, now: 0 };
+    const now = numberOf(model, undefined, id, port.name);
+    const made = port.name === 'level' && Number(port.default) === 1 && (port.max ?? 0) >= LOUDEST && now <= 1;
+    return { name: port.name, min: range?.[0] ?? port.min, max: made ? 1 : range?.[1] ?? port.max, now };
 }
 
 /**
@@ -69,7 +80,10 @@ function dialsOf(model: CoreModel, id: string, kind: Kind): KindPort[] {
         && (pictured(kind.id, port.name) || (!folded(kind.id, port.name) && !panelDraws(kind.id, port.name))) && !model.patch.wires.has(`${id}.${port.name}`));
 }
 
-/** Wires from a device's knobs and faders to an instrument's dials, loudness on a fader, and the map they need. */
+/** What a hand slides on the real thing. */
+const SLID: ReadonlySet<string> = new Set(['level', ...DRAWBARS]);
+
+/** Wires from a device's knobs and faders to an instrument's dials, loudness and drawbars on faders, and the map they need. */
 function dialLines(model: CoreModel, source: string, map: ReturnType<typeof readMap>, face: Pick<Face, 'controls' | 'guessed'>, target: string): string[] {
     const { controls, guessed = [] } = face;
     const kind = model.kinds.get(model.patch.nodes.get(target)?.kind ?? '');
@@ -79,7 +93,7 @@ function dialLines(model: CoreModel, source: string, map: ReturnType<typeof read
     const next = (type: 'knob' | 'fader') => controls.findIndex(([t, , said]) => t === type && !/r[123]$/.test(said) && !taken.has(said));
     const dials = dialsOf(model, target, kind);
     for (const port of [...dials.filter((p) => p.name === 'level'), ...dials.filter((p) => p.name !== 'level')]) {
-        const [one, other] = port.name === 'level' ? ['fader', 'knob'] as const : ['knob', 'fader'] as const;
+        const [one, other] = SLID.has(port.name) ? ['fader', 'knob'] as const : ['knob', 'fader'] as const;
         const at = next(one) >= 0 ? next(one) : next(other);
         if (at < 0) break;
         const output = outputsOf(controls, map)[at]?.[0];
@@ -247,7 +261,7 @@ function swapLines(model: CoreModel, id: string, was: readonly Control[], has: r
 }
 
 /** What a new project starts with (`core/examples/start.oj`). */
-const SYNTH = 'audio.poly';
+const SYNTH = 'instrument.synth';
 const SPEAKER = 'audio.out';
 
 /** The lines that give the keyboard `id` a synth to play and a speaker, where the canvas holds nothing but a speaker at most. */
@@ -259,7 +273,7 @@ function firstSynth(model: CoreModel, overlay: CoreOverlay, id: string, own: { w
     // The device stands left of the speaker, if there is one: the synth goes between them, and the speaker makes room.
     const taken = new Set([...reserved, id]);
     const at = speaker ? positionOf(model, overlay, speaker) : { x: own.width + 90, y: Math.max(0, own.height - cardOf(null).height) / 2 };
-    const synth = addNodeLines(model, SYNTH, at, new Map([['release', 0.4]]), taken);
+    const synth = addNodeLines(model, SYNTH, at, new Map(), taken);
     const beyond = { x: at.x + nodeSize(model, SYNTH, synth.id).width + 90, y: at.y };
     const out = speaker ? { id: speaker, lines: moveLines(model, overlay, new Map([[speaker, beyond]])) } : addNodeLines(model, SPEAKER, beyond, new Map(), taken);
     const patch = cloneDoc(model.patch);
@@ -289,10 +303,18 @@ export type Known = ReadonlyMap<string, { face: Face | null; gone: boolean }>;
  * 6. On an empty canvas a keyboard brings the synth a new project starts with,
  *    and the speaker where there is none, or it would play for nobody.
  *
+ * Its drum pads play the one drum kit nothing plays (`drumPads.ts`).
+ *
  * Its knobs and faders take the dials of what it plays, each at the value it
  * has, so nothing sounds different until one is turned.
  */
 export function arriveLines(model: CoreModel, overlay: CoreOverlay, name: string, face: Face | null, chosen: ReadonlySet<string>, reserved: ReadonlySet<string>, known: Known = new Map()): { node: string; lines: string[] } | null {
+    const came = placedLines(model, overlay, name, face, chosen, reserved, known);
+    if (!came || !hasDrumPads(face?.controls ?? [])) return came;
+    return { ...came, lines: [...came.lines, ...padLines({ patch: patchAfter(model.patch, came.lines) }, came.node)] };
+}
+
+function placedLines(model: CoreModel, overlay: CoreOverlay, name: string, face: Face | null, chosen: ReadonlySet<string>, reserved: ReadonlySet<string>, known: Known): { node: string; lines: string[] } | null {
     const nodes = [...model.patch.nodes];
     const own = cardOf(face);
     const devices = nodes.filter(([, node]) => node.kind === MIDI).map(([id]) => id);
@@ -316,7 +338,9 @@ export function arriveLines(model: CoreModel, overlay: CoreOverlay, name: string
     const into = (id: string) => throughTrack(model.patch, `${id}.notes`);
     const picked = (id: string) => chosen.has(id) || chosen.has(splitRef(into(id))[0]);
     const instruments = nodes.filter(([id, node]) => played(model.kinds.get(node.kind)) && !model.patch.wires.has(into(id))).map(([id]) => id);
-    const free = instruments.find(picked) ?? instruments[0] ?? null;
+    // The drums are for its pads, where it has them, and something else for its keys.
+    const forKeys = hasDrumPads(has.controls) ? instruments.find((id) => !playedByHand(model.patch.nodes.get(id)!)) : undefined;
+    const free = instruments.find(picked) ?? forKeys ?? instruments[0] ?? null;
     const plays = [...known].filter(([id, { gone }]) => gone && playedFrom(model, id).length).map(([id]) => id);
     const place = plays.find((id) => chosen.has(id) || playedFrom(model, id).some(picked)) ?? plays[0];
     if (!free && place) {

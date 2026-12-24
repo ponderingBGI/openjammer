@@ -46,6 +46,7 @@ function trapping(): RunsBlocks & { trap: boolean; asked: number } {
             if (engine.trap) throw new WebAssembly.RuntimeError('unreachable');
             return new Uint8Array([5]);
         },
+        takeSound: () => 'ok',
         made() {
             engine.asked++;
             if (engine.trap) throw new WebAssembly.RuntimeError('unreachable');

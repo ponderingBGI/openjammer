@@ -52,7 +52,10 @@ impl Default for Awake {
         // Windows what is asked holds for the thread that asked.
         let started = std::thread::Builder::new()
             .name("oj-awake".into())
-            .spawn(move || keep(&told));
+            .spawn(move || {
+                let (screen, lid) = (system::hold_screen, system::hold_lid);
+                keep(&told, screen, lid, PLAYING_FOR, AWAKE_FOR);
+            });
         Awake {
             keeper: Mutex::new(started.ok().map(|_| tell)),
             times: Mutex::default(),
@@ -88,13 +91,20 @@ pub fn core_playing(awake: tauri::State<'_, Awake>) {
 }
 
 /// Hold the screen and the lid from the first word on, and let each go once
-/// nothing was said for long enough.
-fn keep(told: &mpsc::Receiver<()>) {
+/// nothing was said for long enough: the lid after `playing`, and the screen
+/// `awake` later.
+fn keep<S, L>(
+    told: &mpsc::Receiver<()>,
+    hold_screen: impl Fn() -> Result<S, String>,
+    hold_lid: impl Fn() -> Result<L, String>,
+    playing: Duration,
+    awake: Duration,
+) {
     let (mut screen, mut lid) = (None, None);
     loop {
         let quiet = match (&lid, &screen) {
-            (Some(_), _) => PLAYING_FOR,
-            (None, Some(_)) => AWAKE_FOR,
+            (Some(_), _) => playing,
+            (None, Some(_)) => awake,
             (None, None) => Duration::MAX,
         };
         let heard = match quiet {
@@ -103,8 +113,8 @@ fn keep(told: &mpsc::Receiver<()>) {
         };
         match heard {
             Ok(()) => {
-                screen = screen.or_else(|| logged(system::hold_screen()));
-                lid = lid.or_else(|| logged(system::hold_lid()));
+                screen = screen.or_else(|| logged(hold_screen()));
+                lid = lid.or_else(|| logged(hold_lid()));
                 // One that could not be held is not asked for again and again.
                 screen = screen.or(Some(None));
                 lid = lid.or(Some(None));
@@ -132,7 +142,9 @@ mod system {
     use zbus::blocking::Connection;
     use zbus::zvariant::OwnedFd;
 
-    const WHY: &str = "Something plays";
+    /// What the system shows of it (`systemd-inhibit --list`).
+    const WHY_SCREEN: &str = "A set: until 30 minutes after the last sound";
+    const WHY_LID: &str = "Something plays";
 
     /// The desktop's own way, which it forgets when the connection closes,
     /// and the system's, which it forgets when the descriptor does. Desktops
@@ -144,7 +156,7 @@ mod system {
 
     pub fn hold_screen() -> Result<Held, String> {
         let desktop = desktop();
-        let system = inhibit("idle");
+        let system = inhibit("idle", WHY_SCREEN);
         match (desktop, system) {
             (Err(a), Err(b)) => Err(format!("{a}; {b}")),
             (desktop, system) => Ok(Held {
@@ -155,7 +167,7 @@ mod system {
     }
 
     pub fn hold_lid() -> Result<OwnedFd, String> {
-        inhibit("handle-lid-switch")
+        inhibit("handle-lid-switch", WHY_LID)
     }
 
     fn desktop() -> Result<Connection, String> {
@@ -166,13 +178,13 @@ mod system {
             "/org/freedesktop/ScreenSaver",
             Some("org.freedesktop.ScreenSaver"),
             "Inhibit",
-            &("OpenJammer", WHY),
+            &("OpenJammer", WHY_SCREEN),
         )
         .map_err(said)?;
         Ok(bus)
     }
 
-    fn inhibit(what: &str) -> Result<OwnedFd, String> {
+    fn inhibit(what: &str, why: &str) -> Result<OwnedFd, String> {
         let said = |e: zbus::Error| e.to_string();
         Connection::system()
             .and_then(|bus| {
@@ -181,7 +193,7 @@ mod system {
                     "/org/freedesktop/login1",
                     Some("org.freedesktop.login1.Manager"),
                     "Inhibit",
-                    &(what, "OpenJammer", WHY, "block"),
+                    &(what, "OpenJammer", why, "block"),
                 )
             })
             .and_then(|answer| answer.body().deserialize::<OwnedFd>())
@@ -262,5 +274,34 @@ mod tests {
         times.played = Some(at(30));
         assert!(times.holds_close(at(31)), "another accident");
         assert!(!times.holds_close(at(60)), "it is quiet again");
+    }
+
+    #[test]
+    fn the_lid_and_then_the_screen_are_let_go_after_the_last_sound() {
+        /// Says when it is let go.
+        struct Held(&'static str, Sender<&'static str>);
+        impl Drop for Held {
+            fn drop(&mut self) {
+                let _ = self.1.send(self.0);
+            }
+        }
+        let (tell, told) = mpsc::channel();
+        let (let_go, gone) = mpsc::channel();
+        let (screen, lid) = (let_go.clone(), let_go);
+        let ms = Duration::from_millis;
+        let keeper = std::thread::spawn(move || {
+            let screen = || Ok(Held("screen", screen.clone()));
+            let lid = || Ok(Held("lid", lid.clone()));
+            keep(&told, screen, lid, ms(50), ms(100));
+        });
+        // Twice: a second set is held like the first.
+        for _ in 0..2 {
+            tell.send(()).unwrap();
+            let within = Duration::from_secs(10);
+            assert_eq!(gone.recv_timeout(within), Ok("lid"));
+            assert_eq!(gone.recv_timeout(within), Ok("screen"));
+        }
+        drop(tell);
+        keeper.join().unwrap();
     }
 }

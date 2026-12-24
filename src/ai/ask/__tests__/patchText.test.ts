@@ -5,6 +5,7 @@ import shipped from '../../../core/__tests__/fixtures/kinds.json';
 import workflows from '../../../core/__tests__/fixtures/comfyKinds.json';
 import { docFromLines, type CoreDoc, type Kind } from '../../../core/protocol';
 import type { CoreModel } from '../../../core/projection';
+import { RECORDED } from '../../../core/recorded';
 import { planEdit, printKinds, printPatch, type EditPlace, type PlannedEdit } from '../patchText';
 
 const KINDS = new Map((shipped as Kind[]).map((kind) => [kind.id, kind]));
@@ -32,6 +33,14 @@ describe('what an agent reads', () => {
         expect(printPatch(model([...PATCH, `node pad audio.sampler sample=blob:${HASH}:kick.wav`]))).toBe(
             ['node osc audio.sine freq=220', 'node out audio.out', `node pad audio.sampler sample=blob:${HASH.slice(0, 12)}:kick.wav`, 'wire osc.audio -> out.audio'].join('\n'),
         );
+    });
+
+    it('has the recorded instruments on one line, each with the keys it sounds on', () => {
+        const lines = printKinds(KINDS).split('\n').filter((line) => line.startsWith('instrument.'));
+        expect(lines).toHaveLength(1);
+        for (const { kind } of RECORDED) expect(lines[0]).toContain(` ${kind.split('.')[1]} `);
+        expect(lines[0]).toContain('piano A0..C8');
+        expect(lines[0]).toContain('glockenspiel E3..D#6 with transpose=24');
     });
 
     it('is one line a kind, with what each port carries, and no converters', () => {
@@ -283,6 +292,14 @@ describe('where new nodes go', () => {
         for (const { x, y } of spots) expect(x > kept.x + kept.width || y > kept.y + kept.height || y + 60 < kept.y).toBe(true);
     });
 
+    it('side by side in the order they were written: deck A over deck B', () => {
+        const deck = (name: string) => [`node deck_${name} audio.sample`, `node eq_${name} audio.isolator`];
+        const wires = (name: string) => [`wire deck_${name}.audio -> eq_${name}.audio`, `wire eq_${name}.audio -> fader.${name}`];
+        const made = planEdit(model(), new Set(), [...deck('a'), ...deck('b'), 'node fader audio.crossfade', ...wires('b'), ...wires('a')].join('\n'), { placeOf: (id) => PLACES[id] });
+        if ('refused' in made) throw new Error(made.refused);
+        for (const part of ['deck', 'eq']) expect(placeOf(made, `${part}_a`).y).toBeLessThan(placeOf(made, `${part}_b`).y);
+    });
+
     it('all of them anew when the canvas is tidied: each from left to right, apart, what hears nothing below', () => {
         const patch = ['node out audio.out', 'node low audio.lowpass', 'node osc audio.sine', 'node lone audio.sine', 'node b audio.sine', 'node b2 audio.lowpass', 'wire osc.audio -> low.audio', 'wire low.audio -> out.audio', 'wire b.audio -> b2.audio'];
         const messy: Record<string, { x: number; y: number }> = { out: { x: 10, y: 20 }, low: { x: 400, y: 30 }, osc: { x: 380, y: 60 }, lone: { x: 30, y: 25 }, b: { x: 500, y: 300 }, b2: { x: 480, y: 310 } };
@@ -339,6 +356,26 @@ describe('where new nodes go', () => {
                 expect(x).toBeLessThan(1300);
                 expect(y).toBeLessThan(760);
             }
+        });
+
+        it('go beside the column, not down it, where that puts a card on the way to the speaker', () => {
+            // As drums, bass, a looper and a reverb stand when they were added by name.
+            const there: Record<string, { kind: string; x: number; y: number; width: number; height: number }> = {
+                keys: { kind: 'keys.in', x: 0, y: 60, width: 298, height: 207 }, synth: { kind: 'audio.poly', x: 366, y: 60, width: 260, height: 203 },
+                drums: { kind: 'audio.drums', x: 266, y: 303, width: 300, height: 273 }, bass: { kind: 'audio.poly', x: 368, y: 608, width: 260, height: 203 },
+                looper: { kind: 'audio.looper', x: 696, y: 608, width: 298, height: 283 }, verb: { kind: 'audio.reverb', x: 1063, y: 608, width: 260, height: 203 },
+                out: { kind: 'audio.out', x: 1372, y: 60, width: 230, height: 170 },
+            };
+            const wires = ['synth.audio -> out.audio', 'bass.audio -> looper.audio', 'looper.audio -> verb.audio'].map((wire) => `wire ${wire}`);
+            const made = planEdit(model([...Object.entries(there).map(([id, { kind }]) => `node ${id} ${kind}`), ...wires]), new Set(), 'node piano audio.poly\nwire keys.notes -> piano.notes\nwire piano.audio -> out.audio', {
+                view: { left: -700, top: 0, right: 2300, bottom: 1000 }, placeOf: (id) => there[id], sizeOf: (id) => there[id],
+            });
+            if ('refused' in made) throw new Error(made.refused);
+            const { x, y } = placeOf(made, 'piano');
+            // Right of the drums, over the looper, under the synth's cable to the speaker.
+            expect(x).toBeGreaterThanOrEqual(there.drums!.x + there.drums!.width);
+            expect(y).toBeGreaterThan(124);
+            expect(y).toBeLessThan(there.looper!.y - 200);
         });
 
         it('cover no card, at the size it is really drawn', () => {

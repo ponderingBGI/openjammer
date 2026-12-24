@@ -98,14 +98,14 @@
     color: var(--warning-ink);
 }
 
-/* audio.voice: the family by name over the voices sounding. */
+/* An instrument: its picture, and its name over the notes sounding. */
 .core-voice {
     display: flex;
     flex-direction: column;
     gap: 12px;
 }
 
-/* The voices before and after this one, in the corners the picture leaves free, while the hand is there. */
+/* The instruments before and after this one, in the corners the picture leaves free, while the hand is there. */
 .core-voice__picture { position: relative; }
 .core-voice__turn {
     position: absolute;
@@ -125,6 +125,9 @@
 }
 .core-voice__turn--back { left: 0; }
 .core-voice__turn--on { right: 0; }
+/* The drawbars of an organ go down to the edge: both are under its speaker. */
+.core-voice__picture--organ > .core-voice__turn { top: 82px; bottom: auto; width: 24px; }
+.core-voice__picture--organ > .core-voice__turn--back { left: auto; right: 24px; }
 .core-voice__turn svg { width: 16px; height: 16px; }
 .core-voice__turn--back svg { rotate: 180deg; }
 .core-voice__picture:hover > .core-voice__turn,

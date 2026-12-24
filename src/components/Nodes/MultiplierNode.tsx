@@ -44,9 +44,9 @@ export function MultiplierNode({ node }: MultiplierNodeProps) {
     // A sound times a sound (audio.multiply) has no factor input: its b input is the factor.
     const coreKind = (node.data as Record<string, unknown>).coreKind;
     const noFactor = typeof coreKind === 'string' && !faceFieldBound(coreKind, 'factor');
-    const driven = Boolean(drivenBy) || noFactor;
     const port = (typeof coreKind === 'string' && faceForKind(coreKind)?.bind[0]?.port) || 'factor';
-    const { value: held, turn } = useDialled(node.id, port, drivenBy, factor);
+    const { value: held, driven: byCable, turn } = useDialled(node.id, port, drivenBy, factor);
+    const driven = byCable || noFactor;
 
     const setFactor = useCallback(
         (v: number) => {
@@ -81,7 +81,7 @@ export function MultiplierNode({ node }: MultiplierNodeProps) {
     return (
         <div className="multiplier-node">
             <PortDial node={node.id} port={port} from={drivenBy} value={factor}>{(dialled) => <Hint hint={
-                    drivenBy
+                    byCable
                         ? 'The cable sets the multiplier'
                         : noFactor
                             ? 'A sound times a sound: b is the multiplier'

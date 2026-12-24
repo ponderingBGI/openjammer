@@ -1,8 +1,8 @@
 /**
  * Live panels for the core kinds a person plays or loads: `keys.in` and
  * `midi.in` (a piano, Play, MIDI), the instruments that play notes
- * (`audio.poly`, `audio.voice`, `audio.sampler`, `audio.soundfont`,
- * `audio.string`: the keys sounding, and a voice's family), `audio.sample`
+ * (`instrument.*`, `audio.poly`, `audio.voice`, `audio.sampler`, `audio.soundfont`,
+ * `audio.string`: the keys sounding, and which instrument it is), `audio.sample`
  * (the sample, dropped or chosen, and a missing one supplied), `audio.in`
  * (what the engine hears), `audio.recorder` (record, and the takes kept),
  * `text.lyrics` (the words, with the line that is sung), `video.in` and `video.out` (the live picture, and where from or as what),
@@ -22,12 +22,13 @@ import { Button, Callout, Chip, DeviceSelect, IconCheck, IconChevronRight, KeyTi
 import { nodeName } from '../../engine/registry';
 import type { NodeData } from '../../engine/types';
 import { useCoreValue } from '../../core/useCoreValue';
-import { VOICE_FAMILIES } from '../../core/liveFaces';
-import { playVoice } from '../../core/names';
+import { turned } from '../../core/coreInstruments';
+import { DRUM_KITS, recordedOf } from '../../core/recorded';
+import { playInstrument } from '../../core/names';
 import type { GraphNode } from '../../engine/types';
 import { pressKey, releaseKey, toggleKeys, useCoreKeys, ROW_CODES, ROW_BASES, pressPedal, releasePedal } from '../../core/coreKeys';
 import { capOf, useKeyCaps } from '../../core/keyCaps';
-import { useCoreLive } from '../../core/coreLiveStore';
+import { sentShare, useCoreLive } from '../../core/coreLiveStore';
 import { useCoreRuntime } from '../../core/coreRuntime';
 import { parseBlobRef } from '../../core/coreLive';
 import { whenKept } from '../../core/keptDrag';
@@ -58,9 +59,13 @@ import { isCropped, type Crop } from '../../core/sampleCrop';
 import { PictureOutPanel } from './CorePicture';
 import { LyricsPanel } from './CoreLyrics';
 import { TunerPanel } from './CoreTuner';
+import { Drawbars } from './drawn/Drawbars';
 import { DrumKit } from './drawn/DrumKit';
 import { LoopTape } from './drawn/LoopTape';
 import { DeckRows } from './drawn/DeckRows';
+import { SampleSlices } from './drawn/SampleSlices';
+import { pieces } from './drawn/slices';
+import { MorphFader } from './drawn/MorphFader';
 import { SongDeck } from './drawn/SongDeck';
 import { StepGrid } from './drawn/StepGrid';
 import { SoundPicture } from './drawn/SoundPicture';
@@ -240,7 +245,7 @@ export function PlayPanel({ node, kind, socket }: { node: GraphNode; kind: strin
     </div>;
 }
 
-/** How many voices an instrument kind holds at once, where its README says. */
+/** How many notes an instrument that is not recorded sounds at once, where its README says. */
 const VOICES: Readonly<Record<string, number>> = { 'audio.poly': 8, 'audio.voice': 16, 'audio.sampler': 16, 'audio.string': 16 };
 
 /** An instrument kind: the notes it sounds, from whatever plays into it. */
@@ -267,33 +272,34 @@ function rowOfDriven(driven: unknown): number {
     return match ? Number(match[1]) : 0;
 }
 
-/** A voice as its picture, with the voices before and after it a press away: the wave turns into theirs. */
-function VoicePicture({ node }: { node: GraphNode }) {
-    const { family = 0 } = playedBy(node, 'audio.voice');
+/** An instrument as its picture, with the ones before and after it a press away: the wave turns into theirs. */
+function VoicePicture({ node, kind }: { node: GraphNode; kind: string }) {
+    const { family = 0 } = playedBy(node, kind);
     const driven = Boolean((node.data as { coreDriven?: Record<string, string> }).coreDriven?.family);
     const turn = (by: 1 | -1) => {
-        const next = (family + by + VOICE_FAMILIES.length) % VOICE_FAMILIES.length;
-        return <Hint hint={VOICE_FAMILIES[next]!}>
+        const next = turned(kind, family, by);
+        return <Hint hint={next.name}>
             <button
                 type="button"
                 className={`core-voice__turn core-voice__turn--${by > 0 ? 'on' : 'back'}`}
-                aria-label={`${nodeName(node)}: play ${VOICE_FAMILIES[next]} instead`}
+                aria-label={`${nodeName(node)}: play ${next.name} instead`}
                 onMouseDown={(event) => event.stopPropagation()}
-                onClick={(event) => { event.stopPropagation(); void playVoice(node.id, next); }}
+                onClick={(event) => { event.stopPropagation(); void playInstrument(node.id, next); }}
                 onDoubleClick={(event) => event.stopPropagation()}
             ><IconChevronRight /></button>
         </Hint>;
     };
-    return <div className="core-voice__picture">
-        <SoundPicture node={node} kind="audio.voice" />
+    const organ = kind === 'instrument.organ';
+    return <div className={`core-voice__picture${organ ? ' core-voice__picture--organ' : ''}`}>
+        {organ ? <Drawbars node={node} kind={kind} /> : <SoundPicture node={node} kind={kind} />}
         {!driven && <>{turn(-1)}{turn(1)}</>}
     </div>;
 }
 
-/** `audio.voice` and `audio.soundfont`: what it plays, by name, a picker for it, and the notes it sounds. A name that the card has already is said once it is open. */
-function VoicePanel({ node, kind = 'audio.voice' }: { node: GraphNode; kind?: 'audio.voice' | 'audio.soundfont' }) {
+/** `instrument.*`, `audio.voice`, `audio.drums` and `audio.soundfont`: what it plays, by name, a picker for it, and the notes it sounds. A name that the card has already is said once it is open. */
+function VoicePanel({ node, kind }: { node: GraphNode; kind: string }) {
     return <div className="core-voice" data-core-live-panel={kind}>
-        {kind === 'audio.voice' && <VoicePicture node={node} />}
+        {DRUM_KITS.has(kind) || kind === 'audio.drums' ? <DrumKit node={node} kind={kind} /> : kind !== 'audio.soundfont' && <VoicePicture node={node} kind={kind} />}
         <NodeFold shown={playedName(node, kind) !== nodeName(node)}><VoicePicker node={node} kind={kind} /></NodeFold>
         <VoicesPanel node={node} kind={kind} />
     </div>;
@@ -433,21 +439,24 @@ function numberOf(node: GraphNode, port: string, fallback: number): number {
     return Number.isFinite(value) ? value : fallback;
 }
 
-/** `audio.sample`: the sample it plays and its crop, a well to drop or choose another, and a missing one supplied. */
-function SamplePanel({ node }: { node: GraphNode }) {
+/** `audio.sample` and `audio.slicer`: the sample it plays, its crop and its pieces, a well to drop or choose another, and a missing one supplied. */
+function SamplePanel({ node, kind }: { node: GraphNode; kind: string }) {
     const binding = useCoreRuntime((state) => state.binding);
     const updateNodeData = useGraphStore((state) => state.updateNodeData);
     const crop: Crop = { start: numberOf(node, 'start', 0), end: numberOf(node, 'end', 1) };
+    const count = pieces(numberOf(node, 'slices', 8));
     const driven = ((node.data as Record<string, unknown>).coreDriven ?? {}) as Record<string, string>;
     // The edges that moved, in one edit, so one undo puts the crop back.
     const setCrop = (next: Crop) => updateNodeData<NodeData>(node.id, {
         ...(next.start !== crop.start ? { start: next.start } : {}),
         ...(next.end !== crop.end ? { end: next.end } : {}),
     });
-    const constant = String((node.data as Record<string, unknown>).sample ?? '');
+    // What a cable brings is what it plays: the newest take of a recorder.
+    const takes = useCoreLive((state) => (driven.sample?.endsWith('.take') ? state.takes[driven.sample.slice(0, -'.take'.length)] : undefined));
+    const constant = String(driven.sample ? takes?.at(-1)?.constant ?? '' : (node.data as Record<string, unknown>).sample ?? '');
     const ref = parseBlobRef(constant);
     const missing = useCoreLive((state) => (ref ? state.missing.get(ref.hash) : undefined));
-    const sending = useCoreLive((state) => (ref ? state.sending[ref.hash] : undefined));
+    const sending = useCoreLive((state) => (ref ? sentShare(state.sending[ref.hash]) : null));
     const [load, setLoad] = useState<SampleLoad | null>(null);
     const [over, setOver] = useState(false);
     const [peaks, setPeaks] = useState<{ hash: string; peaks: number[]; seconds: number } | null>(null);
@@ -483,7 +492,7 @@ function SamplePanel({ node }: { node: GraphNode }) {
     };
     const shown = ref && peaks?.hash === ref.hash ? peaks : null;
     const problem = load?.stage === 'refused' ? load.reason : null;
-    return <div className="core-sample sampler-body" data-core-live-panel="audio.sample" onMouseDown={(event) => event.stopPropagation()}>
+    return <div className="core-sample sampler-body" data-core-live-panel={kind} onMouseDown={(event) => event.stopPropagation()}>
         <div
             className={`sampler-slot${over ? ' is-drop-target' : ''}${shown && !missing ? ' has-sample' : ''}`}
             onDragOver={(event) => {
@@ -500,17 +509,31 @@ function SamplePanel({ node }: { node: GraphNode }) {
                 <>
                     <Hint {...HINTS.samplerDrop} describe={false}><WaveformView
                         className={`sampler-clip${isCropped(crop) ? ' core-sample__clip--cropped' : ''}`}
+                        // Its pieces are what is played: tall enough for a hand.
+                        height={kind === 'audio.slicer' ? 76 : undefined}
                         peaks={shown.peaks}
                         durationLabel={`${(shown.seconds * Math.max(0, crop.end - crop.start)).toFixed(2)} s`}
                         name={ref?.name || 'sample'}
                         dropTarget={over}
-                        overlay={<SampleCrop crop={crop} onCrop={setCrop} label={node.id} driven={{ start: driven.start, end: driven.end }} />}
+                        overlay={<>
+                            {kind === 'audio.slicer' && <SampleSlices
+                                node={node.id}
+                                crop={crop}
+                                count={count}
+                                first={numberOf(node, 'first', 36)}
+                                seconds={(shown.seconds * Math.max(0, crop.end - crop.start)) / count / numberOf(node, 'speed', 1)}
+                                from={driven.notes}
+                            />}
+                            <SampleCrop crop={crop} onCrop={setCrop} label={node.id} driven={{ start: driven.start, end: driven.end }} />
+                        </>}
                     /></Hint>
                     {/* Dropping is not the only way: a key reaches the picker too. */}
-                    <Button variant="ghost" className="core-sample__replace" onClick={() => fileRef.current?.click()}>
+                    {!driven.sample && <Button variant="ghost" className="core-sample__replace" onClick={() => fileRef.current?.click()}>
                         {`Replace ${ref?.name || 'the sample'}…`}
-                    </Button>
+                    </Button>}
                 </>
+            ) : driven.sample ? (
+                <div className="sampler-empty"><p className="sampler-empty__hint">{`← ${driven.sample}`}</p></div>
             ) : (
                 <div className="sampler-empty">
                     <Button variant="secondary" className="sampler-load" onClick={() => fileRef.current?.click()}>
@@ -545,7 +568,7 @@ function SamplePanel({ node }: { node: GraphNode }) {
                 </Button>
             </Callout>
         )}
-        {sending && <p className="core-sample__progress" role="status">Sending {Math.round((100 * sending.sent) / Math.max(1, sending.size))}%</p>}
+        {sending !== null && <p className="core-sample__progress" role="status">Sending {sending}%</p>}
         {problem && <p className="core-sample__problem" role="alert">{problem}</p>}
     </div>;
 }
@@ -561,17 +584,21 @@ export function CoreLivePanel({ kind, node, plugin = false, socket, sockets }: {
         case 'audio.poly':
         case 'audio.string':
             return <div className="core-voice"><SoundPicture node={node} kind={kind} /><VoicesPanel node={node} kind={kind} /></div>;
-        case 'audio.drums':
-            return <DrumKit node={node} />;
+        case 'audio.organ':
+            return <div className="core-voice"><Drawbars node={node} kind={kind} /><VoicesPanel node={node} kind={kind} /></div>;
         case 'note.steps':
             return <StepGrid node={node} />;
+        case 'ctl.morph':
+            return <MorphFader node={node} />;
         case 'audio.sampler':
             return <SamplerPanel node={node}><VoicesPanel node={node} kind={kind} /></SamplerPanel>;
         case 'audio.voice':
+        case 'audio.drums':
         case 'audio.soundfont':
             return <VoicePanel node={node} kind={kind} />;
         case 'audio.sample':
-            return <SamplePanel node={node} />;
+        case 'audio.slicer':
+            return <SamplePanel node={node} kind={kind} />;
         case 'audio.in':
             return <InputPanel node={node} />;
         case 'audio.tuner':
@@ -593,7 +620,10 @@ export function CoreLivePanel({ kind, node, plugin = false, socket, sockets }: {
         case 'video.out':
             return <VideoOutPanel node={node} sockets={sockets} />;
         case 'audio.gain':
+        case 'audio.isolator':
         case 'audio.filter':
+        case 'audio.eq':
+        case 'audio.pitch':
         case 'audio.distortion':
         case 'audio.delay':
         case 'audio.reverb':
@@ -605,6 +635,6 @@ export function CoreLivePanel({ kind, node, plugin = false, socket, sockets }: {
         case 'audio.duck':
             return <SoundPicture node={node} kind={kind} />;
         default:
-            return null;
+            return recordedOf(kind) ? <VoicePanel node={node} kind={kind} /> : null;
     }
 }

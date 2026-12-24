@@ -1076,6 +1076,32 @@ impl Conductor {
         recording && armed && punch.is_none_or(|(from, to)| beat >= from && beat < to)
     }
 
+    /// The song was moved `beats` along under the transport `transport`, and
+    /// its playhead with it: what is on is on where it lies now. Said before
+    /// the song that has it there is played. A pass that is recorded ends.
+    /// Not called while a block runs.
+    pub fn along(&mut self, transport: &str, beats: f64) {
+        for player in &mut self.players {
+            if player.transport.as_deref() != Some(transport) {
+                continue;
+            }
+            for note in &mut player.sounding {
+                note.on += beats;
+                note.off += beats;
+            }
+            player.done += beats;
+            if player.capturing {
+                player.end_pass(player.taken_to.unwrap_or(0.0));
+                player.ended_between = true;
+            }
+            player.taken_to = None;
+        }
+        if let Some(stand) = self.stands.iter_mut().find(|s| s.node == transport) {
+            stand.now += beats;
+            stand.next += beats;
+        }
+    }
+
     /// Play another song from the next block on. A note that is on and is
     /// no longer in the song as it was begun (its clip went, its track was
     /// muted, it was moved) is let go on the first frame of the next block;
@@ -1305,7 +1331,16 @@ impl Conductor {
 }
 
 impl Follower for Conductor {
-    fn ran(&mut self, node: &str, at: usize, map: &Map, from: i64, frames: usize, moved: bool) {
+    fn ran(
+        &mut self,
+        node: &str,
+        at: usize,
+        map: &Map,
+        from: i64,
+        frames: usize,
+        moved: bool,
+        between: f64,
+    ) {
         let to = from + frames as i64;
         let frame_of = |beat: f64| at as i64 + (map.frame_at(beat) - from).max(0);
         let recording = self.recording;
@@ -1473,7 +1508,7 @@ impl Follower for Conductor {
                     player.segments.push(Segment {
                         at: (at as i64 + first - from) as u32,
                         frames: (last - first) as u32,
-                        offset: (first - origin) as f64,
+                        offset: (first - origin) as f64 + between,
                         start: audio.start,
                         sound: audio.sound,
                         gain: audio.gain,

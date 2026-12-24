@@ -24,8 +24,9 @@ pub(crate) fn needed(patch: &Patch, kinds: &Kinds) -> bool {
 ///
 /// `patch` itself must already be known to fit `kinds`. Beside the flat
 /// patch come the nodes that were replaced, at every depth, so that an
-/// input that follows a kind made of a patch can still find its node.
-pub(crate) fn flatten(patch: &Patch, kinds: &Kinds) -> Result<(Patch, Vec<Made>), Vec<Error>> {
+/// input that follows a kind made of a patch can still find its node, and
+/// where the ports of the patch's own nodes went.
+pub(crate) fn flatten(patch: &Patch, kinds: &Kinds) -> Result<Flat, Vec<Error>> {
     let mut errors = Vec::new();
     let flat = replace(
         patch,
@@ -35,12 +36,12 @@ pub(crate) fn flatten(patch: &Patch, kinds: &Kinds) -> Result<(Patch, Vec<Made>)
         &mut errors,
     );
     match errors.is_empty() {
-        true => Ok((flat.patch, flat.made)),
+        true => Ok(flat),
         false => Err(errors),
     }
 }
 
-type Port = (String, String);
+pub(crate) type Port = (String, String);
 
 fn key(port: &PortRef) -> Port {
     (port.node.clone(), port.port.clone())
@@ -57,11 +58,17 @@ pub(crate) struct Made {
 /// A patch with its made-of-a-patch nodes replaced, and where each port of
 /// those nodes went.
 #[derive(Default)]
-struct Flat {
-    patch: Patch,
-    ins: BTreeMap<Port, Vec<PortRef>>,
+pub(crate) struct Flat {
+    pub(crate) patch: Patch,
+    pub(crate) ins: BTreeMap<Port, Vec<PortRef>>,
     outs: BTreeMap<Port, PortRef>,
-    made: Vec<Made>,
+    pub(crate) made: Vec<Made>,
+    /// The lowest and highest of the dial that an input inside is wired
+    /// through, for each wire that goes through one. The last of an input is
+    /// the outermost, which is the one in sight. The input itself may go
+    /// further or have no ends. A list and no map: a map of its own type would
+    /// make the engine a page fetches larger.
+    pub(crate) ways: Vec<(Port, (f32, f32))>,
 }
 
 fn replace(
@@ -137,6 +144,9 @@ fn replace(
             flat.ins
                 .insert((node.id.clone(), port.name.clone()), targets);
         }
+        let ways = sub.ways.into_iter();
+        flat.ways
+            .extend(ways.map(|((id, port), way)| ((format!("{}/{id}", node.id), port), way)));
         let mut outs = BTreeMap::new();
         for port in &spec.outs {
             if let Some(source) = port.inner.first() {
@@ -160,7 +170,17 @@ fn replace(
     for wire in &patch.wires {
         let from = flat.outs.get(&key(&wire.from)).unwrap_or(&wire.from);
         let to = match flat.ins.get(&key(&wire.to)) {
-            Some(targets) => targets.clone(),
+            Some(targets) => {
+                let spec = patch
+                    .node(&wire.to.node)
+                    .and_then(|node| kinds.get(&node.kind));
+                let port = spec.and_then(|s| s.ins.iter().find(|p| p.name == wire.to.port));
+                if let Some(port) = port.filter(|port| port.flow == Flow::Value) {
+                    let way = (port.min, port.max);
+                    flat.ways.extend(targets.iter().map(|to| (key(to), way)));
+                }
+                targets.clone()
+            }
             None => vec![wire.to.clone()],
         };
         let wires = to.into_iter().map(|to| Wire {
@@ -237,6 +257,12 @@ fn check(spec: &KindSpec, body: &Patch, kinds: &Kinds, errors: &mut Vec<Error>) 
                     found.flow.name(),
                     found.ty
                 ),
+            );
+        }
+        if port.offset && !found.offset {
+            fail(
+                &port.name,
+                format!("says as=offset and {target} gives a value: lead it through a ctl.sway"),
             );
         }
         if let Some(v) = port.default.number().filter(|_| is_in) {

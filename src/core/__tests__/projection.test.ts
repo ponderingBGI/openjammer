@@ -91,7 +91,7 @@ describe('the face table', () => {
         const live = (type: OldNodeType) => OLD_TYPES_AS_LIVE_KIND[type];
         expect(live('keyboard')).toMatchObject({ kind: 'keys.in' });
         expect(live('sampler')).toMatchObject({ kind: 'audio.sampler' });
-        expect(live('strings')).toMatchObject({ kind: 'audio.voice', sets: { family: 8, transpose: -12 } });
+        expect(live('strings')).toMatchObject({ kind: 'instrument.strings', sets: { transpose: -12 } });
         expect(live('microphone')).toMatchObject({ kind: 'audio.in' });
         expect(live('recorder')).toMatchObject({ kind: 'audio.recorder' });
         expect(live('looper')).toMatchObject({ kind: 'audio.looper' });
@@ -369,8 +369,8 @@ describe('intents become ops', () => {
 
     it('connects into an input, replacing its wire', () => {
         const m = model(WOBBLE);
-        expect(connectLines(m, 'lfo.value', 'lp.cutoff')).toEqual(['unwire lp.cutoff', 'wire lfo.value -> lp.cutoff']);
-        expect(connectLines(m, 'lfo.value', 'osc.freq')).toEqual(['wire lfo.value -> osc.freq']);
+        expect(connectLines(m, 'lfo.value', 'lp.cutoff')).toEqual(['node lfo-sway ctl.sway rest=0.5 depth=0.3', 'wire lfo.value -> lfo-sway.by', 'unwire lp.cutoff', 'wire lfo-sway.move -> lp.cutoff']);
+        expect(connectLines(m, 'sweep.value', 'osc.freq')).toEqual(['wire sweep.value -> osc.freq']);
     });
 
     it('deletes nodes with their places, and only the wires that are not going anyway', () => {
@@ -497,6 +497,12 @@ describe('intents become ops', () => {
         expect(againLines(m, clip, 0, 0).lines).toContain('wire sweep.value -> lp2.cutoff');
     });
 
+    it('a recorded instrument is as big at rest as the other instruments, though it is made of a patch', () => {
+        const m = model([]);
+        expect(restingSize(m, 'instrument.piano')).toEqual(restingSize(m, 'audio.voice'));
+        expect(restingSize(m, 'instrument.drums')).toEqual({ width: 298, height: restingSize(m, 'audio.drums').height });
+    });
+
     it('keeps room for every dial a card shows, and none for those it folds', () => {
         const wide = (kind: string) => restingSize(model([]), kind).width;
         expect(wide('colour.mix')).toBeLessThan(300);
@@ -528,4 +534,11 @@ describe('intents become ops', () => {
         expect(dataLines(m, emptyOverlay(), 'plasma', { high: [0, 0.5, 1, 0.5] })).toEqual({ lines: ['set plasma.high 0,0.5,1,0.5'], ui: {} });
         expect(dataLines(m, emptyOverlay(), 'plasma', { low: [1, 0, 0, 1] })).toEqual({ lines: [], ui: {} });
     });
+});
+
+it('goes inside a kind made of a patch, but not inside a shipped one', () => {
+    const piano = KINDS.get('instrument.piano')!;
+    expect(piano.patch && piano.shipped).toBeTruthy();
+    expect(genericDefinition(piano).canEnter).toBe(false);
+    expect(genericDefinition({ ...piano, shipped: undefined }).canEnter).toBe(true);
 });

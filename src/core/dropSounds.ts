@@ -5,7 +5,8 @@
  * and a whole song or a long loop is played by an `audio.player`.
  */
 
-import { freePad, PAD_ROOTS, padsOf, rootPort, zonePort, zonesOf } from './coreSampler';
+import { freePad, PAD_ROOTS, rootPort, zonePort } from './coreSampler';
+import { padsIn } from './playedByHand';
 
 /** A sound that is kept beside the patch. */
 export interface KeptSound {
@@ -35,8 +36,6 @@ const songSets = ({ constant, song }: KeptSound) => [`song=${constant}`, ...(son
 export interface SoundNode {
     kind: 'audio.sample' | 'audio.sampler' | 'audio.player';
     set: string;
-    /** It is hit on its card, and leaves the keyboard to what that plays. */
-    byHand?: boolean;
 }
 
 /** The longest a sound for a pad is: four bars at a slow beat would be a loop, which is no hit. */
@@ -102,15 +101,9 @@ function nodesOfSamples(sounds: readonly KeptSound[]): SoundNode[] {
     for (let i = 0; i < hits.length; i += MOST) {
         const some = hits.slice(i, i + MOST);
         // The pedal is down, so a hit is heard to its end however short the press, and it begins as sharp as it was recorded.
-        pads.push(some.length === 1 ? alone(some[0]!) : { kind: 'audio.sampler', set: sampler(some.map(({ constant }, n) => [constant, PAD_ROOTS[n]!]), 'attack=0 sustain=1 pedal=1'), byHand: true });
+        pads.push(some.length === 1 ? alone(some[0]!) : { kind: 'audio.sampler', set: sampler(some.map(({ constant }, n) => [constant, PAD_ROOTS[n]!]), 'attack=0 sustain=1 pedal=1') });
     }
     return [...pads, ...rest.map(alone)];
-}
-
-/** What is written on a sampler's card, as its zones and the pads among them. */
-function padsIn(sets: ReadonlyMap<string, string>) {
-    const zones = zonesOf(Object.fromEntries([...sets].map(([port, value]) => [port, value.startsWith('blob:') ? value : Number(value)])));
-    return { zones, pads: padsOf(zones, Number(sets.get('pedal'))) };
 }
 
 /** The input a sound let go anywhere on a card goes into: the one of a sample or a player, the first of a sampler that is no card of pads. */

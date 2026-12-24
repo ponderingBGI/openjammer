@@ -5,6 +5,7 @@ kind  audio.sample
 kind  audio.sampler
 kind  audio.player
 kind  audio.decks
+kind  audio.slicer
 opens .wav audio.sample.sample
 opens .mp3 audio.sample.sample
 opens .flac audio.sample.sample

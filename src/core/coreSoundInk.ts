@@ -17,6 +17,7 @@ import { songClock, useArrangementStore } from '../store/arrangementStore';
 import { useCoreLive } from './coreLiveStore';
 import type { CoreSession } from './CoreSession';
 import { heardOf } from './coreSong';
+import { goesIntoLoop } from './looperTakes';
 import { firstTransport, parseTransportLine, type CoreTransportState } from './coreTransport';
 
 const INPUT_KIND = 'audio.in';
@@ -67,7 +68,7 @@ export class SongClock {
         // It began to play a moment after this frame, or just before it: it says so a little later.
         if (next?.state !== 'playing' || (next.frame - frame) / rate > LOST) return null;
         const beats = on(next);
-        return last && last.state !== 'counting' && beats < last.beats ? null : beats;
+        return last && last.state !== 'counting' && last.state !== 'waiting' && beats < last.beats ? null : beats;
     }
 }
 
@@ -85,7 +86,7 @@ interface Hearing {
 }
 
 /** Listens `every` so many ms. */
-export function attachSoundInk(session: Pick<CoreSession, 'status' | 'patch' | 'tap' | 'time' | 'on'>, every = LISTENS): () => void {
+export function attachSoundInk(session: Pick<CoreSession, 'status' | 'patch' | 'kinds' | 'tap' | 'time' | 'on'>, every = LISTENS): () => void {
     const clock = new SongClock();
     const hearings = new Map<string, Hearing>();
     /** How many frames the engine is ahead of what is heard. */
@@ -112,6 +113,7 @@ export function attachSoundInk(session: Pick<CoreSession, 'status' | 'patch' | '
             // What was sung just before the song's start is on it.
             tick: beats === null ? (transportPending === 'seek' ? playOriginTick : playheadTick) : Math.max(0, beats * ppq),
             ticksPerMs: ((arrangement?.tempoBpm ?? songClock()?.tempoBpm ?? 120) * ppq) / 60000,
+            looped: goesIntoLoop(session, node) || undefined,
         };
         useInk.getState().sound(node, take, performance.now(), place);
         hearing.phrase = { id: useInk.getState().phrases.at(-1)!.id, take, late };

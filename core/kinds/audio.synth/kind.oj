@@ -1,0 +1,38 @@
+kind audio.synth
+in  notes          event note
+in  pedal          value default=0 min=0 max=1
+in  bend           value default=0 min=-1 max=1
+in  range          value default=2 min=0 max=24 unit=semitones
+in  transpose      value default=0 min=-48 max=48 unit=semitones
+in  touch          value default=1 min=0 max=2
+in  wave           value default=2 min=0 max=3
+in  width          value default=0.5 min=0.05 max=0.95
+in  unison         value default=1 min=1 max=7 step=1
+in  detune         value default=12 min=0 max=100 unit=cents
+in  spread         value default=0.5 min=0 max=1
+in  first          value default=1 min=0 max=1
+in  second         value default=0 min=0 max=1
+in  interval       value default=0 min=-24 max=24 unit=semitones
+in  sub            value default=0 min=0 max=1
+in  noise          value default=0 min=0 max=1
+in  cutoff         value default=2000 min=20 max=20000 unit=Hz
+in  resonance      value default=0.1 min=0 max=1
+in  tone           value default=0 min=-1 max=1
+in  follow         value default=0.4 min=0 max=1
+in  drive          value default=0.3 min=0 max=1
+in  sweep          value default=1.5 min=-8 max=8 unit=octaves
+in  filter_attack  value default=0.002 min=0.001 max=10 unit=s
+in  filter_decay   value default=0.6 min=0.001 max=20 unit=s
+in  filter_sustain value default=0.3 min=0 max=1
+in  attack         value default=0.003 min=0.001 max=10 unit=s
+in  decay          value default=1 min=0.001 max=20 unit=s
+in  sustain        value default=0.7 min=0 max=1
+in  release        value default=0.3 min=0.005 max=20 unit=s
+in  vibrato        value default=0 min=0 max=100 unit=cents
+in  wobble         value default=0 min=0 max=4 unit=octaves
+in  rate           value default=5 min=0.01 max=20 unit=Hz
+in  onset          value default=0 min=0 max=5 unit=s
+in  glide          value default=0 min=0 max=5 unit=s
+in  mono           value default=0 min=0 max=1 choices=off,on
+in  level          value default=0.3 min=0 max=4 unit=x
+out audio          stream formats=2

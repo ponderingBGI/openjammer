@@ -15,7 +15,7 @@ use crate::hash;
 use crate::kinds::Library;
 use crate::looked::{Looked, Looker};
 use oj_core::{Blob, Io, KindSpec, Program, Runner, Slot, Step};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -1430,10 +1430,14 @@ impl Sandbox {
             source.then(|| program.nodes[step.node as usize].as_str())
         });
         self.notes.prepare(sources);
-        let transports: Vec<String> = program
+        // In the order of the patch.
+        let transports: BTreeSet<u32> = program
             .all_steps()
             .filter(|step| matches!(targets[step.kind as usize], Target::Transport))
-            .map(|step| program.nodes[step.node as usize].clone())
+            .map(|step| step.node)
+            .collect();
+        let transports: Vec<String> = (transports.into_iter())
+            .map(|node| program.nodes[node as usize].clone())
             .collect();
         self.transports
             .prepare(transports.iter().map(String::as_str));
@@ -1721,7 +1725,7 @@ impl Runner for Sandbox {
             self.run(step, io);
             return false;
         }
-        self.aims.set(step.node, &self.timeline, io);
+        (self.aims).set(step.node, &self.timeline, &mut self.notes, io);
         let node = &self.node_ids[step.node as usize];
         self.plugins.post(node, step, io)
     }
@@ -1734,7 +1738,7 @@ impl Runner for Sandbox {
     fn run(&mut self, step: &Step, io: &mut Io<'_>) {
         // The inputs the song's lanes move hold the lanes' values for this
         // block, or their own constants where a lane does not play.
-        self.aims.set(step.node, &self.timeline, io);
+        (self.aims).set(step.node, &self.timeline, &mut self.notes, io);
         let plan = self.plan[step.node as usize];
         let k = match plan.target {
             Target::Wasm(k) => k,
@@ -1869,6 +1873,19 @@ impl Runner for Sandbox {
 pub type Running = (f32, Option<String>);
 
 impl Sandbox {
+    /// The song moves along under the transport `node`, and what plays goes
+    /// on where `command` has it: said before that song is given. Not
+    /// called while a block runs.
+    pub fn along(&mut self, node: &str, command: crate::transport::Command) -> Result<(), String> {
+        let found = self.transports.get(node);
+        if let Some(beats) = found.and_then(|transport| transport.along(command)) {
+            self.transports
+                .ask(node, crate::transport::Command::Along(beats))?;
+            self.timeline.along(node, beats);
+        }
+        Ok(())
+    }
+
     /// Play another song from the next block on, its lanes moving the
     /// inputs they name. Not called while a block runs.
     pub fn set_song(&mut self, song: crate::timeline::Song) {
@@ -1881,9 +1898,28 @@ impl Sandbox {
         self.timeline.song()
     }
 
+    /// Where a sound a node holds lies, such as a layer of a looper,
+    /// counted from 0.
+    pub fn sound(&mut self, node: &str, number: usize) -> Option<crate::wasm::Held> {
+        self.wasm.sound(node, number)
+    }
+
+    /// Read on in it (see [`crate::wasm::Wasm::read_sound`]).
+    pub fn read_sound(
+        &mut self,
+        of: (&str, usize),
+        held: &crate::wasm::Held,
+        most: usize,
+        samples: &mut Vec<f32>,
+    ) -> bool {
+        self.wasm.read_sound(of, held, most, samples)
+    }
+
     /// Run one node of a loaded kind, and silence it when it fails.
     fn run_wasm(&mut self, k: usize, plan: Plan, step: &Step, io: &mut Io<'_>) {
-        if let Err(reason) = self.wasm.run((k, plan.state), self.fresh, step, io) {
+        // A job is a function of its inputs: it waits for all of them.
+        let hurry = self.live && !self.fresh && oj_core::abi::can_wait(step, io);
+        if let Err(reason) = (self.wasm).run((k, plan.state), (self.fresh, hurry), step, io) {
             self.fault(step, io, &reason);
         }
     }
@@ -3523,11 +3559,11 @@ fn stored_before(program: &Program, plan: &[Plan]) -> Vec<Vec<Slot>> {
             let Some(step) = steps.get(node as usize).copied().flatten() else {
                 continue;
             };
-            for input in &step.ins {
-                match input.slot {
+            for slot in step.ins.iter().flat_map(|input| input.slots()) {
+                match slot {
                     Slot::Blob(b) if stored.contains(&b) => {
-                        if !slots.contains(&input.slot) {
-                            slots.push(input.slot);
+                        if !slots.contains(&slot) {
+                            slots.push(slot);
                         }
                     }
                     slot => {
@@ -3695,6 +3731,7 @@ impl Sandbox {
                     slot: *slot,
                     min: 0.0,
                     max: 0.0,
+                    offset: None,
                     channels: 1,
                 };
                 io.blob(&input).is_empty()

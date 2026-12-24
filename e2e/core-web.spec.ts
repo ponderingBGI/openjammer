@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { openTestPatch } from './helpers/newFromExample';
 import { openCard } from './helpers/openCard';
 import { expect, test } from './helpers/coreTest';
-import { touchPage } from './journeys/coreSupport';
+import { showArrangement, touchPage } from './journeys/coreSupport';
 import { keyboardOn } from './helpers/keyboardOn';
 
 /**
@@ -535,6 +535,39 @@ test('a keyboard plugged into an empty project is heard at the first key', async
     await expect(page.locator('[data-canvas-node-root]')).toHaveCount(0);
 });
 
+test('the pads of a controller play the drums, and its keys the instrument', async ({ page }) => {
+    const { plug, send } = await fakeMidi(page);
+    await page.goto('/?core=web');
+    await opened(page);
+    await page.mouse.click(5, 450);
+    await plug('Minilab3 MIDI');
+    const card = node(page, 'keys');
+    await expect(card.locator('[data-device]')).toBeVisible();
+    await expect(card.locator('[data-port-id="pads"]')).toHaveCount(0);
+    await page.keyboard.press('Control+k');
+    await page.keyboard.type('drums');
+    await page.keyboard.press('Enter');
+    await expect(node(page, 'drums')).toBeVisible();
+    await expect(card.locator('[data-port-id="pads"]')).toHaveCount(1);
+    await page.keyboard.press('Escape');
+    const wires = () => page.evaluate(() => [...(window as unknown as { __ojCore: { session: { patch: { wires: Map<string, string> } } } }).__ojCore.session.patch.wires].map(([to, from]) => `${from} -> ${to}`));
+    await expect.poll(wires).toEqual(expect.arrayContaining(['keys.pads -> drums.notes', 'keys.notes -> synth.notes']));
+
+    // The kit is a recording, and says while it is on its way.
+    await expect(node(page, 'drums').locator('[data-sound]')).toHaveCount(0, { timeout: 30_000 });
+    // Each is written into a lane of its own. The engine takes a kit a piece at a time while it sounds, so the first hit may come before all of it.
+    await expect.poll(async () => {
+        await send([0x99, 36, 110], [0x89, 36, 0]);
+        return loudness(page);
+    }).toBeGreaterThan(0.005);
+    await send([0x90, 60, 100], [0x80, 60, 0]);
+    await showArrangement(page);
+    await expect(page.getByTestId('ink')).toHaveCount(2);
+    await page.keyboard.press('Space');
+    await expect.poll(wires).toEqual(expect.arrayContaining([expect.stringMatching(/^keys\.pads -> track-\d+\.input$/), expect.stringMatching(/^keys\.notes -> track-\d+\.input$/)]));
+    await page.keyboard.press('Space');
+});
+
 test('a MiniLab 3 looks like itself, and its faders and knobs turn the sound in both of its modes', async ({ page }) => {
     const { plug, send } = await fakeMidi(page);
     await page.goto('/?core=web');
@@ -551,6 +584,13 @@ test('a MiniLab 3 looks like itself, and its faders and knobs turn the sound in 
         void session.watch('keys.f1');
         return Number(session.values.get('keys.f1'));
     });
+    // The fader stands somewhere else than the loudness it turns: its first word moves nothing, and then it takes it along.
+    await expect.poll(level).toBeCloseTo(1, 5);
+    await send([0xb0, 14, 100]);
+    await expect.poll(() => at('Fader 1')).toBeCloseTo(100 / 127, 2);
+    expect(await level()).toBeCloseTo(1, 5);
+    await send([0xb0, 14, 50]);
+    await expect.poll(level).toBeCloseTo(0.5, 5);
     // Fader 1 sends 14 in the DAW mode and 82 in the Arturia mode; knob 7 sends 116 and 19.
     for (const [fader, knob, value] of [[14, 116, 127], [82, 19, 0], [14, 116, 64]] as const) {
         await send([0xb0, fader, value], [0xb0, knob, value]);
@@ -558,6 +598,16 @@ test('a MiniLab 3 looks like itself, and its faders and knobs turn the sound in 
         await expect.poll(() => at('Knob 7')).toBeCloseTo(value / 127, 2);
         await expect.poll(level).toBeCloseTo(value / 127, 1);
     }
+    // Turned on the screen, the fader stays drawn where it really is, and where the dial was left is written down.
+    await openCard(page, 'synth');
+    const dial = node(page, 'synth').getByRole('slider', { name: /^level/i });
+    await dial.focus();
+    for (let i = 0; i < 5; i++) await page.keyboard.press('ArrowUp');
+    await expect.poll(level).toBeGreaterThan(0.52);
+    const left = await level();
+    expect(await at('Fader 1')).toBeCloseTo(64 / 127, 2);
+    const map = () => page.evaluate(() => (window as unknown as { __ojCore: { session: { patch: { nodes: Map<string, { sets: Map<string, string> }> } } } }).__ojCore.session.patch.nodes.get('keys')!.sets.get('map')!);
+    await expect.poll(async () => Number(/f1=[^ ]*~([\d.]+)/.exec(await map())?.[1])).toBeCloseTo(left, 4);
     // Its own arpeggiator repeats two held keys: the screen says so, and stops saying it when it stops.
     const screen = face.locator('.minilab3__screen');
     await expect(screen).toHaveText('Arturia');

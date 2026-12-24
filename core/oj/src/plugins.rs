@@ -337,6 +337,15 @@ struct Probed {
     params: Vec<(u32, u32, f64, f64, f64, String, String)>,
 }
 
+/// The inputs by which a plugin follows the song: the port, the output of the
+/// patch's transport it reads, and what the port takes. A tempo of 0 is that
+/// of a patch that keeps no time.
+const SONG: [(&str, &str, &str); 3] = [
+    ("song_playing", "playing", "default=0 min=0 max=1"),
+    ("song_position", "position", "default=0 unit=beats"),
+    ("song_bpm", "bpm", "default=0 min=0 max=999 unit=BPM"),
+];
+
 /// CLAP flags of parameters that are not ports: hidden and read only. The
 /// host gives a VST3's or an AU's parameters the same bits.
 const HIDDEN: u32 = 1 << 2;
@@ -454,8 +463,10 @@ fn manifest(probed: &Probed, chosen: Option<&[u32]>) -> (String, Plugin) {
     };
     let more = portable.len() > ports.len();
     let mut taken: HashSet<String> = ["audio", "notes", "state", "ramp", "more"]
+        .into_iter()
+        .chain(SONG.map(|(port, ..)| port))
         .map(String::from)
-        .into();
+        .collect();
     // The number each name was last given: those below it are taken, and a
     // plugin can have thousands of parameters of one name.
     let mut last: HashMap<String, u32> = HashMap::new();
@@ -469,6 +480,11 @@ fn manifest(probed: &Probed, chosen: Option<&[u32]>) -> (String, Plugin) {
     text.push_str("in  ramp value default=0 min=0 max=1\n");
     if more {
         text.push_str("in  more value text\n");
+    }
+    for (port, output, says) in SONG {
+        text.push_str(&format!(
+            "in  {port} value {says} from=ctl.transport.{output}\n"
+        ));
     }
     let mut name_of = |index: u32, name: &str| {
         let mut port = port_name(name);
@@ -940,7 +956,7 @@ fn candidates(
 
 /// How plugins are read. A part of every stamp: count it up when a probe
 /// finds more or other things in the same file, and all are read once more.
-const PROBE: u64 = 1;
+const PROBE: u64 = 3;
 
 /// What a file is now, to see without loading it that it has not changed.
 /// A bundle (a VST3, an AU, a CLAP on macOS) is a folder whose own time
@@ -1651,6 +1667,13 @@ impl Process {
                 return Err(e);
             }
         };
+        // The app, when it started this engine: the window its plugins'
+        // windows stay over is found by it.
+        #[cfg(unix)]
+        run.env(
+            "OJ_APP_PID",
+            std::os::unix::process::parent_id().to_string(),
+        );
         let spawned = run
             .arg("serve")
             .stdin(Stdio::piped())
@@ -1712,7 +1735,7 @@ impl Process {
                         bytes.pop();
                         Answer::Bytes(bytes)
                     }
-                    Some("param" | "gesture" | "editor" | "value" | "changed") => {
+                    Some("param" | "gesture" | "editor" | "value" | "changed" | "place") => {
                         if tell.send(fields).is_err() {
                             return;
                         }
@@ -1929,6 +1952,9 @@ pub enum Edited {
     /// The plugin said its state changed, beyond its parameters: a preset, a
     /// sample.
     State,
+    /// It said so soon after it was given a state ([`GIVEN`]): a person may
+    /// have picked another, or it speaks late of the one it was given.
+    Perhaps,
     /// The patch took a value back that the state it names has.
     Owed,
 }
@@ -1948,10 +1974,15 @@ pub enum Param {
 /// wired parameter, which the editor cannot change, goes back to its wire.
 const HELD: Duration = Duration::from_secs(1);
 
-/// How long after a plugin was given a state what it says of its state is
-/// taken to be about that one: some load it on a thread of their own and say
-/// so late. Two engines that play one patch would else each keep what the
-/// other's state made of theirs, back and forth.
+/// How long after a plugin took a state what it says of its state is about
+/// that one. Nobody is this quick to pick another.
+const TOLD: Duration = Duration::from_millis(400);
+
+/// How long after a plugin took a state what it says of its state may still
+/// be about that one: some load it on a thread of their own and say so late.
+/// It may as well be a person who picked the next preset, so it is kept, but
+/// not without end ([`Edited::Perhaps`]): two engines that play one patch
+/// would else each keep what the other's state made of theirs, back and forth.
 const GIVEN: Duration = Duration::from_secs(2);
 
 /// How long a host that no node plays in is given to let its plugins go.
@@ -1967,6 +1998,8 @@ struct Ports {
     ramp: Option<usize>,
     /// The parameters with no port, reached by name: `name=value` lines.
     more: Option<usize>,
+    /// The first of [`SONG`], which follow each other.
+    song: Option<usize>,
     /// The first parameter; they follow in the plugin's order.
     params: usize,
 }
@@ -2165,6 +2198,7 @@ impl Hosts {
                 state: at("state").unwrap_or(0),
                 ramp: at("ramp"),
                 more: at("more"),
+                song: at(SONG[0].0),
                 params: plugin
                     .params
                     .first()
@@ -2484,9 +2518,12 @@ impl Hosts {
         let (file, instance) = self.running(node)?;
         let said = match open {
             true => {
-                let title = format!("{node} - {}", self.nodes[node].plugin.title());
+                let n = &self.nodes[node];
+                let title = format!("{node} - {}", n.plugin.title());
+                let at = crate::windows::place(&crate::windows::file(), &n.kind, node)
+                    .unwrap_or_default();
                 format!(
-                    "editor-open\t{instance}\t{}\n",
+                    "editor-open\t{instance}\t{}\t{at}\n",
                     title.replace(['\t', '\n'], " ")
                 )
             }
@@ -2614,8 +2651,23 @@ impl Hosts {
                         n.editor = false;
                         Edited::Closed
                     }
-                    ["changed", _] => match n.given {
-                        Some(given) if given.elapsed() < GIVEN => continue,
+                    // Written beside the engine's thread, which waits for no
+                    // disk while it plays.
+                    ["place", _, at] => {
+                        let (kind, node, at) = (n.kind.clone(), node.clone(), at.to_string());
+                        std::thread::spawn(move || {
+                            if let Err(e) =
+                                crate::windows::keep(&crate::windows::file(), &kind, &node, &at)
+                            {
+                                eprintln!("the place of a plugin's window was not kept: {e}");
+                            }
+                        });
+                        continue;
+                    }
+                    ["changed", _] => match n.given.map(|given| given.elapsed()) {
+                        // It is still taking it, or has just taken it.
+                        Some(ago) if n.since.is_some() || ago < TOLD => continue,
+                        Some(ago) if ago < GIVEN => Edited::Perhaps,
                         _ => Edited::State,
                     },
                     // What the plugin has now, which is news only where the
@@ -3350,6 +3402,15 @@ impl Hosts {
             }
         }
         region.set_block(frames as u32, &n.events);
+        let says = |k: usize| Some(io.value(step.ins.get(n.ports.song? + k)?));
+        region.set_song(match (says(0), says(1), says(2)) {
+            (Some(playing), Some(beats), Some(bpm)) if bpm > 0.0 => Some(oj_wire::Song {
+                playing: playing >= 0.5,
+                bpm,
+                beats,
+            }),
+            _ => None,
+        });
         for channel in 0..n.plugin.ins as usize {
             match n.ports.audio {
                 Some(at) if channel < n.plugin.main_in as usize => {
@@ -3543,13 +3604,16 @@ mod tests {
         let names: Vec<&str> = spec.ins.iter().map(|p| p.name.as_str()).collect();
         // The hidden parameter and the one with no range are not ports, and
         // a parameter called "Audio" does not take the audio port's name.
-        assert_eq!(names, ["audio", "state", "ramp", "mix", "audio_2"]);
+        let song = SONG.map(|(port, ..)| port);
+        assert_eq!(names[..3], ["audio", "state", "ramp"]);
+        assert_eq!(names[3..6], song);
+        assert_eq!(names[6..], ["mix", "audio_2"]);
         assert_eq!(
             plugin.params,
             [("mix".to_string(), 0), ("audio_2".to_string(), 2)]
         );
         assert_eq!(spec.outs[0].fail, oj_core::Fail::Bypass);
-        assert_eq!(spec.ins[4].unit, "Hz");
+        assert_eq!(spec.ins[7].unit, "Hz");
         assert_eq!(Plugin::parse(&plugin.text(true)).unwrap(), plugin);
         let kept = Plugin::parse(&plugin.text(false)).unwrap();
         assert_eq!(kept.file, None);

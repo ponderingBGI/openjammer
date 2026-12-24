@@ -95,9 +95,9 @@ export function syncCoreLibrary(list: readonly StoredBlob[], now = Date.now()): 
     if (changed) useLibraryStore.setState({ items });
 }
 
-/** A take a recorder made, or a stretch a speaker kept, has its name from the first: nothing in the patch names it yet. Returns what stops listening. */
+/** A take of a recorder, a layer of a looper and a stretch a speaker kept have their name from the first, and keep it when nothing in the patch names them. Returns what stops listening. */
 export function attachTakeNames(session: CoreSession): () => void {
-    return session.on('recorded', (_node, constant, seconds, past) => {
+    const name = (constant: string, seconds: number, past?: number) => {
         const take = parseBlobRef(constant);
         if (!take) return;
         const { items } = useLibraryStore.getState();
@@ -107,7 +107,9 @@ export function attachTakeNames(session: CoreSession): () => void {
         if (past === undefined || known) return;
         const taken = new Set(Object.values(items).map(shownName));
         useLibraryStore.getState().updateItem(id, { fileName: `${keptName(take.name, seconds, taken)}.wav`, duration: seconds });
-    });
+    };
+    const offs = [session.on('recorded', (_node, constant, seconds, past) => name(constant, seconds, past)), session.on('taken', (_node, _number, constant, seconds) => name(constant, seconds))];
+    return () => { for (const off of offs) off(); };
 }
 
 /** The constant of a stretch a speaker kept, by the name it has on the shelf. */

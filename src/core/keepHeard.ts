@@ -154,7 +154,7 @@ async function placePhrase(binding: CoreGraphBinding, speaker: string, kept: Kep
     if (sampler) return void await placeOnPad(binding, sampler, kept);
     const at = nodes.get(speaker)?.position ?? { x: 400, y: 200 };
     const set = Object.entries({ [zonePort(1)]: kept.constant, [rootPort(1)]: '60', ...AS_PADS }).map(([port, value]) => `${port}=${value}`).join(' ');
-    await placeNodes(binding, () => ({ wanted: [{ kind: SAMPLER_KIND, set, byHand: true }] }), 'Keep on a pad', { x: at.x - 340, y: at.y + 60 }, null);
+    await placeNodes(binding, () => ({ wanted: [{ kind: SAMPLER_KIND, set }] }), 'Keep on a pad', { x: at.x - 340, y: at.y + 60 }, null);
 }
 
 /** What was kept goes where a hand finds it: bars as a loop, a phrase on a pad. */

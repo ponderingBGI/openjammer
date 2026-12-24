@@ -557,6 +557,27 @@ describe('WebHub', () => {
         expect(table.asked).toEqual(['note m midi b0 4a 7f']);
     });
 
+    it('asks for the bytes an instrument put in names inside it, and tells no client that a shipped sound is missing', () => {
+        const lacking: string[][] = [];
+        const [piano, kick] = ['a'.repeat(64), 'b'.repeat(64)];
+        let missing = `missing blob:${piano}\nmissing blob:${kick}:kick.wav\nok`;
+        const told = `missing blob:${piano}\nmissing blob:${kick}\nprint x 1\nok`;
+        const table = engine({ node: 'undo del p\nok', own: 'ok', missing: () => missing, told, news: 'ok' });
+        const hub = new WebHub(table, 'w', () => SOUND, { lacking: (h) => lacking.push(h), shipped: new Set([piano]) });
+        const a = client(hub);
+        a.say('node p instrument.piano');
+        expect(lacking).toEqual([]);
+        hub.tick(SOUND.rate / TOLD_HZ, SOUND.rate);
+        expect(lacking).toEqual([[piano, kick]]);
+        a.say('missing');
+        expect(a.heard.slice(-2)).toEqual([`missing blob:${kick}:kick.wav`, 'ok']);
+        expect(a.heard.join('\n')).not.toContain(piano);
+        // Said once more after they came: nothing is asked for again.
+        missing = 'ok';
+        hub.tick(SOUND.rate / TOLD_HZ, SOUND.rate);
+        expect(lacking).toHaveLength(1);
+    });
+
     it('says which bytes the engine lacks after an edit that names a blob', () => {
         const lacking: string[][] = [];
         const hash = 'd'.repeat(64);

@@ -34,8 +34,9 @@ impl Sink for Forward<'_> {
         }
     }
     fn phase(&mut self, _: usize, _: f32) {}
-    fn ran(&mut self, at: usize, map: &Map, from: i64, frames: usize, moved: bool) {
-        self.conductor.ran("clock", at, map, from, frames, moved);
+    fn ran(&mut self, at: usize, map: &Map, from: i64, frames: usize, moved: bool, between: f64) {
+        self.conductor
+            .ran("clock", at, map, from, frames, moved, between);
     }
 }
 
@@ -1543,4 +1544,60 @@ fn a_cut_a_sound_goes_on_over_is_not_heard() {
         run.play(60_000, block);
         assert_eq!(run.sound, whole.sound, "blocks of {block}");
     }
+}
+
+#[test]
+fn a_loop_is_laid_out_in_the_song_under_the_playhead_and_nobody_hears_it() {
+    // Four beats of a sound and of notes, one of them held for long, looped.
+    let four = |rounds: u32| {
+        let clip = format!("len={} round=3840", 3840 * rounds);
+        let mut text = format!(
+            "node t track\nnode a audio sound=blob:{}:x.wav\nnode c clip track=\"t\" source=\"a\" {clip}\nnode m midi len=3840\nnode d clip track=\"t\" source=\"m\" {clip}\n",
+            "ef".repeat(32)
+        );
+        for (i, (at, len, key)) in [(0, 900, 60), (960, 2400, 50), (3400, 400, 62)]
+            .iter()
+            .enumerate()
+        {
+            text.push_str(&format!(
+                "node n{i} note of=\"m\" at={at} len={len} key={key}\n"
+            ));
+        }
+        text
+    };
+    let looped = |beats: f64| Settings {
+        looped: Some((0.0, beats)),
+        ..settings(120.0)
+    };
+    let round = 96_000;
+    // In the third round, while the long note is held.
+    let at = 2 * round + 55_232;
+    let start = |song: &str, beats: f64| {
+        let mut run = Run::new(song, looped(beats));
+        let sound = Sound {
+            samples: (0..200_000u32).map(|n| (n % 977) as f32 / 977.0).collect(),
+            channels: 1,
+            rate: RATE as f32,
+        };
+        run.conductor.give_sound([0xef; 32], sound);
+        run.play(at, 64);
+        run
+    };
+    let mut goes = start(&four(1), 4.0);
+    goes.play(6 * round, 64);
+    let mut laid = start(&four(1), 4.0);
+    // Laid out as three rounds, and in the middle of the second of them one again.
+    for (command, rounds) in [(Command::Along(8.0), 3), (Command::Into(0.0, 4.0), 1)] {
+        let beats = laid.transport.along(command).unwrap();
+        laid.transport.ask(command).unwrap();
+        laid.conductor.along("clock", beats);
+        let song = Song::from_patch(&read("song", &four(rounds)).unwrap());
+        laid.conductor.set_song(song);
+        laid.settings = looped(4.0 * f64::from(rounds));
+        assert_eq!(laid.conductor.sounding(), 1);
+        laid.play(3 * round, 64);
+    }
+    assert_eq!(laid.heard, goes.heard);
+    assert_eq!(laid.sound, goes.sound);
+    assert!(goes.heard.len() > 50, "{}", goes.heard.len());
 }

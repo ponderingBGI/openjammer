@@ -23,7 +23,7 @@ pub struct Player {
 /// The song's lanes can move what a knob of a device turns.
 fn part_hands(program: &mut Program, library: &Library) {
     let spec = |kind: &str| library.kinds.get(kind).map(|found| &found.spec);
-    oj_timeline::host::part_hands(program, spec, oj_notes::by_hand);
+    oj_timeline::host::part_hands(program, spec);
 }
 
 impl Player {

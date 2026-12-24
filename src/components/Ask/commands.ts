@@ -5,7 +5,6 @@
  */
 
 import { kindActionId } from '../../core/kindActions';
-import { instrumentActionId } from '../../core/kindWords';
 import { PASTE } from '../Canvas/canvasVerbs';
 import { queryActions, type Action, type ActionCtx } from '../../store/commandRegistry';
 import { usePaletteLearningStore } from '../../store/paletteLearningStore';
@@ -22,9 +21,9 @@ const MOST = 5;
  * picking it brings that.
  */
 const SHELF = [
-    ...['keys.in', 'audio.poly'].map(kindActionId), instrumentActionId(1), kindActionId('audio.drums'),
+    ...['keys.in', 'instrument.synth', 'instrument.piano', 'instrument.drums'].map(kindActionId),
     ...['audio.sampler', 'audio.in', 'audio.looper', 'note.steps'].map(kindActionId),
-    ...['audio.filter', 'audio.distortion', 'audio.delay', 'audio.reverb'].map(kindActionId),
+    ...['audio.filter', 'audio.distortion', 'audio.delay', 'audio.reverb', 'ctl.morph'].map(kindActionId),
 ];
 
 /** How many that would be fetched first are shown with them, from how many letters on. */

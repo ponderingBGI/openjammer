@@ -41,7 +41,6 @@ export function freeNear(at: Position, size: CardSize, holder: string | null): P
 export interface Wanted {
     kind: string;
     set?: string;
-    byHand?: boolean;
     /** The input its sound goes into, where that is known; else it is joined to what plays there. */
     into?: string;
 }
@@ -59,13 +58,13 @@ export async function placeNodes(binding: CoreGraphBinding, making: Making, labe
         let patch = model.patch;
         const sizes = wanted.map(({ kind }) => restingSize(model, kind));
         const from = sizes.length ? freeNear(at, { width: Math.max(...sizes.map(({ width }) => width)), height: (sizes.length - 1) * STEP + sizes.at(-1)!.height }, holder) : at;
-        return [...there?.lines ?? [], ...wanted.flatMap(({ kind, set, byHand, into }, n) => {
+        return [...there?.lines ?? [], ...wanted.flatMap(({ kind, set, into }, n) => {
             const { id, lines } = addNodeLines({ ...model, patch }, kind, { x: from.x, y: from.y + n * STEP }, new Map(), reserved);
             if (set) lines[0] += ` ${set}`;
             reserved.add(id);
             ids.push(holder ? `${holder}/${id}` : id);
             patch = patchAfter(patch, lines);
-            const joined = into ? [`wire ${id}.audio -> ${into}`] : joinLines({ ...model, patch }, reserved, id, byHand);
+            const joined = into ? [`wire ${id}.audio -> ${into}`] : joinLines({ ...model, patch }, reserved, id);
             patch = patchAfter(patch, joined);
             return [...lines, ...joined];
         })];

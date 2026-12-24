@@ -8,13 +8,28 @@
  *
  * The sound itself stays in the engine. A layer taken away keeps its sound until
  * its place is needed; a step for a layer that is gone for good does nothing.
+ *
+ * Each layer is kept as a file too, which the looper's `layer<n>` input names:
+ * so a loop is there again when the project is opened, and a layer can be
+ * carried to anything that plays a sound. The input follows the layer without a
+ * step of its own. A layer that follows the input instead (a file let go on the
+ * looper, the project opened, an undo of either) makes no step here: the edit is
+ * the step.
  */
 
 import { registerHistoryDriver, useHistoryStore, type HistoryEntry, type LooperVerb } from '../store/historyStore';
+import { keptBytes } from './audition';
+import type { CoreGraphBinding } from './coreGraph';
+import { splitStoreId } from './coreGroups';
+import { parseBlobRef } from './coreLive';
+import { looperSets, loopersIn } from './coreLoopers';
+import { readWav } from './coreSamples';
 import type { CoreSession } from './CoreSession';
 import type { CoreValueHub } from './coreValues';
-import { loopersIn } from './coreLoopers';
-import { layersIn, LoopMemory, LOOPING, type LooperNow } from './loopMemory';
+import { soundReaches } from './coreMixer';
+import { useCoreRuntime } from './coreRuntime';
+import { LOOPER_LAYERS, looperLayer } from './liveFaces';
+import { alongLoop, layersIn, LoopMemory, LOOPING, type LooperNow } from './loopMemory';
 
 /** How long an undo asked for may take to be seen, in milliseconds: after that a change is somebody's own. */
 const ANSWERED = 2000;
@@ -38,6 +53,18 @@ class Followed {
     state: number = LOOPING.empty;
     /** The layers an undo or redo has asked for, and until when. */
     asked = { layers: 0, until: 0 };
+    /** The files its `layer` inputs name, by the layer. */
+    files = new Map<number, string>();
+    /** The layers that come or go because their input changed: a bit for each. */
+    byFile = 0;
+    /** The layers whose file was asked for, until it is named. */
+    readonly keeping = new Set<number>();
+    /** The layers whose file was read for its shape. */
+    readonly read = new Map<number, string>();
+    /** Set while a file is let go on it with nothing in it: it plays once the file is there. */
+    plays = false;
+    /** Whether its inputs are its own, not those of every use of a group. */
+    alone = true;
     off: () => void = () => {};
 }
 
@@ -69,8 +96,44 @@ const newest = (): HistoryEntry | undefined => {
 
 const records = (state: number) => state === LOOPING.waiting || state === LOOPING.firstTake || state === LOOPING.layer;
 
-/** Follow the loopers of a session. `stopTake` calls off what is being recorded, if that is the newest thing done. */
-export function attachLooperTakes(session: CoreSession, hub: CoreValueHub): { detach: () => void; stopTake: () => boolean } {
+/** Play a looper as soon as it has something to play: a file is on its way into it. */
+export function playWhenLoaded(hub: CoreValueHub | null, node: string): void {
+    const one = hub && followed.get(hub)?.get(node);
+    if (one && one.state === LOOPING.empty) one.plays = true;
+}
+
+/** The files of a looper's layers. */
+export function layerFiles(hub: CoreValueHub | null, node: string): string[] {
+    return [...((hub && followed.get(hub)?.get(node))?.files.values() ?? [])];
+}
+
+/**
+ * Where a file let go on a looper goes: a place that has no layer, one never
+ * used first, since undo may bring back what was in another. None when all are taken.
+ */
+export function freeLayer(hub: CoreValueHub | null, node: string): number | null {
+    const one = hub && followed.get(hub)?.get(node);
+    if (!one) return null;
+    const free = Array.from({ length: LOOPER_LAYERS }, (_, i) => i + 1).filter((n) => !((one.kept ?? 0) & (1 << (n - 1))) && !one.files.has(n));
+    return free.find((n) => !one.takes.has(n)) ?? free[0] ?? null;
+}
+
+/** The node of the served patch that has `path` in it: itself, or the group it is in. */
+const outermost = (path: string) => path.split('/')[0]!;
+
+/**
+ * Whether what `node` sounds like now goes into a loop: a looper records, and
+ * hears it. The loop plays it from then on.
+ */
+export function goesIntoLoop({ patch, kinds }: Pick<CoreSession, 'patch' | 'kinds'>, node: string): boolean {
+    const { hub } = useCoreRuntime.getState();
+    const loopers = (hub && followed.get(hub)) ?? new Map<string, Followed>();
+    const recording = new Set([...loopers].filter(([, { state }]) => records(state)).map(([path]) => outermost(path)));
+    return recording.size > 0 && soundReaches(patch, outermost(node), recording, kinds);
+}
+
+/** Follow the loopers of a session. `edit` changes the patch with no step in the history. `stopTake` calls off what is being recorded, if that is the newest thing done. */
+export function attachLooperTakes(session: CoreSession, hub: CoreValueHub, edit: CoreGraphBinding['applyEdit']): { detach: () => void; stopTake: () => boolean } {
     const all = new Map<string, Followed>();
     followed.set(hub, all);
 
@@ -80,9 +143,73 @@ export function attachLooperTakes(session: CoreSession, hub: CoreValueHub): { de
         one.memory.see(now, loudOf(Number(hub.get(`${node}.level`) ?? 0)));
         if (now.state !== one.state) one.began = newest();
         one.state = now.state;
-        if (one.kept !== null && now.kept !== one.kept) changed(node, one, now.kept);
+        // What a first take is recorded over is gone, files and all.
+        if (now.state === LOOPING.firstTake) one.byFile = 0;
+        if (one.kept === null) one.byFile &= ~now.kept;
+        else if (now.kept !== one.kept) changed(node, one, now.kept);
         one.kept = now.kept;
+        if (one.plays && now.kept) {
+            one.plays = false;
+            if (now.state === LOOPING.stopped) void session.fire(`${node}.play`);
+        }
+        follows(node, one);
         for (const listener of one.listeners) listener();
+    };
+
+    /** Name the file of each layer that has none, and no file where there is no layer. */
+    const follows = (node: string, one: Followed) => {
+        if (one.kept === null) return;
+        const { seconds } = looperNow(hub, node);
+        for (let n = 1; n <= LOOPER_LAYERS; n++) {
+            const bit = 1 << (n - 1);
+            const file = one.files.get(n);
+            if (one.kept & bit) {
+                if (file) void draw(one, n, file, seconds);
+                else if (one.alone && !(one.byFile & bit) && !one.keeping.has(n)) {
+                    one.keeping.add(n);
+                    void session.request(`take ${node} ${n}`);
+                }
+            } else {
+                one.keeping.delete(n);
+                one.read.delete(n);
+                if (file && one.alone && !(one.byFile & bit)) name(node, one, n, null);
+            }
+        }
+    };
+
+    /** Set the input of a layer to its file, or to none. */
+    const name = (node: string, one: Followed, n: number, constant: string | null) => {
+        if (constant) one.files.set(n, constant);
+        else one.files.delete(n);
+        const { holder, local } = splitStoreId(node);
+        const ref = `${local}.${looperLayer(n)}`;
+        const build = () => (looperSets(session, node)?.get(looperLayer(n)) === (constant ?? undefined) ? null : [constant ? `set ${ref} ${constant}` : `unset ${ref}`]);
+        void edit(build, 'Keep a layer', { holder, aside: true, quiet: true });
+    };
+
+    /** Draw a layer nobody saw being recorded, from its file. */
+    const draw = async (one: Followed, n: number, constant: string, seconds: number) => {
+        const hash = parseBlobRef(constant)?.hash;
+        if (!hash || !(seconds > 0) || one.memory.layers.get(n) || one.read.get(n) === hash) return;
+        one.read.set(n, hash);
+        const bytes = await keptBytes(session, hash);
+        const wav = bytes && readWav(bytes);
+        if (!wav || typeof wav === 'string' || one.read.get(n) !== hash || one.memory.layers.get(n)) return;
+        one.memory.draw(n, alongLoop(wav, seconds, loudOf));
+        for (const listener of one.listeners) listener();
+    };
+
+    /** See which files the inputs name now: what changed by an edit brings its layer, or takes it away. */
+    const readFiles = (node: string, one: Followed) => {
+        const sets = looperSets(session, node);
+        for (let n = 1; n <= LOOPER_LAYERS; n++) {
+            const now = sets?.get(looperLayer(n));
+            if (now === one.files.get(n)) continue;
+            if (now) one.files.set(n, now);
+            else one.files.delete(n);
+            if (now || (one.kept ?? 0) & (1 << (n - 1))) one.byFile |= 1 << (n - 1);
+            if (now) one.memory.layers.delete(n);
+        }
     };
 
     const changed = (node: string, one: Followed, kept: number) => {
@@ -90,11 +217,13 @@ export function attachLooperTakes(session: CoreSession, hub: CoreValueHub): { de
         const went = layersIn(one.kept! & ~kept);
         const mine = performance.now() < one.asked.until ? one.asked.layers : 0;
         one.asked.layers &= ~(kept ^ one.kept!);
-        const own = (n: number) => (mine & (1 << (n - 1))) !== 0;
+        const own = (n: number) => ((mine | one.byFile) & (1 << (n - 1))) !== 0;
         const named = (layers: number[]) => layers.filter((n) => !own(n)).map((n) => ({ layer: n, take: one.takes.get(n)! }));
         for (const n of came) if (!own(n) || !one.takes.has(n)) one.takes.set(n, ++takes);
         for (const n of went) if (!one.takes.has(n)) one.takes.set(n, ++takes);
         const [back, drop] = [named(came), named(went)];
+        // What went for another file is still to come.
+        for (const n of [...came, ...went.filter((n) => !one.files.has(n))]) one.byFile &= ~(1 << (n - 1));
         if (!back.length && !drop.length) return;
         useHistoryStore.getState().record(
             [{ domain: 'looper', verb: { node, back, drop } }],
@@ -124,10 +253,22 @@ export function attachLooperTakes(session: CoreSession, hub: CoreValueHub): { de
     const follow = () => {
         const there = new Set(loopersIn(session));
         for (const node of [...all.keys()]) if (!there.has(node)) unfollow(node);
+        const uses = new Map<unknown, number>();
         for (const node of there) {
-            if (all.has(node)) continue;
+            const sets = looperSets(session, node);
+            uses.set(sets, (uses.get(sets) ?? 0) + 1);
+        }
+        for (const node of there) {
+            const known = all.get(node);
+            if (known) {
+                known.alone = uses.get(looperSets(session, node)) === 1;
+                readFiles(node, known);
+                continue;
+            }
             const one = new Followed();
+            one.alone = uses.get(looperSets(session, node)) === 1;
             all.set(node, one);
+            readFiles(node, one);
             const offs = PORTS.map((port) => hub.subscribe(`${node}.${port}`, () => {
                 if (port === 'kept') one.said = true;
                 look(node, one);
@@ -135,6 +276,7 @@ export function attachLooperTakes(session: CoreSession, hub: CoreValueHub): { de
             one.off = () => { for (const off of offs) off(); };
         }
     };
+    const readAll = () => { for (const [node, one] of all) readFiles(node, one); };
     let asked = false;
     const followSoon = () => {
         if (asked) return;
@@ -146,10 +288,23 @@ export function attachLooperTakes(session: CoreSession, hub: CoreValueHub): { de
     };
     const offs = [
         session.on('loaded', followSoon),
-        session.on('op', (op) => { if (op.op === 'node' || op.op === 'del' || op.op === 'kind') followSoon(); }),
-        session.on('inside', followSoon),
+        session.on('op', (op) => {
+            if (op.op === 'node' || op.op === 'del' || op.op === 'kind') followSoon();
+            else if (op.op === 'set' || op.op === 'unset') readAll();
+        }),
+        session.on('inside', () => { readAll(); followSoon(); }),
+        session.on('taken', (node, n, constant) => {
+            const one = all.get(node);
+            if (!one?.alone || !((one.kept ?? 0) & (1 << (n - 1))) || one.byFile & (1 << (n - 1))) return;
+            one.keeping.delete(n);
+            one.read.set(n, parseBlobRef(constant)?.hash ?? '');
+            if (one.files.get(n) !== constant) name(node, one, n, constant);
+        }),
         // What was there when the connection went is no news when it is back.
-        session.on('status', (status) => { if (status !== 'live') for (const one of all.values()) [one.kept, one.said] = [null, false]; }),
+        session.on('status', (status) => { if (status !== 'live') for (const one of all.values()) {
+            [one.kept, one.said] = [null, false];
+            one.keeping.clear();
+        } }),
         registerHistoryDriver((verbs) => { for (const item of verbs) if (item.domain === 'looper') apply(item.verb); }),
     ];
     follow();

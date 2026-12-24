@@ -115,19 +115,18 @@ test('a synth is turned by its note: the peak is how fast it comes and how loud 
     expect(await holds(page, 'synth', 'level')).toBeLessThan(0.3);
 });
 
-test('a voice is turned to the next one in its picture, and is called by what it plays', async ({ page }) => {
-    await withCard(page, 'audio.voice');
+test('an instrument is turned to the next one in its picture, and is called by what it plays', async ({ page }) => {
+    await withCard(page, 'instrument.saxophone');
     const title = card(page, 'fx').locator('.oj-node__title');
-    await expect(title).toHaveText('Synth keys');
+    await expect(title).toHaveText('Saxophone');
     // Its name says what it plays, so nothing says it twice.
-    await expect(card(page, 'fx').getByRole('button', { name: /^Synth keys plays/ })).toBeHidden();
+    await expect(card(page, 'fx').getByRole('button', { name: /^Saxophone plays/ })).toBeHidden();
     const line = () => card(page, 'fx').locator('[data-part="line"]').getAttribute('d');
     const before = await line();
     await card(page, 'fx').hover();
-    await card(page, 'fx').getByRole('button', { name: 'Synth keys: play Piano instead' }).click();
-    await expect(title).toHaveText('Piano');
-    await expect.poll(() => holds(page, 'fx', 'family')).toBe(1);
+    await card(page, 'fx').getByRole('button', { name: 'Saxophone: play Harmonica instead' }).click();
+    await expect(title).toHaveText('Harmonica');
     await expect.poll(line).not.toBe(before);
     await page.keyboard.press('Control+z');
-    await expect(title).toHaveText('Synth keys');
+    await expect(title).toHaveText('Saxophone');
 });

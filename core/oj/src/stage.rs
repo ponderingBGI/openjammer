@@ -4,6 +4,7 @@
 //! with the service (`hold.rs`).
 
 use crate::hold::Hold;
+use crate::link::Link;
 use crate::midi::{Midi, Seen};
 use crate::notes::{Play, To};
 use crate::play::Player;
@@ -32,6 +33,10 @@ pub struct Stage {
     pub sides: Sides,
     /// MIDI devices, once the patch has a `midi.in` node.
     pub midi: Option<Midi>,
+    /// Its place in an Ableton Link session, while it is in one.
+    pub link: Option<Link>,
+    /// The machines it plays in time with over MIDI's clock.
+    pub clock: crate::clock::Clock,
     /// The sample rate the patch runs at.
     pub rate: u32,
     /// Without a device: when time started, and the frames of time that
@@ -40,6 +45,8 @@ pub struct Stage {
     pub dropped: usize,
     /// Messages taken off the MIDI rings, made once and used again.
     pub taken: Vec<(Instant, crate::midi::Message)>,
+    /// When a key or a pedal of a MIDI device was last played.
+    pub played: Option<Instant>,
     /// Whether a client wants to hear every MIDI message.
     pub hears: bool,
     /// What is to be told: to every client, and to those that hear MIDI.
@@ -118,6 +125,27 @@ fn keep_playing(mut stage: Hold<Stage>, stop: &AtomicBool) {
 }
 
 impl Stage {
+    /// How many transports play or count in.
+    pub fn rolling(&self) -> usize {
+        let transports = self.player.sandbox.transports.nodes();
+        transports.filter(|(_, t)| t.motion().rolls()).count()
+    }
+
+    /// Whether sound reached a card in the last two seconds.
+    pub fn sounding(&self) -> bool {
+        let sound = self.sound.as_ref();
+        sound.is_some_and(|sound| sound.sounding() || self.sides.sounding())
+    }
+
+    /// What would be missed if the engine ended.
+    pub fn now(&self) -> crate::keeper::Now {
+        let recording = self.player.sandbox.recorders.recording() > 0;
+        crate::keeper::Now {
+            in_use: self.sounding() || self.rolling() > 0 || recording,
+            played: self.played,
+        }
+    }
+
     /// Run one audio block of `frames` and every tick that falls in it.
     pub fn block(&mut self, frames: usize) {
         match &mut self.input {
@@ -133,12 +161,30 @@ impl Stage {
                 heard.channels = 0;
             }
         }
+        // When what is made now is heard, for those who play along.
+        let heard = (self.link.is_some() || self.clock.works()).then(|| self.next_at());
+        let transports = &mut self.player.sandbox.transports;
+        self.clock.wants(&mut transports.pulses);
+        if let Some(heard) = heard {
+            (self.clock).before(heard, self.midi.as_ref(), transports.first());
+        }
+        if let (Some(link), Some(heard)) = (&mut self.link, heard) {
+            link.before(heard, self.player.sandbox.transports.first());
+        }
         let mut printed = Vec::new();
         self.player.advance(frames, &mut |sandbox, _seconds| {
             sandbox.probed.clear();
             sandbox.pictured.clear();
             printed.append(&mut sandbox.printed);
         });
+        if let (Some(link), Some(heard)) = (&mut self.link, heard) {
+            let seconds = frames as f64 / f64::from(self.rate);
+            link.after(heard, seconds, self.player.sandbox.transports.first());
+        }
+        if let Some(heard) = heard {
+            let pulses = self.player.sandbox.transports.pulses.as_ref();
+            (self.clock).after(heard, frames, f64::from(self.rate), pulses);
+        }
         let nodes = &self.player.engine().program().nodes;
         let named = (printed.into_iter()).map(|(node, blob)| (nodes[node as usize].clone(), blob));
         self.printed.extend(named);
@@ -224,6 +270,21 @@ impl Stage {
         }
     }
 
+    /// When the first frame of the next block is heard, with what the plugins
+    /// in the patch make it late by.
+    fn next_at(&self) -> Instant {
+        let rate = f64::from(self.rate);
+        let late = Duration::from_secs_f64(f64::from(self.player.latency()) / rate);
+        let next = match &self.sound {
+            Some(sound) => sound.next_at(),
+            None => {
+                let frame = (self.player.done() + self.dropped) as f64;
+                self.started + Duration::from_secs_f64(frame / rate)
+            }
+        };
+        next + late
+    }
+
     /// The frame a note that arrived at `at` is heard at: one ring later,
     /// which is the frame the block made now will be heard at. Every note
     /// is late by the same time, so playing is steady.
@@ -277,6 +338,7 @@ impl Stage {
                         .push(format!("midi {how} {n} {}", Const::Text(name)));
                 }
                 Seen::Closed(device, name) => {
+                    self.clock.gone(device);
                     // A device pulled out with keys down lets them go.
                     let now = self.due(Instant::now());
                     let notes = &mut self.player.sandbox.notes;
@@ -288,6 +350,10 @@ impl Stage {
         }
         for (at, message) in taken.drain(..) {
             let bytes = &message.bytes[..message.len as usize];
+            if bytes[0] >= 0xf0 {
+                self.clock.heard(message.device, at, bytes);
+                continue;
+            }
             let Some(play) = Play::from_midi(bytes) else {
                 continue;
             };
@@ -308,6 +374,7 @@ impl Stage {
                 continue;
             }
             if matches!(play, Play::On(..) | Play::Off(..) | Play::Control(_, 64, _)) {
+                self.played = Some(at);
                 let n = listed.iter().position(|d| *d == message.device);
                 let n = n.map_or(0, |n| n + 1);
                 self.said.push(format!("played midi:{n} {}", play.words()));

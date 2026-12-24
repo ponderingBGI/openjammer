@@ -36,6 +36,7 @@ import { portWords, refWords } from '../../core/portWords';
 import { Choice } from '../params/Choice';
 import { useCoreRuntime } from '../../core/coreRuntime';
 import { readout } from '../../core/readout';
+import { recordedOf } from '../../core/recorded';
 import { triggerInputs } from '../../core/projection';
 import { useCoreValue } from '../../core/useCoreValue';
 import { padsOf, zonesOf } from '../../core/coreSampler';
@@ -315,12 +316,15 @@ export function CoreFace({ node, manifest, kind }: { node: GraphNode; manifest: 
 /**
  * The inputs of a core node that a wire drives and its card has no control for
  * (`skip` are those it has), with where from and what the wire brings now.
+ * The pedal and the bend of an instrument come from the keyboard with its
+ * notes: their sockets say so.
  */
 export function CoreDrivenList({ node, kind, skip }: { node: GraphNode; kind: Kind; skip?: ReadonlySet<string> }) {
     const driven = ((node.data as Record<string, unknown>)[CORE_DRIVEN_KEY] ?? {}) as Record<string, string>;
     const session = useCoreRuntime((state) => state.binding?.session);
+    const played = recordedOf(kind.id) !== undefined;
     // What the card shows itself (a Picture card's references, as its slots) is not listed again.
-    const rows = kind.in.filter((port) => port.flow === 'value' && port.name in driven && !skip?.has(port.name));
+    const rows = kind.in.filter((port) => port.flow === 'value' && port.name in driven && !skip?.has(port.name) && !(played && (port.name === 'pedal' || port.name === 'bend')));
     if (!rows.length) return null;
     // The output a wire comes from, read from the session: not a store
     // subscription, or every face would render again on any edit anywhere.

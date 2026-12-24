@@ -208,6 +208,19 @@ describe('CoreSession', () => {
         expect((await session.songOps(['frob x'])).reasons).toEqual(['not an op: frob x']);
     });
 
+    it('changes the song in several requests as one, with what goes beside it', async () => {
+        const engine = new FakeEngine();
+        const session = new CoreSession({ url: 'ws://x', word: 'secret', socket: engine.open });
+        await session.connect();
+        const { heard } = engine.doors[0]!;
+        heard.length = 0;
+        const beside = () => { void session.transport('along 8', 'clock'); };
+        expect((await session.songAtOnce([['node t track', 'node m midi'], ['del t']], beside)).ok).toBe(true);
+        expect(heard).toEqual(['hold', 'song ops node t track; node m midi', 'song del t', 'transport clock along 8', 'go']);
+        expect((await session.songAtOnce([['node t track'], ['frob x']], beside)).reasons).toEqual(['not an op: frob x']);
+        expect(heard.at(-1)).toBe('go');
+    });
+
     it('makes an edit of several ops atomic: a refusal takes back what came before it', async () => {
         const engine = new FakeEngine();
         engine.refuse.add('set out.audio 1');

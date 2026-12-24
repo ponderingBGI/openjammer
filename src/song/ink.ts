@@ -33,6 +33,8 @@ export interface InkNote {
     down?: 'key' | 'pedal';
     /** While it is `down`: so long it was held before the phrase began. */
     early?: number;
+    /** The MIDI channel it came on: a pad and a key of one pitch are two. */
+    channel?: number;
 }
 
 export interface Phrase {
@@ -46,6 +48,8 @@ export interface Phrase {
     along: boolean;
     /** Played from inside a clip, with the playhead in it and at rest. */
     inside?: boolean;
+    /** A looper recorded it too, and plays it. */
+    looped?: boolean;
     startedAt: number;
     ticksPerMs: number;
     notes: InkNote[];
@@ -68,6 +72,7 @@ export interface InkPlace {
     tick: number;
     rolling: boolean;
     inside?: boolean;
+    looped?: boolean;
     ticksPerMs: number;
 }
 
@@ -88,8 +93,8 @@ interface InkState {
     /** For an instrument whose earlier phrase is looked at: which. */
     looked: Record<string, number>;
     pedals: Record<string, boolean>;
-    press: (node: string, pitch: number, vel: number, at: number, place: InkPlace, on?: string) => void;
-    release: (node: string, pitch: number | null, at: number) => void;
+    press: (node: string, pitch: number, vel: number, at: number, place: InkPlace, on?: string, channel?: number) => void;
+    release: (node: string, pitch: number | null, at: number, channel?: number) => void;
     pedal: (node: string, on: boolean, at: number) => void;
     /** A phrase begins to sound at a microphone, at `place` in the song. */
     sound: (node: string, take: Take, at: number, place: InkPlace) => void;
@@ -111,7 +116,7 @@ const isDown = (phrase: Phrase): boolean => phrase.notes.some((note) => note.dow
 /** Whether a note at `at` goes on with `phrase`, or begins another. */
 function goesOn(phrase: Phrase, at: number, place: InkPlace): boolean {
     // One that was in the song is what redo puts back: what comes after undo is its own.
-    if (phrase.notes.length >= PHRASE_NOTES || phrase.kept || phrase.made || phrase.wiped || phrase.along !== place.rolling || phrase.inside !== place.inside || phrase.ticksPerMs !== place.ticksPerMs) return false;
+    if (phrase.notes.length >= PHRASE_NOTES || phrase.kept || phrase.made || phrase.wiped || phrase.along !== place.rolling || phrase.inside !== place.inside || phrase.looped !== place.looped || phrase.ticksPerMs !== place.ticksPerMs) return false;
     if (place.rolling) {
         if (Math.abs(phrase.startTick + ticksAt(phrase, at) - place.tick) > LOST_MS * place.ticksPerMs) return false;
     } else if (Math.round(place.tick) !== phrase.startTick) return false;
@@ -149,27 +154,27 @@ export const useInk = create<InkState>((set) => ({
     phrases: [],
     looked: {},
     pedals: {},
-    press: (node, pitch, vel, at, place, on = node) => set((state) => {
+    press: (node, pitch, vel, at, place, on = node, channel) => set((state) => {
         // Struck again while it still sounds, the old one ends there.
-        const phrases = lift(state.phrases, node, at, (note) => (note.pitch === pitch ? ended(note) : null));
+        const phrases = lift(state.phrases, node, at, (note) => (note.pitch === pitch && note.channel === channel ? ended(note) : null));
         const last = phrases.filter((phrase) => phrase.node === node && phrase.on === on).at(-1);
         const phrase = last && goesOn(last, at, place) ? last : null;
         const { [on]: _looked, ...looked } = state.looked;
         if (phrase) {
-            const note: InkNote = { tick: ticksAt(phrase, at), durTick: 1, pitch, vel, down: 'key' };
+            const note: InkNote = { tick: ticksAt(phrase, at), durTick: 1, pitch, vel, down: 'key', channel };
             return { looked, phrases: phrases.map((item) => (item === phrase ? { ...item, notes: [...item.notes, note] } : item)) };
         }
-        const fresh: Phrase = { id: ++lastId, node, on, startTick: Math.round(place.tick), along: place.rolling, inside: place.inside, startedAt: at, ticksPerMs: place.ticksPerMs, notes: [{ tick: 0, durTick: 1, pitch, vel, down: 'key' }] };
+        const fresh: Phrase = { id: ++lastId, node, on, startTick: Math.round(place.tick), along: place.rolling, inside: place.inside, looped: place.looped, startedAt: at, ticksPerMs: place.ticksPerMs, notes: [{ tick: 0, durTick: 1, pitch, vel, down: 'key', channel }] };
         return { looked, phrases: latest([...phrases, fresh]) };
     }),
-    sound: (node, take, at, { tick, rolling, ticksPerMs }) => set((state) => {
+    sound: (node, take, at, { tick, rolling, looped, ticksPerMs }) => set((state) => {
         const { [node]: _looked, ...looked } = state.looked;
-        return { looked, phrases: latest([...state.phrases, { id: ++lastId, node, on: node, startTick: Math.round(tick), along: rolling, startedAt: at, ticksPerMs, notes: [], take }]) };
+        return { looked, phrases: latest([...state.phrases, { id: ++lastId, node, on: node, startTick: Math.round(tick), along: rolling, looped, startedAt: at, ticksPerMs, notes: [], take }]) };
     }),
     turned: (id, how) => set((state) => ({ phrases: state.phrases.map((phrase) => (phrase.id === id ? { ...phrase, ...how } : phrase)) })),
-    release: (node, pitch, at) => set((state) => {
+    release: (node, pitch, at, channel) => set((state) => {
         const phrases = lift(state.phrases, node, at, (note) => {
-            if (note.down !== 'key' || (pitch !== null && note.pitch !== pitch)) return null;
+            if (note.down !== 'key' || (pitch !== null && (note.pitch !== pitch || note.channel !== channel))) return null;
             return state.pedals[node] && pitch !== null ? { ...note, down: 'pedal' } : ended(note);
         });
         return { phrases };

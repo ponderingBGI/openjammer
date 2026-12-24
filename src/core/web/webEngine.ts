@@ -65,7 +65,37 @@ interface KindExports {
     memory: WebAssembly.Memory;
     oj_state_bytes(): number;
     oj_process(state: number, table: number, frames: number, rate: number): void;
+    /** Where a sound a node holds lies, as six words (`Held` in `core/oj/src/wasm.rs`), or 0. Only a kind that holds sound has it. */
+    oj_sound?(state: number, number: number): number;
 }
+
+/** A sound a node holds: where its samples lie, and which of its frames hold sound (`held` of them, from `from` on, round its end). */
+interface HeldSound {
+    kind: LoadedKind;
+    rate: number;
+    at: number;
+    frames: number;
+    channels: number;
+    from: number;
+    held: number;
+    /** Another once the node recorded there again. */
+    mark: number;
+}
+
+/** A sound being handed over: how many of its frames went. */
+interface Taking {
+    node: string;
+    number: number;
+    /** Tells it from every other sound handed over. */
+    name: string;
+    held: HeldSound;
+    done: number;
+}
+
+const sameSound = (a: HeldSound, b: HeldSound) => (['kind', 'rate', 'at', 'frames', 'channels', 'from', 'held', 'mark'] as const).every((part) => a[part] === b[part]);
+
+/** Frames of a sound handed over after one block (`pieces.rs`). */
+const PIECE = 8192;
 
 /** The most frames one block may have (`oj_web::BLOCK`). */
 export const BLOCK = 128;
@@ -118,9 +148,14 @@ export class WebEngine {
         return this.ask(encodeUtf8(text));
     }
 
-    /** Give the bytes a `blob:` constant names: `ok`, or `why ...` and `refused`. */
+    /**
+     * Give the bytes a `blob:` constant names, which whoever read them has
+     * checked against the hash (`webBlobs.ts`, `shippedSounds.ts`): the
+     * engine is not asked to again, since that takes it a tenth of a second
+     * for 16 MB, and it plays. `ok`, or `why ...` and `refused`.
+     */
     give(hash: string, bytes: Uint8Array): string {
-        return this.askWithBody(`blob ${hash}`, bytes);
+        return this.askWithBody(`blob ${hash} checked`, bytes);
     }
 
     /** The same a piece at a time, in order: `piece` of `size` bytes in all, from `offset` on. */
@@ -283,6 +318,7 @@ export class WebEngine {
      */
     block(frames: number, input: readonly Float32Array[] = NO_INPUT): Heard {
         const wasm = this.wasm;
+        this.gave = false;
         if (input.length) this.hear(input, frames);
         wasm.oj_run(frames);
         this.run();
@@ -329,7 +365,71 @@ export class WebEngine {
 
     /** The next piece of sound a node handed over in the last block (`webMade.ts`), or null when there is none left. */
     made(): Uint8Array<ArrayBuffer> | null {
-        return this.message(this.wasm.oj_made());
+        const piece = this.message(this.wasm.oj_made());
+        if (piece || this.gave) return piece;
+        this.gave = true;
+        return this.takeOn();
+    }
+
+    /** The sounds being handed over, one after another, and whether the last block's piece of one went. */
+    private readonly takings: Taking[] = [];
+    private taken = 0;
+    private gave = false;
+
+    /**
+     * Hand over a sound a node holds, such as a layer of a looper (`number`
+     * from 1), a piece after each block ({@link made}): `ok`, or `why` lines
+     * and `refused`. One that is on its way already is not begun again.
+     */
+    takeSound(node: string, number: number): string {
+        const held = this.heldSound(node, number);
+        if (!held) return `why node '${node}' holds no sound ${number}\nrefused`;
+        if (!this.takings.some((t) => t.node === node && t.number === number && sameSound(t.held, held))) {
+            this.takings.push({ node, number, name: `held${++this.taken}`, held, done: 0 });
+        }
+        return 'ok';
+    }
+
+    private heldSound(node: string, number: number): HeldSound | null {
+        const [, k, state, rate] = /^holds (\d+) (\d+) (\d+)$/m.exec(this.say(`holds ${node}`)) ?? [];
+        const kind = this.kinds[Number(k)];
+        let at = 0;
+        try {
+            at = kind?.exports.oj_sound?.(Number(state), number - 1) ?? 0;
+        } catch {
+            // A kind that fails here holds nothing to hand over.
+        }
+        if (!kind || !at) return null;
+        const words = kind.views().words;
+        const [samples, frames, channels, from, held, mark] = [0, 1, 2, 3, 4, 5].map((i) => words[(at >>> 2) + i]!) as [number, number, number, number, number, number];
+        const there = samples + frames * channels * 4 <= kind.views().bytes.length;
+        return there && frames > 0 && (channels === 1 || channels === 2) ? { kind, rate: Number(rate), at: samples, frames, channels, from, held, mark } : null;
+    }
+
+    /** The next piece of the sound being handed over. */
+    private takeOn(): Uint8Array<ArrayBuffer> | null {
+        const taking = this.takings[0];
+        if (!taking) return null;
+        const { node, number, name, held, done } = taking;
+        const now = this.heldSound(node, number);
+        // Recorded over or taken away meanwhile: what came is let go.
+        const same = now !== null && sameSound(now, held);
+        const frames = same ? Math.min(PIECE, held.frames - done) : 0;
+        taking.done += frames;
+        const last = taking.done >= held.frames;
+        if (last || !same) this.takings.shift();
+        const head = encodeUtf8(`${node} ${name} ${held.channels} ${held.rate} ${!same ? 'gone' : last ? 'end' : 'more'} ${number}\n`);
+        const piece = new Uint8Array(head.length + frames * held.channels * 4);
+        piece.set(head);
+        const width = held.channels * 4;
+        const from = held.at + done * width;
+        piece.set(held.kind.views().bytes.subarray(from, from + frames * width), head.length);
+        // Where it holds nothing, what lies there is older sound.
+        for (let i = 0; i < frames; i++) {
+            const into = (done + i + held.frames - (held.from % held.frames)) % held.frames;
+            if (into >= held.held) piece.fill(0, head.length + i * width, head.length + (i + 1) * width);
+        }
+        return piece;
     }
 
     /** A photo file the patch reads that is not decoded yet, once. */
@@ -540,6 +640,7 @@ export interface RunsBlocks {
     pixels(): Uint8Array;
     asks(): Uint8Array<ArrayBuffer> | null;
     made(): Uint8Array<ArrayBuffer> | null;
+    takeSound(node: string, number: number): string;
     take(given: Uint8Array): void;
     block(frames: number, input?: readonly Float32Array[]): Heard;
 }
@@ -601,6 +702,11 @@ export class GuardedEngine implements Required<Engine> {
             this.stop(error);
             return NO_PIXELS;
         }
+    }
+
+    /** Hand over a sound a node holds, a piece after each block. */
+    takeSound(node: string, number: number): string {
+        return this.guard(() => this.engine.takeSound(node, number));
     }
 
     /** The ticks due for the engine that makes the pictures, or null. */

@@ -18,17 +18,18 @@ import { outputStageRefs, TRACK_GAIN_MAX_DB, TRACK_GAIN_MIN_DB } from '../../son
 import type { Arrangement, ArrangementClip, ArrangementNote, ArrangementTrack, AutomationLane } from '../../song/types';
 import { noteLabel } from '../../components/controls/noteNames';
 import { songId } from '../../core/coreSongNotes';
+import { DRUM_KITS } from '../../core/recorded';
 import type { ChosenInSong } from '../../song/chosen';
 import { NAME_LINE, withoutRemark } from './patchText';
 import { BARS_LINE, CHOSEN_LINE, heldOf, planChosen, type ChosenOp, type Held } from './chosen';
 
-/** The keys of the drums, as `audio.drums` plays them (`core/kinds/audio.drums`). */
+/** The keys of the drums, as General MIDI and `instrument.drums` have them. */
 const DRUMS: Record<string, number> = {
-    kick: 36, rim: 37, snare: 38, clap: 39, lowtom: 41, hat: 42, midtom: 45, openhat: 46, hightom: 48, crash: 49, ride: 51, shaker: 54, bell: 56,
+    kick: 36, rim: 37, snare: 38, clap: 39, lowtom: 41, hat: 42, midtom: 45, openhat: 46, hightom: 48, crash: 49, ride: 51, shaker: 70, bell: 53, tambourine: 54, cowbell: 56,
 };
 const DRUM_NAMES = new Map(Object.entries(DRUMS).map(([name, key]) => [key, name]));
 /** The kinds whose keys are drums, not pitches. */
-const DRUM_KINDS = new Set(['audio.drums']);
+const DRUM_KINDS = new Set(['audio.drums', ...DRUM_KITS]);
 
 /** How hard a note is played when nothing says so. */
 const PLAIN = 96;
@@ -276,6 +277,8 @@ function chosenOf(words: readonly string[]): ChosenOp | string | null {
 export interface Players {
     /** Why a node cannot be played by a new track, else null. */
     whyNot: (node: string) => string | null;
+    /** The nodes a new track can play. */
+    instruments: () => string[];
     /** Whether a name is taken by a node. */
     taken: (id: string) => boolean;
     /** Why the song cannot move an input to `values` over time, else null. */
@@ -348,15 +351,9 @@ export function planMusic(song: Arrangement, ops: readonly MusicOp[], players: P
                 }
                 const why = players.whyNot(op.to) ?? now.tracks.filter((track) => track.ref === op.to).map((track) => `the track ${songId(nameOf(track))} plays ${op.to} already: write its notes there, or add another instrument for this one`)[0];
                 if (why) return { refused: why };
-                const asked = plain(op.id);
-                let id = asked;
-                for (let n = 2; players.taken(id) || now.tracks.some((track) => songId(nameOf(track)) === id); n++) id = `${asked}-${n}`;
+                const id = addTrack(op.id, op.to);
                 plan.tracks.set(op.id, id);
-                if (id !== asked) {
-                    plan.said.push(`The track ${op.id} is named ${id}, since there is a ${op.id} already.`);
-                }
-                const name = op.id.replace(/[-_]+/g, ' ');
-                put({ kind: 'addTrack', index: now.tracks.length, track: { id, name: name[0]!.toUpperCase() + name.slice(1), ref: op.to, clips: [] } });
+                if (id !== plain(op.id)) plan.said.push(`The track ${op.id} is named ${id}, since there is a ${op.id} already.`);
                 break;
             }
             case 'clear': {
@@ -453,6 +450,26 @@ export function planMusic(song: Arrangement, ops: readonly MusicOp[], players: P
     for (const [id, end] of written) plan.said.push(`${id} is written up to the end of bar ${Math.ceil(end / tb.ticksPerBar)}.`);
     return plan;
 
+    /** A new last track that plays `ref`, called what `word` says. Its id is free. */
+    function addTrack(word: string, ref: string): string {
+        const asked = plain(word);
+        let id = asked;
+        for (let n = 2; players.taken(id) || now.tracks.some((track) => songId(nameOf(track)) === id); n++) id = `${asked}-${n}`;
+        const name = word.replace(/[-_]+/g, ' ');
+        put({ kind: 'addTrack', index: now.tracks.length, track: { id, name: name[0]!.toUpperCase() + name.slice(1), ref, clips: [] } });
+        return id;
+    }
+
+    /** The first track of a song that has none, for what moves `node`: of an instrument heard through it, else of any. */
+    function firstTrack(node: string): ArrangementTrack | undefined {
+        const free = players.instruments();
+        const ref = free.find((one) => players.reaches({ ref: one, clips: [] }, node)) ?? free[0];
+        if (!ref) return undefined;
+        const id = addTrack(ref, ref);
+        plan.said.push(`What moves ${node} is kept on a new track ${id}, which plays ${ref}.`);
+        return now.tracks.at(-1);
+    }
+
     /** Let the song move an input, or a track's own loudness or side, in place of what moved it before. */
     function automate({ node, port, points, steps }: Extract<MusicOp, { op: 'automate' }>, tb: Timebase): string | null {
         const own = port === 'gain' || port === 'pan' ? find(node) : undefined;
@@ -463,9 +480,9 @@ export function planMusic(song: Arrangement, ops: readonly MusicOp[], players: P
         const why = own || !points.length ? null : players.whyNoLane(node, port, values);
         if (why) return why;
         const old = now.tracks.flatMap((track) => (track.automation ?? []).flatMap((lane, index) => (lane.ref === ref ? [{ track, lane, index }] : [])));
-        const holder = own ?? old[0]?.track ?? now.tracks.find((track) => players.reaches(track, node)) ?? now.tracks[0];
-        if (!holder) return `the song has no track yet, and one has to hold what moves ${ref}: add the track of what plays with it`;
         if (!points.length && !old.length) return `nothing on the timeline moves ${ref}`;
+        const holder = own ?? old[0]?.track ?? now.tracks.find((track) => players.reaches(track, node)) ?? now.tracks[0] ?? firstTrack(node);
+        if (!holder) return `the song has no track yet, and one has to hold what moves ${ref}: add an instrument and its track`;
         put(...old.map(({ lane }): Verb => ({ kind: 'removeAutomationLane', laneId: lane.id! })));
         plan.gone.push(...old.map(({ lane }) => lane.id!));
         if (!points.length) return null;

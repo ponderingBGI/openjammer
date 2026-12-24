@@ -72,6 +72,19 @@ grey. No hand can turn it: pulled at, it gives a little and springs back (`PortD
 `driven`). Several wires from one node go into a card as one cable, at one socket, and light the
 sockets of the dials they turn. Pulled from a dial's socket, only that wire comes.
 
+**One fader turns many dials between two moods** (`ctl.morph`, `MorphFader.tsx`, `src/core/morph.ts`).
+Added, it stands on the right and listens: a dial turned anywhere on the canvas joins it, and is on the
+left what it was and on the right what it was turned to. The card draws a line for each dial from one
+to the other. Sliding the fader ends the listening, so that on stage a turned dial is only a turned
+dial; the plus at an end goes there and listens again. A dial that joined is still the hand's: it goes
+where it is put, and the end the fader is nearer to gives way. Its cable is pulled out like any other.
+
+**A dial can move by itself and still be turned** (`ctl.sway`, `src/core/joins.ts`, `Swing.tsx`). A slow
+wave (LFO, Cycle), an envelope or any sound pulled onto a dial moves it around where the hand has it, and a
+hand or a line of the song goes on turning it. A band around the dial shows how far it swings, with a mark
+where it is now: pulled up it swings further, down less, and through nothing the other way. The picture of a
+sound moves along, and its bead stays with the hand. What does it stands on the cable and has no card.
+
 **A dial that the song turns, turns too**, and a hand on it writes into the song. What a hand does to
 any other dial while the song plays hangs under its card as a small curve, and a press puts it in the
 song ([timeline.md](timeline.md#automation-on-the-core)). One hook says where a dial stands and who
@@ -120,7 +133,8 @@ over the paper, until a word is typed.
   with none chosen on the one under the pointer), or pinch into the card. Out again with
   `Escape`, the path in the top bar, or a pinch the other way.
 - **Nothing in there?** `E` brings the card itself up to fill the canvas, and `Q` goes back. So a
-  MIDI device can be read and turned at full size (`cardRoom.ts`).
+  MIDI device can be read and turned at full size (`cardRoom.ts`), and a built-in
+  instrument, whose inside nobody can change, shows its dials.
 - **It never makes you wait.** The level you go to is live at once: only the one you leave is a
   still picture (`[data-ghost]`, `inert`). Turning round half way takes the speed along. A pinch
   holds the way in the hand, and let go early it falls back.
@@ -178,6 +192,7 @@ right-click menu. Clips and notes have the same ring, with tools of their own
   card to "rename". It is done at once, and no AI is asked.
 - **A copy of a card is heard** (`Ctrl+D`, or "duplicate"): it stands under the first, hears what that
   hears and goes where that goes. One of an effect goes behind its own (`copyBehind`, `heardToo`).
+- **The chosen cards become one** (`Ctrl+G`, or "group"), and a group its cards again (`Ctrl+Shift+G`).
 - The projects opened lately and the examples are found there by their names too. In the page there is
   nothing to save, so "save" finds the export.
 - Reduced motion: the ring is there at once.
@@ -369,7 +384,8 @@ can never disagree.
 **Tap tempo.** `T` in time, four times, and the song has that tempo; each tap after that makes it truer
 (`src/song/tapTempo.ts`). The number beats with the hand, so one sees that it is heard.
 
-**Lost.** `Alt+0` glides to where every card is seen, from wherever the canvas was left (`showAll`).
+**Lost.** `Alt+0` glides to where every card is seen, from wherever the canvas was left (`showAll`). A
+control reached with `Tab` off the screen or under the dock is panned to, card and all (`showFocused`).
 
 **Panic.** `Ctrl+.` anywhere, or "panic" in the field, stops the song, holds the loops and lets go of
 every key a keyboard says is down (`src/core/stopAllSound.ts`): the cable of a controller that falls

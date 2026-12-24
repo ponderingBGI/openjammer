@@ -28,7 +28,7 @@
 //! | `state-get <n>` | `state <n> <length>`, the bytes and a new line |
 //! | `state-set <n> <length>`, the bytes and a new line | `ok <n>` or `failed <n> <reason>` |
 //! | `close <n>` | `closed <n>` |
-//! | `editor-open <n> <title>` | none: `editor <n> open` or `editor <n> failed <reason>` below |
+//! | `editor-open <n> <title> <place>` | none: `editor <n> open` or `editor <n> failed <reason>` below; the place is `<x> <y> <width> <height>` as `place` said it, or nothing |
 //! | `editor-close <n>` | none: `editor <n> closed` below |
 //!
 //! The host also says, between answers and whenever it happens:
@@ -39,6 +39,7 @@
 //! | `gesture <n> begin\|end <index>` | a person took hold of a control in the editor, or let go |
 //! | `editor <n> open\|closed` | the editor's window is open now, or closed: asked for, or by the person |
 //! | `editor <n> failed <reason>` | the editor did not open |
+//! | `place <n> <place>` | where the editor's window is, once it stands still there |
 //! | `value <n> <index> <value> new\|same` | the plugin set its parameters itself with no change told, as when it loads a preset: what each is now, and whether that is new since they were last told, or since it was given a state |
 //! | `changed <n>` | the plugin said its state changed: a preset, a sample |
 //!
@@ -54,7 +55,7 @@
 //!
 //! When standard input closes, the engine has gone, and so does this.
 
-use oj_hosting::{HostedEvent, HostedPlugin, MainSide, ParamGesture, PluginDescriptor};
+use oj_hosting::{HostedEvent, HostedPlugin, MainSide, ParamGesture, Place, PluginDescriptor};
 use oj_wire::{first, kind, Region};
 use std::collections::HashMap;
 use std::io::{BufRead, Read, Write};
@@ -228,7 +229,18 @@ struct Instance {
     /// The plugin's main-thread half: used without `plugin`, so that nothing
     /// done there holds up the thread that runs its blocks.
     main: Box<dyn MainSide>,
+    /// Where the editor's window was last seen, and since when, until the
+    /// engine is told.
+    place: Option<Place>,
+    moved: Option<Instant>,
+    /// The engine asked for a place, and the window has not come to rest
+    /// since: where it does is that place, though a desktop may count its
+    /// frame in and be a title bar off, which would add up.
+    asked: bool,
 }
+
+/// How long a window stands still before the engine is told where.
+const STILL: Duration = Duration::from_millis(500);
 
 impl Instance {
     fn close(mut self) {
@@ -322,6 +334,11 @@ fn run(
             };
             plugin.queue_event(event);
         }
+        let song = region.song();
+        plugin.set_song(
+            song.map(|s| (s.playing, f64::from(s.bpm), f64::from(s.beats))),
+            frames,
+        );
         for (channel, buffer) in ins.iter_mut().enumerate() {
             region.read_in(channel, &mut buffer[..frames]);
         }
@@ -539,11 +556,16 @@ fn answer(
             },
             None => format!("failed\t{n}\tno such instance\n").into_bytes(),
         },
-        ["editor-open", n, title] => match instances.get(&number(n)) {
-            Some(instance) => match instance.main.editor_open(title) {
-                Ok(()) => format!("editor\t{n}\topen\n").into_bytes(),
-                Err(why) => format!("editor\t{n}\tfailed\t{}\n", field(&why)).into_bytes(),
-            },
+        ["editor-open", n, title, at] => match instances.get_mut(&number(n)) {
+            Some(instance) => {
+                if instance.main.editor_place().is_none() {
+                    (instance.place, instance.asked) = (None, place(at).is_some());
+                }
+                match instance.main.editor_open(title, place(at)) {
+                    Ok(()) => format!("editor\t{n}\topen\n").into_bytes(),
+                    Err(why) => format!("editor\t{n}\tfailed\t{}\n", field(&why)).into_bytes(),
+                }
+            }
             None => format!("editor\t{n}\tfailed\tno such instance\n").into_bytes(),
         },
         ["editor-close", n] => {
@@ -564,6 +586,20 @@ fn answer(
             format!("closed\t{n}\n").into_bytes()
         }
         _ => format!("failed\t0\tunknown request '{}'\n", field(&words.join(" "))).into_bytes(),
+    }
+}
+
+/// A window's place, as `editor-open` has it.
+fn place(said: &str) -> Option<Place> {
+    let numbers: Option<Vec<i32>> = said.split(' ').map(|n| n.parse().ok()).collect();
+    match numbers?[..] {
+        [x, y, width, height] => Some(Place {
+            x,
+            y,
+            width,
+            height,
+        }),
+        _ => None,
     }
 }
 
@@ -675,9 +711,22 @@ fn main_thread_work(instances: &mut HashMap<u32, Instance>, done: &Receiver<Did>
             }
         }
     }
-    for (n, instance) in instances.iter() {
+    for (n, instance) in instances.iter_mut() {
         if instance.main.take_state_changed() {
             said.push_str(&format!("changed\t{n}\n"));
+        }
+        // A window in a person's hand is somewhere else at every look.
+        let at = instance.main.editor_place();
+        if at.is_some() && at != instance.place {
+            (instance.place, instance.moved) = (at, Some(now));
+        }
+        let still = |moved: Instant| at.is_none() || now.duration_since(moved) > STILL;
+        if let (Some(p), true) = (instance.place, instance.moved.is_some_and(still)) {
+            instance.moved = None;
+            if !std::mem::take(&mut instance.asked) {
+                let (x, y, width, height) = (p.x, p.y, p.width, p.height);
+                said.push_str(&format!("place\t{n}\t{x} {y} {width} {height}\n"));
+            }
         }
         if instance.main.editor_was_closed() {
             said.push_str(&format!("editor\t{n}\tclosed\n"));
@@ -792,6 +841,9 @@ fn open(
         ids,
         timers: HashMap::new(),
         main,
+        place: None,
+        moved: None,
+        asked: false,
     })
 }
 

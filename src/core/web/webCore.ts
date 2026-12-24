@@ -23,7 +23,7 @@ import { opfsStorage, type ProjectMeta } from './webStorage';
 import { OLD_SONG_LOCK, bringOldSong, bringOldSongOnce, importOldSong, importReportFor, markImported, oldSongIn, oldSongWaiting, pageLock } from './webImportOld';
 import { useImportReport } from '../../components/Dialogs/importReportStore';
 import { useCoreRuntime } from '../coreRuntime';
-import { BlobDesk, givenBlobs, type BlobAnswer, type BlobContext, type SoundDecoder } from './webBlobs';
+import { BlobDesk, givenBlobs, namedBlobs, type BlobAnswer, type BlobContext, type SoundDecoder } from './webBlobs';
 import { VersionKeeper, readVersions, type Snapshot, type Version } from '../versions';
 import { useHistoryStore } from '../../store/historyStore';
 import { useArrangementStore } from '../../store/arrangementStore';
@@ -33,14 +33,18 @@ import { songEditsSent } from '../coreSongQueue';
 import { setPageSound } from '../audition';
 import { waveOf } from '../coreSongs';
 import { setSongLook } from '../songLook';
-import { setRenderSource } from './webRender';
+import { insidesOf, setRenderSource } from './webRender';
+import { ShippedSounds } from './shippedSounds';
+import { useSoundsComing } from './soundsComing';
 import { engineKinds, soundDecoder } from './webDecode';
 import { MadeSounds } from './webMade';
 import { WebPictures } from './webPictures';
 import { WebInputs } from './webInputs';
+import { soundDelay, watchDelay } from './webDelay';
 import { INPUT, WAVE } from './webDoor';
 import { SongReader } from './webWaves';
 import { unquoteDevice } from '../coreLive';
+import type { WebKind } from './webEngine';
 import type { Kind } from '../protocol';
 import { describeHistoryEntry } from '../../a11y/historyPhrase';
 
@@ -146,7 +150,9 @@ export async function startWebCore(example = FIRST_EXAMPLE, before?: BeforeOpen)
 
     let endEngine: (why: string) => void = () => {};
     const ended = new Promise<string>((resolve) => (endEngine = resolve));
-    const latencyMs = () => ((context.baseLatency ?? 0) + (context.outputLatency ?? 0)) * 1000;
+    // The delay the engine was told last.
+    let told = 0;
+    const latencyMs = () => (told = soundDelay(context));
     const word = makeWord();
     let acted = false;
 
@@ -159,20 +165,32 @@ export async function startWebCore(example = FIRST_EXAMPLE, before?: BeforeOpen)
         spilled: spilledProject,
         unspill: unspillProject,
     });
-    const { writer, desk, saving } = projectSavers(project, setSave, decoder.decode);
+    // The sounds of the instruments that ship: fetched once the patch has one, and no project's own.
+    useSoundsComing.setState({ coming: {}, ofKind: soundsOfKinds(kindsKept) });
+    const shipped = new ShippedSounds(folder(), bundle.sounds, (hash, now) => {
+        const { [hash]: _, ...others } = useSoundsComing.getState().coming;
+        useSoundsComing.setState({ coming: now ? { ...others, [hash]: now } : others });
+    });
+    const { writer, desk, saving } = projectSavers(project, setSave, decoder.decode, shipped);
     await desk.open().catch((error: unknown) => console.warn('[core] the project’s sounds could not be read:', error));
+    // A copy goes: the desk may hold these bytes in memory.
+    const held = async (hash: string) => (await desk.bytes(hash))?.slice() ?? (await shipped.kept(hash));
+    const hand = (hash: string, bytes: Uint8Array) => node.port.postMessage({ type: 'give', hash, bytes }, [bytes.buffer]);
+    /** Being read: the engine may say again that it lacks them, and gets them once. */
+    const giving = new Set<string>();
     const give = async (hashes: Iterable<string>) => {
         for (const hash of hashes) {
-            const bytes = await desk.bytes(hash);
-            // A copy goes: the desk may hold these bytes in memory.
-            const copy = bytes?.slice();
-            if (copy) node.port.postMessage({ type: 'give', hash, bytes: copy }, [copy.buffer]);
+            if (giving.has(hash)) continue;
+            giving.add(hash);
+            const bytes = await held(hash).finally(() => giving.delete(hash));
+            if (bytes) hand(hash, bytes);
+            // Not waited for: the app opens and plays the rest, and this one is heard once it is here.
+            else shipped.bring(hash, (came) => hand(hash, came));
         }
     };
     // What the patch records is put together and kept here, off the audio thread.
-    const made = new MadeSounds(async ({ node: by, bytes, seconds, past }) => {
-        const hash = await desk.make(bytes);
-        node.port.postMessage({ type: 'kept', node: by, hash, seconds, past });
+    const made = new MadeSounds(async ({ bytes, ...sound }) => {
+        node.port.postMessage({ type: 'kept', ...sound, hash: await desk.make(bytes) });
     });
     // The patch's pictures are made in a worker of their own, once it has any.
     const pictures = new WebPictures(engineBytes, kindsKept, (hash) => desk.bytes(hash));
@@ -321,7 +339,7 @@ export async function startWebCore(example = FIRST_EXAMPLE, before?: BeforeOpen)
     });
     const modules = bundle.kinds.flatMap((kind) => (kind.module ? [kind.module] : []));
     node.port.postMessage(
-        { type: 'boot', engine: bundle.engine, addons: bundle.addons, chosen: chosenAddons(), kinds: bundle.kinds, start: project.start, peer: `page-${makeWord().slice(0, 12)}`, readOnly: project.readOnly, word, latencyMs: latencyMs() },
+        { type: 'boot', engine: bundle.engine, addons: bundle.addons, chosen: chosenAddons(), shipped: bundle.sounds, kinds: bundle.kinds, start: project.start, peer: `page-${makeWord().slice(0, 12)}`, readOnly: project.readOnly, word, latencyMs: latencyMs() },
         [bundle.engine, ...modules],
     );
 
@@ -336,6 +354,7 @@ export async function startWebCore(example = FIRST_EXAMPLE, before?: BeforeOpen)
     // A browser starts a page's audio only after a person touched the page.
     const unlisten = startOnTouch(context, tell);
     tell();
+    const unwatch = watchDelay(context, () => told, tell);
 
     const problems = await booted;
     // A render is made of what the page plays, in a worker of its own.
@@ -349,7 +368,7 @@ export async function startWebCore(example = FIRST_EXAMPLE, before?: BeforeOpen)
             if (said.patch === undefined) throw new Error(said.why ?? 'the engine gave no snapshot');
             return { patch: said.patch, song: said.song ?? '', own: said.own ?? '' };
         },
-        bytes: (hash) => desk.bytes(hash),
+        bytes: async (hash) => (await desk.bytes(hash)) ?? shipped.bytes(hash),
     });
     setPageSound({ context, bytes: (hash) => desk.bytes(hash) });
     // Once the project as it opened is a version, a sound no version, the patch nor the library names is let go.
@@ -374,18 +393,26 @@ export async function startWebCore(example = FIRST_EXAMPLE, before?: BeforeOpen)
             window.removeEventListener('storage', addonsElsewhere);
             keeper?.stop();
             unlisten();
+            unwatch();
             endEngine('the engine in this page was closed');
             setRenderSource(null);
             setSongLook(null);
             setPageSound(null);
             decoder.close();
             songs.close();
+            shipped.close();
             pictures.close();
             inputs.end();
             node.disconnect();
             void context.close();
         },
     };
+}
+
+/** The sounds each kind made of a patch plays, those of the kinds inside it too. */
+function soundsOfKinds(kinds: readonly WebKind[]): Record<string, readonly string[]> {
+    const played = kinds.map(({ id, inside = '' }) => [id, [...namedBlobs([inside, ...insidesOf(inside, kinds)].join('\n')).keys()]] as const);
+    return Object.fromEntries(played.filter(([, hashes]) => hashes.length));
 }
 
 /**
@@ -396,11 +423,11 @@ export async function startWebCore(example = FIRST_EXAMPLE, before?: BeforeOpen)
  * project `Not saved` until it is written: each log write that goes tries the
  * sounds again. Nothing writes in a read-only tab. Exported for its tests.
  */
-export function projectSavers(project: ProjectChoice, said: (state: SaveState, why?: string) => void, decode: SoundDecoder | null = null): { writer: ProjectWriter | null; desk: BlobDesk; saving: ProjectSaving } {
+export function projectSavers(project: ProjectChoice, said: (state: SaveState, why?: string) => void, decode: SoundDecoder | null = null, shipped: ShippedSounds | null = null): { writer: ProjectWriter | null; desk: BlobDesk; saving: ProjectSaving } {
     const saving = new ProjectSaving(said);
     const { storage, meta } = project;
     const writes = !!storage && !!meta && !project.readOnly;
-    const desk = new BlobDesk(storage, meta?.id ?? null, writes, (why) => saving.set('blobs', 'unsaved', why), () => saving.set('blobs', 'saved'), decode);
+    const desk = new BlobDesk(storage, meta?.id ?? null, writes, (why) => saving.set('blobs', 'unsaved', why), () => saving.set('blobs', 'saved'), decode, shipped);
     const writer =
         storage && meta && writes
             ? new ProjectWriter(

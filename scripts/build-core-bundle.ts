@@ -3,18 +3,20 @@
  * Stage the new core for the desktop installers (parity item D4).
  *
  * Builds `oj` (with sound cards and MIDI: the `cpal` and `midir` features) and
- * `oj-plughost` and `oj-video` in `core/`, builds every shipped kind ahead of time so that an
+ * `oj-plughost`, `oj-video` and `oj-link` in `core/`, builds every shipped kind ahead of time so that an
  * installed app needs no compiler, and lays it all out in `src-tauri/core-bundle/`:
  *
  *   core-bundle/bin/openjammer-oj-<target triple>[.exe]          Tauri sidecar
  *   core-bundle/bin/openjammer-oj-plughost-<target triple>[.exe] Tauri sidecar
  *   core-bundle/bin/openjammer-oj-video-<target triple>[.exe]    Tauri sidecar
+ *   core-bundle/bin/openjammer-oj-link-<target triple>[.exe]     Tauri sidecar
  *   core-bundle/share/kinds/<kind>/...                            resources: core/kinds
  *   core-bundle/share/addons/<id>/addon.oj                       resources: core/addons
  *   core-bundle/share/prebuilt/{index,<kind>.wasm}                resources: core/prebuilt
+ *   core-bundle/share/sounds/<hash>                               resources: core/sounds
  *   core-bundle/share/licenses/...                                resources: core/licenses
  *
- * `src-tauri/tauri.core.conf.json` adds the three programs as sidecars (Tauri puts
+ * `src-tauri/tauri.core.conf.json` adds the four programs as sidecars (Tauri puts
  * them beside the app's own program and signs them with it on macOS) and the
  * `share/` folder as the resources' `core/`. `src-tauri/src/core_engine/locate.rs`
  * finds them there:
@@ -35,7 +37,7 @@
  * if one of them cannot be found.
  *
  * `--headless` builds the download for a server instead (`scripts/core-bundle-headless.ts`):
- * `oj` alone, without the sound card and MIDI features and without `oj-plughost` and `oj-video`,
+ * `oj` alone, without the sound card and MIDI features and without the programs beside it,
  * staged in `dist-headless/oj-<version>/` (`bin/oj` and the same `share/`) and
  * packed as `dist-headless/oj-<version>-<target>.tar.xz` with its `.sha256`:
  *
@@ -50,6 +52,7 @@ import { basename, join, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { hostingOutDir, readJuceRecord, stageLicenses, type JuceRecord } from './core-bundle-licenses.ts';
 import { HEADLESS_TARGET, headlessArchive, headlessFolder, packHeadless, runsHere } from './core-bundle-headless.ts';
+import { shippedSounds } from './shipped-sounds.ts';
 
 const root = resolve(import.meta.dir, '..');
 const core = join(root, 'core');
@@ -124,16 +127,24 @@ function hostTriple(): string {
   return host;
 }
 
+// Asked before anything is built: a sound that is wrong is said at once.
+let sounds: string[] = [];
+try {
+  sounds = shippedSounds(core);
+} catch (error) {
+  fail((error as Error).message);
+}
+
 const host = hostTriple();
 const triple = target ?? host;
 const exe = triple.includes('windows') ? '.exe' : '';
 
 // Headless: `oj` alone, with its default features (no sound card, no MIDI).
 // Live video on Linux is behind a feature, since it needs PipeWire's headers.
-const features = ['oj/cpal', 'oj/midir', ...(triple.includes('linux') ? ['oj-video/pipewire'] : []), ...(juce ? ['oj-plughost/juce'] : [])];
+const features = ['oj/cpal', 'oj/midir', 'oj-link/link', ...(triple.includes('linux') ? ['oj-video/pipewire'] : []), ...(juce ? ['oj-plughost/juce'] : [])];
 const args = headless
   ? ['build', '-p', 'oj']
-  : ['build', '-p', 'oj', '-p', 'oj-plughost', '-p', 'oj-video', '--features', features.join(',')];
+  : ['build', '-p', 'oj', '-p', 'oj-plughost', '-p', 'oj-video', '-p', 'oj-link', '--features', features.join(',')];
 if (!debug) args.push('--release');
 if (target) args.push('--target', target);
 const messages = cargoBuild(
@@ -170,6 +181,7 @@ if (headless) {
     ['oj', 'openjammer-oj'],
     ['oj-plughost', 'openjammer-oj-plughost'],
     ['oj-video', 'openjammer-oj-video'],
+    ['oj-link', 'openjammer-oj-link'],
   ] as const) {
     copyFileSync(builtProgram(messages, from), join(out, 'bin', `${to}-${triple}${exe}`));
   }
@@ -184,6 +196,11 @@ cpSync(join(core, 'kinds'), join(share, 'kinds'), {
 });
 
 cpSync(join(core, 'addons'), join(share, 'addons'), { recursive: true });
+
+// The sounds its instruments name, with the list of where each came from.
+mkdirSync(join(share, 'sounds'));
+const listed = existsSync(join(core, 'sounds', 'SOURCES.md')) ? ['SOURCES.md'] : [];
+for (const name of [...sounds, ...listed]) copyFileSync(join(core, 'sounds', name), join(share, 'sounds', name));
 
 // The kinds built ahead of time, by an `oj` that runs here: the one just built
 // (a static musl `oj` runs on any Linux of its processor), or one built for
@@ -231,7 +248,7 @@ if (headless) {
   console.log(`[core-bundle] packed ${packed.archive} and ${basename(packed.sha256)}`);
 } else {
   console.log(
-    `[core-bundle] staged ${profile} openjammer-oj, openjammer-oj-plughost and openjammer-oj-video for ${triple}` +
+    `[core-bundle] staged ${profile} openjammer-oj, openjammer-oj-plughost, openjammer-oj-video and openjammer-oj-link for ${triple}` +
       `${juce ? ' (plugin host with JUCE)' : ''}, the shipped kinds, their prebuilt modules and the licences in ${out}`,
   );
 }

@@ -1,0 +1,5 @@
+# Tubular bells, in a room.
+node player audio.multisample sound=blob:75daf0d7876478840a6715f0912b6d9ba633886dcc760b3469b7314ce86bda58:bells
+node space  audio.reverb size=0.8 damping=0.55
+
+wire player.audio -> space.audio

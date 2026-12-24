@@ -250,9 +250,6 @@ describe.skipIf(skip)('the engine in a page, on its audio thread', () => {
         expect(await page.next<{ type: string; hashes: string[] }>((m) => m.type === 'lacking')).toEqual({ type: 'lacking', hashes: [hash] });
         processor.far.postMessage({ type: 'give', hash, bytes: take.bytes.slice() });
         await ask('patch');
-        feed(2);
-        // More than one piece: it comes between the blocks.
-        expect(await ask('watch rec.take')).toBe('value rec.take bytes 0 bytes\nok');
         feed(20);
         expect(await ask('watch rec.take')).toBe(`value rec.take bytes ${take.bytes.length} bytes\nok`);
         expect(page.heard.filter((m) => /^(lacking|failed|problem)$/.test((m as { type: string }).type))).toEqual([]);

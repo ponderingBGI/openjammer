@@ -23,3 +23,7 @@ export function whenKept(carried: string, use: (constant: string) => void, lost?
     if (!isComing(carried)) return use(carried);
     void coming.get(carried)?.then((kept) => (kept ? use(kept.constant) : lost?.()));
 }
+
+/** The same for who waits: rejects when it could not be kept. */
+export const onceKept = (carried: string): Promise<string> =>
+    new Promise((resolve, reject) => { whenKept(carried, resolve, () => reject(new Error('the sound could not be kept'))); });

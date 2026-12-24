@@ -146,13 +146,12 @@ test('a MIDI file goes into the song: onto the instrument it is let go on, else 
     await page.evaluate(async () => { await window.__ojCore!.session.edit(['node hands keys.in', 'node tune audio.poly', 'wire hands.notes -> tune.notes']); });
     const card = '[data-canvas-node-root="tune"]';
     await expect(page.locator(card)).toBeVisible();
-    const before = await nodes(page);
 
     // The synth plays it: a track for it, and no other instrument.
     await drop(page, 'riff.mid', { x: 420, y: 200 }, midi(bass), card);
     await expect(clips).toHaveCount(1);
     await expect(page.locator('.addon-ask')).toHaveCount(0);
-    expect(await page.evaluate(() => [...window.__ojCore!.session.patch.nodes.values()].filter(({ kind }) => kind === 'audio.voice').length)).toBe(0);
+    expect(await page.evaluate(() => [...window.__ojCore!.session.patch.nodes.values()].filter(({ kind }) => kind.startsWith('instrument.')).length)).toBe(0);
 
     // Two parts bring an instrument each; without the timeline they bring it.
     await tell(page, 'addon remove timeline');
@@ -160,7 +159,7 @@ test('a MIDI file goes into the song: onto the instrument it is let go on, else 
     await drop(page, 'song.mid', { x: 420, y: 60 }, midi(bass, drums));
     await expect(clips).toHaveCount(3);
     await expect(page.locator('.addon-ask')).toHaveCount(0);
-    await expect.poll(() => nodes(page)).toBeGreaterThan(before + 1);
+    await expect.poll(() => page.evaluate(() => [...window.__ojCore!.session.patch.nodes.values()].map(({ kind }) => kind).filter((kind) => kind.startsWith('instrument.')).sort())).toEqual(['instrument.bass', 'instrument.drums']);
 
     // One step back takes the whole file out again.
     await page.keyboard.press('Control+z');
@@ -213,7 +212,8 @@ test('short sounds dropped together are pads to hit, and the keyboard goes on pl
     const pads = page.locator('[data-pad]');
     await expect(pads).toHaveCount(5);
     expect(await pads.evaluateAll((all) => all.map((pad) => pad.getAttribute('aria-label')))).toEqual(['kick', 'snare', 'clap', 'hat', 'bell']);
-    expect(await page.evaluate(() => [...window.__ojCore!.session.patch.wires.keys()].filter((to) => to.startsWith('sampler')))).toEqual([]);
+    const played = () => page.evaluate(() => [...window.__ojCore!.session.patch.wires].filter(([, from]) => from === 'hands.notes').map(([to]) => to));
+    expect(await played()).toEqual(['tune.notes']);
 
     // Hit, it sounds, is lit and rings on after the hand is gone.
     const card = page.locator('[data-canvas-node-root="sampler"]');
@@ -232,6 +232,9 @@ test('short sounds dropped together are pads to hit, and the keyboard goes on pl
     await drop(page, 'gong.wav', { x: box.x + box.width / 2, y: box.y + box.height / 2 }, hit(1, 220, 0), '.pads');
     await expect(pads.nth(4)).toHaveAttribute('aria-label', 'gong');
     await expect(pads).toHaveCount(5);
+    // The card is chosen since it was dropped, and the keyboard stays all the same.
+    await expect(card.locator('.oj-node')).toHaveClass(/selected/);
+    expect(await played()).toEqual(['tune.notes']);
 
     // One more is a pad of its own.
     await card.locator('.core-sampler__add + input, .core-sampler__zones input[data-core-blob-input$="zone6"]').first().setInputFiles({ name: 'cowbell.wav', mimeType: 'audio/wav', buffer: Buffer.from(hit(0.2, 560, 0.1), 'base64') });

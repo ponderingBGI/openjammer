@@ -26,6 +26,7 @@ use std::path::Path;
 
 use crate::descriptor::{PluginDescriptor, PluginFormat};
 use crate::error::HostError;
+use crate::song::SongAt;
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -48,6 +49,17 @@ pub fn take_latency_rescan_request() -> bool {
 /// period in milliseconds).
 pub type MainThreadWaits = (Vec<(i32, u32)>, Vec<(u32, u32)>);
 
+/// Where an editor's window is on the screen, and the size of the editor in
+/// it, in points.
+#[repr(C)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Place {
+    pub x: i32,
+    pub y: i32,
+    pub width: i32,
+    pub height: i32,
+}
+
 /// The half of a plugin that belongs to the main thread: its editor, its
 /// timers, its state ([`HostedBackend::main_side`]). It is used while another
 /// thread runs blocks through the backend, so nothing done here, however
@@ -55,14 +67,21 @@ pub type MainThreadWaits = (Vec<(i32, u32)>, Vec<(u32, u32)>);
 /// main thread, which is why it is not `Send`.
 pub trait MainSide {
     /// Open the plugin's own editor in a floating window of its own, titled
-    /// `title`, and show it; an editor that is open already is shown again,
+    /// `title`, and show it where it was (`at`), or where the desktop puts it
+    /// when that is not known; an editor that is open already is shown again,
     /// to bring it forward.
-    fn editor_open(&self, _title: &str) -> Result<(), String> {
+    fn editor_open(&self, _title: &str, _at: Option<Place>) -> Result<(), String> {
         Err("this plugin has no editor that this host can show".to_string())
     }
 
     /// Close the editor, if it is open.
     fn editor_close(&self) {}
+
+    /// Where the editor's window is, while it is to be seen and is the
+    /// host's: where a plugin puts a window of its own nobody says.
+    fn editor_place(&self) -> Option<Place> {
+        None
+    }
 
     /// Whether the person closed the editor's window since this was last
     /// asked. What is left of it is closed.
@@ -187,6 +206,10 @@ pub trait HostedBackend: Send {
     /// Queue a timestamped hosted event for the next block. The caller must
     /// provide nondecreasing `at_frame` values smaller than that block.
     fn queue_event(&mut self, _event: HostedEvent) {}
+
+    /// RT-thread: where the song is in the next block, `None` when nothing
+    /// keeps time. MUST NOT allocate.
+    fn set_song(&mut self, _song: Option<SongAt>) {}
 
     /// Plugin-reported processing latency in samples (post-`activate`), for PDC.
     fn latency_samples(&self) -> u32;

@@ -23,14 +23,18 @@ mod direct;
 pub mod flac;
 pub mod freeze;
 pub use oj_group as group;
+pub mod clock;
 pub mod hash;
 pub mod history;
 mod hold;
 pub mod input;
 pub mod install;
+mod keeper;
 mod kept_takes;
 pub mod kinds;
 pub mod layout;
+mod left_off;
+pub mod link;
 mod looked;
 pub mod make;
 pub mod midi;
@@ -60,6 +64,7 @@ pub mod trust;
 pub mod video;
 mod wasm;
 pub mod wav;
+mod windows;
 pub mod worker;
 pub mod ws;
 
@@ -715,7 +720,7 @@ pub fn render_as(
         .stock(&mut store)
         .iter()
         .map(|(hash, lack)| {
-            let named = blobs::named(&loaded.patch);
+            let named = blobs::named_within(&loaded.patch, &loaded.library.specs());
             blobs::say_lack(&loaded.path, &store, hash, named.get(hash), lack)
         })
         .collect();

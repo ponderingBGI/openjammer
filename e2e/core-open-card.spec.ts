@@ -28,12 +28,11 @@ for (const [width, height] of [[1440, 900], [1280, 720]] as const) {
         const pill = (await page.locator('.oj-transport').first().boundingBox())!;
         expect(box.y).toBeGreaterThanOrEqual(0);
         expect(box.y + box.height).toBeLessThanOrEqual(pill.y);
-        for (const port of ['notes', 'attack', 'release', 'level', 'bend', 'range', 'sustain']) {
+        for (const port of ['notes', 'pedal', 'bend', 'touch', 'tone', 'attack', 'release', 'room', 'level']) {
             await expect(socket(page, 'synth', port)).toHaveCount(1);
             await expect(socket(page, 'synth', port)).toBeVisible();
         }
-        await expect(card(page, 'synth').getByRole('slider')).toHaveCount(5);
-        await expect(card(page, 'synth').getByRole('checkbox', { name: 'Sustain' })).toHaveCount(1);
+        await expect(card(page, 'synth').getByRole('slider', { name: /^(touch|tone|attack|release|room|level)$/i })).toHaveCount(6);
     });
 }
 
@@ -140,4 +139,19 @@ test('a card laid on the edge of another slides off it, and one that lies there 
     await expect(card(page, 'room')).toBeVisible();
     await expect.poll(() => between('synth', 'room')).toBeCloseTo(40, 0);
     await expect.poll(() => between('room', 'out')).toBeGreaterThan(0);
+});
+
+test('E on a built-in instrument brings its card close, for nobody can change what is inside', async ({ page }) => {
+    await page.setViewportSize({ width: 1920, height: 1400 });
+    await page.goto('/?core=web');
+    await expect(card(page, 'synth')).toBeVisible({ timeout: 30_000 });
+    await openCard(page, 'synth');
+    const before = (await card(page, 'synth').boundingBox())!;
+    await page.keyboard.press('e');
+    await expect.poll(async () => (await card(page, 'synth').boundingBox())!.height).toBeGreaterThan(before.height * 1.2);
+    // Still the same level: the ones it is joined to are there.
+    await expect(card(page, 'keys')).toHaveCount(1);
+    await expect(card(page, 'synth').getByRole('slider', { name: 'tone' })).toBeVisible();
+    await page.keyboard.press('q');
+    await expect.poll(async () => Math.round((await card(page, 'synth').boundingBox())!.width)).toBe(Math.round(before.width));
 });

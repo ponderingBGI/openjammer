@@ -14,7 +14,7 @@
 import type { CoreGraphBinding } from './coreGraph';
 import type { CoreSession } from './CoreSession';
 import { BLOB_MAX, blobName, parseBlobRef, sha256Hex, type MissingBlob } from './coreLive';
-import { refreshMissing, useCoreLive } from './coreLiveStore';
+import { refreshMissing, setSending } from './coreLiveStore';
 import { BLOB_DRAG_TYPE, isBlobConstant } from './nodeKeys';
 import { wavRoot } from './coreSampler';
 import { asStill } from './coreStills';
@@ -155,7 +155,7 @@ export function soundLetGo(data: DataTransfer): SoundLetGo | null {
 export const SOUND_ACCEPT = 'audio/*,.wav,.mp3,.flac,.ogg,.oga,.opus,.m4a,.aac,.aif,.aiff,.caf';
 
 /** Kinds whose bytes inputs are WAV files: a file that is not one is converted first. */
-export const WAV_KINDS: ReadonlySet<string> = new Set(['audio.sample', 'audio.sampler', 'audio.convolution']);
+export const WAV_KINDS: ReadonlySet<string> = new Set(['audio.sample', 'audio.sampler', 'audio.slicer', 'audio.convolution']);
 
 /** The bytes of a blob the engine holds (`fetch`), or null when it does not have them. `kept`: one the patch does not name too, for the library. */
 export async function fetchBlob(session: CoreSession, hash: string, kept = false): Promise<Uint8Array | null> {
@@ -296,26 +296,31 @@ export async function loadBlob(binding: CoreGraphBinding, nodeId: string, port: 
     if (wav) infos.set(hash, Promise.resolve({ shape: shapeOf(wav), root: wavRoot(bytes) }));
     report({ stage: 'sending', name: file.name });
     const session = binding.session;
-    // The same bytes as the input names: they are supplied, and keep their name.
-    const named = parseBlobRef(session.patch.nodes.get(nodeId)?.sets.get(port) ?? '');
-    if (named?.hash !== hash) {
-        if (!still()) return;
-        const set = await binding.setInput(nodeId, port, `blob:${hash}:${name}`, port === 'sample' ? 'Load sample' : `Load ${port}`, ...(more ? [more] : []));
-        if (!set) return refuse(`the engine did not take ${name} for ${nodeId}`);
-    }
-    const missing = await session.missingBlobs();
-    // Unanswered, the check cannot say the engine holds the bytes: the input
-    // may name a blob it lacks, so the load is not done.
-    if (!missing) return refuse(`the connection to the engine went away before it said whether it holds ${name}: load ${file.name} again`);
-    if (missing.some((blob) => blob.hash === hash)) {
-        const sending = (sent: number) => useCoreLive.setState({ sending: { ...useCoreLive.getState().sending, [hash]: { sent, size: bytes.length } } });
-        sending(0);
-        const answer = await session.sendBlob(hash, bytes, sending);
-        const after = { ...useCoreLive.getState().sending };
-        delete after[hash];
-        useCoreLive.setState({ sending: after });
-        if (!answer.ok) return refuse(answer.reasons.join('; ') || 'the engine did not take the bytes');
-    }
+    const told = (sent: number) => setSending(hash, { sent, size: bytes.length });
+    // From before the input names them: the engine lacks them until they are there, and nobody is to be warned of that.
+    told(0);
+    const failed = await bring().finally(() => setSending(hash, null));
+    if (failed === false) return;
     await refreshMissing(session);
-    report({ stage: 'done', name, hash });
+    return failed ? refuse(failed) : report({ stage: 'done', name, hash });
+
+    /** Why the engine has not got the bytes under this input, or `false` when they are not wanted any more. */
+    async function bring(): Promise<string | false | null> {
+        // The same bytes as the input names: they are supplied, and keep their name.
+        const named = parseBlobRef(session.patch.nodes.get(nodeId)?.sets.get(port) ?? '');
+        if (named?.hash !== hash) {
+            if (!still()) return false;
+            const set = await binding.setInput(nodeId, port, `blob:${hash}:${name}`, port === 'sample' ? 'Load sample' : `Load ${port}`, ...(more ? [more] : []));
+            if (!set) return `the engine did not take ${name} for ${nodeId}`;
+        }
+        const missing = await session.missingBlobs();
+        // Unanswered, the check cannot say the engine holds the bytes: the input
+        // may name a blob it lacks, so the load is not done.
+        if (!missing) return `the connection to the engine went away before it said whether it holds ${name}: load ${file.name} again`;
+        if (missing.some((blob) => blob.hash === hash)) {
+            const answer = await session.sendBlob(hash, bytes, told);
+            if (!answer.ok) return answer.reasons.join('; ') || 'the engine did not take the bytes';
+        }
+        return null;
+    }
 }

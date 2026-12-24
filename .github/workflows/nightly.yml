@@ -126,3 +126,18 @@ jobs:
           cargo clippy --manifest-path core/Cargo.toml -p oj-hosting -p oj-plughost --features oj-plughost/juce --all-targets -- -D warnings
           OJ_TEST_VST3="$plugin" OJ_TEST_JUCE_HOST="$RUNNER_TEMP/oj-plughost-juce" \
             cargo test --manifest-path core/Cargo.toml -p oj --test plugins a_real_vst3_instrument_is_a_node_like_any_other -- --nocapture
+      - name: Restore the free plugins
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .cache/free-plugins
+          key: free-plugins-linux-${{ hashFiles('core/oj/tests/fixtures/free-plugins.toml') }}
+      - name: Free plugins people use, each with nothing set, are heard
+        # CLAP and VST3 as a person gets them. Every one has its turn; all that
+        # are silent or crash are listed at the end.
+        env:
+          OJ_PLUGIN_CACHE: ${{ github.workspace }}/.cache/free-plugins
+          OJ_PLUGIN_MANIFEST: core/oj/tests/fixtures/free-plugins.toml
+        run: |
+          scripts/ci/fetch-plugins.sh
+          OJ_FREE_PLUGINS="$OJ_PLUGIN_CACHE/plugins" OJ_TEST_JUCE_HOST="$RUNNER_TEMP/oj-plughost-juce" \
+            cargo test --manifest-path core/Cargo.toml -p oj --test plugins a_free_plugin_with_nothing_set_is_heard -- --nocapture

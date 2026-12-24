@@ -16,7 +16,7 @@
 
 use super::{Stage, Target};
 use oj_core::abi::picture_size;
-use oj_core::{Blob, Kinds, Program, Slot, Step, AUDIO};
+use oj_core::{Blob, Input, Kinds, Program, Slot, Step, AUDIO};
 use std::collections::BTreeMap;
 
 /// Which clocks of the patch an engine runs.
@@ -126,8 +126,8 @@ impl Split {
         let mut slots = Slots::default();
         for (step, there) in &steps {
             let read = if *there { READ_THERE } else { READ_HERE };
-            for input in &step.ins {
-                slots.note(input.slot, read);
+            for slot in step.ins.iter().flat_map(Input::slots) {
+                slots.note(slot, read);
             }
             for &slot in step.outs.iter().filter(|_| *there) {
                 slots.note(slot, MADE_THERE);
@@ -135,9 +135,9 @@ impl Split {
         }
         // Once said it counts as made there, so each is said once.
         for (step, _) in steps.iter().filter(|(_, there)| *there) {
-            for input in &step.ins {
-                if cells(input.slot) > 0 && slots.note(input.slot, MADE_THERE) & MADE_THERE == 0 {
-                    split.feeds.push(input.slot);
+            for slot in step.ins.iter().flat_map(Input::slots) {
+                if cells(slot) > 0 && slots.note(slot, MADE_THERE) & MADE_THERE == 0 {
+                    split.feeds.push(slot);
                 }
             }
             for (out, &slot) in step.outs.iter().enumerate() {
@@ -273,9 +273,10 @@ impl Stage {
             let clocks: Vec<u32> = self.owed.iter().map(|(clock, _)| *clock).collect();
             for clock in clocks {
                 for at in 0..going.engine.schedule(clock).len() {
-                    let (aims, timeline) = (&mut self.aims, &self.timeline);
-                    let run =
-                        |step: &Step, io: &mut oj_core::Io<'_>| aims.set(step.node, timeline, io);
+                    let (aims, timeline, notes) = (&mut self.aims, &self.timeline, &mut self.notes);
+                    let run = |step: &Step, io: &mut oj_core::Io<'_>| {
+                        aims.set(step.node, timeline, notes, io)
+                    };
                     going.engine.step(clock, at, 0, run);
                 }
             }

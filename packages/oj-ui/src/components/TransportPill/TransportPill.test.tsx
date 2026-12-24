@@ -148,6 +148,65 @@ describe('TransportPill', () => {
             expect(el).toHaveAccessibleDescription('Add a Song to set the tempo');
         });
 
+        it('opens on a press, and asks for nothing when it is left as it was', () => {
+            const onCommit = vi.fn();
+            render(<TransportPill playing={false} tempo={{ value: 125.49, onCommit }} />);
+            drag(0);
+            const field = screen.getByRole('spinbutton', { name: 'Tempo in BPM' });
+            expect(field).toHaveValue('125');
+            fireEvent.blur(field);
+            expect(onCommit).not.toHaveBeenCalled();
+            drag(0);
+            fireEvent.change(screen.getByRole('spinbutton'), { target: { value: '97.55' } });
+            fireEvent.keyDown(screen.getByRole('spinbutton'), { key: 'Enter' });
+            expect(onCommit).toHaveBeenCalledExactlyOnceWith(97.55);
+        });
+
+        it('names what it can play in time with while it is open, and wears the one that is on', () => {
+            vi.useFakeTimers();
+            const onCommit = vi.fn();
+            const onToggle = vi.fn();
+            const pill = (on: boolean) => (
+                <TransportPill playing={false} tempo={{ value: 125.5, onCommit, inTime: [{ name: 'Ableton Link', words: { hint: 'Together' }, on, others: 1, onToggle }] }} />
+            );
+            const { rerender } = render(pill(false));
+            expect(screen.getByRole('button', { name: /^Tempo/ }).textContent).toBe('126');
+            const name = screen.getByText('Ableton Link');
+            expect(name.closest('[inert]')).not.toBeNull();
+            drag(0);
+            expect(name.closest('[inert]')).toBeNull();
+            fireEvent.click(name);
+            expect(onToggle).toHaveBeenCalledTimes(1);
+            rerender(pill(true));
+            expect(name.closest('button')).toHaveAttribute('aria-pressed', 'true');
+            act(() => { vi.advanceTimersByTime(1000); });
+            vi.useRealTimers();
+            // It closed by itself, onto the number they share, to the hundredth.
+            const tempo = screen.getByRole('button', { name: 'Tempo 125.5 BPM' });
+            expect(tempo).toHaveClass('is-in-time');
+            expect(tempo).toHaveAccessibleDescription(/With Ableton Link, 1 other/);
+            expect(onCommit).not.toHaveBeenCalled();
+        });
+
+        it('shows the number of a machine that leads, and takes none', () => {
+            const onCommit = vi.fn();
+            const onToggle = vi.fn();
+            const machine = { name: 'Rhythm', words: { hint: 'Leads' }, on: true, way: 'from' as const, onToggle };
+            const { rerender } = render(<TransportPill playing={false} tempo={{ value: 126, onCommit, led: true, inTime: [machine] }} />);
+            const tempo = screen.getByRole('button', { name: 'Tempo 126 BPM' });
+            expect(tempo).toHaveAccessibleDescription(/With Rhythm/);
+            fireEvent.keyDown(tempo, { key: 'ArrowUp' });
+            drag(60);
+            const field = screen.getByRole('spinbutton');
+            expect(field).toHaveAttribute('readonly');
+            fireEvent.keyDown(field, { key: 'ArrowUp' });
+            fireEvent.keyDown(field, { key: 'Enter' });
+            expect(onCommit).not.toHaveBeenCalled();
+            // Chosen and not there: the song has its own tempo.
+            rerender(<TransportPill playing={false} tempo={{ value: 126, onCommit, inTime: [{ ...machine, waits: true }] }} />);
+            expect(screen.getByRole('button', { name: 'Tempo 126 BPM' })).not.toHaveClass('is-in-time');
+        });
+
         it('steps with the arrow keys and clamps there too', () => {
             const onCommit = vi.fn();
             render(<Host onCommit={onCommit} />);
