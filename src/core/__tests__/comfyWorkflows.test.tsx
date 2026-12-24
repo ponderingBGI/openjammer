@@ -24,7 +24,7 @@ import { heldFile, mediaType } from '../madeFiles';
 import { CORE_PLUGIN_PREFIX, emptyOverlay, genericDefinition, projectGraph, type CoreModel } from '../projection';
 import { docFromLines, type Kind } from '../protocol';
 import workflows from './fixtures/comfyKinds.json';
-import shipped from './fixtures/kinds.json';
+import shipped from './fixtures/kinds';
 
 const KINDS = new Map([...(shipped as Kind[]), ...(workflows as unknown as Kind[])].map((kind) => [kind.id, kind]));
 const kindOf = (id: string) => KINDS.get(id)!;

@@ -10,8 +10,10 @@ import { pressKey, releaseKey } from '../../../core/coreKeys';
 import { soundLetGo, type SampleInfo, type SoundLetGo } from '../../../core/coreSamples';
 import { parseBlobRef } from '../../../core/coreLive';
 import type { Zone } from '../../../core/coreSampler';
+import { useStruckBy } from '../../../core/keysOnDrums';
 import { useStruck } from '../../../core/useStruck';
 import { everyFrame, prefersReducedMotion } from '../../../motion/spring';
+import { Letter } from './Letter';
 import { padAt, padsLaid, PADS_WIDTH, PadsMotion, wavePath } from './pads';
 import './SamplePads.css';
 
@@ -35,6 +37,7 @@ export function SamplePads({ node, zones, infos, transpose, from, zoneOf, carrie
         const ref = parseBlobRef(constant);
         return { name: ref?.name.replace(/\.[^.]*$/, '') ?? '', shape: ref ? infos.get(ref.hash)?.shape : undefined };
     });
+    const letters = useStruckBy(node);
     const svgRef = useRef<SVGSVGElement>(null);
     const motion = useRef(new PadsMotion());
     const stop = useRef<(() => void) | null>(null);
@@ -154,6 +157,7 @@ export function SamplePads({ node, zones, infos, transpose, from, zoneOf, carrie
             const { name, shape } = sounds[i]!;
             const wave = wavePath(shape?.peaks ?? [], pad);
             const clip = `${node.replaceAll('/', '-')}-pad-${i}`;
+            const letter = letters?.get(Math.round(zones[i]!.root) - transpose);
             return <g
                 key={zones[i]!.n}
                 data-pad={i + 1}
@@ -168,6 +172,7 @@ export function SamplePads({ node, zones, infos, transpose, from, zoneOf, carrie
                 <rect className="pads__lit" x={pad.x + 0.75} y={pad.y + 0.75} width={pad.width - 1.5} height={pad.height - 1.5} rx="9" />
                 <path className="pads__wave" d={wave} />
                 <path className="pads__heard" d={wave} clipPath={`url(#${clip})`} />
+                {letter !== undefined && <Letter letter={letter} at={i} x={pad.x + 13} y={pad.y + 13} />}
             </g>;
         })}
     </svg>;

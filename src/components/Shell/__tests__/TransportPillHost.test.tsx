@@ -1,6 +1,7 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { getHintState, resetHints } from '@openjammer/oj-ui';
+import type { GraphNode } from '../../../engine/types';
 
 const { setSongTransportDriver, useArrangementStore } = await import('../../../store/arrangementStore');
 const { useAudioStore } = await import('../../../store/audioStore');
@@ -15,6 +16,8 @@ const { useCoreTransport } = await import('../../../core/coreTransport');
 const { CoreValueHub } = await import('../../../core/coreValues');
 const { provideCoreParts } = await import('../../../core/coreParts');
 const { CORE_PARTS } = await import('../../../core/coreMode');
+const { useGraphStore } = await import('../../../store/graphStore');
+const { useInk } = await import('../../../song/ink');
 
 describe('parseBarBeat', () => {
     it('reads the positions a musician actually types', () => {
@@ -99,6 +102,25 @@ describe('TransportPillHost', () => {
             expect(loopEnabled).toBe(true);
             fireEvent.click(screen.getByRole('button', { name: 'Loop' }));
             expect(useArrangementStore.getState().loopEnabled).toBe(false);
+        });
+
+        it('has Loop as soon as something was played, and a press puts it into the song and loops it', () => {
+            const beats = vi.fn();
+            HTMLElement.prototype.animate = beats;
+            render(<TransportPillHost />);
+            expect(screen.queryByRole('button', { name: 'Loop' })).toBeNull();
+            useGraphStore.setState({ nodes: new Map([['synth', { id: 'synth', type: 'core-kind', category: 'instruments', position: { x: 0, y: 0 }, data: { name: 'Synth' }, ports: [], parentId: null, childIds: [] } as unknown as GraphNode]]) });
+            const at = performance.now();
+            act(() => useInk.setState({ looked: {}, phrases: [{ id: 1, node: 'keys', on: 'synth', startTick: 0, startedAt: at - 2000, ticksPerMs: 1.92, along: false, notes: [0, 1, 2, 3].map((beat) => ({ pitch: 36, vel: 100, tick: beat * 960, durTick: 100 })) }] }));
+            const button = screen.getByRole('button', { name: 'Loop' });
+            fireEvent.click(button);
+            const { arrangement, loopEnabled } = useArrangementStore.getState();
+            expect(arrangement!.locations).toMatchObject([{ kind: 'loop', startTick: 0, endTick: 3840 }]);
+            expect(arrangement!.tempoBpm).toBe(120);
+            expect(beats, 'the tempo is seen').toHaveBeenCalledOnce();
+            expect(arrangement!.tracks.flatMap((track) => track.clips)).toHaveLength(1);
+            expect(loopEnabled).toBe(true);
+            useInk.setState({ phrases: [] });
         });
 
         it('drives the loop toggle through the engine', () => {
@@ -286,6 +308,7 @@ describe('TransportPillHost', () => {
             const session = {
                 status: 'live',
                 values,
+                patch: { nodes: new Map() },
                 kinds: new Map([['ctl.transport', { id: 'ctl.transport', in: [{ name: 'bpm', flow: 'value', type: 'number', min: 10, max: 999 }], out: [] }]]),
                 on: (_event: string, listener: (ref: string, value: string) => void) => {
                     listeners.add(listener);

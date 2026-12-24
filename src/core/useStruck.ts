@@ -11,9 +11,12 @@ export function useStruck(node: string, from: string | undefined, hear: (key: nu
     useEffect(() => {
         if (!hub || !from) return;
         const { holder } = splitStoreId(node);
+        const ref = holder === null ? from : `${holder}/${from}`;
+        // Followed already, by its cable say, it is known where it stands: the next one is news.
+        const stands = hub.listening(ref) ? hub.get(ref) : undefined;
         /** How many had begun when it was last said. What began before anybody looked is past. */
-        let known: number | null = null;
-        return hub.subscribe(holder === null ? from : `${holder}/${from}`, (said) => {
+        let known = stands === undefined ? null : readNotes(stands).count;
+        return hub.subscribe(ref, (said) => {
             if (said === undefined) return;
             const { count, began } = readNotes(said);
             const fresh = known === null ? 0 : count - known;

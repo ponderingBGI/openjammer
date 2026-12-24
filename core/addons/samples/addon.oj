@@ -1,8 +1,9 @@
 addon samples
 title Samples
-says  Play sound files
+says  Play sound files and songs
 kind  audio.sample
 kind  audio.sampler
+kind  audio.player
 kind  audio.slicer
 opens .wav audio.sample.sample
 opens .mp3 audio.sample.sample

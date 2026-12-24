@@ -678,6 +678,21 @@ describe('CoreSession', () => {
         expect(session.patch.nodes.has('lfo')).toBe(true);
     });
 
+    it('takes the lines of a song looked at as the answer, and hears when one it waits for was', async () => {
+        const engine = new FakeEngine();
+        const session = new CoreSession({ url: 'ws://x', word: 'secret', socket: engine.open });
+        await session.connect();
+        const answer = engine.answer.bind(engine);
+        const hash = 'a'.repeat(64);
+        engine.answer = (line) => (line === `wave ${hash}` ? [`wave ${hash} frames=9`, 'bands 0 AAAA', 'ok'] : answer(line));
+        const said = await session.request(`wave ${hash}`);
+        expect(said.lines.map((line) => line.head)).toEqual(['wave', 'bands']);
+        const waved: string[] = [];
+        session.on('waved', (of) => waved.push(of));
+        engine.doors[0]!.say(`waved ${hash}`);
+        expect(waved).toEqual([hash]);
+    });
+
     it('says the blob check went unanswered, not that nothing is missing, when the connection drops', async () => {
         const engine = new FakeEngine();
         const session = new CoreSession({ url: 'ws://x', word: 'secret', socket: engine.open, reconnect: false });

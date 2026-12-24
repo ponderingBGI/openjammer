@@ -3,7 +3,7 @@ import type { Connection } from '../../engine/types';
 import { bundleLines, bundleOutputs, cablesOf, joinOf, matchBundle, moveRopeLines, ropeKey } from '../cables';
 import type { CoreModel } from '../projection';
 import { docFromLines, type Kind, type KindPort } from '../protocol';
-import shipped from './fixtures/kinds.json';
+import shipped from './fixtures/kinds';
 
 const SHIPPED = (shipped as Kind[]).map((kind): [string, Kind] => [kind.id, kind]);
 const port = (name: string, flow: KindPort['flow'], type: string): KindPort => ({ name, flow, type });

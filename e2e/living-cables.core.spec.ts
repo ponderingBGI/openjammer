@@ -69,6 +69,9 @@ test('the sound that comes out of a group is in its cable, outside and inside', 
     const signal = () => page.locator('.oj-cable-group').filter({ has: page.locator('.oj-cable--audio') }).first()
         .evaluate((cable) => Number(getComputedStyle(cable).getPropertyValue('--oj-cable-signal')) || 0);
     await expect.poll(signal, { timeout: 10_000 }).toBeGreaterThan(0.1);
+    // The group's card is lower than the canvas is high: its window comes out from under the timeline.
+    await page.mouse.move(640, 60);
+    await page.mouse.wheel(0, 500);
     await card(page, 'g').locator('.porthole').click();
     await expect(card(page, 'g/synth')).toBeVisible();
     await expect.poll(signal, { timeout: 10_000 }).toBeGreaterThan(0.1);

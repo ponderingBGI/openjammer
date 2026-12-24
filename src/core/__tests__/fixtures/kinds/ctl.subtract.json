@@ -1,0 +1,29 @@
+{
+  "id": "ctl.subtract",
+  "dir": "core/kinds/ctl.subtract",
+  "in": [
+    {
+      "name": "a",
+      "flow": "value",
+      "type": "number",
+      "default": 0
+    },
+    {
+      "name": "b",
+      "flow": "value",
+      "type": "number",
+      "default": 0
+    }
+  ],
+  "out": [
+    {
+      "name": "value",
+      "flow": "value",
+      "type": "number",
+      "default": 0,
+      "fail": "hold"
+    }
+  ],
+  "shipped": true,
+  "addon": "modulation"
+}

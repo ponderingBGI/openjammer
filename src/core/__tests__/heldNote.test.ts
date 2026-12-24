@@ -13,7 +13,7 @@ import { closedLines } from '../passes';
 import { joinLines } from '../playsAtOnce';
 import { connectLines, deleteLines } from '../projection';
 import { docFromLines, splitRef, type CoreDoc, type Kind } from '../protocol';
-import shipped from './fixtures/kinds.json';
+import shipped from './fixtures/kinds';
 
 const KINDS = new Map((shipped as Kind[]).map((kind) => [kind.id, kind]));
 const model = (patch: CoreDoc) => ({ kinds: KINDS, patch, layout: docFromLines([]) });

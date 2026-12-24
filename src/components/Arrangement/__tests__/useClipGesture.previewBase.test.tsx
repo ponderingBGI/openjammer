@@ -75,3 +75,44 @@ describe('useClipGesture gesture base', () => {
         expect(currentClip().sourceStart).toBe(300);
     });
 });
+
+describe('a clip let go below the last lane', () => {
+    /** The pointer's height: over the lane, or below all of them. */
+    const LANE = 50;
+    const BELOW = 300;
+    const tracks = () => useArrangementStore.getState().arrangement!.tracks;
+
+    function pull(to: number[], init: PointerEventInit = {}): void {
+        render(<div className="arrangement-scroll" data-testid="scroll"><div className="arrangement-lanes" data-testid="lanes"><Harness /></div></div>);
+        screen.getByTestId('lanes').getBoundingClientRect = () => new DOMRect(0, 0, 800, 100);
+        vi.mocked(document.elementFromPoint).mockImplementation((_, y) => (y > 100 ? screen.getByTestId('scroll') : screen.getByLabelText('clip')));
+        const at = (clientY: number) => ({ pointerId: 4, clientX: 150, clientY, ...init });
+        fireEvent.pointerDown(screen.getByLabelText('clip'), { button: 0, pointerId: 4, clientX: 50, clientY: LANE, ...init });
+        for (const y of to) fireEvent.pointerMove(window, at(y));
+        fireEvent.pointerUp(window, at(to.at(-1)!));
+    }
+
+    it('gets a track of its own, taken from the one it was on, as one step of undo', () => {
+        pull([LANE, BELOW]);
+        const [was, own] = tracks();
+        expect(tracks()).toHaveLength(2);
+        expect(was!.clips).toEqual([]);
+        expect(own).toMatchObject({ beside: 'track-1', clips: [{ id: 'clip-1', startTick: 1_100 }] });
+        act(() => useArrangementStore.getState().undo());
+        expect(tracks()).toEqual(ARRANGEMENT.tracks);
+    });
+
+    it('leaves a copy there, chosen, and the clip where it was', () => {
+        pull([LANE, BELOW], { altKey: true });
+        const [was, own] = tracks();
+        expect(was!.clips).toEqual([CLIP]);
+        expect(own!.clips).toMatchObject([{ startTick: 1_100, sourceStart: 200 }]);
+        expect(useEditingContextStore.getState().viewports.arrangement.selection.clipIds).toEqual([own!.clips[0]!.id]);
+    });
+
+    it.each([['the clip', {}], ['a copy', { altKey: true }]])('makes no track when %s goes back up before it is let go', (_, init) => {
+        pull([LANE, BELOW, LANE], init);
+        expect(tracks()).toHaveLength(1);
+        expect(tracks()[0]!.clips).toHaveLength('altKey' in init ? 2 : 1);
+    });
+});

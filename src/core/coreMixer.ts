@@ -33,6 +33,7 @@
  */
 
 import { songId, type SongNames } from './coreSongNotes';
+import { holdOf } from './joins';
 import { mixesOf, wayTo } from './faderLast';
 import { MASTER } from './master';
 import { playedBy } from './passes';
@@ -263,17 +264,18 @@ export function stripLines(patch: CoreDoc, node: string, taken: Set<string> = ne
         if (startShared(patch, node, start) || busStripped(patch, node, start, kinds)) continue;
         const out = soundOutFrom(patch, [start], kinds);
         if (!out || done.has(out)) continue;
-        const mine = patch.wires.get(`${out}.volume`) === `${node}.gain`;
+        const volume = holdOf(patch, `${out}.volume`);
+        const mine = patch.wires.get(volume) === `${node}.gain`;
         if (!mine && sharedOut(patch, node, out, kinds)) {
             lines.push(...busLines(patch, node, start, taken, kinds));
             continue;
         }
         done.add(out);
-        if (!patch.wires.has(`${out}.volume`)) {
+        if (!patch.wires.has(volume)) {
             const held = Number(patch.nodes.get(out)?.sets.get('volume'));
             if (carried === undefined && Number.isFinite(held) && held !== 1) carried = held;
             if (patch.nodes.get(out)?.sets.has('volume')) lines.push(`unset ${out}.volume`);
-            lines.push(`wire ${node}.gain -> ${out}.volume`);
+            lines.push(`wire ${node}.gain -> ${volume}`);
         }
         if (!patch.wires.has(`${out}.mute`)) lines.push(`wire ${node}.muted -> ${out}.mute`);
         const into = patch.wires.get(`${out}.audio`);

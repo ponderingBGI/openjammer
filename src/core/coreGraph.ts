@@ -44,6 +44,7 @@ import { useCoreRuntime } from './coreRuntime';
 import { attachCoreInk } from './coreInk';
 import { attachPageInput, inputFor } from './coreInput';
 import { attachSoundInk } from './coreSoundInk';
+import { attachTakeNames } from './coreLibrary';
 import { attachCoreLive } from './coreLiveStore';
 import { addAddon, attachAddons, isAddonOn, useAddons } from './addons';
 import { addonActions } from './addonActions';
@@ -59,7 +60,8 @@ import { followedNames } from './coreSongNotes';
 import { songEditsSent, songEditsWait } from './coreSongQueue';
 import { movesUnderSong, stepUnderSong, withoutSong } from './underSong';
 import { attachCoreSong, doubleTracks, takeOutTracks, TRACK_KIND } from './coreSong';
-import { installCoreKeys, setKeysModes, setKeysRows, useCoreKeys } from './coreKeys';
+import { installCoreKeys, setKeysDrums, setKeysModes, setKeysRows, useCoreKeys } from './coreKeys';
+import { drumsUnder } from './keysOnDrums';
 import { KEYS_KIND, keptMode, keysModes, newKeysMode, rowsOf, rowsWith } from './keysModes';
 import { CoreValueHub } from './coreValues';
 import { attachDevices, controlsOf } from './coreDevices';
@@ -74,7 +76,7 @@ import { asHeld, morphAt, MORPH_KIND, morphLines, morphWire } from './morph';
 import { listenWith, useListening } from './morphStore';
 import { faderLines } from './faderLast';
 import { songId } from './coreSongNotes';
-import { laneChosenLast } from '../song/chosen';
+import { chosenLane } from '../song/chosen';
 import { closedLines, effectOf } from './passes';
 import { copyBehind, firstSets, heardToo, playsAtOnce } from './playsAtOnce';
 import { corePortName } from './nodeKeys';
@@ -106,7 +108,7 @@ import {
 import { recordedOf, type Choice } from './recorded';
 import { trackParamsChanged } from '../song/automation';
 import { afterStrip, throughTrack } from './backstage';
-import { cardsOn, holdOf, leftToDo, patchAfter, tidyLines, withJoints } from './joins';
+import { cardsOn, holdOf, leftToDo, patchAfter, swingsOn, tidyLines, withJoints } from './joins';
 import { isOpLine, linesAhead, parseOp, quoteText, songOpGroups, splitRef } from './protocol';
 import { changedSince, describeThing, keepOnly, noteHolds, notePassed, noteTaken, settle, touchedBy, unreadSince, unsettled, type GuardModel } from './coreUndoGuard';
 import {
@@ -442,10 +444,11 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
         const keyboards = [...slice.nodes.values()].flatMap(({ id, pluginId }) => {
             const { holder, local } = splitStoreId(id);
             const level = pluginId === `${CORE_PLUGIN_PREFIX}${KEYS_KIND}` ? scope(holder) : null;
-            return level ? [{ id, holder, rows: rowsOf(level, local), kept: keptMode(level.model, local) }] : [];
+            return level ? [{ id, holder, rows: rowsOf(level, local), drums: drumsUnder(level.model, local), beside: id.slice(0, -local.length), kept: keptMode(level.model, local) }] : [];
         });
         setKeysModes(keysModes(model(), keyboards.filter(({ holder }) => holder !== null)));
         setKeysRows(new Map(keyboards.flatMap(({ id, rows }) => (rows ? [[id, rows] as const] : []))));
+        setKeysDrums(new Map(keyboards.flatMap(({ id, drums, beside }) => (drums ? [[id, { ...drums, card: `${beside}${drums.card}` }] as const] : []))));
         const changed = slice.nodes !== state.nodes || slice.connections !== state.connections || slice.rootNodeIds !== state.rootNodeIds;
         if (changed) {
             const keep = <T,>(set: Set<T>, has: (item: T) => boolean) => ([...set].every(has) ? set : new Set([...set].filter(has)));
@@ -635,8 +638,8 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
     /** Add it with its cables in one step; null when it has none to be given. */
     const addJoined = async (kind: string, holder: string | null, ctx?: ActionCtx, sets?: ReadonlyMap<string, number>): Promise<string | null> => {
         const pointed = ctx?.node?.id ?? (ctx?.selectedIds.length === 1 ? ctx.selectedIds[0] : undefined);
-        // An effect goes on the track whose head was chosen last, a group too, which has no card to point at.
-        const lane = ctx?.node || holder || !effectOf(session.kinds.get(kind)) ? undefined : laneChosenLast();
+        // An effect goes on the track that is chosen, a group too, which has no card to point at.
+        const lane = ctx?.node || holder || !effectOf(session.kinds.get(kind)) ? undefined : chosenLane();
         const beside = lane !== undefined ? songId(lane) : pointed && splitStoreId(pointed).holder === holder ? splitStoreId(pointed).local : undefined;
         const id = await addPlanned((model, claimed) => playsAtOnce(model, claimed, kind, sets, beside), holder, `Add ${kind}`, ctx?.point);
         if (id) bring(kind);
@@ -658,6 +661,7 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
 
     const offs = [
         attachCoreLive(session),
+        attachTakeNames(session),
         attachAddons(session),
         // An add-on added or removed: its kinds come into the menus, or leave them.
         useAddons.subscribe(() => registerKinds()),
@@ -803,7 +807,7 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
         return [...lines, ...[...levels].flatMap(([kind, ops]) => {
             const patch = kind === null ? session.patch : session.insides.get(kind)?.patch;
             if (!patch) return [];
-            const tidy = tidyLines(patch, ops);
+            const tidy = tidyLines(patch, ops, [], undefined, session.kinds);
             return scopedLines(kind, [...tidy, ...(kind === null ? faderLines(patch, session.kinds, [...ops, ...tidy]) : [])]);
         })];
     };
@@ -1514,6 +1518,8 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
                 const wire = control.from === from && !control.lines.length ? morphWire({ ...level.model, patch: patchAfter(patch, pulled) }, from, to) : control;
                 if ('refused' in wire) return wire;
                 const joined = connectLines({ ...level.model, patch: patchAfter(patch, pulled) }, wire.from, to, taken);
+                // A wave moved to another dial swings that as far as it did this one.
+                if (moved && patch.wires.get(moved) === wire.from) joined.push(...swingsOn(patch, moved, joined));
                 // Where the cable's own wire ends: in the socket, or in what adds it to those that are there.
                 const end = joined.map((line) => line.split(' -> ')).find(([start]) => start === `wire ${wire.from}`)?.[1];
                 return { lines: [...pulled, ...wire.lines, ...joined], end };
@@ -1663,7 +1669,7 @@ export function attachCoreGraph(session: CoreSession): CoreGraphBinding {
     });
 
     const hub = new CoreValueHub(session);
-    const loopers = attachLooperTakes(session, hub);
+    const loopers = attachLooperTakes(session, hub, (build, label, options) => binding.applyEdit(build, label, options));
     const binding: CoreGraphBinding = {
         session,
         model,

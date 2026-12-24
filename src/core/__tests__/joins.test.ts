@@ -2,10 +2,10 @@
 
 import { describe, expect, it } from 'vitest';
 import { throughTrack } from '../backstage';
-import { jointsOf, leftToDo, patchAfter, tidyLines, withJoints } from '../joins';
+import { jointsOf, leftToDo, ownMixLines, patchAfter, swingsOn, tidyLines, withJoints } from '../joins';
 import { againLines, connectLines, deleteLines, emptyOverlay, projectGraph, takeCopy, type CoreModel } from '../projection';
 import { docFromLines, type CoreDoc, type Kind } from '../protocol';
-import shipped from './fixtures/kinds.json';
+import shipped from './fixtures/kinds';
 
 const KINDS = new Map((shipped as Kind[]).map((kind) => [kind.id, kind]));
 const model = (patch: CoreDoc): CoreModel => ({ kinds: KINDS, patch, layout: docFromLines([]) });
@@ -249,5 +249,36 @@ describe('a cable between two sorts of signal', () => {
         expect(withJoints(waved, ['lfo'])).toEqual(['lfo']);
         expect(withJoints(waved, ['dot'])).toEqual(['dot']);
         expect(withJoints(waved, ['lfo', 'dot'])).toEqual(['lfo', 'dot', 'lfo-sway']);
+    });
+});
+
+describe('movement on a dial, when what is around it changes', () => {
+    const moved = docFromLines(['node v audio.voice', 'node lfo ctl.lfo', 'node s ctl.sway rest=0.5 depth=-0.7', 'wire lfo.value -> s.by', 'wire s.move -> v.decay']);
+    const become = (kind: string) => {
+        const lines = [`kind v ${kind}`];
+        return patchAfter(moved, [...lines, ...tidyLines(moved, lines, [], undefined, KINDS)], KINDS);
+    };
+
+    it('goes with the dial that a new kind does not have, and stays on one it has', () => {
+        expect(cards(become('audio.sine'))).toEqual(['v', 'lfo']);
+        expect(wires(become('audio.sine'))).toEqual([]);
+        expect(wires(become('audio.sampler'))).toEqual(wires(moved));
+    });
+
+    it('goes when the wave becomes what gives no number', () => {
+        const lines = ['kind lfo audio.sine'];
+        expect([...patchAfter(moved, [...lines, ...tidyLines(moved, lines, [], undefined, KINDS)], KINDS).nodes.keys()]).toEqual(['v', 'lfo']);
+    });
+
+    it('swings another dial as far, once its cable is moved there', () => {
+        expect(swingsOn(moved, 's.by', ['node s2 ctl.sway rest=0.5 depth=0.3', 'wire lfo.value -> s2.by'])).toEqual(['set s2.depth -0.7']);
+        expect(swingsOn(moved, 's.by', ['wire lfo.value -> v.family'])).toEqual([]);
+        expect(swingsOn(START, 'out.audio', ['node s2 ctl.sway rest=0.5 depth=0.3'])).toEqual([]);
+    });
+
+    it('stays on the speaker when a track takes its fader off that', () => {
+        const patch = docFromLines(['node t timeline.track', 'node a audio.sine', 'node lfo ctl.lfo', 'node s ctl.sway', 'node out audio.out', 'wire a.audio -> out.audio', 'wire lfo.value -> s.by', 'wire t.gain -> s.at', 'wire s.move -> out.volume']);
+        const after = patchAfter(patch, ownMixLines(patch, 'out.audio', (base) => base));
+        expect(wires(after)).toEqual(['a.audio -> t-gain.audio', 'lfo.value -> s.by', 's.move -> out.volume', 't-gain.audio -> out.audio', 't.level -> t-gain.gain']);
     });
 });

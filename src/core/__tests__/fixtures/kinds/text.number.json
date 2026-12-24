@@ -1,0 +1,32 @@
+{
+  "id": "text.number",
+  "dir": "core/kinds/text.number",
+  "in": [
+    {
+      "name": "value",
+      "flow": "value",
+      "type": "number",
+      "default": 0
+    },
+    {
+      "name": "digits",
+      "flow": "value",
+      "type": "number",
+      "default": 2,
+      "min": 0,
+      "max": 6,
+      "step": 1
+    }
+  ],
+  "out": [
+    {
+      "name": "text",
+      "flow": "value",
+      "type": "text",
+      "default": "",
+      "fail": "hold"
+    }
+  ],
+  "shipped": true,
+  "addon": "colour"
+}

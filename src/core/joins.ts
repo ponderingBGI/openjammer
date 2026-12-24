@@ -223,8 +223,8 @@ export function wireLines(
     if (there.some((wire) => wire.from === from)) return [];
     const [source, target] = [portOf(patch, kinds, from, 'out'), portOf(patch, kinds, to, 'in')];
     const hold = holdOf(patch, to);
-    // What stretches a wave onto a range takes it as it is.
-    if (isDial(target) && kinds.has(SWAY_KIND) && patch.nodes.get(splitRef(to)[0])?.kind !== 'ctl.scale') {
+    // What stretches a wave onto a range takes it as it is, and so does what puts it on a dial.
+    if (isDial(target) && kinds.has(SWAY_KIND) && !['ctl.scale', SWAY_KIND].includes(patch.nodes.get(splitRef(to)[0])!.kind)) {
         const loud = source?.flow === 'stream' && source.type === 'audio' && kinds.has('audio.level');
         const rest = loud ? 0 : restOf(patch, from);
         if (rest !== undefined) {
@@ -267,6 +267,16 @@ export function wireLines(
     return [...alone, `node ${id} ${joint.kind}`, `wire ${was} -> ${id}.a`, `wire ${from} -> ${id}.b`, `unwire ${to}`, `wire ${id}.${joint.out} -> ${to}`];
 }
 
+/** The line that has the movement `joined` makes go as far as the one that the cable into `moved` was part of. None where either is no movement. */
+export function swingsOn(patch: CoreDoc, moved: string, joined: readonly string[]): string[] {
+    const joints = jointsOf(patch);
+    let [was] = splitRef(moved);
+    while (joints.has(was) && !isSway(patch, was)) [was] = splitRef(joints.get(was)!);
+    const depth = isSway(patch, was) ? patch.nodes.get(was)!.sets.get('depth') : undefined;
+    const now = joined.map((line) => line.split(' ')).find(([op, , kind]) => op === 'node' && kind === SWAY_KIND)?.[1];
+    return depth !== undefined && now ? [`set ${now}.depth ${depth}`] : [];
+}
+
 /**
  * The lines that take a track's mix off the output `to` belongs to, and put
  * it on the track's own sound: with a second sound in that output, the
@@ -274,7 +284,9 @@ export function wireLines(
  */
 export function ownMixLines(patch: CoreDoc, to: string, name: (base: string) => string): string[] {
     const [out] = splitRef(to);
-    const fader = patch.wires.get(`${out}.volume`);
+    // What moves the output's volume stays there, for all that is heard.
+    const volume = holdOf(patch, `${out}.volume`);
+    const fader = patch.wires.get(volume);
     if (!fader) return [];
     const [track, port] = splitRef(fader);
     if (port !== 'gain' || patch.nodes.get(track)?.kind !== 'timeline.track') return [];
@@ -283,15 +295,28 @@ export function ownMixLines(patch: CoreDoc, to: string, name: (base: string) => 
         `node ${gain} audio.gain glide=0.01`,
         `wire ${patch.wires.get(to)!} -> ${gain}.audio`,
         `wire ${track}.level -> ${gain}.gain`,
-        `unwire ${out}.volume`,
+        `unwire ${volume}`,
         ...(patch.wires.get(`${out}.mute`) === `${track}.muted` ? [`unwire ${out}.mute`] : []),
         `unwire ${to}`,
         `wire ${gain}.audio -> ${to}`,
     ];
 }
 
-/** The patch as `lines` leave it. Lines that are no op of a patch change nothing. */
-export function patchAfter(patch: CoreDoc, lines: Iterable<string>): CoreDoc {
+/** The wires of the node `id` that it cannot keep as a `kind`, by the input each goes into: `fit` in `core/oj-core/src/patch.rs`. */
+function unfit(patch: CoreDoc, kinds: ReadonlyMap<string, Kind>, id: string, kind: string): string[] {
+    const [old, next] = [kinds.get(patch.nodes.get(id)!.kind), kinds.get(kind)];
+    if (!old || !next) return [];
+    const lost = (side: 'in' | 'out', ref: string) => {
+        const [node, name] = splitRef(ref);
+        if (node !== id) return false;
+        const [was, now] = [old, next].map((one) => one[side].find((port) => port.name === name));
+        return !now || Boolean(was && (was.flow !== now.flow || was.type !== now.type));
+    };
+    return [...patch.wires].flatMap(([to, from]) => (lost('in', to) || lost('out', from) ? [to] : []));
+}
+
+/** The patch as `lines` leave it: with `kinds`, without the wires that a node given another kind loses. Lines that are no op of a patch change nothing. */
+export function patchAfter(patch: CoreDoc, lines: Iterable<string>, kinds?: ReadonlyMap<string, Kind>): CoreDoc {
     const after: CoreDoc = { ...patch, nodes: new Map(patch.nodes), wires: new Map(patch.wires) };
     for (const line of lines) {
         let op: CoreOp | null = null;
@@ -301,7 +326,10 @@ export function patchAfter(patch: CoreDoc, lines: Iterable<string>): CoreDoc {
             continue;
         }
         if (op?.op === 'node') after.nodes.set(op.id, { kind: op.kind, sets: new Map(op.sets) });
-        else if (op?.op === 'kind' && after.nodes.has(op.id)) after.nodes.set(op.id, { ...after.nodes.get(op.id)!, kind: op.kind });
+        else if (op?.op === 'kind' && after.nodes.has(op.id)) {
+            for (const to of kinds ? unfit(after, kinds, op.id, op.kind) : []) after.wires.delete(to);
+            after.nodes.set(op.id, { ...after.nodes.get(op.id)!, kind: op.kind });
+        }
         else if (op?.op === 'wire') after.wires.set(op.to, op.from);
         else if (op?.op === 'unwire') after.wires.delete(op.to);
         else if (op?.op === 'set' || op?.op === 'unset') {
@@ -345,12 +373,13 @@ export function leftToDo(patch: CoreDoc, lines: readonly string[]): string[] {
  * What goes with `lines`, so that no joint is left over (of the patch, or
  * `made` by the lines): one that lost a wire gives its place to the other,
  * and one that has none, or leads nowhere, goes. A dial that nothing moves
- * any more is turned by what turned it. `keep` stays all the same.
+ * any more is turned by what turned it. `keep` stays all the same. A node
+ * given another kind lets go of what does not fit that, as `kinds` say.
  */
-export function tidyLines(patch: CoreDoc, lines: readonly string[], made: readonly string[] = [], keep?: string): string[] {
+export function tidyLines(patch: CoreDoc, lines: readonly string[], made: readonly string[] = [], keep?: string, kinds?: ReadonlyMap<string, Kind>): string[] {
     const joints = [...jointsOf(patch).keys(), ...made].filter((id) => id !== keep);
     if (!joints.length) return [];
-    let after = patchAfter(patch, lines);
+    let after = patchAfter(patch, lines, kinds);
     const more: string[] = [];
     const say = (...next: string[]) => {
         more.push(...next);
