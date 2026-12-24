@@ -409,7 +409,10 @@ the instrument with a small pattern once Play is pressed, an arpeggiator goes be
 and the instrument, and a recorder listens beside the speaker
 (`src/core/playsAtOnce.ts`). The card and its cables are one `Ctrl+Z`. Where two answers are
 possible it stays loose, and so does a tone, because it would sound by itself, and a microphone,
-because it would howl.
+because it would howl. A looper added behind such a microphone does go to the speaker, but only with
+what it recorded (`dry=0`): the voice as it is sung stays out. An input
+that was given another name, a guitar, is heard as it is played. Record on a looper or a recorder opens
+the microphone it takes in, unless that would come out of the speaker (`src/core/coreInput.ts`).
 
 **A cable goes around the cards before it.** It runs through the gap between two of them, or past the
 outermost, and several in one gap lie side by side (`cableWays.ts`). So each is seen from socket to
